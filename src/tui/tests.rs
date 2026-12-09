@@ -1587,8 +1587,8 @@ fn spend_draws_the_costs_the_limits_and_who_worked_when() {
     ] {
         assert!(text.contains(said), "{said}\n{text}");
     }
-    let bob = text.lines().find(|row| row.contains("@bob · 190k of 200k tokens")).unwrap();
-    let alice = text.lines().find(|row| row.contains("@alice · 82k of 200k tokens")).unwrap();
+    let bob = text.lines().find(|row| row.contains("@bob · 95% · 190k of 200k tokens")).unwrap();
+    let alice = text.lines().find(|row| row.contains("@alice · 41% · 82k of 200k tokens")).unwrap();
     assert!(bob.contains("$2.20") && alice.contains("$4.90 + plan"), "{text}");
     let value_end = |row: &str| Span::raw(row.trim_end_matches('│').trim_end()).width();
     assert_eq!(value_end(bob), value_end(alice));
@@ -5889,15 +5889,16 @@ fn an_openai_member_s_card_has_its_context_share_and_requests_and_keeps_them_pas
         let a = &mut after.agents[0];
         (a.harness, a.model, a.session) = (harness::Kind::OpenAi, Some(model.into()), Some("s1".into()));
         openai_card(a, &app.hub, None, route);
-        (card(&after), after.agents[0].window)
+        (card(&after), after.agents[0].window, spend_context(&after.agents[0]))
     };
     let restarted = |app: &App| restarted_on(app, "openai/gpt-6-sol", Route::Plan).0;
     assert_eq!(restarted(&app).0, now.0);
     // on the API route the API list's window, not the plan catalog's
-    // (astra on task 1068): a model only the catalog knows has none
-    let ((share, _), window) = restarted_on(&app, "openai/gpt-6.2-astra", Route::Api);
-    assert_eq!((share.as_str(), window), ("16%", 1_050_000));
-    assert_eq!(restarted_on(&app, "openai/gpt-6-sol", Route::Api).1, 0);
+    // (astra on task 1068): a model only the catalog knows has none; Spend's
+    // Members row has the share too, with no request since
+    let ((share, _), window, row) = restarted_on(&app, "openai/gpt-6.2-astra", Route::Api);
+    assert_eq!((share.as_str(), window, row.as_str()), ("16%", 1_050_000, "16% · 174k of 1.1m tokens"));
+    assert_eq!(restarted_on(&app, "openai/gpt-6-sol", Route::Api).2, "context unknown");
     assert_eq!(restarted_on(&app, "openai/gpt-6.2-astra", Route::Plan).1, 0);
     // its last request's tokens for the Context panel, live and after a restart (task 992)
     assert_eq!(app.agents[0].last, [173_500, 172_500, 500, 0]);

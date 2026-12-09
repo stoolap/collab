@@ -1560,8 +1560,14 @@ fn grouped(n: u64) -> String {
     out
 }
 
+/// A member's context on Spend's Members row: "2% · 23k of 1.1m tokens"
+/// once its window and tokens are known, the share first (task 1068).
 fn spend_context(a: &Agent) -> String {
-    if a.window == 0 { "context unknown".into() } else { format!("{} tokens", of_window(a)) }
+    match context_span(a.context, a.window) {
+        _ if a.window == 0 => "context unknown".into(),
+        Some((share, _)) => format!("{share} · {} tokens", of_window(a)),
+        None => format!("{} tokens", of_window(a)),
+    }
 }
 
 fn api_estimate(estimate: harness::openai::pricing::Estimate) -> String {
