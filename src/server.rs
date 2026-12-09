@@ -2860,7 +2860,7 @@ fn run_check(
                 if carry {
                     let back = hub.write(|s| s.undone(id)).map(|_| ());
                     let text = format!("✗ task {id}: {note}, on collab's rebase of collab/{owner}, so it is not merged: fix it and call done again: {why}");
-                    let result = back.and_then(|()| hub.notice_to("check", &text, Some(&owner), about("check.fail")).map(|_| ()));
+                    let result = back.and_then(|()| hub.notice_to("check", &text, Some(&owner), about("check.back")).map(|_| ()));
                     if let Err(e) = result {
                         crate::log!("collab: task {id}'s check: {e}");
                     }

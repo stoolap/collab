@@ -59,7 +59,7 @@ const HELD: &str = held!();
 /// (Session::held_claims). One read at a start: `messages` has no index
 /// on kind or task, so it scans it.
 const HELD_EVENTS: &str = concat!(
-    "SELECT task, kind, step, actor, whom, at FROM messages WHERE (kind IN ('claim', 'drop', 'done') OR step IN ('review.back', 'check.fail')) AND (task IN (",
+    "SELECT task, kind, step, actor, whom, at FROM messages WHERE (kind IN ('claim', 'drop', 'done') OR step IN ('review.back', 'check.back')) AND (task IN (",
     held!(),
     ") OR id >= (SELECT MIN(id) FROM messages WHERE kind = 'claim' AND task IN (",
     held!(),
@@ -323,7 +323,9 @@ pub struct About {
     /// (a check runs first), done.review (its reviewer is woken now),
     /// done.alone (approved as it is); check.pass (its reviewer is woken),
     /// check.carry (an approval carries over a rebase), check.alone
-    /// (approved, as no one reviews it), check.fail; review.approve,
+    /// (approved, as no one reviews it), check.fail (its task's state is
+    /// as it was), check.back (a rebase's fail gives its task back to its
+    /// owner, task 1103); review.approve,
     /// review.back, review.hand (a review handed to another member);
     /// merge.ok, merge.fail; drop.drop, drop.give; restart.ask,
     /// restart.failed (its build), restart.giveup (it waited too long).
@@ -1774,8 +1776,8 @@ impl Session {
                 ("claim", _) => HeldKind::Claim,
                 ("drop", _) => HeldKind::Drop,
                 ("done", _) => HeldKind::Done,
-                // a failed check gives a task back as a review does
-                (_, "review.back" | "check.fail") => HeldKind::Back,
+                // a rebase's failed check gives a task back as a review does
+                (_, "review.back" | "check.back") => HeldKind::Back,
                 _ => continue,
             };
             // a review's goes to its owner; a check's is about its owner

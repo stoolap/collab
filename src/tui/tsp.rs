@@ -267,7 +267,7 @@ fn task_lanes(flow: &[(String, String, i64, crate::hub::About)]) -> Vec<TaskLane
                     l.begin(if step == "check.pass" { "review" } else { "waits for merge" }.into(), at);
                 }
             }
-            "check.fail" => {
+            "check.fail" | "check.back" => {
                 l.end(at, true, Some("check failed".into()));
                 l.begin(format!("@{} fixes it", l.owner), at);
             }

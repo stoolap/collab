@@ -1469,7 +1469,8 @@ impl Works {
     }
 
     /// A notice of `kind` about task `id` of the one acting, kept and
-    /// shown; "back" is carol's send-back, "fail" a rebase's failed check.
+    /// shown; "back" is carol's send-back, "fail" a rebase's failed check,
+    /// "noop" a failed check that gave nothing back.
     fn notice(&mut self, kind: &str, id: i64) {
         let p = self.keep(kind, id);
         self.show(p);
@@ -1481,7 +1482,8 @@ impl Works {
         let me = self.app.agents[self.me].name.clone();
         let (kind, about) = match kind {
             "back" => ("review", About { whom: Some(me.clone()), ..About::of("carol", Some(id), Some("review.back")) }),
-            "fail" => ("check", About::of(&me, Some(id), Some("check.fail"))),
+            "fail" => ("check", About::of(&me, Some(id), Some("check.back"))),
+            "noop" => ("check", About::of(&me, Some(id), Some("check.fail"))),
             _ => (kind, About::of(&me, Some(id), None)),
         };
         if kind == "claim" && self.me == 0 {
@@ -1724,6 +1726,25 @@ fn a_failed_check_makes_its_task_the_one_worked_on() {
     assert_eq!(w.read_back(), [(1, 11.0), (2, 4.0)]);
 }
 
+/// A failed check that gave its task nothing back, as its review could
+/// not send it back, leaves the task worked on as it was (task 1103).
+#[test]
+fn a_failed_check_that_gave_nothing_back_changes_no_task() {
+    let mut w = Works::new(2);
+    w.turn();
+    w.notice("claim", 1);
+    w.end(1.0);
+    w.turn();
+    w.notice("done", 1);
+    w.notice("claim", 2);
+    w.end(2.0);
+    w.end(4.0);
+    w.notice("noop", 1);
+    w.end(8.0);
+    assert_eq!(w.costs(), [(1, 3.0), (2, 12.0)]);
+    assert_eq!(w.read_back(), [(1, 3.0), (2, 12.0)]);
+}
+
 /// Any order of claims, dones, send-backs, give-backs and turn ends:
 /// alice's tasks never cost more than it spent, and a start reads back
 /// what each cost (task 1103).
@@ -1742,7 +1763,7 @@ fn a_member_s_tasks_never_cost_more_than_it_spent() {
             // its own claim, done and give-back are tool calls in its
             // turn, a give-back's notice shown in it or after its end; a
             // send-back or a failed check comes in a turn or between
-            match next(8) {
+            match next(9) {
                 0 if !free.is_empty() => {
                     let id = pick(&mut free, next(8));
                     w.turn();
@@ -1774,6 +1795,11 @@ fn a_member_s_tasks_never_cost_more_than_it_spent() {
                     let drop = w.keep("drop", id);
                     w.end(1.0 + next(4) as f64);
                     w.show(drop);
+                }
+                // a failed check that gave nothing back: still in review
+                6 if !review.is_empty() => {
+                    let id = review[next(8) as usize % review.len()];
+                    w.notice("noop", id);
                 }
                 _ => w.end(1.0 + next(4) as f64),
             }

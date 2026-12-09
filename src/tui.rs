@@ -3024,10 +3024,10 @@ impl App {
             }
             return;
         }
-        // a failed check gives the task back to its owner, a rebase's too,
-        // which no review sends back
+        // a rebase's failed check gives the task back to its owner, as no
+        // review sends it back; one that changed nothing (check.fail) is not
         if p.kind == "check" {
-            if p.about.step.as_deref() == Some("check.fail")
+            if p.about.step.as_deref() == Some("check.back")
                 && let (Some(owner), Some(id)) = (p.about.actor.as_deref(), p.about.task)
             {
                 self.sent_back(owner, id);
