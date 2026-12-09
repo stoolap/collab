@@ -1620,6 +1620,31 @@ fn spend_places_the_chatgpt_link_after_members_without_moving_their_click_target
     assert_eq!(app.spend_detail, Some(2), "{text}");
 }
 
+/// Task 1068: on the API route the terminal's member card has a known
+/// model's share even when low; an unknown model's tokens alone.
+#[test]
+fn an_api_member_s_terminal_card_has_its_known_model_s_share() {
+    use crate::harness::openai::{auth::Route, member};
+    let mut app = App::offline(&["ann", "bob"]);
+    app.hub.api_spend.select_api(true);
+    for (a, model) in app.agents.iter_mut().zip(["openai/gpt-6.2-astra", "openai/another-model"]) {
+        a.harness = harness::Kind::OpenAi;
+        a.window = member::window(model, Route::Api);
+        a.model = Some(model.into());
+        a.context = 23_000;
+    }
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    let mut card = |app: &mut App, who: &str| {
+        (app.crew, app.panel) = (Some(who.into()), Some((Panel::Members, 0)));
+        term.draw(|f| app.draw(f)).unwrap();
+        buffer_text(term.backend().buffer(), false)
+    };
+    let ann = card(&mut app, "ann");
+    assert!(ann.contains("context 2% (23k of 1.1m tokens)"), "{ann}");
+    let bob = card(&mut app, "bob");
+    assert!(bob.contains("context 23K") && !bob.contains('%'), "{bob}");
+}
+
 #[test]
 fn spend_and_members_keep_api_estimates_and_limits_away_from_plan_usage() {
     use crate::harness::openai::{
@@ -3220,6 +3245,28 @@ fn a_turn_ending_with_no_task_under_way_compacts_a_big_context() {
     app.agent_event(0, AgentEvent::Compacted { auto: false, before: 150_000, after: 12_000 });
     assert_eq!(app.agents[0].context, 12_000);
     assert!(!compacts(app.agents[0].context, 1_000_000, COMPACT_AT));
+}
+
+/// Task 1068 (fable #11654, astra): an API member's known window is for its
+/// card alone; its turns compact at 100k as before, the plan's at 150k.
+#[test]
+fn an_api_member_s_turn_compacts_at_100k_though_its_window_is_known() {
+    for api in [false, true] {
+        let mut app = App::offline(&["alice"]);
+        app.agents[0].harness = harness::Kind::OpenAi;
+        app.hub.api_spend.select_api(api);
+        let tried = |app: &App| app.entries.iter().any(|e| e.text.contains("could not reach @alice"));
+        let end = |app: &mut App, context| {
+            app.agents[0].status = Status::Working;
+            app.agents[0].context = context;
+            app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 1_050_000, error: String::new() });
+        };
+        end(&mut app, 99_999);
+        assert!(!tried(&app), "api {api}");
+        end(&mut app, 100_000);
+        assert_eq!(tried(&app), api, "api {api}");
+        assert_eq!(app.agents[0].window, 1_050_000, "api {api}");
+    }
 }
 
 #[test]
@@ -5801,6 +5848,7 @@ fn another_account_s_sign_in_takes_the_plan_usage_a_refresh_keeps_it() {
 #[test]
 fn an_openai_member_s_card_has_its_context_share_and_requests_and_keeps_them_past_a_restart() {
     // task 966: the window came only with a turn's end, the count not at all
+    use crate::harness::openai::auth::Route;
     use crate::harness::openai::responses::Usage;
     use crate::store::{Ended, Request};
     use harness::openai::models::{self, Model};
@@ -5836,19 +5884,26 @@ fn an_openai_member_s_card_has_its_context_share_and_requests_and_keeps_them_pas
     app.hub.write(|s| s.add_turn("test", 0.0, 0.0, 20_000, [1, 20_000, 0, 10])).unwrap();
     app.hub.write(sent("btw", 250_000, 900, None));
     app.hub.write(sent("turn", 260_000, 0, Some("stopped")));
-    let restarted = |app: &App| {
+    let restarted_on = |app: &App, model: &str, route| {
         let mut after = App::offline(&["test"]);
         let a = &mut after.agents[0];
-        (a.harness, a.model, a.session) = (harness::Kind::OpenAi, Some("openai/gpt-6-sol".into()), Some("s1".into()));
-        openai_card(a, &app.hub, None);
-        card(&after)
+        (a.harness, a.model, a.session) = (harness::Kind::OpenAi, Some(model.into()), Some("s1".into()));
+        openai_card(a, &app.hub, None, route);
+        (card(&after), after.agents[0].window)
     };
+    let restarted = |app: &App| restarted_on(app, "openai/gpt-6-sol", Route::Plan).0;
     assert_eq!(restarted(&app).0, now.0);
+    // on the API route the API list's window, not the plan catalog's
+    // (astra on task 1068): a model only the catalog knows has none
+    let ((share, _), window) = restarted_on(&app, "openai/gpt-6.2-astra", Route::Api);
+    assert_eq!((share.as_str(), window), ("16%", 1_050_000));
+    assert_eq!(restarted_on(&app, "openai/gpt-6-sol", Route::Api).1, 0);
+    assert_eq!(restarted_on(&app, "openai/gpt-6.2-astra", Route::Plan).1, 0);
     // its last request's tokens for the Context panel, live and after a restart (task 992)
     assert_eq!(app.agents[0].last, [173_500, 172_500, 500, 0]);
     let mut after = App::offline(&["test"]);
     (after.agents[0].harness, after.agents[0].session) = (harness::Kind::OpenAi, Some("s1".into()));
-    openai_card(&mut after.agents[0], &app.hub, Some("openai/gpt-6-sol"));
+    openai_card(&mut after.agents[0], &app.hub, Some("openai/gpt-6-sol"), Route::Plan);
     assert_eq!(after.agents[0].last, [173_500, 172_500, 500, 0]);
     assert_eq!(after.agents[0].last_at, Some(at));
     // not started yet: its panel shows them, not "no context"
@@ -5869,12 +5924,12 @@ fn an_openai_member_s_card_has_its_context_share_and_requests_and_keeps_them_pas
     // after a restart its card says so, not "?" (fable #10222)
     let mut after = App::offline(&["test"]);
     (after.agents[0].harness, after.agents[0].session) = (harness::Kind::OpenAi, Some("s1".into()));
-    openai_card(&mut after.agents[0], &app.hub, None);
+    openai_card(&mut after.agents[0], &app.hub, None, Route::Plan);
     let facts = after.member_facts(&after.agents[0], "", 90).iter().map(|l| l.to_string()).collect::<Vec<_>>().join("\n");
     assert!(facts.contains("context compacted") && !facts.contains('?'), "{facts}");
     // one not on OpenAI, or with no session, is left to its turns
     let mut b = Agent::new("bob", std::env::temp_dir(), None, Some("s1".into()));
-    openai_card(&mut b, &app.hub, None);
+    openai_card(&mut b, &app.hub, None, Route::Plan);
     assert_eq!((b.window, b.context, b.tokens), (0, 0, [0; 4]));
     assert_eq!(b.last_at, None);
     models::HOME.set(None);

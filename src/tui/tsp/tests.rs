@@ -3093,7 +3093,7 @@ fn a_restarted_openai_member_s_saved_share_renders_in_both_cards() {
         a.harness = crate::harness::Kind::OpenAi;
         a.model = Some("openai/gpt-6-sol".into());
         a.session = Some("s1".into());
-        super::super::openai_card(a, &before.hub, None);
+        super::super::openai_card(a, &before.hub, None, crate::harness::openai::auth::Route::Plan);
         let card = tray_card(a, None, "").to_json().to_string();
         assert!(card.contains(r#""k":"meter""#) && card.contains(&format!(r#""label":"{share}""#)), "{card}");
         after.peek = Some("test".into());

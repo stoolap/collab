@@ -1076,6 +1076,10 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
     crate::log::to_file(&paths.data.join("collab.log"))?;
     let (hub, _accept) = crate::server::start(&paths)?;
     hub.load_api_spend().map_err(io::Error::other)?;
+    // the kept credential's route, so a restored card has its model's
+    // window on that route before its first turn (astra on task 1068)
+    let _ = harness::openai::auth::effective(Some(&hub));
+    let route = if hub.api_spend.is_api() { harness::openai::auth::Route::Api } else { harness::openai::auth::Route::Plan };
     opts.hub = Some(hub.clone());
     let (tx, rx) = mpsc::channel::<Ev>();
 
@@ -1137,7 +1141,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
             match hub.write(|s| stoolap::Result::Ok((s.turns(n, agents::CONTEXTS)?, s.turn_base(n)?))) {
                 Ok((turns, base)) => {
                     a.carry(&turns, base);
-                    openai_card(&mut a, &hub, opts.model.as_deref());
+                    openai_card(&mut a, &hub, opts.model.as_deref(), route);
                 }
                 Err(e) => crate::log!("collab: @{n}'s turns: {e}"),
             }
@@ -1625,10 +1629,11 @@ fn plan_words(a: &Agent, limits: &[agents::Limit]) -> Option<String> {
 /// An OpenAI member's card as it was before a restart, until its first turn
 /// after it: its session's context after its last answered request of the
 /// conversation, of its model's window, and its session's requests (task
-/// 966). Others' come with their turns.
-fn openai_card(a: &mut Agent, hub: &Hub, default: Option<&str>) {
+/// 966). Others' come with their turns. The window is its model's on
+/// `route`, the kept credential's.
+fn openai_card(a: &mut Agent, hub: &Hub, default: Option<&str>, route: harness::openai::auth::Route) {
     let Some(session) = a.session.clone().filter(|_| a.harness == harness::Kind::OpenAi) else { return };
-    a.window = harness::openai::member::window(a.model.as_deref().or(default).unwrap_or_default());
+    a.window = harness::openai::member::window(a.model.as_deref().or(default).unwrap_or_default(), route);
     let after = counted_to(a, &session);
     let (new, last) = hub.write(|s| stoolap::Result::Ok((s.requests_in(&session, after)?, s.last_in(&session)?))).unwrap_or_default();
     add_requests(a, &session, new);
@@ -3734,7 +3739,15 @@ impl App {
                 // a work boundary: its turn ended with no task of its own
                 // under way, so a big context is compacted, as after a merge,
                 // and each later call reads less (Fable via semih #6696)
-                let w = if window > 0 { window } else { self.agents[i].window };
+                // on the API route the window is for the card alone: a turn
+                // compacts as with no window known, at 100k (fable #11654)
+                let w = if self.uses_api(&self.agents[i]) {
+                    0
+                } else if window > 0 {
+                    window
+                } else {
+                    self.agents[i].window
+                };
                 // so is one whose session began with another system prompt
                 // or tool list, which only a compaction brings it (#7099)
                 if !is_error

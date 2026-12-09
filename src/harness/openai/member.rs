@@ -76,10 +76,17 @@ pub(super) fn new_session() -> String {
     format!("{SESSION}{nanos:x}-{:x}", std::process::id())
 }
 
-/// Model `model`'s context window ("openai/gpt-6-sol"), as the kept list
-/// says: a member's card has it before its first turn after a restart.
-pub fn window(model: &str) -> u64 {
-    super::models::window(slug(model)).unwrap_or(0)
+/// Model `model`'s context window ("openai/gpt-6-sol") on `route`: the API
+/// list's on the API route, the kept plan list's on the plan route, 0 for
+/// a model the list does not know. A member's card has it before its first
+/// turn after a restart.
+pub fn window(model: &str, route: auth::Route) -> u64 {
+    windows(slug(model), route).0.unwrap_or(0)
+}
+
+/// The window and default effort of model `slug` on `route`.
+fn windows(slug: &str, route: auth::Route) -> (Option<u64>, Option<&'static str>) {
+    if route == auth::Route::Api { super::models::api_model(slug) } else { (super::models::window(slug), None) }
 }
 
 /// How the OpenAI member works, before its brief: the model has no other
@@ -771,8 +778,7 @@ fn run(
             emit(AgentEvent::TurnEnd { is_error: !stop.load(Ordering::Acquire), cost: 0.0, window: 0, error: error.to_string() });
             continue;
         }
-        let (window, default_effort) =
-            if own.login.route() == auth::Route::Api { super::models::api_model(model) } else { (super::models::window(model), None) };
+        let (window, default_effort) = windows(model, own.login.route());
         let set = Settings { model, effort: effort.as_deref().or(default_effort), mode: &mode, window };
         let done = catch_unwind(AssertUnwindSafe(|| {
             let ended = turn(&mut own, text.as_deref(), &set, &mut items, answers, stop, emit);
