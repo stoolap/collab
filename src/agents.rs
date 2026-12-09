@@ -263,10 +263,11 @@ pub struct Init {
 }
 
 impl Init {
-    /// Whether the process pays by an API key, not a subscription; not
-    /// known ("") is not.
+    /// Whether the process pays by an API key, not a subscription: the
+    /// key sources Claude Code 2.1.340 names. "none", a legacy or an
+    /// unknown source, and no source are not.
     pub fn on_api_key(&self) -> bool {
-        !self.key_source.is_empty() && self.key_source != "none"
+        matches!(self.key_source.as_str(), "ANTHROPIC_API_KEY" | "apiKeyHelper" | "/login managed key")
     }
 }
 
@@ -2284,19 +2285,29 @@ mod tests {
 
     #[test]
     fn reads_how_claude_code_pays_from_its_recorded_init() {
-        // Claude Code 2.1.340's init on a subscription, recorded with a
-        // local /cost (no model request); lists and paths cut (task 1072)
-        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/claude_init.json");
-        let mut m: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        // Claude Code 2.1.340's init, recorded with a local /cost (no model
+        // request): on the subscription, and with a fake ANTHROPIC_API_KEY
+        // and every request sent to a closed loopback port; lists and paths
+        // cut (task 1072)
+        let read = |name: &str| -> serde_json::Value {
+            let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name);
+            serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
+        };
         let init = |m: &serde_json::Value| match &events(m.clone())[..] {
             [AgentEvent::Session(_), AgentEvent::Init(i)] => i.clone(),
             _ => panic!("no init"),
         };
-        let i = init(&m);
+        let i = init(&read("claude_init.json"));
         assert_eq!((i.key_source.as_str(), i.on_api_key()), ("none", false));
-        // any other source is a key; its name alone is kept
-        m["apiKeySource"] = json!("ANTHROPIC_API_KEY");
-        assert!(init(&m).on_api_key());
+        let mut m = read("claude_init_api_key.json");
+        let i = init(&m);
+        assert_eq!((i.key_source.as_str(), i.on_api_key()), ("ANTHROPIC_API_KEY", true));
+        // the other key sources its CLI names; a legacy, an unknown or no
+        // source is not a key
+        for (source, key) in [("apiKeyHelper", true), ("/login managed key", true), ("user", false), ("later", false)] {
+            m["apiKeySource"] = json!(source);
+            assert_eq!(init(&m).on_api_key(), key, "{source}");
+        }
         m.as_object_mut().unwrap().remove("apiKeySource");
         assert!(!init(&m).on_api_key());
     }

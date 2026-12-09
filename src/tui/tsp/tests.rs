@@ -4416,19 +4416,31 @@ fn spend_says_a_claude_member_on_an_api_key_and_that_its_limits_do_not_come() {
     let row = |text: &str, name: &str| text.lines().find(|r| r.contains(name)).unwrap().to_owned();
     // both on a key: the bill, and one line for the limits Claude Code does not send
     let (text, tern) = draw(["ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY"]);
-    assert!(row(&text, "@claude ·").contains("$6.40 API") && row(&text, "@bob ·").contains("$2.20 API"), "{text}");
+    let (claude, bob) = ("$6.40 · on API key", "$2.20 · on API key");
+    assert!(row(&text, "@claude ·").contains(claude) && row(&text, "@bob ·").contains(bob), "{text}");
     assert!(text.contains(CLAUDE_NO_LIMITS) && !text.contains("5-hour limit"), "{text}");
     assert!(tern.contains(CLAUDE_NO_LIMITS) && !tern.contains("5-hour limit"), "{tern}");
-    assert!(tern.contains("$6.40 API") && tern.contains("$2.20 API"), "{tern}");
+    assert!(tern.contains(claude) && tern.contains(bob), "{tern}");
     // one on the subscription: the limits, as today; its value with no route
     let (text, tern) = draw(["ANTHROPIC_API_KEY", "none"]);
     let bob = row(&text, "@bob ·");
-    assert!(row(&text, "@claude ·").contains("$6.40 API") && bob.contains("$2.20") && !bob.contains("API"), "{text}");
+    assert!(row(&text, "@claude ·").contains(claude) && bob.contains("$2.20") && !bob.contains("API"), "{text}");
     assert!(!text.contains(CLAUDE_NO_LIMITS) && text.contains("5-hour limit"), "{text}");
     assert!(!tern.contains(CLAUDE_NO_LIMITS) && tern.contains("5-hour limit"), "{tern}");
     // not started: no route, the limits as today
     let (text, _) = draw(["", ""]);
     assert!(!text.contains(" API") && text.contains("5-hour limit"), "{text}");
+}
+
+#[test]
+fn a_claude_member_moved_to_an_api_key_keeps_its_dollars_apart_from_the_route() {
+    // $90 spent on the subscription before a restart, then started on a
+    // key with no request yet: the $90 is not called the key's bill (task 1072)
+    let mut app = super::super::staged("spend").unwrap();
+    let a = &mut app.agents[0];
+    a.carry(&[(90.0, 1000)], Some(90.0));
+    a.init = Some(crate::agents::Init { key_source: "ANTHROPIC_API_KEY".into(), ..Default::default() });
+    assert_eq!(app.spend_member_value(&app.agents[0]), "$90.00 · on API key");
 }
 
 /// What Tern's Spend sheet costs a frame for a group of plan and API

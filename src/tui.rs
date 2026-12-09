@@ -1779,12 +1779,13 @@ impl App {
     }
 
     /// A member's one Spend value: what it spent, then how it paid, as
-    /// "$90.29 + plan", "$1.20 API + plan", "API · price unknown",
+    /// "$90.29 · on API key", "$90.29 + plan", "$1.20 API + plan", "API · price unknown",
     /// "at least $1.20 API + plan · 1 unpriced" or "ChatGPT plan" (task 1058).
     fn spend_member_value(&self, a: &Agent) -> String {
         if a.harness != harness::Kind::OpenAi {
-            // Claude Code's own dollars: on a key the bill, on a subscription an estimate
-            let api = if claude_on_api_key(a) { " API" } else { "" };
+            // Claude Code's own dollars, sessions before included: their
+            // route is not kept, so the key shows as the route now
+            let api = if claude_on_api_key(a) { " · on API key" } else { "" };
             return format!("${:.2}{api}", a.cost());
         }
         let total = self.hub.api_spend.member(&a.name);
