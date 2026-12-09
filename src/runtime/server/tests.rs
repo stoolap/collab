@@ -758,27 +758,389 @@ fn a_done_of_a_task_the_clear_dropped_says_why() {
 }
 
 #[test]
-fn a_check_past_its_limit_is_killed_with_what_it_started() {
+fn check_timeout_is_a_positive_number_of_seconds() {
     let tmp = tempfile::tempdir().unwrap();
-    let dir = tmp.path().join("c");
-    std::fs::create_dir(&dir).unwrap();
-    let target = tmp.path().join("t");
-    let (status, text) = run_limited(&dir, "echo ok; echo err >&2; exit 2", &target, Duration::from_secs(5), None).unwrap();
-    assert_eq!((status.and_then(|s| s.code()), text.as_str()), (Some(2), "ok\nerr\n"));
-    // a hung test and what it left running in the background
-    let start = std::time::Instant::now();
-    let (status, text) = run_limited(&dir, "echo started; sleep 30 & sleep 30", &target, Duration::from_secs(1), None).unwrap();
-    assert!(status.is_none() && text == "started\n" && start.elapsed() < Duration::from_secs(5), "{status:?} {text:?}");
-    // collab stopping ends it before its limit
-    let start = std::time::Instant::now();
-    let (d, t) = (dir.clone(), target.clone());
-    let running = thread::spawn(move || run_limited(&d, "sleep 30 & sleep 30", &t, Duration::from_secs(60), None).unwrap());
-    while CHECK_GROUP.lock().unwrap().is_none() {
-        thread::sleep(Duration::from_millis(10));
+    assert_eq!(check_limit(tmp.path()).as_secs(), 600);
+    let f = tmp.path().join("check-timeout");
+    for (value, want) in [("0", 600), ("-5", 600), ("2m", 600), (" 42\r\n", 42)] {
+        std::fs::write(&f, value).unwrap();
+        assert_eq!(check_limit(tmp.path()).as_secs(), want, "{value}");
     }
-    stop_check();
-    let (status, _) = running.join().unwrap();
-    assert!(status.is_some_and(|s| !s.success()) && start.elapsed() < Duration::from_secs(5), "{status:?}");
-    // its log is gone
-    assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+}
+
+#[cfg(unix)]
+mod check_queue {
+    use super::*;
+    use std::time::Instant;
+
+    struct Fixture {
+        _tmp: tempfile::TempDir,
+        paths: Paths,
+        hub: Arc<Hub>,
+        posts: mpsc::Receiver<hub::Posted>,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            assert!(git(root, &["init", "-qb", "main"]).is_some());
+            let paths = Paths::new(root.to_owned(), root.join("sock"));
+            paths.make_data().unwrap();
+            let db = Database::open(&paths.dsn).unwrap();
+            store::init_schema(&db).unwrap();
+            let hub = Arc::new(Hub::new(Session::new(db).unwrap()).unwrap());
+            hub.set_person("person");
+            let (tx, posts) = mpsc::channel();
+            hub.set_listener(tx);
+            let f = Self { _tmp: tmp, paths, hub, posts };
+            f.commit();
+            f
+        }
+
+        fn commit(&self) -> String {
+            let root = &self.paths.root;
+            assert!(git(root, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "--no-gpg-sign", "-qm", "test", "--allow-empty"]).is_some());
+            git(root, &["rev-parse", "HEAD"]).unwrap()
+        }
+
+        fn prepare(&self, id: i64, owner: &str) {
+            self.hub
+                .write(|s| {
+                    let mut title = String::new();
+                    s.add_task(id, "check test", owner, None, None)?;
+                    s.claim(id, owner, &mut title)?;
+                    s.done_as(id, owner, None, Some("person"), false, &mut title)?;
+                    Ok::<_, stoolap::Error>(())
+                })
+                .unwrap();
+        }
+
+        fn queue(&self, id: i64, owner: &str, head: &str, cmd: &str) {
+            self.hub.set_done_at(id, head).unwrap();
+            run_check(
+                self.hub.clone(),
+                self.paths.root.clone().into(),
+                self.paths.data.clone().into(),
+                id,
+                head.into(),
+                Some(cmd.into()),
+                owner.into(),
+                Some("person".into()),
+                false,
+            );
+        }
+
+        fn status(&self, id: i64) -> String {
+            self.hub.write(|s| s.task(id)).unwrap().unwrap().0
+        }
+
+        fn result(&self) -> hub::Posted {
+            let until = Instant::now() + Duration::from_secs(8);
+            loop {
+                let post = self.posts.recv_timeout(until.saturating_duration_since(Instant::now())).expect("missing check result");
+                if matches!(post.kind.as_str(), "check" | "review") {
+                    return post;
+                }
+            }
+        }
+
+        fn started(&self, id: i64, head: &str) {
+            let marker = self.paths.data.join("checks").join(format!("{id}-{}", &head[..7])).join("started");
+            wait_until(|| marker.exists());
+        }
+    }
+
+    fn wait_until(probe: impl Fn() -> bool) {
+        let start = Instant::now();
+        while !probe() {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn process_gone(pid: &str) -> bool {
+        assert!(pid.parse::<u32>().is_ok(), "{pid}");
+        let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap();
+        let state = String::from_utf8_lossy(&out.stdout);
+        state.trim().is_empty() || state.trim().starts_with('Z')
+    }
+
+    #[test]
+    fn timeout_kills_the_group_reports_the_tail_and_releases_the_queue() {
+        let f = Fixture::new();
+        let head = f.commit();
+        std::fs::write(f.paths.data.join("check-timeout"), "1").unwrap();
+        f.prepare(1, "ann");
+        f.prepare(2, "bob");
+        f.queue(1, "ann", &head, "echo discard-me; for n in $(seq 1 20); do echo line-$n; done; sleep 30 & echo child=$!; echo shell=$$ >&2; wait");
+        f.queue(2, "bob", &head, "echo next");
+        let timed_out = f.result();
+        assert!(timed_out.body.contains("timed out (limit: 1 s)") && timed_out.body.contains("check-timeout"), "{}", timed_out.body);
+        assert!(timed_out.body.lines().any(|l| l == "line-20") && !timed_out.body.lines().any(|l| l == "discard-me"), "{}", timed_out.body);
+        for prefix in ["child=", "shell="] {
+            let pid = timed_out.body.lines().find_map(|l| l.strip_prefix(prefix)).unwrap();
+            wait_until(|| process_gone(pid));
+        }
+        assert!(f.result().body.contains("task 2's check passed"));
+        assert_eq!(f.status(1), "claimed");
+        assert_eq!(f.status(2), "review");
+    }
+
+    #[test]
+    fn acceptance_commands_share_the_projects_deadline() {
+        let f = Fixture::new();
+        let head = f.commit();
+        std::fs::write(f.paths.data.join("check-timeout"), "1").unwrap();
+        f.prepare(1, "ann");
+        f.hub.write(|s| s.add_accept(1, "$ echo accept-started; sleep 0.7")).unwrap();
+        f.queue(1, "ann", &head, "sleep 0.7");
+        let post = f.result();
+        assert!(post.body.contains("timed out") && post.body.lines().any(|l| l == "accept-started"), "{}", post.body);
+    }
+
+    #[test]
+    fn a_timeout_leaves_no_child_from_a_successful_earlier_command() {
+        let f = Fixture::new();
+        let head = f.commit();
+        std::fs::write(f.paths.data.join("check-timeout"), "1").unwrap();
+        f.prepare(1, "ann");
+        f.hub.write(|s| s.add_accept(1, "$ cat pid; sleep 60")).unwrap();
+        f.queue(1, "ann", &head, "sleep 60 & echo child=$! > pid");
+        let post = f.result();
+        assert!(post.body.contains("timed out"), "{}", post.body);
+        let pid = post.body.lines().find_map(|l| l.strip_prefix("child=")).unwrap();
+        wait_until(|| process_gone(pid));
+    }
+
+    #[test]
+    fn a_carried_checks_git_reads_do_not_block_a_different_done() {
+        const SHIM_DIR: &str = "COLLAB_TEST_CARRIED_READY_SHIM";
+        let Some(shim_dir) = std::env::var_os(SHIM_DIR) else {
+            // Change PATH only for the fresh test process. The parallel
+            // suite must never see this project's fake Git.
+            use std::os::unix::fs::PermissionsExt;
+            let tmp = tempfile::tempdir().unwrap();
+            let shim = tmp.path().join("git");
+            std::fs::write(
+                &shim,
+                "#!/bin/sh\nif [ \"$3:$6\" = 'rev-parse:collab/ann' ]; then echo $$ > \"$COLLAB_TEST_CARRIED_READY_SHIM/reading\"; exec sleep 60; fi\nexec \"$COLLAB_TEST_REAL_GIT\" \"$@\"\n",
+            )
+            .unwrap();
+            std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let path = std::env::var_os("PATH").unwrap();
+            let git = std::env::split_paths(&path).map(|d| d.join("git")).find(|p| p.is_file()).unwrap();
+            let path = std::env::join_paths(std::iter::once(tmp.path().to_owned()).chain(std::env::split_paths(&path))).unwrap();
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "runtime::server::tests::check_queue::a_carried_checks_git_reads_do_not_block_a_different_done", "--nocapture"])
+                .env("PATH", path)
+                .env(SHIM_DIR, tmp.path())
+                .env("COLLAB_TEST_REAL_GIT", git)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        };
+        let marker = std::path::PathBuf::from(shim_dir).join("reading");
+        let f = Fixture::new();
+        let head = f.commit();
+        f.prepare(50, "ann");
+        assert!(f.hub.write(|s| s.review(50, true, "approved")).unwrap());
+        f.hub.set_done_at(50, &head).unwrap();
+        run_check(f.hub.clone(), f.paths.root.clone().into(), f.paths.data.clone().into(), 50, head.clone(), Some("true".into()), "ann".into(), None, true);
+        wait_until(|| std::fs::read_to_string(&marker).is_ok_and(|pid| !pid.trim().is_empty()));
+        let pid = std::fs::read_to_string(marker).unwrap();
+
+        assert!(git(&f.paths.root, &["branch", "collab/bob", &head]).is_some());
+        std::fs::write(f.paths.data.join("check"), "true").unwrap();
+        let mut bob = Local::join(f.hub.clone(), &f.paths, "bob").unwrap();
+        let go = AtomicBool::new(false);
+        let task = RawValue::from_string(r#"{"title":"independent check","claim":true}"#.into()).unwrap();
+        let (out, err) = bob.call("task", Some(&task), "b1", &go);
+        assert!(!err, "{out}");
+        let done = RawValue::from_string(r#"{"id":1,"note":"independent delivery"}"#.into()).unwrap();
+        let (out, err) = bob.call("done", Some(&done), "b2", &go);
+        assert!(!err, "{out}");
+        let post = f.result();
+        assert!(post.body.contains("task 1's check passed"), "{}", post.body);
+        assert!(!process_gone(pid.trim()));
+
+        f.hub.stop_checks(&["ann".into()]);
+        let stopped = f.result();
+        assert!(stopped.body.contains("task 50") && stopped.body.contains("stopped"), "{}", stopped.body);
+        wait_until(|| process_gone(pid.trim()));
+        assert_eq!(f.status(50), "claimed");
+        assert!(f.hub.ready_at("ann").is_none());
+    }
+
+    #[test]
+    fn a_carried_pass_waits_for_another_check_of_the_same_commit() {
+        let f = Fixture::new();
+        let root = &f.paths.root;
+        let base = git(root, &["rev-parse", "HEAD"]).unwrap();
+        let head = f.commit();
+        assert!(git(root, &["branch", "collab/ann", &head]).is_some());
+        assert!(git(root, &["reset", "--hard", &base]).is_some());
+        std::fs::write(f.paths.data.join("check-timeout"), "8").unwrap();
+        let target = f.paths.data.join("check-target");
+        std::fs::create_dir_all(&target).unwrap();
+        for id in 1..=2 {
+            f.prepare(id, "ann");
+            assert!(f.hub.write(|s| s.review(id, true, "approved")).unwrap());
+            f.hub.set_done_at(id, &head).unwrap();
+        }
+        f.hub.write(|s| s.add_accept(2, "$ touch started; until test -f \"$CARGO_TARGET_DIR/second\"; do sleep 0.02; done")).unwrap();
+        let carry = |id, cmd| {
+            run_check(f.hub.clone(), root.clone().into(), f.paths.data.clone().into(), id, head.clone(), cmd, "ann".into(), None, true);
+        };
+        carry(1, Some("touch started; until test -f \"$CARGO_TARGET_DIR/first\"; do sleep 0.02; done".into()));
+        f.started(1, &head);
+        carry(2, None);
+        std::fs::write(target.join("first"), "").unwrap();
+        f.started(2, &head);
+        let first = f.result();
+        let mut out = String::new();
+        let manual = Conn::ready_for(&f.hub, root, "ann", &mut out, &mut String::new()).unwrap();
+        let early = f.hub.ready_at("ann");
+        std::fs::write(target.join("second"), "").unwrap();
+
+        assert!(first.body.contains("task 1's check passed") && first.body.contains("can call ready"), "{}", first.body);
+        assert!(early.is_none());
+        assert!(!manual && out.contains("task 2's check still runs"), "{out}");
+        let second = f.result();
+        assert!(second.body.contains("task 2's check passed") && second.body.contains("merges @ann's branch now"), "{}", second.body);
+        assert_eq!(f.hub.ready_at("ann").as_deref(), Some(head.as_str()));
+    }
+
+    #[test]
+    fn an_external_signal_gets_one_retry_but_an_exit_code_does_not() {
+        let f = Fixture::new();
+        let head = f.commit();
+        for id in 1..=3 {
+            f.prepare(id, "ann");
+        }
+        f.queue(
+            1,
+            "ann",
+            &head,
+            "mkdir -p \"$CARGO_TARGET_DIR\"; mark=\"$CARGO_TARGET_DIR/retry\"; if ! test -f \"$mark\"; then touch \"$mark\"; kill -9 $$; fi",
+        );
+        let retry = f.result();
+        assert!(retry.body.contains("Retrying once") && retry.body.contains("signal 9 from outside collab after"), "{}", retry.body);
+        assert!(f.result().body.contains("task 1's check passed"));
+
+        f.queue(2, "ann", &head, "kill -TERM $$");
+        assert!(f.result().body.contains("Retrying once"));
+        let back = f.result();
+        assert!(back.body.contains("sent back task 2") && back.body.contains("signal 15 from outside collab after"), "{}", back.body);
+        assert_eq!(f.status(2), "claimed");
+
+        f.queue(3, "ann", &head, "exit 137");
+        let back = f.result();
+        assert!(back.body.contains("sent back task 3") && back.body.contains("exit status: 137"), "{}", back.body);
+    }
+
+    #[test]
+    fn a_new_done_stops_the_old_check_and_publishes_only_the_new_result() {
+        let f = Fixture::new();
+        let root = &f.paths.root;
+        let old = f.commit();
+        assert!(git(root, &["branch", "collab/ann", &old]).is_some());
+        let mut ann = Local::join(f.hub.clone(), &f.paths, "ann").unwrap();
+        let go = AtomicBool::new(false);
+        let task = RawValue::from_string(r#"{"title":"check test","claim":true}"#.into()).unwrap();
+        let (out, err) = ann.call("task", Some(&task), "c1", &go);
+        assert!(!err, "{out}");
+        let done = RawValue::from_string(r#"{"id":1,"note":"ready"}"#.into()).unwrap();
+        let check = f.paths.data.join("check");
+        std::fs::write(&check, "touch started; sleep 60; exit 1").unwrap();
+        let (out, err) = ann.call("done", Some(&done), "c2", &go);
+        assert!(!err, "{out}");
+        f.started(1, &old);
+        let new = f.commit();
+        assert!(git(root, &["branch", "-f", "collab/ann", &new]).is_some());
+        std::fs::write(&check, "echo new-check").unwrap();
+        let (out, err) = ann.call("done", Some(&done), "c3", &go);
+        assert!(!err, "{out}");
+        let post = f.result();
+        assert!(post.body.contains("task 1's check passed"), "{}", post.body);
+        assert_eq!(post.about.sha.as_deref(), Some(new.as_str()));
+        assert_eq!(f.status(1), "review");
+    }
+
+    #[test]
+    fn stop_cancels_checks_before_and_during_execution() {
+        let f = Fixture::new();
+        let head = f.commit();
+        f.prepare(1, "ann");
+        f.prepare(2, "bob");
+        f.queue(1, "ann", &head, "touch started; sleep 60");
+        f.started(1, &head);
+        f.queue(2, "bob", &head, "echo must-not-run; exit 1");
+        f.hub.stop_checks(&["bob".into()]);
+        let queued = f.result();
+        assert!(queued.body.contains("task 2") && queued.body.contains("stopped") && !queued.body.contains("must-not-run"), "{}", queued.body);
+        assert!(f.hub.checking(1));
+        f.hub.stop_checks(&["all".into()]);
+        let running = f.result();
+        assert!(running.body.contains("task 1") && running.body.contains("stopped"), "{}", running.body);
+        assert_eq!(f.status(1), "claimed");
+        assert_eq!(f.status(2), "claimed");
+    }
+
+    #[test]
+    fn stop_interrupts_git_before_the_check_command_starts() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let f = Fixture::new();
+        let head = f.commit();
+        let hook = f.paths.root.join(".git/hooks/post-checkout");
+        assert!(git(&f.paths.root, &["config", "core.hooksPath", hook.parent().unwrap().to_str().unwrap()]).is_some());
+        std::fs::write(&hook, "#!/bin/sh\ntouch started\nsleep 60\n").unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o700)).unwrap();
+        f.prepare(1, "ann");
+        f.queue(1, "ann", &head, "echo must-not-run; exit 1");
+        f.started(1, &head);
+        f.hub.stop_checks(&["ann".into()]);
+        let post = f.result();
+        assert!(post.body.contains("stopped") && !post.body.contains("must-not-run"), "{}", post.body);
+        assert_eq!(f.status(1), "claimed");
+    }
+
+    #[test]
+    fn shutdown_leaves_an_interrupted_check_for_resume() {
+        let f = Fixture::new();
+        let head = f.commit();
+        f.prepare(1, "ann");
+        f.queue(1, "ann", &head, "touch started; sleep 60");
+        f.started(1, &head);
+        f.hub.stop_work();
+        f.hub.drain_work();
+        assert_eq!(f.status(1), "review");
+        std::fs::write(f.paths.data.join("check"), "echo resumed").unwrap();
+        let hub = Arc::new(Hub::new(Session::new(Database::open(&f.paths.dsn).unwrap()).unwrap()).unwrap());
+        let (tx, posts) = mpsc::channel();
+        hub.set_listener(tx);
+        resume_checks(&hub, &f.paths.root.clone().into(), &f.paths.data.clone().into());
+        let post = posts.recv_timeout(Duration::from_secs(8)).unwrap();
+        assert!(post.body.contains("task 1's check passed"), "{}", post.body);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_timed_out_check_kills_its_windows_job() {
+    let mut cmd = std::process::Command::new("powershell.exe");
+    cmd.args([
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "$p = Start-Process ping.exe '-n 60 127.0.0.1' -PassThru -WindowStyle Hidden; Write-Output $p.Id; Wait-Process -Id $p.Id",
+    ]);
+    let (end, text) = run_limited(&mut cmd, Duration::from_secs(5), &|| false).unwrap();
+    assert!(matches!(end, End::Late), "{end:?}: {text}");
+    let pid: u32 = text.trim().parse().expect("the job's child did not start");
+    let mut probe = std::process::Command::new("powershell.exe");
+    let probe = probe.args(["-NoProfile", "-NonInteractive", "-Command", &format!("if (Get-Process -Id {pid} -ErrorAction SilentlyContinue) {{ exit 1 }}")]);
+    assert!(probe.status().unwrap().success(), "the job's child {pid} is alive");
 }

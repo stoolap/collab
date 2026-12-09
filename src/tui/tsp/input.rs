@@ -31,7 +31,7 @@ impl App {
                     names.push("all".into());
                 }
                 super::super::for_each_mention(text, |n| names.push(n.to_owned()));
-                self.interrupt(&names);
+                self.stop_named(&names);
             }
             return fx;
         }
@@ -169,7 +169,7 @@ impl App {
             Msg::ClosePanel => {
                 self.panel = None;
             }
-            Msg::StopAll => self.interrupt(&["all".to_owned()]),
+            Msg::StopAll => self.stop_named(&["all".to_owned()]),
             Msg::Submit => self.key(KeyEvent::from(KeyCode::Enter)),
             Msg::ShowAll => self.filter = Filter::All,
             // a click takes the item, as Tab takes the picked one

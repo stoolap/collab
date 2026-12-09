@@ -484,6 +484,19 @@ impl Conn {
                 // the group for one; a check's pass alone approves nothing
                 // then
                 let person = self.hub.person();
+                // Fix the commit before accepting the done. A check on a
+                // no-commit delivery runs on the main checkout's commit.
+                let head = if claim || none { None } else { git(&self.root, &["rev-parse", "--verify", "--quiet", &branch]) };
+                let check_at = if none && check.is_some() { git(&self.root, &["rev-parse", "--verify", "--quiet", "HEAD"]) } else { head.clone() };
+                let check_result = if claim {
+                    None
+                } else {
+                    let Some(guard) = self.hub.lock_check_result(|| stop.is_some_and(|s| s.load(Ordering::Acquire))) else {
+                        b.text.push_str("Done was stopped before it was accepted. Call done again.");
+                        return Ok(Some(false));
+                    };
+                    Some(guard)
+                };
                 let refused = self
                     .hub
                     .write(|s| match claim {
@@ -498,15 +511,23 @@ impl Conn {
                         }
                     })
                     .map_err(db)?;
+                let pending = if !claim && refused.is_none() {
+                    match (check_at, check) {
+                        (Some(c), Some(cmd)) => Some((PendingCheck::new(self.hub.clone(), a.id, c, self.name.clone()), cmd)),
+                        _ => {
+                            self.hub.forget_check(a.id);
+                            None
+                        }
+                    }
+                } else {
+                    None
+                };
+                drop(check_result);
                 match refused {
                     None => {
                         // the title was in the task and claim notices; done gives the note
                         let title = std::mem::take(&mut b.scratch);
                         let verb = if claim { "claimed" } else { "finished" };
-                        // what the review approves is the branch as it is now
-                        let head = if claim || none { None } else { git(&self.root, &["rev-parse", "--verify", "--quiet", &branch]) };
-                        // with no commit, the task's own checks run on the main branch
-                        let check_at = if none { git(&self.root, &["rev-parse", "--verify", "--quiet", "HEAD"]) } else { head.clone() };
                         let _ = write!(b.scratch, "@{} {verb} task {}", self.name, a.id);
                         if claim {
                             let _ = write!(b.scratch, ": {title}");
@@ -523,7 +544,7 @@ impl Conn {
                             let _ = write!(b.scratch, " ({n})");
                         }
                         // with a check, its pass wakes the reviewer, once
-                        let checked = check.is_some() && check_at.is_some() && !carry;
+                        let checked = pending.is_some() && !carry;
                         let step = match (claim, checked || carry, &reviewer) {
                             (true, ..) => None,
                             (false, true, _) => Some("done.check"),
@@ -587,20 +608,17 @@ impl Conn {
                                     self.hub.set_change(a.id, r, diff, format!("git {}", args.join(" ")), !checked);
                                 }
                             }
-                            if reviewer.is_none() && !carry && check.is_none() {
+                            if reviewer.is_none() && !carry && pending.is_none() {
                                 self.hub.set_approved(&self.name, &c).map_err(db)?;
-                            }
-                            if let Some(cmd) = check {
-                                run_check(self.hub.clone(), self.root.clone(), self.data.clone(), a.id, c, cmd, self.name.clone(), reviewer.clone(), carry);
                             }
                         } else if none {
                             // done_as kept it with no done commit, as its review opened
                             self.hub.forget_done_at(a.id);
                             // an earlier done's diff is not this one's
                             self.hub.forget_change(a.id);
-                            if let (Some(c), Some(cmd)) = (check_at, check) {
-                                run_check(self.hub.clone(), self.root.clone(), self.data.clone(), a.id, c, cmd, self.name.clone(), reviewer.clone(), false);
-                            }
+                        }
+                        if let Some((pending, cmd)) = pending {
+                            pending.start(self.root.clone(), self.data.clone(), cmd, reviewer.clone(), carry);
                         }
                         // with no reviewer it is done now: it left the board
                         if !claim && reviewer.is_none() {
@@ -902,7 +920,7 @@ impl Conn {
             return Ok(false);
         }
         // a member alone, or a carried approval, is approved by its check's pass
-        if let Some((id, _)) = hub.checks().into_iter().find(|(id, _)| hub.done_at(*id).as_deref() == Some(commit.as_str())) {
+        if let Some(id) = hub.checking_commit(&commit) {
             let _ = write!(out, "task {id}'s check still runs: ready once it passes");
             return Ok(false);
         }
@@ -963,10 +981,7 @@ impl Conn {
             return Ok(false);
         }
         let head = git(&["log", "-1", "--format=%h %s", &commit]).unwrap_or_default();
-        hub.set_ready(name, &commit);
-        notice.clear();
-        let _ = write!(notice, "@{name} marked {branch} ready to merge into {base}: {count} commit(s), at {head}");
-        hub.notice_to("ready", notice, None, About { sha: Some(commit.clone()), ..About::of(name, None, None) })?;
+        Conn::mark_ready(hub, name, &commit, &base, &count, &head, notice)?;
         let _ = write!(
             out,
             "marked {branch} ready at {}; collab merges that commit into {base} now. Commit again and you call ready again.",
@@ -976,6 +991,14 @@ impl Conn {
             let _ = write!(out, " The {n} commit(s) after it were not approved yet and stay on {branch}.");
         }
         Ok(true)
+    }
+
+    pub(super) fn mark_ready(hub: &Hub, name: &str, commit: &str, base: &str, count: &str, head: &str, notice: &mut String) -> stoolap::Result<()> {
+        hub.set_ready(name, commit);
+        notice.clear();
+        let _ = write!(notice, "@{name} marked collab/{name} ready to merge into {base}: {count} commit(s), at {head}");
+        hub.notice_to("ready", notice, None, About { sha: Some(commit.to_owned()), ..About::of(name, None, None) })?;
+        Ok(())
     }
 
     /// Writes what is new for this member to `out` and marks it read.

@@ -240,7 +240,7 @@ impl App {
                 if named.is_empty() {
                     return self.info("/stop @name or /stop @all".into());
                 }
-                self.interrupt(&named);
+                self.stop_named(&named);
             }
             "/compact" => {
                 let mut named = Vec::new();
@@ -551,6 +551,11 @@ impl App {
     /// Whether the person's post `id` reached no member yet.
     pub(super) fn cancellable(&self, id: i64) -> bool {
         !self.reached.contains(&id) && self.agents.iter().all(|a| self.hub.seen(&a.name) < id)
+    }
+
+    pub(super) fn stop_named(&mut self, named: &[String]) {
+        self.hub.stop_checks(named);
+        self.interrupt(named);
     }
 
     pub(super) fn interrupt(&mut self, named: &[String]) {

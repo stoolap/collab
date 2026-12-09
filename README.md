@@ -287,6 +287,7 @@ data directory change the group:
 
 - `check`: one shell line that runs on each `done`, for example
   `cargo fmt --check && cargo test -q`.
+- `check-timeout`: the total time in seconds for the project's check and all `$ command` lines of one `done` (default: 600).
 - `env/<name>`: `KEY=VALUE` lines for one member's environment, from its
   next start.
 - `roles`: the members' roles, as `/role` sets them.

@@ -23,7 +23,7 @@ use std::collections::VecDeque;
 use std::fmt::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::{Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 pub use crate::store::About;
@@ -41,6 +41,19 @@ pub struct Hub {
     /// Admission for work that can run after the screen stops.
     work: Mutex<WorkState>,
     drained: Condvar,
+    /// Holds the project's shared check target directory for one worker.
+    pub(crate) check_worker: Mutex<()>,
+    /// Orders acceptance of a new done against publication of a check result.
+    check_result: Mutex<()>,
+}
+
+pub(crate) struct Check {
+    pub(crate) id: i64,
+    pub(crate) commit: String,
+    pub(crate) owner: String,
+    at: Instant,
+    pub(crate) ready: AtomicBool,
+    pub(crate) cancelled: AtomicBool,
 }
 
 #[derive(Default)]
@@ -97,7 +110,7 @@ struct State {
     done_at: Vec<(i64, String)>,
     /// The tasks whose check runs, the commit it checks and since when. Not
     /// stored: a restart forgets them, so no task waits on a check that is gone.
-    checking: Vec<(i64, String, std::time::Instant)>,
+    checking: Vec<Arc<Check>>,
     /// The change each task in review shows its reviewer (task, reviewer,
     /// the diff, the git command that shows it, due): due once collab wakes
     /// the reviewer, then its next read carries it, once. Not stored, as
@@ -232,6 +245,17 @@ pub const NONE: &str = "None of these";
 /// A read's board when it is as the reader's last read gave it.
 pub const BOARD_UNCHANGED: &str = "(unchanged since your last read)\n";
 
+impl State {
+    fn forget_check(&mut self, id: i64) {
+        self.checking.retain(|c| {
+            if c.id == id {
+                c.cancelled.store(true, Ordering::Release);
+            }
+            c.id != id
+        });
+    }
+}
+
 impl Hub {
     pub fn new(session: Session) -> stoolap::Result<Hub> {
         let (msg, task, poll) = session.last_ids()?;
@@ -271,6 +295,8 @@ impl Hub {
             stopping: AtomicBool::new(false),
             work: Mutex::new(WorkState::default()),
             drained: Condvar::new(),
+            check_worker: Mutex::new(()),
+            check_result: Mutex::new(()),
         })
     }
 
@@ -936,7 +962,7 @@ impl Hub {
     pub fn rename_held(&self, name: &str) -> stoolap::Result<Option<String>> {
         // a change waiting for its review goes with it (rename_member)
         let st = self.lock();
-        let checking: Vec<i64> = st.checking.iter().map(|c| c.0).collect();
+        let checking: Vec<i64> = st.checking.iter().map(|c| c.id).collect();
         st.session.rename_held(name, &checking)
     }
 
@@ -947,7 +973,7 @@ impl Hub {
         if st.agents.iter().any(|s| s.name == new) {
             return Err(stoolap::Error::internal(format!("@{new} is a member here")));
         }
-        let checking: Vec<i64> = st.checking.iter().map(|c| c.0).collect();
+        let checking: Vec<i64> = st.checking.iter().map(|c| c.id).collect();
         if let Some(why) = st.session.rename_held(old, &checking)? {
             return Err(stoolap::Error::internal(why));
         }
@@ -1112,36 +1138,80 @@ impl Hub {
         self.lock().done_at.iter().find(|(t, _)| *t == id).map(|(_, c)| c.clone())
     }
 
-    /// Task `id`'s check of `commit` starts; one of an earlier commit is
-    /// then stale.
+    #[cfg(test)]
     pub fn check_start(&self, id: i64, commit: &str) {
-        let mut st = self.lock();
-        st.checking.retain(|(t, ..)| *t != id);
-        st.checking.push((id, commit.to_owned(), std::time::Instant::now()));
+        self.queue_check(id, commit.to_owned(), String::new());
     }
 
-    /// Task `id`'s check of `commit` ended: false when it is stale, a later
-    /// done having started another.
-    pub fn check_end(&self, id: i64, commit: &str) -> bool {
+    /// A new check replaces an earlier check of the same task.
+    pub(crate) fn queue_check(&self, id: i64, commit: String, owner: String) -> Arc<Check> {
         let mut st = self.lock();
-        let at = st.checking.iter().position(|(t, c, _)| *t == id && c == commit);
+        st.forget_check(id);
+        let check = Arc::new(Check { id, commit, owner, at: Instant::now(), ready: AtomicBool::new(false), cancelled: AtomicBool::new(false) });
+        st.checking.push(check.clone());
+        check
+    }
+
+    pub(crate) fn first_check(&self, check: &Arc<Check>) -> bool {
+        self.lock().checking.iter().find(|c| c.ready.load(Ordering::Acquire)).is_some_and(|first| Arc::ptr_eq(first, check))
+    }
+
+    pub(crate) fn lock_check_result(&self, stop: impl Fn() -> bool) -> Option<MutexGuard<'_, ()>> {
+        while !self.is_stopping() && !stop() {
+            match self.check_result.try_lock() {
+                Ok(guard) => return Some(guard),
+                Err(std::sync::TryLockError::Poisoned(e)) => return Some(e.into_inner()),
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    if !self.work_delay(Duration::from_millis(20)) {
+                        return None;
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    pub(crate) fn finish_check(&self, check: &Arc<Check>) -> bool {
+        let mut st = self.lock();
+        let at = st.checking.iter().position(|c| Arc::ptr_eq(c, check));
         at.map(|i| st.checking.remove(i)).is_some()
     }
 
-    /// Task `id` was dropped: a check of it still running ends as a stale
-    /// one, waking no one.
+    #[cfg(test)]
+    pub fn check_end(&self, id: i64, commit: &str) -> bool {
+        let mut st = self.lock();
+        let at = st.checking.iter().position(|c| c.id == id && c.commit == commit);
+        at.map(|i| st.checking.remove(i)).is_some()
+    }
+
+    /// Task `id` was dropped or redelivered. Stop its old check silently.
     pub fn forget_check(&self, id: i64) {
-        self.lock().checking.retain(|(t, ..)| *t != id);
+        self.lock().forget_check(id);
+    }
+
+    /// The person's /stop, not an internal interrupt of a member's turn.
+    pub(crate) fn stop_checks(&self, names: &[String]) {
+        let all = names.iter().any(|n| n == "all");
+        for c in &self.lock().checking {
+            if all || names.contains(&c.owner) {
+                c.cancelled.store(true, Ordering::Release);
+            }
+        }
     }
 
     /// Whether task `id`'s check still runs.
     pub fn checking(&self, id: i64) -> bool {
-        self.lock().checking.iter().any(|(t, ..)| *t == id)
+        self.lock().checking.iter().any(|c| c.id == id)
+    }
+
+    /// A running or queued check of the commit cannot be skipped by ready.
+    pub(crate) fn checking_commit(&self, commit: &str) -> Option<i64> {
+        self.lock().checking.iter().find(|c| c.commit == commit).map(|c| c.id)
     }
 
     /// The checks running now: each task and since when.
     pub fn checks(&self) -> Vec<(i64, std::time::Instant)> {
-        self.lock().checking.iter().map(|(t, _, at)| (*t, *at)).collect()
+        self.lock().checking.iter().map(|c| (c.id, c.at)).collect()
     }
 
     /// The commit of member `name`'s branch last approved, if any.

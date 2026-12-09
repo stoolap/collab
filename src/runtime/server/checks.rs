@@ -16,6 +16,9 @@
 //! one at a time in a worktree of their own.
 
 use super::*;
+use std::io::{Read, Seek, SeekFrom};
+use std::process::{Command, ExitStatus, Stdio};
+use std::time::Instant;
 
 /// The project's check: the shell line in `check` in its data, if any.
 fn check_command(data: &Path) -> Option<String> {
@@ -128,117 +131,175 @@ pub(super) fn run_check(
     reviewer: Option<String>,
     carry: bool,
 ) {
-    static ONE: Mutex<()> = Mutex::new(());
-    hub.check_start(id, &commit);
-    thread::spawn(move || {
-        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    PendingCheck::new(hub, id, commit, owner).start(root, data, project, reviewer, carry);
+}
+
+/// Reserves a place before the done notice. If delivery fails before the
+/// worker starts, the reservation must not block the check queue.
+pub(super) struct PendingCheck {
+    hub: Arc<Hub>,
+    check: Arc<hub::Check>,
+}
+
+impl Drop for PendingCheck {
+    fn drop(&mut self) {
+        self.hub.finish_check(&self.check);
+    }
+}
+
+impl PendingCheck {
+    pub(super) fn new(hub: Arc<Hub>, id: i64, commit: String, owner: String) -> Self {
+        let check = hub.queue_check(id, commit, owner);
+        Self { hub, check }
+    }
+
+    pub(super) fn start(self, root: Arc<Path>, data: Arc<Path>, project: Option<String>, reviewer: Option<String>, carry: bool) {
+        self.check.ready.store(true, Ordering::Release);
+        thread::spawn(move || self.run(&root, &data, project.as_deref(), reviewer, carry));
+    }
+
+    fn run(&self, root: &Path, data: &Path, project: Option<&str>, reviewer: Option<String>, carry: bool) {
+        let Self { hub, check } = self;
+        let hub::Check { id, owner, commit, .. } = check.as_ref();
+        let id = *id;
         let Some(_work) = hub.admit() else { return };
-        let short = &commit[..commit.len().min(7)];
-        let dir = data.join("checks").join(format!("{id}-{short}"));
-        let d = dir.to_string_lossy().into_owned();
-        let start = std::time::Instant::now();
-        // one a restart left in the way
-        let _ = git(&root, &["worktree", "remove", "--force", &d]);
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = git(&root, &["worktree", "prune"]);
-        // the task's own accept lines written "$ cmd" run after the
-        // project's check, in the same tree, until one fails
-        let accept = hub.write(|s| s.accept(id)).unwrap_or_default();
-        let mut cmds = project.iter().map(String::as_str).chain(accept.lines().filter_map(|l| l.strip_prefix("$ ")));
-        let mut cmd = cmds.next().unwrap_or_default();
-        let run = match git(&root, &["worktree", "add", "--detach", "--force", &d, &commit]) {
-            None => Err(format!("git worktree add {d} {short} failed")),
-            Some(_) => {
-                let mut run = run_limited(&dir, cmd, &data.join("check-target"), CHECK_LIMIT, Some(&hub));
-                for c in cmds {
-                    if !matches!(&run, Ok((Some(s), _)) if s.success()) {
-                        break;
-                    }
-                    cmd = c;
-                    run = run_limited(&dir, cmd, &data.join("check-target"), CHECK_LIMIT, Some(&hub));
+        let cancelled = || check.cancelled.load(Ordering::Acquire);
+        let stop = || cancelled() || hub.is_stopping();
+        // Wait in submission order, without pinning a stopped worker to the queue.
+        let mut one = loop {
+            if stop() {
+                break None;
+            }
+            if hub.first_check(check) {
+                match hub.check_worker.try_lock() {
+                    Ok(one) => break Some(one),
+                    Err(std::sync::TryLockError::Poisoned(e)) => break Some(e.into_inner()),
+                    Err(std::sync::TryLockError::WouldBlock) => {}
                 }
-                run.map_err(|e| format!("sh: {e}"))
+            }
+            if !hub.work_delay(Duration::from_millis(100)) {
+                return;
             }
         };
-        let _ = git(&root, &["worktree", "remove", "--force", &d]);
+        let short = &commit[..commit.len().min(7)];
+        let start = Instant::now();
+        let result = if one.is_some() && !stop() { check_work(hub, root, data, id, commit, project, &stop) } else { Ok(Outcome::Pass) };
+        let took = start.elapsed().as_secs();
+        let pr = if matches!(result, Ok(Outcome::Pass)) && reviewer.is_none() { hub.write(|s| s.pr(id)).unwrap_or(None) } else { None };
+        let ready = if matches!(result, Ok(Outcome::Pass)) && carry && pr.is_none() && !stop() {
+            // The check still accepts /stop and can be superseded, but no
+            // longer uses the workspace or blocks the next check.
+            check.ready.store(false, Ordering::Release);
+            drop(one.take());
+            carried_ready(root, owner, commit, &stop)
+        } else {
+            None
+        };
+        // Order publication against an accepted redelivery, including one
+        // that has no new check. Git's readiness reads are above this lock.
+        let Some(_result) = hub.lock_check_result(|| false) else { return };
         // collab stopping killed it: it runs again when collab starts
-        if hub.is_stopping() || !hub.check_end(id, &commit) {
+        if hub.is_stopping() || !hub.finish_check(check) {
             return;
         }
-        let took = start.elapsed().as_secs();
         let took = format!("{}m{:02}s", took / 60, took % 60);
-        // one that could not run is collab's, not the change's
-        let ran = run.is_ok();
-        let failed = match run {
-            Ok((Some(status), _)) if status.success() => None,
-            Ok((status, text)) => {
-                let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-                let tail = lines[lines.len().saturating_sub(CHECK_TAIL)..].join("\n");
-                let head = match status {
-                    Some(s) => format!("`{cmd}` failed ({s})"),
-                    None => format!("`{cmd}` ran past {} minutes and was stopped", CHECK_LIMIT.as_secs() / 60),
-                };
-                Some(format!("{head}\n```\n{tail}\n```"))
-            }
-            Err(why) => Some(why),
+        let (failed, note) = match result {
+            _ if cancelled() => (Some("Call done again to run the check.".into()), format!("its check was stopped at {short} by /stop")),
+            Ok(Outcome::Pass) => (None, String::new()),
+            Ok(Outcome::Failed(why)) => (Some(why), format!("its check failed at {short} in {took}")),
+            Ok(Outcome::Late(why)) => (Some(why), format!("its check timed out at {short} in {took}")),
+            Ok(Outcome::Signal(why)) => (Some(why), format!("its check was killed at {short} in {took}")),
+            Err(why) => (Some(why), format!("its check could not run at {short}, which is collab's, not the change's: call done again to run it")),
         };
         // its member is the task's owner
-        let about = |step: &str| About { sha: Some(commit.clone()), whom: reviewer.clone(), ..About::of(&owner, Some(id), Some(step)) };
-        // a PR merges on GitHub: the owner's branch keeps its approval
-        let pr = if failed.is_none() && reviewer.is_none() { hub.write(|s| s.pr(id)).unwrap_or(None) } else { None };
+        let about = |step: &str| About { sha: Some(commit.clone()), whom: reviewer.clone(), ..About::of(owner, Some(id), Some(step)) };
         // one done with no commit checked the main branch: no approval to keep
         let none = failed.is_none() && reviewer.is_none() && !carry && hub.write(|s| s.no_commit(id)).unwrap_or(false);
         let result = match failed {
             None if none => {
                 let text =
                     format!("✓ task {id}'s check passed at {short} in {took}: approved, as no member reviews it; it made no commit, so nothing of it merges");
-                hub.notice_to("check", &text, Some(&owner), about("check.alone"))
+                hub.notice_to("check", &text, Some(owner), about("check.alone"))
             }
-            None if reviewer.is_none() => pr.map_or_else(|| hub.set_approved(&owner, &commit), |_| Ok(())).and_then(|()| {
+            None if reviewer.is_none() => pr.map_or_else(|| hub.set_approved(owner, commit), |_| Ok(())).and_then(|()| {
                 let what = if carry { "its approval carries over the rebase" } else { "approved, as no member reviews it" };
-                // a carried approval of a branch that fast-forwards merges now
-                let merged = carry && pr.is_none() && Conn::ready_for(&hub, &root, &owner, &mut String::new(), &mut String::new())?;
+                let merged = if let Some((base, count, head)) = ready
+                    && hub.checking_commit(commit).is_none()
+                    && !carried_ready_blocked(hub, owner)?
+                {
+                    Conn::mark_ready(hub, owner, commit, &base, &count, &head, &mut String::new())?;
+                    true
+                } else {
+                    false
+                };
                 let next = match pr {
                     Some(n) => format!("PR #{n} merges on GitHub"),
                     None if merged => format!("collab merges @{owner}'s branch now"),
                     None => format!("@{owner} can call ready"),
                 };
                 let text = format!("✓ task {id}'s check passed at {short} in {took}: {what}, {next}");
-                hub.notice_to("check", &text, Some(&owner), about(if carry { "check.carry" } else { "check.alone" }))
+                hub.notice_to("check", &text, Some(owner), about(if carry { "check.carry" } else { "check.alone" }))
             }),
             // the reviewer's one wake: its done note is in the done notice
             None => {
                 // its read, which the wake carries, has the change
                 hub.change_due(id);
-                let to = reviewer.as_deref().map_or(String::new(), |r| format!(": {}", reviews(&hub, r, id)));
+                let to = reviewer.as_deref().map_or(String::new(), |r| format!(": {}", reviews(hub, r, id)));
                 hub.notice_to("check", &format!("✓ task {id}'s check passed at {short} in {took}{to}"), reviewer.as_deref(), about("check.pass"))
             }
             Some(why) => {
                 // sent back as a review would, so the reviewer is done with it
                 let mut out = String::new();
-                let note = match ran {
-                    true => format!("its check failed at {short} in {took}"),
-                    false => format!("its check could not run at {short}, which is collab's, not the change's: call done again to run it"),
-                };
                 // a rebase's: the task is done, so no review sends it back;
                 // held by its owner again, ready refuses it
-                if carry {
-                    let text = format!("✗ task {id}: {note}, on collab's rebase of collab/{owner}, so it is not merged: fix it and call done again: {why}");
-                    if let Err(e) = rebase_failed(&hub, id, &owner, &text, about) {
+                if reviewer.is_none() {
+                    let text = if carry {
+                        format!("✗ task {id}: {note}, on collab's rebase of collab/{owner}, so it is not merged: fix it and call done again: {why}")
+                    } else {
+                        format!("✗ task {id}: {note}, so it is not approved: {why}")
+                    };
+                    if let Err(e) = rebase_failed(hub, id, owner, &text, about) {
                         crate::log!("collab: task {id}'s check: {e}");
                     }
                     return;
                 }
-                match review(&hub, &root, &data, SYSTEM, id, false, &note, &[why.as_str()], &[], &[], &mut out) {
+                match review(hub, root, data, SYSTEM, id, false, &note, &[why.as_str()], &[], &[], &mut out) {
                     Ok(true) => Ok(0),
-                    _ => hub.notice_to("check", &format!("✗ task {id}: {note}, so it is not approved: {why}"), Some(&owner), about("check.fail")),
+                    _ => hub.notice_to("check", &format!("✗ task {id}: {note}, so it is not approved: {why}"), Some(owner), about("check.fail")),
                 }
             }
         };
         if let Err(e) = result {
             crate::log!("collab: task {id}'s check: {e}");
         }
-    });
+    }
+}
+
+/// Auto-ready only the checked tip. If the branch moved, manual ready can
+/// still apply its more general rules for an approved prefix.
+fn carried_ready(root: &Path, owner: &str, commit: &str, stop: &dyn Fn() -> bool) -> Option<(String, String, String)> {
+    let start = Instant::now();
+    let git = |args: &[&str]| {
+        let mut cmd = Command::new("git");
+        cmd.arg("-C").arg(root).args(args).env("GIT_TERMINAL_PROMPT", "0");
+        let (end, out) = run_limited(&mut cmd, WORKTREE_LIMIT.saturating_sub(start.elapsed()), stop).ok()?;
+        matches!(end, End::Exit(s) if s.success()).then_some(out)
+    };
+    let branch = format!("collab/{owner}");
+    if git(&["rev-parse", "--verify", "--quiet", &branch])?.trim() != commit {
+        return None;
+    }
+    git(&["merge-base", "--is-ancestor", "HEAD", commit])?;
+    let base = git(&["rev-parse", "--abbrev-ref", "HEAD"]).filter(|b| !b.is_empty() && b != "HEAD")?;
+    let count = git(&["rev-list", "--count", &format!("HEAD..{commit}")]).filter(|n| n.parse::<u64>().is_ok_and(|n| n > 0))?;
+    let head = git(&["log", "-1", "--format=%h %s", commit])?;
+    Some((base, count, head))
+}
+
+fn carried_ready_blocked(hub: &Hub, owner: &str) -> stoolap::Result<bool> {
+    let mut held = Vec::new();
+    hub.write(|s| s.held(&mut held))?;
+    Ok(held.iter().any(|h| h.owner == owner && !h.no_commit && (h.review || hub.done_at(h.id).is_some())))
 }
 
 /// A rebase's failed check: done task `id` goes back to `owner`, said
@@ -389,62 +450,189 @@ pub(super) fn overlap(root: &Path, name: &str, members: &[String], held: &[store
     }
 }
 
-/// How long a check may run: one that hangs would hold every later check
-/// and every approval.
-const CHECK_LIMIT: Duration = Duration::from_secs(15 * 60);
+const CHECK_LIMIT: Duration = Duration::from_secs(600);
+const WORKTREE_LIMIT: Duration = Duration::from_secs(15);
+const POLL: Duration = Duration::from_millis(20);
 
-/// The process group of the check running now, for `stop_check`.
-pub(super) static CHECK_GROUP: Mutex<Option<u32>> = Mutex::new(None);
+pub(super) fn check_limit(data: &Path) -> Duration {
+    let path = data.join("check-timeout");
+    match std::fs::read_to_string(&path) {
+        Ok(line) => {
+            if let Ok(seconds) = line.trim().parse::<u64>()
+                && seconds != 0
+            {
+                return Duration::from_secs(seconds);
+            }
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return CHECK_LIMIT,
+        Err(_) => {}
+    }
+    crate::log!("collab: {} must contain a positive number of seconds; using {}", path.display(), CHECK_LIMIT.as_secs());
+    CHECK_LIMIT
+}
 
-/// Ends the running check with every process it started, as collab stops:
-/// else it runs on after collab is gone. It runs again when collab starts.
-pub fn stop_check() {
-    if let Some(pid) = *CHECK_GROUP.lock().unwrap_or_else(|e| e.into_inner()) {
-        let _ = crate::platform::proc::kill_groups(&[pid], false);
+enum Outcome {
+    Pass,
+    Failed(String),
+    Late(String),
+    Signal(String),
+}
+
+fn check_work(hub: &Hub, root: &Path, data: &Path, id: i64, commit: &str, project: Option<&str>, stop: &dyn Fn() -> bool) -> Result<Outcome, String> {
+    let short = &commit[..commit.len().min(7)];
+    let dir = data.join("checks").join(format!("{id}-{short}"));
+    let d = dir.to_string_lossy();
+    let remove = ["worktree", "remove", "--force", &d];
+    let git = |args: &[&str], stop: &dyn Fn() -> bool| {
+        run_limited(Command::new("git").arg("-C").arg(root).args(args).env("GIT_TERMINAL_PROMPT", "0"), WORKTREE_LIMIT, stop)
+    };
+    let limit = check_limit(data);
+    let accept = hub.write(|s| s.accept(id)).map_err(|e| e.to_string())?;
+    let target = data.join("check-target");
+    let prepare = || {
+        if dir.exists() {
+            match git(&remove, stop).map_err(|e| format!("git worktree remove: {e}"))?.0 {
+                End::Stopped => return Ok(false),
+                End::Late => return Err("git worktree remove timed out".into()),
+                _ => {}
+            }
+        }
+        let (end, tail) = git(&["worktree", "add", "--detach", "--force", &d, commit], stop).map_err(|e| format!("git worktree add: {e}"))?;
+        match end {
+            End::Exit(s) if s.success() => Ok(true),
+            End::Stopped => Ok(false),
+            End::Late => Err(format!("git worktree add timed out (limit: {} s)\n{tail}", WORKTREE_LIMIT.as_secs())),
+            End::Exit(s) => Err(format!("git worktree add failed ({s})\n{tail}")),
+        }
+    };
+    let commands = |budget: Duration, start: Instant| {
+        for cmd in project.into_iter().chain(accept.lines().filter_map(|l| l.strip_prefix("$ "))) {
+            let (end, tail) = run_limited(
+                crate::platform::command_shell::command(cmd).current_dir(&dir).env("CARGO_TARGET_DIR", &target),
+                budget.saturating_sub(start.elapsed()),
+                stop,
+            )
+            .map_err(|e| format!("could not run `{cmd}`: {e}"))?;
+            let details = |why| format!("{why}\n```\n{tail}\n```");
+            return Ok(match end {
+                End::Exit(s) if s.success() => continue,
+                End::Exit(s) => {
+                    if let Some(n) = signal(s) {
+                        return Ok(Outcome::Signal(details(format!(
+                            "`{cmd}` was killed by signal {n} from outside collab after {:.1} s",
+                            start.elapsed().as_secs_f64()
+                        ))));
+                    }
+                    Outcome::Failed(details(format!("`{cmd}` failed ({s})")))
+                }
+                End::Late => Outcome::Late(details(format!(
+                    "The check timed out (limit: {} s) at `{cmd}`. To raise the limit, set `check-timeout` in the project data directory (seconds).",
+                    limit.as_secs()
+                ))),
+                End::Stopped => Outcome::Pass,
+            });
+        }
+        Ok(Outcome::Pass)
+    };
+    let mut budget = limit;
+    let mut retried = false;
+    loop {
+        let prepared = prepare();
+        let start = Instant::now();
+        let run = prepared.and_then(|ready| if ready { commands(budget, start) } else { Ok(Outcome::Pass) });
+        budget = budget.saturating_sub(start.elapsed());
+        // A stopped collab leaves its worktree for the next check to remove.
+        if !hub.is_stopping() && dir.exists() {
+            match git(&remove, &|| hub.is_stopping()) {
+                Ok((End::Exit(s), _)) if s.success() => {}
+                Ok((End::Stopped, _)) => {}
+                _ => crate::log!("collab: could not remove check worktree {d}"),
+            }
+        }
+        match run {
+            Ok(Outcome::Signal(why)) if !retried && !stop() && !budget.is_zero() => {
+                retried = true;
+                let text = format!("Task {id}'s check at {short} was interrupted. Retrying once within the same time limit.\n{why}");
+                let about = About { task: Some(id), sha: Some(commit.to_owned()), step: Some("check.retry".into()), ..About::default() };
+                hub.notice_to("check", &text, None, about).map_err(|e| e.to_string())?;
+            }
+            result => return result,
+        }
     }
 }
 
-/// Runs `cmd` in `dir` with cargo's target dir at `target`, its stdout and
-/// stderr together: how it exited and what it wrote. Past `limit` it is
-/// killed with every process it started, and the status is None.
-pub(super) fn run_limited(dir: &Path, cmd: &str, target: &Path, limit: Duration, hub: Option<&Hub>) -> io::Result<(Option<std::process::ExitStatus>, String)> {
-    // a file, not a pipe: a full pipe would stall the check while it waits
-    let log = dir.with_extension("log");
-    let out = std::fs::File::create(&log)?;
-    let mut child = {
-        // Pair the stop check and registration with stop_check. Once the
-        // owner has stopped admission and stopped the child, no later
-        // command in this check can spawn.
-        let mut group = CHECK_GROUP.lock().unwrap_or_else(|e| e.into_inner());
-        if hub.is_some_and(Hub::is_stopping) {
-            return Err(io::Error::new(io::ErrorKind::Interrupted, "collab is closing"));
+fn signal(status: ExitStatus) -> Option<i32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        status.signal()
+    }
+    #[cfg(windows)]
+    {
+        let _ = status;
+        None
+    }
+}
+
+#[derive(Debug)]
+pub(super) enum End {
+    Exit(ExitStatus),
+    Late,
+    Stopped,
+}
+
+/// A file avoids a full output pipe blocking the child. Read only the end
+/// so a noisy check cannot exhaust memory as it finishes.
+pub(super) fn run_limited(cmd: &mut Command, limit: Duration, stop: &dyn Fn() -> bool) -> io::Result<(End, String)> {
+    use crate::platform::proc;
+
+    if stop() {
+        return Ok((End::Stopped, String::new()));
+    }
+    if limit.is_zero() {
+        return Ok((End::Late, String::new()));
+    }
+    let mut out = tempfile::tempfile()?;
+    cmd.stdin(Stdio::null()).stdout(out.try_clone()?).stderr(out.try_clone()?);
+    let start = Instant::now();
+    let mut child = proc::spawn_tied(cmd)?;
+    let pid = child.id();
+    let end = loop {
+        if stop() {
+            break Ok(End::Stopped);
         }
-        let child = crate::platform::proc::spawn_group(
-            crate::platform::command_shell::command(cmd)
-                .current_dir(dir)
-                .env("CARGO_TARGET_DIR", target)
-                .stdin(std::process::Stdio::null())
-                .stdout(out.try_clone()?)
-                .stderr(out),
-        )?;
-        *group = Some(child.id());
-        child
+        match child.try_wait() {
+            Ok(Some(s)) => break Ok(End::Exit(s)),
+            Ok(None) if start.elapsed() < limit => thread::sleep(POLL),
+            Ok(None) => break Ok(End::Late),
+            Err(e) => break Err(e),
+        }
     };
-    let start = std::time::Instant::now();
-    let status = loop {
-        if let Some(s) = child.try_wait()? {
-            break Some(s);
+    let reaped = matches!(end, Ok(End::Exit(_)));
+    // A shell can exit successfully without waiting for its background
+    // jobs. End its group before another command starts.
+    if !reaped || proc::group_left(pid) {
+        if let Err(e) = proc::kill_group(pid) {
+            if proc::group_left(pid) {
+                crate::log!("collab: could not kill check process group {pid}: {e}");
+            }
+            if !reaped {
+                let _ = child.kill();
+            }
         }
-        if start.elapsed() >= limit || hub.is_some_and(Hub::is_stopping) {
-            let _ = crate::platform::proc::kill_groups(&[child.id()], false);
-            let _ = child.wait();
-            break None;
+        if !reaped {
+            let reaping = Instant::now();
+            while !matches!(child.try_wait(), Ok(Some(_))) && reaping.elapsed() < Duration::from_secs(1) {
+                thread::sleep(POLL);
+            }
         }
-        thread::sleep(Duration::from_millis(200));
-    };
-    *CHECK_GROUP.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    crate::platform::proc::ended(child.id());
-    let text = String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default()).into_owned();
-    let _ = std::fs::remove_file(&log);
-    Ok((status, text))
+    }
+    proc::ended(pid);
+    const TAIL_BYTES: u64 = 64 * 1024;
+    let mut bytes = Vec::new();
+    out.seek(SeekFrom::Start(out.metadata()?.len().saturating_sub(TAIL_BYTES)))?;
+    out.take(TAIL_BYTES).read_to_end(&mut bytes)?;
+    let text = String::from_utf8_lossy(&bytes);
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    Ok((end?, lines[lines.len().saturating_sub(CHECK_TAIL)..].join("\n")))
 }

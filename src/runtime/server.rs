@@ -50,7 +50,7 @@ use news::*;
 use review::*;
 use tools::*;
 
-pub use checks::{resume_checks, stop_check};
+pub use checks::resume_checks;
 pub(crate) use merge::git;
 pub use merge::{Merged, merge, merge_on_ready};
 pub use news::read_for;
