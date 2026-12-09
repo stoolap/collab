@@ -235,3 +235,37 @@ fn an_interrupted_move_recovers_once_and_preserves_a_conflicting_edit() {
         assert_eq!(t.bytes("dst"), b"target\nsecond\n");
     }
 }
+
+#[test]
+fn a_call_after_a_cut_record_is_kept_and_never_moves_twice() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path();
+    let tree = data.join("worktrees/kim");
+    fs::create_dir_all(&tree).unwrap();
+    // the guard lines are there twice: a second move would match them
+    fs::write(tree.join("a.rs"), "one\ntwo\ntwo\n").unwrap();
+    fs::write(tree.join("b.rs"), "zero\n").unwrap();
+    let args = json!({"source": "a.rs", "target": "b.rs", "first": 2, "last": 2, "first_text": "two", "last_text": "two", "at": "end"});
+    // a crash cut the last line of another call's record
+    let file = calls_file(data, "kim");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "{\"call\":\"toolu_old\",\"reply\":null}\n{\"call\":\"toolu_old\",\"rep").unwrap();
+    // a new call starts, moves, and collab ends before its reply is kept
+    record(data, "kim", "toolu_new", None).unwrap();
+    call(data, "kim", &args.to_string(), &AtomicBool::new(false)).unwrap();
+    let moved = || (fs::read_to_string(tree.join("a.rs")).unwrap(), fs::read_to_string(tree.join("b.rs")).unwrap());
+    assert_eq!(moved(), ("one\ntwo\n".into(), "zero\ntwo\n".into()));
+    // reopened, the same call allowed again: its effect is not known, no second move
+    asked("rq_cut", "toolu_new", Some("auto"));
+    answered("kim", "rq_cut", Some(&args));
+    let said = call_allowed(data, "kim", "toolu_new", &args, &args.to_string()).unwrap_err();
+    assert!(said.contains("its effect is not known"), "{said}");
+    assert_eq!(moved(), ("one\ntwo\n".into(), "zero\ntwo\n".into()));
+    // a whole line that does not read: refused, nothing runs
+    fs::write(&file, "not json\n").unwrap();
+    asked("rq_bad", "toolu_bad", Some("auto"));
+    answered("kim", "rq_bad", Some(&args));
+    let said = call_allowed(data, "kim", "toolu_bad", &args, &args.to_string()).unwrap_err();
+    assert!(said.contains("damaged line"), "{said}");
+    assert_eq!(moved(), ("one\ntwo\n".into(), "zero\ntwo\n".into()));
+}

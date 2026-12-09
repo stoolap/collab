@@ -314,22 +314,48 @@ struct Ran {
 }
 
 /// What the file says of `call`: nothing, running (None) or its reply.
+/// Only a last line with no line end, cut by a crash, is left out; a
+/// whole line that does not read is an error.
 fn recorded(data: &Path, name: &str, call: &str) -> io::Result<Option<Option<Reply>>> {
-    let text = match fs::read_to_string(calls_file(data, name)) {
+    let path = calls_file(data, name);
+    let text = match fs::read_to_string(&path) {
         Ok(t) => t,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e),
     };
-    // a line cut by a crash reads as nothing
-    Ok(text.lines().filter_map(|l| serde_json::from_str::<Ran>(l).ok()).rfind(|r| r.call == call).map(|r| r.reply))
+    let whole = text.rfind('\n').map_or("", |end| &text[..=end]);
+    let mut found = None;
+    for line in whole.lines() {
+        let r: Ran = serde_json::from_str(line).map_err(|e| io::Error::other(format!("{} has a damaged line: {e}", path.display())))?;
+        if r.call == call {
+            found = Some(r.reply);
+        }
+    }
+    Ok(found)
 }
 
+/// Adds a line for `call`, synced. A last line a crash cut is dropped
+/// first: it was never whole, and the start line of its call before it
+/// still says the call was running.
 fn record(data: &Path, name: &str, call: &str, reply: Option<&Reply>) -> io::Result<()> {
+    use std::io::{Seek, SeekFrom};
     let path = calls_file(data, name);
     path.parent().map_or(Ok(()), fs::create_dir_all)?;
+    let new = !path.exists();
+    let mut f = fs::OpenOptions::new().create(true).read(true).write(true).truncate(false).open(&path)?;
+    // a new file's name is kept before any line counts on it
+    if new {
+        sync_parent(&path)?;
+    }
+    let mut text = Vec::new();
+    f.read_to_end(&mut text)?;
+    let whole = text.iter().rposition(|&c| c == b'\n').map_or(0, |end| end + 1);
+    if whole < text.len() {
+        f.set_len(whole as u64)?;
+    }
+    f.seek(SeekFrom::Start(whole as u64))?;
     let mut line = serde_json::to_vec(&Ran { call: call.to_owned(), reply: reply.cloned() })?;
     line.push(b'\n');
-    let mut f = fs::OpenOptions::new().create(true).append(true).open(path)?;
     f.write_all(&line)?;
     f.sync_all()
 }
