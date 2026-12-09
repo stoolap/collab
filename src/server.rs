@@ -1721,22 +1721,20 @@ impl Conn {
             // (rules::hook asks collab of each)
             "move_lines" => {
                 let input: serde_json::Value = args(call.arguments).map_err(bad)?;
-                let refused = if !self.managed {
-                    Some("Move Lines works only for a member collab runs, in its main turn.".to_owned())
+                let raw = call.arguments.map_or("{}", RawValue::get);
+                let tree = self.data.join("worktrees").join(&self.name);
+                let said = if !self.managed {
+                    Err("Move Lines works only for a member collab runs, in its main turn.".to_owned())
                 } else if self.codex {
-                    None
-                } else if !call.meta.and_then(|m| m.tool_use_id).is_some_and(|id| crate::move_lines::take_allowed(&self.name, id, &input)) {
-                    Some("collab did not allow this call. No file changed.".to_owned())
+                    let never = AtomicBool::new(false);
+                    crate::move_lines::call(&self.data, &self.name, raw, stop.unwrap_or(&never))
+                } else if let Some(why) = crate::rules::refusal(&self.data, Some(&self.name), "mcp__collab__move_lines", &input, &tree, false, false) {
+                    Err(why)
                 } else {
-                    let tree = self.data.join("worktrees").join(&self.name);
-                    crate::rules::refusal(&self.data, Some(&self.name), "mcp__collab__move_lines", &input, &tree, false, false)
+                    let id = call.meta.and_then(|m| m.tool_use_id).unwrap_or_default();
+                    crate::move_lines::call_allowed(&self.data, &self.name, id, &input, raw)
                 };
-                if let Some(why) = refused {
-                    let _ = write!(b.text, "move_lines refused: {why}");
-                    return Ok(Some(false));
-                }
-                let never = AtomicBool::new(false);
-                match crate::move_lines::call(&self.data, &self.name, call.arguments.map_or("{}", RawValue::get), stop.unwrap_or(&never)) {
+                match said {
                     Ok(said) => b.text.push_str(&said),
                     Err(why) => {
                         let _ = write!(b.text, "move_lines refused: {why}");
@@ -3304,8 +3302,13 @@ mod tests {
         let (_hub, _server) = start(&paths).unwrap();
         let tree = paths.data.join("worktrees/carl");
         std::fs::create_dir_all(&tree).unwrap();
-        std::fs::write(tree.join("a.rs"), "one\ntwo\n").unwrap();
+        // its guard lines are there twice: a second move would match them
+        std::fs::write(tree.join("a.rs"), "one\ntwo\ntwo\n").unwrap();
         std::fs::write(tree.join("b.rs"), "zero\n").unwrap();
+        let allow = |request: &str, call: &str, input: &serde_json::Value| {
+            crate::move_lines::asked(request, call, Some("auto"));
+            crate::move_lines::answered("carl", request, Some(input));
+        };
         let connect = |hello: &str| {
             let mut w = ipc::connect(&paths.sock).unwrap();
             ipc::read_timeout(&w, Some(Duration::from_secs(10))).unwrap();
@@ -3331,19 +3334,45 @@ mod tests {
         // no answer kept for the call, or one for another call or input
         let (text, err, _) = call(&mut carl, serde_json::json!({"claudecode/toolUseId": "toolu_s1"}));
         assert!(err && text.contains("did not allow"), "{text}");
-        crate::move_lines::asked("rq_s1", "toolu_s1");
-        crate::move_lines::answered("carl", "rq_s1", Some(&serde_json::json!({"source": "a.rs", "target": "x.rs"})));
+        allow("rq_s1", "toolu_s1", &serde_json::json!({"source": "a.rs", "target": "x.rs"}));
         let (text, err, _) = call(&mut carl, serde_json::json!({"claudecode/toolUseId": "toolu_s1"}));
         assert!(err && text.contains("did not allow"), "{text}");
-        assert_eq!(std::fs::read_to_string(tree.join("a.rs")).unwrap(), "one\ntwo\n");
+        let untouched = |tree: &Path| {
+            assert_eq!(std::fs::read_to_string(tree.join("a.rs")).unwrap(), "one\ntwo\ntwo\n");
+            assert_eq!(std::fs::read_to_string(tree.join("b.rs")).unwrap(), "zero\n");
+        };
+        untouched(&tree);
+        // allowed, then /stop while it waits on the lock: no file changes,
+        // and an allowance revoked before its call never runs
+        allow("rq_s3", "toolu_s3", &args);
+        let held = crate::move_lines::lock(&AtomicBool::new(false)).unwrap();
+        let (text, err, _) = thread::scope(|s| {
+            s.spawn(|| {
+                thread::sleep(Duration::from_millis(100));
+                crate::move_lines::revoke("carl");
+            });
+            call(&mut carl, serde_json::json!({"claudecode/toolUseId": "toolu_s3"}))
+        });
+        drop(held);
+        assert!(err && text.contains("stopped"), "{text}");
+        untouched(&tree);
+        allow("rq_s4", "toolu_s4", &args);
+        crate::move_lines::revoke("carl");
+        let (text, err, _) = call(&mut carl, serde_json::json!({"claudecode/toolUseId": "toolu_s4"}));
+        assert!(err && text.contains("did not allow"), "{text}");
+        untouched(&tree);
         // allowed with this input: it runs once
-        crate::move_lines::asked("rq_s2", "toolu_s2");
-        crate::move_lines::answered("carl", "rq_s2", Some(&args));
+        allow("rq_s2", "toolu_s2", &args);
         let (text, err, _) = call(&mut carl, serde_json::json!({"claudecode/toolUseId": "toolu_s2"}));
         assert!(!err && text == "Moved 1 lines from a.rs to b.rs:2–2.", "{text}");
         assert_eq!(std::fs::read_to_string(tree.join("b.rs")).unwrap(), "zero\ntwo\n");
+        // the same call again, even allowed again, with guards that still
+        // match: its reply, not a second move
+        allow("rq_s2b", "toolu_s2", &args);
         let (text, err, _) = call(&mut carl, serde_json::json!({"claudecode/toolUseId": "toolu_s2"}));
-        assert!(err && text.contains("did not allow"), "{text}");
+        assert!(!err && text == "This call ran already: Moved 1 lines from a.rs to b.rs:2–2.", "{text}");
+        assert_eq!(std::fs::read_to_string(tree.join("a.rs")).unwrap(), "one\ntwo\n");
+        assert_eq!(std::fs::read_to_string(tree.join("b.rs")).unwrap(), "zero\ntwo\n");
     }
 
     #[cfg(unix)]

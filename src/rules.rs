@@ -1109,6 +1109,12 @@ fn move_refusal(event: &serde_json::Value) -> Option<&'static str> {
     }
 }
 
+/// The hook's reason when it asks collab about a Move Lines call, the
+/// mode it saw after it: Claude Code passes it on in the request's
+/// `decision_reason`, and collab answers as the stricter of that mode and
+/// its own.
+pub(crate) const MOVE_ASK: &str = "collab answers each Move Lines call; mode ";
+
 /// The hook: Claude Code's PreToolUse event in, a refusal out when a rule
 /// is broken, a file of collab's is edited by member `name`, or `name`
 /// makes the call it loops on once more; nothing (the
@@ -1125,7 +1131,7 @@ pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
     let refused = moving.then(|| move_refusal(&e)).flatten().map(str::to_owned);
     let (decision, reason) = match refused.or_else(|| refusal(data, name, tool, &e["tool_input"], cwd, false, false)) {
         Some(message) => ("deny", format!("collab's rule: {message}")),
-        None if moving => ("ask", "collab answers each Move Lines call".to_owned()),
+        None if moving => ("ask", format!("{MOVE_ASK}{}", e["permission_mode"].as_str().unwrap_or_default())),
         None => return None,
     };
     Some(

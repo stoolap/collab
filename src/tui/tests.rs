@@ -1805,36 +1805,57 @@ fn a_claude_member_s_move_lines_call_is_allowed_once_as_its_mode_says() {
     app.agents[0].run_on(Box::new(crate::harness::claude::Claude::new(child, stdin, "alice")));
     let input = serde_json::json!({"source": "a.rs", "target": "b.rs"});
     // Claude Code 2.1.340's request, as task 1098's probe got it
-    let ask = |app: &mut App, request: &str, call: &str| {
+    // the hook's mode comes in decision_reason (rules::MOVE_ASK)
+    let ask = |app: &mut App, request: &str, call: &str, hook: &str| {
         let m = serde_json::json!({"type": "control_request", "request_id": request, "request": {
             "subtype": "can_use_tool", "tool_name": "mcp__collab__move_lines", "mcp_server": {"name": "collab", "source": "dynamic"},
-            "display_name": "Move Lines", "input": input, "decision_reason": "collab answers each Move Lines call",
+            "display_name": "Move Lines", "input": input, "decision_reason": format!("{}{hook}", crate::rules::MOVE_ASK),
             "decision_reason_type": "hook", "decision_reason_hook_event": "PreToolUse", "tool_use_id": call}});
         for e in crate::harness::claude::events(m) {
             app.agent_event(0, e);
         }
     };
-    let allowed = |call: &str, input: &serde_json::Value| crate::move_lines::take_allowed("alice", call, input);
+    // an allowed call goes on to its arguments, which are short here
+    let data = tempfile::tempdir().unwrap();
+    let allowed = |call: &str, input: &serde_json::Value| {
+        let said = crate::move_lines::call_allowed(data.path(), "alice", call, input, &input.to_string()).unwrap_err();
+        said.starts_with("Bad arguments for move_lines")
+    };
     // auto: no card, allowed once, for that input only
-    ask(&mut app, "q1", "toolu_tui_1");
+    ask(&mut app, "q1", "toolu_tui_1", "auto");
     assert!(app.asks.is_empty());
     assert!(!allowed("toolu_tui_1", &serde_json::json!({"source": "a.rs", "target": "c.rs"})));
-    ask(&mut app, "q2", "toolu_tui_2");
+    ask(&mut app, "q2", "toolu_tui_2", "acceptEdits");
     assert!(allowed("toolu_tui_2", &input) && !allowed("toolu_tui_2", &input));
-    // plan: refused, nothing kept
+    // plan in collab or in the hook, or a mode not known: refused, nothing kept
     app.agents[0].planning = true;
-    ask(&mut app, "q3", "toolu_tui_3");
-    assert!(app.asks.is_empty() && !allowed("toolu_tui_3", &input));
-    // default: the card, and the person's answer
+    ask(&mut app, "q3", "toolu_tui_3", "auto");
     app.agents[0].planning = false;
-    app.opts.permission_mode = Some("default".into());
-    ask(&mut app, "q4", "toolu_tui_4");
+    ask(&mut app, "q3b", "toolu_tui_3b", "plan");
+    ask(&mut app, "q3c", "toolu_tui_3c", "bypassPermissions");
+    assert!(app.asks.is_empty());
+    assert!(["toolu_tui_3", "toolu_tui_3b", "toolu_tui_3c"].iter().all(|c| !allowed(c, &input)));
+    // default in the hook while collab says auto: the card
+    ask(&mut app, "q4", "toolu_tui_4", "default");
     assert_eq!(app.asks.len(), 1);
     assert!(!allowed("toolu_tui_4", &input));
-    ask(&mut app, "q5", "toolu_tui_5");
     app.answer(false, false);
+    // default in collab while the hook says auto: the card, and the person's answer
+    app.opts.permission_mode = Some("default".into());
+    ask(&mut app, "q5", "toolu_tui_5", "auto");
+    assert_eq!(app.asks.len(), 1);
     app.answer(true, false);
     assert!(!allowed("toolu_tui_4", &input) && allowed("toolu_tui_5", &input));
+    // a /stop ends an allowed call not yet run
+    app.opts.permission_mode = None;
+    ask(&mut app, "q6", "toolu_tui_6", "auto");
+    app.agents[0].status = agents::Status::Working;
+    app.agents[0].interrupt().unwrap();
+    assert!(!allowed("toolu_tui_6", &input));
+    // so does a mode change
+    ask(&mut app, "q7", "toolu_tui_7", "auto");
+    app.agents[0].leave_plan(&app.opts).unwrap();
+    assert!(!allowed("toolu_tui_7", &input));
 }
 
 #[test]

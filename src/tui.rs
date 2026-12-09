@@ -3739,6 +3739,21 @@ impl App {
 
     /// A member's tool call as a running card: what it does, and the change
     /// it writes with its "+3 −1", no key in either.
+    /// The mode a Claude member's Move Lines request `request_id` is
+    /// answered in: the stricter of the one its hook saw and collab's own
+    /// for it; "unknown" when either is not one collab knows.
+    fn move_mode(&self, i: usize, request_id: &str) -> &'static str {
+        let hook = crate::move_lines::hook_mode(request_id);
+        let rank = |m: Option<&str>| match m {
+            Some("acceptEdits") => (2, "acceptEdits"),
+            Some("auto") => (2, "auto"),
+            Some("default") => (1, "default"),
+            Some("plan") => (0, "plan"),
+            _ => (-1, "unknown"),
+        };
+        rank(hook.as_deref()).min(rank(Some(self.agents[i].mode(&self.opts)))).1
+    }
+
     fn call_entry(&mut self, i: usize, tool: &str, input: &Value) -> usize {
         let mut s = secrets::mask(&agents::summary(tool, input, &self.agents[i].dir));
         let mut diff = edit_diff(tool, input);
@@ -4042,6 +4057,8 @@ impl App {
                     // only a plan posted waits for an approval
                     Some(Ok(a)) => {
                         self.agents[i].planning = true;
+                        // in plan mode no move allowed before runs
+                        crate::move_lines::revoke(&name);
                         a
                     }
                     Some(Err(e)) => {
@@ -4057,12 +4074,14 @@ impl App {
             // member's mode answers it as it answers an Edit, a card only in
             // default; collab keeps the answer for that call
             AgentEvent::Ask { request_id, tool, input, suggestions }
-                if tool == "mcp__collab__move_lines" && self.agents[i].harness == harness::Kind::Claude && self.agents[i].mode(&self.opts) != "default" =>
+                if tool == "mcp__collab__move_lines" && self.agents[i].harness == harness::Kind::Claude && self.move_mode(i, &request_id) != "default" =>
             {
+                let mode = self.move_mode(i, &request_id);
                 let a = &mut self.agents[i];
-                let answered = match a.mode(&self.opts) {
+                let answered = match mode {
                     "plan" => a.refuse(&request_id, "Move Lines cannot edit files in plan mode."),
-                    _ => a.answer(&request_id, &input, &suggestions, true, false),
+                    "acceptEdits" | "auto" => a.answer(&request_id, &input, &suggestions, true, false),
+                    _ => a.refuse(&request_id, "Move Lines cannot verify the edit permission mode."),
                 };
                 if let Err(e) = answered {
                     self.error(format!("could not answer @{name}: {e}"));

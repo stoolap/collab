@@ -355,7 +355,8 @@ pub(crate) fn events(m: Value) -> Vec<AgentEvent> {
             if r["tool_name"] == "mcp__collab__move_lines"
                 && let Some(call) = r["tool_use_id"].as_str()
             {
-                crate::move_lines::asked(&s(&m["request_id"]), call);
+                let mode = r["decision_reason"].as_str().and_then(|w| w.strip_prefix(crate::rules::MOVE_ASK));
+                crate::move_lines::asked(&s(&m["request_id"]), call, mode);
             }
             out.push(AgentEvent::Ask {
                 request_id: s(&m["request_id"]),
@@ -465,6 +466,7 @@ impl Harness for Claude {
     }
 
     fn interrupt(&mut self) -> io::Result<()> {
+        crate::move_lines::revoke(&self.name);
         self.write(&interrupt())
     }
 
@@ -477,6 +479,7 @@ impl Harness for Claude {
     }
 
     fn set_mode(&mut self, mode: &str) -> io::Result<()> {
+        crate::move_lines::revoke(&self.name);
         self.write(&set_mode(mode))
     }
 
@@ -499,6 +502,7 @@ impl Harness for Claude {
     }
 
     fn kill(&mut self) {
+        crate::move_lines::revoke(&self.name);
         self.stdin = None;
         crate::proc::kill_tree(&mut self.child);
     }
