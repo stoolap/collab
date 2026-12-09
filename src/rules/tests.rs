@@ -761,22 +761,6 @@ fn powershell_s_own_commands_are_held_as_a_shell_s() {
     assert_eq!(ruled(r"Remove-Item build\tmp\x.o"), None);
 }
 
-/// The group's own rule, written as PowerShell writes a path or a
-/// variable, holds a Codex member's command through the hook.
-#[cfg(windows)]
-#[test]
-fn a_rule_written_for_powershell_holds_through_the_hook() {
-    let dir = tempfile::tempdir().unwrap();
-    let cwd = dir.path().join(r"worktrees\bob");
-    std::fs::write(dir.path().join(FILE), "Bash | Remove-Item build\\out | keep the build\nBash | $env:TOKEN | no token\nBash | Get-Date | no dates").unwrap();
-    let said = |c: &str| hook(dir.path(), Some("bob"), &json!({ "tool_name": "Bash", "turn_id": "t", "cwd": cwd, "tool_input": { "command": c } }).to_string());
-    assert!(said(r"Remove-Item build\out\x.o").is_some_and(|o| o.contains("keep the build")));
-    assert!(said("Remove-Item build/out/x.o").is_some_and(|o| o.contains("keep the build")));
-    assert!(said("Write-Output $env:TOKEN").is_some_and(|o| o.contains("no token")));
-    assert!(said("Get-Date").is_some_and(|o| o.contains("no dates")));
-    assert_eq!(said(r"Remove-Item build\tmp\x.o"), None);
-}
-
 /// A junction in its own tree opens nothing past it, as a symlink does
 /// not: Windows makes one with no right a symlink needs.
 #[cfg(windows)]

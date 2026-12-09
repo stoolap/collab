@@ -197,12 +197,12 @@ impl Settings {
     fn apply(self, data: &Path) -> io::Result<()> {
         if let Some(models) = self.models {
             whole(&data.join(PICKS), &models)?;
-            fs::File::open(data.join(PICKS))?.sync_all()?;
+            sync_file(&data.join(PICKS))?;
         }
         if self.remove_picks {
             // A restart can see both files after the whole-file write.
             // Make the replacement durable before removing the old one.
-            fs::File::open(data.join(PICKS))?.sync_all()?;
+            sync_file(&data.join(PICKS))?;
             backup::sync_dir(data)?;
             fs::remove_file(data.join(OLD_PICKS))?;
         }
@@ -211,6 +211,12 @@ impl Settings {
         }
         Ok(())
     }
+}
+
+/// Puts `path`'s bytes on the disk. Windows flushes a file only through
+/// a handle that may write it.
+fn sync_file(path: &Path) -> io::Result<()> {
+    fs::OpenOptions::new().write(true).open(path)?.sync_all()
 }
 
 #[cfg(test)]

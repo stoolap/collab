@@ -2376,12 +2376,12 @@ fn a_restart_between_the_plan_mode_call_and_the_plan_post_keeps_plan_mode() {
     // a marker that cannot be removed keeps the plan waiting: no approval
     // is kept that the next start would not see
     let marker = crate::platform::paths::planning_file(&app.paths.data, "bea");
+    // a directory in its place: no remove_file takes it, on any platform
     std::fs::remove_file(&marker).unwrap();
-    std::fs::remove_dir(marker.parent().unwrap()).unwrap();
-    std::fs::write(marker.parent().unwrap(), "").unwrap();
+    std::fs::create_dir(&marker).unwrap();
     assert_eq!(app.plan_settled(id, true), None);
     assert!(app.hub.write(|s| s.planning("bea")).unwrap());
-    std::fs::remove_file(marker.parent().unwrap()).unwrap();
+    std::fs::remove_dir(&marker).unwrap();
     // a stop after the marker went and before the approval was kept: the
     // plan still waits, so the next start finds her in plan mode
     assert!(kept_planning(&app.paths, &app.hub, "bea"));
@@ -2493,7 +2493,12 @@ fn a_claude_member_s_move_lines_call_is_allowed_once_as_its_mode_says() {
     // allowed calls are kept per member name in the process: a name of
     // its own, so a parallel test's turn end for alice revokes none here
     let mut app = App::offline(&["mover"]);
-    let mut child = Command::new("cat").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+    // a program that reads its stdin to the end, as Claude Code does
+    let mut reader = if cfg!(windows) { Command::new("findstr") } else { Command::new("cat") };
+    if cfg!(windows) {
+        reader.arg("x");
+    }
+    let mut child = reader.stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
     let stdin = child.stdin.take().unwrap();
     app.agents[0].run_on(Box::new(crate::harness::claude::Claude::new(child, stdin, "mover")));
     let input = serde_json::json!({"source": "a.rs", "target": "b.rs"});

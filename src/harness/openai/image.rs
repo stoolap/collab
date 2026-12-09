@@ -182,7 +182,7 @@ mod tests {
         let real = |p: &Path| format!("{} is not allowed.", p.canonicalize().unwrap().display());
         let cases = [
             ("", "the call has no path.".into()),
-            ("none.png", "none.png cannot be read: No such file or directory (os error 2).".into()),
+            ("none.png", format!("none.png cannot be read: {}.", std::io::Error::from_raw_os_error(2))),
             (o.to_str().unwrap(), real(&o)),
             ("../../rules", real(&data.path().join("rules"))),
             (".", ". is not a file.".into()),
