@@ -469,8 +469,8 @@ fn an_old_record_file_goes_to_the_table_once() {
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     // a crash cut its last line inside a character (ş is C5 9F)
     fs::write(&file, [old.as_bytes(), b"ly\":{\"Ok\":\"\xC5"].concat()).unwrap();
-    // a stop ends the wait for another import, the reading of the file
-    // and the transaction under way; each keeps nothing, the file stays
+    // a stop ends the wait for another import and the reading of the
+    // file; each keeps nothing, the file stays
     let stop = AtomicBool::new(true);
     let other = IMPORTING.lock().unwrap();
     let said = import_old_calls(&store, data, "kim", &stop).unwrap_err();
@@ -478,8 +478,18 @@ fn an_old_record_file_goes_to_the_table_once() {
     drop(other);
     let said = import_old_calls(&store, data, "kim", &stop).unwrap_err();
     assert!(said.to_string().contains("stopped"), "{said}");
-    let some = [("toolu_failed".to_owned(), Some(("stale guard".to_owned(), true)))];
-    let said = store.calls_import(&s, TOOL, &some, &stop).unwrap_err();
+    // a stop after the transaction wrote its first row rolls that row back
+    let some = [("toolu_failed".to_owned(), Some(("stale guard".to_owned(), true))), ("toolu_old".to_owned(), None)];
+    let asked = std::cell::Cell::new(0);
+    let said = store
+        .calls_import(&s, TOOL, &some, || {
+            asked.set(asked.get() + 1);
+            if asked.get() == 2 {
+                assert!(recorded(&store, "kim", "toolu_failed").unwrap().is_some(), "the first row is written");
+            }
+            asked.get() == 2
+        })
+        .unwrap_err();
     assert!(said.to_string().contains("stopped the import"), "{said}");
     assert!(file.exists());
     assert_eq!(recorded(&store, "kim", "toolu_failed").unwrap(), None);
@@ -512,13 +522,17 @@ fn a_damaged_old_file_or_a_start_not_kept_moves_nothing() {
     let data = temp.path();
     let (tree, args) = twice(data, "kim");
     let (_, store) = store(data);
-    // a whole line that does not read: refused, the file stays
+    // a whole line that does not read, or an empty one inside: refused,
+    // nothing of the file kept, the file stays
     let file = old_calls_file(data, "kim");
     fs::create_dir_all(file.parent().unwrap()).unwrap();
-    fs::write(&file, "not json\n").unwrap();
-    let said = allowed_run(&store, data, "kim", "toolu_bad", &args).unwrap_err();
-    assert!(said.contains("damaged line") && said.contains("No file changed"), "{said}");
-    assert!(file.exists());
+    for old in ["not json\n", "{\"call\":\"toolu_a\",\"reply\":null}\n\n{\"call\":\"toolu_b\",\"reply\":null}\n"] {
+        fs::write(&file, old).unwrap();
+        let said = allowed_run(&store, data, "kim", "toolu_bad", &args).unwrap_err();
+        assert!(said.contains("damaged line") && said.contains("No file changed"), "{said}");
+        assert!(file.exists());
+        assert_eq!(recorded(&store, "kim", "toolu_a").unwrap(), None);
+    }
     fs::remove_file(&file).unwrap();
     // its start cannot be written: refused before any byte changes
     store.exec("ALTER TABLE calls RENAME COLUMN tool TO kind").unwrap();

@@ -425,8 +425,8 @@ struct Ran {
 
 /// Puts the calls of member `name`'s old file in the table, then removes
 /// the file: once, at its first call since. A last line a crash cut is
-/// left out; a whole line that does not read is an error, and the file
-/// stays. All its rows go in one transaction; run again after an
+/// left out; a whole line that does not read, an empty one too, is an
+/// error, and the file stays. All its rows go in one transaction; run again after an
 /// interruption, it adds what is not there yet. One import at a time;
 /// `stop` ends the wait for it.
 fn import_old_calls(store: &Session, data: &Path, name: &str, stop: &AtomicBool) -> io::Result<()> {
@@ -443,13 +443,13 @@ fn import_old_calls(store: &Session, data: &Path, name: &str, stop: &AtomicBool)
     let whole = &bytes[..bytes.iter().rposition(|&c| c == b'\n').map_or(0, |end| end + 1)];
     let damaged = |e: &dyn std::fmt::Display| io::Error::other(format!("{} has a damaged line: {e}", path.display()));
     let mut calls = Vec::new();
-    for line in whole.split(|&c| c == b'\n').filter(|l| !l.is_empty()) {
+    for line in whole.strip_suffix(b"\n").into_iter().flat_map(|w| w.split(|&c| c == b'\n')) {
         stopped(stop)?;
         let r: Ran = serde_json::from_slice(line).map_err(|e| damaged(&e))?;
         calls.push((r.call, r.reply.map(|reply| reply.map_or_else(|t| (t, true), |t| (t, false)))));
     }
     // a stop in it ends it with nothing kept: the file stays for the next
-    store.calls_import(&session(name), TOOL, &calls, stop).map_err(|e| io::Error::other(e.to_string()))?;
+    store.calls_import(&session(name), TOOL, &calls, || stop.load(Ordering::Relaxed)).map_err(|e| io::Error::other(e.to_string()))?;
     match fs::remove_file(&path) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
         _ => {}
