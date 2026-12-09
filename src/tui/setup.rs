@@ -501,44 +501,51 @@ fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
                     sf
                 }
             };
-            let mut body = brand(ui::col().key("setup").role("collab.setup"), logo.as_ref()).child(ui::text(TITLE).key("title").role("collab.setup.title"));
-            let mut buttons = ui::row().key("actions").role("collab.setup.actions");
-            match step {
-                Step::Routes | Step::SignIn(_) => {
-                    for (i, route) in routes.iter().enumerate() {
-                        body = body.child(ui::text(format!("{}: {}", route.title(), route.status())).key(format!("choice-{i}")));
+            let brand = brand(ui::col().key("brand").role("collab.setup.brand"), logo.as_ref());
+            let body = 'step: {
+                let mut body = ui::col().key("step").role("collab.setup.body").child(ui::text(TITLE).key("title").role("collab.setup.title"));
+                let mut buttons = ui::row().key("actions").role("collab.setup.actions");
+                match step {
+                    Step::SignIn(window) => {
+                        break 'step window
+                            .tern_body(&[], |action| Msg::Setup(Action::SignIn(action)))
+                            .role("collab.setup.body")
+                            .child(ui::button("Cancel").key("cancel").on_click(Msg::Setup(Action::SignIn(signin::Action::Cancel))));
                     }
-                    if checking {
-                        body = body.child(ui::text("Checking…").key("checking"));
-                    } else {
-                        for (i, (label, action)) in routes.iter().filter_map(Route::start).enumerate() {
-                            let button = ui::button(label).key(format!("start-{i}")).on_click(Msg::Setup(action));
-                            buttons = buttons.child(if matches!(action, Action::Provider(_)) { button.variant(ui::ButtonVariant::Primary) } else { button });
+                    Step::Routes => {
+                        for (i, route) in routes.iter().enumerate() {
+                            body = body.child(ui::text(format!("{}: {}", route.title(), route.status())).key(format!("choice-{i}")));
                         }
-                        buttons = buttons.child(ui::button("Recheck").key("recheck").on_click(Msg::Setup(Action::Recheck)));
+                        if checking {
+                            body = body.child(ui::text("Checking…").key("checking"));
+                        } else {
+                            for (i, (label, action)) in routes.iter().filter_map(Route::start).enumerate() {
+                                let button = ui::button(label).key(format!("start-{i}")).on_click(Msg::Setup(action));
+                                buttons =
+                                    buttons.child(if matches!(action, Action::Provider(_)) { button.variant(ui::ButtonVariant::Primary) } else { button });
+                            }
+                            buttons = buttons.child(ui::button("Recheck").key("recheck").on_click(Msg::Setup(Action::Recheck)));
+                        }
+                    }
+                    Step::Loading(..) => body = body.child(ui::text("Checking models…").key("loading")),
+                    Step::Error(_, error) => {
+                        body = body.child(ui::text(error.as_str()).key("error"));
+                        buttons = buttons.child(ui::button("Retry").key("retry").on_click(Msg::Setup(Action::Retry)));
+                    }
+                    Step::Models(models, i) => {
+                        body = body.child(ui::text("Choose a model for your first member.").key("choose-model"));
+                        for (n, model) in models.iter().enumerate() {
+                            let label = if n == *i { format!("✓ {}", model.display_name) } else { model.display_name.clone() };
+                            body = body.child(ui::button(label).key(format!("model-{n}")).on_click(Msg::Setup(Action::Pick(n))));
+                        }
+                        buttons = buttons.child(ui::button("Start").key("start").on_click(Msg::Setup(Action::Confirm)));
                     }
                 }
-                Step::Loading(..) => body = body.child(ui::text("Checking models…").key("loading")),
-                Step::Error(_, error) => {
-                    body = body.child(ui::text(error.as_str()).key("error"));
-                    buttons = buttons.child(ui::button("Retry").key("retry").on_click(Msg::Setup(Action::Retry)));
-                }
-                Step::Models(models, i) => {
-                    body = body.child(ui::text("Choose a model for your first member.").key("choose-model"));
-                    for (n, model) in models.iter().enumerate() {
-                        let label = if n == *i { format!("✓ {}", model.display_name) } else { model.display_name.clone() };
-                        body = body.child(ui::button(label).key(format!("model-{n}")).on_click(Msg::Setup(Action::Pick(n))));
-                    }
-                    buttons = buttons.child(ui::button("Start").key("start").on_click(Msg::Setup(Action::Confirm)));
-                }
-            }
-            let label = if matches!(step, Step::Routes) { "Exit" } else { "Back" };
-            buttons = buttons.child(ui::button(label).key("back").on_click(Msg::Setup(Action::Back)));
+                let label = if matches!(step, Step::Routes) { "Exit" } else { "Back" };
+                body.child(buttons.child(ui::button(label).key("back").on_click(Msg::Setup(Action::Back))))
+            };
             // Tern flattens the main column. Keep the styled setup block inside it.
-            let mut view = ui::View::new().main(ui::col().child(body.child(buttons)));
-            if let Step::SignIn(window) = step {
-                view = view.layer(window.tern(&[], |action| Msg::Setup(Action::SignIn(action))));
-            }
+            let view = ui::View::new().main(ui::col().child(ui::col().key("setup").role("collab.setup").child(brand).child(body)));
             session.render(sf, view).map_err(io::Error::other)
         },
         |step| {

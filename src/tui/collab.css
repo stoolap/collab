@@ -126,8 +126,14 @@ box-shadow: 0 18px 48px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.55)), 0 
 .sf-tool:not(.ask-card) > .sf-tool-head > .sf-tool-time { font-variant-numeric: tabular-nums; }
 @keyframes collab-in { from { opacity: 0; } to { opacity: 1; } }
 [data-role='collab.welcome'] { margin: auto; padding: 18vh 0 24px; align-items: center; gap: 6px; text-align: center; animation: collab-in 0.5s ease-out both; }
-[data-role='collab.setup'] { box-sizing: border-box; flex: 1; padding: 12px; justify-content: center; align-items: center; gap: 6px; text-align: center; overflow-wrap: anywhere; }
-[data-role='collab.setup.title'] { margin-top: 12px; font-weight: 600; }
+/* Both sections meet at a fixed point, so a longer step does not move the brand. */
+[data-role='collab.setup'] { position: relative; flex: 1; min-height: 360px; text-align: center; overflow-wrap: anywhere; }
+[data-role='collab.setup.brand'] { position: absolute; left: 12px; right: 12px; bottom: calc(53% + 6px); align-items: center; gap: 6px; }
+[data-role='collab.setup.body'] { position: absolute; left: 12px; right: 12px; top: calc(47% + 6px); bottom: 6px; margin: 0 auto; max-width: 600px; align-items: center; gap: 4px; overflow: auto; }
+[data-role='collab.setup.body'] > * { flex-shrink: 0; }
+[data-role='collab.setup.body'] > .sf-button { align-self: center; }
+[data-role='collab.setup.body'] > .sf-row { justify-content: center; flex-wrap: wrap; }
+[data-role='collab.setup.title'] { font-weight: 600; }
 [data-role='collab.setup.actions'] { margin-top: 10px; justify-content: center; flex-wrap: wrap; gap: 8px; }
 [data-role='collab.setup'] :is([data-role='collab.word'], [data-role='collab.version'], [data-role='collab.logo'], [data-role='collab.logo'] *) { animation: none; }
 [data-role='collab.logo'] { margin: 0 0 8px; color: var(--sf-c-accent); }

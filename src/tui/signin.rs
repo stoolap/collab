@@ -439,7 +439,7 @@ impl Window {
         }
     }
 
-    pub(super) fn tern<M: Clone + Send + Sync + 'static>(&self, waiting: &[&str], msg: impl Fn(Action) -> M) -> tern_sdk::Node<M> {
+    pub(super) fn tern_body<M: Clone + Send + Sync + 'static>(&self, waiting: &[&str], msg: impl Fn(Action) -> M) -> tern_sdk::ui::Col<M> {
         use tern_sdk::ui;
         let mut body = ui::col().key("body").gap(ui::Gap::Sm);
         // the link is not shown: its state is this attempt's; Open and Copy take it
@@ -504,13 +504,18 @@ impl Window {
                 .child(ui::button("Sign in with ChatGPT").key("begin").variant(ui::ButtonVariant::Primary).on_click(msg(Action::Begin)))
                 .child(ui::button("Use an API key").key("api-key").on_click(msg(Action::ApiKey)));
         }
+        body
+    }
+
+    pub(super) fn tern<M: Clone + Send + Sync + 'static>(&self, waiting: &[&str], msg: impl Fn(Action) -> M) -> tern_sdk::Node<M> {
+        use tern_sdk::ui;
         ui::overlay()
             .key("sign-in")
             .head("Sign in · OpenAI")
             .size(ui::OverlaySize::Md)
             .modal(true)
             .on_action("close", msg(Action::Cancel))
-            .child(body)
+            .child(self.tern_body(waiting, &msg))
             .end(ui::button("Cancel").key("cancel").on_click(msg(Action::Cancel)))
             .into()
     }

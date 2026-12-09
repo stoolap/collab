@@ -188,11 +188,30 @@ def shot(binary, out, front, choices_only):
             return [f"expect {json.dumps(text, ensure_ascii=False)}"] if terminal else pause()
 
         send = "key Return"
+
+        def nodes(tree):
+            for node in tree:
+                yield node
+                yield from nodes(node.get("children", ()))
+
+        def click_node(ctl, text):
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                tree = json.loads(ctl("tree"))["tree"]
+                for node in nodes(tree):
+                    if text in node.values():
+                        x, y, w, h = node["rect"]
+                        ctl(f"click {x + w / 2:.0f} {y + h / 2:.0f}")
+                        return tree
+                time.sleep(0.05)
+            raise AssertionError(f"Tern did not show {text}")
+
         def browse(ctl):
             # Tern's headless browser pane shows the link but does not load
             # it: load it as the browser would, then paste the return
             # address into collab's field, as signin.py does.
-            ctl("click 71 76")
+            tree = click_node(ctl, "Open sign-in page")
+            assert all(node.get("text") not in {"Continue with OpenAI", "Recheck", "Back"} for node in nodes(tree)), "Setup controls remain in sign-in"
             deadline, link = time.monotonic() + 8, None
             while not link and time.monotonic() < deadline:
                 link = re.search(r'http://127\.0\.0\.1:\d+/api/accounts/authorize\?[^"\s]+', ctl("tree"))
@@ -202,7 +221,7 @@ def shot(binary, out, front, choices_only):
             server.nonce = attempt["nonce"][0]
             query = urllib.parse.urlencode({"state": attempt["state"][0], "code": "accept", "client_id": CLIENT})
             # The browser pane holds the focus: give it back to collab's field.
-            ctl("click 300 145")
+            click_node(ctl, "Paste return address")
             ctl(f"type {json.dumps(attempt['redirect_uri'][0] + '?' + query)}")
             ctl("key Return")
 
