@@ -29,8 +29,23 @@ use std::fmt::Write;
 use serde_json::value::RawValue;
 use stoolap::{Database, Result, Row, Rows, Statement, Value};
 
+#[cfg(test)]
+mod openai_plans;
 pub(crate) mod openai_rename;
 mod rename_backup;
+
+const MOVED_OPENAI_TABLES: [&str; 5] = ["openai_items", "openai_prompts", "openai_requests", "openai_web", "calls"];
+const WEB_OFFER: &str = "INSERT INTO openai_web (sign_in, state, session) VALUES ($1, 'trying', $2)";
+const WEB_STATE: &str = "SELECT state, session FROM openai_web WHERE sign_in = $1";
+const WEB_TOOK: &str = "UPDATE openai_web SET state = 'ok' WHERE sign_in = $1 AND state = 'trying'";
+const WEB_REFUSE: &str = "UPDATE openai_web SET state = 'refused', why = $2 WHERE sign_in = $1";
+const WEB_ADD_REFUSAL: &str = "INSERT INTO openai_web (sign_in, state, why) VALUES ($1, 'refused', $2)";
+const API_SPEND: &str = "SELECT name, model, api, COUNT(*), SUM(input), SUM(CASE WHEN cached > input THEN input ELSE cached END), SUM(output), MAX(input) \
+                         FROM openai_requests GROUP BY name, model, api";
+
+fn move_openai_rows(table: &str) -> String {
+    format!("UPDATE {table} SET session = $1 WHERE session = $2")
+}
 
 /// How long a member's own query may run, in ms.
 const QUERY_MS: u64 = 10_000;
@@ -1040,9 +1055,8 @@ impl Session {
     /// to session `to`, all or none: a codex thread's own name is then free
     /// for its next import (task 964). Nothing is removed.
     pub fn openai_move(&self, from: &str, to: &str) -> Result<()> {
-        const TABLES: [&str; 5] = ["openai_items", "openai_prompts", "openai_requests", "openai_web", "calls"];
         self.db.execute("BEGIN", ())?;
-        let moved = TABLES.iter().try_for_each(|t| self.db.execute(&format!("UPDATE {t} SET session = $1 WHERE session = $2"), (to, from)).map(drop));
+        let moved = MOVED_OPENAI_TABLES.iter().try_for_each(|t| self.db.execute(&move_openai_rows(t), (to, from)).map(drop));
         match moved {
             Ok(()) => self.db.execute("COMMIT", ()).map(drop),
             Err(e) => {
@@ -1160,13 +1174,13 @@ impl Session {
     /// `sign_in` (task 985): yes once the service took it; yes for the
     /// first session to ask, which then tries it alone; no after a refusal.
     pub fn web_offer(&self, sign_in: &str, session: &str) -> Result<bool> {
-        let add = self.db.execute("INSERT INTO openai_web (sign_in, state, session) VALUES ($1, 'trying', $2)", (sign_in, session));
+        let add = self.db.execute(WEB_OFFER, (sign_in, session));
         match add {
             Ok(_) => return Ok(true),
             Err(stoolap::Error::UniqueConstraint { .. }) => {}
             Err(e) => return Err(e),
         }
-        let mut rows = self.db.query("SELECT state, session FROM openai_web WHERE sign_in = $1", (sign_in,))?;
+        let mut rows = self.db.query(WEB_STATE, (sign_in,))?;
         if !rows.advance() {
             return rows.error().map_or(Ok(false), Err);
         }
@@ -1181,15 +1195,15 @@ impl Session {
     /// The service took the web_search tool under `sign_in`: every new
     /// session gets it from now on.
     pub fn web_took(&self, sign_in: &str) -> Result<()> {
-        self.db.execute("UPDATE openai_web SET state = 'ok' WHERE sign_in = $1 AND state = 'trying'", (sign_in,)).map(drop)
+        self.db.execute(WEB_TOOK, (sign_in,)).map(drop)
     }
 
     /// The service refused the web_search tool under `sign_in` for `why`:
     /// no session gets it again until a new sign-in.
     pub fn web_refused(&self, sign_in: &str, why: &str) -> Result<()> {
-        let n = self.db.execute("UPDATE openai_web SET state = 'refused', why = $2 WHERE sign_in = $1", (sign_in, why))?;
+        let n = self.db.execute(WEB_REFUSE, (sign_in, why))?;
         if n == 0 {
-            self.db.execute("INSERT INTO openai_web (sign_in, state, why) VALUES ($1, 'refused', $2)", (sign_in, why))?;
+            self.db.execute(WEB_ADD_REFUSAL, (sign_in, why))?;
         }
         Ok(())
     }
@@ -1289,11 +1303,7 @@ impl Session {
     /// current model. A summary moved to another session is still one row.
     pub(crate) fn api_spend(&self) -> Result<std::collections::BTreeMap<String, crate::harness::openai::pricing::Total>> {
         use crate::harness::openai::pricing::{Estimate, Total};
-        let mut rows = self.db.query(
-            "SELECT name, model, api, COUNT(*), SUM(input), SUM(CASE WHEN cached > input THEN input ELSE cached END), SUM(output), MAX(input) \
-             FROM openai_requests GROUP BY name, model, api",
-            (),
-        )?;
+        let mut rows = self.db.query(API_SPEND, ())?;
         let mut totals = std::collections::BTreeMap::<String, Total>::new();
         while rows.advance() {
             let r = rows.current_row();
