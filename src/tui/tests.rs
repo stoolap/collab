@@ -565,6 +565,29 @@ fn ctrl_d_confirms_before_closing_and_escape_goes_back() {
     assert!(app.quit);
 }
 
+#[test]
+fn close_confirmation_leaves_queued_posts_and_composer_alone() {
+    let mut app = app();
+    app.agents[0].status = Status::Working;
+    app.sent.push("an earlier message".into());
+    let body = "@alice wait, not that";
+    let id = app.hub.post("semih", "say", body).unwrap();
+    app.posted(Posted { id, author: "semih".into(), kind: "say".into(), body: body.into(), mentions: vec!["alice".into()], about: Default::default() });
+    assert!(app.cancellable(id));
+    let key = |code, modifiers| Ev::Key(KeyEvent::new(code, modifiers));
+    app.handle(key(KeyCode::Char('d'), KeyModifiers::CONTROL));
+    assert!(app.close_screen.confirming);
+    for modifiers in [KeyModifiers::ALT, KeyModifiers::NONE] {
+        app.handle(key(KeyCode::Up, modifiers));
+        assert!(app.input.is_empty());
+        assert!(app.cancellable(id));
+    }
+    app.handle(key(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(!app.close_screen.confirming && !app.quit);
+    assert!(app.input.is_empty());
+    assert!(app.cancellable(id));
+}
+
 /// What one keystroke costs: the key, then a whole frame, with a
 /// stream like a working group's. `cargo test --release keystroke -- --ignored --nocapture`
 #[test]

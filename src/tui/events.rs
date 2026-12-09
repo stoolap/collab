@@ -18,8 +18,15 @@ use super::*;
 
 impl App {
     pub(super) fn handle(&mut self, ev: Ev) {
-        if self.close_screen.confirming && matches!(ev, Ev::Paste(_) | Ev::Click(..) | Ev::Scroll(_)) {
-            return;
+        if self.close_screen.confirming {
+            match ev {
+                Ev::Key(k) => {
+                    self.close_key(k);
+                    return;
+                }
+                Ev::Paste(_) | Ev::Click(..) | Ev::Scroll(_) => return,
+                _ => {}
+            }
         }
         match ev {
             Ev::SignedOut(provider, got) => self.signed_out_ended(provider, got),
