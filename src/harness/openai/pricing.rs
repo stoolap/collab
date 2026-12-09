@@ -51,6 +51,8 @@ struct Limits {
     epoch: u64,
     api: bool,
     members: BTreeMap<String, MemberLimits>,
+    /// The newest report of any member: the limits are the key's.
+    latest: Option<ApiLimits>,
 }
 
 #[derive(Default)]
@@ -99,6 +101,7 @@ impl Ledger {
         l.epoch += 1;
         l.api = api;
         l.members.clear();
+        l.latest = None;
         api.then_some(l.epoch)
     }
 
@@ -117,6 +120,7 @@ impl Ledger {
         if !l.api || l.epoch != attempt.epoch || l.members.get(name).map_or(0, |m| m.revision) != attempt.revision {
             return;
         }
+        l.latest = Some(limits);
         let member = if let Some(m) = l.members.get_mut(name) { m } else { l.members.entry(name.to_owned()).or_default() };
         if let Some((_, held)) = member.report.as_mut().filter(|(current, _)| current == model) {
             *held = limits;
@@ -138,6 +142,11 @@ impl Ledger {
         let l = self.limits.lock().unwrap_or_else(PoisonError::into_inner);
         let (current, held) = l.members.get(name)?.report.as_ref()?;
         (current == model).then_some(*held)
+    }
+
+    /// The limits the newest API response said, whichever member sent it.
+    pub(crate) fn latest(&self) -> Option<ApiLimits> {
+        self.limits.lock().unwrap_or_else(PoisonError::into_inner).latest
     }
 }
 
@@ -161,9 +170,13 @@ impl Estimate {
         // https://developers.openai.com/api/docs/models/gpt-5.4
         // https://developers.openai.com/api/docs/models/gpt-5.4-mini
         // The figures are nano-dollars per token, in the order above.
+        // GPT-6.2 Astra and Sol: the pricing page's Standard short-context
+        // row (at most 272K input tokens), verified December 9, 2026.
         let (rates, long_context) = match model {
             "gpt-5.4" | "gpt-5.4-2026-03-05" => ([2500, 250, 15_000], largest > 272_000),
             "gpt-5.4-mini" | "gpt-5.4-mini-2026-03-17" => ([750, 75, 4500], false),
+            "gpt-6.2-astra" => ([8000, 400, 40_000], largest > 272_000),
+            "gpt-6.2-sol" => ([2000, 100, 10_000], largest > 272_000),
             _ => return Self { requests, unpriced: requests, ..Self::default() },
         };
         let [fresh_rate, cached_rate, output_rate] = rates;
@@ -206,6 +219,10 @@ mod tests {
         sum.add(base);
         sum.add(Estimate::count("gpt-other", 2, [100, 10, 20], 100));
         assert_eq!((sum.requests, sum.unpriced, sum.dollars()), (7, 2, 19.8835));
+        // $8 input, $0.40 cached, $40 output; $2, $0.10, $10 per 1M
+        assert_eq!(Estimate::count("gpt-6.2-astra", 1, usage, 1000).dollars(), 40.552);
+        let sol = Estimate::count("gpt-6.2-sol", 1, usage, 272_001);
+        assert_eq!((sol.dollars(), sol.long_context), (10.138, true));
     }
 
     #[test]
@@ -218,6 +235,11 @@ mod tests {
         ledger.report(sent, "ann", "model-a", report);
         assert_eq!(ledger.limits("ann", "model-a"), Some(report));
         assert_eq!(ledger.limits("ann", "model-b"), None);
+        // the newest report is the key's, whoever sent it
+        let mut newer = report;
+        newer.requests.remaining = Some(22);
+        ledger.report(ledger.capture(first, "bob").unwrap(), "bob", "model-c", newer);
+        assert_eq!(ledger.latest(), Some(newer));
         ledger.model_changed("ann");
         ledger.report(sent, "ann", "model-a", report);
         assert_eq!(ledger.limits("ann", "model-a"), None);
@@ -235,6 +257,6 @@ mod tests {
         assert_eq!(ledger.limits("ann", "model-b"), Some(report));
         ledger.select_api(false);
         ledger.report(sent, "ann", "model-b", report);
-        assert_eq!(ledger.limits("ann", "model-b"), None);
+        assert_eq!((ledger.limits("ann", "model-b"), ledger.latest()), (None, None));
     }
 }

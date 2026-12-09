@@ -1684,9 +1684,11 @@ fn the_api_view_has_no_plan_limit_or_plan_link() {
     app.limits.push(crate::agents::Limit { name: format!("{}five_hour", super::super::OPENAI_LIMIT), used: 0.91, resets: 0, status: "allowed".into() });
     let view = |app: &App| app.spend().iter().map(|n| n.to_json().to_string()).collect::<String>();
     let api = view(&app);
-    for want in ["ChatGPT plan · subscription", "OpenAI API", "price unknown", "17 left"] {
+    for want in ["ChatGPT plan · subscription", "OpenAI API", "price unknown", "\"requests 17 left\"", "API + plan"] {
         assert!(api.contains(want), "{want}: {api}");
     }
+    // the key's limits are one line, not one under each member (task 1058)
+    assert!(!api.contains("api-limits-0") && !api.contains("\"api-0\"") && api.matches("17 left").count() == 1, "{api}");
     assert!(!api.contains("Manage ChatGPT usage") && !api.contains("91%"), "{api}");
     let members = app.members_picker().to_json().to_string();
     assert!(members.contains("· API") && members.contains("17 left"), "{members}");
@@ -4378,6 +4380,46 @@ fn steps_cost() {
     let took = start.elapsed() / n.max(1) as u32;
     let (allocs, bytes) = ((crate::ALLOCS.load(Relaxed) - allocs) / n.max(1), (crate::ALLOC_BYTES.load(Relaxed) - bytes) / n.max(1));
     println!("view: {allocs} allocations, {bytes} bytes, {took:?} per frame");
+}
+
+/// What Tern's Spend sheet costs a frame for a group of plan and API
+/// members with the key's limits (task 1058).
+/// `cargo test --release --lib mixed_spend_frame -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn mixed_spend_frame() {
+    use crate::harness::openai::{
+        pricing::{Estimate, Total},
+        responses::{ApiLimit, ApiLimits},
+    };
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut app = App::offline(&["claude", "fable", "astra", "luna", "sol"]);
+    for a in &mut app.agents[2..] {
+        a.harness = crate::harness::Kind::OpenAi;
+        a.model = Some("openai/gpt-6.2-sol".into());
+    }
+    app.agents[2].carry(&[(90.29, 36_900)], None);
+    let ledger = &app.hub.api_spend;
+    let epoch = ledger.select_api(true);
+    let limits = ApiLimits {
+        tokens: ApiLimit { limit: Some(1_000_000), remaining: Some(962_537), reset: Some(Duration::from_millis(2247)) },
+        requests: ApiLimit { limit: Some(5000), remaining: Some(4999), reset: Some(Duration::from_millis(12)) },
+        ..ApiLimits::default()
+    };
+    for name in ["astra", "luna", "sol"] {
+        ledger.record(name, Total { api: Estimate::count("gpt-6.2-sol", 40, [4_000_000, 3_600_000, 20_000], 120_000), plan_requests: 3 });
+        ledger.report(ledger.capture(epoch, name).unwrap(), name, "gpt-6.2-sol", limits);
+    }
+    let n: u64 = std::env::var("FRAMES").ok().and_then(|n| n.parse().ok()).unwrap_or(20_000);
+    drop(std::hint::black_box(app.spend()));
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = Instant::now();
+    for _ in 0..n {
+        drop(std::hint::black_box(app.spend()));
+    }
+    let took = start.elapsed() / n as u32;
+    let (allocs, bytes) = ((crate::ALLOCS.load(Relaxed) - allocs) / n, (crate::ALLOC_BYTES.load(Relaxed) - bytes) / n);
+    println!("spend: {allocs} allocations, {bytes} bytes, {took:?} per frame");
 }
 
 /// What a frame costs with a long stream: building the view, and the

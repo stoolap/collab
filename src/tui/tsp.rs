@@ -2198,6 +2198,11 @@ impl App {
                 rows.push(ui::text("ChatGPT plan · subscription").key("plan-usage").into());
             }
             rows.push(ui::text(format!("OpenAI API · {}", super::api_estimate(api_total))).key("api-usage").into());
+            // the key's limits once, from the newest response
+            if let Some((words, low)) = self.api_limits_line().filter(|_| api_active) {
+                let span = if low { ui::span(words).style(ui::Token::Warning) } else { ui::span(words) };
+                rows.push(ui::text(span).key("api-limits").into());
+            }
             rows.push(ui::text(super::API_EXCLUSIONS).key("api-exclusions").into());
             if api_total.long_context {
                 rows.push(ui::text(super::API_LONG_CONTEXT).key("api-long-context").into());
@@ -2292,14 +2297,6 @@ impl App {
             list = list.child(ui::item(label).key(i).detail(context).value(self.spend_member_value(a)));
             if shown && let Some(text) = super::requests(a) {
                 list = list.child(ui::item(text).key("counts").disabled(true));
-            }
-            if let Some(api) = self.spend_api(a) {
-                list = list.child(ui::item("OpenAI API").key(format!("api-{i}")).value(api).disabled(true));
-            }
-            if self.uses_api(a)
-                && let Some(limits) = self.openai_limits(a)
-            {
-                list = list.child(ui::item(limits).key(format!("api-limits-{i}")).disabled(true));
             }
         }
         rows.push(list.into());

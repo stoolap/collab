@@ -539,6 +539,9 @@ struct App {
     spend_detail: Option<usize>,
     /// Terminal line at which the member list starts in Spend.
     spend_list_top: std::cell::Cell<u16>,
+    /// Spend's OpenAI API limits line and the limits it says: made again
+    /// only when a response says new ones, not each frame (task 1058).
+    api_limits_line: std::cell::RefCell<Option<(harness::openai::responses::ApiLimits, String)>>,
     /// The member picked in tern's Members window, by name (none: the
     /// first): its model and effort are the window's to switch.
     crew: Option<String>,
@@ -1151,6 +1154,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         crew: None,
         spend_detail: None,
         spend_list_top: Default::default(),
+        api_limits_line: Default::default(),
         tape: false,
         tape_top: Default::default(),
         peek: None,
@@ -1475,12 +1479,60 @@ fn spent(a: &Agent) -> String {
     s
 }
 
-fn spend_value(a: &Agent) -> String {
-    match (a.harness, a.cost()) {
-        (harness::Kind::OpenAi, cost) if cost >= 0.005 => format!("${cost:.2} + plan"),
-        (harness::Kind::OpenAi, _) => "ChatGPT plan".into(),
-        (_, cost) => format!("${cost:.2}"),
+/// An API key's limits as a response's head said them: "tokens 963k of
+/// 1M left · resets in 2s · requests 4,999 of 5,000 left". A reset under
+/// half a second is left out (task 1058).
+fn api_limit_words(limits: &harness::openai::responses::ApiLimits) -> String {
+    use std::fmt::Write as _;
+    let mut words = String::new();
+    let tokens = [("tokens", limits.tokens), ("project tokens", limits.project_tokens)].map(|(name, l)| (name, l, short_count as fn(u64) -> String));
+    for (name, l, n) in tokens.into_iter().chain([("requests", limits.requests, grouped as fn(u64) -> String)]) {
+        let sep = if words.is_empty() { "" } else { " · " };
+        let _ = match (l.remaining, l.limit) {
+            (Some(left), Some(limit)) => write!(words, "{sep}{name} {} of {} left", n(left), n(limit)),
+            (Some(left), None) => write!(words, "{sep}{name} {} left", n(left)),
+            (None, Some(limit)) => write!(words, "{sep}{name} limit {}", n(limit)),
+            _ => continue,
+        };
+        let secs = l.reset.map_or(0, |r| r.as_secs_f64().round() as u64);
+        let _ = match secs {
+            0 => Ok(()),
+            1..60 => write!(words, " · resets in {secs}s"),
+            60..3600 => write!(words, " · resets in {}m {}s", secs / 60, secs % 60),
+            _ => write!(words, " · resets in {}h {}m", secs / 3600, secs % 3600 / 60),
+        };
     }
+    words
+}
+
+/// Fewer than a tenth of the key's tokens are left.
+fn api_tokens_low(limits: &harness::openai::responses::ApiLimits) -> bool {
+    matches!((limits.tokens.remaining, limits.tokens.limit), (Some(left), Some(limit)) if left.saturating_mul(10) < limit)
+}
+
+/// A count of tokens, short: "950", "962k", "1M", "1.5M".
+fn short_count(n: u64) -> String {
+    match n {
+        0..1_000 => n.to_string(),
+        1_000..1_000_000 => format!("{}k", n / 1000),
+        _ => {
+            let m = format!("{:.1}", n as f64 / 1e6);
+            format!("{}M", m.strip_suffix(".0").unwrap_or(&m))
+        }
+    }
+}
+
+/// A count with a comma each three digits: "4,999".
+fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, d) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(d);
+    }
+    out
 }
 
 fn spend_context(a: &Agent) -> String {
@@ -1652,38 +1704,58 @@ impl App {
     }
 
     fn openai_limits(&self, a: &Agent) -> Option<String> {
-        use std::fmt::Write as _;
         if !self.uses_api(a) {
             return plan_words(a, &self.limits);
         }
         let model = a.model.as_deref().or(self.opts.model.as_deref()).or(a.init.as_ref().map(|i| i.model.as_str()))?;
         let model = model.strip_prefix("openai/").unwrap_or(model);
-        let limits = self.hub.api_spend.limits(&a.name, model)?;
-        let mut words = String::new();
-        for (name, l) in [("requests", limits.requests), ("tokens", limits.tokens), ("project tokens", limits.project_tokens)] {
-            let before = words.len();
-            match (l.remaining, l.limit) {
-                (Some(left), Some(limit)) => write!(words, " · {name} {left}/{limit} left").ok(),
-                (Some(left), None) => write!(words, " · {name} {left} left").ok(),
-                (None, Some(limit)) => write!(words, " · {name} limit {limit}").ok(),
-                _ => None,
-            };
-            if let Some(reset) = l.reset {
-                if words.len() == before {
-                    let _ = write!(words, " · {name} reset window {reset:?}");
-                } else {
-                    let _ = write!(words, " · reset window {reset:?}");
-                }
-            }
-        }
-        (!words.is_empty()).then(|| format!("API limits{words}"))
+        let words = api_limit_words(&self.hub.api_spend.limits(&a.name, model)?);
+        (!words.is_empty()).then(|| format!("API limits · {words}"))
     }
 
+    /// Spend's one line of the key's limits, from the newest response of
+    /// any member, and whether its tokens run low.
+    fn api_limits_line(&self) -> Option<(String, bool)> {
+        let limits = self.hub.api_spend.latest()?;
+        let mut held = self.api_limits_line.borrow_mut();
+        if held.as_ref().is_none_or(|(l, _)| *l != limits) {
+            *held = Some((limits, api_limit_words(&limits)));
+        }
+        let words = &held.as_ref()?.1;
+        (!words.is_empty()).then(|| (words.clone(), api_tokens_low(&limits)))
+    }
+
+    /// A member's one Spend value: what it spent, then how it paid, as
+    /// "$90.29 + plan", "$1.20 API + plan", "API · price unknown" or
+    /// "ChatGPT plan" (task 1058).
     fn spend_member_value(&self, a: &Agent) -> String {
-        if self.uses_api(a) && self.hub.api_spend.member(&a.name).plan_requests == 0 {
-            if a.cost() >= 0.005 { format!("${:.2} legacy", a.cost()) } else { "API".into() }
-        } else {
-            spend_value(a)
+        if a.harness != harness::Kind::OpenAi {
+            return format!("${:.2}", a.cost());
+        }
+        let total = self.hub.api_spend.member(&a.name);
+        let mut parts = Vec::new();
+        if a.cost() >= 0.005 {
+            parts.push(format!("${:.2}", a.cost()));
+        }
+        let api = total.api;
+        if api.requests > 0 || self.uses_api(a) {
+            let cents = api.whole_cents();
+            parts.push(if api.requests == api.unpriced {
+                "API".into()
+            } else if cents == 0 {
+                "<$0.01 API".into()
+            } else {
+                format!("${}.{:02} API", cents / 100, cents % 100)
+            });
+        }
+        // a member with no request yet is on the login it would use
+        if total.plan_requests > 0 || (api.requests == 0 && !self.uses_api(a)) {
+            parts.push("plan".into());
+        }
+        match parts.as_slice() {
+            [only] if only == "plan" => "ChatGPT plan".into(),
+            [only] if only == "API" && api.requests > 0 => "API · price unknown".into(),
+            _ => parts.join(" + "),
         }
     }
 
@@ -6629,6 +6701,13 @@ impl App {
                             lines.push(Line::raw("ChatGPT plan · subscription"));
                         }
                         lines.push(Line::raw(format!("OpenAI API · {}", api_estimate(api_total))));
+                        // the key's limits once, from the newest response
+                        if let Some((words, low)) = self.api_limits_line().filter(|_| api_active) {
+                            let style = if low { Style::default().fg(Color::Yellow) } else { Style::default() };
+                            for line in wrap(&words, w.max(1)) {
+                                lines.push(Line::styled(line, style));
+                            }
+                        }
                         for line in wrap(API_EXCLUSIONS, w.max(1)) {
                             lines.push(Line::styled(line, dim));
                         }
@@ -6726,18 +6805,6 @@ impl App {
                         spend_hits.push((a.tokens[0] > 0).then_some(tsp::Msg::SpendDetail(i)));
                         if shown && let Some(text) = requests(a) {
                             for line in wrap(&text, w.saturating_sub(4).max(1)) {
-                                lines.push(Line::styled(format!("    {line}"), dim));
-                                spend_hits.push(None);
-                            }
-                        }
-                        if let Some(api) = self.spend_api(a) {
-                            lines.push(Line::styled(format!("    OpenAI API · {api}"), dim));
-                            spend_hits.push(None);
-                        }
-                        if self.uses_api(a)
-                            && let Some(limits) = self.openai_limits(a)
-                        {
-                            for line in wrap(&limits, w.saturating_sub(4).max(1)) {
                                 lines.push(Line::styled(format!("    {line}"), dim));
                                 spend_hits.push(None);
                             }
@@ -9621,6 +9688,7 @@ impl App {
             crew: None,
             spend_detail: None,
             spend_list_top: Default::default(),
+            api_limits_line: Default::default(),
             tape: false,
             tape_top: Default::default(),
             peek: None,

@@ -1624,7 +1624,7 @@ fn spend_places_the_chatgpt_link_after_members_without_moving_their_click_target
 fn spend_and_members_keep_api_estimates_and_limits_away_from_plan_usage() {
     use crate::harness::openai::{
         pricing::{Estimate, Total},
-        responses::ApiLimits,
+        responses::{ApiLimit, ApiLimits},
     };
     let mut app = App::offline(&["ann", "bob"]);
     for a in &mut app.agents {
@@ -1651,10 +1651,34 @@ fn spend_and_members_keep_api_estimates_and_limits_away_from_plan_usage() {
     assert!(members.contains("· API") && !members.contains("ChatGPT usage"), "{members}");
     app.panel = Some((Panel::Spend, 0));
     let text = draw(&app);
-    for want in ["ChatGPT plan · subscription", "OpenAI API · at least $0.11", "price unknown", "$90.29", "17 left", "long-context surcharge"] {
+    for want in
+        ["ChatGPT plan · subscription", "OpenAI API · at least $0.11", "$90.29 + $0.11 API + plan", "API · price unknown", "17 left", "long-context surcharge"]
+    {
         assert!(text.contains(want), "{want}: {text}");
     }
     assert!(!text.contains("Manage ChatGPT usage") && !text.contains("91%"), "{text}");
+    // the key's limits once, read as words, from whichever member sent the newest
+    let newer = ApiLimits {
+        tokens: ApiLimit { limit: Some(1_000_000), remaining: Some(962_537), reset: Some(Duration::from_millis(2247)) },
+        requests: ApiLimit { limit: Some(5000), remaining: Some(4999), reset: Some(Duration::from_millis(12)) },
+        ..ApiLimits::default()
+    };
+    ledger.report(ledger.capture(epoch, "bob").unwrap(), "bob", "gpt-6.2-sol", newer);
+    let text = draw(&app);
+    let line = "tokens 962k of 1M left · resets in 2s · requests 4,999 of 5,000 left";
+    assert_eq!(text.matches(line).count(), 1, "{text}");
+    for raw in ["17 left", "12ms", "962537", "reset window", "API limits"] {
+        assert!(!text.contains(raw), "{raw}: {text}");
+    }
+    assert_eq!(
+        api_limit_words(&ApiLimits {
+            tokens: ApiLimit { limit: Some(1_500_000), remaining: Some(90_000), reset: Some(Duration::from_secs(75)) },
+            ..ApiLimits::default()
+        }),
+        "tokens 90k of 1.5M left · resets in 1m 15s"
+    );
+    assert!(api_tokens_low(&ApiLimits { tokens: ApiLimit { limit: Some(1_000_000), remaining: Some(99_999), reset: None }, ..ApiLimits::default() }));
+    assert!(!api_tokens_low(&newer));
 
     app.hub.api_spend.select_api(false);
     app.limits.clear();
@@ -1687,8 +1711,8 @@ fn spend_sorts_all_members_and_the_arrow_keys_open_their_counts() {
     assert_eq!(names, ["claude", "fable", "opus", "astra", "luna", "sol"]);
     assert_eq!(spend_context(&app.agents[2]), "context unknown");
     assert_eq!(spend_context(&app.agents[4]), "compacted · 500k tokens");
-    assert_eq!(spend_value(&app.agents[0]), "$90.29 + plan");
-    assert_eq!(spend_value(&app.agents[4]), "ChatGPT plan");
+    assert_eq!(app.spend_member_value(&app.agents[0]), "$90.29 + plan");
+    assert_eq!(app.spend_member_value(&app.agents[4]), "ChatGPT plan");
     app.panel = Some((Panel::Spend, 0));
     app.key(KeyEvent::from(KeyCode::Right));
     assert_eq!(app.spend_detail, Some(3));
