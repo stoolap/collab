@@ -1,0 +1,481 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! A member's life: its process and shells, its role, rewind and rename.
+
+use super::*;
+
+impl App {
+    /// Member `i`'s kept /context table against the model it runs now: of
+    /// it, its context size is the member's, and its tokens while none is
+    /// known (a compaction since); of another (a model changed since), it
+    /// is gone, and the size unknown until a turn's end gives it (semih
+    /// #10533, task 1011).
+    pub(super) fn its_model(&mut self, i: usize) {
+        let a = &mut self.agents[i];
+        match self.usages.get(&a.name) {
+            Some(u) if of_its_model(a, u) => {
+                (a.told_window, a.window) = (u.window, u.window);
+                if a.context == 0 {
+                    a.context = u.used;
+                }
+            }
+            Some(_) => {
+                self.usages.remove(&a.name);
+                let _ = std::fs::remove_file(context_file(&self.paths, &a.name));
+                (a.window, a.told_window) = (0, 0);
+            }
+            None => a.told_window = 0,
+        }
+    }
+
+    /// Starts member `i` on a new conversation, or once its turn ends.
+    pub(super) fn clear_member(&mut self, i: usize) {
+        let name = self.agents[i].name.clone();
+        if !self.agents[i].clear() {
+            return self.info(format!("@{name} starts a new conversation once its turn ends"));
+        }
+        if let Err(e) = self.hub.write(|s| s.forget_session(&name)) {
+            self.error(format!("could not forget @{name}'s session: {e}"));
+        }
+        // the old conversation's table is not the new one's
+        self.usages.remove(&name);
+        let _ = std::fs::remove_file(context_file(&self.paths, &name));
+        self.info(format!("@{name} starts a new conversation; its tasks, branch and worktree stay"));
+    }
+
+    pub(super) fn flush_member(&mut self, i: usize) {
+        if self.agents[i].clear_due && self.agents[i].status == Status::Idle {
+            return self.clear_member(i);
+        }
+        let a = &mut self.agents[i];
+        let name = a.name.clone();
+        let by_command = a.harness.features().diff_by_command;
+        let seen = self.hub.seen(&name);
+        let hub = &self.hub;
+        if let Err(e) = self.agents[i].flush(seen, || server::read_for(hub, &name, by_command)) {
+            self.error(format!("could not reach @{name}: {e}"));
+        }
+    }
+
+    /// A tool call's card `ix` ended with `text`: its state, how long it
+    /// took, why it failed, and what its output shows (tests, a diff, CI
+    /// jobs, cargo's errors, matches).
+    pub(super) fn tool_ended(&mut self, ix: usize, is_error: bool, text: &str) {
+        let text = &secrets::mask(text);
+        let e = &mut self.entries[ix];
+        e.kind = Kind::Tool(if is_error { ToolState::Failed } else { ToolState::Ok });
+        // a failure is worth seeing even after later calls
+        e.hidden &= !is_error;
+        e.took = Some(e.since.elapsed());
+        if let Some(t) = took(e.since.elapsed()) {
+            e.text.push_str(" · ");
+            e.text.push_str(&t);
+        }
+        if is_error {
+            let why = failure(text);
+            if !why.is_empty() {
+                e.text.push_str(" → ");
+                e.text.push_str(&why);
+            }
+        }
+        e.detail.push_str("\n\n── result ──\n");
+        let room = MAX_DETAIL.saturating_sub(e.detail.len());
+        let cut = text.floor_char_boundary(room.min(text.len()));
+        e.detail.push_str(&text[..cut]);
+        let out = shell_output(&e.text, &e.detail);
+        e.tests = out.and_then(testrun::TestRun::read);
+        e.diffs = out.map(gitdiff::read).unwrap_or_default();
+        e.ci = out.filter(|_| e.text.contains("gh ")).and_then(ci::read);
+        e.diags = out.filter(|_| e.text.contains("cargo ")).and_then(diags::read);
+        e.matches = out.filter(|_| e.text.strip_prefix("Bash ").is_some_and(matches::search)).and_then(matches::Matches::read);
+    }
+
+    /// `$ command`: the person's own shell command, run in the project; its
+    /// card shows in the stream as a member's Bash call does, its output
+    /// read the same way. No member is told or spends on it.
+    pub(super) fn shell(&mut self, cmd: &str) {
+        let human = self.opts.human.clone();
+        let detail = serde_json::to_string_pretty(&serde_json::json!({ "command": cmd })).unwrap_or_default();
+        let ix = self.entry(&human, None, Kind::Tool(ToolState::Running), format!("Bash {cmd}"), detail);
+        let Some(tx) = self.tx.clone() else { return };
+        // its errors in order with its output, as a member's shell gives
+        // them; in a process group of its own, so /stop $ ends what it started
+        let child = crate::proc::spawn_group(
+            crate::shell::merged(cmd).current_dir(&self.paths.root).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()),
+        );
+        let child = match child {
+            Ok(c) => c,
+            Err(e) => return self.tool_ended(ix, true, &format!("could not run sh: {e}")),
+        };
+        // held as a member's call is, so the card moves when old entries go;
+        // its id names its process group, for /stop $
+        let id = format!("$ {}", child.id());
+        self.tools.insert(id.clone(), ix);
+        self.shells.push(child.id());
+        let _ = thread::Builder::new().name("shell".into()).spawn(move || {
+            let pid = child.id();
+            let out = child.wait_with_output();
+            crate::proc::ended(pid);
+            let (ok, text) = match out {
+                Ok(o) if o.status.success() => (true, String::from_utf8_lossy(&o.stdout).into_owned()),
+                Ok(o) => match o.status.code() {
+                    Some(code) => (false, format!("Exit code {code}\n{}", String::from_utf8_lossy(&o.stdout))),
+                    None => (false, format!("stopped\n{}", String::from_utf8_lossy(&o.stdout))),
+                },
+                Err(e) => (false, format!("could not run sh: {e}")),
+            };
+            let _ = tx.send(Ev::Shell(id, ok, text));
+        });
+    }
+
+    /// `/stop $`: the person's running `$` commands end, with what they
+    /// started.
+    pub(super) fn stop_shells(&mut self) {
+        if self.shells.is_empty() {
+            return self.info("no command of yours runs".into());
+        }
+        self.stopped.extend(self.shells.iter().map(|pid| format!("$ {pid}")));
+        if let Err(e) = crate::proc::kill_groups(&self.shells, true) {
+            self.error(format!("could not stop: {e}"));
+        }
+    }
+
+    /// The loop guard: member `i` finished call `key` with `result`. The
+    /// same call with the same result LOOP times in a row is kept for its
+    /// hook to refuse once more; another call forgets it, also one kept by
+    /// an earlier run of collab. Results are compared without their digits:
+    /// a test's run says how long it took.
+    pub(super) fn repeated(&mut self, i: usize, key: String, result: &str) {
+        let a = &mut self.agents[i];
+        let same: String = result.chars().filter(|c| !c.is_ascii_digit()).collect();
+        let n = match &a.repeat {
+            Some((k, r, n)) if *k == key && *r == same => n + 1,
+            _ => 1,
+        };
+        let name = a.name.clone();
+        let kept = match n {
+            1 => None,
+            n if n == crate::rules::LOOP => Some((key.as_str(), result)),
+            _ => {
+                a.repeat = Some((key, same, n));
+                return;
+            }
+        };
+        if let Err(e) = crate::rules::keep_loop(&self.paths.data, &name, kept) {
+            self.error(format!("could not keep @{name}'s loop: {e}"));
+        }
+        if kept.is_some() {
+            let tool = key.split(' ').next().unwrap_or_default();
+            self.info(format!("@{name} made the same {tool} call {} times with the same result: its hook refuses it if it comes again", crate::rules::LOOP));
+        }
+        self.agents[i].repeat = Some((key, same, n));
+    }
+
+    /// A member's tool call as a running card: what it does, and the change
+    /// it writes with its "+3 −1", no key in either.
+    /// The mode a Claude member's Move Lines request `request_id` is
+    /// answered in: the stricter of the one its hook saw and collab's own
+    /// for it; "unknown" when either is not one collab knows.
+    pub(super) fn move_mode(&self, i: usize, request_id: &str) -> &'static str {
+        let hook = crate::move_lines::hook_mode(request_id);
+        let rank = |m: Option<&str>| match m {
+            Some("acceptEdits") => (2, "acceptEdits"),
+            Some("auto") => (2, "auto"),
+            Some("default") => (1, "default"),
+            Some("plan") => (0, "plan"),
+            _ => (-1, "unknown"),
+        };
+        rank(hook.as_deref()).min(rank(Some(self.agents[i].mode(&self.opts)))).1
+    }
+
+    pub(super) fn call_entry(&mut self, i: usize, tool: &str, input: &Value) -> usize {
+        let mut s = secrets::mask(&agents::summary(tool, input, &self.agents[i].dir));
+        let mut diff = edit_diff(tool, input);
+        secrets::mask_lines(diff.iter_mut().map(|(_, l)| l));
+        if !diff.is_empty() {
+            let count = |m: Mark| diff.iter().filter(|(k, _)| *k == m).count();
+            // a Write's "+29", not "+29 −0"; a removal's "−3", not "+0 −3"
+            let counts: Vec<String> =
+                [("+", count(Mark::Add)), ("−", count(Mark::Del))].into_iter().filter(|(_, n)| *n > 0).map(|(c, n)| format!("{c}{n}")).collect();
+            if !counts.is_empty() {
+                s = format!("{s}  {}", counts.join(" "));
+            }
+        }
+        // a Move Lines call's summary says all of it but the guard lines
+        let detail = if diff.is_empty() && tool != "mcp__collab__move_lines" { serde_json::to_string_pretty(input).unwrap_or_default() } else { String::new() };
+        let name = self.agents[i].name.clone();
+        let ix = self.entry(&name, Some(i), Kind::Tool(ToolState::Running), s, detail);
+        self.entries[ix].diff = diff;
+        ix
+    }
+
+    /// /role @name ROLE: a member's role, set as the Members window's r
+    /// sets it; none takes it away. No role or a wrong one: the choices.
+    pub(super) fn role(&mut self, rest: &str) {
+        let mut words = rest.split_whitespace();
+        let name = words.next().unwrap_or_default().trim_start_matches('@');
+        let choices = "writer, reviewer, advisor, none";
+        let Some(i) = agents::find(&self.agents, name).filter(|&i| !self.agents[i].removed) else {
+            return self.info(format!("/role @name ROLE: one of {choices}"));
+        };
+        match words.next() {
+            Some("none") => self.set_role(i, None),
+            Some(r) if Role::parse(r).is_some() => self.set_role(i, Role::parse(r)),
+            Some(r) => self.info(format!("/role @{name} {r}: not one of {choices}")),
+            None => {
+                let on = hub::role_of(&self.hub.roles(), &self.agents[i].name).map_or("none", Role::name);
+                self.info(format!("@{name} is {on}: /role @{name} ROLE, one of {choices}"))
+            }
+        }
+    }
+
+    /// Sets member `i`'s role (none: takes it away), kept for collab's
+    /// next start: collab picks whom it asks by it.
+    pub(crate) fn set_role(&mut self, i: usize, role: Option<Role>) {
+        let name = self.agents[i].name.clone();
+        // kept first: a role not kept is not set, so a restart does not
+        // change it back
+        let mut roles = self.hub.roles();
+        roles.retain(|(n, _)| *n != name);
+        roles.extend(role.map(|r| (name.clone(), r)));
+        if let Err(e) = self.paths.keep_roles(roles.iter().map(|(n, r)| (n.as_str(), r.name()))) {
+            return self.error(format!("could not keep @{name}'s role: {e}"));
+        }
+        self.hub.set_roles(roles);
+        self.info(format!("@{name} {}", role.map_or("has no role now".to_owned(), |r| format!("is a {} now", r.name()))));
+    }
+
+    pub(super) fn rewind(&mut self, rest: &str) {
+        let mut words = rest.split_whitespace();
+        let name = words.next().unwrap_or_default().trim_start_matches('@');
+        let Some(i) = agents::find(&self.agents, name).filter(|&i| !self.agents[i].removed) else {
+            return self.info("/rewind @name: that member's messages, to go back to before one".into());
+        };
+        if !self.agents[i].harness.features().rewind {
+            return self.info(format!("@{name}'s program does not support /rewind"));
+        }
+        if self.agents[i].turns.is_empty() {
+            return self.info(format!("@{name} has no message to go back to before yet in this run of collab"));
+        }
+        match words.next().map(str::parse::<usize>) {
+            None => {
+                self.rewind_pick.clear();
+                self.rewind_ask = None;
+                self.panel = Some((Panel::Rewind(i), 0));
+            }
+            Some(Ok(n)) if (1..=self.agents[i].turns.len()).contains(&n) => {
+                let k = self.agents[i].turns.len() - n;
+                self.rewind_to(i, k);
+            }
+            Some(_) => self.info(format!("/rewind @{name} N: N from 1 to {}", self.agents[i].turns.len())),
+        }
+    }
+
+    /// What member `name` is told after its context is compacted: the
+    /// tasks it holds, with what they are accepted on, its own in review,
+    /// and the reviews it owes; none when it holds no task and owes no
+    /// review: with only its own in review it has nothing to do, and the
+    /// note would start a turn for nothing. A review whose check still
+    /// runs is not owed yet: collab wakes its reviewer once it passes.
+    pub(super) fn compacted_note(&self, name: &str) -> Option<String> {
+        let mut held = Vec::new();
+        self.hub.write(|s| s.held(&mut held)).ok()?;
+        held.retain(|h| !(h.review && h.reviewer.as_deref() == Some(name) && self.hub.checking(h.id)));
+        if !held.iter().any(|h| (h.owner == name && !h.review) || (h.review && h.reviewer.as_deref() == Some(name))) {
+            return None;
+        }
+        let mut lines = String::new();
+        for h in &held {
+            if h.owner == name && !h.review {
+                lines.push_str(&format!("\n- task {} is yours: {}", h.id, h.title));
+                for c in self.hub.write(|s| s.accept(h.id)).unwrap_or_default().lines() {
+                    lines.push_str(&format!("\n  - accept: {c}"));
+                }
+            } else if h.owner == name {
+                lines.push_str(&format!("\n- task {} is yours, in review by @{}: {}", h.id, h.reviewer.as_deref().unwrap_or("?"), h.title));
+            } else if h.review && h.reviewer.as_deref() == Some(name) {
+                lines.push_str(&format!("\n- task {} by @{} waits on your review: {}", h.id, h.owner, h.title));
+            }
+        }
+        Some(format!(
+            "[collab] Your context was compacted, and its summary may have dropped some of this; the board says:{lines}\n\nCall `read` for the group's news, then go on."
+        ))
+    }
+
+    /// Goes back to before member `i`'s turn `k`: its process ends, the
+    /// next forks its session at the reply before it, with its read back
+    /// there too, and is first told what stays done since (bob #3969).
+    /// What a rewind to before member i's kth message asks first: the
+    /// messages it takes back, that one with them (both front ends).
+    pub(super) fn rewind_question(&self, i: usize, k: usize) -> String {
+        let a = &self.agents[i];
+        let what = match a.turns.len().saturating_sub(k) {
+            0 | 1 => "this one message".to_owned(),
+            n => format!("{n} messages: this one and the {} after it", n - 1),
+        };
+        format!("Take @{} back to before this message? It forgets {what}.", a.name)
+    }
+
+    pub(super) fn rewind_to(&mut self, i: usize, k: usize) {
+        let name = self.agents[i].name.clone();
+        if !self.agents[i].harness.features().rewind {
+            return self.info(format!("@{name}'s program does not support /rewind"));
+        }
+        if self.agents[i].turns.get(k).is_some_and(|t| t.uuid.is_empty()) {
+            self.error(format!("@{name} has that message queued for after its turn; rewind once the turn ends"));
+            return;
+        }
+        let Some(turn) = self.agents[i].turns.drain(k..).next() else { return };
+        let mut held = Vec::new();
+        let _ = self.hub.write(|s| s.held(&mut held));
+        let tasks: Vec<String> = held.iter().filter(|h| !h.review && h.owner == name).map(|h| format!("\n- task {} is yours: {}", h.id, h.title)).collect();
+        let tasks = if tasks.is_empty() { "\nYou hold no task.".to_owned() } else { tasks.concat() };
+        let head = server::git(&self.agents[i].dir, &["log", "-1", "--format=%h %s"]).unwrap_or_default();
+        let note = format!(
+            "[collab] @{} rewound your conversation to just before this message of {}: \"{}\". What you did after it is gone from your memory, not from the group or your worktree:{tasks}\nYour worktree's HEAD is {head}.\n\nThe group's messages since are unread again: call `read`, then go on.",
+            self.opts.human,
+            turn.at,
+            first_line(&turn.text)
+        );
+        self.hub.rewind_to(&name, turn.seen);
+        self.info(format!("@{name} goes back to before its message of {}; its files stay as they are", turn.at));
+        let a = &mut self.agents[i];
+        a.rewind_at = Some(turn.uuid);
+        a.last_reply.clear();
+        a.queue.clear();
+        if matches!(a.status, Status::NotStarted | Status::Exited) {
+            self.tell(i, 0, note);
+        } else {
+            a.rewound = Some(note);
+            a.kill();
+        }
+    }
+
+    /// /rename @old new: member `old` is `new` from now on, its branch,
+    /// worktree, env, tasks, read and session with it (semih #8198). Only
+    /// between its turns: its process stops, and its next start goes on
+    /// with its conversation under the new name, told so once.
+    pub(super) fn rename_member(&mut self, rest: &str) {
+        let mut words = rest.split_whitespace();
+        let old = words.next().unwrap_or_default().trim_start_matches('@');
+        let new = words.next().unwrap_or_default().trim_start_matches('@');
+        if !crate::hub::valid_name(new) || new == self.opts.human || words.next().is_some() {
+            return self.info("/rename @name new: a new name of 1 to 32 of a-z 0-9 _ -, not yours".into());
+        }
+        let Some(i) = agents::find(&self.agents, old).filter(|&i| !self.agents[i].removed) else {
+            return self.info(format!("/rename @{old} {new}: @{old} is not a member"));
+        };
+        if agents::find(&self.agents, new).is_some() {
+            return self.info(format!("@{new} is a member here, or was: /spawn {new} brings it back"));
+        }
+        if matches!(self.agents[i].status, Status::Working | Status::Asking) {
+            return self.info(format!("@{old} is in a turn: /stop @{old} or wait for it to end, then /rename again"));
+        }
+        // what would still go to the old name (Alice #8224)
+        match self.hub.rename_held(old) {
+            Ok(None) => {}
+            Ok(Some(why)) => return self.info(format!("/rename @{old}: {why}; rename it once that is done")),
+            Err(e) => return self.error(format!("database error: {e}")),
+        }
+        // one left unfinished is the next start's to finish (Alice #8285)
+        match self.paths.pending_rename() {
+            Ok(None) => {}
+            Ok(Some((o, n))) => return self.info(format!("the rename of @{o} to @{n} is not finished: /restart finishes it, then /rename again")),
+            Err(e) => return self.error(format!("could not rename @{old}: {e}")),
+        }
+        // a collab stopped from here on finishes it at its next start: onto
+        // nothing of another's (Alice #8271)
+        if let Err(e) = agents::rename_free(&self.paths, new).and_then(|()| self.paths.begin_rename(old, new).map_err(|e| e.to_string())) {
+            return self.error(format!("could not rename @{old}: {e}"));
+        }
+        // undone whole, the record goes; else the next start finishes it
+        let undone = |paths: &Paths, back: Result<(), String>, e: String| match back {
+            Ok(()) => {
+                paths.end_rename();
+                format!("could not rename @{old}: {e}")
+            }
+            Err(b) => format!("could not rename @{old}: {e}; nor undo it: {b}; /restart finishes it"),
+        };
+        // its process runs as the old name, in the old worktree: ended
+        // before that moves, as Windows moves no directory a process is
+        // in; a rename that fails leaves it to start on its next message
+        let a = &mut self.agents[i];
+        a.kill();
+        a.on_exit();
+        a.status = Status::NotStarted;
+        let dir = match agents::rename_tree(&self.paths, old, new) {
+            Ok(dir) => dir,
+            // what it moved before it failed, moved back: none of it is
+            // another's (rename_free), so whatever is under `new` is its
+            Err(e) => {
+                let back = agents::finish_tree(&self.paths, new, old);
+                return self.error(undone(&self.paths, back, e));
+            }
+        };
+        if let Err(e) = self.hub.rename_member(old, new) {
+            let back = agents::finish_tree(&self.paths, new, old);
+            return self.error(undone(&self.paths, back, e.to_string()));
+        }
+        // the next start's members, picks and roles under the new name, or
+        // none of it: a restart then finds one name everywhere
+        let named = |n: &str| if n == old { new.to_owned() } else { n.to_owned() };
+        let members: Vec<String> = self.agents.iter().filter(|a| !a.removed).map(|a| named(&a.name)).collect();
+        let picks: Vec<(String, Option<&str>, Option<&str>)> = self.agents.iter().map(|a| (named(&a.name), a.model.as_deref(), a.effort.as_deref())).collect();
+        // the hub's roles already carry the new name
+        let roles = self.hub.roles();
+        let keep_roles = |paths: &Paths, roles: &[(String, Role)]| paths.keep_roles(roles.iter().map(|(n, r)| (n.as_str(), r.name())));
+        // its plan mode marker first: a stop after it finds the rename's
+        // record, and the next start moves the rest
+        let kept = self
+            .paths
+            .move_planning(old, new)
+            .and_then(|()| self.paths.keep_members(&members))
+            .and_then(|()| self.paths.keep_picks(picks.iter().map(|(n, m, e)| (n.as_str(), *m, *e))))
+            .and_then(|()| keep_roles(&self.paths, &roles));
+        if let Err(e) = kept {
+            // the marker, members and picks as they are, under the old
+            // name, kept again: one of them may have been written (Alice
+            // #8300); the roles, written last and whole, were not
+            let members: Vec<String> = self.agents.iter().filter(|a| !a.removed).map(|a| a.name.clone()).collect();
+            let back = self
+                .hub
+                .rename_member(new, old)
+                .map_err(|e| e.to_string())
+                .and_then(|()| agents::finish_tree(&self.paths, new, old))
+                .and_then(|()| self.paths.move_planning(new, old).map_err(|e| e.to_string()))
+                .and_then(|()| self.paths.keep_members(&members).map_err(|e| e.to_string()))
+                .and_then(|()| {
+                    let picks = self.agents.iter().map(|a| (a.name.as_str(), a.model.as_deref(), a.effort.as_deref()));
+                    self.paths.keep_picks(picks).map_err(|e| e.to_string())
+                });
+            return self.error(undone(&self.paths, back, format!("keeping the members: {e}")));
+        }
+        self.paths.end_rename();
+        let a = &mut self.agents[i];
+        new.clone_into(&mut a.name);
+        a.dir = dir;
+        a.renamed_from = Some(old.to_owned());
+        agents::keep_renamed(&self.paths, old, new);
+        rename_context(&self.paths, old, new);
+        if let Some(u) = self.usages.remove(old) {
+            self.usages.insert(new.to_owned(), u);
+        }
+        self.sync_roster();
+        if let Err(e) = self.hub.post(SYSTEM, "join", &format!("@{old} is now @{new}: its branch is collab/{new}; its tasks and reviews went with it")) {
+            self.error(format!("database error: {e}"));
+        }
+        self.info(format!("@{old} is now @{new}; it goes on with its conversation on its next message"));
+    }
+}
