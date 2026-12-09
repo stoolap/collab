@@ -716,9 +716,14 @@ fn a_refused_done_says_why_records_done_refused_and_wakes_no_reviewer() {
     let task = RawValue::from_string(r#"{"title":"x","claim":true,"accept":["metric: frame time"]}"#.into()).unwrap();
     let (text, err) = ann.call("task", Some(&task), "c1", &go);
     assert!(!err, "{text}");
-    let done = RawValue::from_string(r#"{"id":1,"note":"n"}"#.into()).unwrap();
+    // a valid shot with the metric missing: refused before collab keeps a copy
+    let tree = paths.data.join("worktrees/ann");
+    std::fs::create_dir_all(&tree).unwrap();
+    std::fs::write(tree.join("p.png"), [0u8, 159, 146, 150]).unwrap();
+    let done = RawValue::from_string(r#"{"id":1,"note":"n","shot":"p.png"}"#.into()).unwrap();
     let (text, err) = ann.call("done", Some(&done), "c2", &go);
     assert!(err && text.starts_with("task 1's accept asks for a measurement"), "{text}");
+    assert!(!paths.data.join("shots").exists());
     let sql = RawValue::from_string(r#"{"sql":"SELECT kind, step FROM messages WHERE task = 1 ORDER BY id"}"#.into()).unwrap();
     let (text, _) = ann.call("query", Some(&sql), "c3", &go);
     assert!(text.contains("refused | done.refused") && text.matches("| done.").count() == 1 && !text.contains("review"), "{text}");
