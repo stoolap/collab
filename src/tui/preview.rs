@@ -97,6 +97,7 @@ impl App {
             limits: Vec::new(),
             codex_read: None,
             codex_missing: false,
+            codex: "codex".into(),
             days: Vec::new(),
             rewind_pick: String::new(),
             rewind_ask: None,

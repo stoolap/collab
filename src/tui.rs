@@ -698,6 +698,8 @@ struct App {
     /// When /spend last asked codex for its plan's limits.
     codex_read: Option<Instant>,
     codex_missing: bool,
+    /// The codex program /spend asks; a test's fake one counts its starts.
+    codex: String,
     /// What the group spent on each of the last DAYS days, by date, the
     /// last the day it was read: the Spend sheet's, read at the start and
     /// as each turn ends.
@@ -1342,6 +1344,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         limits: Vec::new(),
         codex_read: None,
         codex_missing: false,
+        codex: "codex".into(),
         days: Vec::new(),
         rewind_pick: String::new(),
         rewind_ask: None,

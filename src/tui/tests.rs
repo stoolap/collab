@@ -175,6 +175,42 @@ fn spend_skips_a_missing_codex_after_the_retry_interval() {
     assert_eq!(app.codex_read, Some(last));
 }
 
+/// The limits request goes out only with a plan sign-in: a fake codex
+/// program counts its starts, 0 signed out or not yet read, 1 signed in.
+#[cfg(unix)]
+#[test]
+fn spend_starts_no_codex_without_a_plan_sign_in() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let starts = dir.path().join("starts");
+    let codex = dir.path().join("codex");
+    std::fs::write(&codex, format!("#!/bin/sh\necho start >> '{}'\n", starts.display())).unwrap();
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let count = || std::fs::read_to_string(&starts).map_or(0, |s| s.lines().count());
+    let mut app = app();
+    let (tx, _rx) = mpsc::channel();
+    app.tx = Some(tx);
+    app.codex = codex.display().to_string();
+    app.agents[0].harness = harness::Kind::OpenAi;
+    // not yet read, then signed out; the once-a-minute stamp is cleared
+    // each time so it hides no start
+    app.submit("/spend");
+    app.codex_read = None;
+    app.sign_stamp.2 = true;
+    app.signed_out = true;
+    app.submit("/spend");
+    app.codex_read = None;
+    app.signed_out = false;
+    app.submit("/spend");
+    let until = Instant::now() + Duration::from_secs(10);
+    while count() == 0 && Instant::now() < until {
+        thread::sleep(Duration::from_millis(20));
+    }
+    // a start from the signed-out calls would show here as a second one
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(count(), 1);
+}
+
 /// The codex program's limits reader: /spend asks it only
 /// with a plan member in the group, not for one removed; with no codex
 /// there is no row and no error; what it reads is its own row.

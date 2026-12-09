@@ -426,18 +426,18 @@ impl App {
         }
         let Some(tx) = self.tx.clone() else { return };
         self.codex_read = Some(Instant::now());
-        let _ =
-            thread::Builder::new().name("codex-limits".into()).spawn(move || match harness::openai::limits::read_limits("codex", Duration::from_secs(20)) {
-                Ok(limits) => {
-                    let _ = tx.send(Ev::CodexLimits(limits));
+        let codex = self.codex.clone();
+        let _ = thread::Builder::new().name("codex-limits".into()).spawn(move || match harness::openai::limits::read_limits(&codex, Duration::from_secs(20)) {
+            Ok(limits) => {
+                let _ = tx.send(Ev::CodexLimits(limits));
+            }
+            Err(e) => {
+                crate::log!("collab: reading codex's rate limits: {e}");
+                if e.kind() == io::ErrorKind::NotFound {
+                    let _ = tx.send(Ev::CodexMissing);
                 }
-                Err(e) => {
-                    crate::log!("collab: reading codex's rate limits: {e}");
-                    if e.kind() == io::ErrorKind::NotFound {
-                        let _ = tx.send(Ev::CodexMissing);
-                    }
-                }
-            });
+            }
+        });
     }
 
     /// A side question's answer: the member's, marked btw, then what it
