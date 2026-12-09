@@ -45,7 +45,7 @@ impl Dissolve {
     }
 }
 
-pub(super) const STEP_NAMES: [&str; 4] = ["Claude Code", "OpenAI", "MCP server", "Database"];
+pub(super) const STEP_NAMES: [&str; 4] = ["Claude Code", "OpenAI", "MCP server", "Stoolap DB"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Outcome {
@@ -65,12 +65,12 @@ impl Outcome {
         match self {
             Self::Members { stopped, all_stopped: true } => format!("{name}: {stopped} stopped"),
             Self::Members { stopped, all_stopped: false } => format!("{name}: only {stopped} stopped. Check logs."),
-            Self::Mcp { shell_signals: 1, stopped: true } => "MCP stopped · 1 shell group signaled".into(),
-            Self::Mcp { shell_signals, stopped: true } => format!("MCP stopped · {shell_signals} shell groups signaled"),
-            Self::Mcp { stopped: false, .. } => "MCP did not stop cleanly. Check logs.".into(),
-            Self::Database(took) if took.as_millis() == 0 => "Database saved (<1 ms)".into(),
-            Self::Database(took) => format!("Database saved ({} ms)", took.as_millis()),
-            Self::Failed => format!("{name} did not close. Check logs."),
+            Self::Mcp { shell_signals: 1, stopped: true } => format!("{name}: stopped · 1 shell group signaled"),
+            Self::Mcp { shell_signals, stopped: true } => format!("{name}: stopped · {shell_signals} shell groups signaled"),
+            Self::Mcp { stopped: false, .. } => format!("{name}: did not stop. Check logs."),
+            Self::Database(took) if took.as_millis() == 0 => format!("{name}: closed in <1 ms"),
+            Self::Database(took) => format!("{name}: closed in {} ms", took.as_millis()),
+            Self::Failed => format!("{name}: did not close. Check logs."),
         }
     }
 }
@@ -115,7 +115,7 @@ impl Progress {
     pub(super) fn lines(&self, visible: usize) -> impl Iterator<Item = (String, bool)> + '_ {
         STEP_NAMES.iter().enumerate().map(move |(i, name)| match self.outcomes[i].filter(|_| i < visible) {
             Some(outcome) => (outcome.line(i), false),
-            None => (format!("{name}: Pending"), true),
+            None => (format!("{name}: waiting"), true),
         })
     }
 }
@@ -268,15 +268,15 @@ mod tests {
             [
                 ("Claude Code: 2 stopped".into(), false),
                 ("OpenAI: 0 stopped".into(), false),
-                ("MCP server: Pending".into(), true),
-                ("Database: Pending".into(), true)
+                ("MCP server: waiting".into(), true),
+                ("Stoolap DB: waiting".into(), true)
             ]
         );
         assert_eq!(progress.frame(3 * half / 2, true).visible, 3);
-        assert_eq!(progress.lines(3).nth(2), Some(("MCP stopped · 1 shell group signaled".into(), false)));
+        assert_eq!(progress.lines(3).nth(2), Some(("MCP server: stopped · 1 shell group signaled".into(), false)));
         let final_frame = progress.frame(Dissolve::TOTAL, true);
         assert_eq!((final_frame.lit, final_frame.visible, final_frame.next), (0, 4, None));
-        assert_eq!(progress.lines(4).last(), Some(("Database saved (12 ms)".into(), false)));
+        assert_eq!(progress.lines(4).last(), Some(("Stoolap DB: closed in 12 ms".into(), false)));
     }
 
     #[test]
@@ -296,7 +296,7 @@ mod tests {
         assert_eq!((third.lit.count_ones(), third.visible), (1, 3));
         let last = progress.frame(third.next.unwrap(), true);
         assert_eq!((last.lit, last.visible), (0, 4));
-        assert_eq!(progress.lines(4).last(), Some(("Database did not close. Check logs.".into(), false)));
+        assert_eq!(progress.lines(4).last(), Some(("Stoolap DB: did not close. Check logs.".into(), false)));
     }
 
     #[test]
