@@ -458,13 +458,14 @@ impl App {
     /// How member `who` pays now (task 1094), and how many times that
     /// changed since collab started: a part that sees a change is Mixed.
     /// An OpenAI member by the key or the plan collab uses; a Claude
-    /// member by its init's `apiKeySource`, not known before it.
+    /// member by its init's `apiKeySource` and its login (task 1114), not
+    /// known before them.
     pub(super) fn paid_now(&mut self, who: &str) -> (Paid, u32) {
         let Some(a) = self.agents.iter().find(|a| a.name == who) else { return (Paid::Unknown, 0) };
         let now = match a.harness {
             harness::Kind::OpenAi if self.uses_api(a) => Paid::Api,
             harness::Kind::OpenAi => Paid::Plan,
-            harness::Kind::Claude => a.init.as_ref().map_or(Paid::Unknown, |i| if i.on_api_key() { Paid::Api } else { Paid::Plan }),
+            harness::Kind::Claude => spend::claude_paid(a),
             harness::Kind::Wrapper => Paid::Unknown,
         };
         match self.paying.get_mut(who) {
@@ -516,7 +517,7 @@ impl App {
             if let Some(e) = self.entries.get_mut(ix).filter(|e| e.post == post) {
                 let _ = write!(e.text, " · ${cost:.2}");
                 if paid == Paid::Mixed {
-                    e.text.push_str(" · plan + API key");
+                    e.text.push_str(" · plan + API");
                 }
             }
         }

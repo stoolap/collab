@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 
 use super::{Answer, Harness, Launch, Started, Turn, hook_command, own_env, read};
 use crate::agents::{AgentEvent, Init, Limit, allowed, with_rule, workdir};
+use crate::store::Paid;
 
 /// Claude Code's switch for the claude.ai connectors (Claude Docs, Gmail...),
 /// off in a member unless the person set it: the MCP servers of the project
@@ -83,7 +84,6 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<Command> {
     if let Some(e) = l.effort {
         cmd.args(["--effort", e]);
     }
-    cmd.current_dir(l.dir).env("COLLAB_MEMBER", l.name);
     // one that continues an outside session runs in the root, where its
     // session is; its worktree is its own to change, unasked
     if l.origin.is_some() {
@@ -92,13 +92,58 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<Command> {
             cmd.arg("--add-dir").arg(w);
         }
     }
+    place(&mut cmd, l);
+    Ok(cmd)
+}
+
+/// Where and with what environment Claude Code runs as member `l`: its
+/// own process and the `claude auth status` beside it alike.
+fn place(cmd: &mut Command, l: &Launch) {
+    cmd.current_dir(l.dir).env("COLLAB_MEMBER", l.name);
     // no claude.ai connectors: they reconnect on most wakes, each time a
     // notice in its context (GitHub #2); the person's own setting wins
     if std::env::var_os(NO_CONNECTORS.0).is_none() {
         cmd.env(NO_CONNECTORS.0, NO_CONNECTORS.1);
     }
-    own_env(&mut cmd, l.paths, l.name);
-    Ok(cmd)
+    own_env(cmd, l.paths, l.name);
+}
+
+/// How long `claude auth status` may take before its answer is unknown;
+/// it took 39 ms locally (Claude Code 2.1.340).
+const LOGIN_WAIT: Duration = Duration::from_secs(5);
+
+/// How Claude Code pays with an init's "none" key source, from `claude auth
+/// status --json` (task 1114): a subscription's OAuth login names its
+/// `subscriptionType`, a Console (API) OAuth login names none. Only
+/// `loggedIn`, `authMethod`, `apiProvider` and `subscriptionType` are read:
+/// the output also names the account. Anything else is Unknown.
+pub(crate) fn login(out: &[u8]) -> Paid {
+    let Ok(v) = serde_json::from_slice::<Value>(out) else { return Paid::Unknown };
+    if v["loggedIn"] != true || v["authMethod"] != "oauth_token" || v["apiProvider"] != "firstParty" {
+        return Paid::Unknown;
+    }
+    match &v["subscriptionType"] {
+        Value::Null => Paid::Api,
+        Value::String(s) if !s.is_empty() => Paid::Plan,
+        _ => Paid::Unknown,
+    }
+}
+
+/// Asks `claude auth status` beside member `l`'s new process, once for the
+/// process: its answer comes on `tx` as AgentEvent::Login. The member's
+/// stream does not wait for it; it is Unknown until then, and after
+/// LOGIN_WAIT the command is ended.
+fn ask_login(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<()> {
+    let mut cmd = Command::new(crate::paths::claude());
+    place(&mut cmd, l);
+    let tx = tx.clone();
+    thread::Builder::new().name(format!("login-{}", l.name)).spawn(move || {
+        let deadline = std::time::Instant::now() + LOGIN_WAIT;
+        let out = crate::doctor::auth_status(cmd, deadline, &std::sync::atomic::AtomicBool::new(false));
+        let paid = out.ok().flatten().map_or(Paid::Unknown, |o| login(o.as_bytes()));
+        let _ = tx.send((ix, AgentEvent::Login(paid)));
+    })?;
+    Ok(())
 }
 
 /// The member's process as it starts, and what of it its session keeps.
@@ -134,6 +179,8 @@ pub(crate) fn member(l: &Launch) -> io::Result<(Command, String)> {
 pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<Started> {
     let (cmd, prompt) = member(l)?;
     let (child, stdin, stdout) = super::spawn(cmd, l, "claude")?;
+    // without its answer the member's route is Unknown, as before it came
+    let _ = ask_login(l, ix, tx);
     let tx = tx.clone();
     thread::Builder::new().name(format!("read-{}", l.name)).spawn(move || read(stdout, ix, tx, events))?;
     Ok(Started { proc: Box::new(Claude::new(child, stdin, l.name)), prompt: Some(prompt), resuming: l.session.is_some() })

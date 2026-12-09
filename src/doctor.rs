@@ -123,7 +123,7 @@ fn probe(exe: &Path, key: bool, timeout: Duration, stop: &AtomicBool) -> ClaudeS
     if stop.load(Ordering::Relaxed) {
         return ClaudeStatus::Unknown;
     }
-    match auth_status(exe, Instant::now() + timeout, stop) {
+    match auth_status(Command::new(exe), Instant::now() + timeout, stop) {
         Ok(Some(status)) => match (claude_auth(Some(&status)), key) {
             (Some((true, _)), _) | (_, true) => ClaudeStatus::Ready,
             (Some((false, _)), false) => ClaudeStatus::SignInRequired,
@@ -134,10 +134,12 @@ fn probe(exe: &Path, key: bool, timeout: Duration, stop: &AtomicBool) -> ClaudeS
     }
 }
 
-fn auth_status(exe: &Path, deadline: Instant, stop: &AtomicBool) -> io::Result<Option<String>> {
+/// What `claude auth status` says, run as `cmd` (Claude Code's program, its
+/// directory and environment set), at most 8 KB of it; None when the
+/// program is not there. Past `deadline` or on `stop` it is ended.
+pub(crate) fn auth_status(mut cmd: Command, deadline: Instant, stop: &AtomicBool) -> io::Result<Option<String>> {
     // A file cannot block waiting for an inherited stdout pipe to close.
     let mut stdout = tempfile::tempfile()?;
-    let mut cmd = Command::new(exe);
     cmd.args(["auth", "status"]).stdin(Stdio::null()).stderr(Stdio::null()).stdout(stdout.try_clone()?);
     let mut child = match crate::proc::spawn_tied(&mut cmd) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),

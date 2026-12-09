@@ -841,6 +841,7 @@ impl App {
                 self.agents[i].init = Some(init);
                 self.its_model(i);
             }
+            AgentEvent::Login(paid) => self.agents[i].login = paid,
             // its new conversation knows nothing: it starts as a newcomer
             // does, the group unread, as when Claude Code's session is gone
             AgentEvent::SessionGone(why) => {

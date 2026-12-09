@@ -1075,6 +1075,7 @@ fn a_held_task_past_three_times_the_median_cost_tells_its_owner_once() {
     app.hub.write(|s| s.claim(6, "alice", &mut String::new())).unwrap();
     // on a plan, as the tasks weighed
     app.agents[0].init = Some(agents::Init { key_source: "none".into(), ..Default::default() });
+    app.agents[0].login = Paid::Plan;
     app.claims.insert(6, Claim { owner: Some(working("alice", 0.5, (Paid::Plan, 0))), ..Claim::default() });
     let end = |app: &mut App, cost| app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost, window: 0, error: String::new() });
     let told = |app: &App| {
@@ -1116,7 +1117,11 @@ fn a_task_s_cost_says_how_it_was_paid() {
     ] {
         let mut app = App::offline(&["alice"]);
         app.hub.add_task("t", "carol", None, &[], i64::MAX, &mut String::new()).unwrap();
-        let pays = |app: &mut App, way: Option<&str>| app.agents[0].init = way.map(|s| agents::Init { key_source: s.into(), ..Default::default() });
+        // "none" with a subscription's login (task 1114)
+        let pays = |app: &mut App, way: Option<&str>| {
+            app.agents[0].init = way.map(|s| agents::Init { key_source: s.into(), ..Default::default() });
+            app.agents[0].login = Paid::Plan;
+        };
         let end = |app: &mut App, cost| app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost, window: 0, error: String::new() });
         let notice = |app: &mut App, kind: &str| {
             let body = format!("@alice {kind} task 1");
@@ -1135,7 +1140,7 @@ fn a_task_s_cost_says_how_it_was_paid() {
         app.hub.read(|s| s.query("SELECT note FROM metrics WHERE name = 'cost'", 10_000, &mut out)).unwrap();
         assert_eq!(out.lines().nth(1).unwrap_or_default().trim(), note, "{ways:?}: {out}");
         let card = &app.entries.last().unwrap().text;
-        assert_eq!(card.ends_with(" · plan + API key"), words, "{ways:?}: {card}");
+        assert_eq!(card.ends_with(" · plan + API"), words, "{ways:?}: {card}");
         assert!(!card.contains("mixed"), "{card}");
     }
 }
@@ -1425,6 +1430,7 @@ fn budget_cost() {
     app.hub.add_task("t", "carol", None, &[], i64::MAX, &mut String::new()).unwrap();
     app.hub.write(|s| s.claim(1, "alice", &mut String::new())).unwrap();
     app.agents[0].init = Some(agents::Init { key_source: "none".into(), ..Default::default() });
+    app.agents[0].login = Paid::Plan;
     app.claims.insert(1, Claim { owner: Some(working("alice", 0.0, (Paid::Plan, 0))), ..Claim::default() });
     let n = env("N", 20);
     let load = std::env::var("PART").as_deref() == Ok("load");

@@ -257,22 +257,27 @@ pub(super) fn resets_at(secs: i64) -> String {
     at.format(fmt).to_string()
 }
 
-/// Whether a Claude Code member pays by an API key, as its process said
-/// at its start; a member not started yet is not (task 1072).
-fn claude_on_api_key(a: &Agent) -> bool {
-    a.harness == harness::Kind::Claude && a.init.as_ref().is_some_and(agents::Init::on_api_key)
+/// How a Claude Code member pays, as its process's init and its `claude
+/// auth status` said; Unknown before its start (tasks 1072, 1114).
+pub(super) fn claude_paid(a: &Agent) -> Paid {
+    a.init.as_ref().map_or(Paid::Unknown, |i| i.paid(a.login))
+}
+
+/// Whether a Claude Code member pays the API: by a key or a Console login.
+fn claude_on_api(a: &Agent) -> bool {
+    a.harness == harness::Kind::Claude && claude_paid(a) == Paid::Api
 }
 
 /// Spend's line where the Claude limits would be, when every started
-/// Claude member pays by an API key: Claude Code sends its limits
+/// Claude member pays the API: Claude Code sends its limits
 /// (`rate_limit_event`) only on a subscription (task 1072).
 /// It sits under the Claude heading (task 1100).
-pub(super) const CLAUDE_NO_LIMITS: &str = "API key: Claude Code sends no limit data on this route";
+pub(super) const CLAUDE_NO_LIMITS: &str = "API: Claude Code sends no limit data on this route";
 
 /// Whether Spend says CLAUDE_NO_LIMITS in place of the Claude limit rows.
 pub(super) fn claude_limits_unknown(members: &[&Agent]) -> bool {
     let mut started = members.iter().filter(|a| a.harness == harness::Kind::Claude && a.init.is_some()).peekable();
-    started.peek().is_some() && started.all(|a| claude_on_api_key(a))
+    started.peek().is_some() && started.all(|a| claude_on_api(a))
 }
 
 impl App {
@@ -307,13 +312,13 @@ impl App {
     }
 
     /// A member's one Spend value: what it spent, then how it paid, as
-    /// "$90.29 · on API key", "$90.29 + plan", "$1.20 API + plan", "API · price unknown",
+    /// "$90.29 · API", "$90.29 + plan", "$1.20 API + plan", "API · price unknown",
     /// "at least $1.20 API + plan · 1 unpriced" or "ChatGPT plan" (task 1058).
     pub(super) fn spend_member_value(&self, a: &Agent) -> String {
         if a.harness != harness::Kind::OpenAi {
             // Claude Code's own dollars, sessions before included: their
-            // route is not kept, so the key shows as the route now
-            let api = if claude_on_api_key(a) { " · on API key" } else { "" };
+            // route is not kept, so the API shows as the route now
+            let api = if claude_on_api(a) { " · API" } else { "" };
             return format!("${:.2}{api}", a.cost());
         }
         let total = self.hub.api_spend.member(&a.name);

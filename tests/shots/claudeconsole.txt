@@ -1,0 +1,16 @@
+# ann and bob are Claude Code on a Console (API) OAuth login (task 1114):
+# their init's key source is "none", and `claude auth status` names no
+# subscriptionType. Spend has the Claude heading, its no-limits line, and
+# "· API" on each member's row. UI=terminal shoots the terminal's box.
+type "@all hi"
+key Return
+# their collab servers join first (JOIN_WAIT, 10 s of real time)
+split down
+run "sleep 15" done
+close
+settle 2
+type "/spend"
+settle 1
+key Return
+settle 2
+shot claudeconsole

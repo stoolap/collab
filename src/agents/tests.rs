@@ -796,19 +796,61 @@ fn reads_how_claude_code_pays_from_its_recorded_init() {
         [AgentEvent::Session(_), AgentEvent::Init(i)] => i.clone(),
         _ => panic!("no init"),
     };
+    use crate::store::Paid;
+    // "none" is an OAuth login: how it pays is its `claude auth status`'s
+    // (task 1114)
     let i = init(&read("claude_init.json"));
-    assert_eq!((i.key_source.as_str(), i.on_api_key()), ("none", false));
+    assert_eq!(i.key_source, "none");
+    for login in [Paid::Plan, Paid::Api, Paid::Unknown] {
+        assert_eq!(i.paid(login), login);
+    }
     let mut m = read("claude_init_api_key.json");
     let i = init(&m);
-    assert_eq!((i.key_source.as_str(), i.on_api_key()), ("ANTHROPIC_API_KEY", true));
+    assert_eq!((i.key_source.as_str(), i.paid(Paid::Plan)), ("ANTHROPIC_API_KEY", Paid::Api));
     // the other key sources its CLI names; a legacy, an unknown or no
-    // source is not a key
-    for (source, key) in [("apiKeyHelper", true), ("/login managed key", true), ("user", false), ("later", false)] {
+    // source is Unknown, not a plan
+    for (source, paid) in [("apiKeyHelper", Paid::Api), ("/login managed key", Paid::Api), ("user", Paid::Unknown), ("later", Paid::Unknown)] {
         m["apiKeySource"] = json!(source);
-        assert_eq!(init(&m).on_api_key(), key, "{source}");
+        assert_eq!(init(&m).paid(Paid::Plan), paid, "{source}");
     }
     m.as_object_mut().unwrap().remove("apiKeySource");
-    assert!(!init(&m).on_api_key());
+    assert_eq!(init(&m).paid(Paid::Plan), Paid::Unknown);
+    // an init comes at each turn's start: the parser asks no login
+    for _ in 0..2 {
+        assert!(!events(read("claude_init.json")).iter().any(|e| matches!(e, AgentEvent::Login(_))));
+    }
+}
+
+#[test]
+fn reads_how_an_oauth_login_pays_from_claude_auth_status() {
+    use crate::harness::claude::login;
+    use crate::store::Paid;
+    // `claude auth status --json` of Claude Code 2.1.340, its fields as
+    // recorded, the account's values fake: a Console (API) OAuth login
+    // names no subscriptionType; a subscription's names its plan
+    let console = json!({"loggedIn": true, "authMethod": "oauth_token", "apiProvider": "firstParty",
+        "email": "someone@example.com", "orgId": "00000000-0000-0000-0000-000000000000", "orgName": "Example",
+        "analyticsDisabled": false, "loginExpiresAt": null, "consoleProfileSignInOffered": false});
+    let mut plan = console.clone();
+    plan["subscriptionType"] = json!("max");
+    let paid = |v: &serde_json::Value| login(v.to_string().as_bytes());
+    assert_eq!(paid(&console), Paid::Api);
+    assert_eq!(paid(&plan), Paid::Plan);
+    let mut null = console.clone();
+    null["subscriptionType"] = serde_json::Value::Null;
+    assert_eq!(paid(&null), Paid::Api);
+    // anything else is not known: signed out, another method or provider,
+    // an odd plan, no JSON
+    for (field, value) in [("loggedIn", json!(false)), ("authMethod", json!("api_key")), ("apiProvider", json!("bedrock")), ("subscriptionType", json!(""))] {
+        let mut v = plan.clone();
+        v[field] = value;
+        assert_eq!(paid(&v), Paid::Unknown, "{field}");
+    }
+    let mut v = console.clone();
+    v.as_object_mut().unwrap().remove("authMethod");
+    assert_eq!(paid(&v), Paid::Unknown);
+    assert_eq!(login(b""), Paid::Unknown);
+    assert_eq!(login(b"Not logged in"), Paid::Unknown);
 }
 
 #[test]

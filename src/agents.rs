@@ -199,6 +199,9 @@ pub enum AgentEvent {
     CredentialTransition(String),
     /// What the process said of itself as it started.
     Init(Init),
+    /// How a Claude Code process's login pays, as `claude auth status`
+    /// said beside it (task 1114).
+    Login(crate::store::Paid),
     /// The uuid of a message of its own, the last of which a rewind goes
     /// back to.
     Reply(String),
@@ -263,11 +266,16 @@ pub struct Init {
 }
 
 impl Init {
-    /// Whether the process pays by an API key, not a subscription: the
-    /// key sources Claude Code 2.1.340 names. "none", a legacy or an
-    /// unknown source, and no source are not.
-    pub fn on_api_key(&self) -> bool {
-        matches!(self.key_source.as_str(), "ANTHROPIC_API_KEY" | "apiKeyHelper" | "/login managed key")
+    /// How the process pays: Api by the key sources Claude Code 2.1.340
+    /// names; with "none", an OAuth login, as `login` (its `claude auth
+    /// status`) says: a subscription's or the Console's API (task 1114).
+    /// A legacy, an unknown or no source is Unknown.
+    pub fn paid(&self, login: crate::store::Paid) -> crate::store::Paid {
+        match self.key_source.as_str() {
+            "ANTHROPIC_API_KEY" | "apiKeyHelper" | "/login managed key" => crate::store::Paid::Api,
+            "none" => login,
+            _ => crate::store::Paid::Unknown,
+        }
     }
 }
 
@@ -341,6 +349,9 @@ pub struct Agent {
     pub plan: Option<String>,
     /// What its process said of itself as it started.
     pub init: Option<Init>,
+    /// How its process's login pays, as `claude auth status` said; Unknown
+    /// until it says (task 1114).
+    pub login: crate::store::Paid,
     /// Messages for the next turn, sent when the current one ends, with the
     /// id of the group message each is about.
     pub queue: Vec<(i64, String)>,
@@ -521,6 +532,7 @@ impl Agent {
             jobs: Vec::new(),
             plan: None,
             init: None,
+            login: crate::store::Paid::Unknown,
             queue: Vec::new(),
             tokens: [0; 4],
             tokens_to: None,
@@ -1055,6 +1067,7 @@ impl Agent {
         // a new process says anew how it started: a collab server failing
         // again after a restart is said again
         self.init = None;
+        self.login = crate::store::Paid::Unknown;
         Ok(())
     }
 
