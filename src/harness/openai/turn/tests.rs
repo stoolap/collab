@@ -1,3 +1,4 @@
+use super::compact::{COMPACT_AT, CUT, RETAINED, SUMMARIZE, retained, shortened};
 use super::request::{BUSY, send};
 use super::*;
 use std::io::{BufRead, BufReader, Read, Write};
