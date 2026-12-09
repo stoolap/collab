@@ -497,8 +497,16 @@ fn key_action(step: &mut Step, key: event::KeyEvent, copy: impl FnOnce(&str)) ->
     }
 }
 
+const ESC: event::KeyEvent = event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+const ENTER: event::KeyEvent = event::KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+
+/// The key a letter in "(C) Start with Claude Code" names.
+fn letter(c: char) -> event::KeyEvent {
+    event::KeyEvent::new(KeyCode::Char(c.to_ascii_lowercase()), KeyModifiers::NONE)
+}
+
 fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
-    use super::tsp::{SHEET, brand, logo_blob};
+    use super::tsp::{SHEET, brand, keyed, logo_blob};
     let logo = logo_blob(session);
     let session = std::cell::RefCell::new(session);
     let surface = std::cell::Cell::new(None);
@@ -533,17 +541,17 @@ fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
                         if checking {
                             body = body.child(ui::text("Checking…").key("checking"));
                         } else {
-                            for (i, (_, label, action)) in routes.iter().filter_map(Route::start).enumerate() {
-                                buttons = buttons.child(ui::button(label).key(format!("start-{i}")).on_click(Msg::Setup(action)));
+                            for (i, (key, label, action)) in routes.iter().filter_map(Route::start).enumerate() {
+                                buttons = buttons.child(keyed(label, letter(key)).key(format!("start-{i}")).on_click(Msg::Setup(action)));
                             }
-                            buttons =
-                                buttons.child(ui::button("Recheck").key("recheck").variant(ui::ButtonVariant::Primary).on_click(Msg::Setup(Action::Recheck)));
+                            buttons = buttons
+                                .child(keyed("Recheck", letter('R')).key("recheck").variant(ui::ButtonVariant::Primary).on_click(Msg::Setup(Action::Recheck)));
                         }
                     }
                     Step::Loading(..) => body = body.child(ui::text("Checking models…").key("loading")),
                     Step::Error(_, error) => {
                         body = body.child(ui::text(error.as_str()).key("error"));
-                        buttons = buttons.child(ui::button("Retry").key("retry").on_click(Msg::Setup(Action::Retry)));
+                        buttons = buttons.child(keyed("Retry", letter('R')).key("retry").on_click(Msg::Setup(Action::Retry)));
                     }
                     Step::Models(models, i) => {
                         body = body.child(ui::text("Choose a model for your first member.").key("choose-model"));
@@ -551,11 +559,11 @@ fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
                             let label = if n == *i { format!("✓ {}", model.display_name) } else { model.display_name.clone() };
                             body = body.child(ui::button(label).key(format!("model-{n}")).on_click(Msg::Setup(Action::Pick(n))));
                         }
-                        buttons = buttons.child(ui::button("Start").key("start").on_click(Msg::Setup(Action::Confirm)));
+                        buttons = buttons.child(keyed("Start", ENTER).key("start").on_click(Msg::Setup(Action::Confirm)));
                     }
                 }
                 let label = if matches!(step, Step::Routes) { "Exit" } else { "Back" };
-                let body = body.child(buttons.child(ui::button(label).key("back").on_click(Msg::Setup(Action::Back))));
+                let body = body.child(buttons.child(keyed(label, ESC).key("back").on_click(Msg::Setup(Action::Back))));
                 if matches!(step, Step::Routes) { body.child(ui::text(BOTH).key("both").role("collab.setup.note")) } else { body }
             };
             // Tern flattens the main column. Keep the styled setup block inside it.
@@ -632,6 +640,25 @@ mod tests {
             assert!(BOTH.chars().count() <= 56);
             assert_eq!(rows[keys + 1].trim(), BOTH, "{rows:#?}");
             assert!(first.abs_diff(22 - keys) <= 1, "{rows:#?}");
+        }
+    }
+
+    #[test]
+    fn each_key_drawn_on_a_tern_button_does_what_the_button_does() {
+        let routes = [Route::Claude(ClaudeStatus::Ready), Route::Provider(Provider::Codex, OpenAi::Plan)];
+        let error = || Step::Error(Retry::Models(Provider::Codex), "HTTP 403".into());
+        let mut pairs: Vec<(Step, event::KeyEvent, Action)> = routes.iter().filter_map(Route::start).map(|(k, _, a)| (Step::Routes, letter(k), a)).collect();
+        assert_eq!(pairs.len(), 2);
+        pairs.extend([
+            (Step::Routes, letter('R'), Action::Recheck),
+            (Step::Routes, ESC, Action::Back),
+            (error(), letter('R'), Action::Retry),
+            (error(), ESC, Action::Back),
+            (Step::Models(Arc::new([]), 0), ENTER, Action::Confirm),
+            (Step::Models(Arc::new([]), 0), ESC, Action::Back),
+        ]);
+        for (mut step, key, action) in pairs {
+            assert_eq!(format!("{:?}", key_action(&mut step, key, |_| {})), format!("{:?}", Some(action)), "{key:?}");
         }
     }
 

@@ -60,6 +60,22 @@ pub(super) fn key_event(k: &tern_sdk::Key) -> Option<crossterm::event::KeyEvent>
     text::key_event(k)
 }
 
+/// A button with its key drawn inside, after the label. The screen passes
+/// the key its key handler reads, so the label cannot name another key.
+pub(super) fn keyed<M>(label: impl Into<String>, key: KeyEvent) -> ui::Button<M> {
+    let mut caps = Vec::new();
+    if key.modifiers.contains(KeyModifiers::CONTROL) {
+        caps.push("ctrl".to_owned());
+    }
+    caps.push(match key.code {
+        KeyCode::Esc => "esc".to_owned(),
+        // as the terminal writes it: (C), Ctrl+D
+        KeyCode::Char(c) => c.to_uppercase().to_string(),
+        code => code.to_string().to_lowercase(),
+    });
+    ui::button(label).keys(caps)
+}
+
 pub(super) fn osc52(text: &str) -> String {
     self::text::osc52(text)
 }

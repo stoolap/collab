@@ -291,6 +291,11 @@ fn choose(
     }
 }
 
+/// The keys drawn on Tern's buttons, each one `key_action` reads.
+const CREATE_KEY: event::KeyEvent = event::KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+const SHARE_KEY: event::KeyEvent = event::KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE);
+const ESC: event::KeyEvent = event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+
 fn key_action(key: event::KeyEvent) -> Option<Action> {
     match key.code {
         KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => Some(Action::Exit),
@@ -362,7 +367,7 @@ pub(super) fn ask(paths: &Paths, missing: Missing, session: Option<&mut Session<
 }
 
 fn tern(paths: &Paths, missing: Missing, session: &mut Session<Msg>) -> io::Result<bool> {
-    use super::tsp::{SHEET, brand, logo_blob};
+    use super::tsp::{SHEET, brand, keyed, logo_blob};
     let logo = logo_blob(session);
     let session = std::cell::RefCell::new(session);
     let surface = std::cell::Cell::new(None);
@@ -393,12 +398,13 @@ fn tern(paths: &Paths, missing: Missing, session: &mut Session<Msg>) -> io::Resu
             let mut buttons = ui::row().key("actions").role("collab.setup.actions");
             if shown.making {
                 body = body.child(ui::text("Creating the first commit…").key("making"));
-                buttons = buttons.child(ui::button("Cancel").key("cancel").on_click(Msg::NoCommit(Action::Cancel)));
+                buttons = buttons.child(keyed("Cancel", ESC).key("cancel").on_click(Msg::NoCommit(Action::Cancel)));
             } else {
+                // Exit is Esc's Cancel: with no commit being made, it exits
                 buttons = buttons
-                    .child(ui::button(shown.missing.create()).key("create").variant(ui::ButtonVariant::Primary).on_click(Msg::NoCommit(Action::Create)))
-                    .child(ui::button(SHARE).key("shared").on_click(Msg::NoCommit(Action::Shared)))
-                    .child(ui::button("Exit").key("exit").on_click(Msg::NoCommit(Action::Exit)));
+                    .child(keyed(shown.missing.create(), CREATE_KEY).key("create").variant(ui::ButtonVariant::Primary).on_click(Msg::NoCommit(Action::Create)))
+                    .child(keyed(SHARE, SHARE_KEY).key("shared").on_click(Msg::NoCommit(Action::Shared)))
+                    .child(keyed("Exit", ESC).key("exit").on_click(Msg::NoCommit(Action::Cancel)));
             }
             body = body.child(buttons);
             if !shown.making {

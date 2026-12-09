@@ -18,6 +18,10 @@ use super::*;
 use crate::tui::{close_screen::Dissolve, startup::Closing};
 use tern_sdk::{Surface, wire::Event};
 
+/// The confirmation's keys, drawn on its buttons.
+const BACK: KeyEvent = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+const CLOSE: KeyEvent = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL);
+
 fn logo_frame(mask: u32) -> Vec<u8> {
     let mut svg = Vec::with_capacity(LOGO_SVG.len());
     let mut dot = 0;
@@ -48,10 +52,9 @@ impl App {
             .child(
                 buttons_row("actions")
                     .role("collab.setup.actions")
-                    .child(ui::button("Back").key("back").title("Esc").on_click(Msg::ExitDecision(false)))
-                    .child(ui::button("Close").key("confirm").title("Ctrl+D").variant(ui::ButtonVariant::Primary).on_click(Msg::ExitDecision(true))),
-            )
-            .child(ui::text("Ctrl+D: close · Esc: back").key("keys").tone(Tone::Muted));
+                    .child(keyed("Back", BACK).key("back").on_click(Msg::ExitDecision(false)))
+                    .child(keyed("Close", CLOSE).key("confirm").variant(ui::ButtonVariant::Primary).on_click(Msg::ExitDecision(true))),
+            );
         View::new().main(ui::col().child(card))
     }
 
@@ -151,6 +154,12 @@ mod tests {
         app.on_msg(Msg::Exit);
         let prompt = view(&app);
         assert!(prompt.contains("Close Collab?") && prompt.contains("1 member is working.") && !prompt.contains("draft"), "{prompt}");
+        // the keys are in the buttons, not said again under them
+        assert!(prompt.contains(r#""keys":["esc"]"#) && prompt.contains(r#""keys":["ctrl","D"]"#) && !prompt.contains("Esc: back"), "{prompt}");
+        // and each does what its button does
+        app.key(BACK);
+        assert!(!app.close_screen.confirming && !app.quit);
+        app.on_msg(Msg::Exit);
         app.on_msg(Msg::Send("stale composer event".into()));
         app.on_msg(Msg::ExitDecision(false));
         assert!(!app.close_screen.confirming && !app.quit);
@@ -161,12 +170,17 @@ mod tests {
         assert!(app.close_screen.confirming && !app.quit);
         app.on_msg(Msg::ExitDecision(true));
         assert!(app.close_screen.confirmed && app.quit);
+        let mut app = crate::tui::tests::app();
+        app.tern = true;
+        app.on_msg(Msg::Exit);
+        app.key(CLOSE);
+        assert!(app.close_screen.confirmed && app.quit);
     }
 
     #[test]
     fn close_logo_uses_the_shared_mask_at_each_deadline() {
         let circles: Vec<_> = LOGO_SVG.lines().filter(|l| l.trim_start().starts_with("<circle ")).collect();
-        let (mask, _) = Dissolve::frame(Duration::from_millis(80));
+        let (mask, _) = Dissolve::frame(Duration::from_millis(119));
         assert_eq!(mask, Dissolve::ALL ^ (1 << 17) ^ (1 << 3));
         let svg = String::from_utf8(logo_frame(mask)).unwrap();
         assert_eq!(svg.lines().filter(|l| l.trim_start().starts_with("<circle ")).count(), 27);

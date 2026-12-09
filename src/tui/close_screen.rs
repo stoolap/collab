@@ -24,14 +24,18 @@ impl Dissolve {
     // Circle indices in logo.svg, in a fixed scattered order.
     const OUT: [u8; 29] = [17, 3, 22, 9, 26, 14, 5, 24, 11, 1, 19, 27, 7, 16, 12, 25, 2, 21, 8, 28, 4, 20, 13, 6, 23, 0, 18, 10, 15];
     pub(super) const ALL: u32 = (1 << Self::OUT.len()) - 1;
+    /// The whole dissolve; the steps share it.
+    pub(super) const TOTAL: Duration = Duration::from_millis(1250);
 
-    /// The same mask and next deadline for both front ends. The gap
-    /// shrinks from 39 ms to 17 ms, one circle per step over 812 ms.
+    /// The same mask and next deadline for both front ends. One circle
+    /// goes per step; the gap shrinks from 39 parts to 17, 812 in all.
     pub(super) fn frame(elapsed: Duration) -> (u32, Option<Duration>) {
         let mut mask = Self::ALL;
-        let mut at = Duration::ZERO;
+        let mut parts = 0;
         for (i, dot) in Self::OUT.into_iter().enumerate() {
-            at += Duration::from_micros(39_000 - 22_000 * i as u64 / 28);
+            // in 28ths of a part, so each step's weight is whole
+            parts += 39 * 28 - 22 * i as u32;
+            let at = Self::TOTAL * parts / (812 * 28);
             if elapsed < at {
                 return (mask, Some(at));
             }
@@ -151,9 +155,9 @@ mod tests {
     #[test]
     fn logo_loses_one_circle_at_a_time_in_accelerating_steps() {
         assert_eq!(LOGO_SVG.matches("<circle ").count(), Dissolve::OUT.len());
-        assert_eq!(Dissolve::frame(Duration::from_millis(38)).0, Dissolve::ALL);
-        assert_eq!(Dissolve::frame(Duration::from_millis(39)).0, Dissolve::ALL ^ (1 << 17));
-        assert_eq!(Dissolve::frame(Duration::from_millis(80)).0, Dissolve::ALL ^ (1 << 17) ^ (1 << 3));
+        assert_eq!(Dissolve::frame(Duration::from_millis(60)).0, Dissolve::ALL);
+        assert_eq!(Dissolve::frame(Duration::from_millis(61)).0, Dissolve::ALL ^ (1 << 17));
+        assert_eq!(Dissolve::frame(Duration::from_millis(119)).0, Dissolve::ALL ^ (1 << 17) ^ (1 << 3));
         let (mut at, mut gap, mut mask) = (Duration::ZERO, Duration::MAX, Dissolve::ALL);
         for _ in 0..Dissolve::OUT.len() {
             let next = Dissolve::frame(at).1.unwrap();
@@ -163,7 +167,8 @@ mod tests {
             assert_ne!(logo_mask(mask, true), logo_mask(lit, true), "a dot must show in the compact mark");
             (at, gap, mask) = (next, next - at, lit);
         }
-        assert!((Duration::from_millis(600)..=Duration::from_secs(1)).contains(&at));
+        assert_eq!(at, Dissolve::TOTAL);
+        assert_eq!(Dissolve::TOTAL, Duration::from_millis(1250));
         assert_eq!(Dissolve::frame(at), (0, None));
     }
 

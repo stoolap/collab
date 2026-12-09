@@ -168,6 +168,10 @@ fn the_keys_and_both_front_ends_say_the_choice() {
     assert_eq!(key_action(key(KeyCode::Char('s'))), Some(Action::Shared));
     assert_eq!(key_action(key(KeyCode::Esc)), Some(Action::Cancel));
     assert_eq!(key_action(event::KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)), Some(Action::Exit));
+    // each key drawn on a Tern button does what the button does
+    for (key, action) in [(CREATE_KEY, Action::Create), (SHARE_KEY, Action::Shared), (ESC, Action::Cancel)] {
+        assert_eq!(key_action(key), Some(action));
+    }
     let root = Path::new("/w/p");
     let shown = Shown { root, missing: Missing::Repository, untracked: true, making: false, error: None };
     let text: Vec<String> = terminal_lines(&shown).iter().map(|l| l.to_string()).collect();
