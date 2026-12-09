@@ -296,6 +296,24 @@ fn a_job_goes_to_its_role_first_and_the_others_without_one() {
 }
 
 #[test]
+fn at_equal_load_a_warm_openai_writer_precedes_a_cold_claude_writer() {
+    let db = Database::open("memory://").unwrap();
+    store::init_schema(&db).unwrap();
+    let hub = Hub::new(Session::new(db.clone()).unwrap()).unwrap();
+    let s = Session::new(db).unwrap();
+    hub.set_roster(vec!["claude".into(), "openai".into()]);
+    hub.join("claude").unwrap();
+    hub.join("openai").unwrap();
+    let pick = || pick_reviewer(&s, &Crew::of(&hub), Role::Writer, "owner", "").unwrap().unwrap();
+    assert_eq!(pick(), "claude");
+    let until = std::time::Instant::now() + Duration::from_secs(300);
+    hub.set_warm("openai", Some(until));
+    assert_eq!(pick(), "openai");
+    hub.set_warm("claude", Some(until));
+    assert_eq!(pick(), "claude");
+}
+
+#[test]
 fn a_local_member_s_stop_ends_the_fetch_its_done_waits_on_and_the_task_stays() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();

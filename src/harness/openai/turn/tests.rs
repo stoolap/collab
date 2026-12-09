@@ -971,6 +971,23 @@ fn each_request_tells_its_input_and_output_as_the_context() {
     assert_eq!(told[1] * 100 / 272_000, 51);
 }
 
+pub(crate) fn context_from_a_fake_main_response() -> AgentEvent {
+    let dir = tempfile::tempdir().unwrap();
+    let (url, _) = server(vec![Some(sse(&[done(2048)]))]);
+    let r = turn(&url, dir.path(), &db(), "auto", &AtomicBool::new(false), |_| {});
+    assert_eq!(end(&r.events), (false, ""));
+    r.events.into_iter().find(|e| matches!(e, AgentEvent::Context(..))).unwrap()
+}
+
+#[test]
+fn cache_warmth_uses_the_route_model_and_cacheable_input() {
+    let usage = responses::Usage { input: 2048, ..Default::default() };
+    assert_eq!(cache_ttl(Route::Api, "gpt-6.2-sol", &usage), Some(Duration::from_secs(1800)));
+    assert_eq!(cache_ttl(Route::Api, "gpt-5.4", &usage), Some(Duration::from_secs(300)));
+    assert_eq!(cache_ttl(Route::Plan, "gpt-6.2-sol", &usage), Some(Duration::from_secs(300)));
+    assert_eq!(cache_ttl(Route::Plan, "gpt-6.2-sol", &responses::Usage { input: 1023, ..Default::default() }), None);
+}
+
 #[test]
 fn an_answer_s_plan_usage_is_told_as_limits_and_none_without_it() {
     // task 980: the head's x-codex usage, as a Codex member tells it

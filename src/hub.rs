@@ -1151,7 +1151,10 @@ impl Hub {
 
     /// The members whose prompt cache is warm now.
     pub fn warm(&self) -> Vec<String> {
-        let now = Instant::now();
+        self.warm_at(Instant::now())
+    }
+
+    pub(crate) fn warm_at(&self, now: Instant) -> Vec<String> {
         self.lock().agents.iter().filter(|s| s.warm.is_some_and(|w| w > now)).map(|s| s.name.clone()).collect()
     }
 

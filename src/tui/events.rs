@@ -568,9 +568,8 @@ impl App {
                 let a = &mut self.agents[i];
                 a.context = tokens;
                 // a reply that only read the cache keeps it as long again
-                if let Some(ttl) = ttl.or(a.cache.map(|c| c.1)) {
-                    a.cache = Some((Instant::now(), ttl));
-                }
+                let ttl = if a.harness == harness::Kind::OpenAi { ttl } else { ttl.or(a.cache.map(|c| c.1)) };
+                a.cache = ttl.map(|ttl| (Instant::now(), ttl));
                 // an OpenAI member's request is kept before its context
                 // comes: its session's count goes on in the turn too
                 self.tokens(i);
@@ -638,6 +637,7 @@ impl App {
                 // shortly before, a big one is compacted while it is warm
                 // (Fable via semih #7099 §1.2); a 5m cache has no time for it
                 if let (false, Some((at, ttl)), Some(tx)) = (is_error, self.agents[i].cache, self.tx.clone())
+                    && self.agents[i].harness != harness::Kind::OpenAi
                     && ttl > IDLE_MARGIN * 2
                     && self.agents[i].context >= IDLE_COMPACT_AT
                 {
@@ -736,6 +736,10 @@ impl App {
                 // With no count of it (Claude Code's own), unknown until
                 // that reply: the old size would compact it again
                 self.agents[i].context = after;
+                if self.agents[i].harness == harness::Kind::OpenAi {
+                    // The compacted conversation does not reuse the old prefix.
+                    self.agents[i].cache = None;
+                }
                 // and goes on with this process's system prompt and tools
                 self.agents[i].prompt_taken(&self.paths);
                 // the board it read may be gone from its context: whole again

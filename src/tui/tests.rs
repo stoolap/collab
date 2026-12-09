@@ -7007,9 +7007,38 @@ fn sign_state_cost() {
     harness::openai::models::HOME.set(None);
 }
 
+#[cfg(unix)]
+#[test]
+fn an_openai_main_response_warms_its_hub_member_until_the_deadline() {
+    let mut app = App::offline(&["ann"]);
+    app.hub.join("ann").unwrap();
+    app.agents[0].harness = harness::Kind::OpenAi;
+    assert!(app.hub.warm().is_empty());
+    let event = harness::openai::turn::tests::context_from_a_fake_main_response();
+    app.agent_event(0, event);
+    app.publish();
+    let (at, ttl) = app.agents[0].cache.unwrap();
+    assert_eq!(ttl, Duration::from_secs(300));
+    assert_eq!(app.hub.warm(), ["ann"]);
+    assert_eq!(app.hub.warm_at(at + ttl - Duration::from_nanos(1)), ["ann"]);
+    assert!(app.hub.warm_at(at + ttl).is_empty());
+
+    // A later response below the caching floor does not renew the estimate.
+    app.agent_event(0, AgentEvent::Context(105, None));
+    app.publish();
+    assert!(app.hub.warm().is_empty());
+
+    // A compaction replaces the cached prefix, even before it expires.
+    app.agent_event(0, AgentEvent::Context(2053, Some(ttl)));
+    app.agent_event(0, AgentEvent::Compacted { auto: true, before: 2053, after: 0 });
+    app.publish();
+    assert!(app.hub.warm().is_empty());
+}
+
 /// What an OpenAI request's Context costs the screen (task 966): its card's
 /// tokens read again from openai_requests, ROWS of its session (250: a
-/// day of `test`'s). N=0 gives the setup alone, for `perf stat`.
+/// day of `test`'s). TTL=300 includes the warmth signal. N=0 gives the setup
+/// alone, for `perf stat`.
 #[test]
 #[ignore]
 fn context_cost() {
@@ -7028,10 +7057,12 @@ fn context_cost() {
         })
         .unwrap();
     let n = env("N", 2000);
+    let ttl = env("TTL", 0);
+    let ttl = (ttl > 0).then_some(Duration::from_secs(ttl));
     let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
     let start = std::time::Instant::now();
     for _ in 0..n {
-        app.agent_event(0, AgentEvent::Context(170_900, None));
+        app.agent_event(0, AgentEvent::Context(170_900, ttl));
     }
     let took = start.elapsed() / n.max(1) as u32;
     let (allocs, bytes) = ((crate::ALLOCS.load(Relaxed) - allocs) / n.max(1), (crate::ALLOC_BYTES.load(Relaxed) - bytes) / n.max(1));

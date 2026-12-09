@@ -56,6 +56,17 @@ use tools::{attachment_hint, error, has_web, web_call};
 /// so its answer goes to the model as the user's next words (task 764).
 pub const PLAN_ASK: &str = "plan:";
 
+/// Estimate cache warmth for dispatch, not a guarantee of a cache hit.
+fn cache_ttl(route: Route, model: &str, usage: &responses::Usage) -> Option<Duration> {
+    if usage.input < 1024 && usage.cached == 0 {
+        return None;
+    }
+    // The OpenAI API prompt caching guide gives GPT-6.2 a 30-minute default.
+    // For other requests use five minutes, the low end for in-memory caches.
+    let minutes = if route == Route::Api && model.starts_with("gpt-6.2") { 30 } else { 5 };
+    Some(Duration::from_secs(minutes * 60))
+}
+
 /// The person's answer to an `Ask`: its request id (the call's), and why
 /// not if refused.
 pub struct Answered {
@@ -590,7 +601,7 @@ impl Member<'_> {
             let failed = match got {
                 Ok(usage) => {
                     (self.context, self.estimate) = (usage.input + usage.output, 0);
-                    emit(AgentEvent::Context(self.context, None));
+                    emit(AgentEvent::Context(self.context, cache_ttl(self.login.route(), set.model, &usage)));
                     // the service took the web search: each new session of
                     // this sign-in gets it now, once this run says so
                     if !*self.web_ok
@@ -677,4 +688,4 @@ impl Member<'_> {
 }
 
 #[cfg(all(test, unix))]
-pub(super) mod tests;
+pub(crate) mod tests;
