@@ -353,6 +353,9 @@ fn a_measurement_is_kept_with_its_task_and_said_with_the_first() {
     assert!(err && t == "there is no task 1", "{t}");
     a.call("task", json!({"title": "faster q6"}));
     assert!(a.call("metric", json!({"task": 1, "name": " ", "value": 1})).1);
+    // collab's own record of a task's cost is not a member's to write
+    let (t, err) = a.call("metric", json!({"task": 1, "name": "cost_part", "value": 50}));
+    assert!(err && t.starts_with("cost_part is the name of collab's record"), "{t}");
     let (t, err) = a.call("metric", json!({"task": 1, "name": "q6", "value": 12.5, "unit": "ms", "note": "before"}));
     assert!(!err && t == "measured task 1: q6 12.5 ms", "{t}");
     a.call("metric", json!({"task": 1, "name": "q6", "value": 9, "unit": "ms"}));

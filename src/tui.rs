@@ -4388,6 +4388,8 @@ impl App {
                 if self.agents[i].used != [0; 4] {
                     self.keep_turn(i);
                 }
+                // a part it gave back in that turn has no price: none came
+                self.end_parts(&name, None, false);
                 self.costed(&name);
                 self.agents[i].on_exit();
                 // told mid-turn and that turn never ended: no point to go back to

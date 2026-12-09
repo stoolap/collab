@@ -1105,6 +1105,8 @@ enum Handoff {
     Restart,
     /// It is removed before its turn ends.
     Removed,
+    /// Its process ends after the new owner's done turn, with no turn end.
+    Exited,
     /// It is on a plan with no dollars for its part.
     Plan,
 }
@@ -1157,7 +1159,7 @@ fn handoff(how: Handoff, restart: u8) -> (String, Vec<f64>, usize) {
         Handoff::InTurn | Handoff::Plan => end(&mut app, 0, alice),
         Handoff::Restart => restarted(&mut app),
         Handoff::Removed => app.remove("alice"),
-        Handoff::Idle | Handoff::Late => {}
+        Handoff::Idle | Handoff::Late | Handoff::Exited => {}
     }
     if restart == 1 {
         restarted(&mut app);
@@ -1170,10 +1172,14 @@ fn handoff(how: Handoff, restart: u8) -> (String, Vec<f64>, usize) {
     app.agents[1].status = Status::Working;
     notice(&mut app, "done", "bob");
     end(&mut app, 1, 301.5);
-    if how == Handoff::Late {
+    if matches!(how, Handoff::Late | Handoff::Exited) {
         // the done waits for alice's part
         assert!(!app.entries.last().unwrap().text.contains('$'), "{}", app.entries.last().unwrap().text);
-        end(&mut app, 0, alice);
+        if how == Handoff::Late {
+            end(&mut app, 0, alice);
+        } else {
+            app.agent_event(0, AgentEvent::Exited);
+        }
     }
     // alice's spend after it is not the task's
     end(&mut app, 0, 50.0);
@@ -1206,7 +1212,7 @@ fn a_task_given_back_and_taken_by_another_costs_each_owners_part() {
 
 #[test]
 fn a_task_given_back_with_no_price_for_its_part_has_no_cost() {
-    for how in [Handoff::Restart, Handoff::Removed, Handoff::Plan] {
+    for how in [Handoff::Restart, Handoff::Removed, Handoff::Plan, Handoff::Exited] {
         for restart in [0, 2] {
             let (card, cost, budget) = handoff(how, restart);
             assert!(!card.contains('$'), "{how:?} {restart}: {card}");
