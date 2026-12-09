@@ -29,8 +29,31 @@ const MAX_MODELS: usize = 8 << 20;
 const IDLE: Duration = Duration::from_secs(30);
 pub const ENV: &str = "OPENAI_API_KEY";
 
+#[cfg(test)]
+thread_local! {
+    /// A test's own OPENAI_API_KEY: the user's never reaches a test (task 1061).
+    pub(crate) static TEST_ENV: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The collab home that keeps the saved key: in a test, its own home from
+/// models::HOME, never the user's (task 1061).
+pub(super) fn home() -> Result<std::path::PathBuf, &'static str> {
+    #[cfg(test)]
+    return super::models::HOME.with_borrow(Clone::clone).ok_or("A test sets no collab home.");
+    #[cfg(not(test))]
+    crate::paths::collab_home().map_err(|_| "Collab cannot find its credential files.")
+}
+
+/// OPENAI_API_KEY: in a test, only the value the test set (task 1061).
+pub(super) fn env() -> Result<String, std::env::VarError> {
+    #[cfg(test)]
+    return TEST_ENV.with_borrow(Clone::clone).ok_or(std::env::VarError::NotPresent);
+    #[cfg(not(test))]
+    std::env::var(ENV)
+}
+
 pub(crate) fn changed_at() -> Option<(std::time::SystemTime, u64)> {
-    let meta = std::fs::metadata(crate::paths::collab_home().ok()?.join(FILE)).ok()?;
+    let meta = std::fs::metadata(home().ok()?.join(FILE)).ok()?;
     Some((meta.modified().ok()?, meta.len()))
 }
 
@@ -152,8 +175,7 @@ pub enum Checked {
 /// Shared by the command and both sign-in front ends. No error includes input.
 pub fn save_here(input: String, stop: &AtomicBool) -> Result<String, String> {
     let key = ApiKey::parse(input)?;
-    let home = crate::paths::collab_home().map_err(|_| "Collab cannot find its credential files.")?;
-    let checked = check_and_save(&home, key, stop)?;
+    let checked = check_and_save(&home()?, key, stop)?;
     Ok(match checked {
         Checked::Listed => "OpenAI API key saved.",
         Checked::ListDenied => "OpenAI API key saved. The key cannot list models.",
@@ -162,21 +184,20 @@ pub fn save_here(input: String, stop: &AtomicBool) -> Result<String, String> {
 }
 
 pub fn remove_here() -> Result<String, String> {
-    let home = crate::paths::collab_home().map_err(|_| "Collab cannot find its credential files.")?;
-    let mut note = if Saved::remove(&home)? { "Saved OpenAI API key removed." } else { "There is no saved OpenAI API key." }.to_owned();
-    if std::env::var_os(ENV).is_some() {
+    let mut note = if Saved::remove(&home()?)? { "Saved OpenAI API key removed." } else { "There is no saved OpenAI API key." }.to_owned();
+    if env() != Err(std::env::VarError::NotPresent) {
         note.push_str(" OPENAI_API_KEY is still set in the environment.");
     }
     Ok(note)
 }
 
 pub fn configured() -> Result<bool, String> {
-    if let Some(value) = std::env::var_os(ENV) {
-        let value = value.into_string().map_err(|_| "OPENAI_API_KEY is not valid text.")?;
-        return ApiKey::parse(value).map(|_| true).map_err(str::to_owned);
+    match env() {
+        Ok(value) => return ApiKey::parse(value).map(|_| true).map_err(str::to_owned),
+        Err(std::env::VarError::NotUnicode(_)) => return Err("OPENAI_API_KEY is not valid text.".into()),
+        Err(std::env::VarError::NotPresent) => (),
     }
-    let home = crate::paths::collab_home().map_err(|_| "Collab cannot find its credential files.")?;
-    Ok(Saved::read(&home)?.is_some())
+    Ok(Saved::read(&home()?)?.is_some())
 }
 
 /// Test the key once before replacing the saved credential. Send a real

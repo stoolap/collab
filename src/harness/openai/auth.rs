@@ -136,8 +136,7 @@ pub enum Credential {
 /// Find a credential for the official endpoint. This must not be used on
 /// the plan's proxy or test endpoint.
 pub fn credential() -> Result<Credential, Failure> {
-    let home = crate::paths::collab_home().map_err(|_| "Collab cannot find its credential files.")?;
-    credential_in(&home, super::login::Signed::before_api(), || std::env::var(super::api_key::ENV))
+    credential_in(&super::api_key::home()?, super::login::Signed::before_api(), super::api_key::env)
 }
 
 pub(super) fn credential_in(
@@ -524,5 +523,55 @@ mod tests {
         assert_eq!(proxy_login.access(&stop).unwrap(), "fake-plan-proxy-token");
         assert!(!hub.api_spend.is_api());
         assert!(replacement.access(&stop).is_err(), "the old API login must not start a request");
+    }
+
+    /// The user's saved key and OPENAI_API_KEY never reach a test (task
+    /// 1061): a child test process gets a collab home with a marker key and
+    /// the marker in its environment, and no credential read sees either.
+    #[test]
+    fn a_test_never_reads_the_users_api_key() {
+        const MARKER: &str = "fake-user-key-marker";
+        if std::env::var_os("COLLAB_TEST_USER_KEY").is_some() {
+            assert!(matches!(credential(), Err(Failure::Other(m)) if m == "A test sets no collab home."));
+            assert!(api_catalog().is_none());
+            assert!(super::super::api_key::configured().is_err());
+            let home = tempfile::tempdir().unwrap();
+            super::super::models::HOME.set(Some(home.path().to_owned()));
+            assert!(matches!(credential(), Err(Failure::SignIn(_))));
+            assert_eq!(super::super::api_key::configured(), Ok(false));
+            // the test's own key is the one a local request carries
+            std::fs::write(home.path().join("openai-api-key.json"), r#"{"key":"fake-test-own-key"}"#).unwrap();
+            let stop = AtomicBool::new(false);
+            let token = untracked(credential()).unwrap().access(&stop).unwrap();
+            assert_eq!(token, "fake-test-own-key");
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/v1/responses", listener.local_addr().unwrap());
+            let server = std::thread::spawn(move || {
+                use std::io::{Read, Write};
+                let (mut s, _) = listener.accept().unwrap();
+                let mut seen = vec![0; 8 << 10];
+                let n = s.read(&mut seen).unwrap();
+                s.write_all(b"HTTP/1.1 401 No\r\ncontent-length: 0\r\n\r\n").unwrap();
+                String::from_utf8_lossy(&seen[..n]).into_owned()
+            });
+            let bearer = format!("Bearer {token}");
+            let _ = http::post(&url, &[("Authorization", &bearer)], b"{}", &[], &stop, std::time::Duration::from_secs(3));
+            let seen = server.join().unwrap();
+            assert!(seen.contains("Bearer fake-test-own-key") && !seen.contains(MARKER), "{seen}");
+            return;
+        }
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join("openai-api-key.json"), format!(r#"{{"key":"{MARKER}","models":["fake-model"]}}"#)).unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "harness::openai::auth::tests::a_test_never_reads_the_users_api_key", "--nocapture"])
+            .env("COLLAB_TEST_USER_KEY", "1")
+            .env("COLLAB_HOME", home.path())
+            .env("OPENAI_API_KEY", MARKER)
+            .env_remove(URL_VAR)
+            .output()
+            .unwrap();
+        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert!(out.status.success() && text.contains("1 passed"), "{text}");
+        assert!(!text.contains(MARKER), "{text}");
     }
 }

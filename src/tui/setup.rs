@@ -580,42 +580,23 @@ mod tests {
 
     #[test]
     fn setup_selects_the_catalog_of_the_local_credential() {
-        if let Ok(case) = std::env::var("COLLAB_TEST_SETUP_CREDENTIAL") {
-            let ready = OpenAi::here();
-            match case.as_str() {
-                "plan" => assert!(matches!(ready, OpenAi::Plan)),
-                "ended" => assert!(matches!(ready.start(Provider::Codex), Step::SignIn(_))),
-                "saved" | "environment" => {
-                    let routes = [Route::Claude(ClaudeStatus::Ready), Route::Provider(Provider::Codex, OpenAi::here())];
-                    assert!(!direct(&routes), "do not skip the available OpenAI option");
-                    let Step::Models(models, 0) = ready.start(Provider::Codex) else { panic!("expected API models without another sign-in") };
-                    assert_eq!(models[0].slug, if case == "saved" { "fake-listed-model" } else { "gpt-5.4-mini" });
-                }
-                _ => panic!("unknown fixture"),
-            }
-            return;
-        }
-        use crate::harness::openai::login::{sign_in_fake, sign_out_fake};
+        use crate::harness::openai::{api_key::TEST_ENV, login::sign_in_fake, login::sign_out_fake, models::HOME};
         let home = tempfile::tempdir().unwrap();
+        HOME.set(Some(home.path().to_owned()));
+        assert!(matches!(OpenAi::here(), OpenAi::Missing), "the user's own key never reaches a test");
         std::fs::write(home.path().join("openai-api-key.json"), r#"{"key":"test-file-key","models":["fake-listed-model"]}"#).unwrap();
-        let run = |case, env_key| {
-            let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
-            cmd.args(["--exact", "tui::setup::tests::setup_selects_the_catalog_of_the_local_credential"])
-                .env("COLLAB_TEST_SETUP_CREDENTIAL", case)
-                .env("COLLAB_HOME", home.path())
-                .env_remove("COLLAB_AUTH_URL")
-                .env_remove("OPENAI_API_KEY");
-            if env_key {
-                cmd.env("OPENAI_API_KEY", "test-env-key");
-            }
-            let result = cmd.output().unwrap();
-            assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stdout));
-        };
-        run("saved", false);
-        run("environment", true);
+        for (env, slug) in [(None, "fake-listed-model"), (Some("test-env-key"), "gpt-5.4-mini")] {
+            TEST_ENV.set(env.map(str::to_owned));
+            let routes = [Route::Claude(ClaudeStatus::Ready), Route::Provider(Provider::Codex, OpenAi::here())];
+            assert!(!direct(&routes), "do not skip the available OpenAI option");
+            let Step::Models(models, 0) = OpenAi::here().start(Provider::Codex) else { panic!("expected API models without another sign-in") };
+            assert_eq!(models[0].slug, slug);
+        }
         sign_in_fake(home.path());
-        run("plan", true);
+        assert!(matches!(OpenAi::here(), OpenAi::Plan));
         sign_out_fake(home.path(), false);
-        run("ended", true);
+        assert!(matches!(OpenAi::here().start(Provider::Codex), Step::SignIn(_)));
+        TEST_ENV.set(None);
+        HOME.set(None);
     }
 }

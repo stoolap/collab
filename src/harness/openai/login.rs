@@ -848,7 +848,7 @@ impl Signed {
     /// None only when there was no plan sign-in or the person signed out.
     /// A plan that ended on its own still blocks a switch to billed use.
     pub(super) fn before_api() -> Result<Option<Self>, Failure> {
-        Self::before_api_at(Store::here()?)
+        Self::before_api_at(kept()?)
     }
 
     pub(crate) fn allows_plan(&self) -> bool {
