@@ -246,7 +246,7 @@ impl App {
             }
             // a post read whole in the sheet: back to the list,
             // or to where it is in the stream
-            Some((Panel::Inbox, _)) if let Some(i) = self.reading.filter(|&i| i < self.entries.len()) => {
+            Some((Panel::Inbox, _)) if let Some(i) = self.reply_index() => {
                 // its whole conversation, oldest first: what it answers and
                 // the answers to it, the person's own at the other side
                 let posts = self.conversation(i).into_iter().map(|(j, time, body)| {

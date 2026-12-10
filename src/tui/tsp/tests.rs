@@ -1411,12 +1411,51 @@ fn a_message_for_the_person_stands_out() {
     app.read(Some(newest));
     app.key(KeyEvent::from(KeyCode::Char('x')));
     // Esc in it goes back to the list, as ← Back does
-    app.tern_key(KeyEvent::from(KeyCode::Esc));
+    assert_eq!(app.tern_key(KeyEvent::from(KeyCode::Esc)).caret, Some(EDITOR));
     assert!(app.reading.is_none() && app.panel == Some((Panel::Inbox, 0)));
     assert_eq!(app.input.text(), "half a draft");
     // Esc on the list closes it
     app.tern_key(KeyEvent::from(KeyCode::Esc));
     assert!(app.panel.is_none());
+}
+
+#[test]
+fn tern_inbox_keeps_the_caret_on_its_reply() {
+    use tern_sdk::{reconcile::Doc, wire::Op};
+    let mut app = app();
+    app.tern = true;
+    let post = |id, body: &str| crate::runtime::hub::Posted {
+        id,
+        author: "bob".into(),
+        kind: "answer".into(),
+        body: body.into(),
+        mentions: vec!["semih".into()],
+        about: Default::default(),
+    };
+    app.posted(post(1, "@semih which way?"));
+    app.on_msg(Msg::Inbox);
+    let i = app.inbox()[0].0;
+    assert_eq!(app.tern_key(KeyEvent::from(KeyCode::Enter)).caret, Some(REPLY));
+    assert_eq!(app.tern_key(KeyEvent::from(KeyCode::Esc)).caret, Some(EDITOR));
+    assert_eq!(app.on_msg(Msg::Read(Some(i))).caret, Some(REPLY));
+    assert_eq!(app.on_msg(Msg::Focus).caret, Some(REPLY));
+    app.ghosts.push("@bob either way".into());
+    assert_eq!(app.on_msg(Msg::Suggest("@bob either way".into())).caret, Some(REPLY));
+    assert_eq!(app.input.text(), "either way");
+
+    let before = Doc::from_view(app.view()).unwrap();
+    app.posted(post(2, "@semih re #1: any news?"));
+    let after = Doc::from_view(app.view()).unwrap();
+    // A new post changes the thread, not the focused editor's identity.
+    assert_eq!(app.replying().unwrap().post, 2);
+    assert!(
+        !before
+            .ops(&after, "s")
+            .iter()
+            .any(|op| matches!(op, Op::Del { id } if id == REPLY || REPLY.strip_prefix(id).is_some_and(|rest| rest.starts_with('.'))))
+    );
+    assert_eq!(app.input.text(), "either way");
+    assert_eq!(app.on_msg(Msg::Read(None)).caret, Some(EDITOR));
 }
 
 #[test]
@@ -2128,7 +2167,8 @@ fn an_open_poll_is_an_ask_box_until_the_person_votes() {
     }
     assert_eq!(app.poll_at(1), app.entries.len() - 1);
     // a pick puts the vote in the composer, the chip shows it picked
-    app.input.set("/vote 1 2 ".into());
+    app.tern = true;
+    assert_eq!(app.on_msg(Msg::Vote(1, "2".into())).caret, Some(WHY));
     assert_eq!(card(&app).unwrap()["answers"]["1"], "2");
     // picked, the why is written in its field, not the composer
     assert_eq!(app.voting(), Some((1, "/vote 1 2 ".len())));
@@ -2149,7 +2189,7 @@ fn an_open_poll_is_an_ask_box_until_the_person_votes() {
     assert!(!composer.contains("/vote 1 2"), "the composer shows no /vote");
     // a refused vote keeps the pick and the why to mend
     app.input.set("/vote 1 9 small".into());
-    assert!(app.cast());
+    assert_eq!(app.on_msg(Msg::Cast).caret, Some(WHY));
     assert_eq!(app.input.text(), "/vote 1 9 small");
     // Vote with no pick waits; with one it votes, no why needed in
     // tern, and the composer is empty again
@@ -2159,7 +2199,7 @@ fn an_open_poll_is_an_ask_box_until_the_person_votes() {
     // a long why pasted is a mark, the vote has it whole
     app.handle(Ev::Paste("one\ntwo\nthree\nfour\nfive\nsix".into()));
     assert_eq!(app.unmarked(app.input.text().to_owned()), "/vote 1 2 one\ntwo\nthree\nfour\nfive\nsix");
-    assert!(app.cast());
+    assert_eq!(app.on_msg(Msg::Cast).caret, Some(EDITOR));
     assert!(card(&app).is_none() && app.input.text().is_empty() && app.put_off.is_empty() && app.pasted.is_empty());
     // the only vote closed it: its seg is gone too
     assert!(seg(&app).is_none());
@@ -3027,7 +3067,7 @@ fn ctrl_g_keeps_no_pick_an_empty_enter_would_open_unseen() {
     });
     let ctrl_g = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL);
     // Ctrl+G shows the message, and keeps it picked no more
-    assert!(app.tern_key(ctrl_g).is_some());
+    assert!(app.tern_key(ctrl_g).reveal.is_some());
     assert_eq!((app.sel, app.detail), (None, None));
     // an empty Enter opens nothing unseen, so the next one sends
     app.tern_key(KeyEvent::from(KeyCode::Enter));

@@ -18,6 +18,20 @@
 use super::*;
 
 impl App {
+    pub(super) fn reply_index(&self) -> Option<usize> {
+        self.reading.filter(|&i| matches!(self.panel, Some((Panel::Inbox, _))) && i < self.entries.len())
+    }
+
+    fn editor_focus(&self) -> &'static str {
+        if self.reply_index().is_some() {
+            REPLY
+        } else if self.voting().is_some() && self.why_open() {
+            WHY
+        } else {
+            EDITOR
+        }
+    }
+
     /// A button's message, from a tern click or a terminal one: the app's
     /// state changes, and what the screen must do comes back.
     pub(in crate::tui) fn on_msg(&mut self, m: Msg) -> Effect {
@@ -27,7 +41,7 @@ impl App {
                 let (code, modifiers) = if confirm { (KeyCode::Char('d'), KeyModifiers::CONTROL) } else { (KeyCode::Esc, KeyModifiers::NONE) };
                 self.close_key(KeyEvent::new(code, modifiers));
                 if !confirm {
-                    fx.caret = Some(EDITOR);
+                    fx.caret = Some(self.editor_focus());
                 }
             }
             return fx;
@@ -45,13 +59,15 @@ impl App {
             }
             return fx;
         }
+        let had_reply = self.tern && self.reply_index().is_some();
+        let mut focus_editor = false;
         match m {
             Msg::Setup(_) | Msg::NoCommit(_) | Msg::ExitDecision(_) => {}
             Msg::Exit => self.ask_to_close(),
             Msg::SignIn(provider) => self.open_sign_in(provider),
             Msg::SignInAction(super::super::signin::Action::Cancel) => {
                 self.cancel_sign_in();
-                fx.caret = Some(EDITOR);
+                focus_editor = true;
             }
             Msg::SignInAction(action) => {
                 if let Some(group) = &mut self.sign_in {
@@ -101,13 +117,13 @@ impl App {
             }
             Msg::Read(i) => {
                 self.read(i);
-                // a post opened: its reply has the keys; back, the composer
-                fx.caret = Some(if i.is_some() { REPLY } else { EDITOR });
+                focus_editor = true;
             }
             // with a vote's why in its card, the composer shows none
             // and sending is Vote, not the TUI's /vote
             Msg::Send(_) | Msg::Submit if self.why_open() => {
                 self.cast();
+                focus_editor = true;
             }
             Msg::Send(text) => {
                 if crate::harness::sign_in::Provider::is_return_address(&text) {
@@ -144,7 +160,7 @@ impl App {
                     }
                 }
             }
-            Msg::Focus => fx.focus = Some(EDITOR),
+            Msg::Focus => focus_editor = true,
             // a click answers the ask it was drawn for, not one that took its place
             Msg::Answer(i, allow, always) => {
                 if self.asks.front() == Some(&i) {
@@ -157,17 +173,17 @@ impl App {
             Msg::CancelQueued(id) => self.unsend(id),
             Msg::Steer(name) => {
                 self.input.set(format!("!@{name} "));
-                fx.focus = Some(EDITOR);
+                focus_editor = true;
             }
             Msg::Suggest(g) => {
                 self.ghosts.retain(|o| *o != g);
                 // a reply names its member itself
-                let (text, at) = match self.replying().map(|e| format!("@{} ", e.who)) {
-                    Some(who) => (g.strip_prefix(&who).unwrap_or(&g).to_owned(), REPLY),
-                    None => (g, EDITOR),
+                let text = match self.replying().map(|e| format!("@{} ", e.who)) {
+                    Some(who) => g.strip_prefix(&who).unwrap_or(&g).to_owned(),
+                    None => g,
                 };
                 self.input.set(text);
-                fx.focus = Some(at);
+                focus_editor = true;
             }
             Msg::Tape(on) => self.tape = on,
             Msg::Peek(name) => self.peek = Some(name).filter(|n| !n.is_empty()),
@@ -187,7 +203,7 @@ impl App {
             Msg::Pick(n) => {
                 self.pick = n;
                 self.key(KeyEvent::from(KeyCode::Tab));
-                fx.focus = Some(EDITOR);
+                focus_editor = true;
             }
             Msg::Restart => self.restart(),
             Msg::Resume => self.pause(false),
@@ -197,13 +213,12 @@ impl App {
                 // a why written already stays with the new pick
                 let why = self.voting().map(|(_, b)| self.input.text()[b..].to_owned()).unwrap_or_default();
                 self.input.set(format!("/vote {id} {n} {why}"));
-                fx.focus = Some(WHY);
+                focus_editor = true;
             }
-            // Vote votes the pick; with none it waits in the composer
+            // A refused vote keeps its field; a cast vote gives the keys back.
             Msg::Cast => {
-                if !self.cast() {
-                    fx.focus = Some(EDITOR);
-                }
+                self.cast();
+                focus_editor = true;
             }
             // as a vote: the person writes the note in the composer
             Msg::Review(id, verdict) => {
@@ -212,7 +227,7 @@ impl App {
                 self.input.set(format!("/review {id} {verdict} "));
                 // from the Diff panel too: it closes for the note
                 self.panel = None;
-                fx.focus = Some(EDITOR);
+                focus_editor = true;
             }
             Msg::Diff(id) => self.open_diff(id),
             Msg::DiffFile(n) => {
@@ -363,6 +378,9 @@ impl App {
                 }
             }
         }
+        if self.tern && fx.caret.is_none() && (focus_editor || had_reply != self.reply_index().is_some()) {
+            fx.caret = Some(self.editor_focus());
+        }
         fx
     }
 
@@ -413,7 +431,7 @@ impl App {
             self.poll_sign_in();
             self.tick_api_waits();
             if was_signing_in && self.sign_in.is_none() {
-                caret = Some(EDITOR);
+                caret = Some(self.editor_focus());
             }
             self.publish();
             self.program_status(&mut status, &mut scratch);
@@ -487,7 +505,7 @@ impl App {
                     if let Some(k) = key_event(&k) {
                         self.close_key(k);
                         if !self.close_screen.confirming && !self.quit {
-                            caret = Some(EDITOR);
+                            caret = Some(self.editor_focus());
                         }
                     }
                 }
@@ -500,7 +518,7 @@ impl App {
                     } else if let Some(k) = key_event(&k) {
                         self.key(k);
                         if self.sign_in.is_none() {
-                            caret = Some(EDITOR);
+                            caret = Some(self.editor_focus());
                         }
                     }
                 }
@@ -516,17 +534,13 @@ impl App {
                     self.handle(Ev::Paste(k.text.unwrap_or_default()));
                 }
                 Ok(Some(Input::Key(k))) => {
-                    // a conversation left by Esc: its reply box goes, the composer has the keys
-                    let reading = self.reading.is_some();
                     if let Some(k) = key_event(&k)
                         && !self.edit_queued(&k)
                         && !self.recall(&k)
-                        && let Some(i) = self.tern_key(k)
                     {
-                        reveal = Some(i);
-                    }
-                    if reading && self.reading.is_none() {
-                        caret = Some(EDITOR);
+                        let fx = self.tern_key(k);
+                        reveal = fx.reveal.or(reveal);
+                        caret = fx.caret.or(caret);
                     }
                 }
                 Ok(Some(Input::Msg(m, _))) => {
@@ -534,9 +548,6 @@ impl App {
                     // OSC 52, which tern puts on the clipboard as it lets programs
                     if let Some(osc) = &fx.copy {
                         s.write_raw(osc.as_bytes()).map_err(io::Error::other)?;
-                    }
-                    if let Some(id) = fx.focus {
-                        s.focus(sf, Some(id)).map_err(io::Error::other)?;
                     }
                     reveal = fx.reveal.or(reveal);
                     caret = fx.caret.or(caret);
@@ -643,9 +654,9 @@ impl App {
         true
     }
 
-    /// A key tern sent, past the history's ↑↓: the entry to show, when
-    /// Ctrl+G picked the oldest message for the person.
-    pub(super) fn tern_key(&mut self, k: KeyEvent) -> Option<usize> {
+    /// A key tern sent, past the history's ↑↓.
+    pub(super) fn tern_key(&mut self, k: KeyEvent) -> Effect {
+        let had_reply = self.reply_index().is_some();
         // typing or deleting replaces the selection; any other key drops it
         let typed = matches!(k.code, KeyCode::Char(_)) && !k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         let deleted = matches!(k.code, KeyCode::Backspace | KeyCode::Delete);
@@ -662,6 +673,7 @@ impl App {
         // it, unsent
         self.sel = None;
         self.detail = None;
-        reveal
+        let caret = (had_reply != self.reply_index().is_some()).then(|| self.editor_focus());
+        Effect { reveal, caret, ..Effect::default() }
     }
 }

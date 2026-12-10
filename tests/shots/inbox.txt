@@ -12,6 +12,11 @@ wait 3000
 move 600 300
 wait 800
 shot list
+key Return
+wait 200
+shot reply-keyboard-open
+key Escape
+wait 800
 move 600 147
 wait 300
 click 600 147
@@ -20,9 +25,15 @@ move 600 300
 wait 800
 shot read
 # a reply under it, in the box that has the keys
+click 225 616
+wait 150
+shot reply-after-field-click
 type "Yes: next_char, and a test for each of the three"
 wait 500
 shot reply
+click 300 375
+wait 150
+shot reply-after-thread-click
 key Return
 # real time for collab to send it: waits are app time
 split down

@@ -352,12 +352,11 @@ pub(super) fn connect() -> Option<Session<Msg>> {
         .flatten()
 }
 
-/// What a button's message asks of the screen beside the app's state: a
-/// field to have the keys now, or after the next frame, an entry to scroll
-/// to, the OSC 52 sequence that puts text on the clipboard.
+/// What an input asks of the screen beside the app's state: a field to
+/// have the keys after the next frame, an entry to scroll to, or the OSC
+/// 52 sequence that puts text on the clipboard.
 #[derive(Default)]
 pub(super) struct Effect {
-    pub(super) focus: Option<&'static str>,
     pub(super) caret: Option<&'static str>,
     pub(super) reveal: Option<usize>,
     pub(super) copy: Option<String>,
