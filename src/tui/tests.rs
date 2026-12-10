@@ -1907,6 +1907,44 @@ fn antigravity_model_picker_uses_the_cached_catalog_and_current_mode() {
     assert!(app.picker_models().any(|(m, label)| m == model_picker::EXTERNAL_STATUS && label.ends_with("stopped")));
 }
 
+/// Model-picker row projection, before and after dynamic catalog rows.
+/// N=0 gives the setup alone for `perf stat`. Both paths get the same app.
+#[test]
+#[ignore]
+fn model_picker_rows_cost() {
+    use std::hint::black_box;
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut app = app();
+    app.picker.external_catalog = Some(Ok(vec!["google/gemini-4-hydrogen".to_owned()]));
+    let before = std::env::var_os("BASE").is_some();
+    let n = std::env::var("N").ok().and_then(|n| n.parse::<u32>().ok()).unwrap_or(100_000);
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = Instant::now();
+    for _ in 0..n {
+        if before {
+            let ready = app.sign_stamp.2;
+            let api = app.picker.api_catalog.as_ref();
+            let catalog: Vec<_> = api.into_iter().flatten().map(|m| (format!("openai/{m}"), String::new())).collect();
+            let use_plan = ready && api.is_none();
+            for row in model_rows()
+                .filter(move |(m, _)| use_plan || harness::sign_in::Provider::for_model(m).is_none())
+                .chain(catalog)
+                .chain(app.sign_in_rows().map(|p| (format!("login:{}", p.id()), p.button().to_owned())))
+            {
+                black_box(row);
+            }
+        } else {
+            for row in app.picker_models() {
+                black_box(row);
+            }
+        }
+    }
+    let ended = start.elapsed() / n.max(1);
+    let count = u64::from(n.max(1));
+    let (allocs, bytes) = ((crate::ALLOCS.load(Relaxed) - allocs) / count, (crate::ALLOC_BYTES.load(Relaxed) - bytes) / count);
+    println!("rows: {ended:?}, {allocs} allocations, {bytes} bytes per pass");
+}
+
 /// What a shut thought's lines cost a frame: `thought_lines` of one long
 /// thought (a title of WORDS words, then more) at W columns, N times.
 /// N=0 gives the setup alone, for `perf stat`.

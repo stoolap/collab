@@ -998,7 +998,8 @@ impl App {
                         if m == "default" { self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}")) } else { name };
                     (shown(&m), detail)
                 };
-                let line = Line::from(vec![mark, Span::raw(format!("{label:<21}")), Span::styled(detail, dim)]);
+                let width = 21.max(label.len() + usize::from(!detail.is_empty()));
+                let line = Line::from(vec![mark, Span::raw(format!("{label:<width$}")), Span::styled(detail, dim)]);
                 if n == at { line.patch_style(Modifier::REVERSED) } else { line }
             })
             .collect();
@@ -1103,7 +1104,9 @@ impl App {
                         if m == on {
                             detail = if detail.is_empty() { "now".into() } else { format!("{detail} · now") };
                         }
-                        Line::from(vec![mark(m == on), Span::raw(format!("{:<21}", shown(&m))), Span::styled(detail, dim)])
+                        let label = shown(&m);
+                        let width = 21.max(label.len() + usize::from(!detail.is_empty()));
+                        Line::from(vec![mark(m == on), Span::raw(format!("{label:<width$}")), Span::styled(detail, dim)])
                     })
                     .collect();
                 (format!(" Model · @{} ", a.name), self.model_picker_hint(i), rows)

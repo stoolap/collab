@@ -178,7 +178,7 @@ fn antigravity_fake_agent() {
     assert_eq!(mode["params"]["modeId"], if case == "accept-edits" { "accept-edits" } else { "default" });
     reply(&mut w, &mode, json!({}));
     if case == "accept-edits" {
-        for (key, value) in [("model", "gemini-4-hydrogen"), ("thought_level", "low"), ("thought_level", "medium")] {
+        for (key, value) in [("model", "fixture-pro"), ("thought_level", "low"), ("model", "gemini-4-hydrogen"), ("thought_level", "medium")] {
             let config = read(&mut r);
             assert_eq!(config["method"], "session/set_config_option");
             assert_eq!(config["params"], json!({"sessionId":SESSION,"configId":key,"value":value}));
@@ -245,7 +245,7 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
             name: "alice",
             dir: &dir,
             paths: &paths,
-            model: (case == "accept-edits").then_some("google/gemini-4-hydrogen"),
+            model: (case == "accept-edits").then_some("google/fixture-pro"),
             effort: (case == "accept-edits").then_some("low"),
             session: matches!(case, "load" | "refuse-load").then_some(SESSION),
             origin: None,
@@ -257,6 +257,7 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
         };
         let mut client = start_with(cmd, &launch, &exe, 0, &tx).unwrap().proc;
         if case == "accept-edits" {
+            client.set_model(Some("gemini-4-hydrogen")).unwrap();
             client.set_effort(None).unwrap();
         }
         client.send("first user turn", &TURN).unwrap();

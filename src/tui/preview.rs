@@ -152,7 +152,14 @@ pub(super) fn staged(scene: &str) -> io::Result<App> {
         a.status = Status::Working;
     }
     match scene {
-        "group" | "commands" | "tasks" | "members" | "agy-model" | "messages" | "message" | "spend" | "tape" | "markdown" => {
+        "agy-model" => {
+            let model = "google/gemini-4-hydrogen";
+            app.picker.external_catalog = Some(Ok(vec![model.to_owned()]));
+            app.agents[0].harness = harness::Kind::Antigravity;
+            app.agents[0].model = Some(model.to_owned());
+            app.panel = Some((Panel::Model(0), app.picker_at(model)));
+        }
+        "group" | "commands" | "tasks" | "members" | "messages" | "message" | "spend" | "tape" | "markdown" => {
             // an edit is placed by the file it changes
             let dir = tempfile::tempdir()?;
             let file = dir.path().join("src/tui.rs");
@@ -205,13 +212,6 @@ pub(super) fn staged(scene: &str) -> io::Result<App> {
             }
             if scene == "members" {
                 app.panel = Some((Panel::Members, 0));
-            }
-            if scene == "agy-model" {
-                let model = "google/gemini-4-hydrogen";
-                app.picker.external_catalog = Some(Ok(vec![model.to_owned()]));
-                app.agents[0].harness = harness::Kind::Antigravity;
-                app.agents[0].model = Some(model.to_owned());
-                app.panel = Some((Panel::Model(0), app.picker_at(model)));
             }
             // My messages, its list or bob's post read in it
             if scene.starts_with("message") {
