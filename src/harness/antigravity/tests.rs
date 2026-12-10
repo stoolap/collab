@@ -89,7 +89,7 @@ fn antigravity_auto_reads_only_plain_commands_in_the_member_root() {
     std::fs::create_dir_all(&cwd).unwrap();
     std::fs::create_dir_all(data.join("worktrees/bob")).unwrap();
     let permit = |command| hooks::permission(data, "alice", &cwd, &json!({"name":"run_command", "rawInput":{"CommandLine":command}}));
-    for command in ["ls -la && git log -n 5 --oneline", "pwd", "git diff --cached --no-ext-diff --no-textconv", "git show --no-ext-diff --no-textconv"] {
+    for command in ["ls -la && pwd", "ls", "pwd"] {
         assert!(matches!(permit(command), acp::Permission::AllowOnce), "{command}");
     }
     for command in [
@@ -100,7 +100,10 @@ fn antigravity_auto_reads_only_plain_commands_in_the_member_root() {
         "git -C ../bob status",
         "ls -la && git status && git log -n 5 --oneline",
         "git diff",
+        "git diff --cached --no-ext-diff --no-textconv",
         "git diff --no-ext-diff --no-textconv",
+        "git show --no-ext-diff --no-textconv",
+        "git log -n 5 --oneline",
         "git add file",
         "ls\npwd",
         "ls; pwd",
@@ -111,31 +114,10 @@ fn antigravity_auto_reads_only_plain_commands_in_the_member_root() {
         assert!(matches!(permit(command), acp::Permission::Ask), "{command}");
     }
     let other_dir = |command| hooks::permission(data, "alice", &cwd, &json!({"name":"run_command", "rawInput":{"CommandLine":command, "Cwd":"../bob"}}));
-    assert!(matches!(other_dir("git status"), acp::Permission::Ask));
+    assert!(matches!(other_dir("ls"), acp::Permission::Ask));
     assert!(matches!(other_dir("echo x > a.txt"), acp::Permission::Deny));
-    std::fs::write(data.join(crate::rules::FILE), "Bash | git status | Do not use git status\n").unwrap();
-    assert!(matches!(permit("ls && git status"), acp::Permission::Deny));
-}
-
-#[test]
-fn antigravity_git_read_environment_disables_program_helpers() {
-    let dir = tempfile::tempdir().unwrap();
-    let git = |args: &[&str]| {
-        let mut cmd = Command::new("git");
-        cmd.current_dir(dir.path()).args(args);
-        cmd
-    };
-    assert!(git(&["init", "-q"]).status().unwrap().success());
-    for key in ["core.fsmonitor", "log.showSignature"] {
-        assert!(git(&["config", "--local", key, "true"]).status().unwrap().success());
-        let mut cmd = git(&["config", "--get", key]);
-        cmd.env("GIT_CONFIG_PARAMETERS", format!("'{key}'='true'"));
-        super::git_read_env(&mut cmd);
-        assert!(cmd.get_envs().any(|(k, v)| k == "GIT_PAGER" && v.is_some_and(|v| v == "cat")));
-        let output = cmd.output().unwrap();
-        assert!(output.status.success());
-        assert_eq!(output.stdout, b"false\n");
-    }
+    std::fs::write(data.join(crate::rules::FILE), "Bash | pwd | Do not use pwd\n").unwrap();
+    assert!(matches!(permit("ls && pwd"), acp::Permission::Deny));
 }
 
 #[cfg(unix)]
@@ -257,7 +239,7 @@ fn antigravity_fake_agent() {
     for (id, tool, args, decision) in [
         (1, "write_file", json!({"Path":"../bob/a.txt", "Content":"x"}), "deny"),
         (2, "call_mcp_tool", json!({"ServerName":"collab", "ToolName":"board", "Arguments":{}}), "allow"),
-        (3, "run_command", json!({"CommandLine":"ls -la && git log -n 5 --oneline"}), "allow"),
+        (3, "run_command", json!({"CommandLine":"ls -la && pwd"}), "allow"),
         (4, "run_command", json!({"CommandLine":"ls -la && git status && git log -n 5 --oneline"}), "deny"),
     ] {
         put(

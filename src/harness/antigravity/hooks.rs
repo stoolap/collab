@@ -194,24 +194,11 @@ pub(super) fn permission(data: &Path, member: &str, cwd: &Path, call: &Value) ->
     }
 }
 
-// Match plain words only. No shell expansion, paths, environment changes,
-// options that run other programs, or separators other than &&.
-pub(super) fn routine_read(command: &str) -> bool {
+// Match plain words only. Git can run helpers even for read commands.
+fn routine_read(command: &str) -> bool {
     command.split("&&").all(|part| {
         let mut words = part.split([' ', '\t']).filter(|word| !word.is_empty());
-        let ok = match (words.next(), words.next()) {
-            (Some("pwd"), None) | (Some("ls"), None | Some("-l" | "-a" | "-la" | "-al")) => true,
-            (Some("git"), Some("log")) => match words.next() {
-                None | Some("--oneline") => true,
-                Some("-n") => words.next().is_some_and(|n| n.parse::<u16>().is_ok()) && words.next().is_none_or(|w| w == "--oneline"),
-                _ => false,
-            },
-            // Reading worktree changes (including status) can run clean filters.
-            (Some("git"), Some("diff")) => words.next() == Some("--cached") && words.next() == Some("--no-ext-diff") && words.next() == Some("--no-textconv"),
-            (Some("git"), Some("show")) => words.next() == Some("--no-ext-diff") && words.next() == Some("--no-textconv"),
-            _ => false,
-        };
-        ok && words.next().is_none()
+        matches!((words.next(), words.next(), words.next()), (Some("pwd"), None, None) | (Some("ls"), None | Some("-l" | "-a" | "-la" | "-al"), None))
     })
 }
 

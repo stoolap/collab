@@ -95,7 +95,6 @@ fn start_with(mut cmd: Command, l: &Launch, exe: &Path, ix: usize, events: &Send
     let usage = events.clone();
     cmd.current_dir(&cwd).env("COLLAB_MEMBER", l.name).stderr(Stdio::null());
     own_env(&mut cmd, l.paths, l.name);
-    git_read_env(&mut cmd);
     let opts = acp::Options {
         session,
         model_config: Some("model".into()),
@@ -117,15 +116,6 @@ fn start_with(mut cmd: Command, l: &Launch, exe: &Path, ix: usize, events: &Send
         client.set_effort(Some(effort))?;
     }
     Ok(Started { proc: Box::new(client), prompt: Some(system), resuming: l.session.is_some() })
-}
-
-// The ACP read list admits Git commands without explicit pager, fsmonitor,
-// or signing options. Disable those helpers in this member's environment.
-fn git_read_env(cmd: &mut Command) {
-    let key = "GIT_CONFIG_PARAMETERS";
-    let mut git = cmd.get_envs().find(|(k, _)| *k == key).map_or_else(|| std::env::var_os(key), |(_, v)| v.map(ToOwned::to_owned)).unwrap_or_default();
-    git.push(" 'core.fsmonitor'='false' 'log.showSignature'='false'");
-    cmd.env(key, git).env("GIT_PAGER", "cat").env("GIT_OPTIONAL_LOCKS", "0");
 }
 
 fn tokens(usage: &Value) -> [u64; 4] {
