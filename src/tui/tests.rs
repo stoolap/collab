@@ -1,3 +1,4 @@
+use super::startup::StatusMsg;
 use super::*;
 
 pub(super) fn app() -> App {
@@ -6281,17 +6282,78 @@ fn tern_hears_what_collab_waits_on() {
         assert_eq!(b, want);
     }
     let mut app = app();
-    let (mut out, mut msg) = (String::new(), String::new());
+    let (mut out, mut msg) = (String::new(), StatusMsg::default());
     app.program_status(&mut out, &mut msg);
     assert_eq!(out, "\x1b]7501;state=idle:app=collab\x1b\\");
     app.agents[0].since = Some(std::time::Instant::now());
     app.program_status(&mut out, &mut msg);
-    assert_eq!(msg, "@alice working");
+    assert_eq!(msg.text, "@alice working");
     assert!(out.starts_with("\x1b]7501;state=working:app=collab:msg="), "{out:?}");
-    app.unread.push(0);
+    let i = app.entry("luna", None, Kind::Post { to_me: true }, "[answer] @semih done".into(), "@semih done".into());
+    app.unread.push(i);
     app.program_status(&mut out, &mut msg);
-    assert_eq!(msg, "1 message for you");
+    assert_eq!(msg.text, "@luna: done");
     assert!(out.starts_with("\x1b]7501;state=blocked:kind=question:"), "{out:?}");
+}
+
+#[test]
+fn program_status_tells_the_newest_unread_message_plain() {
+    let mut app = app();
+    let (mut out, mut msg) = (String::new(), StatusMsg::default());
+    let mut post = |app: &mut App, who: &str, id: i64, body: &str| {
+        let i = app.entry(who, None, Kind::Post { to_me: true }, format!("[answer] {body}"), body.into());
+        app.entries[i].post = id;
+        app.unread.push(i);
+        app.program_status(&mut out, &mut msg);
+        msg.text.clone()
+    };
+    // the names, the answer's head and the marks go; the first line stays
+    assert_eq!(post(&mut app, "luna", 7, "@semih re #5 (\"the lexer\"): the **lexer** and `parse` pass\nmore"), "@luna: the lexer and parse pass");
+    // the newest, and how many more
+    assert_eq!(post(&mut app, "sol", 8, "\n@semih @luna re://7 ## Done"), "@sol: Done (+1 more)");
+    // a long line is cut on a character, not a byte
+    let long = "ğ".repeat(130);
+    assert_eq!(post(&mut app, "alex", 9, &long), format!("@alex: {}… (+2 more)", "ğ".repeat(120)));
+    // read, the next newest is told again
+    let newest = app.unread.pop().unwrap();
+    app.program_status(&mut out, &mut msg);
+    assert_eq!(msg.text, "@sol: Done (+1 more)");
+    // another state writes its own message, and the unread one comes back
+    app.asks.push_back(newest);
+    app.program_status(&mut out, &mut msg);
+    assert!(msg.text.starts_with("@alex asks: "), "{}", msg.text);
+    app.asks.clear();
+    app.program_status(&mut out, &mut msg);
+    assert_eq!(msg.text, "@sol: Done (+1 more)");
+}
+
+/// What tern's status costs a loop with three messages unread:
+/// `program_status` N times. N=0 gives the setup alone, for `perf stat`.
+/// `cargo test --release --lib program_status_cost -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn program_status_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let n = std::env::var("N").ok().and_then(|n| n.parse().ok()).unwrap_or(100_000u64);
+    let mut app = app();
+    for (id, body) in
+        [(7, "@semih the **lexer** is done"), (8, "@semih re #7 (\"the lexer\"): and `parse` too"), (9, "@semih **Done**: all 898 tests pass.\nMore.")]
+    {
+        let i = app.entry("luna", None, Kind::Post { to_me: true }, format!("[answer] {body}"), body.into());
+        app.entries[i].post = id;
+        app.unread.push(i);
+    }
+    let (mut out, mut msg) = (String::new(), StatusMsg::default());
+    app.program_status(&mut out, &mut msg);
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = std::time::Instant::now();
+    for _ in 0..n {
+        app.program_status(&mut out, &mut msg);
+        std::hint::black_box(&out);
+    }
+    let took = start.elapsed() / n.max(1) as u32;
+    let (allocs, bytes) = ((crate::ALLOCS.load(Relaxed) - allocs) / n.max(1), (crate::ALLOC_BYTES.load(Relaxed) - bytes) / n.max(1));
+    println!("program_status: {allocs} allocations, {bytes} bytes, {took:?} per call; {}", msg.text);
 }
 
 #[test]

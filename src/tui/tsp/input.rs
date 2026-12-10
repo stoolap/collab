@@ -399,7 +399,7 @@ impl App {
         self.retitle();
         self.logo = logo_blob(&mut s);
         self.spin = s.blob(SPIN.as_bytes().to_vec(), Some("image/svg+xml")).ok();
-        let (mut reported, mut status, mut scratch) = (String::new(), String::new(), String::new());
+        let (mut reported, mut status, mut scratch) = (String::new(), String::new(), crate::tui::startup::StatusMsg::default());
         // a message for the person to scroll to, once the frame holds it
         let mut reveal: Option<usize> = None;
         // a field to have the keys once tern has it: after the render

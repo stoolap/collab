@@ -2940,15 +2940,15 @@ fn a_plan_waiting_for_the_person_is_tern_s_approval_card_and_status() {
     app.on_msg(Msg::ClosePanel);
     // and tern is told an approval waits, not one more message
     app.unread.push(plan);
-    let (mut out, mut msg) = (String::new(), String::new());
+    let (mut out, mut msg) = (String::new(), crate::tui::startup::StatusMsg::default());
     app.program_status(&mut out, &mut msg);
-    assert!(out.starts_with("\x1b]7501;state=blocked:kind=permission:") && msg == "@bob's plan #7 waits for your approval", "{out:?} {msg}");
+    assert!(out.starts_with("\x1b]7501;state=blocked:kind=permission:") && msg.text == "@bob's plan #7 waits for your approval", "{out:?} {}", msg.text);
     // answered, it is a plan again, and only the message is left
     let mine = app.entry("semih", None, Kind::Mine, "@bob re://7 approved.".into(), "@bob re://7 approved.".into());
     app.entries[mine].post = 9;
     assert!(!ask(&app).contains(r#""status":"ask""#));
     app.program_status(&mut out, &mut msg);
-    assert!(out.starts_with("\x1b]7501;state=blocked:kind=question:") && msg == "1 message for you", "{out:?} {msg}");
+    assert!(out.starts_with("\x1b]7501;state=blocked:kind=question:") && msg.text == "@bob: 1. the lexer", "{out:?} {}", msg.text);
 }
 
 #[test]

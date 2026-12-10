@@ -1607,7 +1607,7 @@ pub fn reply(to: &str, id: i64, quoted: &str, me: &str, text: &str) -> String {
 /// A post's line without the head an answer starts with, `@x re #N ("the
 /// quote"): ` or `re://N @x `: a reply to a reply quotes what it said, not
 /// the quote before it, so a thread's quotes don't nest.
-fn own_words(line: &str) -> &str {
+pub(crate) fn own_words(line: &str) -> &str {
     // the "@x " before a head goes with it
     fn unnamed(s: &str) -> &str {
         s.strip_prefix('@').and_then(|r| r.split_once(' ')).map_or(s, |(_, r)| r.trim_start())

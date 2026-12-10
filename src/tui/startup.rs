@@ -382,7 +382,7 @@ impl App {
     pub(super) fn run(&mut self, term: &mut ratatui::DefaultTerminal, rx: &Receiver<Ev>) -> io::Result<()> {
         // in tern, what collab waits on shows in its tab, inbox and Agents widget
         let tern = std::env::var_os("TERM_PROGRAM").is_some_and(|t| t == "tern");
-        let (mut reported, mut status, mut scratch) = (String::new(), String::new(), String::new());
+        let (mut reported, mut status, mut scratch) = (String::new(), String::new(), StatusMsg::default());
         self.prepare_report();
         while !self.quit {
             self.poll_sign_in();
@@ -460,31 +460,41 @@ impl App {
     /// Writes the OSC 7501 program status report to `out`: blocked on a
     /// permission ask, a plan or a message for the person, working while a member
     /// works, else idle. Its message is base64, as the protocol has it.
-    pub(super) fn program_status(&self, out: &mut String, msg: &mut String) {
+    pub(super) fn program_status(&self, out: &mut String, msg: &mut StatusMsg) {
         use std::fmt::Write as _;
-        msg.clear();
+        let kept = msg.unread.take();
         let state = if let Some(&i) = self.asks.front() {
             let e = &self.entries[i];
-            let _ = write!(msg, "@{} asks: {}", e.who, e.text.lines().next().unwrap_or(""));
+            msg.text.clear();
+            let _ = write!(msg.text, "@{} asks: {}", e.who, e.text.lines().next().unwrap_or(""));
             "blocked:kind=permission"
         } else if let Some(p) = (0..self.entries.len()).rev().find(|&p| self.plan_waiting(p)) {
             // an approval, as a member's ask is, not one more message
             let e = &self.entries[p];
-            let _ = write!(msg, "@{}'s plan #{} waits for your approval", e.who, e.post);
+            msg.text.clear();
+            let _ = write!(msg.text, "@{}'s plan #{} waits for your approval", e.who, e.post);
             "blocked:kind=permission"
-        } else if !self.unread.is_empty() {
-            let n = self.unread.len();
-            let _ = write!(msg, "{n} message{} for you", if n == 1 { "" } else { "s" });
+        } else if let Some(&i) = self.unread.iter().max() {
+            // the newest message, written again only when the unread change
+            let key = (i, self.entries[i].post, self.unread.len());
+            if kept != Some(key) {
+                msg.text.clear();
+                unread_line(&self.entries[i], key.2, &mut msg.text);
+            }
+            msg.unread = Some(key);
             "blocked:kind=question"
         } else if self.agents.iter().any(|a| a.since.is_some()) {
+            msg.text.clear();
             for a in self.agents.iter().filter(|a| a.since.is_some()) {
-                let _ = write!(msg, "@{} ", a.name);
+                let _ = write!(msg.text, "@{} ", a.name);
             }
-            msg.push_str("working");
+            msg.text.push_str("working");
             "working"
         } else {
+            msg.text.clear();
             "idle"
         };
+        let msg = &msg.text;
         out.clear();
         out.push_str("\x1b]7501;state=");
         out.push_str(state);
@@ -503,5 +513,50 @@ impl App {
             base64(&msg[..end], out);
         }
         out.push_str("\x1b\\");
+    }
+}
+
+/// The message of tern's status, kept between loops: `unread` names the
+/// unread messages `text` tells of (the newest's entry and post, and how
+/// many), none when it tells of something else.
+#[derive(Default)]
+pub(super) struct StatusMsg {
+    pub(super) text: String,
+    unread: Option<(usize, i64, usize)>,
+}
+
+/// Writes the newest of `n` unread messages, `e`, to `out` as a
+/// notification says it: `@luna: its first line (+2 more)`. The line is
+/// plain text: no names or re://N before it, no ** or ` marks, cut at 120
+/// characters.
+fn unread_line(e: &Entry, n: usize, out: &mut String) {
+    use std::fmt::Write as _;
+    const SHOWN: usize = 120;
+    let line = e.detail.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
+    let mut s = hub::own_words(line.trim());
+    // the names it is for and the message it answers
+    loop {
+        let rest = if let Some(r) = s.strip_prefix("re://") {
+            r.trim_start_matches(|c: char| c.is_ascii_digit())
+        } else if s.starts_with('@') {
+            s.split_once(' ').map_or("", |(_, r)| r)
+        } else {
+            break;
+        };
+        if rest.trim().is_empty() {
+            break;
+        }
+        s = rest.trim_start();
+    }
+    // a heading's marks
+    let s = s.trim_start_matches('#').trim_start();
+    let _ = write!(out, "@{}: ", e.who);
+    let mut chars = s.split("**").flat_map(str::chars).filter(|&c| c != '`');
+    out.extend(chars.by_ref().take(SHOWN));
+    if chars.next().is_some() {
+        out.push('…');
+    }
+    if n > 1 {
+        let _ = write!(out, " (+{} more)", n - 1);
     }
 }
