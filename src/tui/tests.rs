@@ -390,10 +390,10 @@ fn spend_skips_a_missing_codex_after_the_retry_interval() {
     app.agents[0].harness = harness::Kind::OpenAi;
     app.sign_stamp.2 = true;
     let last = Instant::now() - Duration::from_secs(61);
-    app.codex_read = Some(last);
+    app.spend.codex_read = Some(last);
     app.handle(Ev::CodexMissing);
     app.submit("/spend");
-    assert_eq!(app.codex_read, Some(last));
+    assert_eq!(app.spend.codex_read, Some(last));
 }
 
 /// The limits request goes out only with a plan sign-in: a fake codex
@@ -411,16 +411,16 @@ fn spend_starts_no_codex_without_a_plan_sign_in() {
     let mut app = app();
     let (tx, _rx) = mpsc::channel();
     app.tx = Some(tx);
-    app.codex = codex.display().to_string();
+    app.spend.codex = codex.display().to_string();
     app.agents[0].harness = harness::Kind::OpenAi;
     // not yet read, then signed out; the once-a-minute stamp is cleared
     // each time so it hides no start
     app.submit("/spend");
-    app.codex_read = None;
+    app.spend.codex_read = None;
     app.sign_stamp.2 = true;
     app.signed_out = true;
     app.submit("/spend");
-    app.codex_read = None;
+    app.spend.codex_read = None;
     app.signed_out = false;
     app.submit("/spend");
     let until = Instant::now() + Duration::from_secs(10);
@@ -441,21 +441,21 @@ fn spend_asks_the_codex_program_only_for_a_plan_member() {
     let (tx, _rx) = mpsc::channel();
     app.tx = Some(tx);
     app.submit("/spend");
-    assert_eq!(app.codex_read, None);
+    assert_eq!(app.spend.codex_read, None);
     app.agents[0].harness = harness::Kind::OpenAi;
     // a plan member with no plan sign-in: codex is not started, so no
     // request goes to its own account
     app.submit("/spend");
-    assert_eq!(app.codex_read, None);
+    assert_eq!(app.spend.codex_read, None);
     app.sign_stamp.2 = true;
-    app.codex_missing = true;
+    app.spend.codex_missing = true;
     app.submit("/spend");
-    assert_eq!(app.codex_read, None);
+    assert_eq!(app.spend.codex_read, None);
     assert!(app.limits.is_empty() && !app.entries.iter().any(|e| e.kind == Kind::Error));
-    app.codex_missing = false;
+    app.spend.codex_missing = false;
     app.agents[0].removed = true;
     app.submit("/spend");
-    assert_eq!(app.codex_read, None);
+    assert_eq!(app.spend.codex_read, None);
     let week = agents::Limit { name: "codex_seven_day".into(), used: 0.85, resets: 0, status: "allowed".into() };
     app.handle(Ev::CodexLimits(vec![week]));
     assert_eq!(limit_name(&app.limits[0].name), "OpenAI 7-day");
@@ -6414,7 +6414,7 @@ fn a_branch_marked_ready_is_merged_at_once() {
         .unwrap();
     // 9000 spent before a restart, which collab starts from, as run() does
     app.agents[0].carry(&[(9000.0, 0)], Some(9000.0));
-    app.spent_merged = app.agents.iter().map(Agent::cost).sum();
+    app.spend.spent_merged = app.agents.iter().map(Agent::cost).sum();
     app.agents[0].on_turn_end(0.75, 0);
     app.hub.set_ready("alice", &marked);
     let body = "@alice marked collab/alice ready to merge into main: 1 commit(s), at x".to_owned();

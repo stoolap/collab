@@ -17,6 +17,30 @@
 use super::*;
 use crate::harness::provider::{ApiLimits, Estimate, Provider, Route};
 
+/// The Spend sheet's own state.
+pub(super) struct State {
+    /// Terminal line at which the member list starts in Spend.
+    list_top: std::cell::Cell<u16>,
+    /// Spend's OpenAI API limits line and the limits it says: made again
+    /// only when a response says new ones, not each frame.
+    api_limits_line: std::cell::RefCell<Option<(ApiLimits, String)>>,
+    /// When /spend last asked codex for its plan's limits.
+    pub(super) codex_read: Option<Instant>,
+    pub(super) codex_missing: bool,
+    /// The codex program /spend asks; a test's fake one counts its starts.
+    pub(super) codex: String,
+    /// What all the members had spent at the last merge: the next one
+    /// keeps what the group spent since.
+    pub(super) spent_merged: f64,
+}
+
+impl State {
+    /// `spent_merged`: what the members had spent when collab started.
+    pub(super) fn new(spent_merged: f64) -> Self {
+        Self { list_top: Default::default(), api_limits_line: Default::default(), codex_read: None, codex_missing: false, codex: "codex".into(), spent_merged }
+    }
+}
+
 /// What member `a` spent: dollars, or for a Codex member its plan, whose
 /// share /spend's Codex limits show; before it, the dollars of one moved
 /// there from another company's model, which the total counts.
@@ -350,11 +374,54 @@ impl App {
         (!words.is_empty()).then(|| format!("API limits · {words}"))
     }
 
+    /// /spend opened: the plan's limits, asked of the codex program in the
+    /// background; at most once a minute. With no codex, no plan member in
+    /// the group or no plan sign-in, there is none to show.
+    pub(super) fn read_codex_limits(&mut self) {
+        if !self.plan_signed_in() || !self.agents.iter().any(|a| !a.removed && a.harness.features().plan_price.is_some()) {
+            return;
+        }
+        if self.spend.codex_missing || self.spend.codex_read.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
+            return;
+        }
+        let Some(tx) = self.tx.clone() else { return };
+        self.spend.codex_read = Some(Instant::now());
+        let codex = self.spend.codex.clone();
+        let _ = thread::Builder::new().name("codex-limits".into()).spawn(move || match Provider::Codex.read_limits(&codex, Duration::from_secs(20)) {
+            Ok(limits) => {
+                let _ = tx.send(Ev::CodexLimits(limits));
+            }
+            Err(e) => {
+                crate::log!("collab: reading codex's rate limits: {e}");
+                if e.kind() == io::ErrorKind::NotFound {
+                    let _ = tx.send(Ev::CodexMissing);
+                }
+            }
+        });
+    }
+
+    /// No codex program to ask: /spend asks it no more.
+    pub(super) fn codex_missing(&mut self) {
+        self.spend.codex_missing = true;
+    }
+
+    /// What the whole group spent since the last merge, reviews and reads
+    /// too; from now on, the next merge's is counted.
+    pub(super) fn spent_since_merge(&mut self) -> f64 {
+        let spent: f64 = self.agents.iter().map(Agent::cost).sum();
+        (spent - std::mem::replace(&mut self.spend.spent_merged, spent)).max(0.0)
+    }
+
+    /// The terminal line at which Spend's member list starts, as drawn.
+    pub(super) fn spend_list_at(&self, first: u16) {
+        self.spend.list_top.set(first);
+    }
+
     /// Spend's one line of the key's limits, from the newest response of
     /// any member, and whether its tokens run low.
     pub(super) fn api_limits_line(&self) -> Option<(String, bool)> {
         let limits = self.hub.api_spend.latest()?;
-        let mut held = self.api_limits_line.borrow_mut();
+        let mut held = self.spend.api_limits_line.borrow_mut();
         if held.as_ref().is_none_or(|(l, _)| *l != limits) {
             *held = Some((limits, api_limit_words(&limits)));
         }
@@ -482,7 +549,7 @@ impl App {
             let at = rows.iter().position(|&(_, i)| Some(i) == self.spend_detail);
             let (line, i) = rows[at.map_or(0, |n| (n + 1) % rows.len())];
             self.spend_detail = Some(i);
-            self.panel = Some((Panel::Spend, self.spend_list_top.get().saturating_add(line as u16)));
+            self.panel = Some((Panel::Spend, self.spend.list_top.get().saturating_add(line as u16)));
         }
     }
 }

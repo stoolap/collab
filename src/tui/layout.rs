@@ -534,7 +534,7 @@ impl App {
             }
             if open == Panel::Spend {
                 let first = need.saturating_sub(2 + spend_hits.len() as u16);
-                self.spend_list_top.set(first);
+                self.spend_list_at(first);
                 let mut inner = area.inner(ratatui::layout::Margin { horizontal: 1, vertical: 1 });
                 let pad = first.saturating_sub(top).min(inner.height);
                 inner.y += pad;

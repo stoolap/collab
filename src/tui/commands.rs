@@ -435,34 +435,6 @@ impl App {
         }
     }
 
-    /// /spend opened: the plan's limits, asked of the codex program in the
-    /// background; at most once a minute. With no codex, no plan member in
-    /// the group or no plan sign-in, there is none to show.
-    pub(super) fn read_codex_limits(&mut self) {
-        if !self.plan_signed_in() || !self.agents.iter().any(|a| !a.removed && a.harness.features().plan_price.is_some()) {
-            return;
-        }
-        if self.codex_missing || self.codex_read.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
-            return;
-        }
-        let Some(tx) = self.tx.clone() else { return };
-        self.codex_read = Some(Instant::now());
-        let codex = self.codex.clone();
-        let _ = thread::Builder::new().name("codex-limits".into()).spawn(move || {
-            match harness::provider::Provider::Codex.read_limits(&codex, Duration::from_secs(20)) {
-                Ok(limits) => {
-                    let _ = tx.send(Ev::CodexLimits(limits));
-                }
-                Err(e) => {
-                    crate::log!("collab: reading codex's rate limits: {e}");
-                    if e.kind() == io::ErrorKind::NotFound {
-                        let _ = tx.send(Ev::CodexMissing);
-                    }
-                }
-            }
-        });
-    }
-
     /// A side question's answer: the member's, marked btw, then what it
     /// cost; a turn that ended without one (it reached for a tool) says so.
     /// An answer joins the member's side thread.
@@ -829,10 +801,8 @@ impl App {
         };
         match server::merge(&self.hub, &self.paths, who) {
             server::Merged::Done { task, left } => {
-                // what the whole group spent since the last merge, reviews and
-                // reads too, stays with the merged task as its group cost
-                let spent: f64 = self.agents.iter().map(Agent::cost).sum();
-                let group = (spent - std::mem::replace(&mut self.spent_merged, spent)).max(0.0);
+                // it stays with the merged task as its group cost
+                let group = self.spent_since_merge();
                 if let Some(task) = task {
                     let _ = self.hub.add_metric(task, SYSTEM, "group cost", group, Some("$"), None, None);
                 }

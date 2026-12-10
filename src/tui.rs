@@ -594,11 +594,7 @@ struct App {
     panel: Option<(Panel, u16)>,
     /// The member whose counters are open in Spend.
     spend_detail: Option<usize>,
-    /// Terminal line at which the member list starts in Spend.
-    spend_list_top: std::cell::Cell<u16>,
-    /// Spend's OpenAI API limits line and the limits it says: made again
-    /// only when a response says new ones, not each frame.
-    api_limits_line: std::cell::RefCell<Option<(harness::provider::ApiLimits, String)>>,
+    spend: spend::State,
     /// The member picked in tern's Members window, by name (none: the
     /// first): its model and effort are the window's to switch.
     crew: Option<String>,
@@ -700,11 +696,6 @@ struct App {
     /// The account's usage limits, as the last call of any member left
     /// them: the Spend sheet's.
     limits: Vec<agents::Limit>,
-    /// When /spend last asked codex for its plan's limits.
-    codex_read: Option<Instant>,
-    codex_missing: bool,
-    /// The codex program /spend asks; a test's fake one counts its starts.
-    codex: String,
     /// What the group spent on each of the last DAYS days, by date, the
     /// last the day it was read: the Spend sheet's, read at the start and
     /// as each turn ends.
@@ -771,9 +762,6 @@ struct App {
     /// The user's /assigns in a member's turn whose notice is not seen
     /// yet: member, task, and the end of that turn once it ended.
     assigned: Vec<(String, i64, Option<store::TurnEnd>)>,
-    /// What all the members had spent at the last merge: the next one
-    /// keeps what the group spent since.
-    spent_merged: f64,
     checked: Option<std::time::Instant>,
     /// The 15 s git read runs on its thread: the next waits for it.
     reading_git: bool,
@@ -1282,8 +1270,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
     // only a member going on with its session: a new one's table is not it
     let resumed: Vec<String> = agents.iter().filter(|a| a.session.is_some()).map(|a| a.name.clone()).collect();
     let usages = kept_usages(&paths, &resumed);
-    // what they spent before a restart is no merge's after it
-    let spent_merged = agents.iter().map(Agent::cost).sum();
+    let spent = agents.iter().map(Agent::cost).sum();
     let close_screen = close_screen::State { openai_before: hub.api_spend.group().api, ..Default::default() };
     let mut app = App {
         hub,
@@ -1307,8 +1294,8 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         panel: None,
         crew: None,
         spend_detail: None,
-        spend_list_top: Default::default(),
-        api_limits_line: Default::default(),
+        // what they spent before a restart is no merge's after it
+        spend: spend::State::new(spent),
         tape: false,
         tape_top: Default::default(),
         peek: None,
@@ -1349,9 +1336,6 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         context_pick: String::new(),
         context_auto: HashSet::new(),
         limits: Vec::new(),
-        codex_read: None,
-        codex_missing: false,
-        codex: "codex".into(),
         days: Vec::new(),
         rewind_pick: String::new(),
         rewind_ask: None,
@@ -1376,7 +1360,6 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         ask_at: (0, 0),
         delivery: Default::default(),
         assigned: Vec::new(),
-        spent_merged,
         checked: None,
         reading_git: false,
         clear_reads: None,
