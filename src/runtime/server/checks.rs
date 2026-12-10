@@ -584,6 +584,15 @@ pub(super) enum End {
 /// A file avoids a full output pipe blocking the child. Read only the end
 /// so a noisy check cannot exhaust memory as it finishes.
 pub(super) fn run_limited(cmd: &mut Command, limit: Duration, stop: &dyn Fn() -> bool) -> io::Result<(End, String)> {
+    run_limited_with_clock(cmd, limit, stop, Instant::elapsed)
+}
+
+pub(super) fn run_limited_with_clock(
+    cmd: &mut Command,
+    limit: Duration,
+    stop: &dyn Fn() -> bool,
+    mut elapsed: impl FnMut(&Instant) -> Duration,
+) -> io::Result<(End, String)> {
     use crate::platform::proc;
 
     if stop() {
@@ -603,7 +612,7 @@ pub(super) fn run_limited(cmd: &mut Command, limit: Duration, stop: &dyn Fn() ->
         }
         match child.try_wait() {
             Ok(Some(s)) => break Ok(End::Exit(s)),
-            Ok(None) if start.elapsed() < limit => thread::sleep(POLL),
+            Ok(None) if elapsed(&start) < limit => thread::sleep(POLL),
             Ok(None) => break Ok(End::Late),
             Err(e) => break Err(e),
         }

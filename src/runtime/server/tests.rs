@@ -1130,17 +1130,49 @@ mod check_queue {
 #[cfg(windows)]
 #[test]
 fn a_timed_out_check_kills_its_windows_job() {
-    let mut cmd = std::process::Command::new("powershell.exe");
-    cmd.args([
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        "$p = Start-Process ping.exe '-n 60 127.0.0.1' -PassThru -WindowStyle Hidden; Write-Output $p.Id; Wait-Process -Id $p.Id",
-    ]);
-    let (end, text) = run_limited(&mut cmd, Duration::from_secs(5), &|| false).unwrap();
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::process::Command;
+    use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject};
+
+    const PID_FILE: &str = "COLLAB_TEST_CHECK_CHILD_PID_FILE";
+    if let Some(pid_file) = std::env::var_os(PID_FILE) {
+        let mut child = Command::new("ping.exe").args(["-n", "300", "127.0.0.1"]).spawn().unwrap();
+        let pending = Path::new(&pid_file).with_extension("pending");
+        std::fs::write(&pending, child.id().to_string()).unwrap();
+        std::fs::rename(pending, pid_file).unwrap();
+        let _ = child.wait();
+        return;
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let pid_file = dir.path().join("pid");
+    let mut cmd = Command::new(std::env::current_exe().unwrap());
+    cmd.args(["--exact", "runtime::server::tests::a_timed_out_check_kills_its_windows_job"]).env(PID_FILE, &pid_file);
+    let limit = Duration::from_secs(5);
+    let mut observed = None;
+    let (end, text) = run_limited_with_clock(&mut cmd, limit, &|| false, |start| {
+        if let Some(pid) = std::fs::read_to_string(&pid_file).ok().and_then(|text| text.parse::<u32>().ok()) {
+            // SAFETY: Own the live process handle returned by OpenProcess.
+            let raw = unsafe { OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, 0, pid) };
+            if !raw.is_null() {
+                let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
+                if unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) } == WAIT_TIMEOUT {
+                    observed = Some((pid, handle));
+                    return limit;
+                }
+            }
+        }
+        // Test the timeout only once a descendant is known alive. This
+        // watchdog is only a bound on a broken fixture, not the check limit.
+        if start.elapsed() >= Duration::from_secs(30) { limit } else { Duration::ZERO }
+    })
+    .unwrap();
+    let (pid, handle) = observed.unwrap_or_else(|| panic!("the job's child never became ready: {end:?}: {text}"));
+    let ended = unsafe { WaitForSingleObject(handle.as_raw_handle(), 5000) } == WAIT_OBJECT_0;
+    if !ended {
+        unsafe { TerminateProcess(handle.as_raw_handle(), 1) };
+    }
     assert!(matches!(end, End::Late), "{end:?}: {text}");
-    let pid: u32 = text.trim().parse().expect("the job's child did not start");
-    let mut probe = std::process::Command::new("powershell.exe");
-    let probe = probe.args(["-NoProfile", "-NonInteractive", "-Command", &format!("if (Get-Process -Id {pid} -ErrorAction SilentlyContinue) {{ exit 1 }}")]);
-    assert!(probe.status().unwrap().success(), "the job's child {pid} is alive");
+    assert!(ended, "the job's child {pid} is alive");
 }
