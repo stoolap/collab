@@ -3080,6 +3080,52 @@ fn a_permission_request_is_not_repeated_in_the_stream() {
 }
 
 #[test]
+fn antigravity_permission_headings_show_the_action_not_raw_input() {
+    let mut app = app();
+    app.agents[0].harness = harness::Kind::Antigravity;
+    for (tool, input, text) in [
+        ("read_file", serde_json::json!({"Path":"../main/src/lib.rs","EndLine":160}), "read_file ../main/src/lib.rs"),
+        (
+            "run_command",
+            serde_json::json!({"CommandLine":"git status --short","toolSummary":"Inspect status","WaitMsBeforeAsync":1000}),
+            "run_command git status --short",
+        ),
+    ] {
+        app.agent_event(0, AgentEvent::Ask { request_id: tool.into(), tool: tool.into(), input: input.clone(), suggestions: Value::Null });
+        let ask = &app.entries[*app.asks.back().unwrap()];
+        assert_eq!(ask.text, text);
+        assert_eq!(ask.ask.as_ref().unwrap().input, input);
+    }
+    assert!(app.entries[*app.asks.back().unwrap()].detail.contains("git status --short"));
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 24)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let frame = buffer_text(term.backend().buffer(), false);
+    assert!(frame.contains("read_file ../main/src/lib.rs"), "{frame}");
+    assert!(!frame.contains("EndLine"), "{frame}");
+}
+
+#[test]
+fn antigravity_tool_runs_show_the_same_readable_actions() {
+    let mut app = app();
+    app.agents[0].harness = harness::Kind::Antigravity;
+    for (tool, input, label) in [
+        ("run_command", serde_json::json!({"CommandLine":"git status","WaitMsBeforeAsync":10,"toolSummary":"Status"}), "run_command git status"),
+        ("write_file", serde_json::json!({"Path":"notes.txt","Content":"New note"}), "write_file notes.txt"),
+        ("edit_file", serde_json::json!({"Path":"notes.txt"}), "edit_file notes.txt"),
+        ("call_mcp_tool", serde_json::json!({"ServerName":"collab","ToolName":"post","Arguments":{"body":"A note"}}), "post"),
+        ("read_file", serde_json::json!({"Path":"notes.txt","StartLine":3,"EndLine":8}), "read_file notes.txt:3-8"),
+    ] {
+        app.agent_event(0, AgentEvent::ToolUse { id: tool.into(), name: tool.into(), input });
+        assert_eq!(app.agents[0].doing.as_deref(), Some(label));
+        assert_eq!(app.entries.last().unwrap().text, label);
+        app.agent_event(0, AgentEvent::ToolResult { id: tool.into(), is_error: false, text: String::new() });
+    }
+    let last = app.entries.last().unwrap();
+    assert_eq!(last.run + 1, 5);
+    assert!(!last.hidden);
+}
+
+#[test]
 fn a_pending_ask_outlives_the_streams_cut() {
     let mut app = app();
     while app.entries.len() < 100 {

@@ -20,6 +20,9 @@ const TURN: Turn = Turn { model: None, effort: None, planning: false, suggest: N
 #[cfg(unix)]
 const SESSION: &str = "session-fixture";
 
+#[cfg(unix)]
+const READ_PERMISSION: &str = include_str!("../../../tests/fixtures/agy-read-permission.json");
+
 fn rule_call(cwd: &Path, tool: &str, args: Value) -> Value {
     json!({"hookEventName":"PreToolUse", "cwd":cwd, "toolCall":{"name":tool,"args":args}})
 }
@@ -77,8 +80,15 @@ fn antigravity_read_file_checks_the_group_rule_in_both_layers() {
         assert_eq!(output["decision"], if allowed { "allow" } else { "deny" }, "{path}");
         let call = json!({"name":"read_file", "rawInput":args});
         let permission = hooks::permission(data, "alice", &cwd, &call);
-        assert!(matches!((allowed, permission), (true, acp::Permission::Ask) | (false, acp::Permission::Deny)), "{path}");
+        assert!(matches!((allowed, permission), (true, acp::Permission::AllowOnce) | (false, acp::Permission::Deny)), "{path}");
     }
+    let permit = |call| hooks::permission(data, "alice", &cwd, &call);
+    assert!(matches!(permit(json!({"name":"read_file", "title":"File ok.txt", "rawInput":{}})), acp::Permission::Deny));
+    assert!(matches!(permit(json!({"name":"read_file", "args":{"Path":"blocked.txt"}, "rawInput":{"Path":"ok.txt"}})), acp::Permission::Deny));
+    assert!(matches!(permit(json!({"name":"list_directory", "rawInput":{"DirectoryPath":"."}})), acp::Permission::Ask));
+    let unknown = rule_call(&cwd, "unrecorded_tool", json!({"Path":"ok.txt"}));
+    assert!(matches!(permit(unknown["toolCall"].clone()), acp::Permission::Ask));
+    assert_eq!(super::hook(data, "alice", &cwd, Path::new("unused"), "unused", &unknown.to_string())["decision"], "deny");
 }
 
 #[test]
@@ -234,6 +244,26 @@ fn antigravity_fake_agent() {
     }
     let turn = read(&mut r);
     assert_eq!(turn["params"]["prompt"][0]["text"], "first user turn");
+    let read_permission: Value = serde_json::from_str(READ_PERMISSION).unwrap();
+    for (path, decision) in [("../bob/fixture.txt", "allow"), ("../../main/fixture.txt", "allow"), ("fixture.txt", "allow"), ("blocked.txt", "deny")] {
+        let mut frame = read_permission.clone();
+        if path != "../bob/fixture.txt" {
+            frame["params"]["toolCall"]["rawInput"]["Path"] = json!(path);
+            frame["params"]["toolCall"]["args"]["Path"] = json!(path);
+        }
+        put(&mut w, frame);
+        let answer = read(&mut r);
+        assert_eq!(answer["id"], 41);
+        assert_eq!(answer["result"]["outcome"]["optionId"], decision, "{path}");
+    }
+    let unknown = json!({"jsonrpc":"2.0", "id":42, "method":"session/request_permission", "params":{
+        "sessionId":SESSION, "toolCall":{"toolCallId":"unknown", "name":"unrecorded_tool", "title":"read_file", "rawInput":{"Path":"fixture.txt"}},
+        "options":[{"kind":"allow_once","optionId":"allow"},{"kind":"reject_once","optionId":"deny"}]
+    }});
+    put(&mut w, unknown);
+    let answer = read(&mut r);
+    assert_eq!(answer["id"], 42);
+    assert_eq!(answer["result"]["outcome"]["optionId"], "deny");
     // The provider still asks ACP about protected writes if the PreToolUse
     // hook no longer works. This agent deliberately does not call it.
     for (id, tool, args, decision) in [
@@ -280,6 +310,7 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
         let paths = Paths::new(root.clone(), fixture.path().join("sock"));
         let dir = paths.data.join("worktrees/alice");
         std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(paths.data.join(crate::rules::FILE), r#"Read | "file_path":"blocked.txt" | Do not read this file"#).unwrap();
         let marker = fixture.path().join("marker");
         let exe = std::env::current_exe().unwrap();
         let mut cmd = Command::new(&exe);
@@ -320,6 +351,9 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
         match case {
             "new" | "load" | "accept-edits" => {
                 assert!(matches!(next(), AgentEvent::Session(id) if id == SESSION));
+                let AgentEvent::Ask { request_id, tool, .. } = next() else { panic!("missing permission request for unknown tool") };
+                assert_eq!(tool, "unrecorded_tool");
+                client.answer(&request_id, Answer::Deny("")).unwrap();
                 let AgentEvent::Ask { request_id, input, .. } = next() else { panic!("missing user permission request") };
                 assert_eq!(input["CommandLine"], "ls -la && git status && git log -n 5 --oneline");
                 client.answer(&request_id, Answer::Deny("test denial reason")).unwrap();
