@@ -765,7 +765,7 @@ impl Agent {
     }
 
     pub fn compact_automatically(&mut self) -> io::Result<()> {
-        if self.harness == Kind::Antigravity { Ok(()) } else { self.compact() }
+        if self.harness.features().auto_compact { self.compact() } else { Ok(()) }
     }
 
     pub fn skip_compaction(&mut self) {

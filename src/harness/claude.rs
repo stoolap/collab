@@ -241,6 +241,7 @@ pub(super) const FEATURES: super::Features = super::Features {
     versions: &[("opus", "claude-opus-5-5"), ("sonnet", "claude-sonnet-5-5"), ("haiku", "claude-haiku-5-5"), ("fable", "claude-fable-5-2")],
     bare_aliases: true,
     diff_by_command: false,
+    auto_compact: true,
     plan_price: None,
     plan_mode_tool: false,
     context: true,

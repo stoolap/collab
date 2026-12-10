@@ -98,6 +98,7 @@ const WRAPPER: Features = Features {
     versions: &[],
     bare_aliases: false,
     diff_by_command: true,
+    auto_compact: true,
     plan_price: None,
     plan_mode_tool: false,
     context: false,
@@ -212,6 +213,8 @@ pub struct Features {
     /// Its compaction keeps a wake's text whole: a review's diff comes as
     /// the command that shows it, not in the wake.
     pub diff_by_command: bool,
+    /// Whether collab sends its own automatic compaction requests.
+    pub auto_compact: bool,
     pub plan_price: Option<&'static str>,
     pub plan_mode_tool: bool,
     pub context: bool,

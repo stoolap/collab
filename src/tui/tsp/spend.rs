@@ -121,14 +121,17 @@ impl App {
             let summary = format!("spent each day, the last {}; {when} ${spent:.2}", days.len());
             rows.push(ui::chart(ui::ChartKind::Bars).series(bars).summary(summary).key("days").into());
         }
-        // each member's context at its turns' ends, in K: a compaction is a
-        // drop, and the dashed line is where a merge compacts it
-        if members.iter().any(|a| !a.contexts.is_empty()) {
-            let lines: Vec<_> = members
-                .iter()
-                .filter(|a| !a.contexts.is_empty())
-                .map(|a| ui::Series::new(a.contexts.iter().map(|&c| Some((c / 1000) as f64)).collect::<Vec<_>>()).label(format!("@{}", a.name)))
-                .collect();
+        // Do not draw the merge threshold through histories it does not apply to.
+        let (mut lines, mut manual) = (Vec::new(), Vec::new());
+        for a in members.iter().filter(|a| !a.contexts.is_empty()) {
+            let series = ui::Series::new(a.contexts.iter().map(|&c| Some((c / 1000) as f64)).collect::<Vec<_>>()).label(format!("@{}", a.name));
+            if a.harness.features().auto_compact {
+                lines.push(series);
+            } else {
+                manual.push(series);
+            }
+        }
+        if !lines.is_empty() {
             let at = ui::ChartMark {
                 value: (super::super::COMPACT_AT / 1000) as f64,
                 title: Some("compacted past this after a merge".into()),
@@ -145,6 +148,16 @@ impl App {
                         super::super::TURN_COMPACT_AT / 1000
                     ))
                     .key("contexts")
+                    .into(),
+            );
+        }
+        if !manual.is_empty() {
+            rows.push(
+                ui::chart(ui::ChartKind::Line)
+                    .multi_series(manual)
+                    .unit("K")
+                    .summary(format!("context at each turn's end; {}", super::super::NO_AUTO_COMPACT))
+                    .key("contexts-manual")
                     .into(),
             );
         }

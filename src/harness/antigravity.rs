@@ -37,6 +37,7 @@ pub(super) const FEATURES: Features = Features {
     versions: &[],
     bare_aliases: false,
     diff_by_command: true,
+    auto_compact: false,
     plan_price: None,
     plan_mode_tool: true,
     context: false,

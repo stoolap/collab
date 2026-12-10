@@ -438,18 +438,21 @@ impl App {
                         let days: Vec<f64> = self.days.iter().map(|&(_, d)| d).collect();
                         chart(format!("spent each day, the last {}; {when} ${spent:.2}", days.len()), &days, 0.0);
                     }
-                    // a compaction is a drop; a full block is where a merge
-                    // compacts it, or more
+                    // Scale to the merge threshold only for members collab compacts.
                     for a in members.iter().filter(|a| !a.contexts.is_empty()) {
                         let k: Vec<f64> = a.contexts.iter().map(|&c| (c / 1000) as f64).collect();
                         let now = a.contexts.last().map_or(0, |c| c / 1000);
-                        let title = format!(
-                            "@{} context at each turn's end, now {now}K; a merge compacts past {}K, no task past {}K",
-                            a.name,
-                            COMPACT_AT / 1000,
-                            TURN_COMPACT_AT / 1000
-                        );
-                        chart(title, &k, (COMPACT_AT / 1000) as f64);
+                        if a.harness.features().auto_compact {
+                            let title = format!(
+                                "@{} context at each turn's end, now {now}K; a merge compacts past {}K, no task past {}K",
+                                a.name,
+                                COMPACT_AT / 1000,
+                                TURN_COMPACT_AT / 1000
+                            );
+                            chart(title, &k, (COMPACT_AT / 1000) as f64);
+                        } else {
+                            chart(format!("@{} context at each turn's end, now {now}K; {NO_AUTO_COMPACT}", a.name), &k, 0.0);
+                        }
                     }
                     // who worked when: a row a member, a cell each 10 minutes
                     if let Some((slots, most)) = self.activity_slots() {

@@ -102,6 +102,9 @@ pub(super) const COMPACT_AT: u64 = 100_000;
 /// often as at 100k for more saved.
 pub(super) const TURN_COMPACT_AT: u64 = 150_000;
 
+/// What Spend says for context histories collab does not compact automatically.
+pub(super) const NO_AUTO_COMPACT: &str = "collab does not auto-compact";
+
 /// The context past which a member idle until shortly before its prompt
 /// cache ends is compacted: a summary of ~28k written then costs less than
 /// all of it written again after.

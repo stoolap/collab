@@ -50,6 +50,7 @@ pub(crate) const FEATURES: Features = Features {
     // kept as openai/<slug>: the prefix picks the program
     bare_aliases: false,
     diff_by_command: true,
+    auto_compact: true,
     plan_price: Some("Using ChatGPT plan"),
     plan_mode_tool: true,
     context: false,

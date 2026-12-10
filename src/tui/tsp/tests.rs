@@ -898,6 +898,32 @@ fn help_opens_the_keys_panel() {
 }
 
 #[test]
+fn spend_thresholds_exclude_antigravity_context_history() {
+    let mut app = App::offline(&["alice", "gemini"]);
+    app.agents[0].contexts.extend([100_000, 30_000]);
+    let a = &mut app.agents[1];
+    a.harness = crate::harness::Kind::Antigravity;
+    a.contexts.extend([40_000, 20_000]);
+    app.panel = Some((Panel::Spend, 0));
+    app.spend_detail = Some(1);
+
+    let nodes: Vec<_> = app.spend().iter().map(Node::to_json).collect();
+    let chart = |key| nodes.iter().find(|n| n["p"]["key"] == key).unwrap();
+    let auto = &chart("contexts")["p"];
+    assert_eq!(auto["series"], serde_json::json!([{"label": "@alice", "values": [100.0, 30.0]}]));
+    assert_eq!(auto["marks"][0]["value"], 100.0);
+    let manual = &chart("contexts-manual")["p"];
+    assert_eq!(manual["series"], serde_json::json!([{"label": "@gemini", "values": [40.0, 20.0]}]));
+    assert!(manual.get("marks").is_none() && manual["summary"].to_string().contains("collab does not auto-compact"), "{manual}");
+
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 30)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let s = super::super::buffer_text(term.backend().buffer(), false);
+    assert!(s.contains("@alice context at each turn's end, now 30K; a merge compacts past 100K, no task past 150K"), "{s}");
+    assert!(s.contains("@gemini context at each turn's end, now 20K; collab does not auto-compact") && s.matches("a merge compacts").count() == 1, "{s}");
+}
+
+#[test]
 fn the_spend_seg_opens_what_the_group_spent() {
     let mut app = app();
     app.tern = true;
