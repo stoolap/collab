@@ -2601,8 +2601,8 @@ fn both_model_pickers_save_models_from_the_active_api_catalog() {
     let api = crate::harness::sign_in::Provider::Codex;
     assert!(crate::harness::openai::models::kept().is_empty());
     app.sign_stamp = (Some(api.changed_at()), false, true);
-    app.api_stamp = crate::harness::openai::api_key::changed_at();
-    app.api_catalog = Some(vec!["gpt-api-picker-test".into(), "gpt-api-members-test".into()]);
+    app.picker.api_stamp = crate::harness::openai::api_key::changed_at();
+    app.picker.api_catalog = Some(vec!["gpt-api-picker-test".into(), "gpt-api-members-test".into()]);
 
     for (panel, id, action) in [
         (Panel::Model(0), "openai/gpt-api-picker-test", Msg::Model("openai/gpt-api-picker-test".into())),

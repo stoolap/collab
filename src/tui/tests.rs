@@ -1442,7 +1442,7 @@ fn a_held_task_past_three_times_the_median_cost_tells_its_owner_once() {
     // on a plan, as the tasks weighed
     app.agents[0].init = Some(agents::Init { key_source: "none".into(), ..Default::default() });
     app.agents[0].login = Paid::Plan;
-    app.claims.insert(6, Claim { owner: Some(working("alice", 0.5, (Paid::Plan, 0))), ..Claim::default() });
+    app.delivery.claims.insert(6, Claim { owner: Some(working("alice", 0.5, (Paid::Plan, 0))), ..Claim::default() });
     let end = |app: &mut App, cost| app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost, window: 0, error: String::new() });
     let told = |app: &App| {
         let mut out = String::new();
@@ -1567,7 +1567,7 @@ fn a_budget_weighs_a_member_by_the_tasks_paid_as_it_pays() {
     // on a key, as at its claim: four of collab's rows paid so are too few
     app.agents[0].init = Some(agents::Init { key_source: "ANTHROPIC_API_KEY".into(), ..Default::default() });
     let paid = app.paid_now("alice");
-    app.claims.insert(21, Claim { owner: Some(working("alice", 0.0, paid)), ..Claim::default() });
+    app.delivery.claims.insert(21, Claim { owner: Some(working("alice", 0.0, paid)), ..Claim::default() });
     end(&mut app, 10.5);
     assert_eq!(told(&app), 0);
     app.hub.add_metric(20, SYSTEM, "cost", 1.0, Some("$"), None, Some("api")).unwrap();
@@ -1595,9 +1595,9 @@ fn a_held_task_paid_two_ways_is_over_no_budget() {
         // how it pays at its claim
         pays(&mut app, if moved { "none" } else { "ANTHROPIC_API_KEY" });
         end(&mut app, 0.0);
-        let at = app.paying["alice"];
+        let at = app.delivery.paying["alice"];
         let earlier_cost = if earlier.is_some() { 10.0 } else { 0.0 };
-        app.claims.insert(6, Claim { owner: Some(working("alice", 0.0, at)), earlier: earlier_cost, paid: earlier, ..Claim::default() });
+        app.delivery.claims.insert(6, Claim { owner: Some(working("alice", 0.0, at)), earlier: earlier_cost, paid: earlier, ..Claim::default() });
         // on a key now, $10.10 in all past 3 × $1
         pays(&mut app, "ANTHROPIC_API_KEY");
         end(&mut app, if moved { 10.1 } else { 0.1 });
@@ -1781,7 +1781,7 @@ fn handoff(how: Handoff, restart: u8) -> (String, Vec<f64>, usize) {
         thread::sleep(Duration::from_millis(5));
     };
     let restarted = |app: &mut App| {
-        (app.claims, app.given, app.due) = Default::default();
+        (app.delivery.claims, app.delivery.given, app.delivery.due) = Default::default();
         app.reclaim();
     };
     let alice = if how == Handoff::Plan { 1.0 } else { 2.0 };
@@ -1825,7 +1825,7 @@ fn handoff(how: Handoff, restart: u8) -> (String, Vec<f64>, usize) {
     // alice's spend after it is not the task's
     end(&mut app, 0, 50.0);
     // nothing waits for ever
-    assert!(app.given.is_empty() && app.due.is_empty(), "{how:?} {restart}");
+    assert!(app.delivery.given.is_empty() && app.delivery.due.is_empty(), "{how:?} {restart}");
     let mut out = String::new();
     app.hub.read(|s| s.query("SELECT body FROM messages WHERE kind = 'budget'", 10_000, &mut out)).unwrap();
     let card = app.entries.last().unwrap().text.lines().last().unwrap_or_default().to_owned();
@@ -1943,7 +1943,7 @@ fn budget_cost() {
     app.hub.write(|s| s.claim(1, "alice", &mut String::new())).unwrap();
     app.agents[0].init = Some(agents::Init { key_source: "none".into(), ..Default::default() });
     app.agents[0].login = Paid::Plan;
-    app.claims.insert(1, Claim { owner: Some(working("alice", 0.0, (Paid::Plan, 0))), ..Claim::default() });
+    app.delivery.claims.insert(1, Claim { owner: Some(working("alice", 0.0, (Paid::Plan, 0))), ..Claim::default() });
     let n = env("N", 20);
     let load = std::env::var("PART").as_deref() == Ok("load");
     let mut all = Vec::new();
@@ -2060,15 +2060,16 @@ impl Works {
 
     /// collab starts again: it reads the parts back.
     fn restart(&mut self) {
-        (self.app.claims, self.app.given, self.app.due, self.app.leaving, self.app.assigned, self.app.ended) = Default::default();
+        (self.app.delivery.claims, self.app.delivery.given, self.app.delivery.due, self.app.delivery.leaving, self.app.assigned, self.app.delivery.ended) =
+            Default::default();
         self.app.reclaim();
     }
 
     /// What each task alice or bob holds or held has cost so far.
     fn costs(&self) -> Vec<(i64, f64)> {
         let spent = |p: &Part| p.spent(if p.who == "alice" { self.spent } else { self.bob });
-        let given = |id| self.app.given.iter().filter(|g| g.0 == id).map(|g| spent(&g.1)).sum::<f64>();
-        let mut out: Vec<_> = self.app.claims.iter().map(|(&id, c)| (id, c.earlier + c.owner.as_ref().map_or(0.0, spent) + given(id))).collect();
+        let given = |id| self.app.delivery.given.iter().filter(|g| g.0 == id).map(|g| spent(&g.1)).sum::<f64>();
+        let mut out: Vec<_> = self.app.delivery.claims.iter().map(|(&id, c)| (id, c.earlier + c.owner.as_ref().map_or(0.0, spent) + given(id))).collect();
         out.sort_by_key(|c| c.0);
         out
     }
@@ -2085,10 +2086,11 @@ impl Works {
         let now = chrono::Utc::now();
         let mut out: Vec<_> = self
             .app
+            .delivery
             .claims
             .iter()
             .map(|(&id, c)| {
-                let given = self.app.given.iter().filter(|g| g.0 == id).flat_map(|g| g.1.spans_to(now));
+                let given = self.app.delivery.given.iter().filter(|g| g.0 == id).flat_map(|g| g.1.spans_to(now));
                 let all = c.spans.iter().cloned().chain(c.owner.iter().flat_map(|o| o.spans_to(now))).chain(given);
                 let n = all.map(|(who, from, to)| self.app.hub.read(|s| s.turns_between(&who, from, to)).unwrap()[0]).sum::<u64>();
                 (id, n)
@@ -2103,8 +2105,8 @@ impl Works {
     fn read_back(&mut self) -> Vec<(i64, f64)> {
         let (live, turns) = (self.costs(), self.spans());
         self.restart();
-        assert_eq!(self.costs(), live.iter().copied().filter(|c| c.1 > 0.0 || self.app.claims.contains_key(&c.0)).collect::<Vec<_>>());
-        assert_eq!(self.spans(), turns.iter().copied().filter(|c| c.1 > 0 || self.app.claims.contains_key(&c.0)).collect::<Vec<_>>());
+        assert_eq!(self.costs(), live.iter().copied().filter(|c| c.1 > 0.0 || self.app.delivery.claims.contains_key(&c.0)).collect::<Vec<_>>());
+        assert_eq!(self.spans(), turns.iter().copied().filter(|c| c.1 > 0 || self.app.delivery.claims.contains_key(&c.0)).collect::<Vec<_>>());
         live
     }
 
@@ -7153,7 +7155,7 @@ fn a_moved_member_off_the_plans_list_goes_on_its_default_once() {
     assert_eq!(paths().openai_fit(), ["ann"]);
     // a restart: still waits
     let mut app = start();
-    assert_eq!((models_of(&app), &app.openai_fit[..]), (terra.map(String::from).to_vec(), &["ann".to_owned()][..]));
+    assert_eq!((models_of(&app), &app.picker.openai_fit[..]), (terra.map(String::from).to_vec(), &["ann".to_owned()][..]));
     // a list kept before collab read the plan's order decides nothing
     let model = |slug: &str, priority: Option<i32>| Model { slug: slug.into(), display_name: slug.into(), window: None, priority };
     let write = |list: &[Model]| std::fs::write(home.path().join(models::FILE), serde_json::to_vec(list).unwrap()).unwrap();
@@ -7171,7 +7173,7 @@ fn a_moved_member_off_the_plans_list_goes_on_its_default_once() {
     std::fs::create_dir(&picks).unwrap();
     app.handle(Ev::SignChanged);
     assert_eq!(models_of(&app), ["openai/gpt-6-astra", "openai/gpt-5.6-terra"]);
-    assert_eq!((&app.openai_fit[..], paths().openai_fit()), (&["ann".to_owned()][..], vec!["ann".to_owned()]));
+    assert_eq!((&app.picker.openai_fit[..], paths().openai_fit()), (&["ann".to_owned()][..], vec!["ann".to_owned()]));
     let said = &app.entries.last().unwrap().text;
     assert!(said.starts_with("could not keep the models of @ann: ") && said.ends_with(". The next list or start checks them again."), "{said}");
     // mended, a restart reads the old model and moves it again, kept
@@ -7279,10 +7281,10 @@ fn a_sign_out_stops_the_openai_members_and_keeps_what_comes_for_them() {
     app.panel = None;
     app.submit("/logout codex");
     assert_eq!(last(&app), asked);
-    app.logout_ask = app.logout_ask.map(|(p, _)| (p, Instant::now()));
+    app.picker.logout_ask = app.picker.logout_ask.map(|(p, _)| (p, Instant::now()));
     app.submit("/logout codex");
     assert_eq!(last(&app), asked);
-    assert!(app.logout_ask.is_some() && !app.logging_out);
+    assert!(app.picker.logout_ask.is_some() && !app.picker.logging_out);
     // signed out (here, as /logout's end says; or outside): a wake waits
     // and opens no window
     sign_out_fake(home.path(), true);
@@ -7410,7 +7412,7 @@ fn a_logout_ask_says_the_members_go_on_with_an_api_key() {
     app.agents[0].model = Some("openai/gpt-6.2-sol".into());
     app.agents[1].model = Some("openai/gpt-6.2-sol".into());
     let ask = |app: &mut App| {
-        app.logout_ask = None;
+        app.picker.logout_ask = None;
         app.submit("/logout openai --chatgpt");
         app.entries.last().unwrap().text.clone()
     };
@@ -7425,7 +7427,7 @@ fn a_logout_ask_says_the_members_go_on_with_an_api_key() {
     assert_eq!(env, format!("2 OpenAI members may go on with OPENAI_API_KEY after the sign-out. OpenAI charges for API requests. {confirm}"));
     assert!(!env.contains("fake-env-key"));
     // asking signs no one out
-    assert!(!app.logging_out && app.agents.iter().all(|a| !a.signed_out));
+    assert!(!app.picker.logging_out && app.agents.iter().all(|a| !a.signed_out));
     TEST_ENV.set(None);
     models::HOME.set(None);
 }
@@ -7458,18 +7460,18 @@ fn a_logout_reads_any_token_and_a_moved_member_works_again() {
     app.tx = Some(tx);
     app.submit("/logout codex");
     app.submit("/logout codex");
-    assert!(app.logging_out && app.agents[0].signed_out);
+    assert!(app.picker.logging_out && app.agents[0].signed_out);
     let first = app.logout_stop.clone();
     // another while it runs starts none, and keeps its stop
     app.submit("/logout codex");
     assert_eq!(app.entries.last().unwrap().text, "codex: the sign-out is under way; /stop @all ends it.");
     app.submit("/logout codex");
-    assert!(Arc::ptr_eq(&first, &app.logout_stop) && app.logout_ask.is_none());
+    assert!(Arc::ptr_eq(&first, &app.logout_stop) && app.picker.logout_ask.is_none());
     app.submit("/stop @all");
     assert!(first.load(std::sync::atomic::Ordering::Relaxed));
     let ev = rx.recv_timeout(Duration::from_secs(5)).unwrap();
     app.handle(ev);
-    assert!(!app.logging_out);
+    assert!(!app.picker.logging_out);
     app.submit("/logout codex");
     app.submit("/logout codex");
     assert!(!app.logout_stop.load(std::sync::atomic::Ordering::Relaxed) && !Arc::ptr_eq(&first, &app.logout_stop));
@@ -7642,10 +7644,10 @@ fn an_openai_answer_s_plan_usage_is_on_the_card_and_in_spend() {
     assert!(app.entries.last().unwrap().text.contains("@ann gave no side answer"));
     // signed out: that account's usage goes, Claude's stays; signed in
     // again, none shows until an answer says it
-    app.logging_out = true;
+    app.picker.logging_out = true;
     app.sign_state();
     assert_eq!(app.limits.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["five_hour"]);
-    app.logging_out = false;
+    app.picker.logging_out = false;
     app.sign_state();
     assert_eq!(plan_words(&app.agents[0], &app.limits), None);
     // a Claude limit is not the ChatGPT plan's

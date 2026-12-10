@@ -16,6 +16,24 @@
 
 use super::*;
 
+/// What the model picker keeps of the providers' sign-in and catalog.
+#[derive(Default)]
+pub(super) struct State {
+    pub(super) api_stamp: Option<(std::time::SystemTime, u64)>,
+    pub(super) api_catalog: Option<Vec<String>>,
+    /// Whose the kept sign-in was as last read (`account` of Provider).
+    sign_who: Option<String>,
+    /// /logout asked to confirm: for which provider, until when a second
+    /// /logout of it signs out.
+    pub(super) logout_ask: Option<(harness::sign_in::Provider, Instant)>,
+    /// A sign-out is under way: the OpenAI members count as signed out
+    /// already, so no turn starts before it ends.
+    pub(super) logging_out: bool,
+    /// The members moved off the codex wrapper whose model the plan's
+    /// list is yet to check, as `Paths::openai_fit` keeps them.
+    pub(super) openai_fit: Vec<String>,
+}
+
 impl App {
     /// Takes a member out: its process stops and its claimed tasks reopen.
     /// /rewind @name: its points to rewind to, newest first (tern: a
@@ -73,7 +91,7 @@ impl App {
             self.error(format!("@{} stays on the Codex wrapper. {reason} Run `collab login codex`.", a.name));
             return false;
         }
-        if self.api_catalog.is_none() && matches!(ready, Ok(false)) {
+        if self.picker.api_catalog.is_none() && matches!(ready, Ok(false)) {
             self.open_sign_in(provider);
             return false;
         }
@@ -115,7 +133,7 @@ impl App {
         if changed.is_ok() && different {
             self.hub.api_spend.model_changed(&name);
         }
-        let api_model = (changed.is_ok() && self.api_catalog.is_some()).then(|| own.or(default).map(str::to_owned)).flatten();
+        let api_model = (changed.is_ok() && self.picker.api_catalog.is_some()).then(|| own.or(default).map(str::to_owned)).flatten();
         match changed {
             Ok(()) if thread && to == harness::Kind::OpenAi => self.info(format!("@{name} now runs on {}; it goes on with its codex thread", shown(m))),
             Ok(()) if thread => self.info(format!(
@@ -198,7 +216,7 @@ impl App {
             let goes_on = if thread { " It continues its codex thread." } else { "" };
             moved.push((i, before, format!("@{name} ran on the codex wrapper. It now runs on {to} in collab.{goes_on}")));
         }
-        self.openai_fit = self.paths.openai_fit();
+        self.picker.openai_fit = self.paths.openai_fit();
         if moved.is_empty() {
             if stays {
                 self.keep_picks();
@@ -207,8 +225,8 @@ impl App {
         }
         // the plan's list checks their models once, after a restart too:
         // kept before the move is
-        let mut fit = self.openai_fit.clone();
-        fit.extend(moved.iter().map(|(i, ..)| self.agents[*i].name.clone()).filter(|n| !self.openai_fit.contains(n)));
+        let mut fit = self.picker.openai_fit.clone();
+        fit.extend(moved.iter().map(|(i, ..)| self.agents[*i].name.clone()).filter(|n| !self.picker.openai_fit.contains(n)));
         if let Err(e) = self.paths.keep_openai_fit(&fit).and_then(|()| self.kept_picks()) {
             // not kept: on OpenAI now, the next start would put its new
             // turns aside; it stays on the wrapper, which starts not
@@ -224,7 +242,7 @@ impl App {
                 self.paths.data.display()
             ));
         }
-        self.openai_fit = fit;
+        self.picker.openai_fit = fit;
         for (_, _, said) in moved {
             self.info(said);
         }
@@ -238,7 +256,7 @@ impl App {
     /// no list, or one with no order, none changes and they wait on.
     pub(super) fn fit_openai(&mut self) {
         let provider = harness::provider::Provider::Codex;
-        if self.openai_fit.is_empty() || provider.api_catalog().is_some() {
+        if self.picker.openai_fit.is_empty() || provider.api_catalog().is_some() {
             return;
         }
         let list = provider.models();
@@ -246,7 +264,7 @@ impl App {
         let to = provider.member_model(&default.slug);
         // checked: off the list once their models are kept
         let mut fit = Vec::new();
-        for name in std::mem::take(&mut self.openai_fit) {
+        for name in std::mem::take(&mut self.picker.openai_fit) {
             let Some(i) = agents::find(&self.agents, &name).filter(|&i| !self.agents[i].removed) else { continue };
             let Some(m) = self.agents[i].model.clone().or(self.opts.model.clone()).filter(|m| harness::Kind::of(Some(m)) == harness::Kind::OpenAi) else {
                 continue;
@@ -265,7 +283,7 @@ impl App {
                 // at work: the next list looks again
                 Err(e) => {
                     self.error(format!("could not move @{name} off {m}: {e}"));
-                    self.openai_fit.push(name);
+                    self.picker.openai_fit.push(name);
                 }
             }
         }
@@ -274,9 +292,9 @@ impl App {
             && let Err(e) = self.kept_picks()
         {
             self.error(format!("could not keep the models of @{}: {e}. The next list or start checks them again.", fit.join(", @")));
-            self.openai_fit.extend(fit);
+            self.picker.openai_fit.extend(fit);
         }
-        if let Err(e) = self.paths.keep_openai_fit(&self.openai_fit) {
+        if let Err(e) = self.paths.keep_openai_fit(&self.picker.openai_fit) {
             crate::log!("collab: keeping the members the plan's list is yet to check: {e}");
         }
     }
@@ -339,32 +357,32 @@ impl App {
         let p = harness::provider::Provider::Codex;
         let stamp = Some(p.changed_at());
         let api_stamp = p.key_changed_at();
-        if stamp != self.sign_stamp.0 || self.api_stamp != api_stamp {
-            self.api_stamp = api_stamp;
-            self.api_catalog = p.api_catalog();
-            let api = self.api_catalog.is_some();
+        if stamp != self.sign_stamp.0 || self.picker.api_stamp != api_stamp {
+            self.picker.api_stamp = api_stamp;
+            self.picker.api_catalog = p.api_catalog();
+            let api = self.picker.api_catalog.is_some();
             self.sign_stamp = (stamp, !api && p.signed_out(), api || matches!(p.ready(), Ok(true)));
             p.settle_route(&self.hub);
             // another account's sign-in, with no sign-out seen between:
             // the plan's usage was the one before's
             let who = p.account();
-            if who != self.sign_who {
+            if who != self.picker.sign_who {
                 self.limits.retain(|l| openai_window(&l.name).is_none());
-                self.sign_who = who;
+                self.picker.sign_who = who;
             }
         }
     }
 
     pub(super) fn knows_model(&self, model: &str) -> bool {
         let model = harness::openai_of(model);
-        match (&self.api_catalog, harness::provider::Provider::Codex.model_slug(&model)) {
+        match (&self.picker.api_catalog, harness::provider::Provider::Codex.model_slug(&model)) {
             (Some(_), Some(id)) => !id.is_empty() && id.bytes().all(|b| b.is_ascii_graphic()),
             _ => known_model(&model),
         }
     }
 
     pub(super) fn warn_api_window(&mut self, model: Option<&str>) {
-        if self.api_catalog.is_some()
+        if self.picker.api_catalog.is_some()
             && let Some(model) = model.map(harness::openai_of)
             && harness::provider::Provider::Codex.api_window_unknown(&model)
         {
@@ -383,7 +401,7 @@ impl App {
     /// sign-in left out, then a sign-in that is needed.
     pub(super) fn picker_models(&self) -> impl Iterator<Item = (String, String)> + use<> {
         let ready = self.sign_stamp.2;
-        let api = self.api_catalog.as_ref();
+        let api = self.picker.api_catalog.as_ref();
         let catalog: Vec<_> = api.into_iter().flatten().map(|m| (format!("openai/{m}"), String::new())).collect();
         let use_plan = ready && api.is_none();
         model_rows()
@@ -403,7 +421,7 @@ impl App {
     /// again, what waited goes to them, once each.
     pub(super) fn sign_state(&mut self) {
         self.sign_read();
-        let out = self.logging_out || self.sign_stamp.1;
+        let out = self.picker.logging_out || self.sign_stamp.1;
         // a member moved to another model follows its new one
         let want = |i: usize| out && !self.agents[i].removed && self.provider_of(i).is_some();
         if out == self.signed_out && (0..self.agents.len()).all(|i| self.agents[i].signed_out == want(i)) {
@@ -461,7 +479,7 @@ impl App {
     pub(super) fn logout(&mut self, rest: &str) {
         match rest {
             "openai --api-key" => {
-                self.logout_ask = None;
+                self.picker.logout_ask = None;
                 return match harness::provider::Provider::Codex.remove_key() {
                     Ok(note) => {
                         self.sign_state();
@@ -471,7 +489,7 @@ impl App {
                 };
             }
             "openai" => {
-                self.logout_ask = None;
+                self.picker.logout_ask = None;
                 return self.info("Use /logout openai --chatgpt to sign out of ChatGPT. Use /logout openai --api-key to remove the saved API key.".into());
             }
             _ => {}
@@ -481,25 +499,25 @@ impl App {
         };
         // one at a time: a second would take the stop /stop @all gives the
         // first
-        if self.logging_out {
-            self.logout_ask = None;
+        if self.picker.logging_out {
+            self.picker.logout_ask = None;
             return self.info(format!("{}: the sign-out is under way; /stop @all ends it.", provider.id()));
         }
         // any kept token, as the CLI's sign-out revokes it
         match provider.has_token() {
             Ok(true) => {}
             Ok(false) => {
-                self.logout_ask = None;
+                self.picker.logout_ask = None;
                 return self.info(format!("{}: not signed in.", provider.id()));
             }
             Err(e) => {
-                self.logout_ask = None;
+                self.picker.logout_ask = None;
                 return self.error(format!("/logout {}: {e}", provider.id()));
             }
         }
         let members: Vec<usize> = (0..self.agents.len()).filter(|&i| !self.agents[i].removed && self.provider_of(i) == Some(provider)).collect();
-        if !self.logout_ask.is_some_and(|(p, until)| p == provider && Instant::now() < until) {
-            self.logout_ask = Some((provider, Instant::now() + LOGOUT_ASK));
+        if !self.picker.logout_ask.is_some_and(|(p, until)| p == provider && Instant::now() < until) {
+            self.picker.logout_ask = Some((provider, Instant::now() + LOGOUT_ASK));
             let working = members.iter().filter(|&&i| matches!(self.agents[i].status, Status::Working | Status::Asking)).count();
             let n = members.len();
             // with an API key the members go on with it: the person is told
@@ -518,9 +536,9 @@ impl App {
             }
             return self.info(format!("{said} Type /logout {rest} again in {} s to confirm.", LOGOUT_ASK.as_secs()));
         }
-        self.logout_ask = None;
+        self.picker.logout_ask = None;
         let Some(tx) = self.tx.clone() else { return };
-        self.logging_out = true;
+        self.picker.logging_out = true;
         self.sign_state();
         // each sign-out its own stop: /stop @all and /quit end this one
         self.logout_stop = Arc::new(AtomicBool::new(false));
@@ -536,7 +554,7 @@ impl App {
     /// /logout's sign-out ended: said, and the members move with what
     /// the sign-in is now (a failed one leaves it as it was).
     pub(super) fn signed_out_ended(&mut self, provider: harness::sign_in::Provider, got: Result<String, String>) {
-        self.logging_out = false;
+        self.picker.logging_out = false;
         match got {
             Ok(said) => self.info(format!("{}: {said}", provider.id())),
             Err(e) => self.error(format!("/logout {}: {e}", provider.id())),

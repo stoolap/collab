@@ -749,10 +749,8 @@ struct App {
     titles: HashMap<i64, String>,
     /// The plans collab's plan.user notice said wait for the person.
     waiting_plans: HashSet<i64>,
-    /// The latest notice of each task or branch a notice waits on, and
-    /// the notices a later one answered: their rail dot is pending no
-    /// more.
-    waits: HashMap<String, i64>,
+    /// The notices a later one answered: their rail dot is pending no
+    /// more (`delivery::State::waits`).
     settled: HashSet<i64>,
     /// The person's posts an idle member got at once: no Cancel takes
     /// them back.
@@ -768,32 +766,10 @@ struct App {
     /// The permission ask over the composer (its entry) and the answer
     /// its ❯ is on.
     ask_at: (usize, usize),
-    /// When each task was first claimed, and what its owners spent on it:
-    /// the done notice gets how long it took and what it cost.
-    claims: HashMap<i64, Claim>,
-    /// Dones whose cost waits on their owner's turn end: the owner, the
-    /// task, the done's card and its post.
-    unpriced: Vec<(String, i64, usize, i64)>,
-    /// Parts given back whose member's turn has not ended, when their
-    /// spend is known: the task and the part.
-    given: Vec<(i64, Part)>,
-    /// Dones priced but for a part in `given`: the task, the done's card
-    /// and post, its owner's part and how it was paid (none: no price),
-    /// and its owner's spans.
-    due: Vec<Due>,
-    /// Each member's way to pay at its last look and how many times it
-    /// changed (App::paid_now).
-    paying: HashMap<String, (Paid, u32)>,
-    /// Counts the times a part became its member's work (Part::order).
-    works: u64,
-    /// Members whose turn has a done or a give-back: what they work on
-    /// next starts at that turn's end (App::work_on).
-    leaving: Vec<String>,
+    delivery: delivery::State,
     /// The user's /assigns in a member's turn whose notice is not seen
     /// yet: member, task, and the end of that turn once it ended.
     assigned: Vec<(String, i64, Option<store::TurnEnd>)>,
-    /// Each member's last turn end in this run.
-    ended: HashMap<String, store::At>,
     /// What all the members had spent at the last merge: the next one
     /// keeps what the group spent since.
     spent_merged: f64,
@@ -836,21 +812,9 @@ struct App {
     /// and its size, whether the person signed out in it, and whether it
     /// lets an OpenAI member run (`ready` of Provider).
     sign_stamp: (Option<Option<(std::time::SystemTime, u64)>>, bool, bool),
-    api_stamp: Option<(std::time::SystemTime, u64)>,
-    api_catalog: Option<Vec<String>>,
-    /// Whose the kept sign-in was as last read (`account` of Provider).
-    sign_who: Option<String>,
-    /// /logout asked to confirm: for which provider, until when a second
-    /// /logout of it signs out.
-    logout_ask: Option<(harness::sign_in::Provider, Instant)>,
+    picker: model_picker::State,
     /// A sign-out under way stops when collab quits.
     logout_stop: Arc<AtomicBool>,
-    /// A sign-out is under way: the OpenAI members count as signed out
-    /// already, so no turn starts before it ends.
-    logging_out: bool,
-    /// The members moved off the codex wrapper whose model the plan's
-    /// list is yet to check, as `Paths::openai_fit` keeps them.
-    openai_fit: Vec<String>,
     /// How many times in a row each member's turn failed and was set to
     /// be retried by collab; gone once a turn ends otherwise.
     retries: HashMap<String, u32>,
@@ -1403,22 +1367,14 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         shots: HashMap::new(),
         titles: HashMap::new(),
         waiting_plans: HashSet::new(),
-        waits: HashMap::new(),
         settled: HashSet::new(),
         reached: HashSet::new(),
         put_off: HashSet::new(),
         poll_at: (0, 0),
         poll_why: None,
         ask_at: (0, 0),
-        claims: HashMap::new(),
-        unpriced: Vec::new(),
-        given: Vec::new(),
-        due: Vec::new(),
-        paying: HashMap::new(),
-        works: 0,
-        leaving: Vec::new(),
+        delivery: Default::default(),
         assigned: Vec::new(),
-        ended: HashMap::new(),
         spent_merged,
         checked: None,
         reading_git: false,
@@ -1434,13 +1390,8 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         paused: false,
         signed_out: false,
         sign_stamp: (None, false, false),
-        api_stamp: None,
-        api_catalog: None,
-        sign_who: None,
-        logout_ask: None,
+        picker: Default::default(),
         logout_stop: Arc::new(AtomicBool::new(false)),
-        logging_out: false,
-        openai_fit: Vec::new(),
         retries: HashMap::new(),
         phases: Default::default(),
         flow_lanes: Default::default(),

@@ -16,6 +16,37 @@
 
 use super::*;
 
+/// What delivery keeps between posts: each task's claims and spend, and
+/// what each member works on.
+#[derive(Default)]
+pub(super) struct State {
+    /// The latest notice of each task or branch a notice waits on.
+    waits: HashMap<String, i64>,
+    /// When each task was first claimed, and what its owners spent on it:
+    /// the done notice gets how long it took and what it cost.
+    pub(super) claims: HashMap<i64, Claim>,
+    /// Dones whose cost waits on their owner's turn end: the owner, the
+    /// task, the done's card and its post.
+    unpriced: Vec<(String, i64, usize, i64)>,
+    /// Parts given back whose member's turn has not ended, when their
+    /// spend is known: the task and the part.
+    pub(super) given: Vec<(i64, Part)>,
+    /// Dones priced but for a part in `given`: the task, the done's card
+    /// and post, its owner's part and how it was paid (none: no price),
+    /// and its owner's spans.
+    pub(super) due: Vec<Due>,
+    /// Each member's way to pay at its last look and how many times it
+    /// changed (App::paid_now).
+    pub(super) paying: HashMap<String, (Paid, u32)>,
+    /// Counts the times a part became its member's work (Part::order).
+    works: u64,
+    /// Members whose turn has a done or a give-back: what they work on
+    /// next starts at that turn's end (App::work_on).
+    pub(super) leaving: Vec<String>,
+    /// Each member's last turn end in this run.
+    pub(super) ended: HashMap<String, store::At>,
+}
+
 impl App {
     /// collab's notice that a plan now waits for the person: the plan post
     /// itself is for them from now, in My messages with its Approve, as no
@@ -37,7 +68,7 @@ impl App {
         let e = &self.entries[ix];
         match tsp::subject(&e.topic, &e.text, &e.about) {
             Some(s) => {
-                if let Some(before) = self.waits.insert(s, e.post) {
+                if let Some(before) = self.delivery.waits.insert(s, e.post) {
                     self.settled.insert(before);
                 }
             }
@@ -239,17 +270,17 @@ impl App {
         if p.kind == "drop" {
             // given back: its owner's part ends with its turn, when its
             // spend is known
-            if let Some(part) = self.claims.get_mut(&id).and_then(|c| c.owner.take_if(|o| o.who == who)) {
-                self.given.push((id, part));
+            if let Some(part) = self.delivery.claims.get_mut(&id).and_then(|c| c.owner.take_if(|o| o.who == who)) {
+                self.delivery.given.push((id, part));
                 // one removed left no turn end: its part is not known
                 if idle {
                     self.end_parts(who, (!removed).then_some(spent), on_plan);
                     let end = self.turn_end(who, spent);
                     self.work_on(who, end);
-                } else if !self.leaving.iter().any(|w| w == who) {
+                } else if !self.delivery.leaving.iter().any(|w| w == who) {
                     // its turn is the task's: what it works on next
                     // starts at its end
-                    self.leaving.push(who.to_owned());
+                    self.delivery.leaving.push(who.to_owned());
                 }
             }
             return;
@@ -258,15 +289,15 @@ impl App {
             // a task sent back and claimed again keeps its first clock;
             // a new owner's spend counts from its own claim
             let paid = self.paid_now(who);
-            self.works += 1;
-            let order = self.works;
-            let c = self.claims.entry(id).or_insert_with(|| Claim { at: Some(Instant::now()), ..Claim::default() });
+            self.delivery.works += 1;
+            let order = self.delivery.works;
+            let c = self.delivery.claims.entry(id).or_insert_with(|| Claim { at: Some(Instant::now()), ..Claim::default() });
             match c.owner.as_mut() {
                 Some(o) if o.who == who => (o.order, o.done) = (order, false),
                 _ => {
                     if let Some(before) = c.owner.replace(Part::new(who, spent, paid, order)) {
                         // a give-back not seen: its part ends with its turn
-                        self.given.push((id, before));
+                        self.delivery.given.push((id, before));
                     }
                 }
             }
@@ -276,11 +307,11 @@ impl App {
             // its turn may have ended before this notice: the one assigned
             // goes on from that end, as a start reads it
             let ended = busy.then(|| self.assigned.iter().position(|a| a.0 == who && a.1 == id)).flatten().and_then(|k| self.assigned.swap_remove(k).2);
-            if !self.leaving.iter().any(|w| w == who) {
+            if !self.delivery.leaving.iter().any(|w| w == who) {
                 if let Some(end) = ended {
                     self.work_on(who, end);
                 } else if busy {
-                    self.leaving.push(who.to_owned());
+                    self.delivery.leaving.push(who.to_owned());
                 } else {
                     let end = self.turn_end(who, spent);
                     self.work_on(who, end);
@@ -290,17 +321,17 @@ impl App {
         }
         // the turn it is done in is the task's, and what it works on next
         // starts at that turn's end
-        if !self.leaving.iter().any(|w| w == who) {
-            if let Some(o) = self.claims.get_mut(&id).and_then(|c| c.owner.as_mut()).filter(|o| o.who == who) {
-                self.works += 1;
-                o.order = self.works;
+        if !self.delivery.leaving.iter().any(|w| w == who) {
+            if let Some(o) = self.delivery.claims.get_mut(&id).and_then(|c| c.owner.as_mut()).filter(|o| o.who == who) {
+                self.delivery.works += 1;
+                o.order = self.delivery.works;
             }
             let end = self.turn_end(who, spent);
             self.work_on(who, end);
-            self.leaving.push(who.to_owned());
+            self.delivery.leaving.push(who.to_owned());
         }
         // in review: it waits from that turn's end, unless sent back
-        if let Some(o) = self.claims.get_mut(&id).and_then(|c| c.owner.as_mut()).filter(|o| o.who == who) {
+        if let Some(o) = self.delivery.claims.get_mut(&id).and_then(|c| c.owner.as_mut()).filter(|o| o.who == who) {
             o.done = true;
         }
         let mut line = String::new();
@@ -311,7 +342,7 @@ impl App {
         {
             let _ = write!(line, " · {size}");
         }
-        if let Some(at) = self.claims.get(&id).and_then(|c| c.at) {
+        if let Some(at) = self.delivery.claims.get(&id).and_then(|c| c.at) {
             let _ = write!(line, " · {}", elapsed(at.elapsed()));
         }
         if let Some(line) = line.strip_prefix(' ') {
@@ -320,7 +351,7 @@ impl App {
         // what it cost and used: Claude Code and Codex count a turn's only
         // at its end, so a done in a turn is costed when that turn ends; a
         // start rebuilds what the claims before it cost
-        self.unpriced.push((who.to_owned(), id, ix, p.id));
+        self.delivery.unpriced.push((who.to_owned(), id, ix, p.id));
         if idle {
             self.costed(who);
         }
@@ -352,9 +383,10 @@ impl App {
                 self.work_on(&h.who, end.unwrap_or(before));
             }
             let leaves = leaving.contains_key(&h.who);
-            self.works += 1;
-            let order = self.works;
+            self.delivery.works += 1;
+            let order = self.delivery.works;
             let c = self
+                .delivery
                 .claims
                 .entry(h.task)
                 .or_insert_with(|| Claim { at: h.at.and_then(|at| now.0.checked_sub((now.1 - at).to_std().ok()?)), ..Claim::default() });
@@ -392,7 +424,7 @@ impl App {
                 self.work_on(&h.who, before);
             }
             if h.kind == HeldKind::Done
-                && let Some(o) = self.claims.get_mut(&h.task).and_then(|c| c.owner.as_mut()).filter(|o| o.who == h.who)
+                && let Some(o) = self.delivery.claims.get_mut(&h.task).and_then(|c| c.owner.as_mut()).filter(|o| o.who == h.who)
             {
                 o.done = true;
             }
@@ -405,18 +437,18 @@ impl App {
             match end {
                 Some(end) => self.work_on(&who, end),
                 // its turn ends in this run
-                None => self.leaving.push(who),
+                None => self.delivery.leaving.push(who),
             }
         }
         for (task, value, paid) in parts {
-            if let Some(c) = self.claims.get_mut(&task) {
+            if let Some(c) = self.delivery.claims.get_mut(&task) {
                 c.earlier += value;
                 c.paid = Some(c.paid.map_or(paid, |p| p.and(paid)));
                 *open.entry(task).or_default() -= 1;
             }
         }
         for (task, n) in open {
-            if let Some(c) = self.claims.get_mut(&task) {
+            if let Some(c) = self.delivery.claims.get_mut(&task) {
                 c.unknown = n > 0;
             }
         }
@@ -428,16 +460,16 @@ impl App {
     /// out.
     pub(super) fn end_parts(&mut self, who: &str, spent: Option<f64>, on_plan: bool) {
         // the common case: none given back
-        if !self.given.iter().any(|g| g.1.who == who) {
+        if !self.delivery.given.iter().any(|g| g.1.who == who) {
             return;
         }
         let now = self.paid_now(who);
         // the turn end it ends at: its tokens to there
         let at = self.turn_end(who, 0.0).1;
-        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.given).into_iter().partition(|g| g.1.who == who);
-        self.given = rest;
+        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.delivery.given).into_iter().partition(|g| g.1.who == who);
+        self.delivery.given = rest;
         for (id, given) in mine {
-            let c = self.claims.entry(id).or_default();
+            let c = self.delivery.claims.entry(id).or_default();
             // its dollars are the turns' spend: a retention cut takes only
             // its tokens, which priced() reads from its spans
             match spent.and_then(|spent| part(&given, spent, on_plan)) {
@@ -450,7 +482,7 @@ impl App {
                 }
                 None => c.unknown = true,
             }
-            if !self.given.iter().any(|g| g.0 == id) {
+            if !self.delivery.given.iter().any(|g| g.0 == id) {
                 self.priced(id);
             }
         }
@@ -469,14 +501,14 @@ impl App {
             harness::Kind::Claude => spend::claude_paid(a),
             harness::Kind::Wrapper => Paid::Unknown,
         };
-        match self.paying.get_mut(who) {
+        match self.delivery.paying.get_mut(who) {
             Some(seen) => {
                 if seen.0 != now {
                     *seen = (now, seen.1 + 1);
                 }
                 *seen
             }
-            None => *self.paying.entry(who.to_owned()).or_insert((now, 0)),
+            None => *self.delivery.paying.entry(who.to_owned()).or_insert((now, 0)),
         }
     }
 
@@ -484,12 +516,12 @@ impl App {
     /// their cost, or none when a part has no price.
     fn priced(&mut self, id: i64) {
         use std::fmt::Write as _;
-        if !self.due.iter().any(|w| w.0 == id) {
+        if !self.delivery.due.iter().any(|w| w.0 == id) {
             return;
         }
-        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.due).into_iter().partition(|w| w.0 == id);
-        self.due = rest;
-        let Some(c) = self.claims.get(&id).filter(|c| !c.unknown) else { return };
+        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.delivery.due).into_iter().partition(|w| w.0 == id);
+        self.delivery.due = rest;
+        let Some(c) = self.delivery.claims.get(&id).filter(|c| !c.unknown) else { return };
         for (_, ix, post, own, spans) in mine {
             // its tokens in the turns its owners worked on it, as its
             // dollars: an OpenAI member's requests and the turns of Claude
@@ -538,11 +570,11 @@ impl App {
     /// paid as one.
     fn task_cost(&mut self, id: i64, who: &str) -> Option<Priced> {
         let mut gave = Vec::new();
-        for (_, given) in self.given.iter().filter(|g| g.0 == id) {
+        for (_, given) in self.delivery.given.iter().filter(|g| g.0 == id) {
             gave.push((given.who.clone(), given.spent(spent_by(&self.agents, &given.who)?), given.paid));
         }
         let now = self.paid_now(who);
-        let c = self.claims.get(&id).filter(|c| !c.unknown)?;
+        let c = self.delivery.claims.get(&id).filter(|c| !c.unknown)?;
         let owner = c.owner.as_ref().filter(|o| o.who == who)?;
         let mut cost = c.earlier + owner.spent(spent_by(&self.agents, who)?);
         let mut paid = c.paid.map_or(owner.paid(now), |p| p.and(owner.paid(now)));
@@ -556,16 +588,16 @@ impl App {
     /// Member `who`'s last turn end in this run, at its spend in all
     /// `spent`: now, when none.
     fn turn_end(&self, who: &str, spent: f64) -> store::TurnEnd {
-        (spent, self.ended.get(who).copied().unwrap_or_else(chrono::Utc::now))
+        (spent, self.delivery.ended.get(who).copied().unwrap_or_else(chrono::Utc::now))
     }
 
     /// Member `who` works on the part it holds not in review that it
     /// claimed or had sent back last, from the turn end `end`; its other
     /// parts wait from there.
     fn work_on(&mut self, who: &str, end: store::TurnEnd) {
-        let mine = || self.claims.values().filter_map(|c| c.owner.as_ref()).filter(|o| o.who == who);
+        let mine = || self.delivery.claims.values().filter_map(|c| c.owner.as_ref()).filter(|o| o.who == who);
         let work = mine().filter(|o| !o.done).map(|o| o.order).max();
-        for o in self.claims.values_mut().filter_map(|c| c.owner.as_mut()).filter(|o| o.who == who) {
+        for o in self.delivery.claims.values_mut().filter_map(|c| c.owner.as_mut()).filter(|o| o.who == who) {
             if Some(o.order) == work { o.go_on(end) } else { o.wait(end) }
         }
     }
@@ -574,10 +606,10 @@ impl App {
     /// its last turn end or, in a turn with a done or a give-back, from
     /// that turn's end.
     fn sent_back(&mut self, who: &str, id: i64) {
-        let Some(o) = self.claims.get_mut(&id).and_then(|c| c.owner.as_mut()).filter(|o| o.who == who) else { return };
-        self.works += 1;
-        (o.order, o.done) = (self.works, false);
-        if !self.leaving.iter().any(|w| w == who)
+        let Some(o) = self.delivery.claims.get_mut(&id).and_then(|c| c.owner.as_mut()).filter(|o| o.who == who) else { return };
+        self.delivery.works += 1;
+        (o.order, o.done) = (self.delivery.works, false);
+        if !self.delivery.leaving.iter().any(|w| w == who)
             && let Some(spent) = spent_by(&self.agents, who)
         {
             let end = self.turn_end(who, spent);
@@ -640,7 +672,7 @@ impl App {
                 // after the turn's own time: a task's tokens are the turns
                 // after one of its member's turn ends
                 let now = chrono::Utc::now();
-                self.ended.insert(name.clone(), now);
+                self.delivery.ended.insert(name.clone(), now);
                 // the turn an /assign came in ended before its notice
                 for a in self.assigned.iter_mut().filter(|a| a.0 == *name && a.2.is_none()) {
                     a.2 = Some((spent, now));
@@ -671,8 +703,8 @@ impl App {
         let now = self.paid_now(who);
         // a part it gave back ends with this turn
         self.end_parts(who, Some(spent), on_plan);
-        let (mine, rest) = std::mem::take(&mut self.unpriced).into_iter().partition(|u| u.0 == who);
-        self.unpriced = rest;
+        let (mine, rest) = std::mem::take(&mut self.delivery.unpriced).into_iter().partition(|u| u.0 == who);
+        self.delivery.unpriced = rest;
         // now, read once and only when used, as most turn ends have no
         // done: a process that ended keeps no turn end
         let mut now_at = None;
@@ -682,20 +714,20 @@ impl App {
             // may end later; a claim before collab started has none known.
             // What one moved to a plan spent on the task before the move
             // is its part still.
-            let Some(owner) = self.claims.get(&id).and_then(|c| c.owner.as_ref()).filter(|o| o.who == who) else { continue };
+            let Some(owner) = self.delivery.claims.get(&id).and_then(|c| c.owner.as_ref()).filter(|o| o.who == who) else { continue };
             // its turns on it so far: its tokens, kept with its dollars
             // once the parts given back end
             let spans = owner.spans_to(at()).collect();
             let own = part(owner, spent, on_plan).map(|own| (own, owner.paid(now)));
-            self.due.push((id, ix, post, own, spans));
-            if !self.given.iter().any(|g| g.0 == id) {
+            self.delivery.due.push((id, ix, post, own, spans));
+            if !self.delivery.given.iter().any(|g| g.0 == id) {
                 self.priced(id);
             }
         }
         // a turn with a done or a give-back was its task's: what it works
         // on next starts at its end
-        if let Some(k) = self.leaving.iter().position(|w| w == who) {
-            self.leaving.swap_remove(k);
+        if let Some(k) = self.delivery.leaving.iter().position(|w| w == who) {
+            self.delivery.leaving.swap_remove(k);
             self.work_on(who, (spent, at()));
         }
     }

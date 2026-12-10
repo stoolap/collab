@@ -44,7 +44,7 @@ impl App {
         }
         // another command between them: /logout asks again
         if cmd != "/logout" {
-            self.logout_ask = None;
+            self.picker.logout_ask = None;
         }
         match cmd {
             "/quit" | "/exit" => {
@@ -323,7 +323,7 @@ impl App {
             return;
         }
         if let Some(provider) = model.and_then(harness::sign_in::Provider::for_model)
-            && self.api_catalog.is_none()
+            && self.picker.api_catalog.is_none()
             && matches!(provider.ready(), Ok(false))
         {
             self.open_sign_in(provider);
