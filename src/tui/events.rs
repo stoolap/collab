@@ -1063,6 +1063,10 @@ impl App {
     }
 
     pub(super) fn answer(&mut self, allow: bool, always: bool) {
+        // a rule's ask offers no always: Ctrl+A leaves it open
+        if always && self.answers().len() < ANSWERS.len() {
+            return;
+        }
         let Some(ix) = self.asks.pop_front() else { return };
         let (Some(a), Some(req)) = (self.entries[ix].agent, self.entries[ix].ask.as_ref()) else { return };
         // a rule's ask: a yes allows this one call, a no sends the rule's refusal
@@ -1074,9 +1078,6 @@ impl App {
             if let Err(e) = answered {
                 let name = self.agents[a].name.clone();
                 self.error(format!("could not answer @{name}: {e}"));
-            }
-            if allow && always {
-                self.info("Allowed once. collab keeps no standing permission for a protected file.".into());
             }
             return self.settle(ix, if allow { AskState::Allowed } else { AskState::Denied });
         }

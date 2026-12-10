@@ -3124,8 +3124,12 @@ fn a_rule_s_ask_shows_the_change_and_allows_only_that_call() {
     // the terminal's card shows the same change, without the fence
     let card = app.ask_lines(100).iter().map(|(line, _)| line.to_string()).collect::<Vec<_>>().join("\n");
     assert!(card.contains("+cargo nextest run") && !card.contains("```"), "{card}");
-    // Ctrl+A allows this one call and keeps nothing for later
+    // it offers a yes for this one call and a no, never an always
+    assert!(card.contains("1. Allow once") && card.contains("2. Deny") && !card.contains("Always"), "{card}");
+    // Ctrl+A leaves it open; a yes allows this one call and keeps nothing
     app.answer(true, true);
+    assert_eq!(app.asks.len(), 1);
+    app.answer(true, false);
     assert!(agents::allowed(&app.paths).is_empty());
     assert!(app.asks.is_empty());
     // a Write shows all it writes; a no sends the rule's refusal
@@ -3150,6 +3154,20 @@ fn a_rule_s_ask_shows_the_change_and_allows_only_that_call() {
     assert_eq!(answer("q1").unwrap(), serde_json::json!({"behavior": "allow", "updatedInput": edit}));
     assert_eq!(answer("q2").unwrap(), serde_json::json!({"behavior": "deny", "message": rule}));
     assert_eq!(answer("q3"), None);
+}
+
+#[test]
+fn a_long_write_s_ask_on_a_short_terminal_says_its_rows_are_cut() {
+    let mut app = app();
+    let content = (1..=60).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
+    let input = serde_json::json!({"file_path": "/d/check", "content": content});
+    app.agent_event(0, AgentEvent::RuleAsk { request_id: "q1".into(), tool: "Write".into(), input, rule: "collab's rule: no".into() });
+    let card: Vec<String> = super::render::fit(app.ask_lines(40), 12).iter().map(|(line, _)| line.to_string()).collect();
+    assert_eq!(card.len(), 12, "{card:#?}");
+    // its later rows are cut, and a row says so above the answers
+    assert!(!card.iter().any(|l| l.contains("line 60")), "{card:#?}");
+    assert!(card.iter().any(|l| l.contains("more rows of it not shown")), "{card:#?}");
+    assert!(card.iter().any(|l| l.contains("Allow once")) && card.iter().any(|l| l.contains("Deny")), "{card:#?}");
 }
 
 #[test]

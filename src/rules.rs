@@ -1319,15 +1319,13 @@ pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
     let tool = e["tool_name"].as_str()?;
     let cwd = Path::new(e["cwd"].as_str().unwrap_or(""));
     let moving = tool == "mcp__collab__move_lines";
-    let refused = moving.then(|| move_refusal(&e)).flatten().map(str::to_owned);
-    let (decision, reason) = match refused.or_else(|| refusal(data, name, tool, &e["tool_input"], cwd, false, false)) {
-        Some(message) => ("deny", format!("collab's rule: {message}")),
+    let refused = moving.then(|| move_refusal(&e)).flatten().map(|m| Verdict::Deny(m.to_owned()));
+    let main_turn = e["permission_mode"] != "plan" && e["agent_id"].is_null() && e["agent_type"].is_null();
+    let (decision, reason) = match refused.or_else(|| verdict(data, name, tool, &e["tool_input"], cwd, false, false)) {
+        Some(Verdict::Ask(why)) if main_turn => ("ask", format!("{RULE_ASK}collab's rule: {why}")),
+        Some(Verdict::Deny(message) | Verdict::Ask(message)) => ("deny", format!("collab's rule: {message}")),
         None if moving => ("ask", format!("{MOVE_ASK}{}", e["permission_mode"].as_str().unwrap_or_default())),
-        None => match asked(data, name, cwd, tool, &e["tool_input"]) {
-            Some(why) if e["permission_mode"] == "plan" || !e["agent_id"].is_null() || !e["agent_type"].is_null() => ("deny", format!("collab's rule: {why}")),
-            Some(why) => ("ask", format!("{RULE_ASK}collab's rule: {why}")),
-            None => return None,
-        },
+        None => return None,
     };
     Some(
         serde_json::json!({"hookSpecificOutput": {
@@ -1345,6 +1343,22 @@ pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
 /// terminal; `ps`: its shell is PowerShell. An OpenAI member asks this
 /// itself, before its call runs.
 pub fn refusal(data: &Path, name: Option<&str>, original_tool: &str, input: &serde_json::Value, cwd: &Path, codex: bool, ps: bool) -> Option<String> {
+    match verdict(data, name, original_tool, input, cwd, codex, ps)? {
+        Verdict::Deny(message) => Some(message),
+        Verdict::Ask(_) => None,
+    }
+}
+
+/// What collab's rules say of a call: refused, or asked of the person
+/// with the rule's refusal (`asked`).
+enum Verdict {
+    Deny(String),
+    Ask(String),
+}
+
+/// The verdict on member `name`'s call, decided once: `refusal` and `hook`
+/// both take it, so an edit that is asked is never also let through.
+fn verdict(data: &Path, name: Option<&str>, original_tool: &str, input: &serde_json::Value, cwd: &Path, codex: bool, ps: bool) -> Option<Verdict> {
     let tool_input = input;
     let effective = input["workdir"].as_str().map(|dir| resolve(cwd, dir));
     let cwd = effective.as_deref().unwrap_or(cwd);
@@ -1402,8 +1416,9 @@ pub fn refusal(data: &Path, name: Option<&str>, original_tool: &str, input: &ser
     };
     // a Claude Code member's edit of a file of the person's is asked
     // (`asked`), not refused here; a Codex member's patch cannot reach it
-    let asks = !codex && asked(data, name, cwd, tool, input).is_some();
-    let message = (!asks)
+    let asks = (!codex).then(|| asked(data, name, cwd, tool, input)).flatten();
+    let message = asks
+        .is_none()
         .then(|| closed(data, name, cwd, tool, input))
         .flatten()
         .or_else(|| match (tool, input["command"].as_str()) {
@@ -1447,17 +1462,18 @@ pub fn refusal(data: &Path, name: Option<&str>, original_tool: &str, input: &ser
                 }
             }
             ruled(&rules, tool, written, input)
-        })?;
+        });
+    let Some(message) = message else { return asks.map(Verdict::Ask) };
     // each harness is named only its own edit tool: codex's events carry a
     // turn_id, Claude Code's none; the group's own rules
     // name Edit or Write alone
-    Some(match codex {
+    Some(Verdict::Deny(match codex {
         true => message
             .replace(ASK_HINT, "")
             .replace("your Edit or Write tool (apply_patch on Codex)", "your apply_patch tool")
             .replace("your Edit or Write tool", "your apply_patch tool"),
         false => message.replace(" (apply_patch on Codex)", ""),
-    })
+    }))
 }
 
 #[cfg(test)]

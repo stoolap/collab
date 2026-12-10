@@ -756,6 +756,10 @@ pub(super) fn name_color(name: &str) -> Color {
 /// label, and whether it allows and allows always.
 pub(super) const ANSWERS: [(&str, bool, bool); 3] = [("Allow", true, false), ("Always allow, every member", true, true), ("Deny", false, false)];
 
+/// A rule's ask's answers (`rules::asked`): a yes allows that one call
+/// only, so it offers no always.
+pub(super) const RULE_ANSWERS: [(&str, bool, bool); 2] = [("Allow once", true, false), ("Deny", false, false)];
+
 /// A question's card as Claude Code's, a poll's or a permission ask's: a
 /// rule, its head, its text, each option numbered and written
 /// whole, wrapped under its number, ❯ on the one at `at`, and its keys;
@@ -794,7 +798,7 @@ pub(super) fn picker(head: Line<'static>, text: &str, options: &[impl AsRef<str>
 /// those around the ❯ and a "… N more" row, so its head and its keys stay
 /// (on a short terminal the keys were cut). Its blank rows go
 /// first, and where even one option and its "… more" do not fit, the
-/// question's later rows, then the rule.
+/// question's later rows, a row saying so in their place, then the rule.
 pub(super) fn fit(mut lines: Vec<(Line<'static>, Option<usize>)>, h: usize) -> Vec<(Line<'static>, Option<usize>)> {
     while lines.len() > h
         && let Some(b) = lines.iter().rposition(|l| l.1.is_none() && l.0.width() == 0)
@@ -805,10 +809,18 @@ pub(super) fn fit(mut lines: Vec<(Line<'static>, Option<usize>)>, h: usize) -> V
     let opts = last + 1 - first;
     // the head stays, the first of the question's rows under it, the ❯'s
     // option, its "… more" and the keys
+    let mut cut = 0;
     while lines.len() > h && lines.len() - opts + 2 > h && first > 2 {
+        cut += usize::from(first > 3);
         lines.remove(if first > 3 { first - 1 } else { 0 });
         first -= 1;
         last -= 1;
+    }
+    // the question's last row left says its rows are cut, before an answer
+    // (a long Write's on a rule's ask)
+    if cut > 0 {
+        let note = format!("   … {} more rows of it not shown: a taller terminal shows them", cut + 1);
+        lines[first - 1] = (Line::styled(note, Style::default().fg(Color::DarkGray)), None);
     }
     // the rows the options may have, one of them the "… N more"
     let room = h.saturating_sub(lines.len() - opts + 1);

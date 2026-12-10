@@ -140,23 +140,35 @@ impl App {
         let more = if self.asks.len() > 1 { format!(" (+{} more)", self.asks.len() - 1) } else { String::new() };
         let head = Line::from(vec![Span::raw(" "), Span::styled(format!(" @{} asks{more} ", e.who), Style::default().fg(Color::Black).bg(Color::Magenta))]);
         let at = if self.ask_at.0 == ix { self.ask_at.1 } else { 0 };
+        let rule = self.answers().len() < ANSWERS.len();
         // a panel or a search over it has the keys till Esc closes it
         let keys = if self.panel.is_some() || self.searching.is_some() {
             " a click answers · the keys after Esc"
+        } else if self.input.is_empty() && rule {
+            " ↑↓ or 1–2 move · Enter or a click answers · Esc denies"
         } else if self.input.is_empty() {
             " ↑↓ or 1–3 move · Enter or a click answers · Esc denies"
+        } else if rule {
+            " Ctrl+Y allows once · Ctrl+N denies · or a click"
         } else {
             " Ctrl+Y allows · Ctrl+A always · Ctrl+N denies · or a click"
         };
         let text = if e.detail.starts_with(&format!("{}\n\n", e.text)) { &e.detail } else { &e.text };
+        let labels: Vec<&str> = self.answers().iter().map(|a| a.0).collect();
         // a rule's card shows its change as tern's markdown has it: here
         // without the fence around it
-        if e.ask.as_ref().is_some_and(|a| a.rule.is_some()) {
+        if rule {
             let fence = |l: &&str| l.starts_with("```") && matches!(l.trim_start_matches('`'), "" | "diff");
             let text: Vec<&str> = text.lines().filter(|l| !fence(l)).collect();
-            return picker(head, &text.join("\n"), &ANSWERS.map(|a| a.0), at, keys.into(), width);
+            return picker(head, &text.join("\n"), &labels, at, keys.into(), width);
         }
-        picker(head, text, &ANSWERS.map(|a| a.0), at, keys.into(), width)
+        picker(head, text, &labels, at, keys.into(), width)
+    }
+
+    /// The oldest ask's answers: a rule's (`RULE_ANSWERS`) or a tool's.
+    pub(super) fn answers(&self) -> &'static [(&'static str, bool, bool)] {
+        let rule = self.asks.front().and_then(|&ix| self.entries[ix].ask.as_ref()).is_some_and(|a| a.rule.is_some());
+        if rule { &RULE_ANSWERS } else { &ANSWERS }
     }
 
     /// The poll card (ballot_lines), each option's rows a click voting it
@@ -199,7 +211,7 @@ impl App {
         self.draw_ballot(f, poll);
         let mut rows = Vec::new();
         for (y, (line, n)) in lines.into_iter().enumerate() {
-            if let Some((_, allow, always)) = n.filter(|_| (y as u16) < area.height).map(|n| ANSWERS[n - 1]) {
+            if let Some((_, allow, always)) = n.filter(|_| (y as u16) < area.height).map(|n| self.answers()[n - 1]) {
                 self.hit(Rect { x: area.x, y: area.y + y as u16, width: area.width, height: 1 }, tsp::Msg::Answer(ix, allow, always));
             }
             rows.push(line);

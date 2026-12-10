@@ -428,12 +428,13 @@ impl App {
             && let Some(&ix) = self.asks.front()
         {
             let at = if self.ask_at.0 == ix { self.ask_at.1 } else { 0 };
-            let n = ANSWERS.len();
+            let answers = self.answers();
+            let n = answers.len();
             match k.code {
                 KeyCode::Up => return self.ask_at = (ix, (at + n - 1) % n),
                 KeyCode::Down => return self.ask_at = (ix, (at + 1) % n),
-                KeyCode::Char(c @ '1'..='3') => return self.ask_at = (ix, c as usize - '1' as usize),
-                KeyCode::Enter => return self.answer(ANSWERS[at].1, ANSWERS[at].2),
+                KeyCode::Char(c @ '1'..='3') if ((c as u8 - b'1') as usize) < n => return self.ask_at = (ix, (c as u8 - b'1') as usize),
+                KeyCode::Enter => return self.answer(answers[at].1, answers[at].2),
                 KeyCode::Esc => return self.answer(false, false),
                 _ => {}
             }

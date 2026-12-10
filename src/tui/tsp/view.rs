@@ -114,9 +114,16 @@ impl App {
             if let Some(body) = e.detail.strip_prefix(&format!("{}\n\n", e.text)) {
                 ask = ask.child(ui::md(body.to_owned()).key("body"));
             }
+            // a rule's ask allows that one call only: no always
+            if e.ask.as_ref().is_some_and(|a| a.rule.is_some()) {
+                ask = ask
+                    .prop("ask", serde_json::json!({ "allow": "Allow once", "deny": "Deny", "always": false }))
+                    .prop("note", format!("{more}Ctrl+Y allow once · Ctrl+N deny"));
+            } else {
+                ask = ask.prop("note", format!("{more}Ctrl+Y allow · Ctrl+A always, every member · Ctrl+N deny"));
+            }
             dock.push(
                 ask.key("ask")
-                    .prop("note", format!("{more}Ctrl+Y allow · Ctrl+A always, every member · Ctrl+N deny"))
                     .on_action("allow", Msg::Answer(i, true, false))
                     .on_action("always", Msg::Answer(i, true, true))
                     .on_action("deny", Msg::Answer(i, false, false)),
