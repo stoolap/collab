@@ -371,10 +371,14 @@ fn a_refused_code_says_its_code_and_no_secret() {
     let store = f.store(&dir);
     let rec = Record { host_id: "h".into(), ..Record::default() };
     let a = begin(&store, &rec, 1).unwrap();
-    f.answer_token(400, json!({"error": "invalid_grant", "error_description": "code SECRET-CODE and verifier echoed"}));
+    let echoed = format!("code SECRET-CODE and\nverifier {} echoed {}", a.verifier, "x".repeat(400));
+    f.answer_token(400, json!({"error": "invalid_grant", "error_description": echoed}));
     let stop = AtomicBool::new(false);
     let err = finish(&store, rec, &a, &format!("code=SECRET-CODE&state={}&client_id={CLIENT}", a.state), &stop).unwrap_err();
-    assert!(err.contains("invalid_grant") && err.contains("collab login codex"), "{err}");
+    assert!(err.contains("invalid_grant: code … and verifier … echoed x") && err.contains("collab login codex"), "{err}");
+    assert!(err.len() < 300 && !err.contains('\n'), "{err}");
+    assert_eq!(in_window(&err).matches("press Enter to try again").count(), 1, "{err}");
+    assert!(!in_window(&err).contains("collab login"), "{err}");
     assert!(!err.contains("SECRET") && !err.contains(&a.verifier), "{err}");
     assert!(store.read().unwrap().is_none());
 }
@@ -978,6 +982,17 @@ fn cancel_during_the_models_get_is_not_a_successful_sign_in() {
     });
     assert_eq!(got.unwrap_err(), http::Error::Stopped.to_string());
     assert!(store.read().unwrap().unwrap().access_token.is_some());
+}
+
+/// Windows gives the whole address to the URL handler as one argument:
+/// cmd.exe would end it at the first `&`.
+#[cfg(windows)]
+#[test]
+fn windows_opens_the_whole_sign_in_address() {
+    let url = "https://auth.example.test/authorize?client_id=a&state=b&code_challenge=c";
+    let cmd = opener(url).unwrap();
+    assert_eq!(cmd.get_program(), "rundll32.exe");
+    assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["url.dll,FileProtocolHandler", url]);
 }
 
 #[cfg(unix)]

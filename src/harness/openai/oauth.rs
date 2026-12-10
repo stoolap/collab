@@ -293,7 +293,7 @@ fn finish(store: &Store, mut rec: Record, a: &Attempt, query: &str, stop: &Atomi
     let p = params(query);
     let get = |k: &str| p.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
     if get("state") != Some(a.state.as_str()) {
-        return Err("the sign-in's answer is not this attempt's: run `collab login codex` again".into());
+        return Err(format!("the sign-in's answer is not this attempt's: {AGAIN}"));
     }
     if let Some(e) = get("error") {
         return Err(format!("the sign-in ended with {}: nothing is kept", code(e)));
@@ -303,7 +303,7 @@ fn finish(store: &Store, mut rec: Record, a: &Attempt, query: &str, stop: &Atomi
         (Some(kept), Some(c)) if c != kept => return Err("the sign-in came back with another client than collab's: nothing is kept".into()),
         (Some(kept), _) => kept.clone(),
         (None, Some(c)) if c != DYNAMIC => c.to_owned(),
-        (None, _) => return Err("the registration is not complete: the answer has no client; run `collab login codex` again".into()),
+        (None, _) => return Err(format!("the registration is not complete: the answer has no client; {AGAIN}")),
     };
     let body = form(&[
         ("grant_type", "authorization_code"),
@@ -316,8 +316,9 @@ fn finish(store: &Store, mut rec: Record, a: &Attempt, query: &str, stop: &Atomi
     let (status, text) = call(http::post_form(&store.url("/api/accounts/oauth/token"), body.as_bytes(), stop, IDLE))?;
     if status != 200 {
         let c = error_code(&text);
-        let again = if c == "invalid_grant" { ": run `collab login codex` again" } else { "" };
-        return Err(format!("the sign-in's code was refused (HTTP {status}, {c}){again}"));
+        let why = error_reason(&text, &[given, &a.verifier]).map(|r| format!(": {r}")).unwrap_or_default();
+        let again = if c == "invalid_grant" { format!(": {AGAIN}") } else { String::new() };
+        return Err(format!("the sign-in's code was refused (HTTP {status}, {c}{why}){again}"));
     }
     let g: Granted = serde_json::from_str(&text).map_err(|_| "the token answer is not as OpenAI's page has it")?;
     let id = g.id_token.as_deref().ok_or("the token answer has no ID token")?;
@@ -355,6 +356,22 @@ fn error_code(body: &str) -> String {
     let v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
     let e = v.get("error");
     code(e.and_then(|e| e.as_str().or_else(|| e.get("code")?.as_str())).unwrap_or(""))
+}
+
+/// An OAuth error's `error_description`, as one short line with each of
+/// `secrets` taken out: the server may echo what was sent.
+fn error_reason(body: &str, secrets: &[&str]) -> Option<String> {
+    const MAX: usize = 160;
+    let v: Value = serde_json::from_str(body).ok()?;
+    let mut s = v.get("error_description")?.as_str()?.to_owned();
+    for secret in secrets.iter().filter(|s| !s.is_empty()) {
+        s = s.replace(secret, "…");
+    }
+    let mut out: String = s.split_whitespace().collect::<Vec<_>>().join(" ").chars().filter(|c| !c.is_control()).take(MAX + 1).collect();
+    if out.chars().count() > MAX {
+        out = out.chars().take(MAX - 1).chain(['…']).collect();
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 /// `s` when it is a code's name, else a word that says it is not.
@@ -437,7 +454,7 @@ fn wait(
             return Err(http::Error::Stopped.to_string());
         }
         if Instant::now() >= until {
-            return Err("no sign-in came in 10 minutes: run `collab login codex` again".into());
+            return Err(format!("no sign-in came in 10 minutes: {AGAIN}"));
         }
         match l.accept() {
             Ok((s, _)) => match answer(s, until, stop, &a.state) {
@@ -730,7 +747,8 @@ pub(in crate::harness) fn interactive(
     let (said, allowed) = sign_in_with(&store, &listener(PORT)?, paste, stop, |event| {
         show(event);
         Ok(())
-    })?;
+    })
+    .map_err(|e| in_window(&e))?;
     if stop.load(Ordering::Relaxed) {
         return Err(http::Error::Stopped.to_string());
     }
@@ -741,6 +759,15 @@ pub(in crate::harness) fn interactive(
         let _ = list_models(&store, stop)?;
     }
     Ok(said)
+}
+
+/// What to do next after a failed attempt, in the CLI.
+const AGAIN: &str = "run `collab login codex` again";
+
+/// A sign-in error `e` as the sign-in window says it: Enter there starts a
+/// new attempt.
+fn in_window(e: &str) -> String {
+    e.replace(AGAIN, "press Enter to try again")
 }
 
 /// The sign-in on `l` or `paste`, its steps written to `out`; `open`
@@ -1041,18 +1068,27 @@ fn random<const N: usize>() -> Result<[u8; N], String> {
 /// Opens a sign-in `Address` in a browser when this machine has a screen.
 /// Call on a worker thread. Do not pass a pasted return address here.
 pub(in crate::harness) fn open(url: &str, stop: &AtomicBool) -> bool {
-    let cmd = if cfg!(target_os = "macos") {
-        Some("open")
-    } else if cfg!(windows) {
-        None
-    } else if std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some() {
-        Some("xdg-open")
-    } else {
-        None
-    };
-    let Some(cmd) = cmd else { return false };
+    let Some(mut cmd) = opener(url) else { return false };
     let null = std::process::Stdio::null;
-    open_with(std::process::Command::new(cmd).arg(url).stdin(null()).stdout(null()).stderr(null()), stop, Duration::from_secs(2))
+    open_with(cmd.stdin(null()).stdout(null()).stderr(null()), stop, Duration::from_secs(2))
+}
+
+/// The command that gives `url` to this machine's browser, if it has one.
+/// Windows does not use cmd.exe `start`: cmd splits the address at `&`.
+fn opener(url: &str) -> Option<std::process::Command> {
+    let mut cmd = if cfg!(target_os = "macos") {
+        std::process::Command::new("open")
+    } else if cfg!(windows) {
+        let mut c = std::process::Command::new("rundll32.exe");
+        c.arg("url.dll,FileProtocolHandler");
+        c
+    } else if std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        std::process::Command::new("xdg-open")
+    } else {
+        return None;
+    };
+    cmd.arg(url);
+    Some(cmd)
 }
 
 fn open_with(cmd: &mut std::process::Command, stop: &AtomicBool, timeout: Duration) -> bool {

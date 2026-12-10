@@ -275,12 +275,7 @@ impl Window {
                 }
                 None
             }
-            KeyCode::Char(c)
-                if (self.address.is_some() || self.api_key)
-                    && !self.submitted
-                    && self.input.len() < MAX_ADDRESS
-                    && !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
-            {
+            KeyCode::Char(c) if (self.address.is_some() || self.api_key) && !self.submitted && self.input.len() < MAX_ADDRESS && typed(key.modifiers) => {
                 self.input.push(c);
                 self.revision += 1;
                 None
@@ -609,6 +604,14 @@ impl Window {
 
 /// Opens `url` in a browser on collab's machine, off the UI thread; whether
 /// it opened comes on the receiver.
+/// Whether a character key with `m` types its character: no Ctrl or Alt,
+/// or both, as Windows sends AltGr. Windows has no bracketed paste: a
+/// paste comes as such keys.
+fn typed(m: KeyModifiers) -> bool {
+    let both = KeyModifiers::CONTROL | KeyModifiers::ALT;
+    !m.intersects(both) || m.contains(both)
+}
+
 fn open(provider: Provider, url: String, stop: Arc<AtomicBool>) -> mpsc::Receiver<bool> {
     let (done, opened) = mpsc::channel();
     let _ = thread::Builder::new().name("browser".into()).spawn(move || done.send(provider.open(&url, &stop)));

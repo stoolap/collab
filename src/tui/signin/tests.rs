@@ -93,6 +93,51 @@ fn an_expired_plan_window_or_departing_waiter_does_not_expose_api_input() {
     assert!(app.entries.iter().all(|entry| !entry.text.contains("sk-test-do-not-send")));
 }
 
+/// Windows has no bracketed paste: a pasted return address comes as one
+/// key a character, symbols with Shift and AltGr ones with Ctrl+Alt. Enter
+/// sends it whole, byte for byte.
+#[test]
+fn a_return_address_pasted_as_keys_arrives_whole() {
+    let (mut app, _replies) = waiting();
+    let (_, send, returned) = attach(&mut app);
+    send.send(Event::Address("http://127.0.0.1:55444/authorize?state=s".into(), 1455)).unwrap();
+    app.poll_sign_in();
+    let code: String = "ac_Zq9-x.Y~k%2B".repeat(300);
+    let address = format!("http://localhost:1455/auth/callback?code={code}&scope=openid+profile+email+offline_access&state=Ab-_9");
+    assert!(address.len() > 4000 && address.len() < MAX_ADDRESS);
+    for c in address.chars() {
+        let m = match c {
+            '~' => KeyModifiers::CONTROL | KeyModifiers::ALT,
+            c if c.is_ascii_uppercase() || "?&=:%+_/".contains(c) => KeyModifiers::SHIFT,
+            _ => KeyModifiers::NONE,
+        };
+        app.key(KeyEvent::new(KeyCode::Char(c), m));
+    }
+    assert_eq!(app.sign_in.as_ref().unwrap().window.input, address);
+    app.key(KeyEvent::from(KeyCode::Enter));
+    assert_eq!(returned.try_recv().unwrap(), address);
+}
+
+/// The red line comes only when Open found no browser.
+#[test]
+fn an_opened_browser_shows_no_unopened_line() {
+    let (mut app, _replies) = waiting();
+    let (_, send, _) = attach(&mut app);
+    send.send(Event::Address("http://127.0.0.1:55444/authorize?state=s".into(), 1455)).unwrap();
+    app.poll_sign_in();
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    for opened in [true, false] {
+        let window = &mut app.sign_in.as_mut().unwrap().window;
+        let (done, opening) = mpsc::channel();
+        window.opening = Some(opening);
+        done.send(opened).unwrap();
+        assert!(window.poll().is_none());
+        term.draw(|f| app.draw(f)).unwrap();
+        let frame = crate::tui::buffer_text(term.backend().buffer(), false);
+        assert_eq!(frame.contains("did not open on this computer"), !opened, "{frame}");
+    }
+}
+
 #[test]
 fn one_window_masks_paste_and_only_a_success_wakes_both_members() {
     let (mut app, replies) = waiting();
