@@ -103,7 +103,7 @@ fn text<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 enum Decision<'a> {
-    Allow { allow_once: bool, root_command: Option<&'a str> },
+    Allow { allow_once: bool, command: Option<&'a str>, at_root: bool },
     Deny(String),
     Ask(String),
     Unknown { name: &'a str, args: &'a Value },
@@ -183,12 +183,19 @@ fn checked<'a>(data: &Path, member: &str, cwd: &Path, call: &'a Value) -> Result
     if name == "call_mcp_tool" && !collab {
         return Ok(Decision::Ask("Approve this external MCP call in collab".into()));
     }
-    Ok(Decision::Allow { allow_once: collab || name == "read_file", root_command: command.filter(|_| at == cwd) })
+    Ok(Decision::Allow { allow_once: collab || name == "read_file", command, at_root: at == cwd })
 }
 
 pub(super) fn permission(data: &Path, member: &str, cwd: &Path, call: &Value) -> Permission {
     match decide(data, member, cwd, call) {
-        Decision::Allow { allow_once, root_command } if allow_once || root_command.is_some_and(routine_read) => Permission::AllowOnce,
+        Decision::Allow { allow_once: true, .. } => Permission::AllowOnce,
+        Decision::Allow { command: Some(command), at_root, .. } => {
+            if (at_root && routine_read(command)) || crate::runtime::agents::antigravity_commands_allowed(data) {
+                Permission::AllowOnce
+            } else {
+                Permission::AskGroupCommands
+            }
+        }
         Decision::Allow { .. } => Permission::Ask,
         Decision::Deny(_) => Permission::Deny,
         Decision::Ask(why) => Permission::AskRule(why),

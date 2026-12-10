@@ -140,24 +140,28 @@ impl App {
         let more = if self.asks.len() > 1 { format!(" (+{} more)", self.asks.len() - 1) } else { String::new() };
         let head = Line::from(vec![Span::raw(" "), Span::styled(format!(" @{} asks{more} ", e.who), Style::default().fg(Color::Black).bg(Color::Magenta))]);
         let at = if self.ask_at.0 == ix { self.ask_at.1 } else { 0 };
-        let rule = self.answers().len() < ANSWERS.len();
+        let answers = self.answers();
+        let once_only = answers.len() < ANSWERS.len();
         // a panel or a search over it has the keys till Esc closes it
         let keys = if self.panel.is_some() || self.searching.is_some() {
             " a click answers · the keys after Esc"
-        } else if self.input.is_empty() && rule {
+        } else if self.input.is_empty() && once_only {
             " ↑↓ or 1–2 move · Enter or a click answers · Esc denies"
         } else if self.input.is_empty() {
             " ↑↓ or 1–3 move · Enter or a click answers · Esc denies"
-        } else if rule {
+        } else if once_only {
             " Ctrl+Y allows once · Ctrl+N denies · or a click"
         } else {
             " Ctrl+Y allows · Ctrl+A always · Ctrl+N denies · or a click"
         };
         let text = if e.detail.starts_with(&format!("{}\n\n", e.text)) { &e.detail } else { &e.text };
-        let labels: Vec<&str> = self.answers().iter().map(|a| a.0).collect();
+        let labels: Vec<&str> = answers.iter().map(|a| a.0).collect();
+        if e.ask.as_ref().is_some_and(|a| a.group_commands) {
+            return picker(head, &format!("{text}\n\n{AGY_COMMAND_WARNING}"), &labels, at, keys.into(), width);
+        }
         // a rule's card shows its change as tern's markdown has it: here
         // without the fence around it
-        if rule {
+        if e.ask.as_ref().is_some_and(|a| a.rule.is_some()) {
             let fence = |l: &&str| l.starts_with("```") && matches!(l.trim_start_matches('`'), "" | "diff");
             let text: Vec<&str> = text.lines().filter(|l| !fence(l)).collect();
             return picker(head, &text.join("\n"), &labels, at, keys.into(), width);
@@ -165,10 +169,17 @@ impl App {
         picker(head, text, &labels, at, keys.into(), width)
     }
 
-    /// The oldest ask's answers: a rule's (`RULE_ANSWERS`) or a tool's.
+    /// The oldest ask's answers, with the scope of any saved approval.
     pub(super) fn answers(&self) -> &'static [(&'static str, bool, bool)] {
-        let rule = self.asks.front().and_then(|&ix| self.entries[ix].ask.as_ref()).is_some_and(|a| a.rule.is_some());
-        if rule { &RULE_ANSWERS } else { &ANSWERS }
+        let Some(e) = self.asks.front().map(|&ix| &self.entries[ix]) else { return &ANSWERS };
+        let Some(ask) = &e.ask else { return &ANSWERS };
+        if ask.group_commands {
+            &AGY_COMMAND_ANSWERS
+        } else if ask.rule.is_some() || e.agent.is_some_and(|i| self.agents[i].harness == harness::Kind::Antigravity) {
+            &RULE_ANSWERS
+        } else {
+            &ANSWERS
+        }
     }
 
     /// The poll card (ballot_lines), each option's rows a click voting it

@@ -1233,6 +1233,21 @@ fn the_ask_card_counts_the_asks_behind_it() {
 }
 
 #[test]
+fn antigravity_command_card_states_the_scope_of_saved_approval() {
+    use crate::tui::{AGY_COMMAND_ANSWERS, AGY_COMMAND_WARNING, AgentEvent};
+    use serde_json::json;
+
+    let mut app = app();
+    app.agents[0].harness = crate::harness::Kind::Antigravity;
+    app.agent_event(0, AgentEvent::GroupCommandAsk { request_id: "1".into(), tool: "run_command".into(), input: json!({"CommandLine":"git status"}) });
+    let view = app.view();
+    let dock = view.regions()[1].unwrap();
+    let card = dock.child_nodes().iter().find(|n| n.kind() == "tool").unwrap();
+    assert_eq!(card.props()["ask"]["always"], AGY_COMMAND_ANSWERS[1].0);
+    assert_eq!(card.props()["ask"]["text"], AGY_COMMAND_WARNING);
+}
+
+#[test]
 fn a_message_for_the_person_stands_out() {
     let mut app = app();
     let post = |id: i64, to: &str, body: &str| crate::runtime::hub::Posted {

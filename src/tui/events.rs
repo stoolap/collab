@@ -546,7 +546,14 @@ impl App {
                     self.error(format!("could not answer @{name}: {e}"));
                 }
             }
-            AgentEvent::Ask { request_id, tool, input, suggestions } => {
+            event @ (AgentEvent::Ask { .. } | AgentEvent::GroupCommandAsk { .. }) => {
+                let (request_id, tool, input, suggestions, group_commands) = match event {
+                    AgentEvent::Ask { request_id, tool, input, suggestions } => (request_id, tool, input, suggestions, false),
+                    AgentEvent::GroupCommandAsk { request_id, tool, input } => {
+                        (request_id, tool, input, Value::Null, self.agents[i].harness == harness::Kind::Antigravity)
+                    }
+                    _ => unreachable!(),
+                };
                 let s = secrets::mask(&agents::summary(&tool, &input, &self.agents[i].dir));
                 let detail = if tool == "mcp__collab__post" && input["body"].as_str().is_some() {
                     format!("{}\n\n{}", s, secrets::mask(input["body"].as_str().unwrap_or_default()))
@@ -565,7 +572,7 @@ impl App {
                     return;
                 }
                 let ix = self.entry(&name, Some(i), Kind::Ask(AskState::Pending), s, detail);
-                self.entries[ix].ask = Some(AskReq { request_id, input, suggestions, rule: None });
+                self.entries[ix].ask = Some(AskReq { request_id, input, suggestions, group_commands, rule: None });
                 self.asks.push_back(ix);
                 self.agents[i].status = Status::Asking;
                 self.bell();
@@ -576,7 +583,7 @@ impl App {
                 let s = secrets::mask(&agents::summary(&tool, &input, &self.agents[i].dir));
                 let detail = format!("{s}\n\n{}\n\n{}", secrets::mask(&rule), rule_change(&tool, &input));
                 let ix = self.entry(&name, Some(i), Kind::Ask(AskState::Pending), s, detail);
-                self.entries[ix].ask = Some(AskReq { request_id, input, suggestions: Value::Null, rule: Some(rule) });
+                self.entries[ix].ask = Some(AskReq { request_id, input, suggestions: Value::Null, group_commands: false, rule: Some(rule) });
                 self.asks.push_back(ix);
                 self.agents[i].status = Status::Asking;
                 self.bell();
@@ -1075,7 +1082,7 @@ impl App {
     }
 
     pub(super) fn answer(&mut self, allow: bool, always: bool) {
-        // a rule's ask offers no always: Ctrl+A leaves it open
+        // On a one-call card, Ctrl+A leaves it open.
         if always && self.answers().len() < ANSWERS.len() {
             return;
         }
@@ -1095,6 +1102,8 @@ impl App {
         }
         // always is the group's, past this session: every member starts
         // with it, and one running is not asked it again
+        let keep_commands = if allow && always && req.group_commands { agents::allow_antigravity_commands(&self.paths) } else { Ok(()) };
+        let always = always && !req.group_commands;
         let rules = if allow && always { agents::allow_rules(&req.suggestions) } else { Vec::new() };
         if let Err(e) = self.agents[a].answer(&req.request_id, &req.input, &req.suggestions, allow, always) {
             let name = self.agents[a].name.clone();
@@ -1104,6 +1113,9 @@ impl App {
             && let Err(e) = agents::keep_allowed(&self.paths, &rules)
         {
             self.error(format!("could not keep the rule: {e}"));
+        }
+        if let Err(e) = keep_commands {
+            self.error(format!("could not keep Antigravity command approval: {e}"));
         }
         self.settle(ix, if allow { AskState::Allowed } else { AskState::Denied });
     }

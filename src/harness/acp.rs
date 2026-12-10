@@ -33,6 +33,7 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(2);
 /// The caller's decision before a permission request reaches the user.
 pub enum Permission {
     Ask,
+    AskGroupCommands,
     AskRule(String),
     AllowOnce,
     Deny,
@@ -549,13 +550,14 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
         match (self.opts.permission)(call) {
             Permission::AllowOnce => self.answer(ask, Some(true)),
             Permission::Deny => self.answer(ask, Some(false)),
-            decision @ (Permission::Ask | Permission::AskRule(_)) if ask.allow.is_some() => {
+            decision @ (Permission::Ask | Permission::AskGroupCommands | Permission::AskRule(_)) if ask.allow.is_some() => {
                 // The card ID is unique even if the agent reuses its JSON-RPC ID.
                 self.next += 1;
                 let key = self.next.to_string();
                 let (request_id, tool, input) = (key.clone(), tool_name(call).into(), tool_input(call).clone());
                 let event = match decision {
                     Permission::AskRule(rule) => AgentEvent::RuleAsk { request_id, tool, input, rule },
+                    Permission::AskGroupCommands => AgentEvent::GroupCommandAsk { request_id, tool, input },
                     _ => AgentEvent::Ask { request_id, tool, input, suggestions: Value::Null },
                 };
                 if (self.emit)(event) {
@@ -565,7 +567,7 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
                     self.answer(ask, None)
                 }
             }
-            Permission::Ask | Permission::AskRule(_) => self.answer(ask, Some(false)),
+            Permission::Ask | Permission::AskGroupCommands | Permission::AskRule(_) => self.answer(ask, Some(false)),
         }
     }
 

@@ -330,6 +330,7 @@ struct AskReq {
     request_id: String,
     input: Value,
     suggestions: Value,
+    group_commands: bool,
     /// A rule's ask (`AgentEvent::RuleAsk`): its refusal, sent on a no; a
     /// yes allows this one call, never always.
     rule: Option<String>,

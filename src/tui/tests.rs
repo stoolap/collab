@@ -3245,6 +3245,35 @@ fn always_allowed_is_the_group_s_and_not_asked_again() {
 }
 
 #[test]
+fn antigravity_command_approval_only_persists_on_its_scoped_card() {
+    let mut app = App::offline(&["alice"]);
+    let tmp = tempfile::tempdir().unwrap();
+    app.paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+    app.paths.make_data().unwrap();
+    app.agents[0].harness = harness::Kind::Antigravity;
+    let command = || AgentEvent::GroupCommandAsk { request_id: "1".into(), tool: "run_command".into(), input: serde_json::json!({"CommandLine":"git status"}) };
+    app.agent_event(0, command());
+    let card = app.ask_lines(80).iter().map(|(line, _)| line.to_string()).collect::<Vec<_>>().join("\n");
+    assert!(card.contains(AGY_COMMAND_ANSWERS[1].0) && card.contains(AGY_COMMAND_WARNING), "{card}");
+    app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL));
+    assert!(app.asks.is_empty());
+    assert!(!agents::antigravity_commands_allowed(&app.paths.data));
+
+    app.agent_event(0, AgentEvent::Ask { request_id: "2".into(), tool: "read_file".into(), input: Value::Null, suggestions: Value::Null });
+    let always = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL);
+    app.key(always);
+    assert_eq!(app.asks.len(), 1);
+    assert!(!agents::antigravity_commands_allowed(&app.paths.data));
+    app.answer(false, false);
+
+    app.agent_event(0, command());
+    app.key(always);
+    assert!(app.asks.is_empty());
+    assert!(agents::antigravity_commands_allowed(&app.paths.data));
+    assert!(agents::allowed(&app.paths).is_empty());
+}
+
+#[test]
 #[cfg(unix)]
 fn a_rule_s_ask_shows_the_change_and_allows_only_that_call() {
     use std::process::{Command, Stdio};

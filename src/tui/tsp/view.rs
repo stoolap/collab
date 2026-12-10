@@ -16,6 +16,7 @@
 //! and the composer.
 
 use super::*;
+use crate::tui::{AGY_COMMAND_ANSWERS, AGY_COMMAND_WARNING, RULE_ANSWERS};
 
 impl App {
     /// A task that waits for the person's review: its done notice can be
@@ -114,8 +115,11 @@ impl App {
             if let Some(body) = e.detail.strip_prefix(&format!("{}\n\n", e.text)) {
                 ask = ask.child(ui::md(body.to_owned()).key("body"));
             }
-            // a rule's ask allows that one call only: no always
-            if e.ask.as_ref().is_some_and(|a| a.rule.is_some()) {
+            if e.ask.as_ref().is_some_and(|a| a.group_commands) {
+                ask = ask
+                    .prop("ask", serde_json::json!({ "text": AGY_COMMAND_WARNING, "allow": "Allow once", "deny": "Deny", "always": AGY_COMMAND_ANSWERS[1].0 }))
+                    .prop("note", format!("{more}Ctrl+Y allow once · Ctrl+A save approval · Ctrl+N deny"));
+            } else if self.answers().len() == RULE_ANSWERS.len() {
                 ask = ask
                     .prop("ask", serde_json::json!({ "allow": "Allow once", "deny": "Deny", "always": false }))
                     .prop("note", format!("{more}Ctrl+Y allow once · Ctrl+N deny"));

@@ -183,6 +183,7 @@ fn launch(case: &str, permission: Permission, usage: Option<Usage>) -> (Client, 
             assert_eq!(call["toolCallId"], "call-fake");
             match &permission {
                 Permission::Ask => Permission::Ask,
+                Permission::AskGroupCommands => Permission::AskGroupCommands,
                 Permission::AskRule(rule) => Permission::AskRule(rule.clone()),
                 Permission::AllowOnce => Permission::AllowOnce,
                 Permission::Deny => Permission::Deny,

@@ -121,13 +121,58 @@ fn antigravity_auto_reads_only_plain_commands_in_the_member_root() {
         "ls $WORDS",
         "./ls",
     ] {
-        assert!(matches!(permit(command), acp::Permission::Ask), "{command}");
+        assert!(matches!(permit(command), acp::Permission::AskGroupCommands), "{command}");
     }
     let other_dir = |command| hooks::permission(data, "alice", &cwd, &json!({"name":"run_command", "rawInput":{"CommandLine":command, "Cwd":"../bob"}}));
-    assert!(matches!(other_dir("ls"), acp::Permission::Ask));
+    assert!(matches!(other_dir("ls"), acp::Permission::AskGroupCommands));
     assert!(matches!(other_dir("echo x > a.txt"), acp::Permission::Deny));
     std::fs::write(data.join(crate::rules::FILE), "Bash | pwd | Do not use pwd\n").unwrap();
     assert!(matches!(permit("ls && pwd"), acp::Permission::Deny));
+}
+
+#[test]
+fn group_command_approval_leaves_both_rules_layers_in_place() {
+    use crate::runtime::agents;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = crate::platform::paths::Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+    let data = &paths.data;
+    let cwd = data.join("worktrees/alice");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::create_dir_all(data.join("worktrees/bob")).unwrap();
+    agents::allow_antigravity_commands(&paths).unwrap();
+    let saved = data.join(agents::ALLOWED);
+    let keep = std::fs::read_to_string(&saved).unwrap();
+    let call = |tool, args| rule_call(&cwd, tool, args);
+    let hook = |event: &Value| super::hook(data, "alice", &cwd, Path::new("unused"), "unused", &event.to_string());
+    let permission = |event: &Value| hooks::permission(data, "alice", &cwd, &event["toolCall"]);
+    for name in ["write_file", "edit_file"] {
+        let event = call(name, json!({"Path":"../../allowed", "Content":"collab:antigravity:run_command"}));
+        assert_eq!(hook(&event)["decision"], "force_ask");
+        assert!(matches!(permission(&event), acp::Permission::AskRule(_)));
+    }
+    for command in ["echo x > ../bob/a.txt", "echo collab:antigravity:run_command >> ../../allowed"] {
+        let event = call("run_command", json!({"CommandLine":command}));
+        assert_eq!(hook(&event)["decision"], "deny");
+        assert!(matches!(permission(&event), acp::Permission::Deny));
+    }
+    assert_eq!(std::fs::read_to_string(&saved).unwrap(), keep);
+    assert!(matches!(
+        crate::rules::verdict(data, Some("alice"), "Edit", &json!({"file_path":"../../allowed"}), &cwd, false, false),
+        Some(crate::rules::Verdict::Ask(_))
+    ));
+    let command = call("run_command", json!({"CommandLine":"git status"}));
+    assert!(matches!(permission(&command), acp::Permission::AllowOnce));
+    std::fs::write(data.join(crate::rules::FILE), "Bash | git status | Do not use git status\n").unwrap();
+    assert!(matches!(permission(&command), acp::Permission::Deny));
+    std::fs::remove_file(data.join(crate::rules::FILE)).unwrap();
+    let plan = crate::platform::paths::planning_file(data, "alice");
+    std::fs::create_dir_all(plan.parent().unwrap()).unwrap();
+    std::fs::write(&plan, "").unwrap();
+    assert!(matches!(permission(&command), acp::Permission::Deny));
+    std::fs::remove_file(&plan).unwrap();
+    std::fs::write(&saved, "Read\n").unwrap();
+    assert!(matches!(permission(&command), acp::Permission::AskGroupCommands));
 }
 
 #[cfg(unix)]
@@ -166,7 +211,7 @@ fn antigravity_fake_agent() {
         return;
     }
     let open = read(&mut r);
-    let load = matches!(case.as_str(), "load" | "refuse-load");
+    let load = matches!(case.as_str(), "load" | "refuse-load" | "kept-commands");
     assert_eq!(open["method"], if load { "session/load" } else { "session/new" });
     let p = &open["params"];
     if load {
@@ -276,7 +321,14 @@ fn antigravity_fake_agent() {
         (1, "write_file", json!({"Path":"../bob/a.txt", "Content":"x"}), "deny"),
         (2, "call_mcp_tool", json!({"ServerName":"collab", "ToolName":"board", "Arguments":{}}), "allow"),
         (3, "run_command", json!({"CommandLine":"ls -la && pwd"}), "allow"),
-        (4, "run_command", json!({"CommandLine":"ls -la && git status && git log -n 5 --oneline"}), "deny"),
+        (
+            4,
+            "run_command",
+            json!({"CommandLine":"ls -la && git status && git log -n 5 --oneline"}),
+            if matches!(case.as_str(), "opt-in" | "kept-commands") { "allow" } else { "deny" },
+        ),
+        (5, "run_command", json!({"CommandLine":"echo x > ../bob/a.txt"}), "deny"),
+        (6, "run_command", json!({"CommandLine":"git diff"}), if matches!(case.as_str(), "opt-in" | "kept-commands") { "allow" } else { "deny" }),
     ] {
         put(
             &mut w,
@@ -296,7 +348,8 @@ fn antigravity_fake_agent() {
     );
     let next = read(&mut r);
     let text = next["params"]["prompt"][0]["text"].as_str().unwrap();
-    assert!(text.contains("test denial reason") && text.ends_with("second user turn"));
+    assert_eq!(text.contains("test denial reason"), !matches!(case.as_str(), "opt-in" | "kept-commands"));
+    assert!(text.ends_with("second user turn"));
     std::fs::write(marker, b"wire verified").unwrap();
     reply(&mut w, &next, json!({"stopReason":"end_turn"}));
 }
@@ -310,14 +363,17 @@ fn wait_for_close(r: &mut impl BufRead) {
 #[cfg(unix)]
 #[test]
 fn antigravity_starts_and_loads_only_after_a_verified_hook() {
-    for case in ["new", "load", "accept-edits", "missing", "wrong", "refuse-load", "no-extension", "stop"] {
-        let fixture = tempfile::tempdir().unwrap();
-        let root = fixture.path().join("repo");
-        let paths = Paths::new(root.clone(), fixture.path().join("sock"));
-        let dir = paths.data.join("worktrees/alice");
-        std::fs::create_dir_all(&dir).unwrap();
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().join("repo");
+    let paths = Paths::new(root, fixture.path().join("sock"));
+    let dir = paths.data.join("worktrees/alice");
+    std::fs::create_dir_all(&dir).unwrap();
+    for case in ["new", "load", "accept-edits", "missing", "wrong", "refuse-load", "no-extension", "stop", "opt-in", "kept-commands", "revoked"] {
         std::fs::write(paths.data.join(crate::rules::FILE), r#"Read | "file_path":"blocked.txt" | Do not read this file"#).unwrap();
-        let marker = fixture.path().join("marker");
+        if case == "revoked" {
+            std::fs::remove_file(paths.data.join(crate::runtime::agents::ALLOWED)).unwrap();
+        }
+        let marker = fixture.path().join(case);
         let exe = std::env::current_exe().unwrap();
         let mut cmd = Command::new(&exe);
         cmd.args(["--exact", "harness::antigravity::tests::antigravity_fake_agent", "--nocapture"])
@@ -330,7 +386,7 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
             paths: &paths,
             model: (case == "accept-edits").then_some("google/fixture-pro"),
             effort: (case == "accept-edits").then_some("low"),
-            session: matches!(case, "load" | "refuse-load").then_some(SESSION),
+            session: matches!(case, "load" | "refuse-load" | "kept-commands").then_some(SESSION),
             origin: None,
             rewind_at: None,
             place: "Fixture member place.",
@@ -355,7 +411,7 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
         client.send("first user turn", &TURN).unwrap();
         let next = || rx.recv_timeout(WAIT).unwrap().1;
         match case {
-            "new" | "load" | "accept-edits" => {
+            "new" | "load" | "accept-edits" | "opt-in" | "kept-commands" | "revoked" => {
                 assert!(matches!(next(), AgentEvent::Session(id) if id == SESSION));
                 let AgentEvent::Ask { request_id, tool, .. } = next() else { panic!("missing permission request for unknown tool") };
                 assert_eq!(tool, "unrecorded_tool");
@@ -366,10 +422,20 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
                     .write_all(b"\nunrecorded_tool | fixture.txt | Do not call this tool on this file\n")
                     .unwrap();
                 client.answer(&request_id, Answer::Deny("")).unwrap();
-                let AgentEvent::Ask { request_id, tool, input, .. } = next() else { panic!("missing command permission request") };
-                assert_eq!(tool, "run_command", "the now-banned tool must not open a second card");
-                assert_eq!(input["CommandLine"], "ls -la && git status && git log -n 5 --oneline");
-                client.answer(&request_id, Answer::Deny("test denial reason")).unwrap();
+                if case != "kept-commands" {
+                    let AgentEvent::GroupCommandAsk { request_id, tool, input } = next() else { panic!("expected command card, not a second unknown-tool card") };
+                    assert_eq!(tool, "run_command");
+                    assert_eq!(input["CommandLine"], "ls -la && git status && git log -n 5 --oneline");
+                    if case == "opt-in" {
+                        crate::runtime::agents::allow_antigravity_commands(&paths).unwrap();
+                        client.answer(&request_id, Answer::Allow { input: &input, suggestions: &Value::Null, always: false }).unwrap();
+                    } else {
+                        client.answer(&request_id, Answer::Deny("test denial reason")).unwrap();
+                        let AgentEvent::GroupCommandAsk { request_id, input, .. } = next() else { panic!("missing second permission request") };
+                        assert_eq!(input["CommandLine"], "git diff");
+                        client.answer(&request_id, Answer::Deny("test denial reason")).unwrap();
+                    }
+                }
                 assert!(matches!(next(), AgentEvent::Used([0, 29850, 15702, 217])));
                 assert!(matches!(next(), AgentEvent::TurnEnd { is_error: false, .. }));
                 client.send("second user turn", &TURN).unwrap();

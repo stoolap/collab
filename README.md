@@ -224,8 +224,9 @@ that it reads to Google. collab does not add `~/.claude/CLAUDE.md` to
 those instructions.
 
 Antigravity keeps its conversation records in `~/.gemini/antigravity-cli/`.
-collab does not remove them. Antigravity asks before it runs a shell
-command that the group's rules allow. If you deny a tool request, the
+collab does not remove them. In its worktree root, the member can run
+simple `ls` and `pwd` commands without asking if the group's rules allow
+them. Other shell commands ask by default. If you deny a tool request, the
 turn ends; the member gets the reason on its next turn. collab checks that the hook
 runs at startup, not on each turn. If the hook fails, Antigravity can
 allow some writes in its own worktree and temporary directories without
@@ -282,7 +283,11 @@ For example, collab refuses `sed -i` in place of an edit and tells the
 member why. These rules catch mistakes. They are not a sandbox. A call
 that needs your permission waits on the screen. Ctrl+Y allows it once.
 Ctrl+N denies it. Ctrl+A saves approval for cards that support it.
-On an Antigravity command card, approval applies only to that call.
+On an Antigravity command card, Ctrl+A lets this group's Antigravity
+members run future commands that the group's rules pass without asking.
+collab cannot check the paths a script writes to. This choice does not
+override rules that deny a call or ask for approval. To take it back,
+remove `collab:antigravity:run_command` from the group's `allowed` file.
 When a Claude Code member edits a file of yours in the data directory (`check`,
 `check-timeout`, `rules`, `roles`, `allowed`, `DESIGN.md`) with Edit or
 Write, collab asks you on the same card and shows the change; a yes allows

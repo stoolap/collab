@@ -755,6 +755,9 @@ pub(super) fn name_color(name: &str) -> Color {
 /// A permission ask's answers over the composer, in order: each its
 /// label, and whether it allows and allows always.
 pub(super) const ANSWERS: [(&str, bool, bool); 3] = [("Allow", true, false), ("Always allow, every member", true, true), ("Deny", false, false)];
+pub(super) const AGY_COMMAND_ANSWERS: [(&str, bool, bool); 3] =
+    [("Allow once", true, false), ("Always allow rule-approved Antigravity commands in this group", true, true), ("Deny", false, false)];
+pub(super) const AGY_COMMAND_WARNING: &str = "Scripts can write to paths that collab cannot check.";
 
 /// A rule's ask's answers (`rules::asked`): a yes allows that one call
 /// only, so it offers no always.

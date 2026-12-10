@@ -411,6 +411,23 @@ fn an_allowed_rule_never_becomes_a_flag() {
 }
 
 #[test]
+fn reserved_permissions_stay_in_the_file_and_out_of_claude_rules() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+    std::fs::create_dir(&paths.data).unwrap();
+    let file = paths.data.join(ALLOWED);
+    std::fs::write(&file, "collab:future:permission\n").unwrap();
+    keep_allowed(&paths, &[AGY_COMMANDS.to_owned(), format!(" {AGY_COMMANDS}")]).unwrap();
+    assert!(!antigravity_commands_allowed(&paths.data));
+    allow_antigravity_commands(&paths).unwrap();
+    allow_antigravity_commands(&paths).unwrap();
+    keep_allowed(&paths, &["Read".to_owned()]).unwrap();
+    assert_eq!(std::fs::read_to_string(file).unwrap(), format!("collab:future:permission\n{AGY_COMMANDS}\nRead\n"));
+    assert_eq!(allowed(&paths), ["Read"]);
+    assert!(antigravity_commands_allowed(&paths.data));
+}
+
+#[test]
 fn a_member_whose_plan_waits_starts_in_plan_mode() {
     let opts = Options { model: None, permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None, hub: None };
     let mut a = Agent::new("alice", PathBuf::from("/x"), None, None);
