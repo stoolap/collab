@@ -370,13 +370,16 @@ impl App {
                     let w = area.width.saturating_sub(4) as usize;
                     let (merges, tasks) = self.costs();
                     let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
-                    let mut stats = vec![Span::styled("Spent ", dim), Span::styled(format!("${:.2}", members.iter().map(|a| a.cost()).sum::<f64>()), bold)];
+                    let mut stats = spend_total(&members)
+                        .map_or_else(Vec::new, |(label, total)| vec![Span::styled(label, dim), Span::styled(format!(" ${total:.2}"), bold)]);
                     for (label, v) in [("merge", &merges), ("task", &tasks)].into_iter().filter(|(_, v)| !v.is_empty()) {
                         stats.push(Span::styled(format!("   a {label} "), dim));
                         stats.push(Span::styled(format!("${:.2}", mean(v)), bold));
                         stats.push(Span::styled(format!(" (mean of {})", v.len()), dim));
                     }
-                    lines.push(Line::from(stats));
+                    if !stats.is_empty() {
+                        lines.push(Line::from(stats));
+                    }
                     // a section per provider under its heading, of the login
                     // used now; one with nothing to show has none
                     for (company, section) in self.spend_sections(&members) {
@@ -399,6 +402,7 @@ impl App {
                                         lines.push(Line::styled(line, style));
                                     }
                                 }
+                                SpendLine::Quota(text) => lines.extend(wrap(text, w.max(1)).into_iter().map(Line::raw)),
                                 // the account's limits as the last call left them
                                 SpendLine::Limit(l) => {
                                     let color = if l.used >= 0.9 {
@@ -466,9 +470,10 @@ impl App {
                     lines.push(Line::raw(""));
                     for (i, a) in self.spend_members() {
                         let shown = self.spend_detail == Some(i);
+                        let has_tokens = spend_detail_available(a);
                         let mark = if shown {
                             "▾ "
-                        } else if a.tokens[0] > 0 {
+                        } else if has_tokens {
                             "▸ "
                         } else {
                             "  "
@@ -485,8 +490,8 @@ impl App {
                             room = rest;
                         }
                         lines.push(Line::from(vec![Span::styled(left[..cut].to_owned(), bold), Span::raw(" ".repeat(room + 1)), value]));
-                        spend_hits.push((a.tokens[0] > 0).then_some(tsp::Msg::SpendDetail(i)));
-                        if shown && let Some(text) = requests(a) {
+                        spend_hits.push(has_tokens.then_some(tsp::Msg::SpendDetail(i)));
+                        if let Some(text) = spend_tokens(a, shown) {
                             for line in wrap(&text, w.saturating_sub(4).max(1)) {
                                 lines.push(Line::styled(format!("    {line}"), dim));
                                 spend_hits.push(None);

@@ -1,0 +1,25 @@
+{
+  "response": "Fake response text, not quota data",
+  "command": {
+    "name": "usage",
+    "data": {
+      "groups": [
+        {
+          "name": "Group A",
+          "buckets": [
+            {"id": "a", "name": "Weekly A", "window": "weekly", "remaining_fraction": 0.75, "reset_time": "2030-01-02T09:00:00Z"},
+            {"id": "b", "name": "Weekly B", "window": "weekly", "remaining_fraction": 0},
+            {"id": "daily", "name": "Daily", "window": "daily", "remaining_fraction": 0.5},
+            {"id": "bad", "name": "Invalid", "window": "weekly", "remaining_fraction": 1.2}
+          ]
+        },
+        {
+          "name": "Group B",
+          "buckets": [
+            {"id": "c", "name": "Weekly C", "window": "weekly", "remaining_fraction": 0.32, "reset_time": "2030-01-03T11:00:00Z"}
+          ]
+        }
+      ]
+    }
+  }
+}

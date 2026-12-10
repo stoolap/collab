@@ -4760,6 +4760,95 @@ fn a_claude_member_moved_to_an_api_key_keeps_its_dollars_apart_from_the_route() 
     assert_eq!(app.spend_member_value(&app.agents[0]), "$0.00 API");
 }
 
+#[cfg(unix)]
+fn fake_agy(app: &mut App, dir: &std::path::Path, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+
+    let path = dir.join("agy");
+    std::fs::write(
+        &path,
+        format!("#!/bin/sh\n[ \"$1\" = usage ] && [ \"$2\" = --json ] || exit 1\ncd '{}' || exit 1\necho start >> starts\n{body}\n", dir.display()),
+    )
+    .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    app.spend.agy = path.display().to_string();
+}
+
+#[cfg(unix)]
+#[test]
+fn antigravity_spend_reads_once_per_open_and_shares_quota_and_tokens() {
+    let mut app = App::offline(&["gemini"]);
+    let dir = tempfile::tempdir().unwrap();
+    fake_agy(&mut app, dir.path(), "cat quota.json");
+    std::fs::write(dir.path().join("quota.json"), include_bytes!("../../../tests/fixtures/agy-usage.json")).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.tx = Some(tx);
+    app.submit("/spend");
+    assert!(!dir.path().join("starts").exists());
+    app.panel = None;
+    app.agents[0].harness = crate::harness::Kind::Antigravity;
+    app.hub.write(|s| s.add_turn("gemini", 0.0, 0.0, 0, [0, 12000, 7000, 900], None)).unwrap();
+    app.submit("/spend");
+    app.handle(rx.recv_timeout(Duration::from_secs(5)).unwrap());
+
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let text = super::super::buffer_text(term.backend().buffer(), false);
+    let tern = app.spend().iter().map(|n| n.to_json().to_string()).collect::<String>();
+    for view in [&text, &tern] {
+        for wanted in [
+            "Group A · Weekly A · 75% remaining · reset",
+            "Group A · Weekly B · 0% remaining · reset unknown",
+            "Group B · Weekly C · 32% remaining · reset",
+            "12K in, 7K cached, 900 out",
+            "Antigravity quota",
+        ] {
+            assert!(view.contains(wanted), "missing {wanted}: {view}");
+        }
+        assert!(!view.contains("Fake response text") && !view.contains("Spent $0.00"), "{view}");
+    }
+    assert!(!tern.contains("$0.00"), "{tern}");
+    app.submit("/spend");
+    app.info("A new message".into());
+    drop(app.spend());
+    assert!(rx.recv_timeout(Duration::from_millis(50)).is_err());
+    let starts = || std::fs::read_to_string(dir.path().join("starts")).unwrap().lines().count();
+    assert_eq!(starts(), 1);
+    app.panel = None;
+    app.submit("/spend");
+    app.handle(rx.recv_timeout(Duration::from_secs(5)).unwrap());
+    assert_eq!(starts(), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn antigravity_spend_stops_an_in_flight_read_and_times_out() {
+    let mut app = App::offline(&["gemini"]);
+    app.agents[0].harness = crate::harness::Kind::Antigravity;
+    let dir = tempfile::tempdir().unwrap();
+    fake_agy(&mut app, dir.path(), "exec sleep 30");
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.tx = Some(tx);
+    app.submit("/spend");
+    let until = Instant::now() + Duration::from_secs(5);
+    while !dir.path().join("starts").is_file() {
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    app.submit("/stop @all");
+    let stopped = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(matches!(&stopped, Ev::AntigravityQuota(usage) if usage.quota.as_ref().is_err_and(|e| *e == io::ErrorKind::Interrupted)));
+    app.handle(stopped);
+    let view = |app: &App| app.spend().iter().map(|n| n.to_json().to_string()).collect::<String>();
+    assert!(view(&app).contains("Weekly quota read stopped"));
+
+    app.read_antigravity_quota(Duration::from_millis(30));
+    let timed_out = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(matches!(&timed_out, Ev::AntigravityQuota(usage) if usage.quota.as_ref().is_err_and(|e| *e == io::ErrorKind::TimedOut)));
+    app.handle(timed_out);
+    assert!(view(&app).contains("Weekly quota read timed out"));
+}
+
 /// What Tern's Spend sheet costs a frame for a group of plan and API
 /// members with the key's limits.
 /// `cargo test --release --lib mixed_spend_frame -- --ignored --nocapture`
@@ -4798,6 +4887,42 @@ fn mixed_spend_frame() {
     let took = start.elapsed() / n as u32;
     let (allocs, bytes) = ((crate::ALLOCS.load(Relaxed) - allocs) / n, (crate::ALLOC_BYTES.load(Relaxed) - bytes) / n);
     println!("spend: {allocs} allocations, {bytes} bytes, {took:?} per frame");
+}
+
+/// Spend frame with a member whose provider reports tokens without a request count.
+#[test]
+#[ignore]
+fn antigravity_spend_frame() {
+    use std::sync::atomic::Ordering::Relaxed;
+
+    let mut app = App::offline(&["alice", "gemini"]);
+    let a = &mut app.agents[1];
+    a.harness = crate::harness::Kind::Antigravity;
+    a.model = Some("google/gemini-fixture".into());
+    app.submit("/spend");
+    app.agents[1].tokens = [0, 12_000, 7_000, 900];
+    app.spend_detail = Some(1);
+    let n: u32 = std::env::var("FRAMES").ok().and_then(|n| n.parse().ok()).unwrap_or(10_000);
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
+    let terminal = std::env::var_os("TERMINAL").is_some();
+    let mut frame = || {
+        if terminal {
+            term.draw(|f| app.draw(f)).unwrap();
+        } else {
+            drop(std::hint::black_box(app.spend()));
+        }
+    };
+    frame();
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = Instant::now();
+    for _ in 0..n {
+        frame();
+    }
+    let took = start.elapsed();
+    if n > 0 {
+        let (allocs, bytes) = (crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes);
+        println!("{:.2} allocations, {:.2} bytes, {:?} per frame", allocs as f64 / f64::from(n), bytes as f64 / f64::from(n), took / n);
+    }
 }
 
 /// What a frame costs with a long stream: building the view, and the

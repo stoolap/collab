@@ -15,7 +15,40 @@
 //! Spend: what each member spent, the plans' limits, the request counts and their words.
 
 use super::*;
-use crate::harness::provider::{ApiLimits, Estimate, Provider, Route};
+use crate::harness::provider::{ApiLimits, Estimate, Provider, Route, WeeklyQuota, read_weekly_quota};
+
+#[derive(Default)]
+enum Quota {
+    #[default]
+    Idle,
+    Loading(Arc<AtomicBool>),
+    Ready(Vec<String>),
+    Unavailable(&'static str),
+}
+
+pub(super) struct AntigravityUsage {
+    stop: Arc<AtomicBool>,
+    pub(super) quota: Result<Vec<WeeklyQuota>, io::ErrorKind>,
+    tokens: Vec<(String, [u64; 4])>,
+}
+
+fn recorded_tokens(hub: &Hub, names: Vec<String>, stop: &AtomicBool) -> Vec<(String, [u64; 4])> {
+    let deadline = Instant::now() + Duration::from_millis(500);
+    let now = chrono::Utc::now();
+    let mut usage = Vec::new();
+    for name in names {
+        while !stop.load(Ordering::Acquire) && Instant::now() < deadline {
+            if let Some(tokens) = hub.try_read(|s| s.turns_between(&name, chrono::DateTime::UNIX_EPOCH, now)) {
+                if let Ok(tokens) = tokens {
+                    usage.push((name, tokens));
+                }
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+    usage
+}
 
 /// The Spend sheet's own state.
 pub(super) struct State {
@@ -29,6 +62,8 @@ pub(super) struct State {
     pub(super) codex_missing: bool,
     /// The codex program /spend asks; a test's fake one counts its starts.
     pub(super) codex: String,
+    pub(super) agy: String,
+    quota: Quota,
     /// What all the members had spent at the last merge: the next one
     /// keeps what the group spent since.
     pub(super) spent_merged: f64,
@@ -37,8 +72,27 @@ pub(super) struct State {
 impl State {
     /// `spent_merged`: what the members had spent when collab started.
     pub(super) fn new(spent_merged: f64) -> Self {
-        Self { list_top: Default::default(), api_limits_line: Default::default(), codex_read: None, codex_missing: false, codex: "codex".into(), spent_merged }
+        Self {
+            list_top: Default::default(),
+            api_limits_line: Default::default(),
+            codex_read: None,
+            codex_missing: false,
+            codex: "codex".into(),
+            agy: "agy".into(),
+            quota: Quota::Idle,
+            spent_merged,
+        }
     }
+}
+
+fn quota_words(quota: Vec<WeeklyQuota>) -> Vec<String> {
+    quota
+        .into_iter()
+        .map(|q| {
+            let reset = q.reset.map(|at| at.with_timezone(&chrono::Local).format("%b %d %H:%M %Z").to_string());
+            format!("{} · {} · {:.0}% remaining · reset {}", q.group, q.name, q.remaining * 100.0, reset.as_deref().unwrap_or("unknown"))
+        })
+        .collect()
 }
 
 /// What member `a` spent: dollars, or for a Codex member its plan, whose
@@ -155,6 +209,29 @@ pub(super) fn requests(a: &Agent) -> Option<String> {
     // the count last: a narrow line cuts it before the tokens
     let calls = if requests == 1 { "request" } else { "requests" };
     (requests > 0).then(|| format!("{} in, {} cached, {} out in {} {calls}", count(input), count(cached), count(output), count(requests)))
+}
+
+pub(super) fn spend_detail_available(a: &Agent) -> bool {
+    a.tokens[0] > 0 && a.harness != harness::Kind::Antigravity
+}
+
+pub(super) fn spend_tokens(a: &Agent, expanded: bool) -> Option<String> {
+    if a.harness == harness::Kind::Antigravity {
+        let [_, input, cached, output] = a.tokens;
+        (input > 0 || cached > 0 || output > 0)
+            .then(|| format!("{} in, {} cached, {} out · recorded member tokens", count(input), count(cached), count(output)))
+    } else {
+        expanded.then(|| requests(a)).flatten()
+    }
+}
+
+pub(super) fn spend_total(members: &[&Agent]) -> Option<(&'static str, f64)> {
+    let total: f64 = members.iter().map(|a| a.cost()).sum();
+    if members.iter().any(|a| a.harness == harness::Kind::Antigravity) {
+        (total > 0.0 || members.iter().any(|a| a.harness != harness::Kind::Antigravity)).then_some(("Recorded spend", total))
+    } else {
+        Some(("Spent", total))
+    }
 }
 
 /// How an OpenAI member's usage limit's name starts, for tests that make
@@ -347,9 +424,69 @@ pub(super) enum SpendLine<'a> {
     Text { key: &'static str, text: String, dim: bool, warn: bool },
     /// A usage limit's bar.
     Limit(&'a agents::Limit),
+    /// An Antigravity quota row, formatted when the query ends.
+    Quota(&'a str),
 }
 
 impl App {
+    pub(super) fn open_spend(&mut self) {
+        let opening = !matches!(self.panel, Some((Panel::Spend, _)));
+        self.spend_detail = None;
+        self.panel = Some((Panel::Spend, 0));
+        self.read_codex_limits();
+        if opening {
+            self.read_antigravity_quota(Duration::from_secs(10));
+        }
+    }
+
+    pub(super) fn read_antigravity_quota(&mut self, limit: Duration) {
+        self.stop_antigravity_quota();
+        let Some(tx) = self.tx.clone() else { return };
+        let names: Vec<String> = self.agents.iter().filter(|a| !a.removed && a.harness == harness::Kind::Antigravity).map(|a| a.name.clone()).collect();
+        if names.is_empty() {
+            return;
+        }
+        let hub = self.hub.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        self.spend.quota = Quota::Loading(stop.clone());
+        let program = self.spend.agy.clone();
+        if thread::Builder::new()
+            .name("agy-usage".into())
+            .spawn(move || {
+                let quota = read_weekly_quota(&program, &stop, limit).map_err(|e| e.kind());
+                let tokens = recorded_tokens(&hub, names, &stop);
+                let _ = tx.send(Ev::AntigravityQuota(AntigravityUsage { stop, quota, tokens }));
+            })
+            .is_err()
+        {
+            self.spend.quota = Quota::Unavailable("Weekly quota unavailable");
+        }
+    }
+
+    pub(super) fn stop_antigravity_quota(&mut self) {
+        if let Quota::Loading(stop) = &self.spend.quota {
+            stop.store(true, Ordering::Release);
+            self.spend.quota = Quota::Unavailable("Weekly quota read stopped");
+        }
+    }
+
+    pub(super) fn take_antigravity_quota(&mut self, usage: AntigravityUsage) {
+        if !matches!(&self.spend.quota, Quota::Loading(current) if Arc::ptr_eq(current, &usage.stop)) {
+            return;
+        }
+        for (name, tokens) in usage.tokens {
+            if let Some(a) = self.agents.iter_mut().find(|a| a.name == name && !a.removed && a.harness == harness::Kind::Antigravity) {
+                a.tokens = tokens;
+            }
+        }
+        self.spend.quota = match usage.quota {
+            Ok(quota) => Quota::Ready(quota_words(quota)),
+            Err(io::ErrorKind::NotFound) => Quota::Unavailable("Weekly quota unavailable: agy not found"),
+            Err(io::ErrorKind::TimedOut) => Quota::Unavailable("Weekly quota read timed out"),
+            Err(_) => Quota::Unavailable("Weekly quota unavailable"),
+        };
+    }
+
     pub(super) fn uses_api(&self, a: &Agent) -> bool {
         a.harness == harness::Kind::OpenAi && self.hub.api_spend.is_api()
     }
@@ -432,7 +569,7 @@ impl App {
     /// Spend's provider sections, OpenAI then Claude, each of the login used
     /// now only: a plan's line and limits, or the API's dollars. An earlier
     /// route's dollars stay kept and come back with it.
-    pub(super) fn spend_sections<'a>(&'a self, members: &[&Agent]) -> [(&'static str, Vec<SpendLine<'a>>); 2] {
+    pub(super) fn spend_sections<'a>(&'a self, members: &[&Agent]) -> [(&'static str, Vec<SpendLine<'a>>); 3] {
         let text = |key, text: String, dim| SpendLine::Text { key, text, dim, warn: false };
         let limits = |company: &'static str| shown_limits(&self.limits).filter(move |l| limit_window(&l.name).0 == company).map(SpendLine::Limit);
         let mut openai = Vec::new();
@@ -466,7 +603,18 @@ impl App {
             Some(_) => claude.push(text("claude-route", CLAUDE_ROUTE_UNKNOWN.into(), true)),
             None => {}
         }
-        [("OpenAI", openai), ("Claude", claude)]
+        let antigravity = if members.iter().any(|a| a.harness == harness::Kind::Antigravity) {
+            let status = |words: &str| vec![text("quota-status", words.into(), true)];
+            match &self.spend.quota {
+                Quota::Ready(rows) => rows.iter().map(|row| SpendLine::Quota(row)).collect(),
+                Quota::Idle => status("Weekly quota unavailable"),
+                Quota::Loading(_) => status("Reading weekly quota…"),
+                Quota::Unavailable(why) => status(why),
+            }
+        } else {
+            Vec::new()
+        };
+        [("OpenAI", openai), ("Claude", claude), ("Antigravity", antigravity)]
     }
 
     /// A member's one Spend value, of the route it pays by now only: "Claude
@@ -484,7 +632,8 @@ impl App {
                     _ => SPEND_ROUTE_UNKNOWN.into(),
                 };
             }
-            harness::Kind::Wrapper | harness::Kind::Antigravity => return SPEND_ROUTE_UNKNOWN.into(),
+            harness::Kind::Wrapper => return SPEND_ROUTE_UNKNOWN.into(),
+            harness::Kind::Antigravity => return "Antigravity quota".into(),
             harness::Kind::OpenAi if !self.uses_api(a) => {
                 return if self.plan_signed_in() { "ChatGPT plan" } else { SPEND_SIGNED_OUT }.into();
             }
@@ -535,13 +684,13 @@ impl App {
     }
 
     pub(super) fn toggle_spend_detail(&mut self, i: usize) {
-        if matches!(self.panel, Some((Panel::Spend, _))) && self.agents.get(i).is_some_and(|a| !a.removed && a.tokens[0] > 0) {
+        if matches!(self.panel, Some((Panel::Spend, _))) && self.agents.get(i).is_some_and(|a| !a.removed && spend_detail_available(a)) {
             self.spend_detail = (self.spend_detail != Some(i)).then_some(i);
         }
     }
 
     pub(super) fn next_spend_detail(&mut self, back: bool) {
-        let mut rows: Vec<_> = self.spend_members().into_iter().enumerate().filter_map(|(n, (i, a))| (a.tokens[0] > 0).then_some((n, i))).collect();
+        let mut rows: Vec<_> = self.spend_members().into_iter().enumerate().filter_map(|(n, (i, a))| spend_detail_available(a).then_some((n, i))).collect();
         if back {
             rows.reverse();
         }

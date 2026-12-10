@@ -158,6 +158,7 @@ enum Ev {
     /// (`Provider::read_limits`).
     CodexLimits(Vec<agents::Limit>),
     CodexMissing,
+    AntigravityQuota(spend::AntigravityUsage),
     /// The person's `$ command` ended: its card's id in `tools`, whether it
     /// succeeded, and its output as a member's Bash call gives it.
     Shell(String, bool, String),

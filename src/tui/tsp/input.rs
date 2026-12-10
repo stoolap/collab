@@ -85,10 +85,11 @@ impl App {
                 self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Keys)).then_some((Panel::Keys, 0));
             }
             Msg::Spend => {
-                self.spend_detail = None;
-                self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Spend)).then_some((Panel::Spend, 0));
-                if self.panel.is_some() {
-                    self.read_codex_limits();
+                if matches!(self.panel, Some((Panel::Spend, _))) {
+                    self.panel = None;
+                    self.spend_detail = None;
+                } else {
+                    self.open_spend();
                 }
             }
             Msg::SpendDetail(i) => self.toggle_spend_detail(i),

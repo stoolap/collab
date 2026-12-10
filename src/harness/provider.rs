@@ -35,6 +35,9 @@ pub use openai::pricing::Estimate;
 pub(crate) use openai::pricing::Total;
 pub use openai::responses::ApiLimits;
 
+mod quota;
+pub(crate) use quota::{WeeklyQuota, read_weekly_quota};
+
 impl super::Kind {
     /// Models that the external CLI lists. Call from a worker, not a frame.
     pub fn external_models(self, stop: &AtomicBool) -> Option<io::Result<Vec<String>>> {

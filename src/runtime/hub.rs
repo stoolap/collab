@@ -1077,6 +1077,16 @@ impl Hub {
         f(&self.lock().session)
     }
 
+    /// Read without waiting for the group's session lock.
+    pub(crate) fn try_read<T>(&self, f: impl FnOnce(&Session) -> T) -> Option<T> {
+        let st = match self.state.try_lock() {
+            Ok(st) => st,
+            Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return None,
+        };
+        Some(f(&st.session))
+    }
+
     /// Whether someone other than `author` wrote last, after message `seen`.
     pub fn said_since(&self, author: &str, seen: i64) -> bool {
         let st = self.lock();

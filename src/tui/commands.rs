@@ -54,11 +54,7 @@ impl App {
             },
             "/logout" => self.logout(rest),
             "/uses" => self.uses(),
-            "/spend" => {
-                self.spend_detail = None;
-                self.panel = Some((Panel::Spend, 0));
-                self.read_codex_limits();
-            }
+            "/spend" => self.open_spend(),
             "/tape" => self.tape = true,
             "/restart" => self.restart(),
             "/pause" => self.pause(true),
@@ -543,6 +539,7 @@ impl App {
             self.sign_in = None;
             self.logout_stop.store(true, Ordering::Relaxed);
             self.picker.stop_external_models();
+            self.stop_antigravity_quota();
         }
         for i in 0..self.agents.len() {
             if all || named.contains(&self.agents[i].name) {

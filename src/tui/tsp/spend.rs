@@ -55,26 +55,33 @@ impl App {
                 .into()
         };
         // short words: the sheet's tiles are narrow
-        let mut stats = vec![stat("total", "Spent", format!("${:.2}", members.iter().map(|a| a.cost()).sum::<f64>()), "in all".to_owned())];
+        let mut stats = Vec::new();
+        if let Some((label, total)) = super::super::spend_total(&members) {
+            stats.push(stat("total", label, format!("${total:.2}"), "in all".to_owned()));
+        }
         if !merges.is_empty() {
             stats.push(stat("merge", "Merge", format!("${:.2}", mean(&merges)), format!("mean of {}", merges.len())));
         }
         if !tasks.is_empty() {
             stats.push(stat("task", "Task", format!("${:.2}", mean(&tasks)), format!("mean of {}", tasks.len())));
         }
-        let mut rows: Vec<Node<Msg>> = vec![ui::row().key("stats").role("omp.usage.stats").children(stats).into()];
+        let mut rows: Vec<Node<Msg>> = Vec::new();
+        if !stats.is_empty() {
+            rows.push(ui::row().key("stats").role("omp.usage.stats").children(stats).into());
+        }
         // a section per provider under its heading, of the login used now;
         // one with nothing to show has none
         for (company, section) in self.spend_sections(&members) {
             if section.is_empty() {
                 continue;
             }
-            let children = section.into_iter().map(|line| -> Node<Msg> {
+            let children = section.into_iter().enumerate().map(|(i, line)| -> Node<Msg> {
                 match line {
                     super::super::SpendLine::Text { key, text, warn, .. } => {
                         let span = if warn { ui::span(text).style(ui::Token::Warning) } else { ui::span(text) };
                         ui::text(span).key(key).into()
                     }
+                    super::super::SpendLine::Quota(text) => ui::text(text).key(i).into(),
                     // the account's usage limits, as the last call left
                     // them: a bar each, warning past 75% and bad past 90%
                     super::super::SpendLine::Limit(l) => {
@@ -147,16 +154,17 @@ impl App {
         for (i, a) in self.spend_members() {
             let shown = self.spend_detail == Some(i);
             let label = format!("@{}", a.name);
+            let has_tokens = super::super::spend_detail_available(a);
             let mark = if shown {
                 " ▾"
-            } else if a.tokens[0] > 0 {
+            } else if has_tokens {
                 " ▸"
             } else {
                 ""
             };
             let context = format!("· {}{mark}", super::super::spend_context(a));
             list = list.child(ui::item(label).key(i).detail(context).value(self.spend_member_value(a)));
-            if shown && let Some(text) = super::super::requests(a) {
+            if let Some(text) = super::super::spend_tokens(a, shown) {
                 list = list.child(ui::item(text).key("counts").disabled(true));
             }
         }
