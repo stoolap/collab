@@ -519,7 +519,12 @@ fn state_matches(query: &str, state: &str) -> bool {
     has_state
 }
 
-const CALLBACK_PAGE: &str = r#"<!doctype html>
+/// The page has Tern's setup screen look: the bloom logo (the same
+/// logo.svg, inline, as the page loads nothing), the word mark as in
+/// collab.css `collab.word`, a centred title and a note in a narrow column,
+/// left-aligned (#13644).
+const CALLBACK_PAGE: &str = concat!(
+    r#"<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -528,19 +533,17 @@ const CALLBACK_PAGE: &str = r#"<!doctype html>
 <style>
 :root {
     color-scheme: light dark;
-    --background: #f5f6f8;
-    --card: #fff;
-    --ink: #19212d;
-    --muted: #4e5b6b;
-    --border: #dce1e8;
+    --background: #f6f8fa;
+    --ink: #1f2630;
+    --muted: #5a6676;
+    --accent: #2f6fd6;
 }
 @media (prefers-color-scheme: dark) {
     :root {
-        --background: #14171d;
-        --card: #1e232c;
-        --ink: #f1f3f7;
-        --muted: #b4bfce;
-        --border: #363f4c;
+        --background: #141a21;
+        --ink: #d3dae3;
+        --muted: #8e9aab;
+        --accent: #5b95ee;
     }
 }
 body {
@@ -550,26 +553,27 @@ body {
     place-items: center;
     background: var(--background);
     color: var(--ink);
-    font: 1rem/1.5 system-ui, sans-serif;
+    font: 15px/1.5 "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, Cantarell, Roboto, system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
     text-align: center;
 }
-main {
-    max-width: 28rem;
-    margin: 1rem;
-    padding: clamp(1rem, 6vw, 3rem);
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: 1rem;
-}
-h1 { margin: 0 0 1.5rem; font-size: 2rem; }
+main { margin: 24px; display: flex; flex-direction: column; align-items: center; }
+.logo { width: 72px; height: 68px; margin-bottom: 8px; color: var(--accent); }
+.logo svg { display: block; }
+h1 { margin: 0; font-size: 48px; line-height: 1.15; font-weight: 700; letter-spacing: -0.02em; }
 p { margin: 0; }
-p + p { margin-top: .5rem; color: var(--muted); }
+.title { margin-top: 28px; font-size: 16px; font-weight: 600; }
+.note { margin-top: 4px; max-width: 36ch; text-align: left; color: var(--muted); }
 </style>
 </head>
 <body>
 <main>
+<div class="logo" aria-hidden="true">"#,
+    include_str!("../../tui/logo.svg"),
+    r#"</div>
 <h1>collab</h1>
-"#;
+"#
+);
 
 /// Read only the first line. A slow browser cannot block cancellation or
 /// hold the listener beyond the attempt's deadline.
@@ -603,7 +607,7 @@ fn answer(mut s: TcpStream, until: Instant, stop: &AtomicBool, state: &str) -> O
         Some(Err(())) => ("400 Bad Request", "This response does not match the current sign-in attempt.", "Return to collab for the current sign-in link."),
         None => ("404 Not Found", "This is not a sign-in callback.", "Return to collab to start or retry sign-in."),
     };
-    let page = format!("{CALLBACK_PAGE}<p>{message}</p>\n<p>{next}</p>\n</main>\n</body>\n</html>\n");
+    let page = format!("{CALLBACK_PAGE}<p class=\"title\">{message}</p>\n<p class=\"note\">{next}</p>\n</main>\n</body>\n</html>\n");
     let reply = format!(
         "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\
          Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\n\r\n{page}",
