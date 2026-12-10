@@ -69,6 +69,7 @@ pub struct Client {
     worker: Option<JoinHandle<()>>,
     model_config: Option<String>,
     effort_config: Option<String>,
+    planning: bool,
 }
 
 enum Input {
@@ -125,7 +126,7 @@ pub(crate) fn start_with_probe(
         }
         let _ = events.send((ix, AgentEvent::Exited));
     })?;
-    Ok(Client { tx, worker: Some(worker), model_config, effort_config })
+    Ok(Client { tx, worker: Some(worker), model_config, effort_config, planning: false })
 }
 
 impl Client {
@@ -143,7 +144,11 @@ impl Client {
 }
 
 impl Harness for Client {
-    fn send(&mut self, text: &str, _: &Turn) -> io::Result<()> {
+    fn send(&mut self, text: &str, turn: &Turn) -> io::Result<()> {
+        // The worker waits for the setting before it releases this prompt.
+        if turn.planning && !self.planning {
+            self.set_mode("plan")?;
+        }
         self.queue(Input::Prompt(text.into()))
     }
 
@@ -164,7 +169,9 @@ impl Harness for Client {
     }
 
     fn set_mode(&mut self, mode: &str) -> io::Result<()> {
-        self.queue(Input::Setting(Setting::Mode(mode.into())))
+        self.queue(Input::Setting(Setting::Mode(mode.into())))?;
+        self.planning = mode == "plan";
+        Ok(())
     }
 
     fn answer(&mut self, request_id: &str, answer: Answer) -> io::Result<()> {

@@ -566,6 +566,19 @@ fn a_new_member_is_told_to_understand_the_group_before_it_acts() {
 }
 
 #[test]
+fn only_a_resumed_antigravity_member_gets_the_plan_tool_note() {
+    for kind in [Kind::Claude, Kind::OpenAi, Kind::Antigravity] {
+        let mut a = Agent::new("gem", std::env::temp_dir(), None, Some("resumed-session".into()));
+        a.harness = kind;
+        let want = (kind == Kind::Antigravity).then_some(crate::harness::antigravity::PLAN_NOTE);
+        assert_eq!(a.first_note().as_deref(), want);
+        if let Some(note) = want {
+            assert!(note.contains("`plan_mode`") && note.contains("`post` kind `plan`") && !note.contains('\n'));
+        }
+    }
+}
+
+#[test]
 fn a_clear_forgets_the_conversation_after_the_turn() {
     let mut a = Agent::new("bob", std::env::temp_dir(), None, Some("s1".into()));
     a.status = Status::Working;

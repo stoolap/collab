@@ -992,7 +992,7 @@ impl App {
     pub(super) fn plan_answer(&mut self, post: i64, ok: bool, mut text: String) -> String {
         match self.plan_settled(post, ok) {
             Some(true) => text.push_str("\n\ncollab took you out of plan mode: go on with it."),
-            Some(false) => text.push_str("\n\nYou stay in plan mode: change the plan, then call ExitPlanMode again."),
+            Some(false) => text.push_str("\n\nYou stay in plan mode. Submit the revised plan."),
             None => {}
         }
         text

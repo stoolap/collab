@@ -314,6 +314,24 @@ fn acp_probe_timeout_does_not_send_a_waiting_turn() {
 }
 
 #[test]
+fn acp_plan_setting_timeout_does_not_send_the_waiting_prompt() {
+    let (_incoming, input) = mpsc::channel();
+    let (output, wire) = mpsc::channel();
+    let opts = Options { session: Value::Null, model_config: None, effort_config: None, permission: Box::new(|_| Permission::Deny), usage: None };
+    let mut no_events = |_| panic!("the provider did not accept the mode");
+    let mut protocol = Protocol::new(opts, output, &mut no_events);
+    protocol.session = Some("session-fake".into());
+    protocol.prompt = Some("not sent".into());
+    protocol.setting(Setting::Mode("plan".into())).unwrap();
+    protocol.deadline = Some(Instant::now());
+    assert_eq!(protocol.read(input).unwrap_err().kind(), io::ErrorKind::TimedOut);
+    let mode = wire.try_recv().unwrap();
+    assert_eq!(mode["method"], "session/set_mode");
+    assert_eq!(mode["params"]["modeId"], "plan");
+    assert!(wire.try_recv().is_err());
+}
+
+#[test]
 fn acp_stops_while_a_tool_waits_or_runs() {
     for case in ["stop", "stuck"] {
         let (mut client, rx, probe) = launch(case, Permission::Ask, None);

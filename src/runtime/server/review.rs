@@ -353,11 +353,8 @@ pub(super) fn parts_finished(hub: &Hub, root: &Path, part: i64) -> stoolap::Resu
     Ok(())
 }
 
-/// `author`'s plan from plan mode (its ExitPlanMode): a plan post from it,
-/// reviewed first by a member picked as for a task, an advisor first, then
-/// approved by the
-/// user; the answer its ExitPlanMode is refused with, so it stays in plan
-/// mode until then.
+/// A plan from plan mode. A member reviews it first, with preference for
+/// an advisor. The author stays in plan mode until the user approves it.
 pub fn plan(hub: &Hub, author: &str, plan: &str) -> stoolap::Result<String> {
     let crew = Crew::of(hub);
     let reviewer = hub.write(|s| pick_reviewer(s, &crew, Role::Advisor, author, ""))?;
@@ -372,7 +369,7 @@ pub fn plan(hub: &Hub, author: &str, plan: &str) -> stoolap::Result<String> {
             hub.notice_to("review", &body, Some(&r), About { whom: Some(r.clone()), ..About::of(author, None, None) })?;
             format!(
                 "collab posted your plan as #{id}: @{r} reviews it, then the user approves it. Stay in plan mode and end your turn; \
-                 you are woken with each verdict. A plan sent back: change it, then call ExitPlanMode again."
+                 you are woken with each verdict. If the plan comes back, submit the revised plan."
             )
         }
         None => {
@@ -421,7 +418,7 @@ pub fn review_plan(hub: &Hub, reviewer: &str, id: i64, approve: bool, note: &str
     text.push_str(if approve {
         "\nIt waits for the user's approval (the plan is in their My messages); its author stays in plan mode until then."
     } else {
-        "\nIt is back with its author, who is still in plan mode: change it, then call ExitPlanMode again."
+        "\nIt is back with its author, who is still in plan mode: submit the revised plan."
     });
     let step = approve.then(|| PLAN_WAITS.to_owned());
     hub.notice_to("review", &text, Some(&author), About { whom: Some(author.clone()), step, ..About::of(reviewer, None, None) })?;

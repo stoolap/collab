@@ -192,7 +192,12 @@ fn checked<'a>(data: &Path, member: &str, cwd: &Path, call: &'a Value) -> Result
         Policy::Deny(reason) => return Err(reason),
     };
     if matches!(policy, Policy::Change(_) | Policy::Command) && crate::platform::paths::planning_file(data, member).is_file() {
-        return Err("Antigravity cannot write files or run commands in collab plan mode");
+        if matches!(policy, Policy::Change(_)) {
+            return Err("Wait for the user to approve the plan before you change files");
+        }
+        if let Some(why) = command.and_then(|c| rules::read_exception(c, "plan")) {
+            return Ok(Decision::Deny(format!("You are in plan mode: {why}")));
+        }
     }
     let at = workdir.as_deref().unwrap_or(cwd);
     let rule = rules::verdict_at(data, Some(member), &tool, input, at, false, false);

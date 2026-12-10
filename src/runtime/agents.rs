@@ -663,6 +663,7 @@ impl Agent {
                 self.send_user(&text, suggest)
             }
             Status::Idle => {
+                self.remember_antigravity_plan(paths);
                 let suggest = self.asker(|id| id == about, 0);
                 self.send_user(&text, suggest)
             }
@@ -936,6 +937,16 @@ impl Agent {
         if self.harness == Kind::Antigravity { crate::harness::antigravity::mode(mode) } else { mode }
     }
 
+    /// A successful Antigravity MCP call keeps its plan marker. ACP tool
+    /// reports do not decide whether it entered plan mode.
+    pub(crate) fn remember_antigravity_plan(&mut self, paths: &Paths) -> bool {
+        if self.harness == Kind::Antigravity && !self.planning && crate::platform::paths::planning_file(&paths.data, &self.name).is_file() {
+            self.planning = true;
+            return true;
+        }
+        false
+    }
+
     /// Its plan approved: out of plan mode, a running process at once.
     pub fn leave_plan(&mut self, opts: &Options) -> io::Result<()> {
         self.planning = false;
@@ -1095,6 +1106,7 @@ impl Agent {
 
     fn start(&mut self, paths: &Paths, opts: &Options, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<()> {
         self.harness = Kind::of(self.model.as_deref().or(opts.model.as_deref()));
+        self.remember_antigravity_plan(paths);
         // a unit test starts no real member: each was a paid Opus session
         // in /tmp, thousands a day
         if cfg!(test) {
@@ -1104,6 +1116,15 @@ impl Agent {
         if self.session.is_none() {
             self.cost_before += self.cost_now;
             self.cost_now = 0.0;
+        }
+        if self.harness == Kind::Antigravity && self.planning {
+            let file = crate::platform::paths::planning_file(&paths.data, &self.name);
+            // A restart between removing the marker and recording approval
+            // finds the plan still waiting. Restore its hook protection.
+            if !file.is_file() {
+                file.parent().map_or(Ok(()), std::fs::create_dir_all)?;
+                std::fs::write(file, "")?;
+            }
         }
         if let Some(note) = self.first_note() {
             self.brief_note = note;
@@ -1164,9 +1185,9 @@ impl Agent {
     /// What a member starting a conversation is told with its first message:
     /// one continuing an outside session, that it now goes on in the group,
     /// whose brief its system prompt has now; a new one, to understand the
-    /// group before it acts. None for one that resumes.
+    /// group before it acts. A resumed Antigravity session gets the new tool.
     fn first_note(&self) -> Option<String> {
-        match (&self.session, &self.origin) {
+        let note = match (&self.session, &self.origin) {
             (Some(_), _) => self.renamed_from.as_ref().map(|old| {
                 format!(
                     "[collab] The user renamed you: you were @{old}, from now on you are @{name}. Your branch, \
@@ -1187,7 +1208,12 @@ impl Agent {
                  mode until it is approved: `query` the group's messages of kind plan for it."
             )),
             (None, None) => Some(NEWCOMER.to_owned()),
+        };
+        if self.harness == Kind::Antigravity && self.session.is_some() {
+            let plan = crate::harness::antigravity::PLAN_NOTE;
+            return Some(note.map_or_else(|| plan.to_owned(), |note| format!("{note}\n\n{plan}")));
         }
+        note
     }
 
     /// Where this member works, for its system prompt.

@@ -39,12 +39,19 @@ fn an_antigravity_member_s_brief_names_only_what_it_can_call() {
     for gone in ["EnterPlanMode", "ExitPlanMode", "Edit and Write", "Claude Code agents", "move_lines", "COLLAB_TOOLS", "{name}", "{idle}"] {
         assert!(!b.contains(gone), "{gone}");
     }
-    for kept in ["You are @gem,", "Change files with edit_file and write_file,", "`post` kind `plan`", "end your turn: collab sends you", "- Work for later"] {
+    for kept in [
+        "You are @gem,",
+        "Change files with edit_file and write_file,",
+        "Call `plan_mode`",
+        "`post` kind `plan`",
+        "end your turn: collab sends you",
+        "- Work for later",
+    ] {
         assert!(b.contains(kept), "{kept}");
     }
-    // the whole brief measured for 1247 (o200k_base: 936 tokens before, 859 after)
+    // Keep the whole brief stable unless the instructions change.
     use sha2::Digest;
-    assert_eq!(format!("{:x}", sha2::Sha256::digest(brief("ann"))), "2e4913a93c932dc1768693f60f98753168454f400620da7c7762b67fba47b947");
+    assert_eq!(format!("{:x}", sha2::Sha256::digest(brief("ann"))), "3dceb606c851f0079c29e8f44f6840038590f56da1578255b04c0703720b1bef");
     for tool in [tools::EDIT, tools::WRITE] {
         assert!(tools::policy(tool).is_some_and(|p| matches!(p, tools::Policy::Change(_))), "{tool}");
     }
@@ -350,7 +357,9 @@ fn group_command_approval_leaves_both_rules_layers_in_place() {
     let plan = crate::platform::paths::planning_file(data, "alice");
     std::fs::create_dir_all(plan.parent().unwrap()).unwrap();
     std::fs::write(&plan, "").unwrap();
-    assert!(matches!(permission(&command), acp::Permission::Deny));
+    let write = call("run_command", json!({"CommandLine":"touch planned.txt"}));
+    assert!(matches!(permission(&write), acp::Permission::Deny));
+    assert_eq!(hook(&write)["decision"], "deny");
     std::fs::remove_file(&plan).unwrap();
     std::fs::write(&saved, "Read\n").unwrap();
     assert!(matches!(permission(&command), acp::Permission::AskGroupCommands));
@@ -392,7 +401,7 @@ fn antigravity_fake_agent() {
         return;
     }
     let open = read(&mut r);
-    let load = matches!(case.as_str(), "load" | "refuse-load" | "kept-commands");
+    let load = matches!(case.as_str(), "load" | "refuse-load" | "kept-commands" | "plan-resumed");
     assert_eq!(open["method"], if load { "session/load" } else { "session/new" });
     let p = &open["params"];
     if load {
@@ -452,8 +461,67 @@ fn antigravity_fake_agent() {
     }
     let mode = read(&mut r);
     assert_eq!(mode["method"], "session/set_mode");
-    assert_eq!(mode["params"]["modeId"], if case == "accept-edits" { "accept-edits" } else { "default" });
+    let initial = match case.as_str() {
+        "accept-edits" | "plan-live" => "accept-edits",
+        "plan-resumed" => "plan",
+        _ => "default",
+    };
+    assert_eq!(mode["params"]["modeId"], initial);
     reply(&mut w, &mode, json!({}));
+    if case.starts_with("plan-") {
+        if case != "plan-resumed" {
+            let turn = read(&mut r);
+            assert_eq!(turn["params"]["prompt"][0]["text"], "start without a plan");
+            reply(&mut w, &turn, json!({"stopReason":"end_turn"}));
+            let mode = read(&mut r);
+            assert_eq!(mode["method"], "session/set_mode");
+            assert_eq!(mode["params"]["modeId"], "plan");
+            if case == "plan-refused" {
+                std::fs::write(&marker, "plan refused").unwrap();
+                put(&mut w, json!({"jsonrpc":"2.0", "id":mode["id"], "error":{"code":-32602,"message":"plan mode refused"}}));
+                wait_for_close(&mut r);
+                return;
+            }
+            if case == "plan-stopped" {
+                std::fs::write(&marker, "waiting for mode").unwrap();
+                wait_for_close(&mut r);
+                return;
+            }
+            reply(&mut w, &mode, json!({}));
+        }
+        let turn = read(&mut r);
+        assert_eq!(turn["params"]["prompt"][0]["text"], "write the plan");
+        for (name, args, expected) in [
+            ("write_file", json!({"Path":"own.txt", "Content":"not yet"}), "deny"),
+            ("run_command", json!({"CommandLine":"touch own.txt"}), "deny"),
+            ("run_command", json!({"CommandLine":"pwd"}), "allow"),
+        ] {
+            let event = rule_call(cwd, name, args);
+            assert_eq!(super::hook(data, "alice", cwd, receipt, key, &event.to_string())["decision"], expected);
+            let mut request: Value = serde_json::from_str(READ_PERMISSION).unwrap();
+            request["params"]["toolCall"]["name"] = json!(name);
+            request["params"]["toolCall"]["rawInput"] = event["toolCall"]["args"].clone();
+            request["params"]["toolCall"]["args"] = event["toolCall"]["args"].clone();
+            put(&mut w, request);
+            let answer = read(&mut r);
+            assert_eq!(answer["result"]["outcome"]["optionId"], expected);
+        }
+        std::fs::write(&marker, "plan on the wire").unwrap();
+        let stop = read(&mut r);
+        assert_eq!(stop, json!({"jsonrpc":"2.0", "method":"session/cancel", "params":{"sessionId":SESSION}}));
+        reply(&mut w, &turn, json!({"stopReason":"cancelled"}));
+        if case == "plan-live" {
+            let mode = read(&mut r);
+            assert_eq!(mode["method"], "session/set_mode");
+            assert_eq!(mode["params"]["modeId"], "accept-edits");
+            reply(&mut w, &mode, json!({}));
+            let turn = read(&mut r);
+            assert_eq!(turn["params"]["prompt"][0]["text"], "plan approved");
+            reply(&mut w, &turn, json!({"stopReason":"end_turn"}));
+        }
+        std::fs::write(&marker, "plan wire verified").unwrap();
+        return;
+    }
     if case == "accept-edits" {
         for (key, value) in [("model", "fixture-pro"), ("thought_level", "low"), ("model", "gemini-4-hydrogen"), ("thought_level", "medium")] {
             let config = read(&mut r);
@@ -578,7 +646,24 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
     let paths = Paths::new(root, fixture.path().join("sock"));
     let dir = paths.data.join("worktrees/alice");
     std::fs::create_dir_all(&dir).unwrap();
-    for case in ["new", "load", "accept-edits", "default", "missing", "wrong", "refuse-load", "no-extension", "stop", "opt-in", "kept-commands", "revoked"] {
+    for case in [
+        "new",
+        "load",
+        "accept-edits",
+        "default",
+        "missing",
+        "wrong",
+        "refuse-load",
+        "no-extension",
+        "stop",
+        "opt-in",
+        "kept-commands",
+        "revoked",
+        "plan-live",
+        "plan-resumed",
+        "plan-refused",
+        "plan-stopped",
+    ] {
         std::fs::write(
             paths.data.join(crate::rules::FILE),
             "Read | \"file_path\":\"blocked.txt\" | Do not read this file\nWebSearch | blocked query | Do not send this query\n",
@@ -586,6 +671,17 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
         .unwrap();
         if case == "revoked" {
             std::fs::remove_file(paths.data.join(crate::runtime::agents::ALLOWED)).unwrap();
+        }
+        let plan = crate::platform::paths::planning_file(&paths.data, "alice");
+        let keep_plan = || {
+            std::fs::create_dir_all(plan.parent().unwrap()).unwrap();
+            std::fs::write(&plan, "").unwrap();
+        };
+        if case.starts_with("plan-") {
+            crate::runtime::agents::allow_antigravity_commands(&paths).unwrap();
+            if case == "plan-resumed" {
+                keep_plan();
+            }
         }
         let marker = fixture.path().join(case);
         let exe = std::env::current_exe().unwrap();
@@ -600,13 +696,14 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
             paths: &paths,
             model: (case == "accept-edits").then_some("google/fixture-pro"),
             effort: (case == "accept-edits").then_some("low"),
-            session: matches!(case, "load" | "refuse-load" | "kept-commands").then_some(SESSION),
+            session: matches!(case, "load" | "refuse-load" | "kept-commands" | "plan-resumed").then_some(SESSION),
             origin: None,
             rewind_at: None,
             place: "Fixture member place.",
             mode: match case {
-                "accept-edits" => "acceptEdits",
+                "accept-edits" | "plan-live" => "acceptEdits",
                 "default" => "default",
+                "plan-resumed" => "plan",
                 _ => "auto",
             },
             edits: case != "default",
@@ -614,6 +711,58 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
             hub: None,
         };
         let mut client = start_with(cmd, &launch, &exe, 0, &tx).unwrap().proc;
+        let next = || rx.recv_timeout(WAIT).unwrap().1;
+        if case.starts_with("plan-") {
+            use crate::runtime::agents::{Agent, Options};
+            let mut agent = Agent::new("alice", dir.clone(), None, None);
+            agent.harness = Kind::Antigravity;
+            if case != "plan-resumed" {
+                client.send("start without a plan", &TURN).unwrap();
+                assert!(matches!(next(), AgentEvent::Session(id) if id == SESSION));
+                assert!(matches!(next(), AgentEvent::TurnEnd { is_error: false, .. }));
+                keep_plan();
+            } else {
+                assert!(matches!(next(), AgentEvent::Session(id) if id == SESSION));
+            }
+            assert!(agent.remember_antigravity_plan(&paths));
+            client.send("write the plan", &Turn { planning: agent.planning, ..TURN }).unwrap();
+            let until = std::time::Instant::now() + WAIT;
+            let phase = match case {
+                "plan-refused" => "plan refused",
+                "plan-stopped" => "waiting for mode",
+                _ => "plan on the wire",
+            };
+            while std::fs::read_to_string(&marker).as_deref().ok() != Some(phase) {
+                assert!(std::time::Instant::now() < until, "fake agent did not reach {phase}: {case}");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if case == "plan-refused" {
+                assert!(matches!(next(), AgentEvent::TurnEnd { is_error: true, error, .. } if error.contains("plan mode refused")));
+            } else {
+                client.interrupt().unwrap();
+                if case != "plan-stopped" {
+                    assert!(matches!(next(), AgentEvent::TurnEnd { is_error: true, error, .. } if error.is_empty()));
+                }
+            }
+            assert!(plan.is_file());
+            if case == "plan-live" {
+                std::fs::remove_file(&plan).unwrap();
+                let opts =
+                    Options { model: None, permission_mode: Some("acceptEdits".into()), human: "user".into(), resume: Vec::new(), name: None, hub: None };
+                agent.run_on(client);
+                agent.leave_plan(&opts).unwrap();
+                client = agent.take_process().unwrap();
+                client.send("plan approved", &Turn { planning: agent.planning, ..TURN }).unwrap();
+                assert!(matches!(next(), AgentEvent::TurnEnd { is_error: false, .. }));
+            }
+            assert!(matches!(next(), AgentEvent::Exited));
+            if matches!(case, "plan-live" | "plan-resumed") {
+                assert_eq!(std::fs::read_to_string(&marker).unwrap(), "plan wire verified");
+            }
+            assert!(client.wait());
+            std::fs::remove_file(&plan).or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) }).unwrap();
+            continue;
+        }
         if case == "accept-edits" {
             client.set_model(Some("gemini-4-hydrogen")).unwrap();
             client.set_effort(None).unwrap();
@@ -628,7 +777,6 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
             client = agent.take_process().unwrap();
         }
         client.send("first user turn", &TURN).unwrap();
-        let next = || rx.recv_timeout(WAIT).unwrap().1;
         match case {
             "default" => {
                 assert!(matches!(next(), AgentEvent::Session(id) if id == SESSION));

@@ -953,11 +953,51 @@ fn a_plan_from_plan_mode_is_reviewed_then_waits_for_the_user() {
     assert!(!err && t == format!("sent back plan #{id}"), "{t}");
     assert_eq!(step(id).unwrap().0, "plan.back");
     let (t, _) = a.call("read", json!({}));
-    assert!(t.contains("too wide\n- no tests named\nIt is back with its author, who is still in plan mode: change it, then call ExitPlanMode again."), "{t}");
+    assert!(t.contains("too wide\n- no tests named\nIt is back with its author, who is still in plan mode: submit the revised plan."), "{t}");
 
     // once the user approves it, she is out of plan mode
     g.hub.write(|s| s.set_plan(id, "plan.approved")).unwrap();
     assert!(!planning());
+}
+
+#[test]
+fn antigravity_mcp_submits_a_plan_for_an_advisor_and_the_user() {
+    let g = group();
+    g.hub.set_person("semih");
+    let mut alice = Client::hello(&g.paths.sock, "alice", " acp");
+    let mut bob = Client::managed(&g, "bob");
+    let mut carol = Client::join(&g, "carol");
+    g.hub.set_role("carol", Some(collab::runtime::hub::Role::Advisor));
+    for (client, managed, plan) in [(&mut alice, true, true), (&mut bob, true, false), (&mut carol, false, false)] {
+        client.send("tools/list", json!({}));
+        let v = client.recv();
+        let tools = v["result"]["tools"].as_array().unwrap();
+        let has = |name| tools.iter().any(|t| t["name"] == name);
+        assert_eq!(has("plan_mode"), plan, "{tools:?}");
+        assert_eq!(has("wait"), !managed, "{tools:?}");
+        if !plan {
+            assert!(client.call("plan_mode", json!({})).1);
+        }
+    }
+    // An ordinary plan post does not start formal review before plan_mode.
+    alice.call("read", json!({}));
+    let (reply, err) = alice.call("post", json!({"kind":"plan", "body":"An informal plan."}));
+    assert!(!err, "{reply}");
+    let id: i64 = reply.strip_prefix("posted #").unwrap().lines().next().unwrap().parse().unwrap();
+    assert!(g.hub.write(|s| s.plan(id)).unwrap().is_none());
+
+    let marker = collab::platform::paths::planning_file(&g.paths.data, "alice");
+    assert!(!marker.exists());
+    let (reply, err) = alice.call("plan_mode", json!({}));
+    assert!(!err && reply.contains("end this turn now") && marker.is_file(), "{reply}");
+    let (reply, err) = alice.call("post", json!({"kind":"plan", "body":"Split the parser. Test the split."}));
+    assert!(!err && reply.contains("@carol reviews it"), "{reply}");
+    let id: i64 = reply.strip_prefix("collab posted your plan as #").unwrap().split(':').next().unwrap().parse().unwrap();
+    assert_eq!(g.hub.write(|s| s.plan(id)).unwrap(), Some(("alice".into(), "plan.review".into(), Some("carol".into()))));
+    let (reply, err) = carol.call("review", json!({"id":id, "plan":true, "approve":true, "note":"Checks cover the split."}));
+    assert!(!err && reply == format!("approved plan #{id}"), "{reply}");
+    assert_eq!(g.hub.write(|s| s.plan(id)).unwrap().unwrap().1, "plan.user");
+    assert!(marker.is_file());
 }
 
 #[test]

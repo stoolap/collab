@@ -38,7 +38,7 @@ pub(super) const FEATURES: Features = Features {
     bare_aliases: false,
     diff_by_command: true,
     plan_price: None,
-    plan_mode_tool: false,
+    plan_mode_tool: true,
     context: false,
     rewind: false,
     jobs: false,
@@ -122,13 +122,15 @@ fn start_with(mut cmd: Command, l: &Launch, exe: &Path, ix: usize, events: &Send
     Ok(Started { proc: Box::new(client), prompt: Some(system), resuming: l.session.is_some() })
 }
 
-/// The brief as member `name` reads it: Antigravity's own edit tools, a
-/// plan as a post (it has no plan mode tool), no `move_lines` (its hook
-/// refuses the call) and no Claude Code tool set.
+pub(crate) const PLAN_NOTE: &str =
+    "[collab] To plan, call `plan_mode` and end the turn. In plan mode, submit the plan with `post` kind `plan`. End the turn and wait for approval.";
+
+/// The brief as member `name` reads it: Antigravity's own edit tools and
+/// plan submission. Its hook refuses `move_lines`.
 fn brief(name: &str) -> String {
     use crate::runtime::mcp::{BRIEF, CLAUDE_AGENTS, EDIT_WRITE, FULL_SET, IDLE_MANAGED, MOVE_LINES, PLAN_MODE};
-    const PLAN_POST: &str = "starts as a plan: read what it touches, then write the plan with `post` kind `plan` and end your turn; \
-change no file before the user approves it.";
+    const PLAN_POST: &str = "starts in plan mode. Call `plan_mode` and end your turn. In the next turn, read what the work touches. \
+Submit the plan with `post` kind `plan`. End your turn and wait for the user's approval.";
     let edit = format!("Change files with {} and {},", tools::EDIT, tools::WRITE);
     let words = [(CLAUDE_AGENTS, "several coding agents"), (PLAN_MODE, PLAN_POST), (EDIT_WRITE, &edit), (MOVE_LINES, "")];
     let brief = words.iter().fold(BRIEF.to_owned(), |b, (claude, own)| b.replace(claude, own));

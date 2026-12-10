@@ -387,7 +387,11 @@ impl App {
                 // a Codex member's way into plan mode: its next turn is one
                 // once the call succeeds (an OpenAI member's too: its calls
                 // come named as Claude Code's)
-                if tool == "mcp__collab__plan_mode" && self.agents[i].harness.features().plan_mode_tool && !self.agents[i].planning {
+                if tool == "mcp__collab__plan_mode"
+                    && self.agents[i].harness.features().plan_mode_tool
+                    && self.agents[i].harness != harness::Kind::Antigravity
+                    && !self.agents[i].planning
+                {
                     self.agents[i].plan_call = Some(id.clone());
                 }
                 if agents::is_quiet_tool(&tool) {
@@ -618,6 +622,10 @@ impl App {
             }
             AgentEvent::Window(window) => self.agents[i].window = window,
             AgentEvent::TurnEnd { is_error, cost, window, error } => {
+                let a = &mut self.agents[i];
+                if a.remember_antigravity_plan(&self.paths) && !is_error && !a.stopped {
+                    a.queue.push((0, agents::PLAN_TURN.into()));
+                }
                 let report = self.report_turn_ended(&name, !is_error && !self.agents[i].stopped);
                 self.remove_sign_in_waiter(i);
                 // how it paid, before its end sends what waits and so

@@ -186,13 +186,13 @@ pub const IDLE_JOINED: &str = "- When you see nothing worth doing, or are blocke
 
 /// The tools a member sees: one collab runs ends its turn instead of
 /// waiting, so `wait` is left out of its list (token report v2 §4.4);
-/// `plan_mode` is a Codex member's only, Claude Code has EnterPlanMode;
+/// OpenAI and Antigravity use `plan_mode`. Claude Code has EnterPlanMode.
 /// `move_lines` is for `moves`, a managed member whose calls collab answers
 /// (an Antigravity member's hook refuses them).
-pub fn tools(managed: bool, codex: bool, moves: bool) -> String {
+pub fn tools(managed: bool, plan_mode: bool, moves: bool) -> String {
     let mut list: serde_json::Value = serde_json::from_str(TOOLS).expect("TOOLS is JSON");
     if let Some(tools) = list["tools"].as_array_mut() {
-        tools.retain(|t| (!managed || t["name"] != "wait") && (moves || t["name"] != "move_lines") && (codex || t["name"] != "plan_mode"));
+        tools.retain(|t| (!managed || t["name"] != "wait") && (moves || t["name"] != "move_lines") && (plan_mode || t["name"] != "plan_mode"));
     }
     list.to_string()
 }

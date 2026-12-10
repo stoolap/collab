@@ -2823,6 +2823,34 @@ fn a_codex_member_s_plan_mode_call_makes_its_next_turn_a_plan_mode_one() {
 }
 
 #[test]
+fn antigravity_starts_a_plan_from_the_marker_and_keeps_it_after_stop() {
+    for stopped in [false, true] {
+        let mut app = App::offline(&["alice"]);
+        app.hub.set_person("semih");
+        app.agents[0].harness = harness::Kind::Antigravity;
+        app.agents[0].status = Status::Working;
+        app.paused = true; // keep the next wake for inspection
+        let call = AgentEvent::ToolUse { id: "1".into(), name: "mcp__collab__plan_mode".into(), input: serde_json::json!({}) };
+        app.agent_event(0, call);
+        app.agent_event(0, AgentEvent::ToolResult { id: "1".into(), is_error: false, text: String::new() });
+        assert!(!app.agents[0].planning, "ACP tool reports must not enter plan mode");
+        let marker = crate::platform::paths::planning_file(&app.paths.data, "alice");
+        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        std::fs::write(&marker, "").unwrap();
+        app.agents[0].stopped = stopped;
+        app.agent_event(0, AgentEvent::TurnEnd { is_error: stopped, cost: 0.0, window: 0, error: String::new() });
+        assert!(app.agents[0].planning);
+        assert_eq!(app.held.iter().filter(|(_, _, t)| t == agents::PLAN_TURN).count(), usize::from(!stopped));
+        assert!(kept_planning(&app.paths, &app.hub, "alice"));
+        crate::runtime::server::plan(&app.hub, "alice", "Split the parser. Test the split.").unwrap();
+        let last = app.hub.write(|s| s.last_ids()).unwrap().0;
+        let id = (1..=last).rev().find(|&id| app.hub.write(|s| s.plan(id)).unwrap().is_some()).unwrap();
+        assert_eq!(app.plan_settled(id, true), Some(true));
+        assert!(!app.agents[0].planning && !marker.exists() && !kept_planning(&app.paths, &app.hub, "alice"));
+    }
+}
+
+#[test]
 fn a_restart_between_the_plan_mode_call_and_the_plan_post_keeps_plan_mode() {
     let tmp = tempfile::tempdir().unwrap();
     let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));

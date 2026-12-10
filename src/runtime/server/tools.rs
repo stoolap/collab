@@ -42,7 +42,7 @@ impl Conn {
         match method {
             "initialize" => initialize(&self.session, &self.name, self.managed, id, msg.params, b),
             "ping" => mcp::result(&mut b.out, id, "{}"),
-            "tools/list" => mcp::result(&mut b.out, id, &mcp::tools(self.managed, self.codex, self.managed && !self.acp)),
+            "tools/list" => mcp::result(&mut b.out, id, &mcp::tools(self.managed, self.codex || self.acp, self.managed && !self.acp)),
             "tools/call" => self.call(id, msg.params, jobs, b),
             "notifications/cancelled" => {
                 if let Ok(c) = args::<Cancelled>(msg.params) {
@@ -117,6 +117,13 @@ impl Conn {
                 }
                 if a.body.trim().is_empty() {
                     return Err("body is empty".into());
+                }
+                if self.acp && a.kind == "plan" && crate::platform::paths::planning_file(&self.data, &self.name).is_file() {
+                    if a.reply_to.is_some() {
+                        return Err("Submit the plan without reply_to.".into());
+                    }
+                    b.text.push_str(&plan(&self.hub, &self.name, a.body.trim()).map_err(db)?);
+                    return Ok(Some(true));
                 }
                 // a reply as the person's is: it names and quotes its post,
                 // and wakes the post's author only (GitHub #1)
@@ -791,10 +798,9 @@ impl Conn {
                 let _ = write!(b.text, "the session is named \"{title}\"");
                 Ok(Some(true))
             }
-            // a Codex member's way in: the TUI sees the call and starts its
-            // next turn in plan mode; the marker keeps the mode across a
-            // restart before the plan is posted
-            "plan_mode" if self.codex => {
+            // The marker keeps plan mode across a restart before the plan
+            // is posted. The next turn starts in plan mode.
+            "plan_mode" if self.codex || self.acp => {
                 let file = crate::platform::paths::planning_file(&self.data, &self.name);
                 // in plan mode already (a plan sent back): no next turn
                 // comes, so this one writes the plan
