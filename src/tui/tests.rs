@@ -7499,6 +7499,43 @@ fn a_codex_thread_moves_to_openai_and_back() {
     models::HOME.set(None);
 }
 
+/// `--model` is kept as the pick of each member with none, as /model
+/// keeps one: a start without it runs them on the same platform, not on
+/// Claude Code. A member's own pick stays.
+#[test]
+fn a_start_model_is_kept_for_the_next_start() {
+    use harness::Kind::{Antigravity, Claude, OpenAi};
+    let dir = tempfile::tempdir().unwrap();
+    let paths = || Paths::new(dir.path().to_owned(), dir.path().join("sock"));
+    paths().make_data().unwrap();
+    paths().keep_picks(std::iter::once(("ann", Some("opus"), None))).unwrap();
+    let start = |model: Option<&str>| {
+        let mut app = App::offline(&["ann", "gem"]);
+        app.paths = paths();
+        app.opts.model = model.map(str::to_owned);
+        for a in &mut app.agents {
+            super::kept_pick(a, &app.paths, app.opts.model.as_deref());
+        }
+        app.keep_start_model();
+        app
+    };
+    let on = |app: &App| app.agents.iter().map(|a| (a.harness, a.model.clone().unwrap_or_default())).collect::<Vec<_>>();
+    let mut app = start(Some("google/gemini-4-hydrogen"));
+    let expected = vec![(Claude, "opus".to_owned()), (Antigravity, "google/gemini-4-hydrogen".to_owned())];
+    assert_eq!(on(&app), expected);
+    // an /effort after keeps the model with it
+    app.agents[1].effort = Some("low".into());
+    app.keep_picks();
+    assert_eq!(std::fs::read_to_string(dir.path().join(".collab/models")).unwrap(), "ann opus -\ngem google/gemini-4-hydrogen low\n");
+    assert_eq!(on(&start(None)), expected);
+    // a later --model leaves the kept picks alone
+    assert_eq!(on(&start(Some("openai/gpt-6.2-sol"))), expected);
+    // OpenAI the same
+    std::fs::remove_file(dir.path().join(".collab/models")).unwrap();
+    start(Some("openai/gpt-6.2-sol"));
+    assert_eq!(on(&start(None)), [(OpenAi, "openai/gpt-6.2-sol".to_owned()), (OpenAi, "openai/gpt-6.2-sol".to_owned())]);
+}
+
 /// At a start, each member on the
 /// codex wrapper, its own model or the group's (`--model`, given again
 /// at each start), runs on OpenAI with its thread, signed out too; what

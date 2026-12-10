@@ -1403,6 +1403,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
     }
     // the codex wrapper's members run on OpenAI, before any starts
     app.move_to_openai();
+    app.keep_start_model();
     // a poll waits on the person's vote too
     app.hub.set_person(&app.opts.human);
     app.sync_roster();

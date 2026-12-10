@@ -257,6 +257,21 @@ impl App {
         self.hub.write(|s| s.openai_move(from, &to))
     }
 
+    /// Keeps `--model` as the pick of each member with none, as /model
+    /// keeps one: a start without it then finds the member's platform
+    /// and session, not Claude Code's.
+    pub(super) fn keep_start_model(&mut self) {
+        let Some(model) = self.opts.model.clone() else { return };
+        let mut changed = false;
+        for a in self.agents.iter_mut().filter(|a| a.model.is_none()) {
+            a.model = Some(model.clone());
+            changed = true;
+        }
+        if changed && let Err(e) = self.kept_picks() {
+            self.error(format!("could not keep --model {model}: {e}. A start without --model runs these members on Claude Code."));
+        }
+    }
+
     /// Moves each member on the codex wrapper to OpenAI, with its thread,
     /// before any starts: signed in or not, as the wrapper
     /// starts no more. Its tasks, role, spend and what waits for it stay;
