@@ -281,18 +281,7 @@ impl App {
             // an OpenAI member's: its last request's tokens
             let requested = super::super::requested(a, self.route(a));
             let saved = self.usages.get(&a.name).filter(|_| a.harness.features().context).or(requested.as_ref());
-            let wait = match a.status {
-                // an OpenAI member's context is its session's, kept across a restart
-                Status::NotStarted | Status::Exited if a.harness != crate::harness::Kind::OpenAi => {
-                    Some(format!("@{} is not running: it has no context", a.name))
-                }
-                // a saved table is shown meanwhile, brought to now
-                _ if saved.is_some() => None,
-                _ if a.harness == crate::harness::Kind::OpenAi => Some(super::super::unmeasured(a)),
-                _ if a.window > 0 => Some(format!("{} tokens; its table by category comes once @{}'s turn ends", super::super::of_window(a), a.name)),
-                _ => Some(format!("its table by category comes once @{}'s turn ends", a.name)),
-            };
-            if let Some(w) = wait {
+            if let Some(w) = super::super::context_wait(a, saved.is_some()) {
                 preview.push(ui::empty(w).key("wait").into());
             }
             if let Some(u) = saved {

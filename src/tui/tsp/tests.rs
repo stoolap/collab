@@ -269,6 +269,22 @@ fn the_context_picker_says_a_member_in_a_turn_answers_after_it() {
     assert!(!picker.contains("its table by category") && picker.contains("40k of 1m") && picker.contains("20k · 2%"), "{picker}");
 }
 
+#[test]
+fn the_context_picker_does_not_promise_antigravity_categories() {
+    let mut app = app();
+    app.tern = true;
+    let a = &mut app.agents[0];
+    (a.harness, a.status) = (crate::harness::Kind::Antigravity, Status::Working);
+    (a.context, a.window) = (326_600, 1_000_000);
+    app.submit("/context");
+    let picker = app.context_picker().to_json().to_string();
+    assert!(picker.contains("326.6k of 1m tokens. Antigravity does not report context by category."), "{picker}");
+    assert!(!picker.contains("comes once") && !picker.contains("\"asked\""), "{picker}");
+    app.agents[0].window = 0;
+    let picker = app.context_picker().to_json().to_string();
+    assert!(picker.contains("326.6k tokens. Antigravity does not report context by category."), "{picker}");
+}
+
 /// tern's Context list, its table and the
 /// member's card say one size, of the model it runs, in one form, where a
 /// turn's end says 1m for each.

@@ -244,6 +244,7 @@ pub(super) const FEATURES: super::Features = super::Features {
     plan_price: None,
     plan_mode_tool: false,
     context: true,
+    context_total_only: None,
     rewind: true,
     jobs: true,
     suggestions: true,

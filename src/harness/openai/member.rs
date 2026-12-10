@@ -53,6 +53,7 @@ pub(crate) const FEATURES: Features = Features {
     plan_price: Some("Using ChatGPT plan"),
     plan_mode_tool: true,
     context: false,
+    context_total_only: None,
     rewind: true,
     jobs: false,
     suggestions: true,

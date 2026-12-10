@@ -5378,6 +5378,22 @@ fn context_with_no_one_named_is_a_picker_with_the_picked_ones_table() {
 }
 
 #[test]
+fn antigravity_context_shows_only_the_total_and_why() {
+    let mut app = App::offline(&["alice"]);
+    let a = &mut app.agents[0];
+    (a.harness, a.status) = (harness::Kind::Antigravity, Status::Working);
+    (a.context, a.window) = (326_600, 1_000_000);
+    let rows = vec![("Stale category".into(), 30_000, 15.0)];
+    app.usages.insert("alice".into(), Usage { model: "opus".into(), used: 50_000, window: 200_000, rows, request_cache: None });
+    app.submit("/context");
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let s = buffer_text(term.backend().buffer(), false);
+    assert!(s.contains("326.6k of 1m tokens. Antigravity does not") && s.contains("report context by category."), "{s}");
+    assert!(!s.contains("comes once") && !s.contains("Stale category"), "{s}");
+}
+
+#[test]
 fn openai_context_heading_fits_at_eighty_columns() {
     let mut app = App::offline(&["alice"]);
     let a = &mut app.agents[0];

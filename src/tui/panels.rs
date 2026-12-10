@@ -1266,17 +1266,10 @@ impl App {
         let Some(a) = members.get(picked) else { return };
         // an OpenAI member's: its last request's tokens
         let requested = requested(a, self.route(a));
-        let saved = self.usages.get(&a.name).or(requested.as_ref());
+        let total_only = a.harness.features().context_total_only.is_some();
+        let saved = self.usages.get(&a.name).filter(|_| !total_only).or(requested.as_ref());
         let mut lines = Vec::new();
-        let wait = match a.status {
-            // an OpenAI member's context is its session's, kept across a restart
-            Status::NotStarted | Status::Exited if a.harness != harness::Kind::OpenAi => Some(format!("@{} is not running: it has no context", a.name)),
-            _ if saved.is_some() => None,
-            _ if a.harness == harness::Kind::OpenAi => Some(unmeasured(a)),
-            _ if a.window > 0 => Some(format!("{} tokens; its table by category comes once @{}'s turn ends", of_window(a), a.name)),
-            _ => Some(format!("its table by category comes once @{}'s turn ends", a.name)),
-        };
-        if let Some(w) = wait {
+        if let Some(w) = context_wait(a, saved.is_some()) {
             lines.push(Line::styled(w, dim));
             lines.push(Line::raw(""));
         }
@@ -1305,6 +1298,8 @@ impl App {
                 ]));
             }
         }
-        f.render_widget(Paragraph::new(lines), right.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }));
+        let paragraph = Paragraph::new(lines);
+        let paragraph = if total_only { paragraph.wrap(ratatui::widgets::Wrap { trim: true }) } else { paragraph };
+        f.render_widget(paragraph, right.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }));
     }
 }

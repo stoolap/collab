@@ -62,6 +62,27 @@ pub(super) fn of_window(a: &Agent) -> String {
     }
 }
 
+/// What the Context panel shows in place of a category table.
+pub(super) fn context_wait(a: &Agent, saved: bool) -> Option<String> {
+    if let Some(reason) = a.harness.features().context_total_only {
+        return Some(if a.window > 0 {
+            format!("{} tokens. {reason}", of_window(a))
+        } else if a.context > 0 {
+            format!("{} tokens. {reason}", k(a.context))
+        } else {
+            reason.to_owned()
+        });
+    }
+    match a.status {
+        // An OpenAI member's context belongs to its session and survives a restart.
+        Status::NotStarted | Status::Exited if a.harness != harness::Kind::OpenAi => Some(format!("@{} is not running: it has no context", a.name)),
+        _ if saved => None,
+        _ if a.harness == harness::Kind::OpenAi => Some(unmeasured(a)),
+        _ if a.window > 0 => Some(format!("{} tokens; its table by category comes once @{}'s turn ends", of_window(a), a.name)),
+        _ => Some(format!("its table by category comes once @{}'s turn ends", a.name)),
+    }
+}
+
 /// Whether a member is compacted: its context is past `at`, or past half
 /// a smaller window. Every call reads the whole context, and with a 1M
 /// window half of it would be 500k, which a member's context rarely

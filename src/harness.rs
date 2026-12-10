@@ -101,6 +101,7 @@ const WRAPPER: Features = Features {
     plan_price: None,
     plan_mode_tool: false,
     context: false,
+    context_total_only: None,
     rewind: false,
     jobs: false,
     suggestions: false,
@@ -204,6 +205,8 @@ pub struct Features {
     pub plan_price: Option<&'static str>,
     pub plan_mode_tool: bool,
     pub context: bool,
+    /// Why the Context panel can show only the total, not a breakdown.
+    pub context_total_only: Option<&'static str>,
     pub rewind: bool,
     pub jobs: bool,
     pub suggestions: bool,
