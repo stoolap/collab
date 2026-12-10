@@ -1364,9 +1364,22 @@ pub(crate) enum Verdict {
 /// The verdict on member `name`'s call, decided once: `refusal` and `hook`
 /// both take it, so an edit that is asked is never also let through.
 pub(crate) fn verdict(data: &Path, name: Option<&str>, original_tool: &str, input: &serde_json::Value, cwd: &Path, codex: bool, ps: bool) -> Option<Verdict> {
-    let tool_input = input;
     let effective = input["workdir"].as_str().map(|dir| resolve(cwd, dir));
-    let cwd = effective.as_deref().unwrap_or(cwd);
+    verdict_at(data, name, original_tool, input, effective.as_deref().unwrap_or(cwd), codex, ps)
+}
+
+/// Check at the effective working directory without resolving `workdir`
+/// again or changing the original input.
+pub(crate) fn verdict_at(
+    data: &Path,
+    name: Option<&str>,
+    original_tool: &str,
+    input: &serde_json::Value,
+    cwd: &Path,
+    codex: bool,
+    ps: bool,
+) -> Option<Verdict> {
+    let tool_input = input;
     let shell_input;
     let (tool, input) = match original_tool {
         "write_stdin" if input["chars"].as_str().is_some_and(|s| !s.is_empty()) => {

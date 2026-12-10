@@ -169,7 +169,7 @@ fn checked<'a>(data: &Path, member: &str, cwd: &Path, call: &'a Value) -> Result
         return Err("Antigravity cannot write files or run commands in collab plan mode");
     }
     let at = workdir.as_deref().unwrap_or(cwd);
-    if let Some(rule) = rules::verdict(data, Some(member), &tool, &input, at, false, false) {
+    if let Some(rule) = rules::verdict_at(data, Some(member), &tool, &input, at, false, false) {
         return Ok(match rule {
             Verdict::Deny(why) => Decision::Deny(why),
             Verdict::Ask(why) => Decision::Ask(why),

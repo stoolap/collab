@@ -138,7 +138,7 @@ fn group_command_approval_leaves_both_rules_layers_in_place() {
     let paths = crate::platform::paths::Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
     let data = &paths.data;
     let cwd = data.join("worktrees/alice");
-    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::create_dir_all(cwd.join("src")).unwrap();
     std::fs::create_dir_all(data.join("worktrees/bob")).unwrap();
     agents::allow_antigravity_commands(&paths).unwrap();
     let saved = data.join(agents::ALLOWED);
@@ -156,6 +156,11 @@ fn group_command_approval_leaves_both_rules_layers_in_place() {
         assert_eq!(hook(&event)["decision"], "deny");
         assert!(matches!(permission(&event), acp::Permission::Deny));
     }
+    // ../.. reaches the data directory from the member's tree. Resolving
+    // it again would check an unrelated path outside collab's data.
+    let relative = call("run_command", json!({"Cwd":"../..", "CommandLine":"cp fixture.txt allowed"}));
+    assert_eq!(hook(&relative)["decision"], "deny");
+    assert!(matches!(permission(&relative), acp::Permission::Deny));
     assert_eq!(std::fs::read_to_string(&saved).unwrap(), keep);
     assert!(matches!(
         crate::rules::verdict(data, Some("alice"), "Edit", &json!({"file_path":"../../allowed"}), &cwd, false, false),
@@ -163,7 +168,11 @@ fn group_command_approval_leaves_both_rules_layers_in_place() {
     ));
     let command = call("run_command", json!({"CommandLine":"git status"}));
     assert!(matches!(permission(&command), acp::Permission::AllowOnce));
+    let in_src = call("run_command", json!({"Cwd":"src", "CommandLine":"git status"}));
+    assert!(matches!(permission(&in_src), acp::Permission::AllowOnce));
     std::fs::write(data.join(crate::rules::FILE), "Bash | git status | Do not use git status\n").unwrap();
+    assert_eq!(hook(&in_src)["decision"], "deny");
+    assert!(matches!(permission(&in_src), acp::Permission::Deny));
     assert!(matches!(permission(&command), acp::Permission::Deny));
     std::fs::remove_file(data.join(crate::rules::FILE)).unwrap();
     let plan = crate::platform::paths::planning_file(data, "alice");
@@ -327,7 +336,7 @@ fn antigravity_fake_agent() {
             json!({"CommandLine":"ls -la && git status && git log -n 5 --oneline"}),
             if matches!(case.as_str(), "opt-in" | "kept-commands") { "allow" } else { "deny" },
         ),
-        (5, "run_command", json!({"CommandLine":"echo x > ../bob/a.txt"}), "deny"),
+        (5, "run_command", json!({"Cwd":"../..", "CommandLine":"cp fixture.txt worktrees/bob/a.txt"}), "deny"),
         (6, "run_command", json!({"CommandLine":"git diff"}), if matches!(case.as_str(), "opt-in" | "kept-commands") { "allow" } else { "deny" }),
     ] {
         put(
