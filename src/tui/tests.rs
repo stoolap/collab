@@ -1886,6 +1886,39 @@ fn thought_line_cost() {
     println!("thought_lines: {allocs} allocations, {bytes} bytes, {took:?} per call");
 }
 
+/// What scrolling an open box costs: ↓ or ↑ moves it a row, then the
+/// frame after it (its buttons, its last line), 160×45. N=0 gives the
+/// setup alone, for `perf stat`.
+#[test]
+#[ignore]
+fn scroll_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut app = app();
+    let content = (1..=400).map(|n| format!("let x{n} = {n};")).collect::<Vec<_>>().join("\n");
+    let input = serde_json::json!({ "file_path": "/x/b.rs", "content": content });
+    app.agent_event(0, AgentEvent::ToolUse { id: "2".into(), name: "Write".into(), input });
+    app.sel = Some(app.entries.len() - 1);
+    let key = |app: &mut App, code| app.handle(Ev::Key(KeyEvent::new(code, KeyModifiers::NONE)));
+    key(&mut app, KeyCode::Enter);
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 45)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    // each ↓ moves the box a row, each ↑ back
+    key(&mut app, KeyCode::Down);
+    assert_eq!(app.detail.unwrap().1, 1);
+    key(&mut app, KeyCode::Up);
+    let n: u32 = std::env::var("N").ok().and_then(|n| n.parse().ok()).unwrap_or(2000);
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = Instant::now();
+    for i in 0..n {
+        key(&mut app, if i % 2 == 0 { KeyCode::Down } else { KeyCode::Up });
+        term.draw(|f| app.draw(f)).unwrap();
+    }
+    let took = start.elapsed() / n.max(1);
+    let n = u64::from(n.max(1));
+    let (allocs, bytes) = ((crate::ALLOCS.load(Relaxed) - allocs) / n, (crate::ALLOC_BYTES.load(Relaxed) - bytes) / n);
+    println!("scroll: {allocs} allocations, {bytes} bytes, {took:?} per key and frame");
+}
+
 /// What a turn end's cost check costs: `costed` with CLAIMS
 /// tasks claimed, none done; PENDING=1 has another member's give-back
 /// wait for its turn end. N=0 gives the setup alone, for `perf stat`.
