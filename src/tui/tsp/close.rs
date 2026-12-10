@@ -54,12 +54,13 @@ impl App {
             .role("collab.text.column")
             .child(ui::text(summary.working_line()).key("working"))
             .children(summary.usage.into_iter().enumerate().map(|(i, line)| ui::text(line).key(format!("usage{i}"))));
-        let card = body(self.logo.as_ref(), "Close Collab?").child(log).child(
+        let prompt = ui::col().key("prompt").role("collab.close.prompt").child(log).child(
             buttons_row("actions")
                 .role("collab.setup.actions")
                 .child(keyed("Back", BACK).key("back").on_click(Msg::ExitDecision(false)))
                 .child(keyed("Close", CLOSE).key("confirm").variant(ui::ButtonVariant::Primary).on_click(Msg::ExitDecision(true))),
         );
+        let card = body(self.logo.as_ref(), "Close Collab?").child(prompt);
         View::new().main(ui::col().child(card))
     }
 
@@ -96,7 +97,7 @@ impl App {
                     let mut card = body(logo.as_ref(), line);
                     if animate || done {
                         let mut log =
-                            ui::col().key("log").role("collab.text.column").children(progress.lines(visible).enumerate().map(|(i, (line, pending))| {
+                            ui::col().key("log").role("collab.close.log").children(progress.lines(visible).enumerate().map(|(i, (line, pending))| {
                                 let row = ui::text(line).key(format!("step{i}"));
                                 if pending { row.role("collab.close.pending") } else { row }
                             }));

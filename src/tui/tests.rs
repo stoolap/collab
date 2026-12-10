@@ -6529,6 +6529,15 @@ fn welcome_news_wraps_at_the_centered_column_without_centering_each_row() {
 }
 
 #[test]
+fn welcome_centers_a_short_news_item_at_its_own_width() {
+    let mut app = App::offline(&["alice"]);
+    let headline = "Update installed.";
+    app.update_notice("update", headline.into(), String::new());
+    let lines = app.stream_lines(32, 200);
+    assert!(lines.iter().any(|line| line.to_string().find(headline) == Some((200 - headline.len()) / 2)));
+}
+
+#[test]
 fn the_logo_blooms_from_the_centre_out_and_the_spinner_goes_round() {
     // a dot's colour its own: as many colours as dots shown
     let dots = |n| {

@@ -209,18 +209,19 @@ impl App {
         lines.extend(summary.usage.into_iter().map(Line::from));
         lines.push(Line::default());
         lines.push(Line::from(vec![Span::styled("Ctrl+D", bold.fg(LOGO_BLUE)), "  Close    ".into(), Span::styled("Esc", bold), "  Back".into()]).centered());
-        draw(f, lines, Dissolve::frame(Duration::ZERO).0);
+        draw(f, lines, Dissolve::ALL, None);
     }
 }
 
-pub(super) fn draw(f: &mut Frame, mut lines: Vec<Line<'static>>, lit: u32) {
+/// Leave room for a complete step, such as the shell-group count, before it appears.
+pub(super) const LOG_WIDTH: u16 = 46;
+
+pub(super) fn draw(f: &mut Frame, mut lines: Vec<Line<'static>>, lit: u32, stable_width: Option<u16>) {
     // Reserve the same height for confirmation and progress. The mark stays
     // in place as its dots go out.
     const BODY_ROWS: usize = 7;
     lines.resize_with(BODY_ROWS.max(lines.len()), Line::default);
-    let area = f.area();
-    let (text, rect) = setup::branded_mark(lines, area, lit);
-    f.render_widget(text, rect);
+    f.render_widget(setup::branded_mark(lines, lit, stable_width), f.area());
 }
 
 pub(super) fn force_key(k: KeyEvent) -> bool {
@@ -232,8 +233,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn close_confirmation_text_does_not_extend_past_the_controls() {
+        for width in [40, 200] {
+            let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 30)).unwrap();
+            term.draw(|f| {
+                draw(
+                    f,
+                    vec![
+                        Line::from("Close Collab?").centered(),
+                        "No members are working.".into(),
+                        "OpenAI: ChatGPT plan · limits not reported".into(),
+                        Line::from("Ctrl+D  Close    Esc  Back").centered(),
+                    ],
+                    Dissolve::ALL,
+                    None,
+                );
+            })
+            .unwrap();
+            let buffer = term.backend().buffer();
+            let rows: Vec<String> = (0..30).map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect()).collect();
+            let controls = "Ctrl+D  Close    Esc  Back";
+            let left = (usize::from(width) - controls.len()) / 2;
+            for text in ["No members", "OpenAI: ChatGPT plan", "limits not reported"] {
+                assert!(rows.iter().any(|row| row.find(text) == Some(left)), "{width}: {text}\n{}", rows.join("\n"));
+            }
+        }
+    }
+
+    #[test]
     fn close_log_stays_left_in_its_centered_column() {
-        for (width, left) in [(40, 2), (200, 70)] {
+        for (width, left) in [(40, 2), (200, 77)] {
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 30)).unwrap();
             for (title, db, usage) in [
                 ("Closing Collab…", "Stoolap DB: waiting", None),
@@ -243,7 +272,7 @@ mod tests {
                 term.draw(|f| {
                     let mut lines = vec![Line::from(title).centered(), log.into(), db.into()];
                     lines.extend(usage.map(Line::from));
-                    draw(f, lines, 0);
+                    draw(f, lines, 0, Some(LOG_WIDTH));
                 })
                 .unwrap();
                 let buffer = term.backend().buffer();

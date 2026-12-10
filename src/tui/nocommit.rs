@@ -334,8 +334,7 @@ pub(super) fn ask(paths: &Paths, missing: Missing, session: Option<&mut Session<
         missing,
         |shown| {
             term.draw(|f| {
-                let (body, area) = super::setup::branded(terminal_lines(shown), f.area());
-                f.render_widget(body, area);
+                f.render_widget(super::setup::branded(terminal_lines(shown)), f.area());
             })?;
             Ok(())
         },

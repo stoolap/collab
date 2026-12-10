@@ -193,24 +193,29 @@ fn the_notice_is_a_narrow_column_of_one_sentence_a_line() {
         for s in &sentences {
             assert!(s.chars().count() <= 56, "{s}");
         }
-        for width in [80, 200] {
+        for width in [40, 200] {
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 40)).unwrap();
             term.draw(|f| {
-                let (body, area) = super::super::setup::branded(terminal_lines(&shown), f.area());
-                f.render_widget(body, area);
+                f.render_widget(super::super::setup::branded(terminal_lines(&shown)), f.area());
             })
             .unwrap();
             let buffer = term.backend().buffer();
             let rows: Vec<String> = (0..40).map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect::<String>()).collect();
-            let column = super::super::setup::BRAND_WIDTH;
-            let left = usize::from((width - column) / 2);
-            // Each sentence starts at the same edge on a wide screen.
+            let controls = rows.iter().map(|r| r.trim()).filter(|r| r.starts_with("Enter ") || r.starts_with("(S) ") || r.starts_with("the first commit"));
+            let column = controls.map(str::len).max().unwrap();
+            let left = (usize::from(width) - column) / 2;
+            // Each sentence starts at the same edge and wraps inside the controls' width.
             for s in &sentences {
-                assert!(rows.iter().any(|r| r.find(s) == Some(left)), "{width}: {s}\n{}", rows.join("\n"));
+                let wrapped = super::super::render::wrap(s, column);
+                assert!(
+                    rows.windows(wrapped.len()).any(|rs| rs.iter().zip(&wrapped).all(|(r, part)| r.find(part) == Some(left))),
+                    "{width}: {s}\n{}",
+                    rows.join("\n")
+                );
             }
             for r in &rows {
                 let used = r.trim();
-                assert!(used.chars().count() <= usize::from(column), "{width}: {used}");
+                assert!(used.chars().count() <= usize::from(width - 4).min(60), "{width}: {used}");
             }
         }
     }

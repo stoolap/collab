@@ -258,7 +258,7 @@ impl App {
                                     lines.push("Unfinished work may be lost.".into());
                                 }
                             }
-                            close_screen::draw(f, lines, frame.lit);
+                            close_screen::draw(f, lines, frame.lit, Some(close_screen::LOG_WIDTH));
                         } else {
                             f.render_widget(Paragraph::new(line).wrap(Wrap { trim: true }), f.area());
                         }

@@ -70,9 +70,10 @@ impl App {
         let tip = format!("{} · /help", self.wakes());
         let wrapped_tip = (tip.chars().count() > width).then(|| wrap(&tip, width.max(1)));
         let mut news = Vec::new();
-        let column = setup::brand_column(Rect::new(0, 0, width as u16, 1));
-        if column.width > 0 {
-            for entry in self.entries.iter().filter(|e| is_update(e)) {
+        for entry in self.entries.iter().filter(|e| is_update(e)) {
+            let preferred = Span::raw(entry.text.as_str()).width().min(usize::from(setup::BRAND_WIDTH)) as u16;
+            let column = setup::brand_column(Rect::new(0, 0, width as u16, 1), preferred);
+            if column.width > 0 {
                 news.push(Line::default());
                 news.extend(
                     wrap(&entry.text, column.width.into()).into_iter().map(|line| Line::styled(format!("{:pad$}{line}", "", pad = column.x.into()), dim)),

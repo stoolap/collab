@@ -22,10 +22,11 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
-use ratatui::layout::{Margin, Rect};
+use ratatui::buffer::Buffer;
+use ratatui::layout::{Alignment, Margin, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Paragraph, Wrap};
+use ratatui::widgets::{Paragraph, Widget, Wrap};
 use tern_sdk::{Input, Session, SurfaceOptions, ui};
 
 use super::signin;
@@ -352,7 +353,7 @@ fn load(p: Provider) -> Step {
     Fetch::start(p).map_or_else(|e| Step::Error(Retry::Models(p), format!("Could not start the model check: {e}")), |fetch| Step::Loading(p, fetch))
 }
 
-fn terminal_body(routes: &[Route], checking: bool, step: &Step, area: Rect) -> (Paragraph<'static>, Rect) {
+fn terminal_body(routes: &[Route], checking: bool, step: &Step, area: Rect) -> impl Widget {
     let roomy = area.height > 26;
     let mut lines = Vec::new();
     if roomy {
@@ -364,27 +365,31 @@ fn terminal_body(routes: &[Route], checking: bool, step: &Step, area: Rect) -> (
             if roomy {
                 lines.push(Line::default());
             }
+            // Keep the actions on one line when only one provider can start.
+            let mut keys =
+                Line::from(vec![Span::styled("(R) Recheck", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)), Span::raw("    Esc  Exit")])
+                    .centered();
+            let width = usize::from(brand_column(area, BRAND_WIDTH).width);
             if checking {
                 lines.push("Checking…".into());
             } else {
                 let mut choices = routes.iter().filter_map(Route::start).map(|(key, label, _)| Span::raw(format!("({key}) {label}")));
                 if let Some(first) = choices.next() {
                     if let Some(second) = choices.next() {
-                        if first.width() + 4 + second.width() <= usize::from(brand_column(area).width) {
+                        if first.width() + 4 + second.width() <= width {
                             lines.push(Line::from(vec![first, Span::raw("    "), second]).centered());
                         } else {
                             lines.extend([Line::from(first).centered(), Line::from(second).centered()]);
                         }
+                    } else if first.width() + 4 + keys.width() <= width {
+                        keys.spans.splice(..0, [first, Span::raw("    ")]);
                     } else {
                         lines.push(Line::from(first).centered());
                     }
                 }
             }
             // the default, what Enter does
-            lines.push(
-                Line::from(vec![Span::styled("(R) Recheck", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)), Span::raw("    Esc  Exit")])
-                    .centered(),
-            );
+            lines.push(keys);
             lines.push(Line::styled(BOTH, Style::default().add_modifier(Modifier::DIM)));
         }
         Step::SignIn(_) => {}
@@ -396,36 +401,92 @@ fn terminal_body(routes: &[Route], checking: bool, step: &Step, area: Rect) -> (
             Line::from("↑↓  Change model    Enter  Start    Esc  Back").centered(),
         ]),
     }
-    branded(lines, area)
+    branded(lines)
 }
 
-/// A stable text column under the centered brand.
+/// The largest text column under the centered brand.
 pub(super) const BRAND_WIDTH: u16 = 60;
 
-pub(super) fn brand_column(screen: Rect) -> Rect {
+pub(super) fn brand_column(screen: Rect, preferred: u16) -> Rect {
     let area = screen.inner(Margin::new(2, 0));
-    let width = area.width.min(BRAND_WIDTH);
+    let width = area.width.min(BRAND_WIDTH).min(preferred);
     Rect { x: area.x + (area.width - width) / 2, width, ..area }
 }
 
-pub(super) fn branded(lines: Vec<Line<'static>>, area: Rect) -> (Paragraph<'static>, Rect) {
-    branded_mark(lines, area, super::close_screen::Dissolve::ALL)
+pub(super) fn branded(lines: Vec<Line<'static>>) -> impl Widget {
+    branded_mark(lines, super::close_screen::Dissolve::ALL, None)
 }
 
-pub(super) fn branded_mark(lines: Vec<Line<'static>>, area: Rect, lit: u32) -> (Paragraph<'static>, Rect) {
-    let area = brand_column(area);
-    // Leave five rows for the name and version; the gap below them goes before the mark does.
-    let rows = Paragraph::new(lines.clone()).wrap(Wrap { trim: false }).line_count(area.width);
-    let mark = super::logo_mask(lit, area.height < 28);
-    let mut body = super::render::brand_mark(mark, usize::from(area.height).saturating_sub(rows + 5));
-    if body.len() + rows < usize::from(area.height) {
-        body.push(Line::default());
+pub(super) fn branded_mark(lines: Vec<Line<'static>>, lit: u32, stable_width: Option<u16>) -> impl Widget {
+    Brand { lines, lit, stable_width }
+}
+
+struct Brand {
+    lines: Vec<Line<'static>>,
+    lit: u32,
+    stable_width: Option<u16>,
+}
+
+impl Widget for Brand {
+    fn render(self, screen: Rect, buf: &mut Buffer) {
+        let centered = |line: &Line<'_>| line.alignment == Some(Alignment::Center);
+        let wide = brand_column(screen, BRAND_WIDTH);
+        if wide.width == 0 || wide.height == 0 {
+            return;
+        }
+        let preferred = self.stable_width.unwrap_or_else(|| {
+            let text = self.lines.iter().filter(|line| !centered(line)).map(Line::width).max().unwrap_or(0);
+            // A centered first line is the title, not a control.
+            let max = usize::from(wide.width);
+            let controls = self
+                .lines
+                .iter()
+                .skip(1)
+                .filter(|line| centered(line))
+                .map(|line| {
+                    let cells = line.width();
+                    if cells <= max {
+                        cells
+                    } else {
+                        super::render::wrap(&line.to_string(), max).iter().map(|row| Span::raw(row.trim()).width()).max().unwrap_or(max)
+                    }
+                })
+                .max()
+                .unwrap_or(text);
+            text.min(controls).clamp(1, usize::from(BRAND_WIDTH)) as u16
+        });
+        let text = brand_column(screen, preferred);
+        let mut sections = Vec::new();
+        let mut rows = 0;
+        let mut lines = self.lines.into_iter().peekable();
+        while let Some(first) = lines.next() {
+            let is_centered = centered(&first);
+            let area = if is_centered { wide } else { text };
+            let mut group = vec![first];
+            while let Some(line) = lines.next_if(|line| centered(line) == is_centered) {
+                group.push(line);
+            }
+            let paragraph = Paragraph::new(group).wrap(Wrap { trim: true });
+            let height = paragraph.line_count(area.width).min(usize::from(area.height)) as u16;
+            rows += usize::from(height);
+            sections.push((paragraph, Rect { height, ..area }));
+        }
+        let room = usize::from(wide.height).saturating_sub(rows + 5);
+        let mark = super::logo_mask(self.lit, wide.height < 28 || room < 14);
+        let brand = super::render::brand_mark(mark, room);
+        let gap = usize::from(rows + brand.len() < usize::from(wide.height));
+        let padding = usize::from(wide.height).saturating_sub(rows + brand.len() + gap) / 2;
+        let y = wide.y + padding as u16;
+        let mark_height = brand.len() as u16;
+        Paragraph::new(brand).alignment(Alignment::Center).render(Rect { y, height: mark_height.min(wide.height), ..wide }, buf);
+        let mut y = y.saturating_add(mark_height + gap as u16);
+        for (paragraph, mut area) in sections {
+            area.y = y;
+            area.height = area.height.min(wide.bottom().saturating_sub(y));
+            paragraph.render(area, buf);
+            y += area.height;
+        }
     }
-    body.iter_mut().for_each(|line| line.alignment = Some(ratatui::layout::Alignment::Center));
-    body.extend(lines);
-    let paragraph = Paragraph::new(body).wrap(Wrap { trim: false });
-    let pad = usize::from(area.height).saturating_sub(paragraph.line_count(area.width)) as u16 / 2;
-    (paragraph, Rect { y: area.y + pad, height: area.height - pad, ..area })
 }
 
 pub(super) fn run(session: Option<&mut Session<Msg>>) -> io::Result<Start> {
@@ -443,8 +504,7 @@ pub(super) fn run(session: Option<&mut Session<Msg>>) -> io::Result<Start> {
                 if let Step::SignIn(window) = step {
                     window.terminal(&[], f, |area, action| hits.borrow_mut().push((area, action)));
                 } else {
-                    let (body, area) = terminal_body(routes, checking, step, f.area());
-                    f.render_widget(body, area);
+                    f.render_widget(terminal_body(routes, checking, step, f.area()), f.area());
                 }
             })?;
             Ok(())
@@ -543,7 +603,7 @@ fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
                     Step::SignIn(window) => {
                         break 'step window
                             .tern_body(&[], |action| Msg::Setup(Action::SignIn(action)))
-                            .role("collab.setup.body")
+                            .role("collab.setup.signin")
                             .child(ui::button("Cancel").key("cancel").on_click(Msg::Setup(Action::SignIn(signin::Action::Cancel))));
                     }
                     Step::Routes => {
@@ -626,21 +686,20 @@ mod tests {
             let routes = [Route::Claude(claude), Route::Provider(Provider::Codex, openai)];
             let frame = terminal
                 .draw(|f| {
-                    let (body, area) = terminal_body(&routes, false, &Step::Routes, f.area());
-                    f.render_widget(body, area);
+                    f.render_widget(terminal_body(&routes, false, &Step::Routes, f.area()), f.area());
                 })
                 .unwrap();
             let rows: Vec<String> = frame.buffer.content.as_chunks::<80>().0.iter().map(|row| row.iter().map(|cell| cell.symbol()).collect()).collect();
             let version = concat!("v", env!("CARGO_PKG_VERSION"));
             let v = rows.iter().position(|row| row.trim() == version).unwrap();
             let keys = rows.iter().position(|row| row.contains("(R) Recheck    Esc  Exit")).unwrap();
-            assert!(frame.buffer.content[..80 * v].iter().any(|cell| matches!(cell.fg, Color::Rgb(..))));
+            assert!(frame.buffer.content[..80 * v].iter().any(|cell| matches!(cell.fg, Color::Rgb(..))), "{rows:#?}");
             assert!(rows[v + 1..keys].iter().any(|row| row.contains(installed)));
             assert!(rows[v + 1..keys].iter().any(|row| row.contains(ready)));
             // both routes alike and in alphabetical order, neither first by choice
             let named = |name: &str| rows.iter().position(|row| row.contains(&format!("{name}: "))).unwrap();
             assert!(named("Claude Code") < named("OpenAI"));
-            assert!(rows[v + 1..keys].iter().any(|row| row.contains("(O) Start with OpenAI")));
+            assert!(rows[v + 1..=keys].iter().any(|row| row.contains("(O) Start with OpenAI")));
             let claude = rows[v + 1..keys].iter().any(|row| row.contains("(C) Start with Claude Code    (O) Start with OpenAI"));
             assert_eq!(claude, matches!(routes[0], Route::Claude(ClaudeStatus::Ready)), "{rows:#?}");
             // no route is the default: only Recheck, what Enter does, stands out
@@ -648,10 +707,11 @@ mod tests {
             assert_eq!(cyan, "(R) Recheck");
             assert_eq!(rows[v].find(version), Some((80 - version.len()) / 2));
             let first = rows.iter().position(|row| !row.trim().is_empty()).unwrap();
-            // the other platform can follow: said in one short line under the keys
+            // the other platform can follow: the note can wrap under the keys
             assert!(BOTH.chars().count() <= 56);
-            assert_eq!(rows[keys + 1].trim(), BOTH, "{rows:#?}");
-            assert!(first.abs_diff(22 - keys) <= 1, "{rows:#?}");
+            let last = rows.iter().rposition(|row| !row.trim().is_empty()).unwrap();
+            assert_eq!(rows[keys + 1..=last].iter().map(|row| row.trim()).collect::<Vec<_>>().join(" "), BOTH, "{rows:#?}");
+            assert!(first.abs_diff(23 - last) <= 1, "{rows:#?}");
         }
     }
 
