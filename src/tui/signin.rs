@@ -43,6 +43,7 @@ const TUNNEL: &str = "With no paste: before you open the link, connect with";
 const API_PROMPT: &str = "Enter an OpenAI API key. The OpenAI API bills usage separately.";
 const API_INPUT: &str = "Enter or paste an API key";
 const API_MASK: &str = "••••••••";
+const API_TOO_LONG: &str = "The API key is too long. Paste a shorter key or edit the field.";
 const API_RECORDING: &str = "This session records input. Open a session without TSP recording to enter an API key.";
 
 #[derive(Clone, Copy, Debug)]
@@ -241,7 +242,7 @@ impl Window {
                 None
             } else {
                 self.input.clear();
-                Some("The OpenAI API key is too long.".into())
+                Some(API_TOO_LONG.into())
             };
             self.revision += 1;
             return;
@@ -273,13 +274,24 @@ impl Window {
             KeyCode::Enter => Some(Action::Submit),
             KeyCode::Backspace => {
                 if self.input.pop().is_some() {
+                    if self.api_key && self.failure.as_deref() == Some(API_TOO_LONG) {
+                        self.failure = None;
+                    }
                     self.revision += 1;
                 }
                 None
             }
-            KeyCode::Char(c) if (self.address.is_some() || self.api_key) && !self.submitted && self.input.len() < MAX_ADDRESS && typed(key.modifiers) => {
-                self.input.push(c);
-                self.revision += 1;
+            KeyCode::Char(c) if (self.address.is_some() || self.api_key) && !self.submitted && typed(key.modifiers) => {
+                if self.input.len() + c.len_utf8() <= MAX_ADDRESS {
+                    if self.api_key && self.input.is_empty() && self.failure.as_deref() == Some(API_TOO_LONG) {
+                        self.failure = None;
+                    }
+                    self.input.push(c);
+                    self.revision += 1;
+                } else if self.api_key && self.failure.as_deref() != Some(API_TOO_LONG) {
+                    self.failure = Some(API_TOO_LONG.into());
+                    self.revision += 1;
+                }
                 None
             }
             _ => None,
@@ -310,7 +322,7 @@ impl Window {
                 }
             }
             Action::Copy => return self.address.as_ref().map(|(url, _)| url.as_str()),
-            Action::Submit if self.api_key && !self.submitted && !self.input.is_empty() => {
+            Action::Submit if self.api_key && self.can_save_key() => {
                 self.failure = self.check_key().err();
                 self.revision += 1;
             }
@@ -371,17 +383,26 @@ impl Window {
         Ok(())
     }
 
-    /// The pasted address as the field shows it: a return address's start
+    fn can_save_key(&self) -> bool {
+        !self.input.is_empty() && !self.submitted && self.failure.as_deref() != Some(API_TOO_LONG)
+    }
+
+    /// The input as the field shows it: a return address's start
     /// (http://127.0.0.1:port/auth/callback?), then • for the code and
     /// state, which are never shown; any other text is all •, as it can be
-    /// a code alone. With the length inside any paste
-    /// wrappers, so a cut paste shows. None while it is empty.
+    /// a code alone. An API key never shows a prefix. Count the characters
+    /// inside paste wrappers. None while the field is empty.
     fn shown(&self) -> Option<(String, String)> {
         if self.input.is_empty() {
             return None;
         }
-        let preview = PastedAddress::callback_start(&self.input).map_or_else(|| "••••••••".into(), |a| a.summary("?••••••••"));
-        Some((preview, format!("{} characters", unwrapped(&self.input).chars().count())))
+        let preview = if self.api_key {
+            API_MASK.into()
+        } else {
+            PastedAddress::callback_start(&self.input).map_or_else(|| API_MASK.into(), |a| a.summary("?••••••••"))
+        };
+        let limit = if self.api_key && self.input.len() == MAX_ADDRESS { " · limit reached" } else { "" };
+        Some((preview, format!("{} characters{limit}", unwrapped(&self.input).chars().count())))
     }
 
     /// Who waits for the sign-in and why, then what the button does: the
@@ -446,13 +467,15 @@ impl Window {
         // the link is not shown: its state is this attempt's; Open and Copy take it
         if self.api_key {
             let mut field = ui::input().key("field").readonly(true).mono(true).placeholder(API_INPUT);
-            if !self.input.is_empty() || self.submitted {
+            if let Some((shown, count)) = self.shown() {
+                field = field.text(shown).suffix(count);
+            } else if self.submitted {
                 field = field.text(API_MASK);
             }
             body = body
                 .child(ui::text(API_PROMPT).key("why"))
                 .child(field)
-                .child(ui::button("Save API key").key("submit").disabled(self.input.is_empty() || self.submitted).on_click(msg(Action::Submit)));
+                .child(ui::button("Save API key").key("submit").disabled(!self.can_save_key()).on_click(msg(Action::Submit)));
             if self.submitted {
                 body = body.child(ui::text("Checking the API key…").key("verdict"));
             }
@@ -559,14 +582,27 @@ impl Window {
             y += h;
         };
         let link = Style::default().fg(Color::Cyan);
+        let field = |placeholder: &str, submitted| {
+            let bar = Style::default().bg(Color::DarkGray);
+            let (text, count, style) = match self.shown() {
+                Some((shown, count)) => (shown, count, bar.fg(Color::White)),
+                None if submitted => (API_MASK.into(), String::new(), bar.fg(Color::White)),
+                None => (placeholder.into(), String::new(), bar.fg(Color::Gray).add_modifier(ratatui::style::Modifier::ITALIC)),
+            };
+            if self.api_key {
+                return Line::from(vec![Span::styled(text, style), Span::raw(format!("  {count}"))]);
+            }
+            let width = (inner.width as usize).saturating_sub(count.chars().count() + 3).max(20);
+            Line::from(vec![Span::styled(format!(" {text:<width$}"), style), Span::raw(format!("  {count}"))])
+        };
         row(Line::styled(" Cancel [Esc] ", link), Some(Action::Cancel));
         row(Line::raw(""), None);
         if self.api_key {
             row(Line::raw(API_PROMPT), None);
-            row(Line::styled(if self.input.is_empty() && !self.submitted { API_INPUT } else { API_MASK }, Style::default().bg(Color::DarkGray)), None);
+            row(field(API_INPUT, self.submitted), None);
             if self.submitted {
                 row(Line::raw("Checking the API key…"), None);
-            } else if !self.input.is_empty() {
+            } else if self.can_save_key() {
                 row(Line::styled(" Save API key [Enter] ", link), Some(Action::Submit));
             }
             if let Some(failure) = &self.failure {
@@ -582,14 +618,7 @@ impl Window {
             }
             row(Line::raw(""), None);
             row(Line::raw(second), None);
-            // the field: a bar the width of the window, less its count
-            let bar = Style::default().bg(Color::DarkGray);
-            let (text, count, style) = match self.shown() {
-                Some((shown, count)) => (shown, count, bar.fg(Color::White)),
-                None => ("Paste return address".into(), String::new(), bar.fg(Color::Gray).add_modifier(ratatui::style::Modifier::ITALIC)),
-            };
-            let width = (inner.width as usize).saturating_sub(count.chars().count() + 3).max(20);
-            row(Line::from(vec![Span::styled(format!(" {text:<width$}"), style), Span::raw(format!("  {count}"))]), None);
+            row(field("Paste return address", false), None);
             if !self.input.is_empty() && !self.submitted {
                 row(Line::styled(" Submit return address [Enter] ", link), Some(Action::Submit));
             }

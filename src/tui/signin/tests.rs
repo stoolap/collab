@@ -54,16 +54,22 @@ fn the_api_key_stays_in_the_sign_in_window_and_a_refusal_keeps_it_open() {
     let window = &mut app.sign_in.as_mut().unwrap().window;
     window.opens_here = true;
     app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
-    let secret = "sk-test-1045-hidden";
-    app.handle(Ev::Paste(secret.into()));
+    assert!(!tern(&app).contains(" characters"));
+    // Even key input that resembles a callback must show no prefix.
+    let secret = "http://127.0.0.1:1455/auth/callback?code=HIDDEN";
+    let wrapped = format!("\x1b[200~\"{secret}\"\x1b[201~");
+    app.handle(Ev::Paste(wrapped.clone()));
     let view = tern(&app);
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
     let frame = crate::tui::buffer_text(term.backend().buffer(), false);
     assert!(view.contains(API_MASK) && frame.contains(API_MASK));
-    assert!(!view.contains(secret) && !frame.contains(secret));
-    assert_eq!(app.sign_in.as_ref().unwrap().window.input, secret);
-    assert!(app.entries.iter().all(|e| !e.text.contains(secret)));
+    let count = format!("{} characters", secret.chars().count());
+    assert!(view.contains(&count) && frame.contains(&count));
+    assert!(!view.contains("127.0.0.1") && !frame.contains("127.0.0.1"));
+    assert!(!view.contains("HIDDEN") && !frame.contains("HIDDEN"));
+    assert_eq!(app.sign_in.as_ref().unwrap().window.input, wrapped);
+    assert!(app.entries.iter().all(|e| !e.text.contains("HIDDEN") && !e.detail.contains("HIDDEN")));
     let (_, send, _) = attach(&mut app);
     send.send(Event::End(Err("OpenAI did not accept the API key (HTTP 401).".into()))).unwrap();
     app.poll_sign_in();
@@ -73,6 +79,39 @@ fn the_api_key_stays_in_the_sign_in_window_and_a_refusal_keeps_it_open() {
     app.key(KeyEvent::from(KeyCode::Esc));
     assert!(app.sign_in.is_none());
     assert_eq!(app.input.text(), "keep the draft");
+}
+
+#[test]
+fn the_api_key_reports_the_limit_and_does_not_submit_truncated_input() {
+    let mut window = Window::new(Provider::Codex);
+    window.opens_here = true;
+    window.act(Action::ApiKey);
+    window.paste("x".repeat(MAX_ADDRESS - 2));
+    window.key(KeyEvent::from(KeyCode::Char('é')));
+    let count = format!("{} characters · limit reached", MAX_ADDRESS - 1);
+    assert_eq!(window.shown().unwrap(), (API_MASK.into(), count.clone()));
+    assert!(window.can_save_key());
+
+    window.key(KeyEvent::from(KeyCode::Char('x')));
+    assert_eq!(window.input.len(), MAX_ADDRESS);
+    assert_eq!(window.failure.as_deref(), Some(API_TOO_LONG));
+    assert!(!window.can_save_key());
+    window.act(Action::Submit);
+    assert!(window.worker.is_none());
+    let tree = window.tern(&[], |_| ()).to_json().to_string();
+    assert!(tree.contains(&count) && tree.contains(API_TOO_LONG));
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+    term.draw(|frame| window.terminal(&[], frame, |_, _| {})).unwrap();
+    let frame = crate::tui::buffer_text(term.backend().buffer(), false);
+    assert!(frame.contains(&count) && frame.contains(API_TOO_LONG) && !frame.contains("Save API key"));
+
+    window.key(KeyEvent::from(KeyCode::Backspace));
+    assert!(window.can_save_key());
+    window.paste("x".repeat(MAX_ADDRESS + 1));
+    assert_eq!(window.failure.as_deref(), Some(API_TOO_LONG));
+    assert!(window.shown().is_none() && !window.can_save_key());
+    window.key(KeyEvent::from(KeyCode::Char('x')));
+    assert!(window.can_save_key());
 }
 
 #[test]

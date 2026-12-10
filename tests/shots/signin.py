@@ -209,8 +209,10 @@ def clipboard_flow(root, out, command, server, terminal, no_url_quotes):
                     ctl("click", "431", "433")
                 shown("Save API key" if not terminal else "Enter or paste an API key")
                 fake = "sk-test-1045-never-show"
-                paste(fake, "••••••••")
-                capture("openai-key-masked", "••••••••", (fake,))
+                count = f"{len(fake)} characters"
+                paste(fake, count)
+                shown("••••••••")
+                capture("openai-key-masked", count, (fake,))
                 assert not server.exchanges, "The shot must not submit a key"
                 return
             key("Return")
