@@ -38,7 +38,7 @@ pub(super) fn spent(a: &Agent) -> String {
 /// An API key's limits as a response's head said them: "tokens 963k of
 /// 1M left · resets in 2s · requests 4,999 of 5,000 left". A reset under
 /// half a second is left out.
-pub(super) fn api_limit_words(limits: &harness::openai::responses::ApiLimits) -> String {
+pub(super) fn api_limit_words(limits: &harness::sign_in::ApiLimits) -> String {
     use std::fmt::Write as _;
     let mut words = String::new();
     let tokens = [("tokens", limits.tokens), ("project tokens", limits.project_tokens)].map(|(name, l)| (name, l, short_count as fn(u64) -> String));
@@ -62,7 +62,7 @@ pub(super) fn api_limit_words(limits: &harness::openai::responses::ApiLimits) ->
 }
 
 /// Fewer than a tenth of the key's tokens are left.
-pub(super) fn api_tokens_low(limits: &harness::openai::responses::ApiLimits) -> bool {
+pub(super) fn api_tokens_low(limits: &harness::sign_in::ApiLimits) -> bool {
     matches!((limits.tokens.remaining, limits.tokens.limit), (Some(left), Some(limit)) if left.saturating_mul(10) < limit)
 }
 
@@ -101,7 +101,7 @@ pub(super) fn spend_context(a: &Agent) -> String {
     }
 }
 
-pub(super) fn api_estimate(estimate: harness::openai::pricing::Estimate) -> String {
+pub(super) fn api_estimate(estimate: harness::sign_in::Estimate) -> String {
     if estimate.requests == 0 {
         return "no recorded requests".into();
     } else if estimate.unpriced == estimate.requests {
@@ -133,7 +133,7 @@ pub(super) fn requests(a: &Agent) -> Option<String> {
 }
 
 /// How an OpenAI member's usage limit's name starts.
-pub(super) const OPENAI_LIMIT: &str = crate::harness::openai::responses::LIMIT;
+pub(super) const OPENAI_LIMIT: &str = crate::harness::sign_in::Provider::Codex.limit_prefix();
 
 /// How a limit the codex program read starts.
 const CODEX_LIMIT: &str = "codex_";

@@ -449,14 +449,16 @@ impl App {
         let Some(tx) = self.tx.clone() else { return };
         self.codex_read = Some(Instant::now());
         let codex = self.codex.clone();
-        let _ = thread::Builder::new().name("codex-limits".into()).spawn(move || match harness::openai::limits::read_limits(&codex, Duration::from_secs(20)) {
-            Ok(limits) => {
-                let _ = tx.send(Ev::CodexLimits(limits));
-            }
-            Err(e) => {
-                crate::log!("collab: reading codex's rate limits: {e}");
-                if e.kind() == io::ErrorKind::NotFound {
-                    let _ = tx.send(Ev::CodexMissing);
+        let _ = thread::Builder::new().name("codex-limits".into()).spawn(move || {
+            match harness::sign_in::Provider::Codex.read_limits(&codex, Duration::from_secs(20)) {
+                Ok(limits) => {
+                    let _ = tx.send(Ev::CodexLimits(limits));
+                }
+                Err(e) => {
+                    crate::log!("collab: reading codex's rate limits: {e}");
+                    if e.kind() == io::ErrorKind::NotFound {
+                        let _ = tx.send(Ev::CodexMissing);
+                    }
                 }
             }
         });
@@ -481,7 +483,7 @@ impl App {
             // failed line with Retry, and nothing sent until then
             Err(e)
                 if let Some(i) = i
-                    && e.contains(harness::openai::USAGE_LIMIT) =>
+                    && harness::sign_in::Provider::usage_limited(&e) =>
             {
                 self.agents[i].limited = true;
                 self.retries.remove(name);

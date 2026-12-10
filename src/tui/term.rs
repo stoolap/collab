@@ -393,10 +393,11 @@ impl App {
                 }
                 // the plan's usage page, whole on its own line: the cut
                 // reason above hides it
-                if e.detail.contains(crate::harness::openai::MANAGE_USAGE) {
+                if let Some((label, url)) = crate::harness::sign_in::Provider::ALL.into_iter().map(|p| p.manage_usage()).find(|(_, url)| e.detail.contains(url))
+                {
                     let mut usage = vec![pad()];
-                    usage.push(Span::styled(format!("{}: ", crate::harness::openai::MANAGE_USAGE_LABEL), dim));
-                    usage.push(Span::styled(crate::harness::openai::MANAGE_USAGE, Style::default().fg(Color::Cyan)));
+                    usage.push(Span::styled(format!("{label}: "), dim));
+                    usage.push(Span::styled(url, Style::default().fg(Color::Cyan)));
                     lines.push(Line::from(usage));
                 }
             }

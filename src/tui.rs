@@ -153,7 +153,7 @@ enum Ev {
     /// Code's json result, or why there is none.
     Btw(String, String, Result<harness::SideAnswer, String>),
     /// The plan's limits, read of the codex program for /spend
-    /// (`openai::limits::read_limits`).
+    /// (`Provider::read_limits`).
     CodexLimits(Vec<agents::Limit>),
     CodexMissing,
     /// The person's `$ command` ended: its card's id in `tools`, whether it
@@ -597,7 +597,7 @@ struct App {
     spend_list_top: std::cell::Cell<u16>,
     /// Spend's OpenAI API limits line and the limits it says: made again
     /// only when a response says new ones, not each frame.
-    api_limits_line: std::cell::RefCell<Option<(harness::openai::responses::ApiLimits, String)>>,
+    api_limits_line: std::cell::RefCell<Option<(harness::sign_in::ApiLimits, String)>>,
     /// The member picked in tern's Members window, by name (none: the
     /// first): its model and effort are the window's to switch.
     crew: Option<String>,

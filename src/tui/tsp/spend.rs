@@ -162,7 +162,8 @@ impl App {
         }
         rows.push(list.into());
         if self.spend_plan_active(&members) {
-            rows.push(ui::text(ui::span(crate::harness::openai::MANAGE_USAGE_LABEL).href(crate::harness::openai::MANAGE_USAGE)).key("manage-usage").into());
+            let (label, url) = crate::harness::sign_in::Provider::Codex.manage_usage();
+            rows.push(ui::text(ui::span(label).href(url)).key("manage-usage").into());
         }
         rows
     }

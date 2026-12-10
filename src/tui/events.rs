@@ -694,7 +694,7 @@ impl App {
                     let mut text = format!("@{name}'s turn failed: {error}");
                     // the ChatGPT plan's usage limit: no request until the
                     // person chooses Retry, as OpenAI's errors page asks
-                    self.agents[i].limited = error.contains(harness::openai::USAGE_LIMIT);
+                    self.agents[i].limited = harness::sign_in::Provider::usage_limited(&error);
                     if self.agents[i].limited {
                         // a timer from a failure before is spent: only the
                         // person's Retry ends the hold

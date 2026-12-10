@@ -478,7 +478,8 @@ impl App {
                         }
                     }
                     if self.spend_plan_active(&members) {
-                        let link = format!("{}: {}", harness::openai::MANAGE_USAGE_LABEL, harness::openai::MANAGE_USAGE);
+                        let (label, url) = harness::sign_in::Provider::Codex.manage_usage();
+                        let link = format!("{label}: {url}");
                         if link.len() <= w {
                             lines.push(Line::raw(link));
                             spend_hits.push(None);

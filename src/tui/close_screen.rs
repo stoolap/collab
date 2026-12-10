@@ -128,7 +128,7 @@ impl Progress {
 pub(super) struct State {
     pub(super) confirming: bool,
     pub(super) confirmed: bool,
-    pub(super) openai_before: harness::openai::pricing::Estimate,
+    pub(super) openai_before: harness::sign_in::Estimate,
     pub(super) claude_api: f64,
     pub(super) steps: [Option<Outcome>; 4],
 }
@@ -386,7 +386,7 @@ mod tests {
 
     #[test]
     fn close_usage_only_shows_the_current_routes_and_api_costs_this_run() {
-        use harness::openai::pricing::{Estimate, Total};
+        use harness::sign_in::{Estimate, Total};
 
         let mut app = App::offline(&["alice", "bob"]);
         app.agents[1].harness = harness::Kind::OpenAi;
