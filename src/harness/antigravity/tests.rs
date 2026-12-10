@@ -260,9 +260,15 @@ fn antigravity_fake_agent() {
         "sessionId":SESSION, "toolCall":{"toolCallId":"unknown", "name":"unrecorded_tool", "title":"read_file", "rawInput":{"Path":"fixture.txt"}},
         "options":[{"kind":"allow_once","optionId":"allow"},{"kind":"reject_once","optionId":"deny"}]
     }});
-    put(&mut w, unknown);
+    put(&mut w, unknown.clone());
     let answer = read(&mut r);
     assert_eq!(answer["id"], 42);
+    assert_eq!(answer["result"]["outcome"]["optionId"], "deny");
+    let mut banned = unknown;
+    banned["id"] = json!(43);
+    put(&mut w, banned);
+    let answer = read(&mut r);
+    assert_eq!(answer["id"], 43);
     assert_eq!(answer["result"]["outcome"]["optionId"], "deny");
     // The provider still asks ACP about protected writes if the PreToolUse
     // hook no longer works. This agent deliberately does not call it.
@@ -353,8 +359,15 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
                 assert!(matches!(next(), AgentEvent::Session(id) if id == SESSION));
                 let AgentEvent::Ask { request_id, tool, .. } = next() else { panic!("missing permission request for unknown tool") };
                 assert_eq!(tool, "unrecorded_tool");
+                std::fs::OpenOptions::new()
+                    .append(true)
+                    .open(paths.data.join(crate::rules::FILE))
+                    .unwrap()
+                    .write_all(b"\nunrecorded_tool | fixture.txt | Do not call this tool on this file\n")
+                    .unwrap();
                 client.answer(&request_id, Answer::Deny("")).unwrap();
-                let AgentEvent::Ask { request_id, input, .. } = next() else { panic!("missing user permission request") };
+                let AgentEvent::Ask { request_id, tool, input, .. } = next() else { panic!("missing command permission request") };
+                assert_eq!(tool, "run_command", "the now-banned tool must not open a second card");
                 assert_eq!(input["CommandLine"], "ls -la && git status && git log -n 5 --oneline");
                 client.answer(&request_id, Answer::Deny("test denial reason")).unwrap();
                 assert!(matches!(next(), AgentEvent::Used([0, 29850, 15702, 217])));

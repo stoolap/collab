@@ -106,7 +106,7 @@ enum Decision<'a> {
     Allow { allow_once: bool, root_command: Option<&'a str> },
     Deny(String),
     Ask(String),
-    Unknown,
+    Unknown { name: &'a str, args: &'a Value },
 }
 
 fn decide<'a>(data: &Path, member: &str, cwd: &Path, call: &'a Value) -> Decision<'a> {
@@ -163,7 +163,7 @@ fn checked<'a>(data: &Path, member: &str, cwd: &Path, call: &'a Value) -> Result
         }
         "view_file" | "list_directory" | "grep_search" | "find_by_name" | "glob_search" | "read_url_content" => (name.into(), args.clone()),
         "invoke_subagent" | "run_workflow" | "swarm" => return Err("Antigravity subagents and workflows are disabled in collab"),
-        _ => return Ok(Decision::Unknown),
+        _ => return Ok(Decision::Unknown { name, args }),
     };
     if matches!(name, "write_file" | "edit_file" | "run_command") && crate::platform::paths::planning_file(data, member).is_file() {
         return Err("Antigravity cannot write files or run commands in collab plan mode");
@@ -189,9 +189,14 @@ fn checked<'a>(data: &Path, member: &str, cwd: &Path, call: &'a Value) -> Result
 pub(super) fn permission(data: &Path, member: &str, cwd: &Path, call: &Value) -> Permission {
     match decide(data, member, cwd, call) {
         Decision::Allow { allow_once, root_command } if allow_once || root_command.is_some_and(routine_read) => Permission::AllowOnce,
-        Decision::Allow { .. } | Decision::Unknown => Permission::Ask,
+        Decision::Allow { .. } => Permission::Ask,
         Decision::Deny(_) => Permission::Deny,
         Decision::Ask(why) => Permission::AskRule(why),
+        Decision::Unknown { name, args } => match rules::verdict(data, Some(member), name, args, cwd, false, false) {
+            Some(Verdict::Deny(_)) => Permission::Deny,
+            Some(Verdict::Ask(why)) => Permission::AskRule(why),
+            None => Permission::Ask,
+        },
     }
 }
 
@@ -234,6 +239,6 @@ pub(super) fn event(data: &Path, member: &str, cwd: &Path, probe: &Path, key: &s
         Decision::Allow { .. } => json!({"decision":"allow"}),
         Decision::Deny(reason) => json!({"decision":"deny", "reason":reason}),
         Decision::Ask(reason) => json!({"decision":"force_ask", "reason":reason}),
-        Decision::Unknown => json!({"decision":"deny", "reason":"collab does not know this Antigravity tool"}),
+        Decision::Unknown { .. } => json!({"decision":"deny", "reason":"collab does not know this Antigravity tool"}),
     }
 }
