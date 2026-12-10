@@ -118,7 +118,7 @@ impl App {
             if e.ask.as_ref().is_some_and(|a| a.group_commands) {
                 ask = ask
                     .prop("ask", serde_json::json!({ "text": AGY_COMMAND_WARNING, "allow": "Allow once", "deny": "Deny", "always": AGY_COMMAND_ANSWERS[1].0 }))
-                    .prop("note", format!("{more}Ctrl+Y allow once · Ctrl+A save approval · Ctrl+N deny"));
+                    .prop("note", format!("{more}Ctrl+A saves approval"));
             } else if self.answers().len() == RULE_ANSWERS.len() {
                 ask = ask
                     .prop("ask", serde_json::json!({ "allow": "Allow once", "deny": "Deny", "always": false }))

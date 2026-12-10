@@ -432,7 +432,7 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
                     .unwrap();
                 client.answer(&request_id, Answer::Deny("")).unwrap();
                 if case != "kept-commands" {
-                    let AgentEvent::GroupCommandAsk { request_id, tool, input } = next() else { panic!("expected command card, not a second unknown-tool card") };
+                    let AgentEvent::GroupCommandAsk { request_id, tool, input } = next() else { panic!("expected command card after the unknown-tool denial") };
                     assert_eq!(tool, "run_command");
                     assert_eq!(input["CommandLine"], "ls -la && git status && git log -n 5 --oneline");
                     if case == "opt-in" {
