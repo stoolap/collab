@@ -2,7 +2,7 @@
 settle 1
 click 1152 664
 shot close-confirm
-click 630 455
+click 630 489
 # Rust uses the monotonic clock, not Tern's simulated scenario clock.
 split down
 run "sleep 0.27" done

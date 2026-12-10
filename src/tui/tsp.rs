@@ -135,7 +135,7 @@ pub(super) fn logo_blob(session: &mut Session<Msg>) -> Option<String> {
 
 pub(super) fn brand(mut body: ui::Col<Msg>, logo: Option<&String>) -> ui::Col<Msg> {
     if let Some(blob) = logo {
-        body = body.child(ui::image().blob(blob.clone()).w(72.0).h(68.0).alt("collab").key("logo").role("collab.logo"));
+        body = body.child(ui::image().blob(blob.clone()).w(108.0).h(102.0).alt("collab").key("logo").role("collab.logo"));
     }
     body.child(ui::text("collab").key("word").role("collab.word"))
         .child(ui::text(concat!("v", env!("CARGO_PKG_VERSION"))).key("version").role("collab.version"))
