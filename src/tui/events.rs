@@ -735,6 +735,13 @@ impl App {
                 let a = &mut self.agents[i];
                 (a.doing, a.doing_since) = if on { (Some(agents::COMPACTING.into()), Some(Instant::now())) } else { (None, None) };
             }
+            // a compaction's resend stays "compacting"
+            AgentEvent::Resending(on) => {
+                let a = &mut self.agents[i];
+                if a.doing_since.is_none() || a.doing.as_deref() == Some(agents::RESENDING) {
+                    (a.doing, a.doing_since) = if on { (Some(agents::RESENDING.into()), Some(Instant::now())) } else { (None, None) };
+                }
+            }
             AgentEvent::Compacted { auto, before, after } => {
                 // codex says no more of one than that it happened: asked,
                 // when collab asked this member for one

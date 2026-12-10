@@ -220,6 +220,9 @@ pub enum AgentEvent {
     /// A compaction began (true) or ended (false), as an OpenAI member
     /// says it: each start has its end, whatever came of it.
     Compacting(bool),
+    /// An OpenAI member's request is sent again after its stream said
+    /// nothing (true); the resend's first output or end (false).
+    Resending(bool),
     /// Its context was compacted: on its own when full (or asked), and the
     /// tokens it held before and after (0 when not given).
     Compacted {
@@ -1246,6 +1249,10 @@ pub fn kept_renamed(paths: &Paths, name: &str) -> Option<String> {
 /// What a member does while its context is compacted: its card, and the
 /// others' `read`.
 pub const COMPACTING: &str = "compacting";
+
+/// What an OpenAI member does while a request goes again after its stream
+/// said nothing.
+pub const RESENDING: &str = "no reply · sent again";
 
 /// What a new member is told with its first message: the group was here
 /// before it, so it learns what the group knows before it decides (carol

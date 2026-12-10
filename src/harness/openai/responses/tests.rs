@@ -63,7 +63,7 @@ fn collect(url: &str, stop: &AtomicBool, idle: Duration) -> (Result<Usage, Error
             Event::SummaryPart => "part".into(),
             Event::Item(i) => format!("item {}", i.get()),
             Event::Limits(l) => format!("limits {l:?}"),
-            Event::Status(_) | Event::Code(_) | Event::ApiLimits(_) | Event::ApiFailure(_) | Event::ApiAttempt(_) => return,
+            Event::Status(_) | Event::Code(_) | Event::ApiLimits(_) | Event::ApiFailure(_) | Event::ApiAttempt(_) | Event::Resending(_) => return,
         })
     });
     (r, got)

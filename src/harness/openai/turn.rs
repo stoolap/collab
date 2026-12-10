@@ -539,6 +539,7 @@ impl Member<'_> {
                     }
                     emit(AgentEvent::ApiAttempt(attempt));
                 }
+                Event::Resending(on) => emit(AgentEvent::Resending(on)),
                 Event::Text(d) if planning => {
                     // whole lines only: a tag line shows nothing once whole
                     said.push_str(d);

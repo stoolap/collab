@@ -20,6 +20,19 @@ use super::*;
 /// How long the stream may say nothing before the turn fails.
 const IDLE: Duration = Duration::from_secs(300);
 
+#[cfg(test)]
+thread_local! {
+    /// A test's own IDLE, so a silent stream ends in its time.
+    pub(super) static IDLE_FOR: std::cell::Cell<Duration> = const { std::cell::Cell::new(IDLE) };
+}
+
+fn idle() -> Duration {
+    #[cfg(test)]
+    return IDLE_FOR.get();
+    #[cfg(not(test))]
+    IDLE
+}
+
 /// The waits before a request is sent again after the service said it
 /// cannot serve the plan now (503): few and short, as its errors page asks.
 pub(super) const BUSY: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)];
@@ -68,6 +81,9 @@ impl ApiRetry<'_> {
 /// `tried` gets the tries and the last one's status and error code.
 /// `held` is asked before each try: true, the plan's usage limit holds
 /// the session, and nothing more is sent.
+/// A stream that says nothing for IDLE before its first output is sent
+/// again once, with `Event::Resending` around the resend; one with output
+/// is not, so no tool runs twice.
 #[cfg(all(test, unix))]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn send(
@@ -101,6 +117,8 @@ pub(super) fn send_on(
     let waits: &[Duration] = if retry { &BUSY } else { &[] };
     let (mut renewed, mut busy) = (!retry, waits.iter());
     let (mut api_token, mut api_retries, mut api_waited) = (None, 0, Duration::ZERO);
+    // sent again after a silent stream; and whether the screen says so now
+    let (mut idled, mut resending) = (false, false);
     loop {
         if stop.load(Ordering::Relaxed) {
             return Err(Error::Stopped);
@@ -135,7 +153,12 @@ pub(super) fn send_on(
         if api.is_some() {
             on(Event::ApiAttempt(ApiAttempt::Begin));
         }
-        let got = responses::stream(route, url, headers, body, stop, IDLE, |e| match e {
+        if idled && !resending {
+            resending = true;
+            on(Event::Resending(true));
+        }
+        let mut heard = false;
+        let got = responses::stream(route, url, headers, body, stop, idle(), |e| match e {
             Event::Status(s) => tried.status = Some(s),
             Event::Code(c) => tried.code = Some(c.to_owned()),
             Event::Limits(l) => tried.limits = l,
@@ -149,8 +172,21 @@ pub(super) fn send_on(
                 f.try_no = tried.tries;
                 tried.api_failures.push(*f);
             }
-            e => on(e),
+            e => {
+                if matches!(e, Event::Text(_) | Event::Summary(_) | Event::Item(_)) {
+                    heard = true;
+                    if resending {
+                        resending = false;
+                        on(Event::Resending(false));
+                    }
+                }
+                on(e)
+            }
         });
+        if resending {
+            resending = false;
+            on(Event::Resending(false));
+        }
         super::super::mark_low(url, tried.code.as_deref());
         if !tried.limits.is_empty() {
             super::super::mark_used(url, login.sign_in(), &tried.limits);
@@ -223,6 +259,15 @@ pub(super) fn send_on(
                     pause(*wait, stop)?;
                     continue;
                 }
+            }
+            // nothing came: nothing of it is kept nor run, and the same
+            // bytes go once more
+            Err(Error::Idle) if retry && !heard && !idled => {
+                idled = true;
+                if let Some(f) = tried.api_failures.last_mut().filter(|f| f.try_no == tried.tries) {
+                    f.retried = true;
+                }
+                continue;
             }
             _ => {}
         }

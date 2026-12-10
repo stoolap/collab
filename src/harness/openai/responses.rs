@@ -53,6 +53,9 @@ pub enum Event<'a> {
     ApiFailure(Box<ApiFailure>),
     /// A boundary from the caller's retry loop, not a service event.
     ApiAttempt(crate::runtime::agents::ApiAttempt),
+    /// From the caller's retry loop: a request sent again after its stream
+    /// said nothing (true), and that resend's first output or end (false).
+    Resending(bool),
 }
 
 /// What the service said of a failed API response: the local log keeps it.

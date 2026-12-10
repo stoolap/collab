@@ -13,6 +13,9 @@ use std::time::Instant;
 /// `answers`, an SSE body, or holds the stream open 10 s for `None`; the
 /// requests' bodies are kept, each with its headers under "_head",
 /// their names in lower case.
+/// An answer's prefix: its stream says the rest, then nothing, held open.
+const HOLD: &str = "HOLD ";
+
 pub(in super::super) fn server(answers: Vec<Option<String>>) -> (String, Arc<Mutex<Vec<Value>>>) {
     server_on(answers, false)
 }
@@ -66,6 +69,14 @@ pub(in super::super) fn server_on(answers: Vec<Option<String>>, raw: bool) -> (S
             kept.lock().unwrap().push(parsed);
             let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
             match a {
+                // a stream that says this, then nothing more: held open
+                Some(ref raw) if let Some(said) = raw.strip_prefix(HOLD) => {
+                    s.write_all(format!("{head}{said}").as_bytes()).unwrap();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_secs(10));
+                        drop(s);
+                    });
+                }
                 // an answer whole, its status line on
                 Some(raw) if raw.starts_with("HTTP/") => s.write_all(raw.as_bytes()).unwrap(),
                 Some(sse) => s.write_all(format!("{head}{sse}").as_bytes()).unwrap(),
@@ -2001,6 +2012,68 @@ fn a_refusal_tried_again_is_one_row_with_its_tries() {
     let set = Settings { model: "gpt-test", effort: None, mode: "auto", window: None };
     assert!(m.request("turn", &set, b"{}", |_| {}).0.is_ok());
     assert_eq!(requests(&store), ["ann | s1 | 0 | turn | gpt-test | NULL | 100 | 0 | 5 | 0 | 200 | NULL | 2"]);
+}
+
+/// The Resending events of a turn, in order.
+fn resends(events: &[AgentEvent]) -> Vec<bool> {
+    events.iter().filter_map(|e| if let AgentEvent::Resending(on) = e { Some(*on) } else { None }).collect()
+}
+
+#[test]
+fn a_stream_silent_before_any_output_is_sent_once_more() {
+    super::request::IDLE_FOR.set(Duration::from_millis(300));
+    let (dir, store) = (tempfile::tempdir().unwrap(), db());
+    let (url, got) = server(vec![Some(HOLD.into()), Some(answer("ok"))]);
+    let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
+    assert_eq!(end(&r.events), (false, ""));
+    assert_eq!(resends(&r.events), [true, false]);
+    let got = got.lock().unwrap();
+    // the same bytes, prompt_cache_key and session headers too
+    assert_eq!(got.len(), 2);
+    assert_eq!(got[0], got[1]);
+    let rows = requests(&store);
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].ends_with("| 200 | NULL | 2"), "{rows:?}");
+}
+
+#[test]
+fn a_stream_silent_after_an_item_is_not_sent_again() {
+    super::request::IDLE_FOR.set(Duration::from_millis(300));
+    let (dir, store) = (tempfile::tempdir().unwrap(), db());
+    let call = serde_json::json!({"type": "function_call", "call_id": "c1", "name": "bad", "arguments": "{}"});
+    let said = sse(&[serde_json::json!({"type": "response.output_item.done", "item": call})]);
+    let (url, got) = server(vec![Some(format!("{HOLD}{said}")), Some(answer("never"))]);
+    let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
+    let (is_error, error) = end(&r.events);
+    assert!(is_error && error.contains("sent nothing for too long"), "{error}");
+    assert!(r.ran.is_empty());
+    assert!(resends(&r.events).is_empty());
+    assert_eq!(got.lock().unwrap().len(), 1);
+    let rows = requests(&store);
+    assert!(rows.len() == 1 && rows[0].ends_with("| idle | 1"), "{rows:?}");
+}
+
+#[test]
+fn stop_ends_the_silent_wait_and_the_resend() {
+    // a long IDLE: stopped in the first wait; a short one: in the resend's
+    for (idle, sent) in [(5000, 1), (300, 2)] {
+        super::request::IDLE_FOR.set(Duration::from_millis(idle));
+        let (dir, store) = (tempfile::tempdir().unwrap(), db());
+        let (url, got) = server(vec![Some(HOLD.into()), Some(HOLD.into())]);
+        let stop = Arc::new(AtomicBool::new(false));
+        let set = stop.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(600));
+            set.store(true, Ordering::Relaxed);
+        });
+        let start = Instant::now();
+        let r = turn(&url, dir.path(), &store, "auto", &stop, |_| {});
+        assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
+        assert_eq!(got.lock().unwrap().len(), sent);
+        assert_eq!(resends(&r.events), if sent == 2 { vec![true, false] } else { Vec::new() });
+        let rows = requests(&store);
+        assert!(rows.len() == 1 && rows[0].ends_with(&format!("| stopped | {sent}")), "{rows:?}");
+    }
 }
 
 #[test]

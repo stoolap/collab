@@ -7764,6 +7764,23 @@ fn a_member_compacting_says_so_until_it_ends() {
     assert_eq!((activity(&app.agents[0]), app.agents[0].doing_since), ("idle".into(), None));
 }
 
+/// A request sent again after a silent stream says so until its first
+/// output; a compaction's own resend stays "compacting".
+#[test]
+fn a_resend_after_a_silent_stream_says_so_until_it_ends() {
+    let mut app = App::offline(&["ann"]);
+    app.agents[0].status = Status::Working;
+    app.agent_event(0, AgentEvent::Resending(true));
+    assert_eq!(activity(&app.agents[0]), agents::RESENDING);
+    app.agent_event(0, AgentEvent::Resending(false));
+    assert_eq!(activity(&app.agents[0]), "thinking");
+    app.agent_event(0, AgentEvent::Compacting(true));
+    app.agent_event(0, AgentEvent::Resending(true));
+    assert_eq!(activity(&app.agents[0]), "compacting");
+    app.agent_event(0, AgentEvent::Resending(false));
+    assert_eq!(activity(&app.agents[0]), "compacting");
+}
+
 /// An OpenAI member's Context rows are its kept
 /// prompt's parts by size, read once a session, and the service's input
 /// less them as its messages: images and reasoning in a long conversation
