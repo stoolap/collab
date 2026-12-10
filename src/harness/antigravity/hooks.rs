@@ -102,20 +102,20 @@ fn text<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key)?.as_str().filter(|s| !s.trim().is_empty())
 }
 
-enum Decision {
-    Allow { collab: bool },
+enum Decision<'a> {
+    Allow { collab: bool, root_command: Option<&'a str> },
     Deny(String),
     Ask(String),
 }
 
-fn decide(data: &Path, member: &str, cwd: &Path, call: &Value) -> Decision {
+fn decide<'a>(data: &Path, member: &str, cwd: &Path, call: &'a Value) -> Decision<'a> {
     match checked(data, member, cwd, call) {
         Ok(d) => d,
         Err(why) => Decision::Deny(why.into()),
     }
 }
 
-fn checked(data: &Path, member: &str, cwd: &Path, call: &Value) -> Result<Decision, &'static str> {
+fn checked<'a>(data: &Path, member: &str, cwd: &Path, call: &'a Value) -> Result<Decision<'a>, &'static str> {
     const MISSING: &str = "Antigravity did not send the tool name and arguments collab needs";
     let name = text(call, "name").ok_or(MISSING)?;
     let raw = call.get("rawInput");
@@ -127,6 +127,8 @@ fn checked(data: &Path, member: &str, cwd: &Path, call: &Value) -> Result<Decisi
     };
     let mut path = None;
     let mut collab = false;
+    let mut command = None;
+    let mut workdir = None;
     let (tool, input) = match name {
         "read_file" => ("Read".into(), json!({"file_path":text(args, "Path").ok_or(MISSING)?})),
         "write_file" | "edit_file" => {
@@ -136,10 +138,15 @@ fn checked(data: &Path, member: &str, cwd: &Path, call: &Value) -> Result<Decisi
             ((if name == "write_file" { "Write" } else { "Edit" }).into(), input)
         }
         "run_command" => {
-            let command = text(args, "CommandLine").ok_or(MISSING)?;
+            let cmd = text(args, "CommandLine").ok_or(MISSING)?;
+            command = Some(cmd);
             let input = match args.get("Cwd") {
-                None => json!({"command":command}),
-                Some(_) => json!({"command":command, "workdir":text(args, "Cwd").ok_or(MISSING)?}),
+                None => json!({"command":cmd}),
+                Some(_) => {
+                    let at = text(args, "Cwd").ok_or(MISSING)?;
+                    workdir = Some(cwd.join(at).canonicalize().map_err(|_| "collab cannot verify the Antigravity command directory")?);
+                    json!({"command":cmd, "workdir":at})
+                }
             };
             ("Bash".into(), input)
         }
@@ -160,7 +167,8 @@ fn checked(data: &Path, member: &str, cwd: &Path, call: &Value) -> Result<Decisi
     if matches!(name, "write_file" | "edit_file" | "run_command") && crate::platform::paths::planning_file(data, member).is_file() {
         return Err("Antigravity cannot write files or run commands in collab plan mode");
     }
-    if let Some(rule) = rules::verdict(data, Some(member), &tool, &input, cwd, false, false) {
+    let at = workdir.as_deref().unwrap_or(cwd);
+    if let Some(rule) = rules::verdict(data, Some(member), &tool, &input, at, false, false) {
         return Ok(match rule {
             Verdict::Deny(why) => Decision::Deny(why),
             Verdict::Ask(why) => Decision::Ask(why),
@@ -174,16 +182,36 @@ fn checked(data: &Path, member: &str, cwd: &Path, call: &Value) -> Result<Decisi
     if name == "call_mcp_tool" && !collab {
         return Ok(Decision::Ask("Approve this external MCP call in collab".into()));
     }
-    Ok(Decision::Allow { collab })
+    Ok(Decision::Allow { collab, root_command: command.filter(|_| at == cwd) })
 }
 
 pub(super) fn permission(data: &Path, member: &str, cwd: &Path, call: &Value) -> Permission {
     match decide(data, member, cwd, call) {
-        Decision::Allow { collab: true } => Permission::AllowOnce,
-        Decision::Allow { collab: false } => Permission::Ask,
+        Decision::Allow { collab, root_command } if collab || root_command.is_some_and(routine_read) => Permission::AllowOnce,
+        Decision::Allow { .. } => Permission::Ask,
         Decision::Deny(_) => Permission::Deny,
         Decision::Ask(why) => Permission::AskRule(why),
     }
+}
+
+// Match plain words only. No shell expansion, paths, environment changes,
+// options that run other programs, or separators other than &&.
+pub(super) fn routine_read(command: &str) -> bool {
+    command.split("&&").all(|part| {
+        let mut words = part.split([' ', '\t']).filter(|word| !word.is_empty());
+        let ok = match (words.next(), words.next()) {
+            (Some("pwd"), None) | (Some("ls"), None | Some("-l" | "-a" | "-la" | "-al")) => true,
+            (Some("git"), Some("status")) => words.next().is_none_or(|w| matches!(w, "--short" | "-s" | "--porcelain")),
+            (Some("git"), Some("log")) => match words.next() {
+                None | Some("--oneline") => true,
+                Some("-n") => words.next().is_some_and(|n| n.parse::<u16>().is_ok()) && words.next().is_none_or(|w| w == "--oneline"),
+                _ => false,
+            },
+            (Some("git"), Some("diff" | "show")) => words.next() == Some("--no-ext-diff") && words.next() == Some("--no-textconv"),
+            _ => false,
+        };
+        ok && words.next().is_none()
+    })
 }
 
 fn record_proof(event: &Value, data: &Path, cwd: &Path, probe: &Path) -> io::Result<()> {
