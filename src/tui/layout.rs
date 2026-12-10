@@ -17,12 +17,28 @@
 
 use super::*;
 
+/// What the terminal's frame keeps of its last draw.
+#[derive(Default)]
+pub(super) struct State {
+    /// The Work Tape's first lane shown and how many fit, as it was last
+    /// drawn: ↑↓, PgUp/PgDn and the wheel move the first.
+    tape_top: std::cell::Cell<(usize, usize)>,
+    /// The terminal screen's buttons as last drawn: where each is and the
+    /// message its click sends, as tern's do; the last drawn is on top.
+    pub(super) hits: std::cell::RefCell<Vec<(Rect, tsp::Msg)>>,
+    /// How far an entry's open box scrolls, as last drawn.
+    pub(super) detail_end: std::cell::Cell<u16>,
+    /// The / or @ list's first row shown, as last drawn: it moves only when
+    /// the pick leaves the window.
+    list_top: std::cell::Cell<usize>,
+}
+
 impl App {
     pub(super) fn draw(&self, f: &mut Frame) {
-        self.hits.borrow_mut().clear();
+        self.layout.hits.borrow_mut().clear();
         self.draw_main(f);
         if let Some(group) = &self.sign_in {
-            self.hits.borrow_mut().retain(|(_, msg)| matches!(msg, tsp::Msg::StopAll));
+            self.layout.hits.borrow_mut().retain(|(_, msg)| matches!(msg, tsp::Msg::StopAll));
             group.window.terminal(&self.sign_in_waiting(), f, |area, act| self.hit(area, tsp::Msg::SignInAction(act)));
         }
     }
@@ -62,8 +78,8 @@ impl App {
         } else {
             cap
         };
-        let first = self.list_top.get().min(commands.len().saturating_sub(list_rows)).clamp(picked.saturating_sub(list_rows.saturating_sub(1)), picked);
-        self.list_top.set(first);
+        let first = self.layout.list_top.get().min(commands.len().saturating_sub(list_rows)).clamp(picked.saturating_sub(list_rows.saturating_sub(1)), picked);
+        self.layout.list_top.set(first);
         let more = commands.len().saturating_sub(list_rows);
         let counted = more > 0 && cap >= 2;
         let shown = list_rows + usize::from(counted);
@@ -161,7 +177,7 @@ impl App {
         // clicks beside it (the composer stays, for My Messages' reply)
         if self.detail.is_some() || self.panel.is_some() {
             let under = Rect { y: status.y + 1, height: ask.y.saturating_sub(status.y + 1), ..f.area() };
-            self.hits.borrow_mut().retain(|(r, _)| !r.intersects(under));
+            self.layout.hits.borrow_mut().retain(|(r, _)| !r.intersects(under));
             f.render_widget(Clear, under);
         }
         // the panels' room: in from the sides, a blank row under the status
@@ -201,7 +217,7 @@ impl App {
             let need = p.line_count(area.width).min(u16::MAX as usize) as u16;
             let area = Rect { height: area.height.min(need), ..area };
             let end = need.saturating_sub(area.height);
-            self.detail_end.set(end);
+            self.layout.detail_end.set(end);
             f.render_widget(Clear, area);
             f.render_widget(p.scroll((scroll.min(end), 0)), area);
         }
@@ -547,11 +563,48 @@ impl App {
         }
     }
 
+    /// A button drawn at `area`: a click there sends `m`.
+    pub(super) fn hit(&self, area: Rect, m: tsp::Msg) {
+        self.layout.hits.borrow_mut().push((area, m));
+    }
+
+    /// What a click at `at` sends: the button drawn last under it.
+    pub(super) fn hit_at(&self, at: Position) -> Option<tsp::Msg> {
+        self.layout.hits.borrow().iter().rev().find(|(r, _)| r.contains(at)).map(|(_, m)| m.clone())
+    }
+
+    /// A list's rows drawn in `area` from its line `top` on, `h` lines
+    /// each: a click on a row sends its message; a row with none takes no click.
+    pub(super) fn hit_rows(&self, area: Rect, top: usize, h: u16, rows: impl IntoIterator<Item = Option<tsp::Msg>>) {
+        for (n, m) in rows.into_iter().enumerate() {
+            let Some(y) = (n * h as usize).checked_sub(top) else { continue };
+            if y >= area.height as usize {
+                break;
+            }
+            if let Some(m) = m {
+                self.hit(Rect { y: area.y + y as u16, height: h.min(area.height - y as u16), ..area }, m);
+            }
+        }
+    }
+
+    /// The open box scrolled `by` rows, never past its last line.
+    pub(super) fn scroll_detail(&mut self, by: isize) {
+        let end = self.layout.detail_end.get();
+        if let Some((_, scroll)) = &mut self.detail {
+            *scroll = (*scroll).min(end).saturating_add_signed(by as i16).min(end);
+        }
+    }
+
     /// The Work Tape's lanes moved `by` lanes, up for less than 0; its
     /// draw keeps the last lane at the bottom.
     pub(super) fn scroll_tape(&self, by: isize) {
-        let (top, fit) = self.tape_top.get();
-        self.tape_top.set((top.saturating_add_signed(by), fit));
+        let (top, fit) = self.layout.tape_top.get();
+        self.layout.tape_top.set((top.saturating_add_signed(by), fit));
+    }
+
+    /// The Work Tape's page for PgUp/PgDn: the lanes that fit, as drawn.
+    pub(super) fn tape_page(&self) -> isize {
+        self.layout.tape_top.get().1.max(1) as isize
     }
 
     /// tern's Work Tape over the screen: a lane per member, its calls as
@@ -567,8 +620,8 @@ impl App {
         // the lanes that fit under the borders and the time row, two rows
         // each, from the first scrolled to; the last stays at the bottom
         let fit = (area.height.saturating_sub(3) / 2).max(1) as usize;
-        let top = self.tape_top.get().0.min(lanes.len().saturating_sub(fit));
-        self.tape_top.set((top, fit));
+        let top = self.layout.tape_top.get().0.min(lanes.len().saturating_sub(fit));
+        self.layout.tape_top.set((top, fit));
         let dim = Style::default().fg(Color::DarkGray);
         let name_w = lanes.iter().map(|l| l.name.chars().count()).max().unwrap_or(0) + 2;
         let w = (area.width as usize).saturating_sub(name_w + 2).max(4);

@@ -768,7 +768,7 @@ fn box_shows_a_long_edit_line_whole_and_scrolls_to_its_end() {
     app.sel = Some(app.entries.len() - 1);
     key(&mut app, KeyCode::Enter);
     term.draw(|f| app.draw(f)).unwrap();
-    let end = app.detail_end.get();
+    let end = app.layout.detail_end.get();
     assert!(end > 0 && end < 80, "{end}");
     for _ in 0..5 {
         key(&mut app, KeyCode::PageDown);
@@ -4454,7 +4454,7 @@ fn a_poll_with_long_options_has_each_written_whole() {
     assert!(cut.contains("☐ poll 1") && cut.contains(" ❯ 2. short\n") && cut.contains("more rows") && cut.contains("Enter or 1–3 votes"), "{cut}");
     // its tab's hit is on the head's row, the first now
     let y = cut.lines().position(|l| l.contains("☐ poll 1")).unwrap() as u16;
-    assert!(app.hits.borrow().iter().any(|(r, m)| r.y == y && matches!(m, tsp::Msg::Ballot(1))));
+    assert!(app.layout.hits.borrow().iter().any(|(r, m)| r.y == y && matches!(m, tsp::Msg::Ballot(1))));
     term.draw(|f| app.draw(f)).unwrap();
     let y = s.lines().position(|l| l.contains("2. short")).unwrap_or_else(|| panic!("{s}"));
     app.click(Position::new(3, y as u16));
@@ -4720,7 +4720,8 @@ fn the_members_window_switches_a_members_model_and_effort() {
     assert!(bottom == 15 && s.contains("Continue with ChatGPT") && !s.contains("bob says"), "{s}");
     assert!(rows[bottom + 1..].iter().take(8).all(|l| l.trim().is_empty()), "{s}");
     assert!(
-        app.hits
+        app.layout
+            .hits
             .borrow()
             .iter()
             .all(|(r, m)| r.y < 2 || r.y > 20 || matches!(m, tsp::Msg::SetEffort(..) | tsp::Msg::SetRole(..) | tsp::Msg::Crew(_) | tsp::Msg::SetModel(..)))
@@ -4738,7 +4739,7 @@ fn the_members_window_switches_a_members_model_and_effort() {
     term.draw(|f| app.draw(f)).unwrap();
     let s = buffer_text(term.backend().buffer(), false);
     assert!(s.contains("Effort  max") && s.contains(&format!("│ {} ", "━".repeat(40))), "{s}");
-    let high = app.hits.borrow().iter().find(|(_, m)| matches!(m, tsp::Msg::SetEffort(1, e) if e == "high")).map(|(r, _)| *r).unwrap();
+    let high = app.layout.hits.borrow().iter().find(|(_, m)| matches!(m, tsp::Msg::SetEffort(1, e) if e == "high")).map(|(r, _)| *r).unwrap();
     app.click(Position { x: high.x + 1, y: high.y + 1 });
     assert_eq!(app.agents[1].effort.as_deref(), Some("high"));
     term.draw(|f| app.draw(f)).unwrap();
@@ -4753,7 +4754,7 @@ fn the_members_window_switches_a_members_model_and_effort() {
     assert!(s.contains("Role    none  writer  reviewer  advisor"), "{s}");
     app.key(KeyEvent::from(KeyCode::Char('r')));
     assert_eq!(app.hub.role("bob"), Some(Role::Writer));
-    let advisor = app.hits.borrow().iter().find(|(_, m)| matches!(m, tsp::Msg::SetRole(1, Some(Role::Advisor)))).map(|(r, _)| *r).unwrap();
+    let advisor = app.layout.hits.borrow().iter().find(|(_, m)| matches!(m, tsp::Msg::SetRole(1, Some(Role::Advisor)))).map(|(r, _)| *r).unwrap();
     app.click(Position { x: advisor.x, y: advisor.y });
     assert_eq!(app.hub.role("bob"), Some(Role::Advisor));
     // the rail says it, dim after the name
@@ -6205,11 +6206,11 @@ fn the_status_line_has_each_member_short_and_the_panel_the_rest() {
     // spend and the key stay whole at the right
     let narrow = |w| -> String { app.status_line(Rect::new(0, 0, w, 1)).spans.iter().map(|s| s.content.as_ref()).collect() };
     assert_eq!(narrow(55), "⠋ alice   ⠋ bob   ⠋ carol   $0.00 · Ctrl+O members".replace('⠋', &text[..3]));
-    app.hits.borrow_mut().clear();
+    app.layout.hits.borrow_mut().clear();
     assert_eq!(narrow(39), "⠋ alice   ⠋ b…   $0.00 · Ctrl+O members".replace('⠋', &text[..3]));
     // a click on bob's "b…" peeks at him; carol, cut away, has none
     let peeks: Vec<String> =
-        app.hits.borrow().iter().filter(|(_, m)| matches!(m, tsp::Msg::Peek(_))).map(|(r, m)| format!("{}+{} {m:?}", r.x, r.width)).collect();
+        app.layout.hits.borrow().iter().filter(|(_, m)| matches!(m, tsp::Msg::Peek(_))).map(|(r, m)| format!("{}+{} {m:?}", r.x, r.width)).collect();
     assert!(peeks.len() == 2 && peeks[1].starts_with("10+4 ") && peeks[1].contains("bob"), "{peeks:?}");
     // a member's role, dim after its name; too narrow: the
     // role goes first, then the context
@@ -6555,7 +6556,7 @@ fn a_scene_draws_the_screen_without_running_anyone() {
     short.draw(|f| app.draw(f)).unwrap();
     let text = buffer_text(short.backend().buffer(), false);
     let input = text.lines().position(|l| l.starts_with("> /")).unwrap_or_else(|| panic!("{text}")) as u16;
-    assert!(app.hits.borrow().iter().all(|(r, m)| !matches!(m, tsp::Msg::Pick(_)) || r.y < input), "{text}");
+    assert!(app.layout.hits.borrow().iter().all(|(r, m)| !matches!(m, tsp::Msg::Pick(_)) || r.y < input), "{text}");
     assert!(screen("nope", 110, 26, false).is_err());
     // in color, styles become ANSI escapes
     assert_eq!(sgr(Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)), "\x1b[1;33m");

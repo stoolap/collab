@@ -600,28 +600,18 @@ struct App {
     crew: Option<String>,
     /// tern's Work Tape is open (the tray's Tape button).
     tape: bool,
-    /// The Work Tape's first lane shown and how many fit, as it was last
-    /// drawn: ↑↓, PgUp/PgDn and the wheel move the first.
-    tape_top: std::cell::Cell<(usize, usize)>,
     /// The member whose closer look shows in tern's tray (a click on its card).
     peek: Option<String>,
-    /// The terminal screen's buttons as last drawn: where each is and the
-    /// message its click sends, as tern's do; the last drawn is on top.
-    hits: std::cell::RefCell<Vec<(Rect, tsp::Msg)>>,
     /// How far the open panel scrolls, as last drawn: its wrapped lines
     /// past its height.
     panel_end: std::cell::Cell<u16>,
-    /// How far an entry's open box scrolls, as last drawn.
-    detail_end: std::cell::Cell<u16>,
+    layout: layout::State,
     /// The entry the stream ended at, as last drawn: a click selects in
     /// place, the view staying.
     view: std::cell::Cell<Option<usize>>,
     /// How many rows the wheel has lifted the stream above that entry's
     /// end; kept under the stream's top where drawn.
     lift: std::cell::Cell<usize>,
-    /// The / or @ list's first row shown, as last drawn: it moves only when
-    /// the pick leaves the window.
-    list_top: std::cell::Cell<usize>,
     /// The item picked with ↑↓ in the / or @ list above the message line.
     pick: usize,
     filter: Filter,
@@ -1284,14 +1274,11 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         // what they spent before a restart is no merge's after it
         spend: spend::State::new(spent),
         tape: false,
-        tape_top: Default::default(),
         peek: None,
-        hits: Default::default(),
         panel_end: std::cell::Cell::new(0),
-        detail_end: std::cell::Cell::new(0),
+        layout: Default::default(),
         view: std::cell::Cell::new(None),
         lift: std::cell::Cell::new(0),
-        list_top: std::cell::Cell::new(0),
         pick: 0,
         filter: Filter::All,
         quit: false,

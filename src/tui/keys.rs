@@ -44,7 +44,7 @@ impl App {
         // the tape is modal, as tern's: Esc closes it, ↑↓ and PgUp/PgDn
         // scroll its lanes, other keys go nowhere
         if self.tape {
-            let page = self.tape_top.get().1.max(1) as isize;
+            let page = self.tape_page();
             match k.code {
                 KeyCode::Up => self.scroll_tape(-1),
                 KeyCode::Down => self.scroll_tape(1),
@@ -668,14 +668,6 @@ impl App {
         }
     }
 
-    /// The open box scrolled `by` rows, never past its last line.
-    pub(super) fn scroll_detail(&mut self, by: isize) {
-        let end = self.detail_end.get();
-        if let Some((_, scroll)) = &mut self.detail {
-            *scroll = (*scroll).min(end).saturating_add_signed(by as i16).min(end);
-        }
-    }
-
     pub(super) fn select(&mut self, by: isize) {
         let shown: Vec<usize> = (0..self.entries.len()).filter(|&i| self.visible(&self.entries[i])).collect();
         if shown.is_empty() {
@@ -775,29 +767,10 @@ impl App {
         lines
     }
 
-    /// A button drawn at `area`: a click there sends `m`.
-    pub(super) fn hit(&self, area: Rect, m: tsp::Msg) {
-        self.hits.borrow_mut().push((area, m));
-    }
-
-    /// A list's rows drawn in `area` from its line `top` on, `h` lines
-    /// each: a click on a row sends its message; a row with none takes no click.
-    pub(super) fn hit_rows(&self, area: Rect, top: usize, h: u16, rows: impl IntoIterator<Item = Option<tsp::Msg>>) {
-        for (n, m) in rows.into_iter().enumerate() {
-            let Some(y) = (n * h as usize).checked_sub(top) else { continue };
-            if y >= area.height as usize {
-                break;
-            }
-            if let Some(m) = m {
-                self.hit(Rect { y: area.y + y as u16, height: h.min(area.height - y as u16), ..area }, m);
-            }
-        }
-    }
-
     /// A click on the terminal screen: the button drawn last under it
     /// does what tern's click on it does.
     pub(super) fn click(&mut self, at: Position) {
-        let Some(m) = self.hits.borrow().iter().rev().find(|(r, _)| r.contains(at)).map(|(_, m)| m.clone()) else { return };
+        let Some(m) = self.hit_at(at) else { return };
         if let Some(name) = tsp::button(&m) {
             self.used(&name);
         }
