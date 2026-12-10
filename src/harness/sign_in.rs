@@ -14,17 +14,10 @@
 
 //! The sign-in choices shown by the app. Each provider owns its sign-in.
 
-use std::io;
 use std::sync::{Arc, atomic::AtomicBool, mpsc::Receiver};
-use std::time::Duration;
 
 use super::openai;
-use crate::runtime::agents::Limit;
 pub use openai::models::Model;
-pub use openai::pricing::Estimate;
-#[cfg(test)]
-pub(crate) use openai::pricing::Total;
-pub use openai::responses::ApiLimits;
 
 /// Progress from the sign-in worker. No return address or tokens leave it.
 pub enum SignInEvent<'a> {
@@ -208,37 +201,6 @@ impl Provider {
         Self::ALL.into_iter().find(|p| match p {
             Self::Codex => error.contains("`collab login codex`") || error.contains("`collab login openai`"),
         })
-    }
-
-    /// Whether a turn's error is a plan's usage limit: the member sends
-    /// nothing until the person chooses Retry.
-    pub fn usage_limited(error: &str) -> bool {
-        Self::ALL.into_iter().any(|p| match p {
-            Self::Codex => error.contains(openai::USAGE_LIMIT),
-        })
-    }
-
-    /// The plan's usage page: its label and its address.
-    pub const fn manage_usage(self) -> (&'static str, &'static str) {
-        match self {
-            Self::Codex => (openai::MANAGE_USAGE_LABEL, openai::MANAGE_USAGE),
-        }
-    }
-
-    /// The window of a usage limit its members' answers said, as
-    /// "five_hour": None when `name` is not one of its limits.
-    pub fn usage_window(self, name: &str) -> Option<&str> {
-        match self {
-            Self::Codex => name.strip_prefix(openai::responses::LIMIT),
-        }
-    }
-
-    /// The plan's limits now, for /spend, asked of `program` until `wait`.
-    /// Run off the UI thread.
-    pub fn read_limits(self, program: &str, wait: Duration) -> io::Result<Vec<Limit>> {
-        match self {
-            Self::Codex => openai::limits::read_limits(program, wait),
-        }
     }
 
     /// Read local state only. This does not refresh the sign-in.

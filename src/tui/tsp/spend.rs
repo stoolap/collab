@@ -162,7 +162,7 @@ impl App {
         }
         rows.push(list.into());
         if self.spend_plan_active(&members) {
-            let (label, url) = crate::harness::sign_in::Provider::Codex.manage_usage();
+            let (label, url) = crate::harness::provider::Provider::Codex.manage_usage();
             rows.push(ui::text(ui::span(label).href(url)).key("manage-usage").into());
         }
         rows

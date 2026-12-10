@@ -655,7 +655,7 @@ impl App {
         } else {
             facts.push(vec![Span::styled(format!("spent {}", spent(a)), dim)]);
             if a.harness == harness::Kind::OpenAi {
-                let (label, url) = harness::sign_in::Provider::Codex.manage_usage();
+                let (label, url) = harness::provider::Provider::Codex.manage_usage();
                 facts.push(vec![Span::styled(format!("{label}: {url}"), dim)]);
             }
         }

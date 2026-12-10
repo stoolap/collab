@@ -13,15 +13,23 @@
 // limitations under the License.
 
 //! What the screen asks a provider, other than its sign-in: its models,
-//! its credential and its API key. The screen names no provider's module.
+//! credential and API key, its usage, limits and prices, and its members'
+//! windows. The screen names no provider's module.
 
+use std::io;
 use std::sync::{Arc, atomic::AtomicBool};
+use std::time::Duration;
 
 use super::openai;
 pub use super::sign_in::Provider;
+use crate::runtime::agents::Limit;
 use crate::runtime::hub::Hub;
 pub use openai::auth::Route;
 pub use openai::models::ApiModel;
+pub use openai::pricing::Estimate;
+#[cfg(test)]
+pub(crate) use openai::pricing::Total;
+pub use openai::responses::ApiLimits;
 
 /// The credential a provider's members would use now.
 pub enum Access {
@@ -155,6 +163,37 @@ impl Provider {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         match self {
             Self::Codex => format!("{from}~{}{nanos:x}", openai::member::SESSION),
+        }
+    }
+
+    /// Whether a turn's error is a plan's usage limit: the member sends
+    /// nothing until the person chooses Retry.
+    pub fn usage_limited(error: &str) -> bool {
+        Self::ALL.into_iter().any(|p| match p {
+            Self::Codex => error.contains(openai::USAGE_LIMIT),
+        })
+    }
+
+    /// The plan's usage page: its label and its address.
+    pub const fn manage_usage(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Codex => (openai::MANAGE_USAGE_LABEL, openai::MANAGE_USAGE),
+        }
+    }
+
+    /// The window of a usage limit its members' answers said, as
+    /// "five_hour": None when `name` is not one of its limits.
+    pub fn usage_window(self, name: &str) -> Option<&str> {
+        match self {
+            Self::Codex => name.strip_prefix(openai::responses::LIMIT),
+        }
+    }
+
+    /// The plan's limits now, for /spend, asked of `program` until `wait`.
+    /// Run off the UI thread.
+    pub fn read_limits(self, program: &str, wait: Duration) -> io::Result<Vec<Limit>> {
+        match self {
+            Self::Codex => openai::limits::read_limits(program, wait),
         }
     }
 }

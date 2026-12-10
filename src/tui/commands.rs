@@ -450,7 +450,7 @@ impl App {
         self.codex_read = Some(Instant::now());
         let codex = self.codex.clone();
         let _ = thread::Builder::new().name("codex-limits".into()).spawn(move || {
-            match harness::sign_in::Provider::Codex.read_limits(&codex, Duration::from_secs(20)) {
+            match harness::provider::Provider::Codex.read_limits(&codex, Duration::from_secs(20)) {
                 Ok(limits) => {
                     let _ = tx.send(Ev::CodexLimits(limits));
                 }
@@ -483,7 +483,7 @@ impl App {
             // failed line with Retry, and nothing sent until then
             Err(e)
                 if let Some(i) = i
-                    && harness::sign_in::Provider::usage_limited(&e) =>
+                    && harness::provider::Provider::usage_limited(&e) =>
             {
                 self.agents[i].limited = true;
                 self.retries.remove(name);

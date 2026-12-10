@@ -478,7 +478,7 @@ impl App {
                         }
                     }
                     if self.spend_plan_active(&members) {
-                        let (label, url) = harness::sign_in::Provider::Codex.manage_usage();
+                        let (label, url) = harness::provider::Provider::Codex.manage_usage();
                         let link = format!("{label}: {url}");
                         if link.len() <= w {
                             lines.push(Line::raw(link));
