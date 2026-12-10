@@ -494,6 +494,58 @@ fn state_matches(query: &str, state: &str) -> bool {
     has_state
 }
 
+const CALLBACK_PAGE: &str = r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>collab sign-in</title>
+<style>
+:root {
+    color-scheme: light dark;
+    --background: #f5f6f8;
+    --card: #fff;
+    --ink: #19212d;
+    --muted: #4e5b6b;
+    --border: #dce1e8;
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --background: #14171d;
+        --card: #1e232c;
+        --ink: #f1f3f7;
+        --muted: #b4bfce;
+        --border: #363f4c;
+    }
+}
+body {
+    margin: 0;
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    background: var(--background);
+    color: var(--ink);
+    font: 1rem/1.5 system-ui, sans-serif;
+    text-align: center;
+}
+main {
+    max-width: 28rem;
+    margin: 1rem;
+    padding: clamp(1rem, 6vw, 3rem);
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 1rem;
+}
+h1 { margin: 0 0 1.5rem; font-size: 2rem; }
+p { margin: 0; }
+p + p { margin-top: .5rem; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+<h1>collab</h1>
+"#;
+
 /// Read only the first line. A slow browser cannot block cancellation or
 /// hold the listener beyond the attempt's deadline.
 fn answer(mut s: TcpStream, until: Instant, stop: &AtomicBool, state: &str) -> Option<Result<String, ()>> {
@@ -521,12 +573,18 @@ fn answer(mut s: TcpStream, until: Instant, stop: &AtomicBool, state: &str) -> O
     };
     let target = line.strip_prefix("GET ").and_then(|l| l.split_ascii_whitespace().next()).unwrap_or("");
     let query = target.strip_prefix(CALLBACK).and_then(|q| q.strip_prefix('?')).map(|q| if state_matches(q, state) { Ok(q.to_owned()) } else { Err(()) });
-    let (status, page) = match &query {
-        Some(Ok(_)) => ("200 OK", "Collab received the sign-in. Return to Collab and close this tab."),
-        Some(Err(())) => ("400 Bad Request", "This address does not match the sign-in in Collab."),
-        None => ("404 Not Found", "not found"),
+    let (status, message, next) = match &query {
+        Some(Ok(_)) => ("200 OK", "Sign-in response received.", "Return to collab to see the result."),
+        Some(Err(())) => ("400 Bad Request", "This response does not match the current sign-in attempt.", "Return to collab for the current sign-in link."),
+        None => ("404 Not Found", "This is not a sign-in callback.", "Return to collab to start or retry sign-in."),
     };
-    let _ = write!(s, "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}", page.len());
+    let page = format!("{CALLBACK_PAGE}<p>{message}</p>\n<p>{next}</p>\n</main>\n</body>\n</html>\n");
+    let reply = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\
+         Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\n\r\n{page}",
+        page.len()
+    );
+    let _ = s.write_all(reply.as_bytes());
     query
 }
 

@@ -396,14 +396,40 @@ fn the_listener_answers_only_its_callback_and_shows_no_code() {
     let f = Fake::start();
     let dir = tempfile::tempdir().unwrap();
     let a = begin(&f.store(&dir), &Record::default(), addr.port()).unwrap();
-    let target = format!("/auth/callback?code=SECRET-CODE&state={}", a.state);
+    let state = a.state.clone();
+    let target = format!("/auth/callback?code=SECRET-CODE&state={state}");
     let t = std::thread::spawn(move || wait(&l, &rx, Instant::now() + Duration::from_secs(10), &AtomicBool::new(false), &a, |_| Ok(())));
-    assert!(get(addr, "/favicon.ico").starts_with("HTTP/1.1 404"));
-    assert!(get(addr, "/auth/callbackx?code=1").starts_with("HTTP/1.1 404"));
-    let rejected = get(addr, "/auth/callback?code=SECRET-CODE&state=old");
-    assert!(rejected.starts_with("HTTP/1.1 400") && !rejected.contains("SECRET"), "{rejected}");
-    let page = get(addr, &target);
-    assert!(page.starts_with("HTTP/1.1 200") && !page.contains("SECRET"), "{page}");
+    for (target, status, message, next) in [
+        ("/favicon.ico", "404 Not Found", "This is not a sign-in callback.", "Return to collab to start or retry sign-in."),
+        ("/auth/callbackx?code=SECRET-CODE", "404 Not Found", "This is not a sign-in callback.", "Return to collab to start or retry sign-in."),
+        (
+            "/auth/callback?code=SECRET-CODE&state=SECRET-OLD-STATE",
+            "400 Bad Request",
+            "This response does not match the current sign-in attempt.",
+            "Return to collab for the current sign-in link.",
+        ),
+        (&target, "200 OK", "Sign-in response received.", "Return to collab to see the result."),
+    ] {
+        let response = get(addr, target);
+        let (head, body) = response.split_once("\r\n\r\n").unwrap();
+        let mut headers = head.split("\r\n");
+        assert_eq!(headers.next().unwrap(), format!("HTTP/1.1 {status}"));
+        assert_eq!(
+            headers.collect::<Vec<_>>(),
+            [
+                "Content-Type: text/html; charset=utf-8",
+                &format!("Content-Length: {}", body.len()),
+                "Connection: close",
+                "Cache-Control: no-store",
+                "Referrer-Policy: no-referrer",
+                "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'",
+            ]
+        );
+        assert!(body.contains("<h1>collab</h1>") && body.contains("prefers-color-scheme: dark"));
+        assert!(body.contains(message) && body.contains(next));
+        assert!(!response.contains("SECRET-") && !response.contains(&state));
+        assert!(!body.contains("<script") && !body.contains("href=") && !body.contains("src=") && !body.contains("url("));
+    }
     // one request only: the wait ends on the first callback; a freed port
     // is not checked, as a parallel test may take it
     assert_eq!(t.join().unwrap().unwrap(), target.split_once('?').unwrap().1);
