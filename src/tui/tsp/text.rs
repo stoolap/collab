@@ -55,6 +55,21 @@ pub(in crate::tui) fn subject(topic: &str, text: &str, about: &About) -> Option<
     }
 }
 
+/// A thought's line when shut: the title of its newest part, without the
+/// bold marks the service writes titles with ("**Running tests**"); a
+/// thought with no title, its first line. Thoughts kept before the parts
+/// were paragraphs ran titles together ("**A****B**"): the last is taken.
+pub(in crate::tui) fn thought_head(text: &str) -> &str {
+    text.lines()
+        .rev()
+        .find_map(|l| {
+            let inner = l.trim().strip_prefix("**")?.strip_suffix("**")?;
+            let last = inner.rsplit("****").next()?;
+            (!last.is_empty() && !last.contains("**")).then_some(last)
+        })
+        .unwrap_or_else(|| text.trim().lines().next().unwrap_or_default())
+}
+
 /// The task a done notice is of.
 pub(in crate::tui) fn done_task(e: &Entry) -> Option<i64> {
     if e.topic == "done" && e.about.task.is_some() {

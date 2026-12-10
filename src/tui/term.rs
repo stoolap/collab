@@ -22,7 +22,8 @@ use unicode_width::UnicodeWidthChar;
 use tern_sdk::ui::Token;
 
 use super::tsp::{
-    EDIT_LINES, Msg, ToolLine, closing, diff_hunks, done_task, input, loud, measure, notice_note, notice_parts, output, presence, shot_of, tool_line,
+    EDIT_LINES, Msg, ToolLine, closing, diff_hunks, done_task, input, loud, measure, notice_note, notice_parts, output, presence, shot_of, thought_head,
+    tool_line,
 };
 use super::{App, Entry, Kind, Mark, ToolState, cut, elapsed, took};
 
@@ -648,7 +649,7 @@ impl App {
                 }
             } else {
                 let more = text.lines().count() > 1;
-                l.push(Span::styled(cut(text.lines().next().unwrap_or_default(), body_w.saturating_sub(2)), quiet));
+                l.push(Span::styled(cut(thought_head(text), body_w.saturating_sub(2)), quiet));
                 if more {
                     l.push(Span::styled(" ▸", dim));
                 }

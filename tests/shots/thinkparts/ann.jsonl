@@ -1,0 +1,6 @@
+{"type":"system","subtype":"init","session_id":"shot-ann"}
+{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"**Measuring Tern node overhead**\n\nThe close screen builds one node a line; I'm timing a frame before and after.\n\n**Running close test suite**\n\nThe suite covers the terminal and Tern; both must pass."}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"cargo nextest run close","description":"Run the close screen tests"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"12 tests run: 12 passed"}]}}
+{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"**Inspecting narrow welcome layout**\n\nAt 60 columns the tip wraps under the logo.\n\n**Wrapping narrow tip**"}]}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"The close screen's lines are one block now."}]}}

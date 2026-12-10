@@ -108,7 +108,7 @@ impl App {
         let mut t = ui::trace().key(run[0]).prop("variant", "rail").role("collab.thoughts");
         for (n, &i) in run.iter().enumerate() {
             let text = self.entries[i].text.trim();
-            let first = text.lines().next().unwrap_or_default();
+            let first = thought_head(text);
             let line = if n == 0 { format!("@{} · {first}", self.entries[i].who) } else { first.to_owned() };
             t = t.line(ui::TraceLine::new(i.to_string(), line));
             t = t.child(ui::md(text.to_owned()).key(i.to_string()));

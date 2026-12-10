@@ -1116,6 +1116,25 @@ fn a_text_answer_is_told_and_the_turn_ends() {
     assert_eq!(r.items.len(), 2, "the user's message and the answer");
 }
 
+/// Two parts of a summary, as the service streams them: a paragraph each
+/// in the thought shown; the reasoning item kept as it came.
+#[test]
+fn a_thought_s_summary_parts_are_paragraphs_and_its_item_is_kept_as_sent() {
+    let part = |n: u64| serde_json::json!({"type": "response.reasoning_summary_part.added", "item_id": "rs_1", "output_index": 0, "summary_index": n, "part": {"type": "summary_text", "text": ""}});
+    let delta = |n: u64, d: &str| serde_json::json!({"type": "response.reasoning_summary_text.delta", "item_id": "rs_1", "output_index": 0, "summary_index": n, "delta": d});
+    let item = r#"{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"**Measuring**\n\nOne."},{"type":"summary_text","text":"**Running**"}],"encrypted_content":"ENC"}"#;
+    let mut events = vec![part(0), delta(0, "**Measuring**"), delta(0, "\n\nOne."), part(1), delta(1, "**Running**")];
+    events.push(serde_json::json!({"type": "response.output_item.done", "item": serde_json::from_str::<Value>(item).unwrap()}));
+    let stream = format!("{}{}", sse(&events), answer("ok"));
+    let dir = tempfile::tempdir().unwrap();
+    let (url, _) = server(vec![Some(stream)]);
+    let r = turn(&url, dir.path(), &db(), "auto", &AtomicBool::new(false), |_| {});
+    let thoughts: Vec<&str> = r.events.iter().filter_map(|e| if let AgentEvent::Thinking(t) = e { Some(t.as_str()) } else { None }).collect();
+    assert_eq!(thoughts, ["**Measuring**\n\nOne.\n\n**Running**"]);
+    let sent: Value = serde_json::from_str(item).unwrap();
+    assert!(r.items.iter().any(|i| serde_json::from_str::<Value>(i.get()).unwrap() == sent), "the reasoning item is kept as it came");
+}
+
 /// The group's data with ann's worktree in it.
 fn worktree() -> (tempfile::TempDir, std::path::PathBuf) {
     let data = tempfile::tempdir().unwrap();

@@ -559,6 +559,8 @@ impl Member<'_> {
                     emit(AgentEvent::Delta(d.to_owned()));
                 }
                 Event::Summary(d) => thought.push_str(d),
+                // a paragraph each: the titles do not run into one another
+                Event::SummaryPart if !thought.is_empty() => thought.push_str("\n\n"),
                 Event::Item(raw) => {
                     let Ok(it) = serde_json::from_str::<Item>(raw.get()) else { return };
                     match &*it.kind {
@@ -591,7 +593,7 @@ impl Member<'_> {
                     items.push(raw.to_owned());
                 }
                 // send takes them
-                Event::Status(_) | Event::Code(_) | Event::Limits(_) | Event::ApiLimits(_) | Event::ApiFailure(_) => {}
+                Event::SummaryPart | Event::Status(_) | Event::Code(_) | Event::Limits(_) | Event::ApiLimits(_) | Event::ApiFailure(_) => {}
             });
             if !limits.is_empty() {
                 emit(AgentEvent::Limits(limits));

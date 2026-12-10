@@ -34,6 +34,8 @@ pub enum Event<'a> {
     Text(&'a str),
     /// The summary of its reasoning, a piece.
     Summary(&'a str),
+    /// A new part of the summary begins: its pieces follow.
+    SummaryPart,
     /// An output item whole: a message, a reasoning, a function call; as
     /// the model sent it, to be sent back as it is.
     Item(&'a RawValue),
@@ -635,6 +637,9 @@ fn event(route: Route, data: &[u8], on: &mut impl FnMut(Event<'_>)) -> Result<Op
     match &*d.kind {
         "response.output_text.delta" => on(Event::Text(d.delta.as_deref().unwrap_or_default())),
         "response.reasoning_summary_text.delta" => on(Event::Summary(d.delta.as_deref().unwrap_or_default())),
+        // codex-api/src/sse/responses.rs: each part of the summary, a
+        // section with its own bold title, begins with this
+        "response.reasoning_summary_part.added" => on(Event::SummaryPart),
         "response.output_item.done" => {
             if let Some(item) = d.item {
                 on(Event::Item(item));

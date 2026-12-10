@@ -1048,6 +1048,10 @@ fn terns_special_rows_are_drawn_as_its_cards_with_their_buttons() {
     assert!(s.lines().nth(at + 1).is_some_and(|l| l.trim_start().starts_with("∴ tests after")), "{s}");
     app.handle(Ev::Click(40, at as u16));
     assert!(app.opened.contains(&t) && text(&app).contains("then the parser"));
+    // a thought of two parts: its line is the newest title, no bold marks
+    app.entry("alice", Some(0), Kind::Thinking, "**Measuring overhead**\n\nOne run.\n\n**Running the suite**".into(), String::new());
+    let s = text(&app);
+    assert!(s.lines().any(|l| l.contains("∴ Running the suite ▸")) && !s.contains("**"), "{s}");
     // a compaction is a rule across the stream
     let c = app.entry(SYSTEM, Some(0), Kind::Info, "@alice compacted".into(), String::new());
     app.entries[c].topic = "compacted".into();

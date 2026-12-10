@@ -1460,6 +1460,19 @@ fn my_messages_in_tern_opens_on_its_first_row_and_keys_walk_the_list() {
 }
 
 #[test]
+fn a_thought_head_is_its_newest_title_without_bold_marks() {
+    use super::text::thought_head;
+    assert_eq!(thought_head("**A**\n\nbody\n\n**B**\n\nmore"), "B");
+    // kept before parts were paragraphs: the titles ran together
+    assert_eq!(thought_head("**Measuring****Running tests**"), "Running tests");
+    // bold inside a line is no title; no title: the first line
+    assert_eq!(thought_head("  plain **x** and **y**\nnext"), "plain **x** and **y**");
+    assert_eq!(thought_head("**a** and **b**"), "**a** and **b**");
+    assert_eq!(thought_head("****"), "****");
+    assert_eq!(thought_head(""), "");
+}
+
+#[test]
 fn a_members_thoughts_are_lines_on_a_rail_its_calls_one_run() {
     use crate::runtime::agents::AgentEvent;
     let mut app = app();
@@ -1483,6 +1496,14 @@ fn a_members_thoughts_are_lines_on_a_rail_its_calls_one_run() {
     // another member's thought is its own rail, after who
     assert_eq!(nodes[2]["p"]["lines"][0]["title"], "@bob · bob's own.");
     assert!(SHEET.contains(".sf-trace[data-role='collab.thoughts'] .sf-trace-row .sf-trace-title { font-style: italic; }"));
+    // a thought of two parts: its line is the newest title, no bold
+    // marks; it opens to both as Markdown
+    let parts = "**Measuring overhead**\n\nOne run.\n\n**Running the suite**";
+    app.entry("bob", Some(1), Kind::Thinking, parts.into(), String::new());
+    let main = app.view().regions()[0].unwrap().to_json();
+    let rail = main["c"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!(rail["p"]["lines"][1]["title"], "Running the suite");
+    assert_eq!(rail["c"][1]["p"]["text"], parts);
     // lines in a row sit 8px apart, not the stream's 20
     assert!(SHEET.contains(".sf-trace + .sf-trace { margin-top: -12px; }"));
     // a run's lines keep their times on one edge, the chevron over it

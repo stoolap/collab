@@ -46,6 +46,7 @@ fn chunked(mut s: TcpStream, sse: &str, size: usize) {
 const SSE: &str = concat!(
     "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"r1\",\"output\":[]}}\n\n",
     ": a comment\r\n",
+    "data: {\"type\":\"response.reasoning_summary_part.added\",\"item_id\":\"rs_1\",\"output_index\":0,\"summary_index\":0,\"part\":{\"type\":\"summary_text\",\"text\":\"\"}}\n\n",
     "event: response.reasoning_summary_text.delta\r\ndata: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"thinking\"}\r\n\r\n",
     "data: {\"type\":\"response.output_text.delta\",\"delta\":\"h\\u00e9\\n\"}\n\n",
     "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ğü\"}\n\n",
@@ -59,6 +60,7 @@ fn collect(url: &str, stop: &AtomicBool, idle: Duration) -> (Result<Usage, Error
         got.push(match e {
             Event::Text(t) => format!("text {t}"),
             Event::Summary(t) => format!("summary {t}"),
+            Event::SummaryPart => "part".into(),
             Event::Item(i) => format!("item {}", i.get()),
             Event::Limits(l) => format!("limits {l:?}"),
             Event::Status(_) | Event::Code(_) | Event::ApiLimits(_) | Event::ApiFailure(_) | Event::ApiAttempt(_) => return,
@@ -224,7 +226,13 @@ fn a_stream_tells_its_text_items_and_usage() {
         assert_eq!(r.unwrap(), Usage { input: 12, output: 3, cached: 8, reasoning: 1 }, "chunks of {size}");
         assert_eq!(
             got,
-            ["summary thinking", "text hé\n", "text ğü", r#"item {"type":"function_call","name":"shell","arguments":"{\"command\":\"ls\"}","call_id":"c1"}"#]
+            [
+                "part",
+                "summary thinking",
+                "text hé\n",
+                "text ğü",
+                r#"item {"type":"function_call","name":"shell","arguments":"{\"command\":\"ls\"}","call_id":"c1"}"#
+            ]
         );
         let req = rx.recv().unwrap();
         assert!(req.starts_with("POST /v1/responses HTTP/1.1\r\n"), "{req}");
