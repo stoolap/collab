@@ -479,6 +479,11 @@ pub(super) fn ahead_behind(ahead: u32, behind: u32) -> String {
 /// does not, the file is newer than when collab first looked), or this
 /// project's code changed after it was built.
 pub(super) fn stale(root: &Path) -> Option<&'static str> {
+    stale_with(root, |args| server::git(root, args)).flatten()
+}
+
+/// Outer None means the build on disk cannot be compared with this checkout.
+pub(super) fn stale_with(root: &Path, git: impl FnOnce(&[&str]) -> Option<String>) -> Option<Option<&'static str>> {
     static FIRST: std::sync::OnceLock<Option<std::time::SystemTime>> = std::sync::OnceLock::new();
     let running = std::env::current_exe().ok()?;
     let modified = std::fs::metadata(crate::platform::paths::exe().ok()?).and_then(|m| m.modified()).ok();
@@ -486,16 +491,15 @@ pub(super) fn stale(root: &Path) -> Option<&'static str> {
     if running.to_string_lossy().ends_with(" (deleted)") || replaced {
         // a release the update installed says which
         static RELEASE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-        return Some(match crate::cli::update::INSTALLED.get() {
+        return Some(Some(match crate::cli::update::INSTALLED.get() {
             Some(&v) => RELEASE.get_or_init(|| format!("collab {} installed: /restart", crate::cli::update::shown(v))),
             None => "New build: /restart",
-        });
+        }));
     }
     let built = std::fs::metadata(own_build(root)?).ok()?.modified().ok()?;
-    let out = std::process::Command::new("git").args(["log", "-1", "--format=%ct", "--", "src", "Cargo.toml", "Cargo.lock"]).current_dir(root).output().ok()?;
-    let changed: u64 = String::from_utf8_lossy(&out.stdout).trim().parse().ok()?;
+    let changed: u64 = git(&["log", "-1", "--format=%ct", "--", "src", "Cargo.toml", "Cargo.lock"])?.parse().ok()?;
     let built = built.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
-    (changed > built).then_some("Code is newer: /restart builds it")
+    Some((changed > built).then_some("Code is newer: /restart builds it"))
 }
 
 /// The first `n` lines of `text`.

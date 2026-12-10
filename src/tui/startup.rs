@@ -383,6 +383,7 @@ impl App {
         // in tern, what collab waits on shows in its tab, inbox and Agents widget
         let tern = std::env::var_os("TERM_PROGRAM").is_some_and(|t| t == "tern");
         let (mut reported, mut status, mut scratch) = (String::new(), String::new(), String::new());
+        self.prepare_report();
         while !self.quit {
             self.poll_sign_in();
             self.tick_api_waits();
@@ -448,6 +449,7 @@ impl App {
                 }
             }
             self.restart_if_idle();
+            self.prepare_report();
         }
         if tern {
             let _ = io::stdout().write_all(b"\x1b]7501;state=idle:app=collab\x1b\\");

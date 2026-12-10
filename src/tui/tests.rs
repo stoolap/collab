@@ -3566,6 +3566,39 @@ impl crate::harness::Harness for Suggests {
     }
 }
 
+#[test]
+fn both_screens_deliver_one_report_through_the_member_turn() {
+    for tern in [false, true] {
+        let mut app = app();
+        app.tern = tern;
+        app.hub.set_person(&app.opts.human);
+        app.hub.set_role("alice", Some(Role::Advisor));
+        let turns = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        app.agents[0].run_on(Box::new(Suggests(turns.clone())));
+        app.agents[0].status = Status::Idle;
+        app.context_auto.insert("alice".into());
+        let (tx, rx) = mpsc::channel();
+        app.tx = Some(tx);
+        app.hub.write(|s| {
+            s.add_task(1, "A finished task", "alice", None, None).unwrap();
+            let mut title = String::new();
+            assert!(s.claim(1, "alice", &mut title).unwrap().is_none());
+            assert!(s.done(1, "alice", None, None, &mut title).unwrap().is_none());
+        });
+
+        app.prepare_report();
+        let wake = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(matches!(&wake, Ev::Report(w) if w.text.contains("A finished task")));
+        app.handle(wake);
+        assert_eq!(*turns.lock().unwrap(), [None]);
+        assert!(app.agents[0].status == Status::Working);
+        app.handle(Ev::Agent(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() }));
+        app.prepare_report();
+        assert!(app.hub.read(|s| s.report_batch().unwrap().is_none()));
+        assert_eq!(*turns.lock().unwrap(), [None]);
+    }
+}
+
 /// Held through /pause, a member's notice and then
 /// the person's post go as two turns; only the person's one guesses.
 #[test]

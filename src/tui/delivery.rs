@@ -998,6 +998,10 @@ impl App {
     }
 
     pub(super) fn tell(&mut self, i: usize, about: i64, text: String) {
+        self.tell_inner(i, about, text, false);
+    }
+
+    fn tell_inner(&mut self, i: usize, about: i64, text: String, report: bool) {
         if self.agents[i].removed {
             return;
         }
@@ -1011,6 +1015,9 @@ impl App {
         if let Some(provider) = provider
             && self.signed_out
         {
+            if report {
+                return;
+            }
             if about != 0 && self.agents[i].asked.iter().any(|(id, _)| *id == about) {
                 self.open_sign_in(provider);
                 if let Some(group) = self.sign_in.as_mut().filter(|g| g.window.provider == provider) {
@@ -1023,7 +1030,9 @@ impl App {
         let a = &mut self.agents[i];
         // a waiting restart or a pause starts no new turn: it is told after
         if (self.waiting || self.paused) && !matches!(a.status, Status::Working | Status::Asking) {
-            self.held.push((a.name.clone(), about, text));
+            if !report {
+                self.held.push((a.name.clone(), about, text));
+            }
             return;
         }
         if matches!(a.status, Status::NotStarted | Status::Exited) && a.session.is_none() {
@@ -1082,5 +1091,59 @@ impl App {
         }
         self.agents[i].joining = None;
         self.flush_member(i);
+    }
+
+    fn reports_enabled(&self) -> bool {
+        !self.quit && !self.waiting && !self.building && !self.paused && !self.close_screen.confirming && self.sign_in.is_none()
+    }
+
+    /// The main loops call only after startup or an event batch. Runtime
+    /// decides whether this batch made a report due.
+    pub(super) fn prepare_report(&mut self) {
+        let Some(tx) = self.tx.as_ref().filter(|_| self.reports_enabled()) else { return };
+        match self.hub.prepare_report(&self.agents) {
+            Ok(Some(job)) => {
+                let tx = tx.clone();
+                let root = self.paths.root.clone();
+                let hub = self.hub.clone();
+                if let Err(e) = std::thread::Builder::new().name("report".into()).spawn(move || {
+                    let running = match render::stale_with(&root, |args| job.git(&hub, &root, args)) {
+                        Some(Some(stale)) => stale,
+                        Some(None) => "no newer code detected",
+                        None => "unknown",
+                    };
+                    let wake = job.render(&hub, &root, running);
+                    let _ = tx.send(Ev::Report(wake));
+                }) {
+                    self.hub.report_worker_failed();
+                    self.error(format!("could not prepare the advisor report: {e}"));
+                }
+            }
+            Ok(None) => {}
+            Err(e) => self.error(format!("could not read tasks for the advisor report: {e}")),
+        }
+    }
+
+    pub(super) fn send_report(&mut self, wake: hub::ReportWake) {
+        match self.hub.dispatch_report(&wake, &self.agents, self.reports_enabled()) {
+            Ok(Some(i)) => {
+                self.tell_inner(i, 0, wake.text, true);
+                if !matches!(self.agents[i].status, Status::Working | Status::Asking) {
+                    self.report_turn_ended(&self.agents[i].name.clone(), false);
+                }
+            }
+            Ok(None) => {}
+            Err(e) => self.error(format!("could not start the advisor report: {e}")),
+        }
+    }
+
+    pub(super) fn report_turn_ended(&mut self, name: &str, normal: bool) -> bool {
+        match self.hub.report_turn_ended(name, normal) {
+            Ok(was_report) => was_report,
+            Err(e) => {
+                self.error(format!("could not save the advisor report: {e}"));
+                true
+            }
+        }
     }
 }

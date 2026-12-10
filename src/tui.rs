@@ -134,6 +134,7 @@ enum Ev {
     Redraw,
     Post(Posted),
     Agent(usize, AgentEvent),
+    Report(hub::ReportWake),
     /// /restart's build ended: its error output if it failed.
     Built(Result<(), String>),
     /// /logout's sign-out ended: what came of it, or why it failed.

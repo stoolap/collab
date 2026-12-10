@@ -253,6 +253,7 @@ impl App {
             return self.error(format!("could not keep @{name}'s role: {e}"));
         }
         self.hub.set_roles(roles);
+        self.hub.report_changed();
         self.info(format!("@{name} {}", role.map_or("has no role now".to_owned(), |r| format!("is a {} now", r.name()))));
     }
 

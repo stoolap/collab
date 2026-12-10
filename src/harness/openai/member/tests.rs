@@ -1305,6 +1305,30 @@ fn a_session_begun_on_the_old_prefix_goes_on_with_the_same_bytes() {
 }
 
 #[test]
+fn an_advisor_report_appends_only_the_new_turn() {
+    use super::super::turn::tests::{answer, server};
+    use crate::runtime::hub::REPORT_INSTRUCTION;
+
+    let db = stoolap::Database::open_in_memory().unwrap();
+    crate::store::init_schema(&db).unwrap();
+    let (url, got) = server(vec![Some(answer("prior reply")), Some(answer("next reply"))]);
+    let (mut member, events, _dir, go) = member_at(&url, Some("openai/gpt-test"), db);
+    drop(go);
+    for text in ["prior turn", REPORT_INSTRUCTION] {
+        member.send(text, &NO_MODEL).unwrap();
+        assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
+    }
+    let got = got.lock().unwrap();
+    for key in ["model", "_instructions", "tools", "prompt_cache_key"] {
+        assert_eq!(got[0][key], got[1][key], "{key}");
+    }
+    let earlier = got[0]["input"].as_array().unwrap();
+    let report = got[1]["input"].as_array().unwrap();
+    assert_eq!(&report[..earlier.len()], earlier);
+    assert_eq!(texts(&got[1]), ["prior turn", "prior reply", REPORT_INSTRUCTION]);
+}
+
+#[test]
 fn a_migrated_disk_session_replays_its_raw_items_and_cache_key() {
     if !alone("a_migrated_disk_session_replays_its_raw_items_and_cache_key") {
         return;

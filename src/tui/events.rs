@@ -35,6 +35,7 @@ impl App {
                 // waited starts the members moved off the wrapper
                 self.fit_openai();
                 self.sign_state();
+                self.hub.report_changed();
             }
             Ev::Built(Ok(())) => {
                 if !self.sign_in.as_ref().is_some_and(|group| group.window.using_api_key()) {
@@ -187,8 +188,15 @@ impl App {
                     self.tool_ended(ix, !ok, &text);
                 }
             }
-            Ev::Post(p) => self.posted(p),
+            Ev::Post(p) => {
+                let report = hub::report_notice(&p);
+                self.posted(p);
+                if report {
+                    self.hub.report_changed();
+                }
+            }
             Ev::Agent(i, e) => self.agent_event(i, e),
+            Ev::Report(wake) => self.send_report(wake),
             // as Retry, unless the person pressed it or a turn ended since
             Ev::Retry(name, n) => {
                 if self.retries.get(&name) == Some(&n)
@@ -592,6 +600,7 @@ impl App {
             }
             AgentEvent::Window(window) => self.agents[i].window = window,
             AgentEvent::TurnEnd { is_error, cost, window, error } => {
+                let report = self.report_turn_ended(&name, !is_error && !self.agents[i].stopped);
                 self.remove_sign_in_waiter(i);
                 // how it paid, before its end sends what waits and so
                 // starts its next turn
@@ -694,8 +703,11 @@ impl App {
                     let mut text = format!("@{name}'s turn failed: {error}");
                     // the ChatGPT plan's usage limit: no request until the
                     // person chooses Retry, as OpenAI's errors page asks
-                    self.agents[i].limited = harness::provider::Provider::usage_limited(&error);
-                    if self.agents[i].limited {
+                    self.agents[i].limited = !report && harness::provider::Provider::usage_limited(&error);
+                    if report {
+                        self.retries.remove(&name);
+                        text.push_str("; the report waits for new work or /resume");
+                    } else if self.agents[i].limited {
                         // a timer from a failure before is spent: only the
                         // person's Retry ends the hold
                         self.retries.remove(&name);
@@ -713,7 +725,9 @@ impl App {
                         });
                     }
                     let ix = self.entry(&name, Some(i), Kind::Info, text, error);
-                    self.entries[ix].topic = "failed".into();
+                    if !report {
+                        self.entries[ix].topic = "failed".into();
+                    }
                 } else {
                     self.retries.remove(&name);
                 }
@@ -964,6 +978,7 @@ impl App {
                 }
             }
             AgentEvent::Exited => {
+                let report = self.report_turn_ended(&name, false);
                 self.remove_sign_in_waiter(i);
                 // one that ran, not one that failed to start, is started again
                 // for what waits for it; the message a start was for waits
@@ -971,7 +986,7 @@ impl App {
                 let a = &mut self.agents[i];
                 let ran = !a.resuming && a.joining.is_none();
                 a.resuming = false;
-                if let Some(text) = a.first.take() {
+                if let Some(text) = a.first.take().filter(|_| !report) {
                     a.queue.insert(0, (0, text));
                 }
                 // its subagents ended with it: their reports, and their own

@@ -407,6 +407,7 @@ impl App {
         // how many entries were looked at for a done's png
         let mut scanned = 0;
         let mut gone = false;
+        self.prepare_report();
         while !self.quit {
             let was_signing_in = self.sign_in.is_some();
             self.poll_sign_in();
@@ -551,6 +552,7 @@ impl App {
                 self.handle(ev);
             }
             self.restart_if_idle();
+            self.prepare_report();
             if self.checked.is_none_or(|t| t.elapsed() > Duration::from_secs(15)) {
                 self.announce_update();
                 self.refresh_git();

@@ -82,6 +82,9 @@ impl App {
                     if let Err(e) = self.hub.write(|s| s.drop_unfinished(&note, &mut dropped)) {
                         return self.error(format!("/clear cleared nothing: dropping the unfinished tasks failed: {e}"));
                     }
+                    if !dropped.is_empty() {
+                        self.hub.report_changed();
+                    }
                     // a task held again keeps the commit it was done at, and
                     // that commit's check may still run: its end wakes no one
                     for &id in &dropped {
@@ -553,6 +556,7 @@ impl App {
 
     pub(super) fn stop_named(&mut self, named: &[String]) {
         self.hub.stop_checks(named);
+        self.hub.stop_report(named);
         self.interrupt(named);
     }
 
@@ -649,6 +653,9 @@ impl App {
     /// /pause: members end the turns under way, and nothing new is sent to
     /// any of them; /resume sends what came meanwhile.
     pub(super) fn pause(&mut self, on: bool) {
+        if !on {
+            self.hub.report_changed();
+        }
         match (on, self.paused) {
             (true, true) => self.info("/pause: already paused; /resume sends the members what waits".into()),
             (false, false) => self.info("/resume: not paused".into()),

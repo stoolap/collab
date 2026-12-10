@@ -29,6 +29,11 @@ use std::time::{Duration, Instant};
 pub use crate::store::About;
 use crate::store::{Measured, Poll, Session};
 
+mod report;
+#[cfg(test)]
+pub(crate) use report::INSTRUCTION as REPORT_INSTRUCTION;
+pub(crate) use report::{ReportWake, report_notice};
+
 pub struct Hub {
     state: Mutex<State>,
     pub(crate) api_spend: std::sync::Arc<crate::harness::openai::pricing::Ledger>,
@@ -38,6 +43,8 @@ pub struct Hub {
     listener: Mutex<Option<Sender<Posted>>>,
     /// collab is shutting down: members that leave keep what they hold.
     stopping: AtomicBool,
+    /// A lifecycle event made the advisor report worth checking.
+    report_due: AtomicBool,
     /// Admission for work that can run after the screen stops.
     work: Mutex<WorkState>,
     drained: Condvar,
@@ -138,6 +145,7 @@ struct State {
     paused: bool,
     /// A restart waits for every member's turn to end: a wait ends at once.
     restarting: bool,
+    report: report::Reports,
     /// Each task's measurements by name, in task and name order: read
     /// whole once, then kept by `add_metric`, the one way a metric is
     /// written, so no frame or turn reads the table again.
@@ -288,11 +296,13 @@ impl Hub {
                 unread: Vec::new(),
                 paused: false,
                 restarting: false,
+                report: report::Reports::default(),
                 measured: None,
             }),
             wake: Condvar::new(),
             listener: Mutex::new(None),
             stopping: AtomicBool::new(false),
+            report_due: AtomicBool::new(true),
             work: Mutex::new(WorkState::default()),
             drained: Condvar::new(),
             check_worker: Mutex::new(()),
@@ -800,6 +810,12 @@ impl Hub {
     fn insert(&self, author: &str, kind: &str, body: &str, seen: i64, actor: Option<&str>, wake: Option<&str>, about: &About) -> stoolap::Result<Option<i64>> {
         let st = self.lock();
         let (re, tasks) = refs(body);
+        if let Some(id) = st.report.posted_by(author, kind) {
+            return Ok(Some(id));
+        }
+        if st.report.post_stopped(author, kind) {
+            return Err(stoolap::Error::internal("the advisor report was stopped"));
+        }
         if behind(&st, author, seen, re, &tasks) {
             return Ok(None);
         }
@@ -820,7 +836,15 @@ impl Hub {
         about: &About,
     ) -> stoolap::Result<i64> {
         let id = st.next_msg;
-        st.session.post(id, author, kind, body, about)?;
+        let report = st.report.post_through(author, kind);
+        if let Some(through) = report {
+            if !st.session.post_report(id, author, kind, body, through)? {
+                return Err(stoolap::Error::internal("this advisor report is already complete"));
+            }
+            st.report.record_post(id);
+        } else {
+            st.session.post(id, author, kind, body, about)?;
+        }
         st.next_msg += 1;
         if let Some(said_by) = if author == SYSTEM { actor } else { Some(author) } {
             st.last_said = id;
@@ -832,9 +856,12 @@ impl Hub {
         let mut mentions = Vec::new();
         // collab's own notices name members but are not addressed to them,
         // other than the one it wakes; a name quoted or in code is not addressed
-        let scan = if author == SYSTEM { String::new() } else { unquoted(body) };
+        let scan = if author == SYSTEM || report.is_some() { String::new() } else { unquoted(body) };
         let mut named = Vec::new();
         for_each_mention(&scan, |n| named.push(n.to_owned()));
+        if report.is_some() {
+            named.extend(st.person.iter().cloned());
+        }
         // the person's word that names no member is to everyone: it wakes
         // every wait, and the screen tells each (an @word that is no one's
         // name, as "@types/node", does not make it to no one)
