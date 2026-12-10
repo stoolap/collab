@@ -660,8 +660,10 @@ impl App {
                 for (n, part) in fits.then(|| head.to_owned()).into_iter().chain(wrapped).enumerate() {
                     if n > 0 {
                         buttons.push((lines.len(), 0, u16::MAX, Msg::Unfold(i, true)));
-                        l = Vec::with_capacity(3);
-                        l.push(Span::raw(indent(9 + who_w)));
+                        // the rail runs on under ∴, as an open thought's ┊
+                        l = Vec::with_capacity(4);
+                        l.push(Span::raw(indent(6 + who_w)));
+                        l.push(Span::styled(" ┊ ", dim));
                     }
                     l.push(Span::styled(part, quiet));
                     if more && n == last {

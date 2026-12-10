@@ -1097,14 +1097,17 @@ fn thought_lines_keep_names_and_markdown_muted_without_bold() {
             assert!(!span.style.add_modifier.contains(Modifier::BOLD), "{span:?}");
         }
     }
-    // a long shut line wraps under itself, not cut, and each of its rows
-    // opens it
+    // a long shut line wraps under itself, not cut, its rail runs on in
+    // ∴'s column, and each of its rows opens it
     let long = "I am checking whether the diff card can fold a long hunk behind a click before I answer";
     let j = app.entry("alice", Some(0), Kind::Thinking, format!("{long}\nmore"), String::new());
     let (lines, buttons) = app.thought_lines(&[j], None, 5, 40);
     let rows: Vec<String> = lines.iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).collect();
     assert!(rows.len() > 1 && !rows.iter().any(|r| r.contains('…')), "{rows:?}");
-    assert!(rows[1..].iter().all(|r| r.starts_with(&" ".repeat(14)) && !r.contains('∴')), "{rows:?}");
+    let col = |r: &str, c: char| r.chars().position(|x| x == c);
+    let dot = col(&rows[0], '∴');
+    assert!(dot.is_some() && rows[1..].iter().all(|r| col(r, '┊') == dot && !r.contains('∴')), "{rows:?}");
+    assert!(rows.iter().all(|r| r.chars().nth(14).is_some_and(|c| c != ' ') && r.chars().nth(13) == Some(' ')), "{rows:?}");
     let said: Vec<&str> = lines.iter().flat_map(|l| &l.spans).filter(|s| s.style.add_modifier.contains(Modifier::ITALIC)).map(|s| s.content.as_ref()).collect();
     assert_eq!(said.join(" "), long);
     assert!(rows.last().unwrap().ends_with(" ▸"), "{rows:?}");

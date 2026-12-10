@@ -79,8 +79,11 @@
 .sf-trace[data-role='collab.thoughts'] .sf-trace-row .sf-trace-title { font-style: italic; }
 /* a long thought's line wraps under itself, not cut with an ellipsis */
 .sf-trace[data-role='collab.thoughts'] .sf-trace-row .sf-trace-title { flex: 1 1 auto; min-width: 0; white-space: normal; overflow: visible; text-overflow: clip; }
-/* its dot stays by its first row, and the rail runs down past the rest (#13831) */
+/* its dot stays by its first row, and the rail runs down past the rest (#13831):
+   a 16px line by the 16px glyph, both 5px down, so their middles meet at 13px
+   and a one-row thought stays 26px high */
 .sf-trace[data-role='collab.thoughts'] .sf-trace-row { align-items: flex-start; padding-block: 5px; box-sizing: border-box; }
+.sf-trace[data-role='collab.thoughts'] .sf-trace-row .sf-trace-t { line-height: 16px; }
 .sf-trace[data-role='collab.thoughts'] .sf-md .md :is(strong, b, h1, h2, h3, h4, h5, h6) { font-size: inherit; font-weight: inherit; color: inherit; }
 .sf-trace + .sf-trace { margin-top: -12px; }
 .sf-trace-line > .sf-trace-row { position: relative; }
