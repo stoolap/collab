@@ -351,7 +351,7 @@ impl App {
             // the plan's usage was the one before's
             let who = p.account();
             if who != self.sign_who {
-                self.limits.retain(|l| !l.name.starts_with(OPENAI_LIMIT));
+                self.limits.retain(|l| openai_window(&l.name).is_none());
                 self.sign_who = who;
             }
         }
@@ -416,7 +416,7 @@ impl App {
         // the plan's usage was the account's signed out of: the next one's
         // comes with its first answer; a Codex member's stays
         if out && !self.signed_out {
-            self.limits.retain(|l| !l.name.starts_with(OPENAI_LIMIT));
+            self.limits.retain(|l| openai_window(&l.name).is_none());
         }
         self.signed_out = out;
         let (mut names, mut newly, mut working, mut freed) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());

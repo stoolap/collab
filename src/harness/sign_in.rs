@@ -225,10 +225,11 @@ impl Provider {
         }
     }
 
-    /// How the name of a limit its API answers give starts.
-    pub const fn limit_prefix(self) -> &'static str {
+    /// The window of a usage limit its members' answers said, as
+    /// "five_hour": None when `name` is not one of its limits.
+    pub fn usage_window(self, name: &str) -> Option<&str> {
         match self {
-            Self::Codex => openai::responses::LIMIT,
+            Self::Codex => name.strip_prefix(openai::responses::LIMIT),
         }
     }
 

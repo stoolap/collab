@@ -132,8 +132,16 @@ pub(super) fn requests(a: &Agent) -> Option<String> {
     (requests > 0).then(|| format!("{} in, {} cached, {} out in {} {calls}", count(input), count(cached), count(output), count(requests)))
 }
 
-/// How an OpenAI member's usage limit's name starts.
-pub(super) const OPENAI_LIMIT: &str = crate::harness::sign_in::Provider::Codex.limit_prefix();
+/// How an OpenAI member's usage limit's name starts, for tests that make
+/// one: `Provider::usage_window` reads it.
+#[cfg(test)]
+pub(super) const OPENAI_LIMIT: &str = "openai_";
+
+/// The ChatGPT plan's window of an OpenAI member's usage limit, as
+/// "five_hour"; None for another limit.
+pub(super) fn openai_window(name: &str) -> Option<&str> {
+    harness::sign_in::Provider::Codex.usage_window(name)
+}
 
 /// How a limit the codex program read starts.
 const CODEX_LIMIT: &str = "codex_";
@@ -144,7 +152,7 @@ const CODEX_LIMIT: &str = "codex_";
 pub(super) fn shown_limits(limits: &[agents::Limit]) -> impl Iterator<Item = &agents::Limit> {
     limits.iter().filter(|l| {
         let Some(window) = l.name.strip_prefix(CODEX_LIMIT) else { return true };
-        !limits.iter().any(|n| n.name.strip_prefix(OPENAI_LIMIT) == Some(window))
+        !limits.iter().any(|n| openai_window(&n.name) == Some(window))
     })
 }
 
@@ -158,7 +166,7 @@ pub(super) fn plan_words(a: &Agent, limits: &[agents::Limit]) -> Option<String> 
     }
     let mut words = String::new();
     let mut most: Option<&agents::Limit> = None;
-    for l in limits.iter().filter(|l| l.name.starts_with(OPENAI_LIMIT)) {
+    for l in limits.iter().filter(|l| openai_window(&l.name).is_some()) {
         words.push_str(&format!("{} {} {:.0}%", if words.is_empty() { "plan" } else { " ·" }, limit_window(&l.name).1, l.used * 100.0));
         most = most.filter(|m| m.used >= l.used).or(Some(l));
     }
@@ -237,7 +245,7 @@ pub(super) fn limit_name(name: &str) -> String {
 }
 
 pub(super) fn limit_window(name: &str) -> (&'static str, String) {
-    let (company, name) = match name.strip_prefix(CODEX_LIMIT).or_else(|| name.strip_prefix(OPENAI_LIMIT)) {
+    let (company, name) = match name.strip_prefix(CODEX_LIMIT).or_else(|| openai_window(name)) {
         Some(n) => ("OpenAI", n),
         None => ("Claude", name),
     };
