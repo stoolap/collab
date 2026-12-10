@@ -53,8 +53,10 @@ pub(crate) fn tools(set: Option<&str>) -> Option<&str> {
 /// Claude Code as member `l` runs: its collab server, the group's hook,
 /// its system prompt, model and effort; what its prompt cache is keyed on,
 /// so a side question (/btw) reads the same cache. `server` is its
-/// server's mode: --managed, or --btw, which joins nothing.
-pub(crate) fn command(l: &Launch, server: &str) -> io::Result<Command> {
+/// server's mode: --managed, or --btw, which joins nothing. With it, what
+/// a resumed session keeps as it began: its settings, system prompt and
+/// tool list, not its model, effort or what is only shown.
+pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String)> {
     let exe = crate::platform::paths::exe()?;
     // its tools in the prompt from the start, not deferred behind tool
     // search: every wake would cost a ToolSearch first
@@ -75,9 +77,21 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<Command> {
     // the server's instructions, which Claude Code cuts at 4096 chars
     // (16 KB came whole)
     let brief = crate::runtime::mcp::BRIEF.replace("{name}", l.name).replace("{idle}", crate::runtime::mcp::IDLE_MANAGED);
+    let system = format!("{brief}\n\n{}", l.place);
+    let asked = std::env::var("COLLAB_TOOLS").ok();
+    let tools = tools(asked.as_deref());
+    let mut prompt = format!("{hooks}\n{system}");
+    if let Some(t) = tools {
+        prompt.push('\n');
+        prompt.push_str(t);
+    }
+    // thinking as summaries, which come empty without it; only shown, the
+    // requests stay the same (cache read whole), so not in the prompt
+    let mut settings = hooks;
+    settings["showThinkingSummaries"] = json!(true);
     let mut cmd = Command::new(crate::platform::paths::claude());
-    cmd.arg("--mcp-config").arg(mcp.to_string()).arg("--settings").arg(hooks.to_string()).arg("--append-system-prompt").arg(format!("{brief}\n\n{}", l.place));
-    if let Some(t) = tools(std::env::var("COLLAB_TOOLS").ok().as_deref()) {
+    cmd.arg("--mcp-config").arg(mcp.to_string()).arg("--settings").arg(settings.to_string()).arg("--append-system-prompt").arg(system);
+    if let Some(t) = tools {
         cmd.args(["--tools", t]);
     }
     if let Some(m) = l.model {
@@ -95,7 +109,7 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<Command> {
         }
     }
     place(&mut cmd, l);
-    Ok(cmd)
+    Ok((cmd, prompt))
 }
 
 /// Where and with what environment Claude Code runs as member `l`: its
@@ -155,10 +169,9 @@ fn ask_login(cmd: Command, name: &str, ix: usize, tx: &Sender<(usize, AgentEvent
 
 /// The member's process as it starts, and what of it its session keeps.
 pub(crate) fn member(l: &Launch) -> io::Result<(Command, String)> {
-    let mut cmd = command(l, "--managed")?;
     // a new session begins with this system prompt and tool list; one
     // it continues began with those kept in the data
-    let prompt = prompt_of(&cmd);
+    let (mut cmd, prompt) = command(l, "--managed")?;
     cmd.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
         .arg("--include-partial-messages")
         // after each turn, what its user would write next: the person's
@@ -203,19 +216,11 @@ fn btw(l: &Launch, side: super::SideQuestion) -> io::Result<super::SideRun> {
     let session = side.session;
     // its collab server answers as the member but joins nothing: the
     // member's slot, tasks and reviews stay as they are
-    let mut cmd = command(l, "--btw")?;
+    let (mut cmd, _) = command(l, "--btw")?;
     cmd.args(["-p", "--output-format", "json", "--resume", session, "--fork-session", "--no-session-persistence", "--max-turns", "1"])
         .args(["--permission-mode", "dontAsk"])
         .arg(prompt);
     Ok(super::SideRun::Command(cmd, side_answer))
-}
-
-/// What of a claude command a resumed session keeps as it began: its
-/// system prompt, tool list and settings, not its model or effort.
-pub(crate) fn prompt_of(cmd: &Command) -> String {
-    let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy()).collect();
-    let kept = ["--append-system-prompt", "--tools", "--settings"];
-    args.windows(2).filter(|w| kept.contains(&&*w[0])).map(|w| w[1].as_ref()).collect::<Vec<_>>().join("\n")
 }
 
 /// How a process goes on with `session`: whole, or (/rewind) a copy of it

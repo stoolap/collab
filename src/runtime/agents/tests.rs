@@ -1,11 +1,11 @@
 use super::*;
-use crate::harness::claude::{self, NO_CONNECTORS, TOOLS, events, prompt_of, resume_args, set_effort, set_model, stop_task, tools};
+use crate::harness::claude::{self, NO_CONNECTORS, TOOLS, events, resume_args, set_effort, set_model, stop_task, tools};
 use crate::harness::read;
 
 impl Agent {
     /// Claude Code's command for this member, before what `start` or
     /// /btw adds; `server` is its collab server's mode.
-    fn claude(&self, paths: &Paths, opts: &Options, server: &str) -> io::Result<Command> {
+    fn claude(&self, paths: &Paths, opts: &Options, server: &str) -> io::Result<(Command, String)> {
         let place = self.place(paths, &opts.human);
         claude::command(&self.launch(paths, opts, &place, None), server)
     }
@@ -105,7 +105,7 @@ fn a_joined_member_runs_in_the_root_and_changes_its_worktree_unasked() {
     let opts = Options { model: None, permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None, hub: None };
     let a = Agent::new("ann", tmp.path().to_owned(), Some("o1".into()), None);
     let add_dir = |a: &Agent| {
-        let cmd = a.claude(&paths, &opts, "--managed").unwrap();
+        let (cmd, _) = a.claude(&paths, &opts, "--managed").unwrap();
         let args: Vec<String> = cmd.get_args().map(|s| s.to_string_lossy().into_owned()).collect();
         assert_eq!(cmd.get_current_dir(), Some(tmp.path()));
         args.iter().position(|x| x == "--add-dir").map(|i| args[i + 1].clone())
@@ -291,12 +291,22 @@ fn a_resumed_session_that_began_with_another_prompt_is_stale_until_compacted() {
     assert!(!a.prompt_stale);
     // another model or effort is the same prompt
     let opts = |m: &str| Options { model: Some(m.into()), permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None, hub: None };
-    let first = prompt_of(&a.claude(&paths, &opts("opus"), "--managed").unwrap());
+    let (cmd, first) = a.claude(&paths, &opts("opus"), "--managed").unwrap();
     a.effort = Some("low".into());
-    assert_eq!(prompt_of(&a.claude(&paths, &opts("sonnet"), "--managed").unwrap()), first);
+    assert_eq!(a.claude(&paths, &opts("sonnet"), "--managed").unwrap().1, first);
     // the brief and settings are in it, the flags not; the model not, as
     // the assert above shows: "opus" is in a worktree path of a member so named
     assert!(first.contains("@ann") && first.contains("PreToolUse") && !first.contains("--append-system-prompt"), "{first}");
+    // thinking summaries are only shown: Claude Code is told, the prompt
+    // is as before they were (its settings, system prompt and tool list,
+    // in that order), so no session kept before turns stale
+    let args: Vec<String> = cmd.get_args().map(|s| s.to_string_lossy().into_owned()).collect();
+    let after = |flag: &str| args.iter().position(|x| x == flag).map(|i| args[i + 1].clone());
+    let mut settings: serde_json::Value = serde_json::from_str(&after("--settings").unwrap()).unwrap();
+    assert_eq!(settings["showThinkingSummaries"], true);
+    settings.as_object_mut().unwrap().remove("showThinkingSummaries");
+    let before = [Some(settings.to_string()), after("--append-system-prompt"), after("--tools")].into_iter().flatten().collect::<Vec<_>>().join("\n");
+    assert_eq!(first, before);
     // a session from before collab kept any, or an outside one, is stale
     let mut b = Agent::new("bo", tmp.path().to_owned(), Some("outside".into()), None);
     b.prompt = "brief 2".into();
