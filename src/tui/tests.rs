@@ -1861,6 +1861,29 @@ fn a_task_given_back_with_no_price_for_its_part_has_no_cost() {
     }
 }
 
+/// What a shut thought's lines cost a frame: `thought_lines` of one long
+/// thought (a title of WORDS words, then more) at W columns, N times.
+/// N=0 gives the setup alone, for `perf stat`.
+/// `cargo test --release --lib thought_line_cost -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn thought_line_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let env = |k: &str, d: u64| std::env::var(k).ok().and_then(|n| n.parse().ok()).unwrap_or(d);
+    let mut app = app();
+    let head = vec!["checking"; env("WORDS", 40) as usize].join(" ");
+    let i = app.entry("alice", Some(0), Kind::Thinking, format!("{head}\nmore"), String::new());
+    let (n, w) = (env("N", 100_000), env("W", 100) as usize);
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = std::time::Instant::now();
+    for _ in 0..n {
+        std::hint::black_box(app.thought_lines(&[i], None, 5, w));
+    }
+    let took = start.elapsed() / n.max(1) as u32;
+    let (allocs, bytes) = ((crate::ALLOCS.load(Relaxed) - allocs) / n.max(1), (crate::ALLOC_BYTES.load(Relaxed) - bytes) / n.max(1));
+    println!("thought_lines: {allocs} allocations, {bytes} bytes, {took:?} per call");
+}
+
 /// What a turn end's cost check costs: `costed` with CLAIMS
 /// tasks claimed, none done; PENDING=1 has another member's give-back
 /// wait for its turn end. N=0 gives the setup alone, for `perf stat`.

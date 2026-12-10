@@ -651,12 +651,17 @@ impl App {
             } else {
                 let more = text.lines().count() > 1;
                 // wrapped under itself, not cut: the whole line reads (#13814)
-                let head = super::render::wrap(thought_head(text), body_w.saturating_sub(2));
-                let last = head.len() - 1;
-                for (n, part) in head.into_iter().enumerate() {
+                // a line that surely fits (no wider than its bytes) is one
+                // row, with no wrap's list; wrap finds the rest
+                let (head, room) = (thought_head(text), body_w.saturating_sub(2));
+                let fits = head.len() <= room;
+                let wrapped = if fits { Vec::new() } else { super::render::wrap(head, room) };
+                let last = wrapped.len().saturating_sub(1);
+                for (n, part) in fits.then(|| head.to_owned()).into_iter().chain(wrapped).enumerate() {
                     if n > 0 {
                         buttons.push((lines.len(), 0, u16::MAX, Msg::Unfold(i, true)));
-                        l = vec![Span::raw(" ".repeat(9 + who_w))];
+                        l = Vec::with_capacity(3);
+                        l.push(Span::raw(indent(9 + who_w)));
                     }
                     l.push(Span::styled(part, quiet));
                     if more && n == last {
@@ -688,6 +693,13 @@ impl App {
             })
             .unwrap_or_default()
     }
+}
+
+/// `n` spaces, borrowed when they fit in a line of them: a frame's
+/// indents allocate nothing.
+fn indent(n: usize) -> std::borrow::Cow<'static, str> {
+    const SPACES: &str = "                                                                ";
+    SPACES.get(..n).map_or_else(|| " ".repeat(n).into(), Into::into)
 }
 
 /// Values as a line of block heights, the last `w` of them, lowest to highest.

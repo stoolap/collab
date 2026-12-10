@@ -820,12 +820,13 @@ pub(super) fn fit(mut lines: Vec<(Line<'static>, Option<usize>)>, h: usize) -> V
 pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut out = Vec::new();
     for para in text.lines() {
-        let mut line = String::new();
+        // a line's room at once, not grown a char at a time
+        let mut line = String::with_capacity(width);
         let mut w = 0;
         for word in para.split(' ') {
             let ww: usize = word.chars().map(|c| c.width().unwrap_or(0)).sum();
             if w > 0 && w + 1 + ww > width {
-                out.push(std::mem::take(&mut line));
+                out.push(std::mem::replace(&mut line, String::with_capacity(width)));
                 w = 0;
             }
             if w > 0 {
@@ -835,7 +836,7 @@ pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
             for c in word.chars() {
                 let cw = c.width().unwrap_or(0);
                 if w + cw > width {
-                    out.push(std::mem::take(&mut line));
+                    out.push(std::mem::replace(&mut line, String::with_capacity(width)));
                     w = 0;
                 }
                 line.push(c);
