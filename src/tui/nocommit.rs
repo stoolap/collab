@@ -26,7 +26,6 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
-use ratatui::layout::{Margin, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
 use tern_sdk::{Input, Session, SurfaceOptions, ui};
@@ -82,15 +81,12 @@ impl Missing {
     }
 }
 
-// One short sentence a line, each at most `WIDTH` cells.
+// One short sentence per line, each within the branded column.
 const WHY: &str = "Each member works on a branch; you review every merge.";
 const UNTRACKED: &str = "Members see only the files you commit.";
 const SHARE: &str = "Work in the shared directory";
 /// What the shared choice gives up, said beside it.
 const SHARED_NOTE: &str = "In the shared directory, members commit unreviewed.";
-/// The terminal's column for the notice, as wide as its longest line.
-const WIDTH: u16 = 60;
-
 /// What the root lacks, when the person was not asked yet; none with git
 /// missing, as no choice makes a worktree then.
 pub fn needed(paths: &Paths) -> Option<Missing> {
@@ -308,7 +304,7 @@ fn key_action(key: event::KeyEvent) -> Option<Action> {
 
 fn terminal_lines(shown: &Shown) -> Vec<Line<'static>> {
     let bold = Style::default().add_modifier(Modifier::BOLD);
-    let mut lines = vec![Line::styled(shown.missing.said(shown.root), bold), Line::default()];
+    let mut lines = vec![Line::styled(shown.missing.said(shown.root), bold).centered(), Line::default()];
     lines.extend(shown.lines().into_iter().map(|l| Line::from(l.to_owned())));
     lines.push(Line::default());
     if let Some(error) = shown.error {
@@ -316,22 +312,14 @@ fn terminal_lines(shown: &Shown) -> Vec<Line<'static>> {
         lines.push(Line::default());
     }
     if shown.making {
-        lines.extend(["Creating the first commit…".into(), "Esc  Cancel".into()]);
+        lines.extend(["Creating the first commit…".into(), Line::from("Esc  Cancel").centered()]);
     } else {
-        lines.push(Line::styled(format!("Enter  {}", shown.missing.create()), Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)));
-        lines.push(format!("(S) {SHARE}    Esc  Exit").into());
+        lines.push(Line::styled(format!("Enter  {}", shown.missing.create()), Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)).centered());
+        lines.push(Line::from(format!("(S) {SHARE}    Esc  Exit")).centered());
         lines.push(Line::default());
         lines.push(Line::styled(SHARED_NOTE, Style::default().add_modifier(Modifier::DIM)));
     }
     lines
-}
-
-/// The notice's column in the terminal: `WIDTH` wide in the middle, or the
-/// screen less a margin where it is narrower.
-fn column(screen: Rect) -> Rect {
-    let area = screen.inner(Margin::new(2, 0));
-    let width = area.width.min(WIDTH);
-    Rect { x: area.x + (area.width - width) / 2, width, ..area }
 }
 
 /// Asks, before the first member starts, when the root has no commit.
@@ -346,7 +334,7 @@ pub(super) fn ask(paths: &Paths, missing: Missing, session: Option<&mut Session<
         missing,
         |shown| {
             term.draw(|f| {
-                let (body, area) = super::setup::branded(terminal_lines(shown), column(f.area()));
+                let (body, area) = super::setup::branded(terminal_lines(shown), f.area());
                 f.render_widget(body, area);
             })?;
             Ok(())

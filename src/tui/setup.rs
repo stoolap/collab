@@ -353,11 +353,10 @@ fn load(p: Provider) -> Step {
 }
 
 fn terminal_body(routes: &[Route], checking: bool, step: &Step, area: Rect) -> (Paragraph<'static>, Rect) {
-    let area = area.inner(Margin::new(2, 0));
     let roomy = area.height > 26;
     let mut lines = Vec::new();
     if roomy {
-        lines.push(Line::styled(TITLE, Style::default().add_modifier(Modifier::BOLD)));
+        lines.push(Line::styled(TITLE, Style::default().add_modifier(Modifier::BOLD)).centered());
     }
     match step {
         Step::Routes => {
@@ -371,47 +370,60 @@ fn terminal_body(routes: &[Route], checking: bool, step: &Step, area: Rect) -> (
                 let mut choices = routes.iter().filter_map(Route::start).map(|(key, label, _)| Span::raw(format!("({key}) {label}")));
                 if let Some(first) = choices.next() {
                     if let Some(second) = choices.next() {
-                        if first.width() + 4 + second.width() <= usize::from(area.width) {
-                            lines.push(Line::from(vec![first, Span::raw("    "), second]));
+                        if first.width() + 4 + second.width() <= usize::from(brand_column(area).width) {
+                            lines.push(Line::from(vec![first, Span::raw("    "), second]).centered());
                         } else {
-                            lines.extend([Line::from(first), Line::from(second)]);
+                            lines.extend([Line::from(first).centered(), Line::from(second).centered()]);
                         }
                     } else {
-                        lines.push(Line::from(first));
+                        lines.push(Line::from(first).centered());
                     }
                 }
             }
             // the default, what Enter does
-            lines
-                .push(Line::from(vec![Span::styled("(R) Recheck", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)), Span::raw("    Esc  Exit")]));
+            lines.push(
+                Line::from(vec![Span::styled("(R) Recheck", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)), Span::raw("    Esc  Exit")])
+                    .centered(),
+            );
             lines.push(Line::styled(BOTH, Style::default().add_modifier(Modifier::DIM)));
         }
         Step::SignIn(_) => {}
-        Step::Loading(..) => lines.extend(["Checking models…".into(), "Esc  Back".into()]),
-        Step::Error(_, error) => lines.extend([error.clone().into(), "(R) Retry    Esc  Back".into()]),
+        Step::Loading(..) => lines.extend(["Checking models…".into(), Line::from("Esc  Back").centered()]),
+        Step::Error(_, error) => lines.extend([error.clone().into(), Line::from("(R) Retry    Esc  Back").centered()]),
         Step::Models(models, i) => lines.extend([
             "Choose a model for your first member.".into(),
             format!("{} ({}/{})", models[*i].display_name, *i + 1, models.len()).into(),
-            "↑↓  Change model    Enter  Start    Esc  Back".into(),
+            Line::from("↑↓  Change model    Enter  Start    Esc  Back").centered(),
         ]),
     }
     branded(lines, area)
 }
 
-/// `lines` centered under the brand, as much of the mark as fits above them.
-pub(super) fn branded(lines: Vec<Line<'static>>, area: Rect) -> (Paragraph<'static>, Rect) {
-    branded_mark(lines, area, super::logo(usize::MAX))
+/// A stable text column under the centered brand.
+pub(super) const BRAND_WIDTH: u16 = 60;
+
+pub(super) fn brand_column(screen: Rect) -> Rect {
+    let area = screen.inner(Margin::new(2, 0));
+    let width = area.width.min(BRAND_WIDTH);
+    Rect { x: area.x + (area.width - width) / 2, width, ..area }
 }
 
-pub(super) fn branded_mark(lines: Vec<Line<'static>>, area: Rect, mark: Vec<Line<'static>>) -> (Paragraph<'static>, Rect) {
+pub(super) fn branded(lines: Vec<Line<'static>>, area: Rect) -> (Paragraph<'static>, Rect) {
+    branded_mark(lines, area, super::close_screen::Dissolve::ALL)
+}
+
+pub(super) fn branded_mark(lines: Vec<Line<'static>>, area: Rect, lit: u32) -> (Paragraph<'static>, Rect) {
+    let area = brand_column(area);
     // Leave five rows for the name and version; the gap below them goes before the mark does.
     let rows = Paragraph::new(lines.clone()).wrap(Wrap { trim: false }).line_count(area.width);
+    let mark = super::logo_mask(lit, area.height < 28);
     let mut body = super::render::brand_mark(mark, usize::from(area.height).saturating_sub(rows + 5));
     if body.len() + rows < usize::from(area.height) {
         body.push(Line::default());
     }
+    body.iter_mut().for_each(|line| line.alignment = Some(ratatui::layout::Alignment::Center));
     body.extend(lines);
-    let paragraph = Paragraph::new(body).centered().wrap(Wrap { trim: false });
+    let paragraph = Paragraph::new(body).wrap(Wrap { trim: false });
     let pad = usize::from(area.height).saturating_sub(paragraph.line_count(area.width)) as u16 / 2;
     (paragraph, Rect { y: area.y + pad, height: area.height - pad, ..area })
 }

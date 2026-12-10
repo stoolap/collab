@@ -64,22 +64,32 @@ impl App {
 
     /// The welcome as tern draws it, in the middle of the stream: Collab,
     /// the version, the members, a tip.
-    fn welcome_lines(&self, height: usize) -> Vec<Line<'static>> {
+    fn welcome_lines(&self, height: usize, width: usize) -> Vec<Line<'static>> {
         let names: Vec<String> = self.agents.iter().filter(|a| !a.removed).map(|a| format!("@{}", a.name)).collect();
-        let mut body = brand_lines(self.blooming().unwrap_or(usize::MAX), height.saturating_sub(11));
-        body.extend([
-            Line::default(),
-            Line::styled(names.join("  "), Style::default().fg(Color::Cyan)),
-            Line::styled(format!("{} · /help", self.wakes()), Style::default().add_modifier(Modifier::DIM)),
-        ]);
-        let news: Vec<Line<'static>> =
-            self.entries.iter().filter(|e| is_update(e)).map(|e| Line::styled(e.text.clone(), Style::default().add_modifier(Modifier::DIM))).collect();
-        let mut lines = vec![Line::default(); height.saturating_sub(body.len() + news.len() * 2) / 2];
-        lines.extend(body.into_iter().map(Line::centered));
-        for line in news {
-            lines.push(Line::default());
-            lines.push(line.centered());
+        let dim = Style::default().add_modifier(Modifier::DIM);
+        let tip = format!("{} · /help", self.wakes());
+        let wrapped_tip = (tip.chars().count() > width).then(|| wrap(&tip, width.max(1)));
+        let mut news = Vec::new();
+        let column = setup::brand_column(Rect::new(0, 0, width as u16, 1));
+        if column.width > 0 {
+            for entry in self.entries.iter().filter(|e| is_update(e)) {
+                news.push(Line::default());
+                news.extend(
+                    wrap(&entry.text, column.width.into()).into_iter().map(|line| Line::styled(format!("{:pad$}{line}", "", pad = column.x.into()), dim)),
+                );
+            }
         }
+        let room = height.saturating_sub(10 + wrapped_tip.as_ref().map_or(1, Vec::len) + news.len());
+        let mut body = brand_lines(self.blooming().unwrap_or(usize::MAX), room);
+        body.extend([Line::default(), Line::styled(names.join("  "), Style::default().fg(Color::Cyan))]);
+        if let Some(lines) = wrapped_tip {
+            body.extend(lines.into_iter().map(|line| Line::styled(line, dim)));
+        } else {
+            body.push(Line::styled(tip, dim));
+        }
+        let mut lines = vec![Line::default(); height.saturating_sub(body.len() + news.len()) / 2];
+        lines.extend(body.into_iter().map(Line::centered));
+        lines.extend(news);
         lines
     }
 
@@ -95,7 +105,7 @@ impl App {
     /// it starts, how wide, what its click sends.
     fn stream_rows(&self, height: usize, width: usize) -> (Vec<Line<'static>>, Vec<term::Button>) {
         if self.first_screen() {
-            return (self.welcome_lines(height), Vec::new());
+            return (self.welcome_lines(height, width), Vec::new());
         }
         let who_w = self.agents.iter().map(|a| a.name.len()).chain([self.opts.human.len(), SYSTEM.len()]).max().unwrap_or(6);
         let prefix_w = 6 + who_w + 3; // "HH:MM " + who + " ◆ "

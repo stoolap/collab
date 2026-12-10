@@ -129,7 +129,11 @@ box-shadow: 0 18px 48px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.55)), 0 
 /* Both sections meet at a fixed point, so a longer step does not move the brand. */
 [data-role='collab.setup'] { position: relative; flex: 1; min-height: 360px; text-align: center; overflow-wrap: anywhere; }
 [data-role='collab.setup.brand'] { position: absolute; left: 12px; right: 12px; bottom: calc(53% + 6px); align-items: center; gap: 6px; }
-[data-role='collab.setup.body'] { position: absolute; left: 12px; right: 12px; top: calc(47% + 6px); bottom: 6px; margin: 0 auto; max-width: 600px; align-items: center; gap: 4px; overflow: auto; }
+/* The text never sets the column's width. Center only titles, marks and controls. */
+[data-role='collab.setup.body'], [data-role='collab.text.column'] { width: min(420px, calc(100% - 24px)); margin-inline: auto; overflow-wrap: anywhere; }
+[data-role='collab.setup.body'] > .sf-text:not([data-role='collab.setup.title']) { align-self: stretch; text-align: left; }
+[data-role='collab.text.column'] { align-items: stretch; gap: 6px; text-align: left; }
+[data-role='collab.setup.body'] { position: absolute; left: 0; right: 0; top: calc(47% + 6px); bottom: 6px; align-items: center; gap: 4px; overflow: auto; }
 [data-role='collab.setup.body'] > * { flex-shrink: 0; }
 [data-role='collab.setup.body'] > .sf-button { align-self: center; }
 [data-role='collab.setup.body'] > .sf-row { justify-content: center; flex-wrap: wrap; }
@@ -137,7 +141,7 @@ box-shadow: 0 18px 48px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.55)), 0 
 [data-role='collab.setup.actions'] { margin-top: 10px; justify-content: center; flex-wrap: wrap; gap: 8px; }
 [data-role='collab.setup.note'] { margin-top: 6px; font-size: 13px; opacity: 0.6; }
 [data-role='collab.setup'] :is([data-role='collab.word'], [data-role='collab.version'], [data-role='collab.logo'], [data-role='collab.logo'] *) { animation: none; }
-[data-role='collab.close'] { margin: auto; padding: 18vh 12px 24px; align-items: center; gap: 6px; text-align: center; overflow-wrap: anywhere; }
+[data-role='collab.close'] { margin-block: auto; padding: 18vh 0 24px; align-items: center; gap: 6px; text-align: center; }
 [data-role='collab.close.pending'] { opacity: 0.6; }
 [data-role='collab.close'] :is([data-role='collab.word'], [data-role='collab.version'], [data-role='collab.logo'], [data-role='collab.logo'] *) { animation: none; }
 [data-role='collab.logo'] { margin: 0 0 8px; color: var(--sf-c-accent); }

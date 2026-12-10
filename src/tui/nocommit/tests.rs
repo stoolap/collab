@@ -196,19 +196,21 @@ fn the_notice_is_a_narrow_column_of_one_sentence_a_line() {
         for width in [80, 200] {
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 40)).unwrap();
             term.draw(|f| {
-                let (body, area) = super::super::setup::branded(terminal_lines(&shown), column(f.area()));
+                let (body, area) = super::super::setup::branded(terminal_lines(&shown), f.area());
                 f.render_widget(body, area);
             })
             .unwrap();
             let buffer = term.backend().buffer();
             let rows: Vec<String> = (0..40).map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect::<String>()).collect();
-            // each sentence whole on one row, and no row wider than the column
+            let column = super::super::setup::BRAND_WIDTH;
+            let left = usize::from((width - column) / 2);
+            // Each sentence starts at the same edge on a wide screen.
             for s in &sentences {
-                assert!(rows.iter().any(|r| r.contains(s)), "{width}: {s}\n{}", rows.join("\n"));
+                assert!(rows.iter().any(|r| r.find(s) == Some(left)), "{width}: {s}\n{}", rows.join("\n"));
             }
             for r in &rows {
                 let used = r.trim();
-                assert!(used.chars().count() <= usize::from(WIDTH), "{width}: {used}");
+                assert!(used.chars().count() <= usize::from(column), "{width}: {used}");
             }
         }
     }

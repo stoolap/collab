@@ -635,8 +635,11 @@ impl App {
         }
         if fresh {
             // a release's notes stay, under it
-            let news = (0..self.entries.len()).filter(|&i| super::super::is_update(&self.entries[i])).map(|i| self.node(i, false, false));
-            main = std::iter::once(self.welcome()).chain(news).collect();
+            let mut news = (0..self.entries.len()).filter(|&i| super::super::is_update(&self.entries[i])).map(|i| self.node(i, false, false)).peekable();
+            main = vec![self.welcome()];
+            if news.peek().is_some() {
+                main.push(ui::col().key("news").child(ui::col().key("column").role("collab.text.column").children(news)).into());
+            }
         }
         let view = View::new().main(ui::col().children(main)).dock(dock);
         if layer.is_empty() { view } else { view.layer(ui::col().children(layer)) }

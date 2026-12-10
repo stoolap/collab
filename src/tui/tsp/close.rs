@@ -16,7 +16,7 @@
 
 use super::*;
 use crate::tui::{
-    close_screen::{Dissolve, Outcome, Progress, STEP_NAMES},
+    close_screen::{Dissolve, Progress, STEP_NAMES},
     startup::Closing,
 };
 use tern_sdk::{Surface, wire::Event};
@@ -49,15 +49,17 @@ fn body(logo: Option<&String>, title: &str) -> ui::Col<Msg> {
 impl App {
     pub(super) fn close_prompt(&self) -> View<Msg> {
         let summary = self.close_summary();
-        let card = body(self.logo.as_ref(), "Close Collab?")
+        let log = ui::col()
+            .key("log")
+            .role("collab.text.column")
             .child(ui::text(summary.working_line()).key("working"))
-            .children(summary.usage.into_iter().enumerate().map(|(i, line)| ui::text(line).key(format!("usage{i}"))))
-            .child(
-                buttons_row("actions")
-                    .role("collab.setup.actions")
-                    .child(keyed("Back", BACK).key("back").on_click(Msg::ExitDecision(false)))
-                    .child(keyed("Close", CLOSE).key("confirm").variant(ui::ButtonVariant::Primary).on_click(Msg::ExitDecision(true))),
-            );
+            .children(summary.usage.into_iter().enumerate().map(|(i, line)| ui::text(line).key(format!("usage{i}"))));
+        let card = body(self.logo.as_ref(), "Close Collab?").child(log).child(
+            buttons_row("actions")
+                .role("collab.setup.actions")
+                .child(keyed("Back", BACK).key("back").on_click(Msg::ExitDecision(false)))
+                .child(keyed("Close", CLOSE).key("confirm").variant(ui::ButtonVariant::Primary).on_click(Msg::ExitDecision(true))),
+        );
         View::new().main(ui::col().child(card))
     }
 
@@ -78,14 +80,9 @@ impl App {
             }
             let frame = animate.then(|| progress.frame(start.elapsed(), result.is_some()));
             let mask = frame.as_ref().map_or(0, |f| f.lit);
-            let done = result.is_some() && mask == 0;
-            let line = if !done {
-                "Closing Collab…"
-            } else if result.as_ref().is_some_and(Result::is_err) || progress.outcomes.into_iter().flatten().any(Outcome::failed) {
-                "Collab could not close cleanly."
-            } else {
-                "Collab closed."
-            };
+            let completed = result.as_ref().filter(|_| mask == 0);
+            let done = completed.is_some();
+            let line = completed.map_or("Closing Collab…", |r| progress.result_title(r));
             let visible = if done { STEP_NAMES.len() } else { frame.as_ref().map_or(0, |f| f.visible) };
             if shown != Some((mask, line, visible)) {
                 let render = (|| {
@@ -98,14 +95,17 @@ impl App {
                     }
                     let mut card = body(logo.as_ref(), line);
                     if animate || done {
-                        card = card.children(progress.lines(visible).enumerate().map(|(i, (line, pending))| {
-                            let row = ui::text(line).key(format!("step{i}"));
-                            if pending { row.role("collab.close.pending") } else { row }
-                        }));
+                        let mut log =
+                            ui::col().key("log").role("collab.text.column").children(progress.lines(visible).enumerate().map(|(i, (line, pending))| {
+                                let row = ui::text(line).key(format!("step{i}"));
+                                if pending { row.role("collab.close.pending") } else { row }
+                            }));
+                        if done {
+                            log = log.children(self.close_summary().usage.into_iter().enumerate().map(|(i, line)| ui::text(line).key(format!("usage{i}"))));
+                        }
+                        card = card.child(log);
                     }
-                    if done {
-                        card = card.children(self.close_summary().usage.into_iter().enumerate().map(|(i, line)| ui::text(line).key(format!("usage{i}"))));
-                    } else {
+                    if !done {
                         card = card.child(ui::text("Ctrl+C  Exit without waiting").key("force"));
                     }
                     s.render(sf, View::new().main(ui::col().child(card)))
@@ -163,6 +163,7 @@ mod tests {
         app.on_msg(Msg::Exit);
         let prompt = view(&app);
         assert!(prompt.contains("Close Collab?") && prompt.contains("1 member is working.") && !prompt.contains("draft"), "{prompt}");
+        assert!(prompt.contains(r#""role":"collab.text.column""#), "{prompt}");
         // the keys are in the buttons, not said again under them
         assert!(prompt.contains(r#""keys":["esc"]"#) && prompt.contains(r#""keys":["ctrl","D"]"#) && !prompt.contains("Esc: back"), "{prompt}");
         // and each does what its button does

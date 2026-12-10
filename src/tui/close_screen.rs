@@ -89,6 +89,10 @@ pub(super) struct ProgressFrame {
 }
 
 impl Progress {
+    pub(super) fn result_title(&self, result: &io::Result<()>) -> &'static str {
+        if result.is_err() || self.outcomes.into_iter().flatten().any(Outcome::failed) { "Collab could not close cleanly." } else { "Collab closed." }
+    }
+
     pub(super) fn finish(&mut self) {
         for outcome in &mut self.outcomes {
             outcome.get_or_insert(Outcome::Failed);
@@ -201,10 +205,10 @@ impl App {
     pub(super) fn draw_close_prompt(&self, f: &mut Frame) {
         let summary = self.close_summary();
         let bold = Style::default().add_modifier(Modifier::BOLD);
-        let mut lines = vec![Line::styled("Close Collab?", bold), summary.working_line().into()];
+        let mut lines = vec![Line::styled("Close Collab?", bold).centered(), summary.working_line().into()];
         lines.extend(summary.usage.into_iter().map(Line::from));
         lines.push(Line::default());
-        lines.push(Line::from(vec![Span::styled("Ctrl+D", bold.fg(LOGO_BLUE)), "  Close    ".into(), Span::styled("Esc", bold), "  Back".into()]));
+        lines.push(Line::from(vec![Span::styled("Ctrl+D", bold.fg(LOGO_BLUE)), "  Close    ".into(), Span::styled("Esc", bold), "  Back".into()]).centered());
         draw(f, lines, Dissolve::frame(Duration::ZERO).0);
     }
 }
@@ -215,7 +219,7 @@ pub(super) fn draw(f: &mut Frame, mut lines: Vec<Line<'static>>, lit: u32) {
     const BODY_ROWS: usize = 7;
     lines.resize_with(BODY_ROWS.max(lines.len()), Line::default);
     let area = f.area();
-    let (text, rect) = setup::branded_mark(lines, area, logo_mask(lit, area.height < 28));
+    let (text, rect) = setup::branded_mark(lines, area, lit);
     f.render_widget(text, rect);
 }
 
@@ -226,6 +230,40 @@ pub(super) fn force_key(k: KeyEvent) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn close_log_stays_left_in_its_centered_column() {
+        for (width, left) in [(40, 2), (200, 70)] {
+            let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 30)).unwrap();
+            for (title, db, usage) in [
+                ("Closing Collab…", "Stoolap DB: waiting", None),
+                ("Collab closed.", "Stoolap DB: closed in 123456 ms", Some("OpenAI: API · at least $0.15 this run")),
+            ] {
+                let log = "MCP server: stopped · 17 shell groups signaled";
+                term.draw(|f| {
+                    let mut lines = vec![Line::from(title).centered(), log.into(), db.into()];
+                    lines.extend(usage.map(Line::from));
+                    draw(f, lines, 0);
+                })
+                .unwrap();
+                let buffer = term.backend().buffer();
+                let rows: Vec<String> = (0..30).map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect()).collect();
+                let at = |text: &str| {
+                    let row = rows.iter().find(|row| row.trim_start().starts_with(text)).unwrap_or_else(|| panic!("{text}: {rows:#?}"));
+                    row.len() - row.trim_start().len()
+                };
+                assert_eq!(at(title), usize::from(width / 2) - title.chars().count() / 2);
+                assert_eq!(at("MCP server:"), left);
+                assert_eq!(at(db), left);
+                if usage.is_some() {
+                    assert_eq!(at("OpenAI: API"), left);
+                }
+                if width == 40 {
+                    assert_eq!(at("groups signaled"), left);
+                }
+            }
+        }
+    }
 
     #[test]
     fn logo_loses_one_circle_at_a_time_in_accelerating_steps() {

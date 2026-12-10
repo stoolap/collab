@@ -236,7 +236,8 @@ impl App {
             }
             let elapsed = start.elapsed();
             let frame = animate.then(|| progress.frame(elapsed, result.is_some()));
-            let line = if animate { "Closing Collab…" } else { closing.line() };
+            let completed = result.as_ref().filter(|_| frame.as_ref().is_some_and(|frame| frame.lit == 0));
+            let line = if animate { completed.map_or("Closing Collab…", |r| progress.result_title(r)) } else { closing.line() };
             if !animate && result.is_some() {
                 return result.unwrap_or(Ok(()));
             }
@@ -245,13 +246,17 @@ impl App {
                 let draw =
                     term.draw(|f| {
                         if let Some(frame) = &frame {
-                            let mut lines = vec![line.into()];
+                            let mut lines = vec![Line::from(line).centered()];
                             lines.extend(progress.lines(frame.visible).map(|(line, pending)| {
                                 Line::styled(line, if pending { Style::default().add_modifier(Modifier::DIM) } else { Style::default() })
                             }));
-                            lines.push("Ctrl+C  Exit without waiting".into());
-                            if result.is_none() {
-                                lines.push("Unfinished work may be lost.".into());
+                            if completed.is_some() {
+                                lines.extend(self.close_summary().usage.into_iter().map(Line::from));
+                            } else {
+                                lines.push(Line::from("Ctrl+C  Exit without waiting").centered());
+                                if result.is_none() {
+                                    lines.push("Unfinished work may be lost.".into());
+                                }
                             }
                             close_screen::draw(f, lines, frame.lit);
                         } else {

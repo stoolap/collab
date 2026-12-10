@@ -6482,6 +6482,27 @@ fn the_first_screen_is_a_welcome_in_the_middle_until_something_is_said() {
 }
 
 #[test]
+fn welcome_news_wraps_at_the_centered_column_without_centering_each_row() {
+    let mut app = App::offline(&["alice"]);
+    app.info("collab for /r. Members: @alice.".into());
+    let headline = "Update installed · collab 1234.5678.91011 is ready: /restart to use it";
+    app.update_notice("update", headline.into(), String::new());
+    for (width, left) in [(40, 2), (200, 70)] {
+        let lines = app.stream_lines(32, width);
+        let names = lines.iter().find(|line| line.to_string() == "@alice").unwrap();
+        assert_eq!(names.alignment, Some(ratatui::layout::Alignment::Center));
+        let tip = lines.iter().find(|line| line.to_string().ends_with("/help")).unwrap();
+        assert_eq!(tip.alignment, Some(ratatui::layout::Alignment::Center));
+        assert!(tip.width() <= width);
+        let start = lines.iter().position(|line| line.to_string().trim_start().starts_with("Update installed")).unwrap();
+        let news: Vec<String> = lines[start..].iter().map(Line::to_string).collect();
+        assert!(news.len() > 1);
+        assert!(news.iter().all(|row| row.len() - row.trim_start().len() == left), "{news:?}");
+        assert_eq!(news.iter().map(|row| row.trim()).collect::<Vec<_>>().join(" "), headline);
+    }
+}
+
+#[test]
 fn the_logo_blooms_from_the_centre_out_and_the_spinner_goes_round() {
     // a dot's colour its own: as many colours as dots shown
     let dots = |n| {
