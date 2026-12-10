@@ -227,6 +227,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn claude_code_and_openai_briefs_stay_byte_for_byte() {
+        use sha2::Digest;
+        // sha256 of each whole brief for "ann", as main before 1247 built them
+        let claude = BRIEF.replace("{name}", "ann").replace("{idle}", IDLE_MANAGED);
+        let openai = codex_brief(BRIEF).replace("{name}", "ann").replace("{idle}", IDLE_MANAGED);
+        assert_eq!(format!("{:x}", sha2::Sha256::digest(&claude)), "667755fad1b3de356f5630909d0917da5374b7a4208695b2b74b086430aeca97");
+        assert_eq!(format!("{:x}", sha2::Sha256::digest(&openai)), "0ec8062fed4fecedf3b01af2f25414e88096b6c8d49637c3ba11ed1485a07b5d");
+    }
+
+    #[test]
     fn a_codex_member_s_brief_has_none_of_claude_code_s_tool_words() {
         // each word to change is still in BRIEF: a change to it shows here
         for (claude, _) in CODEX_WORDS {

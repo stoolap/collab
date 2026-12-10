@@ -42,6 +42,9 @@ fn an_antigravity_member_s_brief_names_only_what_it_can_call() {
     for kept in ["You are @gem,", "Change files with edit_file and write_file,", "`post` kind `plan`", "end your turn: collab sends you", "- Work for later"] {
         assert!(b.contains(kept), "{kept}");
     }
+    // the whole brief measured for 1247 (o200k_base: 936 tokens before, 859 after)
+    use sha2::Digest;
+    assert_eq!(format!("{:x}", sha2::Sha256::digest(brief("ann"))), "2e4913a93c932dc1768693f60f98753168454f400620da7c7762b67fba47b947");
     for tool in [tools::EDIT, tools::WRITE] {
         assert!(tools::policy(tool).is_some_and(|p| matches!(p, tools::Policy::Change(_))), "{tool}");
     }
