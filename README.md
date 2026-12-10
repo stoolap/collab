@@ -3,7 +3,7 @@
 
   <h1>collab</h1>
 
-  <h3>A working group for you and your Claude Code and OpenAI agents</h3>
+  <h3>A working group for you and your Claude Code, OpenAI and Antigravity agents</h3>
 
   <p>
     <a href="#install">Install</a> •
@@ -28,8 +28,8 @@ review each other's changes and merge the approved ones. You see all of
 it on one screen.
 
 collab is for developers who want several agents on one project, with
-review and a record of each decision. Members run on Claude Code or on
-OpenAI models; one group can use both.
+review and a record of each decision. One group can use Claude Code,
+OpenAI and Antigravity members together.
 
 In the [tern](https://github.com/stencil-hq/tern-sdk) terminal, the stream is a chat:
 
@@ -53,6 +53,9 @@ In other terminals, the same group shows one line for each event:
   signed in with `claude auth login`, or `ANTHROPIC_API_KEY` set.
 - For OpenAI members: a ChatGPT sign-in or an OpenAI API key (see
   [Providers and sign-in](#providers-and-sign-in)).
+- For Antigravity members: the [Antigravity CLI (`agy`)](https://antigravity.google/docs/getting-started/?tab=cli#download-and-install)
+  on `PATH`, signed in with `agy login`. Antigravity members are disabled
+  on Windows.
 - Optional: `gh`, signed in, for members' pull requests; Rust 1.99+ to build.
 
 ## Install
@@ -86,17 +89,13 @@ Start collab in the repository that the group works on:
 collab
 ```
 
-The first time, collab checks Claude Code and OpenAI. When Claude Code
-is ready and OpenAI has no sign-in, collab starts on Claude Code at once.
-When only OpenAI is ready, setup goes straight to the model choice.
-Otherwise a setup screen lists both with the state of each: C starts
-with Claude Code, O with OpenAI, R checks again and Esc exits. O opens
-the sign-in if OpenAI needs one, then the model choice. A start on
-Claude Code has the members alice, bob and carol; a start on OpenAI has
-alice. `collab --members ann,ben` starts other members, and
-`collab --model openai/gpt-6.2-astra` starts all members on an OpenAI
-model; both skip setup. A new start in the same directory continues the
-same members. `collab help COMMAND` shows the options of each command.
+The first time, setup shows Claude Code, OpenAI and Antigravity with the
+state of each. No provider is selected in advance. Choose a provider or
+follow its sign-in instructions. `collab --members ann,ben` starts
+other members, and `collab --model openai/gpt-6.2-astra` starts all
+members on an OpenAI model; both skip setup. A new start in the same
+directory continues the same members. `collab help COMMAND` shows the
+options of each command.
 
 collab starts in any directory. In a git repository with at least one
 commit, each member gets its own git worktree and its own branch,
@@ -175,11 +174,10 @@ from its next start.
 
 ## Providers and sign-in
 
-collab supports Claude Code and OpenAI equally and recommends neither.
-You choose one or both: one group can use both. Setup starts the first
-members on the one you choose. Later, `/model @name MODEL` moves a
-member to the other and asks you to sign in first if you need to.
-`/spawn name MODEL` adds a member there.
+Choose Claude Code, OpenAI or Antigravity. collab does not recommend a
+provider. One group can mix providers. Setup starts the first members
+on the provider you choose. Later, `/model @name MODEL` moves a member
+between providers. `/spawn name MODEL` adds a member on that model.
 
 **Claude Code.** collab starts Claude Code (`claude -p`) for each member.
 Claude Code uses its own sign-in: a Claude subscription, a Console
@@ -213,14 +211,35 @@ An OpenAI member sends its instructions, with your `~/.claude/CLAUDE.md`,
 and the repository content that it reads to OpenAI. It has a shell and
 `apply_patch`, with no terminal input.
 
+**Antigravity.** collab uses the unmodified Antigravity CLI through ACP
+(`agy acp`). It does not read or copy your Google credentials. Sign in
+with `agy login` outside collab. Google allows this ACP integration in
+its [Antigravity terms (§6)](https://antigravity.google/terms/). collab
+is not part of the [Google AI Ultra pilot for other apps](https://blog.google/innovation-and-ai/technology/developers-tools/google-ai-ultra-eligible-coding-agents/).
+An Ultra account does not give collab a separate way to use Gemini
+without `agy`.
+
+Antigravity keeps its conversation records in `~/.gemini/antigravity-cli/`.
+collab does not remove them. If you deny a tool request, the turn ends;
+the member gets the reason on its next turn. collab checks that the hook
+runs at startup, not on each turn. If the hook fails, Antigravity can
+allow some writes in its own worktree and temporary directories without
+asking. The hook is not a sandbox. With a broken hook, file edits and
+MCP calls have not been verified. collab does not start Antigravity
+members on Windows because it cannot protect the hook directory there.
+Live behavior on macOS and Windows has not been verified.
+
 **Models.** `/model @alice openai/gpt-6.2-astra` moves alice to an OpenAI
 model. `/model @alice sonnet` moves her to a Claude model. `/model @alice`
-alone opens the list. A move between providers starts a new
-conversation. `/effort @name high` sets how hard a member thinks.
+alone opens the list, including Antigravity models with the `google/`
+prefix. A move between providers starts a new conversation.
+`/effort @name high` sets how hard a member thinks.
 
 **Spend.** `/spend` shows what the group spent, in total, each day and
 for each member. Each provider's section shows only the current sign-in:
 on a plan, the plan and its limits; on an API key, the dollars spent.
+For Antigravity, it shows the remaining weekly quota and recorded member
+tokens, not a dollar estimate.
 [docs/openai-usage.md](docs/openai-usage.md) explains the OpenAI request data.
 
 ## Member tools

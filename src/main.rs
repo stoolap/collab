@@ -214,8 +214,9 @@ or COLLAB_NO_UPDATE is set.",
 usage: collab doctor [DIR]
 
 Checks what collab needs for the project in DIR (default .), a line each:
-claude and its sign-in, git and whether DIR is a repository, gh and its
-sign-in, the release, the data and whether collab runs there. What is missing
+Claude Code, OpenAI and Antigravity sign-in; the agy path and version;
+git and whether DIR is a repository; gh and its sign-in; the release, data
+and whether collab runs there. What is missing
 comes with its fix after →; ✗ stops collab and fails the command, ! only
 takes something from it.
 

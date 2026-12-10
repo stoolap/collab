@@ -54,10 +54,15 @@ impl super::Kind {
     /// Its output can name the account: never pipe or log it.
     pub fn external_sign_in(self, stop: &AtomicBool) -> Option<io::Result<bool>> {
         match self {
-            Self::Antigravity => Some(login_status(Command::new(super::antigravity::PROGRAM).args(["login", "--status"]), stop, Duration::from_secs(5))),
+            Self::Antigravity => Some(antigravity_sign_in(super::antigravity::PROGRAM, stop, Duration::from_secs(5))),
             _ => None,
         }
     }
+}
+
+/// Use the same status check when `doctor` has resolved the program's path.
+pub(crate) fn antigravity_sign_in(exe: impl AsRef<std::ffi::OsStr>, stop: &AtomicBool, limit: Duration) -> io::Result<bool> {
+    login_status(Command::new(exe).args(["login", "--status"]), stop, limit)
 }
 
 fn antigravity_models(bytes: &[u8], prefix: &str) -> io::Result<Vec<String>> {

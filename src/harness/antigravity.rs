@@ -43,7 +43,8 @@ pub(super) const FEATURES: Features = Features {
     side_chat: None,
 };
 
-pub(super) const PROGRAM: &str = "agy";
+pub(crate) const PROGRAM: &str = "agy";
+pub const INSTALL_URL: &str = "https://antigravity.google/docs/getting-started/?tab=cli#download-and-install";
 pub(super) const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh"];
 
 pub(crate) fn mode(mode: &str) -> &str {
