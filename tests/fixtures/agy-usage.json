@@ -1,22 +1,58 @@
 {
-  "response": "Fake response text, not quota data",
+  "conversation_id": "",
+  "status": "SUCCESS",
+  "response": "Fake response text\tWeekly Limit Remaining\t80%\t2030-01-02T09:00:00Z\n",
+  "duration_seconds": 0,
+  "num_turns": 0,
+  "usage": {
+    "input_tokens": 0,
+    "output_tokens": 0,
+    "thinking_tokens": 0,
+    "cache_read_tokens": 0,
+    "total_tokens": 0
+  },
   "command": {
     "name": "usage",
     "data": {
+      "description": "Within each group, models share a weekly limit.",
       "groups": [
         {
-          "name": "Group A",
+          "name": "Gemini Models",
+          "description": "Models within this group: Gemini 4 Fixture",
           "buckets": [
-            {"id": "a", "name": "Weekly A", "window": "weekly", "remaining_fraction": 0.75, "reset_time": "2030-01-02T09:00:00Z"},
-            {"id": "b", "name": "Weekly B", "window": "weekly", "remaining_fraction": 0},
-            {"id": "daily", "name": "Daily", "window": "daily", "remaining_fraction": 0.5},
-            {"id": "bad", "name": "Invalid", "window": "weekly", "remaining_fraction": 1.2}
+            {
+              "id": "gemini-weekly",
+              "name": "Weekly Limit Remaining",
+              "description": "Fake weekly bucket with reset time.",
+              "window": "weekly",
+              "remaining_fraction": 0.8018183708190918,
+              "reset_time": "2030-01-02T09:00:00Z"
+            },
+            {
+              "id": "daily",
+              "name": "Daily",
+              "window": "daily",
+              "remaining_fraction": 0.5
+            },
+            {
+              "id": "bad",
+              "name": "Invalid",
+              "window": "weekly",
+              "remaining_fraction": 1.2
+            }
           ]
         },
         {
-          "name": "Group B",
+          "name": "Other Models",
+          "description": "Models within this group: Fixture Other",
           "buckets": [
-            {"id": "c", "name": "Weekly C", "window": "weekly", "remaining_fraction": 0.32, "reset_time": "2030-01-03T11:00:00Z"}
+            {
+              "id": "other-weekly",
+              "name": "Weekly Limit Remaining",
+              "description": "Fake weekly bucket without reset time.",
+              "window": "weekly",
+              "remaining_fraction": 0.2
+            }
           ]
         }
       ]

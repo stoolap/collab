@@ -14,6 +14,8 @@
 
 //! Spend: what each member spent, the plans' limits, the request counts and their words.
 
+use std::borrow::Cow;
+
 use super::*;
 use crate::harness::provider::{ApiLimits, Estimate, Provider, Route, WeeklyQuota, read_weekly_quota};
 
@@ -22,8 +24,15 @@ enum Quota {
     #[default]
     Idle,
     Loading(Arc<AtomicBool>),
-    Ready(Vec<String>),
+    Ready(Vec<QuotaLimit>),
     Unavailable(&'static str),
+}
+
+struct QuotaLimit {
+    key: String,
+    label: String,
+    used: f64,
+    resets: Option<i64>,
 }
 
 pub(super) struct AntigravityUsage {
@@ -85,12 +94,15 @@ impl State {
     }
 }
 
-fn quota_words(quota: Vec<WeeklyQuota>) -> Vec<String> {
+fn quota_limits(quota: Vec<WeeklyQuota>) -> Vec<QuotaLimit> {
     quota
         .into_iter()
-        .map(|q| {
-            let reset = q.reset.map(|at| at.with_timezone(&chrono::Local).format("%b %d %H:%M %Z").to_string());
-            format!("{} · {} · {:.0}% remaining · reset {}", q.group, q.name, q.remaining * 100.0, reset.as_deref().unwrap_or("unknown"))
+        .enumerate()
+        .map(|(i, q)| QuotaLimit {
+            key: format!("quota-{i}"),
+            label: format!("{} · 7-day limit", q.group),
+            used: (1.0 - q.remaining).clamp(0.0, 1.0),
+            resets: q.reset.map(|at| at.timestamp()),
         })
         .collect()
 }
@@ -423,9 +435,7 @@ pub(super) enum SpendLine<'a> {
     /// Its tern key, its words, dim, and a warning's colour.
     Text { key: &'static str, text: String, dim: bool, warn: bool },
     /// A usage limit's bar.
-    Limit(&'a agents::Limit),
-    /// An Antigravity quota row, formatted when the query ends.
-    Quota(&'a str),
+    Limit { key: &'a str, label: Cow<'a, str>, used: f64, resets: Option<i64> },
 }
 
 impl App {
@@ -480,7 +490,7 @@ impl App {
             }
         }
         self.spend.quota = match usage.quota {
-            Ok(quota) => Quota::Ready(quota_words(quota)),
+            Ok(quota) => Quota::Ready(quota_limits(quota)),
             Err(io::ErrorKind::NotFound) => Quota::Unavailable("Weekly quota unavailable: agy not found"),
             Err(io::ErrorKind::TimedOut) => Quota::Unavailable("Weekly quota read timed out"),
             Err(_) => Quota::Unavailable("Weekly quota unavailable"),
@@ -571,7 +581,14 @@ impl App {
     /// route's dollars stay kept and come back with it.
     pub(super) fn spend_sections<'a>(&'a self, members: &[&Agent]) -> [(&'static str, Vec<SpendLine<'a>>); 3] {
         let text = |key, text: String, dim| SpendLine::Text { key, text, dim, warn: false };
-        let limits = |company: &'static str| shown_limits(&self.limits).filter(move |l| limit_window(&l.name).0 == company).map(SpendLine::Limit);
+        let limits = |company: &'static str| {
+            shown_limits(&self.limits).filter(move |l| limit_window(&l.name).0 == company).map(|l| SpendLine::Limit {
+                key: &l.name,
+                label: Cow::Owned(format!("{} limit", limit_window(&l.name).1)),
+                used: l.used,
+                resets: Some(l.resets),
+            })
+        };
         let mut openai = Vec::new();
         if self.hub.api_spend.is_api() {
             let total = self.hub.api_spend.group().api;
@@ -606,7 +623,9 @@ impl App {
         let antigravity = if members.iter().any(|a| a.harness == harness::Kind::Antigravity) {
             let status = |words: &str| vec![text("quota-status", words.into(), true)];
             match &self.spend.quota {
-                Quota::Ready(rows) => rows.iter().map(|row| SpendLine::Quota(row)).collect(),
+                Quota::Ready(rows) => {
+                    rows.iter().map(|q| SpendLine::Limit { key: &q.key, label: Cow::Borrowed(&q.label), used: q.used, resets: q.resets }).collect()
+                }
                 Quota::Idle => status("Weekly quota unavailable"),
                 Quota::Loading(_) => status("Reading weekly quota…"),
                 Quota::Unavailable(why) => status(why),

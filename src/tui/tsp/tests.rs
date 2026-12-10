@@ -4803,24 +4803,51 @@ fn antigravity_spend_reads_once_per_open_and_shares_quota_and_tokens() {
     assert!(!dir.path().join("starts").exists());
     app.panel = None;
     app.agents[0].harness = crate::harness::Kind::Antigravity;
+    (app.agents[0].context, app.agents[0].window) = (12_000, 1_000_000);
     app.hub.write(|s| s.add_turn("gemini", 0.0, 0.0, 0, [0, 12000, 7000, 900], None)).unwrap();
     app.submit("/spend");
     app.handle(rx.recv_timeout(Duration::from_secs(5)).unwrap());
 
+    let reset = super::super::resets_at(chrono::DateTime::parse_from_rfc3339("2030-01-02T09:00:00Z").unwrap().timestamp());
+    let used_first = 1.0 - 0.8018183708190918;
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
     let text = super::super::buffer_text(term.backend().buffer(), false);
-    let tern = app.spend().iter().map(|n| n.to_json().to_string()).collect::<String>();
+    let colored = super::super::buffer_text(term.backend().buffer(), true);
+    let tern_nodes: Vec<serde_json::Value> = app.spend().into_iter().map(|n| n.to_json()).collect();
+    let tern = serde_json::Value::Array(tern_nodes.clone()).to_string();
+
+    let term_first = format!("Gemini Models · 7-day limit  {} 20% · resets {reset}", super::super::meter(used_first, 20));
+    let term_second = format!("Other Models · 7-day limit  {} 80%", super::super::meter(0.8, 20));
+    assert!(text.contains(&term_first), "missing {term_first}: {text}");
+    let second_line = text.lines().find(|l| l.contains("Other Models · 7-day limit")).unwrap_or_else(|| panic!("{text}"));
+    assert!(second_line.contains(&term_second) && !second_line.contains("resets"), "{second_line}");
+    assert!(
+        colored.contains(&format!("\x1b[36m{}", super::super::meter(used_first, 20))) && colored.contains(&format!("\x1b[33m{}", super::super::meter(0.8, 20))),
+        "{colored}"
+    );
+
+    let section = tern_nodes.iter().find(|n| n["p"]["key"] == "limits-Antigravity").unwrap_or_else(|| panic!("{tern}"));
+    let children = section["c"].as_array().unwrap();
+    // heading + two quota limit rows, each a caption and a bar meter with 75%/90% thresholds
+    assert_eq!(children.len(), 3, "{section}");
+    let first_caption = format!("Gemini Models · 7-day limit · 20% · resets {reset}");
+    assert_eq!(children[1]["c"][0]["p"]["text"].as_str(), Some(first_caption.as_str()), "{section}");
+    assert_eq!(children[2]["c"][0]["p"]["text"].as_str(), Some("Other Models · 7-day limit · 80%"), "{section}");
+    for (row, want) in [(&children[1], used_first), (&children[2], 0.8)] {
+        let bar = &row["c"][1];
+        assert_eq!(bar["k"].as_str(), Some("meter"), "{bar}");
+        assert_eq!(bar["p"]["style"].as_str(), Some("bar"), "{bar}");
+        assert_eq!(bar["p"]["thresholds"], serde_json::json!({"warn": 0.75, "bad": 0.9}), "{bar}");
+        assert!((bar["p"]["value"].as_f64().unwrap() - want).abs() < 1e-9, "{bar}");
+    }
+
     for view in [&text, &tern] {
-        for wanted in [
-            "Group A · Weekly A · 75% remaining · reset",
-            "Group A · Weekly B · 0% remaining · reset unknown",
-            "Group B · Weekly C · 32% remaining · reset",
-            "12K in, 7K cached, 900 out",
-            "Antigravity quota",
-        ] {
+        for wanted in ["12K in, 7K cached, 900 out", "Antigravity quota"] {
             assert!(view.contains(wanted), "missing {wanted}: {view}");
         }
+        let lower = view.to_lowercase();
+        assert!(!lower.contains("remaining") && !lower.contains("unknown"), "{view}");
         assert!(!view.contains("Fake response text") && !view.contains("Spent $0.00"), "{view}");
     }
     assert!(!tern.contains("$0.00"), "{tern}");

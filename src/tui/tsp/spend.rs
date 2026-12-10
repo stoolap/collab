@@ -75,20 +75,21 @@ impl App {
             if section.is_empty() {
                 continue;
             }
-            let children = section.into_iter().enumerate().map(|(i, line)| -> Node<Msg> {
+            let children = section.into_iter().map(|line| -> Node<Msg> {
                 match line {
                     super::super::SpendLine::Text { key, text, warn, .. } => {
                         let span = if warn { ui::span(text).style(ui::Token::Warning) } else { ui::span(text) };
                         ui::text(span).key(key).into()
                     }
-                    super::super::SpendLine::Quota(text) => ui::text(text).key(i).into(),
-                    // the account's usage limits, as the last call left
+                    // the account's usage limits, as the last call or query left
                     // them: a bar each, warning past 75% and bad past 90%
-                    super::super::SpendLine::Limit(l) => {
-                        let window = super::super::limit_window(&l.name).1;
-                        let caption = format!("{window} limit · {:.0}% · resets {}", l.used * 100.0, super::super::resets_at(l.resets));
-                        let bar = ui::meter().value(l.used).thresholds(ui::Thresholds { warn: Some(0.75), bad: Some(0.9) }).style(ui::MeterStyle::Bar);
-                        ui::col().key(l.name.clone()).child(ui::text(caption)).child(bar).into()
+                    super::super::SpendLine::Limit { key, label, used, resets } => {
+                        let caption = match resets {
+                            Some(secs) => format!("{label} · {:.0}% · resets {}", used * 100.0, super::super::resets_at(secs)),
+                            None => format!("{label} · {:.0}%", used * 100.0),
+                        };
+                        let bar = ui::meter().value(used).thresholds(ui::Thresholds { warn: Some(0.75), bad: Some(0.9) }).style(ui::MeterStyle::Bar);
+                        ui::col().key(key.to_owned()).child(ui::text(caption)).child(bar).into()
                     }
                 }
             });

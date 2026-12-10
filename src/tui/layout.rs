@@ -402,22 +402,24 @@ impl App {
                                         lines.push(Line::styled(line, style));
                                     }
                                 }
-                                SpendLine::Quota(text) => lines.extend(wrap(text, w.max(1)).into_iter().map(Line::raw)),
-                                // the account's limits as the last call left them
-                                SpendLine::Limit(l) => {
-                                    let color = if l.used >= 0.9 {
+                                // the account's limits as the last call or query left them
+                                SpendLine::Limit { label, used, resets, .. } => {
+                                    let color = if used >= 0.9 {
                                         Color::Red
-                                    } else if l.used >= 0.75 {
+                                    } else if used >= 0.75 {
                                         Color::Yellow
                                     } else {
                                         Color::Cyan
                                     };
-                                    lines.push(Line::from(vec![
-                                        Span::raw(format!("{} limit  ", limit_window(&l.name).1)),
-                                        Span::styled(meter(l.used, 20), Style::default().fg(color)),
-                                        Span::raw(format!(" {:.0}%", l.used * 100.0)),
-                                        Span::styled(format!(" · resets {}", resets_at(l.resets)), dim),
-                                    ]));
+                                    let mut row = vec![
+                                        Span::raw(format!("{label}  ")),
+                                        Span::styled(meter(used, 20), Style::default().fg(color)),
+                                        Span::raw(format!(" {:.0}%", used * 100.0)),
+                                    ];
+                                    if let Some(secs) = resets {
+                                        row.push(Span::styled(format!(" · resets {}", resets_at(secs)), dim));
+                                    }
+                                    lines.push(Line::from(row));
                                 }
                             }
                         }
