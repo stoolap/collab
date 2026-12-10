@@ -157,6 +157,32 @@ fn a_return_address_pasted_as_keys_arrives_whole() {
     assert_eq!(returned.try_recv().unwrap(), address);
 }
 
+#[test]
+fn first_member_signin_keeps_the_choices_and_form_near_the_center() {
+    for width in [40, 200] {
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 30)).unwrap();
+        let mut window = Window::first_member(Provider::Codex);
+        for api_key in [false, true] {
+            window.api_key = api_key;
+            let mut cancel = None;
+            term.draw(|f| {
+                window.terminal(&[], f, |rect, action| {
+                    if matches!(action, Action::Cancel) {
+                        cancel = Some(rect);
+                    }
+                })
+            })
+            .unwrap();
+            let rect = cancel.unwrap();
+            assert!(rect.width <= if api_key { super::super::setup::BRAND_WIDTH - 2 } else { 30 });
+            assert!((2 * rect.x + rect.width).abs_diff(width) <= 1);
+            let frame = crate::tui::buffer_text(term.backend().buffer(), false);
+            let label = if api_key { "Enter or paste an API key" } else { "Sign in with ChatGPT [Enter]" };
+            assert!(frame.contains(label), "{width}: {frame}");
+        }
+    }
+}
+
 /// The red line comes only when Open found no browser.
 #[test]
 fn an_opened_browser_shows_no_unopened_line() {

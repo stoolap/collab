@@ -250,14 +250,7 @@ impl App {
                             lines.extend(progress.lines(frame.visible).map(|(line, pending)| {
                                 Line::styled(line, if pending { Style::default().add_modifier(Modifier::DIM) } else { Style::default() })
                             }));
-                            if completed.is_some() {
-                                lines.extend(self.close_summary().usage.into_iter().map(Line::from));
-                            } else {
-                                lines.push(Line::from("Ctrl+C  Exit without waiting").centered());
-                                if result.is_none() {
-                                    lines.push("Unfinished work may be lost.".into());
-                                }
-                            }
+                            lines.extend(close_screen::log_tail(completed.map(|_| self.close_summary().usage), result.is_none()));
                             close_screen::draw(f, lines, frame.lit, Some(close_screen::LOG_WIDTH));
                         } else {
                             f.render_widget(Paragraph::new(line).wrap(Wrap { trim: true }), f.area());

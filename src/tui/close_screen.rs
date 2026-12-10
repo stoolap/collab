@@ -215,11 +215,23 @@ impl App {
 
 /// Leave room for a complete step, such as the shell-group count, before it appears.
 pub(super) const LOG_WIDTH: u16 = 46;
+pub(super) const FORCE_HINT: &str = "Ctrl+C  Exit without waiting";
+
+pub(super) fn log_tail(usage: Option<Vec<String>>, incomplete: bool) -> impl Iterator<Item = Line<'static>> {
+    let pending = usage.is_none();
+    usage
+        .into_iter()
+        .flatten()
+        .map(Line::from)
+        .chain(pending.then(Line::default))
+        .chain(pending.then(|| FORCE_HINT.into()))
+        .chain((pending && incomplete).then(|| "Unfinished work may be lost.".into()))
+}
 
 pub(super) fn draw(f: &mut Frame, mut lines: Vec<Line<'static>>, lit: u32, stable_width: Option<u16>) {
     // Reserve the same height for confirmation and progress. The mark stays
     // in place as its dots go out.
-    const BODY_ROWS: usize = 7;
+    const BODY_ROWS: usize = 8;
     lines.resize_with(BODY_ROWS.max(lines.len()), Line::default);
     f.render_widget(setup::branded_mark(lines, lit, stable_width), f.area());
 }
@@ -271,7 +283,7 @@ mod tests {
                 let log = "MCP server: stopped · 17 shell groups signaled";
                 term.draw(|f| {
                     let mut lines = vec![Line::from(title).centered(), log.into(), db.into()];
-                    lines.extend(usage.map(Line::from));
+                    lines.extend(log_tail(usage.map(|line| vec![line.to_owned()]), true));
                     draw(f, lines, 0, Some(LOG_WIDTH));
                 })
                 .unwrap();
@@ -286,6 +298,12 @@ mod tests {
                 assert_eq!(at(db), left);
                 if usage.is_some() {
                     assert_eq!(at("OpenAI: API"), left);
+                    assert!(!rows.iter().any(|row| row.contains("Ctrl+C")));
+                } else {
+                    assert_eq!(at(FORCE_HINT), left);
+                    assert_eq!(at("Unfinished work may be lost."), left);
+                    let hint = rows.iter().position(|row| row.contains(FORCE_HINT)).unwrap();
+                    assert!(rows[hint - 1].trim().is_empty());
                 }
                 if width == 40 {
                     assert_eq!(at("groups signaled"), left);

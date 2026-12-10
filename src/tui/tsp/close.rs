@@ -16,7 +16,7 @@
 
 use super::*;
 use crate::tui::{
-    close_screen::{Dissolve, Progress, STEP_NAMES},
+    close_screen::{Dissolve, FORCE_HINT, Progress, STEP_NAMES},
     startup::Closing,
 };
 use tern_sdk::{Surface, wire::Event};
@@ -94,21 +94,19 @@ impl App {
                             _ => Some(s.blob(logo_frame(mask), Some("image/svg+xml"))?),
                         };
                     }
-                    let mut card = body(logo.as_ref(), line);
+                    let mut log = ui::col().key("log").role("collab.close.log");
                     if animate || done {
-                        let mut log =
-                            ui::col().key("log").role("collab.close.log").children(progress.lines(visible).enumerate().map(|(i, (line, pending))| {
-                                let row = ui::text(line).key(format!("step{i}"));
-                                if pending { row.role("collab.close.pending") } else { row }
-                            }));
-                        if done {
-                            log = log.children(self.close_summary().usage.into_iter().enumerate().map(|(i, line)| ui::text(line).key(format!("usage{i}"))));
-                        }
-                        card = card.child(log);
+                        log = log.children(progress.lines(visible).enumerate().map(|(i, (line, pending))| {
+                            let row = ui::text(line).key(format!("step{i}"));
+                            if pending { row.role("collab.close.pending") } else { row }
+                        }));
                     }
-                    if !done {
-                        card = card.child(ui::text("Ctrl+C  Exit without waiting").key("force"));
+                    if done {
+                        log = log.children(self.close_summary().usage.into_iter().enumerate().map(|(i, line)| ui::text(line).key(format!("usage{i}"))));
+                    } else {
+                        log = log.child(ui::text(FORCE_HINT).key("force").role("collab.close.hint"));
                     }
+                    let card = body(logo.as_ref(), line).child(log);
                     s.render(sf, View::new().main(ui::col().child(card)))
                 })();
                 if let Err(e) = render {

@@ -554,7 +554,14 @@ impl Window {
             text::{Line, Span},
             widgets::{Block, Borders, Clear, Paragraph, Wrap},
         };
-        let available = frame.area().inner(Margin { horizontal: 2, vertical: 1 });
+        const BEGIN: &str = " Sign in with ChatGPT [Enter] ";
+        let available = if self.first_member {
+            // The choice fits its longest control. A form needs space for the input.
+            let width = if self.address.is_some() || self.api_key { super::setup::BRAND_WIDTH } else { BEGIN.len() as u16 + 2 };
+            super::setup::brand_column(frame.area(), width).inner(Margin::new(0, 1))
+        } else {
+            frame.area().inner(Margin::new(2, 1))
+        };
         // a failure's lines past its first add to the window: it ends in what to do
         let width = available.width.saturating_sub(2);
         let more = self.failure.as_deref().map_or(0, |f| Paragraph::new(f).wrap(Wrap { trim: false }).line_count(width).saturating_sub(1)) as u16;
@@ -636,7 +643,7 @@ impl Window {
                 row(Line::raw(line), None);
             }
             row(Line::raw(""), None);
-            row(Line::styled(" Sign in with ChatGPT [Enter] ", link), Some(Action::Begin));
+            row(Line::styled(BEGIN, link), Some(Action::Begin));
             row(Line::styled(" Use an API key [Ctrl+K] ", link), Some(Action::ApiKey));
             if let Some(failure) = &self.failure {
                 row(Line::styled(failure, Style::default().fg(Color::Red)), None);
