@@ -5520,6 +5520,27 @@ fn antigravity_compaction_keeps_usage_without_marking_the_current_prompt_as_take
     assert_eq!(app.hub.read(|s| s.turns_between("alice", chrono::DateTime::UNIX_EPOCH, chrono::Utc::now())).unwrap(), [0, 2_409, 1_305, 88]);
 }
 
+#[test]
+fn antigravity_compaction_without_usage_does_not_record_zero_tokens() {
+    let mut app = App::offline(&["alice"]);
+    app.agents[0].harness = harness::Kind::Antigravity;
+    let end = |app: &mut App, usage| {
+        app.agents[0].status = Status::Working;
+        app.agents[0].compacting = true;
+        if let Some(usage) = usage {
+            app.agent_event(0, AgentEvent::Used(usage));
+        }
+        app.agent_event(0, AgentEvent::Compacted { auto: false, before: 0, after: 0 });
+        app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0., window: 0, error: String::new() });
+        assert!(app.agents[0].status == Status::Idle);
+    };
+    end(&mut app, None);
+    assert!(app.hub.read(|s| s.turns("alice", 2)).unwrap().is_empty());
+    end(&mut app, Some([0; 4]));
+    end(&mut app, None);
+    assert_eq!(app.hub.read(|s| s.turns("alice", 2)).unwrap().len(), 1);
+}
+
 /// An API member's known window is for its
 /// card alone; its turns compact at 100k as before, the plan's at 150k.
 #[test]

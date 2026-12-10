@@ -308,6 +308,8 @@ facts show how much context it uses. Antigravity does not support
 Use `/compact @name` when the Antigravity session advertises `/compact`.
 Collab does not request compaction automatically for Antigravity.
 Whether `agy acp` compacts on its own is not verified.
+Collab verified that its MCP `read` tool still works after an Antigravity
+compaction. Whether compaction keeps the full member brief is not verified.
 
 | Command | What it does |
 | --- | --- |

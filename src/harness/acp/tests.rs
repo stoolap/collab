@@ -180,7 +180,11 @@ fn fake_compact(case: &str, stdin: &mut impl BufRead, stdout: &mut impl Write, v
     } else {
         "end_turn"
     };
-    put(stdout, json!({"jsonrpc":"2.0", "id":prompt["id"], "result":{"stopReason":reason, "usage":{"inputTokens":42}}}));
+    let mut result = json!({"stopReason":reason});
+    if case != "compact-no-usage" {
+        result["usage"] = json!({"inputTokens":42});
+    }
+    put(stdout, json!({"jsonrpc":"2.0", "id":prompt["id"], "result":result}));
     if case == "compact-queued" {
         let wake = read(stdin);
         assert_eq!(wake["method"], "session/prompt");
@@ -262,7 +266,7 @@ fn exited(mut client: Client, rx: Receiver<(usize, AgentEvent)>, probe: Probe) {
 
 #[test]
 fn acp_manual_compaction_uses_the_advertised_command_and_accounts_for_usage() {
-    for case in ["compact-ok", "compact-refusal", "compact-stop"] {
+    for case in ["compact-ok", "compact-no-usage", "compact-refusal", "compact-stop"] {
         let (usage, used) = mpsc::channel();
         let (mut client, rx, probe) = launch(case, Permission::Deny, Some(Box::new(move |v| usage.send(v.clone()).unwrap())));
         assert!(matches!(event(&rx), AgentEvent::Session(_)));
@@ -273,11 +277,14 @@ fn acp_manual_compaction_uses_the_advertised_command_and_accounts_for_usage() {
         if case == "compact-stop" {
             client.interrupt().unwrap();
         }
-        if case == "compact-ok" {
+        let success = matches!(case, "compact-ok" | "compact-no-usage");
+        if success {
             assert!(matches!(event(&rx), AgentEvent::Compacted { auto: false, before: 0, after: 0 }));
         }
-        assert!(matches!(event(&rx), AgentEvent::TurnEnd { is_error, .. } if is_error == (case != "compact-ok")));
-        assert_eq!(used.recv_timeout(WAIT).unwrap()["inputTokens"], 42);
+        assert!(matches!(event(&rx), AgentEvent::TurnEnd { is_error, .. } if is_error != success));
+        if case != "compact-no-usage" {
+            assert_eq!(used.recv_timeout(WAIT).unwrap()["inputTokens"], 42);
+        }
         assert!(used.try_recv().is_err());
         exited(client, rx, probe);
     }

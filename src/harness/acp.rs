@@ -526,8 +526,12 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
                 }
             }
             Request::Prompt | Request::Compact => {
-                if let Some(usage) = self.opts.usage.as_mut().filter(|_| result["usage"].is_object()) {
-                    usage(&result["usage"]);
+                let counts = &result["usage"];
+                let reported = counts.is_object()
+                    && (kind == Request::Prompt
+                        || ["inputTokens", "cachedReadTokens", "cachedWriteTokens", "outputTokens"].iter().any(|key| counts[*key].as_u64().is_some()));
+                if let Some(usage) = self.opts.usage.as_mut().filter(|_| reported) {
+                    usage(counts);
                 }
                 let end = match result["stopReason"].as_str() {
                     _ if self.stopping => failed(String::new()),

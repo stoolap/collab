@@ -436,6 +436,8 @@ pub struct Agent {
     /// What the turn under way used so far, as `AgentEvent::Used` says:
     /// requests, input, cached and output tokens.
     pub used: [u64; 4],
+    /// ACP may end a compaction without reporting any token counts.
+    pub compaction_usage_reported: bool,
     /// Dollars spent in the sessions it left.
     cost_before: f64,
     /// Dollars its session reported: a process that resumes or forks a
@@ -599,6 +601,7 @@ impl Agent {
             last_compact: false,
             prompt_tokens: None,
             used: [0; 4],
+            compaction_usage_reported: false,
             cost_before: 0.0,
             cost_now: 0.0,
             base_unknown: false,
