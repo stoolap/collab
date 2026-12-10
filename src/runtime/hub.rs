@@ -30,7 +30,7 @@ pub use crate::store::About;
 use crate::store::{Measured, Poll, Session};
 
 mod report;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) use report::INSTRUCTION as REPORT_INSTRUCTION;
 pub(crate) use report::{ReportWake, report_notice};
 
