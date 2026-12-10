@@ -128,6 +128,7 @@ fn checked(data: &Path, member: &str, cwd: &Path, call: &Value) -> Result<Decisi
     let mut path = None;
     let mut collab = false;
     let (tool, input) = match name {
+        "read_file" => ("Read".into(), json!({"file_path":text(args, "Path").ok_or(MISSING)?})),
         "write_file" | "edit_file" => {
             path = Some(text(args, "Path").ok_or(MISSING)?);
             let mut input = args.clone();

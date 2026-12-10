@@ -63,6 +63,24 @@ fn antigravity_policy_checks_the_same_write_and_command_on_both_paths() {
     assert_eq!(Kind::of(Some("google/gemini")), Kind::Antigravity);
 }
 
+#[test]
+fn antigravity_read_file_checks_the_group_rule_in_both_layers() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let cwd = data.join("worktrees/alice");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::write(data.join(crate::rules::FILE), r#"Read | "file_path":"blocked.txt" | Do not read this file"#).unwrap();
+    for (path, allowed) in [("src/lib.rs", true), ("blocked.txt", false)] {
+        let args = json!({"Path": path});
+        let event = rule_call(&cwd, "read_file", args.clone());
+        let output = super::hook(data, "alice", &cwd, Path::new("unused"), "unused", &event.to_string());
+        assert_eq!(output["decision"], if allowed { "allow" } else { "deny" }, "{path}");
+        let call = json!({"name":"read_file", "rawInput":args});
+        let permission = hooks::permission(data, "alice", &cwd, &call);
+        assert!(matches!((allowed, permission), (true, acp::Permission::Ask) | (false, acp::Permission::Deny)), "{path}");
+    }
+}
+
 #[cfg(unix)]
 fn read(input: &mut impl BufRead) -> Value {
     let mut line = String::new();

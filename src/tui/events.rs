@@ -580,7 +580,10 @@ impl App {
                 self.bell();
             }
             AgentEvent::AskWithdrawn { request_id } => {
-                if let Some(pos) = self.asks.iter().position(|&ix| self.entries[ix].ask.as_ref().is_some_and(|a| a.request_id == request_id)) {
+                if let Some(pos) = self.asks.iter().position(|&ix| {
+                    let entry = &self.entries[ix];
+                    entry.agent == Some(i) && entry.ask.as_ref().is_some_and(|a| a.request_id == request_id)
+                }) {
                     let ix = self.asks.remove(pos).expect("found");
                     self.settle(ix, AskState::Withdrawn);
                 }

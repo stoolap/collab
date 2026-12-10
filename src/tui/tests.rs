@@ -3189,6 +3189,23 @@ fn a_rule_s_ask_unanswered_at_a_restart_allows_nothing() {
 }
 
 #[test]
+fn ask_withdrawal_matches_the_member_and_request_id() {
+    let mut app = App::offline(&["alice", "bob"]);
+    for i in 0..2 {
+        app.agent_event(
+            i,
+            AgentEvent::Ask { request_id: "1".into(), tool: "Read".into(), input: serde_json::json!({"file_path":"src/lib.rs"}), suggestions: Value::Null },
+        );
+    }
+    let (alice, bob) = (app.asks[0], app.asks[1]);
+    app.agent_event(1, AgentEvent::AskWithdrawn { request_id: "1".into() });
+    assert_eq!(app.asks, [alice]);
+    assert!(app.entries[alice].kind == Kind::Ask(AskState::Pending));
+    assert!(app.entries[bob].kind == Kind::Ask(AskState::Withdrawn));
+    assert!(app.agents[0].status == Status::Asking);
+}
+
+#[test]
 fn rename_names_the_session_and_keeps_it() {
     let mut app = app();
     let dir = tempfile::tempdir().unwrap();
