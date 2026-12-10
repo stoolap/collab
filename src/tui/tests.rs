@@ -5465,6 +5465,61 @@ fn a_turn_ending_with_no_task_under_way_compacts_a_big_context() {
     assert!(!compacts(app.agents[0].context, 1_000_000, COMPACT_AT));
 }
 
+#[test]
+fn antigravity_does_not_ask_for_automatic_compaction_but_compact_all_includes_it() {
+    let mut app = App::offline(&["alice", "bob"]);
+    let a = &mut app.agents[0];
+    a.harness = harness::Kind::Antigravity;
+    a.status = Status::Working;
+    a.context = 200_000;
+    a.prompt_stale = true;
+    let at = Instant::now();
+    a.cache = Some((at, Duration::from_secs(3600)));
+    let start = app.entries.len();
+    app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0., window: 1_000_000, error: String::new() });
+    app.handle(Ev::Idle("alice".into(), at));
+    assert_eq!(app.entries.len(), start);
+    assert!(!app.agents[0].compacting);
+
+    // If a request does reach one of these idle members, the missing process
+    // causes a real connection error, even for the Antigravity member.
+    app.agents[1].status = Status::Idle;
+    app.submit("/compact @all");
+    for member in ["alice", "bob"] {
+        assert!(app.entries[start..].iter().any(|e| e.text == format!("could not reach @{member}: not running")));
+    }
+}
+
+#[test]
+fn an_unadvertised_antigravity_compaction_is_not_a_failed_or_billable_turn() {
+    let mut app = App::offline(&["alice"]);
+    let a = &mut app.agents[0];
+    a.harness = harness::Kind::Antigravity;
+    a.status = Status::Working;
+    a.compacting = true;
+    app.agent_event(0, AgentEvent::CompactUnavailable);
+    assert!(app.entries.iter().any(|e| e.text.contains("did not advertise /compact. Try again after its next turn")));
+    assert!(!app.entries.iter().any(|e| e.text.contains("could not reach")));
+    assert!(app.hub.read(|s| s.turns("alice", 1)).unwrap().is_empty());
+    assert!(app.agents[0].status == Status::Idle);
+    assert!(!app.agents[0].compacting);
+}
+
+#[test]
+fn antigravity_compaction_keeps_usage_without_marking_the_current_prompt_as_taken() {
+    let mut app = App::offline(&["alice"]);
+    let a = &mut app.agents[0];
+    a.harness = harness::Kind::Antigravity;
+    a.status = Status::Working;
+    a.compacting = true;
+    a.prompt_stale = true;
+    app.agent_event(0, AgentEvent::Used([0, 2_409, 1_305, 88]));
+    app.agent_event(0, AgentEvent::Compacted { auto: false, before: 0, after: 0 });
+    app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0., window: 0, error: String::new() });
+    assert!(app.agents[0].prompt_stale);
+    assert_eq!(app.hub.read(|s| s.turns_between("alice", chrono::DateTime::UNIX_EPOCH, chrono::Utc::now())).unwrap(), [0, 2_409, 1_305, 88]);
+}
+
 /// An API member's known window is for its
 /// card alone; its turns compact at 100k as before, the plan's at 150k.
 #[test]

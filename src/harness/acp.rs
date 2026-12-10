@@ -74,12 +74,17 @@ pub struct Client {
 
 enum Input {
     Frame(Value),
-    Prompt(String),
+    Prompt(Prompt),
     Setting(Setting),
     Answer(String, Result<(), String>),
     Stop,
     Close,
     Eof,
+}
+
+enum Prompt {
+    Text(String),
+    Compact,
 }
 
 enum Setting {
@@ -149,11 +154,11 @@ impl Harness for Client {
         if turn.planning && !self.planning {
             self.set_mode("plan")?;
         }
-        self.queue(Input::Prompt(text.into()))
+        self.queue(Input::Prompt(Prompt::Text(text.into())))
     }
 
     fn compact(&mut self) -> io::Result<()> {
-        Err(io::Error::new(io::ErrorKind::Unsupported, "ACP has no standard compaction request"))
+        self.queue(Input::Prompt(Prompt::Compact))
     }
 
     fn interrupt(&mut self) -> io::Result<()> {
@@ -261,6 +266,7 @@ enum Request {
     Setting,
     Probe,
     Prompt,
+    Compact,
 }
 
 struct Ask {
@@ -278,7 +284,8 @@ struct Protocol<'a, E> {
     session: Option<String>,
     initial_values: HashMap<String, String>,
     probe: Option<StartupProbe>,
-    prompt: Option<String>,
+    prompt: Option<Prompt>,
+    can_compact: bool,
     denials: Vec<String>,
     turn: bool,
     text: String,
@@ -300,6 +307,7 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
             initial_values: HashMap::new(),
             probe: None,
             prompt: None,
+            can_compact: false,
             denials: Vec::new(),
             turn: false,
             text: String::new(),
@@ -365,13 +373,23 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
             if self.session.is_some() && self.requests.is_empty() {
                 if let Some(setting) = settings.pop_front() {
                     self.setting(setting)?;
-                } else if let Some(mut text) = self.prompt.take() {
-                    if !self.denials.is_empty() {
-                        let reasons = std::mem::take(&mut self.denials).join("\n");
-                        text = format!("[collab] Permission denied in the last turn:\n{reasons}\n\n{text}");
-                    }
+                } else if let Some(prompt) = self.prompt.take() {
+                    let (kind, text) = match prompt {
+                        Prompt::Text(mut text) => {
+                            if !self.denials.is_empty() {
+                                let reasons = std::mem::take(&mut self.denials).join("\n");
+                                text = format!("[collab] Permission denied in the last turn:\n{reasons}\n\n{text}");
+                            }
+                            (Request::Prompt, text)
+                        }
+                        Prompt::Compact if self.can_compact => (Request::Compact, "/compact".into()),
+                        Prompt::Compact => {
+                            (self.emit)(AgentEvent::CompactUnavailable);
+                            continue;
+                        }
+                    };
                     self.turn = true;
-                    self.prompt(Request::Prompt, text)?;
+                    self.prompt(kind, text)?;
                 }
             }
         }
@@ -421,11 +439,15 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
         let params = frame.get_mut("params").map(Value::take).unwrap_or_default();
         match frame["method"].as_str() {
             Some("session/update") if id.is_null() => {
-                if self.turn
-                    && self.in_session(&params)
+                if self.in_session(&params)
                     && let Some(update) = params.get("update")
                 {
-                    updates(update, &mut self.text, &mut self.thought, self.emit);
+                    let kind = update["sessionUpdate"].as_str();
+                    if kind == Some("available_commands_update") {
+                        self.can_compact = update["availableCommands"].as_array().is_some_and(|commands| commands.iter().any(|cmd| cmd["name"] == "compact"));
+                    } else if self.turn {
+                        updates(kind, update, &mut self.text, &mut self.thought, self.emit);
+                    }
                 }
                 Ok(())
             }
@@ -445,9 +467,10 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
         let result = &frame["result"];
         if !frame["error"].is_null() || result.is_null() {
             let message = frame["error"]["message"].as_str().and_then(|s| s.lines().next()).unwrap_or("invalid response");
-            if kind == Request::Prompt {
+            if matches!(kind, Request::Prompt | Request::Compact) {
                 self.withdraw(true)?;
-                self.finish(failed(if self.stopping { String::new() } else { format!("ACP prompt: {message}") }));
+                let what = if kind == Request::Compact { "Antigravity /compact" } else { "ACP prompt" };
+                self.finish(failed(if self.stopping { String::new() } else { format!("{what}: {message}") }));
                 return Ok(());
             }
             return Err(io::Error::other(format!("ACP setup: {message}")));
@@ -502,18 +525,22 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
                     self.deadline = None;
                 }
             }
-            Request::Prompt => {
+            Request::Prompt | Request::Compact => {
                 if let Some(usage) = self.opts.usage.as_mut().filter(|_| result["usage"].is_object()) {
                     usage(&result["usage"]);
                 }
                 let end = match result["stopReason"].as_str() {
                     _ if self.stopping => failed(String::new()),
                     Some("cancelled") => failed(String::new()),
+                    Some("refusal") if kind == Request::Compact => failed("Antigravity refused /compact".into()),
                     Some("end_turn" | "refusal") => AgentEvent::TurnEnd { is_error: false, cost: 0., window: 0, error: String::new() },
                     Some("max_tokens" | "max_turn_requests") => failed("ACP agent reached its turn limit".into()),
                     _ => failed("ACP agent returned an unknown stop reason".into()),
                 };
                 self.withdraw(true)?;
+                if kind == Request::Compact && matches!(&end, AgentEvent::TurnEnd { is_error: false, .. }) {
+                    (self.emit)(AgentEvent::Compacted { auto: false, before: 0, after: 0 });
+                }
                 self.finish(end);
             }
         }
@@ -627,9 +654,9 @@ fn flush(thought: &mut String, text: &mut String, emit: &mut impl FnMut(AgentEve
     }
 }
 
-fn updates(update: &Value, text: &mut String, thought: &mut String, emit: &mut impl FnMut(AgentEvent) -> bool) {
+fn updates(kind: Option<&str>, update: &Value, text: &mut String, thought: &mut String, emit: &mut impl FnMut(AgentEvent) -> bool) {
     let chunk = || update["content"]["text"].as_str().filter(|_| update["content"]["type"] == "text");
-    match update["sessionUpdate"].as_str() {
+    match kind {
         Some("agent_message_chunk") if let Some(piece) = chunk() => {
             if !thought.is_empty() {
                 flush(thought, text, emit);
@@ -645,7 +672,7 @@ fn updates(update: &Value, text: &mut String, thought: &mut String, emit: &mut i
         }
         Some("tool_call" | "tool_call_update") if let Some(id) = update["toolCallId"].as_str() => {
             flush(thought, text, emit);
-            if update["sessionUpdate"] == "tool_call" {
+            if kind == Some("tool_call") {
                 emit(AgentEvent::ToolUse { id: id.into(), name: tool_name(update).into(), input: tool_input(update).clone() });
             }
             let status = update["status"].as_str();

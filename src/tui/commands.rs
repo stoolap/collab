@@ -813,7 +813,7 @@ impl App {
                 // call reads less
                 if let Some(i) = crate::runtime::agents::find(&self.agents, who)
                     && compacts(self.agents[i].context, self.agents[i].window, COMPACT_AT)
-                    && let Err(e) = self.agents[i].compact()
+                    && let Err(e) = self.agents[i].compact_automatically()
                 {
                     self.error(format!("could not reach @{who}: {e}"));
                 }

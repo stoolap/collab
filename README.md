@@ -305,6 +305,9 @@ An OpenAI member cannot edit these files.
 For an Antigravity member, `/context` shows no breakdown. The member's
 facts show how much context it uses. Antigravity does not support
 `/rewind` or `/btw`, and collab does not list its background jobs.
+Use `/compact @name` when the Antigravity session advertises `/compact`.
+Collab does not request compaction automatically for Antigravity.
+Whether `agy acp` compacts on its own is not verified.
 
 | Command | What it does |
 | --- | --- |

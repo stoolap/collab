@@ -1085,7 +1085,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/stop @name", "interrupt a member (@all: everyone; $: your own running $ commands)"),
     (
         "/compact @name",
-        "compact a member's context, after its turn if it is in one (@all: everyone); collab does it on its own when a member's merge leaves it past 100k tokens",
+        "compact a member's context after its turn (@all: everyone). Antigravity must advertise /compact. Collab does not request it automatically for Antigravity",
     ),
     ("/context @name", "what fills a member's context, by category, after its turn if it is in one"),
     ("/rewind @name", "take a member's conversation back to before one of its messages; its files stay as they are"),

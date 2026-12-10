@@ -259,6 +259,8 @@ pub enum AgentEvent {
     /// A compaction began (true) or ended (false), as an OpenAI member
     /// says it: each start has its end, whatever came of it.
     Compacting(bool),
+    /// The ACP session does not advertise the command. No turn was sent.
+    CompactUnavailable,
     /// An OpenAI member's request is sent again after its stream said
     /// nothing (true); the resend's first output or end (false).
     Resending(bool),
@@ -759,6 +761,18 @@ impl Agent {
         }
     }
 
+    pub fn compact_automatically(&mut self) -> io::Result<()> {
+        if self.harness == Kind::Antigravity { Ok(()) } else { self.compact() }
+    }
+
+    pub fn skip_compaction(&mut self) {
+        self.compacting = false;
+        self.since = None;
+        self.status = Status::Idle;
+        self.stopped = false;
+        (self.doing, self.doing_since) = (None, None);
+    }
+
     /// Whether a /context it was asked waits for its reply.
     pub fn context_waits(&self) -> bool {
         self.context_due || self.context_asked
@@ -914,6 +928,7 @@ impl Agent {
     }
 
     pub fn interrupt(&mut self) -> io::Result<()> {
+        self.compact_due = false;
         if self.harness == Kind::Antigravity && self.joining.take().is_some() {
             // The first wake still waits for the MCP server. Do not let a
             // late join send it after /stop closed this startup.

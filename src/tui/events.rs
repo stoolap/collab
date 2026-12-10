@@ -214,7 +214,7 @@ impl App {
                     && !self.waiting
                     && !self.paused
                     && !self.works_on(&name)
-                    && let Err(e) = self.agents[i].compact()
+                    && let Err(e) = self.agents[i].compact_automatically()
                 {
                     self.error(format!("could not reach @{name}: {e}"));
                 }
@@ -677,7 +677,7 @@ impl App {
                     && !self.paused
                     && (compacts(self.agents[i].context, w, TURN_COMPACT_AT) || self.agents[i].prompt_stale)
                     && !self.works_on(&name)
-                    && let Err(e) = self.agents[i].compact()
+                    && let Err(e) = self.agents[i].compact_automatically()
                 {
                     self.error(format!("could not reach @{name}: {e}"));
                 }
@@ -777,6 +777,11 @@ impl App {
                 let a = &mut self.agents[i];
                 (a.doing, a.doing_since) = if on { (Some(agents::COMPACTING.into()), Some(Instant::now())) } else { (None, None) };
             }
+            AgentEvent::CompactUnavailable => {
+                self.agents[i].skip_compaction();
+                self.info(format!("@{name}'s Antigravity session did not advertise /compact. Try again after its next turn."));
+                self.flush_member(i);
+            }
             // a compaction's resend stays "compacting"
             AgentEvent::Resending(on) => {
                 let a = &mut self.agents[i];
@@ -805,8 +810,11 @@ impl App {
                     // The compacted conversation does not reuse the old prefix.
                     self.agents[i].cache = None;
                 }
-                // and goes on with this process's system prompt and tools
-                self.agents[i].prompt_taken(&self.paths);
+                // Antigravity's slash command does not attest that it took
+                // the current collab prompt or tool list.
+                if self.agents[i].harness != harness::Kind::Antigravity {
+                    self.agents[i].prompt_taken(&self.paths);
+                }
                 // the board it read may be gone from its context: whole again
                 self.hub.forget_board(&name);
                 // a summary may drop what it holds and owes: the board's word

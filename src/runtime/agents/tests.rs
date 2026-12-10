@@ -641,6 +641,28 @@ fn a_compaction_asked_mid_turn_waits_for_its_end() {
 /// A process that does nothing: one running, for a test.
 struct Still;
 
+#[test]
+fn an_antigravity_compaction_waits_for_the_turn_and_stop_clears_it() {
+    let mut a = Agent::new("bob", std::env::temp_dir(), None, None);
+    a.harness = Kind::Antigravity;
+    a.proc = Some(Box::new(Still));
+    a.status = Status::Working;
+    a.compact_automatically().unwrap();
+    assert!(!a.compact_due);
+    a.compact().unwrap();
+    assert!(a.compact_due && !a.compacting);
+    a.on_turn_end(0., 0);
+    a.flush(0, || None).unwrap();
+    assert!(a.compacting && !a.compact_due);
+    a.on_turn_end(0., 0);
+    a.status = Status::Working;
+    a.compact().unwrap();
+    a.interrupt().unwrap();
+    a.on_turn_end(0., 0);
+    a.flush(0, || None).unwrap();
+    assert!(!a.compacting && !a.compact_due);
+}
+
 impl harness::Harness for Still {
     fn send(&mut self, _: &str, _: &harness::Turn) -> io::Result<()> {
         Ok(())

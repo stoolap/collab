@@ -78,6 +78,9 @@ fn fake_agent(case: &str, verified: &impl Fn()) {
         samples[1]["result"].clone()
     };
     put(&mut stdout, json!({"jsonrpc": "2.0", "id": open["id"], "result": result}));
+    if case.starts_with("compact-") {
+        return fake_compact(case, &mut stdin, &mut stdout, verified);
+    }
     if case == "blocked-write" {
         // Do not drain stdin. A large prompt blocks the writer, not /stop.
         return stall(verified);
@@ -138,6 +141,44 @@ fn fake_agent(case: &str, verified: &impl Fn()) {
         end["result"]["stopReason"] = json!("cancelled");
     }
     put(&mut stdout, end);
+}
+
+fn fake_compact(case: &str, stdin: &mut impl BufRead, stdout: &mut impl Write, verified: &impl Fn()) {
+    if case == "compact-missing" {
+        verified();
+        // An ordinary prompt after the refused request must be the first prompt.
+        let prompt = read(stdin);
+        assert_eq!(prompt["params"]["prompt"][0]["text"], "still connected");
+        put(stdout, json!({"jsonrpc":"2.0", "id":prompt["id"], "result":{"stopReason":"end_turn"}}));
+        return;
+    }
+    put(
+        stdout,
+        json!({"jsonrpc":"2.0", "method":"session/update", "params":{
+            "sessionId":"session-fake", "update":{"sessionUpdate":"available_commands_update", "availableCommands":[{"name":"compact"}]}
+        }}),
+    );
+    // A separate turn gives the client a boundary after the advertisement.
+    let prompt = read(stdin);
+    assert_eq!(prompt["params"]["prompt"][0]["text"], "a prompt");
+    put(stdout, json!({"jsonrpc":"2.0", "id":prompt["id"], "result":{"stopReason":"end_turn"}}));
+    if case == "compact-wait" {
+        assert_eq!(read(stdin)["method"], "session/set_mode");
+        return stall(verified);
+    }
+    let prompt = read(stdin);
+    assert_eq!(prompt["method"], "session/prompt");
+    assert_eq!(prompt["params"]["prompt"], json!([{"type":"text", "text":"/compact"}]));
+    verified();
+    let reason = if case == "compact-stop" {
+        assert_eq!(read(stdin), json!({"jsonrpc":"2.0", "method":"session/cancel", "params":{"sessionId":"session-fake"}}));
+        "cancelled"
+    } else if case == "compact-refusal" {
+        "refusal"
+    } else {
+        "end_turn"
+    };
+    put(stdout, json!({"jsonrpc":"2.0", "id":prompt["id"], "result":{"stopReason":reason, "usage":{"inputTokens":42}}}));
 }
 
 fn stall(verified: &impl Fn()) {
@@ -206,6 +247,50 @@ fn exited(mut client: Client, rx: Receiver<(usize, AgentEvent)>, probe: Probe) {
     assert!(client.wait());
     assert!(probe.verified(), "fake agent did not pass its last wire assertion");
     assert!(rx.try_recv().is_err());
+}
+
+#[test]
+fn acp_manual_compaction_uses_the_advertised_command_and_accounts_for_usage() {
+    for case in ["compact-ok", "compact-refusal", "compact-stop"] {
+        let (usage, used) = mpsc::channel();
+        let (mut client, rx, probe) = launch(case, Permission::Deny, Some(Box::new(move |v| usage.send(v.clone()).unwrap())));
+        assert!(matches!(event(&rx), AgentEvent::Session(_)));
+        client.send("a prompt", &TURN).unwrap();
+        assert!(matches!(event(&rx), AgentEvent::TurnEnd { is_error: false, .. }));
+        client.compact().unwrap();
+        probe.wait_until_verified();
+        if case == "compact-stop" {
+            client.interrupt().unwrap();
+        }
+        if case == "compact-ok" {
+            assert!(matches!(event(&rx), AgentEvent::Compacted { auto: false, before: 0, after: 0 }));
+        }
+        assert!(matches!(event(&rx), AgentEvent::TurnEnd { is_error, .. } if is_error == (case != "compact-ok")));
+        assert_eq!(used.recv_timeout(WAIT).unwrap()["inputTokens"], 42);
+        assert!(used.try_recv().is_err());
+        exited(client, rx, probe);
+    }
+}
+
+#[test]
+fn acp_does_not_send_an_unadvertised_or_stopped_compaction() {
+    let (mut client, rx, probe) = launch("compact-missing", Permission::Deny, None);
+    assert!(matches!(event(&rx), AgentEvent::Session(_)));
+    client.compact().unwrap();
+    assert!(matches!(event(&rx), AgentEvent::CompactUnavailable));
+    client.send("still connected", &TURN).unwrap();
+    assert!(matches!(event(&rx), AgentEvent::TurnEnd { is_error: false, .. }));
+    exited(client, rx, probe);
+
+    let (mut client, rx, probe) = launch("compact-wait", Permission::Deny, None);
+    assert!(matches!(event(&rx), AgentEvent::Session(_)));
+    client.send("a prompt", &TURN).unwrap();
+    assert!(matches!(event(&rx), AgentEvent::TurnEnd { is_error: false, .. }));
+    client.set_mode("plan").unwrap();
+    probe.wait_until_verified();
+    client.compact().unwrap();
+    client.interrupt().unwrap();
+    exited(client, rx, probe);
 }
 
 #[test]
@@ -287,7 +372,7 @@ fn acp_stops_setup_without_writing_a_prompt_after_a_late_reply() {
             expected.push("session/set_mode");
             late = json!({"jsonrpc": "2.0", "id": 3, "result": {}});
         }
-        incoming.send(Input::Prompt("never sent".into())).unwrap();
+        incoming.send(Input::Prompt(Prompt::Text("never sent".into()))).unwrap();
         incoming.send(Input::Stop).unwrap();
         incoming.send(Input::Frame(late)).unwrap();
         drop(incoming);
@@ -305,7 +390,7 @@ fn acp_probe_timeout_does_not_send_a_waiting_turn() {
     let mut no_events = |_| panic!("a startup timeout must not emit a session or turn");
     let mut protocol = Protocol::new(opts, output, &mut no_events);
     protocol.session = Some("session-fake".into());
-    protocol.prompt = Some("not sent".into());
+    protocol.prompt = Some(Prompt::Text("not sent".into()));
     protocol.prompt(Request::Probe, "probe only".into()).unwrap();
     protocol.deadline = Some(Instant::now());
     assert_eq!(protocol.read(input).unwrap_err().kind(), io::ErrorKind::TimedOut);
@@ -321,7 +406,7 @@ fn acp_plan_setting_timeout_does_not_send_the_waiting_prompt() {
     let mut no_events = |_| panic!("the provider did not accept the mode");
     let mut protocol = Protocol::new(opts, output, &mut no_events);
     protocol.session = Some("session-fake".into());
-    protocol.prompt = Some("not sent".into());
+    protocol.prompt = Some(Prompt::Text("not sent".into()));
     protocol.setting(Setting::Mode("plan".into())).unwrap();
     protocol.deadline = Some(Instant::now());
     assert_eq!(protocol.read(input).unwrap_err().kind(), io::ErrorKind::TimedOut);
