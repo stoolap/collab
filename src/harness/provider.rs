@@ -20,6 +20,7 @@ use std::sync::{Arc, atomic::AtomicBool};
 use super::openai;
 pub use super::sign_in::Provider;
 use crate::runtime::hub::Hub;
+pub use openai::auth::Route;
 pub use openai::models::ApiModel;
 
 /// The credential a provider's members would use now.
@@ -122,6 +123,38 @@ impl Provider {
     pub fn key_after_sign_out(self) -> Option<&'static str> {
         match self {
             Self::Codex => openai::auth::key_after_sign_out(),
+        }
+    }
+
+    /// The context window of the member model `model` on `route`: 0 when
+    /// unknown.
+    pub fn window(self, model: &str, route: Route) -> u64 {
+        match self {
+            Self::Codex => openai::member::window(model, route),
+        }
+    }
+
+    /// The tokens a context holds when it is compacted, for `window` on
+    /// `route`.
+    pub fn compact_at(self, window: Option<u64>, route: Route) -> u64 {
+        match self {
+            Self::Codex => openai::turn::compact_at(window, route),
+        }
+    }
+
+    /// The tokens a session's kept prompt takes, estimated: its system
+    /// prompt, AGENTS.md, skill list and tools.
+    pub fn prompt_tokens(self, instructions: &str, tools: Option<String>) -> [u64; 4] {
+        match self {
+            Self::Codex => openai::member::prompt_tokens(instructions, tools),
+        }
+    }
+
+    /// A new name for session `from`, unique to now, to put its rows aside.
+    pub fn aside_session(self, from: &str) -> String {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        match self {
+            Self::Codex => format!("{from}~{}{nanos:x}", openai::member::SESSION),
         }
     }
 }

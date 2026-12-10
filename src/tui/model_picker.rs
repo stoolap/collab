@@ -146,9 +146,8 @@ impl App {
     /// their own: codex owns the thread, so they are older than it, and a
     /// OpenAI start reads the thread again. With none, nothing.
     fn openai_aside(&self, from: &str) -> stoolap::Result<()> {
-        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        let prefix = crate::harness::openai::member::SESSION;
-        self.hub.write(|s| s.openai_move(from, &format!("{from}~{prefix}{nanos:x}")))
+        let to = harness::provider::Provider::Codex.aside_session(from);
+        self.hub.write(|s| s.openai_move(from, &to))
     }
 
     /// Moves each member on the codex wrapper to OpenAI, with its thread,

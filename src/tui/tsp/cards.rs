@@ -357,7 +357,7 @@ pub(in crate::tui) fn with_cache_state<T>(a: &Agent, show: impl FnOnce(Option<(&
         // Prompt caching (OpenAI API docs, 2026-12-09): 1,024 is the GPT-5.6+
         // minimum; earlier models vary. This is a warning floor, not a TTL.
         const CACHE_WARNING_MIN_INPUT: u64 = 1024;
-        let minutes = crate::harness::openai::turn::now_ms().saturating_sub(at).max(0) / 60_000;
+        let minutes = crate::harness::now_ms().saturating_sub(at).max(0) / 60_000;
         let sample = (input, cached, at);
         let mut line = a.cache_line.borrow_mut();
         let state = line.get_or_insert_with(|| cache_line(sample, minutes));

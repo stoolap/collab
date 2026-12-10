@@ -403,7 +403,7 @@ impl Usage {
 /// from their size ("~"), then its conversation, the service's input less
 /// them, its answer, and the room left, the buffer as `route`
 /// compacts.
-fn requested(a: &Agent, route: harness::openai::auth::Route) -> Option<Usage> {
+fn requested(a: &Agent, route: harness::provider::Route) -> Option<Usage> {
     let [input, cached, output, reasoning] = a.last;
     if a.harness != harness::Kind::OpenAi || a.window == 0 || a.context == 0 || input == 0 || a.last_compact {
         return None;
@@ -418,7 +418,7 @@ fn requested(a: &Agent, route: harness::openai::auth::Route) -> Option<Usage> {
     }
     // past the compaction point the buffer holds part of the request: that
     // part is counted once, in its rows
-    let buffer = (a.window - harness::openai::turn::compact_at(Some(a.window), route)).min(a.window.saturating_sub(input + output));
+    let buffer = (a.window - harness::provider::Provider::Codex.compact_at(Some(a.window), route)).min(a.window.saturating_sub(input + output));
     let parts = ["System prompt ~", "AGENTS.md ~", "Skills ~", "Tools ~"].into_iter().zip(kept).filter(|p| p.1 > 0);
     let rows = parts.chain([
         ("Messages", input - kept.iter().sum::<u64>()),
@@ -1237,7 +1237,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
     // the kept credential's route, so a restored card has its model's
     // window on that route before its first turn
     harness::provider::Provider::Codex.settle_route(&hub);
-    let route = if hub.api_spend.is_api() { harness::openai::auth::Route::Api } else { harness::openai::auth::Route::Plan };
+    let route = if hub.api_spend.is_api() { harness::provider::Route::Api } else { harness::provider::Route::Plan };
     opts.hub = Some(hub.clone());
     let (tx, rx) = mpsc::channel::<Ev>();
 

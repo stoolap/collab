@@ -41,13 +41,14 @@ mod compact;
 mod request;
 mod tools;
 
+pub use crate::harness::now_ms;
 pub(super) use compact::SUMMARY;
 #[cfg(all(test, unix))]
 pub(super) use compact::WINDOW;
 pub use compact::compact_at;
 use compact::unseen;
 use request::{ApiRetry, keep_on, send_on};
-pub use request::{Tried, keep, now_ms};
+pub use request::{Tried, keep};
 pub use tools::{UNKEPT, specs, unknown, web_offer};
 pub(super) use tools::{WEB, WEB_AT};
 use tools::{attachment_hint, error, has_web, web_call};

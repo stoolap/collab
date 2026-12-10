@@ -145,6 +145,11 @@ pub fn of_old_picks(model: &str) -> String {
 /// name shown.
 pub type Listed = (String, String);
 
+/// Now, in unix ms: a turn's key in openai_requests.
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
 /// A call as Claude Code names it, so its card reads the same whichever
 /// program made it: a shell command is Bash.
 pub(crate) fn bash(command: &str) -> (String, Value) {

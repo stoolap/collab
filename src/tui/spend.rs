@@ -15,6 +15,7 @@
 //! Spend: what each member spent, the plans' limits, the request counts and their words.
 
 use super::*;
+use crate::harness::provider::{Provider, Route};
 
 /// What member `a` spent: dollars, or for a Codex member its plan, whose
 /// share /spend's Codex limits show; before it, the dollars of one moved
@@ -182,9 +183,9 @@ pub(super) fn plan_words(a: &Agent, limits: &[agents::Limit]) -> Option<String> 
 /// conversation, of its model's window, and its session's requests.
 /// Others' come with their turns. The window is its model's on
 /// `route`, the kept credential's.
-pub(super) fn openai_card(a: &mut Agent, hub: &Hub, default: Option<&str>, route: harness::openai::auth::Route) {
+pub(super) fn openai_card(a: &mut Agent, hub: &Hub, default: Option<&str>, route: Route) {
     let Some(session) = a.session.clone().filter(|_| a.harness == harness::Kind::OpenAi) else { return };
-    a.window = harness::openai::member::window(a.model.as_deref().or(default).unwrap_or_default(), route);
+    a.window = Provider::Codex.window(a.model.as_deref().or(default).unwrap_or_default(), route);
     let after = counted_to(a, &session);
     let (new, last) = hub.write(|s| stoolap::Result::Ok((s.request_usage(&session, after)?, s.last_in(&session)?))).unwrap_or_default();
     add_requests(a, &session, new);
@@ -201,7 +202,7 @@ pub(super) fn kept_prompt(a: &mut Agent, hub: &Hub, session: &str) {
     }
     // a session from before prompts were kept has none: read once too
     if let Ok(kept) = hub.write(|s| s.prompt_of(session)) {
-        let parts = kept.map_or([0; 4], |(text, tools)| harness::openai::member::prompt_tokens(&text, tools));
+        let parts = kept.map_or([0; 4], |(text, tools)| Provider::Codex.prompt_tokens(&text, tools));
         a.prompt_tokens = Some((session.to_owned(), parts));
     }
 }
@@ -329,8 +330,8 @@ impl App {
         a.harness == harness::Kind::OpenAi && self.hub.api_spend.is_api()
     }
 
-    pub(super) fn route(&self, a: &Agent) -> harness::openai::auth::Route {
-        if self.uses_api(a) { harness::openai::auth::Route::Api } else { harness::openai::auth::Route::Plan }
+    pub(super) fn route(&self, a: &Agent) -> Route {
+        if self.uses_api(a) { Route::Api } else { Route::Plan }
     }
 
     /// Whether the ChatGPT plan is signed in now, as last read. Spend shows

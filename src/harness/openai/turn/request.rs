@@ -368,11 +368,6 @@ fn keep_row(
     if change_route { store.request_add_with_route(row, &end, tried.route) } else { store.request_add_on(row, &end, tried.route) }
 }
 
-/// Now, in unix ms: a turn's key in openai_requests.
-pub fn now_ms() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
-}
-
 /// Waits `d`, or until /stop.
 fn pause(d: Duration, stop: &AtomicBool) -> Result<(), Error> {
     pause_until(Instant::now() + d, stop)
