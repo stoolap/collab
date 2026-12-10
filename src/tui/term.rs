@@ -620,7 +620,7 @@ impl App {
     }
 
     /// A member's thoughts in a row as tern's: a line each in italics on a
-    /// rail, wrapped, the first after who thought it; one opens to
+    /// rail, cut to the line, the first after who thought it; one opens to
     /// the whole of it on a click.
     pub(super) fn thought_lines(&self, run: &[usize], selected: Option<usize>, who_w: usize, body_w: usize) -> (Vec<Line<'static>>, Vec<Button>) {
         let dim = Style::default().fg(Color::DarkGray);
@@ -650,28 +650,16 @@ impl App {
                     lines.push(Line::from(std::mem::take(&mut l)));
                 }
             } else {
-                let more = text.lines().count() > 1;
-                // wrapped under itself, not cut: the whole line reads (#13814)
-                // a line that surely fits (no wider than its bytes) is one
-                // row, with no wrap's list; wrap finds the rest
+                // one row; a thought cut to it or of more lines ends in ▸,
+                // which says a click opens the rest (#13896)
                 let (head, room) = (thought_head(text), body_w.saturating_sub(2));
-                let fits = head.len() <= room;
-                let wrapped = if fits { Vec::new() } else { super::render::wrap(head, room) };
-                let last = wrapped.len().saturating_sub(1);
-                for (n, part) in fits.then(|| head.to_owned()).into_iter().chain(wrapped).enumerate() {
-                    if n > 0 {
-                        buttons.push((lines.len(), 0, u16::MAX, Msg::Unfold(i, true)));
-                        // the rail runs on under ∴, as an open thought's ┊
-                        l = Vec::with_capacity(4);
-                        l.push(Span::raw(indent(6 + who_w)));
-                        l.push(Span::styled(" ┊ ", dim));
-                    }
-                    l.push(Span::styled(part, quiet));
-                    if more && n == last {
-                        l.push(Span::styled(" ▸", dim));
-                    }
-                    lines.push(Line::from(std::mem::take(&mut l)));
+                if text.lines().nth(1).is_none() && unicode_width::UnicodeWidthStr::width(head) <= room {
+                    l.push(Span::styled(head.to_owned(), quiet));
+                } else {
+                    l.push(Span::styled(cut(head, room.saturating_sub(2)), quiet));
+                    l.push(Span::styled(" ▸", dim));
                 }
+                lines.push(Line::from(l));
             }
         }
         (lines, buttons)
@@ -696,13 +684,6 @@ impl App {
             })
             .unwrap_or_default()
     }
-}
-
-/// `n` spaces, borrowed when they fit in a line of them: a frame's
-/// indents allocate nothing.
-fn indent(n: usize) -> std::borrow::Cow<'static, str> {
-    const SPACES: &str = "                                                                ";
-    SPACES.get(..n).map_or_else(|| " ".repeat(n).into(), Into::into)
 }
 
 /// Values as a line of block heights, the last `w` of them, lowest to highest.

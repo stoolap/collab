@@ -102,8 +102,8 @@ impl App {
     }
 
     /// A member's thoughts in a row as omp's: a line each on a rail, in
-    /// italics, wrapped, the first after who thought it; one opens
-    /// to the whole of it.
+    /// italics, cut to the line, the first after who thought it; its
+    /// mark, always shown, says one opens to the whole of it.
     pub(super) fn thoughts(&self, run: &[usize]) -> Node<Msg> {
         let mut t = ui::trace().key(run[0]).prop("variant", "rail").role("collab.thoughts");
         for (n, &i) in run.iter().enumerate() {

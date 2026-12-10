@@ -1097,21 +1097,19 @@ fn thought_lines_keep_names_and_markdown_muted_without_bold() {
             assert!(!span.style.add_modifier.contains(Modifier::BOLD), "{span:?}");
         }
     }
-    // a long shut line wraps under itself, not cut, its rail runs on in
-    // ∴'s column, and each of its rows opens it
+    // a shut thought is one row; cut to it, or of more lines, it ends in ▸,
+    // which says a click opens it (#13896); one that fits whole has none
     let long = "I am checking whether the diff card can fold a long hunk behind a click before I answer";
-    let j = app.entry("alice", Some(0), Kind::Thinking, format!("{long}\nmore"), String::new());
-    let (lines, buttons) = app.thought_lines(&[j], None, 5, 40);
-    let rows: Vec<String> = lines.iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).collect();
-    assert!(rows.len() > 1 && !rows.iter().any(|r| r.contains('…')), "{rows:?}");
-    let col = |r: &str, c: char| r.chars().position(|x| x == c);
-    let dot = col(&rows[0], '∴');
-    assert!(dot.is_some() && rows[1..].iter().all(|r| col(r, '┊') == dot && !r.contains('∴')), "{rows:?}");
-    assert!(rows.iter().all(|r| r.chars().nth(14).is_some_and(|c| c != ' ') && r.chars().nth(13) == Some(' ')), "{rows:?}");
-    let said: Vec<&str> = lines.iter().flat_map(|l| &l.spans).filter(|s| s.style.add_modifier.contains(Modifier::ITALIC)).map(|s| s.content.as_ref()).collect();
-    assert_eq!(said.join(" "), long);
-    assert!(rows.last().unwrap().ends_with(" ▸"), "{rows:?}");
-    assert_eq!(buttons.len(), rows.len());
+    for (text, mark) in [(long.to_owned(), true), (format!("{long}\nmore"), true), ("short and whole".to_owned(), false)] {
+        let j = app.entry("alice", Some(0), Kind::Thinking, text.clone(), String::new());
+        let (lines, buttons) = app.thought_lines(&[j], None, 5, 40);
+        let rows: Vec<String> = lines.iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).collect();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert!(rows[0].chars().count() <= 14 + 40, "{rows:?}");
+        assert_eq!(rows[0].ends_with(" ▸"), mark, "{text}: {rows:?}");
+        assert_eq!(rows[0].contains('…'), text.starts_with(long), "{rows:?}");
+        assert!(matches!(buttons[..], [(0, _, _, super::tsp::Msg::Unfold(i, true))] if i == j), "{buttons:?}");
+    }
 }
 
 #[test]
