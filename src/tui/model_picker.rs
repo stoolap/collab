@@ -81,6 +81,19 @@ impl App {
         if m.contains('/') || m.contains(' ') { m } else { format!("{}{m}", a.harness.features().prefix) }
     }
 
+    /// Whether `provider`'s model waits on a sign-in: no API key's catalog
+    /// and no usable sign-in.
+    pub(super) fn needs_sign_in(&self, provider: harness::sign_in::Provider) -> bool {
+        self.picker.api_catalog.is_none() && matches!(provider.ready(), Ok(false))
+    }
+
+    /// A command other than /logout between two /logouts: the second asks again.
+    pub(super) fn command_ran(&mut self, cmd: &str) {
+        if cmd != "/logout" {
+            self.picker.logout_ask = None;
+        }
+    }
+
     /// Check local sign-in state before changing a model or moving its thread.
     fn check_model_sign_in(&mut self, i: usize, provider: Option<harness::sign_in::Provider>) -> bool {
         let Some(provider) = provider else { return true };

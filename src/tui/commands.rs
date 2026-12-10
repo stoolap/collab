@@ -42,10 +42,7 @@ impl App {
         if cmd == "$" || COMMANDS.iter().any(|(c, _)| c.split(' ').next() == Some(cmd)) {
             self.used(cmd);
         }
-        // another command between them: /logout asks again
-        if cmd != "/logout" {
-            self.picker.logout_ask = None;
-        }
+        self.command_ran(cmd);
         match cmd {
             "/quit" | "/exit" => {
                 self.logout_stop.store(true, Ordering::Relaxed);
@@ -323,8 +320,7 @@ impl App {
             return;
         }
         if let Some(provider) = model.and_then(harness::sign_in::Provider::for_model)
-            && self.picker.api_catalog.is_none()
-            && matches!(provider.ready(), Ok(false))
+            && self.needs_sign_in(provider)
         {
             self.open_sign_in(provider);
             return;
