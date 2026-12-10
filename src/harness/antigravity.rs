@@ -125,6 +125,9 @@ fn start_with(mut cmd: Command, l: &Launch, exe: &Path, ix: usize, events: &Send
 pub(crate) const PLAN_NOTE: &str =
     "[collab] To plan, call `plan_mode` and end the turn. In plan mode, submit the plan with `post` kind `plan`. End the turn and wait for approval.";
 
+pub(crate) const PLAN_TURN: &str =
+    "You are in plan mode. Read what the work touches. Submit the plan with `post` kind `plan`. End the turn and wait for approval.";
+
 /// The brief as member `name` reads it: Antigravity's own edit tools and
 /// plan submission. Its hook refuses `move_lines`.
 fn brief(name: &str) -> String {

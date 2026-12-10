@@ -624,7 +624,7 @@ impl App {
             AgentEvent::TurnEnd { is_error, cost, window, error } => {
                 let a = &mut self.agents[i];
                 if a.remember_antigravity_plan(&self.paths) && !is_error && !a.stopped {
-                    a.queue.push((0, agents::PLAN_TURN.into()));
+                    a.queue.push((0, harness::antigravity::PLAN_TURN.into()));
                 }
                 let report = self.report_turn_ended(&name, !is_error && !self.agents[i].stopped);
                 self.remove_sign_in_waiter(i);

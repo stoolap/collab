@@ -2840,7 +2840,14 @@ fn antigravity_starts_a_plan_from_the_marker_and_keeps_it_after_stop() {
         app.agents[0].stopped = stopped;
         app.agent_event(0, AgentEvent::TurnEnd { is_error: stopped, cost: 0.0, window: 0, error: String::new() });
         assert!(app.agents[0].planning);
-        assert_eq!(app.held.iter().filter(|(_, _, t)| t == agents::PLAN_TURN).count(), usize::from(!stopped));
+        if stopped {
+            assert!(app.held.is_empty());
+        } else {
+            let [(who, _, wake)] = app.held.as_slice() else { panic!("expected one plan turn: {:?}", app.held) };
+            assert_eq!(who, "alice");
+            assert_ne!(wake, agents::PLAN_TURN);
+            assert!(wake.contains("Submit the plan with `post` kind `plan`. End the turn"), "{wake}");
+        }
         assert!(kept_planning(&app.paths, &app.hub, "alice"));
         crate::runtime::server::plan(&app.hub, "alice", "Split the parser. Test the split.").unwrap();
         let last = app.hub.write(|s| s.last_ids()).unwrap().0;
