@@ -18,13 +18,14 @@ run "sleep 10" done
 close
 settle 2
 # the branch seg in the composer's bar
-click 430 648
+click 520 648
 # gh reads each one's title and state in the background
 settle 2
 shot branch
 # a commit picked: its change beside
-click 300 311
-wait 1500
+click 300 319
+# its change is read in the background
+settle 1
 move 600 30
 wait 800
 shot branch-commit

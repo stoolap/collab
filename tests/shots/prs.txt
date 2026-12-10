@@ -8,7 +8,7 @@ run "sleep 3" done
 close
 settle 2
 # the branch seg in the composer's bar
-click 430 648
+click 520 648
 # gh reads each one's title and state in the background
 settle 2
 shot prs
