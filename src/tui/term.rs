@@ -360,7 +360,7 @@ impl App {
                     buttons.push(hit);
                 }
             }
-            Kind::Info if matches!(e.topic.as_str(), "failed" | "retried" | "btw failed" | "btw retried") => {
+            Kind::Info if matches!(e.topic.as_str(), "failed" | "retried" | "btw failed" | "btw retried" | "report failed") => {
                 // why, in red, and Retry, which tells it to go on; once retried, said so
                 let mut first = head("✗", Style::default().fg(Color::Red));
                 let side = e.topic.starts_with("btw");

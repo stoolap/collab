@@ -926,7 +926,7 @@ impl App {
     /// Retry on a member's failed turn: it is told to go on where it
     /// stopped, once.
     pub(super) fn retry(&mut self, ix: usize) {
-        let Some(e) = self.entries.get_mut(ix).filter(|e| e.topic == "failed" || e.topic == "btw failed") else { return };
+        let Some(e) = self.entries.get_mut(ix).filter(|e| matches!(e.topic.as_str(), "failed" | "btw failed" | "report failed")) else { return };
         let Some(i) = e.agent.filter(|&i| !self.agents[i].removed) else { return };
         // a side question's: it is asked again aside, and the member's
         // conversation is told nothing
@@ -936,11 +936,20 @@ impl App {
             self.agents[i].limited = false;
             return self.btw(&ask);
         }
+        let report = e.topic == "report failed";
         e.topic = "retried".into();
-        let text = format!("[collab] Your last turn failed ({}). Go on from where you stopped.", e.detail);
         // the person's Retry ends a usage limit's hold: what waited goes too
         self.agents[i].limited = false;
-        self.tell(i, 0, text);
+        if report {
+            // Recheck the board instead of resuming the report as a user turn.
+            self.hub.report_changed();
+            if !self.waiting && !self.paused {
+                self.flush_member(i);
+            }
+        } else {
+            let text = format!("[collab] Your last turn failed ({}). Go on from where you stopped.", e.detail);
+            self.tell(i, 0, text);
+        }
     }
 
     /// The person's verdict on message `post`: when it is a plan from plan

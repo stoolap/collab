@@ -376,7 +376,7 @@ impl App {
             }
             // a member's turn that failed on its own: why, in red, and Retry,
             // which tells it to go on; once retried, the button is gone
-            Kind::Info if matches!(e.topic.as_str(), "failed" | "retried" | "btw failed" | "btw retried") => {
+            Kind::Info if matches!(e.topic.as_str(), "failed" | "retried" | "btw failed" | "btw retried" | "report failed") => {
                 // a side question's Retry asks it again aside
                 let said = if e.topic.starts_with("btw") { "side answer" } else { "turn" };
                 let mut head =
@@ -398,7 +398,7 @@ impl App {
                     "failed" if let Some(provider) = crate::harness::sign_in::Provider::in_error(&e.detail) => row
                         .child(ui::button(provider.button()).key("sign-in").on_click(Msg::SignIn(provider)))
                         .child(ui::button("Retry").key("retry").on_click(Msg::Retry(i))),
-                    "failed" | "btw failed" => row.child(ui::button("Retry").key("retry").on_click(Msg::Retry(i))),
+                    "failed" | "btw failed" | "report failed" => row.child(ui::button("Retry").key("retry").on_click(Msg::Retry(i))),
                     _ => row.child(ui::text(ui::span("retried").style(ui::Token::Dim)).key("retried")),
                 };
                 row.into()

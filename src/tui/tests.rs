@@ -3599,6 +3599,59 @@ fn both_screens_deliver_one_report_through_the_member_turn() {
     }
 }
 
+#[test]
+fn a_report_plan_limit_holds_user_wakes_until_manual_retry() {
+    let mut app = app();
+    app.hub.set_person(&app.opts.human);
+    app.hub.set_role("alice", Some(Role::Advisor));
+    let turns = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    app.agents[0].run_on(Box::new(Suggests(turns.clone())));
+    app.agents[0].status = Status::Idle;
+    let (tx, rx) = mpsc::channel();
+    app.tx = Some(tx);
+    let hub = app.hub.clone();
+    let finish_task = |id| {
+        hub.write(|s| {
+            s.add_task(id, "A finished task", "alice", None, None).unwrap();
+            let mut title = String::new();
+            assert!(s.claim(id, "alice", &mut title).unwrap().is_none());
+            assert!(s.done(id, "alice", None, None, &mut title).unwrap().is_none());
+        });
+    };
+    finish_task(1);
+    app.prepare_report();
+    app.handle(rx.recv_timeout(Duration::from_secs(5)).unwrap());
+    app.tell(0, 0, "A queued user wake".into());
+    let error = "HTTP 429: the ChatGPT plan's usage is used up (subscription_sharing_usage_limit_exceeded)";
+    app.handle(Ev::Agent(0, AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: error.into() }));
+    assert!(app.agents[0].limited);
+    assert!(!app.retries.contains_key("alice"));
+    let card = app.entries.iter().rposition(|e| e.text.contains("nothing until you choose Retry")).unwrap();
+    let (_, buttons) = app.special_lines(card, &app.entries[card], false, 8, 100).unwrap();
+    assert!(buttons.iter().any(|(_, _, _, msg)| matches!(*msg, tsp::Msg::Retry(ix) if ix == card)));
+    finish_task(2);
+    hub.report_changed();
+    app.handle(Ev::Retry("alice".into(), 1));
+    assert!(hub.prepare_report(&app.agents).unwrap().is_none());
+    assert_eq!(turns.lock().unwrap().len(), 1);
+    assert_eq!(app.agents[0].queue.len(), 1);
+
+    app.retry(card);
+    app.retry(card);
+    assert!(!app.agents[0].limited);
+    assert_eq!(turns.lock().unwrap().len(), 2);
+    assert!(app.agents[0].queue.is_empty());
+    let end = || Ev::Agent(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
+    app.handle(end());
+    app.prepare_report();
+    app.handle(rx.recv_timeout(Duration::from_secs(5)).unwrap());
+    assert_eq!(turns.lock().unwrap().len(), 3);
+    app.handle(end());
+    app.prepare_report();
+    assert!(hub.read(|s| s.report_batch().unwrap().is_none()));
+    assert_eq!(turns.lock().unwrap().len(), 3);
+}
+
 /// Held through /pause, a member's notice and then
 /// the person's post go as two turns; only the person's one guesses.
 #[test]

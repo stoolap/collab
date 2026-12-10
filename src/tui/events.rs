@@ -692,7 +692,7 @@ impl App {
                 self.over_budget(i);
                 // a turn ended since its last failure: that card's Retry and
                 // its timer are past
-                if let Some(ix) = self.entries.iter().rposition(|e| e.agent == Some(i) && e.topic == "failed") {
+                if let Some(ix) = self.entries.iter().rposition(|e| e.agent == Some(i) && matches!(e.topic.as_str(), "failed" | "report failed")) {
                     self.entries[ix].topic = "retried".into();
                 }
                 if failed {
@@ -703,15 +703,15 @@ impl App {
                     let mut text = format!("@{name}'s turn failed: {error}");
                     // the ChatGPT plan's usage limit: no request until the
                     // person chooses Retry, as OpenAI's errors page asks
-                    self.agents[i].limited = !report && harness::provider::Provider::usage_limited(&error);
-                    if report {
-                        self.retries.remove(&name);
-                        text.push_str("; the report waits for new work or /resume");
-                    } else if self.agents[i].limited {
+                    self.agents[i].limited = harness::provider::Provider::usage_limited(&error);
+                    if self.agents[i].limited {
                         // a timer from a failure before is spent: only the
                         // person's Retry ends the hold
                         self.retries.remove(&name);
                         text = format!("{text}; collab sends @{name} nothing until you choose Retry");
+                    } else if report {
+                        self.retries.remove(&name);
+                        text.push_str("; the report waits for new work or /resume");
                     } else if let Some(after) = retry_after(&error, tries)
                         && let Some(tx) = self.tx.clone()
                     {
@@ -725,7 +725,9 @@ impl App {
                         });
                     }
                     let ix = self.entry(&name, Some(i), Kind::Info, text, error);
-                    if !report {
+                    if report && self.agents[i].limited {
+                        self.entries[ix].topic = "report failed".into();
+                    } else if !report {
                         self.entries[ix].topic = "failed".into();
                     }
                 } else {
