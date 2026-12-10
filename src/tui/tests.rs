@@ -7532,18 +7532,27 @@ fn a_start_model_is_kept_for_the_next_start() {
     // a start without --model: the same platform and session
     let mut app = start(None);
     assert_eq!(on(&app), expected);
-    // one that cannot start stops with the reason, on its own platform
-    app.tell(1, 0, "go on".into());
-    let said = &app.entries.last().unwrap().text;
-    assert!(said.contains("could not reach @gem"), "{said}");
-    assert!(app.agents[1].status == Status::NotStarted);
+    // the start it asks for, once; one that cannot start stops with the
+    // reason, on its own platform
+    let tried = |app: &mut App, kind, model: &str| {
+        agents::STARTS.take();
+        app.tell(1, 0, "go on".into());
+        let starts = agents::STARTS.take();
+        assert_eq!(starts, [(kind, Some(model.to_owned()), Some("s-gem".to_owned()))]);
+        let said = &app.entries.last().unwrap().text;
+        assert!(said.contains(&format!("could not reach @gem: a unit test starts no {kind:?} member")), "{said}");
+        assert!(app.agents[1].status == Status::NotStarted);
+    };
+    tried(&mut app, Antigravity, "google/gemini-4-hydrogen");
     assert_eq!(on(&app), expected);
     // a later --model leaves the kept picks alone
     assert_eq!(on(&start(Some("openai/gpt-6.2-sol"))), expected);
     // OpenAI the same
     std::fs::remove_file(dir.path().join(".collab/models")).unwrap();
     start(Some("openai/gpt-6.2-sol"));
-    assert_eq!(on(&start(None)), [(OpenAi, "openai/gpt-6.2-sol".to_owned(), None), gem(OpenAi, "openai/gpt-6.2-sol")]);
+    let mut app = start(None);
+    assert_eq!(on(&app), [(OpenAi, "openai/gpt-6.2-sol".to_owned(), None), gem(OpenAi, "openai/gpt-6.2-sol")]);
+    tried(&mut app, OpenAi, "openai/gpt-6.2-sol");
 }
 
 /// At a start, each member on the

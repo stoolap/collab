@@ -1087,12 +1087,12 @@ impl Agent {
     }
 
     fn start(&mut self, paths: &Paths, opts: &Options, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<()> {
+        self.harness = Kind::of(self.model.as_deref().or(opts.model.as_deref()));
         // a unit test starts no real member: each was a paid Opus session
         // in /tmp, thousands a day
         if cfg!(test) {
-            return Err(io::Error::other("a unit test starts no member"));
+            return Err(test_start(self.harness, &self.launch(paths, opts, "", self.rewind_at.as_deref())));
         }
-        self.harness = Kind::of(self.model.as_deref().or(opts.model.as_deref()));
         // a new session counts from nothing: its spend so far is left behind
         if self.session.is_none() {
             self.cost_before += self.cost_now;
@@ -1345,6 +1345,28 @@ pub fn woken(items: &[(i64, String)], read: &str) -> String {
     out.push_str("Your read, done for you (no need to call read now):\n");
     out.push_str(read);
     out
+}
+
+/// A start a unit test asked for: (program, model, session).
+#[cfg(test)]
+pub(crate) type TestStart = (Kind, Option<String>, Option<String>);
+
+#[cfg(test)]
+thread_local! {
+    /// Each start a unit test asked for.
+    pub(crate) static STARTS: std::cell::RefCell<Vec<TestStart>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A unit test's start: kept in `STARTS`, and refused.
+#[cfg(test)]
+fn test_start(kind: Kind, l: &harness::Launch) -> io::Error {
+    STARTS.with_borrow_mut(|s| s.push((kind, l.model.map(str::to_owned), l.session.map(str::to_owned))));
+    io::Error::other(format!("a unit test starts no {kind:?} member"))
+}
+
+#[cfg(not(test))]
+fn test_start(_: Kind, _: &harness::Launch) -> io::Error {
+    unreachable!("only a unit test refuses a start")
 }
 
 /// Gives each member a git worktree under `worktrees` in the data, on its own
