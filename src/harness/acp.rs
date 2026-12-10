@@ -33,12 +33,22 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(2);
 /// The caller's decision before a permission request reaches the user.
 pub enum Permission {
     Ask,
+    AskRule(String),
     AllowOnce,
     Deny,
 }
 
 type Decide = Box<dyn FnMut(&Value) -> Permission + Send>;
 type Usage = Box<dyn FnMut(&Value) + Send>;
+type Verify = Box<dyn FnOnce(&str) -> io::Result<()> + Send>;
+
+/// A caller's private probe. Do not emit its updates or release a user prompt
+/// until the caller verifies the probe for the opened session.
+pub(crate) struct StartupProbe {
+    pub prompt: String,
+    pub capabilities: fn(&Value) -> io::Result<()>,
+    pub verify: Verify,
+}
 
 pub struct Options {
     /// Parameters for session/new or session/load, including caller extensions.
@@ -64,9 +74,10 @@ enum Input {
     Frame(Value),
     Prompt(String),
     Setting(Setting),
-    Answer(String, bool),
+    Answer(String, Result<(), String>),
     Stop,
     Close,
+    Eof,
 }
 
 enum Setting {
@@ -76,7 +87,17 @@ enum Setting {
 
 /// Starts the process on a worker so the UI never waits for a pipe or handshake.
 /// The caller supplies a command and its stderr destination.
-pub fn start(mut cmd: Command, mut opts: Options, ix: usize, events: Sender<(usize, AgentEvent)>) -> io::Result<Client> {
+pub fn start(cmd: Command, opts: Options, ix: usize, events: Sender<(usize, AgentEvent)>) -> io::Result<Client> {
+    start_with_probe(cmd, opts, None, ix, events)
+}
+
+pub(crate) fn start_with_probe(
+    mut cmd: Command,
+    mut opts: Options,
+    probe: Option<StartupProbe>,
+    ix: usize,
+    events: Sender<(usize, AgentEvent)>,
+) -> io::Result<Client> {
     if !opts.session.is_object() || !opts.session["cwd"].is_string() || !opts.session["mcpServers"].is_array() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "ACP session needs cwd and mcpServers"));
     }
@@ -88,12 +109,20 @@ pub fn start(mut cmd: Command, mut opts: Options, ix: usize, events: Sender<(usi
     let (tx, rx) = mpsc::channel();
     let incoming = tx.clone();
     let worker = thread::Builder::new().name("acp".into()).spawn(move || {
-        let mut emit = |event| events.send((ix, event)).is_ok();
-        let run = run_child(&mut cmd, opts, &incoming, rx, &mut emit);
+        let mut verified = probe.is_none();
+        let mut emit = |event| {
+            verified |= matches!(&event, AgentEvent::Session(_));
+            events.send((ix, event)).is_ok()
+        };
+        let run = run_child(&mut cmd, opts, probe, &incoming, rx, &mut emit);
         if let Err(e) = run {
-            emit(failed(e.to_string()));
+            if !verified {
+                let _ = events.send((ix, AgentEvent::LaunchFailed(e.to_string())));
+                return;
+            }
+            let _ = events.send((ix, failed(e.to_string())));
         }
-        emit(AgentEvent::Exited);
+        let _ = events.send((ix, AgentEvent::Exited));
     })?;
     Ok(Client { tx, worker: Some(worker), model_config, effort_config })
 }
@@ -139,7 +168,11 @@ impl Harness for Client {
     }
 
     fn answer(&mut self, request_id: &str, answer: Answer) -> io::Result<()> {
-        self.queue(Input::Answer(request_id.into(), matches!(answer, Answer::Allow { .. })))
+        let answer = match answer {
+            Answer::Allow { .. } => Ok(()),
+            Answer::Deny(reason) => Err(reason.into()),
+        };
+        self.queue(Input::Answer(request_id.into(), answer))
     }
 
     fn kill(&mut self) {
@@ -157,9 +190,19 @@ impl Drop for Client {
     }
 }
 
-fn run_child(cmd: &mut Command, opts: Options, incoming: &Sender<Input>, rx: Receiver<Input>, emit: &mut impl FnMut(AgentEvent) -> bool) -> io::Result<()> {
+fn run_child(
+    cmd: &mut Command,
+    opts: Options,
+    probe: Option<StartupProbe>,
+    incoming: &Sender<Input>,
+    rx: Receiver<Input>,
+    emit: &mut impl FnMut(AgentEvent) -> bool,
+) -> io::Result<()> {
     let mut child = proc::spawn_tied(cmd.stdin(Stdio::piped()).stdout(Stdio::piped()))?;
     let pid = child.id();
+    // Keep the caller's permission policy and any resources it owns until
+    // the child cannot send another tool call.
+    let mut protocol = None;
     let run = (|| {
         let stdin = child.stdin.take().ok_or_else(|| io::Error::other("ACP stdin is missing"))?;
         let stdout = child.stdout.take().ok_or_else(|| io::Error::other("ACP stdout is missing"))?;
@@ -169,7 +212,7 @@ fn run_child(cmd: &mut Command, opts: Options, incoming: &Sender<Input>, rx: Rec
             let mut stdin = BufWriter::new(stdin);
             for frame in outgoing {
                 if serde_json::to_writer(&mut stdin, &frame).is_err() || stdin.write_all(b"\n").and_then(|()| stdin.flush()).is_err() {
-                    let _ = tx.send(Input::Close);
+                    let _ = tx.send(Input::Eof);
                     break;
                 }
             }
@@ -177,9 +220,9 @@ fn run_child(cmd: &mut Command, opts: Options, incoming: &Sender<Input>, rx: Rec
         let tx = incoming.clone();
         thread::Builder::new().name("acp-read".into()).spawn(move || {
             read_frames(stdout, &tx);
-            let _ = tx.send(Input::Close);
+            let _ = tx.send(Input::Eof);
         })?;
-        Protocol::new(opts, write, emit).run(rx)
+        protocol.insert(Protocol::new(opts, write, emit)).run(rx, probe)
     })();
     let _ = proc::kill_group(pid);
     let _ = child.kill();
@@ -209,6 +252,7 @@ enum Request {
     Initialize,
     Open(Option<String>),
     Setting,
+    Probe,
     Prompt,
 }
 
@@ -225,7 +269,9 @@ struct Protocol<'a, E> {
     next: u64,
     requests: HashMap<u64, Request>,
     session: Option<String>,
+    probe: Option<StartupProbe>,
     prompt: Option<String>,
+    denials: Vec<String>,
     turn: bool,
     text: String,
     thought: String,
@@ -243,7 +289,9 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
             next: 0,
             requests: HashMap::new(),
             session: None,
+            probe: None,
             prompt: None,
+            denials: Vec::new(),
             turn: false,
             text: String::new(),
             thought: String::new(),
@@ -253,7 +301,8 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
         }
     }
 
-    fn run(mut self, rx: Receiver<Input>) -> io::Result<()> {
+    fn run(&mut self, rx: Receiver<Input>, probe: Option<StartupProbe>) -> io::Result<()> {
+        self.probe = probe;
         self.request(Request::Initialize, "initialize", json!({"protocolVersion": 1, "clientCapabilities": {}}))?;
         let res = self.read(rx);
         self.withdraw(false)?;
@@ -280,6 +329,8 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
             };
             match input {
                 Input::Close => return Ok(()),
+                Input::Eof if self.probe.is_some() => return Err(io::Error::other("ACP agent exited before its startup check; check the provider sign-in")),
+                Input::Eof => return Ok(()),
                 Input::Frame(frame) => self.frame(frame)?,
                 Input::Prompt(text) if !self.turn && self.prompt.is_none() => self.prompt = Some(text),
                 Input::Prompt(_) => return Err(io::Error::other("ACP turn already in progress")),
@@ -289,9 +340,15 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
                     return Ok(());
                 }
                 Input::Stop => self.stop()?,
-                Input::Answer(key, allow) => {
+                Input::Answer(key, answer) => {
                     if let Some(ask) = self.asks.remove(&key) {
+                        let allow = answer.is_ok();
                         self.answer(ask, Some(allow))?;
+                        // ACP's denial option has no reason field. Add it only to
+                        // the next prompt the user or group sends; do not retry.
+                        if let Err(reason) = answer {
+                            self.denials.push(reason);
+                        }
                     }
                 }
                 Input::Setting(setting) => settings.push_back(setting),
@@ -299,9 +356,13 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
             if self.session.is_some() && self.requests.is_empty() {
                 if let Some(setting) = settings.pop_front() {
                     self.setting(setting)?;
-                } else if let Some(text) = self.prompt.take() {
+                } else if let Some(mut text) = self.prompt.take() {
+                    if !self.denials.is_empty() {
+                        let reasons = std::mem::take(&mut self.denials).join("\n");
+                        text = format!("[collab] Permission denied in the last turn:\n{reasons}\n\n{text}");
+                    }
                     self.turn = true;
-                    self.request(Request::Prompt, "session/prompt", json!({"sessionId": self.session, "prompt": [{"type": "text", "text": text}]}))?;
+                    self.prompt(Request::Prompt, text)?;
                 }
             }
         }
@@ -315,6 +376,10 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
         self.next += 1;
         self.requests.insert(self.next, kind);
         self.send(json!({"jsonrpc": "2.0", "id": self.next, "method": method, "params": params}))
+    }
+
+    fn prompt(&mut self, kind: Request, text: String) -> io::Result<()> {
+        self.request(kind, "session/prompt", json!({"sessionId": self.session, "prompt": [{"type": "text", "text": text}]}))
     }
 
     fn setting(&mut self, setting: Setting) -> io::Result<()> {
@@ -381,6 +446,9 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
                 if result["protocolVersion"] != 1 {
                     return Err(io::Error::other("ACP agent does not support protocol version 1"));
                 }
+                if let Some(probe) = &self.probe {
+                    (probe.capabilities)(&result["agentCapabilities"])?;
+                }
                 let resume = self.opts.session["sessionId"].as_str().map(str::to_owned);
                 if resume.is_some() && result["agentCapabilities"]["loadSession"] != true {
                     return Err(io::Error::other("ACP agent cannot load sessions"));
@@ -397,8 +465,23 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
                     .filter(|s| !s.is_empty())
                     .ok_or_else(|| io::Error::other("ACP agent did not return a session ID"))?;
                 self.session = Some(session.into());
-                (self.emit)(AgentEvent::Session(session.into()));
-                self.deadline = None;
+                if let Some(probe) = &mut self.probe {
+                    let text = std::mem::take(&mut probe.prompt);
+                    self.deadline = Some(Instant::now() + OPEN_TIMEOUT);
+                    self.prompt(Request::Probe, text)?;
+                } else {
+                    self.opened();
+                }
+            }
+            Request::Probe => {
+                let (Some(probe), Some(session)) = (self.probe.take(), self.session.as_deref()) else {
+                    return Err(io::Error::other("ACP has no pending startup check"));
+                };
+                (probe.verify)(session)?;
+                if result["stopReason"] != "end_turn" || result["usage"]["totalTokens"].as_u64().is_some_and(|n| n > 0) {
+                    return Err(io::Error::other("ACP startup check did not finish before the model ran"));
+                }
+                self.opened();
             }
             Request::Setting => {
                 if self.requests.is_empty() {
@@ -421,6 +504,13 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
             }
         }
         Ok(())
+    }
+
+    fn opened(&mut self) {
+        if let Some(session) = &self.session {
+            (self.emit)(AgentEvent::Session(session.clone()));
+        }
+        self.deadline = None;
     }
 
     fn finish(&mut self, end: AgentEvent) {
@@ -453,12 +543,15 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
         match (self.opts.permission)(call) {
             Permission::AllowOnce => self.answer(ask, Some(true)),
             Permission::Deny => self.answer(ask, Some(false)),
-            Permission::Ask if ask.allow.is_some() => {
+            decision @ (Permission::Ask | Permission::AskRule(_)) if ask.allow.is_some() => {
                 // The card ID is unique even if the agent reuses its JSON-RPC ID.
                 self.next += 1;
                 let key = self.next.to_string();
-                let event =
-                    AgentEvent::Ask { request_id: key.clone(), tool: tool_name(call).into(), input: tool_input(call).clone(), suggestions: Value::Null };
+                let (request_id, tool, input) = (key.clone(), tool_name(call).into(), tool_input(call).clone());
+                let event = match decision {
+                    Permission::AskRule(rule) => AgentEvent::RuleAsk { request_id, tool, input, rule },
+                    _ => AgentEvent::Ask { request_id, tool, input, suggestions: Value::Null },
+                };
                 if (self.emit)(event) {
                     self.asks.insert(key, ask);
                     Ok(())
@@ -466,7 +559,7 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
                     self.answer(ask, None)
                 }
             }
-            Permission::Ask => self.answer(ask, Some(false)),
+            Permission::Ask | Permission::AskRule(_) => self.answer(ask, Some(false)),
         }
     }
 

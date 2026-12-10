@@ -1,0 +1,267 @@
+#[cfg(unix)]
+use std::{
+    io::{BufRead, Write},
+    path::PathBuf,
+    sync::mpsc,
+    time::Duration,
+};
+
+use super::*;
+use crate::harness::Kind;
+#[cfg(unix)]
+use crate::harness::{Answer, Turn};
+#[cfg(unix)]
+use crate::platform::paths::Paths;
+
+#[cfg(unix)]
+const WAIT: Duration = Duration::from_secs(10);
+#[cfg(unix)]
+const TURN: Turn = Turn { model: None, effort: None, planning: false, suggest: None };
+#[cfg(unix)]
+const SESSION: &str = "session-fixture";
+
+fn rule_call(cwd: &Path, tool: &str, args: Value) -> Value {
+    json!({"hookEventName":"PreToolUse", "cwd":cwd, "toolCall":{"name":tool,"args":args}})
+}
+
+#[test]
+fn antigravity_policy_checks_the_same_write_and_command_on_both_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let cwd = data.join("worktrees/alice");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let hook = |call: &Value| super::hook(data, "alice", &cwd, Path::new("unused"), "unused", &call.to_string());
+    for (tool, args, action) in [
+        ("write_file", json!({"Path":"mine.txt","Content":"a"}), "allow"),
+        ("edit_file", json!({"Path":"../bob/a.txt"}), "deny"),
+        ("write_file", json!({"Path":"../../check","Content":"x"}), "force_ask"),
+        ("write_file", json!({"Content":"no path"}), "deny"),
+        ("run_command", json!({"CommandLine":"echo x > a.txt"}), "deny"),
+        ("run_command", json!({"CommandLine":"git status", "Cwd":22}), "deny"),
+        ("call_mcp_tool", json!({"ServerName":"collab","ToolName":"board","Arguments":{}}), "allow"),
+        ("call_mcp_tool", json!({"ServerName":"outside","ToolName":"board","Arguments":{}}), "force_ask"),
+        ("call_mcp_tool", json!({"ServerName":"collab","ToolName":"move_lines","Arguments":{}}), "deny"),
+        ("invoke_subagent", json!({"Prompt":"work", "Role":"writer"}), "deny"),
+        ("run_workflow", json!({}), "deny"),
+        ("swarm", json!({}), "deny"),
+    ] {
+        let call = rule_call(&cwd, tool, args);
+        assert_eq!(hook(&call)["decision"], action, "{tool}");
+        let decision = hooks::permission(data, "alice", &cwd, &call["toolCall"]);
+        assert!(
+            matches!(
+                (action, decision),
+                ("allow", acp::Permission::AllowOnce | acp::Permission::Ask) | ("deny", acp::Permission::Deny) | ("force_ask", acp::Permission::AskRule(_))
+            ),
+            "{tool}"
+        );
+    }
+    let mut call = rule_call(&cwd, "write_file", json!({"Path":"mine.txt"}));
+    call["toolCall"]["rawInput"] = json!({"Path":"../bob/a.txt"});
+    assert_eq!(hook(&call)["decision"], "deny");
+    assert!(matches!(hooks::permission(data, "alice", &cwd, &call["toolCall"]), acp::Permission::Deny));
+    assert_eq!(Kind::of(Some("google/gemini")), Kind::Antigravity);
+}
+
+#[cfg(unix)]
+fn read(input: &mut impl BufRead) -> Value {
+    let mut line = String::new();
+    assert_ne!(input.read_line(&mut line).unwrap(), 0, "missing ACP request");
+    serde_json::from_str(&line).unwrap()
+}
+
+#[cfg(unix)]
+fn put(out: &mut impl Write, value: Value) {
+    writeln!(out, "{value}").unwrap();
+    out.flush().unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn antigravity_fake_agent() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let Ok(case) = std::env::var("COLLAB_TEST_AGY_CASE") else { return };
+    let marker = PathBuf::from(std::env::var_os("COLLAB_TEST_AGY_MARKER").unwrap());
+    let mut r = io::stdin().lock();
+    let mut w = io::stdout().lock();
+    let reply = |w: &mut _, request: &Value, result| put(w, json!({"jsonrpc":"2.0", "id":request["id"], "result":result}));
+    let init = read(&mut r);
+    assert_eq!(init["method"], "initialize");
+    let mut caps = json!({"loadSession":true, "sessionCapabilities":{"additionalDirectories":{}}, "_meta":{"antigravity":{"systemPrompt":{"append":true}}}});
+    if case == "no-extension" {
+        caps["_meta"] = Value::Null;
+        std::fs::write(&marker, b"extension missing").unwrap();
+    }
+    reply(&mut w, &init, json!({"protocolVersion":1, "agentCapabilities":caps}));
+    if case == "no-extension" {
+        wait_for_close(&mut r);
+        return;
+    }
+    let open = read(&mut r);
+    let load = matches!(case.as_str(), "load" | "refuse-load");
+    assert_eq!(open["method"], if load { "session/load" } else { "session/new" });
+    let p = &open["params"];
+    if load {
+        assert_eq!(p["sessionId"], SESSION);
+    }
+    assert_eq!(p["mcpServers"][0]["name"], "collab");
+    assert_eq!(p["mcpServers"][0]["args"][0], "mcp");
+    assert!(p["_meta"]["antigravity"]["systemPrompt"]["append"].as_str().unwrap().ends_with("Fixture member place."));
+    let cwd = Path::new(p["cwd"].as_str().unwrap());
+    let workspace = Path::new(p["additionalDirectories"][0].as_str().unwrap());
+    let receipt = workspace.parent().unwrap();
+    let data = receipt.parent().unwrap();
+    let config = workspace.join(".agents/hooks.json");
+    let hook: Value = serde_json::from_slice(&std::fs::read(&config).unwrap()).unwrap();
+    assert_eq!(hook["collab"]["PreInvocation"][0]["type"], "command");
+    assert_eq!(hook["collab"]["PreToolUse"][0]["matcher"], "*");
+    assert_eq!(std::fs::metadata(config).unwrap().permissions().mode() & 0o777, 0o400);
+    assert_eq!(std::fs::metadata(workspace).unwrap().permissions().mode() & 0o777, 0o500);
+    assert!(!cwd.join(".agents").exists());
+    if case == "refuse-load" {
+        std::fs::write(&marker, b"load rejected").unwrap();
+        put(&mut w, json!({"jsonrpc":"2.0", "id":open["id"], "error":{"code":-32602,"message":"load refused"}}));
+        wait_for_close(&mut r);
+        return;
+    }
+    reply(&mut w, &open, if load { json!({}) } else { json!({"sessionId":SESSION}) });
+    let probe = read(&mut r);
+    let prompt = probe["params"]["prompt"][0]["text"].as_str().unwrap();
+    let key = prompt.strip_prefix("[collab] Startup hook check ").unwrap().split('.').next().unwrap();
+    assert_eq!(key.len(), 32);
+    let verified = |id| {
+        let event = json!({"hookEventName":"PreInvocation", "cwd":cwd, "conversationId":id, "lastUserInput":prompt});
+        let out = super::hook(data, "alice", cwd, receipt, key, &event.to_string());
+        assert_eq!(out["terminationBehavior"], "terminate");
+    };
+    match case.as_str() {
+        "stop" => {
+            std::fs::write(&marker, b"pending").unwrap();
+            wait_for_close(&mut r);
+            return;
+        }
+        "missing" => (),
+        "wrong" => verified("wrong-session"),
+        _ => verified(SESSION),
+    }
+    put(
+        &mut w,
+        json!({"jsonrpc":"2.0","method":"session/update", "params":{"sessionId":SESSION,"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"private probe"}}}}),
+    );
+    std::fs::write(&marker, if matches!(case.as_str(), "missing" | "wrong") { b"probe refused".as_slice() } else { b"probe checked".as_slice() }).unwrap();
+    reply(&mut w, &probe, json!({"stopReason":"end_turn"}));
+    if matches!(case.as_str(), "missing" | "wrong") {
+        wait_for_close(&mut r);
+        return;
+    }
+    let mode = read(&mut r);
+    assert_eq!(mode["params"]["modeId"], "default");
+    reply(&mut w, &mode, json!({}));
+    let turn = read(&mut r);
+    assert_eq!(turn["params"]["prompt"][0]["text"], "first user turn");
+    // The provider still asks ACP about protected writes if the PreToolUse
+    // hook no longer works. This agent deliberately does not call it.
+    for (id, tool, args, decision) in [
+        (1, "write_file", json!({"Path":"../bob/a.txt", "Content":"x"}), "deny"),
+        (2, "call_mcp_tool", json!({"ServerName":"collab", "ToolName":"board", "Arguments":{}}), "allow"),
+        (3, "run_command", json!({"CommandLine":"git status"}), "deny"),
+    ] {
+        put(
+            &mut w,
+            json!({"jsonrpc":"2.0", "id":id, "method":"session/request_permission", "params":{
+                "sessionId":SESSION, "toolCall":{"toolCallId":format!("call-{id}"),"name":tool,"args":args,"rawInput":args},
+                "options":[{"kind":"allow_once","optionId":"allow"},{"kind":"reject_once","optionId":"deny"}]
+            }}),
+        );
+        let answer = read(&mut r);
+        assert_eq!(answer["id"], id);
+        assert_eq!(answer["result"]["outcome"]["optionId"], decision);
+    }
+    reply(
+        &mut w,
+        &turn,
+        json!({"stopReason":"end_turn", "usage":{"inputTokens":14148,"cachedReadTokens":15702,"cachedWriteTokens":0,"outputTokens":217,"thoughtTokens":94,"totalTokens":30067}}),
+    );
+    let next = read(&mut r);
+    let text = next["params"]["prompt"][0]["text"].as_str().unwrap();
+    assert!(text.contains("test denial reason") && text.ends_with("second user turn"));
+    std::fs::write(marker, b"wire verified").unwrap();
+    reply(&mut w, &next, json!({"stopReason":"end_turn"}));
+}
+
+#[cfg(unix)]
+fn wait_for_close(r: &mut impl BufRead) {
+    let mut line = String::new();
+    assert_eq!(r.read_line(&mut line).unwrap(), 0, "unexpected request after failed startup: {line}");
+}
+
+#[cfg(unix)]
+#[test]
+fn antigravity_starts_and_loads_only_after_a_verified_hook() {
+    for case in ["new", "load", "missing", "wrong", "refuse-load", "no-extension", "stop"] {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path().join("repo");
+        let paths = Paths::new(root.clone(), fixture.path().join("sock"));
+        let dir = paths.data.join("worktrees/alice");
+        std::fs::create_dir_all(&dir).unwrap();
+        let marker = fixture.path().join("marker");
+        let exe = std::env::current_exe().unwrap();
+        let mut cmd = Command::new(&exe);
+        cmd.args(["--exact", "harness::antigravity::tests::antigravity_fake_agent", "--nocapture"])
+            .env("COLLAB_TEST_AGY_CASE", case)
+            .env("COLLAB_TEST_AGY_MARKER", &marker);
+        let (tx, rx) = mpsc::channel();
+        let launch = Launch {
+            name: "alice",
+            dir: &dir,
+            paths: &paths,
+            model: None,
+            effort: None,
+            session: matches!(case, "load" | "refuse-load").then_some(SESSION),
+            origin: None,
+            rewind_at: None,
+            place: "Fixture member place.",
+            mode: "auto",
+            group: None,
+            hub: None,
+        };
+        let mut client = start_with(cmd, &launch, &exe, 0, &tx).unwrap().proc;
+        client.send("first user turn", &TURN).unwrap();
+        let next = || rx.recv_timeout(WAIT).unwrap().1;
+        match case {
+            "new" | "load" => {
+                assert!(matches!(next(), AgentEvent::Session(id) if id == SESSION));
+                let AgentEvent::Ask { request_id, .. } = next() else { panic!("missing user permission request") };
+                client.answer(&request_id, Answer::Deny("test denial reason")).unwrap();
+                assert!(matches!(next(), AgentEvent::Used([0, 29850, 15702, 217])));
+                assert!(matches!(next(), AgentEvent::TurnEnd { is_error: false, .. }));
+                client.send("second user turn", &TURN).unwrap();
+                assert!(matches!(next(), AgentEvent::TurnEnd { is_error: false, .. }));
+                assert!(matches!(next(), AgentEvent::Exited));
+                assert_eq!(std::fs::read(&marker).unwrap(), b"wire verified");
+            }
+            "stop" => {
+                let until = std::time::Instant::now() + WAIT;
+                while !marker.is_file() {
+                    assert!(std::time::Instant::now() < until, "fake agent did not see its probe");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                client.interrupt().unwrap();
+                assert!(matches!(next(), AgentEvent::Exited));
+            }
+            _ => {
+                let reason = match case {
+                    "refuse-load" => "load refused",
+                    "no-extension" => "does not support adding",
+                    _ => "did not prove",
+                };
+                assert!(matches!(next(), AgentEvent::LaunchFailed(why) if why.contains(reason)));
+                assert!(marker.is_file());
+            }
+        }
+        assert!(client.wait());
+        assert!(rx.try_recv().is_err());
+        assert!(std::fs::read_dir(&paths.data).unwrap().all(|entry| !entry.unwrap().file_name().to_string_lossy().starts_with("agy-")));
+    }
+}

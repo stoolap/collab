@@ -573,6 +573,11 @@ fn shut(data: &Path, own: Option<&Path>, at: &Path) -> bool {
     }
 }
 
+/// Whether an edit is both written under `tree` and stays there after links.
+pub(crate) fn in_tree(tree: &Path, at: &Path) -> bool {
+    under(&lexical(at), &lexical(tree)) && real(at, 0).zip(real(tree, 0)).is_some_and(|(at, tree)| under(&at, &tree))
+}
+
 /// `at` as the file system has it: its deepest part that is there with
 /// its symlinks followed, the rest as written (the file need not exist);
 /// a symlink whose target is not there yet (a write makes it) is followed
@@ -1351,14 +1356,14 @@ pub fn refusal(data: &Path, name: Option<&str>, original_tool: &str, input: &ser
 
 /// What collab's rules say of a call: refused, or asked of the person
 /// with the rule's refusal (`asked`).
-enum Verdict {
+pub(crate) enum Verdict {
     Deny(String),
     Ask(String),
 }
 
 /// The verdict on member `name`'s call, decided once: `refusal` and `hook`
 /// both take it, so an edit that is asked is never also let through.
-fn verdict(data: &Path, name: Option<&str>, original_tool: &str, input: &serde_json::Value, cwd: &Path, codex: bool, ps: bool) -> Option<Verdict> {
+pub(crate) fn verdict(data: &Path, name: Option<&str>, original_tool: &str, input: &serde_json::Value, cwd: &Path, codex: bool, ps: bool) -> Option<Verdict> {
     let tool_input = input;
     let effective = input["workdir"].as_str().map(|dir| resolve(cwd, dir));
     let cwd = effective.as_deref().unwrap_or(cwd);

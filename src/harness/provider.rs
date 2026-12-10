@@ -17,8 +17,12 @@
 //! windows. The screen names no provider's module.
 
 use std::io;
-use std::sync::{Arc, atomic::AtomicBool};
-use std::time::Duration;
+use std::process::{Command, Stdio};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+use std::time::{Duration, Instant};
 
 use super::openai;
 pub use super::sign_in::Provider;
@@ -30,6 +34,77 @@ pub use openai::pricing::Estimate;
 #[cfg(test)]
 pub(crate) use openai::pricing::Total;
 pub use openai::responses::ApiLimits;
+
+impl super::Kind {
+    /// An external provider's own sign-in status. Run off the UI thread.
+    /// Its output can name the account: never pipe or log it.
+    pub fn external_sign_in(self, stop: &AtomicBool) -> Option<io::Result<bool>> {
+        match self {
+            Self::Antigravity => Some(login_status(Command::new(super::antigravity::PROGRAM).args(["login", "--status"]), stop, Duration::from_secs(5))),
+            _ => None,
+        }
+    }
+}
+
+fn login_status(cmd: &mut Command, stop: &AtomicBool, limit: Duration) -> io::Result<bool> {
+    let cancelled = || stop.load(Ordering::Acquire);
+    if cancelled() {
+        return Err(io::Error::from(io::ErrorKind::Interrupted));
+    }
+    let mut child = crate::platform::proc::spawn_tied(cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()))?;
+    let pid = child.id();
+    let started = Instant::now();
+    let result = loop {
+        if cancelled() {
+            break Err(io::Error::from(io::ErrorKind::Interrupted));
+        }
+        if started.elapsed() >= limit {
+            break Err(io::Error::new(io::ErrorKind::TimedOut, "provider sign-in status did not finish"));
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status.success()),
+            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+            Err(e) => break Err(e),
+        }
+    };
+    if result.is_err() {
+        let _ = crate::platform::proc::kill_group(pid);
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    crate::platform::proc::ended(pid);
+    result
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn antigravity_sign_in_status_uses_the_exit_code_and_obeys_stop() {
+        let stop = AtomicBool::new(false);
+        let limit = Duration::from_secs(5);
+        for (code, signed_in) in [(0, true), (1, false)] {
+            let fake = format!("printf 'fake account, do not read'; printf 'fake detail' >&2; exit {code}");
+            assert_eq!(login_status(Command::new("sh").args(["-c", &fake]), &stop, limit).unwrap(), signed_in);
+        }
+        stop.store(true, Ordering::Release);
+        assert_eq!(login_status(&mut Command::new("should-not-spawn"), &stop, limit).unwrap_err().kind(), io::ErrorKind::Interrupted);
+        stop.store(false, Ordering::Release);
+        let dir = tempfile::tempdir().unwrap();
+        let running = dir.path().join("running");
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| login_status(Command::new("sh").args(["-c", "touch running; exec sleep 30"]).current_dir(dir.path()), &stop, limit));
+            let until = Instant::now() + limit;
+            while !running.is_file() {
+                assert!(Instant::now() < until);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            stop.store(true, Ordering::Release);
+            assert_eq!(worker.join().unwrap().unwrap_err().kind(), io::ErrorKind::Interrupted);
+        });
+    }
+}
 
 /// The credential a provider's members would use now.
 pub enum Access {

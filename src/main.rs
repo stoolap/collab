@@ -360,6 +360,7 @@ fn main() -> ExitCode {
                 serde_json::json!({"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"a side question runs no tool"}})
             );
         }),
+        Some("hook") if args.len() == 7 && args[3] == "--agy" => agy_hook(&args[1], &args[2], &args[4], &args[5], &args[6]),
         Some("hook") if (2..=3).contains(&args.len()) => hook(&args[1], args.get(2).map(String::as_str)),
         Some("update") if args.len() == 1 => update(),
         Some("login") if args[1..] == ["openai", "--api-key"] => login_api_key(),
@@ -429,6 +430,13 @@ fn hook(data: &str, name: Option<&str>) -> std::io::Result<()> {
     if let Some(out) = collab::rules::hook(Path::new(data), name, &event) {
         println!("{out}");
     }
+    Ok(())
+}
+
+fn agy_hook(data: &str, name: &str, cwd: &str, probe: &str, key: &str) -> std::io::Result<()> {
+    let mut event = String::new();
+    std::io::Read::read_to_string(&mut std::io::stdin(), &mut event)?;
+    println!("{}", collab::harness::antigravity::hook(Path::new(data), name, Path::new(cwd), Path::new(probe), key, &event));
     Ok(())
 }
 

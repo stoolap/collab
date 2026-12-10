@@ -305,7 +305,7 @@ pub(super) fn pays(a: &Agent) -> hub::Pays {
     match a.harness {
         harness::Kind::Claude if claude_paid(a) == Paid::Plan => hub::Pays::Plan,
         harness::Kind::OpenAi => hub::Pays::OpenAi,
-        harness::Kind::Claude | harness::Kind::Wrapper => hub::Pays::Other,
+        harness::Kind::Claude | harness::Kind::Wrapper | harness::Kind::Antigravity => hub::Pays::Other,
     }
 }
 
@@ -484,7 +484,7 @@ impl App {
                     _ => SPEND_ROUTE_UNKNOWN.into(),
                 };
             }
-            harness::Kind::Wrapper => return SPEND_ROUTE_UNKNOWN.into(),
+            harness::Kind::Wrapper | harness::Kind::Antigravity => return SPEND_ROUTE_UNKNOWN.into(),
             harness::Kind::OpenAi if !self.uses_api(a) => {
                 return if self.plan_signed_in() { "ChatGPT plan" } else { SPEND_SIGNED_OUT }.into();
             }

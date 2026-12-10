@@ -18,6 +18,7 @@
 //! collab reads alone.
 
 pub mod acp;
+pub mod antigravity;
 pub mod claude;
 pub mod openai;
 pub mod provider;
@@ -79,6 +80,8 @@ pub enum Kind {
     Wrapper,
     /// OpenAI's models run by collab itself, no program.
     OpenAi,
+    /// Google models run in Antigravity's ACP process.
+    Antigravity,
 }
 
 /// The codex wrapper's picks, read only to move them to OpenAI. Its prefix
@@ -102,13 +105,14 @@ const WRAPPER: Features = Features {
 };
 
 impl Kind {
-    pub const ALL: [Self; 3] = [Self::Claude, Self::Wrapper, Self::OpenAi];
+    pub const ALL: [Self; 4] = [Self::Claude, Self::Wrapper, Self::OpenAi, Self::Antigravity];
 
     pub fn features(self) -> &'static Features {
         match self {
             Self::Claude => &claude::FEATURES,
             Self::Wrapper => &WRAPPER,
             Self::OpenAi => &openai::member::FEATURES,
+            Self::Antigravity => &antigravity::FEATURES,
         }
     }
 
@@ -334,6 +338,7 @@ impl Kind {
             // the wrapper starts no more: its members run on OpenAI
             Kind::Wrapper => Err(io::Error::other(format!("@{} is on the codex wrapper, which collab no longer starts. Restart collab to move it.", l.name))),
             Kind::OpenAi => openai::member::start(l, ix, tx),
+            Kind::Antigravity => antigravity::start(l, ix, tx),
         }
     }
 }

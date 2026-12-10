@@ -3716,6 +3716,43 @@ impl crate::harness::Harness for Suggests {
 }
 
 #[test]
+fn antigravity_keeps_the_session_and_usage_but_does_not_retry_failed_startup() {
+    let mut app = app();
+    app.agents[0].harness = harness::Kind::Antigravity;
+    app.handle(Ev::Agent(0, AgentEvent::Session("agy-fixture".into())));
+    app.handle(Ev::Agent(0, AgentEvent::Context(701, None)));
+    app.handle(Ev::Agent(0, AgentEvent::Used([0, 2_409, 1_305, 88])));
+    app.handle(Ev::Agent(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() }));
+    assert_eq!(app.hub.read(|s| s.turns_between("alice", chrono::DateTime::UNIX_EPOCH, chrono::Utc::now())).unwrap(), [0, 2_409, 1_305, 88]);
+    assert_eq!(app.hub.read(|s| s.turns("alice", 1)).unwrap(), [(0.0, 701)]);
+
+    app.agents[0].queue.push((0, "wait for a successful startup".into()));
+    app.handle(Ev::Agent(0, AgentEvent::LaunchFailed("the hook was not verified".into())));
+    assert!(app.agents[0].status == Status::Exited);
+    assert_eq!(app.agents[0].session.as_deref(), Some("agy-fixture"));
+    assert_eq!(app.hub.read(|s| s.saved_session("alice")).unwrap(), Some(("agy-fixture".into(), None)));
+    assert_eq!(app.agents[0].queue.len(), 1);
+    assert!(app.entries.iter().any(|e| e.text.contains("the hook was not verified")));
+}
+
+#[test]
+fn antigravity_stop_during_join_does_not_send_a_late_wake() {
+    let mut app = app();
+    let at = Instant::now();
+    let turns = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    app.agents[0].run_on(Box::new(Suggests(turns.clone())));
+    app.agents[0].harness = harness::Kind::Antigravity;
+    app.agents[0].status = Status::Idle;
+    app.agents[0].joining = Some(at);
+    app.agents[0].queue.push((0, "a queued user wake".into()));
+    app.stop_named(&["alice".into()]);
+    app.handle(Ev::Joined(0, at));
+    app.handle(Ev::Agent(0, AgentEvent::Exited));
+    assert!(turns.lock().unwrap().is_empty());
+    assert_eq!(app.agents[0].queue.len(), 1);
+}
+
+#[test]
 fn both_screens_deliver_one_report_through_the_member_turn() {
     for tern in [false, true] {
         let mut app = app();

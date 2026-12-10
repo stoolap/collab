@@ -265,6 +265,8 @@ pub enum AgentEvent {
     /// After its turn, what Claude Code thinks its user would write next
     /// (--prompt-suggestions).
     Suggestion(String),
+    /// A process ended before it could accept a user turn. Do not retry.
+    LaunchFailed(String),
     Exited,
 }
 
@@ -820,7 +822,10 @@ impl Agent {
             }
             return Ok(());
         }
-        let model = self.model.as_deref().or(default);
+        let mut model = self.model.as_deref().or(default);
+        if to == Kind::Antigravity {
+            model = model.and_then(|m| m.strip_prefix(to.features().prefix));
+        }
         running(&mut self.proc)?.set_model(model)
     }
 
@@ -878,7 +883,12 @@ impl Agent {
     }
 
     pub fn interrupt(&mut self) -> io::Result<()> {
-        if matches!(self.status, Status::Working | Status::Asking) {
+        if self.harness == Kind::Antigravity && self.joining.take().is_some() {
+            // The first wake still waits for the MCP server. Do not let a
+            // late join send it after /stop closed this startup.
+            running(&mut self.proc)?.kill();
+            self.stopped = true;
+        } else if matches!(self.status, Status::Working | Status::Asking) {
             running(&mut self.proc)?.interrupt()?;
             self.stopped = true;
         } else if let Some(p) = &mut self.proc {
@@ -898,7 +908,7 @@ impl Agent {
     /// Its plan approved: out of plan mode, a running process at once.
     pub fn leave_plan(&mut self, opts: &Options) -> io::Result<()> {
         self.planning = false;
-        let mode = self.mode(opts);
+        let mode = if self.harness == Kind::Antigravity { "default" } else { self.mode(opts) };
         match &mut self.proc {
             Some(p) => p.set_mode(mode),
             None => Ok(()),

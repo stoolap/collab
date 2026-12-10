@@ -88,6 +88,45 @@ fn a_mistake_says_so_briefly() {
 }
 
 #[test]
+fn antigravity_hook_cli_terminates_the_probe_and_refuses_another_members_edit() {
+    use serde_json::{Value, json};
+    use std::{io::Write, process::Stdio};
+
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().canonicalize().unwrap();
+    let cwd = data.join("worktrees/alice");
+    let probe = data.join("agy-fixture");
+    for path in [&cwd, &probe] {
+        std::fs::create_dir_all(path).unwrap();
+    }
+    let run = |event: Value| -> Value {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_collab"))
+            .arg("hook")
+            .arg(&data)
+            .args(["alice", "--agy"])
+            .arg(&cwd)
+            .arg(&probe)
+            .arg("nonce-fixture")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(event.to_string().as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success());
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+    let pre = |text| json!({"hookEventName":"PreInvocation", "cwd":cwd, "conversationId":"fixture-session", "lastUserInput":text});
+    assert_eq!(run(pre("An ordinary private user message.")), json!({}));
+    assert!(!probe.join("proof").exists());
+    assert_eq!(run(pre("[collab] Startup hook check nonce-fixture. Do not answer or call tools."))["terminationBehavior"], "terminate");
+    assert_eq!(std::fs::read_to_string(probe.join("proof")).unwrap(), "fixture-session");
+    let edit = json!({"hookEventName":"PreToolUse", "cwd":cwd, "toolCall":{"name":"edit_file", "args":{"Path":"../bob/fixture.txt"}}});
+    assert_eq!(run(edit)["decision"], "deny");
+}
+
+#[test]
 fn a_renamed_openai_environment_variable_warns_once_without_its_value() {
     let renamed = ["COLLAB_NATIVE_URL", "COLLAB_NATIVE_TOKEN"];
     for mask in 0..4 {

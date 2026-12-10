@@ -965,6 +965,7 @@ impl App {
             // another reason (a typo in env/<name>) keeps it
             AgentEvent::Exited
                 if self.agents[i].resuming
+                    && self.agents[i].harness == harness::Kind::Claude
                     && std::fs::read_to_string(self.paths.data.join(format!("{name}.stderr"))).is_ok_and(|e| e.contains("No conversation found")) =>
             {
                 let a = &mut self.agents[i];
@@ -985,14 +986,20 @@ impl App {
                     self.tell(i, about, text);
                 }
             }
-            AgentEvent::Exited => {
+            e @ (AgentEvent::Exited | AgentEvent::LaunchFailed(_)) => {
                 let report = self.report_turn_ended(&name, false);
                 self.remove_sign_in_waiter(i);
+                let launch_failed = if let AgentEvent::LaunchFailed(why) = e {
+                    self.error(format!("@{name} did not start: {why}"));
+                    true
+                } else {
+                    false
+                };
                 // one that ran, not one that failed to start, is started again
                 // for what waits for it; the message a start was for waits
                 // with the rest
                 let a = &mut self.agents[i];
-                let ran = !a.resuming && a.joining.is_none();
+                let ran = !launch_failed && !(a.stopped && a.harness == harness::Kind::Antigravity) && !a.resuming && a.joining.is_none();
                 a.resuming = false;
                 if let Some(text) = a.first.take().filter(|_| !report) {
                     a.queue.insert(0, (0, text));

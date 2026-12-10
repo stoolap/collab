@@ -181,8 +181,9 @@ fn launch(case: &str, permission: Permission, usage: Option<Usage>) -> (Client, 
         effort_config: Some("thought_level".into()),
         permission: Box::new(move |call| {
             assert_eq!(call["toolCallId"], "call-fake");
-            match permission {
+            match &permission {
                 Permission::Ask => Permission::Ask,
+                Permission::AskRule(rule) => Permission::AskRule(rule.clone()),
                 Permission::AllowOnce => Permission::AllowOnce,
                 Permission::Deny => Permission::Deny,
             }
@@ -289,10 +290,26 @@ fn acp_stops_setup_without_writing_a_prompt_after_a_late_reply() {
         incoming.send(Input::Stop).unwrap();
         incoming.send(Input::Frame(late)).unwrap();
         drop(incoming);
-        Protocol::new(opts, output, &mut |_| true).run(input).unwrap();
+        Protocol::new(opts, output, &mut |_| true).run(input, None).unwrap();
         let messages: Vec<_> = wire.into_iter().collect();
         assert_eq!(messages.iter().map(|msg| msg["method"].as_str().unwrap()).collect::<Vec<_>>(), expected);
     }
+}
+
+#[test]
+fn acp_probe_timeout_does_not_send_a_waiting_turn() {
+    let (_incoming, input) = mpsc::channel();
+    let (output, wire) = mpsc::channel();
+    let opts = Options { session: Value::Null, model_config: None, effort_config: None, permission: Box::new(|_| Permission::Deny), usage: None };
+    let mut no_events = |_| panic!("a startup timeout must not emit a session or turn");
+    let mut protocol = Protocol::new(opts, output, &mut no_events);
+    protocol.session = Some("session-fake".into());
+    protocol.prompt = Some("not sent".into());
+    protocol.prompt(Request::Probe, "probe only".into()).unwrap();
+    protocol.deadline = Some(Instant::now());
+    assert_eq!(protocol.read(input).unwrap_err().kind(), io::ErrorKind::TimedOut);
+    assert_eq!(wire.try_recv().unwrap()["params"]["prompt"][0]["text"], "probe only");
+    assert!(wire.try_recv().is_err());
 }
 
 #[test]

@@ -1023,7 +1023,7 @@ fn models_shown(default: bool) -> String {
     let choices = model_ids().filter(|m| default || m != "default").map(|m| shown(&m));
     let custom = harness::Kind::ALL
         .into_iter()
-        .filter(|&k| k != harness::Kind::Wrapper)
+        .filter(|&k| !matches!(k, harness::Kind::Wrapper | harness::Kind::Antigravity))
         .map(|k| k.features())
         .filter(|f| !f.bare_aliases && f.listed.is_none())
         .map(|f| format!("{}…", f.prefix));

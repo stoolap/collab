@@ -499,7 +499,7 @@ impl App {
             harness::Kind::OpenAi if self.uses_api(a) => Paid::Api,
             harness::Kind::OpenAi => Paid::Plan,
             harness::Kind::Claude => spend::claude_paid(a),
-            harness::Kind::Wrapper => Paid::Unknown,
+            harness::Kind::Wrapper | harness::Kind::Antigravity => Paid::Unknown,
         };
         match self.delivery.paying.get_mut(who) {
             Some(seen) => {
