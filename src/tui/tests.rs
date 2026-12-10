@@ -5,11 +5,24 @@ pub(super) fn app() -> App {
     App::offline(&["alice"])
 }
 
+/// A probe process opens the database once its lock is free. Under `cargo
+/// test`, another test's fork holds a copy of a released lock until it
+/// execs (#1222). A lock that is never released still fails after 5 s.
+fn open_freed(dsn: &str) -> stoolap::Database {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match stoolap::Database::open(dsn) {
+            Err(stoolap::Error::DatabaseLocked) if Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
+            db => return db.unwrap(),
+        }
+    }
+}
+
 #[test]
 fn close_releases_the_disk_lock_before_the_process_exits() {
     const PROBE: &str = "COLLAB_TEST_SHUTDOWN_DSN";
     if let Ok(dsn) = std::env::var(PROBE) {
-        let db = stoolap::Database::open(&dsn).unwrap();
+        let db = open_freed(&dsn);
         assert_eq!(db.query_one::<i64, _>("SELECT COUNT(*) FROM shutdown_probe", ()).unwrap(), 1);
         db.close().unwrap();
         return;
@@ -41,7 +54,7 @@ fn close_releases_the_disk_lock_before_the_process_exits() {
 fn a_failed_start_closes_the_database_while_the_hub_lives() {
     const PROBE: &str = "COLLAB_TEST_FAILED_START_DSN";
     if let Ok(dsn) = std::env::var(PROBE) {
-        let db = stoolap::Database::open(&dsn).unwrap();
+        let db = open_freed(&dsn);
         assert_eq!(db.query_one::<i64, _>("SELECT COUNT(*) FROM messages WHERE body = 'before the failure'", ()).unwrap(), 1);
         db.close().unwrap();
         return;
