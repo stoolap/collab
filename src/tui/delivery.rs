@@ -58,7 +58,7 @@ impl App {
         let n: i64 = body.split_once("plan #")?.1.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?;
         let ix = self.entries.iter().rposition(|e| e.post == n && is_plan(e))?;
         self.entries[ix].kind = Kind::Post { to_me: true };
-        self.waiting_plans.insert(n);
+        self.plan_waits_for_person(n);
         Some(ix)
     }
 

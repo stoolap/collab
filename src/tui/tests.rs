@@ -2766,7 +2766,7 @@ fn review_answers_a_plan_waiting_for_the_person_and_its_notice_opens_it() {
     // the notice opens the plan, as its own card does
     let plan = app.entry("alice", None, Kind::Post { to_me: false }, "[plan] 1. split the parser".into(), "1. split the parser".into());
     app.entries[plan].post = id;
-    app.waiting_plans.insert(id);
+    app.review.waiting_plans.insert(id);
     let text = format!("[review] @semih re://{id} alice's plan #{id} waits for your approval: Approve on it, Review to note its rows");
     let notice = app.entry("alice", None, Kind::Post { to_me: true }, text.clone(), text);
     assert_eq!(app.approval_plan(&app.entries[notice]), Some(plan));
@@ -4470,8 +4470,8 @@ fn the_branch_panel_lists_branches_commits_and_prs_and_shows_the_picked_change()
         (1..=6).rev().map(|n| [format!("h{n}"), "@bob".into(), (now - 300).to_string(), format!("Cards (bob #9, task 5{n}): change {n}")]).collect();
     app.log = Some((commits, HashMap::from([("alice".to_owned(), 2)]), "main · even with origin/main".into()));
     app.branches.insert("alice".into(), (1, 0));
-    app.prs = vec![["12".into(), "alice".into(), "https://github.com/o/r/pull/12".into(), now.to_string()]];
-    app.pr_seen.insert("https://github.com/o/r/pull/12".into(), ("Lexer (alice)".into(), "OPEN".into()));
+    app.review.prs = vec![["12".into(), "alice".into(), "https://github.com/o/r/pull/12".into(), now.to_string()]];
+    app.review.pr_seen.insert("https://github.com/o/r/pull/12".into(), ("Lexer (alice)".into(), "OPEN".into()));
     app.panel = Some((Panel::Branch, 0));
     app.branch_pick = "m:alice".into();
     let patch = "diff --git a/src/lex.rs b/src/lex.rs\n@@ -1 +1 @@\n-let a = 1;\n+let a = 2;\n";
@@ -4515,7 +4515,7 @@ fn the_branch_panel_lists_branches_commits_and_prs_and_shows_the_picked_change()
     }
     assert_eq!(app.branch_pick, "c:more");
     app.key(KeyEvent::from(KeyCode::Enter));
-    assert!(app.branch_all && app.branch_pick == "c:h1");
+    assert!(app.review.branch_all && app.branch_pick == "c:h1");
     assert!(draw(&mut app).contains("Cards: change 1"));
     // a title too long for the column ends in "…": who and when stay
     app.log.as_mut().unwrap().0[0][3] = format!("Cards (bob #9, task 56): {}", "a long title ".repeat(8));
@@ -6115,14 +6115,14 @@ fn the_git_read_runs_off_the_screen_one_at_a_time() {
     let (tx, rx) = mpsc::channel();
     app.tx = Some(tx);
     app.refresh_git();
-    assert!(app.reading_git);
+    assert!(app.review.reading_git);
     // the first still reads: no second
     app.refresh_git();
     let ev = rx.recv_timeout(Duration::from_secs(30)).expect("the git read");
     assert!(matches!(ev, Ev::Git(..)));
     assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
     app.handle(ev);
-    assert!(!app.reading_git);
+    assert!(!app.review.reading_git);
 }
 
 #[test]
@@ -8288,7 +8288,7 @@ fn clear_with_git_held(dir: &Path) {
     let (tx, rx) = mpsc::channel();
     app.tx = Some(tx);
     // a 15 s read under way since before the clear
-    app.reading_git = true;
+    app.review.reading_git = true;
     let start = Instant::now();
     app.submit("/clear");
     assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
@@ -8296,7 +8296,7 @@ fn clear_with_git_held(dir: &Path) {
     assert!(said(&app).starts_with("Cleared:") && !said(&app).contains("@alice's"), "{}", said(&app));
     // the earlier read ends, having seen nothing ahead: a new one starts
     app.handle(Ev::Git(None, HashMap::new(), Vec::new()));
-    assert!(!said(&app).contains("@alice's") && app.reading_git);
+    assert!(!said(&app).contains("@alice's") && app.review.reading_git);
     // git still held, the screen takes keys
     assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "git is held");
     app.submit("/task later");

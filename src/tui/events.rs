@@ -153,12 +153,7 @@ impl App {
                 self.sel = None;
             }
             Ev::Redraw => {}
-            Ev::Pr(url, read) => {
-                self.pr_reading.remove(&url);
-                if let Some(read) = read {
-                    self.pr_seen.insert(url, read);
-                }
-            }
+            Ev::Pr(url, read) => self.pr_read(url, read),
             Ev::Refs(read) => {
                 let mut c = self.gh_refs.borrow_mut();
                 (c.refs, c.read_at, c.reading) = (read, Some(std::time::Instant::now()), false);
@@ -224,7 +219,7 @@ impl App {
             }
             Ev::Joined(i, started) => self.joined(i, started),
             Ev::Git(stale, branches, reviews) => {
-                self.reading_git = false;
+                self.git_read();
                 (self.stale, self.branches, self.reviews) = (stale, branches, reviews);
                 match self.clear_reads {
                     Some(true) => self.cleared_branches(),

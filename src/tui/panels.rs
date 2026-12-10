@@ -497,7 +497,7 @@ impl App {
             rows.push((Some(format!("m:{}", a.name)), Line::from(spans)));
         }
         rows.push(group("Recent commits", commits.len()));
-        let shown = if self.branch_all { commits.len() } else { commits.len().min(tsp::COMMITS_SHOWN) };
+        let shown = self.commits_shown(commits.len());
         for [hash, who, when, subject] in &commits[..shown] {
             let (subject, task) = tsp::commit_parts(subject);
             let who = task.map_or(who.clone(), |t| format!("{who} · {t}"));
@@ -511,11 +511,11 @@ impl App {
         if shown < commits.len() {
             rows.push((Some("c:more".into()), Line::styled(format!("{} more", commits.len() - shown), Style::default().fg(Color::Cyan))));
         }
-        if !self.prs.is_empty() {
-            rows.push(group("Pull requests", self.prs.len()));
+        if !self.prs().is_empty() {
+            rows.push(group("Pull requests", self.prs().len()));
         }
-        for [n, who, url, when] in &self.prs {
-            let (title, state) = self.pr_seen.get(url).map_or((String::new(), String::new()), |(t, s)| (tsp::pr_title(t, who), s.to_lowercase()));
+        for [n, who, url, when] in self.prs() {
+            let (title, state) = self.pr_said(url, who);
             let color = match state.as_str() {
                 "open" => Color::Green,
                 "merged" => Color::Magenta,
@@ -570,8 +570,8 @@ impl App {
         );
         let mut lines = Vec::new();
         if let Some(n) = self.branch_pick.strip_prefix("p:") {
-            if let Some([_, who, url, _]) = self.prs.iter().find(|p| p[0] == n) {
-                let (title, state) = self.pr_seen.get(url).map_or((String::new(), String::new()), |(t, s)| (tsp::pr_title(t, who), s.to_lowercase()));
+            if let Some([_, who, url, _]) = self.pr(n) {
+                let (title, state) = self.pr_said(url, who);
                 lines.push(Line::styled(format!("#{n} {title}"), Style::default().add_modifier(Modifier::BOLD)));
                 lines.push(Line::raw(if state.is_empty() { format!("@{who}") } else { format!("@{who} · {state}") }));
                 lines.push(Line::styled(url.clone(), Style::default().fg(Color::Cyan)));

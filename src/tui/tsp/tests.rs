@@ -2869,7 +2869,7 @@ fn only_a_plan_for_the_person_has_approve_and_review() {
         (plan("fable", "@opus fix 921 first", 4), plan("fable", "@semih two kinds", 5), plan("fable", "re://3 two parts", 6), plan("bob", "1. the lexer", 7));
     // the person's name as an example in code names no one
     let example = plan("fable", "@opus use `@semih` in the test", 8);
-    app.waiting_plans.insert(7);
+    app.review.waiting_plans.insert(7);
     let card = |app: &App, i| app.node(i, false, false).to_json().to_string();
     app.tern = true;
     for i in [team, example] {
@@ -2930,7 +2930,7 @@ fn a_plan_waiting_for_the_person_is_tern_s_approval_card_and_status() {
     assert!(!ask(&app).contains(r#""status":"ask""#) && !app.plan_waiting(plan));
     // collab's plan.user notice: tern's ask card on it, Approve and
     // Send back, Review beside it
-    app.waiting_plans.insert(7);
+    app.review.waiting_plans.insert(7);
     let c = ask(&app);
     assert!(c.contains(r#""status":"ask""#) && c.contains(r#""allow":"Approve""#) && c.contains(r#""deny":"Send back""#), "{c}");
     assert!(c.contains(r#""text":"Review""#), "{c}");
@@ -3179,9 +3179,9 @@ fn the_branch_seg_opens_the_commits_and_the_members_branches() {
     assert!(s.contains("+wip") && s.contains(r#""t":"notes.md""#), "{s}");
     // what gh read of it: its title without "(alice)" and its state
     let url = "https://github.com/o/r/pull/12".to_owned();
-    app.pr_reading.insert(url.clone());
+    app.review.pr_reading.insert(url.clone());
     app.handle(super::super::Ev::Pr(url.clone(), Some(("Lexer: numbers (alice)".into(), "MERGED".into()))));
-    assert!(!app.pr_reading.contains(&url));
+    assert!(!app.review.pr_reading.contains(&url));
     app.pick_branch_row("p:12");
     let s = sheet(&app);
     assert!(s.contains(r##""label":"#12 Lexer: numbers""##) && s.contains(r#""text":"merged""#) && s.contains(&format!(r#""href":"{url}""#)), "{s}");

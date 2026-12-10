@@ -16,6 +16,28 @@
 //! review's buttons.
 
 use super::*;
+use crate::tui::Pr;
+use std::collections::{HashMap, HashSet};
+
+/// The Branch panel's pull requests and commits, the git read, and the
+/// plans that wait for the person.
+#[derive(Default)]
+pub(in crate::tui) struct State {
+    /// The pull requests members opened, newest first, for the Branch panel:
+    /// on GitHub each is the person's, so whose is said here.
+    pub(in crate::tui) prs: Vec<Pr>,
+    /// Each pull request's title and state (OPEN, MERGED, CLOSED) as gh
+    /// read them, by url; an open one is read again as the panel opens.
+    pub(in crate::tui) pr_seen: HashMap<String, (String, String)>,
+    /// The pull requests gh is reading now, by url.
+    pub(in crate::tui) pr_reading: HashSet<String>,
+    /// The Branch picker lists every commit, not the first few.
+    pub(in crate::tui) branch_all: bool,
+    /// The 15 s git read runs on its thread: the next waits for it.
+    pub(in crate::tui) reading_git: bool,
+    /// The plans collab's plan.user notice said wait for the person.
+    pub(in crate::tui) waiting_plans: HashSet<i64>,
+}
 
 /// The tasks in review, each with what its commit (the one done, else the
 /// owner's branch) changes against the main checkout. Runs git: read with
@@ -52,8 +74,8 @@ impl App {
         let names: Vec<String> = self.agents.iter().filter(|a| !a.removed).map(|a| a.name.clone()).collect();
         let read = move || Ev::Git(stale(&root), super::super::branches(&root, &names), in_review(&hub, &root));
         match self.tx.clone() {
-            Some(tx) if !self.reading_git => {
-                self.reading_git = true;
+            Some(tx) if !self.review.reading_git => {
+                self.review.reading_git = true;
                 self.clear_reads = self.clear_reads.map(|_| true);
                 let _ = thread::Builder::new().name("git".into()).spawn(move || {
                     let _ = tx.send(read());
@@ -195,17 +217,56 @@ impl App {
         let mut named = false;
         // as the hub addresses: a name in a quote or code is an example
         crate::runtime::hub::for_each_addressed(&e.text, |m| named |= m == self.opts.human);
-        self.waiting_plans.contains(&e.post) || named || self.answers_mine(&e.text)
+        self.review.waiting_plans.contains(&e.post) || named || self.answers_mine(&e.text)
     }
 
     /// Plan entry `p` waits for the person: collab's plan.user notice said
     /// so, not a mention of them, and they have not answered it yet.
     pub(in crate::tui) fn plan_waiting(&self, p: usize) -> bool {
         let e = &self.entries[p];
-        self.waiting_plans.contains(&e.post)
+        self.review.waiting_plans.contains(&e.post)
             && e.post > 0
             && e.text.starts_with("[plan] ")
             && !self.entries.iter().any(|x| x.kind == Kind::Mine && answers(&x.detail) == Some(e.post))
+    }
+
+    /// collab's plan.user notice said plan post `n` waits for the person.
+    pub(in crate::tui) fn plan_waits_for_person(&mut self, n: i64) {
+        self.review.waiting_plans.insert(n);
+    }
+
+    /// The 15 s git read brought what it read: the next one may start.
+    pub(in crate::tui) fn git_read(&mut self) {
+        self.review.reading_git = false;
+    }
+
+    /// gh read pull request `url`: its title and state, if it could.
+    pub(in crate::tui) fn pr_read(&mut self, url: String, read: Option<(String, String)>) {
+        self.review.pr_reading.remove(&url);
+        if let Some(read) = read {
+            self.review.pr_seen.insert(url, read);
+        }
+    }
+
+    /// The pull requests members opened, newest first.
+    pub(in crate::tui) fn prs(&self) -> &[Pr] {
+        &self.review.prs
+    }
+
+    /// Pull request number `n`, as its row id says it.
+    pub(in crate::tui) fn pr(&self, n: &str) -> Option<&Pr> {
+        self.review.prs.iter().find(|p| p[0] == n)
+    }
+
+    /// Pull request `url` of `who`: its title and its state in lower case,
+    /// both empty until gh read them.
+    pub(in crate::tui) fn pr_said(&self, url: &str, who: &str) -> (String, String) {
+        self.review.pr_seen.get(url).map_or((String::new(), String::new()), |(t, s)| (pr_title(t, who), s.to_lowercase()))
+    }
+
+    /// How many of the Branch picker's `len` commits it lists.
+    pub(in crate::tui) fn commits_shown(&self, len: usize) -> usize {
+        if self.review.branch_all { len } else { len.min(COMMITS_SHOWN) }
     }
 
     /// The Plan panel's verdict: one post to the plan's author answering
@@ -408,7 +469,7 @@ impl App {
         // whose each pull request is: on GitHub every one is the person's
         let mut said = Vec::new();
         let _ = self.hub.write(|s| s.prs(20, &mut said));
-        self.prs = said
+        self.review.prs = said
             .into_iter()
             .filter_map(|(body, at, about)| {
                 let (who, rest) = body.strip_prefix('@')?.split_once(" opened PR #")?;
@@ -422,10 +483,15 @@ impl App {
         // each one's title and state from gh, in the background: one merged or
         // closed is not read again, nor one still being read; each shows as
         // soon as it is read; without gh the rows stay as they are
-        let urls: Vec<String> =
-            self.prs.iter().map(|p| p[2].clone()).filter(|u| !self.pr_reading.contains(u) && self.pr_seen.get(u).is_none_or(|(_, s)| s == "OPEN")).collect();
+        let urls: Vec<String> = self
+            .review
+            .prs
+            .iter()
+            .map(|p| p[2].clone())
+            .filter(|u| !self.review.pr_reading.contains(u) && self.review.pr_seen.get(u).is_none_or(|(_, s)| s == "OPEN"))
+            .collect();
         if let Some(tx) = self.tx.clone().filter(|_| !urls.is_empty()) {
-            self.pr_reading.extend(urls.iter().cloned());
+            self.review.pr_reading.extend(urls.iter().cloned());
             let root = self.paths.root.clone();
             let _ = std::thread::Builder::new().name("prs".into()).spawn(move || {
                 for url in urls {
@@ -446,7 +512,7 @@ impl App {
         }
         self.panel = Some((Panel::Branch, 0));
         // the first member's change in the preview, as the picker opens on it
-        self.branch_all = false;
+        self.review.branch_all = false;
         let first = self.agents.iter().find(|a| !a.removed).map(|a| format!("m:{}", a.name)).unwrap_or_default();
         self.pick_branch_row(&first);
     }
@@ -456,7 +522,7 @@ impl App {
     /// "c:more" lists every commit.
     pub(in crate::tui) fn pick_branch_row(&mut self, id: &str) {
         if id == "c:more" {
-            self.branch_all = true;
+            self.review.branch_all = true;
             return;
         }
         self.branch_pick = id.to_owned();
@@ -574,7 +640,7 @@ impl App {
         }
         // the main checkout's last commits: whose, which task, how long ago
         order.push(OrderEntry::Group { group: "commits".into(), label: "Recent commits".into(), count: Some(commits.len() as u64) });
-        let shown = if self.branch_all { commits.len() } else { commits.len().min(COMMITS_SHOWN) };
+        let shown = self.commits_shown(commits.len());
         for [hash, who, when, subject] in &commits[..shown] {
             let id = format!("c:{hash}");
             let (subject, task) = commit_parts(subject);
@@ -592,12 +658,12 @@ impl App {
             items.push(more);
         }
         // the pull requests members opened, out on GitHub: last
-        if !self.prs.is_empty() {
-            order.push(OrderEntry::Group { group: "prs".into(), label: "Pull requests".into(), count: Some(self.prs.len() as u64) });
+        if !self.review.prs.is_empty() {
+            order.push(OrderEntry::Group { group: "prs".into(), label: "Pull requests".into(), count: Some(self.review.prs.len() as u64) });
         }
-        for [n, who, url, when] in &self.prs {
+        for [n, who, url, when] in &self.review.prs {
             let id = format!("p:{n}");
-            let (title, state) = self.pr_seen.get(url).map_or((String::new(), String::new()), |(t, s)| (pr_title(t, who), s.to_lowercase()));
+            let (title, state) = self.pr_said(url, who);
             let mut item = PickerItem::new(&id, if title.is_empty() { format!("#{n}") } else { format!("#{n} {title}") });
             item.icon = Some("git-pull-request".into());
             if !state.is_empty() {
@@ -650,8 +716,8 @@ impl App {
     /// file by file, or a pull request's summary with its link.
     fn branch_preview(&self) -> Node<Msg> {
         if let Some(n) = self.branch_pick.strip_prefix("p:") {
-            let Some([_, who, url, _]) = self.prs.iter().find(|p| p[0] == n) else { return ui::empty("").key("none").into() };
-            let (title, state) = self.pr_seen.get(url).map_or((String::new(), String::new()), |(t, s)| (pr_title(t, who), s.to_lowercase()));
+            let Some([_, who, url, _]) = self.pr(n) else { return ui::empty("").key("none").into() };
+            let (title, state) = self.pr_said(url, who);
             return ui::col()
                 .key("pr")
                 .gap(ui::Gap::Sm)

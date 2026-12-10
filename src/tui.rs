@@ -678,10 +678,9 @@ struct App {
     /// Read from git once, when it opens.
     log: Option<(Vec<Commit>, HashMap<String, usize>, String)>,
     /// The Branch picker's picked row ("m:ann", "c:abc1234", "p:12"), whose
-    /// change or summary its preview shows, and whether it lists every
-    /// commit, not the first few.
+    /// change or summary its preview shows.
     branch_pick: String,
-    branch_all: bool,
+    review: tsp::Review,
     /// The /copy picker's picked row, whose text its preview shows, and
     /// the last copy, for its toast: how many there were, and what.
     copy_pick: String,
@@ -708,14 +707,6 @@ struct App {
     rewind_ask: Option<(usize, usize)>,
     /// The Agent call whose subagent's steps the Steps sheet shows.
     steps: String,
-    /// The pull requests members opened, newest first, for the Branch panel:
-    /// on GitHub each is the person's, so whose is said here.
-    prs: Vec<Pr>,
-    /// Each pull request's title and state (OPEN, MERGED, CLOSED) as gh
-    /// read them, by url; an open one is read again as the panel opens.
-    pr_seen: HashMap<String, (String, String)>,
-    /// The pull requests gh is reading now, by url.
-    pr_reading: HashSet<String>,
     /// The CI runs members' background shells wait on, by the shell's ref
     /// ("alice/b1"): each job's state as gh last read it, None until read.
     watched: HashMap<String, Option<Vec<ci::Job>>>,
@@ -739,8 +730,6 @@ struct App {
     /// Each task's title, from its notice of being added or claimed: a
     /// done's rail line names it.
     titles: HashMap<i64, String>,
-    /// The plans collab's plan.user notice said wait for the person.
-    waiting_plans: HashSet<i64>,
     /// The notices a later one answered: their rail dot is pending no
     /// more (`delivery::State::waits`).
     settled: HashSet<i64>,
@@ -763,8 +752,6 @@ struct App {
     /// yet: member, task, and the end of that turn once it ended.
     assigned: Vec<(String, i64, Option<store::TurnEnd>)>,
     checked: Option<std::time::Instant>,
-    /// The 15 s git read runs on its thread: the next waits for it.
-    reading_git: bool,
     /// A /clear's notice waits for the branches: false till a git read
     /// that starts after it runs, true while that one runs.
     clear_reads: Option<bool>,
@@ -1329,7 +1316,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         plan: None,
         log: None,
         branch_pick: String::new(),
-        branch_all: false,
+        review: Default::default(),
         copy_pick: String::new(),
         copied: None,
         usages,
@@ -1340,9 +1327,6 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         rewind_pick: String::new(),
         rewind_ask: None,
         steps: String::new(),
-        prs: Vec::new(),
-        pr_seen: HashMap::new(),
-        pr_reading: HashSet::new(),
         watched: HashMap::new(),
         wide: false,
         cols: 0,
@@ -1351,7 +1335,6 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         ghosts: Vec::new(),
         shots: HashMap::new(),
         titles: HashMap::new(),
-        waiting_plans: HashSet::new(),
         settled: HashSet::new(),
         reached: HashSet::new(),
         put_off: HashSet::new(),
@@ -1361,7 +1344,6 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         delivery: Default::default(),
         assigned: Vec::new(),
         checked: None,
-        reading_git: false,
         clear_reads: None,
         unread: Vec::new(),
         opened: Vec::new(),
