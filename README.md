@@ -224,9 +224,9 @@ that it reads to Google. collab does not add `~/.claude/CLAUDE.md` to
 those instructions.
 
 Antigravity keeps its conversation records in `~/.gemini/antigravity-cli/`.
-collab does not remove them. Antigravity asks before each shell command.
-If you deny a tool request, the turn ends;
-the member gets the reason on its next turn. collab checks that the hook
+collab does not remove them. Antigravity asks before it runs a shell
+command that the group's rules allow. If you deny a tool request, the
+turn ends; the member gets the reason on its next turn. collab checks that the hook
 runs at startup, not on each turn. If the hook fails, Antigravity can
 allow some writes in its own worktree and temporary directories without
 asking. The hook is not a sandbox. With a broken hook, file edits and
@@ -280,9 +280,10 @@ subagents and workflows.
 Before each tool call runs, collab checks it against the group's rules.
 For example, collab refuses `sed -i` in place of an edit and tells the
 member why. These rules catch mistakes. They are not a sandbox. A call
-that needs your permission waits on the screen: Ctrl+Y allows it, Ctrl+A
-always allows it for every member, and Ctrl+N denies it. When a Claude
-Code member edits a file of yours in the data directory (`check`,
+that needs your permission waits on the screen. Ctrl+Y allows it once.
+Ctrl+N denies it. Ctrl+A saves approval for cards that support it.
+On an Antigravity command card, approval applies only to that call.
+When a Claude Code member edits a file of yours in the data directory (`check`,
 `check-timeout`, `rules`, `roles`, `allowed`, `DESIGN.md`) with Edit or
 Write, collab asks you on the same card and shows the change; a yes allows
 that one edit only. An Antigravity member also needs your one-time
@@ -328,7 +329,7 @@ facts show how much context it uses. Antigravity does not support
 | Ctrl+T, Ctrl+O, Ctrl+B | the task board, the members, the branches |
 | Ctrl+P, Ctrl+G | My Messages; the oldest message for you in the stream |
 | Ctrl+F | show all, only the group, or one member |
-| Ctrl+Y, Ctrl+A, Ctrl+N | allow, always allow or deny a permission request |
+| Ctrl+Y, Ctrl+A, Ctrl+N | allow once, always allow when supported, or deny a permission request |
 | Ctrl+D | with nothing written, ask to close: the working members and the usage; Ctrl+D again closes, Esc goes back. In tern, Exit asks the same |
 | Ctrl+C | while collab closes, leave without waiting for the members |
 

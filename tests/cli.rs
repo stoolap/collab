@@ -52,6 +52,7 @@ fn help_lists_the_commands_and_shows_each() {
     for want in ["Antigravity: google/gemini-4-hydrogen", "Claude Code: sonnet", "OpenAI:      openai/gpt-6.2-astra"] {
         assert!(up.contains(want), "{want} missing: {up}");
     }
+    assert!(up.contains("Claude Code and OpenAI start in auto") && up.contains("Antigravity starts in default"), "{up}");
     assert_eq!(collab(&["up", "--help"]).1, up);
     assert!(collab(&["screen", "-h"]).1.starts_with("usage: collab screen"));
     assert!(collab(&["help", "doctor"]).1.starts_with("usage: collab doctor [DIR]"));

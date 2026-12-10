@@ -101,7 +101,10 @@ bob and carol the first time.
                          Claude Code: sonnet
                          OpenAI:      openai/gpt-6.2-astra
                          /model @name switches one member
-  --permission-mode M    the Claude Code members' permission mode (default auto)
+  --permission-mode M    set the members' permission mode
+                         Claude Code and OpenAI start in auto unless set.
+                         Antigravity starts in default unless set to plan
+                         or accept-edits (acceptEdits also works).
 
 In the group, /help lists the screen's commands.
 
