@@ -92,8 +92,8 @@ collab
 The first time, setup shows Claude Code, OpenAI and Antigravity with the
 state of each. No provider is selected in advance. Choose a provider or
 follow its sign-in instructions. `collab --members ann,ben` starts
-other members, and `collab --model openai/gpt-6.2-astra` starts all
-members on an OpenAI model; both skip setup. A new start in the same
+other members, and `collab --model MODEL` sets all members' model.
+Both skip setup. A new start in the same
 directory continues the same members. `collab help COMMAND` shows the
 options of each command.
 
@@ -107,7 +107,7 @@ keeps that choice and does not ask again. Esc exits. When git cannot add
 a member's worktree, that member works in the directory itself.
 
 Members start on your first message. `@name` writes to one member, and
-`!@name` interrupts it first. `$ cargo test` runs a command yourself in
+`!@name` interrupts it first. `$ cargo nextest run` runs a command yourself in
 the main checkout.
 
 ## A task from start to end
@@ -175,7 +175,7 @@ from its next start.
 ## Providers and sign-in
 
 Choose Claude Code, OpenAI or Antigravity. collab does not recommend a
-provider. One group can mix providers. Setup starts the first members
+provider. One group can mix providers. Setup starts the first member
 on the provider you choose. Later, `/model @name MODEL` moves a member
 between providers. `/spawn name MODEL` adds a member on that model.
 
@@ -219,15 +219,23 @@ is not part of the [Google AI Ultra pilot for other apps](https://blog.google/in
 An Ultra account does not give collab a separate way to use Gemini
 without `agy`.
 
+An Antigravity member sends its instructions and the repository content
+that it reads to Google. collab does not add `~/.claude/CLAUDE.md` to
+those instructions.
+
 Antigravity keeps its conversation records in `~/.gemini/antigravity-cli/`.
-collab does not remove them. If you deny a tool request, the turn ends;
+collab does not remove them. Antigravity asks before each shell command.
+If you deny a tool request, the turn ends;
 the member gets the reason on its next turn. collab checks that the hook
 runs at startup, not on each turn. If the hook fails, Antigravity can
 allow some writes in its own worktree and temporary directories without
 asking. The hook is not a sandbox. With a broken hook, file edits and
 MCP calls have not been verified. collab does not start Antigravity
 members on Windows because it cannot protect the hook directory there.
-Live behavior on macOS and Windows has not been verified.
+On Linux, a live test checked startup, hook denials, permission cards,
+collab tools, `/stop`, effort changes and session resume. The account
+listed only one model, so the test did not check model changes. There
+are no live results for macOS or Windows.
 
 **Models.** `/model @alice openai/gpt-6.2-astra` moves alice to an OpenAI
 model. `/model @alice sonnet` moves her to a Claude model. `/model @alice`
@@ -265,6 +273,10 @@ A Claude Code member also has Bash, Read, Edit, Write, plan mode, web
 search and fetch, and skills. `COLLAB_TOOLS=default` gives Claude Code's
 full set. `ENABLE_CLAUDEAI_MCP_SERVERS=true` adds your claude.ai connectors.
 
+An Antigravity member has the CLI's file, search and shell tools, and
+collab's group tools except `move_lines`. collab blocks Antigravity
+subagents and workflows.
+
 Before each tool call runs, collab checks it against the group's rules.
 For example, collab refuses `sed -i` in place of an edit and tells the
 member why. These rules catch mistakes. They are not a sandbox. A call
@@ -273,11 +285,17 @@ always allows it for every member, and Ctrl+N denies it. When a Claude
 Code member edits a file of yours in the data directory (`check`,
 `check-timeout`, `rules`, `roles`, `allowed`, `DESIGN.md`) with Edit or
 Write, collab asks you on the same card and shows the change; a yes allows
-that one edit only. An OpenAI member cannot edit these files.
+that one edit only. An Antigravity member also needs your one-time
+approval to edit one of these files with `edit_file` or `write_file`.
+An OpenAI member cannot edit these files.
 
 ## Commands and keys
 
 `/help` shows the full list in collab.
+
+For an Antigravity member, `/context` shows no breakdown. The member's
+facts show how much context it uses. Antigravity does not support
+`/rewind` or `/btw`, and collab does not list its background jobs.
 
 | Command | What it does |
 | --- | --- |
@@ -341,7 +359,7 @@ database there holds the messages, tasks and spend. These files in the
 data directory change the group:
 
 - `check`: one shell line that runs on each `done`, for example
-  `cargo fmt --check && cargo test -q`.
+  `cargo fmt --check && cargo nextest run`.
 - `check-timeout`: the total time in seconds for the project's check and all `$ command` lines of one `done` (default: 600).
 - `env/<name>`: `KEY=VALUE` lines for one member's environment, from its
   next start.
@@ -364,7 +382,8 @@ cargo fmt --check && cargo nextest run && cargo clippy --all-targets -- -D warni
 - `tests/shots/run.sh` takes tern screenshots; it needs `tern`.
 - `tests/tui.sh STEPS` drives the terminal UI in tmux.
 - `cargo run --release --example bench` measures runtime cost.
-- `cargo test --test real -- --ignored` makes live Claude Code calls.
+- `cargo nextest run --test real --run-ignored only` makes live Claude
+  Code calls. Run it only with approval from the account owner.
 
 The screenshots above come from `tests/shots/readme.txt` (`PERSON=you`,
 `REPO=acme/parser`, `SCALE=2`, `THEME=dark` or `light`). Add

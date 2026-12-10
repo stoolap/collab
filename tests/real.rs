@@ -15,7 +15,7 @@
 //! A real Claude Code, on haiku, as a member: what the fake claude of the
 //! other tests assumes of its protocol, checked against the real one. It
 //! costs a few cents and needs `claude` logged in, so it runs only when
-//! asked: `cargo test --test real -- --ignored`.
+//! asked: `cargo nextest run --test real --run-ignored only`.
 //!
 //! The member's command runs collab's own binary (`collab mcp`, `collab
 //! hook`), which in a test is this one: so this test is its own harness,
@@ -50,7 +50,7 @@ fn main() {
         return;
     }
     if !ignored {
-        println!("real: ignored, it runs a real claude: cargo test --test real -- --ignored");
+        println!("real: ignored, it runs a real claude: cargo nextest run --test real --run-ignored only");
         return;
     }
     smoke();

@@ -4,7 +4,7 @@ version = "0.4.2"
 edition = "2024"
 rust-version = "1.99"
 authors = ["Stoolap Contributors"]
-description = "A working group of Claude Code and Codex agents and you on one repository: a shared message stream and task board, each member in its own git worktree"
+description = "A working group for you and your Antigravity, Claude Code and OpenAI agents on one repository: a shared message stream and task board, with a git worktree for each agent"
 license = "Apache-2.0"
 repository = "https://github.com/stoolap/collab"
 readme = "README.md"
@@ -43,7 +43,7 @@ interprocess = "2.4.11"
 # a file's identity by its handle (src/harness/openai/image.rs)
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
-# a real Claude Code, on haiku, as a member: `cargo test --test real -- --ignored`
+# a real Claude Code member: `cargo nextest run --test real --run-ignored only`
 [[test]]
 name = "real"
 harness = false

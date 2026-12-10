@@ -873,6 +873,7 @@ fn help_opens_the_keys_panel() {
     assert!(r.contains(&rules) && r.contains(&allowed) && r.contains("refuses a member's tool call") && r.contains("Bash | git stash pop"), "{r}");
     let s = o.to_string();
     assert!(s.contains(r#"{"t":"ctrl+t","s":"key"}"#) && s.contains("/restart"), "{s}");
+    assert!(s.contains("/login [platform]"), "{s}");
     // Ctrl+D leaves, not Ctrl+C
     assert!(s.contains(r#"{"t":"ctrl+d","s":"key"}"#) && !s.contains("ctrl+c"), "{s}");
     // Esc closes it, as any panel

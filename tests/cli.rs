@@ -26,6 +26,7 @@ fn collab(args: &[&str]) -> (i32, String, String) {
 fn help_lists_the_commands_and_shows_each() {
     let (code, out, _) = collab(&["help"]);
     assert_eq!(code, 0);
+    assert!(out.lines().next().is_some_and(|line| line.contains("Antigravity, Claude Code and OpenAI")), "{out}");
     for want in [
         "Run the group:",
         "  up ",
@@ -48,6 +49,9 @@ fn help_lists_the_commands_and_shows_each() {
     // a command's own: from help and from --help alike
     let (code, up, _) = collab(&["help", "up"]);
     assert!(code == 0 && up.starts_with("usage: collab [up] [DIR]") && up.contains("examples:"), "{up}");
+    for want in ["Antigravity: google/gemini-4-hydrogen", "Claude Code: sonnet", "OpenAI:      openai/gpt-6.2-astra"] {
+        assert!(up.contains(want), "{want} missing: {up}");
+    }
     assert_eq!(collab(&["up", "--help"]).1, up);
     assert!(collab(&["screen", "-h"]).1.starts_with("usage: collab screen"));
     assert!(collab(&["help", "doctor"]).1.starts_with("usage: collab doctor [DIR]"));
