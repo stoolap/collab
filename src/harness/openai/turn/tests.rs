@@ -1116,23 +1116,64 @@ fn a_text_answer_is_told_and_the_turn_ends() {
     assert_eq!(r.items.len(), 2, "the user's message and the answer");
 }
 
-/// Two parts of a summary, as the service streams them: a paragraph each
-/// in the thought shown; the reasoning item kept as it came.
-#[test]
-fn a_thought_s_summary_parts_are_paragraphs_and_its_item_is_kept_as_sent() {
+/// A reasoning item whose bytes a parse and serialize would change: a
+/// space after a comma, an escaped letter and an escaped slash.
+const THOUGHT_ITEM: &str = r#"{"type":"reasoning", "id":"rs_1","summary":[{"type":"summary_text","text":"**Measuring**\n\nOne é."},{"type":"summary_text","text":"**Running**"}],"encrypted_content":"EN\/C+="}"#;
+
+/// A stream of a thought in two summary parts, as the service sends it
+/// (codex-api/src/sse/responses.rs), its item THOUGHT_ITEM as it is,
+/// then `rest`.
+fn thought_stream(rest: &str) -> String {
     let part = |n: u64| serde_json::json!({"type": "response.reasoning_summary_part.added", "item_id": "rs_1", "output_index": 0, "summary_index": n, "part": {"type": "summary_text", "text": ""}});
     let delta = |n: u64, d: &str| serde_json::json!({"type": "response.reasoning_summary_text.delta", "item_id": "rs_1", "output_index": 0, "summary_index": n, "delta": d});
-    let item = r#"{"type":"reasoning","id":"rs_1","summary":[{"type":"summary_text","text":"**Measuring**\n\nOne."},{"type":"summary_text","text":"**Running**"}],"encrypted_content":"ENC"}"#;
-    let mut events = vec![part(0), delta(0, "**Measuring**"), delta(0, "\n\nOne."), part(1), delta(1, "**Running**")];
-    events.push(serde_json::json!({"type": "response.output_item.done", "item": serde_json::from_str::<Value>(item).unwrap()}));
-    let stream = format!("{}{}", sse(&events), answer("ok"));
+    let events = [part(0), delta(0, "**Measuring**"), delta(0, "\n\nOne é."), part(1), delta(1, "**Running**")];
+    format!("{}data: {{\"type\":\"response.output_item.done\",\"item\":{THOUGHT_ITEM}}}\n\n{rest}", sse(&events))
+}
+
+/// Two parts of a summary: a paragraph each in the thought shown; the
+/// reasoning item kept and sent back byte for byte.
+#[test]
+fn a_thought_s_summary_parts_are_paragraphs_and_its_item_is_kept_as_sent() {
     let dir = tempfile::tempdir().unwrap();
-    let (url, _) = server(vec![Some(stream)]);
-    let r = turn(&url, dir.path(), &db(), "auto", &AtomicBool::new(false), |_| {});
+    let store = db();
+    let (url, seen) = server_on(vec![Some(thought_stream(&calls("c1", "good", Value::Null))), Some(answer("ok"))], true);
+    let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
+    assert_eq!(end(&r.events), (false, ""));
     let thoughts: Vec<&str> = r.events.iter().filter_map(|e| if let AgentEvent::Thinking(t) = e { Some(t.as_str()) } else { None }).collect();
-    assert_eq!(thoughts, ["**Measuring**\n\nOne.\n\n**Running**"]);
-    let sent: Value = serde_json::from_str(item).unwrap();
-    assert!(r.items.iter().any(|i| serde_json::from_str::<Value>(i.get()).unwrap() == sent), "the reasoning item is kept as it came");
+    assert_eq!(thoughts, ["**Measuring**\n\nOne é.\n\n**Running**"]);
+    // kept as it came, and sent so in the next request
+    assert_eq!(r.items.iter().filter(|i| i.get() == THOUGHT_ITEM).count(), 1);
+    let mut saved = Vec::new();
+    store.items_of("s1", &mut saved).unwrap();
+    assert_eq!(saved.iter().filter(|i| i.get() == THOUGHT_ITEM).count(), 1);
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    assert!(seen[1]["_raw"].as_str().unwrap().contains(THOUGHT_ITEM), "{}", seen[1]["_raw"]);
+}
+
+/// A thought's stream through a turn, its parse and the thought shown:
+/// `N=2000 cargo test --release --lib thought_stream_cost -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn thought_stream_cost() {
+    let n: u32 = std::env::var("N").ok().and_then(|n| n.parse().ok()).unwrap_or(1000);
+    let dir = tempfile::tempdir().unwrap();
+    let (store, stop) = (db(), AtomicBool::new(false));
+    let (url, _) = server(vec![Some(thought_stream(&answer("ok"))); n as usize + 1]);
+    let one = || assert!(!end(&turn(&url, dir.path(), &store, "auto", &stop, |_| {}).events).0);
+    one();
+    let (a, b, start) = (crate::ALLOCS.load(Ordering::Relaxed), crate::ALLOC_BYTES.load(Ordering::Relaxed), Instant::now());
+    for _ in 0..n {
+        one();
+    }
+    if n > 0 {
+        println!(
+            "thought stream: {} allocations, {} B, {:?}",
+            (crate::ALLOCS.load(Ordering::Relaxed) - a) / u64::from(n),
+            (crate::ALLOC_BYTES.load(Ordering::Relaxed) - b) / u64::from(n),
+            start.elapsed() / n
+        );
+    }
 }
 
 /// The group's data with ann's worktree in it.
