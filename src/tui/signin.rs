@@ -38,6 +38,8 @@ pub(super) fn in_tern(tern: bool) {
 }
 
 const UNOPENED: &str = "The browser did not open on this computer. Copy the sign-in link and open it in your browser.";
+/// What comes before the tunnel command, with a browser on another computer.
+const TUNNEL: &str = "With no paste: before you open the link, connect with";
 const API_PROMPT: &str = "Enter an OpenAI API key. The OpenAI API bills usage separately.";
 const API_INPUT: &str = "Enter or paste an API key";
 const API_MASK: &str = "••••••••";
@@ -410,8 +412,9 @@ impl Window {
         self.end.saturating_duration_since(Instant::now()).as_secs().div_ceil(60)
     }
 
-    /// The steps once the sign-in page is known, and the time left.
-    fn steps(&self, port: u16) -> [String; 3] {
+    /// The steps once the sign-in page is known, the tunnel command that
+    /// spares a browser elsewhere the paste (after TUNNEL), and the time left.
+    fn steps(&self, port: u16) -> [String; 4] {
         let left = self.minutes_left();
         [
             if self.opens_here {
@@ -420,7 +423,10 @@ impl Window {
                 "1. Open the sign-in page or copy its link, then sign in in the browser."
             }
             .into(),
-            format!("2. The browser then goes to 127.0.0.1:{port}. If it cannot connect, copy the address from the address bar and paste it here."),
+            format!(
+                "2. The browser then goes to 127.0.0.1:{port}. On another computer, that page does not open. This is expected: copy the address from the address bar and paste it here."
+            ),
+            format!("ssh -L {port}:127.0.0.1:{port} HOST"),
             format!("This sign-in attempt ends in {left} min."),
         ]
     }
@@ -454,7 +460,7 @@ impl Window {
                 body = body.child(ui::text(ui::span(failure.clone()).style(ui::Token::Error)).key("failure"));
             }
         } else if let Some((url, port)) = &self.address {
-            let [first, second, left] = self.steps(*port);
+            let [first, second, tunnel, left] = self.steps(*port);
             body = body
                 .child(ui::text(first).key("first"))
                 .child(
@@ -486,7 +492,10 @@ impl Window {
                 let span = ui::span(said);
                 body = body.child(ui::text(if error { span.style(ui::Token::Error) } else { span }).key("verdict"));
             }
-            body = body.child(ui::text(ui::span(left).style(ui::Token::Muted)).key("left"));
+            body = body
+                .child(ui::text(TUNNEL).key("tunnel"))
+                .child(ui::text(ui::span(tunnel).style(ui::Token::Code)).key("command"))
+                .child(ui::text(ui::span(left).style(ui::Token::Muted)).key("left"));
         } else if self.worker.is_some() {
             body = body.child(ui::text("Preparing sign-in…").key("prepare"));
         } else {
@@ -564,7 +573,7 @@ impl Window {
                 row(Line::styled(failure, Style::default().fg(Color::Red)), None);
             }
         } else if let Some((_, port)) = &self.address {
-            let [first, second, left] = self.steps(*port);
+            let [first, second, tunnel, left] = self.steps(*port);
             row(Line::raw(first), None);
             row(Line::styled(" Open sign-in page [Ctrl+O] ", link), Some(Action::Open));
             row(Line::styled(" Copy sign-in link [Ctrl+C] ", link), Some(Action::Copy));
@@ -588,6 +597,8 @@ impl Window {
                 row(if error { Line::styled(said, Style::default().fg(Color::Red)) } else { Line::raw(said) }, None);
             }
             row(Line::raw(""), None);
+            row(Line::raw(TUNNEL), None);
+            row(Line::raw(format!("  {tunnel}")), None);
             row(Line::styled(left, Style::default().fg(Color::DarkGray)), None);
         } else if self.worker.is_some() {
             row(Line::raw("Preparing sign-in…"), None);

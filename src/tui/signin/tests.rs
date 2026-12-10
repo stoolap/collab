@@ -138,6 +138,26 @@ fn an_opened_browser_shows_no_unopened_line() {
     }
 }
 
+/// With every line the address step can show, its two ways out and the
+/// time left still fit in 80 by 24, in both front ends.
+#[test]
+fn the_tunnel_and_the_time_left_fit_in_80_by_24() {
+    let (mut app, _replies) = waiting();
+    let (_, send, _) = attach(&mut app);
+    send.send(Event::Address("http://127.0.0.1:55444/authorize?state=s".into(), 1455)).unwrap();
+    app.poll_sign_in();
+    let window = &mut app.sign_in.as_mut().unwrap().window;
+    window.unopened = true;
+    window.input = "https://example.com/some/other/page?with=a&long=query".into();
+    window.invalid = Some(BadAddress::Other("https://example.com/some/other/page?…".into()));
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let frame = crate::tui::buffer_text(term.backend().buffer(), false);
+    assert!(frame.contains("did not open") && frame.contains("ssh -L 1455:127.0.0.1:1455") && frame.contains("ends in 10 min"), "{frame}");
+    let view = serde_json::to_string(&app.sign_in.as_ref().unwrap().window.tern(&[], |_| ()).to_json()).unwrap();
+    assert!(view.contains("This is expected") && view.contains("ssh -L 1455:127.0.0.1:1455"), "{view}");
+}
+
 #[test]
 fn a_long_refusal_shows_whole_with_what_to_do_in_80_by_24() {
     let (mut app, _replies) = waiting();
@@ -311,8 +331,11 @@ fn the_first_screen_says_who_waits_why_and_what_comes() {
     assert!(w.before(&["ann", "bob"])[1].ends_with("the waiting messages."));
     w.need = Need::Ended;
     assert_eq!(w.before(&["ann"])[0], "@ann is waiting: the ChatGPT sign-in can no longer be used.");
-    let [first, second, left] = w.steps(1455);
+    let [first, second, tunnel, left] = w.steps(1455);
     assert!(first.starts_with("1. Sign in in the browser.") && second.contains("127.0.0.1:1455") && left == "This sign-in attempt ends in 10 min.", "{left}");
+    // a browser elsewhere is not an error: both ways out are given
+    assert!(second.contains("This is expected") && second.contains("paste it here"), "{second}");
+    assert_eq!(tunnel, "ssh -L 1455:127.0.0.1:1455 HOST");
     // in Tern the browser does not open by itself: the person opens it
     w.opens_here = false;
     assert_eq!(w.before(&["ann"])[1], "After you sign in, collab continues the waiting message.");

@@ -222,7 +222,7 @@ def clipboard_flow(root, out, command, server, terminal, no_url_quotes):
                 ctl("shot", "open")
                 time.sleep(1)
                 assert server.attempt is None and not opened(), "collab opened the link in Tern"
-                ctl("click", "443", "348")
+                ctl("click", "443", "309")
             redirect, state = attempt()
             if not terminal:
                 browser()
@@ -255,7 +255,7 @@ def clipboard_flow(root, out, command, server, terminal, no_url_quotes):
             key("Return")
             shown("Copy sign-in link")
             if not terminal:
-                ctl("click", "443", "348")
+                ctl("click", "443", "309")
             redirect, state = attempt()
             if not terminal:
                 browser()
