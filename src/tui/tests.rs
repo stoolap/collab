@@ -1877,6 +1877,20 @@ fn a_task_given_back_with_no_price_for_its_part_has_no_cost() {
 }
 
 #[test]
+fn antigravity_sign_in_help_does_not_open_an_oauth_window() {
+    let mut app = app();
+    app.submit("/login");
+    let entry = app.entries.last().unwrap();
+    for platform in ["antigravity", "claude", "openai"] {
+        assert!(entry.text.contains(&format!("/login {platform}")));
+    }
+    app.submit("/login antigravity");
+    assert!(app.sign_in.is_none());
+    let hint = &app.entries.last().unwrap().text;
+    assert!(hint.contains(if cfg!(windows) { "Unavailable on Windows" } else { "`agy login`" }));
+}
+
+#[test]
 fn antigravity_model_picker_uses_the_cached_catalog_and_current_mode() {
     let mut app = app();
     let model = "google/gemini-4-hydrogen";

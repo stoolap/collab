@@ -1099,7 +1099,7 @@ const COMMANDS: &[(&str, &str)] = &[
         "ask a member aside, even mid-turn: a fork of its conversation answers without tools; neither it nor the group sees it; the next carries its last 3 (/btw @name alone forgets them)",
     ),
     ("/spawn name", "add a member while the group runs; a model after the name: on it"),
-    ("/login openai", "sign in with ChatGPT or save an OpenAI API key"),
+    ("/login [PLATFORM]", "sign-in help for Antigravity, Claude Code, or OpenAI"),
     ("/logout openai", "choose to sign out of ChatGPT or remove the saved OpenAI API key"),
     ("/kill @name", "stop a member and take it out; its claimed tasks reopen"),
     ("/rename …", "rename a member: /rename @ann bea; name the session: /rename <title>; /rename - takes its name away"),
@@ -1155,7 +1155,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
     let first_model = match start {
         setup::Start::Exit => return exit(tsp),
         setup::Start::Claude => None,
-        setup::Start::OpenAi(model) => {
+        setup::Start::Model(model) => {
             names.truncate(1);
             Some(model)
         }

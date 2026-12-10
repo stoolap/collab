@@ -48,9 +48,11 @@ impl App {
                 self.logout_stop.store(true, Ordering::Relaxed);
                 self.quit = true;
             }
+            "/login" if rest == "antigravity" => self.info(setup::antigravity_login_help()),
+            "/login" if rest == "claude" => self.info("Claude Code: run `claude` in a terminal and sign in there.".into()),
             "/login" => match harness::sign_in::Provider::named(rest) {
                 Some(provider) => self.open_sign_in(provider),
-                None => self.info("Use /login openai to sign in with ChatGPT or save an API key.".into()),
+                None => self.info("Sign-in help: /login antigravity, /login claude, or /login openai.".into()),
             },
             "/logout" => self.logout(rest),
             "/uses" => self.uses(),
