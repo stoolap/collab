@@ -207,6 +207,29 @@ fn own_tree_writes_pass_without_a_card_when_the_mode_allows_edits() {
     assert_eq!(kind(true, "write_file", "src/fixture.rs"), "deny");
 }
 
+/// One ACP permission decision for an own-tree `edit_file`, per call:
+/// `N=200000 cargo test --release --lib permission_cost -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn permission_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+
+    let n: u64 = std::env::var("N").ok().and_then(|v| v.parse().ok()).unwrap_or(10_000);
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path();
+    let cwd = data.join("worktrees/alice");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let call = json!({"name":"edit_file", "rawInput":{"Path":"src/fixture.rs", "Target":"one", "Replacement":"two"}});
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = std::time::Instant::now();
+    for _ in 0..n {
+        std::hint::black_box(hooks::permission(data, "alice", &cwd, true, std::hint::black_box(&call)));
+    }
+    let ns = start.elapsed().as_nanos() / u128::from(n.max(1));
+    let (allocs, bytes) = ((crate::ALLOCS.load(Relaxed) - allocs) / n.max(1), (crate::ALLOC_BYTES.load(Relaxed) - bytes) / n.max(1));
+    println!("permission_cost: {ns} ns, {allocs} allocations, {bytes} B per call");
+}
+
 #[test]
 fn newly_automatic_tools_respect_explicit_denials_and_require_recorded_arguments() {
     let tmp = tempfile::tempdir().unwrap();
