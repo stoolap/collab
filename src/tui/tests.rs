@@ -4513,6 +4513,7 @@ fn help_is_terns_keys_panel_in_the_terminal_too() {
     for want in ["Writing", "Ctrl+R ", "A member asks", "In a terminal", "Shift+↑ ↓", "Rules", "Bash | git stash pop", "/login [platform]"] {
         assert!(s.contains(want), "{want}: {s}");
     }
+    assert!(s.contains("always allow, if the card offers it") && s.contains("Antigravity has no category"), "{s}");
     assert!(s.lines().any(|l| l.contains("/task title") && l.contains("/spawn name")), "{s}");
     // a long one wraps under its words, not under its key
     assert!(s.lines().any(|l| l.contains(&format!("│{}all members voted", " ".repeat(23)))), "{s}");

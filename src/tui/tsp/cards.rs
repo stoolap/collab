@@ -54,7 +54,7 @@ pub(in crate::tui) const KEYS: &[KeyGroup] = &[
             (&["ctrl+d"], "ask to close (with nothing written); again closes, esc goes back"),
         ],
     ),
-    ("A member asks", &[(&["ctrl+y"], "allow"), (&["ctrl+a"], "always allow, for every member"), (&["ctrl+n"], "deny")]),
+    ("A member asks", &[(&["ctrl+y"], "allow once"), (&["ctrl+a"], "always allow, if the card offers it"), (&["ctrl+n"], "deny")]),
 ];
 
 /// The width of the Help sheet's key column, in cells: the longest command,

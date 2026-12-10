@@ -874,6 +874,8 @@ fn help_opens_the_keys_panel() {
     let view = app.view();
     let o = view.regions()[2].expect("the layer").child_nodes()[0].to_json();
     assert_eq!((&o["p"]["role"], &o["p"]["actions"]["outside"]), (&serde_json::json!("omp.overlay.hotkeys"), &serde_json::json!("close")));
+    let help = o.to_string();
+    assert!(help.contains("always allow, if the card offers it") && help.contains("Antigravity has no category breakdown"));
     let groups = o["c"][0]["c"].as_array().unwrap();
     let heads: Vec<&str> = groups.iter().map(|g| g["p"]["head"].as_str().unwrap()).collect();
     // the commands in two halves side by side, under the keys

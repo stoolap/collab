@@ -96,7 +96,7 @@ bob and carol the first time.
   --members a,b,c        start these members instead
   --resume NAME=SESSION  make NAME a member that goes on with a Claude Code
                          session of DIR (as a copy)
-  --model M              set the model for all members:
+  --model M              set and keep the model for members with no saved model:
                          Antigravity: google/gemini-4-hydrogen
                          Claude Code: sonnet
                          OpenAI:      openai/gpt-6.2-astra

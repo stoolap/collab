@@ -92,7 +92,8 @@ collab
 The first time, setup shows Claude Code, OpenAI and Antigravity with the
 state of each. No provider is selected in advance. Choose a provider or
 follow its sign-in instructions. `collab --members ann,ben` starts
-other members, and `collab --model MODEL` sets all members' model.
+other members, and `collab --model MODEL` sets the model for members
+without a saved choice. Those members keep the model on restart.
 Both skip setup. A new start in the same
 directory continues the same members. `collab help COMMAND` shows the
 options of each command.
@@ -226,9 +227,11 @@ those instructions.
 Antigravity keeps its conversation records in `~/.gemini/antigravity-cli/`.
 collab does not remove them. In its worktree root, the member can run
 simple `ls` and `pwd` commands without asking if the group's rules allow
-them. Other shell commands ask by default. If you deny a tool request, the
-turn ends; the member gets the reason on its next turn. collab checks that the hook
-runs at startup, not on each turn. If the hook fails, Antigravity can
+them. File reads that pass the group's rules also need no card. Other
+shell commands, including Git commands, ask by default. If you deny a
+tool request, the turn ends. The member gets the reason on its next turn.
+collab checks that the hook runs at startup, not on each turn. If the
+hook fails, Antigravity can
 allow some writes in its own worktree and temporary directories without
 asking. The hook is not a sandbox. With a broken hook, file edits and
 MCP calls have not been verified. collab does not start Antigravity
@@ -247,8 +250,10 @@ prefix. A move between providers starts a new conversation.
 **Spend.** `/spend` shows what the group spent, in total, each day and
 for each member. Each provider's section shows only the current sign-in:
 on a plan, the plan and its limits; on an API key, the dollars spent.
-For Antigravity, it shows the remaining weekly quota and recorded member
-tokens, not a dollar estimate.
+For Antigravity, it shows how much of each weekly quota is used and when
+it resets, if reported. Its recorded token total includes only turns
+marked as Antigravity, not older turns with no provider or turns on
+another provider. Spend does not estimate dollars for Antigravity.
 [docs/openai-usage.md](docs/openai-usage.md) explains the OpenAI request data.
 
 ## Member tools
@@ -276,13 +281,17 @@ full set. `ENABLE_CLAUDEAI_MCP_SERVERS=true` adds your claude.ai connectors.
 
 An Antigravity member has the CLI's file, search and shell tools, and
 collab's group tools except `move_lines`. collab blocks Antigravity
-subagents and workflows.
+subagents and workflows. The member can call `plan_mode` and submit its
+plan with `post` for review. It cannot edit files in plan mode. It returns
+to its previous mode when you approve the plan.
 
 Before each tool call runs, collab checks it against the group's rules.
 For example, collab refuses `sed -i` in place of an edit and tells the
 member why. These rules catch mistakes. They are not a sandbox. A call
 that needs your permission waits on the screen. Ctrl+Y allows it once.
 Ctrl+N denies it. Ctrl+A saves approval for cards that support it.
+If a group rule requires approval, the card offers only a one-time
+approval or denial, even when the tool normally supports Ctrl+A.
 On an Antigravity command card, Ctrl+A lets this group's Antigravity
 members run future commands that the group's rules pass without asking.
 collab cannot check the paths a script writes to. This choice does not
@@ -302,8 +311,9 @@ An OpenAI member cannot edit these files.
 
 `/help` shows the full list in collab.
 
-For an Antigravity member, `/context` shows no breakdown. The member's
-facts show how much context it uses. Antigravity does not support
+For an Antigravity member, `/context` shows the reported context total,
+not a breakdown by category. Spend shows its context history without
+an automatic compaction threshold. Antigravity does not support
 `/rewind` or `/btw`, and collab does not list its background jobs.
 Use `/compact @name` when the Antigravity session advertises `/compact`.
 Collab does not request compaction automatically for Antigravity.
@@ -320,12 +330,12 @@ compaction. Whether compaction keeps the full member brief is not verified.
 | `/keep 12` | keep message 12 as a standing decision |
 | `/merge @name` | fast-forward the main checkout to a member's ready commit |
 | `/stop @name` | interrupt a member; `@all` everyone; `$` your own commands |
-| `/compact @name`, `/context @name` | compact a member's context; show what fills it |
+| `/compact @name`, `/context @name` | compact a member's context; show context use |
 | `/clear`, `/rewind @name` | start members on new conversations and drop the open, claimed and scheduled tasks (`/clear @name`: that member only, tasks stay); take one back to an earlier message |
 | `/model @name M`, `/effort @name L`, `/role @name R` | set a member's model, effort or role |
 | `/btw @name Q` | ask a member a private side question, also during its turn |
 | `/spawn name`, `/kill @name`, `/rename @ann bea` | add, remove or rename a member |
-| `/login openai`, `/logout openai --chatgpt` or `--api-key` | sign in to OpenAI; sign out of ChatGPT or remove the saved key |
+| `/login [platform]`, `/logout openai --chatgpt` or `--api-key` | show provider sign-in options; sign out of ChatGPT or remove the saved key |
 | `/pause`, `/resume` | send members nothing new; then send what waited |
 | `/restart` | rebuild collab (in its own repository) and start the members again |
 | `/spend`, `/tape` | open Spend; open the Work Tape of calls and task stages |

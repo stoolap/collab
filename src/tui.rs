@@ -1087,7 +1087,7 @@ const COMMANDS: &[(&str, &str)] = &[
         "/compact @name",
         "compact a member's context after its turn (@all: everyone). Antigravity must advertise /compact. Collab does not request it automatically for Antigravity",
     ),
-    ("/context @name", "what fills a member's context, by category, after its turn if it is in one"),
+    ("/context @name", "show context use; Antigravity has no category breakdown"),
     ("/rewind @name", "take a member's conversation back to before one of its messages; its files stay as they are"),
     ("/model @name M", "switch a member's model; /model @name lists its choices"),
     ("/effort @name L", "set how hard a member thinks: low, medium, high, xhigh, max or default"),
