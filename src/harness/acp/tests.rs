@@ -169,7 +169,9 @@ fn fake_compact(case: &str, stdin: &mut impl BufRead, stdout: &mut impl Write, v
     let prompt = read(stdin);
     assert_eq!(prompt["method"], "session/prompt");
     assert_eq!(prompt["params"]["prompt"], json!([{"type":"text", "text":"/compact"}]));
-    verified();
+    if case != "compact-queued" {
+        verified();
+    }
     let reason = if case == "compact-stop" {
         assert_eq!(read(stdin), json!({"jsonrpc":"2.0", "method":"session/cancel", "params":{"sessionId":"session-fake"}}));
         "cancelled"
@@ -179,6 +181,15 @@ fn fake_compact(case: &str, stdin: &mut impl BufRead, stdout: &mut impl Write, v
         "end_turn"
     };
     put(stdout, json!({"jsonrpc":"2.0", "id":prompt["id"], "result":{"stopReason":reason, "usage":{"inputTokens":42}}}));
+    if case == "compact-queued" {
+        let wake = read(stdin);
+        assert_eq!(wake["method"], "session/prompt");
+        assert_eq!(
+            wake["params"]["prompt"],
+            json!([{"type":"text", "text":"Queued message.\n\nYour read, done for you (no need to call read now):\nBoard state."}])
+        );
+        put(stdout, json!({"jsonrpc":"2.0", "id":wake["id"], "result":{"stopReason":"end_turn"}}));
+    }
 }
 
 fn stall(verified: &impl Fn()) {
@@ -291,6 +302,32 @@ fn acp_does_not_send_an_unadvertised_or_stopped_compaction() {
     client.compact().unwrap();
     client.interrupt().unwrap();
     exited(client, rx, probe);
+}
+
+#[test]
+fn a_queued_acp_compaction_and_the_group_wake_use_separate_prompts() {
+    use crate::runtime::agents::Agent;
+    let (mut client, rx, probe) = launch("compact-queued", Permission::Deny, None);
+    assert!(matches!(event(&rx), AgentEvent::Session(_)));
+    client.send("a prompt", &TURN).unwrap();
+    let mut member = Agent::new("gemini", probe.0.path().into(), None, None);
+    member.harness = crate::harness::Kind::Antigravity;
+    member.run_on(Box::new(client));
+    member.works();
+    member.queue.push((5, "Queued message:\nDetails.".into()));
+    member.compact().unwrap();
+    member.flush(0, || panic!("still in its turn")).unwrap();
+    assert!(matches!(event(&rx), AgentEvent::TurnEnd { is_error: false, .. }));
+    member.on_turn_end(0., 0);
+    member.flush(0, || panic!("compaction goes before the group read")).unwrap();
+    assert!(matches!(event(&rx), AgentEvent::Compacted { .. }));
+    assert!(matches!(event(&rx), AgentEvent::TurnEnd { is_error: false, .. }));
+    member.on_turn_end(0., 0);
+    member.flush(0, || Some("Board state.".into())).unwrap();
+    assert!(matches!(event(&rx), AgentEvent::TurnEnd { is_error: false, .. }));
+    assert!(matches!(event(&rx), AgentEvent::Exited));
+    member.on_exit();
+    assert!(probe.verified());
 }
 
 #[test]
