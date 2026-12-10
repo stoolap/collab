@@ -33,7 +33,7 @@ fn held_claims_cost() {
         insert.execute((id, "collab", kind, actor, task, step, whom)).unwrap();
     }
     for t in 0..5000 {
-        s.add_turn(who[t % 4], t as f64, 0.0, 0, [1, 1, 1, 1], None).unwrap();
+        s.add_turn(who[t % 4], t as f64, 0.0, 0, [1, 1, 1, 1], None, None).unwrap();
     }
     db.execute("COMMIT", ()).unwrap();
     let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
@@ -344,11 +344,79 @@ fn the_spend_kept_before_the_base_loses_its_restart_jumps_once() {
     // the turns kept before their tokens were count none, a new one its
     // own
     let s = Session::new(db.clone()).unwrap();
-    s.add_turn("alice", 13.0, 0.0, 0, [2, 300, 200, 30], None).unwrap();
+    s.add_turn("alice", 13.0, 0.0, 0, [2, 300, 200, 30], None, None).unwrap();
     let day = chrono::Duration::days(1);
     assert_eq!(s.turns_between("alice", chrono::Utc::now() - day, chrono::Utc::now() + day).unwrap(), [2, 300, 200, 30]);
     // a database new to collab has nothing to correct
     let db = Database::open_in_memory().unwrap();
     init_schema(&db).unwrap();
     assert!(db.query("SELECT * FROM turns_uncorrected", ()).is_err());
+}
+
+#[test]
+fn antigravity_turn_tokens_migrate_from_old_schema_and_commit_atomically() {
+    use crate::harness::Kind;
+
+    let db = Database::open_in_memory().unwrap();
+    for sql in SCHEMA {
+        db.execute(sql, ()).unwrap();
+    }
+    for sql in [
+        "ALTER TABLE agents ADD COLUMN approved TEXT",
+        "ALTER TABLE turns ADD COLUMN requests INTEGER",
+        "ALTER TABLE turns ADD COLUMN input INTEGER",
+        "ALTER TABLE turns ADD COLUMN cached INTEGER",
+        "ALTER TABLE turns ADD COLUMN output INTEGER",
+        "ALTER TABLE turns ADD COLUMN api FLOAT",
+        "ALTER TABLE turns ADD COLUMN base FLOAT",
+    ] {
+        db.execute(sql, ()).unwrap();
+    }
+    db.execute("INSERT INTO agents (name, seen) VALUES ('alex', 5)", ()).unwrap();
+    db.execute("INSERT INTO turns (name, cost, base, context, requests, input, cached, output) VALUES ('alex', 1.5, 0.0, 40000, 3, 100000, 90000, 2000)", ())
+        .unwrap();
+    db.execute("INSERT INTO turns (name, cost, base, context, requests, input, cached, output) VALUES ('alex', 1.5, 0.0, 50000, 0, 50000, 40000, 1000)", ())
+        .unwrap();
+
+    init_schema(&db).unwrap();
+    let s = Session::new(db.clone()).unwrap();
+    let agy = Kind::Antigravity.provider().unwrap();
+    assert_eq!(db.query_one::<i64, _>("SELECT COUNT(*) FROM turns WHERE provider IS NULL", ()).unwrap(), 2);
+    let mut raw = db.query("SELECT antigravity_input, antigravity_cached, antigravity_output FROM agents WHERE name = 'alex'", ()).unwrap();
+    assert!(raw.advance());
+    for col in 0..3 {
+        assert!(raw.current_row().get(col).and_then(Value::as_int64).is_none());
+    }
+    drop(raw);
+    assert_eq!(s.provider_tokens("alex", agy).unwrap(), [0; 4]);
+
+    s.add_turn("alex", 2.0, 0.0, 60_000, [2, 80_000, 70_000, 1_500], Some(false), Kind::Claude.provider()).unwrap();
+    s.add_turn("alex", 2.0, 0.0, 20_000, [1, 30_000, 25_000, 800], None, Kind::OpenAi.provider()).unwrap();
+    s.add_turn("alex", 2.0, 0.0, 20_000, [0, 0, 0, 0], None, Some(agy)).unwrap();
+    let mut raw = db.query("SELECT antigravity_input FROM agents WHERE name = 'alex'", ()).unwrap();
+    assert!(raw.advance() && raw.current_row().get(0).and_then(Value::as_int64).is_none());
+    drop(raw);
+
+    s.add_turn("alex", 2.0, 0.0, 25_000, [0, 12_000, 7_000, 900], None, Some(agy)).unwrap();
+    s.add_turn("alex", 2.0, 0.0, 28_000, [0, 3_000, 1_000, 100], None, Some(agy)).unwrap();
+    assert_eq!(s.provider_tokens("alex", agy).unwrap(), [0, 15_000, 8_000, 1_000]);
+    assert_eq!(s.provider_tokens("alex", Kind::Claude.provider().unwrap()).unwrap(), [0; 4]);
+    assert_eq!(db.query_one::<i64, _>("SELECT COUNT(*) FROM turns WHERE provider = 'antigravity'", ()).unwrap(), 3);
+
+    // Mid-transaction failure rolls back the turns insert as well.
+    let dir = tempfile::tempdir().unwrap();
+    let dsn = format!("file://{}", dir.path().join("db").display());
+    {
+        let disk = Database::open(&dsn).unwrap();
+        init_schema(&disk).unwrap();
+        let disk_s = Session::new(disk.clone()).unwrap();
+        disk_s.add_turn("alex", 0.0, 0.0, 10_000, [0, 10_000, 5_000, 500], None, Some(agy)).unwrap();
+        assert_eq!(disk.query_one::<i64, _>("SELECT COUNT(*) FROM turns", ()).unwrap(), 1);
+        disk.execute("DROP TABLE agents", ()).unwrap();
+        assert!(disk_s.add_turn("alex", 0.0, 0.0, 15_000, [0, 4_000, 2_000, 200], None, Some(agy)).is_err());
+        assert_eq!(disk.query_one::<i64, _>("SELECT COUNT(*) FROM turns", ()).unwrap(), 1);
+    }
+    let disk = Database::open(&dsn).unwrap();
+    init_schema(&disk).unwrap();
+    assert_eq!(disk.query_one::<i64, _>("SELECT COUNT(*) FROM turns", ()).unwrap(), 1);
 }

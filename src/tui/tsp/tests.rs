@@ -4820,7 +4820,7 @@ fn antigravity_spend_reads_once_per_open_and_shares_quota_and_tokens() {
     app.panel = None;
     app.agents[0].harness = crate::harness::Kind::Antigravity;
     (app.agents[0].context, app.agents[0].window) = (12_000, 1_000_000);
-    app.hub.write(|s| s.add_turn("gemini", 0.0, 0.0, 0, [0, 12000, 7000, 900], None)).unwrap();
+    app.hub.write(|s| s.add_turn("gemini", 0.0, 0.0, 0, [0, 12000, 7000, 900], None, crate::harness::Kind::Antigravity.provider())).unwrap();
     app.submit("/spend");
     app.handle(rx.recv_timeout(Duration::from_secs(5)).unwrap());
 
@@ -4908,6 +4908,143 @@ fn antigravity_spend_stops_an_in_flight_read_and_times_out() {
     assert!(view(&app).contains("Weekly quota read timed out"));
 }
 
+#[cfg(unix)]
+#[test]
+fn antigravity_spend_isolates_platforms_and_omits_empty_tokens() {
+    use crate::harness::Kind;
+    use crate::runtime::agents::AgentEvent;
+
+    let mut app = App::offline(&["alex", "idle"]);
+    let dir = tempfile::tempdir().unwrap();
+    fake_agy(&mut app, dir.path(), "cat quota.json");
+    std::fs::write(dir.path().join("quota.json"), include_bytes!("../../../tests/fixtures/agy-usage.json")).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.tx = Some(tx);
+
+    // Turns recorded on Claude Code, OpenAI, or before `turns.provider` existed
+    // must not be counted as Antigravity tokens after switching @alex to Antigravity.
+    app.hub
+        .write(|s| {
+            s.add_turn("alex", 1.2, 0.0, 40_000, [4, 200_000, 190_000, 8_000], None, None)?;
+            s.add_turn("alex", 2.5, 0.0, 80_000, [2, 80_000, 75_000, 3_000], Some(false), Kind::Claude.provider())?;
+            s.add_turn("alex", 2.5, 0.0, 30_000, [1, 40_000, 35_000, 1_500], None, Kind::OpenAi.provider())
+        })
+        .unwrap();
+    for a in &mut app.agents {
+        a.harness = Kind::Antigravity;
+        (a.context, a.window) = (12_000, 1_000_000);
+    }
+
+    app.submit("/spend");
+    app.handle(rx.recv_timeout(Duration::from_secs(5)).unwrap());
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let empty_term = super::super::buffer_text(term.backend().buffer(), false);
+    let empty_tern = serde_json::Value::Array(app.spend().into_iter().map(|n| n.to_json()).collect()).to_string();
+    for view in [&empty_term, &empty_tern] {
+        assert!(!view.contains("recorded member tokens"), "fabricated empty tokens: {view}");
+    }
+
+    // End-to-end Antigravity turn on @alex records only Antigravity tokens; @idle stays omitted.
+    app.panel = None;
+    app.agent_event(0, AgentEvent::Used([0, 12_000, 7_000, 900]));
+    app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 1_000_000, error: String::new() });
+    app.submit("/spend");
+    app.handle(rx.recv_timeout(Duration::from_secs(5)).unwrap());
+    term.draw(|f| app.draw(f)).unwrap();
+    let text = super::super::buffer_text(term.backend().buffer(), false);
+    let tern = serde_json::Value::Array(app.spend().into_iter().map(|n| n.to_json()).collect()).to_string();
+    for view in [&text, &tern] {
+        assert!(view.contains("12K in, 7K cached, 900 out · recorded member tokens"), "{view}");
+        assert_eq!(view.matches("recorded member tokens").count(), 1, "expected only @alex to have a token row: {view}");
+    }
+}
+
+#[test]
+fn task_usage_metrics_record_antigravity_tokens_without_requests() {
+    use crate::harness::Kind;
+    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::hub::{About, Posted, SYSTEM};
+
+    let mut app = App::offline(&["alex", "claude"]);
+    app.agents[0].harness = Kind::Antigravity;
+
+    let metrics_of = |app: &App, task: i64| -> String {
+        app.hub.read(|s| {
+            let mut out = String::new();
+            s.query(
+                &format!(
+                    "SELECT name, CAST(value AS INTEGER) AS v, COALESCE(note, '-') AS note \
+                     FROM metrics WHERE task = {task} AND author = 'collab' AND name <> 'cost' ORDER BY id"
+                ),
+                4096,
+                &mut out,
+            )
+            .unwrap();
+            out
+        })
+    };
+
+    // Direct helper cases: all-zero writes nothing; unknown request count with tokens omits `requests`.
+    super::super::render::used(&app.hub, 1, [0, 0, 0, 0]).unwrap();
+    assert_eq!(metrics_of(&app, 1), "name | v | note");
+
+    // End-to-end delivery for an Antigravity task: claim -> turn with 0 requests & non-zero tokens -> done.
+    let mut body = String::new();
+    let id = app.hub.add_task("Antigravity metrics", "sam", None, &[], i64::MAX, &mut body).unwrap().unwrap();
+    let mut title = String::new();
+    app.hub.write(|s| s.claim(id, "alex", &mut title)).unwrap();
+    app.posted(Posted {
+        id: 10,
+        author: SYSTEM.into(),
+        kind: "claim".into(),
+        body: format!("@alex claimed task {id}: Antigravity metrics"),
+        mentions: Vec::new(),
+        about: About::of("alex", Some(id), None),
+    });
+    app.agents[0].status = crate::runtime::agents::Status::Working;
+    app.agent_event(0, AgentEvent::Used([0, 12_000, 7_000, 900]));
+    app.hub.write(|s| s.done(id, "alex", Some("done"), None, &mut title)).unwrap();
+    app.posted(Posted {
+        id: 11,
+        author: SYSTEM.into(),
+        kind: "done".into(),
+        body: format!("@alex finished task {id}: done"),
+        mentions: Vec::new(),
+        about: About::of("alex", Some(id), None),
+    });
+    app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 1_000_000, error: String::new() });
+
+    assert_eq!(
+        metrics_of(&app, id),
+        "name | v | note\n\
+         tokens_input | 12000 | cache reads and writes in it\n\
+         tokens_cached | 7000 | -\n\
+         tokens_output | 900 | -"
+    );
+
+    // Claude/OpenAI tasks with known request count still write `requests` first.
+    super::super::render::used(&app.hub, 3, [4, 12_000, 7_000, 900]).unwrap();
+    assert_eq!(
+        metrics_of(&app, 3),
+        "name | v | note\n\
+         requests | 4 | -\n\
+         tokens_input | 12000 | cache reads and writes in it\n\
+         tokens_cached | 7000 | -\n\
+         tokens_output | 900 | -"
+    );
+
+    // Board and Spend metric readers render tasks without `requests` cleanly.
+    let mut board = String::new();
+    app.hub.board(&mut board).unwrap();
+    let phases = app.board_phases(&board).unwrap().to_string();
+    assert!(
+        phases.contains("tokens_input 12000") && !phases.contains(&format!("{id} · Antigravity metrics\",\"status\":\"done\",\"note\":\"@alex · requests")),
+        "{phases}"
+    );
+    drop(app.spend());
+}
+
 /// What Tern's Spend sheet costs a frame for a group of plan and API
 /// members with the key's limits.
 /// `cargo test --release --lib mixed_spend_frame -- --ignored --nocapture`
@@ -4963,7 +5100,7 @@ fn antigravity_spend_frame() {
     a.harness = crate::harness::Kind::Antigravity;
     a.model = Some("google/gemini-fixture".into());
     (a.context, a.window) = (12_000, 1_000_000);
-    app.hub.write(|s| s.add_turn("gemini", 0.0, 0.0, 0, [0, 12_000, 7_000, 900], None)).unwrap();
+    app.hub.write(|s| s.add_turn("gemini", 0.0, 0.0, 0, [0, 12_000, 7_000, 900], None, crate::harness::Kind::Antigravity.provider())).unwrap();
     let dir = tempfile::tempdir().unwrap();
     fake_agy(&mut app, dir.path(), "cat quota.json");
     std::fs::write(

@@ -141,13 +141,17 @@ pub(super) fn actor(p: &Posted) -> Option<&str> {
 }
 
 /// Keeps what a task's requests used, one metric each, the same for every
-/// harness; none when it made no request.
+/// harness; `requests` is omitted when the count is unknown (0) while tokens
+/// are present, and nothing is written when all counts are 0.
 pub(super) fn used(hub: &Hub, task: i64, [n, input, cached, output]: [u64; 4]) -> stoolap::Result<()> {
-    if n == 0 {
+    if n == 0 && input == 0 && cached == 0 && output == 0 {
         return Ok(());
     }
+    if n > 0 {
+        hub.add_metric(task, SYSTEM, "requests", n as f64, None, None, None)?;
+    }
     let input = (input, Some("cache reads and writes in it"));
-    for (name, (v, note)) in [("requests", (n, None)), ("tokens_input", input), ("tokens_cached", (cached, None)), ("tokens_output", (output, None))] {
+    for (name, (v, note)) in [("tokens_input", input), ("tokens_cached", (cached, None)), ("tokens_output", (output, None))] {
         hub.add_metric(task, SYSTEM, name, v as f64, None, None, note)?;
     }
     Ok(())

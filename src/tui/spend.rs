@@ -42,12 +42,12 @@ pub(super) struct AntigravityUsage {
 }
 
 fn recorded_tokens(hub: &Hub, names: Vec<String>, stop: &AtomicBool) -> Vec<(String, [u64; 4])> {
+    let Some(provider) = harness::Kind::Antigravity.provider() else { return Vec::new() };
     let deadline = Instant::now() + Duration::from_millis(500);
-    let now = chrono::Utc::now();
     let mut usage = Vec::new();
     for name in names {
         while !stop.load(Ordering::Acquire) && Instant::now() < deadline {
-            if let Some(tokens) = hub.try_read(|s| s.turns_between(&name, chrono::DateTime::UNIX_EPOCH, now)) {
+            if let Some(tokens) = hub.try_read(|s| s.provider_tokens(&name, provider)) {
                 if let Ok(tokens) = tokens {
                     usage.push((name, tokens));
                 }

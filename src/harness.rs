@@ -120,6 +120,16 @@ impl Kind {
         }
     }
 
+    /// The platform identifier stored on a turn; None for the retired wrapper.
+    pub const fn provider(self) -> Option<&'static str> {
+        match self {
+            Self::Claude => Some("claude"),
+            Self::Wrapper => None,
+            Self::OpenAi => Some("openai"),
+            Self::Antigravity => Some("antigravity"),
+        }
+    }
+
     /// What runs `model`, by its company: "openai/…" (or its old alias)
     /// collab, "codex/…" the wrapper, which starts not; any
     /// other, "anthropic/…" or a bare "opus", Claude Code.

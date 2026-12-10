@@ -657,10 +657,10 @@ impl App {
     /// `api`: whether a Claude member's turn paid the API (turn_paid_api).
     pub(super) fn keep_turn(&mut self, i: usize, api: Option<bool>) {
         let a = &mut self.agents[i];
-        let (spent, base, context, used) = (a.cost(), a.base(), a.context, std::mem::take(&mut a.used));
+        let (spent, base, context, used, provider) = (a.cost(), a.base(), a.context, std::mem::take(&mut a.used), a.harness.provider());
         let name = &a.name;
         let paid_api = api == Some(true);
-        match self.hub.write(|s| s.add_turn(name, spent, base, context, used, api)) {
+        match self.hub.write(|s| s.add_turn(name, spent, base, context, used, api, provider)) {
             Ok((turn, api)) => {
                 if paid_api {
                     self.close_screen.claude_api += turn;

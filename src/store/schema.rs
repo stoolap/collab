@@ -125,6 +125,12 @@ pub fn init_schema(db: &Database) -> Result<()> {
         // what a Claude member spent on the API in all, as its turn ended;
         // NULL for another member and a turn from before
         "ALTER TABLE turns ADD COLUMN api FLOAT",
+        // which platform ran the turn; NULL for turns recorded before this column
+        "ALTER TABLE turns ADD COLUMN provider TEXT",
+        // cumulative tokens recorded on Antigravity turns for Spend; NULL when none
+        "ALTER TABLE agents ADD COLUMN antigravity_input INTEGER",
+        "ALTER TABLE agents ADD COLUMN antigravity_cached INTEGER",
+        "ALTER TABLE agents ADD COLUMN antigravity_output INTEGER",
     ] {
         match db.execute(sql, ()) {
             Ok(_) | Err(stoolap::Error::DuplicateColumn) => {}

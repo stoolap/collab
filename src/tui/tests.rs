@@ -1696,7 +1696,7 @@ fn a_claude_member_s_api_dollars_are_kept_apart_across_a_restart() {
     app.agents[0].harness = harness::Kind::Claude;
     assert_eq!(app.hub.write(|s| s.turn_api("alice")).unwrap(), 1.5);
     // a turn from before the column has NULL, which counts 0
-    app.hub.write(|s| s.add_turn("bob", 9.0, 0.0, 0, [0; 4], None)).unwrap();
+    app.hub.write(|s| s.add_turn("bob", 9.0, 0.0, 0, [0; 4], None, None)).unwrap();
     assert_eq!(app.hub.write(|s| s.turn_api("bob")).unwrap(), 0.0);
     // all of it on the API: the API's alone
     let mut all = Agent::new("carol", app.paths.root.clone(), None, None);
@@ -8458,7 +8458,7 @@ fn an_openai_member_s_card_has_its_context_share_and_requests_and_keeps_them_pas
     // a restart in the turn, before its end, with an older session's turn
     // kept by the same name: the card as it was, before the member starts;
     // a side question and a failed request leave the context as it was
-    app.hub.write(|s| s.add_turn("test", 0.0, 0.0, 20_000, [1, 20_000, 0, 10], None)).unwrap();
+    app.hub.write(|s| s.add_turn("test", 0.0, 0.0, 20_000, [1, 20_000, 0, 10], None, None)).unwrap();
     app.hub.write(sent("btw", 250_000, 900, None));
     app.hub.write(sent("turn", 260_000, 0, Some("stopped")));
     let restarted_on = |app: &App, model: &str, route| {

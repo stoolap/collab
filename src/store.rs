@@ -314,6 +314,8 @@ pub struct Session {
     metric_runs: Statement,
     metric_all: Statement,
     turn_add: Statement,
+    antigravity_tokens_add: Statement,
+    antigravity_tokens_of: Statement,
     turns_of: Statement,
     turns_between: Statement,
     turns_from: Statement,
@@ -625,7 +627,16 @@ impl Session {
                  ORDER BY task, name, id",
             )?,
             turn_add: db.prepare(
-                "INSERT INTO turns (name, cost, base, context, requests, input, cached, output, api) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                "INSERT INTO turns (name, cost, base, context, requests, input, cached, output, api, provider) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+            )?,
+            antigravity_tokens_add: db.prepare(
+                "INSERT INTO agents (name, antigravity_input, antigravity_cached, antigravity_output) VALUES ($1, $2, $3, $4) \
+                 ON CONFLICT (name) DO UPDATE SET antigravity_input = COALESCE(antigravity_input, 0) + $2, \
+                 antigravity_cached = COALESCE(antigravity_cached, 0) + $3, \
+                 antigravity_output = COALESCE(antigravity_output, 0) + $4",
+            )?,
+            antigravity_tokens_of: db.prepare(
+                "SELECT antigravity_input, antigravity_cached, antigravity_output FROM agents WHERE name = $1",
             )?,
             turns_between: db.prepare("SELECT SUM(requests), SUM(input), SUM(cached), SUM(output) FROM turns WHERE name = $1 AND at > $2 AND at <= $3")?,
             // a member's turn ends from the last at or before a time on
@@ -1051,7 +1062,17 @@ impl Session {
     /// cost that fell. With `api`, a Claude member's: whether
     /// the turn paid the API, which adds its spend to the member's API
     /// spend in all, returned with it; none keeps none.
-    pub fn add_turn(&self, name: &str, cost: f64, base: f64, context: u64, used: [u64; 4], api: Option<bool>) -> Result<(f64, Option<f64>)> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_turn(
+        &self,
+        name: &str,
+        cost: f64,
+        base: f64,
+        context: u64,
+        used: [u64; 4],
+        api: Option<bool>,
+        provider: Option<&str>,
+    ) -> Result<(f64, Option<f64>)> {
         let before = self.turns(name, 1)?.first().map_or(cost, |t| t.0);
         let turn = if cost < before { 0.0 } else { cost - before };
         let api = match api {
@@ -1059,8 +1080,31 @@ impl Session {
             None => None,
         };
         let [n, input, cached, output] = used.map(|v| i64::try_from(v).unwrap_or(i64::MAX));
-        let api_value = api.map_or_else(Value::null_unknown, Value::Float);
-        self.turn_add.execute((name, cost, base, context as i64, n, input, cached, output, api_value))?;
+        let row = [
+            Value::text(name),
+            Value::Float(cost),
+            Value::Float(base),
+            Value::Integer(context as i64),
+            Value::Integer(n),
+            Value::Integer(input),
+            Value::Integer(cached),
+            Value::Integer(output),
+            api.map_or_else(Value::null_unknown, Value::Float),
+            provider.map_or_else(Value::null_unknown, Value::text),
+        ];
+        if provider == crate::harness::Kind::Antigravity.provider() && (input > 0 || cached > 0 || output > 0) {
+            self.db.execute("BEGIN", ())?;
+            let kept = self.turn_add.execute(row).and_then(|_| self.antigravity_tokens_add.execute((name, input, cached, output)));
+            match kept {
+                Ok(_) => self.db.execute("COMMIT", ())?,
+                Err(e) => {
+                    let _ = self.db.execute("ROLLBACK", ());
+                    return Err(e);
+                }
+            };
+        } else {
+            self.turn_add.execute(row)?;
+        }
         Ok((turn, api))
     }
 
@@ -1130,6 +1174,23 @@ impl Session {
     /// requests_between counts an OpenAI member's requests.
     pub fn turns_between(&self, name: &str, from: At, to: At) -> Result<[u64; 4]> {
         sums(self.turns_between.query((name, from, to))?)
+    }
+
+    /// Cumulative tokens recorded on `agents` for member `name` on `provider`
+    /// (`[0, input, cached, output]`); `[0; 4]` when none are recorded.
+    pub fn provider_tokens(&self, name: &str, provider: &str) -> Result<[u64; 4]> {
+        if Some(provider) != crate::harness::Kind::Antigravity.provider() {
+            return Ok([0; 4]);
+        }
+        let mut rows = self.antigravity_tokens_of.query((name,))?;
+        let mut out = [0; 4];
+        if rows.advance() {
+            let r = rows.current_row();
+            for (i, slot) in out[1..].iter_mut().enumerate() {
+                *slot = u64::try_from(int(r, i)).unwrap_or(0);
+            }
+        }
+        rows.error().map_or(Ok(out), Err)
     }
 
     /// What member `name` had spent in the sessions it left, as its last
