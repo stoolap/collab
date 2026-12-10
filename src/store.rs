@@ -35,9 +35,11 @@ pub(crate) mod openai_migration;
 mod openai_plans;
 pub mod openai_retention;
 mod query;
+mod report;
 mod schema;
 mod tasks;
 pub(crate) use openai_migration::backup::BACKUP;
+pub use report::{ReportBatch, ReportTask};
 #[cfg(test)]
 use schema::SCHEMA;
 pub use schema::{MESSAGES_WARN, init_schema, table_rows};
@@ -501,7 +503,8 @@ impl Session {
             // with no commit, no done commit either, in the same step as
             // its review opens: an approval never reads one half
             done: db.prepare(
-                "UPDATE tasks SET status = $4, note = $1, reviewer = $5, no_commit = $6, done_at = CASE WHEN $6 THEN NULL ELSE done_at END \
+                "UPDATE tasks SET status = $4, note = $1, reviewer = $5, no_commit = $6, done_at = CASE WHEN $6 THEN NULL ELSE done_at END, \
+                 report_seq = CASE WHEN $4 = 'done' AND status <> 'done' THEN (SELECT COALESCE(MAX(report_seq), 0) + 1 FROM tasks) ELSE report_seq END \
                  WHERE id = $2 AND owner = $3 AND (status = 'claimed' OR status = 'done' OR status = 'review')",
             )?,
             parts: db.prepare(
@@ -528,18 +531,22 @@ impl Session {
             )?,
             held: db.prepare("SELECT id, status, owner, reviewer, title, no_commit FROM tasks WHERE status = 'claimed' OR status = 'review' ORDER BY id")?,
             // approved: done; returned: back to its owner
-            review: db.prepare("UPDATE tasks SET status = $1, note = $2 WHERE id = $3 AND status = 'review'")?,
+            review: db.prepare(
+                "UPDATE tasks SET status = $1, note = $2, \
+                 report_seq = CASE WHEN $1 = 'done' THEN (SELECT COALESCE(MAX(report_seq), 0) + 1 FROM tasks) ELSE report_seq END \
+                 WHERE id = $3 AND status = 'review'",
+            )?,
             reviews_of: db.prepare("SELECT id, owner, done_at FROM tasks WHERE reviewer = $1 AND status = 'review' ORDER BY id")?,
             set_reviewer: db.prepare("UPDATE tasks SET reviewer = $1 WHERE id = $2 AND status = 'review'")?,
             // its owner drops a claimed task, its author an open one; a
             // scheduled one, its author or the member it is held for
             drop_task: db.prepare(
-                "UPDATE tasks SET status = 'dropped', note = $1 WHERE id = $2 \
+                "UPDATE tasks SET status = 'dropped', note = $1, report_seq = (SELECT COALESCE(MAX(report_seq), 0) + 1 FROM tasks) WHERE id = $2 \
                  AND ((status = 'claimed' AND owner = $3) OR (status = 'open' AND author = $3) \
                  OR (status = 'scheduled' AND (author = $3 OR owner = $3)))",
             )?,
             drop_unfinished: db.prepare(
-                "UPDATE tasks SET status = 'dropped', note = $1 \
+                "UPDATE tasks SET status = 'dropped', note = $1, report_seq = (SELECT COALESCE(MAX(report_seq), 0) + 1 FROM tasks) \
                  WHERE status = 'open' OR status = 'claimed' OR status = 'scheduled' RETURNING id",
             )?,
             hand_off: db.prepare(

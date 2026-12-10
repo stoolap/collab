@@ -23,6 +23,7 @@ pub(super) const SCHEMA: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, title TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', owner TEXT, author TEXT NOT NULL, note TEXT)",
     "CREATE INDEX IF NOT EXISTS tasks_status ON tasks (status)",
     "CREATE INDEX IF NOT EXISTS tasks_owner ON tasks (owner)",
+    "CREATE TABLE IF NOT EXISTS report_state (id INTEGER PRIMARY KEY, through INTEGER NOT NULL)",
     // the Claude Code session a member collab runs goes on with, and the
     // outside session it was forked from, if any
     "CREATE TABLE IF NOT EXISTS sessions (id INTEGER PRIMARY KEY AUTO_INCREMENT, name TEXT NOT NULL UNIQUE, session TEXT NOT NULL, origin TEXT)",
@@ -91,6 +92,7 @@ pub fn init_schema(db: &Database) -> Result<()> {
         "ALTER TABLE tasks ADD COLUMN reviewer TEXT",
         "ALTER TABLE tasks ADD COLUMN parent INTEGER",
         "ALTER TABLE tasks ADD COLUMN done_at TEXT",
+        "ALTER TABLE tasks ADD COLUMN report_seq INTEGER",
         "ALTER TABLE agents ADD COLUMN approved TEXT",
         // a task's acceptance criteria, one per line
         "ALTER TABLE tasks ADD COLUMN accept TEXT",
@@ -129,6 +131,7 @@ pub fn init_schema(db: &Database) -> Result<()> {
             Err(e) => return Err(e),
         }
     }
+    db.execute("CREATE INDEX IF NOT EXISTS tasks_report_seq ON tasks (report_seq)", ())?;
     // what a member spent in the sessions it left, as its turn ended; as it
     // is added, the spend kept before it is corrected
     match db.execute("ALTER TABLE turns ADD COLUMN base FLOAT", ()) {
