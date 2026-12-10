@@ -4932,18 +4932,36 @@ fn mixed_spend_frame() {
     println!("spend: {allocs} allocations, {bytes} bytes, {took:?} per frame");
 }
 
-/// Spend frame with a member whose provider reports tokens without a request count.
+/// Spend frame with an existing provider limit and two Antigravity weekly quota rows.
+#[cfg(unix)]
 #[test]
 #[ignore]
 fn antigravity_spend_frame() {
     use std::sync::atomic::Ordering::Relaxed;
 
     let mut app = App::offline(&["alice", "gemini"]);
+    app.agents[0].init = Some(crate::runtime::agents::Init { key_source: "none".into(), ..Default::default() });
+    app.agents[0].login = crate::store::Paid::Plan;
+    app.limits = vec![crate::runtime::agents::Limit { name: "five_hour".into(), used: 0.42, resets: 1_893_574_800, status: String::new() }];
     let a = &mut app.agents[1];
     a.harness = crate::harness::Kind::Antigravity;
     a.model = Some("google/gemini-fixture".into());
+    (a.context, a.window) = (12_000, 1_000_000);
+    app.hub.write(|s| s.add_turn("gemini", 0.0, 0.0, 0, [0, 12_000, 7_000, 900], None)).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    fake_agy(&mut app, dir.path(), "cat quota.json");
+    std::fs::write(
+        dir.path().join("quota.json"),
+        r#"{"command":{"name":"usage","data":{"groups":[
+            {"name":"Gemini Models","buckets":[{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.8018183708190918,"reset_time":"2030-01-02T09:00:00Z"}]},
+            {"name":"Other Models","buckets":[{"id":"other-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.2}]}
+        ]}}}"#,
+    )
+    .unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.tx = Some(tx);
     app.submit("/spend");
-    app.agents[1].tokens = [0, 12_000, 7_000, 900];
+    app.handle(rx.recv_timeout(Duration::from_secs(5)).unwrap());
     app.spend_detail = Some(1);
     let n: u32 = std::env::var("FRAMES").ok().and_then(|n| n.parse().ok()).unwrap_or(10_000);
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();

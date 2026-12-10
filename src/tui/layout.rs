@@ -403,7 +403,7 @@ impl App {
                                     }
                                 }
                                 // the account's limits as the last call or query left them
-                                SpendLine::Limit { label, used, resets, .. } => {
+                                SpendLine::Limit { window, used, resets, .. } => {
                                     let color = if used >= 0.9 {
                                         Color::Red
                                     } else if used >= 0.75 {
@@ -412,7 +412,7 @@ impl App {
                                         Color::Cyan
                                     };
                                     let mut row = vec![
-                                        Span::raw(format!("{label}  ")),
+                                        Span::raw(format!("{window} limit  ")),
                                         Span::styled(meter(used, 20), Style::default().fg(color)),
                                         Span::raw(format!(" {:.0}%", used * 100.0)),
                                     ];

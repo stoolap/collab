@@ -30,7 +30,7 @@ enum Quota {
 
 struct QuotaLimit {
     key: String,
-    label: String,
+    window: String,
     used: f64,
     resets: Option<i64>,
 }
@@ -100,7 +100,7 @@ fn quota_limits(quota: Vec<WeeklyQuota>) -> Vec<QuotaLimit> {
         .enumerate()
         .map(|(i, q)| QuotaLimit {
             key: format!("quota-{i}"),
-            label: format!("{} · 7-day limit", q.group),
+            window: format!("{} · 7-day", q.group),
             used: (1.0 - q.remaining).clamp(0.0, 1.0),
             resets: q.reset.map(|at| at.timestamp()),
         })
@@ -358,16 +358,16 @@ pub(super) fn limit_name(name: &str) -> String {
     format!("{company} {window}")
 }
 
-pub(super) fn limit_window(name: &str) -> (&'static str, String) {
+pub(super) fn limit_window(name: &str) -> (&'static str, Cow<'static, str>) {
     let (company, name) = match name.strip_prefix(CODEX_LIMIT).or_else(|| openai_window(name)) {
         Some(n) => ("OpenAI", n),
         None => ("Claude", name),
     };
     let window = match name {
-        "five_hour" => "5-hour".into(),
-        "seven_day" => "7-day".into(),
-        "seven_day_overage_included" => "7-day included overage".into(),
-        _ => name.replace('_', " "),
+        "five_hour" => Cow::Borrowed("5-hour"),
+        "seven_day" => Cow::Borrowed("7-day"),
+        "seven_day_overage_included" => Cow::Borrowed("7-day included overage"),
+        _ => Cow::Owned(name.replace('_', " ")),
     };
     (company, window)
 }
@@ -435,7 +435,7 @@ pub(super) enum SpendLine<'a> {
     /// Its tern key, its words, dim, and a warning's colour.
     Text { key: &'static str, text: String, dim: bool, warn: bool },
     /// A usage limit's bar.
-    Limit { key: &'a str, label: Cow<'a, str>, used: f64, resets: Option<i64> },
+    Limit { key: &'a str, window: Cow<'a, str>, used: f64, resets: Option<i64> },
 }
 
 impl App {
@@ -584,7 +584,7 @@ impl App {
         let limits = |company: &'static str| {
             shown_limits(&self.limits).filter(move |l| limit_window(&l.name).0 == company).map(|l| SpendLine::Limit {
                 key: &l.name,
-                label: Cow::Owned(format!("{} limit", limit_window(&l.name).1)),
+                window: limit_window(&l.name).1,
                 used: l.used,
                 resets: Some(l.resets),
             })
@@ -624,7 +624,7 @@ impl App {
             let status = |words: &str| vec![text("quota-status", words.into(), true)];
             match &self.spend.quota {
                 Quota::Ready(rows) => {
-                    rows.iter().map(|q| SpendLine::Limit { key: &q.key, label: Cow::Borrowed(&q.label), used: q.used, resets: q.resets }).collect()
+                    rows.iter().map(|q| SpendLine::Limit { key: &q.key, window: Cow::Borrowed(&q.window), used: q.used, resets: q.resets }).collect()
                 }
                 Quota::Idle => status("Weekly quota unavailable"),
                 Quota::Loading(_) => status("Reading weekly quota…"),
