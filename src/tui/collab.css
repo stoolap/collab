@@ -74,7 +74,10 @@
 .sf-col[data-role='omp.fleet.receipt'] > [data-role='omp.fleet.receipt.head'] > [data-role='omp.fleet.receipt.meta'] { font-family: inherit; }
 :where(*) { overflow-wrap: break-word; }
 [data-role='omp.queue.item'] > .sf-text[data-role='omp.queue.count'] { flex: none; position: relative; top: 3px; }
+.sf-trace[data-role='collab.thoughts'] .sf-trace-row .sf-trace-title,
+.sf-trace[data-role='collab.thoughts'] .sf-md .md { font-size: 12px; font-weight: 400; color: var(--t3); }
 .sf-trace[data-role='collab.thoughts'] .sf-trace-row .sf-trace-title { font-style: italic; }
+.sf-trace[data-role='collab.thoughts'] .sf-md .md :is(strong, b, h1, h2, h3, h4, h5, h6) { font-size: inherit; font-weight: inherit; color: inherit; }
 .sf-trace + .sf-trace { margin-top: -12px; }
 .sf-trace-line > .sf-trace-row { position: relative; }
 .sf-trace-line > .sf-trace-row > .sf-chev { position: absolute; right: 0; top: 50%; margin-top: -8px; }

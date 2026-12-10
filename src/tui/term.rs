@@ -630,8 +630,7 @@ impl App {
             let e = &self.entries[i];
             let head_style = if Some(i) == selected { Style::default().add_modifier(Modifier::REVERSED) } else { dim };
             let mut l = if lines.is_empty() {
-                let who = Style::default().fg(super::name_color(&e.who)).add_modifier(Modifier::BOLD);
-                vec![Span::styled(format!("{} ", e.at), head_style), Span::styled(format!("{:<who_w$}", e.who), who), Span::styled(" ∴ ", dim)]
+                vec![Span::styled(format!("{} ", e.at), head_style), Span::styled(format!("{:<who_w$}", e.who), dim), Span::styled(" ∴ ", dim)]
             } else {
                 vec![Span::styled(" ".repeat(6 + who_w), head_style), Span::styled(" ∴ ", dim)]
             };
@@ -639,12 +638,14 @@ impl App {
             let open = self.opened.contains(&i);
             buttons.push((lines.len(), 0, u16::MAX, Msg::Unfold(i, !open)));
             if open {
-                let body: Vec<_> = super::md::render(text, body_w, quiet).into_iter().collect();
-                for (n, md) in body.into_iter().enumerate() {
+                for (n, md) in super::md::render(text, body_w, quiet).into_iter().enumerate() {
                     if n > 0 {
                         l = vec![Span::raw(" ".repeat(6 + who_w)), Span::styled(" ┊ ", dim)];
                     }
-                    l.extend(md);
+                    l.extend(md.into_iter().map(|mut span| {
+                        span.style = span.style.fg(Color::DarkGray).remove_modifier(Modifier::BOLD);
+                        span
+                    }));
                     lines.push(Line::from(std::mem::take(&mut l)));
                 }
             } else {

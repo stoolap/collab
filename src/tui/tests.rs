@@ -1078,6 +1078,28 @@ fn terns_special_rows_are_drawn_as_its_cards_with_their_buttons() {
 }
 
 #[test]
+fn thought_lines_keep_names_and_markdown_muted_without_bold() {
+    use ratatui::style::{Color, Modifier};
+
+    let mut app = app();
+    let i = app.entry("alice", Some(0), Kind::Thinking, "A thought\n\n**A heading**\nBody with `code`.".into(), String::new());
+    for open in [false, true] {
+        if open {
+            app.opened.push(i);
+        }
+        let (lines, _) = app.thought_lines(&[i], None, 5, 80);
+        let spans: Vec<_> = lines.iter().flat_map(|line| &line.spans).filter(|span| !span.content.trim().is_empty()).collect();
+        assert!(spans.iter().any(|span| span.content == "alice"));
+        assert!(spans.iter().any(|span| span.content == "A heading"));
+        assert_eq!(spans.iter().any(|span| span.content.trim() == "code"), open);
+        for span in spans {
+            assert_eq!(span.style.fg, Some(Color::DarkGray), "{span:?}");
+            assert!(!span.style.add_modifier.contains(Modifier::BOLD), "{span:?}");
+        }
+    }
+}
+
+#[test]
 fn a_member_s_text_grows_as_it_is_written_and_comes_once() {
     let mut app = app();
     let delta = |app: &mut App, d: &str| app.agent_event(0, AgentEvent::Delta(d.into()));
