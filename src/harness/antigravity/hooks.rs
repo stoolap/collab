@@ -12,12 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+use std::borrow::Cow;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use super::tools::{self, Policy};
 use crate::harness::acp::Permission;
 use crate::rules::{self, Verdict};
 
@@ -130,18 +132,26 @@ fn checked<'a>(data: &Path, member: &str, cwd: &Path, call: &'a Value) -> Result
     let mut collab = false;
     let mut command = None;
     let mut workdir = None;
-    let (tool, input) = match name {
-        "read_file" => ("Read".into(), json!({"file_path":text(args, "Path").ok_or(MISSING)?})),
-        "write_file" | "edit_file" => {
-            path = Some(text(args, "Path").ok_or(MISSING)?);
-            let mut input = args.clone();
-            input["file_path"] = json!(path);
-            ((if name == "write_file" { "Write" } else { "Edit" }).into(), input)
+    let Some(policy) = tools::policy(name) else { return Ok(Decision::Unknown { name, args }) };
+    let mut normalized;
+    let (tool, input): (Cow<'_, str>, &Value) = match policy {
+        Policy::Read => {
+            normalized = json!({"file_path":text(args, "Path").ok_or(MISSING)?});
+            ("Read".into(), &normalized)
         }
-        "run_command" => {
+        Policy::Change(tool) => {
+            path = Some(text(args, "Path").ok_or(MISSING)?);
+            normalized = args.clone();
+            normalized["file_path"] = json!(path);
+            (tool.into(), &normalized)
+        }
+        Policy::Command => {
+            if args.get("IsDaemon").is_some_and(|value| value.as_bool() != Some(false)) {
+                return Err("collab cannot stop Antigravity daemon commands. Run the command without IsDaemon.");
+            }
             let cmd = text(args, "CommandLine").ok_or(MISSING)?;
             command = Some(cmd);
-            let input = match args.get("Cwd") {
+            normalized = match args.get("Cwd") {
                 None => json!({"command":cmd}),
                 Some(_) => {
                     let at = text(args, "Cwd").ok_or(MISSING)?;
@@ -149,9 +159,9 @@ fn checked<'a>(data: &Path, member: &str, cwd: &Path, call: &'a Value) -> Result
                     json!({"command":cmd, "workdir":at})
                 }
             };
-            ("Bash".into(), input)
+            ("Bash".into(), &normalized)
         }
-        "call_mcp_tool" => {
+        Policy::McpTool => {
             let server = text(args, "ServerName").ok_or(MISSING)?;
             let tool = text(args, "ToolName").ok_or(MISSING)?;
             let input = args.get("Arguments").filter(|a| a.is_object()).ok_or(MISSING)?;
@@ -159,17 +169,41 @@ fn checked<'a>(data: &Path, member: &str, cwd: &Path, call: &'a Value) -> Result
             if collab && tool == "move_lines" {
                 return Err("Antigravity cannot grant a single Move Lines call");
             }
-            crate::harness::mcp(server, tool, input.clone())
+            let (tool, input) = crate::harness::mcp(server, tool, input.clone());
+            normalized = input;
+            (tool.into(), &normalized)
         }
-        "view_file" | "list_directory" | "grep_search" | "find_by_name" | "glob_search" | "read_url_content" => (name.into(), args.clone()),
-        "invoke_subagent" | "run_workflow" | "swarm" => return Err("Antigravity subagents and workflows are disabled in collab"),
-        _ => return Ok(Decision::Unknown { name, args }),
+        Policy::McpResource { read } => {
+            collab = text(args, "ServerName").ok_or(MISSING)? == "collab";
+            if read {
+                text(args, "Uri").ok_or(MISSING)?;
+            }
+            (name.into(), args)
+        }
+        Policy::Steps => {
+            args["steps"].as_array().ok_or(MISSING)?;
+            (name.into(), args)
+        }
+        Policy::Search => {
+            text(args, "query").ok_or(MISSING)?;
+            ("WebSearch".into(), args)
+        }
+        Policy::Legacy => (name.into(), args),
+        Policy::Deny(reason) => return Err(reason),
     };
-    if matches!(name, "write_file" | "edit_file" | "run_command") && crate::platform::paths::planning_file(data, member).is_file() {
+    if matches!(policy, Policy::Change(_) | Policy::Command) && crate::platform::paths::planning_file(data, member).is_file() {
         return Err("Antigravity cannot write files or run commands in collab plan mode");
     }
     let at = workdir.as_deref().unwrap_or(cwd);
-    if let Some(rule) = rules::verdict_at(data, Some(member), &tool, &input, at, false, false) {
+    let rule = rules::verdict_at(data, Some(member), &tool, input, at, false, false);
+    // Search used its native name before it joined the common WebSearch rule.
+    // Keep explicit rules under that name when the common rule does not deny.
+    let rule = if matches!(policy, Policy::Search) && !matches!(rule, Some(Verdict::Deny(_))) {
+        rules::verdict_at(data, Some(member), name, args, at, false, false).or(rule)
+    } else {
+        rule
+    };
+    if let Some(rule) = rule {
         return Ok(match rule {
             Verdict::Deny(why) => Decision::Deny(why),
             Verdict::Ask(why) => Decision::Ask(why),
@@ -180,10 +214,10 @@ fn checked<'a>(data: &Path, member: &str, cwd: &Path, call: &'a Value) -> Result
     {
         return Err("Antigravity can edit only its own worktree");
     }
-    if name == "call_mcp_tool" && !collab {
+    if matches!(policy, Policy::McpTool | Policy::McpResource { .. }) && !collab {
         return Ok(Decision::Ask("Approve this external MCP call in collab".into()));
     }
-    Ok(Decision::Allow { allow_once: collab || name == "read_file", command, at_root: at == cwd })
+    Ok(Decision::Allow { allow_once: collab || matches!(policy, Policy::Read | Policy::Steps | Policy::Search), command, at_root: at == cwd })
 }
 
 pub(super) fn permission(data: &Path, member: &str, cwd: &Path, call: &Value) -> Permission {

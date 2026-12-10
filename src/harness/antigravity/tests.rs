@@ -92,6 +92,86 @@ fn antigravity_read_file_checks_the_group_rule_in_both_layers() {
 }
 
 #[test]
+fn recorded_antigravity_tools_have_a_policy_and_a_heading() {
+    use crate::runtime::agents::summary;
+    use acp::Permission;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path();
+    let cwd = data.join("worktrees/alice");
+    std::fs::create_dir_all(&cwd).unwrap();
+    // Field names and shapes from agy's PreToolUse and ACP frames, with fixture values.
+    let cases = [
+        ("read_file", json!({"Path":"src/lib.rs","StartLine":3,"EndLine":18}), "read_file src/lib.rs:3-18", "allow", "once"),
+        ("write_file", json!({"Path":"fixture.txt","Content":"body"}), "write_file fixture.txt", "allow", "ask"),
+        ("edit_file", json!({"Path":"fixture.txt","Target":"one","Replacement":"two"}), "edit_file fixture.txt", "allow", "ask"),
+        ("run_command", json!({"CommandLine":"git status","WaitMsBeforeAsync":1,"toolSummary":"fixture"}), "run_command git status", "allow", "group"),
+        ("manage_task", json!({"Action":"list"}), "manage_task list", "deny", "deny"),
+        ("call_mcp_tool", json!({"ServerName":"collab","ToolName":"read","Arguments":{}}), "read", "allow", "once"),
+        ("call_mcp_tool", json!({"ServerName":"fixture","ToolName":"board","Arguments":{}}), "call_mcp_tool fixture board", "force_ask", "rule"),
+        ("list_resources", json!({"ServerName":"collab"}), "list_resources collab", "allow", "once"),
+        ("list_resources", json!({"ServerName":"fixture"}), "list_resources fixture", "force_ask", "rule"),
+        ("read_resource", json!({"ServerName":"collab","Uri":"fixture://example"}), "read_resource collab fixture://example", "allow", "once"),
+        ("read_resource", json!({"ServerName":"fixture","Uri":"fixture://example"}), "read_resource fixture fixture://example", "force_ask", "rule"),
+        ("update_steps", json!({"steps":[{"title":"Fixture","status":"in_progress"}]}), "update_steps Fixture", "allow", "once"),
+        ("search_web", json!({"query":"fixture example"}), "search_web fixture example", "allow", "once"),
+        ("ask_question", json!({"questions":[{"question":"Fixture","options":["A","B"],"is_multi_select":false}]}), "ask_question", "deny", "deny"),
+        ("schedule", json!({"Prompt":"fixture","DurationSeconds":600}), "schedule", "deny", "deny"),
+        ("define_subagent", json!({"Name":"fixture","Description":"fixture","SystemPrompt":"fixture"}), "define_subagent fixture", "deny", "deny"),
+        ("invoke_subagent", json!({"TypeName":"fixture","Role":"writer","Prompt":"fixture"}), "invoke_subagent fixture", "deny", "deny"),
+        ("manage_subagents", json!({"Action":"list"}), "manage_subagents list", "deny", "deny"),
+        ("send_message", json!({"Recipient":"fixture","Message":"body"}), "send_message fixture", "deny", "deny"),
+        ("run_workflow", json!({"Description":"fixture","Script":"true"}), "run_workflow fixture", "deny", "deny"),
+        ("swarm", json!({"action":"status"}), "swarm status", "deny", "deny"),
+    ];
+    for (name, args, heading, hook, acp) in cases {
+        assert_eq!(summary(name, &args, &cwd), heading);
+        let call = rule_call(&cwd, name, args);
+        let actual = super::hook(data, "alice", &cwd, Path::new("unused"), "unused", &call.to_string());
+        assert_eq!(actual["decision"], hook, "{name}");
+        if hook == "deny" {
+            assert!(!actual["reason"].as_str().unwrap_or_default().is_empty(), "{name}");
+        }
+        let actual = match hooks::permission(data, "alice", &cwd, &call["toolCall"]) {
+            Permission::AllowOnce => "once",
+            Permission::Ask => "ask",
+            Permission::AskGroupCommands => "group",
+            Permission::AskRule(_) => "rule",
+            Permission::Deny => "deny",
+        };
+        assert_eq!(actual, acp, "{name}");
+    }
+}
+
+#[test]
+fn newly_automatic_tools_respect_explicit_denials_and_require_recorded_arguments() {
+    let tmp = tempfile::tempdir().unwrap();
+    let data = tmp.path();
+    let cwd = data.join("worktrees/alice");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::write(
+        data.join(crate::rules::FILE),
+        "WebSearch | common query | Do not send this query\nsearch_web | native query | Do not send this query\nupdate_steps | private title | Do not show this step\nread_resource | fixture://private | Do not open this resource\n",
+    )
+    .unwrap();
+    for (name, args) in [
+        ("search_web", json!({"query":"common query"})),
+        ("search_web", json!({"query":"native query"})),
+        ("search_web", json!({"query":42})),
+        ("update_steps", json!({"steps":[{"title":"private title","status":"pending"}]})),
+        ("update_steps", json!({"steps":"not a list"})),
+        ("list_resources", json!({})),
+        ("read_resource", json!({"ServerName":"collab","Uri":"fixture://private"})),
+        ("read_resource", json!({"ServerName":"collab"})),
+    ] {
+        let call = rule_call(&cwd, name, args);
+        let actual = super::hook(data, "alice", &cwd, Path::new("unused"), "unused", &call.to_string());
+        assert_eq!(actual["decision"], "deny", "{call}");
+        assert!(matches!(hooks::permission(data, "alice", &cwd, &call["toolCall"]), acp::Permission::Deny), "{call}");
+    }
+}
+
+#[test]
 fn antigravity_auto_reads_only_plain_commands_in_the_member_root() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path();
@@ -168,6 +248,11 @@ fn group_command_approval_leaves_both_rules_layers_in_place() {
     ));
     let command = call("run_command", json!({"CommandLine":"git status"}));
     assert!(matches!(permission(&command), acp::Permission::AllowOnce));
+    for value in [json!(true), json!("false")] {
+        let daemon = call("run_command", json!({"CommandLine":"pwd", "IsDaemon":value}));
+        assert_eq!(hook(&daemon)["decision"], "deny");
+        assert!(matches!(permission(&daemon), acp::Permission::Deny));
+    }
     let in_src = call("run_command", json!({"Cwd":"src", "CommandLine":"git status"}));
     assert!(matches!(permission(&in_src), acp::Permission::AllowOnce));
     std::fs::write(data.join(crate::rules::FILE), "Bash | git status | Do not use git status\n").unwrap();
@@ -338,6 +423,13 @@ fn antigravity_fake_agent() {
         ),
         (5, "run_command", json!({"Cwd":"../..", "CommandLine":"cp fixture.txt worktrees/bob/a.txt"}), "deny"),
         (6, "run_command", json!({"CommandLine":"git diff"}), if matches!(case.as_str(), "opt-in" | "kept-commands") { "allow" } else { "deny" }),
+        (7, "update_steps", json!({"steps":[{"title":"Fixture","status":"pending"}]}), "allow"),
+        (8, "run_command", json!({"CommandLine":"pwd", "IsDaemon":true}), "deny"),
+        (9, "read_resource", json!({"ServerName":"collab","Uri":"fixture://example"}), "allow"),
+        (10, "manage_subagents", json!({"Action":"list"}), "deny"),
+        (11, "search_web", json!({"query":"fixture example"}), "allow"),
+        (12, "search_web", json!({"query":"blocked query"}), "deny"),
+        (13, "read_resource", json!({"ServerName":"docs","Uri":"fixture://example"}), "deny"),
     ] {
         put(
             &mut w,
@@ -378,7 +470,11 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
     let dir = paths.data.join("worktrees/alice");
     std::fs::create_dir_all(&dir).unwrap();
     for case in ["new", "load", "accept-edits", "missing", "wrong", "refuse-load", "no-extension", "stop", "opt-in", "kept-commands", "revoked"] {
-        std::fs::write(paths.data.join(crate::rules::FILE), r#"Read | "file_path":"blocked.txt" | Do not read this file"#).unwrap();
+        std::fs::write(
+            paths.data.join(crate::rules::FILE),
+            "Read | \"file_path\":\"blocked.txt\" | Do not read this file\nWebSearch | blocked query | Do not send this query\n",
+        )
+        .unwrap();
         if case == "revoked" {
             std::fs::remove_file(paths.data.join(crate::runtime::agents::ALLOWED)).unwrap();
         }
@@ -445,6 +541,10 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
                         client.answer(&request_id, Answer::Deny("test denial reason")).unwrap();
                     }
                 }
+                let AgentEvent::RuleAsk { request_id, tool, input, .. } = next() else { panic!("expected a card for the external resource") };
+                assert_eq!(tool, "read_resource");
+                assert_eq!(input["ServerName"], "docs");
+                client.answer(&request_id, Answer::Deny("Use the collab resource server")).unwrap();
                 assert!(matches!(next(), AgentEvent::Used([0, 29850, 15702, 217])));
                 assert!(matches!(next(), AgentEvent::TurnEnd { is_error: false, .. }));
                 client.send("second user turn", &TURN).unwrap();

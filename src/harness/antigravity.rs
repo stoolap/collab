@@ -15,6 +15,9 @@
 //! The Antigravity adapter supplies launch parameters and policy to ACP.
 
 mod hooks;
+mod tools;
+
+pub(crate) use tools::tool_summary;
 
 use std::io;
 use std::path::Path;

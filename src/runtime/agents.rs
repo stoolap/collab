@@ -1572,16 +1572,6 @@ pub fn summary(name: &str, input: &Value, dir: &Path) -> String {
     let what = match name {
         name if name.starts_with("mcp__collab__") => return collab_summary(&name[13..], input),
         "Bash" => heredoc_arg(field("command")).unwrap_or_else(|| field("command").to_owned()),
-        "run_command" => field("CommandLine").to_owned(),
-        "read_file" => {
-            let path = path("Path");
-            match (input["StartLine"].as_u64(), input["EndLine"].as_u64()) {
-                (Some(first), Some(last)) if !path.is_empty() => format!("{path}:{first}-{last}"),
-                _ => path,
-            }
-        }
-        "write_file" | "edit_file" => path("Path"),
-        "call_mcp_tool" if field("ServerName") == "collab" => return field("ToolName").lines().find(|s| !s.is_empty()).unwrap_or(name).to_owned(),
         // an OpenAI member's patch asked: each file it changes
         "Write" | "Edit" | "MultiEdit" if input["changes"].is_array() => {
             input["changes"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
@@ -1599,6 +1589,9 @@ pub fn summary(name: &str, input: &Value, dir: &Path) -> String {
             .unwrap_or_default()
             .to_owned(),
         _ => {
+            if let Some(heading) = harness::antigravity::tool_summary(name, input, dir) {
+                return heading;
+            }
             let mut s = input.to_string();
             if s == "{}" {
                 s.clear();
