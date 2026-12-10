@@ -31,19 +31,21 @@ fn frames() -> Vec<Value> {
 #[test]
 fn acp_fake_agent() {
     let Ok(case) = std::env::var("COLLAB_TEST_ACP_CASE") else { return };
+    let marker = std::env::var_os("COLLAB_TEST_ACP_MARKER").unwrap();
+    let verified = || std::fs::write(&marker, b"verified").unwrap();
+    fake_agent(&case, &verified);
+    verified();
+}
+
+fn fake_agent(case: &str, verified: &impl Fn()) {
     let mut stdin = io::stdin().lock();
     let mut stdout = io::stdout().lock();
     let samples = frames();
     let init = read(&mut stdin);
     assert_eq!(init["method"], "initialize");
     assert_eq!(init["params"]["protocolVersion"], 1);
-    if case == "before-open" {
-        let gate = std::env::var_os("COLLAB_TEST_ACP_GATE").unwrap();
-        let until = Instant::now() + WAIT;
-        while !std::path::Path::new(&gate).exists() {
-            assert!(Instant::now() < until);
-            thread::sleep(Duration::from_millis(10));
-        }
+    if case == "stuck-init" {
+        return stall(verified);
     }
     let mut initialized = samples[0].clone();
     initialized["id"] = init["id"].clone();
@@ -53,17 +55,21 @@ fn acp_fake_agent() {
     if case == "no-load" {
         initialized["result"]["agentCapabilities"]["loadSession"] = json!(false);
     }
-    put(&mut stdout, initialized);
-    if matches!(case.as_str(), "wrong-version" | "no-load") {
-        let mut line = String::new();
-        assert_eq!(stdin.read_line(&mut line).unwrap(), 0, "unexpected request: {line}");
-        return;
+    if matches!(case, "wrong-version" | "no-load") {
+        verified();
+        put(&mut stdout, initialized);
+        thread::sleep(WAIT * 2);
+        panic!("client did not close after the invalid handshake");
     }
+    put(&mut stdout, initialized);
     let open = read(&mut stdin);
-    let load = case == "load";
+    let load = matches!(case, "load" | "stuck-load");
     assert_eq!(open["method"], if load { "session/load" } else { "session/new" });
     assert_eq!(open["params"]["additionalDirectories"], json!(["/fake/hooks"]));
     assert_eq!(open["params"]["_meta"]["fixture"], true);
+    if matches!(case, "stuck-open" | "stuck-load") {
+        return stall(verified);
+    }
     let result = if load {
         assert_eq!(open["params"]["sessionId"], "session-fake");
         put(&mut stdout, samples[2].clone()); // replay is not a new turn
@@ -74,8 +80,11 @@ fn acp_fake_agent() {
     put(&mut stdout, json!({"jsonrpc": "2.0", "id": open["id"], "result": result}));
     if case == "blocked-write" {
         // Do not drain stdin. A large prompt blocks the writer, not /stop.
-        thread::sleep(WAIT);
-        return;
+        return stall(verified);
+    }
+    if case == "stuck-setting" {
+        assert_eq!(read(&mut stdin)["method"], "session/set_mode");
+        return stall(verified);
     }
     if case == "new" {
         for (method, field, value) in
@@ -97,7 +106,7 @@ fn acp_fake_agent() {
     let unknown = read(&mut stdin);
     assert_eq!(unknown["id"], prompt["id"]);
     assert_eq!(unknown["error"]["code"], -32601);
-    if matches!(case.as_str(), "new" | "load") {
+    if matches!(case, "new" | "load") {
         for sample in &samples[2..7] {
             put(&mut stdout, sample.clone());
         }
@@ -105,12 +114,12 @@ fn acp_fake_agent() {
         put(&mut stdout, samples[6].clone());
     }
     put(&mut stdout, samples[7].clone());
-    if matches!(case.as_str(), "stop" | "stuck") {
+    if matches!(case, "stop" | "stuck") {
         let stop = read(&mut stdin);
         assert_eq!(stop, json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": "session-fake"}}));
         assert_eq!(read(&mut stdin), json!({"jsonrpc":"2.0", "id":"1", "result":{"outcome":{"outcome":"cancelled"}}}));
         if case == "stuck" {
-            thread::sleep(WAIT);
+            return stall(verified);
         }
     } else {
         let id = if case == "deny" { "deny" } else { "allow" };
@@ -119,27 +128,51 @@ fn acp_fake_agent() {
             // The command already has permission when the client interrupts.
             put(&mut stdout, samples[5].clone());
             assert_eq!(read(&mut stdin), json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": "session-fake"}}));
-        } else if matches!(case.as_str(), "new" | "load") {
+        } else if matches!(case, "new" | "load") {
             put(&mut stdout, samples[9].clone());
         }
     }
     let mut end = samples[8].clone();
     end["id"] = prompt["id"].clone();
-    if matches!(case.as_str(), "stop" | "running") {
+    if matches!(case, "stop" | "running") {
         end["result"]["stopReason"] = json!("cancelled");
     }
     put(&mut stdout, end);
 }
 
-fn launch(case: &str, permission: Permission, usage: Option<Usage>, gate: Option<&std::path::Path>) -> (Client, Receiver<(usize, AgentEvent)>) {
-    let exe = std::env::current_exe().unwrap();
-    let mut cmd = Command::new(exe);
-    cmd.args(["--exact", "harness::acp::tests::acp_fake_agent", "--nocapture"]).env("COLLAB_TEST_ACP_CASE", case);
-    if let Some(gate) = gate {
-        cmd.env("COLLAB_TEST_ACP_GATE", gate);
+fn stall(verified: &impl Fn()) {
+    verified();
+    thread::sleep(WAIT * 2);
+    panic!("client did not close the unresponsive process");
+}
+
+struct Probe(tempfile::TempDir);
+
+impl Probe {
+    fn path(&self) -> std::path::PathBuf {
+        self.0.path().join("verified")
     }
+
+    fn verified(&self) -> bool {
+        std::fs::read(self.path()).is_ok_and(|bytes| bytes == b"verified")
+    }
+
+    fn wait_until_verified(&self) {
+        let until = Instant::now() + WAIT;
+        while !self.verified() {
+            assert!(Instant::now() < until, "fake agent did not verify its request");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+fn launch(case: &str, permission: Permission, usage: Option<Usage>) -> (Client, Receiver<(usize, AgentEvent)>, Probe) {
+    let exe = std::env::current_exe().unwrap();
+    let probe = Probe(tempfile::tempdir().unwrap());
+    let mut cmd = Command::new(exe);
+    cmd.args(["--exact", "harness::acp::tests::acp_fake_agent", "--nocapture"]).env("COLLAB_TEST_ACP_CASE", case).env("COLLAB_TEST_ACP_MARKER", probe.path());
     let mut session = json!({"cwd": "/fake/work", "mcpServers": [], "additionalDirectories": ["/fake/hooks"], "_meta": {"fixture": true}});
-    if matches!(case, "load" | "no-load") {
+    if matches!(case, "load" | "no-load" | "stuck-load") {
         session["sessionId"] = json!("session-fake");
     }
     let opts = Options {
@@ -157,7 +190,7 @@ fn launch(case: &str, permission: Permission, usage: Option<Usage>, gate: Option
         usage,
     };
     let (tx, rx) = mpsc::channel();
-    (start(cmd, opts, 7, tx).unwrap(), rx)
+    (start(cmd, opts, 7, tx).unwrap(), rx, probe)
 }
 
 fn event(rx: &Receiver<(usize, AgentEvent)>) -> AgentEvent {
@@ -166,11 +199,18 @@ fn event(rx: &Receiver<(usize, AgentEvent)>) -> AgentEvent {
     event
 }
 
+fn exited(mut client: Client, rx: Receiver<(usize, AgentEvent)>, probe: Probe) {
+    assert!(matches!(event(&rx), AgentEvent::Exited));
+    assert!(client.wait());
+    assert!(probe.verified(), "fake agent did not pass its last wire assertion");
+    assert!(rx.try_recv().is_err());
+}
+
 #[test]
 fn acp_opens_and_loads_without_replaying_history() {
     for case in ["new", "load"] {
         let (usage, used) = mpsc::channel();
-        let (mut client, rx) = launch(case, Permission::Ask, Some(Box::new(move |v| usage.send(v.clone()).unwrap())), None);
+        let (mut client, rx, probe) = launch(case, Permission::Ask, Some(Box::new(move |v| usage.send(v.clone()).unwrap())));
         if case == "new" {
             client.set_mode("manual").unwrap();
             client.set_model(Some("fake-model")).unwrap();
@@ -191,41 +231,74 @@ fn acp_opens_and_loads_without_replaying_history() {
         assert!(matches!(event(&rx), AgentEvent::ToolResult { id, is_error: false, text } if id == "call-fake" && text == "Wrote example.txt"));
         assert!(matches!(event(&rx), AgentEvent::TurnEnd { is_error: false, .. }));
         assert_eq!(used.recv_timeout(WAIT).unwrap()["thoughtTokens"], 2);
-        assert!(matches!(event(&rx), AgentEvent::Exited));
-        assert!(client.wait());
-        assert!(rx.try_recv().is_err());
+        exited(client, rx, probe);
     }
 }
 
 #[test]
 fn acp_ends_even_if_permission_denial_yields_no_text() {
-    let (mut client, rx) = launch("deny", Permission::Deny, None, None);
+    let (mut client, rx, probe) = launch("deny", Permission::Deny, None);
     client.send("a prompt", &TURN).unwrap();
     assert!(matches!(event(&rx), AgentEvent::Session(_)));
     assert!(matches!(event(&rx), AgentEvent::TurnEnd { is_error: false, .. }));
-    assert!(matches!(event(&rx), AgentEvent::Exited));
-    assert!(client.wait());
+    exited(client, rx, probe);
 }
 
 #[test]
-fn acp_stops_before_open_and_while_a_tool_waits() {
-    let tmp = tempfile::tempdir().unwrap();
-    let gate = tmp.path().join("open");
-    let (mut client, rx) = launch("before-open", Permission::AllowOnce, None, Some(&gate));
-    client.send("never sent", &TURN).unwrap();
-    client.interrupt().unwrap();
-    assert!(matches!(event(&rx), AgentEvent::TurnEnd { is_error: true, error, .. } if error.is_empty()));
-    std::fs::write(gate, "").unwrap();
-    assert!(matches!(event(&rx), AgentEvent::Session(_)));
-    // The child asserts this is the first prompt. The cancelled first prompt
-    // must not have leaked after the session opened.
-    client.send("a prompt", &TURN).unwrap();
-    assert!(matches!(event(&rx), AgentEvent::TurnEnd { is_error: false, .. }));
-    assert!(matches!(event(&rx), AgentEvent::Exited));
-    assert!(client.wait());
+fn acp_stops_unresponsive_setup_even_without_a_prompt() {
+    for case in ["stuck-init", "stuck-open", "stuck-load", "stuck-setting"] {
+        let (mut client, rx, probe) = launch(case, Permission::Ask, None);
+        if case == "stuck-setting" {
+            client.set_mode("manual").unwrap();
+            assert!(matches!(event(&rx), AgentEvent::Session(_)));
+        }
+        probe.wait_until_verified();
+        if case != "stuck-init" {
+            client.send("never sent", &TURN).unwrap();
+        }
+        client.interrupt().unwrap();
+        exited(client, rx, probe);
+    }
+}
 
+#[test]
+fn acp_stops_setup_without_writing_a_prompt_after_a_late_reply() {
+    let samples = frames();
+    for setup in ["initialize", "session/new", "session/load", "session/set_mode"] {
+        let mut session = json!({"cwd": "/fake/work", "mcpServers": []});
+        if setup == "session/load" {
+            session["sessionId"] = json!("session-fake");
+        }
+        let opts = Options { session, model_config: None, effort_config: None, permission: Box::new(|_| Permission::Deny), usage: None };
+        let (incoming, input) = mpsc::channel();
+        let (output, wire) = mpsc::channel();
+        let mut expected = vec!["initialize"];
+        let mut late = samples[0].clone();
+        if setup != "initialize" {
+            incoming.send(Input::Frame(samples[0].clone())).unwrap();
+            expected.push(if setup == "session/load" { "session/load" } else { "session/new" });
+            late = samples[1].clone();
+        }
+        if setup == "session/set_mode" {
+            incoming.send(Input::Frame(samples[1].clone())).unwrap();
+            incoming.send(Input::Setting(Setting::Mode("manual".into()))).unwrap();
+            expected.push("session/set_mode");
+            late = json!({"jsonrpc": "2.0", "id": 3, "result": {}});
+        }
+        incoming.send(Input::Prompt("never sent".into())).unwrap();
+        incoming.send(Input::Stop).unwrap();
+        incoming.send(Input::Frame(late)).unwrap();
+        drop(incoming);
+        Protocol::new(opts, output, &mut |_| true).run(input).unwrap();
+        let messages: Vec<_> = wire.into_iter().collect();
+        assert_eq!(messages.iter().map(|msg| msg["method"].as_str().unwrap()).collect::<Vec<_>>(), expected);
+    }
+}
+
+#[test]
+fn acp_stops_while_a_tool_waits_or_runs() {
     for case in ["stop", "stuck"] {
-        let (mut client, rx) = launch(case, Permission::Ask, None, None);
+        let (mut client, rx, probe) = launch(case, Permission::Ask, None);
         client.send("a prompt", &TURN).unwrap();
         assert!(matches!(event(&rx), AgentEvent::Session(_)));
         let AgentEvent::Ask { request_id, .. } = event(&rx) else { panic!("no permission card") };
@@ -235,11 +308,10 @@ fn acp_stops_before_open_and_while_a_tool_waits() {
         if case == "stop" {
             assert!(matches!(event(&rx), AgentEvent::TurnEnd { is_error: true, error, .. } if error.is_empty()));
         }
-        assert!(matches!(event(&rx), AgentEvent::Exited));
-        assert!(client.wait());
+        exited(client, rx, probe);
     }
 
-    let (mut client, rx) = launch("running", Permission::AllowOnce, None, None);
+    let (mut client, rx, probe) = launch("running", Permission::AllowOnce, None);
     client.send("a prompt", &TURN).unwrap();
     assert!(matches!(event(&rx), AgentEvent::Session(_)));
     assert!(matches!(event(&rx), AgentEvent::ToolUse { .. }));
@@ -247,33 +319,29 @@ fn acp_stops_before_open_and_while_a_tool_waits() {
     assert!(matches!(event(&rx), AgentEvent::Window(1000)));
     client.interrupt().unwrap();
     assert!(matches!(event(&rx), AgentEvent::TurnEnd { is_error: true, error, .. } if error.is_empty()));
-    assert!(matches!(event(&rx), AgentEvent::Exited));
-    assert!(client.wait());
+    exited(client, rx, probe);
 }
 
 #[test]
 fn acp_rejects_bad_handshakes_and_reports_process_exit() {
     for (case, why) in [("wrong-version", "protocol version"), ("no-load", "cannot load")] {
-        let (mut client, rx) = launch(case, Permission::Ask, None, None);
+        let (client, rx, probe) = launch(case, Permission::Ask, None);
         assert!(matches!(event(&rx), AgentEvent::TurnEnd { is_error: true, error, .. } if error.contains(why)));
-        assert!(matches!(event(&rx), AgentEvent::Exited));
-        assert!(client.wait());
+        exited(client, rx, probe);
     }
-    let (mut client, rx) = launch("exit", Permission::Ask, None, None);
+    let (mut client, rx, probe) = launch("exit", Permission::Ask, None);
     client.send("a prompt", &TURN).unwrap();
     assert!(matches!(event(&rx), AgentEvent::Session(_)));
-    assert!(matches!(event(&rx), AgentEvent::Exited));
-    assert!(client.wait());
+    exited(client, rx, probe);
 }
 
 #[test]
 fn acp_stop_can_end_a_process_that_does_not_read_stdin() {
-    let (mut client, rx) = launch("blocked-write", Permission::Ask, None, None);
+    let (mut client, rx, probe) = launch("blocked-write", Permission::Ask, None);
     assert!(matches!(event(&rx), AgentEvent::Session(_)));
     client.send(&"a".repeat(1024 * 1024), &TURN).unwrap();
     client.interrupt().unwrap();
-    assert!(matches!(event(&rx), AgentEvent::Exited));
-    assert!(client.wait());
+    exited(client, rx, probe);
 }
 
 #[test]

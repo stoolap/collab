@@ -283,6 +283,11 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
                 Input::Frame(frame) => self.frame(frame)?,
                 Input::Prompt(text) if !self.turn && self.prompt.is_none() => self.prompt = Some(text),
                 Input::Prompt(_) => return Err(io::Error::other("ACP turn already in progress")),
+                Input::Stop if !self.turn && !self.requests.is_empty() => {
+                    // ACP can cancel a prompt, but not an open or a setting.
+                    // End the process without sending the waiting prompt.
+                    return Ok(());
+                }
                 Input::Stop => self.stop()?,
                 Input::Answer(key, allow) => {
                     if let Some(ask) = self.asks.remove(&key) {
@@ -328,8 +333,6 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
             self.deadline = Some(Instant::now() + STOP_TIMEOUT);
             self.send(json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": self.session}}))?;
             self.withdraw(true)?;
-        } else if self.prompt.take().is_some() {
-            self.finish(failed(String::new()));
         }
         Ok(())
     }
