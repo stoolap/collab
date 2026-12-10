@@ -201,13 +201,14 @@ pub(super) fn routine_read(command: &str) -> bool {
         let mut words = part.split([' ', '\t']).filter(|word| !word.is_empty());
         let ok = match (words.next(), words.next()) {
             (Some("pwd"), None) | (Some("ls"), None | Some("-l" | "-a" | "-la" | "-al")) => true,
-            (Some("git"), Some("status")) => words.next().is_none_or(|w| matches!(w, "--short" | "-s" | "--porcelain")),
             (Some("git"), Some("log")) => match words.next() {
                 None | Some("--oneline") => true,
                 Some("-n") => words.next().is_some_and(|n| n.parse::<u16>().is_ok()) && words.next().is_none_or(|w| w == "--oneline"),
                 _ => false,
             },
-            (Some("git"), Some("diff" | "show")) => words.next() == Some("--no-ext-diff") && words.next() == Some("--no-textconv"),
+            // Reading worktree changes (including status) can run clean filters.
+            (Some("git"), Some("diff")) => words.next() == Some("--cached") && words.next() == Some("--no-ext-diff") && words.next() == Some("--no-textconv"),
+            (Some("git"), Some("show")) => words.next() == Some("--no-ext-diff") && words.next() == Some("--no-textconv"),
             _ => false,
         };
         ok && words.next().is_none()

@@ -89,7 +89,7 @@ fn antigravity_auto_reads_only_plain_commands_in_the_member_root() {
     std::fs::create_dir_all(&cwd).unwrap();
     std::fs::create_dir_all(data.join("worktrees/bob")).unwrap();
     let permit = |command| hooks::permission(data, "alice", &cwd, &json!({"name":"run_command", "rawInput":{"CommandLine":command}}));
-    for command in ["ls -la && git status && git log -n 5 --oneline", "pwd", "git diff --no-ext-diff --no-textconv", "git show --no-ext-diff --no-textconv"] {
+    for command in ["ls -la && git log -n 5 --oneline", "pwd", "git diff --cached --no-ext-diff --no-textconv", "git show --no-ext-diff --no-textconv"] {
         assert!(matches!(permit(command), acp::Permission::AllowOnce), "{command}");
     }
     for command in [
@@ -98,7 +98,9 @@ fn antigravity_auto_reads_only_plain_commands_in_the_member_root() {
         "git --paginate log",
         "git -c core.fsmonitor=helper status",
         "git -C ../bob status",
+        "ls -la && git status && git log -n 5 --oneline",
         "git diff",
+        "git diff --no-ext-diff --no-textconv",
         "git add file",
         "ls\npwd",
         "ls; pwd",
@@ -255,8 +257,8 @@ fn antigravity_fake_agent() {
     for (id, tool, args, decision) in [
         (1, "write_file", json!({"Path":"../bob/a.txt", "Content":"x"}), "deny"),
         (2, "call_mcp_tool", json!({"ServerName":"collab", "ToolName":"board", "Arguments":{}}), "allow"),
-        (3, "run_command", json!({"CommandLine":"ls -la && git status && git log -n 5 --oneline"}), "allow"),
-        (4, "run_command", json!({"CommandLine":"git add a.txt"}), "deny"),
+        (3, "run_command", json!({"CommandLine":"ls -la && git log -n 5 --oneline"}), "allow"),
+        (4, "run_command", json!({"CommandLine":"ls -la && git status && git log -n 5 --oneline"}), "deny"),
     ] {
         put(
             &mut w,
@@ -336,7 +338,8 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
         match case {
             "new" | "load" | "accept-edits" => {
                 assert!(matches!(next(), AgentEvent::Session(id) if id == SESSION));
-                let AgentEvent::Ask { request_id, .. } = next() else { panic!("missing user permission request") };
+                let AgentEvent::Ask { request_id, input, .. } = next() else { panic!("missing user permission request") };
+                assert_eq!(input["CommandLine"], "ls -la && git status && git log -n 5 --oneline");
                 client.answer(&request_id, Answer::Deny("test denial reason")).unwrap();
                 assert!(matches!(next(), AgentEvent::Used([0, 29850, 15702, 217])));
                 assert!(matches!(next(), AgentEvent::TurnEnd { is_error: false, .. }));
