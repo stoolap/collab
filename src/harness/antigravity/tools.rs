@@ -41,14 +41,18 @@ enum Heading {
     Steps,
 }
 
+/// The tools that change files, as the member's brief names them.
+pub(super) const EDIT: &str = "edit_file";
+pub(super) const WRITE: &str = "write_file";
+
 // A name is recorded once, with its rule and the fields used in its heading.
 // Only fields needed for decisions or headings belong here.
 fn tool(name: &str) -> Option<(Policy, Heading)> {
     const GROUP: &str = "Antigravity cannot run subagents or workflows in collab. Use collab task to split work and collab post to contact a member.";
     Some(match name {
         "read_file" => (Policy::Read, Heading::Path { lines: true }),
-        "write_file" => (Policy::Change("Write"), Heading::Path { lines: false }),
-        "edit_file" => (Policy::Change("Edit"), Heading::Path { lines: false }),
+        WRITE => (Policy::Change("Write"), Heading::Path { lines: false }),
+        EDIT => (Policy::Change("Edit"), Heading::Path { lines: false }),
         "run_command" => (Policy::Command, Heading::Field("CommandLine")),
         "manage_task" => (Policy::Deny("collab cannot stop Antigravity background tasks. Run a foreground command instead."), Heading::Field("Action")),
         "call_mcp_tool" => (Policy::McpTool, Heading::McpTool),

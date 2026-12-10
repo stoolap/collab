@@ -281,11 +281,12 @@ usage: collab logout openai --chatgpt | --api-key
         "mcp",
         "a member's MCP server",
         "\
-usage: collab mcp --as NAME [--managed | --btw] [DIR]
+usage: collab mcp --as NAME [--managed | --acp | --btw] [DIR]
 
 The MCP server of member NAME, for claude --mcp-config: it joins the group
-running for DIR (default .). --managed is a member collab started; --btw
-is a side question's fork of one, which joins nothing and runs no tool.",
+running for DIR (default .). --managed is a member collab started; --acp
+one it started over ACP (Antigravity); --btw is a side question's fork of
+one, which joins nothing and runs no tool.",
     ),
     (
         "Run by collab itself",
@@ -657,7 +658,7 @@ fn mcp(args: &[String]) -> std::io::Result<()> {
         _ => return Err(usage("mcp")),
     };
     let (mode, rest) = match rest {
-        [m, rest @ ..] if m == "--managed" || m == "--btw" => (Some(&m[2..]), rest),
+        [m, rest @ ..] if m == "--managed" || m == "--acp" || m == "--btw" => (Some(&m[2..]), rest),
         _ => (None, rest),
     };
     let dir = match rest {

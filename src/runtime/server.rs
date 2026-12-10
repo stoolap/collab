@@ -329,6 +329,9 @@ struct Conn {
     managed: bool,
     /// An OpenAI member, in collab's own process: it has `plan_mode`.
     codex: bool,
+    /// An ACP member (Antigravity): its hook refuses `move_lines`, so it is
+    /// not listed.
+    acp: bool,
     slot: usize,
     /// None for a member in collab's own process (`Local`): its answers
     /// are returned, not written.
@@ -370,13 +373,14 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
     let Some(hello) = line.strip_prefix(HELLO).and_then(|n| std::str::from_utf8(n).ok()) else {
         return Ok(()); // not a member: a probe from a second `collab up`
     };
-    // "NAME", "NAME managed" (collab runs the member's process) or "NAME
-    // btw" (a side question's fork of it)
+    // "NAME", "NAME managed" (collab runs the member's process), "NAME acp"
+    // (one it runs over ACP) or "NAME btw" (a side question's fork of it)
     let (name, mode) = match hello.trim_end().split_once(' ') {
-        Some((n, m @ ("managed" | "btw"))) => (n, m),
+        Some((n, m @ ("managed" | "acp" | "btw"))) => (n, m),
         _ => (hello.trim_end(), ""),
     };
-    let managed = mode == "managed";
+    let acp = mode == "acp";
+    let managed = mode == "managed" || acp;
     if !hub::valid_name(name) {
         return Err(other(format!("refused the name {name:?}")));
     }
@@ -403,6 +407,7 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
         name: name.to_owned(),
         managed,
         codex: false,
+        acp,
         slot,
         writer: Some(Mutex::new(stream)),
         seen: AtomicI64::new(seen),
@@ -488,6 +493,7 @@ impl Local {
             name: name.to_owned(),
             managed: true,
             codex: true,
+            acp: false,
             slot,
             writer: None,
             seen: AtomicI64::new(seen),
@@ -626,7 +632,7 @@ fn serve_btw(hub: &Hub, session: &Session, name: &str, mut reader: BufReader<Str
                 initialize(session, name, true, msg.id, msg.params, &mut b);
             }
             "ping" => mcp::result(&mut b.out, msg.id, "{}"),
-            "tools/list" => mcp::result(&mut b.out, msg.id, &mcp::tools(true, false)),
+            "tools/list" => mcp::result(&mut b.out, msg.id, &mcp::tools(true, false, true)),
             "tools/call" => mcp::tool_text(&mut b.out, msg.id.map_or("null", RawValue::get), "a side question runs no tool", true),
             _ if method.starts_with("notifications/") => {}
             _ => mcp::error(&mut b.out, msg.id, mcp::METHOD_NOT_FOUND, "method not found"),

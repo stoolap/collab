@@ -86,16 +86,27 @@ pub const INSTRUCTIONS_MAX: usize = 4096;
 /// its edit tool, and its plans, as it has no EnterPlanMode to call. Claude
 /// members' brief stays as it is, so their prompt's cache does too.
 const CODEX_WORDS: [(&str, &str); 3] = [
-    ("several Claude Code agents", "several coding agents (Claude Code and Codex)"),
+    (CLAUDE_AGENTS, "several coding agents (Claude Code and Codex)"),
     (
-        "starts in plan mode: EnterPlanMode, read what it touches, write the plan, ExitPlanMode; \
-collab posts it, a member reviews it, the user approves it, and collab takes you out of plan mode.",
+        PLAN_MODE,
         "starts in plan mode: call `plan_mode` and end your turn, collab starts your next one in plan \
 mode; read what it touches, write the plan, end the turn; collab posts it, a member reviews it, the \
 user approves it, and collab takes you out of plan mode.",
     ),
-    ("Change files with Edit and Write,", "Change files with apply_patch,"),
+    (EDIT_WRITE, "Change files with apply_patch,"),
 ];
+
+/// BRIEF's words that name Claude Code, its plan mode tools and its edit
+/// tools: another platform's brief says its own in their place.
+pub const CLAUDE_AGENTS: &str = "several Claude Code agents";
+pub const PLAN_MODE: &str = "starts in plan mode: EnterPlanMode, read what it touches, write the plan, ExitPlanMode; \
+collab posts it, a member reviews it, the user approves it, and collab takes you out of plan mode.";
+pub const EDIT_WRITE: &str = "Change files with Edit and Write,";
+
+/// IDLE_MANAGED's words on Claude Code's full tool set, true of a Claude
+/// Code member only.
+pub const FULL_SET: &str = "Asked for what a Claude Code tool you lack does (a subagent, a monitor): say collab \
+starts members with a short list, and `COLLAB_TOOLS=default collab` gives the full set. ";
 
 /// BRIEF's words on `move_lines`, a managed member's tool only: one that
 /// joined on its own reads BRIEF without them.
@@ -176,11 +187,12 @@ pub const IDLE_JOINED: &str = "- When you see nothing worth doing, or are blocke
 /// The tools a member sees: one collab runs ends its turn instead of
 /// waiting, so `wait` is left out of its list (token report v2 §4.4);
 /// `plan_mode` is a Codex member's only, Claude Code has EnterPlanMode;
-/// `move_lines` is a managed member's only, as collab answers its calls.
-pub fn tools(managed: bool, codex: bool) -> String {
+/// `move_lines` is for `moves`, a managed member whose calls collab answers
+/// (an Antigravity member's hook refuses them).
+pub fn tools(managed: bool, codex: bool, moves: bool) -> String {
     let mut list: serde_json::Value = serde_json::from_str(TOOLS).expect("TOOLS is JSON");
     if let Some(tools) = list["tools"].as_array_mut() {
-        tools.retain(|t| if managed { t["name"] != "wait" } else { t["name"] != "move_lines" } && (codex || t["name"] != "plan_mode"));
+        tools.retain(|t| (!managed || t["name"] != "wait") && (moves || t["name"] != "move_lines") && (codex || t["name"] != "plan_mode"));
     }
     list.to_string()
 }
@@ -229,15 +241,16 @@ mod tests {
 
     #[test]
     fn plan_mode_is_a_codex_member_s_and_wait_a_member_s_that_joined_on_its_own() {
-        let names = |managed, codex| {
-            let list: serde_json::Value = serde_json::from_str(&tools(managed, codex)).unwrap();
+        let names = |managed, codex, moves| {
+            let list: serde_json::Value = serde_json::from_str(&tools(managed, codex, moves)).unwrap();
             list["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
         };
         let has = |l: &[String], n: &str| l.iter().any(|t| t == n);
-        let (joined, claude, codex) = (names(false, false), names(true, false), names(true, true));
+        let (joined, claude, codex, acp) = (names(false, false, false), names(true, false, true), names(true, true, true), names(true, false, false));
         assert!(has(&joined, "wait") && !has(&joined, "plan_mode") && !has(&joined, "move_lines"));
         assert!(!has(&claude, "wait") && !has(&claude, "plan_mode") && has(&claude, "move_lines"));
         assert!(!has(&codex, "wait") && has(&codex, "plan_mode") && has(&codex, "read") && has(&codex, "move_lines"));
+        assert!(!has(&acp, "wait") && !has(&acp, "plan_mode") && has(&acp, "read") && !has(&acp, "move_lines"));
         // the brief names it where it is listed
         assert!(BRIEF.contains(MOVE_LINES) && codex_brief(BRIEF).contains(MOVE_LINES));
     }

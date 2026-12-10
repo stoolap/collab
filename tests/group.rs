@@ -1085,7 +1085,7 @@ fn a_side_questions_fork_answers_as_the_member_and_joins_nothing() {
         let listed = f.recv();
         // a member collab runs has no `wait`, so its fork lists none: the
         // tools come first in the prompt, and another list misses its cache
-        assert_eq!(listed["result"], serde_json::from_str::<serde_json::Value>(&collab::runtime::mcp::tools(true, false)).unwrap());
+        assert_eq!(listed["result"], serde_json::from_str::<serde_json::Value>(&collab::runtime::mcp::tools(true, false, true)).unwrap());
         assert_ne!(listed["result"], tools);
         // and no tool runs
         let (t, err) = f.call("claim", json!({"id": 1}));

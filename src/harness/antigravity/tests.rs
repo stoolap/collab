@@ -28,6 +28,26 @@ fn rule_call(cwd: &Path, tool: &str, args: Value) -> Value {
 }
 
 #[test]
+fn an_antigravity_member_s_brief_names_only_what_it_can_call() {
+    use crate::runtime::mcp::{BRIEF, CLAUDE_AGENTS, EDIT_WRITE, FULL_SET, IDLE_MANAGED, MOVE_LINES, PLAN_MODE};
+    // each word to change is still there: a change to BRIEF shows here
+    for claude in [CLAUDE_AGENTS, PLAN_MODE, EDIT_WRITE, MOVE_LINES] {
+        assert!(BRIEF.contains(claude), "BRIEF lost {claude:?}");
+    }
+    assert!(IDLE_MANAGED.contains(FULL_SET));
+    let b = brief("gem");
+    for gone in ["EnterPlanMode", "ExitPlanMode", "Edit and Write", "Claude Code agents", "move_lines", "COLLAB_TOOLS", "{name}", "{idle}"] {
+        assert!(!b.contains(gone), "{gone}");
+    }
+    for kept in ["You are @gem,", "Change files with edit_file and write_file,", "`post` kind `plan`", "end your turn: collab sends you", "- Work for later"] {
+        assert!(b.contains(kept), "{kept}");
+    }
+    for tool in [tools::EDIT, tools::WRITE] {
+        assert!(tools::policy(tool).is_some_and(|p| matches!(p, tools::Policy::Change(_))), "{tool}");
+    }
+}
+
+#[test]
 fn antigravity_policy_checks_the_same_write_and_command_on_both_paths() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path();
@@ -73,7 +93,10 @@ fn antigravity_read_file_checks_the_group_rule_in_both_layers() {
     let cwd = data.join("worktrees/alice");
     std::fs::create_dir_all(&cwd).unwrap();
     std::fs::write(data.join(crate::rules::FILE), r#"Read | "file_path":"blocked.txt" | Do not read this file"#).unwrap();
-    for (path, allowed) in [("src/lib.rs", true), ("blocked.txt", false)] {
+    // agy keeps the collab tools' schemas in its profile: the member reads
+    // one before its first call, and that read opens no card
+    let schema = data.join("home/.gemini/antigravity-cli/mcp/collab/post.json");
+    for (path, allowed) in [("src/lib.rs", true), ("blocked.txt", false), (schema.to_str().unwrap(), true)] {
         let args = json!({"Path": path});
         let event = rule_call(&cwd, "read_file", args.clone());
         let output = super::hook(data, "alice", &cwd, Path::new("unused"), "unused", &event.to_string());
@@ -313,7 +336,9 @@ fn antigravity_fake_agent() {
     }
     assert_eq!(p["mcpServers"][0]["name"], "collab");
     assert_eq!(p["mcpServers"][0]["args"][0], "mcp");
-    assert!(p["_meta"]["antigravity"]["systemPrompt"]["append"].as_str().unwrap().ends_with("Fixture member place."));
+    assert_eq!(p["mcpServers"][0]["args"][3], "--acp");
+    let system = p["_meta"]["antigravity"]["systemPrompt"]["append"].as_str().unwrap();
+    assert!(system.ends_with("Fixture member place.") && system.contains("Change files with edit_file and write_file,"));
     let cwd = Path::new(p["cwd"].as_str().unwrap());
     let workspace = Path::new(p["additionalDirectories"][0].as_str().unwrap());
     let receipt = workspace.parent().unwrap();

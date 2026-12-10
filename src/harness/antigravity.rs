@@ -71,11 +71,10 @@ fn start_with(mut cmd: Command, l: &Launch, exe: &Path, ix: usize, events: &Send
     let cwd = l.dir.canonicalize()?;
     let data = l.paths.data.canonicalize()?;
     let files = Arc::new(hooks::HookFiles::install(&data, l.name, &cwd, exe)?);
-    let brief = crate::runtime::mcp::BRIEF.replace("{name}", l.name).replace("{idle}", crate::runtime::mcp::IDLE_MANAGED);
-    let system = format!("{brief}\n\n{}", l.place);
+    let system = format!("{}\n\n{}", brief(l.name), l.place);
     let mut session = json!({
         "cwd": cwd,
-        "mcpServers": [{"name":"collab", "command":exe, "args":["mcp", "--as", l.name, "--managed", l.paths.root], "env":[]}],
+        "mcpServers": [{"name":"collab", "command":exe, "args":["mcp", "--as", l.name, "--acp", l.paths.root], "env":[]}],
         "additionalDirectories": [files.workspace],
         "_meta": {"antigravity": {"systemPrompt": {"append": system}}}
     });
@@ -119,6 +118,19 @@ fn start_with(mut cmd: Command, l: &Launch, exe: &Path, ix: usize, events: &Send
         client.set_effort(Some(effort))?;
     }
     Ok(Started { proc: Box::new(client), prompt: Some(system), resuming: l.session.is_some() })
+}
+
+/// The brief as member `name` reads it: Antigravity's own edit tools, a
+/// plan as a post (it has no plan mode tool), no `move_lines` (its hook
+/// refuses the call) and no Claude Code tool set.
+fn brief(name: &str) -> String {
+    use crate::runtime::mcp::{BRIEF, CLAUDE_AGENTS, EDIT_WRITE, FULL_SET, IDLE_MANAGED, MOVE_LINES, PLAN_MODE};
+    const PLAN_POST: &str = "starts as a plan: read what it touches, then write the plan with `post` kind `plan` and end your turn; \
+change no file before the user approves it.";
+    let edit = format!("Change files with {} and {},", tools::EDIT, tools::WRITE);
+    let words = [(CLAUDE_AGENTS, "several coding agents"), (PLAN_MODE, PLAN_POST), (EDIT_WRITE, &edit), (MOVE_LINES, "")];
+    let brief = words.iter().fold(BRIEF.to_owned(), |b, (claude, own)| b.replace(claude, own));
+    brief.replace("{name}", name).replace("{idle}", &IDLE_MANAGED.replace(FULL_SET, ""))
 }
 
 fn tokens(usage: &Value) -> [u64; 4] {

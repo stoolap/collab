@@ -62,6 +62,31 @@ fn call_meta_cost() {
 }
 
 #[test]
+fn an_acp_member_is_managed_and_is_not_offered_move_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::new(dir.path().to_owned(), dir.path().join("s.sock"));
+    let (_hub, _server) = start(&paths).unwrap();
+    let ask = |hello: &str, method: &str| {
+        let mut w = ipc::connect(&paths.sock).unwrap();
+        ipc::read_timeout(&w, Some(Duration::from_secs(10))).unwrap();
+        let mut r = BufReader::new(ipc::clone(&w).unwrap());
+        writeln!(w, "collab-hello {hello}").unwrap();
+        writeln!(w, "{}", serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": {}})).unwrap();
+        let mut line = String::new();
+        r.read_line(&mut line).unwrap();
+        serde_json::from_str::<serde_json::Value>(&line).unwrap()
+    };
+    let names =
+        |hello: &str| ask(hello, "tools/list")["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].to_string()).collect::<Vec<_>>().join(" ");
+    let (acp, claude) = (names("gem acp"), names("carl managed"));
+    assert!(acp.contains("\"read\"") && !acp.contains("move_lines") && !acp.contains("\"wait\""), "{acp}");
+    assert!(claude.contains("move_lines"), "{claude}");
+    // managed: its brief is in its system prompt, not in the instructions
+    let brief = ask("ann acp", "initialize")["result"]["instructions"].as_str().unwrap().to_owned();
+    assert!(!brief.contains("You are @ann"), "{brief}");
+}
+
+#[test]
 fn a_claude_member_s_move_lines_runs_only_as_collab_allowed_that_call() {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::new(dir.path().to_owned(), dir.path().join("s.sock"));
