@@ -563,7 +563,18 @@ impl App {
                     return;
                 }
                 let ix = self.entry(&name, Some(i), Kind::Ask(AskState::Pending), s, detail);
-                self.entries[ix].ask = Some(AskReq { request_id, input, suggestions });
+                self.entries[ix].ask = Some(AskReq { request_id, input, suggestions, rule: None });
+                self.asks.push_back(ix);
+                self.agents[i].status = Status::Asking;
+                self.bell();
+            }
+            // an edit of a file of the person's: the card shows the rule and
+            // the change itself, as the person decides on what it writes
+            AgentEvent::RuleAsk { request_id, tool, input, rule } => {
+                let s = secrets::mask(&agents::summary(&tool, &input, &self.agents[i].dir));
+                let detail = format!("{s}\n\n{}\n\n{}", secrets::mask(&rule), rule_change(&tool, &input));
+                let ix = self.entry(&name, Some(i), Kind::Ask(AskState::Pending), s, detail);
+                self.entries[ix].ask = Some(AskReq { request_id, input, suggestions: Value::Null, rule: Some(rule) });
                 self.asks.push_back(ix);
                 self.agents[i].status = Status::Asking;
                 self.bell();
@@ -1054,6 +1065,21 @@ impl App {
     pub(super) fn answer(&mut self, allow: bool, always: bool) {
         let Some(ix) = self.asks.pop_front() else { return };
         let (Some(a), Some(req)) = (self.entries[ix].agent, self.entries[ix].ask.as_ref()) else { return };
+        // a rule's ask: a yes allows this one call, a no sends the rule's refusal
+        if let Some(rule) = &req.rule {
+            let answered = match allow {
+                true => self.agents[a].answer(&req.request_id, &req.input, &Value::Null, true, false),
+                false => self.agents[a].refuse(&req.request_id, rule),
+            };
+            if let Err(e) = answered {
+                let name = self.agents[a].name.clone();
+                self.error(format!("could not answer @{name}: {e}"));
+            }
+            if allow && always {
+                self.info("Allowed once. collab keeps no standing permission for a protected file.".into());
+            }
+            return self.settle(ix, if allow { AskState::Allowed } else { AskState::Denied });
+        }
         // always is the group's, past this session: every member starts
         // with it, and one running is not asked it again
         let rules = if allow && always { agents::allow_rules(&req.suggestions) } else { Vec::new() };

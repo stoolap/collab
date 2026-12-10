@@ -149,6 +149,13 @@ impl App {
             " Ctrl+Y allows · Ctrl+A always · Ctrl+N denies · or a click"
         };
         let text = if e.detail.starts_with(&format!("{}\n\n", e.text)) { &e.detail } else { &e.text };
+        // a rule's card shows its change as tern's markdown has it: here
+        // without the fence around it
+        if e.ask.as_ref().is_some_and(|a| a.rule.is_some()) {
+            let fence = |l: &&str| l.starts_with("```") && matches!(l.trim_start_matches('`'), "" | "diff");
+            let text: Vec<&str> = text.lines().filter(|l| !fence(l)).collect();
+            return picker(head, &text.join("\n"), &ANSWERS.map(|a| a.0), at, keys.into(), width);
+        }
         picker(head, text, &ANSWERS.map(|a| a.0), at, keys.into(), width)
     }
 

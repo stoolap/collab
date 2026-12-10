@@ -250,7 +250,11 @@ Before each tool call runs, collab checks it against the group's rules.
 For example, collab refuses `sed -i` in place of an edit and tells the
 member why. These rules catch mistakes. They are not a sandbox. A call
 that needs your permission waits on the screen: Ctrl+Y allows it, Ctrl+A
-always allows it for every member, and Ctrl+N denies it.
+always allows it for every member, and Ctrl+N denies it. When a Claude
+Code member edits a file of yours in the data directory (`check`,
+`check-timeout`, `rules`, `roles`, `allowed`, `DESIGN.md`) with Edit or
+Write, collab asks you on the same card and shows the change; a yes allows
+that one edit only. An OpenAI member cannot edit these files.
 
 ## Commands and keys
 

@@ -3087,6 +3087,90 @@ fn always_allowed_is_the_group_s_and_not_asked_again() {
 }
 
 #[test]
+#[cfg(unix)]
+fn a_rule_s_ask_shows_the_change_and_allows_only_that_call() {
+    use std::process::{Command, Stdio};
+    let mut app = app();
+    let dir = tempfile::tempdir().unwrap();
+    app.paths = Paths::new(dir.path().to_owned(), dir.path().join("unused.sock"));
+    std::fs::create_dir_all(&app.paths.data).unwrap();
+    // what collab answers Claude Code, line by line
+    let said = dir.path().join("said.jsonl");
+    let mut child = Command::new("sh").arg("-c").arg("cat > \"$0\"").arg(&said).stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+    let stdin = child.stdin.take().unwrap();
+    app.agents[0].run_on(Box::new(crate::harness::claude::Claude::new(child, stdin, "alice")));
+    let check = dir.path().join("check");
+    std::fs::write(&check, "cargo test -q\n").unwrap();
+    let rule = format!("collab's rule: {} is collab's, not yours to change: post what should change in it, or ask the person", check.display());
+    // Claude Code 2.1.340's request, as a probe got it (task 1224): the
+    // hook's reason comes in decision_reason
+    let ask = |app: &mut App, request: &str, tool: &str, input: &Value| {
+        let m = serde_json::json!({"type": "control_request", "request_id": request, "request": {
+            "subtype": "can_use_tool", "tool_name": tool, "display_name": tool, "input": input, "description": "check",
+            "decision_reason": format!("{}{rule}", crate::rules::RULE_ASK), "decision_reason_type": "hook",
+            "decision_reason_hook_event": "PreToolUse", "decision_reason_hook_source": "settings", "tool_use_id": format!("toolu_{request}")}});
+        for e in crate::harness::claude::events(m) {
+            app.agent_event(0, e);
+        }
+    };
+    let edit = serde_json::json!({"file_path": check, "old_string": "cargo test -q", "new_string": "cargo nextest run"});
+    ask(&mut app, "q1", "Edit", &edit);
+    assert_eq!(app.asks.len(), 1);
+    // the card: the rule, then the change itself; tern shows what follows its head
+    let e = &app.entries[app.asks[0]];
+    let body = e.detail.strip_prefix(&format!("{}\n\n", e.text)).unwrap();
+    assert!(body.starts_with(&format!("{rule}\n\n```diff\n")), "{body}");
+    assert!(body.contains("\n-cargo test -q\n+cargo nextest run\n"), "{body}");
+    // the terminal's card shows the same change, without the fence
+    let card = app.ask_lines(100).iter().map(|(line, _)| line.to_string()).collect::<Vec<_>>().join("\n");
+    assert!(card.contains("+cargo nextest run") && !card.contains("```"), "{card}");
+    // Ctrl+A allows this one call and keeps nothing for later
+    app.answer(true, true);
+    assert!(agents::allowed(&app.paths).is_empty());
+    assert!(app.asks.is_empty());
+    // a Write shows all it writes; a no sends the rule's refusal
+    ask(&mut app, "q2", "Write", &serde_json::json!({"file_path": check, "content": "a\nb"}));
+    assert!(app.entries[app.asks[0]].detail.contains("```diff\n@@ line 1\n+a\n+b\n```"));
+    app.answer(false, false);
+    // a /stop's cancel takes the card back, unanswered
+    ask(&mut app, "q3", "Edit", &edit);
+    for e in crate::harness::claude::events(serde_json::json!({"type": "control_cancel_request", "request_id": "q3"})) {
+        app.agent_event(0, e);
+    }
+    assert!(app.asks.is_empty());
+    // cat has both answers on disk before it is killed
+    let written = || std::fs::read_to_string(&said).unwrap_or_default().lines().count();
+    let start = Instant::now();
+    while written() < 2 && start.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    app.agents[0].kill();
+    let lines: Vec<Value> = std::fs::read_to_string(&said).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    let answer = |id: &str| lines.iter().find(|l| l["response"]["request_id"] == id).map(|l| l["response"]["response"].clone());
+    assert_eq!(answer("q1").unwrap(), serde_json::json!({"behavior": "allow", "updatedInput": edit}));
+    assert_eq!(answer("q2").unwrap(), serde_json::json!({"behavior": "deny", "message": rule}));
+    assert_eq!(answer("q3"), None);
+}
+
+#[test]
+fn a_rule_s_ask_unanswered_at_a_restart_allows_nothing() {
+    let mut app = app();
+    let dir = tempfile::tempdir().unwrap();
+    app.paths.data = dir.path().to_path_buf();
+    let input = serde_json::json!({"file_path": "/d/check", "content": "x"});
+    app.agent_event(0, AgentEvent::RuleAsk { request_id: "q1".into(), tool: "Write".into(), input, rule: "collab's rule: no".into() });
+    assert_eq!(app.asks.len(), 1);
+    app.keep().unwrap();
+    let mut next = App::offline(&["alice"]);
+    next.paths.data = dir.path().to_path_buf();
+    next.replay();
+    // the card comes back withdrawn, with nothing to answer
+    let card = next.entries.iter().find(|e| e.text.starts_with("Write")).unwrap();
+    assert!(card.kind == Kind::Ask(AskState::Withdrawn) && card.ask.is_none());
+    assert!(next.asks.is_empty());
+}
+
+#[test]
 fn rename_names_the_session_and_keeps_it() {
     let mut app = app();
     let dir = tempfile::tempdir().unwrap();

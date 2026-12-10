@@ -1,0 +1,9 @@
+# The terminal screen's card for an edit of a file of the person's: the
+# rule and the change itself. Run with UI=terminal. The split makes tern
+# draw the screen; to the right, so the card keeps its height.
+type "@ann make the check run nextest"
+key Return
+settle 3
+split right
+run "sleep 3" done
+shot ruleaskterm

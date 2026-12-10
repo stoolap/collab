@@ -97,6 +97,31 @@ pub(super) fn edit_diff(tool: &str, input: &Value) -> Vec<(Mark, String)> {
     out
 }
 
+/// An edit's change as a card's markdown, for the person to decide on: the
+/// lines it removes and adds, a Write's whole content, in a diff block;
+/// any other call's input as it is. Keys are masked.
+pub(super) fn rule_change(tool: &str, input: &Value) -> String {
+    let mut diff = edit_diff(tool, input);
+    secrets::mask_lines(diff.iter_mut().map(|(_, l)| l));
+    let body = match diff.is_empty() {
+        true => secrets::mask(&serde_json::to_string_pretty(input).unwrap_or_default()),
+        false => diff
+            .into_iter()
+            .map(|(mark, l)| match mark {
+                Mark::At => l,
+                Mark::Same => format!(" {l}"),
+                Mark::Del => format!("-{l}"),
+                Mark::Add => format!("+{l}"),
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+    };
+    // a fence longer than any run of backticks in it
+    let run = body.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+    let fence = "`".repeat(run.max(2) + 1);
+    format!("{fence}diff\n{body}\n{fence}")
+}
+
 /// The running collab's file, when it is this project's own build
 /// (`root/target/...`, with a Cargo.toml): /restart builds it first.
 pub(super) fn own_build(root: &Path) -> Option<std::path::PathBuf> {

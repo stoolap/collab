@@ -1,0 +1,10 @@
+# An edit of a file of the person's (the check) is asked on a card, not
+# refused: the card says collab's rule and shows the change itself.
+type "@ann make the check run nextest"
+key Return
+settle 1
+split down
+run "sleep 3" done
+close
+settle 2
+shot ruleask

@@ -328,6 +328,9 @@ struct AskReq {
     request_id: String,
     input: Value,
     suggestions: Value,
+    /// A rule's ask (`AgentEvent::RuleAsk`): its refusal, sent on a no; a
+    /// yes allows this one call, never always.
+    rule: Option<String>,
 }
 
 /// An entry as collab keeps it over a restart: its member by

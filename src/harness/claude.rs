@@ -421,6 +421,21 @@ pub(crate) fn events(m: Value) -> Vec<AgentEvent> {
         Some("control_response") if m["response"]["request_id"] == "stop_task" && m["response"]["subtype"] == "error" => {
             out.push(AgentEvent::StopRefused(s(&m["response"]["error"])))
         }
+        // the hook asks the person of an edit of a file of theirs
+        // (rules::RULE_ASK): Claude Code 2.1.340 sends its reason on
+        Some("control_request")
+            if m["request"]["subtype"] == "can_use_tool"
+                && m["request"]["decision_reason_type"] == "hook"
+                && m["request"]["decision_reason"].as_str().is_some_and(|r| r.starts_with(crate::rules::RULE_ASK)) =>
+        {
+            let r = &m["request"];
+            out.push(AgentEvent::RuleAsk {
+                request_id: s(&m["request_id"]),
+                tool: s(&r["tool_name"]),
+                input: r["input"].clone(),
+                rule: r["decision_reason"].as_str().unwrap_or_default().trim_start_matches(crate::rules::RULE_ASK).to_owned(),
+            });
+        }
         Some("control_request") if m["request"]["subtype"] == "can_use_tool" => {
             let r = &m["request"];
             // its answer is kept for this one call, which the server checks

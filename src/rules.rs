@@ -468,7 +468,47 @@ fn closed(data: &Path, name: Option<&str>, cwd: &Path, tool: &str, input: &serde
     };
     let own = own_tree(data, name, cwd);
     let at = paths.into_iter().map(|p| cwd.join(p)).find(|at| shut(data, own.as_deref(), at))?;
-    Some(format!("{} is collab's, not yours to change: post what should change in it, or ask the person", lexical(&at).display()))
+    Some(not_yours(&at))
+}
+
+fn not_yours(at: &Path) -> String {
+    format!("{} is collab's, not yours to change: post what should change in it, or ask the person", lexical(at).display())
+}
+
+/// The files in collab's data that are the person's to change: a Claude
+/// Code member's Edit or Write of one is asked of the person, not refused.
+/// `env/` is not one of them: a key in it would show on the card.
+const PERSON_FILES: [&str; 6] = ["check", "check-timeout", "rules", "roles", "allowed", "DESIGN.md"];
+
+/// What a refusal of a shell write to one of `PERSON_FILES` adds, for a
+/// Claude Code member: the edit tools ask the person.
+const ASK_HINT: &str = ". To change it, use your Edit or Write tool: collab asks the person";
+
+/// Whether `at`, as the file system has it, is one of `PERSON_FILES` in
+/// collab's data `data`: a link to the database is not.
+fn person_file(data: &Path, at: &Path) -> bool {
+    let data = real(data, 0).unwrap_or_else(|| data.to_path_buf());
+    let at = real(at, 0).unwrap_or_else(|| lexical(at));
+    PERSON_FILES.iter().map(|f| data.join(f)).any(|f| under(&at, &f) && under(&f, &at))
+}
+
+/// Why member `name`'s Edit, Write, MultiEdit or NotebookEdit in `cwd` is
+/// asked of the person, not refused: the file it edits is collab's and one
+/// of `PERSON_FILES`. None for any other call; `refusal` then says whether
+/// it runs. The person's yes allows that one call.
+pub fn asked(data: &Path, name: Option<&str>, cwd: &Path, tool: &str, input: &serde_json::Value) -> Option<String> {
+    let path = match tool {
+        "Edit" | "Write" | "MultiEdit" => input["file_path"].as_str()?,
+        "NotebookEdit" => input["notebook_path"].as_str()?,
+        _ => return None,
+    };
+    // only a path named as one of them is: a link by another name to one
+    // is refused (`closed`), and no other edit pays for the file system
+    if !Path::new(path).file_name().is_some_and(|n| PERSON_FILES.iter().any(|f| n == *f)) {
+        return None;
+    }
+    let at = cwd.join(path);
+    (shut(data, own_tree(data, name, cwd).as_deref(), &at) && person_file(data, &at)).then(|| not_yours(&at))
 }
 
 /// The files a Codex patch adds, updates, deletes or moves one to.
@@ -656,10 +696,12 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
     };
     // collab's or another member's: in the data, past its own tree
     let shut = |at: &Path| shut(data, own, at);
-    let refused = |t: &str| {
+    let hint = |at: &Path| if person_file(data, at) { ASK_HINT } else { "" };
+    let refused = |t: &str, at: &Path| {
         format!(
             "this writes {t} with a shell redirect or tee. Change files with your Edit or Write tool (apply_patch on Codex): each change then stays one \
-             exact, reviewable edit. Writing to /dev/null or outside your worktree (/tmp) is fine"
+             exact, reviewable edit. Writing to /dev/null or outside your worktree (/tmp) is fine{}",
+            hint(at)
         )
     };
     let words = shell_words(command);
@@ -667,9 +709,9 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
         for (i, w) in cmd.iter().enumerate() {
             if let (Word::Op(op), Some(Word::Text(t, _))) = (w, cmd.get(i + 1))
                 && matches!(op.as_str(), ">" | ">>" | ">|" | "&>" | "&>>")
-                && at(&here, t, &vars).is_some_and(|a| ours(&a))
+                && let Some(a) = at(&here, t, &vars).filter(|a| ours(a))
             {
-                return Some(refused(t));
+                return Some(refused(t, &a));
             }
         }
         let args = texts(cmd);
@@ -692,14 +734,16 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
             // a cd with no directory goes home; cd - goes where this cannot tell
             "cd" => here = rest.first().map_or(home.map(Path::to_path_buf), |t| if t.starts_with('-') { None } else { at(&here, t, &vars) }),
             "tee" => {
-                if let Some(t) = rest.iter().filter(|t| !t.starts_with('-')).find(|t| at(&here, t, &vars).is_some_and(|a| ours(&a))) {
-                    return Some(refused(t));
+                if let Some((t, a)) = rest.iter().filter(|t| !t.starts_with('-')).find_map(|t| Some((t, at(&here, t, &vars).filter(|a| ours(a))?))) {
+                    return Some(refused(t, &a));
                 }
             }
             // PowerShell's own writers (Set-Content, Out-File), as tee is
             _ if ps_writer(name) => {
-                if let Some(t) = ps_written(rest).filter(|t| at(&here, t, &vars).is_some_and(|a| ours(&a))) {
-                    return Some(refused(t));
+                if let Some(t) = ps_written(rest)
+                    && let Some(a) = at(&here, t, &vars).filter(|a| ours(a))
+                {
+                    return Some(refused(t, &a));
                 }
             }
             // a copy reads its sources: only where it writes counts
@@ -709,8 +753,9 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
                     && shut(&a)
                 {
                     return Some(format!(
-                        "this cp writes {}, which is collab's, not yours to change: post what should change in it, or ask the person",
-                        lexical(&a).display()
+                        "this cp writes {}, which is collab's, not yours to change: post what should change in it, or ask the person{}",
+                        lexical(&a).display(),
+                        hint(&a)
                     ));
                 }
             }
@@ -751,8 +796,9 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
                     return Some(format!(
                         "this {name} reaches {}, which is collab's, not yours to change: there only a read runs (cat, ls, grep, \
                          sed -n, head, diff, find, git log/show/diff/status, cargo build/test). Post what should change in it, or \
-                         ask the person",
-                        lexical(&a).display()
+                         ask the person{}",
+                        lexical(&a).display(),
+                        hint(&a)
                     ));
                 }
             }
@@ -1253,6 +1299,11 @@ fn move_refusal(event: &serde_json::Value) -> Option<&'static str> {
 /// its own.
 pub(crate) const MOVE_ASK: &str = "collab answers each Move Lines call; mode ";
 
+/// The hook's reason when it asks the person about an edit of a file of
+/// theirs (`asked`), the rule's refusal after it: Claude Code passes it on
+/// in the request's `decision_reason`, and collab shows it on the card.
+pub(crate) const RULE_ASK: &str = "collab asks the person: ";
+
 /// The hook: Claude Code's PreToolUse event in, a refusal out when a rule
 /// is broken, a file of collab's is edited by member `name`, or `name`
 /// makes the call it loops on once more; nothing (the
@@ -1260,7 +1311,9 @@ pub(crate) const MOVE_ASK: &str = "collab answers each Move Lines call; mode ";
 /// read: a rule never stops the work by failing. A Move Lines call that
 /// passes is asked of collab, which answers it as the member's mode says
 /// and keeps the answer for that one call (`move_lines::grant`); with no
-/// answer kept, the server refuses the call.
+/// answer kept, the server refuses the call. An edit of a file of the
+/// person's is asked of the person in a main turn out of plan mode, and
+/// refused as before in a subagent or in plan mode.
 pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
     let e: serde_json::Value = serde_json::from_str(event).ok()?;
     let tool = e["tool_name"].as_str()?;
@@ -1270,7 +1323,11 @@ pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
     let (decision, reason) = match refused.or_else(|| refusal(data, name, tool, &e["tool_input"], cwd, false, false)) {
         Some(message) => ("deny", format!("collab's rule: {message}")),
         None if moving => ("ask", format!("{MOVE_ASK}{}", e["permission_mode"].as_str().unwrap_or_default())),
-        None => return None,
+        None => match asked(data, name, cwd, tool, &e["tool_input"]) {
+            Some(why) if e["permission_mode"] == "plan" || !e["agent_id"].is_null() || !e["agent_type"].is_null() => ("deny", format!("collab's rule: {why}")),
+            Some(why) => ("ask", format!("{RULE_ASK}collab's rule: {why}")),
+            None => return None,
+        },
     };
     Some(
         serde_json::json!({"hookSpecificOutput": {
@@ -1343,7 +1400,12 @@ pub fn refusal(data: &Path, name: Option<&str>, original_tool: &str, input: &ser
         }
         _ => input,
     };
-    let message = closed(data, name, cwd, tool, input)
+    // a Claude Code member's edit of a file of the person's is asked
+    // (`asked`), not refused here; a Codex member's patch cannot reach it
+    let asks = !codex && asked(data, name, cwd, tool, input).is_some();
+    let message = (!asks)
+        .then(|| closed(data, name, cwd, tool, input))
+        .flatten()
         .or_else(|| match (tool, input["command"].as_str()) {
             ("Bash", Some(c)) if !cwd.as_os_str().is_empty() => redirected(data, name, cwd, crate::platform::paths::account_home().as_deref(), c),
             _ => None,
@@ -1391,6 +1453,7 @@ pub fn refusal(data: &Path, name: Option<&str>, original_tool: &str, input: &ser
     // name Edit or Write alone
     Some(match codex {
         true => message
+            .replace(ASK_HINT, "")
             .replace("your Edit or Write tool (apply_patch on Codex)", "your apply_patch tool")
             .replace("your Edit or Write tool", "your apply_patch tool"),
         false => message.replace(" (apply_patch on Codex)", ""),

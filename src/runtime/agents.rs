@@ -165,6 +165,15 @@ pub enum AgentEvent {
         input: Value,
         suggestions: Value,
     },
+    /// An edit of a file of the person's that collab's rule asks of the
+    /// person (`rules::asked`), with the rule's refusal: a card that allows
+    /// this one call, or refuses it with `rule`.
+    RuleAsk {
+        request_id: String,
+        tool: String,
+        input: Value,
+        rule: String,
+    },
     AskWithdrawn {
         request_id: String,
     },

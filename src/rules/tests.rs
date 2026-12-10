@@ -816,11 +816,67 @@ fn a_member_edits_only_its_own_worktree_of_collab_s_data() {
     assert!(closed(data, None, cwd, "Edit", &json!({ "file_path": "../../check" })).is_some());
     // a member working in the project itself has no tree in the data
     assert!(closed(data, None, Path::new("/src/p"), "Edit", &json!({ "file_path": "/home/u/.collab/p/1/check" })).is_some());
-    // through the hook, with no rules file
+    // through the hook, with no rules file: the database is refused
     let dir = tempfile::tempdir().unwrap();
     let cwd = dir.path().join("worktrees/bob");
-    let event = json!({ "tool_name": "Edit", "cwd": cwd, "tool_input": { "file_path": "../../check" } }).to_string();
+    let event = json!({ "tool_name": "Edit", "cwd": cwd, "tool_input": { "file_path": "../../db/x" } }).to_string();
     assert!(hook(dir.path(), bob, &event).is_some_and(|o| o.contains("deny")));
+}
+
+#[test]
+fn an_edit_of_a_file_of_the_person_s_is_asked_of_the_person() {
+    let dir = tempfile::tempdir().unwrap();
+    let (data, bob) = (dir.path(), Some("bob"));
+    let cwd = data.join("worktrees/bob");
+    let decision = |event: serde_json::Value| -> (String, String) {
+        let out: serde_json::Value = serde_json::from_str(&hook(data, bob, &event.to_string()).unwrap()).unwrap();
+        let o = &out["hookSpecificOutput"];
+        (o["permissionDecision"].as_str().unwrap().to_owned(), o["permissionDecisionReason"].as_str().unwrap().to_owned())
+    };
+    // each of them, by each edit tool, in a main turn out of plan mode
+    for f in ["check", "check-timeout", "rules", "roles", "allowed", "DESIGN.md"] {
+        for (tool, key) in [("Edit", "file_path"), ("Write", "file_path"), ("MultiEdit", "file_path"), ("NotebookEdit", "notebook_path")] {
+            let event = json!({ "tool_name": tool, "cwd": cwd, "permission_mode": "auto", "tool_input": { key: format!("../../{f}") } });
+            let (d, why) = decision(event);
+            assert_eq!(d, "ask", "{tool} {f}");
+            assert!(why.starts_with(&format!("{RULE_ASK}collab's rule: ")) && why.contains("not yours to change"), "{why}");
+        }
+    }
+    let at = |path: &str, mode: &str| json!({ "tool_name": "Write", "cwd": cwd, "permission_mode": mode, "tool_input": { "file_path": path } });
+    // in plan mode and in a subagent it is refused, as before
+    assert_eq!(decision(at("../../check", "plan")).0, "deny");
+    let mut sub = at("../../check", "auto");
+    sub["agent_id"] = json!("a1");
+    assert_eq!(decision(sub).0, "deny");
+    // the rest of collab's data, a key in env/, another's tree: refused
+    for p in ["../../db/x", "../../env/bob", "../../roles/x", "../alice/src/a.rs", "../../main/check", "../../worktrees/alice/check"] {
+        assert_eq!(decision(at(p, "auto")).0, "deny", "{p}");
+    }
+    // Move Lines and a Codex patch reach none of them
+    let mv = json!({ "source": "src/a.rs", "target": "../../check" });
+    assert!(refusal(data, bob, "mcp__collab__move_lines", &mv, &cwd, false, false).is_some());
+    let patch = json!({ "command": "*** Begin Patch\n*** Add File: ../../check\n+x\n*** End Patch" });
+    assert!(refusal(data, bob, "apply_patch", &patch, &cwd, true, false).is_some());
+    // a shell write is refused, with the way that asks for a Claude Code
+    // member, and without it for a Codex one, which has none
+    let sh = json!({ "command": "echo x > ../../check" });
+    assert!(refusal(data, bob, "Bash", &sh, &cwd, false, false).is_some_and(|m| m.ends_with(ASK_HINT)));
+    assert!(refusal(data, bob, "Bash", &sh, &cwd, true, false).is_some_and(|m| !m.contains("collab asks the person")));
+    let sh = json!({ "command": "echo x > ../../db/x" });
+    assert!(refusal(data, bob, "Bash", &sh, &cwd, false, false).is_some_and(|m| !m.contains(ASK_HINT)));
+}
+
+#[test]
+#[cfg(unix)]
+fn a_link_to_the_database_named_as_a_file_of_the_person_s_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    std::fs::create_dir_all(data.join("worktrees/bob")).unwrap();
+    std::fs::create_dir_all(data.join("db")).unwrap();
+    std::os::unix::fs::symlink(data.join("db/x"), data.join("worktrees/bob/check")).unwrap();
+    let cwd = data.join("worktrees/bob");
+    assert_eq!(asked(data, Some("bob"), &cwd, "Write", &json!({ "file_path": "check" })), None);
+    assert!(refusal(data, Some("bob"), "Write", &json!({ "file_path": "check" }), &cwd, false, false).is_some());
 }
 
 #[test]
@@ -885,4 +941,42 @@ fn an_openai_member_s_calls_are_held_to_the_same_rules() {
     let event = serde_json::json!({"tool_name": "Bash", "tool_input": {"command": "echo hi > notes.txt"}, "cwd": cwd});
     let hooked = hook(data, Some("carol"), &event.to_string()).unwrap();
     assert!(hooked.contains("your Edit or Write tool:") && !hooked.contains("apply_patch"), "{hooked}");
+}
+
+/// The hook's cost per call, run alone: `cargo test --release --lib
+/// hook_cost -- --ignored --nocapture --test-threads 1`.
+#[test]
+#[ignore]
+fn hook_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let cwd = data.join("worktrees/bob");
+    std::fs::create_dir_all(cwd.join("src")).unwrap();
+    std::fs::write(data.join("check"), "cargo test\n").unwrap();
+    std::fs::write(cwd.join("src/a.rs"), "fn a() {}\n").unwrap();
+    let events = [
+        ("bash", json!({"tool_name": "Bash", "cwd": cwd, "permission_mode": "auto", "tool_input": {"command": "cargo test -q"}})),
+        (
+            "edit own",
+            json!({"tool_name": "Edit", "cwd": cwd, "permission_mode": "auto", "tool_input": {"file_path": "src/a.rs", "old_string": "a", "new_string": "b"}}),
+        ),
+        (
+            "edit check",
+            json!({"tool_name": "Edit", "cwd": cwd, "permission_mode": "auto", "tool_input": {"file_path": "../../check", "old_string": "test", "new_string": "nextest run"}}),
+        ),
+    ];
+    let n: u32 = 2000;
+    for (what, event) in events {
+        let event = event.to_string();
+        let _ = hook(data, Some("bob"), &event);
+        let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+        let start = std::time::Instant::now();
+        for _ in 0..n {
+            std::hint::black_box(hook(data, Some("bob"), std::hint::black_box(&event)));
+        }
+        let took = start.elapsed() / n;
+        let (allocs, bytes) = ((crate::ALLOCS.load(Relaxed) - allocs) / u64::from(n), (crate::ALLOC_BYTES.load(Relaxed) - bytes) / u64::from(n));
+        println!("hook {what}: {allocs} allocations, {bytes} bytes, {took:?} per call");
+    }
 }
