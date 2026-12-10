@@ -75,14 +75,17 @@ impl App {
 
     pub(super) fn external_models_ready(&mut self, job: Arc<AtomicBool>, result: Result<Vec<String>, &'static str>) {
         if self.picker.external_job.as_ref().is_some_and(|current| Arc::ptr_eq(current, &job)) {
+            let panel = self.panel.filter(|(panel, _)| !self.tern && matches!(panel, Panel::Model(_) | Panel::Members));
+            let picked = panel.and_then(|(_, at)| self.picker_models().nth(at as usize).map(|(model, _)| model));
             self.picker.external_job = None;
             self.picker.external_catalog = Some(if job.load(Ordering::Acquire) { Err("Antigravity: model query stopped") } else { result });
-            if !self.tern {
-                match self.panel {
-                    Some((Panel::Model(i), _)) => self.panel = Some((Panel::Model(i), self.picker_at(self.agents[i].model.as_deref().unwrap_or("default")))),
-                    Some((Panel::Members, _)) => self.panel = Some((Panel::Members, self.members_at())),
-                    _ => {}
-                }
+            if let Some((panel, _)) = panel {
+                let at = picked.and_then(|picked| self.picker_models().position(|(model, _)| model == picked));
+                let at = at.map(|at| at as u16).unwrap_or_else(|| match panel {
+                    Panel::Model(i) => self.picker_at(self.agents[i].model.as_deref().unwrap_or("default")),
+                    _ => self.members_at(),
+                });
+                self.panel = Some((panel, at));
             }
         }
     }

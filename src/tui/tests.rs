@@ -1897,7 +1897,7 @@ fn antigravity_model_picker_uses_the_cached_catalog_and_current_mode() {
         assert!(rx.try_recv().is_err());
     }
     assert!(app.model_picker_hint(0).contains("permissions: default"));
-    app.opts.permission_mode = Some("accept-edits".into());
+    app.opts.permission_mode = Some("acceptEdits".into());
     assert!(app.model_picker_hint(0).contains("permissions: accept-edits"));
     let job = Arc::new(AtomicBool::new(false));
     app.picker.external_job = Some(job.clone());
@@ -1905,6 +1905,35 @@ fn antigravity_model_picker_uses_the_cached_catalog_and_current_mode() {
     assert!(job.load(Ordering::Acquire));
     app.handle(Ev::ExternalModels(job, Ok(vec![model.into()])));
     assert!(app.picker_models().any(|(m, label)| m == model_picker::EXTERNAL_STATUS && label.ends_with("stopped")));
+}
+
+#[cfg(not(windows))]
+#[test]
+fn antigravity_catalog_completion_keeps_the_terminal_selection_by_model() {
+    let current = "google/fixture-current";
+    let next = "google/fixture-next";
+    for panel in [Panel::Model(0), Panel::Members] {
+        for keep in [true, false] {
+            let mut app = app();
+            app.agents[0].harness = harness::Kind::Antigravity;
+            app.agents[0].model = Some(current.into());
+            app.picker.external_catalog = Some(Ok(vec![current.into(), next.into()]));
+            let job = Arc::new(AtomicBool::new(false));
+            app.picker.external_job = Some(job.clone());
+            app.panel = Some((panel, app.picker_at(current)));
+            app.key(KeyEvent::from(KeyCode::Down));
+            assert!(app.panel == Some((panel, app.picker_at(next))));
+            let mut refreshed = vec!["google/fixture-added".into(), current.into()];
+            if keep {
+                refreshed.insert(0, next.into());
+            }
+            app.handle(Ev::ExternalModels(job, Ok(refreshed)));
+            let expected = if keep { next } else { current };
+            assert!(app.panel == Some((panel, app.picker_at(expected))));
+            app.key(KeyEvent::from(KeyCode::Enter));
+            assert_eq!(app.agents[0].model.as_deref(), Some(expected));
+        }
+    }
 }
 
 /// Model-picker row projection, before and after dynamic catalog rows.

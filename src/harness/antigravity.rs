@@ -48,6 +48,7 @@ pub(super) const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh"];
 
 pub(crate) fn mode(mode: &str) -> &str {
     match mode {
+        "acceptEdits" => "accept-edits",
         "plan" | "accept-edits" => mode,
         _ => "default",
     }

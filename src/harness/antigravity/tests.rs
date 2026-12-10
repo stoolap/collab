@@ -184,6 +184,12 @@ fn antigravity_fake_agent() {
             assert_eq!(config["params"], json!({"sessionId":SESSION,"configId":key,"value":value}));
             reply(&mut w, &config, json!({}));
         }
+        for value in ["plan", "accept-edits"] {
+            let mode = read(&mut r);
+            assert_eq!(mode["method"], "session/set_mode");
+            assert_eq!(mode["params"]["modeId"], value);
+            reply(&mut w, &mode, json!({}));
+        }
         let event = rule_call(cwd, "write_file", json!({"Path":"../bob/a.txt","Content":"x"}));
         assert_eq!(super::hook(data, "alice", cwd, receipt, key, &event.to_string())["decision"], "deny");
     }
@@ -251,7 +257,7 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
             origin: None,
             rewind_at: None,
             place: "Fixture member place.",
-            mode: if case == "accept-edits" { "accept-edits" } else { "auto" },
+            mode: if case == "accept-edits" { "acceptEdits" } else { "auto" },
             group: None,
             hub: None,
         };
@@ -259,6 +265,15 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
         if case == "accept-edits" {
             client.set_model(Some("gemini-4-hydrogen")).unwrap();
             client.set_effort(None).unwrap();
+            use crate::runtime::agents::{Agent, Options};
+            let opts = Options { model: None, permission_mode: Some(launch.mode.into()), human: "user".into(), resume: Vec::new(), name: None, hub: None };
+            let mut agent = Agent::new("alice", dir.clone(), None, None);
+            agent.harness = Kind::Antigravity;
+            agent.planning = true;
+            client.set_mode(agent.mode(&opts)).unwrap();
+            agent.run_on(client);
+            agent.leave_plan(&opts).unwrap();
+            client = agent.take_process().unwrap();
         }
         client.send("first user turn", &TURN).unwrap();
         let next = || rx.recv_timeout(WAIT).unwrap().1;
