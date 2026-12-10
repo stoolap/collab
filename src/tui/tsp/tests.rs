@@ -4256,18 +4256,23 @@ fn a_done_with_a_shot_shows_it_small_and_open() {
     // a png tern does not hold yet is not drawn
     let c = app.node(n, false, false).to_json();
     assert!(!c.to_string().contains("collab.shot"), "{c}");
-    app.shots.insert("/r/.collab/shots/task-90-1.png".into(), Some(("b1".into(), 1200, 700)));
-    let c = app.node(n, false, false).to_json();
-    // the note without the path, then the picture, which opens whole
-    assert_eq!(c["c"][0]["p"]["text"], "(a seg); @claude reviews it");
-    let image = &c["c"][1];
-    assert_eq!(
-        (image["k"].clone(), image["p"]["blob"].clone(), image["p"]["w"].clone()),
-        (serde_json::json!("image"), serde_json::json!("b1"), serde_json::json!(1200.0))
-    );
-    assert_eq!(image["p"]["path"], "/r/.collab/shots/task-90-1.png");
-    // and the fold would hide it
-    assert_eq!(c["p"]["collapsed"], serde_json::Value::Null);
+    let path = "/r/.collab/shots/task-90-1.png";
+    for ((w, h), (preview_w, preview_h)) in
+        [((1200, 700), (360.0, 210.0)), ((400, 800), (120.0, 240.0)), ((900, 3600), (60.0, 240.0)), ((48, 32), (48.0, 32.0))]
+    {
+        let (w, h) = shot_preview_size(w, h);
+        app.shots.insert(path.into(), Some(("b1".into(), w, h)));
+        let c = app.node(n, false, false).to_json();
+        // the note without the path, then the image, unfolded and with the original blob
+        assert_eq!(c["c"][0]["p"]["text"], "(a seg); @claude reviews it");
+        assert_eq!(c["p"]["collapsed"], serde_json::Value::Null);
+        let image = &c["c"][1];
+        assert_eq!(image["k"], "image");
+        assert_eq!(image["p"]["blob"], "b1");
+        assert_eq!(image["p"]["path"], path);
+        assert_eq!(image["p"]["w"], preview_w);
+        assert_eq!(image["p"]["h"], preview_h);
+    }
     assert_eq!(png_size(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x04\xb0\0\0\x02\xbc"), Some((1200, 700)));
     assert_eq!(png_size(b"GIF89a"), None);
 }

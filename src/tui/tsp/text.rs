@@ -106,6 +106,13 @@ pub(super) fn png_size(d: &[u8]) -> Option<(u32, u32)> {
     Some((be(16), be(20)))
 }
 
+/// Fit the preview, not just its wrapper. Keep the original blob for zoom.
+pub(super) fn shot_preview_size(w: u32, h: u32) -> (f64, f64) {
+    let (w, h) = (f64::from(w), f64::from(h));
+    let scale = (360.0 / w).min(240.0 / h).min(1.0);
+    (w * scale, h * scale)
+}
+
 /// A commit subject without the group's "(who #N, task T)" after its area,
 /// and the task it names: "Cards (ann #12, task 266): x" is "Cards: x"
 /// and "task 266".

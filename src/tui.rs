@@ -719,7 +719,7 @@ struct App {
     ghosts: Vec<String>,
     /// A done's png by its path (tern only): the blob tern holds it as and
     /// its size, None if it cannot be read.
-    shots: HashMap<String, Option<(String, u32, u32)>>,
+    shots: HashMap<String, Option<(String, f64, f64)>>,
     /// Each task's title, from its notice of being added or claimed: a
     /// done's rail line names it.
     titles: HashMap<i64, String>,

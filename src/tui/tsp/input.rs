@@ -475,6 +475,7 @@ impl App {
                 {
                     let blob = std::fs::read(path).ok().and_then(|d| {
                         let (w, h) = png_size(&d)?;
+                        let (w, h) = shot_preview_size(w, h);
                         Some((s.blob(d, Some("image/png")).ok()?, w, h))
                     });
                     self.shots.insert(path.to_owned(), blob);

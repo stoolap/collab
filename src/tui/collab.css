@@ -110,7 +110,7 @@ box-shadow: 0 18px 48px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.55)), 0 
 [data-role='collab.ballot'] > .sf-row { justify-content: flex-end; margin: 14px -18px 0; padding: 12px 18px; border-top: 1px solid light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.07)); }
 [data-role='collab.ballot'] > .sf-row > .sf-button { border-radius: 999px; padding: 0 18px; }
 .sf-message[data-role='collab.for-me'] .sf-msg-body { border-left: 2px solid var(--sf-c-accent); padding: 2px 12px; }
-[data-role='collab.shot'] { max-width: 360px; max-height: 240px; border-radius: 6px; cursor: zoom-in; }
+[data-role='collab.shot'] { align-self: start; max-width: 100%; border-radius: 6px; cursor: zoom-in; }
 .sf-message[data-side='end'] { --msg-bubble: light-dark(rgb(from var(--t1) r g b / 7%), rgb(from var(--t1) r g b / 10%)); }
 .sf-message[data-side='start']:not([data-variant='bubble']):not(.reveal) { position: relative; }
 .sf-message[data-side='start']:not([data-variant='bubble']):not(.reveal) > .sf-msg-foot { position: absolute; top: 8px; right: 0; }

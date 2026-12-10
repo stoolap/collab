@@ -182,8 +182,8 @@ pub(in crate::tui) fn notice_note(text: &str) -> String {
 /// lines, and its facts (how long, what it cost, whom it reached) dim
 /// under that; not a whole paragraph in color.
 /// A done's png of the change comes as `shot`: its path, and
-/// its blob and size, shown small under the note; a click opens it whole.
-pub(super) fn loud_card(e: &Entry, tone: ui::Token, shot: Option<(&str, &(String, u32, u32))>) -> ui::Card<Msg> {
+/// its original blob and preview size; a click opens it whole.
+pub(super) fn loud_card(e: &Entry, tone: ui::Token, shot: Option<(&str, &(String, f64, f64))>) -> ui::Card<Msg> {
     let (head, title, _) = notice_parts(&e.text);
     let note = notice_note(&e.text);
     let tone = match tone {
@@ -216,7 +216,7 @@ pub(super) fn loud_card(e: &Entry, tone: ui::Token, shot: Option<(&str, &(String
         card = card.child(ui::text(ui::span(facts.join(" · ")).style(ui::Token::Dim)).key("facts"));
     }
     if let Some((path, (blob, w, h))) = shot {
-        let image = ui::image().blob(blob.clone()).w(f64::from(*w)).h(f64::from(*h)).path(path.to_owned()).alt("the change on screen");
+        let image = ui::image().blob(blob.clone()).w(*w).h(*h).path(path.to_owned()).alt("the change on screen");
         card = card.child(image.key("shot").role("collab.shot"));
     }
     card
