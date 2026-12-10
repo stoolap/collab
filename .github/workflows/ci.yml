@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,9 +17,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS runners are scarce: a push to main checks Linux only, a
-        # pull request both
-        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest", "macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
+        # Save macOS runners for pull requests and manual release checks.
+        os: ${{ github.event_name != 'push' && fromJSON('["ubuntu-latest", "macos-latest"]') || fromJSON('["ubuntu-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
