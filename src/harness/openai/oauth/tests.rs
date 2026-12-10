@@ -371,15 +371,20 @@ fn a_refused_code_says_its_code_and_no_secret() {
     let store = f.store(&dir);
     let rec = Record { host_id: "h".into(), ..Record::default() };
     let a = begin(&store, &rec, 1).unwrap();
-    let echoed = format!("code SECRET-CODE and\nverifier {} echoed {}", a.verifier, "x".repeat(400));
+    let echoed = format!("code SECRET+CODE as sent SECRET%2BCODE and\nverifier {} echoed {}", a.verifier, "x".repeat(400));
     f.answer_token(400, json!({"error": "invalid_grant", "error_description": echoed}));
     let stop = AtomicBool::new(false);
-    let err = finish(&store, rec, &a, &format!("code=SECRET-CODE&state={}&client_id={CLIENT}", a.state), &stop).unwrap_err();
-    assert!(err.contains("invalid_grant: code … and verifier … echoed x") && err.contains("collab login codex"), "{err}");
+    let query = format!("code=SECRET%2BCODE&state={}&client_id={CLIENT}", a.state);
+    let err = finish(&store, rec.clone(), &a, &query, &stop).unwrap_err();
+    assert!(err.contains("invalid_grant: code … as sent … and verifier … echoed x") && err.contains("collab login codex"), "{err}");
     assert!(err.len() < 300 && !err.contains('\n'), "{err}");
     assert_eq!(in_window(&err).matches("press Enter to try again").count(), 1, "{err}");
     assert!(!in_window(&err).contains("collab login"), "{err}");
     assert!(!err.contains("SECRET") && !err.contains(&a.verifier), "{err}");
+    // an error code that echoes the code is no name
+    f.answer_token(400, json!({"error": {"code": "SECRET_CODE"}}));
+    let err = finish(&store, rec, &a, &format!("code=SECRET_CODE&state={}&client_id={CLIENT}", a.state), &stop).unwrap_err();
+    assert!(err.contains("an unnamed error") && !err.contains("SECRET"), "{err}");
     assert!(store.read().unwrap().is_none());
 }
 

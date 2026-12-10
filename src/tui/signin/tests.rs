@@ -139,6 +139,20 @@ fn an_opened_browser_shows_no_unopened_line() {
 }
 
 #[test]
+fn a_long_refusal_shows_whole_with_what_to_do_in_80_by_24() {
+    let (mut app, _replies) = waiting();
+    let (_, send, _) = attach(&mut app);
+    let reason = format!("{}…", "r".repeat(159));
+    send.send(Event::End(Err(format!("the sign-in's code was refused (HTTP 400, invalid_grant: {reason}): press Enter to try again")))).unwrap();
+    app.poll_sign_in();
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let frame = crate::tui::buffer_text(term.backend().buffer(), false);
+    // the reason's end and the step after it are on the screen
+    assert!(frame.contains("Use an API key") && frame.contains("r…)") && frame.contains("again"), "{frame}");
+}
+
+#[test]
 fn one_window_masks_paste_and_only_a_success_wakes_both_members() {
     let (mut app, replies) = waiting();
     app.input.set("keep the draft".into());

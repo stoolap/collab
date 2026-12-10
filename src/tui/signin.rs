@@ -523,7 +523,10 @@ impl Window {
             widgets::{Block, Borders, Clear, Paragraph, Wrap},
         };
         let available = frame.area().inner(Margin { horizontal: 2, vertical: 1 });
-        let height = available.height.min(if self.address.is_some() { 22 } else { 12 });
+        // a failure's lines past its first add to the window: it ends in what to do
+        let width = available.width.saturating_sub(2);
+        let more = self.failure.as_deref().map_or(0, |f| Paragraph::new(f).wrap(Wrap { trim: false }).line_count(width).saturating_sub(1)) as u16;
+        let height = available.height.min(if self.address.is_some() { 22 } else { 12 + more });
         let area = Rect { y: available.y + (available.height - height) / 2, height, ..available };
         if area.width < 4 || area.height < 4 {
             return;
@@ -602,8 +605,6 @@ impl Window {
     }
 }
 
-/// Opens `url` in a browser on collab's machine, off the UI thread; whether
-/// it opened comes on the receiver.
 /// Whether a character key with `m` types its character: no Ctrl or Alt,
 /// or both, as Windows sends AltGr. Windows has no bracketed paste: a
 /// paste comes as such keys.
@@ -612,6 +613,8 @@ fn typed(m: KeyModifiers) -> bool {
     !m.intersects(both) || m.contains(both)
 }
 
+/// Opens `url` in a browser on collab's machine, off the UI thread; whether
+/// it opened comes on the receiver.
 fn open(provider: Provider, url: String, stop: Arc<AtomicBool>) -> mpsc::Receiver<bool> {
     let (done, opened) = mpsc::channel();
     let _ = thread::Builder::new().name("browser".into()).spawn(move || done.send(provider.open(&url, &stop)));

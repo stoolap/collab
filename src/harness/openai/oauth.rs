@@ -315,8 +315,16 @@ fn finish(store: &Store, mut rec: Record, a: &Attempt, query: &str, stop: &Atomi
     ]);
     let (status, text) = call(http::post_form(&store.url("/api/accounts/oauth/token"), body.as_bytes(), stop, IDLE))?;
     if status != 200 {
+        // the server may echo the code and verifier, as given or as sent
+        let sent = [given, a.verifier.as_str()].map(|s| {
+            let mut e = String::new();
+            enc(&mut e, s);
+            e
+        });
+        let secrets = [given, &a.verifier, &sent[0], &sent[1]];
         let c = error_code(&text);
-        let why = error_reason(&text, &[given, &a.verifier]).map(|r| format!(": {r}")).unwrap_or_default();
+        let c = if secrets.iter().any(|s| !s.is_empty() && c.contains(s)) { code("") } else { c };
+        let why = error_reason(&text, &secrets).map(|r| format!(": {r}")).unwrap_or_default();
         let again = if c == "invalid_grant" { format!(": {AGAIN}") } else { String::new() };
         return Err(format!("the sign-in's code was refused (HTTP {status}, {c}{why}){again}"));
     }

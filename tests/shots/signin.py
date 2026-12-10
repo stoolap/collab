@@ -60,8 +60,11 @@ class Fake(http.server.BaseHTTPRequestHandler):
         if self.path == "/api/accounts/oauth/token":
             code = urllib.parse.parse_qs(body.decode())["code"][0]
             server.exchanges.append(code)
-            if code == "refuse":
-                self.reply({"error": {"code": "invalid_grant"}}, 400)
+            if code.startswith("refuse"):
+                # a server may echo the code, as given and as sent
+                sent = urllib.parse.quote(code, safe="")
+                reason = f"The code {code} (sent as {sent}) is invalid, expired, or was already used; ask for a new code" + " and retry" * 12
+                self.reply({"error": "invalid_grant", "error_description": reason}, 400)
                 return
             claims = {"iss": server.url, "aud": CLIENT, "exp": int(time.time()) + 600,
                       "nonce": server.nonce, "sub": "fake-user", "email": "example@example.invalid"}
@@ -244,10 +247,11 @@ def clipboard_flow(root, out, command, server, terminal, no_url_quotes):
             def address(code):
                 return f"{redirect}?" + urllib.parse.urlencode({"state": state, "code": code, "client_id": CLIENT})
 
-            paste(address("refuse"))
+            refused = "refuse+SECRET-REFUSED"
+            paste(address(refused))
             key("Return")
             shown("Sign in with ChatGPT")
-            ctl("shot", "failure")
+            capture("failure", "code was refused", (*secrets, "SECRET-REFUSED", "SECRET%2BREFUSED"))
             key("Return")
             shown("Copy sign-in link")
             if not terminal:
@@ -270,7 +274,7 @@ def clipboard_flow(root, out, command, server, terminal, no_url_quotes):
             shown("The waiting turn continued")
             until(lambda: sorted(server.sessions.copy().values()), lambda counts: counts == [1, 1])
             ctl("shot", "success")
-            assert server.exchanges == ["refuse", code], "The provider did not receive the complete pasted code"
+            assert server.exchanges == [refused, code], "The provider did not receive the complete pasted code"
         except AssertionError:
             ctl("shot", "failure-diagnostic")
             raise
