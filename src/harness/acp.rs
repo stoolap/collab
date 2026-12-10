@@ -41,7 +41,17 @@ pub enum Permission {
 
 type Decide = Box<dyn FnMut(&Value) -> Permission + Send>;
 type Usage = Box<dyn FnMut(&Value) + Send>;
-type Verify = Box<dyn FnOnce(&str) -> io::Result<()> + Send>;
+type Verify = Box<dyn FnMut(&str) -> io::Result<Probed> + Send>;
+
+/// Where a verified probe ran its session.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Probed {
+    /// In the requested working directory.
+    Here,
+    /// In another directory: the agent kept the directory the loaded
+    /// session began in.
+    Moved,
+}
 
 /// A caller's private probe. Do not emit its updates or release a user prompt
 /// until the caller verifies the probe for the opened session.
@@ -284,6 +294,12 @@ struct Protocol<'a, E> {
     session: Option<String>,
     initial_values: HashMap<String, String>,
     probe: Option<StartupProbe>,
+    /// The parameters of a loaded session, to open it again in the
+    /// requested directory if the probe ran it elsewhere. Used once.
+    reopen: Option<Value>,
+    can_fork: bool,
+    /// Why the loaded session could not go on, said once the new one opens.
+    gone: Option<String>,
     prompt: Option<Prompt>,
     can_compact: bool,
     denials: Vec<String>,
@@ -306,6 +322,9 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
             session: None,
             initial_values: HashMap::new(),
             probe: None,
+            reopen: None,
+            can_fork: false,
+            gone: None,
             prompt: None,
             can_compact: false,
             denials: Vec::new(),
@@ -487,7 +506,11 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
                 if resume.is_some() && result["agentCapabilities"]["loadSession"] != true {
                     return Err(io::Error::other("ACP agent cannot load sessions"));
                 }
+                self.can_fork = result["agentCapabilities"]["sessionCapabilities"]["fork"].is_object();
                 let params = std::mem::take(&mut self.opts.session);
+                if resume.is_some() && self.probe.is_some() {
+                    self.reopen = Some(params.clone());
+                }
                 // Retain the requested ID: session/load's response need not repeat it.
                 let method = if resume.is_some() { "session/load" } else { "session/new" };
                 self.request(Request::Open(resume), method, params)?;
@@ -502,8 +525,8 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
                 if let Some(options) = result["configOptions"].as_array() {
                     self.initial_values.extend(options.iter().filter_map(|o| Some((o["id"].as_str()?.to_owned(), o["currentValue"].as_str()?.to_owned()))));
                 }
-                if let Some(probe) = &mut self.probe {
-                    let text = std::mem::take(&mut probe.prompt);
+                if let Some(probe) = &self.probe {
+                    let text = probe.prompt.clone();
                     self.deadline = Some(Instant::now() + OPEN_TIMEOUT);
                     self.prompt(Request::Probe, text)?;
                 } else {
@@ -511,14 +534,32 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
                 }
             }
             Request::Probe => {
-                let (Some(probe), Some(session)) = (self.probe.take(), self.session.as_deref()) else {
+                let (Some(probe), Some(session)) = (self.probe.as_mut(), self.session.as_deref()) else {
                     return Err(io::Error::other("ACP has no pending startup check"));
                 };
-                (probe.verify)(session)?;
+                let probed = (probe.verify)(session)?;
                 if result["stopReason"] != "end_turn" || result["usage"]["totalTokens"].as_u64().is_some_and(|n| n > 0) {
                     return Err(io::Error::other("ACP startup check did not finish before the model ran"));
                 }
-                self.opened();
+                if probed == Probed::Here {
+                    self.probe = None;
+                    self.opened();
+                    return Ok(());
+                }
+                // The agent keeps the directory a session began in. Open it
+                // again in the requested one; the probe checks that session.
+                let Some(mut params) = self.reopen.take() else {
+                    return Err(io::Error::other("ACP agent ran the session outside the requested directory"));
+                };
+                let method = if self.can_fork {
+                    "session/fork"
+                } else {
+                    params.as_object_mut().map(|p| p.remove("sessionId"));
+                    self.gone = Some("the agent keeps the session in the directory it began in and cannot fork it".into());
+                    "session/new"
+                };
+                self.deadline = Some(Instant::now() + OPEN_TIMEOUT);
+                self.request(Request::Open(None), method, params)?;
             }
             Request::Setting => {
                 if self.requests.is_empty() {
@@ -552,6 +593,9 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
     }
 
     fn opened(&mut self) {
+        if let Some(why) = self.gone.take() {
+            (self.emit)(AgentEvent::SessionGone(why));
+        }
         if let Some(session) = &self.session {
             (self.emit)(AgentEvent::Session(session.clone()));
         }

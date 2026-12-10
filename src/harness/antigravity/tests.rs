@@ -19,6 +19,9 @@ const WAIT: Duration = Duration::from_secs(10);
 const TURN: Turn = Turn { model: None, effort: None, planning: false, suggest: None };
 #[cfg(unix)]
 const SESSION: &str = "session-fixture";
+/// The session a moved member goes on in.
+#[cfg(unix)]
+const REOPENED: &str = "session-reopened";
 
 #[cfg(unix)]
 const READ_PERMISSION: &str = include_str!("../../../tests/fixtures/agy-read-permission.json");
@@ -390,7 +393,11 @@ fn antigravity_fake_agent() {
     let reply = |w: &mut _, request: &Value, result| put(w, json!({"jsonrpc":"2.0", "id":request["id"], "result":result}));
     let init = read(&mut r);
     assert_eq!(init["method"], "initialize");
-    let mut caps = json!({"loadSession":true, "sessionCapabilities":{"additionalDirectories":{}}, "_meta":{"antigravity":{"systemPrompt":{"append":true}}}});
+    let mut caps =
+        json!({"loadSession":true, "sessionCapabilities":{"additionalDirectories":{}, "fork":{}}, "_meta":{"antigravity":{"systemPrompt":{"append":true}}}});
+    if case == "moved-no-fork" {
+        caps["sessionCapabilities"]["fork"] = Value::Null;
+    }
     if case == "no-extension" {
         caps["_meta"] = Value::Null;
         std::fs::write(&marker, b"extension missing").unwrap();
@@ -401,7 +408,7 @@ fn antigravity_fake_agent() {
         return;
     }
     let open = read(&mut r);
-    let load = matches!(case.as_str(), "load" | "refuse-load" | "kept-commands" | "plan-resumed");
+    let load = matches!(case.as_str(), "load" | "refuse-load" | "kept-commands" | "plan-resumed") || case.starts_with("moved");
     assert_eq!(open["method"], if load { "session/load" } else { "session/new" });
     let p = &open["params"];
     if load {
@@ -439,6 +446,10 @@ fn antigravity_fake_agent() {
         let out = super::hook(data, "alice", cwd, receipt, key, &event.to_string());
         assert_eq!(out["terminationBehavior"], "terminate");
     };
+    if case.starts_with("moved") {
+        return moved_agent(&case, &marker, &mut r, &mut w, (&open, &probe), (data, cwd, receipt, key));
+    }
+    let refused = matches!(case.as_str(), "missing" | "wrong" | "no-id");
     match case.as_str() {
         "stop" => {
             std::fs::write(&marker, b"pending").unwrap();
@@ -447,15 +458,19 @@ fn antigravity_fake_agent() {
         }
         "missing" => (),
         "wrong" => verified("wrong-session"),
+        "no-id" => {
+            let event = json!({"hookEventName":"PreInvocation", "cwd":cwd, "lastUserInput":prompt});
+            assert_eq!(super::hook(data, "alice", cwd, receipt, key, &event.to_string())["terminationBehavior"], "terminate");
+        }
         _ => verified(SESSION),
     }
     put(
         &mut w,
         json!({"jsonrpc":"2.0","method":"session/update", "params":{"sessionId":SESSION,"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"private probe"}}}}),
     );
-    std::fs::write(&marker, if matches!(case.as_str(), "missing" | "wrong") { b"probe refused".as_slice() } else { b"probe checked".as_slice() }).unwrap();
+    std::fs::write(&marker, if refused { b"probe refused".as_slice() } else { b"probe checked".as_slice() }).unwrap();
     reply(&mut w, &probe, json!({"stopReason":"end_turn"}));
-    if matches!(case.as_str(), "missing" | "wrong") {
+    if refused {
         wait_for_close(&mut r);
         return;
     }
@@ -638,6 +653,69 @@ fn wait_for_close(r: &mut impl BufRead) {
     assert_eq!(r.read_line(&mut line).unwrap(), 0, "unexpected request after failed startup: {line}");
 }
 
+/// agy runs a loaded session in the directory it began in (#14904): the
+/// member renamed, its worktree moved. collab opens it again in the new
+/// worktree and probes that session before any other prompt.
+#[cfg(unix)]
+fn moved_agent(case: &str, marker: &Path, r: &mut impl BufRead, w: &mut impl Write, (open, probe): (&Value, &Value), at: (&Path, &Path, &Path, &str)) {
+    let (data, cwd, receipt, key) = at;
+    let reply = |w: &mut _, request: &Value, result| put(w, json!({"jsonrpc":"2.0", "id":request["id"], "result":result}));
+    let prompt = probe["params"]["prompt"][0]["text"].as_str().unwrap();
+    let run = |at: &Path, id: &str| {
+        let event = json!({"hookEventName":"PreInvocation", "cwd":at, "conversationId":id, "lastUserInput":prompt});
+        assert_eq!(super::hook(data, "alice", cwd, receipt, key, &event.to_string())["terminationBehavior"], "terminate");
+    };
+    let old = Path::new("/collab/worktrees/old-name");
+    run(old, SESSION);
+    reply(w, probe, json!({"stopReason":"end_turn"}));
+    let again = read(r);
+    let fork = case != "moved-no-fork";
+    assert_eq!(again["method"], if fork { "session/fork" } else { "session/new" });
+    let mut params = open["params"].clone();
+    if !fork {
+        params.as_object_mut().unwrap().remove("sessionId");
+    }
+    assert_eq!(again["params"], params);
+    if case == "moved-stop" {
+        std::fs::write(marker, "reopening").unwrap();
+        wait_for_close(r);
+        return;
+    }
+    reply(w, &again, json!({"sessionId":REOPENED}));
+    let probe = read(r);
+    assert_eq!(probe["params"], json!({"sessionId":REOPENED, "prompt":[{"type":"text", "text":prompt}]}));
+    match case {
+        "moved-stop-probe" => {
+            std::fs::write(marker, "probing").unwrap();
+            wait_for_close(r);
+            return;
+        }
+        "moved-twice" => run(old, REOPENED),
+        _ => run(cwd, REOPENED),
+    }
+    reply(w, &probe, json!({"stopReason":"end_turn"}));
+    if case == "moved-twice" {
+        std::fs::write(marker, "moved twice").unwrap();
+        wait_for_close(r);
+        return;
+    }
+    // the mode, model and effort go to the session it goes on in
+    for (method, params) in [
+        ("session/set_mode", json!({"sessionId":REOPENED, "modeId":"plan"})),
+        ("session/set_config_option", json!({"sessionId":REOPENED, "configId":"model", "value":"fixture-pro"})),
+        ("session/set_config_option", json!({"sessionId":REOPENED, "configId":"thought_level", "value":"low"})),
+    ] {
+        let setting = read(r);
+        assert_eq!((setting["method"].as_str(), &setting["params"]), (Some(method), &params));
+        reply(w, &setting, json!({}));
+    }
+    let turn = read(r);
+    assert_eq!(turn["params"], json!({"sessionId":REOPENED, "prompt":[{"type":"text", "text":"first user turn"}]}));
+    std::fs::write(marker, "wire verified").unwrap();
+    reply(w, &turn, json!({"stopReason":"end_turn"}));
+    wait_for_close(r);
+}
+
 #[cfg(unix)]
 #[test]
 fn antigravity_starts_and_loads_only_after_a_verified_hook() {
@@ -663,7 +741,14 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
         "plan-resumed",
         "plan-refused",
         "plan-stopped",
+        "no-id",
+        "moved",
+        "moved-no-fork",
+        "moved-twice",
+        "moved-stop",
+        "moved-stop-probe",
     ] {
+        let moved = case.starts_with("moved");
         std::fs::write(
             paths.data.join(crate::rules::FILE),
             "Read | \"file_path\":\"blocked.txt\" | Do not read this file\nWebSearch | blocked query | Do not send this query\n",
@@ -694,9 +779,9 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
             name: "alice",
             dir: &dir,
             paths: &paths,
-            model: (case == "accept-edits").then_some("google/fixture-pro"),
-            effort: (case == "accept-edits").then_some("low"),
-            session: matches!(case, "load" | "refuse-load" | "kept-commands" | "plan-resumed").then_some(SESSION),
+            model: (case == "accept-edits" || moved).then_some("google/fixture-pro"),
+            effort: (case == "accept-edits" || moved).then_some("low"),
+            session: (matches!(case, "load" | "refuse-load" | "kept-commands" | "plan-resumed") || moved).then_some(SESSION),
             origin: None,
             rewind_at: None,
             place: "Fixture member place.",
@@ -704,6 +789,7 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
                 "accept-edits" | "plan-live" => "acceptEdits",
                 "default" => "default",
                 "plan-resumed" => "plan",
+                _ if moved => "plan",
                 _ => "auto",
             },
             edits: case != "default",
@@ -776,8 +862,29 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
             agent.leave_plan(&opts).unwrap();
             client = agent.take_process().unwrap();
         }
+        // sent before the start check: held until the session it goes to is checked
         client.send("first user turn", &TURN).unwrap();
         match case {
+            "moved" | "moved-no-fork" => {
+                if case == "moved-no-fork" {
+                    assert!(matches!(next(), AgentEvent::SessionGone(why) if why.contains("cannot fork")));
+                }
+                assert!(matches!(next(), AgentEvent::Session(id) if id == REOPENED));
+                assert!(matches!(next(), AgentEvent::TurnEnd { is_error: false, .. }));
+                client.kill();
+                assert!(matches!(next(), AgentEvent::Exited));
+                assert_eq!(std::fs::read(&marker).unwrap(), b"wire verified");
+            }
+            "moved-stop" | "moved-stop-probe" => {
+                let phase = if case == "moved-stop" { "reopening" } else { "probing" };
+                let until = std::time::Instant::now() + WAIT;
+                while std::fs::read_to_string(&marker).as_deref().ok() != Some(phase) {
+                    assert!(std::time::Instant::now() < until, "fake agent did not reach {phase}");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                client.interrupt().unwrap();
+                assert!(matches!(next(), AgentEvent::Exited));
+            }
             "default" => {
                 assert!(matches!(next(), AgentEvent::Session(id) if id == SESSION));
                 let AgentEvent::Ask { request_id, tool, .. } = next() else { panic!("expected a card for the write in default mode") };
@@ -837,6 +944,9 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
                 let reason = match case {
                     "refuse-load" => "load refused",
                     "no-extension" => "does not support adding",
+                    "wrong" => "for another session",
+                    "no-id" => "refused the startup check: agy sent no conversation ID",
+                    "moved-twice" => "outside the requested directory",
                     _ => "did not prove",
                 };
                 assert!(matches!(next(), AgentEvent::LaunchFailed(why) if why.contains(reason)));

@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use super::tools::{self, Policy};
-use crate::harness::acp::Permission;
+use crate::harness::acp::{Permission, Probed};
 use crate::rules::{self, Verdict};
 
 pub(super) struct HookFiles {
@@ -75,14 +75,33 @@ impl HookFiles {
         Ok(files)
     }
 
-    pub(super) fn verify(&self, session: &str) -> io::Result<()> {
-        if fs::read_to_string(self.root.path().join("proof")).is_ok_and(|id| id == session) {
-            Ok(())
-        } else {
-            Err(io::Error::other("Antigravity did not prove its collab hook for this session"))
+    /// Reads and removes the hook's receipt for `session`: the next probe
+    /// writes a new one.
+    pub(super) fn verify(&self, session: &str) -> io::Result<Probed> {
+        let file = self.root.path().join(RECEIPT);
+        let Ok(receipt) = fs::read_to_string(&file) else {
+            return Err(io::Error::other("Antigravity did not prove its collab hook for this session"));
+        };
+        fs::remove_file(&file)?;
+        if receipt == session {
+            return Ok(Probed::Here);
+        }
+        if receipt.strip_prefix(MOVED) == Some(session) {
+            return Ok(Probed::Moved);
+        }
+        match receipt.strip_prefix(FAILED) {
+            Some(why) => Err(io::Error::other(format!("Antigravity's collab hook refused the startup check: {why}"))),
+            None => Err(io::Error::other("Antigravity proved its collab hook for another session")),
         }
     }
 }
+
+/// The hook's startup receipt. Only the hook writes it: the session ID
+/// when agy runs the session in the member's worktree; `MOVED` and the ID
+/// when agy runs it in another directory; `FAILED` and why it refused.
+const RECEIPT: &str = "proof";
+const MOVED: &str = "moved ";
+const FAILED: &str = "failed ";
 
 impl Drop for HookFiles {
     fn drop(&mut self) {
@@ -263,14 +282,15 @@ fn routine_read(command: &str) -> bool {
 }
 
 fn record_proof(event: &Value, data: &Path, cwd: &Path, probe: &Path) -> io::Result<()> {
-    if event["cwd"].as_str().map(Path::new) != Some(cwd)
-        || !probe.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("agy-"))
-        || probe.canonicalize()?.parent() != Some(&data.canonicalize()?)
-    {
+    if !probe.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("agy-")) || probe.canonicalize()?.parent() != Some(&data.canonicalize()?) {
         return Err(io::Error::other("Antigravity hook check has no private receipt directory for this worktree"));
     }
-    let id = text(event, "conversationId").ok_or_else(|| io::Error::other("Antigravity hook check has no conversation ID"))?;
-    fs::OpenOptions::new().write(true).create_new(true).open(probe.join("proof"))?.write_all(id.as_bytes())
+    let receipt = match text(event, "conversationId") {
+        None => format!("{FAILED}agy sent no conversation ID. Update agy, then send the member a message."),
+        Some(id) if event["cwd"].as_str().map(Path::new) == Some(cwd) => id.to_owned(),
+        Some(id) => format!("{MOVED}{id}"),
+    };
+    fs::OpenOptions::new().write(true).create_new(true).open(probe.join(RECEIPT))?.write_all(receipt.as_bytes())
 }
 
 pub(super) fn event(data: &Path, member: &str, cwd: &Path, probe: &Path, key: &str, input: &str) -> Value {
