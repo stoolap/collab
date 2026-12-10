@@ -16,7 +16,7 @@
 //! credential and API key, its usage, limits and prices, and its members'
 //! windows. The screen names no provider's module.
 
-use std::io;
+use std::io::{self, Read};
 use std::process::{Command, Stdio};
 use std::sync::{
     Arc,
@@ -36,6 +36,17 @@ pub(crate) use openai::pricing::Total;
 pub use openai::responses::ApiLimits;
 
 impl super::Kind {
+    /// Models that the external CLI lists. Call from a worker, not a frame.
+    pub fn external_models(self, stop: &AtomicBool) -> Option<io::Result<Vec<String>>> {
+        match self {
+            Self::Antigravity => Some(
+                external_output(Command::new(super::antigravity::PROGRAM).arg("models"), stop, Duration::from_secs(5))
+                    .and_then(|bytes| antigravity_models(&bytes, self.features().prefix)),
+            ),
+            _ => None,
+        }
+    }
+
     /// An external provider's own sign-in status. Run off the UI thread.
     /// Its output can name the account: never pipe or log it.
     pub fn external_sign_in(self, stop: &AtomicBool) -> Option<io::Result<bool>> {
@@ -44,6 +55,79 @@ impl super::Kind {
             _ => None,
         }
     }
+}
+
+fn antigravity_models(bytes: &[u8], prefix: &str) -> io::Result<Vec<String>> {
+    let text = std::str::from_utf8(bytes).map_err(io::Error::other)?;
+    let mut models = Vec::new();
+    for (id, _) in text.lines().filter_map(|line| line.split_once('\t')) {
+        let id = id.trim();
+        let base = id.rsplit_once('-').filter(|(_, level)| super::antigravity::EFFORTS.contains(level)).map_or(id, |(base, _)| base);
+        if !base.is_empty() && base.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b)) {
+            let model = format!("{prefix}{base}");
+            if !models.contains(&model) {
+                models.push(model);
+            }
+        }
+    }
+    if models.is_empty() { Err(io::Error::other("provider listed no models")) } else { Ok(models) }
+}
+
+/// Read bounded stdout without waiting on the pipe on the calling thread.
+/// Stop also ends the process group when a descendant holds stdout open.
+pub fn external_output(cmd: &mut Command, stop: &AtomicBool, limit: Duration) -> io::Result<Vec<u8>> {
+    const MAX: u64 = 256 * 1024;
+    let cancelled = || stop.load(Ordering::Acquire);
+    if cancelled() {
+        return Err(io::Error::from(io::ErrorKind::Interrupted));
+    }
+    let mut child = crate::platform::proc::spawn_tied(cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()))?;
+    let pid = child.id();
+    let (send, recv) = std::sync::mpsc::channel();
+    let pipe = child.stdout.take();
+    let reader = std::thread::Builder::new().spawn(move || {
+        let mut bytes = Vec::new();
+        let got = pipe
+            .ok_or_else(|| io::Error::other("missing provider stdout"))
+            .and_then(|pipe| pipe.take(MAX + 1).read_to_end(&mut bytes))
+            .and_then(|n| if n as u64 <= MAX { Ok(bytes) } else { Err(io::Error::other("provider output is too large")) });
+        let _ = send.send(got);
+    });
+    let started = Instant::now();
+    let result = reader.and_then(|_| {
+        let mut output = None;
+        loop {
+            if cancelled() {
+                break Err(io::Error::from(io::ErrorKind::Interrupted));
+            }
+            if started.elapsed() >= limit {
+                break Err(io::Error::new(io::ErrorKind::TimedOut, "provider query did not finish"));
+            }
+            if output.is_none() {
+                match recv.try_recv() {
+                    Ok(bytes) => output = Some(bytes?),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => break Err(io::Error::other("provider output reader stopped")),
+                }
+            }
+            if let Some(status) = child.try_wait()? {
+                if !status.success() {
+                    break Err(io::Error::other("provider query failed"));
+                }
+                if let Some(bytes) = output.take() {
+                    break Ok(bytes);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    });
+    if result.is_err() {
+        let _ = crate::platform::proc::kill_group(pid);
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    crate::platform::proc::ended(pid);
+    result
 }
 
 fn login_status(cmd: &mut Command, stop: &AtomicBool, limit: Duration) -> io::Result<bool> {
@@ -79,6 +163,38 @@ fn login_status(cmd: &mut Command, stop: &AtomicBool, limit: Duration) -> io::Re
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn antigravity_catalog_keeps_one_row_per_model() {
+        let fixture = include_bytes!("../../tests/fixtures/agy-models.tsv");
+        assert_eq!(antigravity_models(fixture, "google/").unwrap(), ["google/gemini-4-hydrogen", "google/fixture-pro"]);
+        assert!(antigravity_models(b"usage: agy models\n", "google/").is_err());
+    }
+
+    #[test]
+    fn external_catalog_obeys_stop_and_timeout() {
+        let stop = AtomicBool::new(true);
+        let limit = Duration::from_secs(5);
+        assert_eq!(external_output(&mut Command::new("should-not-spawn"), &stop, limit).unwrap_err().kind(), io::ErrorKind::Interrupted);
+        stop.store(false, Ordering::Release);
+        assert_eq!(external_output(Command::new("sh").args(["-c", "printf 'model' "]), &stop, limit).unwrap(), b"model");
+        let dir = tempfile::tempdir().unwrap();
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| external_output(Command::new("sh").args(["-c", "touch running; exec sleep 60"]).current_dir(dir.path()), &stop, limit));
+            let until = Instant::now() + limit;
+            while !dir.path().join("running").is_file() {
+                assert!(Instant::now() < until);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            stop.store(true, Ordering::Release);
+            assert_eq!(worker.join().unwrap().unwrap_err().kind(), io::ErrorKind::Interrupted);
+        });
+        stop.store(false, Ordering::Release);
+        assert_eq!(
+            external_output(Command::new("sh").args(["-c", "exec sleep 60"]), &stop, Duration::from_millis(50)).unwrap_err().kind(),
+            io::ErrorKind::TimedOut
+        );
+    }
 
     #[test]
     fn antigravity_sign_in_status_uses_the_exit_code_and_obeys_stop() {

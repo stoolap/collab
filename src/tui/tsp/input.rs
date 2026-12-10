@@ -79,7 +79,7 @@ impl App {
             }
             Msg::Members => {
                 // the terminal's on the model the member runs on, as Ctrl+O
-                self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Members)).then_some((Panel::Members, self.members_at()));
+                self.panel = if matches!(self.panel, Some((Panel::Members, _))) { None } else { self.open_models() };
             }
             Msg::Keys => {
                 self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Keys)).then_some((Panel::Keys, 0));
@@ -260,7 +260,7 @@ impl App {
             }
             Msg::Effort(e) => {
                 if let Some((Panel::Effort(i), _)) = self.panel
-                    && super::super::EFFORTS.contains(&e.as_str())
+                    && super::super::efforts_for(self.agents[i].harness).contains(&e.as_str())
                 {
                     self.panel = None;
                     self.set_effort(i, &e);
@@ -289,7 +289,10 @@ impl App {
                 }
             }
             Msg::SetEffort(i, e) => {
-                if i < self.agents.len() && super::super::EFFORTS.contains(&e.as_str()) && self.agents[i].effort.as_deref().unwrap_or("default") != e {
+                if i < self.agents.len()
+                    && super::super::efforts_for(self.agents[i].harness).contains(&e.as_str())
+                    && self.agents[i].effort.as_deref().unwrap_or("default") != e
+                {
                     self.set_effort(i, &e);
                 }
             }

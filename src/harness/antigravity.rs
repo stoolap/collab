@@ -44,6 +44,14 @@ pub(super) const FEATURES: Features = Features {
 };
 
 pub(super) const PROGRAM: &str = "agy";
+pub(super) const EFFORTS: &[&str] = &["low", "medium", "high", "xhigh"];
+
+pub(crate) fn mode(mode: &str) -> &str {
+    match mode {
+        "plan" | "accept-edits" => mode,
+        _ => "default",
+    }
+}
 
 pub(super) fn start(l: &Launch, ix: usize, events: &Sender<(usize, AgentEvent)>) -> io::Result<Started> {
     let mut cmd = Command::new(PROGRAM);
@@ -98,11 +106,11 @@ fn start_with(mut cmd: Command, l: &Launch, exe: &Path, ix: usize, events: &Send
         })),
     };
     let mut client = acp::start_with_probe(cmd, opts, Some(probe), ix, events.clone())?;
-    client.set_mode(if l.mode == "plan" { "plan" } else { "default" })?;
+    client.set_mode(mode(l.mode))?;
     if let Some(model) = l.model.and_then(|m| m.strip_prefix(FEATURES.prefix)).filter(|m| !m.is_empty()) {
         client.set_model(Some(model))?;
     }
-    if let Some(effort) = l.effort {
+    if let Some(effort) = l.effort.filter(|e| EFFORTS.contains(e)) {
         client.set_effort(Some(effort))?;
     }
     Ok(Started { proc: Box::new(client), prompt: Some(system), resuming: l.session.is_some() })

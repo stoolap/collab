@@ -902,13 +902,14 @@ impl Agent {
     /// Claude Code's classifier allows what is safe and the user answers
     /// only the rest, or the one collab was started with.
     pub(crate) fn mode<'a>(&self, opts: &'a Options) -> &'a str {
-        if self.planning { "plan" } else { opts.permission_mode.as_deref().unwrap_or("auto") }
+        let mode = if self.planning { "plan" } else { opts.permission_mode.as_deref().unwrap_or("auto") };
+        if self.harness == Kind::Antigravity { crate::harness::antigravity::mode(mode) } else { mode }
     }
 
     /// Its plan approved: out of plan mode, a running process at once.
     pub fn leave_plan(&mut self, opts: &Options) -> io::Result<()> {
         self.planning = false;
-        let mode = if self.harness == Kind::Antigravity { "default" } else { self.mode(opts) };
+        let mode = self.mode(opts);
         match &mut self.proc {
             Some(p) => p.set_mode(mode),
             None => Ok(()),

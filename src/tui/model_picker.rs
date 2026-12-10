@@ -16,11 +16,15 @@
 
 use super::*;
 
+pub(super) const EXTERNAL_STATUS: &str = "status:antigravity";
+
 /// What the model picker keeps of the providers' sign-in and catalog.
 #[derive(Default)]
 pub(super) struct State {
     pub(super) api_stamp: Option<(std::time::SystemTime, u64)>,
     pub(super) api_catalog: Option<Vec<String>>,
+    pub(super) external_catalog: Option<Result<Vec<String>, &'static str>>,
+    pub(super) external_job: Option<Arc<AtomicBool>>,
     /// Whose the kept sign-in was as last read (`account` of Provider).
     sign_who: Option<String>,
     /// /logout asked to confirm: for which provider, until when a second
@@ -34,7 +38,60 @@ pub(super) struct State {
     pub(super) openai_fit: Vec<String>,
 }
 
+impl Drop for State {
+    fn drop(&mut self) {
+        self.stop_external_models();
+    }
+}
+
+impl State {
+    pub(super) fn stop_external_models(&self) {
+        if let Some(job) = &self.external_job {
+            job.store(true, Ordering::Release);
+        }
+    }
+}
+
 impl App {
+    pub(super) fn query_external_models(&mut self) {
+        let Some(tx) = self.tx.clone().filter(|_| self.picker.external_job.is_none()) else { return };
+        if cfg!(windows) {
+            self.picker.external_catalog = Some(Err("Antigravity is unavailable on Windows"));
+            return;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        self.picker.external_job = Some(stop.clone());
+        thread::spawn(move || {
+            let models = harness::Kind::Antigravity.external_models(&stop).unwrap_or_else(|| Err(io::Error::other("no model catalog")));
+            let result = models.map_err(|e| match e.kind() {
+                io::ErrorKind::NotFound => "Antigravity: agy is not installed",
+                io::ErrorKind::Interrupted => "Antigravity: model query stopped",
+                io::ErrorKind::TimedOut => "Antigravity: model query timed out",
+                _ => "Antigravity: agy could not list models",
+            });
+            let _ = tx.send(Ev::ExternalModels(stop, result));
+        });
+    }
+
+    pub(super) fn external_models_ready(&mut self, job: Arc<AtomicBool>, result: Result<Vec<String>, &'static str>) {
+        if self.picker.external_job.as_ref().is_some_and(|current| Arc::ptr_eq(current, &job)) {
+            self.picker.external_job = None;
+            self.picker.external_catalog = Some(if job.load(Ordering::Acquire) { Err("Antigravity: model query stopped") } else { result });
+            if !self.tern {
+                match self.panel {
+                    Some((Panel::Model(i), _)) => self.panel = Some((Panel::Model(i), self.picker_at(self.agents[i].model.as_deref().unwrap_or("default")))),
+                    Some((Panel::Members, _)) => self.panel = Some((Panel::Members, self.members_at())),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    pub(super) fn open_models(&mut self) -> Option<(Panel, u16)> {
+        self.query_external_models();
+        Some((Panel::Members, self.members_at()))
+    }
+
     /// Takes a member out: its process stops and its claimed tasks reopen.
     /// /rewind @name: its points to rewind to, newest first (tern: a
     /// picker); /rewind @name N goes back to the Nth, its conversation
@@ -53,6 +110,7 @@ impl App {
             // the picker, on both screens; the terminal's on the one it runs on
             None => {
                 self.sign_read();
+                self.query_external_models();
                 let on = self.agents[i].model.as_deref().unwrap_or("default");
                 let at = if self.tern { 0 } else { self.picker_at(on) };
                 self.panel = Some((Panel::Model(i), at));
@@ -79,6 +137,21 @@ impl App {
         };
         // company/model, as the pickers' rows
         if m.contains('/') || m.contains(' ') { m } else { format!("{}{m}", a.harness.features().prefix) }
+    }
+
+    pub(super) fn model_picker_hint(&self, i: usize) -> String {
+        let mut text = format!("Runs on {}; a switch starts its prompt cache cold", self.model_of(i));
+        if let Some(why) = unlisted() {
+            text.push_str("; ");
+            text.push_str(why);
+        }
+        let a = &self.agents[i];
+        if a.harness == harness::Kind::Antigravity {
+            let mode = a.mode(&self.opts);
+            text.push_str("; permissions: ");
+            text.push_str(mode);
+        }
+        text
     }
 
     /// Whether `provider`'s model waits on a sign-in: no API key's catalog
@@ -334,14 +407,15 @@ impl App {
         let Some(i) = agents::find(&self.agents, name).filter(|&i| !self.agents[i].removed) else {
             return self.info(format!("/effort @name LEVEL: one of {}", EFFORTS.join(", ")));
         };
+        let levels = efforts_for(self.agents[i].harness);
         match words.next() {
             None => {
                 let on = self.agents[i].effort.as_deref().unwrap_or("default");
-                let at = if self.tern { 0 } else { EFFORTS.iter().position(|e| *e == on).unwrap_or(0) };
+                let at = if self.tern { 0 } else { levels.iter().position(|e| *e == on).unwrap_or(0) };
                 self.panel = Some((Panel::Effort(i), at as u16));
             }
-            Some(e) if EFFORTS.contains(&e) => self.set_effort(i, e),
-            Some(e) => self.info(format!("/effort @{name} {e}: not one of {}", EFFORTS.join(", "))),
+            Some(e) if levels.contains(&e) => self.set_effort(i, e),
+            Some(e) => self.info(format!("/effort @{name} {e}: not one of {}", levels.join(", "))),
         }
     }
 
@@ -388,6 +462,9 @@ impl App {
 
     pub(super) fn knows_model(&self, model: &str) -> bool {
         let model = harness::openai_of(model);
+        if let Some(id) = model.strip_prefix(harness::Kind::Antigravity.features().prefix) {
+            return !cfg!(windows) && !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b));
+        }
         match (&self.picker.api_catalog, harness::provider::Provider::Codex.model_slug(&model)) {
             (Some(_), Some(id)) => !id.is_empty() && id.bytes().all(|b| b.is_ascii_graphic()),
             _ => known_model(&model),
@@ -412,15 +489,24 @@ impl App {
 
     /// The model pickers' rows: `model_rows`, those of a provider with no
     /// sign-in left out, then a sign-in that is needed.
-    pub(super) fn picker_models(&self) -> impl Iterator<Item = (String, String)> + use<> {
+    pub(super) fn picker_models(&self) -> impl Iterator<Item = (String, String)> + use<'_> {
         let ready = self.sign_stamp.2;
         let api = self.picker.api_catalog.as_ref();
         let catalog: Vec<_> = api.into_iter().flatten().map(|m| (format!("openai/{m}"), String::new())).collect();
         let use_plan = ready && api.is_none();
+        let external = self.picker.external_catalog.as_ref().and_then(|r| r.as_ref().ok());
+        let external_status = self
+            .picker
+            .external_catalog
+            .as_ref()
+            .and_then(|r| r.as_ref().err().copied())
+            .or_else(|| (external.is_none() && self.picker.external_job.is_some()).then_some("Antigravity: reading models…"));
         model_rows()
             .filter(move |(m, _)| use_plan || harness::sign_in::Provider::for_model(m).is_none())
             .chain(catalog)
             .chain(self.sign_in_rows().map(|p| (format!("login:{}", p.id()), p.button().to_owned())))
+            .chain(external.into_iter().flatten().map(|m| (m.clone(), String::new())))
+            .chain(external_status.map(|why| (EXTERNAL_STATUS.to_owned(), why.to_owned())))
     }
 
     /// Where model `m` is in the pickers' rows.

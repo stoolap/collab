@@ -82,7 +82,7 @@ enum Input {
 
 enum Setting {
     Mode(String),
-    Config(String, String),
+    Config(String, Option<String>),
 }
 
 /// Starts the process on a worker so the UI never waits for a pipe or handshake.
@@ -134,9 +134,8 @@ impl Client {
 
     fn config(&self, id: Option<&str>, value: Option<&str>) -> io::Result<()> {
         match (id, value) {
-            (Some(id), Some(value)) => self.queue(Input::Setting(Setting::Config(id.into(), value.into()))),
+            (Some(id), value) => self.queue(Input::Setting(Setting::Config(id.into(), value.map(str::to_owned)))),
             (None, None) => Ok(()),
-            (Some(_), None) => Err(io::Error::new(io::ErrorKind::Unsupported, "ACP has no standard setting reset")),
             (None, Some(_)) => Err(io::Error::new(io::ErrorKind::Unsupported, "ACP agent does not offer this setting")),
         }
     }
@@ -269,6 +268,7 @@ struct Protocol<'a, E> {
     next: u64,
     requests: HashMap<u64, Request>,
     session: Option<String>,
+    initial_values: HashMap<String, String>,
     probe: Option<StartupProbe>,
     prompt: Option<String>,
     denials: Vec<String>,
@@ -289,6 +289,7 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
             next: 0,
             requests: HashMap::new(),
             session: None,
+            initial_values: HashMap::new(),
             probe: None,
             prompt: None,
             denials: Vec::new(),
@@ -383,13 +384,15 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
     }
 
     fn setting(&mut self, setting: Setting) -> io::Result<()> {
-        self.deadline = Some(Instant::now() + OPEN_TIMEOUT);
-        match setting {
-            Setting::Mode(mode) => self.request(Request::Setting, "session/set_mode", json!({"sessionId": self.session, "modeId": mode})),
+        let (method, params) = match setting {
+            Setting::Mode(mode) => ("session/set_mode", json!({"sessionId": self.session, "modeId": mode})),
             Setting::Config(id, value) => {
-                self.request(Request::Setting, "session/set_config_option", json!({"sessionId": self.session, "configId": id, "value": value}))
+                let Some(value) = value.as_deref().or_else(|| self.initial_values.get(&id).map(String::as_str)) else { return Ok(()) };
+                ("session/set_config_option", json!({"sessionId": self.session, "configId": id, "value": value}))
             }
-        }
+        };
+        self.deadline = Some(Instant::now() + OPEN_TIMEOUT);
+        self.request(Request::Setting, method, params)
     }
 
     fn stop(&mut self) -> io::Result<()> {
@@ -465,6 +468,9 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
                     .filter(|s| !s.is_empty())
                     .ok_or_else(|| io::Error::other("ACP agent did not return a session ID"))?;
                 self.session = Some(session.into());
+                if let Some(options) = result["configOptions"].as_array() {
+                    self.initial_values.extend(options.iter().filter_map(|o| Some((o["id"].as_str()?.to_owned(), o["currentValue"].as_str()?.to_owned()))));
+                }
                 if let Some(probe) = &mut self.probe {
                     let text = std::mem::take(&mut probe.prompt);
                     self.deadline = Some(Instant::now() + OPEN_TIMEOUT);

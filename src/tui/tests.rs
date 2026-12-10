@@ -1876,6 +1876,37 @@ fn a_task_given_back_with_no_price_for_its_part_has_no_cost() {
     }
 }
 
+#[test]
+fn antigravity_model_picker_uses_the_cached_catalog_and_current_mode() {
+    let mut app = app();
+    let model = "google/gemini-4-hydrogen";
+    app.agents[0].harness = harness::Kind::Antigravity;
+    app.agents[0].model = Some(model.into());
+    app.opts.permission_mode = Some("bypassPermissions".into());
+    let job = Arc::new(AtomicBool::new(false));
+    app.picker.external_job = Some(job.clone());
+    app.handle(Ev::ExternalModels(job, Ok(vec![model.into()])));
+    app.panel = Some((Panel::Model(0), app.picker_at(model)));
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    let (tx, rx) = mpsc::channel();
+    app.tx = Some(tx);
+    for _ in 0..2 {
+        term.draw(|f| app.draw(f)).unwrap();
+        assert_eq!(app.picker_models().filter(|(m, _)| m == model).count(), 1);
+        assert!(app.picker.external_job.is_none());
+        assert!(rx.try_recv().is_err());
+    }
+    assert!(app.model_picker_hint(0).contains("permissions: default"));
+    app.opts.permission_mode = Some("accept-edits".into());
+    assert!(app.model_picker_hint(0).contains("permissions: accept-edits"));
+    let job = Arc::new(AtomicBool::new(false));
+    app.picker.external_job = Some(job.clone());
+    app.interrupt(&["all".into()]);
+    assert!(job.load(Ordering::Acquire));
+    app.handle(Ev::ExternalModels(job, Ok(vec![model.into()])));
+    assert!(app.picker_models().any(|(m, label)| m == model_picker::EXTERNAL_STATUS && label.ends_with("stopped")));
+}
+
 /// What a shut thought's lines cost a frame: `thought_lines` of one long
 /// thought (a title of WORDS words, then more) at W columns, N times.
 /// N=0 gives the setup alone, for `perf stat`.

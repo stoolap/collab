@@ -385,6 +385,9 @@ impl App {
         let items: Vec<PickerItem> = self
             .picker_models()
             .map(|(m, name)| {
+                if m == super::super::model_picker::EXTERNAL_STATUS {
+                    return PickerItem { disabled: Some(true.into()), ..PickerItem::new(&m, name) };
+                }
                 if super::super::sign_in_choice(&m).is_some() {
                     return PickerItem::new(&m, name);
                 }
@@ -411,10 +414,7 @@ impl App {
             .key("model")
             .size(ui::PickerSize::Md)
             .title(format!("Model · @{}", a.name))
-            .subtitle(match super::super::unlisted() {
-                Some(why) => format!("Runs on {}; a switch starts its prompt cache cold; {why}", self.model_of(i)),
-                None => format!("Runs on {}; a switch starts its prompt cache cold", self.model_of(i)),
-            })
+            .subtitle(self.model_picker_hint(i))
             .icon("cpu")
             .noun("models")
             .items(items)
@@ -469,6 +469,9 @@ impl App {
         let items: Vec<PickerItem> = self
             .picker_models()
             .map(|(m, name)| {
+                if m == super::super::model_picker::EXTERNAL_STATUS {
+                    return PickerItem { disabled: Some(true.into()), ..PickerItem::new(&m, name) };
+                }
                 if super::super::sign_in_choice(&m).is_some() {
                     return PickerItem::new(&m, name);
                 }
@@ -496,7 +499,7 @@ impl App {
         // fit the preview; each in its level's color, gray
         // blue purple magenta pink orange, the member's pressed and filled
         // with it (collab.css)
-        let efforts = super::super::EFFORTS;
+        let efforts = super::super::efforts_for(a.harness);
         let tabs = std::iter::once(&"default").chain(&efforts[..efforts.len() - 1]).fold(
             ui::buttons().key("effort").variant(ui::ButtonsVariant::Joined).size(ui::ButtonSize::Sm).label("Effort"),
             |b, &e| {
@@ -550,13 +553,14 @@ impl App {
         use ui::{PickerColumn, PickerItem};
         let a = &self.agents[i];
         let on = a.effort.as_deref().unwrap_or("default");
-        let levels = super::super::EFFORTS.len() - 1;
-        let items: Vec<PickerItem> = super::super::EFFORTS
-            .into_iter()
-            .map(|e| {
-                let n = super::super::EFFORTS.iter().position(|&x| x == e).unwrap_or(0);
+        let efforts = super::super::efforts_for(a.harness);
+        let levels = efforts.len() - 1;
+        let items: Vec<PickerItem> = efforts
+            .iter()
+            .enumerate()
+            .map(|(n, &e)| {
                 let mut item = PickerItem::new(e, e);
-                let mut detail = if e == "default" { "Claude Code's own".to_owned() } else { String::new() };
+                let mut detail = if e == "default" { super::super::members_effort_label(a.harness, e, "Claude Code's own").to_owned() } else { String::new() };
                 if e == on {
                     detail = if detail.is_empty() { "now".into() } else { format!("{detail} · now") };
                 }

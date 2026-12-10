@@ -30,6 +30,7 @@ impl App {
         }
         match ev {
             Ev::SignedOut(provider, got) => self.signed_out_ended(provider, got),
+            Ev::ExternalModels(job, result) => self.external_models_ready(job, result),
             Ev::SignChanged => {
                 // a sign-in outside may bring the plan's list, before what
                 // waited starts the members moved off the wrapper

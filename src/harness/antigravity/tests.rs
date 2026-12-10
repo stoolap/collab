@@ -143,7 +143,7 @@ fn antigravity_fake_agent() {
         wait_for_close(&mut r);
         return;
     }
-    reply(&mut w, &open, if load { json!({}) } else { json!({"sessionId":SESSION}) });
+    reply(&mut w, &open, if load { json!({}) } else { json!({"sessionId":SESSION, "configOptions":[{"id":"thought_level", "currentValue":"medium"}]}) });
     let probe = read(&mut r);
     let prompt = probe["params"]["prompt"][0]["text"].as_str().unwrap();
     let key = prompt.strip_prefix("[collab] Startup hook check ").unwrap().split('.').next().unwrap();
@@ -174,8 +174,19 @@ fn antigravity_fake_agent() {
         return;
     }
     let mode = read(&mut r);
-    assert_eq!(mode["params"]["modeId"], "default");
+    assert_eq!(mode["method"], "session/set_mode");
+    assert_eq!(mode["params"]["modeId"], if case == "accept-edits" { "accept-edits" } else { "default" });
     reply(&mut w, &mode, json!({}));
+    if case == "accept-edits" {
+        for (key, value) in [("model", "gemini-4-hydrogen"), ("thought_level", "low"), ("thought_level", "medium")] {
+            let config = read(&mut r);
+            assert_eq!(config["method"], "session/set_config_option");
+            assert_eq!(config["params"], json!({"sessionId":SESSION,"configId":key,"value":value}));
+            reply(&mut w, &config, json!({}));
+        }
+        let event = rule_call(cwd, "write_file", json!({"Path":"../bob/a.txt","Content":"x"}));
+        assert_eq!(super::hook(data, "alice", cwd, receipt, key, &event.to_string())["decision"], "deny");
+    }
     let turn = read(&mut r);
     assert_eq!(turn["params"]["prompt"][0]["text"], "first user turn");
     // The provider still asks ACP about protected writes if the PreToolUse
@@ -217,7 +228,7 @@ fn wait_for_close(r: &mut impl BufRead) {
 #[cfg(unix)]
 #[test]
 fn antigravity_starts_and_loads_only_after_a_verified_hook() {
-    for case in ["new", "load", "missing", "wrong", "refuse-load", "no-extension", "stop"] {
+    for case in ["new", "load", "accept-edits", "missing", "wrong", "refuse-load", "no-extension", "stop"] {
         let fixture = tempfile::tempdir().unwrap();
         let root = fixture.path().join("repo");
         let paths = Paths::new(root.clone(), fixture.path().join("sock"));
@@ -234,21 +245,24 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
             name: "alice",
             dir: &dir,
             paths: &paths,
-            model: None,
-            effort: None,
+            model: (case == "accept-edits").then_some("google/gemini-4-hydrogen"),
+            effort: (case == "accept-edits").then_some("low"),
             session: matches!(case, "load" | "refuse-load").then_some(SESSION),
             origin: None,
             rewind_at: None,
             place: "Fixture member place.",
-            mode: "auto",
+            mode: if case == "accept-edits" { "accept-edits" } else { "auto" },
             group: None,
             hub: None,
         };
         let mut client = start_with(cmd, &launch, &exe, 0, &tx).unwrap().proc;
+        if case == "accept-edits" {
+            client.set_effort(None).unwrap();
+        }
         client.send("first user turn", &TURN).unwrap();
         let next = || rx.recv_timeout(WAIT).unwrap().1;
         match case {
-            "new" | "load" => {
+            "new" | "load" | "accept-edits" => {
                 assert!(matches!(next(), AgentEvent::Session(id) if id == SESSION));
                 let AgentEvent::Ask { request_id, .. } = next() else { panic!("missing user permission request") };
                 client.answer(&request_id, Answer::Deny("test denial reason")).unwrap();

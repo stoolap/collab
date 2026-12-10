@@ -199,7 +199,8 @@ impl App {
                 self.panel = None;
                 return;
             };
-            let effort = EFFORTS.iter().position(|e| *e == self.agents[i].effort.as_deref().unwrap_or("default")).unwrap_or(0);
+            let levels = efforts_for(self.agents[i].harness);
+            let effort = levels.iter().position(|e| *e == self.agents[i].effort.as_deref().unwrap_or("default")).unwrap_or(0);
             match k.code {
                 KeyCode::Tab | KeyCode::BackTab => {
                     let to = if k.code == KeyCode::Tab { (picked + 1) % members.len() } else { (picked + members.len() - 1) % members.len() };
@@ -209,13 +210,14 @@ impl App {
                 KeyCode::Up => self.panel = Some((Panel::Members, at.saturating_sub(1))),
                 KeyCode::Down => self.panel = Some((Panel::Members, (at + 1).min(self.picker_models().count() as u16 - 1))),
                 KeyCode::Enter => {
-                    if let Some((model, _)) = self.picker_models().nth(at as usize) {
+                    let picked = self.picker_models().nth(at as usize);
+                    if let Some((model, _)) = picked {
                         self.on_msg(tsp::Msg::SetModel(i, model));
                     }
                 }
                 KeyCode::Left | KeyCode::Right => {
-                    let to = if k.code == KeyCode::Left { effort.saturating_sub(1) } else { (effort + 1).min(EFFORTS.len() - 1) };
-                    self.on_msg(tsp::Msg::SetEffort(i, EFFORTS[to].to_owned()));
+                    let to = if k.code == KeyCode::Left { effort.saturating_sub(1) } else { (effort + 1).min(levels.len() - 1) };
+                    self.on_msg(tsp::Msg::SetEffort(i, levels[to].to_owned()));
                 }
                 KeyCode::Char('r') if !ctrl => {
                     let on = ROLES.iter().position(|&r| r == self.hub.role(&self.agents[i].name)).unwrap_or(0);
@@ -243,7 +245,7 @@ impl App {
             self.panel = match k.code {
                 KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => None,
                 KeyCode::Char('t') if ctrl => Some((Panel::Tasks, 0)),
-                KeyCode::Char('o') if ctrl => Some((Panel::Members, self.members_at())),
+                KeyCode::Char('o') if ctrl => self.open_models(),
                 KeyCode::Up => Some((open, up.saturating_add(1).min(end))),
                 KeyCode::Down => Some((open, up.saturating_sub(1))),
                 KeyCode::PageUp => Some((open, up.saturating_add(20).min(end))),
@@ -260,7 +262,7 @@ impl App {
             let turns = self.agents[i].turns.len();
             let rows = match open {
                 Panel::Model(_) => self.picker_models().count(),
-                Panel::Effort(_) => EFFORTS.len(),
+                Panel::Effort(_) => efforts_for(self.agents[i].harness).len(),
                 _ => turns,
             };
             let at = match (open, self.rewind_ask) {
@@ -280,7 +282,7 @@ impl App {
                 KeyCode::Enter if rows > 0 => {
                     let m = match open {
                         Panel::Model(_) => tsp::Msg::Model(self.picker_models().nth(at).map_or_else(|| "default".into(), |(model, _)| model)),
-                        Panel::Effort(_) => tsp::Msg::Effort(EFFORTS[at].to_owned()),
+                        Panel::Effort(_) => tsp::Msg::Effort(efforts_for(self.agents[i].harness)[at].to_owned()),
                         // the first Enter asks, as tern's confirm strip does
                         // the one it asked about, whatever came in since
                         _ if let Some((k, _)) = self.rewind_ask => tsp::Msg::Rewind(k.to_string()),
@@ -389,7 +391,7 @@ impl App {
                 KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => None,
                 // its own key closes a panel, the other's switches to it
                 KeyCode::Char('t') if ctrl => (open != Panel::Tasks).then_some((Panel::Tasks, 0)),
-                KeyCode::Char('o') if ctrl => (open != Panel::Members).then_some((Panel::Members, self.members_at())),
+                KeyCode::Char('o') if ctrl && open != Panel::Members => self.open_models(),
                 KeyCode::Up => Some((open, scroll.saturating_sub(1))),
                 KeyCode::Down => Some((open, scroll.saturating_add(1).min(self.panel_end.get()))),
                 KeyCode::PageUp => Some((open, scroll.saturating_sub(20))),
@@ -572,7 +574,7 @@ impl App {
                 self.input.clear();
             }
             KeyCode::Char('t') if ctrl => self.panel = Some((Panel::Tasks, 0)),
-            KeyCode::Char('o') if ctrl => self.panel = Some((Panel::Members, self.members_at())),
+            KeyCode::Char('o') if ctrl => self.panel = self.open_models(),
             KeyCode::Char('f') if ctrl => {
                 self.filter = match self.filter {
                     Filter::All => Filter::Group,

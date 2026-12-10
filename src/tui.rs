@@ -142,6 +142,7 @@ enum Ev {
     /// The kept sign-in changed on disk, as another session or the CLI
     /// signed in or out: `watch_sign_in` saw it.
     SignChanged,
+    ExternalModels(Arc<AtomicBool>, Result<Vec<String>, &'static str>),
     /// What gh read of a pull request: its url, and its title and state
     /// unless gh failed.
     Pr(String, Option<(String, String)>),
@@ -1033,11 +1034,20 @@ fn models_shown(default: bool) -> String {
 /// The effort levels a member can think at (/effort), least first.
 const EFFORTS: [&str; 6] = ["low", "medium", "high", "xhigh", "max", "default"];
 
+fn efforts_for(kind: harness::Kind) -> &'static [&'static str] {
+    match kind {
+        harness::Kind::Antigravity => &["low", "medium", "high", "xhigh", "default"],
+        _ => &EFFORTS,
+    }
+}
+
 fn members_effort_label<'a>(kind: harness::Kind, effort: &'a str, claude_default: &'a str) -> &'a str {
     if effort != "default" {
         effort
     } else if kind == harness::Kind::OpenAi {
         "default · OpenAI model default"
+    } else if kind == harness::Kind::Antigravity {
+        "default · Antigravity session default"
     } else {
         claude_default
     }

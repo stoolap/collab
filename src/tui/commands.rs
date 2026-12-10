@@ -542,6 +542,7 @@ impl App {
         if all {
             self.sign_in = None;
             self.logout_stop.store(true, Ordering::Relaxed);
+            self.picker.stop_external_models();
         }
         for i in 0..self.agents.len() {
             if all || named.contains(&self.agents[i].name) {

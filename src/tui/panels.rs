@@ -991,7 +991,7 @@ impl App {
             .enumerate()
             .map(|(n, (m, name))| {
                 let mark = if m == model { Span::styled(" ✓ ", Style::default().fg(Color::Green)) } else { Span::raw("   ") };
-                let (label, detail) = if sign_in_choice(&m).is_some() {
+                let (label, detail) = if sign_in_choice(&m).is_some() || m == model_picker::EXTERNAL_STATUS {
                     (name, String::new())
                 } else {
                     let detail =
@@ -1005,8 +1005,9 @@ impl App {
         // its effort a bar filled up to its level, the levels under it, each
         // STEP wide; default leaves the bar empty
         const STEP: usize = 8;
-        let levels = EFFORTS.len() - 1;
-        let on = EFFORTS.iter().position(|&e| e == effort).filter(|&n| n < levels).map_or(0, |n| n + 1);
+        let efforts = efforts_for(a.harness);
+        let levels = efforts.len() - 1;
+        let on = efforts.iter().position(|&e| e == effort).filter(|&n| n < levels).map_or(0, |n| n + 1);
         let cyan = Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD);
         let what = super::members_effort_label(a.harness, effort, "default · Claude Code's own");
         rows.push(Line::raw(""));
@@ -1018,7 +1019,7 @@ impl App {
         ]));
         let bar_row = rows.len() as u16 - 1;
         let mut names_row = vec![Span::raw(" ")];
-        for e in EFFORTS {
+        for &e in efforts {
             names_row.push(Span::styled(format!("{e:<STEP$}"), if e == effort { cyan } else { dim }));
         }
         rows.push(Line::from(names_row));
@@ -1054,10 +1055,10 @@ impl App {
         f.render_widget(Paragraph::new(rows).block(Block::default().borders(Borders::RIGHT).border_style(dim)), models);
         // a click on a member picks it, as Tab; on a model it switches to it
         self.hit_rows(rail, 0, 1, members.iter().map(|(_, a)| Some(tsp::Msg::Crew(a.name.clone()))));
-        self.hit_rows(models, 0, 1, self.picker_models().map(|(m, _)| Some(tsp::Msg::SetModel(i, m))));
+        self.hit_rows(models, 0, 1, self.picker_models().map(|(m, _)| (m != model_picker::EXTERNAL_STATUS).then_some(tsp::Msg::SetModel(i, m))));
         // a click on a level, on its bar or its name, sets it
         if bar_row + 2 <= models.height {
-            for (n, &e) in EFFORTS.iter().enumerate() {
+            for (n, &e) in efforts.iter().enumerate() {
                 let x = 1 + (n * STEP) as u16;
                 let rect = Rect { x: models.x + x, y: models.y + bar_row, width: (STEP as u16).min(models.width.saturating_sub(x)), height: 2 };
                 self.hit(rect, tsp::Msg::SetEffort(i, e.to_owned()));
@@ -1092,7 +1093,7 @@ impl App {
                 let rows = self
                     .picker_models()
                     .map(|(m, name)| {
-                        if sign_in_choice(&m).is_some() {
+                        if sign_in_choice(&m).is_some() || m == model_picker::EXTERNAL_STATUS {
                             return Line::raw(format!("  {name}"));
                         }
                         let mut detail = match m.as_str() {
@@ -1105,22 +1106,19 @@ impl App {
                         Line::from(vec![mark(m == on), Span::raw(format!("{:<21}", shown(&m))), Span::styled(detail, dim)])
                     })
                     .collect();
-                let mut sub = format!("Runs on {}; a switch starts its prompt cache cold", self.model_of(i));
-                if let Some(why) = unlisted() {
-                    sub = format!("{sub}; {why}");
-                }
-                (format!(" Model · @{} ", a.name), sub, rows)
+                (format!(" Model · @{} ", a.name), self.model_picker_hint(i), rows)
             }
             Panel::Effort(_) => {
                 let on = a.effort.as_deref().unwrap_or("default");
-                let levels = EFFORTS.len() - 1;
-                let rows = EFFORTS
-                    .into_iter()
-                    .map(|e| {
+                let efforts = efforts_for(a.harness);
+                let levels = efforts.len() - 1;
+                let rows = efforts
+                    .iter()
+                    .enumerate()
+                    .map(|(n, &e)| {
                         // a bar of its depth; default none
-                        let n = EFFORTS.iter().position(|&x| x == e).unwrap_or(0);
                         let bar = if e == "default" { String::new() } else { format!("{:<8}", "▮".repeat((n + 1) * 8 / levels)) };
-                        let mut detail = if e == "default" { "Claude Code's own".to_owned() } else { String::new() };
+                        let mut detail = if e == "default" { members_effort_label(a.harness, e, "Claude Code's own").to_owned() } else { String::new() };
                         if e == on {
                             detail = if detail.is_empty() { "now".into() } else { format!("{detail} · now") };
                         }
@@ -1166,7 +1164,7 @@ impl App {
         let border = if preview.is_some() { Borders::RIGHT } else { Borders::NONE };
         f.render_widget(Paragraph::new(rows).scroll((top.min(u16::MAX as usize) as u16, 0)).block(Block::default().borders(border).border_style(dim)), list);
         if matches!(open, Panel::Model(_)) {
-            self.hit_rows(list, 0, 1, self.picker_models().skip(top).map(|(m, _)| Some(tsp::Msg::Model(m))));
+            self.hit_rows(list, 0, 1, self.picker_models().skip(top).map(|(m, _)| (m != model_picker::EXTERNAL_STATUS).then_some(tsp::Msg::Model(m))));
         }
         if let (Some(r), Some(t)) = (preview, a.turns.len().checked_sub(1 + at).and_then(|k| a.turns.get(k))) {
             f.render_widget(Paragraph::new(t.text.clone()).wrap(Wrap { trim: false }), r.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }));
