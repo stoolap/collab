@@ -7509,31 +7509,41 @@ fn a_start_model_is_kept_for_the_next_start() {
     let paths = || Paths::new(dir.path().to_owned(), dir.path().join("sock"));
     paths().make_data().unwrap();
     paths().keep_picks(std::iter::once(("ann", Some("opus"), None))).unwrap();
+    let hub = App::offline(&["ann"]).hub.clone();
+    hub.write(|s| s.save_session("gem", "s-gem", None)).unwrap();
+    // a start as `run`'s: each member as the disk and the database keep it
     let start = |model: Option<&str>| {
         let mut app = App::offline(&["ann", "gem"]);
-        app.paths = paths();
+        (app.paths, app.hub) = (paths(), hub.clone());
         app.opts.model = model.map(str::to_owned);
-        for a in &mut app.agents {
-            super::kept_pick(a, &app.paths, app.opts.model.as_deref());
-        }
+        app.agents = ["ann", "gem"].map(|n| super::kept_agent(&app.paths, &app.hub, &app.opts, harness::provider::Route::Plan, n)).into();
         app.keep_start_model();
         app
     };
-    let on = |app: &App| app.agents.iter().map(|a| (a.harness, a.model.clone().unwrap_or_default())).collect::<Vec<_>>();
+    let on = |app: &App| app.agents.iter().map(|a| (a.harness, a.model.clone().unwrap_or_default(), a.session.clone())).collect::<Vec<_>>();
+    let gem = |kind, model: &str| (kind, model.to_owned(), Some("s-gem".to_owned()));
     let mut app = start(Some("google/gemini-4-hydrogen"));
-    let expected = vec![(Claude, "opus".to_owned()), (Antigravity, "google/gemini-4-hydrogen".to_owned())];
+    let expected = vec![(Claude, "opus".to_owned(), None), gem(Antigravity, "google/gemini-4-hydrogen")];
     assert_eq!(on(&app), expected);
     // an /effort after keeps the model with it
     app.agents[1].effort = Some("low".into());
     app.keep_picks();
     assert_eq!(std::fs::read_to_string(dir.path().join(".collab/models")).unwrap(), "ann opus -\ngem google/gemini-4-hydrogen low\n");
-    assert_eq!(on(&start(None)), expected);
+    // a start without --model: the same platform and session
+    let mut app = start(None);
+    assert_eq!(on(&app), expected);
+    // one that cannot start stops with the reason, on its own platform
+    app.tell(1, 0, "go on".into());
+    let said = &app.entries.last().unwrap().text;
+    assert!(said.contains("could not reach @gem"), "{said}");
+    assert!(app.agents[1].status == Status::NotStarted);
+    assert_eq!(on(&app), expected);
     // a later --model leaves the kept picks alone
     assert_eq!(on(&start(Some("openai/gpt-6.2-sol"))), expected);
     // OpenAI the same
     std::fs::remove_file(dir.path().join(".collab/models")).unwrap();
     start(Some("openai/gpt-6.2-sol"));
-    assert_eq!(on(&start(None)), [(OpenAi, "openai/gpt-6.2-sol".to_owned()), (OpenAi, "openai/gpt-6.2-sol".to_owned())]);
+    assert_eq!(on(&start(None)), [(OpenAi, "openai/gpt-6.2-sol".to_owned(), None), gem(OpenAi, "openai/gpt-6.2-sol")]);
 }
 
 /// At a start, each member on the

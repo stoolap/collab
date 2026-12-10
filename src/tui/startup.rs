@@ -64,6 +64,41 @@ pub(super) fn kept_pick(a: &mut Agent, paths: &Paths, default: Option<&str>) {
     a.harness = harness::Kind::of(a.model.as_deref().or(default));
 }
 
+/// Member `n` as a start finds it: its saved session, picks, spend and
+/// what it was told before a restart.
+pub(super) fn kept_agent(paths: &Paths, hub: &Hub, opts: &Options, route: harness::provider::Route, n: &str) -> Agent {
+    let saved = hub.write(|s| s.saved_session(n)).unwrap_or_else(|e| {
+        crate::log!("collab: @{n}'s saved session: {e}");
+        None
+    });
+    // --resume with the session a member was forked from goes on
+    // with that member's own session; another one forks anew
+    let (origin, session) = match (opts.resume.iter().find(|(r, _)| r == n), saved) {
+        (Some((_, r)), Some((s, Some(o)))) if *r == o => (Some(o), Some(s)),
+        (Some((_, r)), _) => (Some(r.clone()), None),
+        (None, Some((s, o))) => (o, Some(s)),
+        (None, None) => (None, None),
+    };
+    // a session belongs to the directory it began in
+    let dir = if origin.is_some() { paths.root.clone() } else { agents::workdir(paths, n) };
+    let mut a = Agent::new(n, dir, origin, session);
+    kept_pick(&mut a, paths, opts.model.as_deref());
+    // its spend and contexts before a restart
+    match hub.write(|s| stoolap::Result::Ok((s.turns(n, agents::CONTEXTS)?, s.turn_base(n)?, s.turn_api(n)?))) {
+        Ok((turns, base, api)) => {
+            a.carry(&turns, base);
+            a.api_spent = api;
+            openai_card(&mut a, hub, opts.model.as_deref(), route);
+        }
+        Err(e) => crate::log!("collab: @{n}'s turns: {e}"),
+    }
+    a.planning = kept_planning(paths, hub, n);
+    // told its new name, as /rename tells it
+    // (kept: a restart before its next start does not lose it)
+    a.renamed_from = agents::kept_renamed(paths, n);
+    a
+}
+
 /// The server while collab starts: a start that fails or panics before
 /// the screen takes it stops, drains and closes it, so the database's
 /// lock and checkpoint do not wait on the threads that hold the hub.

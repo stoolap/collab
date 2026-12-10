@@ -1224,41 +1224,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
     // the roles the person set, under the names after it
     load_roles(&paths, &hub);
     let names: Vec<String> = names.into_iter().map(|n| renamed.as_ref().filter(|(old, _)| *old == n).map_or(n, |(_, new)| new.clone())).collect();
-    let agents: Vec<Agent> = names
-        .iter()
-        .map(|n| {
-            let saved = hub.write(|s| s.saved_session(n)).unwrap_or_else(|e| {
-                crate::log!("collab: @{n}'s saved session: {e}");
-                None
-            });
-            // --resume with the session a member was forked from goes on
-            // with that member's own session; another one forks anew
-            let (origin, session) = match (opts.resume.iter().find(|(r, _)| r == n), saved) {
-                (Some((_, r)), Some((s, Some(o)))) if *r == o => (Some(o), Some(s)),
-                (Some((_, r)), _) => (Some(r.clone()), None),
-                (None, Some((s, o))) => (o, Some(s)),
-                (None, None) => (None, None),
-            };
-            // a session belongs to the directory it began in
-            let dir = if origin.is_some() { paths.root.clone() } else { agents::workdir(&paths, n) };
-            let mut a = Agent::new(n, dir, origin, session);
-            kept_pick(&mut a, &paths, opts.model.as_deref());
-            // its spend and contexts before a restart
-            match hub.write(|s| stoolap::Result::Ok((s.turns(n, agents::CONTEXTS)?, s.turn_base(n)?, s.turn_api(n)?))) {
-                Ok((turns, base, api)) => {
-                    a.carry(&turns, base);
-                    a.api_spent = api;
-                    openai_card(&mut a, &hub, opts.model.as_deref(), route);
-                }
-                Err(e) => crate::log!("collab: @{n}'s turns: {e}"),
-            }
-            a.planning = kept_planning(&paths, &hub, n);
-            // told its new name, as /rename tells it
-            // (kept: a restart before its next start does not lose it)
-            a.renamed_from = agents::kept_renamed(&paths, n);
-            a
-        })
-        .collect();
+    let agents: Vec<Agent> = names.iter().map(|n| kept_agent(&paths, &hub, &opts, route, n)).collect();
     // only a member going on with its session: a new one's table is not it
     let resumed: Vec<String> = agents.iter().filter(|a| a.session.is_some()).map(|a| a.name.clone()).collect();
     let usages = kept_usages(&paths, &resumed);
