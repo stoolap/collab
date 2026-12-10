@@ -158,7 +158,9 @@ in the Members window:
 - **writer**: gets open tasks first.
 - **reviewer**: gets code reviews first.
 - **advisor**: gets your messages that name no member, and design posts
-  and plans first. An advisor writes no code.
+  and plans first. An advisor writes no code. When the board is clear
+  and every member's turn has ended, collab wakes the advisor once to
+  report to you what changed, what you need to do and what remains.
 
 `/role @name none` removes the role. A large task starts in plan mode:
 the member writes a plan, another member reviews it, and then you
