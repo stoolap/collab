@@ -527,29 +527,12 @@ pub(super) struct StatusMsg {
 
 /// Writes the newest of `n` unread messages, `e`, to `out` as a
 /// notification says it: `@luna: its first line (+2 more)`. The line is
-/// plain text: no names or re://N before it, no ** or ` marks, cut at 120
-/// characters.
+/// the first that says something, as plain text: no names or re://N
+/// before it, no ** or ` marks, cut at 120 characters.
 fn unread_line(e: &Entry, n: usize, out: &mut String) {
     use std::fmt::Write as _;
     const SHOWN: usize = 120;
-    let line = e.detail.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
-    let mut s = hub::own_words(line.trim());
-    // the names it is for and the message it answers
-    loop {
-        let rest = if let Some(r) = s.strip_prefix("re://") {
-            r.trim_start_matches(|c: char| c.is_ascii_digit())
-        } else if s.starts_with('@') {
-            s.split_once(' ').map_or("", |(_, r)| r)
-        } else {
-            break;
-        };
-        if rest.trim().is_empty() {
-            break;
-        }
-        s = rest.trim_start();
-    }
-    // a heading's marks
-    let s = s.trim_start_matches('#').trim_start();
+    let s = e.detail.lines().map(said).find(|s| !s.is_empty()).unwrap_or("");
     let _ = write!(out, "@{}: ", e.who);
     let mut chars = s.split("**").flat_map(str::chars).filter(|&c| c != '`');
     out.extend(chars.by_ref().take(SHOWN));
@@ -559,4 +542,28 @@ fn unread_line(e: &Entry, n: usize, out: &mut String) {
     if n > 1 {
         let _ = write!(out, " (+{} more)", n - 1);
     }
+}
+
+/// What a post's `line` says without the names it is for, the message it
+/// answers (`re #5 ("…"):`, re://5) and a heading's marks: empty for a
+/// line of those alone.
+fn said(line: &str) -> &str {
+    let mut s = hub::own_words(line.trim());
+    loop {
+        s = if let Some(r) = s.strip_prefix("re://") {
+            r.trim_start_matches(|c: char| c.is_ascii_digit())
+        } else if s.starts_with('@') {
+            s.split_once(' ').map_or("", |(_, r)| r)
+        } else {
+            break;
+        }
+        .trim_start();
+    }
+    // a reply's head alone: own_words keeps it when nothing follows
+    if s.starts_with("re #") && s.ends_with("\"):") {
+        return "";
+    }
+    // "## Result" is a heading, "#1216 is done" a task
+    let h = s.trim_start_matches('#');
+    if h.len() < s.len() && (h.is_empty() || h.starts_with(' ')) { h.trim_start() } else { s }
 }

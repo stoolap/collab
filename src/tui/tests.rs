@@ -6327,6 +6327,24 @@ fn program_status_tells_the_newest_unread_message_plain() {
     assert_eq!(msg.text, "@sol: Done (+1 more)");
 }
 
+#[test]
+fn program_status_tells_the_first_line_that_says_something() {
+    let told = |body: &str| {
+        let mut app = app();
+        let i = app.entry("sol", None, Kind::Post { to_me: true }, format!("[answer] {body}"), body.into());
+        app.unread.push(i);
+        let (mut out, mut msg) = (String::new(), StatusMsg::default());
+        app.program_status(&mut out, &mut msg);
+        msg.text
+    };
+    // a line of names or of a reply's head alone: the answer is the next
+    assert_eq!(told("@semih\n\nLexer'ı bitirdim."), "@sol: Lexer'ı bitirdim.");
+    assert_eq!(told("@semih re #5 (\"testler geçiyor mu\"):\nEvet, hepsi geçiyor."), "@sol: Evet, hepsi geçiyor.");
+    // a heading's marks go, a task's number stays
+    assert_eq!(told("## Sonuç\nmore"), "@sol: Sonuç");
+    assert_eq!(told("#1216 tamamlandı"), "@sol: #1216 tamamlandı");
+}
+
 /// What tern's status costs a loop with three messages unread:
 /// `program_status` N times. N=0 gives the setup alone, for `perf stat`.
 /// `cargo test --release --lib program_status_cost -- --ignored --nocapture`
