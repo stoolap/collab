@@ -619,7 +619,7 @@ impl App {
     }
 
     /// A member's thoughts in a row as tern's: a line each in italics on a
-    /// rail, cut to the line, the first after who thought it; one opens to
+    /// rail, wrapped, the first after who thought it; one opens to
     /// the whole of it on a click.
     pub(super) fn thought_lines(&self, run: &[usize], selected: Option<usize>, who_w: usize, body_w: usize) -> (Vec<Line<'static>>, Vec<Button>) {
         let dim = Style::default().fg(Color::DarkGray);
@@ -650,11 +650,20 @@ impl App {
                 }
             } else {
                 let more = text.lines().count() > 1;
-                l.push(Span::styled(cut(thought_head(text), body_w.saturating_sub(2)), quiet));
-                if more {
-                    l.push(Span::styled(" ▸", dim));
+                // wrapped under itself, not cut: the whole line reads (#13814)
+                let head = super::render::wrap(thought_head(text), body_w.saturating_sub(2));
+                let last = head.len() - 1;
+                for (n, part) in head.into_iter().enumerate() {
+                    if n > 0 {
+                        buttons.push((lines.len(), 0, u16::MAX, Msg::Unfold(i, true)));
+                        l = vec![Span::raw(" ".repeat(9 + who_w))];
+                    }
+                    l.push(Span::styled(part, quiet));
+                    if more && n == last {
+                        l.push(Span::styled(" ▸", dim));
+                    }
+                    lines.push(Line::from(std::mem::take(&mut l)));
                 }
-                lines.push(Line::from(l));
             }
         }
         (lines, buttons)
