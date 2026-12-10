@@ -238,14 +238,13 @@ impl App {
     /// the start, a sign-in here or outside, an OpenAI member's start. With
     /// no list, or one with no order, none changes and they wait on.
     pub(super) fn fit_openai(&mut self) {
-        if self.openai_fit.is_empty() || harness::openai::auth::api_catalog().is_some() {
+        let provider = harness::provider::Provider::Codex;
+        if self.openai_fit.is_empty() || provider.api_catalog().is_some() {
             return;
         }
-        let provider = harness::sign_in::Provider::Codex;
         let list = provider.models();
         let Some(default) = provider.default_of(&list) else { return };
-        let prefix = harness::openai::member::FEATURES.prefix;
-        let to = format!("{prefix}{}", default.slug);
+        let to = provider.member_model(&default.slug);
         // checked: off the list once their models are kept
         let mut fit = Vec::new();
         for name in std::mem::take(&mut self.openai_fit) {
@@ -253,7 +252,7 @@ impl App {
             let Some(m) = self.agents[i].model.clone().or(self.opts.model.clone()).filter(|m| harness::Kind::of(Some(m)) == harness::Kind::OpenAi) else {
                 continue;
             };
-            let slug = m.strip_prefix(prefix).unwrap_or(&m);
+            let slug = provider.model_slug(&m).unwrap_or(&m);
             if list.iter().any(|x| x.slug == slug) {
                 fit.push(name);
                 continue;
@@ -338,15 +337,15 @@ impl App {
     /// Reads the kept sign-in into `sign_stamp`: the file read again only
     /// when it changed.
     pub(super) fn sign_read(&mut self) {
-        let p = harness::sign_in::Provider::Codex;
+        let p = harness::provider::Provider::Codex;
         let stamp = Some(p.changed_at());
-        let api_stamp = harness::openai::api_key::changed_at();
+        let api_stamp = p.key_changed_at();
         if stamp != self.sign_stamp.0 || self.api_stamp != api_stamp {
             self.api_stamp = api_stamp;
-            self.api_catalog = harness::openai::auth::api_catalog();
+            self.api_catalog = p.api_catalog();
             let api = self.api_catalog.is_some();
             self.sign_stamp = (stamp, !api && p.signed_out(), api || matches!(p.ready(), Ok(true)));
-            let _ = harness::openai::auth::effective(Some(&self.hub));
+            p.settle_route(&self.hub);
             // another account's sign-in, with no sign-out seen between:
             // the plan's usage was the one before's
             let who = p.account();
@@ -359,7 +358,7 @@ impl App {
 
     pub(super) fn knows_model(&self, model: &str) -> bool {
         let model = harness::openai_of(model);
-        match (&self.api_catalog, model.strip_prefix(harness::openai::member::FEATURES.prefix)) {
+        match (&self.api_catalog, harness::provider::Provider::Codex.model_slug(&model)) {
             (Some(_), Some(id)) => !id.is_empty() && id.bytes().all(|b| b.is_ascii_graphic()),
             _ => known_model(&model),
         }
@@ -368,8 +367,7 @@ impl App {
     pub(super) fn warn_api_window(&mut self, model: Option<&str>) {
         if self.api_catalog.is_some()
             && let Some(model) = model.map(harness::openai_of)
-            && let Some(id) = model.strip_prefix(harness::openai::member::FEATURES.prefix)
-            && harness::openai::models::api_model(id).0.is_none()
+            && harness::provider::Provider::Codex.api_window_unknown(&model)
         {
             self.info(format!("Collab does not know the context window for {model}."));
         }
@@ -465,7 +463,7 @@ impl App {
         match rest {
             "openai --api-key" => {
                 self.logout_ask = None;
-                return match harness::openai::api_key::remove_here() {
+                return match harness::provider::Provider::Codex.remove_key() {
                     Ok(note) => {
                         self.sign_state();
                         self.info(note);
@@ -507,7 +505,7 @@ impl App {
             let n = members.len();
             // with an API key the members go on with it: the person is told
             // it is billed, not that they stop
-            let mut said = match harness::openai::auth::key_after_sign_out() {
+            let mut said = match provider.key_after_sign_out() {
                 Some(source) => format!(
                     "{n} OpenAI {} may go on with {source} after the sign-out. OpenAI charges for API requests. Nothing is removed.",
                     if n == 1 { "member" } else { "members" }

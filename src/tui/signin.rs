@@ -372,10 +372,11 @@ impl Window {
         let (output, events) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
+        let provider = self.provider;
         thread::Builder::new()
             .name("openai-key-check".into())
             .spawn(move || {
-                let _ = output.send(Event::End(crate::harness::openai::api_key::save_here(input, &stopped)));
+                let _ = output.send(Event::End(provider.save_key(input, &stopped)));
             })
             .map_err(|_| "Collab could not start the API key check.")?;
         self.worker = Some(Worker { paste: mpsc::channel().0, events, stop });

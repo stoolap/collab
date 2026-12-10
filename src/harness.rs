@@ -19,6 +19,7 @@
 
 pub mod claude;
 pub mod openai;
+pub mod provider;
 pub mod sign_in;
 
 use std::io::{self, BufRead, BufReader};

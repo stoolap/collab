@@ -1063,7 +1063,7 @@ fn sign_in_choice(id: &str) -> Option<harness::sign_in::Provider> {
 /// Why no OpenAI model is listed, when none is: the plan's list comes
 /// with a sign-in.
 fn unlisted() -> Option<&'static str> {
-    harness::openai::models::kept().is_empty().then_some("sign in to see the plan's models")
+    harness::provider::Provider::Codex.models().is_empty().then_some("sign in to see the plan's models")
 }
 
 /// Whether /model and /spawn accept this choice.
@@ -1236,7 +1236,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
     hub.load_api_spend().map_err(io::Error::other)?;
     // the kept credential's route, so a restored card has its model's
     // window on that route before its first turn
-    let _ = harness::openai::auth::effective(Some(&hub));
+    harness::provider::Provider::Codex.settle_route(&hub);
     let route = if hub.api_spend.is_api() { harness::openai::auth::Route::Api } else { harness::openai::auth::Route::Plan };
     opts.hub = Some(hub.clone());
     let (tx, rx) = mpsc::channel::<Ev>();
@@ -1253,7 +1253,10 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         LIGHT.store(light_ground(), std::sync::atomic::Ordering::Relaxed);
         read_keys(tx.clone())?;
     }
-    watch_sign_in(tx.clone(), SIGN_EVERY, || (harness::sign_in::Provider::Codex.changed_at(), harness::openai::api_key::changed_at()))?;
+    watch_sign_in(tx.clone(), SIGN_EVERY, || {
+        let p = harness::provider::Provider::Codex;
+        (p.changed_at(), p.key_changed_at())
+    })?;
     // a newer release, installed in the background, hourly till one is:
     // the restart seg then offers it
     if crate::cli::update::automatic() {

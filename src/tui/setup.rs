@@ -32,8 +32,8 @@ use tern_sdk::{Input, Session, SurfaceOptions, ui};
 use super::signin;
 use super::tsp::Msg;
 use crate::cli::doctor::{ClaudeStatus, probe_claude};
-use crate::harness::openai::auth::{self, Credential};
-use crate::harness::sign_in::{Model, Provider};
+use crate::harness::provider::{Access, Provider};
+use crate::harness::sign_in::Model;
 
 const TICK: Duration = Duration::from_millis(50);
 const TITLE: &str = "Set up collab";
@@ -63,26 +63,10 @@ pub(super) enum Start {
 
 enum Route {
     Claude(ClaudeStatus),
-    Provider(Provider, OpenAi),
+    Provider(Provider, Access),
 }
 
-enum OpenAi {
-    Plan,
-    Api(Option<Vec<String>>),
-    Missing,
-    Unavailable,
-}
-
-impl OpenAi {
-    fn here() -> Self {
-        match auth::credential() {
-            Ok(Credential::Plan(plan)) if plan.allows_plan() => Self::Plan,
-            Ok(Credential::Api { models, .. }) => Self::Api(models),
-            Err(error) if error.need() == crate::harness::sign_in::Need::Missing => Self::Missing,
-            _ => Self::Unavailable,
-        }
-    }
-
+impl Access {
     fn ready(&self) -> bool {
         matches!(self, Self::Plan | Self::Api(_))
     }
@@ -111,10 +95,10 @@ impl Route {
             Self::Claude(ClaudeStatus::SignInRequired) => "Sign in to Claude Code, then recheck.".into(),
             Self::Claude(ClaudeStatus::Unknown) => "Could not verify status. Open Claude Code, then recheck.".into(),
             // a ready route reads as Claude Code's: "Ready" first
-            Self::Provider(_, OpenAi::Plan) => "Ready, ChatGPT plan".into(),
-            Self::Provider(_, OpenAi::Api(_)) => "Ready, API key. OpenAI bills API use separately.".into(),
-            Self::Provider(_, OpenAi::Missing) => "Sign in with ChatGPT or use an API key".into(),
-            Self::Provider(_, OpenAi::Unavailable) => "The OpenAI credential cannot be used".into(),
+            Self::Provider(_, Access::Plan) => "Ready, ChatGPT plan".into(),
+            Self::Provider(_, Access::Api(_)) => "Ready, API key. OpenAI bills API use separately.".into(),
+            Self::Provider(_, Access::Missing) => "Sign in with ChatGPT or use an API key".into(),
+            Self::Provider(_, Access::Unavailable) => "The OpenAI credential cannot be used".into(),
         }
     }
 
@@ -131,7 +115,7 @@ impl Route {
 
 fn direct(routes: &[Route]) -> bool {
     routes.iter().any(|route| matches!(route, Route::Claude(ClaudeStatus::Ready)))
-        && routes.iter().all(|route| matches!(route, Route::Claude(_) | Route::Provider(_, OpenAi::Missing)))
+        && routes.iter().all(|route| matches!(route, Route::Claude(_) | Route::Provider(_, Access::Missing)))
 }
 
 struct Probe {
@@ -146,7 +130,7 @@ impl Probe {
         let worker = thread::Builder::new().name("setup-probe".into()).spawn(move || {
             let mut routes = vec![Route::Claude(probe_claude(&check))];
             if !check.load(Ordering::Relaxed) {
-                routes.push(Route::Provider(Provider::Codex, OpenAi::here()));
+                routes.push(Route::Provider(Provider::Codex, Provider::Codex.access()));
             }
             routes
         })?;
@@ -277,7 +261,7 @@ fn choose(mut show: impl FnMut(&[Route], bool, &Step) -> io::Result<()>, mut inp
         let (changed, signed_in) = sign_in_frame.poll(&mut step);
         dirty |= changed;
         if let Some((p, api_key)) = signed_in {
-            let openai = OpenAi::here();
+            let openai = p.access();
             // Saving a key does not displace an existing ChatGPT login.
             step = if api_key { openai.start(p) } else { load(p) };
             if let Some(routes) = &mut report
@@ -328,7 +312,7 @@ fn choose(mut show: impl FnMut(&[Route], bool, &Step) -> io::Result<()>, mut inp
             }
             (Action::Pick(n), Step::Models(models, i)) if n < models.len() => *i = n,
             (Action::Confirm, Step::Models(models, i)) => {
-                return Ok(Start::OpenAi(format!("{}{}", crate::harness::openai::member::FEATURES.prefix, models[*i].slug)));
+                return Ok(Start::OpenAi(Provider::Codex.member_model(&models[*i].slug)));
             }
             _ => {}
         }
@@ -336,7 +320,8 @@ fn choose(mut show: impl FnMut(&[Route], bool, &Step) -> io::Result<()>, mut inp
 }
 
 fn api_models(provider: Provider, ids: Option<&[String]>) -> Step {
-    let available: Arc<[Model]> = crate::harness::openai::models::api_models(ids)
+    let available: Arc<[Model]> = provider
+        .api_models(ids)
         .into_iter()
         .enumerate()
         .map(|(index, model)| Model {
@@ -679,9 +664,9 @@ mod tests {
     fn setup_fits_the_brand_status_and_keys_in_an_80_by_24_terminal() {
         let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
         for (claude, installed, openai, ready) in [
-            (ClaudeStatus::Missing, "Not installed", OpenAi::Missing, "Sign in with ChatGPT"),
-            (ClaudeStatus::Missing, "Not installed", OpenAi::Plan, "OpenAI: Ready, ChatGPT plan"),
-            (ClaudeStatus::Ready, "Claude Code: Ready", OpenAi::Plan, "OpenAI: Ready, ChatGPT plan"),
+            (ClaudeStatus::Missing, "Not installed", Access::Missing, "Sign in with ChatGPT"),
+            (ClaudeStatus::Missing, "Not installed", Access::Plan, "OpenAI: Ready, ChatGPT plan"),
+            (ClaudeStatus::Ready, "Claude Code: Ready", Access::Plan, "OpenAI: Ready, ChatGPT plan"),
         ] {
             let routes = [Route::Claude(claude), Route::Provider(Provider::Codex, openai)];
             let frame = terminal
@@ -717,7 +702,7 @@ mod tests {
 
     #[test]
     fn each_key_drawn_on_a_tern_button_does_what_the_button_does() {
-        let routes = [Route::Claude(ClaudeStatus::Ready), Route::Provider(Provider::Codex, OpenAi::Plan)];
+        let routes = [Route::Claude(ClaudeStatus::Ready), Route::Provider(Provider::Codex, Access::Plan)];
         let error = || Step::Error(Retry::Models(Provider::Codex), "HTTP 403".into());
         let mut pairs: Vec<(Step, event::KeyEvent, Action)> = routes.iter().filter_map(Route::start).map(|(k, _, a)| (Step::Routes, letter(k), a)).collect();
         assert_eq!(pairs.len(), 2);
@@ -781,14 +766,14 @@ mod tests {
     #[test]
     fn only_local_claude_ready_starts_without_choices() {
         for (claude, provider, starts) in [
-            (ClaudeStatus::Ready, OpenAi::Missing, true),
-            (ClaudeStatus::Ready, OpenAi::Plan, false),
-            (ClaudeStatus::Ready, OpenAi::Api(None), false),
-            (ClaudeStatus::Ready, OpenAi::Unavailable, false),
-            (ClaudeStatus::SignInRequired, OpenAi::Plan, false),
-            (ClaudeStatus::Missing, OpenAi::Missing, false),
-            (ClaudeStatus::Unknown, OpenAi::Missing, false),
-            (ClaudeStatus::Unknown, OpenAi::Unavailable, false),
+            (ClaudeStatus::Ready, Access::Missing, true),
+            (ClaudeStatus::Ready, Access::Plan, false),
+            (ClaudeStatus::Ready, Access::Api(None), false),
+            (ClaudeStatus::Ready, Access::Unavailable, false),
+            (ClaudeStatus::SignInRequired, Access::Plan, false),
+            (ClaudeStatus::Missing, Access::Missing, false),
+            (ClaudeStatus::Unknown, Access::Missing, false),
+            (ClaudeStatus::Unknown, Access::Unavailable, false),
         ] {
             assert_eq!(direct(&[Route::Claude(claude), Route::Provider(Provider::Codex, provider)]), starts);
         }
@@ -799,19 +784,19 @@ mod tests {
         use crate::harness::openai::{api_key::TEST_ENV, models::HOME, oauth::sign_in_fake, oauth::sign_out_fake};
         let home = tempfile::tempdir().unwrap();
         HOME.set(Some(home.path().to_owned()));
-        assert!(matches!(OpenAi::here(), OpenAi::Missing), "the user's own key never reaches a test");
+        assert!(matches!(Provider::Codex.access(), Access::Missing), "the user's own key never reaches a test");
         std::fs::write(home.path().join("openai-api-key.json"), r#"{"key":"test-file-key","models":["fake-listed-model"]}"#).unwrap();
         for (env, slug) in [(None, "fake-listed-model"), (Some("test-env-key"), "gpt-5.4-mini")] {
             TEST_ENV.set(env.map(str::to_owned));
-            let routes = [Route::Claude(ClaudeStatus::Ready), Route::Provider(Provider::Codex, OpenAi::here())];
+            let routes = [Route::Claude(ClaudeStatus::Ready), Route::Provider(Provider::Codex, Provider::Codex.access())];
             assert!(!direct(&routes), "do not skip the available OpenAI option");
-            let Step::Models(models, 0) = OpenAi::here().start(Provider::Codex) else { panic!("expected API models without another sign-in") };
+            let Step::Models(models, 0) = Provider::Codex.access().start(Provider::Codex) else { panic!("expected API models without another sign-in") };
             assert_eq!(models[0].slug, slug);
         }
         sign_in_fake(home.path());
-        assert!(matches!(OpenAi::here(), OpenAi::Plan));
+        assert!(matches!(Provider::Codex.access(), Access::Plan));
         sign_out_fake(home.path(), false);
-        assert!(matches!(OpenAi::here().start(Provider::Codex), Step::SignIn(_)));
+        assert!(matches!(Provider::Codex.access().start(Provider::Codex), Step::SignIn(_)));
         TEST_ENV.set(None);
         HOME.set(None);
     }
