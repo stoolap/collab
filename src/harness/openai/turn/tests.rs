@@ -13,8 +13,12 @@ use std::time::Instant;
 /// `answers`, an SSE body, or holds the stream open 10 s for `None`; the
 /// requests' bodies are kept, each with its headers under "_head",
 /// their names in lower case.
-/// An answer's prefix: its stream says the rest, then nothing, held open.
+/// An answer's prefix: the server writes the rest as it is, then nothing,
+/// and holds the connection open.
 const HOLD: &str = "HOLD ";
+
+/// A 200 stream's head.
+const STREAM: &str = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
 
 pub(in super::super) fn server(answers: Vec<Option<String>>) -> (String, Arc<Mutex<Vec<Value>>>) {
     server_on(answers, false)
@@ -67,11 +71,11 @@ pub(in super::super) fn server_on(answers: Vec<Option<String>>, raw: bool) -> (S
             }
             parsed["_head"] = Value::Object(head);
             kept.lock().unwrap().push(parsed);
-            let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
+            let head = STREAM;
             match a {
-                // a stream that says this, then nothing more: held open
+                // these bytes, then nothing more: held open
                 Some(ref raw) if let Some(said) = raw.strip_prefix(HOLD) => {
-                    s.write_all(format!("{head}{said}").as_bytes()).unwrap();
+                    s.write_all(said.as_bytes()).unwrap();
                     std::thread::spawn(move || {
                         std::thread::sleep(Duration::from_secs(10));
                         drop(s);
@@ -2023,7 +2027,7 @@ fn resends(events: &[AgentEvent]) -> Vec<bool> {
 fn a_stream_silent_before_any_output_is_sent_once_more() {
     super::request::IDLE_FOR.set(Duration::from_millis(300));
     let (dir, store) = (tempfile::tempdir().unwrap(), db());
-    let (url, got) = server(vec![Some(HOLD.into()), Some(answer("ok"))]);
+    let (url, got) = server(vec![Some(format!("{HOLD}{STREAM}")), Some(answer("ok"))]);
     let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
     assert_eq!(end(&r.events), (false, ""));
     assert_eq!(resends(&r.events), [true, false]);
@@ -2042,7 +2046,7 @@ fn a_stream_silent_after_an_item_is_not_sent_again() {
     let (dir, store) = (tempfile::tempdir().unwrap(), db());
     let call = serde_json::json!({"type": "function_call", "call_id": "c1", "name": "bad", "arguments": "{}"});
     let said = sse(&[serde_json::json!({"type": "response.output_item.done", "item": call})]);
-    let (url, got) = server(vec![Some(format!("{HOLD}{said}")), Some(answer("never"))]);
+    let (url, got) = server(vec![Some(format!("{HOLD}{STREAM}{said}")), Some(answer("never"))]);
     let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
     let (is_error, error) = end(&r.events);
     assert!(is_error && error.contains("sent nothing for too long"), "{error}");
@@ -2050,25 +2054,57 @@ fn a_stream_silent_after_an_item_is_not_sent_again() {
     assert!(resends(&r.events).is_empty());
     assert_eq!(got.lock().unwrap().len(), 1);
     let rows = requests(&store);
-    assert!(rows.len() == 1 && rows[0].ends_with("| idle | 1"), "{rows:?}");
+    assert!(rows.len() == 1 && rows[0].ends_with("| 200 | idle | 1"), "{rows:?}");
+}
+
+/// No 200 came: the service may hold the request, so it is not sent again.
+#[test]
+fn a_silence_before_the_answer_s_head_is_not_sent_again() {
+    super::request::IDLE_FOR.set(Duration::from_millis(300));
+    let (dir, store) = (tempfile::tempdir().unwrap(), db());
+    let (url, got) = server(vec![Some(HOLD.into()), Some(answer("never"))]);
+    let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
+    assert!(end(&r.events).1.contains("sent nothing for too long"));
+    assert!(resends(&r.events).is_empty());
+    assert_eq!(got.lock().unwrap().len(), 1);
+    let rows = requests(&store);
+    assert!(rows.len() == 1 && rows[0].ends_with("| NULL | idle | 1"), "{rows:?}");
+}
+
+#[test]
+fn a_second_silence_ends_the_turn() {
+    super::request::IDLE_FOR.set(Duration::from_millis(300));
+    let (dir, store) = (tempfile::tempdir().unwrap(), db());
+    let silent = format!("{HOLD}{STREAM}");
+    let (url, got) = server(vec![Some(silent.clone()), Some(silent), Some(answer("never"))]);
+    let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
+    assert!(end(&r.events).1.contains("sent nothing for too long"));
+    assert_eq!(resends(&r.events), [true, false]);
+    assert_eq!(got.lock().unwrap().len(), 2);
+    let rows = requests(&store);
+    assert!(rows.len() == 1 && rows[0].ends_with("| 200 | idle | 2"), "{rows:?}");
 }
 
 #[test]
 fn stop_ends_the_silent_wait_and_the_resend() {
-    // a long IDLE: stopped in the first wait; a short one: in the resend's
-    for (idle, sent) in [(5000, 1), (300, 2)] {
+    // stopped as the server has the first request, in its wait; or as it
+    // has the resend, in the resend's (the first wait ends at IDLE)
+    for (idle, sent) in [(10_000, 1), (1000, 2)] {
         super::request::IDLE_FOR.set(Duration::from_millis(idle));
         let (dir, store) = (tempfile::tempdir().unwrap(), db());
-        let (url, got) = server(vec![Some(HOLD.into()), Some(HOLD.into())]);
+        let silent = format!("{HOLD}{STREAM}");
+        let (url, got) = server(vec![Some(silent.clone()), Some(silent)]);
         let stop = Arc::new(AtomicBool::new(false));
-        let set = stop.clone();
+        let (set, seen) = (stop.clone(), got.clone());
         std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(600));
+            while seen.lock().unwrap().len() < sent {
+                std::thread::sleep(Duration::from_millis(5));
+            }
             set.store(true, Ordering::Relaxed);
         });
         let start = Instant::now();
         let r = turn(&url, dir.path(), &store, "auto", &stop, |_| {});
-        assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
+        assert!(start.elapsed() < Duration::from_millis(idle * sent as u64), "{:?}", start.elapsed());
         assert_eq!(got.lock().unwrap().len(), sent);
         assert_eq!(resends(&r.events), if sent == 2 { vec![true, false] } else { Vec::new() });
         let rows = requests(&store);

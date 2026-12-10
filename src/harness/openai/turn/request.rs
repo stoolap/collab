@@ -172,16 +172,15 @@ pub(super) fn send_on(
                 f.try_no = tried.tries;
                 tried.api_failures.push(*f);
             }
-            e => {
-                if matches!(e, Event::Text(_) | Event::Summary(_) | Event::Item(_)) {
-                    heard = true;
-                    if resending {
-                        resending = false;
-                        on(Event::Resending(false));
-                    }
+            e @ (Event::Text(_) | Event::Summary(_) | Event::Item(_)) if !heard => {
+                heard = true;
+                if resending {
+                    resending = false;
+                    on(Event::Resending(false));
                 }
                 on(e)
             }
+            e => on(e),
         });
         if resending {
             resending = false;
@@ -262,7 +261,8 @@ pub(super) fn send_on(
             }
             // nothing came: nothing of it is kept nor run, and the same
             // bytes go once more
-            Err(Error::Idle) if retry && !heard && !idled => {
+            // with no 200, the service may hold the request: not sent again
+            Err(Error::Idle) if retry && tried.status == Some(200) && !heard && !idled => {
                 idled = true;
                 if let Some(f) = tried.api_failures.last_mut().filter(|f| f.try_no == tried.tries) {
                     f.retried = true;
