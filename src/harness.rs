@@ -54,6 +54,9 @@ pub struct Launch<'a> {
     pub place: &'a str,
     /// Its permission mode.
     pub mode: &'a str,
+    /// Its mode out of plan mode changes its own tree without asking
+    /// (auto or acceptEdits), for a program whose modes cannot say so.
+    pub edits: bool,
     /// The group's name, for its session's title.
     pub group: Option<&'a str>,
     /// The group's hub, for a member in collab's own process (OpenAI).

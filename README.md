@@ -288,6 +288,9 @@ members run future commands that the group's rules pass without asking.
 collab cannot check the paths a script writes to. This choice does not
 override rules that deny a call or ask for approval. To take it back,
 remove `collab:antigravity:run_command` from the group's `allowed` file.
+In `auto` or `acceptEdits`, an Antigravity member edits files in its own
+worktree without a card, as a Claude Code member does. In `default` it
+asks on a card. The group's rules still apply.
 When a Claude Code member edits a file of yours in the data directory (`check`,
 `check-timeout`, `rules`, `roles`, `allowed`, `DESIGN.md`) with Edit or
 Write, collab asks you on the same card and shows the change; a yes allows

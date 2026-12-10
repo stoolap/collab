@@ -105,7 +105,7 @@ fn text<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 }
 
 enum Decision<'a> {
-    Allow { allow_once: bool, command: Option<&'a str>, at_root: bool },
+    Allow { allow_once: bool, change: bool, command: Option<&'a str>, at_root: bool },
     Deny(String),
     Ask(String),
     Unknown { name: &'a str, args: &'a Value },
@@ -217,12 +217,20 @@ fn checked<'a>(data: &Path, member: &str, cwd: &Path, call: &'a Value) -> Result
     if matches!(policy, Policy::McpTool | Policy::McpResource { .. }) && !collab {
         return Ok(Decision::Ask("Approve this external MCP call in collab".into()));
     }
-    Ok(Decision::Allow { allow_once: collab || matches!(policy, Policy::Read | Policy::Steps | Policy::Search), command, at_root: at == cwd })
+    Ok(Decision::Allow {
+        allow_once: collab || matches!(policy, Policy::Read | Policy::Steps | Policy::Search),
+        change: path.is_some(),
+        command,
+        at_root: at == cwd,
+    })
 }
 
-pub(super) fn permission(data: &Path, member: &str, cwd: &Path, call: &Value) -> Permission {
+/// `edits`: the member's mode lets it change its own tree without asking
+/// (auto or acceptEdits), as a Claude Code member in that mode does.
+pub(super) fn permission(data: &Path, member: &str, cwd: &Path, edits: bool, call: &Value) -> Permission {
     match decide(data, member, cwd, call) {
         Decision::Allow { allow_once: true, .. } => Permission::AllowOnce,
+        Decision::Allow { change: true, .. } if edits => Permission::AllowOnce,
         Decision::Allow { command: Some(command), at_root, .. } => {
             if (at_root && routine_read(command)) || crate::runtime::agents::antigravity_commands_allowed(data) {
                 Permission::AllowOnce

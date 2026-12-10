@@ -39,6 +39,12 @@ use crate::runtime::hub::Hub;
 pub const ALLOWED: &str = "allowed";
 const AGY_COMMANDS: &str = "collab:antigravity:run_command";
 
+/// The group's permission mode out of plan mode: the one collab was
+/// started with, else auto.
+fn base_mode(opts: &Options) -> &str {
+    opts.permission_mode.as_deref().unwrap_or("auto")
+}
+
 pub(crate) fn antigravity_commands_allowed(data: &Path) -> bool {
     std::fs::read_to_string(data.join(ALLOWED)).is_ok_and(|text| text.lines().any(|line| line.trim() == AGY_COMMANDS))
 }
@@ -926,7 +932,7 @@ impl Agent {
     /// Claude Code's classifier allows what is safe and the user answers
     /// only the rest, or the one collab was started with.
     pub(crate) fn mode<'a>(&self, opts: &'a Options) -> &'a str {
-        let mode = if self.planning { "plan" } else { opts.permission_mode.as_deref().unwrap_or("auto") };
+        let mode = if self.planning { "plan" } else { base_mode(opts) };
         if self.harness == Kind::Antigravity { crate::harness::antigravity::mode(mode) } else { mode }
     }
 
@@ -1017,6 +1023,7 @@ impl Agent {
             rewind_at,
             place,
             mode: self.mode(opts),
+            edits: matches!(base_mode(opts), "auto" | "acceptEdits" | "accept-edits"),
             group: opts.name.as_deref(),
             hub: opts.hub.as_ref(),
         }

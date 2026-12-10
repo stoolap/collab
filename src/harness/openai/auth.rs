@@ -460,6 +460,7 @@ mod tests {
             rewind_at: None,
             place: "Test.",
             mode: "",
+            edits: false,
             group: None,
             hub: Some(&hub),
         };
