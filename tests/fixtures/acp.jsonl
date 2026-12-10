@@ -1,0 +1,10 @@
+{"jsonrpc":"2.0","result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"sessionCapabilities":{"load":{},"additionalDirectories":{}}}},"id":1}
+{"jsonrpc":"2.0","result":{"sessionId":"session-fake"},"id":2}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-fake","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Checking."}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-fake","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Hello"}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-fake","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":" world."}}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-fake","update":{"sessionUpdate":"usage_update","used":27,"size":1000}}}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-fake","update":{"sessionUpdate":"tool_call","toolCallId":"call-fake","name":"write_file","kind":"edit","title":"File example.txt","status":"in_progress","rawInput":{"Path":"/fake/work/example.txt","Content":"x"}}}}
+{"jsonrpc":"2.0","method":"session/request_permission","params":{"sessionId":"session-fake","toolCall":{"sessionUpdate":"tool_call","toolCallId":"call-fake","name":"write_file","status":"pending","kind":"edit","title":"File example.txt","rawInput":{"Path":"/fake/work/example.txt","Content":"x"}},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]},"id":"1"}
+{"jsonrpc":"2.0","result":{"stopReason":"end_turn","usage":{"inputTokens":20,"outputTokens":7,"cachedReadTokens":4,"cachedWriteTokens":0,"thoughtTokens":2,"totalTokens":31}},"id":3}
+{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"session-fake","update":{"sessionUpdate":"tool_call_update","toolCallId":"call-fake","status":"completed","content":[{"type":"content","content":{"type":"text","text":"Wrote example.txt"}}]}}}

@@ -17,6 +17,7 @@
 //! What each says back is read into `AgentEvent`s, which the rest of
 //! collab reads alone.
 
+pub mod acp;
 pub mod claude;
 pub mod openai;
 pub mod provider;
