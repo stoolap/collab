@@ -436,7 +436,19 @@ fn antigravity_fake_agent() {
         wait_for_close(&mut r);
         return;
     }
-    reply(&mut w, &open, if load { json!({}) } else { json!({"sessionId":SESSION, "configOptions":[{"id":"thought_level", "currentValue":"medium"}]}) });
+    // a moved session's effort default is the old session's only
+    let old_default = json!({"configOptions":[{"id":"thought_level", "currentValue":"medium"}]});
+    reply(
+        &mut w,
+        &open,
+        if case.starts_with("moved") {
+            old_default
+        } else if load {
+            json!({})
+        } else {
+            json!({"sessionId":SESSION, "configOptions":[{"id":"thought_level", "currentValue":"medium"}]})
+        },
+    );
     let probe = read(&mut r);
     let prompt = probe["params"]["prompt"][0]["text"].as_str().unwrap();
     let key = prompt.strip_prefix("[collab] Startup hook check ").unwrap().split('.').next().unwrap();
@@ -666,6 +678,11 @@ fn moved_agent(case: &str, marker: &Path, r: &mut impl BufRead, w: &mut impl Wri
         assert_eq!(super::hook(data, "alice", cwd, receipt, key, &event.to_string())["terminationBehavior"], "terminate");
     };
     let old = Path::new("/collab/worktrees/old-name");
+    // only the old session announces /compact
+    put(
+        w,
+        json!({"jsonrpc":"2.0", "method":"session/update", "params":{"sessionId":SESSION, "update":{"sessionUpdate":"available_commands_update", "availableCommands":[{"name":"compact"}]}}}),
+    );
     run(old, SESSION);
     reply(w, probe, json!({"stopReason":"end_turn"}));
     let again = read(r);
@@ -871,6 +888,11 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
                 }
                 assert!(matches!(next(), AgentEvent::Session(id) if id == REOPENED));
                 assert!(matches!(next(), AgentEvent::TurnEnd { is_error: false, .. }));
+                // neither the old session's /compact nor its effort default:
+                // nothing goes on the wire (the agent closes on any request)
+                client.compact().unwrap();
+                assert!(matches!(next(), AgentEvent::CompactUnavailable));
+                client.set_effort(None).unwrap();
                 client.kill();
                 assert!(matches!(next(), AgentEvent::Exited));
                 assert_eq!(std::fs::read(&marker).unwrap(), b"wire verified");

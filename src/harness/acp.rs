@@ -551,6 +551,11 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
                 let Some(mut params) = self.reopen.take() else {
                     return Err(io::Error::other("ACP agent ran the session outside the requested directory"));
                 };
+                // Nothing of the old session reaches the new one: the agent
+                // announces its commands and settings after it opens.
+                self.session = None;
+                self.can_compact = false;
+                self.initial_values.clear();
                 let method = if self.can_fork {
                     "session/fork"
                 } else {
