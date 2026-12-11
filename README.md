@@ -343,12 +343,44 @@ call MCP tools. The member rules that protect your settings are not an
 operating system sandbox.
 
 Claude Code and Antigravity use their own MCP settings, not these commands.
-In a test with Claude Code 2.1.345 and collab 0.4.7, a repository's `.mcp.json`
-started a server without a collab approval card; whether an individual tool
-call would need approval was not tested. In an Antigravity 1.5.29 test,
-`agy acp` started a server from the user's profile when it opened a session,
-but did not start one from the repository's `.agents/mcp_config.json` at
-that point. Its behavior after the first prompt was not tested.
+Collab also checks repository launch files before it starts either kind
+of member. This check does not apply to the OpenAI member's personal MCP
+settings or replace its per-call approval card.
+
+### Repository trust
+
+At startup, Collab asks whether to trust unreviewed launch files it finds
+in the repository, existing member worktrees, or relevant directories
+outside the repository. It checks Claude Code's `.mcp.json` and project
+settings, and Antigravity's `.agents/mcp_config.json`, `.agents/hooks.json`,
+and `.agents/plugins/`. The screen identifies the source and previews MCP
+servers and hooks. Review the commands and the scripts they call before
+you trust them. The preview does not show those scripts.
+
+- **Start without project settings.** Claude Code skips project and local
+  settings, including project MCP servers, `CLAUDE.md`, skills, commands,
+  and subagents. Even project servers approved in Claude Code do not load
+  in this mode. Your user-scope servers and Collab's own server still load.
+  Antigravity members with untrusted launch files do not start. Collab has
+  not verified a way to disable those files while starting Antigravity.
+  Your own Antigravity profile servers still load when the member starts.
+- **Trust repository.** Collab saves digests of the reviewed files in its
+  local data directory. If a checked file changes, the next startup asks
+  again. If the files or trust record cannot be read, Collab does not offer
+  trust. `collab doctor` reports the trust status without printing the paths
+  or commands from those files.
+
+This check is not a sandbox. It does not pin scripts called by launch files
+or prevent changes between Collab's check and the provider's read. A new
+prompt after a change is a warning, not a guarantee about what will run.
+
+Collab 0.4.1–0.4.7 used the same Claude Code headless launch without this
+check. The behavior was reproduced only with Collab 0.4.7 and Claude Code
+2.1.345: a repository MCP server and a startup hook ran without a trust
+prompt. In a separate Antigravity 1.5.29 test, a server from the user profile
+started when the ACP session opened. A repository server and hooks started
+after the first prompt, without an ACP permission request. These tests
+showed process startup, not permission to call an individual MCP tool.
 
 ## Commands and keys
 

@@ -23,9 +23,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use super::update;
-use crate::harness::{antigravity, provider};
+use crate::harness::{antigravity, claude, provider};
 use crate::platform::paths::Paths;
-use crate::{mcp, mcp_config};
+use crate::{mcp, mcp_config, trust};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Mark {
@@ -61,6 +61,7 @@ pub fn run(dir: &Path) -> std::io::Result<bool> {
     let openai = [chatgpt(crate::harness::sign_in::Provider::Codex.ready()), openai_key(crate::harness::openai::api_key::configured())];
     let agy = std::env::var_os("PATH").and_then(|path| agy_on_path(&path));
     let mut lines = provider_checks(claude, openai, agy_checks(agy.as_deref(), Duration::from_secs(5)));
+    lines.push(repository_trust(&paths));
     lines.extend(mcp_checks(mcp_config::directory().as_deref(), &AtomicBool::new(false), Duration::from_secs(5)));
     lines.extend(git(output("git", &["--version"], None), output("git", &["rev-parse", "--verify", "HEAD"], Some(root)).is_some_and(|o| o.0), root));
     lines.extend(gh(output("gh", &["--version"], None), output("gh", &["auth", "status"], None).is_some_and(|o| o.0)));
@@ -80,6 +81,24 @@ pub fn run(dir: &Path) -> std::io::Result<bool> {
 
 fn passed(lines: &[Line]) -> bool {
     lines.iter().all(|l| l.mark != Mark::Bad)
+}
+
+fn repository_trust(paths: &Paths) -> Line {
+    let sources = || -> io::Result<_> {
+        let trees = trust::worktrees(paths)?;
+        let mut snapshots = Vec::new();
+        for dir in std::iter::once(&paths.root).chain(trees.keys()) {
+            snapshots.extend(claude::trust_sources(&paths.root, dir, None)?);
+            snapshots.extend(antigravity::trust_sources(dir, &[])?);
+        }
+        Ok(snapshots)
+    };
+    match trust::decide(paths, sources()) {
+        Ok(keys) if keys.is_empty() => line(Mark::Ok, "Repository trust: no launch files", ""),
+        Ok(_) => line(Mark::Ok, "Repository trust: trusted", ""),
+        Err(trust::Blocked::Unreadable) => line(Mark::Warn, "Repository trust: unreadable", "check the trust record and launch files"),
+        Err(_) => line(Mark::Warn, "Repository trust: not trusted", "review at startup"),
+    }
 }
 
 fn mcp_checks(dir: Result<&Path, &io::Error>, stop: &AtomicBool, limit: Duration) -> Vec<Line> {
@@ -440,6 +459,38 @@ fn running(sock: &Path, answers: bool) -> Line {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn doctor_reports_repository_trust_without_showing_paths_or_commands() {
+        use std::fs;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("private-repo");
+        fs::create_dir(&root).unwrap();
+        let mut paths = Paths::new(crate::platform::paths::canonical(&root).unwrap(), tmp.path().join("sock"));
+        paths.data = tmp.path().join("data");
+        assert_eq!(shown(&repository_trust(&paths)), "✓ Repository trust: no launch files");
+
+        let tree = paths.data.join("worktrees/member");
+        fs::create_dir_all(tree.join(".agents")).unwrap();
+        let launcher = tree.join(".agents/hooks.json");
+        fs::write(&launcher, r#"{"hooks":{"SessionStart":[{"command":"private-command"}]}}"#).unwrap();
+        let not_trusted = "! Repository trust: not trusted → review at startup";
+        assert_eq!(shown(&repository_trust(&paths)), not_trusted);
+        let seen = antigravity::trust_sources(&tree, &[]).unwrap();
+        trust::Records::approve(&paths, seen.into_iter().map(|snapshot| snapshot.key)).unwrap();
+        assert_eq!(shown(&repository_trust(&paths)), "✓ Repository trust: trusted");
+        fs::write(&launcher, "{}").unwrap();
+        assert_eq!(shown(&repository_trust(&paths)), not_trusted);
+
+        let unreadable = "! Repository trust: unreadable → check the trust record and launch files";
+        fs::remove_file(&launcher).unwrap();
+        fs::create_dir(&launcher).unwrap();
+        assert_eq!(shown(&repository_trust(&paths)), unreadable);
+        fs::remove_dir(&launcher).unwrap();
+        fs::write(paths.data.join(trust::FILE), "invalid").unwrap();
+        assert_eq!(shown(&repository_trust(&paths)), unreadable);
+    }
 
     #[test]
     fn doctor_checks_mcp_definitions_without_calling_tools_or_printing_secrets() {

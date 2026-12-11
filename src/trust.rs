@@ -16,7 +16,7 @@
 //! can load. A digest covers the files we read, not the programs they name
 //! or changes between this read and the provider's own read.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write};
 use std::fs::{self, Metadata, OpenOptions};
 use std::io::{self, Read};
@@ -180,6 +180,22 @@ pub(crate) fn decide(paths: &Paths, sources: io::Result<Vec<Snapshot>>) -> Resul
         keys.push(snapshot.key);
     }
     Ok(keys)
+}
+
+pub(crate) fn worktrees(paths: &Paths) -> io::Result<BTreeMap<PathBuf, String>> {
+    let mut trees = BTreeMap::new();
+    let dir = match std::fs::read_dir(paths.data.join("worktrees")) {
+        Ok(dir) => dir,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(trees),
+        Err(e) => return Err(e),
+    };
+    for entry in dir {
+        let entry = entry?;
+        if let Some(name) = entry.file_name().to_str().filter(|name| crate::runtime::hub::valid_name(name)) {
+            trees.insert(canonical(&entry.path())?, name.to_owned());
+        }
+    }
+    Ok(trees)
 }
 
 /// Resolve the common checkout for the standard Git layout. An unfamiliar

@@ -30,7 +30,7 @@ use tern_sdk::{Input, Session, SurfaceOptions, ui};
 use super::tsp::{self, Msg};
 use crate::harness::{antigravity, claude};
 use crate::platform::paths::Paths;
-use crate::trust::{File, Key, Records, Snapshot};
+use crate::trust::{File, Key, Records, Snapshot, worktrees};
 
 const TICK: Duration = Duration::from_millis(50);
 const TITLE: &str = "Trust this repository?";
@@ -94,22 +94,6 @@ struct Review {
     outside: BTreeSet<String>,
     rows: Vec<String>,
     issue: Option<String>,
-}
-
-fn worktrees(paths: &Paths) -> io::Result<BTreeMap<PathBuf, String>> {
-    let mut trees = BTreeMap::new();
-    let dir = match std::fs::read_dir(paths.data.join("worktrees")) {
-        Ok(dir) => dir,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(trees),
-        Err(e) => return Err(e),
-    };
-    for entry in dir {
-        let entry = entry?;
-        if let Some(name) = entry.file_name().to_str().filter(|name| crate::runtime::hub::valid_name(name)) {
-            trees.insert(crate::platform::paths::canonical(&entry.path())?, name.to_owned());
-        }
-    }
-    Ok(trees)
 }
 
 impl Review {
