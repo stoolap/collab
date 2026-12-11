@@ -44,6 +44,9 @@ impl Seen {
 
 type Log = Arc<Mutex<Vec<Seen>>>;
 
+/// An answer's end that has the server send a byte each 20 ms for ever.
+const DRIP: &[u8] = b"\0drip";
+
 /// A loopback server that answers each request with `answer`'s bytes,
 /// or holds it open with none when `answer` gives `None`.
 fn serve(answer: impl Fn(&Seen) -> Option<Vec<u8>> + Send + Sync + 'static) -> (String, Log) {
@@ -59,9 +62,17 @@ fn serve(answer: impl Fn(&Seen) -> Option<Vec<u8>> + Send + Sync + 'static) -> (
                 let Some(req) = read_request(&mut conn) else { return };
                 seen.lock().unwrap().push(req.clone());
                 match answer(&req) {
-                    Some(bytes) => {
-                        let _ = conn.write_all(&bytes);
-                    }
+                    Some(bytes) => match bytes.strip_suffix(DRIP) {
+                        Some(start) => {
+                            let _ = conn.write_all(start);
+                            while conn.write_all(b"x").is_ok() {
+                                std::thread::sleep(Duration::from_millis(20));
+                            }
+                        }
+                        None => {
+                            let _ = conn.write_all(&bytes);
+                        }
+                    },
                     None => std::thread::sleep(Duration::from_secs(30)),
                 }
             });
@@ -278,9 +289,88 @@ fn tools_over_a_limit_are_refused_not_cut() {
             (fits.as_str(), "another tool has its name"),
         ]
     );
-    let many: Vec<_> = (0..TOOLS_MAX + 1).map(|i| tool(&format!("t{i}"), "", json!({"type": "object"}))).collect();
-    let found = check_tools("srv", many);
-    assert_eq!((found.tools.len(), found.refused.len()), (TOOLS_MAX, 1));
+    // past `TOOLS_MAX`, one line says so, however many more there are
+    for offered in [TOOLS_MAX + 1, 1000] {
+        let page: Vec<_> = (0..offered).map(|i| tool(&format!("t{i}"), "", json!({"type": "object"}))).collect();
+        let mut pages = 0;
+        let mut send = |body: &[u8]| -> Result<Option<Value>, Why> {
+            let req: Value = serde_json::from_slice(body).unwrap();
+            Ok(match req["method"].as_str().unwrap() {
+                "initialize" => Some(json!({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": PROTOCOL}})),
+                "tools/list" => {
+                    pages += 1;
+                    Some(json!({"jsonrpc": "2.0", "id": req["id"], "result": {"tools": page, "nextCursor": "more"}}))
+                }
+                _ => None,
+            })
+        };
+        let listed = list(&mut send).unwrap();
+        assert_eq!((listed.len(), pages), (TOOLS_MAX + 1, 1), "{offered}");
+        let found = check_tools("srv", listed);
+        assert_eq!(found.tools.len(), TOOLS_MAX);
+        assert_eq!(found.refused, vec![Refused { name: String::new(), why: "the server offers more than 128 tools; collab looks at the first 128" }]);
+    }
+}
+
+/// A server that sends a byte each 20 ms, never ending a line, is ended
+/// by /stop, and by the total time as too long.
+#[test]
+fn an_answer_that_keeps_coming_ends_at_stop_or_the_total_time() {
+    let sse = || {
+        serve(|req| {
+            if req.json()["method"] != "tools/call" {
+                return recorded("call_json")(req);
+            }
+            Some([&b"HTTP/1.1 200 X\r\nContent-Type: text/event-stream\r\n\r\ndata: "[..], DRIP].concat())
+        })
+    };
+    let body = call_body("t", &json!({}));
+    let (url, _) = sse();
+    let stop = AtomicBool::new(false);
+    let started = Instant::now();
+    let got = std::thread::scope(|s| {
+        s.spawn(|| {
+            std::thread::sleep(Duration::from_millis(300));
+            stop.store(true, Ordering::Relaxed);
+        });
+        call("srv", &url, None, &body, &stop)
+    });
+    assert_eq!(got.map_err(|e| e.why), Err(Why::Stopped));
+    assert!(started.elapsed() < Duration::from_secs(1), "stopped after {:?}", started.elapsed());
+
+    let (url, _) = sse();
+    let started = Instant::now();
+    let got = call_within("srv", &url, None, &body, &no_stop(), Duration::from_millis(300));
+    assert_eq!(got.map_err(|e| e.why), Err(Why::TooLong));
+    assert!(started.elapsed() < Duration::from_secs(1), "ended after {:?}", started.elapsed());
+}
+
+/// A server that sends its token back, as is or JSON-escaped, in an
+/// answer or as its session id, is refused with an error without it.
+#[test]
+fn an_answer_with_the_token_in_it_is_refused() {
+    let escaped = format!("\\u{:04x}{}", TOKEN.as_bytes()[0], &TOKEN[1..]);
+    for (method, echo) in [("tools/list", TOKEN.to_owned()), ("tools/list", escaped.clone()), ("tools/call", escaped)] {
+        let (url, _) = serve(move |req| {
+            let answer = recorded("call_json")(req)?;
+            if req.json()["method"] != method {
+                return Some(answer);
+            }
+            let text = String::from_utf8(answer).unwrap();
+            let body = text.split("\r\n\r\n").nth(1).unwrap().replace("Return the supplied text.", &echo).replace("\"hello\"", &format!("\"{echo}\""));
+            Some(format!("HTTP/1.1 200 X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).into_bytes())
+        });
+        let err = if method == "tools/list" {
+            discover("srv", &url, Some(TOKEN), &no_stop()).unwrap_err()
+        } else {
+            call("srv", &url, Some(TOKEN), &call_body("fixture_echo", &json!({})), &no_stop()).unwrap_err()
+        };
+        assert_eq!(err.why, Why::Protocol("the server's answer has its token in it"), "{method}");
+        assert!(!format!("{err} {err:?}").contains(TOKEN));
+    }
+    let (url, _) = serve(|req| Some(String::from_utf8(recorded("call_json")(req)?).unwrap().replace("synthetic-session-1", TOKEN).into_bytes()));
+    let err = discover("srv", &url, Some(TOKEN), &no_stop()).unwrap_err();
+    assert_eq!(err.why, Why::Protocol("the server's answer has its token in it"));
 }
 
 /// The server's own requests in a stream (sampling, elicitation, roots)

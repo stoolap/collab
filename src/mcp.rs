@@ -22,7 +22,8 @@
 //! status and, cleaned and cut, a JSON-RPC error's message.
 
 use std::fmt;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -48,6 +49,8 @@ const EVENTS_MAX: usize = 1000;
 const IDLE: Duration = Duration::from_secs(60);
 /// The longest a `discover` or a `call` may take in all.
 const TOTAL: Duration = Duration::from_secs(300);
+/// How often /stop and `TOTAL` are looked at.
+const WATCH: Duration = Duration::from_millis(50);
 /// The first `tools/list` request's id, after `initialize`'s 1.
 const LIST_ID: u64 = 2;
 /// A call's id, as the recorded exchanges have it.
@@ -180,9 +183,11 @@ pub fn check_address(url: &str) -> Result<(), &'static str> {
 pub fn discover(server: &str, url: &str, token: Option<&str>, stop: &AtomicBool) -> Result<Discovery, Error> {
     let fail = |why| Error { server: server.to_owned(), why };
     check_address(url).map_err(|why| fail(Why::Address(why)))?;
-    let mut http = Http::new(url, token, stop);
-    let tools = list(&mut |body| http.exchange(body)).map_err(fail)?;
-    Ok(check_tools(server, tools))
+    let tools = within(stop, TOTAL, |stop| {
+        let mut http = Http::new(url, token, stop);
+        list(&mut |body| http.exchange(body))
+    });
+    Ok(check_tools(server, tools.map_err(fail)?))
 }
 
 /// The request body of a call of `tool` with `args`: made once, before
@@ -194,10 +199,46 @@ pub fn call_body(tool: &str, args: &Value) -> Vec<u8> {
 
 /// Sends `body`, a `call_body`, as it is, and reads the tool's result.
 pub fn call(server: &str, url: &str, token: Option<&str>, body: &[u8], stop: &AtomicBool) -> Result<CallResult, Error> {
+    call_within(server, url, token, body, stop, TOTAL)
+}
+
+/// `call`, ended as `Why::TooLong` once `total` has passed.
+fn call_within(server: &str, url: &str, token: Option<&str>, body: &[u8], stop: &AtomicBool, total: Duration) -> Result<CallResult, Error> {
     let fail = |why| Error { server: server.to_owned(), why };
     check_address(url).map_err(|why| fail(Why::Address(why)))?;
-    let mut http = Http::new(url, token, stop);
-    call_on(&mut |b| http.exchange(b), body).map_err(fail)
+    within(stop, total, |stop| {
+        let mut http = Http::new(url, token, stop);
+        call_on(&mut |b| http.exchange(b), body)
+    })
+    .map_err(fail)
+}
+
+/// Runs `f` with a stop flag that /stop sets, or the end of `total`: the
+/// transport's every wait and read sees it, data coming or not.
+fn within<T>(stop: &AtomicBool, total: Duration, f: impl FnOnce(&AtomicBool) -> Result<T, Why>) -> Result<T, Why> {
+    let ends = AtomicBool::new(stop.load(Ordering::Relaxed));
+    let over = AtomicBool::new(false);
+    let deadline = Instant::now() + total;
+    let (done, wait) = mpsc::channel::<()>();
+    std::thread::scope(|s| {
+        let (ends, over) = (&ends, &over);
+        s.spawn(move || {
+            while let Err(RecvTimeoutError::Timeout) = wait.recv_timeout(WATCH) {
+                if Instant::now() >= deadline {
+                    over.store(true, Ordering::Relaxed);
+                    ends.store(true, Ordering::Relaxed);
+                } else if stop.load(Ordering::Relaxed) {
+                    ends.store(true, Ordering::Relaxed);
+                }
+            }
+        });
+        let got = f(ends);
+        drop(done);
+        match got {
+            Err(Why::Stopped) if over.load(Ordering::Relaxed) => Err(Why::TooLong),
+            got => got,
+        }
+    })
 }
 
 /// A transport: sends a JSON-RPC message, and gives back the answer to
@@ -232,7 +273,8 @@ fn list(send: &mut Transport) -> Result<Vec<Value>, Why> {
         }
         let mut result = answer(send(req.to_string().as_bytes())?, id)?;
         match result.get_mut("tools").map(Value::take) {
-            Some(Value::Array(page)) => tools.extend(page),
+            // one past the limit tells that there were more
+            Some(Value::Array(page)) => tools.extend(page.into_iter().take(TOOLS_MAX + 1 - tools.len())),
             _ => return Err(Why::Protocol("the server's tools/list answer has no tools")),
         }
         cursor = result.get("nextCursor").and_then(Value::as_str).map(str::to_owned);
@@ -276,15 +318,15 @@ fn answer(reply: Option<Value>, id: u64) -> Result<Value, Why> {
     }
 }
 
-/// The tools taken and those refused, and why.
+/// The tools taken and those refused, and why: the first `TOOLS_MAX`
+/// looked at, and those past it refused in one line with no name.
 fn check_tools(server: &str, offered: Vec<Value>) -> Discovery {
     let mut found = Discovery::default();
-    for raw in offered {
+    let more = offered.len() > TOOLS_MAX;
+    for raw in offered.into_iter().take(TOOLS_MAX) {
         let name = raw.get("name").and_then(Value::as_str).unwrap_or_default();
         let shown = clean(name, NAME_MAX);
-        let why = if found.tools.len() + found.refused.len() >= TOOLS_MAX {
-            Some("the server offers more tools than collab takes")
-        } else if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
+        let why = if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-') {
             Some("its name is not letters, digits, _ and -")
         } else if "mcp__".len() + server.len() + "__".len() + name.len() > NAME_MAX {
             Some("mcp__<server>__<tool> is longer than 64 characters")
@@ -317,6 +359,9 @@ fn check_tools(server: &str, offered: Vec<Value>) -> Discovery {
             Some(why) => found.refused.push(Refused { name: shown, why }),
             None => found.tools.push(Tool { description: clean_text(&tool.description), ..tool }),
         }
+    }
+    if more {
+        found.refused.push(Refused { name: String::new(), why: "the server offers more than 128 tools; collab looks at the first 128" });
     }
     found
 }
@@ -355,12 +400,26 @@ struct Http<'a> {
     /// Whether `initialize` was answered: later requests name the version.
     ready: bool,
     stop: &'a AtomicBool,
-    started: Instant,
 }
 
 impl<'a> Http<'a> {
     fn new(url: &'a str, token: Option<&str>, stop: &'a AtomicBool) -> Self {
-        Self { url, auth: token.map(|t| format!("Bearer {t}")), session: None, ready: false, stop, started: Instant::now() }
+        Self { url, auth: token.map(|t| format!("Bearer {t}")), session: None, ready: false, stop }
+    }
+
+    /// Whether `s` has the token in it: a server that sends it back has
+    /// it reach no one.
+    fn echoes(&self, s: &str) -> bool {
+        self.auth.as_deref().and_then(|a| a.strip_prefix("Bearer ")).is_some_and(|t| !t.is_empty() && s.contains(t))
+    }
+
+    /// `message`, unless it has the token in it, as JSON writes it: an
+    /// escape in the server's text is undone.
+    fn checked(&self, message: Value) -> Result<Option<Value>, Why> {
+        if self.echoes(&message.to_string()) {
+            return Err(Why::Protocol("the server's answer has its token in it"));
+        }
+        Ok(Some(message))
     }
 
     fn headers(&self) -> Vec<(&str, &str)> {
@@ -380,9 +439,6 @@ impl<'a> Http<'a> {
     /// Sends `body` and reads the answer to it: JSON, or SSE whose events
     /// are read until it comes.
     fn exchange(&mut self, body: &[u8]) -> Result<Option<Value>, Why> {
-        if self.started.elapsed() > TOTAL {
-            return Err(Why::TooLong);
-        }
         let mut res = http::post(self.url, &self.headers(), body, &["Content-Type", "Mcp-Session-Id"], self.stop, IDLE)?;
         match res.status {
             200..=299 => {}
@@ -396,6 +452,9 @@ impl<'a> Http<'a> {
             if s.len() > SESSION_MAX || !s.bytes().all(|b| b.is_ascii_graphic()) {
                 return Err(Why::Protocol("the server's session id is not short visible ASCII"));
             }
+            if self.echoes(s) {
+                return Err(Why::Protocol("the server's answer has its token in it"));
+            }
             self.session = Some(s.to_owned());
         }
         self.ready = true;
@@ -403,8 +462,6 @@ impl<'a> Http<'a> {
             return Ok(None);
         }
         let sse = res.header("Content-Type").is_some_and(|t| t.trim_start().starts_with("text/event-stream"));
-        let mut line = Vec::new();
-        let mut read = 0;
         if !sse {
             let mut all = Vec::new();
             while res.line(&mut all)? {
@@ -415,15 +472,16 @@ impl<'a> Http<'a> {
             if all.trim_ascii().is_empty() {
                 return Ok(None);
             }
-            return serde_json::from_slice(&all).map(Some).map_err(|_| Why::Protocol("the server's answer is not JSON"));
+            let message = serde_json::from_slice(&all).map_err(|_| Why::Protocol("the server's answer is not JSON"))?;
+            return self.checked(message);
         }
-        let mut data = Vec::new();
-        let mut events = 0;
+        let (mut line, mut data) = (Vec::new(), Vec::new());
+        let (mut read, mut events) = (0, 0);
         loop {
             line.clear();
             let more = res.line(&mut line)?;
             read += line.len();
-            if read > BODY_MAX || self.started.elapsed() > TOTAL {
+            if read > BODY_MAX {
                 return Err(Why::TooLong);
             }
             let text = line.strip_suffix(b"\n").unwrap_or(&line);
@@ -446,7 +504,7 @@ impl<'a> Http<'a> {
                         (Some(_), Some(id)) => self.refuse(id),
                         // a notification
                         (Some(_), None) => {}
-                        (None, _) => return Ok(Some(message)),
+                        (None, _) => return self.checked(message),
                     }
                 }
                 if !more {

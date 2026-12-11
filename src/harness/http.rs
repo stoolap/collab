@@ -454,7 +454,9 @@ impl Response<'_> {
     }
 
     /// Bytes buffered, read in if none are; 0 at the connection's end.
+    /// Stopped, it reads no more, though bytes keep coming.
     fn fill(&mut self) -> Result<usize, Error> {
+        self.clock.check()?;
         loop {
             match self.r.fill_buf() {
                 Ok(b) => {
