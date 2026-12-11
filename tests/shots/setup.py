@@ -50,7 +50,7 @@ class Setup(Fake):
             self.reply({"error": {"code": "subscription_sharing_user_not_eligible"}}, 403)
         else:
             self.reply({"models": [] if mode == "empty" else [
-                {"slug": f"gpt-{n}", "display_name": f"Test model {n}", "visibility": "list", "context_window": 10000}
+                {"slug": f"gpt-{n}", "display_name": f"Test model {n}", "visibility": "list", "context_window": 10000, "priority": 2 - n}
                 for n in (1, 2)
             ]})
 
@@ -62,7 +62,7 @@ class Setup(Fake):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         if "say ready" in json.dumps(request["input"][-1]):
             self.server.turns.append(request["model"])
-        text = "The first member is ready."
+        text = "The member is ready."
         events = [{"type": "response.output_text.delta", "delta": text},
                   {"type": "response.output_item.done", "item": {"type": "message", "role": "assistant",
                    "content": [{"type": "output_text", "text": text}]}},
@@ -110,7 +110,7 @@ def shot(binary, out, front, choices_only):
 
         def launch(group, args):
             home = root / group
-            cmd = ["env", "-u", "COLLAB_OPENAI_TOKEN", f"PATH={exe}", f"HOME={root}", f"COLLAB_HOME={home}",
+            cmd = ["env", "-u", "COLLAB_OPENAI_TOKEN", "-u", "OPENAI_API_KEY", f"PATH={exe}", f"HOME={root}", f"COLLAB_HOME={home}",
                    "DISPLAY=:fake", "USER=person", "COLLAB_NO_UPDATE=1", f"COLLAB_AUTH_URL={server.url}",
                    f"COLLAB_OPENAI_URL={server.url}/v1", f"COLLAB_TSP={int(front == 'tern')}", str(binary), *args]
             return home, cmd
@@ -123,8 +123,9 @@ def shot(binary, out, front, choices_only):
             if all(isinstance(line, str) for line in lines):
                 scenario = root / f"{case}.txt"
                 scenario.write_text("\n".join(lines) + "\n")
-                subprocess.run(["tern", "shot", str(scenario), "--out", str(out / front / case),
-                                "--size", size, "--scale", "1", "--theme", "dark"], check=True, timeout=60)
+                result = subprocess.run(["tern", "shot", str(scenario), "--out", str(out / front / case),
+                                         "--size", size, "--scale", "1", "--theme", "dark"], timeout=60)
+                assert result.returncode == 0, (case, server.paths, server.exchanges)
                 return home
             # A step that needs the screen's state: a served session, one
             # command at a time
@@ -148,8 +149,8 @@ def shot(binary, out, front, choices_only):
                     tern.terminate()
             return home
 
-        def terminal_turn(existing=False):
-            # Tern's headless terminal holds Return after this full-screen
+        def terminal_turn():
+            # Tern's headless terminal holds Return after the full-screen
             # transition. Drive the first message through a real PTY.
             _, cmd = launch("collab", ())
             master, slave = pty.openpty()
@@ -165,13 +166,8 @@ def shot(binary, out, front, choices_only):
                 assert text in got, (text, server.paths, server.turns, got[:1024])
 
             try:
-                if not existing:
-                    wait_for(b"Test")
-                    os.write(master, b"\x1b[B\r")
                 wait_for(b"members")
-                # Out of the model chooser: the previous stage made no turn.
-                assert len(server.turns) == int(existing), server.turns
-                os.write(master, b"@all say ready\r")
+                os.write(master, b"@alice say ready\r")
                 wait_for(b"ready.")
             finally:
                 proc.terminate()
@@ -183,6 +179,10 @@ def shot(binary, out, front, choices_only):
             assert not list(home.rglob("picks")), home
             assert not list(home.rglob("db")), home
             assert not list(home.rglob("native-web.json")), home
+
+        def group(home, model, names=("alice", "bob", "carol")):
+            assert [p.read_text() for p in home.rglob("members")] == [",".join(names)], home
+            assert [p.read_text() for p in home.rglob("models")] == ["".join(f"{name} {model} -\n" for name in names)], home
 
         def expect(text):
             return [f"expect {json.dumps(text, ensure_ascii=False)}"] if terminal else pause()
@@ -239,7 +239,7 @@ def shot(binary, out, front, choices_only):
                     "scopes": ["chatgpt.tokens.use.direct"],
                 }))
                 (home / "codex-models.json").write_text(json.dumps([{"slug": "gpt-1", "display_name": "Test model 1"}]))
-                run("openai-only", [*expect("Test model 1"), "key Escape", *expect("OpenAI: Ready, ChatGPT plan"), "shot choices", "key Escape"])
+                run("openai-only", [*expect("OpenAI: Ready, ChatGPT plan"), "shot choices", "key Escape"])
                 claude(True)
                 run("both", [*expect("Claude Code: Ready"), "shot choices", "key r", *pause(), *expect("Claude Code: Ready"), "key Escape"])
                 pristine(home)
@@ -251,10 +251,9 @@ def shot(binary, out, front, choices_only):
             pristine(home)
             assert not server.paths, server.paths
             claude(False)
-            home = run("signin", [*expect("Sign in to Claude Code"), "shot choices", *sign_in, *expect("No models are available"),
-                                  "shot empty", "key r", *expect("HTTP 403"), "shot error", "key r", *expect("Test model 1"), "shot models",
-                                  "key Escape", *expect("OpenAI: Ready, ChatGPT plan")])
-            pristine(home)
+            home = run("signin", [*expect("Sign in to Claude Code"), "shot choices", *sign_in, *expect("No models are"),
+                                  "shot empty", "key r", *expect("Could not check"), "shot error", "key r", *expect("alice"), "shot first"])
+            group(home, "openai/gpt-2")
             assert server.exchanges == ["accept"], server.exchanges
             assert server.paths.count("/v1/models") == 3, server.paths
             assert not server.turns, server.turns
@@ -262,24 +261,29 @@ def shot(binary, out, front, choices_only):
             assert (home / "codex-models.json").is_file()
 
             claude(True)
-            run("both", ["shot choices", "key Escape", *pause()])
-            pristine(home)
+            both = run("both", ["shot choices", "key Escape", *pause()], "both")
+            pristine(both)
             claude(False)
+            roster, = home.rglob("members")
+            picks, = home.rglob("models")
+            roster.write_text("alice,bob")
+            picks.write_text("alice openai/gpt-2 -\nbob openai/gpt-1 -\n")
             if terminal:
-                run("resume", [*expect("Test model 1"), "shot models"])
                 terminal_turn()
             else:
-                run("resume", ["shot models", "key Down", "key Return", *pause(), "shot first", 'type "@all say ready"', send,
+                run("existing", ["shot existing", 'type "@alice say ready"', send,
                                *pause(), "shot turn"])
-            roster = [p.read_text() for p in home.rglob("members")]
-            assert roster == ["alice"], (roster, list(home.rglob("*")))
-            assert [p.read_text() for p in home.rglob("models")] == ["alice openai/gpt-2 -\n"]
+            assert roster.read_text() == "alice,bob"
+            assert picks.read_text() == "alice openai/gpt-2 -\nbob openai/gpt-1 -\n"
             assert server.turns == ["gpt-2"], (server.turns, [p.read_text() for p in home.rglob("collab.log")])
-            if terminal:
-                terminal_turn(existing=True)
-            else:
-                run("existing", ["shot existing", 'type "@all say ready"', send, *pause()])
-            assert server.turns == ["gpt-2", "gpt-2"], server.turns
+
+            # The API key form submits only to OpenAI. Seed a checked key's
+            # fixture instead; do not submit it or send a turn on that route.
+            api = root / "api"
+            api.mkdir()
+            (api / "openai-api-key.json").write_text(json.dumps({"key": "fake-setup-key", "models": ["fixture-api"]}))
+            run("api", [*expect("Ready, API key"), "key o", *expect("alice"), "shot first"], "api")
+            group(api, "openai/fixture-api")
 
             before_slow = server.paths.count("/v1/models")
             server.models.append("slow")
@@ -289,10 +293,16 @@ def shot(binary, out, front, choices_only):
             assert (slow / "codex-login.json").is_file()
             assert not (slow / "codex-models.json").exists()
             assert not server.models and server.paths.count("/v1/models") == before_slow + 1, server.paths
+            agy = exe / "agy"
+            agy.write_text('#!/bin/sh\ncase "$1" in\nlogin) exit 0;;\nmodels) printf "fixture-first\\tFirst\\nfixture-second\\tSecond\\n";;\n*) exit 1;;\nesac\n')
+            agy.chmod(0o700)
+            google = run("google", [*expect("Antigravity: Ready"), "key a", *expect("alice"), "shot first"], "google")
+            group(google, "google/fixture-first")
+            agy.unlink()
             claude(True)
-            only = run("claude", ["shot first"], "claude")
+            only = run("claude", [*expect("Claude Code: Ready"), "key c", *expect("alice"), "shot first"], "claude")
             assert [p.read_text() for p in only.rglob("members")] == ["alice,bob,carol"]
-            explicit = run("explicit", ["shot first"], "explicit", ("up", "--members", "ann"))
+            explicit = run("explicit", [*expect("members"), "shot first"], "explicit", ("up", "--members", "ann"))
             assert [p.read_text() for p in explicit.rglob("members")] == ["ann"]
         finally:
             server.release.set()

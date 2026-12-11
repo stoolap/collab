@@ -16,6 +16,7 @@
 
 use std::borrow::Cow;
 use std::io::{self, Write as _};
+use std::ops::ControlFlow::{self, Break, Continue};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
@@ -42,7 +43,7 @@ use crate::harness::{
 const TICK: Duration = Duration::from_millis(50);
 const TITLE: &str = "Set up collab";
 /// Under the routes: the choice is not final.
-const MIXED: &str = "Mix platforms in one group with /model.";
+const START_NOTE: &str = "3 members. Change or mix models with /model.";
 const AGY_WINDOWS: &str = "Unavailable on Windows: hook directory protection is not ready.";
 
 pub(super) fn antigravity_login_help() -> String {
@@ -62,9 +63,6 @@ pub(super) enum Action {
     Provider(Provider),
     Retry,
     Back,
-    Move(bool),
-    Pick(usize),
-    Confirm,
     SignIn(signin::Action),
     Exit,
 }
@@ -105,11 +103,11 @@ impl AgyStatus {
 }
 
 impl Access {
-    fn start(&self, provider: Provider) -> Step {
+    fn start(&self, provider: Provider) -> ControlFlow<Start, Step> {
         match self {
-            Self::Plan => kept_models(Catalog::Provider(provider), provider.models()),
-            Self::Api(ids) => api_models(provider, ids.as_deref()),
-            Self::Missing | Self::Unavailable => Step::SignIn(signin::Window::first_member(provider)),
+            Self::Plan => plan_model(provider, &provider.models()).map_or_else(|| Continue(load(Catalog::Provider(provider))), Break),
+            Self::Api(ids) => api_start(provider, ids.as_deref()),
+            Self::Missing | Self::Unavailable => Continue(Step::SignIn(signin::Window::first_member(provider))),
         }
     }
 }
@@ -195,7 +193,7 @@ impl Drop for Probe {
 
 struct Fetch {
     stop: Arc<AtomicBool>,
-    result: std::sync::mpsc::Receiver<Result<Arc<[Model]>, String>>,
+    result: std::sync::mpsc::Receiver<Result<Start, String>>,
 }
 
 impl Fetch {
@@ -220,7 +218,6 @@ enum Step {
     Routes,
     SignIn(signin::Window),
     Loading(Catalog, Fetch),
-    Models(Catalog, Arc<[Model]>, usize),
     Error(Retry, String),
 }
 
@@ -236,21 +233,16 @@ enum Catalog {
 }
 
 impl Catalog {
-    fn refresh(self, stop: &AtomicBool) -> Result<Arc<[Model]>, String> {
+    fn refresh(self, stop: &AtomicBool) -> Result<Start, String> {
         match self {
-            Self::Provider(p) => p.refresh_models(stop),
+            Self::Provider(p) => plan_model(p, &p.refresh_models(stop)?).ok_or_else(|| "No models are available. Retry to check again.".into()),
+            // `agy models` lists IDs and labels, without a default marker.
             Self::Antigravity => Kind::Antigravity
                 .external_models(stop)
                 .and_then(Result::ok)
-                .map(|models| models.into_iter().map(|slug| Model { display_name: slug.clone(), slug, window: None, priority: None }).collect())
+                .and_then(|models| models.into_iter().next())
+                .map(Start::Model)
                 .ok_or_else(|| "Could not list Antigravity models with agy.".into()),
-        }
-    }
-
-    fn member_model(self, slug: &str) -> String {
-        match self {
-            Self::Antigravity => slug.to_owned(),
-            Self::Provider(p) => p.member_model(slug),
         }
     }
 }
@@ -288,16 +280,8 @@ impl SignInFrame {
     }
 }
 
-fn kept_models(catalog: Catalog, models: Arc<[Model]>) -> Step {
-    if models.is_empty() {
-        return Step::Error(Retry::Models(catalog), "No models are available. Retry to check again.".into());
-    }
-    // the plan's default first
-    let at = match catalog {
-        Catalog::Antigravity => 0,
-        Catalog::Provider(p) => p.default_of(&models).and_then(|d| models.iter().position(|m| m == d)).unwrap_or(0),
-    };
-    Step::Models(catalog, models, at)
+fn plan_model(provider: Provider, models: &[Model]) -> Option<Start> {
+    provider.default_of(models).or_else(|| models.first()).map(|model| Start::Model(provider.member_model(&model.slug)))
 }
 
 /// The front ends share readiness, actions, and the decision to start.
@@ -318,7 +302,14 @@ fn choose(mut show: impl FnMut(&[Route], bool, &Step) -> io::Result<()>, mut inp
         if let Some((p, api_key)) = signed_in {
             let openai = p.access();
             // Saving a key does not displace an existing ChatGPT login.
-            step = if api_key { openai.start(p) } else { load(Catalog::Provider(p)) };
+            step = if api_key {
+                match openai.start(p) {
+                    Break(start) => return Ok(start),
+                    Continue(step) => step,
+                }
+            } else {
+                load(Catalog::Provider(p))
+            };
             if let Some(routes) = &mut report
                 && let Some(Route::Provider(_, previous)) = routes.iter_mut().find(|route| matches!(route, Route::Provider(provider, _) if *provider == p))
             {
@@ -332,7 +323,10 @@ fn choose(mut show: impl FnMut(&[Route], bool, &Step) -> io::Result<()>, mut inp
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(Err("The model check stopped.".into())),
             };
             if let Some(result) = result {
-                step = result.map_or_else(|error| Step::Error(Retry::Models(*p), error), |models| kept_models(*p, models));
+                match result {
+                    Ok(start) => return Ok(start),
+                    Err(error) => step = Step::Error(Retry::Models(*p), error),
+                }
                 dirty = true;
             }
         }
@@ -355,7 +349,10 @@ fn choose(mut show: impl FnMut(&[Route], bool, &Step) -> io::Result<()>, mut inp
                     Route::Provider(p, openai) if *p == provider => Some(openai),
                     _ => None,
                 }) {
-                    step = openai.start(provider);
+                    match openai.start(provider) {
+                        Break(start) => return Ok(start),
+                        Continue(next) => step = next,
+                    }
                 }
             }
             (Action::Antigravity, Step::Routes)
@@ -367,35 +364,19 @@ fn choose(mut show: impl FnMut(&[Route], bool, &Step) -> io::Result<()>, mut inp
                 probe = Some(Probe::start()?);
             }
             (Action::Retry, Step::Error(retry, _)) => step = retry.start(),
-            (Action::Move(down), Step::Models(_, models, i)) => {
-                *i = if down { i.saturating_add(1).min(models.len() - 1) } else { i.saturating_sub(1) };
-            }
-            (Action::Pick(n), Step::Models(_, models, i)) if n < models.len() => *i = n,
-            (Action::Confirm, Step::Models(catalog, models, i)) => {
-                return Ok(Start::Model(catalog.member_model(&models[*i].slug)));
-            }
             _ => {}
         }
     }
 }
 
-fn api_models(provider: Provider, ids: Option<&[String]>) -> Step {
-    let available: Arc<[Model]> = provider
-        .api_models(ids)
-        .into_iter()
-        .enumerate()
-        .map(|(index, model)| Model {
-            slug: model.slug.to_owned(),
-            display_name: if model.window.is_none() { format!("{} (unknown context window)", model.slug) } else { model.slug.to_owned() },
-            window: model.window,
-            priority: i32::try_from(index).ok(),
-        })
-        .collect();
-    if available.is_empty() {
-        Step::Error(Retry::SignIn(provider), "The API key listed no OpenAI models.".into())
-    } else {
-        Step::Models(Catalog::Provider(provider), available, 0)
-    }
+fn api_start(provider: Provider, ids: Option<&[String]>) -> ControlFlow<Start, Step> {
+    let Some(ids) = ids else {
+        return Continue(Step::Error(Retry::SignIn(provider), "The API key cannot list models. Try a key with model list access.".into()));
+    };
+    provider.api_models(Some(ids)).first().map_or_else(
+        || Continue(Step::Error(Retry::SignIn(provider), "The API key listed no OpenAI models.".into())),
+        |model| Break(Start::Model(provider.member_model(model.slug))),
+    )
 }
 
 fn load(p: Catalog) -> Step {
@@ -448,16 +429,11 @@ fn terminal_body(routes: &[Route], checking: bool, step: &Step, area: Rect) -> i
             }
             // the default, what Enter does
             lines.push(keys);
-            lines.push(Line::styled(MIXED, Style::default().add_modifier(Modifier::DIM)));
+            lines.push(Line::styled(START_NOTE, Style::default().add_modifier(Modifier::DIM)));
         }
         Step::SignIn(_) => {}
-        Step::Loading(..) => lines.extend(["Checking models…".into(), Line::from("Esc  Back").centered()]),
+        Step::Loading(..) => lines.extend([Line::from("Checking models…").centered(), Line::from("Esc  Back").centered()]),
         Step::Error(_, error) => lines.extend([error.clone().into(), Line::from("(R) Retry    Esc  Back").centered()]),
-        Step::Models(_, models, i) => lines.extend([
-            "Choose a model for your first member.".into(),
-            format!("{} ({}/{})", models[*i].display_name, *i + 1, models.len()).into(),
-            Line::from("↑↓  Change model    Enter  Start    Esc  Back").centered(),
-        ]),
     }
     branded(lines)
 }
@@ -621,15 +597,11 @@ fn key_action(step: &mut Step, key: event::KeyEvent, copy: impl FnOnce(&str)) ->
         KeyCode::Char('o' | 'O') if matches!(step, Step::Routes) => Provider::ALL.first().copied().map(Action::Provider),
         KeyCode::Char('r' | 'R') => Some(if matches!(step, Step::Error(..)) { Action::Retry } else { Action::Recheck }),
         KeyCode::Enter if matches!(step, Step::Routes) => Some(Action::Recheck),
-        KeyCode::Enter => Some(Action::Confirm),
-        KeyCode::Up => Some(Action::Move(false)),
-        KeyCode::Down => Some(Action::Move(true)),
         _ => None,
     }
 }
 
 const ESC: event::KeyEvent = event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
-const ENTER: event::KeyEvent = event::KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
 
 /// The key a letter in "(C) Start with Claude Code" names.
 fn letter(c: char) -> event::KeyEvent {
@@ -684,18 +656,10 @@ fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
                         body = body.child(ui::text(error.as_str()).key("error"));
                         buttons = buttons.child(keyed("Retry", letter('R')).key("retry").on_click(Msg::Setup(Action::Retry)));
                     }
-                    Step::Models(_, models, i) => {
-                        body = body.child(ui::text("Choose a model for your first member.").key("choose-model"));
-                        for (n, model) in models.iter().enumerate() {
-                            let label = if n == *i { format!("✓ {}", model.display_name) } else { model.display_name.clone() };
-                            body = body.child(ui::button(label).key(format!("model-{n}")).on_click(Msg::Setup(Action::Pick(n))));
-                        }
-                        buttons = buttons.child(keyed("Start", ENTER).key("start").on_click(Msg::Setup(Action::Confirm)));
-                    }
                 }
                 let label = if matches!(step, Step::Routes) { "Exit" } else { "Back" };
                 let body = body.child(buttons.child(keyed(label, ESC).key("back").on_click(Msg::Setup(Action::Back))));
-                if matches!(step, Step::Routes) { body.child(ui::text(MIXED).key("mixed").role("collab.setup.note")) } else { body }
+                if matches!(step, Step::Routes) { body.child(ui::text(START_NOTE).key("model-note").role("collab.setup.note")) } else { body }
             };
             // Tern flattens the main column. Keep the styled setup block inside it.
             let view = ui::View::new().main(ui::col().child(ui::col().key("setup").role("collab.setup").child(brand).child(body)));
@@ -771,7 +735,7 @@ mod tests {
             assert_eq!(rows[v].find(version), Some((80 - version.len()) / 2));
             let first = rows.iter().position(|row| !row.trim().is_empty()).unwrap();
             let last = rows.iter().rposition(|row| !row.trim().is_empty()).unwrap();
-            assert_eq!(rows[keys + 1..=last].iter().map(|row| row.trim()).collect::<Vec<_>>().join(" "), MIXED, "{rows:#?}");
+            assert_eq!(rows[keys + 1..=last].iter().map(|row| row.trim()).collect::<Vec<_>>().join(" "), START_NOTE, "{rows:#?}");
             assert!(first.abs_diff(23 - last) <= 1, "{rows:#?}");
         }
     }
@@ -788,8 +752,6 @@ mod tests {
             (Step::Routes, ESC, Action::Back),
             (error(), letter('R'), Action::Retry),
             (error(), ESC, Action::Back),
-            (Step::Models(catalog, Arc::new([]), 0), ENTER, Action::Confirm),
-            (Step::Models(catalog, Arc::new([]), 0), ESC, Action::Back),
         ]);
         for (mut step, key, action) in pairs {
             assert_eq!(format!("{:?}", key_action(&mut step, key, |_| {})), format!("{:?}", Some(action)), "{key:?}");
@@ -850,7 +812,17 @@ mod tests {
         for unavailable in [AgyStatus::Missing, AgyStatus::SignInRequired, AgyStatus::Unavailable, AgyStatus::Unknown] {
             assert!(Route::Antigravity(unavailable).start().is_none());
         }
-        assert_eq!(Catalog::Antigravity.member_model("google/fixture"), "google/fixture");
+    }
+
+    #[test]
+    fn setup_uses_the_plan_default_or_the_first_listed_model() {
+        let provider = Provider::Codex;
+        let listed = |slug: &str, priority| Model { slug: slug.into(), display_name: slug.into(), window: None, priority };
+        let mut models = [listed("fixture-first", Some(9)), listed("fixture-default", Some(1))];
+        assert!(matches!(plan_model(provider, &models), Some(Start::Model(model)) if model == "openai/fixture-default"));
+        models[0].priority = None;
+        assert!(matches!(plan_model(provider, &models), Some(Start::Model(model)) if model == "openai/fixture-first"));
+        assert!(plan_model(provider, &[]).is_none());
     }
 
     #[test]
@@ -859,18 +831,16 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         HOME.set(Some(home.path().to_owned()));
         assert!(matches!(Provider::Codex.access(), Access::Missing), "the user's own key never reaches a test");
-        std::fs::write(home.path().join("openai-api-key.json"), r#"{"key":"test-file-key","models":["fake-listed-model"]}"#).unwrap();
-        for (env, slug) in [(None, "fake-listed-model"), (Some("test-env-key"), "gpt-5.4-mini")] {
-            TEST_ENV.set(env.map(str::to_owned));
-            let Step::Models(Catalog::Provider(Provider::Codex), models, 0) = Provider::Codex.access().start(Provider::Codex) else {
-                panic!("expected API models without another sign-in")
-            };
-            assert_eq!(models[0].slug, slug);
-        }
+        let provider = Provider::Codex;
+        std::fs::write(home.path().join("openai-api-key.json"), r#"{"key":"test-file-key","models":["fake-listed-model","gpt-5.4-mini"]}"#).unwrap();
+        assert!(matches!(provider.access().start(provider), Break(Start::Model(m)) if m == "openai/gpt-5.4-mini"));
+        TEST_ENV.set(Some("test-env-key".to_owned()));
+        assert!(matches!(provider.access().start(provider), Continue(Step::Error(Retry::SignIn(_), _))));
+        assert!(matches!(api_start(provider, Some(&[])), Continue(Step::Error(Retry::SignIn(_), _))));
         sign_in_fake(home.path());
-        assert!(matches!(Provider::Codex.access(), Access::Plan));
+        assert!(matches!(provider.access(), Access::Plan));
         sign_out_fake(home.path(), false);
-        assert!(matches!(Provider::Codex.access().start(Provider::Codex), Step::SignIn(_)));
+        assert!(matches!(provider.access().start(provider), Continue(Step::SignIn(_))));
         TEST_ENV.set(None);
         HOME.set(None);
     }

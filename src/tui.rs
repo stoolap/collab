@@ -1143,7 +1143,7 @@ fn keycap(id: &str) -> String {
     caps.join("+")
 }
 
-pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool) -> io::Result<bool> {
+pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool) -> io::Result<bool> {
     let mut tsp = tsp::connect();
     signin::in_tern(tsp.is_some());
     let start = if setup { setup::run(tsp.as_mut())? } else { setup::Start::Claude };
@@ -1156,10 +1156,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
     let first_model = match start {
         setup::Start::Exit => return exit(tsp),
         setup::Start::Claude => None,
-        setup::Start::Model(model) => {
-            names.truncate(1);
-            Some(model)
-        }
+        setup::Start::Model(model) => Some(model),
     };
     #[cfg(windows)]
     crate::platform::proc::own_ui_children().map_err(|e| io::Error::other(format!("could not set up Collab's child process cleanup: {e}")))?;

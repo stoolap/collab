@@ -41,6 +41,7 @@ const UNOPENED: &str = "The browser did not open on this computer. Copy the sign
 /// What comes before the tunnel command, with a browser on another computer.
 const TUNNEL: &str = "With no paste: before you open the link, connect with";
 const API_PROMPT: &str = "Enter an OpenAI API key. The OpenAI API bills usage separately.";
+const SETUP_API_PROMPT: &str = "Enter an API key to start 3 members. OpenAI bills API usage separately.";
 const API_INPUT: &str = "Enter or paste an API key";
 const API_MASK: &str = "••••••••";
 const API_TOO_LONG: &str = "The API key is too long. Paste a shorter key or edit the field.";
@@ -413,7 +414,7 @@ impl Window {
         let name = self.provider.name();
         let page = if self.opens_here { format!("Your browser opens the {name} sign-in page.") } else { format!("Then open the {name} sign-in page.") };
         if self.first_member {
-            return ["Sign in to start your first member.".into(), page];
+            return ["Sign in to start 3 members.".into(), page];
         }
         let lack = match self.need {
             Need::Asked if waiting.is_empty() => return [format!("Sign in to {name}."), page],
@@ -432,6 +433,10 @@ impl Window {
 
     fn minutes_left(&self) -> u64 {
         self.end.saturating_duration_since(Instant::now()).as_secs().div_ceil(60)
+    }
+
+    fn api_prompt(&self) -> &'static str {
+        if self.first_member { SETUP_API_PROMPT } else { API_PROMPT }
     }
 
     /// The steps once the sign-in page is known, the tunnel command that
@@ -474,7 +479,7 @@ impl Window {
                 field = field.text(API_MASK);
             }
             body = body
-                .child(ui::text(API_PROMPT).key("why"))
+                .child(ui::text(self.api_prompt()).key("why"))
                 .child(field)
                 .child(ui::button("Save API key").key("submit").disabled(!self.can_save_key()).on_click(msg(Action::Submit)));
             if self.submitted {
@@ -606,7 +611,7 @@ impl Window {
         row(Line::styled(" Cancel [Esc] ", link), Some(Action::Cancel));
         row(Line::raw(""), None);
         if self.api_key {
-            row(Line::raw(API_PROMPT), None);
+            row(Line::raw(self.api_prompt()), None);
             row(field(API_INPUT, self.submitted), None);
             if self.submitted {
                 row(Line::raw("Checking the API key…"), None);
