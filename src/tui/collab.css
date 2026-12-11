@@ -163,8 +163,8 @@ box-shadow: 0 18px 48px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.55)), 0 
 [data-role='collab.close'] :is([data-role='collab.word'], [data-role='collab.version'], [data-role='collab.logo'], [data-role='collab.logo'] *) { animation: none; }
 [data-role='collab.logo'] { margin: 0 0 8px; color: var(--sf-c-accent); }
 [data-role='collab.logo'] .sf-img-frame { box-shadow: none; background: none; }
-/* 1.5 times logo.svg's 72x68, as brand sets it; a short window keeps 72x68, so the text under it stays on screen. */
-[data-role='collab.logo'] .sf-img-svg { width: 108px !important; height: 102px !important; }
+/* Keep logo.svg's 72:68 ratio. A short window keeps space for the controls. */
+[data-role='collab.logo'] :is(.sf-img-frame, .sf-img-svg) { width: 126px !important; height: 119px !important; }
 @media (max-height: 560px) { [data-role='collab.logo'] :is(.sf-img-frame, .sf-img-svg) { width: 72px !important; height: 68px !important; } }
 /* the working spinner is the bloom in pixels, round: its pixels light one by one from
    the centre out, in spiral order, then go out in the same order; steps, not a fade, so it stays crisp and draws few
