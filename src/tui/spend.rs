@@ -19,12 +19,19 @@ use std::borrow::Cow;
 use super::*;
 use crate::harness::provider::{ApiLimits, Estimate, Provider, Route, WeeklyQuota, read_weekly_quota};
 
+pub(super) const ANTIGRAVITY_LIMIT: &str = "antigravity_";
+const QUOTA_INTERVAL: Duration = Duration::from_secs(120);
+const QUOTA_TIMEOUT: Duration = Duration::from_secs(10);
+
 #[derive(Default)]
 enum Quota {
     #[default]
     Idle,
-    Loading(Arc<AtomicBool>),
-    Ready(Vec<QuotaLimit>),
+    Loading,
+    Ready {
+        rows: Vec<QuotaLimit>,
+        stamp: String,
+    },
     Unavailable(&'static str),
 }
 
@@ -37,7 +44,7 @@ struct QuotaLimit {
 
 pub(super) struct AntigravityUsage {
     stop: Arc<AtomicBool>,
-    pub(super) quota: Result<Vec<WeeklyQuota>, io::ErrorKind>,
+    pub(super) quota: Option<Result<Vec<WeeklyQuota>, io::ErrorKind>>,
     tokens: Vec<(String, [u64; 4])>,
 }
 
@@ -72,7 +79,9 @@ pub(super) struct State {
     /// The codex program /spend asks; a test's fake one counts its starts.
     pub(super) codex: String,
     pub(super) agy: String,
+    pub(super) quota_read: Option<Instant>,
     quota: Quota,
+    antigravity_read: Option<Arc<AtomicBool>>,
     /// What all the members had spent at the last merge: the next one
     /// keeps what the group spent since.
     pub(super) spent_merged: f64,
@@ -88,23 +97,33 @@ impl State {
             codex_missing: false,
             codex: "codex".into(),
             agy: "agy".into(),
+            quota_read: None,
             quota: Quota::Idle,
+            antigravity_read: None,
             spent_merged,
         }
     }
 }
 
-fn quota_limits(quota: Vec<WeeklyQuota>) -> Vec<QuotaLimit> {
+fn quota_limits(quota: Vec<WeeklyQuota>) -> (Vec<QuotaLimit>, Vec<agents::Limit>) {
     quota
         .into_iter()
         .enumerate()
-        .map(|(i, q)| QuotaLimit {
-            key: format!("quota-{i}"),
-            window: format!("{} · 7-day", q.group),
-            used: (1.0 - q.remaining).clamp(0.0, 1.0),
-            resets: q.reset.map(|at| at.timestamp()),
+        .map(|(i, q)| {
+            let used = 1.0 - q.remaining;
+            let resets = q.reset.map(|at| at.timestamp());
+            let row = QuotaLimit { key: format!("quota-{i}"), window: format!("{} · 7-day", q.group), used, resets };
+            let status = if q.remaining == 0.0 {
+                "rejected"
+            } else if q.remaining < 0.2 {
+                "allowed_warning"
+            } else {
+                "allowed"
+            };
+            let limit = agents::Limit { name: format!("{ANTIGRAVITY_LIMIT}{}", q.group), used, resets: resets.unwrap_or(0), status: status.into() };
+            (row, limit)
         })
-        .collect()
+        .unzip()
 }
 
 /// What member `a` spent: dollars, or for a Codex member its plan, whose
@@ -369,6 +388,9 @@ pub(super) fn limit_name(name: &str) -> String {
 }
 
 pub(super) fn limit_window(name: &str) -> (&'static str, Cow<'static, str>) {
+    if let Some(group) = name.strip_prefix(ANTIGRAVITY_LIMIT) {
+        return ("Antigravity", Cow::Owned(format!("{group} 7-day")));
+    }
     let (company, name) = match name.strip_prefix(CODEX_LIMIT).or_else(|| openai_window(name)) {
         Some(n) => ("OpenAI", n),
         None => ("Claude", name),
@@ -455,12 +477,23 @@ impl App {
         self.panel = Some((Panel::Spend, 0));
         self.read_codex_limits();
         if opening {
-            self.read_antigravity_quota(Duration::from_secs(10));
+            self.read_antigravity_usage(QUOTA_TIMEOUT, true);
         }
     }
 
-    pub(super) fn read_antigravity_quota(&mut self, limit: Duration) {
-        self.stop_antigravity_quota();
+    pub(super) fn refresh_antigravity_quota(&mut self) {
+        self.read_antigravity_usage(QUOTA_TIMEOUT, false);
+    }
+
+    pub(super) fn read_antigravity_usage(&mut self, limit: Duration, for_spend: bool) {
+        let quota_due = self.spend.quota_read.is_none_or(|at| at.elapsed() >= QUOTA_INTERVAL);
+        // Spend still refreshes recorded tokens when it reuses a quota read.
+        if self.spend.antigravity_read.is_some() || !(quota_due || for_spend) {
+            return;
+        }
+        if self.hub.is_stopping() {
+            return;
+        }
         let Some(tx) = self.tx.clone() else { return };
         let names: Vec<String> = self.agents.iter().filter(|a| !a.removed && a.harness == harness::Kind::Antigravity).map(|a| a.name.clone()).collect();
         if names.is_empty() {
@@ -468,39 +501,56 @@ impl App {
         }
         let hub = self.hub.clone();
         let stop = Arc::new(AtomicBool::new(false));
-        self.spend.quota = Quota::Loading(stop.clone());
-        let program = self.spend.agy.clone();
+        self.spend.antigravity_read = Some(stop.clone());
+        let program = quota_due.then(|| {
+            self.spend.quota_read = Some(Instant::now());
+            self.spend.quota = Quota::Loading;
+            self.spend.agy.clone()
+        });
         if thread::Builder::new()
-            .name("agy-usage".into())
+            .name("antigravity-usage".into())
             .spawn(move || {
-                let quota = read_weekly_quota(&program, &stop, limit).map_err(|e| e.kind());
+                let quota = program.map(|program| read_weekly_quota(&program, &stop, limit).map_err(|e| e.kind()));
                 let tokens = recorded_tokens(&hub, names, &stop);
                 let _ = tx.send(Ev::AntigravityQuota(AntigravityUsage { stop, quota, tokens }));
             })
             .is_err()
         {
-            self.spend.quota = Quota::Unavailable("Weekly quota unavailable");
+            self.spend.antigravity_read = None;
+            if quota_due {
+                self.spend.quota = Quota::Unavailable("Weekly quota unavailable");
+            }
         }
     }
 
     pub(super) fn stop_antigravity_quota(&mut self) {
-        if let Quota::Loading(stop) = &self.spend.quota {
+        if let Some(stop) = self.spend.antigravity_read.take() {
             stop.store(true, Ordering::Release);
-            self.spend.quota = Quota::Unavailable("Weekly quota read stopped");
+            if matches!(self.spend.quota, Quota::Loading) {
+                self.spend.quota_read = None;
+                self.spend.quota = Quota::Unavailable("Weekly quota read stopped");
+            }
         }
     }
 
     pub(super) fn take_antigravity_quota(&mut self, usage: AntigravityUsage) {
-        if !matches!(&self.spend.quota, Quota::Loading(current) if Arc::ptr_eq(current, &usage.stop)) {
+        if !self.spend.antigravity_read.as_ref().is_some_and(|current| Arc::ptr_eq(current, &usage.stop)) {
             return;
         }
+        self.spend.antigravity_read = None;
         for (name, tokens) in usage.tokens {
             if let Some(a) = self.agents.iter_mut().find(|a| a.name == name && !a.removed && a.harness == harness::Kind::Antigravity) {
                 a.tokens = tokens;
             }
         }
-        self.spend.quota = match usage.quota {
-            Ok(quota) => Quota::Ready(quota_limits(quota)),
+        let Some(quota) = usage.quota else { return };
+        self.spend.quota = match quota {
+            Ok(quota) => {
+                let (rows, warnings) = quota_limits(quota);
+                self.take_limits(warnings);
+                let stamp = chrono::Local::now().format("Weekly quota read %b %d at %H:%M").to_string();
+                Quota::Ready { rows, stamp }
+            }
             Err(io::ErrorKind::NotFound) => Quota::Unavailable("Weekly quota unavailable: agy not found"),
             Err(io::ErrorKind::TimedOut) => Quota::Unavailable("Weekly quota read timed out"),
             Err(_) => Quota::Unavailable("Weekly quota unavailable"),
@@ -633,11 +683,12 @@ impl App {
         let antigravity = if members.iter().any(|a| a.harness == harness::Kind::Antigravity) {
             let status = |words: &str| vec![text("quota-status", words.into(), true)];
             match &self.spend.quota {
-                Quota::Ready(rows) => {
-                    rows.iter().map(|q| SpendLine::Limit { key: &q.key, window: Cow::Borrowed(&q.window), used: q.used, resets: q.resets }).collect()
+                Quota::Ready { rows, stamp } => {
+                    let limits = rows.iter().map(|q| SpendLine::Limit { key: &q.key, window: Cow::Borrowed(&q.window), used: q.used, resets: q.resets });
+                    std::iter::once(text("quota-status", stamp.clone(), true)).chain(limits).collect()
                 }
                 Quota::Idle => status("Weekly quota unavailable"),
-                Quota::Loading(_) => status("Reading weekly quota…"),
+                Quota::Loading => status("Reading weekly quota…"),
                 Quota::Unavailable(why) => status(why),
             }
         } else {

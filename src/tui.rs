@@ -1388,6 +1388,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
     // read the external model catalog once in the background so the first
     // picker frame already has its rows
     app.query_external_models();
+    app.refresh_antigravity_quota();
     app.resume_held(asked.as_deref(), &waking);
     for (name, about, msg) in told {
         if let Some(i) = agents::find(&app.agents, &name) {

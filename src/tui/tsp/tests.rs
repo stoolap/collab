@@ -5027,14 +5027,16 @@ fn fake_agy(app: &mut App, dir: &std::path::Path, body: &str) {
 
 #[cfg(unix)]
 #[test]
-fn antigravity_spend_reads_once_per_open_and_shares_quota_and_tokens() {
+fn antigravity_spend_reuses_recent_quota_and_shares_quota_and_tokens() {
     let mut app = App::offline(&["gemini"]);
     let dir = tempfile::tempdir().unwrap();
     fake_agy(&mut app, dir.path(), "cat quota.json");
     std::fs::write(dir.path().join("quota.json"), include_bytes!("../../../tests/fixtures/agy-usage.json")).unwrap();
     let (tx, rx) = std::sync::mpsc::channel();
     app.tx = Some(tx);
+    app.refresh_antigravity_quota();
     app.submit("/spend");
+    assert!(app.spend.quota_read.is_none());
     assert!(!dir.path().join("starts").exists());
     app.panel = None;
     app.agents[0].harness = crate::harness::Kind::Antigravity;
@@ -5065,12 +5067,12 @@ fn antigravity_spend_reads_once_per_open_and_shares_quota_and_tokens() {
 
     let section = tern_nodes.iter().find(|n| n["p"]["key"] == "limits-Antigravity").unwrap_or_else(|| panic!("{tern}"));
     let children = section["c"].as_array().unwrap();
-    // heading + two quota limit rows, each a caption and a bar meter with 75%/90% thresholds
-    assert_eq!(children.len(), 3, "{section}");
+    // heading + timestamp + two quota limit rows
+    assert_eq!(children.len(), 4, "{section}");
     let first_caption = format!("Gemini Models · 7-day limit · 20% · resets {reset}");
-    assert_eq!(children[1]["c"][0]["p"]["text"].as_str(), Some(first_caption.as_str()), "{section}");
-    assert_eq!(children[2]["c"][0]["p"]["text"].as_str(), Some("Other Models · 7-day limit · 80%"), "{section}");
-    for (row, want) in [(&children[1], used_first), (&children[2], 0.8)] {
+    assert_eq!(children[2]["c"][0]["p"]["text"].as_str(), Some(first_caption.as_str()), "{section}");
+    assert_eq!(children[3]["c"][0]["p"]["text"].as_str(), Some("Other Models · 7-day limit · 80%"), "{section}");
+    for (row, want) in [(&children[2], used_first), (&children[3], 0.8)] {
         let bar = &row["c"][1];
         assert_eq!(bar["k"].as_str(), Some("meter"), "{bar}");
         assert_eq!(bar["p"]["style"].as_str(), Some("bar"), "{bar}");
@@ -5079,7 +5081,7 @@ fn antigravity_spend_reads_once_per_open_and_shares_quota_and_tokens() {
     }
 
     for view in [&text, &tern] {
-        for wanted in ["12K in, 7K cached, 900 out", "Antigravity quota"] {
+        for wanted in ["12K in, 7K cached, 900 out", "Antigravity quota", "Weekly quota read"] {
             assert!(view.contains(wanted), "missing {wanted}: {view}");
         }
         let lower = view.to_lowercase();
@@ -5095,17 +5097,21 @@ fn antigravity_spend_reads_once_per_open_and_shares_quota_and_tokens() {
     assert_eq!(starts(), 1);
     app.panel = None;
     app.submit("/spend");
-    app.handle(rx.recv_timeout(Duration::from_secs(5)).unwrap());
-    assert_eq!(starts(), 2);
+    let cached = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(matches!(&cached, Ev::AntigravityQuota(usage) if usage.quota.is_none()));
+    app.handle(cached);
+    assert_eq!(starts(), 1);
 }
 
 #[cfg(unix)]
 #[test]
-fn antigravity_spend_stops_an_in_flight_read_and_times_out() {
+fn antigravity_quota_stop_releases_the_next_turn_and_timeout_is_silent() {
+    use crate::runtime::agents::AgentEvent;
+
     let mut app = App::offline(&["gemini"]);
     app.agents[0].harness = crate::harness::Kind::Antigravity;
     let dir = tempfile::tempdir().unwrap();
-    fake_agy(&mut app, dir.path(), "exec sleep 30");
+    fake_agy(&mut app, dir.path(), "if [ ! -f quota.json ]; then exec sleep 30; fi; cat quota.json");
     let (tx, rx) = std::sync::mpsc::channel();
     app.tx = Some(tx);
     app.submit("/spend");
@@ -5114,18 +5120,123 @@ fn antigravity_spend_stops_an_in_flight_read_and_times_out() {
         assert!(Instant::now() < until);
         std::thread::sleep(Duration::from_millis(10));
     }
-    app.submit("/stop @all");
+    app.submit("/stop @gemini");
     let stopped = rx.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert!(matches!(&stopped, Ev::AntigravityQuota(usage) if usage.quota.as_ref().is_err_and(|e| *e == io::ErrorKind::Interrupted)));
+    assert!(matches!(&stopped, Ev::AntigravityQuota(usage) if matches!(usage.quota, Some(Err(io::ErrorKind::Interrupted)))));
     app.handle(stopped);
     let view = |app: &App| app.spend().iter().map(|n| n.to_json().to_string()).collect::<String>();
     assert!(view(&app).contains("Weekly quota read stopped"));
 
-    app.read_antigravity_quota(Duration::from_millis(30));
+    let end = || AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() };
+    let quota = dir.path().join("quota.json");
+    std::fs::write(&quota, include_bytes!("../../../tests/fixtures/agy-usage.json")).unwrap();
+    app.agents[0].stopped = false;
+    app.agent_event(0, end());
+    let next = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(matches!(&next, Ev::AntigravityQuota(usage) if matches!(usage.quota, Some(Ok(_)))));
+    app.handle(next);
+
+    std::fs::remove_file(quota).unwrap();
+    app.spend.quota_read = None;
+    app.read_antigravity_usage(Duration::from_millis(30), false);
     let timed_out = rx.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert!(matches!(&timed_out, Ev::AntigravityQuota(usage) if usage.quota.as_ref().is_err_and(|e| *e == io::ErrorKind::TimedOut)));
+    assert!(matches!(&timed_out, Ev::AntigravityQuota(usage) if matches!(usage.quota, Some(Err(io::ErrorKind::TimedOut)))));
     app.handle(timed_out);
     assert!(view(&app).contains("Weekly quota read timed out"));
+    assert!(!app.entries.iter().any(|e| e.topic == "limit"));
+    app.agent_event(0, end());
+    assert!(rx.recv_timeout(Duration::from_millis(50)).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn antigravity_quota_says_each_group_state_and_rearms_at_reset() {
+    use crate::runtime::agents::AgentEvent;
+
+    let mut app = App::offline(&["gemini"]);
+    app.agents[0].harness = crate::harness::Kind::Antigravity;
+    let dir = tempfile::tempdir().unwrap();
+    fake_agy(&mut app, dir.path(), "cat quota.json");
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.tx = Some(tx);
+    let end = || AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() };
+    let fixture: serde_json::Value = serde_json::from_slice(include_bytes!("../../../tests/fixtures/agy-usage.json")).unwrap();
+    let write = |remaining, reset: chrono::DateTime<chrono::Utc>| {
+        let mut body = fixture.clone();
+        let bucket = &mut body["command"]["data"]["groups"][0]["buckets"][0];
+        bucket["remaining_fraction"] = serde_json::json!(remaining);
+        bucket["reset_time"] = serde_json::json!(reset.to_rfc3339());
+        std::fs::write(dir.path().join("quota.json"), body.to_string()).unwrap();
+    };
+    let cards = |app: &App| app.entries.iter().filter(|e| e.topic == "limit").count();
+    let last_card = |app: &App| app.entries.iter().rposition(|e| e.topic == "limit").unwrap();
+    let expire = |app: &mut App| app.spend.quota_read = Instant::now().checked_sub(Duration::from_secs(121));
+    let old_reset = chrono::Utc::now() - chrono::TimeDelta::minutes(1);
+    write(0.1, old_reset);
+    app.refresh_antigravity_quota();
+    app.agent_event(0, end());
+    app.handle(rx.recv_timeout(Duration::from_secs(5)).unwrap());
+    assert_eq!(cards(&app), 1, "the other group is at exactly 80%");
+    assert!(app.entries[last_card(&app)].text.contains("Antigravity Gemini Models 7-day usage limit is 90% used · resets"));
+    assert_eq!(std::fs::read_to_string(dir.path().join("starts")).unwrap().lines().count(), 1);
+    app.agent_event(0, end());
+    assert!(rx.recv_timeout(Duration::from_millis(50)).is_err());
+
+    let new_reset = old_reset + chrono::TimeDelta::days(7);
+    for (remaining, reset, want) in [(0.07, old_reset, 1), (0.0, old_reset, 2), (0.0, old_reset, 2), (0.15, new_reset, 3)] {
+        expire(&mut app);
+        write(remaining, reset);
+        app.agent_event(0, end());
+        app.handle(rx.recv_timeout(Duration::from_secs(5)).unwrap());
+        assert_eq!(cards(&app), want);
+        if remaining == 0.0 {
+            let i = last_card(&app);
+            assert!(app.entries[i].text.contains("is reached"));
+            assert_eq!(app.entries[i].detail, "1 rejected");
+        }
+    }
+    assert!(app.entries[last_card(&app)].text.contains("is 85% used"));
+
+    expire(&mut app);
+    std::fs::write(dir.path().join("quota.json"), br#"{"response":"fixture@example.invalid"}"#).unwrap();
+    app.agent_event(0, end());
+    let invalid = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(matches!(&invalid, Ev::AntigravityQuota(usage) if matches!(usage.quota, Some(Err(io::ErrorKind::InvalidData)))));
+    app.handle(invalid);
+    assert_eq!(cards(&app), 3);
+    assert!(!app.entries.iter().any(|e| e.text.contains("fixture@example.invalid")));
+
+    expire(&mut app);
+    app.spend.agy = dir.path().join("no-agy").display().to_string();
+    app.agent_event(0, end());
+    let missing = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(matches!(&missing, Ev::AntigravityQuota(usage) if matches!(usage.quota, Some(Err(io::ErrorKind::NotFound)))));
+    app.handle(missing);
+    assert_eq!(cards(&app), 3);
+}
+
+#[cfg(unix)]
+#[test]
+fn closing_cancels_the_antigravity_quota_and_refuses_another_read() {
+    let mut app = App::offline(&["gemini"]);
+    app.agents[0].harness = crate::harness::Kind::Antigravity;
+    let (hub, server) = crate::runtime::server::start(&app.paths).unwrap();
+    app.hub = hub;
+    let dir = tempfile::tempdir().unwrap();
+    fake_agy(&mut app, dir.path(), "exec sleep 30");
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.tx = Some(tx);
+    app.refresh_antigravity_quota();
+    let closing = app.begin_close(server).unwrap();
+    let mut stopped = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    if matches!(stopped, Ev::Redraw) {
+        stopped = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    }
+    assert!(matches!(&stopped, Ev::AntigravityQuota(usage) if matches!(usage.quota, Some(Err(io::ErrorKind::Interrupted)))));
+    app.handle(stopped);
+    app.refresh_antigravity_quota();
+    assert!(app.spend.quota_read.is_none());
+    closing.result.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
 }
 
 #[cfg(unix)]

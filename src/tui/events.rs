@@ -626,6 +626,7 @@ impl App {
             AgentEvent::Window(window) => self.agents[i].window = window,
             AgentEvent::TurnEnd { is_error, cost, window, error } => {
                 let a = &mut self.agents[i];
+                let read_quota = a.harness == harness::Kind::Antigravity && !a.stopped && !self.waiting && !self.paused;
                 let reported = std::mem::take(&mut a.compaction_usage_reported);
                 let record = a.harness != harness::Kind::Antigravity || !a.compacting || reported;
                 if a.remember_antigravity_plan(&self.paths) && !is_error && !a.stopped {
@@ -725,6 +726,9 @@ impl App {
                     self.keep_turn(i, api);
                 } else {
                     self.delivery.ended.insert(name.clone(), chrono::Utc::now());
+                }
+                if read_quota {
+                    self.refresh_antigravity_quota();
                 }
                 self.costed(&name);
                 self.over_budget(i);

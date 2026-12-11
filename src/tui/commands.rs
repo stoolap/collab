@@ -428,13 +428,30 @@ impl App {
     /// name, as an event may carry only some; one that turns from allowed
     /// is said once, as a card.
     pub(super) fn take_limits(&mut self, limits: Vec<agents::Limit>) {
-        for l in limits {
+        for mut l in limits {
             let was = self.limits.iter().position(|o| o.name == l.name);
-            if l.status != "allowed" && was.map(|w| &self.limits[w].status) != Some(&l.status) {
+            let antigravity = l.name.starts_with(ANTIGRAVITY_LIMIT);
+            let previous = was.map(|w| &self.limits[w]).filter(|old| {
+                // The first quota read of the new week can already be above the threshold.
+                !(antigravity && old.resets > 0 && l.resets > old.resets && old.resets <= chrono::Utc::now().timestamp())
+            });
+            if let Some(old) = previous
+                && antigravity
+                && old.status == "rejected"
+                && l.status == "allowed_warning"
+            {
+                l.status.clone_from(&old.status);
+            }
+            let changed = previous.is_none_or(|old| old.status != l.status);
+            if l.status != "allowed" && changed {
                 let state = if l.status == "rejected" { "is reached".to_owned() } else { format!("is {:.0}% used", l.used * 100.0) };
                 // a card: its share and whether it is reached in
                 // the detail, for its bar and its tone
-                let text = format!("The account's {} usage limit {state} · resets {}", limit_name(&l.name), resets_at(l.resets));
+                let mut text = format!("The account's {} usage limit {state}", limit_name(&l.name));
+                if !antigravity || l.resets > 0 {
+                    use std::fmt::Write as _;
+                    let _ = write!(text, " · resets {}", resets_at(l.resets));
+                }
                 let ix = self.entry("collab", None, Kind::Info, text, format!("{} {}", l.used, l.status));
                 self.entries[ix].topic = "limit".into();
             }
@@ -557,6 +574,9 @@ impl App {
         }
         for i in 0..self.agents.len() {
             if all || named.contains(&self.agents[i].name) {
+                if !all && self.agents[i].harness == harness::Kind::Antigravity {
+                    self.stop_antigravity_quota();
+                }
                 if let Err(e) = self.agents[i].interrupt() {
                     let name = self.agents[i].name.clone();
                     self.error(format!("could not interrupt @{name}: {e}"));
