@@ -774,8 +774,15 @@ mod tests {
         let to = format!("http://{}/b?secret=s3", b.local_addr().unwrap());
         let server = std::thread::spawn(move || {
             let (mut s, _) = a.accept().unwrap();
+            // Read the whole request, its body `{}` last: a close with
+            // unread bytes sends a reset that can beat the answer.
+            let mut got = Vec::new();
             let mut buf = [0; 4096];
-            let _ = s.read(&mut buf).unwrap();
+            while !got.ends_with(b"\r\n\r\n{}") {
+                let n = s.read(&mut buf).unwrap();
+                assert!(n > 0, "the request ended early");
+                got.extend_from_slice(&buf[..n]);
+            }
             write!(s, "HTTP/1.1 307 Temporary Redirect\r\nLocation: {to}\r\nContent-Length: 0\r\n\r\n").unwrap();
         });
         let stop = AtomicBool::new(false);
