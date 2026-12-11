@@ -5598,20 +5598,25 @@ fn a_turn_ending_with_no_task_under_way_compacts_a_big_context() {
 }
 
 #[test]
-fn antigravity_does_not_ask_for_automatic_compaction_but_compact_all_includes_it() {
+fn antigravity_compacts_at_the_same_thresholds_but_not_for_a_stale_prompt() {
     let mut app = App::offline(&["alice", "bob"]);
     let a = &mut app.agents[0];
     a.harness = harness::Kind::Antigravity;
     a.status = Status::Working;
-    a.context = 200_000;
+    // a session begun under another brief: its /compact does not attest
+    // the new one, so a small context is not compacted for it
+    a.context = 149_999;
     a.prompt_stale = true;
-    let at = Instant::now();
-    a.cache = Some((at, Duration::from_secs(3600)));
     let start = app.entries.len();
     app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0., window: 1_000_000, error: String::new() });
-    app.handle(Ev::Idle("alice".into(), at));
     assert_eq!(app.entries.len(), start);
-    assert!(!app.agents[0].compacting);
+    // past 150k at a turn's end with no task under way it is, as any
+    // member (no process takes it here: trying is the error)
+    app.agents[0].status = Status::Working;
+    app.agents[0].context = 150_000;
+    app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0., window: 1_000_000, error: String::new() });
+    assert!(app.entries[start..].iter().any(|e| e.text == "could not reach @alice: not running"));
+    let start = app.entries.len();
 
     // If a request does reach one of these idle members, the missing process
     // causes a real connection error, even for the Antigravity member.
@@ -5635,6 +5640,20 @@ fn an_unadvertised_antigravity_compaction_is_not_a_failed_or_billable_turn() {
     assert!(app.hub.read(|s| s.turns("alice", 1)).unwrap().is_empty());
     assert!(app.agents[0].status == Status::Idle);
     assert!(!app.agents[0].compacting);
+
+    // collab's own compaction of a session that cannot take it: no word
+    let start = app.entries.len();
+    let a = &mut app.agents[0];
+    // sent: no longer waiting for a turn's end
+    a.status = Status::Working;
+    (a.compact_auto, a.compacting) = (true, true);
+    app.agent_event(0, AgentEvent::CompactUnavailable);
+    assert_eq!(app.entries.len(), start, "{:?}", app.entries[start..].iter().map(|e| &e.text).collect::<Vec<_>>());
+    assert!(app.agents[0].status == Status::Idle && !app.agents[0].compacting);
+    // the person's own /compact after it still says why
+    app.agents[0].status = Status::Working;
+    app.agents[0].compact().unwrap();
+    assert!(!app.agents[0].compact_auto);
 }
 
 #[test]

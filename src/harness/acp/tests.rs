@@ -312,6 +312,31 @@ fn acp_does_not_send_an_unadvertised_or_stopped_compaction() {
 }
 
 #[test]
+fn stop_cancels_collabs_own_running_acp_compaction() {
+    use crate::runtime::agents::Agent;
+    let (mut client, rx, probe) = launch("compact-stop", Permission::Deny, None);
+    assert!(matches!(event(&rx), AgentEvent::Session(_)));
+    client.send("a prompt", &TURN).unwrap();
+    assert!(matches!(event(&rx), AgentEvent::TurnEnd { is_error: false, .. }));
+    let mut member = Agent::new("gemini", probe.0.path().into(), None, None);
+    member.harness = crate::harness::Kind::Antigravity;
+    member.run_on(Box::new(client));
+    member.status = crate::runtime::agents::Status::Idle;
+    member.compact_automatically().unwrap();
+    assert!(member.compacting && member.compact_auto);
+    probe.wait_until_verified();
+    member.interrupt().unwrap();
+    // cancelled: no compaction said, the turn ends as stopped
+    assert!(matches!(event(&rx), AgentEvent::TurnEnd { is_error: true, .. }));
+    member.on_turn_end(0., 0);
+    member.flush(0, || None).unwrap();
+    assert!(!member.compacting);
+    assert!(matches!(event(&rx), AgentEvent::Exited));
+    member.on_exit();
+    assert!(probe.verified());
+}
+
+#[test]
 fn a_queued_acp_compaction_and_the_group_wake_use_separate_prompts() {
     use crate::runtime::agents::Agent;
     let (mut client, rx, probe) = launch("compact-queued", Permission::Deny, None);

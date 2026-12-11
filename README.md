@@ -312,14 +312,13 @@ An OpenAI member cannot edit these files.
 `/help` shows the full list in collab.
 
 For an Antigravity member, `/context` shows the reported context total,
-not a breakdown by category. Spend shows its context history without
-an automatic compaction threshold. Antigravity does not support
+not a breakdown by category. Antigravity does not support
 `/rewind` or `/btw`, and collab does not list its background jobs.
-Use `/compact @name` when the Antigravity session advertises `/compact`.
-Collab does not request compaction automatically for Antigravity.
-Whether `agy acp` compacts on its own is not verified.
-Collab verified that its MCP `read` tool still works after an Antigravity
-compaction. Whether compaction keeps the full member brief is not verified.
+Collab compacts an Antigravity member at the same thresholds as other
+members, and `/compact @name` works, when the session advertises
+`/compact`. `agy` also has its own automatic compaction; its threshold
+is not known. Collab verified that the member brief, MCP tools and hooks
+still work after an Antigravity compaction.
 
 | Command | What it does |
 | --- | --- |

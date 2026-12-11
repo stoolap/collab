@@ -676,11 +676,14 @@ impl App {
                     self.agents[i].window
                 };
                 // so is one whose session began with another system prompt
-                // or tool list, which only a compaction brings it
+                // or tool list, which only a compaction brings it; not an
+                // Antigravity one: its /compact does not attest the prompt
+                // it took, and each turn would compact again
+                let stale = self.agents[i].prompt_stale && self.agents[i].harness != harness::Kind::Antigravity;
                 if !is_error
                     && !self.waiting
                     && !self.paused
-                    && (compacts(self.agents[i].context, w, TURN_COMPACT_AT) || self.agents[i].prompt_stale)
+                    && (compacts(self.agents[i].context, w, TURN_COMPACT_AT) || stale)
                     && !self.works_on(&name)
                     && let Err(e) = self.agents[i].compact_automatically()
                 {
@@ -786,9 +789,12 @@ impl App {
                 let a = &mut self.agents[i];
                 (a.doing, a.doing_since) = if on { (Some(agents::COMPACTING.into()), Some(Instant::now())) } else { (None, None) };
             }
+            // collab's own compaction waits for a turn that can take it
             AgentEvent::CompactUnavailable => {
                 self.agents[i].skip_compaction();
-                self.info(format!("@{name}'s Antigravity session did not advertise /compact. Try again after its next turn."));
+                if !self.agents[i].compact_auto {
+                    self.info(format!("@{name}'s Antigravity session did not advertise /compact. Try again after its next turn."));
+                }
                 self.flush_member(i);
             }
             // a compaction's resend stays "compacting"

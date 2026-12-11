@@ -647,10 +647,18 @@ fn an_antigravity_compaction_waits_for_the_turn_and_stop_clears_it() {
     a.harness = Kind::Antigravity;
     a.proc = Some(Box::new(Still));
     a.status = Status::Working;
+    // collab's own waits for the turn's end too, and /stop drops it
     a.compact_automatically().unwrap();
-    assert!(!a.compact_due);
+    assert!(a.compact_due && a.compact_auto);
+    a.interrupt().unwrap();
+    a.on_turn_end(0., 0);
+    a.flush(0, || None).unwrap();
+    assert!(!a.compacting && !a.compact_due);
+    a.status = Status::Working;
+    // the person's /compact meanwhile is theirs
+    a.compact_automatically().unwrap();
     a.compact().unwrap();
-    assert!(a.compact_due && !a.compacting);
+    assert!(a.compact_due && !a.compacting && !a.compact_auto);
     a.on_turn_end(0., 0);
     a.flush(0, || None).unwrap();
     assert!(a.compacting && !a.compact_due);

@@ -498,6 +498,9 @@ pub struct Agent {
     brief_note: String,
     /// A /compact waits for the turn running to end.
     compact_due: bool,
+    /// The compaction asked or waiting is collab's own, not the person's:
+    /// a session that cannot take it skips it without a word.
+    pub compact_auto: bool,
     /// A /clear waits for the turn running to end.
     pub clear_due: bool,
     /// Its turn is a /compact: neither its end nor a merge on the way
@@ -557,6 +560,7 @@ impl Agent {
             read_due: false,
             brief_due: false,
             compact_due: false,
+            compact_auto: false,
             clear_due: false,
             compacting: false,
             prompt_stale: false,
@@ -707,7 +711,7 @@ impl Agent {
         }
         // the compaction first; what was queued goes after its turn
         if std::mem::take(&mut self.compact_due) {
-            return self.compact();
+            return self.request_compaction();
         }
         if std::mem::take(&mut self.context_due) {
             return self.ask_context();
@@ -738,6 +742,24 @@ impl Agent {
     /// compact, and one compacting now nothing more: a second would only
     /// summarize the summary.
     pub fn compact(&mut self) -> io::Result<()> {
+        self.compact_auto = false;
+        self.request_compaction()
+    }
+
+    /// A compaction collab asks for itself, after a merge or at a work
+    /// boundary, of a member whose program takes one; one the person asked
+    /// for stays theirs.
+    pub fn compact_automatically(&mut self) -> io::Result<()> {
+        if !self.harness.features().auto_compact {
+            return Ok(());
+        }
+        if !self.compact_due && !self.compacting {
+            self.compact_auto = true;
+        }
+        self.request_compaction()
+    }
+
+    fn request_compaction(&mut self) -> io::Result<()> {
         if self.compacting {
             return Ok(());
         }
@@ -762,10 +784,6 @@ impl Agent {
             }
             Status::NotStarted | Status::Exited => Ok(()),
         }
-    }
-
-    pub fn compact_automatically(&mut self) -> io::Result<()> {
-        if self.harness.features().auto_compact { self.compact() } else { Ok(()) }
     }
 
     pub fn skip_compaction(&mut self) {
