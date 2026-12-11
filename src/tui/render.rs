@@ -273,7 +273,7 @@ pub(super) const LOGO_BLUE: Color = Color::Rgb(0x00, 0xb4, 0xff);
 /// collab's mark, the bloom of logo.svg: each of its
 /// dots a filled disc as big as the svg draws it, in half blocks, so the
 /// spiral reads as one shape; in blues paler at the centre, only the first
-/// `shown` from the centre out, so it blooms. 22 columns by 12 rows.
+/// `shown` from the centre out, so it blooms. 20 columns by 11 rows.
 pub(super) fn logo(shown: usize) -> Vec<Line<'static>> {
     logo_where(false, |dots, x, y| dots.iter().take(shown).position(|&d| in_dot(d, x, y)))
 }
@@ -287,17 +287,17 @@ fn in_dot((cx, cy, r): (f64, f64, f64), x: f64, y: f64) -> bool {
 }
 
 fn logo_where(compact: bool, dot_at: impl Fn(&[(f64, f64, f64)], f64, f64) -> Option<usize>) -> Vec<Line<'static>> {
+    // A cell is two pixels high, so the dot reads as a circle.
+    let px_per_cell = if compact { 3.4 } else { 3.1 };
     let num = |s: &str, key: &str| -> Option<f64> { s.split(key).nth(1)?.split('"').nth(1)?.parse().ok() };
     let dots: Vec<(f64, f64, f64)> = super::close_screen::LOGO_SVG
         .lines()
         .filter_map(|l| {
             let r = num(l, " r=")?;
-            // Every disc reaches at least one pixel in the compact mark.
-            Some((num(l, "cx=")?, num(l, "cy=")?, if compact { r.max(3.4 * std::f64::consts::FRAC_1_SQRT_2) } else { r }))
+            // Every disc reaches at least one pixel.
+            Some((num(l, "cx=")?, num(l, "cy=")?, r.max(px_per_cell * std::f64::consts::FRAC_1_SQRT_2)))
         })
         .collect();
-    // A cell is two pixels high, so the dot reads as a circle.
-    let px_per_cell = if compact { 3.4 } else { 2.8 };
     let left = dots.iter().map(|d| d.0 - d.2).fold(f64::MAX, f64::min);
     let top = dots.iter().map(|d| d.1 - d.2).fold(f64::MAX, f64::min);
     let w = ((dots.iter().map(|d| d.0 + d.2).fold(0.0, f64::max) - left) / px_per_cell).ceil() as usize;

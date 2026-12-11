@@ -7353,7 +7353,7 @@ fn the_first_screen_is_a_welcome_in_the_middle_until_something_is_said() {
     // the bloom above it, its dots discs in half blocks, with room for it; none without
     let mark: Vec<String> = logo(usize::MAX).iter().map(|l| l.to_string()).collect();
     // no wider than the name, which it sits centred over
-    assert!(mark.len() == 12 && mark.iter().all(|r| r.chars().count() == 22), "{mark:#?}");
+    assert!(mark.len() == 11 && mark.iter().all(|r| r.chars().count() == 20), "{mark:#?}");
     assert!(mark.concat().chars().all(|c| " █▀▄".contains(c)), "{mark:#?}");
     let tall = screen("welcome", 100, 36, false).unwrap();
     let at = tall.lines().position(|l| l.trim() == mark[0].trim()).unwrap_or_else(|| panic!("no logo:\n{tall}"));
