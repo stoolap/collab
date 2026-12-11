@@ -152,22 +152,24 @@ impl From<http::Error> for Why {
     }
 }
 
-/// Whether `url` may be a server's address: https, or http to this
-/// machine only; no user name, query or fragment.
+/// Whether `url` may be a server's address: https, or http to a
+/// loopback IP only; no user name, query or fragment.
 pub fn check_address(url: &str) -> Result<(), &'static str> {
-    let (secure, _, host, _, path) = http::split(url).map_err(|e| match e {
+    // the whole address: with no path, `split` reads a query as the host's
+    if url.contains('?') {
+        return Err("an address with a query");
+    }
+    if url.contains('#') {
+        return Err("an address with a fragment");
+    }
+    let (secure, _, host, _, _) = http::split(url).map_err(|e| match e {
         http::Error::Bad(why) => why,
         _ => "not a url",
     })?;
-    if path.contains('?') {
-        return Err("an address with a query");
-    }
-    if path.contains('#') {
-        return Err("an address with a fragment");
-    }
-    let loopback = host == "localhost" || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback());
+    // a name, even localhost, is looked up: only an IP is surely this machine
+    let loopback = host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback());
     if !secure && !loopback {
-        return Err("an http address not on this machine; use https");
+        return Err("an http address to other than a loopback IP; use https");
     }
     Ok(())
 }

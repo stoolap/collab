@@ -375,11 +375,14 @@ fn a_stream_without_end_an_ended_session_and_a_bad_session_id_fail() {
 
 #[test]
 fn an_address_is_https_or_http_on_this_machine_and_plain() {
-    for ok in ["https://mcp.example/v1", "http://127.0.0.1:9/mcp", "http://localhost:9/mcp", "http://[::1]:9/mcp"] {
+    for ok in ["https://mcp.example/v1", "https://localhost/mcp", "http://127.0.0.1:9/mcp", "http://[::1]:9/mcp"] {
         assert_eq!(check_address(ok), Ok(()), "{ok}");
     }
     for (bad, why) in [
-        ("http://mcp.example/v1", "an http address not on this machine; use https"),
+        ("http://mcp.example/v1", "an http address to other than a loopback IP; use https"),
+        ("http://localhost:9/mcp", "an http address to other than a loopback IP; use https"),
+        ("https://mcp.example?secret", "an address with a query"),
+        ("https://mcp.example#secret", "an address with a fragment"),
         ("https://u:p@mcp.example/", "a url with a user name"),
         ("https://mcp.example/v1?k=1", "an address with a query"),
         ("https://mcp.example/v1#f", "an address with a fragment"),
@@ -389,5 +392,5 @@ fn an_address_is_https_or_http_on_this_machine_and_plain() {
     }
     // a hand-edited plain http address to another host is not sent to
     let got = discover("srv", "http://192.0.2.1/mcp", Some(TOKEN), &no_stop());
-    assert_eq!(got.map_err(|e| e.why).err(), Some(Why::Address("an http address not on this machine; use https")));
+    assert_eq!(got.map_err(|e| e.why).err(), Some(Why::Address("an http address to other than a loopback IP; use https")));
 }
