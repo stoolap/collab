@@ -223,17 +223,27 @@ pub(super) fn requests(a: &Agent) -> Option<String> {
     (requests > 0).then(|| format!("{} in, {} cached, {} out in {} {calls}", count(input), count(cached), count(output), count(requests)))
 }
 
+/// Whether a member's Spend row opens with ▸ on its token line: an
+/// Antigravity member has no request count, only the tokens of its turns.
 pub(super) fn spend_detail_available(a: &Agent) -> bool {
-    a.tokens[0] > 0 && a.harness != harness::Kind::Antigravity
+    match a.harness {
+        harness::Kind::Antigravity => a.tokens[1..].iter().any(|&n| n > 0),
+        _ => a.tokens[0] > 0,
+    }
 }
 
+/// A member's token line under its opened Spend row. An Antigravity
+/// member's tokens are the sum `agents.antigravity_*` keeps under its name:
+/// every Antigravity turn recorded, across restarts and removals.
 pub(super) fn spend_tokens(a: &Agent, expanded: bool) -> Option<String> {
+    if !expanded || !spend_detail_available(a) {
+        return None;
+    }
     if a.harness == harness::Kind::Antigravity {
         let [_, input, cached, output] = a.tokens;
-        (input > 0 || cached > 0 || output > 0)
-            .then(|| format!("{} in, {} cached, {} out · recorded member tokens", count(input), count(cached), count(output)))
+        Some(format!("{} in, {} cached, {} out in all recorded turns", count(input), count(cached), count(output)))
     } else {
-        expanded.then(|| requests(a)).flatten()
+        requests(a)
     }
 }
 

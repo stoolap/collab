@@ -4968,6 +4968,7 @@ fn antigravity_spend_reads_once_per_open_and_shares_quota_and_tokens() {
     app.hub.write(|s| s.add_turn("gemini", 0.0, 0.0, 0, [0, 12000, 7000, 900], None, crate::harness::Kind::Antigravity.provider())).unwrap();
     app.submit("/spend");
     app.handle(rx.recv_timeout(Duration::from_secs(5)).unwrap());
+    app.on_msg(Msg::SpendDetail(0));
 
     let reset = super::super::resets_at(chrono::DateTime::parse_from_rfc3339("2030-01-02T09:00:00Z").unwrap().timestamp());
     let used_first = 1.0 - 0.8018183708190918;
@@ -5087,8 +5088,10 @@ fn antigravity_spend_isolates_platforms_and_omits_empty_tokens() {
     let empty_term = super::super::buffer_text(term.backend().buffer(), false);
     let empty_tern = serde_json::Value::Array(app.spend().into_iter().map(|n| n.to_json()).collect()).to_string();
     for view in [&empty_term, &empty_tern] {
-        assert!(!view.contains("recorded member tokens"), "fabricated empty tokens: {view}");
+        assert!(!view.contains("recorded turns") && !view.contains('▸'), "fabricated empty tokens: {view}");
     }
+    app.on_msg(Msg::SpendDetail(1));
+    assert_eq!(app.spend_detail, None, "a member with no tokens opens no row");
 
     // End-to-end Antigravity turn on @alex records only Antigravity tokens; @idle stays omitted.
     app.panel = None;
@@ -5096,13 +5099,64 @@ fn antigravity_spend_isolates_platforms_and_omits_empty_tokens() {
     app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 1_000_000, error: String::new() });
     app.submit("/spend");
     app.handle(rx.recv_timeout(Duration::from_secs(5)).unwrap());
-    term.draw(|f| app.draw(f)).unwrap();
-    let text = super::super::buffer_text(term.backend().buffer(), false);
-    let tern = serde_json::Value::Array(app.spend().into_iter().map(|n| n.to_json()).collect()).to_string();
-    for view in [&text, &tern] {
-        assert!(view.contains("12K in, 7K cached, 900 out · recorded member tokens"), "{view}");
-        assert_eq!(view.matches("recorded member tokens").count(), 1, "expected only @alex to have a token row: {view}");
+    let line = "12K in, 7K cached, 900 out in all recorded turns";
+    let views = |app: &App, term: &mut ratatui::Terminal<ratatui::backend::TestBackend>| {
+        term.draw(|f| app.draw(f)).unwrap();
+        let text = super::super::buffer_text(term.backend().buffer(), false);
+        let tern = serde_json::Value::Array(app.spend().into_iter().map(|n| n.to_json()).collect()).to_string();
+        [text, tern]
+    };
+    // closed, as another member's row: ▸ on @alex only, no token line
+    for view in views(&app, &mut term) {
+        assert!(!view.contains(line), "{view}");
+        assert_eq!(view.matches('▸').count(), 1, "expected only @alex to open: {view}");
     }
+    app.on_msg(Msg::SpendDetail(0));
+    for view in views(&app, &mut term) {
+        assert!(view.contains(line) && view.contains('▾'), "{view}");
+        assert_eq!(view.matches("recorded turns").count(), 1, "expected only @alex to have a token row: {view}");
+    }
+    app.on_msg(Msg::SpendDetail(0));
+    for view in views(&app, &mut term) {
+        assert!(!view.contains(line), "{view}");
+    }
+}
+
+// Spend with an Antigravity and an OpenAI member, both with tokens, in a
+// Tern pane, with no processes or account. OPEN=0 or OPEN=1 opens that
+// member's token row; TERMINAL=1 draws the terminal sheet instead.
+#[test]
+#[ignore]
+fn spend_token_rows_shot() {
+    let mut app = App::offline(&["carbon", "astra"]);
+    app.tern = true;
+    let [carbon, astra] = &mut app.agents[..] else { unreachable!() };
+    carbon.harness = crate::harness::Kind::Antigravity;
+    carbon.tokens = [0, 8_500_000, 7_900_000, 49_000];
+    astra.harness = crate::harness::Kind::OpenAi;
+    astra.model = Some("openai/gpt-6.2-astra".into());
+    (astra.context, astra.window) = (132_900, 272_000);
+    astra.tokens = [41, 2_400_000, 2_100_000, 38_000];
+    app.panel = Some((Panel::Spend, 0));
+    if let Some(i) = std::env::var("OPEN").ok().and_then(|n| n.parse().ok()) {
+        app.on_msg(Msg::SpendDetail(i));
+    }
+    if std::env::var_os("TERMINAL").is_some() {
+        app.tern = false;
+        let backend = ratatui::backend::CrosstermBackend::new(std::io::stdout());
+        let mut term = ratatui::Terminal::new(backend).unwrap();
+        term.clear().unwrap();
+        for _ in 0..32 {
+            term.draw(|f| app.draw(f)).unwrap();
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        return;
+    }
+    let mut s = connect().expect("run in a Tern pane");
+    let sf = s.open(SurfaceOptions::inline().title("Spend").role("omp.session")).unwrap();
+    s.stylesheet(sf, "collab", Some(SHEET)).unwrap();
+    s.render(sf, app.view()).unwrap();
+    std::thread::sleep(Duration::from_secs(8));
 }
 
 #[test]
