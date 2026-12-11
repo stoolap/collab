@@ -14,6 +14,7 @@
 
 pub mod cli;
 pub mod harness;
+pub mod mcp;
 pub mod platform;
 pub mod rules;
 pub mod runtime;
