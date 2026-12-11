@@ -60,10 +60,6 @@ impl App {
 
     pub(super) fn query_external_models_with(&mut self, exe: std::borrow::Cow<'static, std::ffi::OsStr>) {
         let Some(tx) = self.tx.clone().filter(|_| self.picker.external_job.is_none()) else { return };
-        if cfg!(windows) {
-            self.picker.external_error = Some("Antigravity is unavailable on Windows");
-            return;
-        }
         if self.picker.external_error == Some("Antigravity: model query stopped") {
             self.picker.external_error = None;
         }
@@ -497,7 +493,7 @@ impl App {
     pub(super) fn knows_model(&self, model: &str) -> bool {
         let model = harness::openai_of(model);
         if let Some(id) = model.strip_prefix(harness::Kind::Antigravity.features().prefix) {
-            return !cfg!(windows) && !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b));
+            return !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b));
         }
         match (&self.picker.api_catalog, harness::provider::Provider::Codex.model_slug(&model)) {
             (Some(_), Some(id)) => !id.is_empty() && id.bytes().all(|b| b.is_ascii_graphic()),

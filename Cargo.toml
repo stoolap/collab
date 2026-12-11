@@ -47,3 +47,7 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Secur
 [[test]]
 name = "real"
 harness = false
+
+[[test]]
+name = "agy_windows"
+harness = false

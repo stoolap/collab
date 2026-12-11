@@ -1887,7 +1887,7 @@ fn antigravity_sign_in_help_does_not_open_an_oauth_window() {
     app.submit("/login antigravity");
     assert!(app.sign_in.is_none());
     let hint = &app.entries.last().unwrap().text;
-    assert!(hint.contains(if cfg!(windows) { "Unavailable on Windows" } else { "`agy login`" }));
+    assert!(hint.contains("`agy login`"));
 }
 
 #[test]
@@ -1921,7 +1921,6 @@ fn antigravity_model_picker_uses_the_cached_catalog_and_current_mode() {
     assert!(app.picker_models().any(|(m, label)| m == model_picker::EXTERNAL_STATUS && label.ends_with("stopped")));
 }
 
-#[cfg(not(windows))]
 #[test]
 fn antigravity_catalog_completion_keeps_the_terminal_selection_by_model() {
     let current = "google/fixture-current";

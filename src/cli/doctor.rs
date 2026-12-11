@@ -59,7 +59,7 @@ pub fn run(dir: &Path) -> std::io::Result<bool> {
     let claude = claude(v, output(&exe, &["auth", "status"], None), key);
     let openai = [chatgpt(crate::harness::sign_in::Provider::Codex.ready()), openai_key(crate::harness::openai::api_key::configured())];
     let agy = std::env::var_os("PATH").and_then(|path| agy_on_path(&path));
-    let mut lines = provider_checks(claude, openai, agy_checks(agy.as_deref(), cfg!(windows), Duration::from_secs(5)));
+    let mut lines = provider_checks(claude, openai, agy_checks(agy.as_deref(), Duration::from_secs(5)));
     lines.extend(git(output("git", &["--version"], None), output("git", &["rev-parse", "--verify", "HEAD"], Some(root)).is_some_and(|o| o.0), root));
     lines.extend(gh(output("gh", &["--version"], None), output("gh", &["auth", "status"], None).is_some_and(|o| o.0)));
     lines.push(version(update::latest(), update::automatic()));
@@ -243,11 +243,8 @@ fn agy_on_path(path: &std::ffi::OsStr) -> Option<PathBuf> {
     })
 }
 
-fn agy_checks(exe: Option<&Path>, windows: bool, limit: Duration) -> (Vec<Line>, bool) {
+fn agy_checks(exe: Option<&Path>, limit: Duration) -> (Vec<Line>, bool) {
     let mut lines = Vec::new();
-    if windows {
-        lines.push(line(Mark::Warn, "Antigravity members are disabled on Windows: collab cannot protect the hook directory", ""));
-    }
     let Some(exe) = exe else {
         lines.push(line(Mark::Warn, "agy: not found on PATH", antigravity::INSTALL_URL));
         return (lines, false);
@@ -262,7 +259,7 @@ fn agy_checks(exe: Option<&Path>, windows: bool, limit: Duration) -> (Vec<Line>,
         None => line(Mark::Warn, format!("agy at {}: could not read its version", exe.display()), "agy --version"),
     });
     let sign_in = provider::antigravity_sign_in(exe, &stop, limit);
-    let ready = !windows && matches!(sign_in, Ok(true));
+    let ready = matches!(sign_in, Ok(true));
     lines.push(match sign_in {
         Ok(true) => line(Mark::Ok, "Antigravity: signed in", ""),
         Ok(false) => line(Mark::Warn, "Antigravity: not signed in", "agy login"),
@@ -441,7 +438,7 @@ mod tests {
         let missing = tempfile::tempdir().unwrap();
         std::fs::write(missing.path().join("agy"), "not executable").unwrap();
         assert!(agy_on_path(missing.path().as_os_str()).is_none());
-        let without_agy = agy_checks(None, false, Duration::ZERO);
+        let without_agy = agy_checks(None, Duration::ZERO);
         assert_eq!(without_agy, (vec![line(Mark::Warn, "agy: not found on PATH", antigravity::INSTALL_URL)], false));
         assert!(passed(&provider_checks(claude(None, None, false), [chatgpt(Ok(true)), openai_key(Ok(false))], without_agy)));
         let without_others = |agy| provider_checks(claude(None, None, false), [chatgpt(Ok(false)), openai_key(Ok(false))], agy);
@@ -458,21 +455,16 @@ mod tests {
                 ),
             );
             assert_eq!(agy_on_path(&path).as_deref(), Some(exe.as_path()));
-            let (checks, ready) = agy_checks(Some(&exe), false, limit);
+            let (checks, ready) = agy_checks(Some(&exe), limit);
             assert_eq!(checks[0], line(Mark::Ok, format!("agy: 1.2.3 at {}", exe.display()), ""));
             assert_eq!(checks[1], if status == 0 { line(Mark::Ok, login, "") } else { line(Mark::Warn, login, "agy login") });
             assert!(!format!("{checks:?}").contains("PRIVATE_ACCOUNT"));
-            let (windows, windows_ready) = agy_checks(Some(&exe), true, limit);
-            assert!(windows[0].what.contains("disabled on Windows"));
-            assert_eq!(windows[0].mark, Mark::Warn);
-            assert_eq!(windows[1..], checks);
             let unix = without_others((checks, ready));
             assert_eq!(unix[0].mark, if status == 0 { Mark::Warn } else { Mark::Bad });
             assert_eq!(passed(&unix), status == 0);
-            assert!(!passed(&without_others((windows, windows_ready))));
         }
         let exe = fake_cli(dir.path(), "agy", "[ \"$*\" = '--version' ] && { printf '1.2.3\\n'; exit; }; exec /bin/sleep 30");
-        let (checks, ready) = agy_checks(Some(&exe), false, Duration::from_millis(250));
+        let (checks, ready) = agy_checks(Some(&exe), Duration::from_millis(250));
         assert_eq!(checks[1], line(Mark::Warn, "Antigravity: could not check sign-in", "agy login --status"));
         assert!(!ready);
     }

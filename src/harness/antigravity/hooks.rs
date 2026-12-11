@@ -75,9 +75,11 @@ impl HookFiles {
             [exe.as_os_str(), "hook".as_ref(), data.as_os_str(), name.as_ref(), "--agy".as_ref(), cwd.as_os_str(), files.root.path().as_os_str(), key.as_ref()];
         let command = words
             .iter()
-            .map(|s| s.to_str().map(quote).ok_or_else(|| io::Error::other("Antigravity needs UTF-8 paths")))
+            .map(|s| quote(s.to_str().ok_or_else(|| io::Error::other("Antigravity needs UTF-8 paths"))?))
             .collect::<io::Result<Vec<_>>>()?
             .join(" ");
+        #[cfg(windows)]
+        let command = format!("@{command}");
         let hook = json!({"type":"command", "command":command, "timeout":3});
         fs::write(
             &config,
@@ -140,8 +142,22 @@ impl Drop for HookFiles {
     }
 }
 
-fn quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', r"'\''"))
+#[cfg(not(windows))]
+fn quote(s: &str) -> io::Result<String> {
+    Ok(format!("'{}'", s.replace('\'', r"'\''")))
+}
+
+#[cfg(windows)]
+fn quote(s: &str) -> io::Result<String> {
+    if s.chars().any(|c| matches!(c, '"' | '%' | '!') || c.is_control()) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Antigravity cannot pass quotes, percent signs, exclamation marks or control characters to its Windows hook",
+        ));
+    }
+    // Windows programs parse a backslash before a closing quote as an escape.
+    let trailing = s.len() - s.trim_end_matches('\\').len();
+    Ok(format!("\"{s}{}\"", "\\".repeat(trailing)))
 }
 
 fn nonce() -> io::Result<String> {
@@ -317,13 +333,24 @@ fn routine_read(command: &str) -> bool {
     })
 }
 
+fn same_cwd(event: &Value, expected: &Path) -> bool {
+    let Some(path) = event["cwd"].as_str().map(Path::new) else { return false };
+    #[cfg(windows)]
+    if path != expected {
+        // ACP gives Collab a normal DOS path even when the supplied path has
+        // a Win32 verbatim prefix. Compare the underlying directory.
+        return path.is_absolute() && path.canonicalize().is_ok_and(|path| path == expected);
+    }
+    path == expected
+}
+
 fn record_proof(event: &Value, data: &Path, cwd: &Path, probe: &Path) -> io::Result<()> {
     if !probe.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("agy-")) || probe.canonicalize()?.parent() != Some(&data.canonicalize()?) {
         return Err(io::Error::other("Antigravity hook check has no private receipt directory for this worktree"));
     }
     let receipt = match text(event, "conversationId") {
         None => format!("{FAILED}agy sent no conversation ID. Update agy, then send the member a message."),
-        Some(id) if event["cwd"].as_str().map(Path::new) == Some(cwd) => id.to_owned(),
+        Some(id) if same_cwd(event, cwd) => id.to_owned(),
         Some(id) => format!("{MOVED}{id}"),
     };
     fs::OpenOptions::new().write(true).create_new(true).open(probe.join(RECEIPT))?.write_all(receipt.as_bytes())
@@ -340,7 +367,7 @@ pub(super) fn event(data: &Path, member: &str, cwd: &Path, probe: &Path, key: &s
         let message = if record_proof(&event, data, cwd, probe).is_ok() { "collab startup hook check complete" } else { "collab startup hook check failed" };
         return json!({"injectSteps":[{"errorMessage":{"userMessage":message}}],"terminationBehavior":"terminate"});
     }
-    let decision = if event["hookEventName"] == "PreToolUse" && event["cwd"].as_str().map(Path::new) == Some(cwd) {
+    let decision = if event["hookEventName"] == "PreToolUse" && same_cwd(&event, cwd) {
         decide(data, member, cwd, &event["toolCall"])
     } else {
         Decision::Deny("collab cannot verify the Antigravity hook input".into())
@@ -358,6 +385,14 @@ mod windows_tests {
     use super::*;
 
     const CHILD: &str = "COLLAB_TEST_AGY_CRASH_DIR";
+
+    #[test]
+    fn windows_hook_quotes_literal_arguments_and_refuses_shell_expansion() {
+        assert_eq!(quote(r"C:\İğdır & ^ (hook)\").unwrap(), "\"C:\\İğdır & ^ (hook)\\\\\"");
+        for argument in ["%PATH%", "!PATH!", "x\"y", "x\ny", "x\u{1a}y"] {
+            assert_eq!(quote(argument).unwrap_err().kind(), io::ErrorKind::InvalidInput);
+        }
+    }
 
     #[test]
     fn leave_hooks_after_exit() {

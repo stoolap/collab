@@ -44,14 +44,9 @@ const TICK: Duration = Duration::from_millis(50);
 const TITLE: &str = "Set up collab";
 /// Under the routes: the choice is not final.
 const START_NOTE: &str = "3 members. Change or mix models with /model.";
-const AGY_WINDOWS: &str = "Unavailable on Windows: hook directory protection is not ready.";
 
 pub(super) fn antigravity_login_help() -> String {
-    if cfg!(windows) {
-        format!("Antigravity: {AGY_WINDOWS}")
-    } else {
-        format!("Antigravity: install agy if needed ({AGY_INSTALL_URL}). Run `agy login` in a terminal, then use `/model` to select a Google model.")
-    }
+    format!("Antigravity: install agy if needed ({AGY_INSTALL_URL}). Run `agy login` in a terminal, then use `/model` to select a Google model.")
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -84,15 +79,11 @@ enum AgyStatus {
     Ready,
     Missing,
     SignInRequired,
-    Unavailable,
     Unknown,
 }
 
 impl AgyStatus {
     fn check(stop: &AtomicBool) -> Self {
-        if cfg!(windows) {
-            return Self::Unavailable;
-        }
         match Kind::Antigravity.external_sign_in(stop) {
             Some(Ok(true)) => Self::Ready,
             Some(Ok(false)) => Self::SignInRequired,
@@ -126,7 +117,6 @@ impl Route {
             Self::Antigravity(AgyStatus::Ready) => "Ready".into(),
             Self::Antigravity(AgyStatus::Missing) => format!("Not installed. See {AGY_INSTALL_URL}").into(),
             Self::Antigravity(AgyStatus::SignInRequired) => "Run agy login in a terminal, then recheck.".into(),
-            Self::Antigravity(AgyStatus::Unavailable) => AGY_WINDOWS.into(),
             Self::Antigravity(AgyStatus::Unknown) => "Could not verify status. Run agy login --status, then recheck.".into(),
             Self::Claude(ClaudeStatus::Ready) => "Ready".into(),
             Self::Claude(ClaudeStatus::Missing) => "Not installed. See https://code.claude.com/docs/en/setup".into(),
@@ -705,7 +695,6 @@ mod tests {
         for (agy, claude, installed, openai, ready) in [
             (AgyStatus::Missing, ClaudeStatus::Missing, "Claude Code: Not installed", Access::Missing, "Sign in with ChatGPT"),
             (AgyStatus::SignInRequired, ClaudeStatus::Missing, "Claude Code: Not installed", Access::Plan, "OpenAI: Ready, ChatGPT plan"),
-            (AgyStatus::Unavailable, ClaudeStatus::Ready, "Claude Code: Ready", Access::Plan, "OpenAI: Ready, ChatGPT plan"),
             (AgyStatus::Ready, ClaudeStatus::Ready, "Claude Code: Ready", Access::Plan, "OpenAI: Ready, ChatGPT plan"),
         ] {
             let routes = [Route::Antigravity(agy), Route::Claude(claude), Route::Provider(Provider::Codex, openai)];
@@ -810,7 +799,7 @@ mod tests {
     fn antigravity_requires_external_sign_in_and_a_ready_launcher() {
         assert!(Route::Antigravity(AgyStatus::Missing).status().contains(AGY_INSTALL_URL));
         assert!(Route::Antigravity(AgyStatus::SignInRequired).status().contains("agy login"));
-        for unavailable in [AgyStatus::Missing, AgyStatus::SignInRequired, AgyStatus::Unavailable, AgyStatus::Unknown] {
+        for unavailable in [AgyStatus::Missing, AgyStatus::SignInRequired, AgyStatus::Unknown] {
             assert!(Route::Antigravity(unavailable).start().is_none());
         }
     }

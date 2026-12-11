@@ -54,8 +54,7 @@ In other terminals, the same group shows one line for each event:
 - For OpenAI members: a ChatGPT sign-in or an OpenAI API key (see
   [Providers and sign-in](#providers-and-sign-in)).
 - For Antigravity members: the [Antigravity CLI (`agy`)](https://antigravity.google/docs/getting-started/?tab=cli#download-and-install)
-  on `PATH`, signed in with `agy login`. Antigravity members are disabled
-  on Windows.
+  on `PATH`, signed in with `agy login`.
 - Optional: `gh`, signed in, for members' pull requests; Rust 1.99+ to build.
 
 ## Install
@@ -233,16 +232,16 @@ simple `ls` and `pwd` commands without asking if the group's rules allow
 them. File reads that pass the group's rules also need no card. Other
 shell commands, including Git commands, ask by default. If you deny a
 tool request, the turn ends. The member gets the reason on its next turn.
-collab checks that the hook runs at startup, not on each turn. If the
-hook fails, Antigravity can
-allow some writes in its own worktree and temporary directories without
-asking. The hook is not a sandbox. With a broken hook, file edits and
-MCP calls have not been verified. collab does not start Antigravity
-members on Windows because it cannot protect the hook directory there.
+collab checks that the hook runs at startup, not on each turn. The hook
+directory is protected from ordinary writes, not from programs that run
+as the same user and can change its permissions. If the hook fails,
+Antigravity can allow some writes in its own worktree and temporary
+directories without asking. The hook is not a sandbox. With a broken
+hook, file edits and MCP calls have not been verified.
 On Linux, a live test checked startup, hook denials, permission cards,
 collab tools, `/stop`, effort changes and session resume. The account
-listed only one model, so the test did not check model changes. There
-are no live results for macOS or Windows.
+listed only one model, so the test did not check model changes. A live
+Windows test checked startup and hook denials.
 
 **Models.** `/model @alice openai/gpt-6.2-astra` moves alice to an OpenAI
 model. `/model @alice sonnet` moves her to a Claude model. `/model @alice`
