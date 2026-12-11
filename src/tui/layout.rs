@@ -409,9 +409,14 @@ impl App {
                                         lines.push(Line::styled(line, style));
                                     }
                                 }
-                                // the account's limits as the last call or query left them
+                                // the account's limits as the last call or query left
+                                // them; gray once the reset has passed, as the share is old
                                 SpendLine::Limit { window, used, resets, .. } => {
-                                    let color = if used >= 0.9 {
+                                    let mut reset = String::new();
+                                    let stale = limit_reset(&mut reset, resets);
+                                    let color = if stale {
+                                        Color::DarkGray
+                                    } else if used >= 0.9 {
                                         Color::Red
                                     } else if used >= 0.75 {
                                         Color::Yellow
@@ -423,8 +428,8 @@ impl App {
                                         Span::styled(meter(used, 20), Style::default().fg(color)),
                                         Span::raw(format!(" {:.0}%", used * 100.0)),
                                     ];
-                                    if let Some(secs) = resets {
-                                        row.push(Span::styled(format!(" · resets {}", resets_at(secs)), dim));
+                                    if !reset.is_empty() {
+                                        row.push(Span::styled(reset, dim));
                                     }
                                     lines.push(Line::from(row));
                                 }

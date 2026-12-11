@@ -337,8 +337,8 @@ pub(super) fn plan_words(a: &Agent, limits: &[agents::Limit]) -> Option<String> 
         most = most.filter(|m| m.used >= l.used).or(Some(l));
     }
     let most = most?;
-    if most.resets > 0 {
-        words.push_str(&format!(" · resets {}", resets_at(most.resets)));
+    if let Some(at) = resets_at(most.resets, chrono::Local::now()) {
+        words.push_str(&format!(" · resets {at}"));
     }
     Some(words)
 }
@@ -428,13 +428,47 @@ pub(super) fn limit_window(name: &str) -> (&'static str, Cow<'static, str>) {
     (company, window)
 }
 
-/// When a usage limit resets (unix seconds), local time: its time within a
-/// day, its weekday and time after.
-pub(super) fn resets_at(secs: i64) -> String {
-    let Some(at) = chrono::DateTime::from_timestamp(secs, 0) else { return "later".into() };
-    let at = at.with_timezone(&chrono::Local);
-    let fmt = if at - chrono::Local::now() < chrono::TimeDelta::hours(24) { "at %H:%M" } else { "%a %H:%M" };
-    at.format(fmt).to_string()
+/// What Spend says of a limit whose reset time has passed: its share is
+/// the one before the reset until the next answer or query brings a new one.
+pub(super) const RESET_PASSED: &str = "reset since · not updated yet";
+
+/// Adds a limit's words on Spend after its share to `words`, " · resets at
+/// 18:00", and says whether its share is stale: past its reset it adds
+/// RESET_PASSED; an unknown reset adds nothing.
+pub(super) fn limit_reset(words: &mut String, resets: Option<i64>) -> bool {
+    use std::fmt::Write as _;
+    match resets.map(|secs| resets_at(secs, chrono::Local::now())) {
+        None => false,
+        Some(Some(at)) => {
+            let _ = write!(words, " · resets {at}");
+            false
+        }
+        Some(None) => {
+            let _ = write!(words, " · {RESET_PASSED}");
+            true
+        }
+    }
+}
+
+/// When a usage limit resets (unix seconds), in `now`'s time zone, after
+/// "resets": "at 18:00" on `now`'s day, "Sat 18:00" within a week, "Dec 20
+/// 18:00" later. None once it has passed (or is unknown, 0): the share shown
+/// is then from before the reset.
+pub(super) fn resets_at<Tz: chrono::TimeZone>(secs: i64, now: chrono::DateTime<Tz>) -> Option<impl std::fmt::Display>
+where
+    Tz::Offset: std::fmt::Display,
+{
+    let at = chrono::DateTime::from_timestamp(secs, 0)?.with_timezone(&now.timezone());
+    let fmt = if at <= now {
+        return None;
+    } else if at.date_naive() == now.date_naive() {
+        "at %H:%M"
+    } else if secs - now.timestamp() < chrono::TimeDelta::days(7).num_seconds() {
+        "%a %H:%M"
+    } else {
+        "%b %-d %H:%M"
+    };
+    Some(at.format(fmt))
 }
 
 /// How a Claude Code member pays, as its process's init and its `claude
@@ -671,7 +705,7 @@ impl App {
                 key: &l.name,
                 window: limit_window(&l.name).1,
                 used: l.used,
-                resets: Some(l.resets),
+                resets: (l.resets > 0).then_some(l.resets),
             })
         };
         let mut openai = Vec::new();

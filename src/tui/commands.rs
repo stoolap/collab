@@ -458,9 +458,9 @@ impl App {
                 // a card: its share and whether it is reached in
                 // the detail, for its bar and its tone
                 let mut text = format!("The account's {} usage limit {state}", limit_name(&l.name));
-                if !antigravity || l.resets > 0 {
+                if let Some(at) = resets_at(l.resets, chrono::Local::now()) {
                     use std::fmt::Write as _;
-                    let _ = write!(text, " · resets {}", resets_at(l.resets));
+                    let _ = write!(text, " · resets {at}");
                 }
                 let ix = self.entry("collab", None, Kind::Info, text, format!("{} {}", l.used, l.status));
                 self.entries[ix].topic = "limit".into();

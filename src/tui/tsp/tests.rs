@@ -2056,7 +2056,7 @@ fn the_usage_limits_are_in_the_spend_sheet_and_a_warning_is_said_once() {
     assert_eq!(cards(&app), 0);
     app.panel = Some((Panel::Spend, 0));
     let s = app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
-    for want in ["7-day limit · 75%", "resets at "] {
+    for want in ["7-day limit · 75%", " · resets "] {
         assert!(s.contains(want), "{want} missing: {s}");
     }
     // every member's calls report it: one word as it turns, another
@@ -2066,7 +2066,7 @@ fn the_usage_limits_are_in_the_spend_sheet_and_a_warning_is_said_once() {
     // a card: a gauge, the head in bold, when it resets, its bar
     assert_eq!(cards(&app), 1);
     let c = card(&app);
-    for want in ["The account's Claude 7-day usage limit is 92% used", " · resets at ", "\"gauge\"", "\"92%\"", "\"warning\""] {
+    for want in ["The account's Claude 7-day usage limit is 92% used", " · resets ", "\"gauge\"", "\"92%\"", "\"warning\""] {
         assert!(c.contains(want), "{want} missing: {c}");
     }
     app.agent_event(0, limits(1.0, "rejected"));
@@ -2089,6 +2089,29 @@ fn the_usage_limits_are_in_the_spend_sheet_and_a_warning_is_said_once() {
         assert!(s.contains(want), "{want} missing: {s}");
     }
     assert!(!s.contains("limits-Claude") && !s.contains("7-day limit · 100%"), "{s}");
+}
+
+/// A limit whose reset time has passed shows no reset time: Tern and the
+/// terminal say its share is old and fade its bar until a new one comes.
+#[test]
+fn a_limit_past_its_reset_is_said_to_be_old_and_faded() {
+    use crate::runtime::agents::{AgentEvent, Limit};
+    let mut app = app();
+    app.agents[0].init = Some(crate::runtime::agents::Init { key_source: "none".into(), ..Default::default() });
+    app.agents[0].login = crate::store::Paid::Plan;
+    let past = chrono::Local::now().timestamp() - 60;
+    app.agent_event(0, AgentEvent::Limits(vec![Limit { name: "seven_day".into(), used: 0.93, resets: past, status: "allowed".into() }]));
+    app.panel = Some((Panel::Spend, 0));
+    let s = app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
+    let caption = format!("7-day limit · 93% · {}", super::super::RESET_PASSED);
+    assert!(s.contains(&caption) && s.contains("\"role\":\"collab.stale\"") && !s.contains("resets"), "{s}");
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let text = super::super::buffer_text(term.backend().buffer(), false);
+    let colored = super::super::buffer_text(term.backend().buffer(), true);
+    let line = format!("7-day limit  {} 93% · {}", super::super::meter(0.93, 20), super::super::RESET_PASSED);
+    assert!(text.contains(&line), "missing {line}: {text}");
+    assert!(colored.contains(&format!("\x1b[90m{}", super::super::meter(0.93, 20))), "{colored}");
 }
 
 #[test]
@@ -5183,7 +5206,7 @@ fn antigravity_spend_reuses_recent_quota_and_shares_quota_and_tokens() {
     app.handle(rx.recv_timeout(Duration::from_secs(5)).unwrap());
     app.on_msg(Msg::SpendDetail(0));
 
-    let reset = super::super::resets_at(chrono::DateTime::parse_from_rfc3339("2030-01-02T09:00:00Z").unwrap().timestamp());
+    let reset = super::super::resets_at(chrono::DateTime::parse_from_rfc3339("2030-01-02T09:00:00Z").unwrap().timestamp(), chrono::Local::now()).unwrap();
     let used_first = 1.0 - 0.8018183708190918;
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
@@ -5315,7 +5338,8 @@ fn antigravity_quota_says_each_group_state_and_rearms_at_reset() {
     app.agent_event(0, end());
     app.handle(rx.recv_timeout(Duration::from_secs(5)).unwrap());
     assert_eq!(cards(&app), 1, "the other group is at exactly 80%");
-    assert!(app.entries[last_card(&app)].text.contains("Antigravity Gemini Models 7-day usage limit is 90% used · resets"));
+    // its reset has passed: the card names no time
+    assert!(app.entries[last_card(&app)].text.ends_with("Antigravity Gemini Models 7-day usage limit is 90% used"));
     let spend = app.spend().into_iter().map(|n| n.to_json().to_string()).collect::<String>();
     assert!(spend.contains("Gemini Models · 7-day limit · 90%") && spend.contains("Gemini Models · 7-day limit · 20%"), "{spend}");
     assert_eq!(std::fs::read_to_string(dir.path().join("starts")).unwrap().lines().count(), 1);

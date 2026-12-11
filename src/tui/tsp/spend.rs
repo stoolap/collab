@@ -104,14 +104,14 @@ impl App {
                         ui::text(span).key(key).into()
                     }
                     // the account's usage limits, as the last call or query left
-                    // them: a bar each, warning past 75% and bad past 90%
+                    // them: a bar each, warning past 75% and bad past 90%;
+                    // faded once its reset has passed, as its share is old
                     super::super::SpendLine::Limit { key, window, used, resets } => {
-                        let caption = match resets {
-                            Some(secs) => format!("{window} limit · {:.0}% · resets {}", used * 100.0, super::super::resets_at(secs)),
-                            None => format!("{window} limit · {:.0}%", used * 100.0),
-                        };
+                        let mut caption = format!("{window} limit · {:.0}%", used * 100.0);
+                        let stale = super::super::limit_reset(&mut caption, resets);
                         let bar = ui::meter().value(used).thresholds(ui::Thresholds { warn: Some(0.75), bad: Some(0.9) }).style(ui::MeterStyle::Bar);
-                        ui::col().key(key.to_owned()).child(ui::text(caption)).child(bar).into()
+                        let row = ui::col().key(key.to_owned()).child(ui::text(caption)).child(bar);
+                        if stale { row.role("collab.stale").into() } else { row.into() }
                     }
                 }
             });

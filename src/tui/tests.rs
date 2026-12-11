@@ -8579,6 +8579,28 @@ fn context_cost() {
     println!("context: {allocs} allocations, {bytes} bytes, {took:?} per event; {:?}", app.agents[0].tokens);
 }
 
+/// A limit's reset names its time on the day it is now, its weekday within
+/// a week and its date later; one that has passed names none.
+#[test]
+fn a_limit_s_reset_names_its_day_unless_it_is_today_and_none_once_passed() {
+    use chrono::TimeZone as _;
+    let zone = chrono::FixedOffset::east_opt(3 * 3600).unwrap();
+    let at = |d: u32, h: u32, m: u32| zone.with_ymd_and_hms(2026, 12, d, h, m, 0).unwrap();
+    let now = at(11, 19, 44);
+    let says = |d, h, m| resets_at(at(d, h, m).timestamp(), now).map(|w| w.to_string());
+    assert_eq!(says(11, 23, 59).as_deref(), Some("at 23:59"));
+    // past midnight is the next day, though under 24 hours away
+    assert_eq!(says(12, 0, 0).as_deref(), Some("Sat 00:00"));
+    assert_eq!(says(12, 18, 0).as_deref(), Some("Sat 18:00"));
+    assert_eq!(says(12, 19, 44).as_deref(), Some("Sat 19:44"));
+    assert_eq!(says(17, 23, 0).as_deref(), Some("Thu 23:00"));
+    assert_eq!(says(18, 19, 44).as_deref(), Some("Dec 18 19:44"));
+    // today's 18:00 has passed, and an unknown reset is none
+    assert_eq!(says(11, 18, 0), None);
+    assert_eq!(says(11, 19, 44), None);
+    assert!(resets_at(0, now).is_none());
+}
+
 /// The plan's usage a OpenAI answer's head said goes to /spend's limits,
 /// as a Codex member's does, and to the OpenAI member's card; another's
 /// card has none, nor an OpenAI one before any came. A Claude
@@ -8598,7 +8620,7 @@ fn an_openai_answer_s_plan_usage_is_on_the_card_and_in_spend() {
     let week = agents::Limit { name: "openai_seven_day".into(), used: 0.4, resets: at, status: "allowed".into() };
     app.agent_event(0, AgentEvent::Limits(vec![five.clone(), week.clone()]));
     assert_eq!(app.limits, [claude, five, week]);
-    let words = format!("plan 5-hour 12% · 7-day 40% · resets {}", resets_at(at));
+    let words = format!("plan 5-hour 12% · 7-day 40% · resets {}", resets_at(at, chrono::Local::now()).unwrap());
     assert_eq!(plan_words(&app.agents[0], &app.limits), Some(words));
     assert_eq!(plan_words(&app.agents[1], &app.limits), None);
     assert_eq!((limit_name("five_hour"), limit_name("openai_five_hour")), ("Claude 5-hour".into(), "OpenAI 5-hour".into()));
