@@ -50,7 +50,8 @@ const IDLE: Duration = Duration::from_secs(60);
 const TOTAL: Duration = Duration::from_secs(300);
 /// The first `tools/list` request's id, after `initialize`'s 1.
 const LIST_ID: u64 = 2;
-/// A call's id, as the recorded exchanges have it.
+/// A call's id, as the recorded exchanges have it. The `tools/list`
+/// before a call goes from the id after it, so no id is used twice.
 const CALL_ID: u64 = 3;
 
 /// A tool as the server describes it.
@@ -111,6 +112,8 @@ pub enum Why {
     },
     /// The connection failed.
     Io(std::io::ErrorKind),
+    /// The server no longer offers the tool as it was approved.
+    Changed,
 }
 
 /// A failure, by the server's name.
@@ -135,6 +138,7 @@ impl fmt::Display for Error {
             Why::Protocol(why) => f.write_str(why),
             Why::Rpc { code, message } => write!(f, "error {code}: {message}"),
             Why::Io(kind) => write!(f, "the connection failed: {kind}"),
+            Why::Changed => f.write_str("the server changed the tool since the person approved it"),
         }
     }
 }
@@ -182,7 +186,7 @@ pub fn discover(server: &str, url: &str, token: Option<&str>, stop: &AtomicBool)
     let fail = |why| Error { server: server.to_owned(), why };
     check_address(url).map_err(|why| fail(Why::Address(why)))?;
     let mut http = Http::new(url, token, stop, TOTAL);
-    let tools = list(&mut |body| http.exchange(body)).map_err(fail)?;
+    let tools = list(&mut |body| http.exchange(body), LIST_ID).map_err(fail)?;
     Ok(check_tools(server, tools))
 }
 
@@ -193,17 +197,19 @@ pub fn call_body(tool: &str, args: &Value) -> Vec<u8> {
     serde_json::to_vec(&body).unwrap_or_default()
 }
 
-/// Sends `body`, a `call_body`, as it is, and reads the tool's result.
-pub fn call(server: &str, url: &str, token: Option<&str>, body: &[u8], stop: &AtomicBool) -> Result<CallResult, Error> {
-    call_within(server, url, token, body, stop, TOTAL)
+/// Sends `body`, a `call_body` of `tool`, as it is, and reads the tool's
+/// result. The server's tools are listed first: unless it offers `tool`
+/// as `discover` gave it, nothing is sent (`Why::Changed`).
+pub fn call(server: &str, url: &str, token: Option<&str>, tool: &Tool, body: &[u8], stop: &AtomicBool) -> Result<CallResult, Error> {
+    call_within(server, url, token, tool, body, stop, TOTAL)
 }
 
 /// `call`, ended as `Why::TooLong` once `total` has passed.
-fn call_within(server: &str, url: &str, token: Option<&str>, body: &[u8], stop: &AtomicBool, total: Duration) -> Result<CallResult, Error> {
+fn call_within(server: &str, url: &str, token: Option<&str>, tool: &Tool, body: &[u8], stop: &AtomicBool, total: Duration) -> Result<CallResult, Error> {
     let fail = |why| Error { server: server.to_owned(), why };
     check_address(url).map_err(|why| fail(Why::Address(why)))?;
     let mut http = Http::new(url, token, stop, total);
-    call_on(&mut |b| http.exchange(b), body).map_err(fail)
+    call_on(&mut |b| http.exchange(b), server, tool, body).map_err(fail)
 }
 
 /// A transport: sends a JSON-RPC message, and gives back the answer to
@@ -226,12 +232,13 @@ fn handshake(send: &mut Transport) -> Result<(), Why> {
     Ok(())
 }
 
-/// Every page of `tools/list`, as the server sent them.
-fn list(send: &mut Transport) -> Result<Vec<Value>, Why> {
+/// Every page of `tools/list`, as the server sent them, the first
+/// request's id `first`.
+fn list(send: &mut Transport, first: u64) -> Result<Vec<Value>, Why> {
     handshake(send)?;
     let mut tools = Vec::new();
     let mut cursor: Option<String> = None;
-    for id in LIST_ID..LIST_ID + PAGES_MAX as u64 {
+    for id in first..first + PAGES_MAX as u64 {
         let mut req = json!({"jsonrpc": "2.0", "id": id, "method": "tools/list"});
         if let Some(c) = &cursor {
             req["params"] = json!({"cursor": c});
@@ -250,8 +257,11 @@ fn list(send: &mut Transport) -> Result<Vec<Value>, Why> {
     Ok(tools)
 }
 
-fn call_on(send: &mut Transport, body: &[u8]) -> Result<CallResult, Why> {
-    handshake(send)?;
+fn call_on(send: &mut Transport, server: &str, tool: &Tool, body: &[u8]) -> Result<CallResult, Why> {
+    let offered = list(send, CALL_ID + 1)?;
+    if !check_tools(server, offered).tools.contains(tool) {
+        return Err(Why::Changed);
+    }
     let result = answer(send(body)?, CALL_ID)?;
     let mut text = String::new();
     for item in result.get("content").and_then(Value::as_array).into_iter().flatten() {
@@ -494,5 +504,7 @@ impl<'a> Http<'a> {
     }
 }
 
+#[cfg(test)]
+pub(crate) mod fake;
 #[cfg(test)]
 mod tests;
