@@ -164,10 +164,11 @@ in the Members window:
 
 `/role @name none` removes the role. A large task starts in plan mode:
 the member writes a plan, another member reviews it, and then you
-approve it in My Messages. The member changes files only after your
-approval. A `design` post goes to the advisor first, and the advisor
-answers it. collab does not require one. A project can ask for one in
-its own instructions (`AGENTS.md`); collab's own project asks for one
+approve it in My Messages or send `@name re://123 approved` for plan
+123. A pending approval stays available after a chat reply or restart.
+The member changes files only after your approval. The advisor answers
+`design` posts. Collab does not require one. A project can ask for one
+in its own instructions (`AGENTS.md`); collab's own project asks for one
 before a member changes a wire format, stored data or a prompt.
 
 `/keep 12` keeps message 12 as a standing decision. Each member reads it
@@ -251,9 +252,12 @@ prefix. A move between providers starts a new conversation.
 for each member. Each provider's section shows only the current sign-in:
 on a plan, the plan and its limits; on an API key, the dollars spent.
 For Antigravity, it shows how much of each weekly quota is used and when
-it resets, if reported. Its recorded token total includes only turns
-marked as Antigravity, not older turns with no provider or turns on
-another provider. Spend does not estimate dollars for Antigravity.
+it resets, if reported. The stream warns when a quota group goes above
+80% and again when it runs out. Open an Antigravity member's row to see
+its input, cached, and output tokens across recorded Antigravity turns.
+The total excludes older turns with no provider and turns on another
+provider. Spend does not estimate dollars for Antigravity. The context
+chart shows members from all providers on one axis.
 [docs/openai-usage.md](docs/openai-usage.md) explains the OpenAI request data.
 
 ## Member tools
