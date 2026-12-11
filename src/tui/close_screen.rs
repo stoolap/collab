@@ -325,6 +325,7 @@ mod tests {
             let lit = Dissolve::frame(next).0;
             assert_eq!((mask ^ lit).count_ones(), 1);
             assert_ne!(logo_mask(mask, true), logo_mask(lit, true), "a dot must show in the compact mark");
+            assert_ne!(logo_mask(mask, false), logo_mask(lit, false), "a dot must show in the full mark");
             (at, gap, mask) = (next, next - at, lit);
         }
         assert_eq!(at, Dissolve::TOTAL);

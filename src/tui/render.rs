@@ -273,7 +273,7 @@ pub(super) const LOGO_BLUE: Color = Color::Rgb(0x00, 0xb4, 0xff);
 /// collab's mark, the bloom of logo.svg: each of its
 /// dots a filled disc as big as the svg draws it, in half blocks, so the
 /// spiral reads as one shape; in blues paler at the centre, only the first
-/// `shown` from the centre out, so it blooms. 25 columns by 13 rows.
+/// `shown` from the centre out, so it blooms. 22 columns by 12 rows.
 pub(super) fn logo(shown: usize) -> Vec<Line<'static>> {
     logo_where(false, |dots, x, y| dots.iter().take(shown).position(|&d| in_dot(d, x, y)))
 }
@@ -297,7 +297,7 @@ fn logo_where(compact: bool, dot_at: impl Fn(&[(f64, f64, f64)], f64, f64) -> Op
         })
         .collect();
     // A cell is two pixels high, so the dot reads as a circle.
-    let px_per_cell = if compact { 3.4 } else { 2.5 };
+    let px_per_cell = if compact { 3.4 } else { 2.8 };
     let left = dots.iter().map(|d| d.0 - d.2).fold(f64::MAX, f64::min);
     let top = dots.iter().map(|d| d.1 - d.2).fold(f64::MAX, f64::min);
     let w = ((dots.iter().map(|d| d.0 + d.2).fold(0.0, f64::max) - left) / px_per_cell).ceil() as usize;
