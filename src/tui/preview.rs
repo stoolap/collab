@@ -262,7 +262,7 @@ pub(super) fn staged(scene: &str) -> io::Result<App> {
                     tool: "mcp__docs__search".into(),
                     input: serde_json::json!({ "query": "retry policy", "limit": 3 }),
                     server: "docs".into(),
-                    address: "https://docs.example.invalid:8443/mcp/v1".into(),
+                    address: "https://docs.example.invalid/mcp/v1".into(),
                     name: "search".into(),
                 },
             );

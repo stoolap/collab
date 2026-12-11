@@ -113,7 +113,15 @@ impl App {
             };
             let mut ask = tool_card(&e.who, &e.text, "ask", 0, true);
             if let Some(body) = e.detail.strip_prefix(&format!("{}\n\n", e.text)) {
-                ask = ask.child(ui::md(body.to_owned()).key("body"));
+                if e.ask.as_ref().is_some_and(|a| a.mcp) {
+                    let mut literal = ui::col().key("body");
+                    for (n, row) in body.lines().enumerate() {
+                        literal = literal.child(ui::text(row.to_owned()).key(format!("line{n}")));
+                    }
+                    ask = ask.child(literal);
+                } else {
+                    ask = ask.child(ui::md(body.to_owned()).key("body"));
+                }
             }
             if e.ask.as_ref().is_some_and(|a| a.group_commands) {
                 ask = ask

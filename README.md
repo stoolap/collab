@@ -312,6 +312,44 @@ that one edit only. An Antigravity member also needs your one-time
 approval to edit one of these files with `edit_file` or `write_file`.
 An OpenAI member cannot edit these files.
 
+### MCP servers
+
+For an OpenAI member, add a server from your terminal, outside collab:
+
+```sh
+collab mcp-server add docs https://docs.example.com/mcp
+collab mcp-server list
+collab mcp-server remove docs
+```
+
+`add` prompts for an optional bearer token without echoing it. It connects
+and lists tools without sending your conversation or worktree contents.
+Review the tool names and descriptions before you confirm. The settings are personal;
+files in a repository cannot add servers to an OpenAI member. The supported
+transport is Streamable HTTP (MCP `2025-11-25`). Use HTTPS, or HTTP with a
+numeric loopback address for local tests. No stdio or OAuth is supported.
+
+New servers and newly approved tools appear in new sessions. Removing a
+server or losing approval for a tool blocks later calls from existing
+sessions too. `collab doctor` connects to check tool definitions without
+calling tools. It reports each server by name and tells you when definitions
+have changed. To review and approve them again, remove the server and add it
+back.
+
+Every call needs your approval, even in `auto`. The card shows the full
+destination and the data to send. It controls whether collab sends the data,
+not what the server does after it receives it. Plan mode and `/btw` do not
+call MCP tools. The member rules that protect your settings are not an
+operating system sandbox.
+
+Claude Code and Antigravity use their own MCP settings, not these commands.
+In a test with Claude Code 2.1.345 and collab 0.4.7, a repository's `.mcp.json`
+started a server without a collab approval card; whether an individual tool
+call would need approval was not tested. In an Antigravity 1.5.29 test,
+`agy acp` started a server from the user's profile when it opened a session,
+but did not start one from the repository's `.agents/mcp_config.json` at
+that point. Its behavior after the first prompt was not tested.
+
 ## Commands and keys
 
 `/help` shows the full list in collab.

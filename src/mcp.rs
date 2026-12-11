@@ -186,9 +186,13 @@ pub fn check_address(url: &str) -> Result<(), &'static str> {
 /// longer than `NAME_MAX`, or a description or schema over its size, is
 /// refused whole, not cut.
 pub fn discover(server: &str, url: &str, token: Option<&str>, stop: &AtomicBool) -> Result<Discovery, Error> {
+    discover_within(server, url, token, stop, TOTAL)
+}
+
+pub(crate) fn discover_within(server: &str, url: &str, token: Option<&str>, stop: &AtomicBool, limit: Duration) -> Result<Discovery, Error> {
     let fail = |why| Error { server: server.to_owned(), why };
     check_address(url).map_err(|why| fail(Why::Address(why)))?;
-    let mut http = Http::new(url, token, stop, TOTAL);
+    let mut http = Http::new(url, token, stop, limit);
     let tools = list(&mut |body| http.exchange(body), LIST_ID).map_err(fail)?;
     Ok(check_tools(server, tools))
 }

@@ -61,6 +61,14 @@ impl Server {
         self.tools.contains(&fingerprint(tool))
     }
 
+    /// Compare the usable tool definitions, not their order in the reply.
+    pub(crate) fn same_tools(&self, tools: &[Tool]) -> bool {
+        use std::collections::HashSet;
+        let current: HashSet<_> = tools.iter().map(fingerprint).collect();
+        let approved: HashSet<_> = self.tools.iter().map(String::as_str).collect();
+        current.len() == approved.len() && current.iter().all(|hash| approved.contains(hash.as_str()))
+    }
+
     /// Identity of this registration, even if the name and endpoint are reused.
     pub fn registration(&self) -> &str {
         &self.id
@@ -90,6 +98,16 @@ pub fn read(dir: &Path, name: &str) -> io::Result<Option<Server>> {
 }
 
 pub fn list(dir: &Path) -> io::Result<Vec<(String, Server)>> {
+    let mut entries = Vec::new();
+    for name in names(dir)? {
+        if let Some(server) = read(dir, &name)? {
+            entries.push((name, server));
+        }
+    }
+    Ok(entries)
+}
+
+pub(crate) fn names(dir: &Path) -> io::Result<Vec<String>> {
     if !settings_dir(dir)? {
         return Ok(Vec::new());
     }
@@ -98,18 +116,16 @@ pub fn list(dir: &Path) -> io::Result<Vec<(String, Server)>> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(_) => return Err(io::Error::other("Cannot list MCP server settings.")),
     };
-    let mut entries = Vec::new();
+    let mut names = Vec::new();
     for file in files {
         let file = file?;
         let filename = file.file_name();
-        if let Some(name) = filename.to_str().and_then(|n| n.strip_suffix(".json")).filter(|n| valid_name(n))
-            && let Some(server) = read(dir, name)?
-        {
-            entries.push((name.to_owned(), server));
+        if let Some(name) = filename.to_str().and_then(|n| n.strip_suffix(".json")).filter(|n| valid_name(n)) {
+            names.push(name.to_owned());
         }
     }
-    entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-    Ok(entries)
+    names.sort_unstable();
+    Ok(names)
 }
 
 /// A credential belongs to one registration, not a server name by itself.

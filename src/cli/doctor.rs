@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 use super::update;
 use crate::harness::{antigravity, provider};
 use crate::platform::paths::Paths;
+use crate::{mcp, mcp_config};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Mark {
@@ -60,6 +61,7 @@ pub fn run(dir: &Path) -> std::io::Result<bool> {
     let openai = [chatgpt(crate::harness::sign_in::Provider::Codex.ready()), openai_key(crate::harness::openai::api_key::configured())];
     let agy = std::env::var_os("PATH").and_then(|path| agy_on_path(&path));
     let mut lines = provider_checks(claude, openai, agy_checks(agy.as_deref(), Duration::from_secs(5)));
+    lines.extend(mcp_checks(mcp_config::directory().as_deref(), &AtomicBool::new(false), Duration::from_secs(5)));
     lines.extend(git(output("git", &["--version"], None), output("git", &["rev-parse", "--verify", "HEAD"], Some(root)).is_some_and(|o| o.0), root));
     lines.extend(gh(output("gh", &["--version"], None), output("gh", &["auth", "status"], None).is_some_and(|o| o.0)));
     lines.push(version(update::latest(), update::automatic()));
@@ -78,6 +80,33 @@ pub fn run(dir: &Path) -> std::io::Result<bool> {
 
 fn passed(lines: &[Line]) -> bool {
     lines.iter().all(|l| l.mark != Mark::Bad)
+}
+
+fn mcp_checks(dir: Result<&Path, &io::Error>, stop: &AtomicBool, limit: Duration) -> Vec<Line> {
+    let Ok(dir) = dir else {
+        return vec![line(Mark::Warn, "MCP: cannot find personal settings", "")];
+    };
+    let Ok(names) = mcp_config::names(dir) else {
+        return vec![line(Mark::Warn, "MCP: cannot list personal settings", "")];
+    };
+    names
+        .iter()
+        .map(|name| {
+            let status = match mcp_config::read(dir, name) {
+                Err(_) => "cannot read settings",
+                Ok(None) => "removed",
+                Ok(Some(server)) => match mcp_config::token(dir, name, &server) {
+                    Err(_) => "cannot read credential",
+                    Ok(token) => match mcp::discover_within(name, &server.address, token.as_deref(), stop, limit) {
+                        Ok(list) if server.same_tools(&list.tools) => return line(Mark::Ok, format!("MCP {name}: tools unchanged"), ""),
+                        Ok(_) => "tools changed; reapproval required",
+                        Err(_) => "could not check tools",
+                    },
+                },
+            };
+            line(Mark::Warn, format!("MCP {name}: {status}"), "")
+        })
+        .collect()
 }
 
 fn provider_checks(mut claude: Vec<Line>, openai: [Line; 2], (agy, agy_ready): (Vec<Line>, bool)) -> Vec<Line> {
@@ -411,6 +440,45 @@ fn running(sock: &Path, answers: bool) -> Line {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn doctor_checks_mcp_definitions_without_calling_tools_or_printing_secrets() {
+        use crate::mcp::fake::{echo, recorded, serve};
+
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("mcp");
+        let token = "fake-secret-token-7Qx";
+        let (address, requests) = serve(recorded("call_json"));
+        mcp_config::save(&dir, "current", &address, Some(token), &[echo()]).unwrap();
+        let mut old = echo();
+        old.description.push_str(" (old)");
+        mcp_config::save(&dir, "outdated", &address, Some(token), &[old]).unwrap();
+        mcp_config::save(&dir, "added", &address, None, &[]).unwrap();
+        std::fs::write(dir.join("broken.json"), token).unwrap();
+        let (redirect, redirected_requests) =
+            serve(move |_| Some(format!("HTTP/1.1 307 X\r\nLocation: https://example.invalid/private/{token}\r\nContent-Length: 0\r\n\r\n").into_bytes()));
+        mcp_config::save(&dir, "redirect", &redirect, Some(token), &[echo()]).unwrap();
+
+        let lines = mcp_checks(Ok(&dir), &AtomicBool::new(false), Duration::from_secs(5));
+        assert!(passed(&lines));
+        assert_eq!(
+            lines.iter().map(shown).collect::<Vec<_>>(),
+            [
+                "! MCP added: tools changed; reapproval required",
+                "! MCP broken: cannot read settings",
+                "✓ MCP current: tools unchanged",
+                "! MCP outdated: tools changed; reapproval required",
+                "! MCP redirect: could not check tools",
+            ]
+        );
+        let seen = requests.lock().unwrap();
+        let methods: Vec<_> = seen.iter().map(|request| request.json()["method"].clone()).collect();
+        assert_eq!(methods, ["initialize", "notifications/initialized", "tools/list"].repeat(3));
+        let auth = format!("Bearer {token}");
+        assert!(seen[..3].iter().all(|request| request.header("Authorization").is_none()));
+        assert!(seen[3..].iter().all(|request| request.header("Authorization") == Some(auth.as_str())));
+        assert_eq!(redirected_requests.lock().unwrap().len(), 1);
+    }
 
     #[cfg(unix)]
     fn fake_cli(dir: &Path, name: &str, body: &str) -> PathBuf {

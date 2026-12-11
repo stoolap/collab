@@ -566,16 +566,24 @@ impl App {
                     }
                     // where the call goes, as pinned for it: not read again from the settings
                     AgentEvent::McpAsk { request_id, tool, input, server, address, name } => {
-                        let target = format!("MCP server {server} at {address}, its tool {name}");
+                        let endpoint = match harness::http::split(&address) {
+                            Ok((tls, authority, host, port, path)) => {
+                                let scheme = if tls { "https" } else { "http" };
+                                let host = if authority.starts_with('[') { format!("[{host}]") } else { host.to_owned() };
+                                format!("{scheme}://{host}:{port}{path}")
+                            }
+                            Err(_) => address,
+                        };
+                        let target = format!("Send to MCP server {server} at {}, tool {name}", endpoint.escape_debug());
                         (request_id, tool, input, Value::Null, false, Some(secrets::mask(&target)))
                     }
                     _ => unreachable!(),
                 };
-                let s = secrets::mask(&agents::summary(&tool, &input, &self.agents[i].dir));
-                // the card shows a detail that starts with its line: an MCP
-                // call's line has all its arguments, the target under it
+                let s = if target.is_some() { tool.clone() } else { secrets::mask(&agents::summary(&tool, &input, &self.agents[i].dir)) };
+                // Keep the destination before the arguments so it stays
+                // visible even when the terminal cuts a long card short.
                 let detail = if let Some(target) = &target {
-                    format!("{s}\n\n{target}")
+                    format!("{s}\n\n{target}\nArguments: {}", secrets::mask(&input.to_string()))
                 } else if tool == "mcp__collab__post" && input["body"].as_str().is_some() {
                     format!("{}\n\n{}", s, secrets::mask(input["body"].as_str().unwrap_or_default()))
                 } else if tool.starts_with("mcp__collab__") {
