@@ -190,6 +190,8 @@ pub(super) enum Msg {
     Setup(setup::Action),
     /// The choice for a directory with no git commit, before the group opens.
     NoCommit(super::nocommit::Action),
+    /// The repository trust choice, before the group opens.
+    Trust(super::trust::Action),
     SignIn(crate::harness::sign_in::Provider),
     SignInAction(super::signin::Action),
     /// tern submits text into the composer.

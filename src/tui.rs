@@ -72,6 +72,7 @@ mod startup;
 mod stream;
 mod term;
 mod testrun;
+mod trust;
 mod tsp;
 
 use context::*;
@@ -1113,6 +1114,9 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool) -> 
     if let Some(missing) = nocommit::needed(&paths)
         && !nocommit::ask(&paths, missing, tsp.as_mut())?
     {
+        return exit(tsp);
+    }
+    if !trust::ask(&paths, tsp.as_mut())? {
         return exit(tsp);
     }
     if let Some(model) = first_model.as_deref() {

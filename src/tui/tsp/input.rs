@@ -62,7 +62,7 @@ impl App {
         let had_reply = self.tern && self.reply_index().is_some();
         let mut focus_editor = false;
         match m {
-            Msg::Setup(_) | Msg::NoCommit(_) | Msg::ExitDecision(_) => {}
+            Msg::Setup(_) | Msg::NoCommit(_) | Msg::Trust(_) | Msg::ExitDecision(_) => {}
             Msg::Exit => self.ask_to_close(),
             Msg::SignIn(provider) => self.open_sign_in(provider),
             Msg::SignInAction(super::super::signin::Action::Cancel) => {
