@@ -140,13 +140,20 @@ fn kept_tools(kept: Option<String>) -> Box<RawValue> {
     kept.and_then(|t| RawValue::from_string(t).ok()).unwrap_or_else(|| tools(false, false))
 }
 
-/// The tools the model is given: its own (view_image if `images`), then
-/// collab's in `mcp::TOOLS`'s order, but `wait` (collab runs the member);
-/// then the service's web search if `web`. Made the same for a turn, a
-/// turn in plan mode and a side question, so the prompt cache serves all.
+/// `tools_with` no MCP tool: a session's tools before its first turn
+/// offers them.
 fn tools(images: bool, web: bool) -> Box<RawValue> {
+    tools_with(images, web, &[])
+}
+
+/// The tools the model is given: its own (view_image if `images`), then
+/// collab's in `mcp::TOOLS`'s order, but `wait` (collab runs the member),
+/// then `mcp`, the MCP tools' specs; then the service's web search if
+/// `web`. Made the same for a turn, a turn in plan mode and a side
+/// question, so the prompt cache serves all.
+fn tools_with(images: bool, web: bool, mcp: &[Value]) -> Box<RawValue> {
     let list: Value = serde_json::from_str(crate::runtime::mcp::TOOLS).unwrap_or_default();
-    let collab: Vec<Value> = list["tools"]
+    let mut collab: Vec<Value> = list["tools"]
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default()
@@ -154,7 +161,14 @@ fn tools(images: bool, web: bool) -> Box<RawValue> {
         .filter(|t| t["name"] != "wait")
         .map(|t| serde_json::json!({"type": "function", "name": t["name"], "description": t["description"], "strict": false, "parameters": t["inputSchema"]}))
         .collect();
+    collab.extend_from_slice(mcp);
     super::turn::specs(&collab, images, web)
+}
+
+/// The person's MCP server settings; none in a unit test, which never
+/// reads the person's own.
+fn mcp_dir() -> Option<PathBuf> {
+    if cfg!(test) { None } else { crate::mcp_config::directory().ok() }
 }
 
 /// An OpenAI member running: its thread, and what reaches it.
@@ -195,6 +209,12 @@ struct Own {
     specs: Box<RawValue>,
     /// Why view_image refuses in this run: the service refused an image.
     no_images: Option<String>,
+    /// turn::Member's `mcp`.
+    mcp: Option<PathBuf>,
+    /// A new session that has sent nothing: its first turn adds the MCP
+    /// tools the person approved to its tools, which then stay as they
+    /// are for the session.
+    mcp_due: bool,
     /// turn::Member's `web_ok`.
     web_ok: bool,
     /// What its fresh instructions are made of, besides its name and dir.
@@ -400,14 +420,14 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         (Some(s), Some(at)) => fork(&store, s, at, new_session)?,
         _ => resume(&store, &home, l.session, new_session)?,
     };
-    let (instructions, specs) = match store.prompt_of(&session).map_err(io::Error::other)? {
-        Some((kept, tools)) => (kept, kept_tools(tools)),
+    let (instructions, specs, mcp_due) = match store.prompt_of(&session).map_err(io::Error::other)? {
+        Some((kept, tools)) => (kept, kept_tools(tools), false),
         // a new session, or one from before they were kept
         None => {
             let web = super::turn::web_offer(&store, login.as_ref().ok().and_then(|l| l.sign_in()).as_deref(), &session);
             let (fresh, specs) = (instructions(l.name, l.place, l.dir, &l.paths.root, web), self::tools(true, web));
             store.prompt_set(&session, &fresh, Some(specs.get())).map_err(io::Error::other)?;
-            (fresh, specs)
+            (fresh, specs, items.is_empty())
         }
     };
     let (cmds, rx) = mpsc::channel();
@@ -430,6 +450,8 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         instructions,
         specs,
         no_images: None,
+        mcp: mcp_dir(),
+        mcp_due,
         web_ok: false,
         place: l.place.to_owned(),
         root: l.paths.root.clone(),
@@ -810,6 +832,37 @@ fn run(
     }
 }
 
+/// Adds the MCP tools the person approved to a new session's tools, kept
+/// with the session, and shows why each other is not offered. False if
+/// the turn ended: /stop came first (the next turn tries again), or the
+/// tools could not be kept.
+fn offer_mcp(own: &mut Own, items: &[Box<RawValue>], stop: &AtomicBool, emit: &mut dyn FnMut(AgentEvent)) -> bool {
+    let Some(dir) = own.mcp.as_deref() else {
+        own.mcp_due = false;
+        return true;
+    };
+    let offer = crate::mcp_tools::offer(dir, stop);
+    if stop.load(Ordering::Acquire) {
+        emit(AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
+        return false;
+    }
+    for note in &offer.notes {
+        emit(AgentEvent::Text(format!("[collab] {note}\n")));
+    }
+    if !offer.tools.is_empty() {
+        let mcp: Vec<Value> = offer.tools.iter().map(|(full, tool)| super::turn::mcp_spec(full, tool)).collect();
+        let specs = tools_with(true, super::turn::has_web(&own.specs), &mcp);
+        if let Err(e) = own.store.prompt_set(&own.session, &own.instructions, Some(specs.get())) {
+            emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: format!("collab cannot keep the MCP tools: {e}") });
+            return false;
+        }
+        own.estimate = estimated_context(&own.instructions, &specs, items);
+        own.specs = specs;
+    }
+    own.mcp_due = false;
+    true
+}
+
 /// Runs a turn on `text`, or a /compact with none; whether it ended with
 /// no error.
 #[allow(clippy::too_many_arguments)]
@@ -828,6 +881,9 @@ fn turn(
         emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: format!("collab cannot keep the conversation: {e}") });
         return false;
     }
+    if own.mcp_due && text.is_some() && items.is_empty() && !offer_mcp(own, items, stop, emit) {
+        return false;
+    }
     let mut m = Member {
         url: &own.url,
         login: &mut own.login,
@@ -840,9 +896,10 @@ fn turn(
         tools: &mut own.collab,
         instructions: &mut own.instructions,
         specs: &mut own.specs,
-        fresh: &|web| (instructions(&own.name, &own.place, &own.dir, &own.root, web), tools(true, web)),
+        fresh: &|web, mcp| (instructions(&own.name, &own.place, &own.dir, &own.root, web), tools_with(true, web, mcp)),
         web_ok: &mut own.web_ok,
         no_images: &mut own.no_images,
+        mcp: own.mcp.as_deref(),
         answers,
         stop,
         live: &own.live,

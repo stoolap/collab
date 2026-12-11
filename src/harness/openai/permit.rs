@@ -42,16 +42,27 @@ pub enum Decision {
 /// `view_image` with `{"path"}`, a file outside the worktrees and shots
 /// (a person's attachment), is a read: it opens in auto and plan, and
 /// Asks in the modes that ask.
+///
+/// An MCP tool (`mcp__<server>__<tool>`) is Deny in plan and Asks in
+/// every other mode.
 pub fn decide(data: &Path, name: &str, cwd: &Path, mode: &str, tool: &str, input: &Value) -> Decision {
     let refused = match tool {
         "shell" => crate::rules::refusal(data, Some(name), "Bash", input, cwd, true, false),
         "apply_patch" => crate::rules::refusal(data, Some(name), "apply_patch", &json!({"command": input["patch"]}), cwd, true, false),
         "move_lines" => crate::rules::refusal(data, Some(name), tool, input, cwd, true, false),
         "view_image" => crate::rules::refusal(data, Some(name), "Read", &json!({"file_path": input["path"]}), cwd, true, false),
+        tool if tool.starts_with("mcp__") => crate::rules::refusal(data, Some(name), tool, input, cwd, true, false),
         _ => return Decision::Deny(format!("no tool {tool}")),
     };
     if let Some(why) = refused {
         return Decision::Deny(format!("collab's rule: {why}"));
+    }
+    // its effect is outside the worktree, and no mode approves it ahead
+    if tool.starts_with("mcp__") {
+        return match mode {
+            "plan" => Decision::Deny("you are planning: an MCP tool runs only after your plan is approved".into()),
+            _ => Decision::Ask,
+        };
     }
     if tool == "view_image" {
         return if matches!(mode, "default" | "acceptEdits") { Decision::Ask } else { Decision::Allow };

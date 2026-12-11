@@ -49,9 +49,9 @@ pub use compact::compact_at;
 use compact::unseen;
 use request::{ApiRetry, keep_on, send_on};
 pub use request::{Tried, keep};
-pub use tools::{UNKEPT, specs, unknown, web_offer};
-pub(super) use tools::{WEB, WEB_AT};
-use tools::{attachment_hint, error, has_web, web_call};
+pub use tools::{UNKEPT, mcp_spec, mcp_specs, specs, unknown, web_offer};
+pub(super) use tools::{WEB, WEB_AT, has_web};
+use tools::{attachment_hint, error, mcp_refused, web_call};
 
 /// The id an Ask carries for a plan from plan mode: no call waits on it,
 /// so its answer goes to the model as the user's next words.
@@ -75,6 +75,10 @@ pub struct Answered {
     pub refused: Option<String>,
 }
 
+/// Member::fresh: the instructions and tools from the web search's offer
+/// and the MCP tools' specs.
+pub type Fresh<'a> = dyn Fn(bool, &[Value]) -> (String, Box<RawValue>) + 'a;
+
 /// An OpenAI member as its turns run: where it calls and works, what keeps
 /// its calls, and how /stop and the person's answers reach it.
 pub struct Member<'a> {
@@ -96,14 +100,18 @@ pub struct Member<'a> {
     /// Makes the instructions and tools as they are now (its name,
     /// AGENTS.md, a new tool): a compaction, which sends a new prefix
     /// anyway, moves the session to them.
-    /// With the web search if the bool says so.
-    pub fresh: &'a dyn Fn(bool) -> (String, Box<RawValue>),
+    /// With the web search if the bool says so, and the MCP tools'
+    /// specs the session offers (they change only in a new session).
+    pub fresh: &'a Fresh<'a>,
     /// This run knows the service took the web search: no need to say so
     /// to the store again.
     pub web_ok: &'a mut bool,
     /// The service refused an image in this session: view_image refuses
     /// with this reason after it.
     pub no_images: &'a mut Option<String>,
+    /// The person's MCP server settings (mcp_config::directory): none,
+    /// no MCP tool is called.
+    pub mcp: Option<&'a Path>,
     pub answers: &'a Receiver<Answered>,
     pub stop: &'a AtomicBool,
     /// Its mode as collab sets it now, over the settings' mode: each call
@@ -631,6 +639,20 @@ impl Member<'_> {
                 }
                 let said = self.web_refused(&why);
                 return self.end(format!("web_search refused: {why}. {said}"), &items[kept..], emit);
+            }
+            // the service refused an MCP tool's spec: it would refuse each
+            // request of the session, which goes on without MCP tools
+            if let Err(Error::Status(400, why)) = &got
+                && let Some(tool) = mcp_refused(why, self.specs)
+            {
+                let why = format!("HTTP 400: {why}");
+                if let Some((before, _)) = tried.take() {
+                    let round = items.split_off(before.len());
+                    *items = before;
+                    items.extend(round);
+                }
+                let said = self.mcp_drop();
+                return self.end(format!("The model's service refused MCP tool {tool}: {why}. {said}"), &items[kept..], emit);
             }
             // the request sent once more without the new images: through,
             // it was they; it is kept so, and view_image refuses for the

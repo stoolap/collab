@@ -45,38 +45,7 @@ fn member_on_session(
 ) -> (OpenAi, Receiver<(usize, AgentEvent)>, tempfile::TempDir, Sender<()>) {
     let dir = tempfile::tempdir().unwrap();
     let (tx, events) = mpsc::channel();
-    let store = Session::new(db).unwrap();
-    let mut items = Vec::new();
-    store.items_of(session, &mut items).unwrap();
-    let (instructions, specs) = store.prompt_of(session).unwrap().map_or_else(|| (BASE.into(), tools(true, false)), |(text, specs)| (text, kept_tools(specs)));
-    // as start() has it
-    let estimate = estimated_context(&instructions, &specs, &items);
-    let own = Own {
-        name: "ann".into(),
-        dir: dir.path().into(),
-        // apart from its dir, where a write runs
-        data: dir.path().join("data"),
-        url: url.into(),
-        session: session.into(),
-        history_route: store.request_route(session).unwrap().unwrap_or_default(),
-        instructions,
-        specs,
-        no_images: None,
-        web_ok: false,
-        place: String::new(),
-        root: dir.path().into(),
-        model: model.map(str::to_owned),
-        effort: None,
-        mode: "auto".into(),
-        live: Arc::new(Live::default()),
-        login: SignIn { ix: 0, events: tx.clone(), reply: Reply::NotAsked, starting: false, login: Ok(login), managed: None },
-        store,
-        context: 0,
-        estimate,
-        auto: true,
-        unkept: false,
-        collab: Collab(None),
-    };
+    let (own, items) = own_of(url, model, db, login, session, dir.path(), &tx);
     let live = own.live.clone();
     let (cmds, rx) = mpsc::channel();
     let (answers, answered) = mpsc::channel();
@@ -92,6 +61,54 @@ fn member_on_session(
         let _ = tx.send((0, AgentEvent::Exited));
     });
     (OpenAi { cmds: Some(cmds), answers, stop, hint, cut, live, sent: 0, thread: Some(thread) }, events, dir, go)
+}
+
+/// What member "ann"'s thread works with in `dir`, on `session` of
+/// `db`, and its kept items, as start() makes them.
+fn own_of(
+    url: &str,
+    model: Option<&str>,
+    db: stoolap::Database,
+    login: Box<dyn Login>,
+    session: &str,
+    dir: &Path,
+    tx: &Sender<(usize, AgentEvent)>,
+) -> (Own, Vec<Box<RawValue>>) {
+    let store = Session::new(db).unwrap();
+    let mut items = Vec::new();
+    store.items_of(session, &mut items).unwrap();
+    let (instructions, specs) = store.prompt_of(session).unwrap().map_or_else(|| (BASE.into(), tools(true, false)), |(text, specs)| (text, kept_tools(specs)));
+    // as start() has it
+    let estimate = estimated_context(&instructions, &specs, &items);
+    let own = Own {
+        name: "ann".into(),
+        dir: dir.into(),
+        // apart from its dir, where a write runs
+        data: dir.join("data"),
+        url: url.into(),
+        session: session.into(),
+        history_route: store.request_route(session).unwrap().unwrap_or_default(),
+        instructions,
+        specs,
+        no_images: None,
+        mcp: None,
+        mcp_due: false,
+        web_ok: false,
+        place: String::new(),
+        root: dir.into(),
+        model: model.map(str::to_owned),
+        effort: None,
+        mode: "auto".into(),
+        live: Arc::new(Live::default()),
+        login: SignIn { ix: 0, events: tx.clone(), reply: Reply::NotAsked, starting: false, login: Ok(login), managed: None },
+        store,
+        context: 0,
+        estimate,
+        auto: true,
+        unkept: false,
+        collab: Collab(None),
+    };
+    (own, items)
 }
 
 /// In the child process it starts, true; else runs `test` there alone and
@@ -1573,4 +1590,39 @@ fn kill_ends_the_thread_and_says_so() {
     assert!(start.elapsed() < Duration::from_secs(2));
     assert!(matches!(events.recv_timeout(Duration::from_secs(1)).unwrap().1, AgentEvent::Exited));
     assert!(n.send("hi", &NO_MODEL).is_err());
+}
+
+/// A new session's first turn adds the approved MCP tools to its tools,
+/// kept with the session. With no server the tools stay the same bytes
+/// and nothing is kept anew; /stop during discovery ends the turn, and
+/// the next turn tries again.
+#[test]
+fn a_new_session_s_first_turn_offers_the_approved_mcp_tools() {
+    use crate::mcp::fake::{echo, recorded, serve};
+    let db = stoolap::Database::open_in_memory().unwrap();
+    crate::store::init_schema(&db).unwrap();
+    let (tx, _rx) = mpsc::channel();
+    let work = tempfile::tempdir().unwrap();
+    let settings = work.path().join("mcp");
+    let (mut own, items) = own_of("http://127.0.0.1:1/v1/responses", None, db, Box::new(auth::Token("sk-test".into())), "s1", work.path(), &tx);
+    (own.mcp, own.mcp_due) = (Some(settings.clone()), true);
+    let before = own.specs.get().to_owned();
+    let mut events = Vec::new();
+    assert!(offer_mcp(&mut own, &items, &AtomicBool::new(false), &mut |e| events.push(e)));
+    assert_eq!((own.specs.get(), own.mcp_due, events.len()), (before.as_str(), false, 0));
+    assert_eq!(own.store.prompt_of("s1").unwrap(), None);
+
+    let (url, log) = serve(recorded("call_json"));
+    crate::mcp_config::save(&settings, "fixture", &url, None, &[echo()]).unwrap();
+    own.mcp_due = true;
+    assert!(!offer_mcp(&mut own, &items, &AtomicBool::new(true), &mut |e| events.push(e)));
+    assert!(matches!(events[..], [AgentEvent::TurnEnd { is_error: false, .. }]));
+    assert!(own.mcp_due && log.lock().unwrap().is_empty());
+    assert_eq!(own.specs.get(), before);
+
+    assert!(offer_mcp(&mut own, &items, &AtomicBool::new(false), &mut |_| {}));
+    let mcp = super::super::turn::mcp_specs(&own.specs);
+    assert_eq!(mcp, [super::super::turn::mcp_spec("mcp__fixture__fixture_echo", &echo())]);
+    assert_eq!(own.specs.get(), tools_with(true, false, &mcp).get());
+    assert_eq!(own.store.prompt_of("s1").unwrap().unwrap().1.as_deref(), Some(own.specs.get()));
 }

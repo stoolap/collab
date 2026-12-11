@@ -395,7 +395,7 @@ impl Member<'_> {
         // instructions and tools as they are now, kept with the items or
         // neither
         let web = web_offer(self.store, self.login.sign_in().as_deref(), &self.session);
-        let fresh = Some((self.fresh)(web)).filter(|(i, t)| i != self.instructions || t.get() != self.specs.get());
+        let fresh = Some((self.fresh)(web, &mcp_specs(self.specs))).filter(|(i, t)| i != self.instructions || t.get() != self.specs.get());
         if let Some(user) = next {
             new.push(user.to_owned());
         }
@@ -429,6 +429,19 @@ impl Member<'_> {
         match self.web_drop() {
             Ok(()) => "This session goes on without it.".to_owned(),
             Err(e) => e,
+        }
+    }
+
+    /// Takes the MCP tools out of the session's tools, and keeps it so;
+    /// what the person reads of it.
+    pub(super) fn mcp_drop(&mut self) -> String {
+        let (i, t) = (self.fresh)(has_web(self.specs), &[]);
+        match self.store.prompt_set(&self.session, &i, Some(t.get())) {
+            Ok(()) => {
+                (*self.instructions, *self.specs) = (i, t);
+                "This session goes on without MCP tools.".to_owned()
+            }
+            Err(e) => format!("collab cannot keep the tools without MCP tools: {e}"),
         }
     }
 
