@@ -3450,7 +3450,7 @@ fn the_first_screen_is_a_welcome_until_something_is_said() {
     app.update_notice("news", "Updated to collab 9.9.9 (was 0.1.5)".into(), "- A new logo".into());
     let main = app.view().regions()[0].unwrap().to_json().to_string();
     assert!(main.contains(r#""role":"collab.welcome""#) && main.contains("Updated to collab 9.9.9") && !main.contains("collab for /r"), "{main}");
-    assert!(main.contains(r#""role":"collab.text.column""#) && main.contains("A new logo"), "{main}");
+    assert!(main.contains(r#""role":"collab.news""#) && main.contains("A new logo"), "{main}");
     // collab's own answer is said, not hidden behind it
     app.submit("/uses");
     let main = app.view().regions()[0].unwrap().to_json().to_string();

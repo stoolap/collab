@@ -645,12 +645,13 @@ impl App {
             layer.push(group.window.tern(&self.sign_in_waiting(), Msg::SignInAction));
         }
         if fresh {
-            // a release's notes stay, under it
+            // a release's notes stay, under it, centred with it as one block
             let mut news = (0..self.entries.len()).filter(|&i| super::super::is_update(&self.entries[i])).map(|i| self.node(i, false, false)).peekable();
-            main = vec![self.welcome()];
+            let mut welcome = self.welcome();
             if news.peek().is_some() {
-                main.push(ui::col().key("news").child(ui::col().key("column").role("collab.text.column").children(news)).into());
+                welcome = welcome.child(ui::col().key("news").role("collab.news").children(news));
             }
+            main = vec![welcome.into()];
         }
         let view = View::new().main(ui::col().children(main)).dock(dock);
         if layer.is_empty() { view } else { view.layer(ui::col().children(layer)) }
@@ -685,12 +686,11 @@ impl App {
 
     /// The first screen, collab's own: its logo, the
     /// bloom, the name and version, the members, a tip.
-    fn welcome(&self) -> Node<Msg> {
+    fn welcome(&self) -> ui::Col<Msg> {
         let names: Vec<String> = self.agents.iter().filter(|a| !a.removed).map(|a| format!("@{}", a.name)).collect();
         brand(ui::col().key("welcome").role("collab.welcome"), self.logo.as_ref())
             .child(ui::text(names.join("  ")).key("members").role("collab.members"))
             .child(ui::text(format!("{} · /help", self.wakes())).key("tip").role("collab.tip"))
-            .into()
     }
 
     /// The composer's bar, as omp's: where the group works at the left

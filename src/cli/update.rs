@@ -248,14 +248,17 @@ pub fn news(last: &str, notes: impl FnOnce(Version) -> Option<String>) -> Option
     Some((head, notes(now).map_or(link.clone(), |n| format!("{}\n\n{link}", short(&n)))))
 }
 
-/// The part of a release's notes the start shows: its Highlights, written
-/// by hand for it; else its first 5 changes, each by its name, the
-/// subject before its first ": ", and how many more the release page has.
+/// The part of a release's notes the start shows: its first 5 Highlights,
+/// written by hand for it, each by its name and first sentence; else its
+/// first 5 changes, each by its name, the subject before its first ": ";
+/// and how many more the release page has.
 fn short(notes: &str) -> String {
-    if let Some((_, rest)) = notes.split_once("## Highlights") {
-        return rest.split("\n## ").next().unwrap_or(rest).trim().to_owned();
-    }
-    let changes: Vec<&str> = notes.lines().filter(|l| l.starts_with("- ")).map(|l| l.split_once(": ").map_or(l, |(name, _)| name)).collect();
+    let changes: Vec<&str> = match notes.split_once("## Highlights") {
+        Some((_, rest)) => {
+            rest.split("\n## ").next().unwrap_or(rest).lines().filter(|l| l.starts_with("- ")).map(|l| l.find(". ").map_or(l, |end| &l[..=end])).collect()
+        }
+        None => notes.lines().filter(|l| l.starts_with("- ")).map(|l| l.split_once(": ").map_or(l, |(name, _)| name)).collect(),
+    };
     if changes.is_empty() {
         return notes.to_owned();
     }
@@ -333,6 +336,12 @@ mod tests {
         // written Highlights: only they, not all the changes under them
         let notes = format!("## Highlights\n\n- Context picker\n- Usage limit card\n\n## All changes\n\n{list}");
         assert_eq!(news("0.0.1", |_| Some(notes)).unwrap().1, format!("- Context picker\n- Usage limit card\n\n{link}"));
+        // a Highlight by its name and first sentence, the first 5 of them
+        let notes = "## Highlights\n\n- **Spend**: click a name to show its lines. Click again to deselect.\n- **Shutdown**: shorter lines.\n- 3\n- 4\n- 5\n- 6\n\n## All changes\n\n- Filter Spend";
+        assert_eq!(
+            news("0.0.1", |_| Some(notes.into())).unwrap().1,
+            format!("- **Spend**: click a name to show its lines.\n- **Shutdown**: shorter lines.\n- 3\n- 4\n- 5\n\n… 1 more\n\n{link}")
+        );
         // offline: the link alone
         assert_eq!(news("0.0.1", |_| None).map(|n| n.1), Some(link));
         // the same version, a newer one or nothing known: nothing
