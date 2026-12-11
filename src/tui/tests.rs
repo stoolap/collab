@@ -8588,10 +8588,11 @@ fn a_limit_s_reset_names_its_day_unless_it_is_today_and_none_once_passed() {
     let at = |d: u32, h: u32, m: u32| zone.with_ymd_and_hms(2026, 12, d, h, m, 0).unwrap();
     let now = at(11, 19, 44);
     let says = |d, h, m| resets_at(at(d, h, m).timestamp(), now).map(|w| w.to_string());
-    assert_eq!(says(11, 23, 59).as_deref(), Some("at 23:59"));
-    // past midnight is the next day, though under 24 hours away
-    assert_eq!(says(12, 0, 0).as_deref(), Some("Sat 00:00"));
+    // at 19:44, a reset tomorrow at 18:00 is under 24 hours away but not today
     assert_eq!(says(12, 18, 0).as_deref(), Some("Sat 18:00"));
+    assert_eq!(says(11, 23, 59).as_deref(), Some("at 23:59"));
+    // past midnight is the next day
+    assert_eq!(says(12, 0, 0).as_deref(), Some("Sat 00:00"));
     assert_eq!(says(12, 19, 44).as_deref(), Some("Sat 19:44"));
     assert_eq!(says(17, 23, 0).as_deref(), Some("Thu 23:00"));
     assert_eq!(says(18, 19, 44).as_deref(), Some("Dec 18 19:44"));
