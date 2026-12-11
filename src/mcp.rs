@@ -22,8 +22,7 @@
 //! status and, cleaned and cut, a JSON-RPC error's message.
 
 use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -49,8 +48,6 @@ const EVENTS_MAX: usize = 1000;
 const IDLE: Duration = Duration::from_secs(60);
 /// The longest a `discover` or a `call` may take in all.
 const TOTAL: Duration = Duration::from_secs(300);
-/// How often /stop and `TOTAL` are looked at.
-const WATCH: Duration = Duration::from_millis(50);
 /// The first `tools/list` request's id, after `initialize`'s 1.
 const LIST_ID: u64 = 2;
 /// A call's id, as the recorded exchanges have it.
@@ -147,6 +144,7 @@ impl From<http::Error> for Why {
         match e {
             http::Error::Stopped => Why::Stopped,
             http::Error::Idle => Why::Idle,
+            http::Error::Late => Why::TooLong,
             http::Error::Io(e) => Why::Io(e.kind()),
             http::Error::Bad(why) => Why::Protocol(why),
             // `send` gives none of the rest
@@ -183,11 +181,9 @@ pub fn check_address(url: &str) -> Result<(), &'static str> {
 pub fn discover(server: &str, url: &str, token: Option<&str>, stop: &AtomicBool) -> Result<Discovery, Error> {
     let fail = |why| Error { server: server.to_owned(), why };
     check_address(url).map_err(|why| fail(Why::Address(why)))?;
-    let tools = within(stop, TOTAL, |stop| {
-        let mut http = Http::new(url, token, stop);
-        list(&mut |body| http.exchange(body))
-    });
-    Ok(check_tools(server, tools.map_err(fail)?))
+    let mut http = Http::new(url, token, stop, TOTAL);
+    let tools = list(&mut |body| http.exchange(body)).map_err(fail)?;
+    Ok(check_tools(server, tools))
 }
 
 /// The request body of a call of `tool` with `args`: made once, before
@@ -206,39 +202,8 @@ pub fn call(server: &str, url: &str, token: Option<&str>, body: &[u8], stop: &At
 fn call_within(server: &str, url: &str, token: Option<&str>, body: &[u8], stop: &AtomicBool, total: Duration) -> Result<CallResult, Error> {
     let fail = |why| Error { server: server.to_owned(), why };
     check_address(url).map_err(|why| fail(Why::Address(why)))?;
-    within(stop, total, |stop| {
-        let mut http = Http::new(url, token, stop);
-        call_on(&mut |b| http.exchange(b), body)
-    })
-    .map_err(fail)
-}
-
-/// Runs `f` with a stop flag that /stop sets, or the end of `total`: the
-/// transport's every wait and read sees it, data coming or not.
-fn within<T>(stop: &AtomicBool, total: Duration, f: impl FnOnce(&AtomicBool) -> Result<T, Why>) -> Result<T, Why> {
-    let ends = AtomicBool::new(stop.load(Ordering::Relaxed));
-    let over = AtomicBool::new(false);
-    let deadline = Instant::now() + total;
-    let (done, wait) = mpsc::channel::<()>();
-    std::thread::scope(|s| {
-        let (ends, over) = (&ends, &over);
-        s.spawn(move || {
-            while let Err(RecvTimeoutError::Timeout) = wait.recv_timeout(WATCH) {
-                if Instant::now() >= deadline {
-                    over.store(true, Ordering::Relaxed);
-                    ends.store(true, Ordering::Relaxed);
-                } else if stop.load(Ordering::Relaxed) {
-                    ends.store(true, Ordering::Relaxed);
-                }
-            }
-        });
-        let got = f(ends);
-        drop(done);
-        match got {
-            Err(Why::Stopped) if over.load(Ordering::Relaxed) => Err(Why::TooLong),
-            got => got,
-        }
-    })
+    let mut http = Http::new(url, token, stop, total);
+    call_on(&mut |b| http.exchange(b), body).map_err(fail)
 }
 
 /// A transport: sends a JSON-RPC message, and gives back the answer to
@@ -399,12 +364,19 @@ struct Http<'a> {
     session: Option<String>,
     /// Whether `initialize` was answered: later requests name the version.
     ready: bool,
+    /// /stop itself: every connect, write and read looks at it.
     stop: &'a AtomicBool,
+    /// When the whole `discover` or `call` ends as too long.
+    until: Instant,
 }
 
 impl<'a> Http<'a> {
-    fn new(url: &'a str, token: Option<&str>, stop: &'a AtomicBool) -> Self {
-        Self { url, auth: token.map(|t| format!("Bearer {t}")), session: None, ready: false, stop }
+    fn new(url: &'a str, token: Option<&str>, stop: &'a AtomicBool, total: Duration) -> Self {
+        Self { url, auth: token.map(|t| format!("Bearer {t}")), session: None, ready: false, stop, until: Instant::now() + total }
+    }
+
+    fn post(&self, body: &[u8], keep: &[&'static str]) -> Result<http::Response<'a>, http::Error> {
+        http::post_until(self.url, &self.headers(), body, keep, self.stop, IDLE, self.until)
     }
 
     /// Whether `s` has the token in it: a server that sends it back has
@@ -439,7 +411,7 @@ impl<'a> Http<'a> {
     /// Sends `body` and reads the answer to it: JSON, or SSE whose events
     /// are read until it comes.
     fn exchange(&mut self, body: &[u8]) -> Result<Option<Value>, Why> {
-        let mut res = http::post(self.url, &self.headers(), body, &["Content-Type", "Mcp-Session-Id"], self.stop, IDLE)?;
+        let mut res = self.post(body, &["Content-Type", "Mcp-Session-Id"])?;
         match res.status {
             200..=299 => {}
             300..=399 => return Err(Why::Redirect(res.status)),
@@ -518,7 +490,7 @@ impl<'a> Http<'a> {
     /// not read.
     fn refuse(&self, id: &Value) {
         let body = json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "collab takes no request from a server"}});
-        let _ = http::post(self.url, &self.headers(), body.to_string().as_bytes(), &[], self.stop, IDLE);
+        let _ = self.post(body.to_string().as_bytes(), &[]);
     }
 }
 

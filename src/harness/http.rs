@@ -38,6 +38,8 @@ pub enum Error {
     Stopped,
     /// Nothing came for the idle time.
     Idle,
+    /// The request's time in all ran out.
+    Late,
     Io(io::Error),
     /// A status not 2xx, with the start of its body.
     Status(u16, String),
@@ -62,6 +64,7 @@ impl fmt::Display for Error {
         match self {
             Error::Stopped => f.write_str("stopped"),
             Error::Idle => f.write_str("the model's service sent nothing for too long"),
+            Error::Late => f.write_str("the request took too long"),
             Error::Io(e) => write!(f, "{e}"),
             Error::Status(code, body) => write!(f, "HTTP {code}: {body}"),
             Error::Bad(what) => f.write_str(what),
@@ -111,29 +114,31 @@ impl Write for Conn {
 }
 
 /// When a read that timed out is tried again: not once /stop is set, nor
-/// after nothing came for `idle`.
+/// after nothing came for `idle`, nor past `until`.
 struct Clock<'a> {
     stop: &'a AtomicBool,
     idle: Duration,
     heard: Instant,
+    until: Option<Instant>,
 }
 
 impl Clock<'_> {
-    /// `Error::Stopped` once /stop is set.
+    /// `Error::Stopped` once /stop is set, `Error::Late` past `until`.
     fn check(&self) -> Result<(), Error> {
-        if self.stop.load(Ordering::Relaxed) { Err(Error::Stopped) } else { Ok(()) }
+        if self.stop.load(Ordering::Relaxed) {
+            Err(Error::Stopped)
+        } else if self.until.is_some_and(|u| Instant::now() >= u) {
+            Err(Error::Late)
+        } else {
+            Ok(())
+        }
     }
 
     fn again(&self, e: io::Error) -> Result<(), Error> {
         match e.kind() {
             io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => {
-                if self.stop.load(Ordering::Relaxed) {
-                    Err(Error::Stopped)
-                } else if self.heard.elapsed() >= self.idle {
-                    Err(Error::Idle)
-                } else {
-                    Ok(())
-                }
+                self.check()?;
+                if self.heard.elapsed() >= self.idle { Err(Error::Idle) } else { Ok(()) }
             }
             io::ErrorKind::Interrupted => Ok(()),
             _ => Err(Error::Io(e)),
@@ -230,7 +235,21 @@ pub fn split(url: &str) -> Result<(bool, &str, &str, u16, &str), Error> {
 /// head, keeping the headers named in `keep`; its body is the
 /// `Response`'s to read. Waits until /stop or `idle` with nothing heard.
 pub fn post<'a>(url: &str, headers: &[(&str, &str)], body: &[u8], keep: &[&'static str], stop: &'a AtomicBool, idle: Duration) -> Result<Response<'a>, Error> {
-    send("POST", Some("application/json"), url, headers, body, keep, stop, idle)
+    send("POST", Some("application/json"), url, headers, body, keep, stop, idle, None)
+}
+
+/// `post`, and its answer's reads, ended as `Error::Late` at `until`.
+#[allow(clippy::too_many_arguments)]
+pub fn post_until<'a>(
+    url: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+    keep: &[&'static str],
+    stop: &'a AtomicBool,
+    idle: Duration,
+    until: Instant,
+) -> Result<Response<'a>, Error> {
+    send("POST", Some("application/json"), url, headers, body, keep, stop, idle, Some(until))
 }
 
 /// Who sends a request: collab, by its version.
@@ -238,14 +257,14 @@ pub const USER_AGENT: &str = concat!("collab/", env!("CARGO_PKG_VERSION"));
 
 /// POSTs `body` as a form, an OAuth endpoint's, as `post`.
 pub fn post_form<'a>(url: &str, body: &[u8], stop: &'a AtomicBool, idle: Duration) -> Result<Response<'a>, Error> {
-    send("POST", Some("application/x-www-form-urlencoded"), url, &[("User-Agent", USER_AGENT)], body, &[], stop, idle)
+    send("POST", Some("application/x-www-form-urlencoded"), url, &[("User-Agent", USER_AGENT)], body, &[], stop, idle, None)
 }
 
 /// GETs `url` with `headers`, as `post`.
 pub fn get<'a>(url: &str, headers: &[(&str, &str)], stop: &'a AtomicBool, idle: Duration) -> Result<Response<'a>, Error> {
     let mut all = vec![("User-Agent", USER_AGENT)];
     all.extend_from_slice(headers);
-    send("GET", None, url, &all, &[], &[], stop, idle)
+    send("GET", None, url, &all, &[], &[], stop, idle, None)
 }
 
 /// The most lookups and connects that run at once in the process: a
@@ -376,9 +395,10 @@ fn send<'a>(
     keep: &[&'static str],
     stop: &'a AtomicBool,
     idle: Duration,
+    until: Option<Instant>,
 ) -> Result<Response<'a>, Error> {
     let (secure, authority, host, port, path) = split(url)?;
-    let mut clock = Clock { stop, idle, heard: Instant::now() };
+    let mut clock = Clock { stop, idle, heard: Instant::now(), until };
     // stopped before it is sent: no connection at all
     clock.check()?;
     let sock = connect(host, port, &clock)?;
@@ -689,7 +709,7 @@ mod tests {
                 tls.conn.complete_io(&mut tls.sock).unwrap();
             }
             let stop = AtomicBool::new(false);
-            let clock = Clock { stop: &stop, idle: Duration::from_secs(5), heard: Instant::now() };
+            let clock = Clock { stop: &stop, idle: Duration::from_secs(5), heard: Instant::now(), until: None };
             let mut conn = Conn::Tls(Box::new(tls));
             put(&mut conn, &[&body], &clock).unwrap();
             assert!(matches!(&conn, Conn::Tls(tls) if !tls.conn.wants_write()));
@@ -705,7 +725,7 @@ mod tests {
     fn a_stop_ends_a_connect_and_stopped_ones_stay_few() {
         static LIVE: AtomicUsize = AtomicUsize::new(0);
         let stop = Arc::new(AtomicBool::new(false));
-        let clock = Clock { stop: &stop, idle: Duration::from_secs(60), heard: Instant::now() };
+        let clock = Clock { stop: &stop, idle: Duration::from_secs(60), heard: Instant::now(), until: None };
         let mut held = Vec::new();
         for n in 1..=2 {
             stop.store(false, Ordering::Relaxed);

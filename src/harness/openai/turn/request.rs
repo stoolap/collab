@@ -355,6 +355,7 @@ fn keep_row(
         (Err(e), None) => Some(match e {
             Error::Stopped => "stopped",
             Error::Idle => "idle",
+            Error::Late => "late",
             Error::Io(_) => "io",
             Error::Status(..) => "status",
             Error::Bad(_) => "bad",

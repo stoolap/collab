@@ -423,6 +423,20 @@ fn a_stop_ends_a_handshake_or_a_call_that_waits() {
         assert_eq!(got.map_err(|e| e.why), Err(Why::Stopped), "{waits_on}");
         assert!(started.elapsed() < Duration::from_secs(2), "{waits_on}: {:?}", started.elapsed());
     }
+    // /stop as the handshake's last answer comes: the call is not sent
+    let stop = Arc::new(AtomicBool::new(false));
+    let set = stop.clone();
+    let (url, log) = serve(move |req| {
+        if req.json()["method"] == "notifications/initialized" {
+            set.store(true, Ordering::Relaxed);
+        }
+        recorded("call_json")(req)
+    });
+    let got = call("srv", &url, None, &call_body("t", &json!({})), &stop);
+    assert_eq!(got.map_err(|e| e.why), Err(Why::Stopped));
+    let calls = log.lock().unwrap().iter().filter(|r| r.json()["method"] == "tools/call").count();
+    assert_eq!(calls, 0, "a tools/call was sent after /stop");
+
     let (url, log) = serve(recorded("call_json"));
     let got = discover("srv", &url, None, &AtomicBool::new(true));
     assert_eq!(got.map_err(|e| e.why).err(), Some(Why::Stopped));
