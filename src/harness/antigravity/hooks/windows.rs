@@ -16,8 +16,8 @@ use std::ffi::c_void;
 use std::fs;
 use std::io;
 use std::os::windows::ffi::OsStrExt as _;
-use std::os::windows::fs::OpenOptionsExt as _;
-use std::path::Path;
+use std::os::windows::fs::{MetadataExt as _, OpenOptionsExt as _};
+use std::path::{Path, PathBuf};
 use std::ptr::{copy_nonoverlapping, null_mut};
 
 use windows_sys::Win32::Foundation::LocalFree;
@@ -27,8 +27,80 @@ use windows_sys::Win32::Security::Authorization::{
 };
 use windows_sys::Win32::Security::{ACL, CreateWellKnownSid, DACL_SECURITY_INFORMATION, SECURITY_MAX_SID_SIZE, WinWorldSid};
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_APPEND_DATA, FILE_FLAG_BACKUP_SEMANTICS, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA, FILE_WRITE_EA,
+    FILE_APPEND_DATA, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA, FILE_WRITE_EA,
 };
+
+// Create the unshared marker first, so even a crash during setup leaves
+// enough information to remove the abandoned directory on the next start.
+pub(super) struct Lease {
+    file: Option<fs::File>,
+    marker: PathBuf,
+    root: PathBuf,
+}
+
+impl Lease {
+    pub(super) fn open(data: &Path, nonce: &str) -> io::Result<(tempfile::TempDir, Self)> {
+        reap(data);
+        let leaf = format!("agy-{nonce}");
+        let marker = data.join(format!("{leaf}.lease"));
+        let file = lease_file().create_new(true).open(&marker)?;
+        match tempfile::Builder::new().prefix(&leaf).rand_bytes(0).tempdir_in(data) {
+            Ok(root) => Ok((root, Self { file: Some(file), marker, root: data.join(leaf) })),
+            Err(error) => {
+                drop(file);
+                let _ = fs::remove_file(marker);
+                Err(error)
+            }
+        }
+    }
+}
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        drop(self.file.take());
+        if missing(&self.root) {
+            let _ = fs::remove_file(&self.marker);
+        }
+    }
+}
+
+fn missing(path: &Path) -> bool {
+    path.symlink_metadata().is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+}
+
+fn lease_file() -> fs::OpenOptions {
+    let mut options = fs::OpenOptions::new();
+    options.read(true).write(true).share_mode(0).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    options
+}
+
+fn reap(data: &Path) {
+    let Ok(entries) = fs::read_dir(data) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some((leaf, nonce)) = name.to_str().and_then(|s| s.strip_suffix(".lease")).and_then(|s| Some((s, s.strip_prefix("agy-")?))) else { continue };
+        if nonce.len() != 32 || !nonce.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+            continue;
+        }
+        let marker = entry.path();
+        // Live owners and other cleaners hold this file without sharing.
+        let Ok(file) = lease_file().open(&marker) else { continue };
+        if !file.metadata().is_ok_and(|meta| meta.is_file() && meta.len() == 0 && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0) {
+            continue;
+        }
+        let root = data.join(leaf);
+        if root.symlink_metadata().is_ok_and(|meta| meta.is_dir() && meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0)
+            && let Err(error) = fs::remove_dir_all(&root)
+        {
+            crate::log!("Could not remove an abandoned Antigravity hook directory: {error}");
+        }
+        drop(file);
+        if missing(&root) {
+            let _ = fs::remove_file(marker);
+        }
+    }
+}
 
 // Restore the original permissions before TempDir removes the files.
 #[derive(Default)]
@@ -136,4 +208,19 @@ fn set_acl(path: &[u16], acl: *const ACL) -> io::Result<()> {
 
 fn status(code: u32) -> io::Result<()> {
     if code == 0 { Ok(()) } else { Err(io::Error::from_raw_os_error(code as i32)) }
+}
+
+#[cfg(test)]
+#[test]
+fn hook_lease_is_not_inheritable() {
+    use std::os::windows::io::AsRawHandle as _;
+    use windows_sys::Win32::Foundation::{GetHandleInformation, HANDLE_FLAG_INHERIT};
+
+    let data = tempfile::tempdir().unwrap();
+    let (_root, lease) = Lease::open(data.path(), &"1".repeat(32)).unwrap();
+    let mut flags = 0;
+    let handle = lease.file.as_ref().unwrap().as_raw_handle();
+    // SAFETY: The lease keeps the handle live, and flags is a writable DWORD.
+    assert_ne!(unsafe { GetHandleInformation(handle.cast(), &mut flags) }, 0);
+    assert_eq!(flags & HANDLE_FLAG_INHERIT, 0);
 }

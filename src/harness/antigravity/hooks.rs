@@ -30,6 +30,8 @@ pub(super) struct HookFiles {
     #[cfg(windows)]
     protection: windows::Protection,
     pub root: tempfile::TempDir,
+    #[cfg(windows)]
+    _lease: windows::Lease,
     pub workspace: PathBuf,
     pub prompt: String,
 }
@@ -51,16 +53,18 @@ fn write_access(path: &Path, directory: bool, writable: bool) -> io::Result<()> 
 
 impl HookFiles {
     pub(super) fn install(data: &Path, name: &str, cwd: &Path, exe: &Path) -> io::Result<Self> {
+        let key = nonce()?;
+        #[cfg(windows)]
+        let (root, _lease) = windows::Lease::open(data, &nonce()?)?;
+        #[cfg(not(windows))]
         let root = tempfile::Builder::new().prefix("agy-").tempdir_in(data)?;
         let workspace = root.path().join("hooks");
-        let mut nonce = [0u8; 16];
-        ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut nonce)
-            .map_err(|_| io::Error::other("no randomness for the Antigravity hook check"))?;
-        let key: String = nonce.into_iter().map(|b| format!("{b:02x}")).collect();
         let files = Self {
             #[cfg(windows)]
             protection: windows::Protection::default(),
             root,
+            #[cfg(windows)]
+            _lease,
             workspace,
             prompt: probe_prompt(&key),
         };
@@ -138,6 +142,13 @@ impl Drop for HookFiles {
 
 fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
+}
+
+fn nonce() -> io::Result<String> {
+    let mut bytes = [0u8; 16];
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes)
+        .map_err(|_| io::Error::other("no randomness for the Antigravity hook check"))?;
+    Ok(bytes.into_iter().map(|b| format!("{b:02x}")).collect())
 }
 
 fn probe_prompt(key: &str) -> String {
@@ -345,6 +356,36 @@ pub(super) fn event(data: &Path, member: &str, cwd: &Path, probe: &Path, key: &s
 #[cfg(all(test, windows))]
 mod windows_tests {
     use super::*;
+
+    const CHILD: &str = "COLLAB_TEST_AGY_CRASH_DIR";
+
+    #[test]
+    fn leave_hooks_after_exit() {
+        let Some(dir) = std::env::var_os(CHILD) else { return };
+        let dir = PathBuf::from(dir);
+        let files = HookFiles::install(&dir, "alice", &dir, &std::env::current_exe().unwrap()).unwrap();
+        fs::write(dir.join("child-root"), files.root.path().file_name().unwrap().to_str().unwrap()).unwrap();
+        std::process::exit(0);
+    }
+
+    #[test]
+    fn reaps_only_abandoned_windows_hook_trees() {
+        let data = tempfile::tempdir().unwrap();
+        let dir = data.path();
+        let exe = std::env::current_exe().unwrap();
+        let alive = HookFiles::install(dir, "alice", dir, &exe).unwrap();
+        let unrelated = dir.join(format!("agy-{}", "0".repeat(32)));
+        fs::create_dir(&unrelated).unwrap();
+        assert!(std::process::Command::new(&exe).arg("leave_hooks_after_exit").env(CHILD, dir).status().unwrap().success());
+        let leaf = fs::read_to_string(dir.join("child-root")).unwrap();
+        let abandoned = dir.join(&leaf);
+        let lease = dir.join(format!("{leaf}.lease"));
+        assert!(abandoned.exists() && lease.exists());
+        let _next = HookFiles::install(dir, "bob", dir, &exe).unwrap();
+        assert!(!abandoned.exists() && !lease.exists());
+        assert!(alive.workspace.join(".agents/hooks.json").is_file());
+        assert!(unrelated.is_dir());
+    }
 
     #[test]
     fn protected_hooks_remain_readable_and_can_be_removed_on_close() {
