@@ -860,7 +860,7 @@ fn help_opens_the_keys_panel() {
     assert!(bar["c"].as_array().unwrap().iter().any(|s| s["p"]["key"] == "keys" && s["p"]["text"] == "Help" && s["p"]["icon"] == "keyboard"));
     // beside the composer only in a wide pane; a narrow one keeps its row
     assert!(bar["p"].get("role").is_none());
-    app.wide = true;
+    app.surface.wide = true;
     let bar = app.view().regions()[1].unwrap().child_nodes().iter().find(|n| n.kind() == "status").unwrap().to_json();
     assert_eq!(bar["p"]["role"], "collab.beside");
     // the bar's segs sized for its 14px, so a hover has room
@@ -1834,7 +1834,7 @@ fn a_turn_failed_on_a_passing_error_is_retried_on_its_own() {
     // a turn that ends well starts the count again
     app.agents[0].status = Status::Working;
     app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
-    assert!(!app.retries.contains_key("alice"));
+    assert!(!app.events.retries.contains_key("alice"));
     // a turn of its own (a wake) ended since a failure: no retry comes, so
     // the card offers none
     let ix = failed(&mut app, "API Error: 529 Overloaded");
@@ -1845,7 +1845,7 @@ fn a_turn_failed_on_a_passing_error_is_retried_on_its_own() {
     // an error a retry would repeat is left to the person
     let ix = failed(&mut app, "API Error: 400 Prompt is too long");
     assert!(!app.node(ix, false, false).to_json().to_string().contains("retries at"));
-    assert!(!app.retries.contains_key("alice"));
+    assert!(!app.events.retries.contains_key("alice"));
 }
 
 #[test]
@@ -3209,7 +3209,7 @@ fn a_plan_waiting_for_the_person_is_tern_s_approval_card_and_status() {
 fn reviewed_plan() -> (App, i64) {
     let mut app = App::offline(&["alice", "bob"]);
     app.tern = true;
-    app.quiet = true;
+    app.preview.quiet = true;
     let about = crate::store::About { step: Some("plan.review".into()), whom: Some("bob".into()), ..Default::default() };
     let id = app.hub.post_about("alice", "plan", "1. Test the lexer.\n2. Split the parser.", &about).unwrap();
     assert!(crate::runtime::server::review_plan(&app.hub, "bob", id, true, "The tests cover both paths.", &[], &[], &mut String::new()).unwrap());
@@ -3463,13 +3463,13 @@ fn the_tab_shows_the_persons_name_else_the_members_else_collab() {
     let dir = tempfile::tempdir().unwrap();
     app.paths.data = dir.path().to_path_buf();
     app.retitle();
-    assert_eq!(app.title, "collab");
+    assert_eq!(app.surface.title, "collab");
     std::fs::write(dir.path().join(super::super::TITLE_FILE), "Branch panel\n").unwrap();
     app.retitle();
-    assert_eq!(app.title, "Branch panel");
+    assert_eq!(app.surface.title, "Branch panel");
     app.opts.name = Some("omp ideas".into());
     app.retitle();
-    assert_eq!(app.title, "omp ideas");
+    assert_eq!(app.surface.title, "omp ideas");
 }
 
 #[test]
@@ -3676,7 +3676,7 @@ fn tray_model_names_shot() {
     let mut app = App::offline(&["astra", "claude", "openai"]);
     app.tern = true;
     // A pane with few reported columns can still have wide tray cards.
-    app.cols = 72;
+    app.surface.cols = 72;
     for (a, (model, context, window)) in
         app.agents.iter_mut().zip([("openai/gpt-6.2-astra", 109_000, 258_000), ("haiku", 90_000, 200_000), ("openai/gpt-6.2-sol", 167_000, 500_000)])
     {
@@ -3815,7 +3815,7 @@ fn a_tray_card_passes_the_role_to_tern_at_any_pane_width() {
     app.hub.set_roles(vec![("alice".into(), Role::Writer)]);
     let writer = [name, (serde_json::json!("omp.tray.role"), serde_json::json!("writer"))];
     for cols in [0, 20, 160] {
-        app.cols = cols;
+        app.surface.cols = cols;
         assert_eq!(head(&app), writer);
     }
 }
@@ -4094,7 +4094,7 @@ fn the_members_are_tern_tray_over_the_composer() {
     app.agents[0].status = crate::runtime::agents::Status::Working;
     app.agents.pop();
     // once tern holds the spinner's svg, the spinner is the bloom in pixels, lit from the centre out
-    app.spin = Some("spin-blob".into());
+    app.surface.spin = Some("spin-blob".into());
     let r = row(&app);
     assert!(r.contains(r#""role":"collab.spin""#) && r.contains("spin-blob") && !r.contains(r#""k":"spinner""#), "{r}");
     // round, and a pixel goes out completely
@@ -4102,7 +4102,7 @@ fn the_members_are_tern_tray_over_the_composer() {
     assert!(SHEET.contains("\n[data-role='collab.spin'] rect:nth-child(16) { animation-delay: -0.85s; }"));
     assert!(SHEET.contains("@keyframes collab-pix { 0% { opacity: 1; } 55%, 100% { opacity: 0; } }"));
     assert_eq!(SPIN.matches("<rect ").count(), 16);
-    app.spin = None;
+    app.surface.spin = None;
     let card = &working.child_nodes()[0];
     let p = serde_json::to_string(&card.to_json()).unwrap();
     for want in [r#""ref":"alice""#, r#""status":"running""#, r#""text":"@alice""#, "cargo build", r#""id":"tray.stop=alice""#, r#""k":"elapsed""#] {
@@ -4211,13 +4211,13 @@ fn the_tape_s_task_lanes_are_read_again_only_after_a_new_message() {
     let tasks = |app: &App| app.tape_lanes().2.into_iter().filter(|l| !l.member).map(|l| l.key).collect::<Vec<_>>();
     app.hub.post(crate::runtime::hub::SYSTEM, "claim", "@ann claimed task 7: Lexer").unwrap();
     assert_eq!(tasks(&app), ["task 7"]);
-    let kept = app.flow_lanes.borrow().0;
+    let kept = app.surface.flow_lanes.borrow().0;
     assert_eq!(tasks(&app), ["task 7"]);
-    assert_eq!(app.flow_lanes.borrow().0, kept);
+    assert_eq!(app.surface.flow_lanes.borrow().0, kept);
     // the next notice is on the next frame
     app.hub.post(crate::runtime::hub::SYSTEM, "claim", "@bob claimed task 8: Parser").unwrap();
     assert_eq!(tasks(&app), ["task 7", "task 8"]);
-    assert!(app.flow_lanes.borrow().0 > kept);
+    assert!(app.surface.flow_lanes.borrow().0 > kept);
 }
 
 #[test]
@@ -4256,7 +4256,7 @@ fn a_task_is_a_lane_of_its_stages_on_the_tape() {
         about("merge", "merged collab/ann into master (a..d): 1 file changed", 105, "cy", Some("merge.ok")),
     ];
     let lanes = task_lanes(&flow);
-    fn s(l: &TaskLane) -> Vec<(&str, i64, Option<i64>, bool)> {
+    fn s(l: &tape::TaskLane) -> Vec<(&str, i64, Option<i64>, bool)> {
         l.stages.iter().map(|(label, t0, t1, err)| (label.as_str(), *t0, *t1, *err)).collect()
     }
     assert_eq!(
@@ -4397,13 +4397,13 @@ fn up_and_down_walk_what_the_person_sent() {
     assert!(!app.recall(&up));
     // a recalled command opens the / list, but ↑ walks on past it
     app.input.clear();
-    app.recall = None;
+    app.surface.recall = None;
     app.sent.push("/help".into());
     assert_eq!(walk(&mut app, &up), "/help");
     assert!(!app.list().is_empty());
     assert_eq!(walk(&mut app, &up), "second");
     // typed, not recalled, the list keeps ↑
-    app.recall = None;
+    app.surface.recall = None;
     app.input.set("/he".into());
     assert!(!app.recall(&up));
 }
@@ -4494,7 +4494,7 @@ fn a_new_build_stands_out_in_the_status_bar() {
     let mut app = app();
     // past the welcome, which has no inbox seg
     app.entry("semih", None, Kind::Mine, "hi".into(), String::new());
-    app.stale = Some("New build: /restart");
+    app.review.stale = Some("New build: /restart");
     let seg = |app: &App| {
         let view = app.view();
         let bar = view.regions()[1].unwrap().child_nodes().iter().find(|n| n.kind() == "status").unwrap().to_json();
@@ -4594,7 +4594,7 @@ fn a_done_with_a_shot_shows_it_small_and_open() {
         [((1200, 700), (360.0, 210.0)), ((400, 800), (120.0, 240.0)), ((900, 3600), (60.0, 240.0)), ((48, 32), (48.0, 32.0))]
     {
         let (w, h) = shot_preview_size(w, h);
-        app.shots.insert(path.into(), Some(("b1".into(), w, h)));
+        app.surface.shots.insert(path.into(), Some(("b1".into(), w, h)));
         let c = app.node(n, false, false).to_json();
         // the note without the path, then the image, unfolded and with the original blob
         assert_eq!(c["c"][0]["p"]["text"], "(a seg); @claude reviews it");

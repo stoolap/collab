@@ -185,7 +185,7 @@ impl App {
     }
 
     pub(super) fn bell(&self) {
-        if self.quiet {
+        if self.preview.quiet {
             return;
         }
         let mut out = io::stdout();

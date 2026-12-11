@@ -35,6 +35,8 @@ pub(in crate::tui) struct State {
     pub(in crate::tui) branch_all: bool,
     /// The 15 s git read runs on its thread: the next waits for it.
     pub(in crate::tui) reading_git: bool,
+    /// Whether a newer build is ready to run. Refreshed by the git read.
+    pub(in crate::tui) stale: Option<&'static str>,
     /// Plans from plan mode, and whether each waits for the person.
     pub(in crate::tui) formal_plans: HashMap<i64, bool>,
 }

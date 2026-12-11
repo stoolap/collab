@@ -429,13 +429,13 @@ impl App {
             && self.input.is_empty()
             && let Some(&ix) = self.asks.front()
         {
-            let at = if self.ask_at.0 == ix { self.ask_at.1 } else { 0 };
+            let at = if self.layout.ask_at.0 == ix { self.layout.ask_at.1 } else { 0 };
             let answers = self.answers();
             let n = answers.len();
             match k.code {
-                KeyCode::Up => return self.ask_at = (ix, (at + n - 1) % n),
-                KeyCode::Down => return self.ask_at = (ix, (at + 1) % n),
-                KeyCode::Char(c @ '1'..='3') if ((c as u8 - b'1') as usize) < n => return self.ask_at = (ix, (c as u8 - b'1') as usize),
+                KeyCode::Up => return self.layout.ask_at = (ix, (at + n - 1) % n),
+                KeyCode::Down => return self.layout.ask_at = (ix, (at + 1) % n),
+                KeyCode::Char(c @ '1'..='3') if ((c as u8 - b'1') as usize) < n => return self.layout.ask_at = (ix, (c as u8 - b'1') as usize),
                 KeyCode::Enter => return self.answer(answers[at].1, answers[at].2),
                 KeyCode::Esc => return self.answer(false, false),
                 _ => {}
@@ -457,7 +457,7 @@ impl App {
         {
             let n = options.len();
             let at = if self.poll_at.0 == id { self.poll_at.1.min(n - 1) } else { 0 };
-            if let Some((w, mut why)) = self.poll_why.take()
+            if let Some((w, mut why)) = self.layout.poll_why.take()
                 && w == id
             {
                 match k.code {
@@ -467,7 +467,7 @@ impl App {
                     KeyCode::Esc | KeyCode::Up | KeyCode::Down => return,
                     _ => {}
                 }
-                self.poll_why = Some((w, why));
+                self.layout.poll_why = Some((w, why));
                 return;
             }
             match k.code {

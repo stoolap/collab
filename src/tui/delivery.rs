@@ -18,8 +18,12 @@ use super::*;
 
 /// What delivery keeps between posts: each task's claims and spend, and
 /// what each member works on.
-#[derive(Default)]
 pub(super) struct State {
+    agent_tx: Sender<(usize, AgentEvent)>,
+    /// Posts already delivered to an idle member. Cancel cannot take them back.
+    pub(super) reached: HashSet<i64>,
+    /// Pending /assign notices: member, task, and the end of its turn once known.
+    pub(super) assigned: Vec<(String, i64, Option<store::TurnEnd>)>,
     /// The latest notice of each task or branch a notice waits on.
     waits: HashMap<String, i64>,
     /// When each task was first claimed, and what its owners spent on it:
@@ -45,6 +49,25 @@ pub(super) struct State {
     pub(super) leaving: Vec<String>,
     /// Each member's last turn end in this run.
     pub(super) ended: HashMap<String, store::At>,
+}
+
+impl State {
+    pub(super) fn new(agent_tx: Sender<(usize, AgentEvent)>) -> Self {
+        Self {
+            agent_tx,
+            reached: HashSet::new(),
+            assigned: Vec::new(),
+            waits: HashMap::new(),
+            claims: HashMap::new(),
+            unpriced: Vec::new(),
+            given: Vec::new(),
+            due: Vec::new(),
+            paying: HashMap::new(),
+            works: 0,
+            leaving: Vec::new(),
+            ended: HashMap::new(),
+        }
+    }
 }
 
 impl App {
@@ -203,7 +226,7 @@ impl App {
         // waits (a turn under way, a restart) the dock's queue row shows
         let got = !self.waiting && !self.paused && targets.iter().any(|&i| !matches!(self.agents[i].status, Status::Working | Status::Asking));
         if p.author == human && got {
-            self.reached.insert(p.id);
+            self.delivery.reached.insert(p.id);
         }
         let whom = if plan {
             agents::FOR_PLAN
@@ -306,7 +329,10 @@ impl App {
             let busy = p.about.step.as_deref() == Some("assign.busy");
             // its turn may have ended before this notice: the one assigned
             // goes on from that end, as a start reads it
-            let ended = busy.then(|| self.assigned.iter().position(|a| a.0 == who && a.1 == id)).flatten().and_then(|k| self.assigned.swap_remove(k).2);
+            let ended = busy
+                .then(|| self.delivery.assigned.iter().position(|a| a.0 == who && a.1 == id))
+                .flatten()
+                .and_then(|k| self.delivery.assigned.swap_remove(k).2);
             if !self.delivery.leaving.iter().any(|w| w == who) {
                 if let Some(end) = ended {
                     self.work_on(who, end);
@@ -674,7 +700,7 @@ impl App {
                 let now = chrono::Utc::now();
                 self.delivery.ended.insert(name.clone(), now);
                 // the turn an /assign came in ended before its notice
-                for a in self.assigned.iter_mut().filter(|a| a.0 == *name && a.2.is_none()) {
+                for a in self.delivery.assigned.iter_mut().filter(|a| a.0 == *name && a.2.is_none()) {
                     a.2 = Some((spent, now));
                 }
                 // a new day: the window moves on in memory, the days
@@ -1070,7 +1096,7 @@ impl App {
             a.read_due = false;
         }
         let waited = a.joining;
-        if let Err(e) = a.tell(about, text, &self.paths, &self.opts, i, &self.agent_tx) {
+        if let Err(e) = a.tell(about, text, &self.paths, &self.opts, i, &self.delivery.agent_tx) {
             let name = a.name.clone();
             self.error(format!("could not reach @{name}: {e}"));
         }

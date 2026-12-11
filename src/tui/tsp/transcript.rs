@@ -285,7 +285,7 @@ impl App {
             }
             Kind::Notice => match loud(e) {
                 Some(tone) => {
-                    let shot = shot_of(e).and_then(|p| Some((p, self.shots.get(p)?.as_ref()?)));
+                    let shot = shot_of(e).and_then(|p| Some((p, self.surface.shots.get(p)?.as_ref()?)));
                     self.with_review(e, self.with_metrics(e, loud_card(e, tone, shot))).key(i).into()
                 }
                 None => ui::text(ui::span(e.text.clone()).style(ui::Token::Dim)).key(i).prop("chatPart", "notice").into(),

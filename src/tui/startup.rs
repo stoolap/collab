@@ -186,7 +186,7 @@ impl App {
             })
             .collect();
         let shells = std::mem::take(&mut self.shells);
-        let side_runs = std::mem::take(&mut self.side_runs);
+        let side_runs = std::mem::take(&mut self.commands.side_runs);
         if self.restart && !self.input.is_empty() {
             let _ = std::fs::write(self.paths.data.join(DRAFT_FILE), self.input.text());
         }
@@ -410,9 +410,9 @@ impl App {
                 .filter(|t| !t.is_empty())
                 .unwrap_or_else(|| "collab".into()),
         };
-        if title != self.title {
+        if title != self.surface.title {
             set_title(&title);
-            self.title = title;
+            self.surface.title = title;
         }
     }
 

@@ -64,7 +64,7 @@ impl App {
         }
         self.poll_at = (id, n - 1);
         if options[n - 1] == crate::runtime::hub::NONE {
-            return self.poll_why = Some((id, String::new()));
+            return self.layout.poll_why = Some((id, String::new()));
         }
         self.vote_now(id, n, "");
     }
@@ -76,7 +76,7 @@ impl App {
             Ok(voted) => {
                 // voted, the cards put off come back
                 if voted {
-                    self.poll_why = None;
+                    self.layout.poll_why = None;
                     self.put_off.clear();
                 }
                 self.info(out);
@@ -109,7 +109,7 @@ impl App {
                 head.push(Span::styled(format!(" {voted} voted  "), dim));
             }
         }
-        let why = self.poll_why.as_ref().filter(|(w, _)| *w == id).map(|(_, why)| why);
+        let why = self.layout.poll_why.as_ref().filter(|(w, _)| *w == id).map(|(_, why)| why);
         if let Some(why) = why {
             options[at] = format!("{} · why? {why}", options[at]);
         }
@@ -139,7 +139,7 @@ impl App {
         let e = &self.entries[ix];
         let more = if self.asks.len() > 1 { format!(" (+{} more)", self.asks.len() - 1) } else { String::new() };
         let head = Line::from(vec![Span::raw(" "), Span::styled(format!(" @{} asks{more} ", e.who), Style::default().fg(Color::Black).bg(Color::Magenta))]);
-        let at = if self.ask_at.0 == ix { self.ask_at.1 } else { 0 };
+        let at = if self.layout.ask_at.0 == ix { self.layout.ask_at.1 } else { 0 };
         let answers = self.answers();
         let once_only = answers.len() < ANSWERS.len();
         // a panel or a search over it has the keys till Esc closes it
@@ -197,7 +197,7 @@ impl App {
             }
             x += s.width() as u16;
         }
-        let why = self.poll_why.as_ref().is_some_and(|(w, _)| *w == id);
+        let why = self.layout.poll_why.as_ref().is_some_and(|(w, _)| *w == id);
         let mut rows = Vec::new();
         for (y, (line, n)) in lines.into_iter().enumerate() {
             let y = y as u16;

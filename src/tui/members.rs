@@ -145,7 +145,7 @@ impl App {
         if self.shells.is_empty() {
             return self.info("no command of yours runs".into());
         }
-        self.stopped.extend(self.shells.iter().map(|pid| format!("$ {pid}")));
+        self.commands.stopped.extend(self.shells.iter().map(|pid| format!("$ {pid}")));
         if let Err(e) = crate::platform::proc::kill_groups(&self.shells, true) {
             self.error(format!("could not stop: {e}"));
         }

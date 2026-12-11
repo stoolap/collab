@@ -118,7 +118,7 @@ impl App {
         // what comes in does not move it, nor a click on what shows
         let lift = self.lift.get();
         if lift > 0 {
-            let last = self.view.get().filter(|&v| v <= newest).unwrap_or(newest);
+            let last = self.layout.view.get().filter(|&v| v <= newest).unwrap_or(newest);
             let room = height.saturating_sub(1);
             let (mut lines, mut buttons, _) = self.rows_from(last, 0, room + lift, width, who_w, body_w);
             // never above the stream's first row
@@ -139,7 +139,7 @@ impl App {
         // in it, as a click leaves it; else at the selection, or the end
         let mut last = match self.sel {
             None => newest,
-            Some(s) => self.view.get().filter(|&v| v >= s && v <= newest).unwrap_or(s),
+            Some(s) => self.layout.view.get().filter(|&v| v >= s && v <= newest).unwrap_or(s),
         };
         let mut drawn = self.rows_from(last, shown.len() - 1 - at(last), height, width, who_w, body_w);
         // the selection above it: the view goes back an entry at a time
@@ -160,7 +160,7 @@ impl App {
             }
             (last, drawn) = (next, more);
         }
-        self.view.set(Some(last));
+        self.layout.view.set(Some(last));
         (drawn.0, drawn.1)
     }
 

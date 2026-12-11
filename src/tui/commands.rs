@@ -16,6 +16,16 @@
 
 use super::*;
 
+#[derive(Default)]
+pub(super) struct State {
+    /// The /btw threads still running when the group closes.
+    pub(super) side_runs: Vec<SideWork>,
+    /// Tool IDs ended by /stop $. On Windows their exit code does not say why.
+    pub(super) stopped: HashSet<String>,
+    /// When a requested restart began waiting for members to finish.
+    pub(super) waited: Option<Instant>,
+}
+
 impl App {
     pub(super) fn submit(&mut self, text: &str) {
         if text.is_empty() {
@@ -25,7 +35,7 @@ impl App {
             self.error(harness::sign_in::CLOSED_ADDRESS.into());
             return;
         }
-        self.recall = None;
+        self.surface.reset_recall();
         // what Esc was put off for is written: the polls put off come back,
         // as Claude Code's question stays till it is answered
         if !self.tern {
@@ -413,14 +423,14 @@ impl App {
         let question = question.to_owned();
         let hub = self.hub.clone();
         // the close waits for it: its process ends with collab
-        self.side_runs.retain(|run| !run.thread.is_finished());
+        self.commands.side_runs.retain(|run| !run.thread.is_finished());
         let stop = Arc::new(AtomicBool::new(false));
         let (worker_stop, worker_name) = (stop.clone(), name.clone());
         if let Ok(thread) = thread::Builder::new().name("btw".into()).spawn(move || {
             let answer = side.run(hub.stop_flag(), &worker_stop).map_err(|e| e.to_string());
             let _ = tx.send(Ev::Btw(worker_name, question, answer));
         }) {
-            self.side_runs.push(SideWork { name, stop, thread });
+            self.commands.side_runs.push(SideWork { name, stop, thread });
         }
     }
 
@@ -484,7 +494,7 @@ impl App {
                     && harness::provider::Provider::usage_limited(&e) =>
             {
                 self.agents[i].limited = true;
-                self.retries.remove(name);
+                self.events.retries.remove(name);
                 // its text is the question: Retry asks it again aside
                 let ix = self.entry(name, Some(i), Kind::Info, question, format!("{e}; collab sends @{name} nothing until you choose Retry"));
                 self.entries[ix].topic = "btw failed".into();
@@ -551,7 +561,7 @@ impl App {
 
     /// Whether the person's post `id` reached no member yet.
     pub(super) fn cancellable(&self, id: i64) -> bool {
-        !self.reached.contains(&id) && self.agents.iter().all(|a| self.hub.seen(&a.name) < id)
+        !self.delivery.reached.contains(&id) && self.agents.iter().all(|a| self.hub.seen(&a.name) < id)
     }
 
     pub(super) fn stop_named(&mut self, named: &[String]) {
@@ -562,7 +572,7 @@ impl App {
 
     pub(super) fn interrupt(&mut self, named: &[String]) {
         let all = named.iter().any(|n| n == "all");
-        for run in &self.side_runs {
+        for run in &self.commands.side_runs {
             if all || named.contains(&run.name) {
                 run.stop.store(true, Ordering::Release);
             }
@@ -628,13 +638,13 @@ impl App {
             self.quit = true;
             return;
         }
-        let since = *self.waited.get_or_insert_with(Instant::now);
+        let since = *self.commands.waited.get_or_insert_with(Instant::now);
         if since.elapsed() < RESTART_WAIT {
             return;
         }
         self.waiting = false;
         self.hub.set_restarting(false);
-        self.waited = None;
+        self.commands.waited = None;
         let who = self.asked.take().unwrap_or_default();
         let wait = elapsed(RESTART_WAIT);
         let body = format!("@{who} your restart waited {wait} for {} and was given up; collab goes on as it is: ask again", busy.join(" "));
@@ -733,7 +743,7 @@ impl App {
             return;
         }
         set_title(name);
-        name.clone_into(&mut self.title);
+        name.clone_into(&mut self.surface.title);
         self.opts.name = Some(name.to_owned());
         self.info(format!("This session is now {name}. Members' Claude Code sessions take the name when they next start (/restart)."));
     }
@@ -790,7 +800,7 @@ impl App {
                 // with a claim, live and at a start
                 let about = About::of(who, Some(id), busy);
                 if busy.is_some() {
-                    self.assigned.push((who.to_owned(), id, None));
+                    self.delivery.assigned.push((who.to_owned(), id, None));
                 }
                 let _ = self.hub.post_about(&human, "assign", &format!("@{who} task {id} is yours: {title}"), &about);
             }

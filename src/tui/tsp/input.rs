@@ -372,7 +372,7 @@ impl App {
             Msg::Copy(id) => {
                 if let Some(text) = self.copy_rows().into_iter().find(|r| r.0 == id).map(|r| r.3) {
                     fx.copy = Some(osc52(&text));
-                    self.copied = Some((self.copied.as_ref().map_or(1, |c| c.0 + 1), text));
+                    self.surface.copied = Some((self.surface.copied.as_ref().map_or(1, |c| c.0 + 1), text));
                     self.panel = None;
                 }
             }
@@ -421,7 +421,7 @@ impl App {
         s.focus(sf, Some(EDITOR)).map_err(io::Error::other)?;
         self.retitle();
         self.logo = logo_blob(&mut s);
-        self.spin = s.blob(SPIN.as_bytes().to_vec(), Some("image/svg+xml")).ok();
+        self.surface.spin = s.blob(SPIN.as_bytes().to_vec(), Some("image/svg+xml")).ok();
         let (mut reported, mut status, mut scratch) = (String::new(), String::new(), crate::tui::startup::StatusMsg::default());
         // a message for the person to scroll to, once the frame holds it
         let mut reveal: Option<usize> = None;
@@ -460,8 +460,8 @@ impl App {
             // its cell size is in device pixels (twice as many on a Retina
             // screen), the columns are not; 130 are ~1040px at tern's 8px
             // cell, and a bigger font's wide pane has fewer
-            self.wide = s.caps().cols >= 130;
-            self.cols = s.caps().cols;
+            self.surface.wide = s.caps().cols >= 130;
+            self.surface.cols = s.caps().cols;
             // My messages opens on its list again
             if !matches!(self.panel, Some((Panel::Inbox, _))) && self.reading.take().is_some() {
                 self.left_post();
@@ -476,14 +476,14 @@ impl App {
             scanned = self.entries.len();
             for e in self.entries.iter().rev().take(new.min(SHOWN)) {
                 if let Some(path) = shot_of(e)
-                    && !self.shots.contains_key(path)
+                    && !self.surface.shots.contains_key(path)
                 {
                     let blob = std::fs::read(path).ok().and_then(|d| {
                         let (w, h) = png_size(&d)?;
                         let (w, h) = shot_preview_size(w, h);
                         Some((s.blob(d, Some("image/png")).ok()?, w, h))
                     });
-                    self.shots.insert(path.to_owned(), blob);
+                    self.surface.shots.insert(path.to_owned(), blob);
                 }
             }
             s.render(sf, self.view()).map_err(io::Error::other)?;
@@ -622,7 +622,7 @@ impl App {
         };
         // a recalled "/restart" opens the / list: the walk goes on past it,
         // not into the list
-        let walking = self.recall.as_ref().is_some_and(|(at, _)| self.sent.get(*at).is_some_and(|s| s == self.input.text()));
+        let walking = self.surface.recall.as_ref().is_some_and(|(at, _)| self.sent.get(*at).is_some_and(|s| s == self.input.text()));
         // an entry's open box takes the arrows to scroll
         if self.sent.is_empty()
             || self.panel.is_some()
@@ -634,25 +634,25 @@ impl App {
             return false;
         }
         // a recalled message edited is the new draft: the walk starts again from it
-        if self.recall.as_ref().is_some_and(|(at, _)| self.sent[*at] != self.input.text()) {
-            self.recall = None;
+        if self.surface.recall.as_ref().is_some_and(|(at, _)| self.sent[*at] != self.input.text()) {
+            self.surface.reset_recall();
         }
-        let text = match self.recall.take() {
+        let text = match self.surface.recall.take() {
             None if !up || self.input.text().contains('\n') => return false,
             None => {
                 let at = self.sent.len() - 1;
-                self.recall = Some((at, self.input.text().to_owned()));
+                self.surface.recall = Some((at, self.input.text().to_owned()));
                 self.sent[at].clone()
             }
             Some((at, draft)) if up => {
                 let at = at.saturating_sub(1);
                 let text = self.sent[at].clone();
-                self.recall = Some((at, draft));
+                self.surface.recall = Some((at, draft));
                 text
             }
             Some((at, draft)) if at + 1 == self.sent.len() => draft,
             Some((at, draft)) => {
-                self.recall = Some((at + 1, draft));
+                self.surface.recall = Some((at + 1, draft));
                 self.sent[at + 1].clone()
             }
         };

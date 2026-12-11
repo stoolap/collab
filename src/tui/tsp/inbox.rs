@@ -102,7 +102,7 @@ impl App {
         }
         // a draft in the composer waits aside while a post is answered
         match (self.reading, i) {
-            (None, Some(_)) => self.draft = Some(self.input.take()),
+            (None, Some(_)) => self.surface.draft = Some(self.input.take()),
             (Some(_), None) => self.left_post(),
             _ => {}
         }
@@ -124,7 +124,7 @@ impl App {
     /// The post read whole is left: the draft it set aside is back, an
     /// unsent reply gone with it.
     pub(in crate::tui) fn left_post(&mut self) {
-        if let Some(d) = self.draft.take() {
+        if let Some(d) = self.surface.draft.take() {
             self.input.set(d);
         }
     }

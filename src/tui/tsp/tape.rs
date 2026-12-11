@@ -297,7 +297,7 @@ impl App {
         // time went, at work, in its check, in review, waiting for its merge
         let began = self.entries.first().map_or(now, |e| ms(e.since)) as i64;
         // read again only when a message was written since
-        let mut kept = self.flow_lanes.borrow_mut();
+        let mut kept = self.surface.flow_lanes.borrow_mut();
         let next = self.hub.next_msg();
         if kept.0 != next {
             let mut flow = Vec::new();

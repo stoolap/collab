@@ -31,6 +31,12 @@ pub(super) struct State {
     /// The / or @ list's first row shown, as last drawn: it moves only when
     /// the pick leaves the window.
     list_top: std::cell::Cell<usize>,
+    /// The entry at the stream's end when last drawn. A click selects in place.
+    pub(super) view: std::cell::Cell<Option<usize>>,
+    /// The poll and the reason being written for its None of these row.
+    pub(super) poll_why: Option<(i64, String)>,
+    /// The permission ask (its entry) and the answer marked with ❯.
+    pub(super) ask_at: (usize, usize),
 }
 
 impl App {
@@ -1153,6 +1159,6 @@ impl App {
                 self.agents.iter().filter(|a| !a.removed && matches!(a.status, Status::Working | Status::Asking)).map(|a| format!("@{}", a.name)).collect();
             return Some((format!("⟳ Restart waits for {}", busy.join(" ")), Style::default().fg(Color::Yellow)));
         }
-        self.stale.map(|s| (format!("⟳ {s}"), Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)))
+        self.review.stale.map(|s| (format!("⟳ {s}"), Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)))
     }
 }

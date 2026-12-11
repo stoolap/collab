@@ -16,6 +16,14 @@
 
 use super::*;
 
+#[derive(Default)]
+pub(super) struct State {
+    /// Members whose context was requested automatically. Ask only once.
+    pub(super) context_auto: HashSet<String>,
+    /// Consecutive turn failures that triggered a retry, by member.
+    pub(super) retries: HashMap<String, u32>,
+}
+
 impl App {
     pub(super) fn handle(&mut self, ev: Ev) {
         if self.close_screen.confirming {
@@ -66,7 +74,7 @@ impl App {
                 if self.waiting {
                     self.waiting = false;
                     self.hub.set_restarting(false);
-                    self.waited = None;
+                    self.commands.waited = None;
                     if !self.paused {
                         self.deliver_held();
                     }
@@ -117,7 +125,7 @@ impl App {
                 // the selection, to the newest
                 None => match self.lift.get() {
                     0 if by > 0 => {
-                        self.view.set(None);
+                        self.layout.view.set(None);
                         self.select(by * 3)
                     }
                     lift => self.lift.set(lift.saturating_add_signed(-by * 3)),
@@ -178,7 +186,7 @@ impl App {
             // its card, unless it was dropped as the stream grew
             Ev::Shell(id, ok, mut text) => {
                 self.shells.retain(|pid| id != format!("$ {pid}"));
-                if self.stopped.remove(&id) && !text.starts_with("stopped") {
+                if self.commands.stopped.remove(&id) && !text.starts_with("stopped") {
                     text = format!("stopped\n{}", text.split_once('\n').map_or("", |(_, out)| out));
                 }
                 if let Some(ix) = self.tools.remove(&id) {
@@ -196,7 +204,7 @@ impl App {
             Ev::Report(wake) => self.send_report(wake),
             // as Retry, unless the person pressed it or a turn ended since
             Ev::Retry(name, n) => {
-                if self.retries.get(&name) == Some(&n)
+                if self.events.retries.get(&name) == Some(&n)
                     && let Some(i) = agents::find(&self.agents, &name)
                     && !self.agents[i].limited
                     && let Some(ix) = self.entries.iter().rposition(|e| e.agent == Some(i))
@@ -222,7 +230,7 @@ impl App {
             Ev::Joined(i, started) => self.joined(i, started),
             Ev::Git(stale, branches, reviews) => {
                 self.git_read();
-                (self.stale, self.branches, self.reviews) = (stale, branches, reviews);
+                (self.review.stale, self.branches, self.reviews) = (stale, branches, reviews);
                 match self.clear_reads {
                     Some(true) => self.cleared_branches(),
                     // it started before the /clear: one more
@@ -717,7 +725,7 @@ impl App {
                     && !self.paused
                     && !self.usages.contains_key(&name)
                     && !self.agents[i].context_waits()
-                    && self.context_auto.insert(name.clone())
+                    && self.events.context_auto.insert(name.clone())
                     && let Err(e) = self.agents[i].ask_context()
                 {
                     self.error(format!("could not reach @{name}: {e}"));
@@ -741,7 +749,7 @@ impl App {
                     // a failure nobody asked for: the member waits until told
                     // to go on, as Retry does; collab tells it on its own
                     // later when the error is one that passes
-                    let tries = self.retries.get(&name).copied().unwrap_or(0);
+                    let tries = self.events.retries.get(&name).copied().unwrap_or(0);
                     let mut text = format!("@{name}'s turn failed: {error}");
                     // the ChatGPT plan's usage limit: no request until the
                     // person chooses Retry, as OpenAI's errors page asks
@@ -749,15 +757,15 @@ impl App {
                     if self.agents[i].limited {
                         // a timer from a failure before is spent: only the
                         // person's Retry ends the hold
-                        self.retries.remove(&name);
+                        self.events.retries.remove(&name);
                         text = format!("{text}; collab sends @{name} nothing until you choose Retry");
                     } else if report {
-                        self.retries.remove(&name);
+                        self.events.retries.remove(&name);
                         text.push_str("; the report waits for new work or /resume");
                     } else if let Some(after) = retry_after(&error, tries)
                         && let Some(tx) = self.tx.clone()
                     {
-                        self.retries.insert(name.clone(), tries + 1);
+                        self.events.retries.insert(name.clone(), tries + 1);
                         let at = chrono::Local::now() + chrono::TimeDelta::from_std(after).unwrap_or_default();
                         text = format!("{text}; collab retries at {}", at.format("%H:%M"));
                         let who = name.clone();
@@ -773,7 +781,7 @@ impl App {
                         self.entries[ix].topic = "failed".into();
                     }
                 } else {
-                    self.retries.remove(&name);
+                    self.events.retries.remove(&name);
                 }
                 if is_error && !failed {
                     self.info(format!("@{name}'s turn ended early (interrupted or failed)"));

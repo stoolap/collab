@@ -317,7 +317,7 @@ fn stop_interrupts_only_the_named_side_questions_until_stop_all() {
     let mut stop = Vec::new();
     for name in ["alice", "bob", "alice"] {
         let flag = Arc::new(AtomicBool::new(false));
-        app.side_runs.push(SideWork { name: name.into(), stop: flag.clone(), thread: thread::spawn(|| ()) });
+        app.commands.side_runs.push(SideWork { name: name.into(), stop: flag.clone(), thread: thread::spawn(|| ()) });
         stop.push(flag);
     }
     app.interrupt(&["alice".into()]);
@@ -347,7 +347,7 @@ fn a_side_question_running_at_close_ends_with_its_processes() {
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_stop = cancelled.clone();
         let thread = thread::spawn(move || assert_eq!(run.run(stop.stop_flag(), &worker_stop).unwrap_err().kind(), io::ErrorKind::Interrupted));
-        app.side_runs.push(SideWork { name: "ann".into(), stop: cancelled, thread });
+        app.commands.side_runs.push(SideWork { name: "ann".into(), stop: cancelled, thread });
         let started = Instant::now();
         while !pid.exists() {
             assert!(started.elapsed() < Duration::from_secs(5), "the side question did not start");
@@ -366,7 +366,7 @@ fn a_side_question_running_at_close_ends_with_its_processes() {
         let closing = app.begin_close(server).unwrap();
         closing.result.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
         // its process and what that started are gone when the close is done
-        assert!(app.side_runs.is_empty());
+        assert!(app.commands.side_runs.is_empty());
         assert!(!alive(grandchild), "the side question's sleep {grandchild} outlived the close ({wait:?})");
         // one asked as collab closes does not start
         let late = app.paths.data.join("late.pid");
@@ -1179,7 +1179,7 @@ fn a_members_context_is_asked_on_its_own_once() {
         app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
     }
     // asked after the first turn (here it cannot be reached), not again
-    assert!(app.context_auto.contains("alice"));
+    assert!(app.events.context_auto.contains("alice"));
     assert_eq!(shown(&app).iter().filter(|t| t.starts_with("could not reach @alice")).count(), 1);
 }
 
@@ -1191,7 +1191,7 @@ fn codex_context_is_not_requested_after_a_turn_or_from_the_picker() {
     app.agents[0].status = Status::Working;
     app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
     app.submit("/context @alice");
-    assert!(!app.context_auto.contains("alice"));
+    assert!(!app.events.context_auto.contains("alice"));
     assert!(!app.agents[0].context_waits());
     assert!(!shown(&app).iter().any(|t| t.contains("could not reach @alice")));
 }
@@ -2333,8 +2333,14 @@ impl Works {
 
     /// collab starts again: it reads the parts back.
     fn restart(&mut self) {
-        (self.app.delivery.claims, self.app.delivery.given, self.app.delivery.due, self.app.delivery.leaving, self.app.assigned, self.app.delivery.ended) =
-            Default::default();
+        (
+            self.app.delivery.claims,
+            self.app.delivery.given,
+            self.app.delivery.due,
+            self.app.delivery.leaving,
+            self.app.delivery.assigned,
+            self.app.delivery.ended,
+        ) = Default::default();
         self.app.reclaim();
     }
 
@@ -4115,7 +4121,7 @@ fn both_screens_deliver_one_report_through_the_member_turn() {
         let turns = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         app.agents[0].run_on(Box::new(Suggests(turns.clone())));
         app.agents[0].status = Status::Idle;
-        app.context_auto.insert("alice".into());
+        app.events.context_auto.insert("alice".into());
         let (tx, rx) = mpsc::channel();
         app.tx = Some(tx);
         app.hub.write(|s| {
@@ -4164,7 +4170,7 @@ fn a_report_plan_limit_holds_user_wakes_until_manual_retry() {
     let error = "HTTP 429: the ChatGPT plan's usage is used up (subscription_sharing_usage_limit_exceeded)";
     app.handle(Ev::Agent(0, AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: error.into() }));
     assert!(app.agents[0].limited);
-    assert!(!app.retries.contains_key("alice"));
+    assert!(!app.events.retries.contains_key("alice"));
     let card = app.entries.iter().rposition(|e| e.text.contains("nothing until you choose Retry")).unwrap();
     let (_, buttons) = app.special_lines(card, &app.entries[card], false, 8, 100).unwrap();
     assert!(buttons.iter().any(|(_, _, _, msg)| matches!(*msg, tsp::Msg::Retry(ix) if ix == card)));
@@ -5141,7 +5147,7 @@ fn copy_lists_the_latest_messages_and_their_pieces_and_enter_copies_one() {
     app.key(KeyEvent::from(KeyCode::Down));
     assert_eq!(app.copy_pick, "0.0");
     app.key(KeyEvent::from(KeyCode::Enter));
-    assert_eq!(app.copied.as_ref().map(|c| c.1.as_str()), Some("22786fe"));
+    assert_eq!(app.surface.copied.as_ref().map(|c| c.1.as_str()), Some("22786fe"));
     assert!(app.panel.is_none());
 }
 
@@ -5844,7 +5850,7 @@ fn a_dollar_line_runs_in_the_project_as_the_persons_own_card() {
     let ev = rx.recv_timeout(Duration::from_secs(5)).unwrap();
     assert!(matches!(&ev, Ev::Shell(_, false, _)));
     app.handle(ev);
-    assert!(app.stopped.is_empty());
+    assert!(app.commands.stopped.is_empty());
     app.submit("/stop $");
     assert!(app.entries.last().unwrap().text.starts_with("no command of yours runs"));
     // "$" alone is a message
@@ -6132,14 +6138,14 @@ fn the_chatgpt_plan_s_usage_limit_holds_the_member_until_retry() {
     // a passing failure first: its timer is set
     app.agents[0].status = Status::Working;
     app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: "API Error: 529 Overloaded".into() });
-    assert_eq!(app.retries.get("alice"), Some(&1));
+    assert_eq!(app.events.retries.get("alice"), Some(&1));
     app.agents[0].status = Status::Working;
     let error =
         "HTTP 429: the ChatGPT plan's usage is used up (subscription_sharing_usage_limit_exceeded). Manage ChatGPT usage: https://chatgpt.com/settings/usage";
     app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: error.into() });
     // no timer and no reset time guessed: it waits for the person
     let ix = app.entries.iter().rposition(|e| e.topic == "failed").unwrap();
-    assert!(app.agents[0].limited && !app.retries.contains_key("alice"));
+    assert!(app.agents[0].limited && !app.events.retries.contains_key("alice"));
     // the timer of the failure before comes: it ends no hold
     app.handle(Ev::Retry("alice".into(), 1));
     assert!(app.agents[0].limited && app.entries[ix].topic == "failed");
@@ -6176,7 +6182,7 @@ fn the_chatgpt_plan_s_usage_limit_holds_the_member_until_retry() {
     // a failure that passes holds nothing
     app.agents[0].status = Status::Working;
     app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: "API Error: 529 Overloaded".into() });
-    assert!(!app.agents[0].limited && app.retries.contains_key("alice"));
+    assert!(!app.agents[0].limited && app.events.retries.contains_key("alice"));
 }
 
 #[test]
@@ -6320,7 +6326,7 @@ fn a_post_has_no_line_of_whom_it_reached_and_a_done_task_says_what_it_took() {
     // to a member at work it waits, as the dock's queue row says: no
     // line under it says so again
     app.posted(post(1, "semih", "say", "@alice look", &["alice"]));
-    assert!(!app.entries.last().unwrap().text.contains('→') && !app.reached.contains(&1), "{}", app.entries.last().unwrap().text);
+    assert!(!app.entries.last().unwrap().text.contains('→') && !app.delivery.reached.contains(&1), "{}", app.entries.last().unwrap().text);
     // a member's post without a mention wakes no one, and says nothing
     app.posted(post(2, "bob", "finding", "noted", &[]));
     assert!(!app.entries.last().unwrap().text.contains('→'));
@@ -7503,7 +7509,7 @@ fn a_members_restart_waits_for_every_turn_to_end() {
     fails.asked = None;
     fails.building = true;
     fails.handle(Ev::Built(Err("error[E0425]".into())));
-    assert!(!fails.waiting && fails.waited.is_none() && fails.held.is_empty() && !fails.hub.restarting());
+    assert!(!fails.waiting && fails.commands.waited.is_none() && fails.held.is_empty() && !fails.hub.restarting());
     // its notice to bob, coming back, is no new ask: no build again
     let mut last = Vec::new();
     app.hub.read(|s| s.messages_before(i64::MAX, 1, &mut last)).unwrap();
@@ -7590,12 +7596,12 @@ fn a_restart_held_too_long_by_a_turn_gives_up() {
     assert_eq!(app.held.len(), 1);
     // alice asks the person, who is away: the restart waits on
     app.restart_if_idle();
-    assert!(app.waiting && app.waited.is_some() && !app.quit);
+    assert!(app.waiting && app.commands.waited.is_some() && !app.quit);
     // past RESTART_WAIT it gives up: no restart, what it held goes, and
     // bob, who asked, is told
-    app.waited = Some(Instant::now() - RESTART_WAIT - Duration::from_secs(1));
+    app.commands.waited = Some(Instant::now() - RESTART_WAIT - Duration::from_secs(1));
     app.restart_if_idle();
-    assert!(!app.waiting && app.waited.is_none() && app.asked.is_none() && !app.restart && !app.quit);
+    assert!(!app.waiting && app.commands.waited.is_none() && app.asked.is_none() && !app.restart && !app.quit);
     assert!(app.held.is_empty());
     let mut last = Vec::new();
     app.hub.read(|s| s.messages_before(i64::MAX, 1, &mut last)).unwrap();

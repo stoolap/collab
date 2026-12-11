@@ -100,7 +100,7 @@ impl App {
             dock.push(ui::node("toast").key(format!("toast{i}")).prop("text", head).prop("sub", sub).prop("tone", tone));
         }
         // what /copy put on the clipboard, its first line
-        if let Some((n, text)) = &self.copied {
+        if let Some((n, text)) = &self.surface.copied {
             let line = cut(text.lines().next().unwrap_or_default(), 60);
             dock.push(ui::node("toast").key(format!("copied{n}")).prop("text", "Copied").prop("sub", line).prop("tone", "success"));
         }
@@ -435,7 +435,7 @@ impl App {
             let label = label.join(" · ");
             // the spinner is collab's bloom in pixels; tern's ring
             // until the blob is there
-            let spin: Node<Msg> = match &self.spin {
+            let spin: Node<Msg> = match &self.surface.spin {
                 Some(blob) => ui::image().blob(blob.clone()).w(18.0).h(18.0).alt("working").key("spin").role("collab.spin").into(),
                 None => ui::spinner().key("spin").style(ui::SpinnerStyle::Orbit).into(),
             };
@@ -583,7 +583,7 @@ impl App {
         composer = composer.child(self.composer_bar());
         dock.push(composer.into());
         let mut bar = ui::status().key("bar").prop("transparent", true);
-        if self.wide {
+        if self.surface.wide {
             bar = bar.role("collab.beside");
         }
         // a narrowed stream says so, or what is not shown seems gone

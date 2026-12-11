@@ -570,18 +570,13 @@ struct App {
     paths: Paths,
     opts: Options,
     agents: Vec<Agent>,
-    agent_tx: Sender<(usize, AgentEvent)>,
     entries: Vec<Entry>,
     /// Open tool calls: tool_use id → entry.
     tools: HashMap<String, usize>,
     /// The person's `$` commands that run, by process group, kept apart
     /// from `tools` so /stop $ finds one whose card the stream dropped.
     shells: Vec<u32>,
-    /// The /btw threads that may still run: the close waits for them.
-    side_runs: Vec<SideWork>,
-    /// Those /stop $ ended, by their `tools` id: on Windows taskkill leaves
-    /// an exit code, not a signal, so their end alone does not say it.
-    stopped: HashSet<String>,
+    commands: commands::State,
     /// Permission requests waiting for an answer, oldest first.
     asks: VecDeque<usize>,
     sign_in: Option<signin::Group>,
@@ -612,9 +607,6 @@ struct App {
     /// past its height.
     panel_end: std::cell::Cell<u16>,
     layout: layout::State,
-    /// The entry the stream ended at, as last drawn: a click selects in
-    /// place, the view staying.
-    view: std::cell::Cell<Option<usize>>,
     /// How many rows the wheel has lifted the stream above that entry's
     /// end; kept under the stream's top where drawn.
     lift: std::cell::Cell<usize>,
@@ -629,28 +621,20 @@ struct App {
     pasted: Vec<(String, String)>,
     /// What the person sent, oldest first, for ↑ and ↓ in tern's composer.
     sent: Vec<String>,
-    /// While ↑ walks `sent`: where it is, and the draft ↓ comes back to.
-    recall: Option<(usize, String)>,
     /// While Ctrl+R searches `sent`: the draft Esc gives back.
     searching: Option<String>,
     /// Where /restart's build reports back; none in tests.
     tx: Option<Sender<Ev>>,
     /// /restart's build is running.
     building: bool,
-    /// Whether a newer collab than the running one is there to restart
-    /// into, and when that was last looked at.
-    stale: Option<&'static str>,
     /// Each member's branch against the main checkout's: commits ahead,
     /// behind. Refreshed with `stale`.
     branches: HashMap<String, (u32, u32)>,
     /// The main checkout's branch, as tern's composer shows it.
     head: String,
-    /// The terminal's title as tern's tab shows it (tern only).
-    title: String,
     /// collab's mark as the blob tern holds it, for the first screen (tern only).
     logo: Option<String>,
-    /// Its spinner, the bloom in pixels, as tern holds it (tern only).
-    spin: Option<String>,
+    surface: tsp::State,
     /// The tasks in review, for Approve and Send back on tern's done
     /// notices: the task, its commit, what it changes. Refreshed with `stale`.
     reviews: Vec<(i64, String, String)>,
@@ -677,17 +661,13 @@ struct App {
     /// change or summary its preview shows.
     branch_pick: String,
     review: tsp::Review,
-    /// The /copy picker's picked row, whose text its preview shows, and
-    /// the last copy, for its toast: how many there were, and what.
+    /// The /copy picker's picked row, whose text its preview shows.
     copy_pick: String,
-    copied: Option<(usize, String)>,
     /// Each member's last /context reply read, the Context picker's, and
     /// the member it shows.
     usages: HashMap<String, Usage>,
     context_pick: String,
-    /// The members whose /context collab asked on its own, once each: a
-    /// reply it cannot read is not asked again after every turn.
-    context_auto: HashSet<String>,
+    events: events::State,
     /// The account's usage limits, as the last call of any member left
     /// them: the Spend sheet's.
     limits: Vec<agents::Limit>,
@@ -706,47 +686,24 @@ struct App {
     /// The CI runs members' background shells wait on, by the shell's ref
     /// ("alice/b1"): each job's state as gh last read it, None until read.
     watched: HashMap<String, Option<Vec<ci::Job>>>,
-    /// tern's pane is 130 columns or wider (~1040px): the bar's segs sit beside the
-    /// composer, not on a row under it.
-    wide: bool,
-    /// tern's pane width in columns, 0 until it says: a tray card's room.
-    cols: u32,
     /// The post My messages shows whole (tern only), else its list.
     reading: Option<usize>,
-    /// What the composer held when a post was opened to reply to: it is
-    /// back once the post is left, not sent as the reply.
-    draft: Option<String>,
     /// The messages the members' Claude Code think the person writes next,
     /// as "@name text", a member's latest only, the newest last: the empty
     /// composer shows the newest dim and Tab takes it; tern offers each.
     ghosts: Vec<String>,
-    /// A done's png by its path (tern only): the blob tern holds it as and
-    /// its size, None if it cannot be read.
-    shots: HashMap<String, Option<(String, f64, f64)>>,
     /// Each task's title, from its notice of being added or claimed: a
     /// done's rail line names it.
     titles: HashMap<i64, String>,
     /// The notices a later one answered: their rail dot is pending no
     /// more (`delivery::State::waits`).
     settled: HashSet<i64>,
-    /// The person's posts an idle member got at once: no Cancel takes
-    /// them back.
-    reached: HashSet<i64>,
     /// Polls whose card over the composer the person closed: their seg
     /// on the composer's rule brings one back.
     put_off: HashSet<i64>,
     /// The poll over the composer and the option its ❯ is on.
     poll_at: (i64, usize),
-    /// The why being written in the poll card's None of these row, and
-    /// its poll.
-    poll_why: Option<(i64, String)>,
-    /// The permission ask over the composer (its entry) and the answer
-    /// its ❯ is on.
-    ask_at: (usize, usize),
     delivery: delivery::State,
-    /// The user's /assigns in a member's turn whose notice is not seen
-    /// yet: member, task, and the end of that turn once it ended.
-    assigned: Vec<(String, i64, Option<store::TurnEnd>)>,
     checked: Option<std::time::Instant>,
     /// A /clear's notice waits for the branches: false till a git read
     /// that starts after it runs, true while that one runs.
@@ -757,8 +714,6 @@ struct App {
     /// The tool calls the person opened in tern: past the last few, a call
     /// carries its output only once opened.
     opened: Vec<usize>,
-    /// No bell: the screen is drawn for a test or `collab screen`.
-    quiet: bool,
     /// tern draws the screen, not the terminal.
     tern: bool,
     /// The member whose `restart` is under way: a failed build goes back
@@ -766,9 +721,6 @@ struct App {
     asked: Option<String>,
     /// A member's restart waits for every member's turn to end.
     waiting: bool,
-    /// Since when it waits: past RESTART_WAIT it gives up, so a member
-    /// that asks the person, who is away, does not hold every wake.
-    waited: Option<Instant>,
     /// Messages for members held while a restart waits, so that no new
     /// turn starts: member, the message it is about, the text. They are
     /// delivered after the restart.
@@ -787,20 +739,13 @@ struct App {
     picker: model_picker::State,
     /// A sign-out under way stops when collab quits.
     logout_stop: Arc<AtomicBool>,
-    /// How many times in a row each member's turn failed and was set to
-    /// be retried by collab; gone once a turn ends otherwise.
-    retries: HashMap<String, u32>,
     /// tern's checklist of the board, kept with the board it was made from:
     /// it reads the parts done since, which only a new board changes.
     phases: std::cell::RefCell<(String, Option<serde_json::Value>)>,
-    /// The Tape's task lanes, kept with the id the next message was to get
-    /// when they were read: only a new message changes them.
-    flow_lanes: std::cell::RefCell<(i64, Vec<tsp::TaskLane>)>,
     /// The repository's pull requests and issues for `#`, read by gh in the
     /// background when `#` is typed.
     gh_refs: std::cell::RefCell<refs::Cache>,
-    /// Keeps an offline screen's private root alive until the screen closes.
-    _offline_root: Option<tempfile::TempDir>,
+    preview: preview::State,
 }
 
 const MAX_ENTRIES: usize = 20_000;
@@ -1232,12 +1177,10 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool) -> 
         paths,
         opts,
         agents,
-        agent_tx,
         entries: Vec::new(),
         tools: HashMap::new(),
         shells: Vec::new(),
-        side_runs: Vec::new(),
-        stopped: HashSet::new(),
+        commands: Default::default(),
         asks: VecDeque::new(),
         sign_in: None,
         turns: vec![(false, None); names.len()],
@@ -1255,7 +1198,6 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool) -> 
         peek: None,
         panel_end: std::cell::Cell::new(0),
         layout: Default::default(),
-        view: std::cell::Cell::new(None),
         lift: std::cell::Cell::new(0),
         pick: 0,
         filter: Filter::All,
@@ -1264,16 +1206,13 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool) -> 
         restart: false,
         pasted: Vec::new(),
         sent: Vec::new(),
-        recall: None,
         searching: None,
         tx: Some(tx.clone()),
         building: false,
-        stale: None,
         branches: HashMap::new(),
         head: String::new(),
-        title: String::new(),
         logo: None,
-        spin: None,
+        surface: Default::default(),
         reviews: Vec::new(),
         diff: None,
         notes: Vec::new(),
@@ -1283,51 +1222,38 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool) -> 
         branch_pick: String::new(),
         review: Default::default(),
         copy_pick: String::new(),
-        copied: None,
         usages,
         context_pick: String::new(),
-        context_auto: HashSet::new(),
+        events: Default::default(),
         limits: Vec::new(),
         days: Vec::new(),
         rewind_pick: String::new(),
         rewind_ask: None,
         steps: String::new(),
         watched: HashMap::new(),
-        wide: false,
-        cols: 0,
         reading: None,
-        draft: None,
         ghosts: Vec::new(),
-        shots: HashMap::new(),
         titles: HashMap::new(),
         settled: HashSet::new(),
-        reached: HashSet::new(),
         put_off: HashSet::new(),
         poll_at: (0, 0),
-        poll_why: None,
-        ask_at: (0, 0),
-        delivery: Default::default(),
-        assigned: Vec::new(),
+        delivery: delivery::State::new(agent_tx),
         checked: None,
         clear_reads: None,
         unread: Vec::new(),
         opened: Vec::new(),
-        quiet: false,
         tern: false,
         asked: None,
         waiting: false,
-        waited: None,
         held: Vec::new(),
         paused: false,
         signed_out: false,
         sign_stamp: (None, false, false),
         picker: Default::default(),
         logout_stop: Arc::new(AtomicBool::new(false)),
-        retries: HashMap::new(),
         phases: Default::default(),
-        flow_lanes: Default::default(),
         gh_refs: Default::default(),
-        _offline_root: None,
+        preview: Default::default(),
     };
     // a new group's rules, the corrections said most often; the person's
     // own edits stay

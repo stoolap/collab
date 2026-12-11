@@ -43,8 +43,6 @@ mod transcript;
 mod view;
 use cards::*;
 use tape::Slots;
-// the TUI keeps the Tape's flow lanes
-pub(super) use tape::TaskLane;
 // the terminal's done card says it too
 pub(super) use review::IN_ROOT;
 pub(super) use review::State as Review;
@@ -57,6 +55,35 @@ pub(super) use text::{closing, done_task, measure, presence, shot_of, thought_he
 // the TUI's Diff, Plan and Branch panels read their rows as tern's do
 pub(super) use text::{commit_parts, patch_rows, plan_rows, short_age};
 pub(super) use text::{subject, task_named};
+
+/// Tern's pane, composer recall, and display caches.
+#[derive(Default)]
+pub(super) struct State {
+    /// The title in Tern's tab.
+    pub(super) title: String,
+    /// The spinner blob Tern holds.
+    spin: Option<String>,
+    /// At 130 columns or wider, the bar sits beside the composer.
+    wide: bool,
+    /// Tern's pane width in columns, 0 until it says.
+    cols: u32,
+    /// The position in sent messages and the draft to restore after recall.
+    recall: Option<(usize, String)>,
+    /// The composer's draft while a post is open for a reply.
+    draft: Option<String>,
+    /// The last copy and its sequence number, for the toast.
+    pub(super) copied: Option<(usize, String)>,
+    /// A done's screenshot by path: Tern's blob and size, if it loaded.
+    shots: std::collections::HashMap<String, Option<(String, f64, f64)>>,
+    /// The Tape's task lanes and next message ID when they were read.
+    flow_lanes: std::cell::RefCell<(i64, Vec<tape::TaskLane>)>,
+}
+
+impl State {
+    pub(super) fn reset_recall(&mut self) {
+        self.recall = None;
+    }
+}
 
 pub(super) fn key_event(k: &tern_sdk::Key) -> Option<crossterm::event::KeyEvent> {
     text::key_event(k)
