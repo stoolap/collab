@@ -194,10 +194,11 @@ usage: collab screen [SCENE] [--width W] [--height H] [--live]
 Draws the screen with made-up data, to see a change to it without running the
 group: in color on a terminal, as text otherwise. W and H are at least 10
 (default 120x30). --live opens it in this terminal instead, its keys, clicks
-and wheel working, still with no member running; Ctrl+D leaves.
+and wheel working, still with no member running; Ctrl+D leaves. In tern,
+--live draws it on tern's own screen (COLLAB_TSP=0: the terminal's).
 
 scenes: group (default), commands, tasks, members, messages, message, spend,
-tape, markdown, welcome, help
+tape, markdown, mcp-ask, welcome, help
 
 example:
   collab screen tasks --width 100

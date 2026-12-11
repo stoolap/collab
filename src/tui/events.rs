@@ -572,8 +572,10 @@ impl App {
                     _ => unreachable!(),
                 };
                 let s = secrets::mask(&agents::summary(&tool, &input, &self.agents[i].dir));
-                let detail = if let Some(target) = target {
-                    format!("{target}\n\n{}", serde_json::to_string_pretty(&input).unwrap_or_default())
+                // the card shows a detail that starts with its line: an MCP
+                // call's line has all its arguments, the target under it
+                let detail = if let Some(target) = &target {
+                    format!("{s}\n\n{target}")
                 } else if tool == "mcp__collab__post" && input["body"].as_str().is_some() {
                     format!("{}\n\n{}", s, secrets::mask(input["body"].as_str().unwrap_or_default()))
                 } else if tool.starts_with("mcp__collab__") {
@@ -591,7 +593,7 @@ impl App {
                     return;
                 }
                 let ix = self.entry(&name, Some(i), Kind::Ask(AskState::Pending), s, detail);
-                self.entries[ix].ask = Some(AskReq { request_id, input, suggestions, group_commands, rule: None });
+                self.entries[ix].ask = Some(AskReq { request_id, input, suggestions, group_commands, rule: None, mcp: target.is_some() });
                 self.asks.push_back(ix);
                 self.agents[i].status = Status::Asking;
                 self.bell();
@@ -602,7 +604,7 @@ impl App {
                 let s = secrets::mask(&agents::summary(&tool, &input, &self.agents[i].dir));
                 let detail = format!("{s}\n\n{}\n\n{}", secrets::mask(&rule), rule_change(&tool, &input));
                 let ix = self.entry(&name, Some(i), Kind::Ask(AskState::Pending), s, detail);
-                self.entries[ix].ask = Some(AskReq { request_id, input, suggestions: Value::Null, group_commands: false, rule: Some(rule) });
+                self.entries[ix].ask = Some(AskReq { request_id, input, suggestions: Value::Null, group_commands: false, rule: Some(rule), mcp: false });
                 self.asks.push_back(ix);
                 self.agents[i].status = Status::Asking;
                 self.bell();

@@ -250,6 +250,23 @@ pub(super) fn staged(scene: &str) -> io::Result<App> {
                 app.tape = true;
             }
         }
+        // an OpenAI member's MCP call waits on its card: a made-up event,
+        // no server and no MCP settings
+        "mcp-ask" => {
+            app.agents[1].harness = crate::harness::Kind::OpenAi;
+            app.posted(post(1, "semih", "say", "@alice find our retry policy"));
+            app.agent_event(
+                1,
+                AgentEvent::McpAsk {
+                    request_id: "c1".into(),
+                    tool: "mcp__docs__search".into(),
+                    input: serde_json::json!({ "query": "retry policy", "limit": 3 }),
+                    server: "docs".into(),
+                    address: "https://docs.example.invalid:8443/mcp/v1".into(),
+                    name: "search".into(),
+                },
+            );
+        }
         // nothing said yet
         "welcome" => app.info("collab for /r. Members: @claude, @alice, @bob.".into()),
         "help" => {

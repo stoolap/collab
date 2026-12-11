@@ -334,6 +334,9 @@ struct AskReq {
     /// A rule's ask (`AgentEvent::RuleAsk`): its refusal, sent on a no; a
     /// yes allows this one call, never always.
     rule: Option<String>,
+    /// An MCP call's ask (`AgentEvent::McpAsk`): a yes allows this one
+    /// call, never always.
+    mcp: bool,
 }
 
 /// An entry as collab keeps it over a restart: its member by
@@ -1449,6 +1452,11 @@ pub fn screen(scene: &str, width: u16, height: u16, color: bool) -> io::Result<S
 pub fn try_screen(scene: &str) -> io::Result<()> {
     let mut app = staged(scene)?;
     let (tx, rx) = mpsc::channel::<Ev>();
+    // in tern, its surface: the same scene as tern shows a group
+    if let Some(session) = tsp::connect() {
+        let _keep = tx;
+        return app.run_tsp(session, rx, &mut None, &mut false);
+    }
     let mut term = ratatui::init();
     let _ = crossterm::execute!(io::stdout(), crossterm::event::EnableBracketedPaste, crossterm::event::EnableMouseCapture);
     read_keys(tx)?;

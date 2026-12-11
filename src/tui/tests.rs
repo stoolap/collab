@@ -3484,10 +3484,14 @@ fn an_mcp_card_shows_its_pinned_target_and_arguments() {
     );
     let ix = *app.asks.front().unwrap();
     let card = &app.entries[ix];
-    assert!(card.detail.starts_with("MCP server docs at https://mcp.example.invalid/v1, its tool search\n\n"), "{}", card.detail);
-    assert!(card.detail.ends_with(&serde_json::to_string_pretty(&input).unwrap()));
+    assert_eq!(card.detail, "mcp__docs__search {\"text\":\"hello\"}\n\nMCP server docs at https://mcp.example.invalid/v1, its tool search");
     let ask = card.ask.as_ref().unwrap();
     assert_eq!((ask.request_id.as_str(), &ask.input, &ask.suggestions), ("c1", &input, &Value::Null));
+    let shown = app.ask_lines(100).iter().map(|(line, _)| line.to_string()).collect::<Vec<_>>().join("\n");
+    assert!(shown.contains("its tool search") && !shown.contains("Always"), "{shown}");
+    // Ctrl+A leaves a one-call card open
+    app.answer(true, true);
+    assert_eq!(app.asks.len(), 1);
 }
 
 #[test]

@@ -175,7 +175,7 @@ impl App {
         let Some(ask) = &e.ask else { return &ANSWERS };
         if ask.group_commands {
             &AGY_COMMAND_ANSWERS
-        } else if ask.rule.is_some() || e.agent.is_some_and(|i| self.agents[i].harness == harness::Kind::Antigravity) {
+        } else if ask.rule.is_some() || ask.mcp || e.agent.is_some_and(|i| self.agents[i].harness == harness::Kind::Antigravity) {
             &RULE_ANSWERS
         } else {
             &ANSWERS
