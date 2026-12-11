@@ -30,10 +30,10 @@ use serde_json::Value;
 use serde_json::value::RawValue;
 
 use super::auth::{Login, Route};
-use super::http::{self, Error};
 use super::permit::{self, Decision};
 use super::responses::{self, Event};
 use super::{Call, Output, Tools, group, image, patch, shell};
+use crate::harness::http::{self, Error};
 use crate::runtime::agents::{AgentEvent, ApiAttempt};
 use crate::store::{self, Session};
 

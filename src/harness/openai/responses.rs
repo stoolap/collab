@@ -24,7 +24,7 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 
 use super::auth::Route;
-use super::http::{self, Error};
+use crate::harness::http::{self, Error};
 use crate::runtime::agents::Limit;
 
 /// What the stream tells as it comes.

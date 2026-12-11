@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! An OpenAI member's HTTP: one POST a connection, over rustls
+//! A member's HTTP, the OpenAI member's and MCP's: one POST a connection, over rustls
 //! on ring with Mozilla's roots, on the member's own thread with no
 //! runtime. A read waits at most `TICK`, so /stop or a stalled answer is
 //! seen at once; an answer is read a line at a time, through its chunks.
@@ -655,7 +655,7 @@ mod tests {
     fn a_large_tls_body_arrives_whole_at_a_slow_reader() {
         use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
         // A self-signed localhost certificate and its test-only key.
-        let pem = include_bytes!("../../../tests/fixtures/loopback-test-tls.pem");
+        let pem = include_bytes!("../../tests/fixtures/loopback-test-tls.pem");
         let cert = CertificateDer::from_pem_slice(pem).unwrap();
         let key = PrivateKeyDer::from_pem_slice(pem).unwrap();
         let mut roots = rustls::RootCertStore::empty();
@@ -738,6 +738,30 @@ mod tests {
             assert!(Instant::now() < deadline, "the workers did not return their slots");
             std::thread::sleep(TICK / 10);
         }
+    }
+
+    /// A 3xx is the answer: its `Location` is not followed, nor kept
+    /// unless asked for.
+    #[test]
+    fn a_redirect_is_the_answer_and_not_followed() {
+        use std::net::TcpListener;
+        let b = TcpListener::bind("127.0.0.1:0").unwrap();
+        b.set_nonblocking(true).unwrap();
+        let a = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/a", a.local_addr().unwrap());
+        let to = format!("http://{}/b?secret=s3", b.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = a.accept().unwrap();
+            let mut buf = [0; 4096];
+            let _ = s.read(&mut buf).unwrap();
+            write!(s, "HTTP/1.1 307 Temporary Redirect\r\nLocation: {to}\r\nContent-Length: 0\r\n\r\n").unwrap();
+        });
+        let stop = AtomicBool::new(false);
+        let res = post(&url, &[], b"{}", &["Mcp-Session-Id"], &stop, Duration::from_secs(5)).unwrap();
+        server.join().unwrap();
+        assert_eq!(res.status, 307);
+        assert_eq!(res.header("Location"), None);
+        assert!(b.accept().is_err_and(|e| e.kind() == io::ErrorKind::WouldBlock), "the redirect's target got a connection");
     }
 
     /// A connect its wait left tries no further address.

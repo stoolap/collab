@@ -22,7 +22,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use super::auth::{Failure, Login, SERVICE};
-use super::{http, oauth};
+use super::oauth;
+use crate::harness::http;
 
 const FILE: &str = "openai-api-key.json";
 const MAX_MODELS: usize = 8 << 20;

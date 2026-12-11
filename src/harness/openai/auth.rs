@@ -19,7 +19,7 @@
 use std::ffi::OsString;
 use std::sync::atomic::AtomicBool;
 
-use super::http;
+use crate::harness::http;
 
 /// The service an OpenAI member's requests go to.
 pub const SERVICE: &str = "https://api.openai.com/v1";

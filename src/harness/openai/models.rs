@@ -26,7 +26,7 @@ use std::time::{Duration, SystemTime};
 use serde::{Deserialize, Serialize};
 
 use super::auth::Login;
-use super::http;
+use crate::harness::http;
 
 /// The kept list, in collab's home: a cache, removed at sign-out.
 pub(crate) const FILE: &str = "codex-models.json";

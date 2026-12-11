@@ -34,7 +34,7 @@ use sha2::{Digest, Sha256};
 use crate::harness::sign_in::{AUTHORIZE, BadAddress, CALLBACK, PastedAddress, SignInEvent};
 
 use super::auth::{Failure, Login, NOT_SIGNED_IN, local};
-use super::http;
+use crate::harness::http;
 
 /// OpenAI's authorization server.
 const ISSUER: &str = "https://auth.openai.com";
