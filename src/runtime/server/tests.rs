@@ -949,7 +949,7 @@ mod check_queue {
                 self.paths.data.clone().into(),
                 id,
                 head.into(),
-                Checks { project: Some(cmd.into()), accept: self.hub.write(|s| s.accept(id)).unwrap() },
+                Checks::Commands { project: Some(cmd.into()), accept: self.hub.write(|s| s.accept(id)).unwrap() },
                 owner.into(),
                 Some("person".into()),
                 false,
@@ -1147,7 +1147,7 @@ mod check_queue {
             f.paths.data.clone().into(),
             50,
             head.clone(),
-            Checks { project: Some("true".into()), accept: String::new() },
+            Checks::Commands { project: Some("true".into()), accept: String::new() },
             "ann".into(),
             None,
             true,
@@ -1195,7 +1195,7 @@ mod check_queue {
         }
         f.hub.write(|s| s.add_accept(2, "$ touch started; until test -f \"$CARGO_TARGET_DIR/second\"; do sleep 0.02; done")).unwrap();
         let carry = |id, cmd| {
-            let checks = Checks { project: cmd, accept: f.hub.write(|s| s.accept(id)).unwrap() };
+            let checks = Checks::Commands { project: cmd, accept: f.hub.write(|s| s.accept(id)).unwrap() };
             run_check(f.hub.clone(), root.clone().into(), f.paths.data.clone().into(), id, head.clone(), checks, "ann".into(), None, true);
         };
         carry(1, Some("touch started; until test -f \"$CARGO_TARGET_DIR/first\"; do sleep 0.02; done".into()));
@@ -1329,6 +1329,65 @@ mod check_queue {
         resume_checks(&hub, &f.paths.root.clone().into(), &f.paths.data.clone().into());
         let post = posts.recv_timeout(Duration::from_secs(8)).unwrap();
         assert!(post.body.contains("task 1's check passed"), "{}", post.body);
+    }
+
+    #[test]
+    fn a_restarted_check_does_not_pass_with_unreadable_criteria() {
+        let f = Fixture::new();
+        let head = f.commit();
+        f.prepare(1, "ann");
+        f.hub.write(|s| s.add_accept(1, "$ false")).unwrap();
+        f.hub.set_done_at(1, &head).unwrap();
+        // The project check alone would pass, but its result cannot replace
+        // the unreadable task command.
+        std::fs::write(f.paths.data.join("check"), "true").unwrap();
+        let db = Database::open(&f.paths.dsn).unwrap();
+        db.execute("ALTER TABLE tasks DROP COLUMN accept", ()).unwrap();
+        let hub = Arc::new(Hub::new(Session::new(db).unwrap()).unwrap());
+        let (tx, posts) = mpsc::channel();
+        hub.set_listener(tx);
+        resume_checks(&hub, &f.paths.root.clone().into(), &f.paths.data.clone().into());
+        let post = posts.recv_timeout(Duration::from_secs(8)).unwrap();
+        assert_eq!(post.about.step.as_deref(), Some("review.back"), "{}", post.body);
+        assert!(post.body.contains("Could not read acceptance criteria"), "{}", post.body);
+        assert_eq!(hub.write(|s| s.task(1)).unwrap().unwrap().0, "claimed");
+        assert!(!hub.write(|s| s.passed(1, &head[..7])).unwrap());
+    }
+
+    #[test]
+    fn a_rebase_is_not_approved_when_its_criteria_cannot_be_read() {
+        let f = Fixture::new();
+        let root = &f.paths.root;
+        assert!(git(root, &["config", "user.name", "Test"]).is_some());
+        assert!(git(root, &["config", "user.email", "test@example.com"]).is_some());
+        assert!(git(root, &["switch", "-qc", "collab/ann"]).is_some());
+        std::fs::write(root.join("parser"), "content\n").unwrap();
+        assert!(git(root, &["add", "parser"]).is_some());
+        let head = f.commit();
+        assert!(git(root, &["switch", "-q", "main"]).is_some());
+        let main = f.commit();
+        f.prepare(1, "ann");
+        f.hub.write(|s| s.add_accept(1, "$ false")).unwrap();
+        f.hub.set_done_at(1, &head).unwrap();
+        // Without a project check, treating a read error as an empty list
+        // would approve and merge the rebased commit immediately.
+        let db = Database::open(&f.paths.dsn).unwrap();
+        db.execute("ALTER TABLE tasks DROP COLUMN accept", ()).unwrap();
+        assert!(review(&f.hub, root, &f.paths.data, "person", 1, true, "approved", &[], &[], &[], &mut String::new()).unwrap());
+        let rebased = f.hub.done_at(1).unwrap();
+        assert_ne!(rebased, head);
+        let until = Instant::now() + Duration::from_secs(8);
+        loop {
+            let notice = f.posts.recv_timeout(until.saturating_duration_since(Instant::now())).expect("missing check failure");
+            if notice.kind == "check" {
+                assert_eq!(notice.about.step.as_deref(), Some("check.back"), "{}", notice.body);
+                assert!(notice.body.contains("Could not read acceptance criteria"), "{}", notice.body);
+                break;
+            }
+        }
+        assert_eq!(f.status(1), "claimed");
+        assert_eq!(f.hub.approved_at("ann").as_deref(), Some(head.as_str()));
+        assert_eq!(git(root, &["rev-parse", "HEAD"]).unwrap(), main);
     }
 }
 

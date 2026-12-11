@@ -27,21 +27,25 @@ fn check_command(data: &Path) -> Option<String> {
     (!line.is_empty()).then(|| line.to_owned())
 }
 
-/// The accepted delivery's commands, not a later edit of the task.
-pub(super) struct Checks {
-    pub(super) project: Option<String>,
-    pub(super) accept: String,
+/// The delivery's commands or a preparation error. An error enters the check
+/// queue so the normal failure path reports it and withholds approval.
+pub(super) enum Checks {
+    Commands { project: Option<String>, accept: String },
+    Unreadable(String),
 }
 
 impl Checks {
     pub(super) fn new(data: &Path, project: bool, accept: String) -> Option<Self> {
         let project = if project { check_command(data) } else { None };
-        (project.is_some() || accept.lines().any(|l| l.starts_with("$ "))).then_some(Self { project, accept })
+        (project.is_some() || accept.lines().any(|l| l.starts_with("$ "))).then_some(Self::Commands { project, accept })
     }
 }
 
 pub(super) fn task_checks(hub: &Hub, data: &Path, id: i64, project: bool) -> Option<Checks> {
-    Checks::new(data, project, hub.write(|s| s.accept(id)).unwrap_or_default())
+    match hub.write(|s| s.accept(id)) {
+        Ok(accept) => Checks::new(data, project, accept),
+        Err(e) => Some(Checks::Unreadable(format!("Could not read acceptance criteria for task {id}: {e}"))),
+    }
 }
 
 /// Why `owner`'s done of task `id` goes back before its check and review
@@ -485,6 +489,10 @@ enum Outcome {
 }
 
 fn check_work(hub: &Hub, root: &Path, data: &Path, id: i64, commit: &str, checks: &Checks, stop: &dyn Fn() -> bool) -> Result<Outcome, String> {
+    let (project, accept) = match checks {
+        Checks::Commands { project, accept } => (project, accept),
+        Checks::Unreadable(why) => return Err(why.clone()),
+    };
     let short = &commit[..commit.len().min(7)];
     let dir = data.join("checks").join(format!("{id}-{short}"));
     let d = dir.to_string_lossy();
@@ -511,7 +519,7 @@ fn check_work(hub: &Hub, root: &Path, data: &Path, id: i64, commit: &str, checks
         }
     };
     let commands = |budget: Duration, start: Instant| {
-        for cmd in checks.project.as_deref().into_iter().chain(checks.accept.lines().filter_map(|l| l.strip_prefix("$ "))) {
+        for cmd in project.as_deref().into_iter().chain(accept.lines().filter_map(|l| l.strip_prefix("$ "))) {
             let (end, tail) = run_limited(
                 crate::platform::command_shell::command(cmd).current_dir(&dir).env("CARGO_TARGET_DIR", &target),
                 budget.saturating_sub(start.elapsed()),
