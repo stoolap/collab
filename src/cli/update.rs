@@ -251,14 +251,20 @@ pub fn news(last: &str, notes: impl FnOnce(Version) -> Option<String>) -> Option
 /// The part of a release's notes the start shows: its first 5 Highlights,
 /// written by hand for it, each by its name and first sentence; else its
 /// first 5 changes, each by its name, the subject before its first ": ";
-/// and how many more the release page has.
+/// and how many more the release page has. Highlights written as a
+/// paragraph show by its first sentence.
 fn short(notes: &str) -> String {
-    let changes: Vec<&str> = match notes.split_once("## Highlights") {
-        Some((_, rest)) => {
-            rest.split("\n## ").next().unwrap_or(rest).lines().filter(|l| l.starts_with("- ")).map(|l| l.find(". ").map_or(l, |end| &l[..=end])).collect()
+    fn first_sentence(l: &str) -> &str {
+        l.find(". ").map_or(l, |end| &l[..=end])
+    }
+    let highlights = notes.split_once("## Highlights").map(|(_, rest)| rest.split("\n## ").next().unwrap_or(rest).trim());
+    let mut changes: Vec<&str> = highlights.map_or(Vec::new(), |h| h.lines().filter(|l| l.starts_with("- ")).map(first_sentence).collect());
+    if changes.is_empty() {
+        if let Some(h) = highlights.filter(|h| !h.is_empty()) {
+            return first_sentence(h.lines().next().unwrap_or(h)).to_owned();
         }
-        None => notes.lines().filter(|l| l.starts_with("- ")).map(|l| l.split_once(": ").map_or(l, |(name, _)| name)).collect(),
-    };
+        changes = notes.lines().filter(|l| l.starts_with("- ")).map(|l| l.split_once(": ").map_or(l, |(name, _)| name)).collect();
+    }
     if changes.is_empty() {
         return notes.to_owned();
     }
@@ -342,6 +348,17 @@ mod tests {
             news("0.0.1", |_| Some(notes.into())).unwrap().1,
             format!("- **Spend**: click a name to show its lines.\n- **Shutdown**: shorter lines.\n- 3\n- 4\n- 5\n\n… 1 more\n\n{link}")
         );
+        // 0.4.6's notes, as release.yml writes them: each item one short line
+        let notes = format!("## Highlights\n\n{}\n## All changes\n\n{list}", include_str!("../../.github/highlights/v0.4.6.md"));
+        let shown = news("0.0.1", |_| Some(notes)).unwrap().1;
+        assert!(shown.starts_with("- **Antigravity on Windows**: set up and start Antigravity members on Windows.\n- **Spend**: "), "{shown}");
+        assert!(shown.lines().count() == 7 && shown.lines().all(|l| l.len() <= 140) && !shown.contains("change 1"), "{shown}");
+        // Highlights as a paragraph: its first sentence, not the changes
+        let notes = format!("## Highlights\n\nMaintenance release. Many small fixes.\n\n## All changes\n\n{list}");
+        assert_eq!(news("0.0.1", |_| Some(notes)).unwrap().1, format!("Maintenance release.\n\n{link}"));
+        // empty Highlights: the changes by name
+        let notes = "## Highlights\n\n## All changes\n\n- Help: why\n";
+        assert_eq!(news("0.0.1", |_| Some(notes.into())).unwrap().1, format!("- Help\n\n{link}"));
         // offline: the link alone
         assert_eq!(news("0.0.1", |_| None).map(|n| n.1), Some(link));
         // the same version, a newer one or nothing known: nothing
