@@ -16,7 +16,7 @@
 //! picks kept, the event threads, the loop and the closing.
 
 use super::*;
-use close_screen::{Outcome, Progress};
+use close_screen::{LogSize, Outcome, Progress, Step};
 
 /// Finishes the /rename a stopped collab left half done:
 /// its branch, worktree, env file, rows and kept members and picks all
@@ -125,6 +125,7 @@ pub(super) struct Closing {
     phase: Arc<AtomicU8>,
     members: u8,
     steps: Vec<close_screen::Step>,
+    pub(super) log_size: LogSize,
     outcomes: Receiver<(close_screen::Step, Outcome)>,
     pub(super) result: Receiver<io::Result<()>>,
 }
@@ -206,6 +207,15 @@ impl App {
         let mut steps: Vec<_> = member_steps.iter().map(|&(step, _)| step).collect();
         steps.extend([close_screen::Step::Mcp, close_screen::Step::Database]);
         let shells = std::mem::take(&mut self.shells);
+        let planned = member_steps
+            .iter()
+            .map(|&(step, kind)| (step, Outcome::Members { stopped: processes.iter().filter(|(k, _)| *k == kind).count(), all_stopped: true }))
+            .chain([
+                (Step::Mcp, Outcome::Mcp { shell_signals: shells.len(), stopped: true }),
+                // Allow three digits for an ordinary database close.
+                (Step::Database, Outcome::Database(Duration::from_millis(999))),
+            ]);
+        let log_size = LogSize::new(planned, self.close_summary().usage);
         let side_runs = std::mem::take(&mut self.commands.side_runs);
         if self.restart && !self.input.is_empty() {
             let _ = std::fs::write(self.paths.data.join(DRAFT_FILE), self.input.text());
@@ -266,7 +276,7 @@ impl App {
                 let _ = events.send(Ev::Redraw);
             }
         })?;
-        Ok(Closing { phase, members, steps, outcomes, result })
+        Ok(Closing { phase, members, steps, log_size, outcomes, result })
     }
 
     pub(super) fn close_term(
@@ -303,7 +313,7 @@ impl App {
                 let draw = term.draw(|f| {
                     if let Some(frame) = &frame {
                         let lines = progress.terminal_lines(frame.visible, line, completed.map(|_| self.close_summary().usage), result.is_none());
-                        close_screen::draw(f, lines, frame.lit, Some(close_screen::LOG_WIDTH));
+                        close_screen::draw(f, lines, frame.lit, Some(closing.log_size.cells));
                     } else {
                         f.render_widget(Paragraph::new(line).wrap(Wrap { trim: true }), f.area());
                     }

@@ -16,7 +16,7 @@
 
 use super::*;
 use crate::tui::{
-    close_screen::{Dissolve, FORCE_HINT, Progress},
+    close_screen::{Dissolve, FORCE_HINT, LogSize, Progress},
     startup::Closing,
 };
 use tern_sdk::{Surface, wire::Event};
@@ -64,9 +64,9 @@ impl App {
         View::new().main(ui::col().child(card))
     }
 
-    pub(super) fn close_log_view(&self, logo: Option<&String>, title: &str, progress: &Progress, visible: usize, show_steps: bool, done: bool) -> View<Msg> {
-        let mut log = ui::col().key("log").role("collab.close.log");
-        if show_steps {
+    fn close_log_view(&self, logo: Option<&String>, title: &str, progress: &Progress, visible: Option<usize>, done: bool, size: &LogSize) -> View<Msg> {
+        let mut log = ui::col().key("lines").role("collab.close.lines");
+        if let Some(visible) = visible {
             log = log.children(progress.lines(visible).enumerate().map(|(i, (line, pending))| {
                 let row = ui::text(line).key(format!("step{i}"));
                 if pending { row.role("collab.close.pending") } else { row }
@@ -77,7 +77,8 @@ impl App {
         } else {
             log = log.child(ui::text(FORCE_HINT).key("force").role("collab.close.hint"));
         }
-        let card = body(logo, title).child(log);
+        let card = body(logo, title)
+            .child(ui::col().key("log").role("collab.close.log").child(ui::text(size.text.as_str()).key("sizing").role("collab.close.sizing")).child(log));
         View::new().main(ui::col().child(card))
     }
 
@@ -111,7 +112,7 @@ impl App {
                             _ => Some(s.blob(logo_frame(mask), Some("image/svg+xml"))?),
                         };
                     }
-                    s.render(sf, self.close_log_view(logo.as_ref(), line, &progress, visible, animate || done, done))
+                    s.render(sf, self.close_log_view(logo.as_ref(), line, &progress, (animate || done).then_some(visible), done, &closing.log_size))
                 })();
                 if let Err(e) = render {
                     return result.unwrap_or_else(|| closing.wait()).and(Err(io::Error::other(e)));
@@ -207,9 +208,8 @@ mod tests {
     fn close_screen_cost() {
         use crate::tui::{
             agents,
-            close_screen::{LOG_WIDTH, Outcome, Progress, Step, draw, log_tail},
+            close_screen::{Outcome, Step, draw},
         };
-        use ratatui::text::Line;
         use std::sync::atomic::Ordering::Relaxed;
 
         let mut app = App::offline(&["alice", "bob"]);
@@ -226,39 +226,26 @@ mod tests {
         progress.set(Step::Claude, Outcome::Members { stopped: 2, all_stopped: true });
         progress.set(Step::OpenAi, Outcome::Members { stopped: 1, all_stopped: true });
         progress.set(Step::Mcp, Outcome::Mcp { shell_signals: 17, stopped: true });
-        progress.set(Step::Database, Outcome::Database(Duration::from_millis(12)));
+        progress.set(Step::Database, Outcome::Database(Duration::from_millis(999)));
+        let size = LogSize::new(progress.steps.iter().filter_map(|&(step, outcome)| outcome.map(|outcome| (step, outcome))), app.close_summary().usage);
         let frames: u32 = std::env::var("FRAMES").ok().and_then(|s| s.parse().ok()).unwrap_or(3_000);
         let what = std::env::var("WHAT").unwrap_or_else(|_| "terminal".into());
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
         if frames == 0 {
             return;
         }
-        if what == "tern" {
-            std::hint::black_box(app.close_prompt());
-        } else {
-            term.draw(|f| {
-                let mut lines = vec![Line::from("Collab closed.").centered()];
-                lines.extend(progress.lines(4).map(|(l, _)| Line::from(l)));
-                lines.extend(log_tail(Some(app.close_summary().usage), false));
-                draw(f, lines, 0, Some(LOG_WIDTH));
-            })
-            .unwrap();
-        }
+        let mut frame = || {
+            const TITLE: &str = "Collab closed.";
+            if what == "tern" {
+                std::hint::black_box(app.close_log_view(None, TITLE, &progress, Some(4), true, &size));
+            } else {
+                term.draw(|f| draw(f, progress.terminal_lines(4, TITLE, Some(app.close_summary().usage), false), 0, Some(size.cells))).unwrap();
+            }
+        };
+        frame();
         let (c0, b0, t0) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed), Instant::now());
-        if what == "tern" {
-            for _ in 0..frames {
-                std::hint::black_box(app.close_prompt());
-            }
-        } else {
-            for _ in 0..frames {
-                term.draw(|f| {
-                    let mut lines = vec![Line::from("Collab closed.").centered()];
-                    lines.extend(progress.lines(4).map(|(l, _)| Line::from(l)));
-                    lines.extend(log_tail(Some(app.close_summary().usage), false));
-                    draw(f, lines, 0, Some(LOG_WIDTH));
-                })
-                .unwrap();
-            }
+        for _ in 0..frames {
+            frame();
         }
         let took = t0.elapsed();
         let allocs = (crate::ALLOCS.load(Relaxed) - c0) as f64 / f64::from(frames);

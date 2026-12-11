@@ -142,9 +142,13 @@ box-shadow: 0 18px 48px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.55)), 0 
 [data-role='collab.brand.body'] > .sf-row { max-width: 100%; justify-content: center; flex-wrap: wrap; }
 [data-role='collab.brand.body'] .sf-button { max-width: 100%; justify-content: center; }
 [data-role='collab.brand.body'] > .sf-button { align-self: center; }
-:is([data-role='collab.text.column'], [data-role='collab.close.log']) { align-items: stretch; gap: 6px; text-align: left; }
-[data-role='collab.text.column'] { width: max-content; max-width: min(var(--collab-brand-text), calc(100% - 24px)); }
-[data-role='collab.close.log'] { width: var(--collab-brand-text); }
+:is([data-role='collab.text.column'], [data-role='collab.close.lines']) { align-items: stretch; gap: 6px; text-align: left; }
+:is([data-role='collab.text.column'], [data-role='collab.close.log']) { width: max-content; max-width: min(var(--collab-brand-text), calc(100% - 24px)); }
+/* Measure the planned lines, not the changing log. Late results wrap in the same track. */
+[data-role='collab.close.log'] { display: grid; grid-template-columns: minmax(0, 1fr); }
+[data-role='collab.close.log'] > * { grid-area: 1 / 1; }
+[data-role='collab.close.sizing'] { visibility: hidden; height: 0; overflow: hidden; white-space: pre; text-align: left; }
+[data-role='collab.close.lines'] { contain: inline-size; }
 [data-role='collab.close'] > [data-role='collab.brand.body'] { gap: 6px; }
 [data-role='collab.brand.body'] > .sf-input { width: var(--collab-brand-text); max-width: 100%; align-self: stretch; }
 [data-role='collab.setup'] > [data-role='collab.brand.body'] { position: absolute; left: 0; right: 0; top: calc(47% + 6px); bottom: 6px; gap: 4px; overflow: auto; }

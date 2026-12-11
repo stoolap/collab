@@ -159,7 +159,7 @@ impl Progress {
     pub(super) fn lines(&self, visible: usize) -> impl Iterator<Item = (String, bool)> + '_ {
         self.steps.iter().enumerate().map(move |(i, &(step, outcome))| match outcome.filter(|_| i < visible) {
             Some(outcome) => (outcome.line(step), false),
-            None => (format!("{}: waiting", step.name()), true),
+            None => (waiting_line(step), true),
         })
     }
 
@@ -199,7 +199,7 @@ impl Summary {
 }
 
 fn push_usage(out: &mut Vec<String>, label: &str, detail: &str) {
-    let limit = usize::from(LOG_WIDTH);
+    let limit = usize::from(setup::BRAND_TEXT_WIDTH);
     let prefix = format!("{label}: ");
     let mut line = String::new();
     for part in detail.split(" · ") {
@@ -292,9 +292,30 @@ impl App {
     }
 }
 
-/// Leave room for a complete step, such as the shell-group count, before it appears.
-pub(super) const LOG_WIDTH: u16 = setup::BRAND_TEXT_WIDTH;
 pub(super) const FORCE_HINT: &str = "Ctrl+C  Exit without waiting";
+const UNFINISHED_HINT: &str = "Unfinished work may be lost.";
+
+/// Reserve room for the ordinary results before they appear.
+pub(super) struct LogSize {
+    pub(super) cells: u16,
+    pub(super) text: String,
+}
+
+impl LogSize {
+    pub(super) fn new(steps: impl IntoIterator<Item = (Step, Outcome)>, mut usage: Vec<String>) -> Self {
+        for (step, outcome) in steps {
+            usage.push(waiting_line(step));
+            usage.push(outcome.line(step));
+        }
+        usage.extend([FORCE_HINT.into(), UNFINISHED_HINT.into()]);
+        let cells = setup::brand_block_width(usage.iter().map(|line| Line::from(line.as_str()).width()).max().unwrap_or(0), 0);
+        Self { cells, text: usage.join("\n") }
+    }
+}
+
+fn waiting_line(step: Step) -> String {
+    format!("{}: waiting", step.name())
+}
 
 pub(super) fn log_tail(usage: Option<Vec<String>>, incomplete: bool) -> impl Iterator<Item = Line<'static>> {
     let pending = usage.is_none();
@@ -304,7 +325,7 @@ pub(super) fn log_tail(usage: Option<Vec<String>>, incomplete: bool) -> impl Ite
         .map(Line::from)
         .chain(pending.then(Line::default))
         .chain(pending.then(|| FORCE_HINT.into()))
-        .chain((pending && incomplete).then(|| "Unfinished work may be lost.".into()))
+        .chain((pending && incomplete).then(|| UNFINISHED_HINT.into()))
 }
 
 pub(super) fn draw(f: &mut Frame, mut lines: Vec<Line<'static>>, lit: u32, stable_width: Option<u16>) {
@@ -354,8 +375,12 @@ mod tests {
 
     #[test]
     fn close_log_stays_left_in_its_centered_column() {
+        let size = LogSize::new(
+            [(Step::Mcp, Outcome::Mcp { shell_signals: 17, stopped: true }), (Step::Database, Outcome::Database(Duration::from_millis(999)))],
+            vec!["Claude: 7-day 10% left · Fable 64% left".into()],
+        );
         for width in [40, 200] {
-            let left = usize::from((width - LOG_WIDTH.min(width - 4)) / 2);
+            let left = usize::from((width - size.cells.min(width - 4)) / 2);
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 30)).unwrap();
             for (title, db, usage) in [
                 ("Closing Collab…", "Stoolap DB: waiting", None),
@@ -366,7 +391,7 @@ mod tests {
                 term.draw(|f| {
                     let mut lines = vec![Line::from(title).centered(), log.clone().into(), db.into()];
                     lines.extend(log_tail(usage.map(|line| vec![line.to_owned()]), true));
-                    draw(f, lines, 0, Some(LOG_WIDTH));
+                    draw(f, lines, 0, Some(size.cells));
                 })
                 .unwrap();
                 let buffer = term.backend().buffer();
@@ -382,6 +407,7 @@ mod tests {
                     assert_eq!(at("Claude: 7-day"), left);
                     if width >= 80 {
                         assert_eq!(at(usage), left);
+                        assert!((2 * left + Line::from(usage).width()).abs_diff(usize::from(width)) <= 1);
                     }
                     assert!(!rows.iter().any(|row| row.contains("Ctrl+C")));
                 } else {
@@ -390,6 +416,31 @@ mod tests {
                     let hint = rows.iter().position(|row| row.contains(FORCE_HINT)).unwrap();
                     assert!(rows[hint - 1].trim().is_empty());
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn short_close_log_centers_and_wraps_an_unexpected_result() {
+        let success = Outcome::Database(Duration::from_millis(999));
+        let mut progress = Progress::new(&[Step::Mcp, Step::Database]);
+        let usage = vec!["Claude: 7-day 10% left".into()];
+        let size = LogSize::new([(Step::Mcp, Outcome::Mcp { shell_signals: 0, stopped: true }), (Step::Database, success)], usage.clone());
+        assert!(size.cells < setup::BRAND_TEXT_WIDTH);
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(101, 30)).unwrap();
+        for outcome in [success, Outcome::Failed] {
+            progress.set(Step::Database, outcome);
+            let line = outcome.line(Step::Database);
+            term.draw(|f| draw(f, progress.terminal_lines(2, "Collab closed.", Some(usage.clone()), false), 0, Some(size.cells))).unwrap();
+            let rows: Vec<String> = (0..30).map(|y| (0..101).map(|x| term.backend().buffer()[(x, y)].symbol()).collect()).collect();
+            let left = usize::from((101 - size.cells) / 2);
+            if outcome == success {
+                assert!((2 * left + Line::from(line.as_str()).width()).abs_diff(101) <= 1);
+            } else {
+                assert!(!rows.iter().any(|row| row.contains(&line)));
+            }
+            for text in super::super::render::wrap(&line, size.cells.into()) {
+                assert!(rows.iter().any(|row| row.find(&text) == Some(left)), "{text}: {rows:#?}");
             }
         }
     }
@@ -527,6 +578,6 @@ mod tests {
                 "Antigravity: Claude 7-day 80% left",
             ]
         );
-        assert!(summary.usage.iter().all(|line| line.chars().count() <= usize::from(LOG_WIDTH)), "{:?}", summary.usage);
+        assert!(summary.usage.iter().all(|line| line.chars().count() <= usize::from(setup::BRAND_TEXT_WIDTH)), "{:?}", summary.usage);
     }
 }
