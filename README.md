@@ -324,9 +324,9 @@ members, and `/compact @name` works, when the session advertises
 `/compact`. `agy` also has its own automatic compaction; its threshold
 is not known. Collab verified that the member brief, MCP tools and hooks
 still work after an Antigravity compaction.
-With default settings, `agy` 1.5.29 does not compact inside a turn, so
-input tokens grow fast in a long turn: in one measured task, the context
-reached 333–341 K tokens in the CLI, in plain ACP and in a collab member.
+In one long task with default settings, `agy` 1.5.29 reached 333–341 K
+input tokens per request in the CLI, in plain ACP and in a collab member,
+without compacting during the turn.
 To keep it smaller, split long work into smaller tasks, or run
 `/compact @name` between turns.
 
