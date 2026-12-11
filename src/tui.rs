@@ -1385,6 +1385,9 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
     let waking: Vec<&str> = told.iter().map(|(n, ..)| n.as_str()).collect();
     // signed out before this start: the OpenAI members wait
     app.sign_state();
+    // read the external model catalog once in the background so the first
+    // picker frame already has its rows
+    app.query_external_models();
     app.resume_held(asked.as_deref(), &waking);
     for (name, about, msg) in told {
         if let Some(i) = agents::find(&app.agents, &name) {

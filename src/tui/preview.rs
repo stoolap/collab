@@ -154,7 +154,7 @@ pub(super) fn staged(scene: &str) -> io::Result<App> {
     match scene {
         "agy-model" => {
             let model = "google/gemini-4-hydrogen";
-            app.picker.external_catalog = Some(Ok(vec![model.to_owned()]));
+            app.picker.external_models = Some(vec![model.to_owned()]);
             app.agents[0].harness = harness::Kind::Antigravity;
             app.agents[0].model = Some(model.to_owned());
             app.panel = Some((Panel::Model(0), app.picker_at(model)));

@@ -172,6 +172,7 @@ impl App {
         self.sign_in = None;
         self.hub.stop();
         self.logout_stop.store(true, Ordering::Relaxed);
+        self.picker.stop_external_models();
         self.stop_antigravity_quota();
         let mut members = 0;
         let mut processes: Vec<_> = self

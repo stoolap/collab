@@ -5374,3 +5374,43 @@ fn frame_cost() {
     let render = t.elapsed() / n;
     eprintln!("view {view:?}; key + render {render:?}, {} bytes out (first frame {first})", out.get() / n as usize);
 }
+
+#[test]
+fn tern_pickers_show_preloaded_antigravity_models_on_first_frame_and_send_zero_bytes_on_unchanged_refresh() {
+    let models = vec!["google/gemini-4-hydrogen".to_owned(), "google/fixture-pro".to_owned()];
+    for panel in [Panel::Model(0), Panel::Members] {
+        let mut app = app();
+        app.tern = true;
+        app.picker.external_models = Some(models.clone());
+        let job = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        app.picker.external_job = Some(job.clone());
+        app.panel = Some((panel, 0));
+
+        let out = std::rc::Rc::new(std::cell::Cell::new(0));
+        let mut s: Session<Msg> = Session::with_terminal(Fake(out.clone(), Vec::new()), Options::new().app("collab").record(None)).unwrap().expect("hello");
+        let sf = s.open(SurfaceOptions::inline().title("collab")).unwrap();
+        let first_view = app.view();
+        let layer_json = first_view.regions()[2].unwrap().to_json().to_string();
+        assert!(layer_json.contains("google/gemini-4-hydrogen") && layer_json.contains("google/fixture-pro"), "{layer_json}");
+        assert!(!layer_json.contains("reading models"), "{layer_json}");
+        s.render(sf, first_view).unwrap();
+        out.set(0);
+
+        // Background refresh finishes with the same list: zero TSP wire bytes go to Tern.
+        app.handle(super::super::Ev::ExternalModels(job, Ok(models.clone())));
+        s.render(sf, app.view()).unwrap();
+        assert_eq!(out.get(), 0);
+
+        // A failed refresh preserves the existing Google rows and appends the disabled error row.
+        let fail_job = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        app.picker.external_job = Some(fail_job.clone());
+        app.handle(super::super::Ev::ExternalModels(fail_job, Err("Antigravity: model query timed out")));
+        let after_fail = app.view().regions()[2].unwrap().to_json().to_string();
+        assert!(
+            after_fail.contains("google/gemini-4-hydrogen")
+                && after_fail.contains("google/fixture-pro")
+                && after_fail.contains("Antigravity: model query timed out"),
+            "{after_fail}"
+        );
+    }
+}

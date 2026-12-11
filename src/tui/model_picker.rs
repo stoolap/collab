@@ -23,7 +23,8 @@ pub(super) const EXTERNAL_STATUS: &str = "status:antigravity";
 pub(super) struct State {
     pub(super) api_stamp: Option<(std::time::SystemTime, u64)>,
     pub(super) api_catalog: Option<Vec<String>>,
-    pub(super) external_catalog: Option<Result<Vec<String>, &'static str>>,
+    pub(super) external_models: Option<Vec<String>>,
+    pub(super) external_error: Option<&'static str>,
     pub(super) external_job: Option<Arc<AtomicBool>>,
     /// Whose the kept sign-in was as last read (`account` of Provider).
     sign_who: Option<String>,
@@ -54,16 +55,22 @@ impl State {
 
 impl App {
     pub(super) fn query_external_models(&mut self) {
+        self.query_external_models_with(std::borrow::Cow::Borrowed(std::ffi::OsStr::new(harness::antigravity::PROGRAM)));
+    }
+
+    pub(super) fn query_external_models_with(&mut self, exe: std::borrow::Cow<'static, std::ffi::OsStr>) {
         let Some(tx) = self.tx.clone().filter(|_| self.picker.external_job.is_none()) else { return };
         if cfg!(windows) {
-            self.picker.external_catalog = Some(Err("Antigravity is unavailable on Windows"));
+            self.picker.external_error = Some("Antigravity is unavailable on Windows");
             return;
+        }
+        if self.picker.external_error == Some("Antigravity: model query stopped") {
+            self.picker.external_error = None;
         }
         let stop = Arc::new(AtomicBool::new(false));
         self.picker.external_job = Some(stop.clone());
         thread::spawn(move || {
-            let models = harness::Kind::Antigravity.external_models(&stop).unwrap_or_else(|| Err(io::Error::other("no model catalog")));
-            let result = models.map_err(|e| match e.kind() {
+            let result = harness::provider::antigravity_catalog(&exe, &stop).map_err(|e| match e.kind() {
                 io::ErrorKind::NotFound => "Antigravity: agy is not installed",
                 io::ErrorKind::Interrupted => "Antigravity: model query stopped",
                 io::ErrorKind::TimedOut => "Antigravity: model query timed out",
@@ -78,7 +85,16 @@ impl App {
             let panel = self.panel.filter(|(panel, _)| !self.tern && matches!(panel, Panel::Model(_) | Panel::Members));
             let picked = panel.and_then(|(_, at)| self.picker_models().nth(at as usize).map(|(model, _)| model));
             self.picker.external_job = None;
-            self.picker.external_catalog = Some(if job.load(Ordering::Acquire) { Err("Antigravity: model query stopped") } else { result });
+            let result = if job.load(Ordering::Acquire) { Err("Antigravity: model query stopped") } else { result };
+            match result {
+                Ok(models) => {
+                    self.picker.external_models = Some(models);
+                    self.picker.external_error = None;
+                }
+                Err(why) => {
+                    self.picker.external_error = Some(why);
+                }
+            }
             if let Some((panel, _)) = panel {
                 let at = picked.and_then(|picked| self.picker_models().position(|(model, _)| model == picked));
                 let at = at.map(|at| at as u16).unwrap_or_else(|| match panel {
@@ -512,13 +528,9 @@ impl App {
         let api = self.picker.api_catalog.as_ref();
         let catalog: Vec<_> = api.into_iter().flatten().map(|m| (format!("openai/{m}"), String::new())).collect();
         let use_plan = ready && api.is_none();
-        let external = self.picker.external_catalog.as_ref().and_then(|r| r.as_ref().ok());
-        let external_status = self
-            .picker
-            .external_catalog
-            .as_ref()
-            .and_then(|r| r.as_ref().err().copied())
-            .or_else(|| (external.is_none() && self.picker.external_job.is_some()).then_some("Antigravity: reading models…"));
+        let external = self.picker.external_models.as_ref();
+        let external_status =
+            self.picker.external_error.or_else(|| (external.is_none() && self.picker.external_job.is_some()).then_some("Antigravity: reading models…"));
         model_rows()
             .filter(move |(m, _)| use_plan || harness::sign_in::Provider::for_model(m).is_none())
             .chain(catalog)

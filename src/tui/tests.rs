@@ -1931,7 +1931,7 @@ fn antigravity_catalog_completion_keeps_the_terminal_selection_by_model() {
             let mut app = app();
             app.agents[0].harness = harness::Kind::Antigravity;
             app.agents[0].model = Some(current.into());
-            app.picker.external_catalog = Some(Ok(vec![current.into(), next.into()]));
+            app.picker.external_models = Some(vec![current.into(), next.into()]);
             let job = Arc::new(AtomicBool::new(false));
             app.picker.external_job = Some(job.clone());
             app.panel = Some((panel, app.picker_at(current)));
@@ -1950,6 +1950,121 @@ fn antigravity_catalog_completion_keeps_the_terminal_selection_by_model() {
     }
 }
 
+#[cfg(not(windows))]
+#[test]
+fn antigravity_unchanged_and_failed_refreshes_keep_rows_and_selection() {
+    let first = "google/gemini-4-hydrogen";
+    let second = "google/fixture-pro";
+    for panel in [Panel::Model(0), Panel::Members] {
+        let mut app = app();
+        app.picker.external_models = Some(vec![first.into(), second.into()]);
+        let job = Arc::new(AtomicBool::new(false));
+        app.picker.external_job = Some(job.clone());
+        app.panel = Some((panel, app.picker_at(second)));
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 30)).unwrap();
+        let before = term.draw(|f| app.draw(f)).unwrap().buffer.clone();
+        assert!(!app.picker_models().any(|(m, _)| m == model_picker::EXTERNAL_STATUS));
+
+        // An unchanged refresh moves zero cells and keeps the selected row.
+        app.handle(Ev::ExternalModels(job, Ok(vec![first.into(), second.into()])));
+        let after = term.draw(|f| app.draw(f)).unwrap().buffer.clone();
+        assert_eq!(before, after);
+        assert!(app.panel == Some((panel, app.picker_at(second))));
+
+        // A timed-out or failed refresh keeps the previous models and selection while adding the error row.
+        for err in ["Antigravity: model query timed out", "Antigravity: agy could not list models"] {
+            let job = Arc::new(AtomicBool::new(false));
+            app.picker.external_job = Some(job.clone());
+            app.handle(Ev::ExternalModels(job, Err(err)));
+            let rows: Vec<_> = app.picker_models().collect();
+            assert!(rows.iter().any(|(m, _)| m == first) && rows.iter().any(|(m, _)| m == second), "{rows:?}");
+            assert!(rows.contains(&(model_picker::EXTERNAL_STATUS.into(), err.into())), "{rows:?}");
+            assert!(app.panel == Some((panel, app.picker_at(second))));
+        }
+
+        // A later successful refresh clears the error row again.
+        let job = Arc::new(AtomicBool::new(false));
+        app.picker.external_job = Some(job.clone());
+        app.handle(Ev::ExternalModels(job, Ok(vec![first.into(), second.into()])));
+        assert!(!app.picker_models().any(|(m, _)| m == model_picker::EXTERNAL_STATUS));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn startup_preloads_antigravity_catalog_without_blocking_and_obeys_stop_and_close() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let write_script = |name: &str, body: &str| {
+        let path = dir.path().join(name);
+        std::fs::write(&path, body).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    };
+
+    // Missing agy is silent on the stream and shows the exact status row in the picker.
+    let mut missing = app();
+    let (tx, rx) = mpsc::channel();
+    missing.tx = Some(tx);
+    let entries_before = missing.entries.len();
+    missing.query_external_models_with(dir.path().join("missing-agy").into_os_string().into());
+    let ev = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    missing.handle(ev);
+    assert_eq!(missing.entries.len(), entries_before);
+    assert!(missing.picker_models().any(|(m, l)| m == model_picker::EXTERNAL_STATUS && l == "Antigravity: agy is not installed"));
+
+    // A slow startup query does not block, shows "reading models…" if opened early, and stops on begin_close.
+    let marker = dir.path().join("running");
+    let slow = write_script("agy-slow", &format!("#!/bin/sh\ntouch '{}'\nexec sleep 60\n", marker.display()));
+    let mut early = app();
+    let (hub, server) = crate::runtime::server::start(&early.paths).unwrap();
+    early.hub = hub;
+    let (tx, rx) = mpsc::channel();
+    early.tx = Some(tx);
+    early.query_external_models_with(slow.into_os_string().into());
+    let startup_job = early.picker.external_job.clone().unwrap();
+    early.model("@alice");
+    assert!(Arc::ptr_eq(early.picker.external_job.as_ref().unwrap(), &startup_job));
+    assert!(early.picker_models().any(|(m, l)| m == model_picker::EXTERNAL_STATUS && l == "Antigravity: reading models…"));
+    let until = Instant::now() + Duration::from_secs(3);
+    while !marker.is_file() {
+        assert!(Instant::now() < until);
+        thread::sleep(Duration::from_millis(10));
+    }
+    let closing = early.begin_close(server).unwrap();
+    assert!(startup_job.load(Ordering::Acquire));
+    closing.wait().unwrap();
+    let ev = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    early.handle(ev);
+
+    // Preloaded at startup: the very first picker frame has the Google rows even while a refresh runs.
+    let fast = write_script("agy-fast", &format!("#!/bin/sh\ncat <<'EOF'\n{}EOF\n", include_str!("../../tests/fixtures/agy-models.tsv")));
+    let mut ready = app();
+    let (tx, rx) = mpsc::channel();
+    ready.tx = Some(tx);
+    ready.query_external_models_with(fast.into_os_string().into());
+    ready.handle(rx.recv_timeout(Duration::from_secs(2)).unwrap());
+    assert!(ready.panel.is_none());
+
+    // Replace with a slow refresh and open /model: frame 0 already renders the preloaded Google rows.
+    let marker2 = dir.path().join("refreshing");
+    let slow_refresh = write_script("agy-refresh", &format!("#!/bin/sh\ntouch '{}'\nexec sleep 60\n", marker2.display()));
+    ready.query_external_models_with(slow_refresh.into_os_string().into());
+    ready.panel = Some((Panel::Model(0), 0));
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 30)).unwrap();
+    let first_frame = buffer_text(term.draw(|f| ready.draw(f)).unwrap().buffer, false);
+    assert!(first_frame.contains("google/gemini-4-hydrogen") && first_frame.contains("google/fixture-pro"), "{first_frame}");
+    assert!(!first_frame.contains("reading models"), "{first_frame}");
+
+    // /stop cancels the in-flight refresh without wiping the preloaded Google list.
+    ready.stop_named(&["all".into()]);
+    ready.handle(rx.recv_timeout(Duration::from_secs(2)).unwrap());
+    let rows: Vec<_> = ready.picker_models().collect();
+    assert!(rows.iter().any(|(m, _)| m == "google/gemini-4-hydrogen") && rows.iter().any(|(m, _)| m == "google/fixture-pro"));
+    assert!(rows.contains(&(model_picker::EXTERNAL_STATUS.into(), "Antigravity: model query stopped".into())));
+}
+
 /// Model-picker row projection, before and after dynamic catalog rows.
 /// N=0 gives the setup alone for `perf stat`. Both paths get the same app.
 #[test]
@@ -1958,7 +2073,7 @@ fn model_picker_rows_cost() {
     use std::hint::black_box;
     use std::sync::atomic::Ordering::Relaxed;
     let mut app = app();
-    app.picker.external_catalog = Some(Ok(vec!["google/gemini-4-hydrogen".to_owned()]));
+    app.picker.external_models = Some(vec!["google/gemini-4-hydrogen".to_owned()]);
     let before = std::env::var_os("BASE").is_some();
     let n = std::env::var("N").ok().and_then(|n| n.parse::<u32>().ok()).unwrap_or(100_000);
     let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));

@@ -42,10 +42,7 @@ impl super::Kind {
     /// Models that the external CLI lists. Call from a worker, not a frame.
     pub fn external_models(self, stop: &AtomicBool) -> Option<io::Result<Vec<String>>> {
         match self {
-            Self::Antigravity => Some(
-                external_output(Command::new(super::antigravity::PROGRAM).arg("models"), stop, Duration::from_secs(5))
-                    .and_then(|bytes| antigravity_models(&bytes, self.features().prefix)),
-            ),
+            Self::Antigravity => Some(antigravity_catalog(super::antigravity::PROGRAM, stop)),
             _ => None,
         }
     }
@@ -58,6 +55,11 @@ impl super::Kind {
             _ => None,
         }
     }
+}
+
+pub(crate) fn antigravity_catalog(exe: impl AsRef<std::ffi::OsStr>, stop: &AtomicBool) -> io::Result<Vec<String>> {
+    external_output(Command::new(exe).arg("models"), stop, Duration::from_secs(5))
+        .and_then(|bytes| antigravity_models(&bytes, super::Kind::Antigravity.features().prefix))
 }
 
 /// Use the same status check when `doctor` has resolved the program's path.
