@@ -1348,7 +1348,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool) -> 
                 "{}",
                 if forced {
                     "Collab exited without waiting."
-                } else if result.is_ok() && !app.close_screen.steps.into_iter().flatten().any(close_screen::Outcome::failed) {
+                } else if result.is_ok() && !app.close_screen.steps.iter().filter_map(|(_, o)| *o).any(close_screen::Outcome::failed) {
                     "Collab closed."
                 } else {
                     "Collab could not close cleanly."
@@ -1357,9 +1357,9 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool) -> 
             for line in app.close_summary().usage {
                 let _ = writeln!(out, "  {line}");
             }
-            for (i, step) in app.close_screen.steps.into_iter().enumerate() {
-                if let Some(step) = step {
-                    let _ = writeln!(out, "  {}", step.line(i));
+            for &(step, outcome) in &app.close_screen.steps {
+                if let Some(outcome) = outcome {
+                    let _ = writeln!(out, "  {}", outcome.line(step));
                 }
             }
         }

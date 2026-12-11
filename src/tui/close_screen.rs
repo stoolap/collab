@@ -45,7 +45,26 @@ impl Dissolve {
     }
 }
 
-pub(super) const STEP_NAMES: [&str; 4] = ["Claude Code", "OpenAI", "MCP server", "Stoolap DB"];
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Step {
+    Claude,
+    OpenAi,
+    Antigravity,
+    Mcp,
+    Database,
+}
+
+impl Step {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude Code",
+            Self::OpenAi => "OpenAI",
+            Self::Antigravity => "Antigravity",
+            Self::Mcp => "MCP server",
+            Self::Database => "Stoolap DB",
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Outcome {
@@ -60,13 +79,14 @@ impl Outcome {
         matches!(self, Self::Failed | Self::Members { all_stopped: false, .. } | Self::Mcp { stopped: false, .. })
     }
 
-    pub(super) fn line(self, step: usize) -> String {
-        let name = STEP_NAMES[step];
+    pub(super) fn line(self, step: Step) -> String {
+        let name = step.name();
         match self {
             Self::Members { stopped, all_stopped: true } => format!("{name}: {stopped} stopped"),
             Self::Members { stopped, all_stopped: false } => format!("{name}: only {stopped} stopped. Check logs."),
-            Self::Mcp { shell_signals: 1, stopped: true } => format!("{name}: stopped · 1 shell group signaled"),
-            Self::Mcp { shell_signals, stopped: true } => format!("{name}: stopped · {shell_signals} shell groups signaled"),
+            Self::Mcp { shell_signals: 0, stopped: true } => format!("{name}: stopped"),
+            Self::Mcp { shell_signals: 1, stopped: true } => format!("{name}: stopped · 1 shell"),
+            Self::Mcp { shell_signals, stopped: true } => format!("{name}: stopped · {shell_signals} shells"),
             Self::Mcp { stopped: false, .. } => format!("{name}: did not stop. Check logs."),
             Self::Database(took) if took.as_millis() == 0 => format!("{name}: closed in <1 ms"),
             Self::Database(took) => format!("{name}: closed in {} ms", took.as_millis()),
@@ -75,11 +95,16 @@ impl Outcome {
     }
 }
 
-#[derive(Default)]
 pub(super) struct Progress {
-    pub(super) outcomes: [Option<Outcome>; 4],
+    pub(super) steps: Vec<(Step, Option<Outcome>)>,
     visible: usize,
     last_step: Duration,
+}
+
+impl Default for Progress {
+    fn default() -> Self {
+        Self::new(&[Step::Claude, Step::OpenAi, Step::Mcp, Step::Database])
+    }
 }
 
 pub(super) struct ProgressFrame {
@@ -89,38 +114,63 @@ pub(super) struct ProgressFrame {
 }
 
 impl Progress {
+    pub(super) fn new(steps: &[Step]) -> Self {
+        Self { steps: steps.iter().map(|&step| (step, None)).collect(), visible: 0, last_step: Duration::ZERO }
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.steps.len()
+    }
+
+    pub(super) fn set(&mut self, step: Step, outcome: Outcome) {
+        if let Some((_, slot)) = self.steps.iter_mut().find(|(s, _)| *s == step) {
+            *slot = Some(outcome);
+        }
+    }
+
     pub(super) fn result_title(&self, result: &io::Result<()>) -> &'static str {
-        if result.is_err() || self.outcomes.into_iter().flatten().any(Outcome::failed) { "Collab could not close cleanly." } else { "Collab closed." }
+        if result.is_err() || self.steps.iter().filter_map(|(_, o)| *o).any(Outcome::failed) { "Collab could not close cleanly." } else { "Collab closed." }
     }
 
     pub(super) fn finish(&mut self) {
-        for outcome in &mut self.outcomes {
+        for (_, outcome) in &mut self.steps {
             outcome.get_or_insert(Outcome::Failed);
         }
     }
 
     pub(super) fn frame(&mut self, elapsed: Duration, finished: bool) -> ProgressFrame {
         // After a stall, give each overdue step its own visible frame. Do not
-        // add time to the normal schedule, which spaces steps a quarter apart.
-        let deadline = |visible, last_step| (Dissolve::TOTAL * (visible as u32 + 1) / 4).max(last_step + Duration::from_millis(32));
-        if self.outcomes.get(self.visible).is_some_and(Option::is_some) && elapsed >= deadline(self.visible, self.last_step) {
+        // add time to the normal schedule, which spaces visible steps evenly.
+        let total = self.steps.len().max(1) as u32;
+        let deadline = |visible, last_step| (Dissolve::TOTAL * (visible as u32 + 1) / total).max(last_step + Duration::from_millis(32));
+        if self.steps.get(self.visible).is_some_and(|(_, o)| o.is_some()) && elapsed >= deadline(self.visible, self.last_step) {
             self.visible += 1;
             self.last_step = elapsed;
         }
-        let (lit, dot_at) = if elapsed >= Dissolve::TOTAL && (!finished || self.visible < STEP_NAMES.len()) {
+        let (lit, dot_at) = if elapsed >= Dissolve::TOTAL && (!finished || self.visible < self.steps.len()) {
             (Dissolve::frame(Dissolve::TOTAL - Duration::from_nanos(1)).0, None)
         } else {
             Dissolve::frame(elapsed)
         };
-        let step_at = self.outcomes.get(self.visible).filter(|o| o.is_some()).map(|_| deadline(self.visible, self.last_step));
+        let step_at = self.steps.get(self.visible).filter(|(_, o)| o.is_some()).map(|_| deadline(self.visible, self.last_step));
         ProgressFrame { lit, visible: self.visible, next: dot_at.into_iter().chain(step_at).min() }
     }
 
     pub(super) fn lines(&self, visible: usize) -> impl Iterator<Item = (String, bool)> + '_ {
-        STEP_NAMES.iter().enumerate().map(move |(i, name)| match self.outcomes[i].filter(|_| i < visible) {
-            Some(outcome) => (outcome.line(i), false),
-            None => (format!("{name}: waiting"), true),
+        self.steps.iter().enumerate().map(move |(i, &(step, outcome))| match outcome.filter(|_| i < visible) {
+            Some(outcome) => (outcome.line(step), false),
+            None => (format!("{}: waiting", step.name()), true),
         })
+    }
+
+    pub(super) fn terminal_lines(&self, visible: usize, title: &'static str, usage: Option<Vec<String>>, incomplete: bool) -> Vec<Line<'static>> {
+        let mut lines = vec![Line::from(title).centered()];
+        lines.extend(
+            self.lines(visible)
+                .map(|(line, pending)| Line::styled(line, if pending { Style::default().add_modifier(Modifier::DIM) } else { Style::default() })),
+        );
+        lines.extend(log_tail(usage, incomplete));
+        lines
     }
 }
 
@@ -130,7 +180,7 @@ pub(super) struct State {
     pub(super) confirmed: bool,
     pub(super) openai_before: harness::provider::Estimate,
     pub(super) claude_api: f64,
-    pub(super) steps: [Option<Outcome>; 4],
+    pub(super) steps: Vec<(Step, Option<Outcome>)>,
 }
 
 pub(super) struct Summary {
@@ -145,6 +195,28 @@ impl Summary {
             1 => "1 member is working.".into(),
             n => format!("{n} members are working."),
         }
+    }
+}
+
+fn push_usage(out: &mut Vec<String>, label: &str, detail: &str) {
+    let limit = usize::from(LOG_WIDTH);
+    let prefix = format!("{label}: ");
+    let mut line = String::new();
+    for part in detail.split(" · ") {
+        if line.is_empty() {
+            line.push_str(&prefix);
+            line.push_str(part);
+        } else if line.chars().count() + 3 + part.chars().count() <= limit {
+            line.push_str(" · ");
+            line.push_str(part);
+        } else {
+            out.push(std::mem::take(&mut line));
+            line.push_str(&prefix);
+            line.push_str(part);
+        }
+    }
+    if !line.is_empty() {
+        out.push(line);
     }
 }
 
@@ -174,7 +246,11 @@ impl App {
         let plan = |company: &str| {
             let mut limits = shown_limits(&self.limits)
                 .filter(|l| limit_window(&l.name).0 == company && l.used.is_finite() && (l.resets <= 0 || l.resets > now))
-                .map(|l| format!("{}: {:.0}% left", limit_window(&l.name).1, (1.0 - l.used).clamp(0.0, 1.0) * 100.0))
+                .map(|l| {
+                    let window = limit_window(&l.name).1;
+                    let label = if company == "Claude" { window.strip_suffix(" 7-day").unwrap_or(&window) } else { &window };
+                    format!("{label} {:.0}% left", (1.0 - l.used).clamp(0.0, 1.0) * 100.0)
+                })
                 .peekable();
             if limits.peek().is_none() { "limits not reported".into() } else { limits.collect::<Vec<_>>().join(" · ") }
         };
@@ -185,19 +261,22 @@ impl App {
                 let spent = api.group().api.since(self.close_screen.openai_before);
                 format!("API · {} this run", api_estimate(spent))
             } else if self.spend_plan_active(&members) {
-                format!("ChatGPT plan · {}", plan("OpenAI"))
+                plan("OpenAI")
             } else {
                 "not signed in".into()
             };
-            usage.push(format!("OpenAI: {words}"));
+            push_usage(&mut usage, "OpenAI", &words);
         }
         if let Some(route) = claude_route(&members) {
             let words = match route {
-                Paid::Api => format!("API · ${:.2} recorded this run", self.close_screen.claude_api),
-                Paid::Plan => format!("subscription · {}", plan("Claude")),
+                Paid::Api => format!("API · ${:.2} this run", self.close_screen.claude_api),
+                Paid::Plan => plan("Claude"),
                 _ => "login not known".into(),
             };
-            usage.push(format!("Claude Code: {words}"));
+            push_usage(&mut usage, "Claude", &words);
+        }
+        if members.iter().any(|a| a.harness == harness::Kind::Antigravity) {
+            push_usage(&mut usage, "Antigravity", &plan("Antigravity"));
         }
         Summary { working, usage }
     }
@@ -246,7 +325,7 @@ mod tests {
 
     #[test]
     fn close_confirmation_can_be_wider_than_its_controls() {
-        let usage = "OpenAI: ChatGPT plan · limits not reported";
+        let usage = "Claude: 7-day 10% left · Fable 64% left";
         let controls = "Ctrl+D  Close    Esc  Back";
         for width in [40, 200] {
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 30)).unwrap();
@@ -280,11 +359,12 @@ mod tests {
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 30)).unwrap();
             for (title, db, usage) in [
                 ("Closing Collab…", "Stoolap DB: waiting", None),
-                ("Collab closed.", "Stoolap DB: closed in 123456 ms", Some("OpenAI: API · at least $0.15 this run")),
+                ("Collab closed.", "Stoolap DB: closed in 123456 ms", Some("Claude: 7-day 10% left · Fable 64% left")),
             ] {
-                let log = "MCP server: stopped · 17 shell groups signaled";
+                let log = Outcome::Mcp { shell_signals: 17, stopped: true }.line(Step::Mcp);
+                assert_eq!(log, "MCP server: stopped · 17 shells");
                 term.draw(|f| {
-                    let mut lines = vec![Line::from(title).centered(), log.into(), db.into()];
+                    let mut lines = vec![Line::from(title).centered(), log.clone().into(), db.into()];
                     lines.extend(log_tail(usage.map(|line| vec![line.to_owned()]), true));
                     draw(f, lines, 0, Some(LOG_WIDTH));
                 })
@@ -296,19 +376,19 @@ mod tests {
                     row.len() - row.trim_start().len()
                 };
                 assert_eq!(at(title), usize::from(width / 2) - title.chars().count() / 2);
-                assert_eq!(at("MCP server:"), left);
+                assert_eq!(at(&log), left);
                 assert_eq!(at(db), left);
-                if usage.is_some() {
-                    assert_eq!(at("OpenAI: API"), left);
+                if let Some(usage) = usage {
+                    assert_eq!(at("Claude: 7-day"), left);
+                    if width >= 80 {
+                        assert_eq!(at(usage), left);
+                    }
                     assert!(!rows.iter().any(|row| row.contains("Ctrl+C")));
                 } else {
                     assert_eq!(at(FORCE_HINT), left);
                     assert_eq!(at("Unfinished work may be lost."), left);
                     let hint = rows.iter().position(|row| row.contains(FORCE_HINT)).unwrap();
                     assert!(rows[hint - 1].trim().is_empty());
-                }
-                if width == 40 {
-                    assert_eq!(at("groups signaled"), left);
                 }
             }
         }
@@ -336,14 +416,12 @@ mod tests {
     }
 
     #[test]
-    fn completed_work_appears_one_step_per_quarter() {
-        let outcomes = [
-            Some(Outcome::Members { stopped: 2, all_stopped: true }),
-            Some(Outcome::Members { stopped: 0, all_stopped: true }),
-            Some(Outcome::Mcp { shell_signals: 1, stopped: true }),
-            Some(Outcome::Database(Duration::from_millis(12))),
-        ];
-        let mut progress = Progress { outcomes, ..Default::default() };
+    fn completed_work_appears_evenly_across_present_steps() {
+        let mut progress = Progress::new(&[Step::Claude, Step::Antigravity, Step::Mcp, Step::Database]);
+        progress.set(Step::Claude, Outcome::Members { stopped: 2, all_stopped: true });
+        progress.set(Step::Antigravity, Outcome::Members { stopped: 1, all_stopped: true });
+        progress.set(Step::Mcp, Outcome::Mcp { shell_signals: 0, stopped: true });
+        progress.set(Step::Database, Outcome::Database(Duration::from_millis(12)));
         let first = progress.frame(Duration::ZERO, true);
         assert_eq!((first.lit, first.visible), (Dissolve::ALL, 0));
         let half = Dissolve::TOTAL / 2;
@@ -355,16 +433,29 @@ mod tests {
             progress.lines(frame.visible).collect::<Vec<_>>(),
             [
                 ("Claude Code: 2 stopped".into(), false),
-                ("OpenAI: 0 stopped".into(), false),
+                ("Antigravity: 1 stopped".into(), false),
                 ("MCP server: waiting".into(), true),
                 ("Stoolap DB: waiting".into(), true)
             ]
         );
         assert_eq!(progress.frame(3 * half / 2, true).visible, 3);
-        assert_eq!(progress.lines(3).nth(2), Some(("MCP server: stopped · 1 shell group signaled".into(), false)));
+        assert_eq!(progress.lines(3).nth(2), Some(("MCP server: stopped".into(), false)));
         let final_frame = progress.frame(Dissolve::TOTAL, true);
         assert_eq!((final_frame.lit, final_frame.visible, final_frame.next), (0, 4, None));
         assert_eq!(progress.lines(4).last(), Some(("Stoolap DB: closed in 12 ms".into(), false)));
+
+        assert_eq!(Outcome::Mcp { shell_signals: 1, stopped: true }.line(Step::Mcp), "MCP server: stopped · 1 shell");
+        assert_eq!(Outcome::Mcp { shell_signals: 17, stopped: true }.line(Step::Mcp), "MCP server: stopped · 17 shells");
+        assert_eq!(Outcome::Mcp { shell_signals: 3, stopped: false }.line(Step::Mcp), "MCP server: did not stop. Check logs.");
+        assert_eq!(Outcome::Members { stopped: 1, all_stopped: false }.line(Step::Antigravity), "Antigravity: only 1 stopped. Check logs.");
+
+        let mut three = Progress::new(&[Step::Claude, Step::Mcp, Step::Database]);
+        three.set(Step::Claude, Outcome::Members { stopped: 3, all_stopped: true });
+        three.set(Step::Mcp, Outcome::Mcp { shell_signals: 17, stopped: true });
+        three.set(Step::Database, Outcome::Database(Duration::ZERO));
+        assert_eq!(three.frame(Dissolve::TOTAL / 3, true).visible, 1);
+        assert_eq!(three.frame(2 * Dissolve::TOTAL / 3, true).visible, 2);
+        assert_eq!(three.frame(Dissolve::TOTAL, true).visible, 3);
     }
 
     #[test]
@@ -388,12 +479,13 @@ mod tests {
     }
 
     #[test]
-    fn close_usage_only_shows_the_current_routes_and_api_costs_this_run() {
+    fn close_usage_shortens_routes_includes_antigravity_and_splits_at_separators() {
         use harness::provider::{Estimate, Total};
 
-        let mut app = App::offline(&["alice", "bob"]);
+        let mut app = App::offline(&["alice", "bob", "carbon"]);
         app.agents[1].harness = harness::Kind::OpenAi;
         app.agents[1].status = Status::Working;
+        app.agents[2].harness = harness::Kind::Antigravity;
         app.agents[0].init = Some(agents::Init { key_source: "ANTHROPIC_API_KEY".into(), ..Default::default() });
         app.agents[0].api_spent = 93.0;
         app.close_screen.claude_api = 0.25;
@@ -405,13 +497,36 @@ mod tests {
         ledger.record("bob", request(10_000));
         let summary = app.close_summary();
         assert_eq!(summary.working_line(), "1 member is working.");
-        assert_eq!(summary.usage, ["OpenAI: API · at least $0.15 this run", "Claude Code: API · $0.25 recorded this run"]);
+        assert_eq!(summary.usage, ["OpenAI: API · at least $0.15 this run", "Claude: API · $0.25 this run", "Antigravity: limits not reported"]);
 
         ledger.select_api(false);
         assert_eq!(app.close_summary().usage[0], "OpenAI: not signed in");
         app.sign_stamp.2 = true;
         app.limits.push(agents::Limit { name: format!("{OPENAI_LIMIT}five_hour"), used: 0.4, resets: 0, status: String::new() });
         app.limits.push(agents::Limit { name: format!("{OPENAI_LIMIT}seven_day"), used: 0.9, resets: 1, status: String::new() });
-        assert_eq!(app.close_summary().usage[0], "OpenAI: ChatGPT plan · 5-hour: 60% left");
+        assert_eq!(app.close_summary().usage[0], "OpenAI: 5-hour 60% left");
+
+        app.agents[0].init = Some(agents::Init { key_source: "none".into(), ..Default::default() });
+        app.agents[0].login = Paid::Plan;
+        app.limits.push(agents::Limit { name: "seven_day".into(), used: 0.9, resets: 0, status: String::new() });
+        app.limits.push(agents::Limit { name: "seven_day_overage_included".into(), used: 0.36, resets: 0, status: String::new() });
+        app.limits.push(agents::Limit { name: format!("{}Gemini", spend::ANTIGRAVITY_LIMIT), used: 0.1, resets: 0, status: String::new() });
+        assert_eq!(app.close_summary().usage, ["OpenAI: 5-hour 60% left", "Claude: 7-day 10% left · Fable 64% left", "Antigravity: Gemini 7-day 90% left"]);
+
+        // Three active Claude windows exceed BRAND_TEXT_WIDTH and break cleanly at " · ".
+        app.limits.insert(2, agents::Limit { name: "five_hour".into(), used: 0.2, resets: 0, status: String::new() });
+        app.limits.push(agents::Limit { name: format!("{}Claude", spend::ANTIGRAVITY_LIMIT), used: 0.2, resets: 0, status: String::new() });
+        let summary = app.close_summary();
+        assert_eq!(
+            summary.usage,
+            [
+                "OpenAI: 5-hour 60% left",
+                "Claude: 5-hour 80% left · 7-day 10% left",
+                "Claude: Fable 64% left",
+                "Antigravity: Gemini 7-day 90% left",
+                "Antigravity: Claude 7-day 80% left",
+            ]
+        );
+        assert!(summary.usage.iter().all(|line| line.chars().count() <= usize::from(LOG_WIDTH)), "{:?}", summary.usage);
     }
 }

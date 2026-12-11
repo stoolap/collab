@@ -116,21 +116,27 @@ impl Drop for Starting {
 
 const CLAUDE: u8 = 1 << 0;
 const OPENAI: u8 = 1 << 1;
-const DATABASE: u8 = 1 << 2;
-const FINISHED: u8 = 1 << 3;
-const ABANDONED: u8 = 1 << 4;
+const ANTIGRAVITY: u8 = 1 << 2;
+const DATABASE: u8 = 1 << 3;
+const FINISHED: u8 = 1 << 4;
+const ABANDONED: u8 = 1 << 5;
 
 pub(super) struct Closing {
     phase: Arc<AtomicU8>,
     members: u8,
-    outcomes: Receiver<(usize, Outcome)>,
+    steps: Vec<close_screen::Step>,
+    outcomes: Receiver<(close_screen::Step, Outcome)>,
     pub(super) result: Receiver<io::Result<()>>,
 }
 
 impl Closing {
+    pub(super) fn progress(&self) -> Progress {
+        Progress::new(&self.steps)
+    }
+
     pub(super) fn update(&self, progress: &mut Progress) {
         for (step, outcome) in self.outcomes.try_iter() {
-            progress.outcomes[step] = Some(outcome);
+            progress.set(step, outcome);
         }
     }
 
@@ -140,6 +146,7 @@ impl Closing {
             (true, _) => "Closing the database. Ctrl+C to exit without waiting.",
             (false, pending) if pending & CLAUDE != 0 => "Closing Claude Code. Ctrl+C to exit without waiting.",
             (false, pending) if pending & OPENAI != 0 => "Closing OpenAI members. Ctrl+C to exit without waiting.",
+            (false, pending) if pending & ANTIGRAVITY != 0 => "Closing Antigravity members. Ctrl+C to exit without waiting.",
             _ => "Closing the MCP server. Ctrl+C to exit without waiting.",
         }
     }
@@ -175,16 +182,29 @@ impl App {
         self.picker.stop_external_models();
         self.stop_antigravity_quota();
         let mut members = 0;
-        let mut processes: Vec<_> = self
-            .agents
-            .iter_mut()
-            .filter_map(|a| {
-                let kind = if a.harness == harness::Kind::Claude { CLAUDE } else { OPENAI };
-                let process = a.take_process()?;
+        let mut present = 0;
+        let mut processes = Vec::new();
+        for a in &mut self.agents {
+            let kind = match a.harness {
+                harness::Kind::Claude => CLAUDE,
+                harness::Kind::OpenAi | harness::Kind::Wrapper => OPENAI,
+                harness::Kind::Antigravity => ANTIGRAVITY,
+            };
+            if !a.removed && a.harness != harness::Kind::Wrapper {
+                present |= kind;
+            }
+            if let Some(process) = a.take_process() {
                 members |= kind;
-                Some((kind, process))
-            })
+                present |= kind;
+                processes.push((kind, process));
+            }
+        }
+        let member_steps: Vec<_> = [(close_screen::Step::Claude, CLAUDE), (close_screen::Step::OpenAi, OPENAI), (close_screen::Step::Antigravity, ANTIGRAVITY)]
+            .into_iter()
+            .filter(|&(_, kind)| present & kind != 0)
             .collect();
+        let mut steps: Vec<_> = member_steps.iter().map(|&(step, _)| step).collect();
+        steps.extend([close_screen::Step::Mcp, close_screen::Step::Database]);
         let shells = std::mem::take(&mut self.shells);
         let side_runs = std::mem::take(&mut self.commands.side_runs);
         if self.restart && !self.input.is_empty() {
@@ -210,7 +230,7 @@ impl App {
                 process.kill();
             }
             let shell_signals = shells.into_iter().filter(|&pid| crate::platform::proc::signal_group(pid).unwrap_or(false)).count();
-            for (step, kind) in [CLAUDE, OPENAI].into_iter().enumerate() {
+            for (step, kind) in member_steps {
                 let (mut stopped, mut all_stopped) = (0, true);
                 for (_, process) in processes.iter_mut().filter(|(k, _)| *k == kind) {
                     if process.wait() {
@@ -229,7 +249,7 @@ impl App {
             }
             let close = server.close_with(
                 |mcp_stopped| {
-                    let _ = report.send((2, Outcome::Mcp { shell_signals, stopped: mcp_stopped && stop.is_ok() }));
+                    let _ = report.send((close_screen::Step::Mcp, Outcome::Mcp { shell_signals, stopped: mcp_stopped && stop.is_ok() }));
                     if worker.fetch_or(DATABASE, Ordering::AcqRel) & ABANDONED != 0 {
                         return false;
                     }
@@ -237,7 +257,7 @@ impl App {
                     true
                 },
                 |took, ok| {
-                    let _ = report.send((3, if ok { Outcome::Database(took) } else { Outcome::Failed }));
+                    let _ = report.send((close_screen::Step::Database, if ok { Outcome::Database(took) } else { Outcome::Failed }));
                 },
             );
             worker.fetch_or(FINISHED, Ordering::Release);
@@ -246,7 +266,7 @@ impl App {
                 let _ = events.send(Ev::Redraw);
             }
         })?;
-        Ok(Closing { phase, members, outcomes, result })
+        Ok(Closing { phase, members, steps, outcomes, result })
     }
 
     pub(super) fn close_term(
@@ -260,7 +280,7 @@ impl App {
         let start = Instant::now();
         let mut animate = self.close_screen.confirmed && !self.restart;
         let mut result = None;
-        let mut progress = Progress::default();
+        let mut progress = closing.progress();
         let mut last = None;
         loop {
             if result.is_none() {
@@ -268,7 +288,7 @@ impl App {
                 closing.update(&mut progress);
                 if result.is_some() {
                     progress.finish();
-                    self.close_screen.steps = progress.outcomes;
+                    self.close_screen.steps.clone_from(&progress.steps);
                 }
             }
             let elapsed = start.elapsed();
@@ -280,19 +300,14 @@ impl App {
             }
             let shown = (frame.as_ref().map(|f| (f.lit, f.visible)), line, result.is_some());
             if last != Some(shown) {
-                let draw =
-                    term.draw(|f| {
-                        if let Some(frame) = &frame {
-                            let mut lines = vec![Line::from(line).centered()];
-                            lines.extend(progress.lines(frame.visible).map(|(line, pending)| {
-                                Line::styled(line, if pending { Style::default().add_modifier(Modifier::DIM) } else { Style::default() })
-                            }));
-                            lines.extend(close_screen::log_tail(completed.map(|_| self.close_summary().usage), result.is_none()));
-                            close_screen::draw(f, lines, frame.lit, Some(close_screen::LOG_WIDTH));
-                        } else {
-                            f.render_widget(Paragraph::new(line).wrap(Wrap { trim: true }), f.area());
-                        }
-                    });
+                let draw = term.draw(|f| {
+                    if let Some(frame) = &frame {
+                        let lines = progress.terminal_lines(frame.visible, line, completed.map(|_| self.close_summary().usage), result.is_none());
+                        close_screen::draw(f, lines, frame.lit, Some(close_screen::LOG_WIDTH));
+                    } else {
+                        f.render_widget(Paragraph::new(line).wrap(Wrap { trim: true }), f.area());
+                    }
+                });
                 if let Err(e) = draw {
                     return result.unwrap_or_else(|| closing.wait()).and(Err(e));
                 }

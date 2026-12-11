@@ -93,7 +93,7 @@ fn cancelling_a_stalled_close_does_not_checkpoint() {
 
 #[test]
 fn a_slow_database_close_holds_the_last_dot_and_allows_force_exit() {
-    use super::close_screen::{Dissolve, Outcome, Progress};
+    use super::close_screen::{Dissolve, Outcome, Step};
 
     let mut app = app();
     let (hub, server) = server::start(&app.paths).unwrap();
@@ -109,30 +109,96 @@ fn a_slow_database_close_holds_the_last_dot_and_allows_force_exit() {
         })
         .unwrap();
     at_database.recv_timeout(Duration::from_secs(5)).unwrap();
-    let mut progress = Progress::default();
+    let mut progress = closing.progress();
     closing.update(&mut progress);
-    assert!(matches!(progress.outcomes[2], Some(Outcome::Mcp { shell_signals: 0, stopped: true })));
-    assert_eq!(progress.outcomes[3], None);
-    for i in 1..=3 {
-        assert_eq!(progress.frame(Dissolve::TOTAL * i / 4, false).visible, i as usize);
+    assert_eq!(progress.steps.iter().map(|&(s, _)| s).collect::<Vec<_>>(), [Step::Claude, Step::Mcp, Step::Database]);
+    assert!(matches!(progress.steps[1], (Step::Mcp, Some(Outcome::Mcp { shell_signals: 0, stopped: true }))));
+    assert_eq!(progress.steps[2], (Step::Database, None));
+    for i in 1..=2 {
+        assert_eq!(progress.frame(Dissolve::TOTAL * i / 3, false).visible, i as usize);
     }
     let elapsed = Dissolve::TOTAL + Duration::from_secs(1);
     let frame = progress.frame(elapsed, false);
-    assert_eq!((frame.lit.count_ones(), frame.visible), (1, 3));
+    assert_eq!((frame.lit.count_ones(), frame.visible), (1, 2));
     assert!(closing.poll().is_none());
     assert!(closing.abort(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
     release.send(()).unwrap();
     closing.result.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
     closing.update(&mut progress);
-    assert!(matches!(progress.outcomes[3], Some(Outcome::Database(_))));
+    assert!(matches!(progress.steps[2], (Step::Database, Some(Outcome::Database(_)))));
     assert_eq!(progress.frame(elapsed, true).lit, 0);
+}
+
+#[test]
+fn shutdown_counts_antigravity_separately_and_omits_absent_platforms() {
+    use super::close_screen::{Outcome, Step};
+
+    struct SlowStop(Arc<AtomicBool>, Option<mpsc::Receiver<()>>);
+    impl harness::Harness for SlowStop {
+        fn send(&mut self, _: &str, _: &harness::Turn) -> io::Result<()> {
+            Ok(())
+        }
+        fn compact(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+        fn interrupt(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+        fn set_model(&mut self, _: Option<&str>) -> io::Result<()> {
+            Ok(())
+        }
+        fn set_effort(&mut self, _: Option<&str>) -> io::Result<()> {
+            Ok(())
+        }
+        fn set_mode(&mut self, _: &str) -> io::Result<()> {
+            Ok(())
+        }
+        fn answer(&mut self, _: &str, _: harness::Answer) -> io::Result<()> {
+            Ok(())
+        }
+        fn kill(&mut self) {
+            self.0.store(true, Ordering::Release);
+        }
+        fn wait(&mut self) -> bool {
+            if let Some(rx) = self.1.take() {
+                let _ = rx.recv_timeout(Duration::from_secs(5));
+            }
+            true
+        }
+    }
+
+    let mut app = App::offline(&["alice", "carbon"]);
+    app.agents[1].harness = harness::Kind::Antigravity;
+    let killed = Arc::new(AtomicBool::new(false));
+    let (release, rx) = mpsc::channel();
+    app.agents[1].run_on(Box::new(SlowStop(killed.clone(), Some(rx))));
+    let (hub, server) = server::start(&app.paths).unwrap();
+    app.hub = hub;
+    let closing = app.begin_close(server).unwrap();
+    let until = Instant::now() + Duration::from_secs(5);
+    while !killed.load(Ordering::Acquire) {
+        assert!(Instant::now() < until);
+        thread::sleep(Duration::from_millis(5));
+    }
+    let mut progress = closing.progress();
+    assert_eq!(progress.steps.iter().map(|&(s, _)| s).collect::<Vec<_>>(), [Step::Claude, Step::Antigravity, Step::Mcp, Step::Database]);
+    let until = Instant::now() + Duration::from_secs(5);
+    while closing.line() != "Closing Antigravity members. Ctrl+C to exit without waiting." {
+        assert!(Instant::now() < until, "unexpected line: {}", closing.line());
+        thread::sleep(Duration::from_millis(5));
+    }
+    release.send(()).unwrap();
+    closing.result.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+    closing.update(&mut progress);
+    assert_eq!(progress.steps[0], (Step::Claude, Some(Outcome::Members { stopped: 0, all_stopped: true })));
+    assert_eq!(progress.steps[1], (Step::Antigravity, Some(Outcome::Members { stopped: 1, all_stopped: true })));
 }
 
 #[cfg(windows)]
 #[test]
 fn close_does_not_count_a_shell_whose_job_was_already_removed() {
     use crate::platform::proc::{ended, kill_group, spawn_group};
-    use close_screen::{Outcome, Progress};
+    use close_screen::{Outcome, Step};
 
     let mut app = app();
     let (hub, server) = server::start(&app.paths).unwrap();
@@ -146,9 +212,9 @@ fn close_does_not_count_a_shell_whose_job_was_already_removed() {
     app.shells.push(pid);
     let closing = app.begin_close(server).unwrap();
     closing.result.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
-    let mut progress = Progress::default();
+    let mut progress = closing.progress();
     closing.update(&mut progress);
-    assert_eq!(progress.outcomes[2], Some(Outcome::Mcp { shell_signals: 0, stopped: true }));
+    assert_eq!(progress.steps[1], (Step::Mcp, Some(Outcome::Mcp { shell_signals: 0, stopped: true })));
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]

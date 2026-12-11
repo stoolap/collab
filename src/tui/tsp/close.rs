@@ -16,7 +16,7 @@
 
 use super::*;
 use crate::tui::{
-    close_screen::{Dissolve, FORCE_HINT, Progress, STEP_NAMES},
+    close_screen::{Dissolve, FORCE_HINT, Progress},
     startup::Closing,
 };
 use tern_sdk::{Surface, wire::Event};
@@ -64,11 +64,28 @@ impl App {
         View::new().main(ui::col().child(card))
     }
 
+    pub(super) fn close_log_view(&self, logo: Option<&String>, title: &str, progress: &Progress, visible: usize, show_steps: bool, done: bool) -> View<Msg> {
+        let mut log = ui::col().key("log").role("collab.close.log");
+        if show_steps {
+            log = log.children(progress.lines(visible).enumerate().map(|(i, (line, pending))| {
+                let row = ui::text(line).key(format!("step{i}"));
+                if pending { row.role("collab.close.pending") } else { row }
+            }));
+        }
+        if done {
+            log = log.children(self.close_summary().usage.into_iter().enumerate().map(|(i, line)| ui::text(line).key(format!("usage{i}"))));
+        } else {
+            log = log.child(ui::text(FORCE_HINT).key("force").role("collab.close.hint"));
+        }
+        let card = body(logo, title).child(log);
+        View::new().main(ui::col().child(card))
+    }
+
     pub(super) fn close_tern(&mut self, s: &mut Session<Msg>, sf: Surface, closing: Closing, forced: &mut bool) -> io::Result<()> {
         let start = Instant::now();
         let mut animate = self.close_screen.confirmed;
         let mut result = None;
-        let mut progress = Progress::default();
+        let mut progress = closing.progress();
         let mut shown = None;
         let mut logo = None;
         loop {
@@ -84,7 +101,7 @@ impl App {
             let completed = result.as_ref().filter(|_| mask == 0);
             let done = completed.is_some();
             let line = completed.map_or("Closing Collab…", |r| progress.result_title(r));
-            let visible = if done { STEP_NAMES.len() } else { frame.as_ref().map_or(0, |f| f.visible) };
+            let visible = if done { progress.len() } else { frame.as_ref().map_or(0, |f| f.visible) };
             if shown != Some((mask, line, visible)) {
                 let render = (|| {
                     if shown.is_none_or(|(old, _, _)| old != mask) {
@@ -94,20 +111,7 @@ impl App {
                             _ => Some(s.blob(logo_frame(mask), Some("image/svg+xml"))?),
                         };
                     }
-                    let mut log = ui::col().key("log").role("collab.close.log");
-                    if animate || done {
-                        log = log.children(progress.lines(visible).enumerate().map(|(i, (line, pending))| {
-                            let row = ui::text(line).key(format!("step{i}"));
-                            if pending { row.role("collab.close.pending") } else { row }
-                        }));
-                    }
-                    if done {
-                        log = log.children(self.close_summary().usage.into_iter().enumerate().map(|(i, line)| ui::text(line).key(format!("usage{i}"))));
-                    } else {
-                        log = log.child(ui::text(FORCE_HINT).key("force").role("collab.close.hint"));
-                    }
-                    let card = body(logo.as_ref(), line).child(log);
-                    s.render(sf, View::new().main(ui::col().child(card)))
+                    s.render(sf, self.close_log_view(logo.as_ref(), line, &progress, visible, animate || done, done))
                 })();
                 if let Err(e) = render {
                     return result.unwrap_or_else(|| closing.wait()).and(Err(io::Error::other(e)));
@@ -196,6 +200,71 @@ mod tests {
         for (i, circle) in circles.into_iter().enumerate() {
             assert_eq!(svg.contains(circle), mask & (1 << i) != 0, "circle {i}");
         }
+    }
+
+    #[test]
+    #[ignore]
+    fn close_screen_cost() {
+        use crate::tui::{
+            agents,
+            close_screen::{LOG_WIDTH, Outcome, Progress, Step, draw, log_tail},
+        };
+        use ratatui::text::Line;
+        use std::sync::atomic::Ordering::Relaxed;
+
+        let mut app = App::offline(&["alice", "bob"]);
+        app.agents[0].init = Some(agents::Init { key_source: "none".into(), ..Default::default() });
+        app.agents[0].login = crate::store::Paid::Plan;
+        app.agents[1].harness = crate::harness::Kind::OpenAi;
+        app.sign_stamp.2 = true;
+        app.limits.extend([
+            agents::Limit { name: "seven_day".into(), used: 0.9, resets: 0, status: String::new() },
+            agents::Limit { name: "seven_day_overage_included".into(), used: 0.36, resets: 0, status: String::new() },
+            agents::Limit { name: "openai_five_hour".into(), used: 0.4, resets: 0, status: String::new() },
+        ]);
+        let mut progress = Progress::default();
+        progress.set(Step::Claude, Outcome::Members { stopped: 2, all_stopped: true });
+        progress.set(Step::OpenAi, Outcome::Members { stopped: 1, all_stopped: true });
+        progress.set(Step::Mcp, Outcome::Mcp { shell_signals: 17, stopped: true });
+        progress.set(Step::Database, Outcome::Database(Duration::from_millis(12)));
+        let frames: u32 = std::env::var("FRAMES").ok().and_then(|s| s.parse().ok()).unwrap_or(3_000);
+        let what = std::env::var("WHAT").unwrap_or_else(|_| "terminal".into());
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+        if frames == 0 {
+            return;
+        }
+        if what == "tern" {
+            std::hint::black_box(app.close_prompt());
+        } else {
+            term.draw(|f| {
+                let mut lines = vec![Line::from("Collab closed.").centered()];
+                lines.extend(progress.lines(4).map(|(l, _)| Line::from(l)));
+                lines.extend(log_tail(Some(app.close_summary().usage), false));
+                draw(f, lines, 0, Some(LOG_WIDTH));
+            })
+            .unwrap();
+        }
+        let (c0, b0, t0) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed), Instant::now());
+        if what == "tern" {
+            for _ in 0..frames {
+                std::hint::black_box(app.close_prompt());
+            }
+        } else {
+            for _ in 0..frames {
+                term.draw(|f| {
+                    let mut lines = vec![Line::from("Collab closed.").centered()];
+                    lines.extend(progress.lines(4).map(|(l, _)| Line::from(l)));
+                    lines.extend(log_tail(Some(app.close_summary().usage), false));
+                    draw(f, lines, 0, Some(LOG_WIDTH));
+                })
+                .unwrap();
+            }
+        }
+        let took = t0.elapsed();
+        let allocs = (crate::ALLOCS.load(Relaxed) - c0) as f64 / f64::from(frames);
+        let bytes = (crate::ALLOC_BYTES.load(Relaxed) - b0) as f64 / f64::from(frames);
+        let us = took.as_secs_f64() * 1e6 / f64::from(frames);
+        println!("{what}: {us:.3} us/frame, {allocs:.2} allocs, {bytes:.1} B");
     }
 
     #[cfg(unix)]
