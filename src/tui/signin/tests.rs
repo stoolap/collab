@@ -174,11 +174,15 @@ fn first_member_signin_keeps_the_choices_and_form_near_the_center() {
             })
             .unwrap();
             let rect = cancel.unwrap();
-            assert!(rect.width <= if api_key { super::super::setup::BRAND_WIDTH - 2 } else { 30 });
+            assert_eq!(rect.width, " Cancel [Esc] ".len() as u16);
             assert!((2 * rect.x + rect.width).abs_diff(width) <= 1);
             let frame = crate::tui::buffer_text(term.backend().buffer(), false);
             let label = if api_key { "Enter or paste an API key" } else { "Sign in with ChatGPT [Enter]" };
             assert!(frame.contains(label), "{width}: {frame}");
+            if api_key {
+                let field_width = term.backend().buffer().content.iter().filter(|cell| cell.bg == ratatui::style::Color::DarkGray).count();
+                assert_eq!(field_width, usize::from((width - 6).min(super::super::setup::BRAND_TEXT_WIDTH)), "{width}: {frame}");
+            }
         }
     }
 }

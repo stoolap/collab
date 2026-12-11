@@ -49,17 +49,17 @@ fn body(logo: Option<&String>, title: &str) -> ui::Col<Msg> {
 impl App {
     pub(super) fn close_prompt(&self) -> View<Msg> {
         let summary = self.close_summary();
-        let log = ui::col()
-            .key("log")
-            .role("collab.text.column")
+        let prompt = ui::col()
+            .key("prompt")
+            .role("collab.brand.body")
             .child(ui::text(summary.working_line()).key("working"))
-            .children(summary.usage.into_iter().enumerate().map(|(i, line)| ui::text(line).key(format!("usage{i}"))));
-        let prompt = ui::col().key("prompt").role("collab.close.prompt").child(log).child(
-            buttons_row("actions")
-                .role("collab.setup.actions")
-                .child(keyed("Back", BACK).key("back").on_click(Msg::ExitDecision(false)))
-                .child(keyed("Close", CLOSE).key("confirm").variant(ui::ButtonVariant::Primary).on_click(Msg::ExitDecision(true))),
-        );
+            .children(summary.usage.into_iter().enumerate().map(|(i, line)| ui::text(line).key(format!("usage{i}"))))
+            .child(
+                buttons_row("actions")
+                    .role("collab.setup.actions")
+                    .child(keyed("Back", BACK).key("back").on_click(Msg::ExitDecision(false)))
+                    .child(keyed("Close", CLOSE).key("confirm").variant(ui::ButtonVariant::Primary).on_click(Msg::ExitDecision(true))),
+            );
         let card = body(self.logo.as_ref(), "Close Collab?").child(prompt);
         View::new().main(ui::col().child(card))
     }
@@ -162,7 +162,7 @@ mod tests {
         app.on_msg(Msg::Exit);
         let prompt = view(&app);
         assert!(prompt.contains("Close Collab?") && prompt.contains("1 member is working.") && !prompt.contains("draft"), "{prompt}");
-        assert!(prompt.contains(r#""role":"collab.text.column""#), "{prompt}");
+        assert!(prompt.contains(r#""role":"collab.brand.body""#), "{prompt}");
         // the keys are in the buttons, not said again under them
         assert!(prompt.contains(r#""keys":["esc"]"#) && prompt.contains(r#""keys":["ctrl","D"]"#) && !prompt.contains("Esc: back"), "{prompt}");
         // and each does what its button does

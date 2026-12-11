@@ -555,16 +555,28 @@ impl Window {
 
     pub(super) fn terminal(&self, waiting: &[&str], frame: &mut ratatui::Frame, mut hit: impl FnMut(ratatui::layout::Rect, Action)) {
         use ratatui::{
-            layout::{Margin, Rect},
+            layout::{Alignment, Margin, Rect},
             style::{Color, Style},
             text::{Line, Span},
             widgets::{Block, Borders, Clear, Paragraph, Wrap},
         };
+        const CANCEL: &str = " Cancel [Esc] ";
         const BEGIN: &str = " Sign in with ChatGPT [Enter] ";
+        let has_field = self.address.is_some() || self.api_key;
+        let intro = (!has_field && self.worker.is_none()).then(|| self.before(waiting));
         let available = if self.first_member {
-            // The choice fits its longest control. A form needs space for the input.
-            let width = if self.address.is_some() || self.api_key { super::setup::BRAND_WIDTH } else { BEGIN.len() as u16 + 2 };
-            super::setup::brand_column(frame.area(), width).inner(Margin::new(0, 1))
+            use super::setup::{BRAND_TEXT_WIDTH, brand_block_width, brand_column};
+            let (text, controls) = if has_field {
+                (0, usize::from(BRAND_TEXT_WIDTH))
+            } else if let Some(intro) = &intro {
+                let text = intro.iter().map(|line| Span::raw(line.as_str()).width()).max().unwrap_or(0);
+                (text, BEGIN.len())
+            } else {
+                ("Preparing sign-in…".chars().count(), CANCEL.len())
+            };
+            let failure = self.failure.as_deref().map_or(0, |s| s.lines().map(|line| Span::raw(line).width()).max().unwrap_or(0));
+            let width = brand_block_width(text.max(failure), controls);
+            brand_column(frame.area(), width + 2).inner(Margin::new(0, 1))
         } else {
             frame.area().inner(Margin::new(2, 1))
         };
@@ -576,13 +588,18 @@ impl Window {
         if area.width < 4 || area.height < 4 {
             return;
         }
-        let block = Block::default().borders(Borders::ALL).title(" Sign in · OpenAI ");
+        let mut block = Block::default().borders(Borders::ALL).title(" Sign in · OpenAI ");
+        if self.first_member {
+            block = block.title_alignment(Alignment::Center);
+        }
         let inner = block.inner(area);
         frame.render_widget(Clear, area);
         frame.render_widget(block, area);
         let mut y = inner.y;
-        let mut row = |text: Line<'_>, action| {
-            let p = Paragraph::new(text).wrap(Wrap { trim: false });
+        let mut row = |text: Line<'_>, action: Option<Action>| {
+            let centered = self.first_member && action.is_some();
+            let hit_width = if centered { text.width().min(usize::from(inner.width)) as u16 } else { inner.width };
+            let p = Paragraph::new(if centered { text.centered() } else { text }).wrap(Wrap { trim: false });
             let h = (p.line_count(inner.width) as u16).min(inner.bottom().saturating_sub(y));
             if h == 0 {
                 return;
@@ -590,7 +607,7 @@ impl Window {
             let rect = Rect { y, height: h, ..inner };
             frame.render_widget(p, rect);
             if let Some(a) = action {
-                hit(rect, a);
+                hit(Rect { x: rect.x + (rect.width - hit_width) / 2, width: hit_width, ..rect }, a);
             }
             y += h;
         };
@@ -602,13 +619,15 @@ impl Window {
                 None if submitted => (API_MASK.into(), String::new(), bar.fg(Color::White)),
                 None => (placeholder.into(), String::new(), bar.fg(Color::Gray).add_modifier(ratatui::style::Modifier::ITALIC)),
             };
-            if self.api_key {
+            if self.api_key && !self.first_member {
                 return Line::from(vec![Span::styled(text, style), Span::raw(format!("  {count}"))]);
             }
-            let width = (inner.width as usize).saturating_sub(count.chars().count() + 3).max(20);
-            Line::from(vec![Span::styled(format!(" {text:<width$}"), style), Span::raw(format!("  {count}"))])
+            let suffix = if self.first_member && count.is_empty() { String::new() } else { format!("  {count}") };
+            let width = (inner.width as usize).saturating_sub(suffix.chars().count() + 1);
+            let width = if self.first_member { width } else { width.max(20) };
+            Line::from(vec![Span::styled(format!(" {text:<width$}"), style), Span::raw(suffix)])
         };
-        row(Line::styled(" Cancel [Esc] ", link), Some(Action::Cancel));
+        row(Line::styled(CANCEL, link), Some(Action::Cancel));
         row(Line::raw(""), None);
         if self.api_key {
             row(Line::raw(self.api_prompt()), None);
@@ -645,7 +664,7 @@ impl Window {
         } else if self.worker.is_some() {
             row(Line::raw("Preparing sign-in…"), None);
         } else {
-            for line in self.before(waiting) {
+            for line in intro.into_iter().flatten() {
                 row(Line::raw(line), None);
             }
             row(Line::raw(""), None);

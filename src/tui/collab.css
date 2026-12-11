@@ -135,26 +135,22 @@ box-shadow: 0 18px 48px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.55)), 0 
 /* Both sections meet at a fixed point, so a longer step does not move the brand. */
 [data-role='collab.setup'] { position: relative; flex: 1; min-height: 360px; text-align: center; overflow-wrap: anywhere; }
 [data-role='collab.setup.brand'] { position: absolute; left: 12px; right: 12px; bottom: calc(53% + 6px); align-items: center; gap: 6px; }
-/* The controls size cards with buttons. */
-:is([data-role='collab.setup.body'], [data-role='collab.setup.signin'], [data-role='collab.close.log'], [data-role='collab.text.column']) { max-width: min(420px, calc(100% - 24px)); margin-inline: auto; overflow-wrap: anywhere; }
-:is([data-role='collab.setup.body'], [data-role='collab.setup.signin'], [data-role='collab.text.column']) { width: max-content; }
-:is([data-role='collab.setup.body'], [data-role='collab.setup.signin']) > .sf-text { align-self: stretch; contain: inline-size; }
-:is([data-role='collab.setup.body'], [data-role='collab.setup.signin']) > .sf-text:not([data-role='collab.setup.title']) { text-align: left; }
-/* The middle track centers the buttons. The text can also use the right track. */
-[data-role='collab.close.prompt'] { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-self: stretch; padding-inline: 12px; }
-[data-role='collab.close.prompt'] > [data-role='collab.text.column'] { grid-column: 2 / 4; contain: inline-size; width: auto; max-width: 230px; margin-inline: 0; }
-[data-role='collab.close.prompt'] > [data-role='collab.setup.actions'] { grid-column: 2; }
+/* A natural control row or a capped explanation can size the centered block. */
+:is([data-role='collab.brand.body'], [data-role='collab.close.log'], [data-role='collab.text.column']) { --collab-brand-text: 320px; max-width: calc(100% - 24px); margin-inline: auto; overflow-wrap: anywhere; }
+[data-role='collab.brand.body'] { width: max-content; align-items: center; }
+[data-role='collab.brand.body'] > .sf-text:not([data-role='collab.setup.title']) { max-width: var(--collab-brand-text); align-self: stretch; text-align: left; }
+[data-role='collab.brand.body'] > .sf-row { max-width: 100%; justify-content: center; flex-wrap: wrap; }
+[data-role='collab.brand.body'] .sf-button { max-width: 100%; justify-content: center; }
+[data-role='collab.brand.body'] > .sf-button { align-self: center; }
 :is([data-role='collab.text.column'], [data-role='collab.close.log']) { align-items: stretch; gap: 6px; text-align: left; }
-:is([data-role='collab.close.log'], [data-role='collab.setup.signin']:has(> .sf-input)) { width: 315px; }
-[data-role='collab.setup.signin'] > .sf-input { align-self: stretch; }
-:is([data-role='collab.setup.body'], [data-role='collab.setup.signin']) { position: absolute; left: 0; right: 0; top: calc(47% + 6px); bottom: 6px; align-items: center; gap: 4px; overflow: auto; }
-:is([data-role='collab.setup.body'], [data-role='collab.setup.signin']) > * { flex-shrink: 0; }
-:is([data-role='collab.setup.body'], [data-role='collab.setup.signin']) > .sf-button { align-self: center; }
-:is([data-role='collab.setup.body'], [data-role='collab.setup.signin']) > .sf-row { justify-content: center; flex-wrap: wrap; }
-[data-role='collab.setup.title'] { font-weight: 600; }
-[data-role='collab.setup.actions'] { margin-top: 10px; align-self: stretch; justify-content: center; flex-wrap: wrap; gap: 8px; }
-[data-role='collab.setup.actions'] > .sf-button { justify-content: center; }
-[data-role='collab.setup.actions'] > .sf-button:not(:last-child) { flex-grow: 1; }
+[data-role='collab.text.column'] { width: max-content; max-width: min(var(--collab-brand-text), calc(100% - 24px)); }
+[data-role='collab.close.log'] { width: var(--collab-brand-text); }
+[data-role='collab.close'] > [data-role='collab.brand.body'] { gap: 6px; }
+[data-role='collab.brand.body'] > .sf-input { width: var(--collab-brand-text); max-width: 100%; align-self: stretch; }
+[data-role='collab.setup'] > [data-role='collab.brand.body'] { position: absolute; left: 0; right: 0; top: calc(47% + 6px); bottom: 6px; gap: 4px; overflow: auto; }
+[data-role='collab.setup'] > [data-role='collab.brand.body'] > * { flex-shrink: 0; }
+[data-role='collab.setup.title'] { max-width: 100%; align-self: center; font-weight: 600; }
+[data-role='collab.setup.actions'] { margin-top: 10px; gap: 8px; }
 [data-role='collab.setup.note'] { margin-top: 6px; font-size: 13px; opacity: 0.6; }
 [data-role='collab.setup'] :is([data-role='collab.word'], [data-role='collab.version'], [data-role='collab.logo'], [data-role='collab.logo'] *) { animation: none; }
 [data-role='collab.close'] { margin-block: auto; padding: 18vh 0 24px; align-items: center; gap: 6px; text-align: center; }

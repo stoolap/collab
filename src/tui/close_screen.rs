@@ -214,7 +214,7 @@ impl App {
 }
 
 /// Leave room for a complete step, such as the shell-group count, before it appears.
-pub(super) const LOG_WIDTH: u16 = 46;
+pub(super) const LOG_WIDTH: u16 = setup::BRAND_TEXT_WIDTH;
 pub(super) const FORCE_HINT: &str = "Ctrl+C  Exit without waiting";
 
 pub(super) fn log_tail(usage: Option<Vec<String>>, incomplete: bool) -> impl Iterator<Item = Line<'static>> {
@@ -245,18 +245,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn close_confirmation_text_does_not_extend_past_the_controls() {
+    fn close_confirmation_can_be_wider_than_its_controls() {
+        let usage = "OpenAI: ChatGPT plan · limits not reported";
+        let controls = "Ctrl+D  Close    Esc  Back";
         for width in [40, 200] {
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 30)).unwrap();
             term.draw(|f| {
                 draw(
                     f,
-                    vec![
-                        Line::from("Close Collab?").centered(),
-                        "No members are working.".into(),
-                        "OpenAI: ChatGPT plan · limits not reported".into(),
-                        Line::from("Ctrl+D  Close    Esc  Back").centered(),
-                    ],
+                    vec![Line::from("Close Collab?").centered(), "No members are working.".into(), usage.into(), Line::from(controls).centered()],
                     Dissolve::ALL,
                     None,
                 );
@@ -264,17 +261,22 @@ mod tests {
             .unwrap();
             let buffer = term.backend().buffer();
             let rows: Vec<String> = (0..30).map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect()).collect();
-            let controls = "Ctrl+D  Close    Esc  Back";
-            let left = (usize::from(width) - controls.len()) / 2;
-            for text in ["No members", "OpenAI: ChatGPT plan", "limits not reported"] {
-                assert!(rows.iter().any(|row| row.find(text) == Some(left)), "{width}: {text}\n{}", rows.join("\n"));
+            let column = usage.chars().count().min(usize::from(width - 4));
+            let left = (usize::from(width) - column) / 2;
+            for text in ["No members are working.", usage] {
+                for line in super::super::render::wrap(text, column) {
+                    assert!(rows.iter().any(|row| row.find(&line) == Some(left)), "{width}: {line}\n{}", rows.join("\n"));
+                }
             }
+            let key_left = rows.iter().find_map(|row| row.find(controls)).unwrap();
+            assert!((2 * key_left + controls.len()).abs_diff(usize::from(width)) <= 1);
         }
     }
 
     #[test]
     fn close_log_stays_left_in_its_centered_column() {
-        for (width, left) in [(40, 2), (200, 77)] {
+        for width in [40, 200] {
+            let left = usize::from((width - LOG_WIDTH.min(width - 4)) / 2);
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 30)).unwrap();
             for (title, db, usage) in [
                 ("Closing Collab…", "Stoolap DB: waiting", None),

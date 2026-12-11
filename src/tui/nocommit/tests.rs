@@ -186,7 +186,8 @@ fn the_keys_and_both_front_ends_say_the_choice() {
 }
 
 #[test]
-fn the_notice_is_a_narrow_column_of_one_sentence_a_line() {
+fn the_notice_wraps_its_explanation_at_the_brand_limit() {
+    use super::super::setup::{BRAND_TEXT_WIDTH, BRAND_WIDTH};
     for missing in [Missing::Repository, Missing::Commit] {
         let shown = Shown { root: Path::new("/home/semih/test"), missing, untracked: true, making: false, error: None };
         let sentences = [shown.lines(), vec![SHARED_NOTE]].concat();
@@ -201,12 +202,12 @@ fn the_notice_is_a_narrow_column_of_one_sentence_a_line() {
             .unwrap();
             let buffer = term.backend().buffer();
             let rows: Vec<String> = (0..40).map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect::<String>()).collect();
-            let controls = rows.iter().map(|r| r.trim()).filter(|r| r.starts_with("Enter ") || r.starts_with("(S) ") || r.starts_with("the first commit"));
-            let column = controls.map(str::len).max().unwrap();
+            let controls = terminal_lines(&shown).into_iter().skip(1).filter(|line| line.alignment == Some(ratatui::layout::Alignment::Center));
+            let column = controls.map(|line| line.width()).max().unwrap().max(usize::from(BRAND_TEXT_WIDTH)).min(usize::from(width - 4));
             let left = (usize::from(width) - column) / 2;
-            // Each sentence starts at the same edge and wraps inside the controls' width.
+            // Each sentence starts at the same edge, even if its wrap is narrower than the controls.
             for s in &sentences {
-                let wrapped = super::super::render::wrap(s, column);
+                let wrapped = super::super::render::wrap(s, column.min(usize::from(BRAND_TEXT_WIDTH)));
                 assert!(
                     rows.windows(wrapped.len()).any(|rs| rs.iter().zip(&wrapped).all(|(r, part)| r.find(part) == Some(left))),
                     "{width}: {s}\n{}",
@@ -215,7 +216,7 @@ fn the_notice_is_a_narrow_column_of_one_sentence_a_line() {
             }
             for r in &rows {
                 let used = r.trim();
-                assert!(used.chars().count() <= usize::from(width - 4).min(60), "{width}: {used}");
+                assert!(used.chars().count() <= usize::from((width - 4).min(BRAND_WIDTH)), "{width}: {used}");
             }
         }
     }

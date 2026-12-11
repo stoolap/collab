@@ -375,7 +375,7 @@ fn tern(paths: &Paths, missing: Missing, session: &mut Session<Msg>) -> io::Resu
             // as the setup screen: the brand above the middle, the body below it
             let brand = brand(ui::col().key("brand").role("collab.setup.brand"), logo.as_ref());
             let mut body =
-                ui::col().key("body").role("collab.setup.body").child(ui::text(shown.missing.said(shown.root)).key("title").role("collab.setup.title"));
+                ui::col().key("body").role("collab.brand.body").child(ui::text(shown.missing.said(shown.root)).key("title").role("collab.setup.title"));
             for (i, line) in shown.lines().into_iter().enumerate() {
                 body = body.child(ui::text(line).key(format!("line-{i}")));
             }

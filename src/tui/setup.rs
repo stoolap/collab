@@ -429,12 +429,18 @@ fn terminal_body(routes: &[Route], checking: bool, step: &Step, area: Rect) -> i
     branded(lines)
 }
 
-/// The largest text column under the centered brand.
+/// Space for the brand and its centered key rows.
 pub(super) const BRAND_WIDTH: u16 = 60;
+/// Explanations can widen a brand block only up to this many cells.
+pub(super) const BRAND_TEXT_WIDTH: u16 = 48;
+
+pub(super) fn brand_block_width(text: usize, controls: usize) -> u16 {
+    text.min(usize::from(BRAND_TEXT_WIDTH)).max(controls).clamp(1, usize::from(u16::MAX)) as u16
+}
 
 pub(super) fn brand_column(screen: Rect, preferred: u16) -> Rect {
     let area = screen.inner(Margin::new(2, 0));
-    let width = area.width.min(BRAND_WIDTH).min(preferred);
+    let width = area.width.min(preferred);
     Rect { x: area.x + (area.width - width) / 2, width, ..area }
 }
 
@@ -460,27 +466,21 @@ impl Widget for Brand {
             return;
         }
         let preferred = self.stable_width.unwrap_or_else(|| {
-            let text = self.lines.iter().filter(|line| !centered(line)).map(Line::width).max().unwrap_or(0);
-            // A centered first line is the title, not a control.
-            let max = usize::from(wide.width);
-            let controls = self
-                .lines
-                .iter()
-                .skip(1)
-                .filter(|line| centered(line))
-                .map(|line| {
-                    let cells = line.width();
-                    if cells <= max {
-                        cells
-                    } else {
-                        super::render::wrap(&line.to_string(), max).iter().map(|row| Span::raw(row.trim()).width()).max().unwrap_or(max)
-                    }
-                })
-                .max()
-                .unwrap_or(text);
-            text.min(controls).clamp(1, usize::from(BRAND_WIDTH)) as u16
+            let (mut text, mut controls) = (0, 0);
+            for (i, line) in self.lines.iter().enumerate() {
+                if !centered(line) {
+                    text = text.max(line.width());
+                } else if i != 0 {
+                    // A centered first line is the title, not a control.
+                    controls = controls.max(line.width());
+                }
+            }
+            brand_block_width(text, controls.min(usize::from(wide.width)))
         });
-        let text = brand_column(screen, preferred);
+        let mut text = brand_column(screen, preferred);
+        if self.stable_width.is_none() {
+            text.width = text.width.min(BRAND_TEXT_WIDTH);
+        }
         let mut sections = Vec::new();
         let mut rows = 0;
         let mut lines = self.lines.into_iter().peekable();
@@ -619,13 +619,13 @@ fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
             };
             let brand = brand(ui::col().key("brand").role("collab.setup.brand"), logo.as_ref());
             let body = 'step: {
-                let mut body = ui::col().key("step").role("collab.setup.body").child(ui::text(TITLE).key("title").role("collab.setup.title"));
+                let mut body = ui::col().key("step").role("collab.brand.body").child(ui::text(TITLE).key("title").role("collab.setup.title"));
                 let mut buttons = ui::row().key("actions").role("collab.setup.actions");
                 match step {
                     Step::SignIn(window) => {
                         break 'step window
                             .tern_body(&[], |action| Msg::Setup(Action::SignIn(action)))
-                            .role("collab.setup.signin")
+                            .role("collab.brand.body")
                             .child(ui::button("Cancel").key("cancel").on_click(Msg::Setup(Action::SignIn(signin::Action::Cancel))));
                     }
                     Step::Routes => {
@@ -690,6 +690,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn brand_text_and_controls_size_the_same_centered_block_independently() {
+        let short = "Session ready";
+        let long = "The browser goes back to the sign-in page. Copy the address from the browser and paste it here.";
+        for width in [26u16, 100] {
+            for keys in ["[A] Open", "[A]     [B]     [C]"] {
+                for text in [short, long] {
+                    let area = Rect::new(0, 0, width, 30);
+                    let mut buf = Buffer::empty(area);
+                    branded(vec![Line::from("Collab").centered(), Line::from(text), Line::from(keys).centered()]).render(area, &mut buf);
+                    let rows = buf.content.chunks(usize::from(width)).map(|row| row.iter().map(|cell| cell.symbol()).collect::<String>()).collect::<Vec<_>>();
+                    let first = rows.iter().position(|row| row.trim_start().starts_with(text.split_once(' ').unwrap().0)).unwrap();
+                    let keys_row = rows.iter().position(|row| row.trim() == keys).unwrap();
+                    let body = &rows[first..keys_row];
+                    let text_width = text.len().min(usize::from(BRAND_TEXT_WIDTH.min(width - 4)));
+                    let left = (usize::from(width) - text_width.max(keys.len())) / 2;
+                    assert_eq!(body.iter().map(|row| row.trim()).collect::<Vec<_>>().join(" "), text);
+                    assert_eq!(body.len() == 1, text == short);
+                    assert!(body.iter().all(|row| row.len() - row.trim_start().len() == left && row.trim().len() <= text_width), "{body:?}");
+                    let keys_left = rows[keys_row].find(keys).unwrap();
+                    assert!((keys_left * 2 + keys.len()).abs_diff(usize::from(width)) <= 1);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn setup_fits_the_brand_status_and_keys_in_an_80_by_24_terminal() {
         let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
         for (agy, claude, installed, openai, ready) in [
@@ -717,8 +743,7 @@ mod tests {
             assert_eq!(rows.iter().any(|row| row.contains("(A) Start with Antigravity")), agy == AgyStatus::Ready, "{rows:#?}");
             assert!(rows[v + 1..=keys].iter().any(|row| row.contains("(O) Start with OpenAI")));
             assert_eq!(rows.iter().any(|row| row.contains("(C) Start with Claude Code")), claude == ClaudeStatus::Ready, "{rows:#?}");
-            let action_width = rows[v + 1..=keys].iter().filter(|r| r.contains("Start with") || r.contains("Recheck")).map(|r| r.trim().len()).max().unwrap();
-            assert!(rows[v + 1..].iter().all(|r| r.trim().len() <= action_width), "{rows:#?}");
+            assert!(rows[keys + 1..].iter().all(|r| Span::raw(r.trim()).width() <= usize::from(BRAND_TEXT_WIDTH)), "{rows:#?}");
             // no route is the default: only Recheck, what Enter does, stands out
             let cyan: String = frame.buffer.content.iter().filter(|cell| cell.fg == Color::Cyan).map(|cell| cell.symbol()).collect();
             assert_eq!(cyan, "(R) Recheck");
