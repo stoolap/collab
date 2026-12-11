@@ -267,7 +267,7 @@ impl App {
                     };
                     match e.kind {
                         Kind::Mine => m.prop("author", "you").prop("side", "end"),
-                        _ => m
+                        _ => super::transcript::with_copy(m)
                             .prop("author", format!("@{}", e.who))
                             .prop("side", "start")
                             .variant(ui::MessageVariant::Bubble)

@@ -3,6 +3,29 @@ use super::review::in_review;
 use super::tape::task_lanes;
 use super::*;
 
+/// Deterministic transcript for Tern's hover and clipboard scenario.
+#[test]
+#[ignore = "run in a Tern pane"]
+fn message_copy_fixture() {
+    let mut app = App::offline(&["alice", "bob"]);
+    app.tern = true;
+    app.entry("semih", None, Kind::Mine, "Person fixture".into(), String::new());
+    app.entry("alice", None, Kind::Post { to_me: false }, "Group fixture".into(), String::new());
+    let reply = app.entry("bob", None, Kind::Post { to_me: true }, "[answer] Reply fixture".into(), "Reply fixture".into());
+    let folded = app.entry("bob", None, Kind::Text, "Folded fixture\n\nFull closing text".into(), String::new());
+    app.entries[folded].fold = true;
+    app.entry("alice", None, Kind::Text, "Latest fixture".into(), String::new());
+    if std::env::var_os("COPY_INBOX").is_some() {
+        app.on_msg(Msg::Inbox);
+        app.on_msg(Msg::Read(Some(reply)));
+    }
+    let mut session = connect().expect("run in a Tern pane");
+    let sf = session.open(SurfaceOptions::inline().title("Message copy").role("omp.session")).unwrap();
+    session.stylesheet(sf, "collab", Some(SHEET)).unwrap();
+    session.render(sf, app.view()).unwrap();
+    std::thread::sleep(Duration::from_secs(20));
+}
+
 #[test]
 fn a_collab_permission_uses_the_same_plain_action_in_tern() {
     let mut app = app();

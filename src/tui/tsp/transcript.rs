@@ -17,6 +17,11 @@
 
 use super::*;
 
+/// A message with Tern's native copy button.
+pub(super) fn with_copy(m: ui::Message<Msg>) -> ui::Message<Msg> {
+    m.prop("actions", serde_json::json!([{"act": "copy"}]))
+}
+
 impl App {
     /// A tool call's card carries its output: it is among the last
     /// WITH_OUTPUT entries, or the person opened it.
@@ -148,7 +153,7 @@ impl App {
         let head = |m: ui::Message<Msg>, part: &str| {
             let m = m.key(i).prop("author", format!("@{}", e.who)).prop("time", e.at.clone()).prop("chatPart", part).prop("continued", continued);
             // Copy on hover; on the latest reply always
-            let m = m.prop("actions", serde_json::json!([{"act": "copy"}]));
+            let m = with_copy(m);
             let m = if latest { m.prop("reveal", "always") } else { m };
             // the person's own messages need no face
             if continued || e.kind == Kind::Mine { m } else { m.avatar(ui::avatar(e.who.clone()).seed(e.who.clone()).size(ui::AvatarSize::Sm)) }
