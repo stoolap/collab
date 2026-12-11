@@ -105,14 +105,28 @@ impl State {
     }
 }
 
-fn quota_limits(quota: Vec<WeeklyQuota>) -> (Vec<QuotaLimit>, Vec<agents::Limit>) {
-    quota
+fn quota_limits(quota: &[WeeklyQuota]) -> (Vec<QuotaLimit>, Vec<agents::Limit>) {
+    let mut rows = Vec::with_capacity(quota.len());
+    let mut strictest: Vec<&WeeklyQuota> = Vec::new();
+    for (i, q) in quota.iter().enumerate() {
+        rows.push(QuotaLimit {
+            key: format!("quota-{i}"),
+            window: format!("{} · 7-day", q.group),
+            used: 1.0 - q.remaining,
+            resets: q.reset.map(|at| at.timestamp()),
+        });
+        // Spend shows every bucket. The stream keeps one state per group.
+        if let Some(old) = strictest.iter_mut().find(|old| old.group == q.group) {
+            if q.remaining < old.remaining || (q.remaining == old.remaining && q.reset > old.reset) {
+                *old = q;
+            }
+        } else {
+            strictest.push(q);
+        }
+    }
+    let limits = strictest
         .into_iter()
-        .enumerate()
-        .map(|(i, q)| {
-            let used = 1.0 - q.remaining;
-            let resets = q.reset.map(|at| at.timestamp());
-            let row = QuotaLimit { key: format!("quota-{i}"), window: format!("{} · 7-day", q.group), used, resets };
+        .map(|q| {
             let status = if q.remaining == 0.0 {
                 "rejected"
             } else if q.remaining < 0.2 {
@@ -120,10 +134,15 @@ fn quota_limits(quota: Vec<WeeklyQuota>) -> (Vec<QuotaLimit>, Vec<agents::Limit>
             } else {
                 "allowed"
             };
-            let limit = agents::Limit { name: format!("{ANTIGRAVITY_LIMIT}{}", q.group), used, resets: resets.unwrap_or(0), status: status.into() };
-            (row, limit)
+            agents::Limit {
+                name: format!("{ANTIGRAVITY_LIMIT}{}", q.group),
+                used: 1.0 - q.remaining,
+                resets: q.reset.map_or(0, |at| at.timestamp()),
+                status: status.into(),
+            }
         })
-        .unzip()
+        .collect();
+    (rows, limits)
 }
 
 /// What member `a` spent: dollars, or for a Codex member its plan, whose
@@ -546,7 +565,7 @@ impl App {
         let Some(quota) = usage.quota else { return };
         self.spend.quota = match quota {
             Ok(quota) => {
-                let (rows, warnings) = quota_limits(quota);
+                let (rows, warnings) = quota_limits(&quota);
                 self.take_limits(warnings);
                 let stamp = chrono::Local::now().format("Weekly quota read %b %d at %H:%M").to_string();
                 Quota::Ready { rows, stamp }

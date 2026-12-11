@@ -5163,9 +5163,10 @@ fn antigravity_quota_says_each_group_state_and_rearms_at_reset() {
     let fixture: serde_json::Value = serde_json::from_slice(include_bytes!("../../../tests/fixtures/agy-usage.json")).unwrap();
     let write = |remaining, reset: chrono::DateTime<chrono::Utc>| {
         let mut body = fixture.clone();
-        let bucket = &mut body["command"]["data"]["groups"][0]["buckets"][0];
-        bucket["remaining_fraction"] = serde_json::json!(remaining);
-        bucket["reset_time"] = serde_json::json!(reset.to_rfc3339());
+        let buckets = body["command"]["data"]["groups"][0]["buckets"].as_array_mut().unwrap();
+        buckets[0]["remaining_fraction"] = serde_json::json!(remaining);
+        buckets[0]["reset_time"] = serde_json::json!(reset.to_rfc3339());
+        buckets.push(serde_json::json!({"id": "gemini-other-weekly", "window": "weekly", "remaining_fraction": 0.8}));
         std::fs::write(dir.path().join("quota.json"), body.to_string()).unwrap();
     };
     let cards = |app: &App| app.entries.iter().filter(|e| e.topic == "limit").count();
@@ -5178,12 +5179,14 @@ fn antigravity_quota_says_each_group_state_and_rearms_at_reset() {
     app.handle(rx.recv_timeout(Duration::from_secs(5)).unwrap());
     assert_eq!(cards(&app), 1, "the other group is at exactly 80%");
     assert!(app.entries[last_card(&app)].text.contains("Antigravity Gemini Models 7-day usage limit is 90% used · resets"));
+    let spend = app.spend().into_iter().map(|n| n.to_json().to_string()).collect::<String>();
+    assert!(spend.contains("Gemini Models · 7-day limit · 90%") && spend.contains("Gemini Models · 7-day limit · 20%"), "{spend}");
     assert_eq!(std::fs::read_to_string(dir.path().join("starts")).unwrap().lines().count(), 1);
     app.agent_event(0, end());
     assert!(rx.recv_timeout(Duration::from_millis(50)).is_err());
 
     let new_reset = old_reset + chrono::TimeDelta::days(7);
-    for (remaining, reset, want) in [(0.07, old_reset, 1), (0.0, old_reset, 2), (0.0, old_reset, 2), (0.15, new_reset, 3)] {
+    for (remaining, reset, want) in [(0.1, old_reset, 1), (0.07, old_reset, 1), (0.0, old_reset, 2), (0.0, old_reset, 2), (0.15, new_reset, 3)] {
         expire(&mut app);
         write(remaining, reset);
         app.agent_event(0, end());
