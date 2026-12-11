@@ -421,7 +421,8 @@ pub(super) fn limit_window(name: &str) -> (&'static str, Cow<'static, str>) {
     let window = match name {
         "five_hour" => Cow::Borrowed("5-hour"),
         "seven_day" => Cow::Borrowed("7-day"),
-        "seven_day_overage_included" => Cow::Borrowed("7-day included overage"),
+        // The Claude plan's Fable row, not a separate extra usage charge.
+        "seven_day_overage_included" if company == "Claude" => Cow::Borrowed("Fable 7-day"),
         _ => Cow::Owned(name.replace('_', " ")),
     };
     (company, window)

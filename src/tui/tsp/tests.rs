@@ -5083,6 +5083,38 @@ fn spend_puts_each_provider_under_its_heading() {
 }
 
 #[test]
+fn claude_names_its_fable_weekly_limit_in_both_views_and_the_warning() {
+    use crate::runtime::agents::{AgentEvent, Init};
+    let mut app = App::offline(&["ann"]);
+    app.agents[0].init = Some(Init { key_source: "none".into(), ..Default::default() });
+    app.agents[0].login = crate::store::Paid::Plan;
+    let events = crate::harness::claude::events(serde_json::json!({
+        "type": "rate_limit_event",
+        "rate_limit_info": { "unifiedWindows": {
+            "seven_day": { "utilization": 0.91, "resetsAt": 1_800_000_000, "status": "allowed" },
+            "seven_day_overage_included": { "utilization": 0.85, "resetsAt": 1_800_000_000, "status": "allowed_warning" },
+            "a_new_window": { "utilization": 0.2, "resetsAt": 1_800_000_000, "status": "allowed" }
+        } }
+    }));
+    for event in events {
+        if let AgentEvent::Limits(limits) = event {
+            app.take_limits(limits);
+        }
+    }
+    assert!(app.entries.iter().any(|e| e.topic == "limit" && e.text.contains("Claude Fable 7-day usage limit is 85% used")));
+    app.panel = Some((Panel::Spend, 0));
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let terminal = super::super::buffer_text(term.backend().buffer(), false);
+    let tern = app.spend().iter().map(|n| n.to_json().to_string()).collect::<String>();
+    for view in [&terminal, &tern] {
+        assert!(view.contains("Fable 7-day limit") && view.contains("a new window limit"), "{view}");
+        assert!(view.find("7-day limit").unwrap() < view.find("Fable 7-day limit").unwrap(), "{view}");
+        assert!(!view.contains("included overage"), "{view}");
+    }
+}
+
+#[test]
 fn a_claude_member_moved_to_an_api_key_keeps_its_dollars_apart_from_the_route() {
     // $90 spent on the subscription before a restart, then started on a
     // key with no request yet: the $90 is not called the key's bill
