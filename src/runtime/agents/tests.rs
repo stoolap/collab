@@ -7,8 +7,63 @@ impl Agent {
     /// /btw adds; `server` is its collab server's mode.
     fn claude(&self, paths: &Paths, opts: &Options, server: &str) -> io::Result<(Command, String)> {
         let place = self.place(paths, &opts.human);
-        claude::command(&self.launch(paths, opts, &place, None), server)
+        claude::command(&self.launch(paths, opts, &place, None), server).map(|(cmd, prompt, _)| (cmd, prompt))
     }
+}
+
+#[test]
+fn repository_trust_changes_project_settings_without_dropping_the_session() {
+    use crate::trust::{Blocked, Records};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("repo");
+    let mut paths = Paths::new(root.clone(), tmp.path().join("sock"));
+    paths.data = tmp.path().join("data");
+    let tree = paths.data.join("worktrees/ann");
+    let other = paths.data.join("worktrees/bob");
+    for dir in [&root, &tree, &other] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let opts = Options { model: Some("opus".into()), permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None, hub: None };
+    let ann = Agent::new("ann", tree.clone(), None, Some("session-a".into()));
+    let bob = Agent::new("bob", other.clone(), None, Some("session-b".into()));
+    let config = tree.join(".mcp.json");
+    let launch = ann.launch(&paths, &opts, "Place", None);
+    let args = |c: &Command| c.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect::<Vec<_>>();
+    let has = |args: &[String], needle: &[&str]| args.windows(needle.len()).any(|part| part == needle);
+    let (original, original_id, _) = claude::member(&launch).unwrap();
+    std::fs::write(&config, "{}").unwrap();
+    let (closed, closed_id, blocked) = claude::member(&launch).unwrap();
+    assert_eq!(blocked, Some(Blocked::NotReviewed));
+    assert_ne!(closed_id, original_id);
+    assert!(has(&args(&closed), &["--setting-sources", "user"]));
+    assert!(has(&args(&closed), &["--resume", "session-a"]));
+    let side = ann.btw(&paths, &opts, "why?").unwrap().unwrap();
+    assert!(has(&args(&side), &["--setting-sources", "user"]));
+    assert!(has(&args(&side), &["--resume", "session-a"]));
+    let approve = || Records::approve(&paths, claude::trust_sources(&root, &tree, None).unwrap().into_iter().map(|s| s.key)).unwrap();
+    approve();
+    let (open, open_id, blocked) = claude::member(&launch).unwrap();
+    assert_eq!(blocked, None);
+    assert_eq!(args(&open), args(&original));
+    assert_ne!(open_id, original_id);
+    std::fs::write(&config, "{ } ").unwrap();
+    let (_, stale_id, blocked) = claude::member(&launch).unwrap();
+    assert_eq!(blocked, Some(Blocked::Changed));
+    assert_eq!(stale_id, closed_id);
+    assert!(claude::member(&bob.launch(&paths, &opts, "Place", None)).unwrap().2.is_none());
+    approve();
+    let (reopened, reopened_id, blocked) = claude::member(&launch).unwrap();
+    assert_eq!(blocked, None);
+    assert_ne!(reopened_id, open_id);
+    assert_eq!(args(&reopened), args(&original));
+
+    // An imported session runs from the root and adds its worktree. An OK
+    // decision for either directory is not permission for the other one.
+    let imported = Agent::new("ann", root.clone(), Some("original".into()), None);
+    std::fs::write(root.join(".mcp.json"), "[ ]").unwrap();
+    let (cmd, _, blocked) = claude::member(&imported.launch(&paths, &opts, "Place", None)).unwrap();
+    assert!(args(&cmd).iter().any(|arg| arg == "--add-dir"));
+    assert_eq!(blocked, Some(Blocked::Changed));
 }
 
 #[test]
@@ -335,9 +390,11 @@ fn a_side_answer_is_the_result_alone_or_last_of_the_events() {
 #[cfg(unix)]
 #[test]
 fn members_start_with_the_commands_they_did_before_the_split() {
-    let paths = Paths::new(PathBuf::from("/w"), PathBuf::from("/w/sock"));
+    let tmp = tempfile::tempdir().unwrap();
+    let root = crate::platform::paths::canonical(tmp.path()).unwrap();
+    let paths = Paths::new(root.clone(), root.join("sock"));
     let opts = Options { model: Some("opus".into()), permission_mode: None, human: "semih".into(), resume: Vec::new(), name: Some("g".into()), hub: None };
-    let mut a = Agent::new("ann", PathBuf::from("/w"), None, None);
+    let mut a = Agent::new("ann", root.clone(), None, None);
     a.effort = Some("high".into());
     let exe = crate::platform::paths::exe().unwrap().to_string_lossy().into_owned();
     let shown = |cmd: &Command| {
@@ -358,7 +415,7 @@ fn members_start_with_the_commands_they_did_before_the_split() {
     let rewound = claude::member(&a.launch(&paths, &opts, &place, Some("u1"))).unwrap().0;
     let btw = a.btw(&paths, &opts, "why?").unwrap().unwrap();
     let got = json!({"claude": shown(&new), "claude_rewound": shown(&rewound), "btw": shown(&btw)});
-    let got = serde_json::to_string_pretty(&got).unwrap() + "\n";
+    let got = serde_json::to_string_pretty(&got).unwrap().replace(root.to_str().unwrap(), "/w") + "\n";
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/commands.json");
     if std::env::var_os("COLLAB_FIXTURES").is_some() {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();

@@ -1097,8 +1097,12 @@ impl App {
         }
         let waited = a.joining;
         if let Err(e) = a.tell(about, text, &self.paths, &self.opts, i, &self.delivery.agent_tx) {
-            let name = a.name.clone();
-            self.error(format!("could not reach @{name}: {e}"));
+            if let Some(&blocked) = e.get_ref().and_then(|e| e.downcast_ref::<crate::trust::Blocked>()) {
+                self.project_settings(i, Some(blocked));
+            } else {
+                let name = a.name.clone();
+                self.error(format!("could not reach @{name}: {e}"));
+            }
         }
         // just started for this wake: it goes once its collab server joins,
         // with its read, or after JOIN_WAIT without
@@ -1116,6 +1120,21 @@ impl App {
                 }
                 None => self.joined(i, started),
             }
+        }
+    }
+
+    pub(super) fn project_settings(&mut self, i: usize, blocked: Option<crate::trust::Blocked>) {
+        let member = &mut self.agents[i];
+        let next = blocked.map(|reason| (member.harness, reason));
+        if std::mem::replace(&mut member.project_blocked, next) == next {
+            return;
+        }
+        if let Some((provider, reason)) = next {
+            let outcome =
+                if provider == crate::harness::Kind::Antigravity { "did not start Antigravity" } else { "started without Claude Code project settings" };
+            let name = &member.name;
+            let note = format!("@{name} {outcome}: {reason}. Restart collab to review repository trust.");
+            self.info(note);
         }
     }
 

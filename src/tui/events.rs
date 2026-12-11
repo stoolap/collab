@@ -938,13 +938,18 @@ impl App {
                     self.agent_event(i, AgentEvent::ToolResult { id, is_error, text: report });
                 }
             }
-            AgentEvent::Session(id) => {
+            event @ (AgentEvent::Session(_) | AgentEvent::SessionAt(_, _)) => {
+                let (id, cwd) = match event {
+                    AgentEvent::Session(id) => (id, None),
+                    AgentEvent::SessionAt(id, cwd) => (id, Some(cwd)),
+                    _ => unreachable!(),
+                };
                 let a = &mut self.agents[i];
                 a.resuming = false;
                 a.first = None;
                 if a.session.as_deref() != Some(&id) {
                     let origin = a.origin.clone();
-                    if let Err(e) = self.hub.write(|s| s.save_session(&name, &id, origin.as_deref())) {
+                    if let Err(e) = self.hub.write(|s| s.save_session_at(&name, &id, origin.as_deref(), cwd.as_deref().and_then(std::path::Path::to_str))) {
                         self.error(format!("could not save @{name}'s session: {e}"));
                     }
                     self.agents[i].session = Some(id);
@@ -995,6 +1000,7 @@ impl App {
                 self.info(format!("@{name}'s session could not be continued{why}; it starts a new one"));
             }
             AgentEvent::CredentialTransition(note) => self.info(format!("@{name}: {note}")),
+            AgentEvent::ProjectSettings(blocked) => self.project_settings(i, blocked),
             AgentEvent::Reply(u) => self.agents[i].last_reply = u,
             // one account's limits, so one word for the group: a window
             // that leaves "allowed" is said as it does, not again each call

@@ -18,6 +18,37 @@ fn an_old_database_gains_an_empty_rename_log_without_rewriting_history() {
 }
 
 #[test]
+fn antigravity_session_directory_migrates_and_cannot_be_paired_with_the_wrong_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let dsn = format!("file://{}", dir.path().join("db").display());
+    {
+        let db = Database::open(&dsn).unwrap();
+        db.execute("CREATE TABLE sessions (id INTEGER PRIMARY KEY AUTO_INCREMENT, name TEXT NOT NULL UNIQUE, session TEXT NOT NULL, origin TEXT)", ()).unwrap();
+        db.execute("INSERT INTO sessions (name, session) VALUES ('ann', 'original')", ()).unwrap();
+        db.close().unwrap();
+    }
+    let db = Database::open(&dsn).unwrap();
+    init_schema(&db).unwrap();
+    init_schema(&db).unwrap();
+    let store = Session::new(db.clone()).unwrap();
+    assert_eq!(store.saved_session("ann").unwrap(), Some(("original".into(), None)));
+    assert_eq!(store.session_cwd("ann", "original").unwrap(), None);
+    // Interruption after the proof but before commit must not persist either
+    // half of the new association or set a directory on the old session.
+    store.db.execute("BEGIN", ()).unwrap();
+    store.save_session_at("ann", "proved", None, Some("/repo/ann")).unwrap();
+    store.db.execute("ROLLBACK", ()).unwrap();
+    assert_eq!(store.saved_session("ann").unwrap(), Some(("original".into(), None)));
+    assert_eq!(store.session_cwd("ann", "proved").unwrap(), None);
+    store.save_session_at("ann", "proved", None, Some("/repo/ann")).unwrap();
+    assert_eq!(store.session_cwd("ann", "proved").unwrap().as_deref(), Some("/repo/ann"));
+    assert_eq!(store.session_cwd("bob", "proved").unwrap(), None);
+    assert_eq!(store.session_cwd("ann", "original").unwrap(), None);
+    store.save_session("ann", "other", None).unwrap();
+    assert_eq!(store.session_cwd("ann", "other").unwrap(), None);
+}
+
+#[test]
 fn a_rename_rolls_back_if_its_log_cannot_be_written() {
     let db = Database::open_in_memory().unwrap();
     init_schema(&db).unwrap();

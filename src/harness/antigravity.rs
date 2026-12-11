@@ -20,7 +20,7 @@ mod tools;
 pub(crate) use tools::tool_summary;
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, mpsc::Sender};
 
@@ -28,6 +28,7 @@ use serde_json::{Value, json};
 
 use super::{Features, Harness, Launch, Started, acp, own_env};
 use crate::runtime::agents::AgentEvent;
+use crate::trust::{self, Snapshot};
 
 pub(super) const FEATURES: Features = Features {
     prefix: "google/",
@@ -63,13 +64,32 @@ pub(crate) fn mode(mode: &str) -> &str {
 pub(super) fn start(l: &Launch, ix: usize, events: &Sender<(usize, AgentEvent)>) -> io::Result<Started> {
     let mut cmd = Command::new(PROGRAM);
     cmd.arg("acp");
-    start_with(cmd, l, &crate::platform::paths::exe()?, ix, events)
+    let old_dir = match (l.hub, l.session) {
+        (Some(hub), Some(id)) => hub
+            .try_read(|store| store.session_cwd(l.name, id))
+            .ok_or_else(|| io::Error::other("The session record is busy. Send the member another message to try again."))?
+            .map_err(io::Error::other)?
+            .map(PathBuf::from),
+        _ => None,
+    };
+    start_with(cmd, l, &crate::platform::paths::exe()?, old_dir, ix, events)
 }
 
-fn start_with(mut cmd: Command, l: &Launch, exe: &Path, ix: usize, events: &Sender<(usize, AgentEvent)>) -> io::Result<Started> {
+fn start_with(mut cmd: Command, l: &Launch, exe: &Path, old_dir: Option<PathBuf>, ix: usize, events: &Sender<(usize, AgentEvent)>) -> io::Result<Started> {
     if l.origin.is_some() || l.rewind_at.is_some() {
         return Err(io::Error::new(io::ErrorKind::Unsupported, "Antigravity cannot copy or rewind an outside session"));
     }
+    let keys = trust::decide(l.paths, trust_sources(l.dir, &[])).map_err(|reason| io::Error::new(io::ErrorKind::PermissionDenied, reason))?;
+    let proved_cwd = crate::platform::paths::canonical(l.dir)?;
+    let old_dir = old_dir.filter(|dir| dir.is_absolute()).and_then(|dir| crate::platform::paths::canonical(&dir).ok());
+    let why_new = l.session.and_then(|_| match &old_dir {
+        None => Some("the previous Antigravity session has no verified directory".to_owned()),
+        Some(dir) if *dir != proved_cwd => {
+            trust::decide(l.paths, trust_sources(dir, &[])).err().map(|reason| format!("the previous Antigravity session directory was {reason}"))
+        }
+        Some(_) => None,
+    });
+    let previous = l.session.filter(|_| why_new.is_none());
     let cwd = l.dir.canonicalize()?;
     let data = l.paths.data.canonicalize()?;
     let files = Arc::new(hooks::HookFiles::install(&data, l.name, &cwd, exe)?);
@@ -80,12 +100,14 @@ fn start_with(mut cmd: Command, l: &Launch, exe: &Path, ix: usize, events: &Send
         "additionalDirectories": [files.workspace],
         "_meta": {"antigravity": {"systemPrompt": {"append": system}}}
     });
-    if let Some(id) = l.session {
+    if let Some(id) = previous {
         session["sessionId"] = json!(id);
     }
     let checked = files.clone();
     let probe = acp::StartupProbe {
         prompt: files.prompt.clone(),
+        cwd: proved_cwd,
+        why_new,
         capabilities: |caps| {
             if caps["sessionCapabilities"]["additionalDirectories"].is_object() && caps["_meta"]["antigravity"]["systemPrompt"]["append"] == true {
                 Ok(())
@@ -93,7 +115,7 @@ fn start_with(mut cmd: Command, l: &Launch, exe: &Path, ix: usize, events: &Send
                 Err(io::Error::other("Antigravity ACP does not support adding the collab hook directory and member instructions"))
             }
         },
-        verify: Box::new(move |id| checked.verify(id)),
+        verify: Box::new(move |id| checked.verify(id, old_dir.as_deref())),
     };
     let name = l.name.to_owned();
     // Plan mode is checked by its file, so this holds after a plan too.
@@ -121,7 +143,24 @@ fn start_with(mut cmd: Command, l: &Launch, exe: &Path, ix: usize, events: &Send
     if let Some(effort) = l.effort.filter(|e| EFFORTS.contains(e)) {
         client.set_effort(Some(effort))?;
     }
-    Ok(Started { proc: Box::new(client), prompt: Some(system), resuming: l.session.is_some() })
+    use std::fmt::Write as _;
+    let mut prompt = system;
+    for key in keys {
+        let _ = write!(prompt, "\nproject settings: {key}");
+    }
+    Ok(Started { proc: Box::new(client), prompt: Some(prompt), resuming: previous.is_some() })
+}
+
+/// Antigravity loaded launchers from its current and additional directories.
+/// It did not load a parent directory in the one measured layout. Additional
+/// user directories belong here, not the temp directory of Collab's own hook.
+pub fn trust_sources(cwd: &Path, extra: &[&Path]) -> io::Result<Vec<Snapshot>> {
+    let mut snapshots = Vec::new();
+    for dir in std::iter::once(cwd).chain(extra.iter().copied()) {
+        snapshots.extend(trust::scan(dir, &[".agents/mcp_config.json", ".agents/hooks.json"], false)?);
+        snapshots.extend(trust::scan_tree(dir, Path::new(".agents/plugins"))?);
+    }
+    Ok(snapshots)
 }
 
 pub(crate) const PLAN_NOTE: &str =

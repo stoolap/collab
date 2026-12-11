@@ -429,7 +429,9 @@ fn antigravity_fake_agent() {
     assert_eq!(hook["collab"]["PreToolUse"][0]["matcher"], "*");
     assert_eq!(std::fs::metadata(config).unwrap().permissions().mode() & 0o777, 0o400);
     assert_eq!(std::fs::metadata(workspace).unwrap().permissions().mode() & 0o777, 0o500);
-    assert!(!cwd.join(".agents").exists());
+    if case == "new" {
+        assert_eq!(std::fs::read(cwd.join(".agents/hooks.json")).unwrap(), b"{}");
+    }
     if case == "refuse-load" {
         std::fs::write(&marker, b"load rejected").unwrap();
         put(&mut w, json!({"jsonrpc":"2.0", "id":open["id"], "error":{"code":-32602,"message":"load refused"}}));
@@ -677,14 +679,22 @@ fn moved_agent(case: &str, marker: &Path, r: &mut impl BufRead, w: &mut impl Wri
         let event = json!({"hookEventName":"PreInvocation", "cwd":at, "conversationId":id, "lastUserInput":prompt});
         assert_eq!(super::hook(data, "alice", cwd, receipt, key, &event.to_string())["terminationBehavior"], "terminate");
     };
-    let old = Path::new("/collab/worktrees/old-name");
+    let old_dir = cwd.parent().unwrap().join(if case == "moved-mismatch" { "unexpected" } else { "old-name" });
+    let old = old_dir.as_path();
     // only the old session announces /compact
     put(
         w,
         json!({"jsonrpc":"2.0", "method":"session/update", "params":{"sessionId":SESSION, "update":{"sessionUpdate":"available_commands_update", "availableCommands":[{"name":"compact"}]}}}),
     );
     run(old, SESSION);
+    if case == "moved-mismatch" {
+        std::fs::write(marker, "different directory").unwrap();
+    }
     reply(w, probe, json!({"stopReason":"end_turn"}));
+    if case == "moved-mismatch" {
+        wait_for_close(r);
+        return;
+    }
     let again = read(r);
     let fork = case != "moved-no-fork";
     assert_eq!(again["method"], if fork { "session/fork" } else { "session/new" });
@@ -738,11 +748,14 @@ fn moved_agent(case: &str, marker: &Path, r: &mut impl BufRead, w: &mut impl Wri
 fn antigravity_starts_and_loads_only_after_a_verified_hook() {
     let fixture = tempfile::tempdir().unwrap();
     let root = fixture.path().join("repo");
-    let paths = Paths::new(root, fixture.path().join("sock"));
+    std::fs::create_dir(&root).unwrap();
+    let mut paths = Paths::new(root, fixture.path().join("sock"));
+    paths.data = fixture.path().join("data");
     let dir = paths.data.join("worktrees/alice");
     std::fs::create_dir_all(&dir).unwrap();
     for case in [
         "new",
+        "legacy",
         "load",
         "accept-edits",
         "default",
@@ -762,6 +775,7 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
         "moved",
         "moved-no-fork",
         "moved-twice",
+        "moved-mismatch",
         "moved-stop",
         "moved-stop-probe",
     ] {
@@ -798,7 +812,7 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
             paths: &paths,
             model: (case == "accept-edits" || moved).then_some("google/fixture-pro"),
             effort: (case == "accept-edits" || moved).then_some("low"),
-            session: (matches!(case, "load" | "refuse-load" | "kept-commands" | "plan-resumed") || moved).then_some(SESSION),
+            session: (matches!(case, "load" | "legacy" | "refuse-load" | "kept-commands" | "plan-resumed") || moved).then_some(SESSION),
             origin: None,
             rewind_at: None,
             place: "Fixture member place.",
@@ -813,8 +827,37 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
             group: None,
             hub: None,
         };
-        let mut client = start_with(cmd, &launch, &exe, 0, &tx).unwrap().proc;
-        let next = || rx.recv_timeout(WAIT).unwrap().1;
+        if case == "new" {
+            let config = dir.join(".agents/hooks.json");
+            std::fs::create_dir(config.parent().unwrap()).unwrap();
+            std::fs::write(&config, "{}").unwrap();
+            let mut never_started = Command::new("not-an-executable");
+            never_started.arg("first call");
+            let error = start_with(never_started, &launch, &exe, None, 0, &tx).err().unwrap();
+            assert_eq!(error.get_ref().unwrap().downcast_ref::<trust::Blocked>(), Some(&trust::Blocked::NotReviewed));
+            assert!(std::fs::read_dir(&paths.data).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with("agy-")));
+            trust::Records::approve(&paths, trust_sources(&dir, &[]).unwrap().into_iter().map(|source| source.key)).unwrap();
+        }
+        let old_dir = if moved {
+            let old_dir = dir.parent().unwrap().join("old-name");
+            std::fs::create_dir_all(&old_dir).unwrap();
+            Some(old_dir)
+        } else if case == "legacy" {
+            None
+        } else {
+            launch.session.map(|_| dir.clone())
+        };
+        let mut client = start_with(cmd, &launch, &exe, old_dir, 0, &tx).unwrap().proc;
+        let next = || match rx.recv_timeout(WAIT).unwrap().1 {
+            AgentEvent::SessionAt(id, cwd) => {
+                assert_eq!(cwd, crate::platform::paths::canonical(&dir).unwrap());
+                AgentEvent::Session(id)
+            }
+            event => event,
+        };
+        if case == "legacy" {
+            assert!(matches!(next(), AgentEvent::SessionGone(why) if why.contains("no verified directory")));
+        }
         if case.starts_with("plan-") {
             use crate::runtime::agents::{Agent, Options};
             let mut agent = Agent::new("alice", dir.clone(), None, None);
@@ -917,7 +960,7 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
                 assert!(matches!(next(), AgentEvent::Exited));
                 assert_eq!(std::fs::read(&marker).unwrap(), b"wire verified");
             }
-            "new" | "load" | "accept-edits" | "opt-in" | "kept-commands" | "revoked" => {
+            "new" | "legacy" | "load" | "accept-edits" | "opt-in" | "kept-commands" | "revoked" => {
                 assert!(matches!(next(), AgentEvent::Session(id) if id == SESSION));
                 let AgentEvent::Ask { request_id, tool, .. } = next() else { panic!("missing permission request for unknown tool") };
                 assert_eq!(tool, "unrecorded_tool");
@@ -969,6 +1012,7 @@ fn antigravity_starts_and_loads_only_after_a_verified_hook() {
                     "wrong" => "for another session",
                     "no-id" => "refused the startup check: agy sent no conversation ID",
                     "moved-twice" => "outside the requested directory",
+                    "moved-mismatch" => "outside the session's verified directory",
                     _ => "did not prove",
                 };
                 assert!(matches!(next(), AgentEvent::LaunchFailed(why) if why.contains(reason)));

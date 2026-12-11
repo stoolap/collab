@@ -966,6 +966,28 @@ fn mcp_settings_are_not_writable_from_a_member() {
     assert!(reason("Edit", json!({"file_path": "src/mcp/tool.rs"})).is_none());
 }
 
+#[test]
+fn repository_trust_records_are_hidden_from_member_tools() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path();
+    let cwd = data.join("worktrees/bob");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::write(data.join("trust"), "v1\n").unwrap();
+    let reason = |tool, input| refusal(data, Some("bob"), tool, &input, &cwd, false, false);
+    assert!(reason("Read", json!({"file_path":"../../trust"})).is_some());
+    assert!(reason("Grep", json!({"path":"../../trust"})).is_some());
+    assert!(reason("Write", json!({"file_path":"../../trust.new"})).is_some());
+    assert!(reason("Read", json!({"file_path":"trust"})).is_none());
+    for command in ["cat ../../trust", "cat < ../../trust", "cp ../../trust copy", "printf 'v1' > ../../trust", "rm ../../trust"] {
+        assert!(reason("Bash", json!({"command":command})).is_some(), "{command}");
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(data.join("trust"), cwd.join("alias")).unwrap();
+        assert!(reason("Read", json!({"file_path":"alias"})).is_some());
+    }
+}
+
 /// The hook's cost per call, run alone: `cargo test --release --lib
 /// hook_cost -- --ignored --nocapture --test-threads 1`.
 #[test]

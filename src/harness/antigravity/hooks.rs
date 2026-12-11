@@ -107,7 +107,7 @@ impl HookFiles {
 
     /// Reads and removes the hook's receipt for `session`: the next probe
     /// writes a new one.
-    pub(super) fn verify(&self, session: &str) -> io::Result<Probed> {
+    pub(super) fn verify(&self, session: &str, old_dir: Option<&Path>) -> io::Result<Probed> {
         let file = self.root.path().join(RECEIPT);
         let Ok(receipt) = fs::read_to_string(&file) else {
             return Err(io::Error::other("Antigravity did not prove its collab hook for this session"));
@@ -116,8 +116,16 @@ impl HookFiles {
         if receipt == session {
             return Ok(Probed::Here);
         }
-        if receipt.strip_prefix(MOVED) == Some(session) {
-            return Ok(Probed::Moved);
+        if let Some(moved) = receipt.strip_prefix(MOVED) {
+            let moved = serde_json::from_str::<(String, PathBuf)>(moved).ok();
+            if let (Some((id, cwd)), Some(old_dir)) = (moved, old_dir)
+                && id == session
+                && cwd.is_absolute()
+                && crate::platform::paths::canonical(&cwd).is_ok_and(|cwd| cwd == old_dir)
+            {
+                return Ok(Probed::Moved);
+            }
+            return Err(io::Error::other("Antigravity ran the startup check outside the session's verified directory"));
         }
         match receipt.strip_prefix(FAILED) {
             Some(why) => Err(io::Error::other(format!("Antigravity's collab hook refused the startup check: {why}"))),
@@ -351,7 +359,7 @@ fn record_proof(event: &Value, data: &Path, cwd: &Path, probe: &Path) -> io::Res
     let receipt = match text(event, "conversationId") {
         None => format!("{FAILED}agy sent no conversation ID. Update agy, then send the member a message."),
         Some(id) if same_cwd(event, cwd) => id.to_owned(),
-        Some(id) => format!("{MOVED}{id}"),
+        Some(id) => format!("{MOVED}{}", json!([id, text(event, "cwd")])),
     };
     fs::OpenOptions::new().write(true).create_new(true).open(probe.join(RECEIPT))?.write_all(receipt.as_bytes())
 }

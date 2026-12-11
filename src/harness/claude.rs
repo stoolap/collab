@@ -15,7 +15,10 @@
 //! A Claude Code member: `claude -p` in stream-json, its messages a JSON
 //! line each on its stdin.
 
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::io::{self, Write};
+use std::path::Path;
 use std::process::{Child, ChildStdin, Command};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,11 +31,13 @@ use serde_json::{Value, json};
 use super::{Answer, Harness, Launch, Started, Turn, hook_command, own_env, read};
 use crate::runtime::agents::{AgentEvent, Init, Limit, allowed, with_rule, workdir};
 use crate::store::Paid;
+use crate::trust::{self, Blocked, Snapshot};
 
 /// Claude Code's switch for the claude.ai connectors (Claude Docs, Gmail...),
 /// off in a member unless the person set it: the MCP servers of the project
 /// and the user's own config still load.
 pub(crate) const NO_CONNECTORS: (&str, &str) = ("ENABLE_CLAUDEAI_MCP_SERVERS", "false");
+const USER_SETTINGS: [&str; 2] = ["--setting-sources", "user"];
 
 /// The built-in tools a member starts with: what its work uses. Each tool's
 /// definition is in every call's prefix; Claude Code's full set made it 30k
@@ -56,7 +61,7 @@ pub(crate) fn tools(set: Option<&str>) -> Option<&str> {
 /// server's mode: --managed, or --btw, which joins nothing. With it, what
 /// a resumed session keeps as it began: its settings, system prompt and
 /// tool list, not its model, effort or what is only shown.
-pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String)> {
+pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, Option<Blocked>)> {
     let exe = crate::platform::paths::exe()?;
     // its tools in the prompt from the start, not deferred behind tool
     // search: every wake would cost a ToolSearch first
@@ -102,14 +107,54 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String)>
     }
     // one that continues an outside session runs in the root, where its
     // session is; its worktree is its own to change, unasked
-    if l.origin.is_some() {
-        let w = workdir(l.paths, l.name);
-        if w != l.paths.root {
-            cmd.arg("--add-dir").arg(w);
+    let extra = l.origin.map(|_| workdir(l.paths, l.name)).filter(|w| w != &l.paths.root);
+    if let Some(extra) = &extra {
+        cmd.arg("--add-dir").arg(extra);
+    }
+    let blocked = match trust::decide(l.paths, trust_sources(&l.paths.root, l.dir, extra.as_deref())) {
+        Ok(keys) => {
+            for key in keys {
+                let _ = write!(prompt, "\nproject settings: {key}");
+            }
+            None
+        }
+        Err(reason) => {
+            cmd.args(USER_SETTINGS);
+            prompt.push_str("\nproject settings: off");
+            Some(reason)
+        }
+    };
+    place(&mut cmd, l);
+    Ok((cmd, prompt, blocked))
+}
+
+/// The same source selection for a member, the startup screen, and doctor.
+/// A linked worktree can load its main checkout's local settings. Claude
+/// Code does not stop its `.mcp.json` search at the Git root.
+pub fn trust_sources(root: &Path, cwd: &Path, extra: Option<&Path>) -> io::Result<Vec<Snapshot>> {
+    use crate::platform::paths::canonical;
+    const SETTINGS: &[&str] = &[".mcp.json", ".claude/settings.json", ".claude/settings.local.json"];
+    let root = canonical(root)?;
+    let cwd = canonical(cwd)?;
+    let extra = extra.map(canonical).transpose()?;
+    let mut local = BTreeSet::from([root.as_path(), cwd.as_path()]);
+    local.extend(extra.as_deref());
+    let main = trust::checkout(&cwd)?;
+    let checkout = main.as_deref().filter(|path| !local.contains(path));
+    let above: BTreeSet<_> = std::iter::once(cwd.as_path()).chain(extra.as_deref()).flat_map(|dir| dir.ancestors().skip(1)).collect();
+    let mut snapshots = Vec::new();
+    for dir in &local {
+        snapshots.extend(trust::scan(dir, SETTINGS, false)?);
+    }
+    if let Some(dir) = checkout {
+        snapshots.extend(trust::scan(dir, SETTINGS, !dir.starts_with(&root))?);
+    }
+    for dir in above {
+        if !local.contains(dir) && Some(dir) != checkout {
+            snapshots.extend(trust::scan(dir, &[".mcp.json"], !dir.starts_with(&root))?);
         }
     }
-    place(&mut cmd, l);
-    Ok((cmd, prompt))
+    Ok(snapshots)
 }
 
 /// Where and with what environment Claude Code runs as member `l`: its
@@ -168,10 +213,10 @@ fn ask_login(cmd: Command, name: &str, ix: usize, tx: &Sender<(usize, AgentEvent
 }
 
 /// The member's process as it starts, and what of it its session keeps.
-pub(crate) fn member(l: &Launch) -> io::Result<(Command, String)> {
+pub(crate) fn member(l: &Launch) -> io::Result<(Command, String, Option<Blocked>)> {
     // a new session begins with this system prompt and tool list; one
     // it continues began with those kept in the data
-    let (mut cmd, prompt) = command(l, "--managed")?;
+    let (mut cmd, prompt, blocked) = command(l, "--managed")?;
     cmd.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
         .arg("--include-partial-messages")
         // after each turn, what its user would write next: the person's
@@ -191,16 +236,22 @@ pub(crate) fn member(l: &Launch) -> io::Result<(Command, String)> {
         cmd.arg("--name").arg(format!("{n} · {}", l.name));
     }
     cmd.args(["--permission-mode", l.mode]);
-    Ok((cmd, prompt))
+    Ok((cmd, prompt, blocked))
 }
 
 /// Starts Claude Code for member `l`, stream-json both ways, its
 /// permission requests asked of collab.
 pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<Started> {
-    let (cmd, prompt) = member(l)?;
+    let (cmd, prompt, blocked) = member(l)?;
     let (child, stdin, stdout) = super::spawn(cmd, l, "claude")?;
+    let _ = tx.send((ix, AgentEvent::ProjectSettings(blocked)));
     let proc = Claude::new(child, stdin, l.name);
     let mut status = Command::new(crate::platform::paths::claude());
+    if blocked.is_some() {
+        // Do not report an auth source from project settings the member is
+        // not using. Even without running a helper, `auth status` reads it.
+        status.args(USER_SETTINGS);
+    }
     place(&mut status, l);
     // without its answer the member's route is Unknown, as before it came
     let _ = ask_login(status, l.name, ix, tx, proc.ended.clone());
@@ -216,7 +267,7 @@ fn btw(l: &Launch, side: super::SideQuestion) -> io::Result<super::SideRun> {
     let session = side.session;
     // its collab server answers as the member but joins nothing: the
     // member's slot, tasks and reviews stay as they are
-    let (mut cmd, _) = command(l, "--btw")?;
+    let (mut cmd, _, _) = command(l, "--btw")?;
     cmd.args(["-p", "--output-format", "json", "--resume", session, "--fork-session", "--no-session-persistence", "--max-turns", "1"])
         .args(["--permission-mode", "dontAsk"])
         .arg(prompt);

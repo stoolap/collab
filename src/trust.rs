@@ -1,0 +1,517 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Repository trust before a member starts. A provider supplies the paths it
+//! can load. A digest covers the files we read, not the programs they name
+//! or changes between this read and the provider's own read.
+
+use std::collections::BTreeSet;
+use std::fmt::{self, Write};
+use std::fs::{self, Metadata, OpenOptions};
+use std::io::{self, Read};
+use std::path::{Component, Path, PathBuf};
+
+use sha2::{Digest, Sha256};
+
+use crate::platform::paths::{Paths, canonical, whole};
+
+pub(crate) const FILE: &str = "trust";
+pub(crate) const PENDING_FILE: &str = "trust.new";
+const VERSION: &str = "v1";
+const MAX_FILE: u64 = 256 * 1024;
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct Key([u8; 32]);
+
+impl fmt::Display for Key {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for byte in self.0 {
+            write!(out, "{byte:02x}")?;
+        }
+        Ok(())
+    }
+}
+
+impl Key {
+    fn parse(text: &str) -> Option<Self> {
+        let hex = |b| match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            _ => None,
+        };
+        let pairs: &[[u8; 2]; 32] = text.as_bytes().as_chunks::<2>().0.try_into().ok()?;
+        if text.len() != 64 {
+            return None;
+        }
+        let mut bytes = [0; 32];
+        for (byte, &[high, low]) in bytes.iter_mut().zip(pairs) {
+            *byte = hex(high)? * 16 + hex(low)?;
+        }
+        Some(Self(bytes))
+    }
+}
+
+#[derive(Default)]
+pub struct Records(BTreeSet<Key>);
+
+impl Records {
+    pub fn load(paths: &Paths) -> io::Result<Self> {
+        let data = match canonical(&paths.data) {
+            Ok(data) => data,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) => return Err(e),
+        };
+        if data.starts_with(&paths.root) {
+            return match data.join(FILE).symlink_metadata() {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+                Ok(_) => Err(invalid("trust records cannot be in the repository")),
+                Err(e) => Err(e),
+            };
+        }
+        let Some((_, bytes)) = read(&data, Path::new(FILE), false, false)? else { return Ok(Self::default()) };
+        let mut lines = std::str::from_utf8(&bytes).map_err(|_| invalid("invalid trust record"))?.lines();
+        if lines.next() != Some(VERSION) {
+            return Err(invalid("unknown trust record version"));
+        }
+        let keys = lines.map(|line| Key::parse(line).ok_or_else(|| invalid("invalid trust record digest"))).collect::<io::Result<_>>()?;
+        Ok(Self(keys))
+    }
+
+    pub fn contains(&self, key: Key) -> bool {
+        self.0.contains(&key)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Store only the digests the person saw. The screen must not re-read
+    /// the files and trust a different digest when the person chooses Trust.
+    pub fn approve(paths: &Paths, keys: impl IntoIterator<Item = Key>) -> io::Result<()> {
+        let mut records = Self::load(paths)?;
+        records.0.extend(keys);
+        let mut text = format!("{VERSION}\n");
+        for key in records.0 {
+            let _ = writeln!(text, "{key}");
+        }
+        if text.len() as u64 > MAX_FILE {
+            return Err(invalid("the trust record exceeds 256 KiB"));
+        }
+        if paths.data.starts_with(&paths.root) {
+            return Err(invalid("trust records cannot be in the repository"));
+        }
+        paths.make_data()?;
+        let data = canonical(&paths.data)?;
+        if data.starts_with(&paths.root) {
+            return Err(invalid("trust records cannot be in the repository"));
+        }
+        let pending = data.join(PENDING_FILE);
+        match fs::remove_file(pending) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        whole(&data.join(FILE), &text)
+    }
+}
+
+pub struct File {
+    /// Relative launcher name for a provider to use when it reads a preview.
+    pub name: PathBuf,
+    /// Full path as the provider finds it, with no access to the file needed
+    /// when the person reads the preview.
+    pub path: PathBuf,
+    pub bytes: Vec<u8>,
+}
+
+pub struct Snapshot {
+    pub key: Key,
+    pub location: PathBuf,
+    pub external: bool,
+    pub files: Vec<File>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Blocked {
+    NotReviewed,
+    Changed,
+    Unreadable,
+}
+
+impl Blocked {
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::NotReviewed => "not reviewed",
+            Self::Changed => "changed since you trusted it",
+            Self::Unreadable => "could not be read",
+        }
+    }
+}
+
+impl fmt::Display for Blocked {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.write_str(self.reason())
+    }
+}
+
+impl std::error::Error for Blocked {}
+
+/// Compare the complete set of sources. Return the approved digests for the
+/// local prompt identity, never the source contents or names.
+pub(crate) fn decide(paths: &Paths, sources: io::Result<Vec<Snapshot>>) -> Result<Vec<Key>, Blocked> {
+    let sources = sources.map_err(|_| Blocked::Unreadable)?;
+    let records = Records::load(paths).map_err(|_| Blocked::Unreadable)?;
+    let mut keys = Vec::with_capacity(sources.len());
+    for snapshot in sources {
+        if !records.contains(snapshot.key) {
+            return Err(if records.is_empty() { Blocked::NotReviewed } else { Blocked::Changed });
+        }
+        keys.push(snapshot.key);
+    }
+    Ok(keys)
+}
+
+/// Resolve the common checkout for the standard Git layout. An unfamiliar
+/// `.git` pointer is not evidence that there are no shared launchers.
+pub(crate) fn checkout(dir: &Path) -> io::Result<Option<PathBuf>> {
+    for root in dir.ancestors() {
+        let marker = root.join(".git");
+        match marker.symlink_metadata() {
+            Ok(meta) if meta.is_dir() && !link(&meta) => return Ok(Some(root.to_owned())),
+            Ok(_) => {
+                let unsupported = || invalid("cannot locate the main checkout for this Git worktree");
+                let (_, bytes) = read(root, Path::new(".git"), false, false)?.ok_or_else(unsupported)?;
+                let gitdir = std::str::from_utf8(&bytes).ok().and_then(|text| text.trim_end().strip_prefix("gitdir: ")).ok_or_else(unsupported)?;
+                let gitdir = canonical(&root.join(gitdir))?;
+                let worktrees = gitdir.parent().filter(|path| path.ends_with("worktrees")).ok_or_else(unsupported)?;
+                let git = worktrees.parent().filter(|path| path.ends_with(".git")).ok_or_else(unsupported)?;
+                let (_, common) = read(&gitdir, Path::new("commondir"), false, false)?.ok_or_else(unsupported)?;
+                if !std::str::from_utf8(&common).is_ok_and(|text| text.trim_end() == "../..") {
+                    return Err(unsupported());
+                }
+                return Ok(Some(git.parent().ok_or_else(unsupported)?.to_owned()));
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(None)
+}
+
+/// `None` means no launcher files. An empty file is still a launcher.
+/// External snapshots bind their path as well as their content.
+pub fn scan(dir: &Path, names: &[&str], external: bool) -> io::Result<Option<Snapshot>> {
+    let base = canonical(dir)?;
+    let mut digest = Sha256::new();
+    let mut files = Vec::new();
+    hash(&mut digest, b"collab repository trust v1");
+    for &name in names {
+        if let Some((path, bytes)) = read(&base, Path::new(name), external, true)? {
+            hash(&mut digest, name.as_bytes());
+            hash(&mut digest, if external { path.as_os_str().as_encoded_bytes() } else { b"" });
+            hash(&mut digest, &bytes);
+            files.push(File { name: name.into(), path, bytes });
+        }
+    }
+    Ok((!files.is_empty()).then(|| Snapshot { key: Key(digest.finalize().into()), location: base, external, files }))
+}
+
+/// A launcher tree can contain executable files as well as definitions. Hash
+/// all its files, including names, and bound the directory walk itself.
+pub fn scan_tree(dir: &Path, name: &Path) -> io::Result<Option<Snapshot>> {
+    let base = canonical(dir)?;
+    let Some(tree) = resolve(&base, name, true)? else { return Ok(None) };
+    if !tree.symlink_metadata()?.is_dir() {
+        return Err(invalid("the plugins path is not a directory"));
+    }
+    let mut seen = Tree { base: &base, root: &tree, files: Vec::new(), dirs: Vec::new(), entries: 0, bytes: 0 };
+    seen.walk(name, 0)?;
+    seen.files.sort_by(|a, b| a.name.cmp(&b.name));
+    seen.dirs.sort();
+    let mut digest = Sha256::new();
+    hash(&mut digest, b"collab repository trust tree v1");
+    hash(&mut digest, name.as_os_str().as_encoded_bytes());
+    for dir in seen.dirs {
+        hash(&mut digest, b"dir");
+        hash(&mut digest, dir.as_os_str().as_encoded_bytes());
+    }
+    for file in &seen.files {
+        hash(&mut digest, b"file");
+        hash(&mut digest, file.name.as_os_str().as_encoded_bytes());
+        hash(&mut digest, &file.bytes);
+    }
+    Ok(Some(Snapshot { key: Key(digest.finalize().into()), location: base.join(name), external: false, files: seen.files }))
+}
+
+struct Tree<'a> {
+    base: &'a Path,
+    root: &'a Path,
+    files: Vec<File>,
+    dirs: Vec<PathBuf>,
+    entries: usize,
+    bytes: usize,
+}
+
+impl Tree<'_> {
+    fn walk(&mut self, name: &Path, depth: u8) -> io::Result<()> {
+        if depth > 8 {
+            return Err(invalid("the plugins tree exceeds 8 directory levels or contains a link cycle"));
+        }
+        let absent = || invalid("a plugins entry disappeared during the trust check");
+        let dir = resolve(self.base, name, true)?.ok_or_else(absent)?;
+        self.dirs.push(name.to_owned());
+        for entry in fs::read_dir(dir)? {
+            self.entries += 1;
+            if self.entries > 256 {
+                return Err(invalid("the plugins tree exceeds 256 entries"));
+            }
+            let name = name.join(entry?.file_name());
+            let resolved = resolve(self.base, &name, true)?.ok_or_else(absent)?;
+            let child = resolved.strip_prefix(self.root).map_err(|_| invalid("a plugin link leaves the plugins tree"))?;
+            if resolved.symlink_metadata()?.is_dir() {
+                self.walk(&name, depth + 1)?;
+            } else {
+                let (_, bytes) = read(self.root, child, false, false)?.ok_or_else(absent)?;
+                self.bytes += bytes.len();
+                if self.bytes > 2 * 1024 * 1024 {
+                    return Err(invalid("the plugins tree exceeds 2 MiB"));
+                }
+                let path = self.base.join(&name);
+                self.files.push(File { name, path, bytes });
+            }
+        }
+        Ok(())
+    }
+}
+
+fn hash(digest: &mut Sha256, bytes: &[u8]) {
+    digest.update((bytes.len() as u64).to_be_bytes());
+    digest.update(bytes);
+}
+
+fn invalid(message: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+/// Resolve links in each component. A dangling link is not an absent file.
+fn resolve(base: &Path, name: &Path, links: bool) -> io::Result<Option<PathBuf>> {
+    let mut path = base.to_path_buf();
+    for component in name.components() {
+        let Component::Normal(part) = component else { return Err(invalid("invalid launcher path")) };
+        path.push(part);
+        let meta = match path.symlink_metadata() {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        if link(&meta) {
+            if !links {
+                return Err(invalid("the trust record is a link"));
+            }
+            path = canonical(&path)?;
+            if !path.starts_with(base) {
+                return Err(invalid("a launcher link leaves its directory"));
+            }
+        }
+    }
+    Ok(Some(path))
+}
+
+/// Limit the open file even if it grows after the size check. Do not wait
+/// for a FIFO swapped in at open. The base is already canonical.
+fn read(base: &Path, name: &Path, external: bool, links: bool) -> io::Result<Option<(PathBuf, Vec<u8>)>> {
+    let Some(path) = resolve(base, name, links)? else { return Ok(None) };
+    let before = path.symlink_metadata()?;
+    regular(&before)?;
+    if external {
+        owner(&base.metadata()?)?;
+        owner(&path.parent().ok_or_else(|| invalid("a launcher has no directory"))?.metadata()?)?;
+    }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::custom_flags(&mut options, windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
+    let file = options.open(&path)?;
+    let after = file.metadata()?;
+    regular(&after)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (before.dev(), before.ino()) != (after.dev(), after.ino()) {
+            return Err(invalid("a launcher changed while it was opened"));
+        }
+    }
+    if external {
+        owner(&after)?;
+    }
+    let mut bytes = Vec::with_capacity(after.len() as usize);
+    file.take(MAX_FILE + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_FILE {
+        return Err(invalid("a launcher or trust record exceeds 256 KiB"));
+    }
+    Ok(Some((base.join(name), bytes)))
+}
+
+fn regular(meta: &Metadata) -> io::Result<()> {
+    if !meta.is_file() || link(meta) {
+        return Err(invalid("a launcher or trust record is not a regular file"));
+    }
+    if meta.len() > MAX_FILE {
+        return Err(invalid("a launcher or trust record exceeds 256 KiB"));
+    }
+    Ok(())
+}
+
+fn link(meta: &Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    meta.file_type().is_symlink()
+}
+
+fn owner(meta: &Metadata) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: this reads the process's effective UID and no memory.
+        if meta.uid() == unsafe { libc::geteuid() } && meta.mode() & 0o022 == 0 {
+            return Ok(());
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = meta;
+    Err(invalid("an external launcher or its directory is not private to the person"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LAUNCHERS: &[&str] = &[".mcp.json", ".claude/settings.json"];
+
+    #[test]
+    fn trust_records_match_the_seen_bytes_and_are_not_read_from_a_repository() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = canonical(tmp.path()).unwrap().join("repo");
+        let mut paths = Paths::new(root.clone(), tmp.path().join("sock"));
+        fs::create_dir(&root).unwrap();
+        assert!(scan(&root, LAUNCHERS, false).unwrap().is_none());
+        fs::write(root.join(".mcp.json"), "").unwrap();
+        let empty = scan(&root, LAUNCHERS, false).unwrap().unwrap().key;
+        fs::write(root.join(".mcp.json"), "{}").unwrap();
+        let seen = scan(&root, LAUNCHERS, false).unwrap().unwrap();
+        assert_ne!(empty, seen.key);
+        assert_eq!(seen.files[0].bytes, b"{}");
+        fs::create_dir(&paths.data).unwrap();
+        fs::write(paths.data.join(FILE), format!("{VERSION}\n{}\n", seen.key)).unwrap();
+        assert!(Records::load(&paths).is_err());
+        assert!(Records::approve(&paths, [seen.key]).is_err());
+        paths.data = tmp.path().join("data");
+        assert!(Records::load(&paths).unwrap().is_empty());
+        fs::write(root.join(".mcp.json"), "{ } ").unwrap();
+        let changed = scan(&root, LAUNCHERS, false).unwrap().unwrap().key;
+        Records::approve(&paths, [seen.key]).unwrap();
+        assert!(!paths.data.join(PENDING_FILE).exists());
+        let records = Records::load(&paths).unwrap();
+        assert!(records.contains(seen.key));
+        assert!(!records.contains(changed));
+        fs::write(paths.data.join(FILE), format!("v2\n{}\n", changed)).unwrap();
+        assert!(Records::load(&paths).is_err());
+        fs::write(paths.data.join(FILE), "v1\nnot-a-digest\n").unwrap();
+        assert!(Records::load(&paths).is_err());
+    }
+
+    #[test]
+    fn trust_rejects_large_and_non_regular_sources() {
+        let tmp = tempfile::tempdir().unwrap();
+        let at = tmp.path().join(".mcp.json");
+        fs::create_dir(&at).unwrap();
+        assert!(scan(tmp.path(), LAUNCHERS, false).is_err());
+        fs::remove_dir(&at).unwrap();
+        fs::File::create(&at).unwrap().set_len(MAX_FILE + 1).unwrap();
+        assert!(scan(tmp.path(), LAUNCHERS, false).is_err());
+    }
+
+    #[test]
+    fn plugin_tree_hashes_relative_names_and_contents_with_a_bounded_walk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let name = Path::new(".agents/plugins");
+        let plugins = tmp.path().join(name);
+        assert!(scan_tree(tmp.path(), name).unwrap().is_none());
+        let left = plugins.join("a");
+        let right = plugins.join("b");
+        fs::create_dir_all(&left).unwrap();
+        fs::create_dir_all(&right).unwrap();
+        fs::write(right.join("hooks.json"), "{}").unwrap();
+        fs::write(left.join("plugin.json"), "{}").unwrap();
+        let seen = scan_tree(tmp.path(), name).unwrap().unwrap();
+        assert_eq!(seen.files.iter().map(|file| file.name.as_path()).collect::<Vec<_>>(), [name.join("a/plugin.json"), name.join("b/hooks.json")]);
+        fs::rename(left.join("plugin.json"), left.join("other.json")).unwrap();
+        assert_ne!(scan_tree(tmp.path(), name).unwrap().unwrap().key, seen.key);
+        let deep = plugins.join("0/1/2/3/4/5/6/7/8");
+        fs::create_dir_all(&deep).unwrap();
+        assert!(scan_tree(tmp.path(), name).err().unwrap().to_string().contains("8 directory levels"));
+        fs::remove_dir_all(plugins.join("0")).unwrap();
+        for i in 0..257 {
+            fs::write(plugins.join(i.to_string()), "").unwrap();
+        }
+        assert!(scan_tree(tmp.path(), name).err().unwrap().to_string().contains("256 entries"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn trust_rejects_fifos_and_links_that_escape_or_have_no_target() {
+        use std::ffi::CString;
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let fifo = CString::new(dir.join(".mcp.json").as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: path is a live, NUL-terminated temporary path.
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        assert!(scan(dir, LAUNCHERS, false).is_err());
+        fs::remove_file(dir.join(".mcp.json")).unwrap();
+        symlink("missing.json", dir.join(".mcp.json")).unwrap();
+        assert!(scan(dir, LAUNCHERS, false).is_err());
+        fs::write(dir.join("missing.json"), "{}").unwrap();
+        assert!(scan(dir, LAUNCHERS, false).unwrap().is_some());
+        symlink(outside.path(), dir.join(".claude")).unwrap();
+        assert!(scan(dir, LAUNCHERS, false).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn trust_binds_external_files_to_their_path_and_requires_private_ownership() {
+        use std::os::unix::fs::PermissionsExt;
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        for dir in [&a, &b] {
+            fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+            let path = dir.path().join(".mcp.json");
+            fs::write(&path, "{}").unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        let key = |dir, external| scan(dir, LAUNCHERS, external).unwrap().unwrap().key;
+        assert_eq!(key(a.path(), false), key(b.path(), false));
+        assert_ne!(key(a.path(), true), key(b.path(), true));
+        fs::set_permissions(a.path(), fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(scan(a.path(), LAUNCHERS, true).is_err());
+    }
+}

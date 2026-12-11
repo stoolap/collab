@@ -22,6 +22,7 @@ pub mod rules;
 pub mod runtime;
 pub mod store;
 pub mod text;
+pub mod trust;
 pub mod tui;
 
 /// Allocations so far, in tests: a cost test counts them run alone.

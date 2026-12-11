@@ -59,6 +59,8 @@ pub(crate) struct StartupProbe {
     pub prompt: String,
     pub capabilities: fn(&Value) -> io::Result<()>,
     pub verify: Verify,
+    pub cwd: std::path::PathBuf,
+    pub why_new: Option<String>,
 }
 
 pub struct Options {
@@ -128,7 +130,7 @@ pub(crate) fn start_with_probe(
     let worker = thread::Builder::new().name("acp".into()).spawn(move || {
         let mut verified = probe.is_none();
         let mut emit = |event| {
-            verified |= matches!(&event, AgentEvent::Session(_));
+            verified |= matches!(&event, AgentEvent::Session(_) | AgentEvent::SessionAt(_, _));
             events.send((ix, event)).is_ok()
         };
         let run = run_child(&mut cmd, opts, probe, &incoming, rx, &mut emit);
@@ -337,7 +339,8 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
         }
     }
 
-    fn run(&mut self, rx: Receiver<Input>, probe: Option<StartupProbe>) -> io::Result<()> {
+    fn run(&mut self, rx: Receiver<Input>, mut probe: Option<StartupProbe>) -> io::Result<()> {
+        self.gone = probe.as_mut().and_then(|probe| probe.why_new.take());
         self.probe = probe;
         self.request(Request::Initialize, "initialize", json!({"protocolVersion": 1, "clientCapabilities": {}}))?;
         let res = self.read(rx);
@@ -530,7 +533,7 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
                     self.deadline = Some(Instant::now() + OPEN_TIMEOUT);
                     self.prompt(Request::Probe, text)?;
                 } else {
-                    self.opened();
+                    self.opened(None);
                 }
             }
             Request::Probe => {
@@ -542,8 +545,8 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
                     return Err(io::Error::other("ACP startup check did not finish before the model ran"));
                 }
                 if probed == Probed::Here {
-                    self.probe = None;
-                    self.opened();
+                    let cwd = self.probe.take().map(|probe| probe.cwd);
+                    self.opened(cwd);
                     return Ok(());
                 }
                 // The agent keeps the directory a session began in. Open it
@@ -597,12 +600,13 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
         Ok(())
     }
 
-    fn opened(&mut self) {
+    fn opened(&mut self, cwd: Option<std::path::PathBuf>) {
         if let Some(why) = self.gone.take() {
             (self.emit)(AgentEvent::SessionGone(why));
         }
         if let Some(session) = &self.session {
-            (self.emit)(AgentEvent::Session(session.clone()));
+            let id = session.clone();
+            (self.emit)(if let Some(cwd) = cwd { AgentEvent::SessionAt(id, cwd) } else { AgentEvent::Session(id) });
         }
         self.deadline = None;
     }

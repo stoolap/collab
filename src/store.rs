@@ -559,8 +559,8 @@ impl Session {
             )?,
             session_get: db.prepare("SELECT session, origin FROM sessions WHERE name = $1")?,
             session_set: db.prepare(
-                "INSERT INTO sessions (name, session, origin) VALUES ($1, $2, $3) \
-                 ON CONFLICT (name) DO UPDATE SET session = $2, origin = $3",
+                "INSERT INTO sessions (name, session, origin, cwd) VALUES ($1, $2, $3, $4) \
+                 ON CONFLICT (name) DO UPDATE SET session = $2, origin = $3, cwd = $4",
             )?,
             session_drop: db.prepare("DELETE FROM sessions WHERE name = $1")?,
             call_get: db.prepare("SELECT status, result, pgid, started, is_error FROM calls WHERE session = $1 AND call = $2")?,
@@ -936,8 +936,20 @@ impl Session {
     }
 
     pub fn save_session(&self, name: &str, session: &str, origin: Option<&str>) -> Result<()> {
-        self.session_set.execute((name, session, origin))?;
+        self.save_session_at(name, session, origin, None)
+    }
+
+    pub(crate) fn save_session_at(&self, name: &str, session: &str, origin: Option<&str>, cwd: Option<&str>) -> Result<()> {
+        self.session_set.execute((name, session, origin, cwd))?;
         Ok(())
+    }
+
+    pub(crate) fn session_cwd(&self, name: &str, session: &str) -> Result<Option<String>> {
+        let mut rows = self.db.query("SELECT cwd FROM sessions WHERE name = $1 AND session = $2", (name, session))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(None), Err);
+        }
+        Ok(rows.current_row().get(0).and_then(Value::as_str).map(str::to_owned))
     }
 
     /// Why member `name` cannot be renamed now, if it cannot: a plan of its

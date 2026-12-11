@@ -243,6 +243,8 @@ pub enum AgentEvent {
     },
     /// The process's session id, to continue it if the process ends.
     Session(String),
+    /// The session id and its directory, as the Antigravity probe proved.
+    SessionAt(String, PathBuf),
     /// The member needs a sign-in, and why. Reply on success; drop on cancel.
     LoginNeeded(crate::harness::sign_in::Provider, crate::harness::sign_in::Need, std::sync::mpsc::Sender<()>),
     /// The session it was to continue is gone, and its program went on in
@@ -251,6 +253,8 @@ pub enum AgentEvent {
     SessionGone(String),
     /// A credential transition needs a summary before it can continue.
     CredentialTransition(String),
+    /// A provider started with or without repository launch settings.
+    ProjectSettings(Option<crate::trust::Blocked>),
     /// What the process said of itself as it started.
     Init(Init),
     /// How a Claude Code process's login pays, as `claude auth status`
@@ -381,6 +385,7 @@ pub struct Agent {
     pub name: String,
     pub dir: PathBuf,
     pub status: Status,
+    pub project_blocked: Option<(Kind, crate::trust::Blocked)>,
     /// The tool the current turn runs, for the status line.
     pub doing: Option<String>,
     /// When what it does began, when that is not its turn: a compaction.
@@ -593,6 +598,7 @@ impl Agent {
             name: name.to_owned(),
             dir,
             status: Status::NotStarted,
+            project_blocked: None,
             doing: None,
             doing_since: None,
             api_attempt: None,
@@ -1153,6 +1159,9 @@ impl Agent {
 
     fn start(&mut self, paths: &Paths, opts: &Options, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<()> {
         self.harness = Kind::of(self.model.as_deref().or(opts.model.as_deref()));
+        if self.project_blocked.is_some_and(|(provider, _)| provider != self.harness) {
+            self.project_blocked = None;
+        }
         self.remember_antigravity_plan(paths);
         // a unit test starts no real member: each was a paid Opus session
         // in /tmp, thousands a day
@@ -1182,6 +1191,9 @@ impl Agent {
         }
         let place = self.place(paths, &opts.human);
         let started = self.harness.start(&self.launch(paths, opts, &place, self.rewind_at.as_deref()), ix, tx)?;
+        if self.harness == Kind::Antigravity {
+            self.project_blocked = None;
+        }
         self.rewind_at = None;
         self.resuming = started.resuming;
         match started.prompt {

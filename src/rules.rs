@@ -467,8 +467,8 @@ fn closed(data: &Path, name: Option<&str>, cwd: &Path, tool: &str, input: &serde
         "Grep" | "Glob" => input["path"].as_str(),
         _ => None,
     };
-    if read.is_some_and(|p| mcp_settings_access(&cwd.join(p))) {
-        return Some(mcp_private_message());
+    if let Some(settings) = read.and_then(|p| private_settings(data, &cwd.join(p))) {
+        return Some(settings.message(false));
     }
     let paths = match tool {
         "Edit" | "Write" | "MultiEdit" => vec![input["file_path"].as_str()?],
@@ -579,8 +579,33 @@ fn mcp_settings_path(at: &Path) -> bool {
         && crate::mcp_config::directory().is_ok_and(|dir| under(at, &dir) || real(&dir, 0).is_some_and(|dir| under(at, &dir)))
 }
 
-fn mcp_settings_access(at: &Path) -> bool {
-    mcp_settings_path(&lexical(at)) || real(at, 0).is_some_and(|p| mcp_settings_path(&p))
+#[derive(Clone, Copy)]
+enum PrivateSettings {
+    Mcp,
+    Trust,
+}
+
+impl PrivateSettings {
+    fn message(self, write: bool) -> String {
+        match self {
+            Self::Mcp if write => mcp_settings_message(),
+            Self::Mcp => mcp_private_message(),
+            Self::Trust => "Only the person can access repository trust records. Restart collab to review repository trust.".into(),
+        }
+    }
+}
+
+fn private_settings(data: &Path, at: &Path) -> Option<PrivateSettings> {
+    let read = |path: &Path| {
+        if path.file_name().is_some_and(|name| name.eq_ignore_ascii_case(crate::trust::FILE) || name.eq_ignore_ascii_case(crate::trust::PENDING_FILE))
+            && let Some(parent) = path.parent()
+            && (parent == data || real(data, 0).is_some_and(|dir| parent == dir || cfg!(windows) && under(parent, &dir) && under(&dir, parent)))
+        {
+            return Some(PrivateSettings::Trust);
+        }
+        mcp_settings_path(path).then_some(PrivateSettings::Mcp)
+    };
+    read(&lexical(at)).or_else(|| real(at, 0).and_then(|path| read(&path)))
 }
 
 /// Whether path `at`, as given (../ and all), is collab's or another
@@ -753,8 +778,8 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
                 && matches!(op.as_str(), "<" | ">" | ">>" | ">|" | "&>" | "&>>")
                 && let Some(a) = at(&here, t, &vars)
             {
-                if mcp_settings_access(&a) {
-                    return Some(mcp_private_message());
+                if let Some(settings) = private_settings(data, &a) {
+                    return Some(settings.message(false));
                 }
                 if op != "<" && ours(&a) {
                     return Some(refused(t, &a));
@@ -776,9 +801,15 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
         let name = program(first);
         let read_only = reads(name, rest);
         if (matches!(name, "cd" | "cp" | "dd" | "tar" | "zip") || (read_only && !matches!(name, "cargo" | "git" | "echo" | "printf")))
-            && rest.iter().copied().flat_map(paths).filter(|t| !t.starts_with('-')).any(|t| at(&here, t, &vars).is_some_and(|p| mcp_settings_access(&p)))
+            && let Some(settings) = rest
+                .iter()
+                .copied()
+                .flat_map(paths)
+                .filter(|t| !t.starts_with('-'))
+                .filter_map(|t| at(&here, t, &vars))
+                .find_map(|p| private_settings(data, &p))
         {
-            return Some(mcp_private_message());
+            return Some(settings.message(false));
         }
         let effect = read_option(name, prefix, rest).or_else(|| {
             (name == "git").then(|| vars.iter().find(|(key, _)| git_override(key))).flatten().map(|(key, _)| (key.as_str(), "can change how Git runs"))
@@ -789,8 +820,8 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
             "tee" => {
                 for t in rest.iter().filter(|t| !t.starts_with('-')) {
                     if let Some(a) = at(&here, t, &vars) {
-                        if mcp_settings_access(&a) {
-                            return Some(mcp_settings_message());
+                        if let Some(settings) = private_settings(data, &a) {
+                            return Some(settings.message(true));
                         }
                         if ours(&a) {
                             return Some(refused(t, &a));
@@ -803,8 +834,8 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
                 if let Some(t) = ps_written(rest)
                     && let Some(a) = at(&here, t, &vars)
                 {
-                    if mcp_settings_access(&a) {
-                        return Some(mcp_settings_message());
+                    if let Some(settings) = private_settings(data, &a) {
+                        return Some(settings.message(true));
                     }
                     if ours(&a) {
                         return Some(refused(t, &a));
