@@ -96,6 +96,8 @@ pub fn init_schema(db: &Database) -> Result<()> {
         "ALTER TABLE agents ADD COLUMN approved TEXT",
         // a task's acceptance criteria, one per line
         "ALTER TABLE tasks ADD COLUMN accept TEXT",
+        // reviewer commands that an author cannot remove; NULL predates edits
+        "ALTER TABLE tasks ADD COLUMN review_accept TEXT",
         // a message the person keeps as a standing decision
         "ALTER TABLE messages ADD COLUMN kept BOOLEAN",
         // what its last owner left for the next one

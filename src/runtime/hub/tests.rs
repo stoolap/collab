@@ -1,6 +1,36 @@
 use super::*;
 
 #[test]
+fn task_accept_stops_while_waiting_for_the_writer() {
+    let db = stoolap::Database::open_in_memory().unwrap();
+    crate::store::init_schema(&db).unwrap();
+    let hub = Hub::new(Session::new(db).unwrap()).unwrap();
+    hub.write(|s| s.add_task(1, "parser", "ann", None, Some("old"))).unwrap();
+    let writer = hub.lock();
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let (waiting, started) = std::sync::mpsc::channel();
+        let (reply, result) = std::sync::mpsc::channel();
+        let stopped = &stop;
+        let hub = &hub;
+        scope.spawn(move || {
+            let text = hub.task_accept(1, "ann", "new", || {
+                let _ = waiting.send(());
+                stopped.load(Ordering::Acquire)
+            });
+            reply.send(text).unwrap();
+        });
+        let started = started.recv_timeout(Duration::from_secs(2));
+        stop.store(true, Ordering::Release);
+        let stopped = result.recv_timeout(Duration::from_secs(2));
+        drop(writer);
+        started.unwrap();
+        assert!(stopped.unwrap().unwrap().unwrap_err().contains("stopped"));
+    });
+    assert_eq!(hub.write(|s| s.accept(1)).unwrap(), "old");
+}
+
+#[test]
 fn what_a_message_answers_and_the_tasks_it_names() {
     assert_eq!(refs("@semih re #12 (\"x\"): see task 4 and Task 5"), (Some(12), vec![4, 5]));
     assert_eq!(refs("@alice added task 9 (part of 3): y (from #40)"), (Some(40), vec![9, 3]));

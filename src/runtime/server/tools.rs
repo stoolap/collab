@@ -20,6 +20,25 @@ pub(super) fn args<'a, T: Deserialize<'a>>(raw: Option<&'a RawValue>) -> Result<
     serde_json::from_str(raw.map_or("{}", RawValue::get))
 }
 
+fn trim_criterion(line: &str) -> &str {
+    let line = line.trim_start();
+    // Shell arguments can end in an escaped space.
+    if line.starts_with("$ ") { line } else { line.trim_end() }
+}
+
+fn accept_lines<'a>(lines: &'a [Cow<'_, str>]) -> Result<Vec<&'a str>, String> {
+    let mut accept = Vec::new();
+    for line in lines.iter().map(|line| trim_criterion(line)).filter(|line| !line.is_empty()) {
+        if line.contains(['\r', '\n']) {
+            return Err("An acceptance criterion must be one line.".into());
+        }
+        if !accept.contains(&line) {
+            accept.push(line);
+        }
+    }
+    Ok(accept)
+}
+
 impl Conn {
     pub(super) fn write(&self, buf: &[u8]) {
         let Some(w) = &self.writer else { return };
@@ -205,10 +224,7 @@ impl Conn {
                         None => return Err(format!("there is no task {p}")),
                     }
                 }
-                let accept: Vec<&str> = a.accept.iter().map(|c| c.trim()).filter(|c| !c.is_empty()).collect();
-                if accept.iter().any(|c| c.contains('\n')) {
-                    return Err("an accept criterion is one line".into());
-                }
+                let accept = accept_lines(&a.accept)?;
                 // scheduled: off the board until then, held for this member
                 // when it claims it
                 let due = match a.at.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -271,6 +287,17 @@ impl Conn {
                 }
                 Ok(done)
             }
+            "task_accept" => {
+                let a: TaskAcceptArgs = args(call.arguments).map_err(bad)?;
+                let accept = accept_lines(&a.accept)?.join("\n");
+                let cancelled = || stop.is_some_and(|s| s.load(Ordering::Acquire));
+                let _ = match self.hub.task_accept(a.id, &self.name, &accept, cancelled).map_err(db)? {
+                    Ok(true) => write!(b.text, "Changed acceptance criteria for task {}.", a.id),
+                    Ok(false) => write!(b.text, "Acceptance criteria for task {} are unchanged.", a.id),
+                    Err(why) => return Err(why),
+                };
+                Ok(Some(true))
+            }
             "claim" | "done" => {
                 let a: IdArgs = args(call.arguments).map_err(bad)?;
                 let claim = call.name == "claim";
@@ -292,7 +319,8 @@ impl Conn {
                 };
                 // what its accept asks for is missing: back before a copy, a
                 // check or a review spends anything on it
-                if !claim && let Some(why) = refusal(&self.hub, a.id, &self.name, shot.is_some()).map_err(db)? {
+                let accept = if claim { String::new() } else { self.hub.write(|s| s.accept(a.id)).map_err(db)? };
+                if !claim && let Some(why) = refusal(&self.hub, a.id, &self.name, shot.is_some(), &accept).map_err(db)? {
                     let about = About::of(&self.name, Some(a.id), Some("done.refused"));
                     self.hub.notice_to("refused", &format!("@{}'s done of task {} was refused: {why}", self.name, a.id), None, about).map_err(db)?;
                     b.text.push_str(&why);
@@ -362,7 +390,7 @@ impl Conn {
                 let mut changed: Option<Vec<String>> = None;
                 // the project's check and the task's own, run on what was done
                 // with no commit, only the task's own: the project's has no change to check
-                let check = if claim { None } else { task_checks(&self.hub, &self.data, a.id, !none) };
+                let check = if claim { None } else { Checks::new(&self.data, !none, accept.clone()) };
                 // a rebase that changed none of the branch's own lines keeps
                 // its approval once the check passes: no reviewer
                 let mut carry = false;
@@ -506,18 +534,22 @@ impl Conn {
                 };
                 let refused = self
                     .hub
-                    .write(|s| match claim {
-                        true => s.claim(a.id, &self.name, title),
-                        false => {
-                            if keep.is_some() {
-                                reviewer.clone_from(&keep);
-                            } else if !carry && let Some(crew) = &crew {
-                                reviewer = pick_reviewer(s, crew, Role::Reviewer, &self.name, "")?.or(person);
-                            }
-                            s.done_as(a.id, &self.name, note, reviewer.as_deref(), none, title)
+                    .write(|s| -> stoolap::Result<_> {
+                        if claim {
+                            return s.claim(a.id, &self.name, title).map(Ok);
                         }
+                        if s.accept(a.id)? != accept {
+                            return Ok(Err("Acceptance criteria changed during `done`. Read the new criteria and call `done` again."));
+                        }
+                        if keep.is_some() {
+                            reviewer.clone_from(&keep);
+                        } else if !carry && let Some(crew) = &crew {
+                            reviewer = pick_reviewer(s, crew, Role::Reviewer, &self.name, "")?.or(person);
+                        }
+                        s.done_as(a.id, &self.name, note, reviewer.as_deref(), none, title).map(Ok)
                     })
-                    .map_err(db)?;
+                    .map_err(db)?
+                    .map_err(str::to_owned)?;
                 let pending = if !claim && refused.is_none() {
                     match (check_at, check) {
                         (Some(c), Some(cmd)) => Some((PendingCheck::new(self.hub.clone(), a.id, c, self.name.clone()), cmd)),
@@ -586,7 +618,6 @@ impl Conn {
                                     }
                                 }
                                 // what the reviewer checks it against
-                                let accept = self.hub.write(|s| s.accept(a.id)).map_err(db)?;
                                 for c in accept.lines() {
                                     let _ = write!(b.scratch, "\n- accept: {c}");
                                 }
@@ -712,7 +743,7 @@ impl Conn {
                 if note.is_empty() {
                     return Err("note is empty".into());
                 }
-                let findings: Vec<&str> = a.findings.iter().map(|f| f.trim()).filter(|f| !f.is_empty()).collect();
+                let findings: Vec<&str> = a.findings.iter().map(|f| trim_criterion(f)).filter(|f| !f.is_empty()).collect();
                 let nits: Vec<&str> = a.nits.iter().map(|f| f.trim()).filter(|f| !f.is_empty()).collect();
                 let checked: Vec<&str> = a.checked.iter().map(|f| f.trim()).filter(|f| !f.is_empty()).collect();
                 // a finding is what must change before a merge, a nit what
@@ -1109,6 +1140,13 @@ struct TaskArgs<'a> {
     #[serde(default)]
     claim: bool,
     at: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct TaskAcceptArgs<'a> {
+    id: i64,
+    #[serde(borrow)]
+    accept: Vec<Cow<'a, str>>,
 }
 
 #[derive(Deserialize)]

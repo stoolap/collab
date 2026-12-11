@@ -1687,6 +1687,7 @@ fn collab_summary(name: &str, input: &Value) -> String {
             one("note")
         ),
         "task" => format!("Add task: {}", one("title")),
+        "task_accept" => format!("Change acceptance criteria for task {id}"),
         "post" => format!("Post {}: {}", one("kind"), one("body")),
         "query" => format!("Search group history: {}", one("sql")),
         "read" => "Read group history".into(),

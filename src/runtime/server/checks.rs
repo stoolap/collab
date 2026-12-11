@@ -27,14 +27,21 @@ fn check_command(data: &Path) -> Option<String> {
     (!line.is_empty()).then(|| line.to_owned())
 }
 
-/// What a done of task `id` checks: Some with the project's check, if any
-/// and `project`, when that or the task's own accept lines written "$ cmd"
-/// are there to run; None when nothing is. A task done with no commit has
-/// no change for the project's check.
-pub(super) fn task_checks(hub: &Hub, data: &Path, id: i64, project: bool) -> Option<Option<String>> {
-    let project = if project { check_command(data) } else { None };
-    let own = hub.write(|s| s.accept(id)).unwrap_or_default().lines().any(|l| l.starts_with("$ "));
-    (project.is_some() || own).then_some(project)
+/// The accepted delivery's commands, not a later edit of the task.
+pub(super) struct Checks {
+    pub(super) project: Option<String>,
+    pub(super) accept: String,
+}
+
+impl Checks {
+    pub(super) fn new(data: &Path, project: bool, accept: String) -> Option<Self> {
+        let project = if project { check_command(data) } else { None };
+        (project.is_some() || accept.lines().any(|l| l.starts_with("$ "))).then_some(Self { project, accept })
+    }
+}
+
+pub(super) fn task_checks(hub: &Hub, data: &Path, id: i64, project: bool) -> Option<Checks> {
+    Checks::new(data, project, hub.write(|s| s.accept(id)).unwrap_or_default())
 }
 
 /// Why `owner`'s done of task `id` goes back before its check and review
@@ -42,8 +49,7 @@ pub(super) fn task_checks(hub: &Hub, data: &Path, id: i64, project: bool) -> Opt
 /// written "shot: …" wants a shot on this done or an earlier one, one
 /// written "metric: …" a metric of `owner`'s on the task. Lines without
 /// either prefix ask for nothing here.
-pub(super) fn refusal(hub: &Hub, id: i64, owner: &str, shot: bool) -> stoolap::Result<Option<String>> {
-    let accept = hub.write(|s| s.accept(id))?;
+pub(super) fn refusal(hub: &Hub, id: i64, owner: &str, shot: bool, accept: &str) -> stoolap::Result<Option<String>> {
     if let Some(l) = accept.lines().find(|l| l.starts_with("shot:"))
         && !shot
         && !hub.write(|s| s.shot_given(id))?
@@ -126,12 +132,12 @@ pub(super) fn run_check(
     data: Arc<Path>,
     id: i64,
     commit: String,
-    project: Option<String>,
+    commands: Checks,
     owner: String,
     reviewer: Option<String>,
     carry: bool,
 ) {
-    PendingCheck::new(hub, id, commit, owner).start(root, data, project, reviewer, carry);
+    PendingCheck::new(hub, id, commit, owner).start(root, data, commands, reviewer, carry);
 }
 
 /// Reserves a place before the done notice. If delivery fails before the
@@ -153,12 +159,12 @@ impl PendingCheck {
         Self { hub, check }
     }
 
-    pub(super) fn start(self, root: Arc<Path>, data: Arc<Path>, project: Option<String>, reviewer: Option<String>, carry: bool) {
+    pub(super) fn start(self, root: Arc<Path>, data: Arc<Path>, commands: Checks, reviewer: Option<String>, carry: bool) {
         self.check.ready.store(true, Ordering::Release);
-        thread::spawn(move || self.run(&root, &data, project.as_deref(), reviewer, carry));
+        thread::spawn(move || self.run(&root, &data, &commands, reviewer, carry));
     }
 
-    fn run(&self, root: &Path, data: &Path, project: Option<&str>, reviewer: Option<String>, carry: bool) {
+    fn run(&self, root: &Path, data: &Path, commands: &Checks, reviewer: Option<String>, carry: bool) {
         let Self { hub, check } = self;
         let hub::Check { id, owner, commit, .. } = check.as_ref();
         let id = *id;
@@ -183,7 +189,7 @@ impl PendingCheck {
         };
         let short = &commit[..commit.len().min(7)];
         let start = Instant::now();
-        let result = if one.is_some() && !stop() { check_work(hub, root, data, id, commit, project, &stop) } else { Ok(Outcome::Pass) };
+        let result = if one.is_some() && !stop() { check_work(hub, root, data, id, commit, commands, &stop) } else { Ok(Outcome::Pass) };
         let took = start.elapsed().as_secs();
         let pr = if matches!(result, Ok(Outcome::Pass)) && reviewer.is_none() { hub.write(|s| s.pr(id)).unwrap_or(None) } else { None };
         let ready = if matches!(result, Ok(Outcome::Pass)) && carry && pr.is_none() && !stop() {
@@ -478,7 +484,7 @@ enum Outcome {
     Signal(String),
 }
 
-fn check_work(hub: &Hub, root: &Path, data: &Path, id: i64, commit: &str, project: Option<&str>, stop: &dyn Fn() -> bool) -> Result<Outcome, String> {
+fn check_work(hub: &Hub, root: &Path, data: &Path, id: i64, commit: &str, checks: &Checks, stop: &dyn Fn() -> bool) -> Result<Outcome, String> {
     let short = &commit[..commit.len().min(7)];
     let dir = data.join("checks").join(format!("{id}-{short}"));
     let d = dir.to_string_lossy();
@@ -487,7 +493,6 @@ fn check_work(hub: &Hub, root: &Path, data: &Path, id: i64, commit: &str, projec
         run_limited(Command::new("git").arg("-C").arg(root).args(args).env("GIT_TERMINAL_PROMPT", "0"), WORKTREE_LIMIT, stop)
     };
     let limit = check_limit(data);
-    let accept = hub.write(|s| s.accept(id)).map_err(|e| e.to_string())?;
     let target = data.join("check-target");
     let prepare = || {
         if dir.exists() {
@@ -506,7 +511,7 @@ fn check_work(hub: &Hub, root: &Path, data: &Path, id: i64, commit: &str, projec
         }
     };
     let commands = |budget: Duration, start: Instant| {
-        for cmd in project.into_iter().chain(accept.lines().filter_map(|l| l.strip_prefix("$ "))) {
+        for cmd in checks.project.as_deref().into_iter().chain(checks.accept.lines().filter_map(|l| l.strip_prefix("$ "))) {
             let (end, tail) = run_limited(
                 crate::platform::command_shell::command(cmd).current_dir(&dir).env("CARGO_TARGET_DIR", &target),
                 budget.saturating_sub(start.elapsed()),

@@ -178,6 +178,7 @@ pub const UNKEPT: [&str; 3] = ["read", "query", "view_image"];
 pub fn unknown(name: &str) -> String {
     let check = match name {
         "post" => "Query your last messages before you post again.",
+        "task_accept" => "Query the task's acceptance criteria before you call it again.",
         "task" | "claim" | "done" | "drop" | "review" | "ready" => "Read the board before you call it again.",
         "shell" | "apply_patch" => "Check the files and state.",
         _ => "Check its effect before you call it again.",

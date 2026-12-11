@@ -81,6 +81,7 @@ fn an_acp_member_is_managed_and_is_not_offered_move_lines() {
     let (acp, claude) = (names("gem acp"), names("carl managed"));
     assert!(acp.contains("\"read\"") && !acp.contains("move_lines") && !acp.contains("\"wait\""), "{acp}");
     assert!(claude.contains("move_lines"), "{claude}");
+    assert!(acp.contains("\"task_accept\"") && claude.contains("\"task_accept\""));
     // managed: its brief is in its system prompt, not in the instructions
     let brief = ask("ann acp", "initialize")["result"]["instructions"].as_str().unwrap().to_owned();
     assert!(!brief.contains("You are @ann"), "{brief}");
@@ -705,7 +706,7 @@ fn a_done_missing_its_marked_shot_or_metric_goes_back_and_an_unmarked_one_goes_o
         s.claim(2, "ann", &mut String::new()).map(|_| ())
     })
     .unwrap();
-    let why = |id, shot| refusal(&hub, id, "ann", shot).unwrap();
+    let why = |id, shot| refusal(&hub, id, "ann", shot, &hub.write(|s| s.accept(id)).unwrap()).unwrap();
     assert_eq!(
         why(1, false).unwrap(),
         "task 1's accept asks for a shot (\"shot: the card in both front ends\"). Call done again with shot, a png in your worktree."
@@ -783,6 +784,59 @@ fn a_done_of_a_task_the_clear_dropped_says_why() {
 }
 
 #[test]
+fn task_accept_edits_only_the_authors_open_claimed_or_scheduled_task() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+    let (hub, _server) = start(&paths).unwrap();
+    let mut ann = Local::join(hub.clone(), &paths, "ann").unwrap();
+    let mut bob = Local::join(hub.clone(), &paths, "bob").unwrap();
+    let (tx, posts) = mpsc::channel();
+    hub.set_listener(tx);
+    let call = |local: &mut Local, name, args: serde_json::Value| {
+        local.call(name, Some(&RawValue::from_string(args.to_string()).unwrap()), "1", &AtomicBool::new(false))
+    };
+    let val = |id, accept| serde_json::json!({"id": id, "accept": accept});
+    let initial = serde_json::json!({"title":"parser","accept":["old"]});
+    assert!(!call(&mut ann, "task", initial).1);
+    let (text, err) = call(&mut ann, "task_accept", val(1, vec!["one\ntwo"]));
+    assert!(err && text.contains("one line"), "{text}");
+    let (text, err) = call(&mut ann, "task_accept", serde_json::json!({"id":1}));
+    assert!(err && text.contains("missing field"), "{text}");
+    assert!(!call(&mut ann, "task_accept", val(1, vec!["open"])).1);
+    assert!(!call(&mut bob, "claim", serde_json::json!({"id":1})).1);
+    let (text, err) = call(&mut bob, "task_accept", val(1, vec!["not the author"]));
+    assert!(err && text.contains("Only the author"), "{text}");
+    assert!(!call(&mut ann, "task_accept", val(1, vec!["claimed", "claimed"])).1);
+    let (text, err) = call(&mut ann, "task_accept", val(1, vec![" claimed "]));
+    assert!(!err && text.contains("unchanged"), "{text}");
+    let notices: Vec<_> = posts.try_iter().filter(|p| p.about.step.as_deref() == Some("task.accept")).collect();
+    assert_eq!(notices.len(), 2);
+    assert!(notices[0].mentions.is_empty());
+    assert_eq!(notices[1].mentions, ["bob"]);
+    assert_eq!(notices[1].about.task, Some(1));
+    assert_eq!(notices[1].about.whom.as_deref(), Some("bob"));
+    assert_eq!(notices[1].body, "@ann changed acceptance criteria for task 1.\nBefore:\n- open\nAfter:\n- claimed");
+    let (text, err) = call(&mut bob, "read", serde_json::json!({}));
+    assert!(!err && text.contains(&notices[1].body), "{text}");
+
+    let checks = serde_json::json!({"title":"later","at":"+1h","accept":["old"]});
+    assert!(!call(&mut ann, "task", checks).1);
+    assert!(!call(&mut ann, "task_accept", val(2, vec![])).1);
+    hub.write(|s| {
+        assert_eq!(s.task(2).unwrap().unwrap().0, "scheduled");
+        assert!(s.accept(2).unwrap().is_empty());
+        assert!(s.done(1, "bob", Some("ready"), Some("ann"), &mut String::new()).unwrap().is_none());
+    });
+    let (text, err) = call(&mut ann, "task_accept", val(1, vec![]));
+    assert!(err && text.contains("is review"), "{text}");
+    assert!(hub.write(|s| s.review(1, true, "approved")).unwrap());
+    let (text, err) = call(&mut ann, "task_accept", val(1, vec![]));
+    assert!(err && text.contains("is done"), "{text}");
+    let (text, err) = call(&mut ann, "query", serde_json::json!({"sql":"SELECT actor, task, body FROM messages WHERE step = 'task.accept' ORDER BY id"}));
+    assert!(!err && text.contains("ann | 1 | @ann changed") && text.contains("ann | 2 | @ann changed") && text.contains("After: (none)"), "{text}");
+}
+
+#[test]
 fn check_timeout_is_a_positive_number_of_seconds() {
     let tmp = tempfile::tempdir().unwrap();
     assert_eq!(check_limit(tmp.path()).as_secs(), 600);
@@ -791,6 +845,52 @@ fn check_timeout_is_a_positive_number_of_seconds() {
         std::fs::write(&f, value).unwrap();
         assert_eq!(check_limit(tmp.path()).as_secs(), want, "{value}");
     }
+}
+
+#[test]
+fn task_accept_does_not_save_or_wake_when_its_notice_fails() {
+    let db = Database::open_in_memory().unwrap();
+    store::init_schema(&db).unwrap();
+    let session = Session::new(db.clone()).unwrap();
+    session.add_task(1, "parser", "ann", None, Some("old")).unwrap();
+    session.claim(1, "bob", &mut String::new()).unwrap();
+    let hub = Hub::new(session).unwrap();
+    let (tx, posts) = mpsc::channel();
+    hub.set_listener(tx);
+    db.execute("INSERT INTO messages (id, author, kind, body) VALUES (1, 'test', 'say', 'conflict')", ()).unwrap();
+    assert!(hub.task_accept(1, "ann", "new", || true).unwrap().is_err());
+    assert!(hub.task_accept(1, "ann", "new", || false).is_err());
+    assert_eq!(hub.write(|s| s.accept(1)).unwrap(), "old");
+    assert!(posts.try_recv().is_err());
+    db.execute("DELETE FROM messages WHERE id = 1", ()).unwrap();
+    assert!(hub.task_accept(1, "ann", "new", || false).unwrap().unwrap());
+    let post = posts.try_recv().unwrap();
+    assert_eq!(post.id, 1);
+    assert_eq!(post.mentions, ["bob"]);
+    assert_eq!(hub.write(|s| s.accept(1)).unwrap(), "new");
+}
+
+#[test]
+fn task_accept_reopens_a_database_without_the_review_accept_column() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+    {
+        paths.make_data().unwrap();
+        let db = Database::open(&paths.dsn).unwrap();
+        store::init_schema(&db).unwrap();
+        db.execute("ALTER TABLE tasks DROP COLUMN review_accept", ()).unwrap();
+        db.execute(
+            "INSERT INTO tasks (id, title, author, status, owner, accept) VALUES (1, 'legacy', 'ann', 'claimed', 'bob', 'old' || $1 || '$ true')",
+            ("\n",),
+        )
+        .unwrap();
+        db.execute("INSERT INTO messages (id, author, kind, body, task, step) VALUES (1, 'collab', 'review', 'legacy return', 1, 'review.back')", ()).unwrap();
+        db.close().unwrap();
+    }
+    let (hub, _server) = start(&paths).unwrap();
+    assert!(hub.task_accept(1, "ann", "new", || false).unwrap().unwrap_err().contains("Keep the review command"));
+    assert!(hub.task_accept(1, "ann", "new\n$ true", || false).unwrap().unwrap());
+    assert_eq!(hub.write(|s| s.accept(1)).unwrap(), "new\n$ true");
 }
 
 #[cfg(unix)]
@@ -849,7 +949,7 @@ mod check_queue {
                 self.paths.data.clone().into(),
                 id,
                 head.into(),
-                Some(cmd.into()),
+                Checks { project: Some(cmd.into()), accept: self.hub.write(|s| s.accept(id)).unwrap() },
                 owner.into(),
                 Some("person".into()),
                 false,
@@ -874,6 +974,75 @@ mod check_queue {
             let marker = self.paths.data.join("checks").join(format!("{id}-{}", &head[..7])).join("started");
             wait_until(|| marker.exists());
         }
+    }
+
+    #[test]
+    fn task_accept_checks_only_new_author_criteria_and_keeps_the_review_command() {
+        let f = Fixture::new();
+        let mut ann = Local::join(f.hub.clone(), &f.paths, "ann").unwrap();
+        let mut bob = Local::join(f.hub.clone(), &f.paths, "bob").unwrap();
+        let call = |local: &mut Local, name, args: serde_json::Value| {
+            local.call(name, Some(&RawValue::from_string(args.to_string()).unwrap()), "1", &AtomicBool::new(false))
+        };
+        let repro = r#"$ mkdir -p "$CARGO_TARGET_DIR" && echo repro >> "$CARGO_TARGET_DIR/repro" "#;
+        let check = r#"$ mkdir -p "$CARGO_TARGET_DIR" && echo new >> "$CARGO_TARGET_DIR/new""#;
+        let original = serde_json::json!({"title":"old", "accept":["$ exit 17", repro]});
+        assert!(!call(&mut ann, "task", original).1);
+        assert!(!call(&mut bob, "claim", serde_json::json!({"id":1})).1);
+        // A reviewer can require a command already in the author's list.
+        f.hub.write(|s| s.done_as(1, "bob", Some("first"), Some("ann"), true, &mut String::new())).unwrap();
+        let (text, err) = call(&mut ann, "review", serde_json::json!({"id":1,"approve":false,"note":"Run the repro.","findings":[repro]}));
+        assert!(!err, "{text}");
+        let edit = |lines| serde_json::json!({"id":1,"accept":lines});
+        let (text, err) = call(&mut ann, "task_accept", edit(vec![check]));
+        assert!(err && text.contains("Keep the review command"), "{text}");
+        let (text, err) = call(&mut ann, "task_accept", edit(vec!["shot: new screenshot", "metric: new timing", check, repro, repro]));
+        assert!(!err, "{text}");
+        let done = serde_json::json!({"id":1,"note":"revised","no_commit":true});
+        let (text, err) = call(&mut bob, "done", done.clone());
+        assert!(err && text.contains("shot: new screenshot"), "{text}");
+        let shot = f.paths.data.join("frame.png");
+        std::fs::write(&shot, []).unwrap();
+        let done = serde_json::json!({"id":1,"note":"revised","no_commit":true,"shot":shot});
+        let (text, err) = call(&mut bob, "done", done.clone());
+        assert!(err && text.contains("metric: new timing"), "{text}");
+        f.hub.write(|s| s.add_metric(1, "bob", "time", 1.0, None, None, None)).unwrap();
+        let (text, err) = call(&mut bob, "done", done);
+        assert!(!err, "{text}");
+        let until = Instant::now() + Duration::from_secs(8);
+        loop {
+            let notice = f.posts.recv_timeout(until.saturating_duration_since(Instant::now())).expect("missing check pass");
+            if notice.about.step.as_deref() == Some("check.pass") {
+                assert_eq!(notice.mentions, ["ann"]);
+                break;
+            }
+        }
+        let target = f.paths.data.join("check-target");
+        assert_eq!(std::fs::read_to_string(target.join("new")).unwrap(), "new\n");
+        assert_eq!(std::fs::read_to_string(target.join("repro")).unwrap(), "repro\n");
+        let (text, err) = call(&mut ann, "read", serde_json::json!({}));
+        assert!(!err && text.contains(&format!("\n- accept: {check}\n- accept: {repro}")) && !text.contains("\n- accept: $ exit 17"), "{text}");
+    }
+
+    #[test]
+    fn task_accept_refuses_done_if_the_criteria_change_before_the_transition() {
+        let f = Fixture::new();
+        let mut bob = Local::join(f.hub.clone(), &f.paths, "bob").unwrap();
+        let mut body = String::new();
+        f.hub.add_task("parser", "ann", None, &[], i64::MAX, &mut body).unwrap();
+        f.hub.write(|s| s.claim(1, "bob", &mut body)).unwrap();
+        let shot = f.paths.data.join("frame.png");
+        std::fs::write(&shot, []).unwrap();
+        let args = RawValue::from_string(serde_json::json!({"id":1,"no_commit":true,"note":"done","shot":shot}).to_string()).unwrap();
+        let guard = f.hub.lock_check_result(|| false).unwrap();
+        let done = thread::spawn(move || bob.call("done", Some(&args), "1", &AtomicBool::new(false)));
+        // The initial criteria were read before the shot was copied.
+        wait_until(|| f.paths.data.join("shots").read_dir().is_ok_and(|mut dir| dir.next().is_some()));
+        assert!(f.hub.task_accept(1, "ann", "metric: add evidence", || false).unwrap().unwrap());
+        drop(guard);
+        let (text, err) = done.join().unwrap();
+        assert!(err && text.contains("Acceptance criteria changed"), "{text}");
+        assert_eq!(f.status(1), "claimed");
     }
 
     fn wait_until(probe: impl Fn() -> bool) {
@@ -972,7 +1141,17 @@ mod check_queue {
         f.prepare(50, "ann");
         assert!(f.hub.write(|s| s.review(50, true, "approved")).unwrap());
         f.hub.set_done_at(50, &head).unwrap();
-        run_check(f.hub.clone(), f.paths.root.clone().into(), f.paths.data.clone().into(), 50, head.clone(), Some("true".into()), "ann".into(), None, true);
+        run_check(
+            f.hub.clone(),
+            f.paths.root.clone().into(),
+            f.paths.data.clone().into(),
+            50,
+            head.clone(),
+            Checks { project: Some("true".into()), accept: String::new() },
+            "ann".into(),
+            None,
+            true,
+        );
         wait_until(|| std::fs::read_to_string(&marker).is_ok_and(|pid| !pid.trim().is_empty()));
         let pid = std::fs::read_to_string(marker).unwrap();
 
@@ -1016,7 +1195,8 @@ mod check_queue {
         }
         f.hub.write(|s| s.add_accept(2, "$ touch started; until test -f \"$CARGO_TARGET_DIR/second\"; do sleep 0.02; done")).unwrap();
         let carry = |id, cmd| {
-            run_check(f.hub.clone(), root.clone().into(), f.paths.data.clone().into(), id, head.clone(), cmd, "ann".into(), None, true);
+            let checks = Checks { project: cmd, accept: f.hub.write(|s| s.accept(id)).unwrap() };
+            run_check(f.hub.clone(), root.clone().into(), f.paths.data.clone().into(), id, head.clone(), checks, "ann".into(), None, true);
         };
         carry(1, Some("touch started; until test -f \"$CARGO_TARGET_DIR/first\"; do sleep 0.02; done".into()));
         f.started(1, &head);

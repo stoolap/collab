@@ -127,6 +127,9 @@ impl About {
 /// A task's status, owner, title and the task it is part of.
 pub type TaskRow = (String, Option<String>, String, Option<i64>);
 
+const INSERT_MESSAGE: &str = "INSERT INTO messages (id, author, kind, body, actor, task, sha, step, whom) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)";
+const SET_TASK_ACCEPT: &str = "UPDATE tasks SET accept = $2, review_accept = $3 WHERE id = $1";
+
 /// A member's send-back of a task: who, at which commit, in which message.
 pub struct SentBack {
     pub by: String,
@@ -463,7 +466,7 @@ impl Session {
             api_spend: None,
             retained: (0, None),
             folded: Vec::new(),
-            insert_msg: db.prepare("INSERT INTO messages (id, author, kind, body, actor, task, sha, step, whom) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)")?,
+            insert_msg: db.prepare(INSERT_MESSAGE)?,
             delete_msg: db.prepare("DELETE FROM messages WHERE id = $1 AND author = $2")?,
             read_msgs: db.prepare("SELECT id, author, kind, body FROM messages WHERE id > $1 ORDER BY id LIMIT $2")?,
             older_msgs: db.prepare("SELECT id, author, kind, body FROM messages WHERE id < $1 ORDER BY id DESC LIMIT $2")?,
@@ -489,9 +492,9 @@ impl Session {
             agent_add: db.prepare("INSERT INTO agents (name) VALUES ($1) ON CONFLICT (name) DO NOTHING")?,
             agent_seen: db.prepare("SELECT id, seen FROM agents WHERE name = $1")?,
             set_seen: db.prepare("UPDATE agents SET seen = $1 WHERE name = $2")?,
-            task_add: db.prepare("INSERT INTO tasks (id, title, author, parent, accept) VALUES ($1, $2, $3, $4, $5)")?,
+            task_add: db.prepare("INSERT INTO tasks (id, title, author, parent, accept, review_accept) VALUES ($1, $2, $3, $4, $5, '')")?,
             task_accept: db.prepare("SELECT accept FROM tasks WHERE id = $1")?,
-            set_accept: db.prepare("UPDATE tasks SET accept = $2 WHERE id = $1")?,
+            set_accept: db.prepare(SET_TASK_ACCEPT)?,
             task_handoff: db.prepare("SELECT handoff FROM tasks WHERE id = $1")?,
             task_pr: db.prepare("SELECT pr FROM tasks WHERE id = $1")?,
             task_author: db.prepare("SELECT author FROM tasks WHERE id = $1")?,

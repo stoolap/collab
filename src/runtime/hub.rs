@@ -446,6 +446,45 @@ impl Hub {
         Ok(Some(id))
     }
 
+    /// Replaces the author's criteria without removing a review command.
+    pub(super) fn task_accept(&self, id: i64, author: &str, accept: &str, stop: impl Fn() -> bool) -> stoolap::Result<Result<bool, String>> {
+        let stopped = || Ok(Err("The edit was stopped before it was saved.".into()));
+        let Some(mut st) = self.lock_until(&self.state, &stop) else { return stopped() };
+        let Some((status, owner, ..)) = st.session.task(id)? else { return Ok(Err(format!("There is no task {id}."))) };
+        if st.session.author(id)? != author {
+            return Ok(Err(format!("Only the author of task {id} can change its acceptance criteria.")));
+        }
+        if !matches!(status.as_str(), "open" | "claimed" | "scheduled") {
+            return Ok(Err(format!("Task {id} is {status}. Change criteria only on open, claimed or scheduled tasks.")));
+        }
+        let before = st.session.accept(id)?;
+        let required = st.session.review_accept(id, &before)?;
+        if let Some(line) = required.lines().find(|line| !accept.lines().any(|a| a == *line)) {
+            return Ok(Err(format!("Keep the review command in task {id}: {line}")));
+        }
+        if before == accept {
+            return Ok(Ok(false));
+        }
+        let mut body = format!("@{author} changed acceptance criteria for task {id}.");
+        for (label, list) in [("Before", before.as_str()), ("After", accept)] {
+            let _ = write!(body, "\n{label}:");
+            if list.is_empty() {
+                body.push_str(" (none)");
+            }
+            for line in list.lines() {
+                let _ = write!(body, "\n- {line}");
+            }
+        }
+        let about = About { whom: owner.clone(), ..About::of(author, Some(id), Some("task.accept")) };
+        if stop() || self.is_stopping() {
+            return stopped();
+        }
+        st.session.post_task_accept(id, accept, &required, st.next_msg, &body, &about)?;
+        st.board_ok = false;
+        self.publish_locked(st, SYSTEM, "task", &body, Some(author), owner.as_deref().filter(|o| *o != author), &about, false);
+        Ok(Ok(true))
+    }
+
     /// Brings the scheduled tasks due by `now` (unix seconds) on the board:
     /// one held for an owner is claimed by it and wakes it, any other is
     /// open and wakes its author when a member, else everyone: one member
@@ -845,6 +884,24 @@ impl Hub {
         } else {
             st.session.post(id, author, kind, body, about)?;
         }
+        self.publish_locked(st, author, kind, body, actor, wake, about, report.is_some());
+        Ok(id)
+    }
+
+    /// Publishes a committed message, then wakes its recipients.
+    #[allow(clippy::too_many_arguments)]
+    fn publish_locked(
+        &self,
+        mut st: MutexGuard<'_, State>,
+        author: &str,
+        kind: &str,
+        body: &str,
+        actor: Option<&str>,
+        wake: Option<&str>,
+        about: &About,
+        report: bool,
+    ) {
+        let id = st.next_msg;
         st.next_msg += 1;
         if let Some(said_by) = if author == SYSTEM { actor } else { Some(author) } {
             st.last_said = id;
@@ -856,10 +913,10 @@ impl Hub {
         let mut mentions = Vec::new();
         // collab's own notices name members but are not addressed to them,
         // other than the one it wakes; a name quoted or in code is not addressed
-        let scan = if author == SYSTEM || report.is_some() { String::new() } else { unquoted(body) };
+        let scan = if author == SYSTEM || report { String::new() } else { unquoted(body) };
         let mut named = Vec::new();
         for_each_mention(&scan, |n| named.push(n.to_owned()));
-        if report.is_some() {
+        if report {
             named.extend(st.person.iter().cloned());
         }
         // the person's word that names no member is to everyone: it wakes
@@ -902,7 +959,6 @@ impl Hub {
         if let Some(tx) = listener {
             let _ = tx.send(Posted { id, author: author.to_owned(), kind: kind.to_owned(), body: body.to_owned(), mentions, about: about.clone() });
         }
-        Ok(id)
     }
 
     /// Blocks until a message after `seen` mentions the agent in `slot`, wait
@@ -1194,8 +1250,12 @@ impl Hub {
     }
 
     pub(crate) fn lock_check_result(&self, stop: impl Fn() -> bool) -> Option<MutexGuard<'_, ()>> {
+        self.lock_until(&self.check_result, stop)
+    }
+
+    fn lock_until<'a, T>(&self, lock: &'a Mutex<T>, stop: impl Fn() -> bool) -> Option<MutexGuard<'a, T>> {
         while !self.is_stopping() && !stop() {
-            match self.check_result.try_lock() {
+            match lock.try_lock() {
                 Ok(guard) => return Some(guard),
                 Err(std::sync::TryLockError::Poisoned(e)) => return Some(e.into_inner()),
                 Err(std::sync::TryLockError::WouldBlock) => {

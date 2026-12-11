@@ -17,6 +17,15 @@
 
 use super::*;
 
+fn append_criterion(list: &mut String, line: &str) {
+    if !list.lines().any(|l| l == line) {
+        if !list.is_empty() {
+            list.push('\n');
+        }
+        list.push_str(line);
+    }
+}
+
 impl Session {
     pub fn set_done_at(&self, id: i64, commit: &str) -> Result<()> {
         self.set_done_at.execute((commit, id))?;
@@ -176,17 +185,46 @@ impl Session {
         Ok(())
     }
 
-    /// Adds `line`'s first line to task `id`'s acceptance criteria, once:
-    /// true if it was not there.
-    pub fn add_accept(&self, id: i64, line: &str) -> Result<bool> {
-        let line = line.lines().next().unwrap_or_default();
-        let accept = self.accept(id)?;
-        if accept.lines().any(|l| l == line) {
-            return Ok(false);
+    /// Commands from review. For a legacy task sent back before we kept their
+    /// origin, keep all its existing commands rather than guessing which are the author's.
+    pub(crate) fn review_accept(&self, id: i64, accept: &str) -> Result<String> {
+        let mut rows = self.db.query("SELECT review_accept FROM tasks WHERE id = $1", (id,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(String::new()), Err);
         }
-        let joined = if accept.is_empty() { line.to_owned() } else { format!("{accept}\n{line}") };
-        self.set_accept.execute((id, joined))?;
-        Ok(true)
+        if let Some(known) = rows.current_row().get(0).and_then(Value::as_str) {
+            return Ok(known.to_owned());
+        }
+        drop(rows);
+        let cmds: Vec<_> = accept.lines().filter(|l| l.starts_with("$ ")).collect();
+        if cmds.is_empty() {
+            return Ok(String::new());
+        }
+        let mut back = self.db.query("SELECT id FROM messages WHERE task = $1 AND step = 'review.back' LIMIT 1", (id,))?;
+        if back.advance() { Ok(cmds.join("\n")) } else { back.error().map_or(Ok(String::new()), Err) }
+    }
+
+    /// Records a review command even when the author had already included it.
+    pub fn add_accept(&self, id: i64, line: &str) -> Result<()> {
+        let line = line.lines().next().unwrap_or_default();
+        let mut accept = self.accept(id)?;
+        let mut required = self.review_accept(id, &accept)?;
+        append_criterion(&mut accept, line);
+        append_criterion(&mut required, line);
+        self.set_accept.execute((id, accept, required))?;
+        Ok(())
+    }
+
+    /// Stores the effective criteria and their notice in one transaction. The
+    /// hub holds its writer lock from the authorization read through this commit.
+    pub(crate) fn post_task_accept(&self, id: i64, accept: &str, required: &str, msg: i64, body: &str, about: &About) -> Result<()> {
+        let mut tx = self.db.begin()?;
+        tx.execute(SET_TASK_ACCEPT, (id, accept, required))?;
+        tx.execute(
+            INSERT_MESSAGE,
+            (msg, crate::runtime::hub::SYSTEM, "task", body, about.actor.as_deref(), Some(id), None::<&str>, about.step.as_deref(), about.whom.as_deref()),
+        )?;
+        tx.commit()
     }
 
     /// What task `id`'s last owner left for the next one; empty without it.

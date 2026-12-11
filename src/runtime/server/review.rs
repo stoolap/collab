@@ -208,7 +208,6 @@ pub fn review(
         if owner == reviewer {
             return Ok(Err(format!("task {id} is yours: another member reviews it")));
         }
-        s.review(id, approve, note)?;
         // a finding written "$ cmd" is its repro: the task's check runs it
         // from the owner's next done on, so a fix that does not fix it
         // comes back with its output
@@ -217,6 +216,7 @@ pub fn review(
                 s.add_accept(id, f)?;
             }
         }
+        s.review(id, approve, note)?;
         Ok(Ok((owner, title, s.pr(id)?, s.no_commit(id)?)))
     })?;
     let (owner, title, pr, none) = match task {
