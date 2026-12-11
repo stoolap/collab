@@ -177,9 +177,11 @@ from its next start.
 ## Providers and sign-in
 
 Choose Claude Code, OpenAI or Antigravity. collab does not recommend a
-provider. One group can mix providers. Setup starts the first member
-on the provider you choose. Later, `/model @name MODEL` moves a member
-between providers. `/spawn name MODEL` adds a member on that model.
+provider. One group can mix providers. Setup starts three members on the
+provider you choose. For OpenAI and Antigravity, setup uses the catalog's
+default model or the first listed model if there is no default. Later,
+`/model @name MODEL` changes a member's model or provider.
+`/spawn name MODEL` adds a member on that model.
 
 **Claude Code.** collab starts Claude Code (`claude -p`) for each member.
 Claude Code uses its own sign-in: a Claude subscription, a Console
