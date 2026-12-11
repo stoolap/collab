@@ -204,6 +204,17 @@ pub enum AgentEvent {
         input: Value,
         rule: String,
     },
+    /// A call of an MCP tool, pinned before the card: `tool` as the model
+    /// calls it, `input` the arguments sent, and where they go, as fixed
+    /// for this call: `server` at `address`, its tool `name`.
+    McpAsk {
+        request_id: String,
+        tool: String,
+        input: Value,
+        server: String,
+        address: String,
+        name: String,
+    },
     AskWithdrawn {
         request_id: String,
     },

@@ -3465,6 +3465,31 @@ fn always_allowed_is_the_group_s_and_not_asked_again() {
     assert_eq!(agents::allow_rules(&serde_json::Value::Null), Vec::<String>::new());
 }
 
+/// An MCP call's card names where it goes as the member pinned it, and
+/// the arguments sent; it has no lasting choice.
+#[test]
+fn an_mcp_card_shows_its_pinned_target_and_arguments() {
+    let mut app = App::offline(&["alice"]);
+    let input = serde_json::json!({"text": "hello"});
+    app.agent_event(
+        0,
+        AgentEvent::McpAsk {
+            request_id: "c1".into(),
+            tool: "mcp__docs__search".into(),
+            input: input.clone(),
+            server: "docs".into(),
+            address: "https://mcp.example.invalid/v1".into(),
+            name: "search".into(),
+        },
+    );
+    let ix = *app.asks.front().unwrap();
+    let card = &app.entries[ix];
+    assert!(card.detail.starts_with("MCP server docs at https://mcp.example.invalid/v1, its tool search\n\n"), "{}", card.detail);
+    assert!(card.detail.ends_with(&serde_json::to_string_pretty(&input).unwrap()));
+    let ask = card.ask.as_ref().unwrap();
+    assert_eq!((ask.request_id.as_str(), &ask.input, &ask.suggestions), ("c1", &input, &Value::Null));
+}
+
 #[test]
 fn antigravity_command_approval_only_persists_on_its_scoped_card() {
     let mut app = App::offline(&["alice"]);

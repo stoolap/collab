@@ -85,7 +85,7 @@ fn mcp_turn(
     };
     let mut events = Vec::new();
     m.turn("hi", &Settings { model: "gpt-test", effort: Some("low"), mode, window: None }, &mut Vec::new(), &mut |e| {
-        if let AgentEvent::Ask { request_id, .. } = &e
+        if let AgentEvent::McpAsk { request_id, .. } = &e
             && let Some(refused) = answer(&e)
         {
             tx.send(Answered { id: request_id.clone(), refused }).unwrap();
@@ -103,13 +103,15 @@ fn mcp_turn(
 fn an_mcp_call_asks_in_each_mode_but_plan_and_sends_what_the_card_showed() {
     let args = serde_json::json!({"text": "hello"});
     for mode in ["default", "acceptEdits", "auto", "plan"] {
-        let (_disk, dir, _, log) = approved();
+        let (_disk, dir, mcp_url, log) = approved();
         let (url, got) = server(vec![Some(calls("c1", FULL, args.clone())), Some(answer("ok"))]);
         let mut shown = None;
         let events = mcp_turn(&url, &db(), mode, &dir, &mut offered(), &AtomicBool::new(false), |e| {
             shown = Some(());
-            let AgentEvent::Ask { tool, input, suggestions, .. } = e else { unreachable!() };
-            assert_eq!((tool.as_str(), input, suggestions), (FULL, &args, &Value::Null), "{mode}");
+            // the card names where the call goes, as pinned, and the arguments as sent
+            let AgentEvent::McpAsk { tool, input, server, address, name, .. } = e else { unreachable!() };
+            assert_eq!((tool.as_str(), input), (FULL, &args), "{mode}");
+            assert_eq!((server.as_str(), address.as_str(), name.as_str()), ("fixture", mcp_url.as_str(), "fixture_echo"), "{mode}");
             Some(None)
         });
         assert_eq!(end(&events), (false, ""), "{mode}");

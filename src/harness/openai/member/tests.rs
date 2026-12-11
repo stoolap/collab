@@ -1626,3 +1626,40 @@ fn a_new_session_s_first_turn_offers_the_approved_mcp_tools() {
     assert_eq!(own.specs.get(), tools_with(true, false, &mcp).get());
     assert_eq!(own.store.prompt_of("s1").unwrap().unwrap().1.as_deref(), Some(own.specs.get()));
 }
+
+/// collab stops after a new session kept its tools, before its first
+/// request: the start after offers the MCP tools still. An offer kept
+/// before is replaced, though it has no tool now. A session with items
+/// keeps its tools.
+#[test]
+fn a_restart_before_the_first_request_offers_the_mcp_tools() {
+    use crate::mcp::fake::{echo, recorded, serve};
+    let db = stoolap::Database::open_in_memory().unwrap();
+    crate::store::init_schema(&db).unwrap();
+    let store = Session::new(db.clone()).unwrap();
+    let fresh = || (BASE.to_owned(), tools(true, false));
+    let (_, specs, due) = prompt(&store, "s1", &[], fresh).unwrap();
+    assert!(due);
+    // the restart: the kept prompt, no items
+    let (_, kept, due) = prompt(&store, "s1", &[], || unreachable!()).unwrap();
+    assert_eq!((kept.get(), due), (specs.get(), true));
+    let item = RawValue::from_string(r#"{"type":"message"}"#.into()).unwrap();
+    assert!(!prompt(&store, "s1", &[item], || unreachable!()).unwrap().2);
+
+    let (tx, _rx) = mpsc::channel();
+    let work = tempfile::tempdir().unwrap();
+    let settings = work.path().join("mcp");
+    let (url, _log) = serve(recorded("call_json"));
+    crate::mcp_config::save(&settings, "fixture", &url, None, &[echo()]).unwrap();
+    let (mut own, items) = own_of("http://127.0.0.1:1/v1/responses", None, db.clone(), Box::new(auth::Token("sk-test".into())), "s1", work.path(), &tx);
+    (own.mcp, own.mcp_due) = (Some(settings.clone()), true);
+    assert!(offer_mcp(&mut own, &items, &AtomicBool::new(false), &mut |_| {}));
+    assert_eq!(super::super::turn::mcp_specs(&own.specs).len(), 1);
+
+    // stopped again; the person removed the server before the next start
+    crate::mcp_config::remove(&settings, "fixture").unwrap();
+    let (mut own, items) = own_of("http://127.0.0.1:1/v1/responses", None, db, Box::new(auth::Token("sk-test".into())), "s1", work.path(), &tx);
+    (own.mcp, own.mcp_due) = (Some(settings), prompt(&store, "s1", &items, || unreachable!()).unwrap().2);
+    assert!(own.mcp_due && offer_mcp(&mut own, &items, &AtomicBool::new(false), &mut |_| {}));
+    assert_eq!((own.specs.get(), own.store.prompt_of("s1").unwrap().unwrap().1.as_deref()), (specs.get(), Some(specs.get())));
+}

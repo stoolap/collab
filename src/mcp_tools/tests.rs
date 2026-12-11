@@ -84,7 +84,7 @@ fn a_pinned_call_sends_its_body_and_only_to_the_tool_approved() {
     let e = echo();
     let pinned = pin(&dir, "mcp__fixture__fixture_echo", &e.description, &e.input_schema, &json!({"text": "hello"})).unwrap();
     let token = check(&dir, &pinned).unwrap();
-    assert_eq!(send(&pinned, token.as_deref(), &no_stop()).unwrap(), CallResult { text: "hello".into(), is_error: false });
+    assert_eq!(send(&dir, &pinned, token.as_deref(), &no_stop()).unwrap(), CallResult { text: "hello".into(), is_error: false });
     assert_eq!(log.lock().unwrap().last().unwrap().body, pinned.body);
 
     // the session offers the old description; the server has a new one
@@ -92,7 +92,7 @@ fn a_pinned_call_sends_its_body_and_only_to_the_tool_approved() {
     mcp_config::remove(&dir, "fixture").unwrap();
     mcp_config::save(&dir, "fixture", &url, None, &[echo()]).unwrap();
     let pinned = pin(&dir, "mcp__fixture__fixture_echo", &e.description, &e.input_schema, &json!({})).unwrap();
-    let err = send(&pinned, check(&dir, &pinned).unwrap().as_deref(), &no_stop()).unwrap_err();
+    let err = send(&dir, &pinned, check(&dir, &pinned).unwrap().as_deref(), &no_stop()).unwrap_err();
     assert_eq!(err.why, mcp::Why::Changed);
     assert_eq!(calls(&log), 0);
 }
@@ -118,6 +118,37 @@ fn a_server_removed_or_replaced_while_the_card_is_open_gets_no_call() {
     mcp_config::remove(&dir, "fixture").unwrap();
     let why = pin(&dir, "mcp__fixture__fixture_echo", &e.description, &e.input_schema, &json!({})).unwrap_err();
     assert_eq!(why, "no approved MCP server has this tool now: its server was removed or replaced");
+}
+
+/// The person removes the server while it lists its tools after the
+/// approval: the list's answer comes, and the call is not sent.
+#[test]
+fn a_server_removed_while_it_lists_its_tools_gets_no_call() {
+    let disk = tempfile::tempdir().unwrap();
+    let dir = disk.path().join("mcp");
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let held = std::sync::Mutex::new(held);
+    let (url, log) = serve(move |req| {
+        if req.json()["method"] == "tools/list" {
+            let _ = held.lock().unwrap().recv();
+        }
+        recorded("call_json")(req)
+    });
+    mcp_config::save(&dir, "fixture", &url, None, &[echo()]).unwrap();
+    let e = echo();
+    let pinned = pin(&dir, "mcp__fixture__fixture_echo", &e.description, &e.input_schema, &json!({})).unwrap();
+    let token = check(&dir, &pinned).unwrap();
+    std::thread::scope(|s| {
+        let sent = s.spawn(|| send(&dir, &pinned, token.as_deref(), &no_stop()));
+        while !log.lock().unwrap().iter().any(|r| r.json()["method"] == "tools/list") {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        mcp_config::remove(&dir, "fixture").unwrap();
+        release.send(()).unwrap();
+        let err = sent.join().unwrap().unwrap_err();
+        assert_eq!(err.why, mcp::Why::Refused("MCP server fixture was removed".into()));
+    });
+    assert_eq!(calls(&log), 0);
 }
 
 /// `mcp__a__b__c` is tool `b__c` of `a` or `c` of `a__b`: with both

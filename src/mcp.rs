@@ -114,6 +114,8 @@ pub enum Why {
     Io(std::io::ErrorKind),
     /// The server no longer offers the tool as it was approved.
     Changed,
+    /// The caller's last check, just before the call is sent, refused it.
+    Refused(String),
 }
 
 /// A failure, by the server's name.
@@ -139,6 +141,7 @@ impl fmt::Display for Error {
             Why::Rpc { code, message } => write!(f, "error {code}: {message}"),
             Why::Io(kind) => write!(f, "the connection failed: {kind}"),
             Why::Changed => f.write_str("the server changed the tool since the person approved it"),
+            Why::Refused(why) => f.write_str(why),
         }
     }
 }
@@ -199,17 +202,31 @@ pub fn call_body(tool: &str, args: &Value) -> Vec<u8> {
 
 /// Sends `body`, a `call_body` of `tool`, as it is, and reads the tool's
 /// result. The server's tools are listed first: unless it offers `tool`
-/// as `discover` gave it, nothing is sent (`Why::Changed`).
-pub fn call(server: &str, url: &str, token: Option<&str>, tool: &Tool, body: &[u8], stop: &AtomicBool) -> Result<CallResult, Error> {
-    call_within(server, url, token, tool, body, stop, TOTAL)
+/// as `discover` gave it, nothing is sent (`Why::Changed`). `last` runs
+/// just before the body goes: an `Err` sends nothing (`Why::Refused`).
+pub fn call(server: &str, url: &str, token: Option<&str>, tool: &Tool, body: &[u8], last: &Last, stop: &AtomicBool) -> Result<CallResult, Error> {
+    call_within(server, url, token, tool, body, last, stop, TOTAL)
 }
 
+/// The caller's last check before a call's body is sent.
+pub type Last<'a> = dyn Fn() -> Result<(), String> + 'a;
+
 /// `call`, ended as `Why::TooLong` once `total` has passed.
-fn call_within(server: &str, url: &str, token: Option<&str>, tool: &Tool, body: &[u8], stop: &AtomicBool, total: Duration) -> Result<CallResult, Error> {
+#[allow(clippy::too_many_arguments)]
+fn call_within(
+    server: &str,
+    url: &str,
+    token: Option<&str>,
+    tool: &Tool,
+    body: &[u8],
+    last: &Last,
+    stop: &AtomicBool,
+    total: Duration,
+) -> Result<CallResult, Error> {
     let fail = |why| Error { server: server.to_owned(), why };
     check_address(url).map_err(|why| fail(Why::Address(why)))?;
     let mut http = Http::new(url, token, stop, total);
-    call_on(&mut |b| http.exchange(b), server, tool, body).map_err(fail)
+    call_on(&mut |b| http.exchange(b), server, tool, body, last).map_err(fail)
 }
 
 /// A transport: sends a JSON-RPC message, and gives back the answer to
@@ -257,11 +274,12 @@ fn list(send: &mut Transport, first: u64) -> Result<Vec<Value>, Why> {
     Ok(tools)
 }
 
-fn call_on(send: &mut Transport, server: &str, tool: &Tool, body: &[u8]) -> Result<CallResult, Why> {
+fn call_on(send: &mut Transport, server: &str, tool: &Tool, body: &[u8], last: &Last) -> Result<CallResult, Why> {
     let offered = list(send, CALL_ID + 1)?;
     if !check_tools(server, offered).tools.contains(tool) {
         return Err(Why::Changed);
     }
+    last().map_err(Why::Refused)?;
     let result = answer(send(body)?, CALL_ID)?;
     let mut text = String::new();
     for item in result.get("content").and_then(Value::as_array).into_iter().flatten() {

@@ -143,9 +143,20 @@ pub fn check(dir: &Path, pinned: &Pinned) -> Result<Option<String>, String> {
     mcp_config::token(dir, &pinned.server, &server).map_err(|e| e.to_string())
 }
 
-/// Sends `pinned`'s body as it is, with `token`.
-pub fn send(pinned: &Pinned, token: Option<&str>, stop: &AtomicBool) -> Result<CallResult, mcp::Error> {
-    mcp::call(&pinned.server, &pinned.address, token, &pinned.tool, &pinned.body, stop)
+/// Sends `pinned`'s body as it is, with `token`. Just before the body
+/// goes, `check` runs again: the person may remove or replace the
+/// server while the server lists its tools.
+pub fn send(dir: &Path, pinned: &Pinned, token: Option<&str>, stop: &AtomicBool) -> Result<CallResult, mcp::Error> {
+    let last = || check(dir, pinned).map(drop);
+    mcp::call(&pinned.server, &pinned.address, token, &pinned.tool, &pinned.body, &last, stop)
+}
+
+impl Pinned {
+    /// The server's name, its address and the tool's name on it: where
+    /// the call goes, as the card shows it.
+    pub fn target(&self) -> (&str, &str, &str) {
+        (&self.server, &self.address, &self.tool.name)
+    }
 }
 
 #[cfg(test)]

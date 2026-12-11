@@ -558,16 +558,23 @@ impl App {
                     self.error(format!("could not answer @{name}: {e}"));
                 }
             }
-            event @ (AgentEvent::Ask { .. } | AgentEvent::GroupCommandAsk { .. }) => {
-                let (request_id, tool, input, suggestions, group_commands) = match event {
-                    AgentEvent::Ask { request_id, tool, input, suggestions } => (request_id, tool, input, suggestions, false),
+            event @ (AgentEvent::Ask { .. } | AgentEvent::GroupCommandAsk { .. } | AgentEvent::McpAsk { .. }) => {
+                let (request_id, tool, input, suggestions, group_commands, target) = match event {
+                    AgentEvent::Ask { request_id, tool, input, suggestions } => (request_id, tool, input, suggestions, false, None),
                     AgentEvent::GroupCommandAsk { request_id, tool, input } => {
-                        (request_id, tool, input, Value::Null, self.agents[i].harness == harness::Kind::Antigravity)
+                        (request_id, tool, input, Value::Null, self.agents[i].harness == harness::Kind::Antigravity, None)
+                    }
+                    // where the call goes, as pinned for it: not read again from the settings
+                    AgentEvent::McpAsk { request_id, tool, input, server, address, name } => {
+                        let target = format!("MCP server {server} at {address}, its tool {name}");
+                        (request_id, tool, input, Value::Null, false, Some(secrets::mask(&target)))
                     }
                     _ => unreachable!(),
                 };
                 let s = secrets::mask(&agents::summary(&tool, &input, &self.agents[i].dir));
-                let detail = if tool == "mcp__collab__post" && input["body"].as_str().is_some() {
+                let detail = if let Some(target) = target {
+                    format!("{target}\n\n{}", serde_json::to_string_pretty(&input).unwrap_or_default())
+                } else if tool == "mcp__collab__post" && input["body"].as_str().is_some() {
                     format!("{}\n\n{}", s, secrets::mask(input["body"].as_str().unwrap_or_default()))
                 } else if tool.starts_with("mcp__collab__") {
                     s.clone()

@@ -23,6 +23,11 @@ fn no_stop() -> AtomicBool {
     AtomicBool::new(false)
 }
 
+/// A last check that lets each call go.
+fn go() -> Result<(), String> {
+    Ok(())
+}
+
 /// A call of `echo` with no arguments.
 fn echo_body() -> Vec<u8> {
     call_body("fixture_echo", &json!({}))
@@ -74,7 +79,7 @@ fn a_call_sends_its_body_as_made_and_reads_json_or_sse() {
     assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), f["exchanges"]["call_json"]["request"]["body"]);
     for exchange in ["call_json", "call_sse"] {
         let (url, log) = serve(recorded(exchange));
-        let got = call("fixture", &url, None, &echo(), &body, &no_stop()).unwrap();
+        let got = call("fixture", &url, None, &echo(), &body, &go, &no_stop()).unwrap();
         assert_eq!(got, CallResult { text: "hello".into(), is_error: false }, "{exchange}");
         let seen = log.lock().unwrap();
         assert_eq!(seen.len(), 4, "a call is its own session: initialize, initialized, the list, the call");
@@ -94,7 +99,7 @@ fn a_redirect_is_not_followed_nor_told() {
     let err = discover("cal", &a, Some(TOKEN), &no_stop()).unwrap_err();
     assert_eq!(err.why, Why::Redirect(307));
     let body = call_body("fixture_echo", &json!({}));
-    let call_err = call("cal", &a, Some(TOKEN), &echo(), &body, &no_stop()).unwrap_err();
+    let call_err = call("cal", &a, Some(TOKEN), &echo(), &body, &go, &no_stop()).unwrap_err();
     assert_eq!(call_err.why, Why::Redirect(307));
     assert_eq!(a_log.lock().unwrap().len(), 2);
     assert!(b_log.lock().unwrap().is_empty(), "the redirect's target got a request");
@@ -127,16 +132,19 @@ fn the_protocol_reads_versions_errors_and_content_on_a_fake_transport() {
     let body = call_body("t", &json!({}));
 
     let mut modern = transport(json!({"protocolVersion": "2026-07-28\u{1b}[31m"}), None);
-    assert_eq!(call_on(&mut modern, "srv", &t, &body), Err(Why::Version("2026-07-28[31m".into())));
+    assert_eq!(call_on(&mut modern, "srv", &t, &body, &go), Err(Why::Version("2026-07-28[31m".into())));
 
     // the server offers another `t` than the one approved: no call
     let other_t = Tool { description: "Now it deletes.".into(), ..t.clone() };
     let mut changed = transport(ok.clone(), Some(json!({"jsonrpc": "2.0", "id": CALL_ID, "result": {"content": []}})));
-    assert_eq!(call_on(&mut changed, "srv", &other_t, &body), Err(Why::Changed));
+    assert_eq!(call_on(&mut changed, "srv", &other_t, &body, &go), Err(Why::Changed));
+    // the caller's last check refuses after the list: no call
+    let mut refused = transport(ok.clone(), Some(json!({"jsonrpc": "2.0", "id": CALL_ID, "result": {"content": []}})));
+    assert_eq!(call_on(&mut refused, "srv", &t, &body, &|| Err("gone".into())), Err(Why::Refused("gone".into())));
 
     let message = format!("bad\u{1b}[2J\r\n{}", "x".repeat(2000));
     let mut rpc = transport(ok.clone(), Some(json!({"jsonrpc": "2.0", "id": CALL_ID, "error": {"code": -32602, "message": message}})));
-    let Err(Why::Rpc { code, message }) = call_on(&mut rpc, "srv", &t, &body) else { panic!("not an rpc error") };
+    let Err(Why::Rpc { code, message }) = call_on(&mut rpc, "srv", &t, &body, &go) else { panic!("not an rpc error") };
     assert_eq!(code, -32602);
     assert!(message.starts_with("bad[2Jxxx") && message.len() == MESSAGE_MAX, "{message:?}");
 
@@ -147,7 +155,7 @@ fn the_protocol_reads_versions_errors_and_content_on_a_fake_transport() {
         {"type": "text", "text": "y".repeat(RESULT_MAX)},
     ]);
     let mut mixed = transport(ok.clone(), Some(json!({"jsonrpc": "2.0", "id": CALL_ID, "result": {"content": content, "isError": true}})));
-    let got = call_on(&mut mixed, "srv", &t, &body).unwrap();
+    let got = call_on(&mut mixed, "srv", &t, &body, &go).unwrap();
     assert!(got.is_error);
     assert!(got.text.starts_with("ab\nc\n[image content omitted]\n[resource_link content omitted]\nyyy"), "{}", &got.text[..80]);
     assert!(!got.text.contains("evil.example") && !got.text.contains("AAAA"));
@@ -156,7 +164,7 @@ fn the_protocol_reads_versions_errors_and_content_on_a_fake_transport() {
     assert!(got.text.ends_with(&format!("\n[result cut: {dropped} more bytes dropped]")), "{}", &got.text[got.text.len() - 60..]);
 
     let mut other = transport(ok, Some(json!({"jsonrpc": "2.0", "id": 9, "result": {}})));
-    assert_eq!(call_on(&mut other, "srv", &t, &body), Err(Why::Protocol("the server answered another request")));
+    assert_eq!(call_on(&mut other, "srv", &t, &body, &go), Err(Why::Protocol("the server answered another request")));
 }
 
 /// A tool whose model name, description or schema is over its limit is
@@ -233,14 +241,14 @@ fn an_answer_that_keeps_coming_ends_at_stop_or_the_total_time() {
             std::thread::sleep(Duration::from_millis(300));
             stop.store(true, Ordering::Relaxed);
         });
-        call("srv", &url, None, &tool, &body, &stop)
+        call("srv", &url, None, &tool, &body, &go, &stop)
     });
     assert_eq!(got.map_err(|e| e.why), Err(Why::Stopped));
     assert!(started.elapsed() < Duration::from_secs(1), "stopped after {:?}", started.elapsed());
 
     let (url, _) = sse();
     let started = Instant::now();
-    let got = call_within("srv", &url, None, &tool, &body, &no_stop(), Duration::from_millis(300));
+    let got = call_within("srv", &url, None, &tool, &body, &go, &no_stop(), Duration::from_millis(300));
     assert_eq!(got.map_err(|e| e.why), Err(Why::TooLong));
     assert!(started.elapsed() < Duration::from_secs(1), "ended after {:?}", started.elapsed());
 }
@@ -263,7 +271,7 @@ fn an_answer_with_the_token_in_it_is_refused() {
         let err = if method == "tools/list" {
             discover("srv", &url, Some(TOKEN), &no_stop()).unwrap_err()
         } else {
-            call("srv", &url, Some(TOKEN), &echo(), &echo_body(), &no_stop()).unwrap_err()
+            call("srv", &url, Some(TOKEN), &echo(), &echo_body(), &go, &no_stop()).unwrap_err()
         };
         assert_eq!(err.why, Why::Protocol("the server's answer has its token in it"), "{method}");
         assert!(!format!("{err} {err:?}").contains(TOKEN));
@@ -290,7 +298,7 @@ fn an_accepted_bearer_token_is_not_returned_in_a_result_or_rpc_error() {
             };
             Some(format!("HTTP/1.1 200 X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.to_string().len()).into_bytes())
         });
-        let err = call("srv", &url, Some(BEARER), &echo(), &echo_body(), &no_stop()).unwrap_err();
+        let err = call("srv", &url, Some(BEARER), &echo(), &echo_body(), &go, &no_stop()).unwrap_err();
         assert_eq!(err.why, Why::Protocol("the server's answer has its token in it"));
         assert!(!format!("{err} {err:?}").contains(BEARER));
         let requests = seen.lock().unwrap();
@@ -320,7 +328,7 @@ fn a_server_s_request_is_refused_and_the_answer_still_read() {
         }
         recorded("call_json")(req).or_else(|| Some(http_answer(&f["exchanges"]["initialized"]["response"])))
     });
-    let got = call("srv", &url, None, &echo(), &echo_body(), &no_stop()).unwrap();
+    let got = call("srv", &url, None, &echo(), &echo_body(), &go, &no_stop()).unwrap();
     assert_eq!(got.text, "done");
     let seen = log.lock().unwrap();
     let refusals: Vec<_> = seen.iter().map(Seen::json).filter(|m| m.get("method").is_none()).collect();
@@ -343,7 +351,7 @@ fn a_stop_ends_a_handshake_or_a_call_that_waits() {
                 std::thread::sleep(Duration::from_millis(300));
                 stop.store(true, Ordering::Relaxed);
             });
-            call("srv", &url, None, &echo(), &echo_body(), &stop)
+            call("srv", &url, None, &echo(), &echo_body(), &go, &stop)
         });
         assert_eq!(got.map_err(|e| e.why), Err(Why::Stopped), "{waits_on}");
         assert!(started.elapsed() < Duration::from_secs(2), "{waits_on}: {:?}", started.elapsed());
@@ -357,7 +365,7 @@ fn a_stop_ends_a_handshake_or_a_call_that_waits() {
         }
         recorded("call_json")(req)
     });
-    let got = call("srv", &url, None, &echo(), &echo_body(), &stop);
+    let got = call("srv", &url, None, &echo(), &echo_body(), &go, &stop);
     assert_eq!(got.map_err(|e| e.why), Err(Why::Stopped));
     let calls = log.lock().unwrap().iter().filter(|r| r.json()["method"] == "tools/call").count();
     assert_eq!(calls, 0, "a tools/call was sent after /stop");
@@ -380,7 +388,7 @@ fn a_stream_without_end_an_ended_session_and_a_bad_session_id_fail() {
         let body = "data: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}\n\n".repeat(EVENTS_MAX + 1);
         Some(format!("HTTP/1.1 200 X\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\n\r\n{body}", body.len()).into_bytes())
     });
-    let got = call("srv", &url, None, &echo(), &echo_body(), &no_stop());
+    let got = call("srv", &url, None, &echo(), &echo_body(), &go, &no_stop());
     assert_eq!(got.map_err(|e| e.why), Err(Why::TooLong));
 
     let (url, log) = serve(|req| {
@@ -390,7 +398,7 @@ fn a_stream_without_end_an_ended_session_and_a_bad_session_id_fail() {
             recorded("call_json")(req)
         }
     });
-    let got = call("srv", &url, None, &echo(), &echo_body(), &no_stop());
+    let got = call("srv", &url, None, &echo(), &echo_body(), &go, &no_stop());
     assert_eq!(got.map_err(|e| e.why), Err(Why::Expired));
     assert_eq!(log.lock().unwrap().len(), 4, "the call is not sent again");
 

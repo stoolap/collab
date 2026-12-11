@@ -404,6 +404,28 @@ fn doc_start(path: &Path) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
+/// The instructions and tools of `session`, as kept, else `fresh` ones,
+/// kept now; and whether its first turn offers the MCP tools. A session
+/// with no items has sent no request yet: it is offered them, though a
+/// start before kept its tools, as no offer may have followed.
+fn prompt(
+    store: &Session,
+    session: &str,
+    items: &[Box<RawValue>],
+    fresh: impl FnOnce() -> (String, Box<RawValue>),
+) -> io::Result<(String, Box<RawValue>, bool)> {
+    let (instructions, specs) = match store.prompt_of(session).map_err(io::Error::other)? {
+        Some((kept, tools)) => (kept, kept_tools(tools)),
+        // a new session, or one from before they were kept
+        None => {
+            let (fresh, specs) = fresh();
+            store.prompt_set(session, &fresh, Some(specs.get())).map_err(io::Error::other)?;
+            (fresh, specs)
+        }
+    };
+    Ok((instructions, specs, items.is_empty()))
+}
+
 /// Starts member `l` on a thread of its own; its events come on `tx` as
 /// `ix`'s. It goes on with the conversation kept for its session, or a
 /// codex thread's from its rollout; else it begins a new one.
@@ -420,16 +442,10 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         (Some(s), Some(at)) => fork(&store, s, at, new_session)?,
         _ => resume(&store, &home, l.session, new_session)?,
     };
-    let (instructions, specs, mcp_due) = match store.prompt_of(&session).map_err(io::Error::other)? {
-        Some((kept, tools)) => (kept, kept_tools(tools), false),
-        // a new session, or one from before they were kept
-        None => {
-            let web = super::turn::web_offer(&store, login.as_ref().ok().and_then(|l| l.sign_in()).as_deref(), &session);
-            let (fresh, specs) = (instructions(l.name, l.place, l.dir, &l.paths.root, web), self::tools(true, web));
-            store.prompt_set(&session, &fresh, Some(specs.get())).map_err(io::Error::other)?;
-            (fresh, specs, items.is_empty())
-        }
-    };
+    let (instructions, specs, mcp_due) = prompt(&store, &session, &items, || {
+        let web = super::turn::web_offer(&store, login.as_ref().ok().and_then(|l| l.sign_in()).as_deref(), &session);
+        (instructions(l.name, l.place, l.dir, &l.paths.root, web), self::tools(true, web))
+    })?;
     let (cmds, rx) = mpsc::channel();
     let (answers, answered) = mpsc::channel();
     let (stop, hint) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
@@ -849,9 +865,10 @@ fn offer_mcp(own: &mut Own, items: &[Box<RawValue>], stop: &AtomicBool, emit: &m
     for note in &offer.notes {
         emit(AgentEvent::Text(format!("[collab] {note}\n")));
     }
-    if !offer.tools.is_empty() {
-        let mcp: Vec<Value> = offer.tools.iter().map(|(full, tool)| super::turn::mcp_spec(full, tool)).collect();
-        let specs = tools_with(true, super::turn::has_web(&own.specs), &mcp);
+    let mcp: Vec<Value> = offer.tools.iter().map(|(full, tool)| super::turn::mcp_spec(full, tool)).collect();
+    let specs = tools_with(true, super::turn::has_web(&own.specs), &mcp);
+    // a start before this one may have kept an offer: this one replaces it
+    if specs.get() != own.specs.get() {
         if let Err(e) = own.store.prompt_set(&own.session, &own.instructions, Some(specs.get())) {
             emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: format!("collab cannot keep the MCP tools: {e}") });
             return false;

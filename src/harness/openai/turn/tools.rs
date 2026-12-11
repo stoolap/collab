@@ -228,7 +228,7 @@ fn shown(name: &str, args: &Value, dir: &Path) -> (String, Value) {
         "apply_patch" => patch::shown(args["patch"].as_str().unwrap_or_default(), dir),
         // Claude Code reads an image with Read
         "view_image" => ("Read".into(), serde_json::json!({ "file_path": args["path"] })),
-        // the card shows the arguments pinned, as they are
+        // an MCP tool shows as the model calls it, its arguments as they are
         name if name.starts_with("mcp__") => (name.to_owned(), args.clone()),
         "move_lines" => crate::harness::mcp(
             "collab",
@@ -348,7 +348,16 @@ impl Member<'_> {
             Ok(pinned) => pinned,
             Err(why) => return refused(&format!("{why}.")),
         };
-        if let Some(why) = self.ask(p, args, emit) {
+        let (server, address, name) = pinned.target();
+        let card = AgentEvent::McpAsk {
+            request_id: p.id.clone(),
+            tool: p.name.to_string(),
+            input: args.clone(),
+            server: server.to_owned(),
+            address: address.to_owned(),
+            name: name.to_owned(),
+        };
+        if let Some(why) = self.card(p, card, emit) {
             return refused(&why);
         }
         let token = match crate::mcp_tools::check(dir, &pinned) {
@@ -362,8 +371,9 @@ impl Member<'_> {
             return error(format!("{} not run: collab cannot keep the call: {e}", p.name));
         }
         let head = crate::mcp_tools::OUTPUT_HEAD;
-        let out = match crate::mcp_tools::send(&pinned, token.as_deref(), self.stop) {
+        let out = match crate::mcp_tools::send(dir, &pinned, token.as_deref(), self.stop) {
             Ok(r) => Output { text: format!("{head}{}", r.text), is_error: r.is_error },
+            Err(crate::mcp::Error { why: crate::mcp::Why::Refused(why), .. }) => error(format!("{} not run: {why}.", p.name)),
             // the message is the server's text
             Err(e @ crate::mcp::Error { why: crate::mcp::Why::Rpc { .. }, .. }) => error(format!("{head}{} failed: {e}", p.name)),
             Err(e) => error(format!("{} failed: {e}", p.name)),
@@ -381,7 +391,13 @@ impl Member<'_> {
             "apply_patch" => patch::asked(args["patch"].as_str().unwrap_or_default(), self.dir),
             _ => shown(&p.name, args, self.dir),
         };
-        emit(AgentEvent::Ask { request_id: p.id.clone(), tool, input, suggestions: Value::Null });
+        self.card(p, AgentEvent::Ask { request_id: p.id.clone(), tool, input, suggestions: Value::Null }, emit)
+    }
+
+    /// Shows `card`, the person's card for `p`, and waits for the answer;
+    /// why not if refused or stopped.
+    fn card(&self, p: &Pending, card: AgentEvent, emit: &mut dyn FnMut(AgentEvent)) -> Option<String> {
+        emit(card);
         loop {
             if self.stop.load(Ordering::Relaxed) {
                 emit(AgentEvent::AskWithdrawn { request_id: p.id.clone() });
