@@ -9222,6 +9222,9 @@ fn a_renamed_member_keeps_its_task_and_conversation_under_its_new_name() {
     assert_eq!(app.paths.pending_rename().unwrap(), None);
     assert_eq!(finish_rename(&app.paths, &app.hub).unwrap(), None);
     assert_eq!(app.paths.roles(), [("ann".into(), "reviewer".into())]);
+    log.clear();
+    app.hub.read(|s| s.query("SELECT old, new FROM renames ORDER BY id", 4000, &mut log)).unwrap();
+    assert_eq!(log, "old | new\nalice | ann");
     // the members not kept, nor kept back as they were: the record stays
     // and the next start finishes the rename
     std::fs::remove_file(dir.path().join(".collab/members")).unwrap();
@@ -9233,6 +9236,9 @@ fn a_renamed_member_keeps_its_task_and_conversation_under_its_new_name() {
     assert_eq!(finish_rename(&app.paths, &app.hub).unwrap(), Some(("ann".into(), "bea".into())));
     assert_eq!(app.hub.read(|s| s.saved_session("bea")).unwrap(), Some(("s-1".into(), None)));
     assert_eq!(app.paths.pending_rename().unwrap(), None);
+    log.clear();
+    app.hub.read(|s| s.query("SELECT old, new FROM renames ORDER BY id", 4000, &mut log)).unwrap();
+    assert_eq!(log, "old | new\nalice | ann\nann | bea");
 }
 
 #[test]
@@ -9324,6 +9330,9 @@ fn a_rename_collab_stopped_in_is_finished_at_the_next_start() {
     assert_eq!(app.hub.read(|s| s.saved_session("bea")).unwrap(), Some(("s-1".into(), None)));
     assert_eq!(paths.last_members().as_deref(), Some("bea,bob"));
     assert_eq!(paths.picks("bea"), (Some("opus".into()), Some("high".into())));
+    let mut log = String::new();
+    app.hub.read(|s| s.query("SELECT old, new FROM renames ORDER BY id", 4000, &mut log)).unwrap();
+    assert_eq!(log, "old | new\nalice | ann\nann | bea");
 }
 
 #[test]

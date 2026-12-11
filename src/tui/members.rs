@@ -397,7 +397,12 @@ impl App {
         }
         // a collab stopped from here on finishes it at its next start: onto
         // nothing of another's
-        if let Err(e) = agents::rename_free(&self.paths, new).and_then(|()| self.paths.begin_rename(old, new).map_err(|e| e.to_string())) {
+        if let Err(e) = agents::rename_free(&self.paths, new)
+            // Register members that never ran. On restart the old row
+            // tells finish_rename that the database move has not run yet.
+            .and_then(|()| self.hub.write(|s| s.join(old)).map(drop).map_err(|e| e.to_string()))
+            .and_then(|()| self.paths.begin_rename(old, new).map_err(|e| e.to_string()))
+        {
             return self.error(format!("could not rename @{old}: {e}"));
         }
         // undone whole, the record goes; else the next start finishes it
@@ -451,7 +456,7 @@ impl App {
             let members: Vec<String> = self.agents.iter().filter(|a| !a.removed).map(|a| a.name.clone()).collect();
             let back = self
                 .hub
-                .rename_member(new, old)
+                .undo_rename_member(old, new)
                 .map_err(|e| e.to_string())
                 .and_then(|()| agents::finish_tree(&self.paths, new, old))
                 .and_then(|()| self.paths.move_planning(new, old).map_err(|e| e.to_string()))

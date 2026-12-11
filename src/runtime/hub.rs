@@ -1052,6 +1052,15 @@ impl Hub {
     /// Member `old` is `new` from now on: its rows in the database and
     /// what collab keeps of it here (/rename @old new).
     pub fn rename_member(&self, old: &str, new: &str) -> stoolap::Result<()> {
+        self.move_member_name(old, new, false)
+    }
+
+    /// Undo a rename that could not save the member files.
+    pub(crate) fn undo_rename_member(&self, old: &str, new: &str) -> stoolap::Result<()> {
+        self.move_member_name(new, old, true)
+    }
+
+    fn move_member_name(&self, old: &str, new: &str, undo: bool) -> stoolap::Result<()> {
         let mut st = self.lock();
         if st.agents.iter().any(|s| s.name == new) {
             return Err(stoolap::Error::internal(format!("@{new} is a member here")));
@@ -1060,7 +1069,7 @@ impl Hub {
         if let Some(why) = st.session.rename_held(old, &checking)? {
             return Err(stoolap::Error::internal(why));
         }
-        st.session.rename_member(old, new)?;
+        st.session.rename_member(old, new, undo)?;
         st.board_ok = false;
         let to = |n: &mut String| {
             if n == old {

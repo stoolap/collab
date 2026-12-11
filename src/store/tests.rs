@@ -24,7 +24,7 @@ fn a_rename_rolls_back_if_its_log_cannot_be_written() {
     let s = Session::new(db.clone()).unwrap();
     s.save_session("ann", "session", None).unwrap();
     db.execute("DROP TABLE renames", ()).unwrap();
-    assert!(s.rename_member("ann", "bob").is_err());
+    assert!(s.rename_member("ann", "bob", false).is_err());
     assert_eq!(s.saved_session("ann").unwrap(), Some(("session".into(), None)));
     assert_eq!(s.saved_session("bob").unwrap(), None);
 }

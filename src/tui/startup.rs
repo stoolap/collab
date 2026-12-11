@@ -29,7 +29,7 @@ pub(super) fn finish_rename(paths: &Paths, hub: &Hub) -> io::Result<Option<(Stri
     };
     // its rows under the new name already when the old has none
     agents::finish_tree(paths, &old, &new)
-        .and_then(|()| hub.write(|s| if s.known(&old)? { s.rename_member(&old, &new) } else { Ok(()) }).map_err(|e| e.to_string()))
+        .and_then(|()| hub.write(|s| if s.known(&old)? { s.rename_member(&old, &new, false) } else { Ok(()) }).map_err(|e| e.to_string()))
         .and_then(|()| paths.rename_kept(&old, &new).map_err(|e| e.to_string()))
         .map_err(|e| io::Error::other(format!("finishing the rename of @{old} to @{new}, which collab stopped in: {e}")))?;
     paths.end_rename();
