@@ -225,6 +225,24 @@ impl App {
                 self.replayed(p);
             }
         }
+        // A kept stream restores the plan and notice without replaying the
+        // notice. Load the verdict state once, not while drawing a card.
+        if let Err(e) = self.hub.write(|s| {
+            for entry in self.entries.iter_mut().filter(|e| is_plan(e)) {
+                if let Some((_, step, _)) = s.plan(entry.post)?
+                    && step != "plan.review"
+                {
+                    let waiting = step == crate::runtime::server::PLAN_WAITS;
+                    self.review.formal_plans.insert(entry.post, waiting);
+                    if waiting {
+                        entry.kind = Kind::Post { to_me: true };
+                    }
+                }
+            }
+            Ok::<_, stoolap::Error>(())
+        }) {
+            crate::log!("collab: could not restore the plans: {e}");
+        }
         let ix = self.entry(SYSTEM, None, Kind::Info, "collab started again".into(), String::new());
         self.entries[ix].topic = "restarted".into();
         true

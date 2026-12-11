@@ -2959,7 +2959,7 @@ fn review_answers_a_plan_waiting_for_the_person_and_its_notice_opens_it() {
     // the notice opens the plan, as its own card does
     let plan = app.entry("alice", None, Kind::Post { to_me: false }, "[plan] 1. split the parser".into(), "1. split the parser".into());
     app.entries[plan].post = id;
-    app.review.waiting_plans.insert(id);
+    app.review.formal_plans.insert(id, true);
     let text = format!("[review] @semih re://{id} alice's plan #{id} waits for your approval: Approve on it, Review to note its rows");
     let notice = app.entry("alice", None, Kind::Post { to_me: true }, text.clone(), text);
     assert_eq!(app.approval_plan(&app.entries[notice]), Some(plan));

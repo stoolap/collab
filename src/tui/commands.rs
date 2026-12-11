@@ -299,14 +299,26 @@ impl App {
                     }
                     None => text,
                 };
-                // written under a post read in My messages: a reply to it,
-                // which says what it answers
-                let reply = self.replying().map(|e| hub::reply(&e.who, e.post, &e.detail, &human, body));
+                // An explicit plan verdict already names its target. Other
+                // replies in My messages quote the post they answer.
+                let reply = self.approve_written_plan(body).or_else(|| self.replying().map(|e| hub::reply(&e.who, e.post, &e.detail, &human, body)));
                 if let Err(e) = self.hub.post(&human, "say", reply.as_deref().unwrap_or(body)) {
                     self.error(format!("database error: {e}"));
                 }
             }
         }
+    }
+
+    fn approve_written_plan(&mut self, text: &str) -> Option<String> {
+        let (author, reply) = text.strip_prefix('@')?.split_once(' ')?;
+        let (id, verdict) = reply.trim_start().strip_prefix("re://")?.split_once(char::is_whitespace)?;
+        let verdict = verdict.trim();
+        if !matches!(verdict, "approved" | "approved.") && !verdict.strip_prefix("approved:").is_some_and(|note| !note.trim().is_empty()) {
+            return None;
+        }
+        let id = id.parse().ok()?;
+        let (owner, step, _) = self.hub.write(|s| s.plan(id)).ok().flatten()?;
+        (owner == author && step == crate::runtime::server::PLAN_WAITS).then(|| self.plan_answer(id, true, text.to_owned()))
     }
 
     /// Adds a member while the group runs, on its own model if given (an

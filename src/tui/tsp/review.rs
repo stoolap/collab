@@ -35,8 +35,8 @@ pub(in crate::tui) struct State {
     pub(in crate::tui) branch_all: bool,
     /// The 15 s git read runs on its thread: the next waits for it.
     pub(in crate::tui) reading_git: bool,
-    /// The plans collab's plan.user notice said wait for the person.
-    pub(in crate::tui) waiting_plans: HashSet<i64>,
+    /// Plans from plan mode, and whether each waits for the person.
+    pub(in crate::tui) formal_plans: HashMap<i64, bool>,
 }
 
 /// The tasks in review, each with what its commit (the one done, else the
@@ -200,7 +200,8 @@ impl App {
                 .on_action("deny", Msg::PlanBack(p));
             return ui::col().key("plan").child(ask).child(row.child(review)).into();
         }
-        let answered = self.entries.iter().any(|x| x.kind == Kind::Mine && answers(&x.detail) == Some(self.entries[p].post));
+        let post = self.entries[p].post;
+        let answered = self.review.formal_plans.contains_key(&post) || self.entries.iter().any(|x| x.kind == Kind::Mine && answers(&x.detail) == Some(post));
         let row = if answered {
             row
         } else {
@@ -217,22 +218,13 @@ impl App {
         let mut named = false;
         // as the hub addresses: a name in a quote or code is an example
         crate::runtime::hub::for_each_addressed(&e.text, |m| named |= m == self.opts.human);
-        self.review.waiting_plans.contains(&e.post) || named || self.answers_mine(&e.text)
+        self.plan_waiting(p) || (self.review.formal_plans.contains_key(&e.post) && e.kind == Kind::Post { to_me: true }) || named || self.answers_mine(&e.text)
     }
 
-    /// Plan entry `p` waits for the person: collab's plan.user notice said
-    /// so, not a mention of them, and they have not answered it yet.
+    /// Plan entry `p` waits for the person's verdict, not a chat reply.
     pub(in crate::tui) fn plan_waiting(&self, p: usize) -> bool {
         let e = &self.entries[p];
-        self.review.waiting_plans.contains(&e.post)
-            && e.post > 0
-            && e.text.starts_with("[plan] ")
-            && !self.entries.iter().any(|x| x.kind == Kind::Mine && answers(&x.detail) == Some(e.post))
-    }
-
-    /// collab's plan.user notice said plan post `n` waits for the person.
-    pub(in crate::tui) fn plan_waits_for_person(&mut self, n: i64) {
-        self.review.waiting_plans.insert(n);
+        e.post > 0 && e.text.starts_with("[plan] ") && self.review.formal_plans.get(&e.post) == Some(&true)
     }
 
     /// The 15 s git read brought what it read: the next one may start.

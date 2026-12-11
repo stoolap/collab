@@ -2969,7 +2969,7 @@ fn only_a_plan_for_the_person_has_approve_and_review() {
         (plan("fable", "@opus fix 921 first", 4), plan("fable", "@semih two kinds", 5), plan("fable", "re://3 two parts", 6), plan("bob", "1. the lexer", 7));
     // the person's name as an example in code names no one
     let example = plan("fable", "@opus use `@semih` in the test", 8);
-    app.review.waiting_plans.insert(7);
+    app.review.formal_plans.insert(7, true);
     let card = |app: &App, i| app.node(i, false, false).to_json().to_string();
     app.tern = true;
     for i in [team, example] {
@@ -3030,7 +3030,7 @@ fn a_plan_waiting_for_the_person_is_tern_s_approval_card_and_status() {
     assert!(!ask(&app).contains(r#""status":"ask""#) && !app.plan_waiting(plan));
     // collab's plan.user notice: tern's ask card on it, Approve and
     // Send back, Review beside it
-    app.review.waiting_plans.insert(7);
+    app.review.formal_plans.insert(7, true);
     let c = ask(&app);
     assert!(c.contains(r#""status":"ask""#) && c.contains(r#""allow":"Approve""#) && c.contains(r#""deny":"Send back""#), "{c}");
     assert!(c.contains(r#""text":"Review""#), "{c}");
@@ -3043,12 +3043,129 @@ fn a_plan_waiting_for_the_person_is_tern_s_approval_card_and_status() {
     let (mut out, mut msg) = (String::new(), crate::tui::startup::StatusMsg::default());
     app.program_status(&mut out, &mut msg);
     assert!(out.starts_with("\x1b]7501;state=blocked:kind=permission:") && msg.text == "@bob's plan #7 waits for your approval", "{out:?} {}", msg.text);
-    // answered, it is a plan again, and only the message is left
-    let mine = app.entry("semih", None, Kind::Mine, "@bob re://7 approved.".into(), "@bob re://7 approved.".into());
-    app.entries[mine].post = 9;
+    // After the verdict, only the message is left.
+    app.review.formal_plans.insert(7, false);
     assert!(!ask(&app).contains(r#""status":"ask""#));
     app.program_status(&mut out, &mut msg);
     assert!(out.starts_with("\x1b]7501;state=blocked:kind=question:") && msg.text == "@bob: 1. the lexer", "{out:?} {}", msg.text);
+}
+
+fn reviewed_plan() -> (App, i64) {
+    let mut app = App::offline(&["alice", "bob"]);
+    app.tern = true;
+    app.quiet = true;
+    let about = crate::store::About { step: Some("plan.review".into()), whom: Some("bob".into()), ..Default::default() };
+    let id = app.hub.post_about("alice", "plan", "1. Test the lexer.\n2. Split the parser.", &about).unwrap();
+    assert!(crate::runtime::server::review_plan(&app.hub, "bob", id, true, "The tests cover both paths.", &[], &[], &mut String::new()).unwrap());
+    draw_plan_posts(&mut app, 2);
+    (app, id)
+}
+
+fn draw_plan_posts(app: &mut App, count: i64) {
+    let mut recent = Vec::new();
+    app.hub.write(|s| s.recent(count, &mut recent)).unwrap();
+    for p in recent {
+        app.posted(crate::runtime::hub::Posted { id: p.id, author: p.author, kind: p.kind, body: p.body, mentions: Vec::new(), about: p.about });
+    }
+}
+
+fn plan_inbox_view(app: &mut App, id: i64) -> String {
+    let i = app.inbox().into_iter().find(|r| app.entries[r.0].post == id).expect("plan in My messages").0;
+    app.panel = Some((Panel::Inbox, 0));
+    app.read(Some(i));
+    app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string()
+}
+
+#[test]
+fn a_reviewed_plan_still_offers_approval_after_restart_without_a_reply() {
+    let (mut app, id) = reviewed_plan();
+    let before = plan_inbox_view(&mut app, id);
+    assert!(before.contains(r#""allow":"Approve""#), "before restart: {before}");
+
+    app.keep().unwrap();
+    let mut resumed = App::offline(&["alice", "bob"]);
+    resumed.tern = true;
+    std::mem::swap(&mut resumed.paths, &mut app.paths);
+    resumed.hub = app.hub.clone();
+    assert!(resumed.replay());
+    let after = plan_inbox_view(&mut resumed, id);
+    assert!(after.contains(r#""allow":"Approve""#), "after restart: {after}");
+    assert_terminal_plan_review(&mut resumed, id);
+}
+
+fn assert_terminal_plan_review(app: &mut App, id: i64) {
+    let i = app.entries.iter().position(|e| e.post == id).unwrap();
+    assert!(app.plan_waiting(i));
+    app.tern = false;
+    app.read(None);
+    app.open_plan(i);
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 42)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let text = crate::tui::buffer_text(term.backend().buffer(), false);
+    assert!(text.contains("a approve") && text.contains("b send back"), "{text}");
+}
+
+#[test]
+fn a_chat_reply_does_not_answer_the_plan() {
+    let (mut app, id) = reviewed_plan();
+    plan_inbox_view(&mut app, id);
+    app.submit("Başla kankam");
+    draw_plan_posts(&mut app, 1);
+    let view = plan_inbox_view(&mut app, id);
+    assert!(view.contains("Başla kankam") && view.contains(r#""allow":"Approve""#), "{view}");
+    assert_terminal_plan_review(&mut app, id);
+}
+
+#[test]
+fn only_the_persons_explicit_approval_of_the_right_waiting_plan_is_a_verdict() {
+    for verdict in ["approved", "approved.", "approved: go ahead"] {
+        let (mut app, id) = reviewed_plan();
+        app.agents[0].planning = true;
+        let marker = crate::platform::paths::planning_file(&app.paths.data, "alice");
+        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        std::fs::write(&marker, "").unwrap();
+        let ordinary = app.hub.post("alice", "say", "What do you think?").unwrap();
+        let about = crate::store::About { step: Some("plan.review".into()), ..Default::default() };
+        let not_waiting = app.hub.post_about("alice", "plan", "Work in review", &about).unwrap();
+        let written = format!("@alice re://{id} {verdict}");
+        let index = app.entries.iter().position(|e| e.post == id).unwrap();
+        for text in [
+            format!("@bob re://{id} {verdict}"),
+            format!("@alice re://{ordinary} {verdict}"),
+            format!("@alice re://{not_waiting} {verdict}"),
+            format!("> {written}"),
+            format!("@alice re://{id} approved?"),
+        ] {
+            app.submit(&text);
+            assert!(app.plan_waiting(index) && app.agents[0].planning && marker.exists(), "{text}");
+        }
+        app.hub.post("bob", "say", &written).unwrap();
+        draw_plan_posts(&mut app, 1);
+        assert!(app.plan_waiting(index) && app.agents[0].planning && marker.exists());
+        assert_eq!(app.hub.write(|s| s.plan(id)).unwrap().unwrap().1, "plan.user");
+        assert_eq!(app.hub.write(|s| s.plan(not_waiting)).unwrap().unwrap().1, "plan.review");
+        // In a reply box this explicit target also works, without a quote
+        // around the verdict or a second on-screen approval action.
+        plan_inbox_view(&mut app, id);
+        if verdict == "approved" {
+            app.tern = false;
+            app.input.set(written.clone());
+            app.key(KeyEvent::from(KeyCode::Enter));
+            app.tern = true;
+        } else {
+            app.on_msg(Msg::Send(written.clone()));
+        }
+        assert!(!app.plan_waiting(index) && !app.agents[0].planning && !marker.exists());
+        assert_eq!(app.hub.write(|s| s.plan(id)).unwrap().unwrap().1, "plan.approved");
+        assert!(!plan_inbox_view(&mut app, id).contains(r#""allow":"Approve""#));
+        let mut recent = Vec::new();
+        app.hub.write(|s| s.recent(1, &mut recent)).unwrap();
+        assert_eq!(recent[0].body, format!("{written}\n\ncollab took you out of plan mode: go on with it."));
+        app.submit(&written);
+        recent.clear();
+        app.hub.write(|s| s.recent(1, &mut recent)).unwrap();
+        assert!(!recent[0].body.contains("took you out of plan mode"));
+    }
 }
 
 #[test]

@@ -58,8 +58,8 @@ impl App {
         let n: i64 = body.split_once("plan #")?.1.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?;
         let ix = self.entries.iter().rposition(|e| e.post == n && is_plan(e))?;
         self.entries[ix].kind = Kind::Post { to_me: true };
-        self.plan_waits_for_person(n);
-        Some(ix)
+        // A verdict can arrive before its earlier notice is drawn.
+        self.review.formal_plans.entry(n).or_insert(true).then_some(ix)
     }
 
     /// Settles the notice an earlier one of the same task or branch waited
@@ -978,6 +978,7 @@ impl App {
             self.error(format!("could not settle plan #{post}: {e}"));
             return None;
         }
+        self.review.formal_plans.insert(post, false);
         if ok
             && let Some(a) = self.agents.iter_mut().find(|a| a.name == author)
             && let Err(e) = a.leave_plan(&self.opts)
