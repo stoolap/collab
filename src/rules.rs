@@ -269,6 +269,9 @@ fn ran(args: &[&str], depth: u32) -> Option<String> {
         "gh" if rest.windows(2).any(|w| w == ["pr", "merge"]) && rest.contains(&"--admin") => {
             return Some("Never merge past a pull request's checks and review with --admin: ask the person.".into());
         }
+        "collab" if matches!(rest, ["mcp-server", "add" | "remove", ..]) => {
+            return Some(mcp_settings_message());
+        }
         _ => false,
     };
     in_place.then(|| {
@@ -554,6 +557,20 @@ fn under(at: &Path, base: &Path) -> bool {
     }
 }
 
+fn mcp_settings_message() -> String {
+    "Only the person can change MCP servers. Ask them to use collab mcp-server in their terminal.".into()
+}
+
+fn mcp_settings_path(at: &Path) -> bool {
+    // Ordinary tool paths never need to look up the person's settings directory.
+    at.components().any(|part| part.as_os_str().eq_ignore_ascii_case("mcp"))
+        && crate::mcp_config::directory().is_ok_and(|dir| under(at, &dir) || real(&dir, 0).is_some_and(|dir| under(at, &dir)))
+}
+
+fn mcp_settings_write(at: &Path) -> bool {
+    mcp_settings_path(&lexical(at)) || real(at, 0).is_some_and(|p| mcp_settings_path(&p))
+}
+
 /// Whether path `at`, as given (../ and all), is collab's or another
 /// member's: in the data `data`, past the member's own tree `own`; as
 /// written, or as the file system has it, so a symlink in its own tree to
@@ -564,11 +581,11 @@ fn under(at: &Path, base: &Path) -> bool {
 fn shut(data: &Path, own: Option<&Path>, at: &Path) -> bool {
     let shut_in = |at: &Path, data: &Path, own: Option<&Path>| under(at, data) && !own.is_some_and(|o| under(at, o));
     let written = lexical(at);
-    if shut_in(&written, data, own) {
+    if shut_in(&written, data, own) || mcp_settings_path(&written) {
         return true;
     }
     match real(at, 0) {
-        Some(r) => shut_in(&r, &real(data, 0).unwrap_or_else(|| data.to_path_buf()), own.and_then(|o| real(o, 0)).as_deref()),
+        Some(r) => shut_in(&r, &real(data, 0).unwrap_or_else(|| data.to_path_buf()), own.and_then(|o| real(o, 0)).as_deref()) || mcp_settings_path(&r),
         None => under(&written, data),
     }
 }
@@ -651,7 +668,15 @@ fn expand(t: &str, vars: &[(String, String)], home: Option<&Path>) -> Option<Str
             None => v.split_at(v.find(|c: char| !c.is_ascii_alphanumeric() && c != '_').unwrap_or(v.len())),
         };
         let homes = |var: &str| var == "HOME" || cfg!(windows) && var == "USERPROFILE";
-        let value = vars.iter().rev().find(|(n, _)| n == var).map(|(_, v)| v.clone()).or_else(|| if homes(var) { home() } else { None })?;
+        let value = vars.iter().rev().find(|(n, _)| n == var).map(|(_, v)| v.clone()).or_else(|| {
+            if homes(var) {
+                home()
+            } else if var == "COLLAB_HOME" {
+                std::env::var(var).ok()
+            } else {
+                None
+            }
+        })?;
         value + rest
     } else {
         t.to_owned()
@@ -714,9 +739,14 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
         for (i, w) in cmd.iter().enumerate() {
             if let (Word::Op(op), Some(Word::Text(t, _))) = (w, cmd.get(i + 1))
                 && matches!(op.as_str(), ">" | ">>" | ">|" | "&>" | "&>>")
-                && let Some(a) = at(&here, t, &vars).filter(|a| ours(a))
+                && let Some(a) = at(&here, t, &vars)
             {
-                return Some(refused(t, &a));
+                if mcp_settings_write(&a) {
+                    return Some(mcp_settings_message());
+                }
+                if ours(&a) {
+                    return Some(refused(t, &a));
+                }
             }
         }
         let args = texts(cmd);
@@ -739,16 +769,28 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
             // a cd with no directory goes home; cd - goes where this cannot tell
             "cd" => here = rest.first().map_or(home.map(Path::to_path_buf), |t| if t.starts_with('-') { None } else { at(&here, t, &vars) }),
             "tee" => {
-                if let Some((t, a)) = rest.iter().filter(|t| !t.starts_with('-')).find_map(|t| Some((t, at(&here, t, &vars).filter(|a| ours(a))?))) {
-                    return Some(refused(t, &a));
+                for t in rest.iter().filter(|t| !t.starts_with('-')) {
+                    if let Some(a) = at(&here, t, &vars) {
+                        if mcp_settings_write(&a) {
+                            return Some(mcp_settings_message());
+                        }
+                        if ours(&a) {
+                            return Some(refused(t, &a));
+                        }
+                    }
                 }
             }
             // PowerShell's own writers (Set-Content, Out-File), as tee is
             _ if ps_writer(name) => {
                 if let Some(t) = ps_written(rest)
-                    && let Some(a) = at(&here, t, &vars).filter(|a| ours(a))
+                    && let Some(a) = at(&here, t, &vars)
                 {
-                    return Some(refused(t, &a));
+                    if mcp_settings_write(&a) {
+                        return Some(mcp_settings_message());
+                    }
+                    if ours(&a) {
+                        return Some(refused(t, &a));
+                    }
                 }
             }
             // a copy reads its sources: only where it writes counts

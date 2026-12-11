@@ -56,6 +56,32 @@ fn help_lists_the_commands_and_shows_each() {
     assert_eq!(collab(&["up", "--help"]).1, up);
     assert!(collab(&["screen", "-h"]).1.starts_with("usage: collab screen"));
     assert!(collab(&["help", "doctor"]).1.starts_with("usage: collab doctor [DIR]"));
+    assert!(collab(&["help", "mcp-server"]).1.starts_with("usage: collab mcp-server add NAME URL"));
+}
+
+#[test]
+fn mcp_server_ignores_repository_settings_and_refuses_unattended_mutations() {
+    let home = tempfile::tempdir().unwrap();
+    let repo = tempfile::tempdir().unwrap();
+    collab::mcp_config::save(&repo.path().join("mcp"), "fixture", "https://example.invalid/mcp", None, &[]).unwrap();
+    let run = |args: &[&str], member: bool| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_collab"));
+        cmd.current_dir(repo.path()).env("COLLAB_HOME", home.path()).env_remove("COLLAB_MEMBER").args(args);
+        if member {
+            cmd.env("COLLAB_MEMBER", "fixture");
+        }
+        cmd.output().unwrap()
+    };
+    let list = run(&["mcp-server", "list"], false);
+    assert!(list.status.success() && list.stdout.is_empty() && list.stderr.is_empty());
+    for args in [&["mcp-server", "add", "fixture", "https://example.invalid/mcp"][..], &["mcp-server", "remove", "fixture"][..]] {
+        for (member, want) in [(false, "interactive terminal"), (true, "Only the person")] {
+            let out = run(args, member);
+            assert_eq!(out.status.code(), Some(1));
+            assert!(String::from_utf8_lossy(&out.stderr).contains(want), "{out:?}");
+        }
+    }
+    assert!(!home.path().join("mcp").exists());
 }
 
 #[test]

@@ -15,7 +15,8 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use collab::cli::shim;
+use collab::cli::{mcp_server, shim};
+use collab::mcp_config;
 use collab::platform::paths::Paths;
 use collab::runtime::agents::Options;
 use collab::runtime::hub::valid_name;
@@ -23,11 +24,20 @@ use collab::runtime::server;
 use collab::tui;
 
 fn login_api_key() -> std::io::Result<()> {
+    if let Some(key) = hidden_input("OpenAI API key", "Enter the API key in an interactive terminal.")? {
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let note = collab::harness::openai::api_key::save_here(key, &stop).map_err(bad)?;
+        println!("{note}");
+    }
+    Ok(())
+}
+
+fn hidden_input(label: &str, not_terminal: &str) -> std::io::Result<Option<String>> {
     use crossterm::{event, terminal};
     use std::io::{self, IsTerminal, Write};
 
     if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
-        return Err(bad("Enter the API key in an interactive terminal.".into()));
+        return Err(bad(not_terminal.into()));
     }
     struct Restore;
     impl Drop for Restore {
@@ -42,7 +52,7 @@ fn login_api_key() -> std::io::Result<()> {
         let _restore = Restore;
         let mut out = io::stderr();
         crossterm::execute!(out, event::EnableBracketedPaste)?;
-        write!(out, "OpenAI API key (input is hidden): ")?;
+        write!(out, "{label} (input is hidden): ")?;
         out.flush()?;
         let mut key = String::new();
         loop {
@@ -63,17 +73,12 @@ fn login_api_key() -> std::io::Result<()> {
                 _ => {}
             }
             if key.len() > 16 * 1024 {
-                return Err(bad("The OpenAI API key is too long.".into()));
+                return Err(bad(format!("The {label} is too long.")));
             }
         }
     };
     eprintln!();
-    if let Some(key) = key {
-        let stop = std::sync::atomic::AtomicBool::new(false);
-        let note = collab::harness::openai::api_key::save_here(key, &stop).map_err(bad)?;
-        println!("{note}");
-    }
-    Ok(())
+    Ok(key)
 }
 
 #[global_allocator]
@@ -228,6 +233,20 @@ example:
     ),
     (
         "Tools",
+        "mcp-server",
+        "manage remote MCP servers for new local OpenAI sessions",
+        "\
+usage: collab mcp-server add NAME URL
+       collab mcp-server list
+       collab mcp-server remove NAME
+
+Add discovers tools at URL and asks before saving. Enter a bearer token at
+the hidden prompt, or leave it blank for a server that needs no token. Use
+HTTPS, or plain HTTP with a loopback IP. The server and tools appear in new
+sessions. Removing a server takes effect immediately.",
+    ),
+    (
+        "Tools",
         "retention",
         "preview or remove old OpenAI data in a stopped group",
         "\
@@ -359,6 +378,7 @@ fn main() -> ExitCode {
         Some(c @ ("say" | "read" | "tasks")) => group(c, &args[1..]),
         Some("status") if args.len() <= 2 => status(&args[1..]),
         Some("mcp") => mcp(&args[1..]),
+        Some("mcp-server") => configure_mcp_server(&args[1..]),
         Some("screen") => screen(&args[1..]),
         Some("hook") if args.len() == 4 && args[3] == "--btw" => std::io::copy(&mut std::io::stdin(), &mut std::io::sink()).map(|_| {
             println!(
@@ -650,6 +670,51 @@ fn serve(dir: &str) -> std::io::Result<()> {
     server::merge_on_ready(hub, paths)?;
     let _ = accept.join();
     Ok(())
+}
+
+fn configure_mcp_server(args: &[String]) -> std::io::Result<()> {
+    use std::io::{self, IsTerminal};
+    use std::sync::atomic::AtomicBool;
+
+    let dir = mcp_config::directory()?;
+    let person = || mcp_server::require_person(io::stdin().is_terminal() && io::stderr().is_terminal(), std::env::var_os("COLLAB_MEMBER").is_some());
+    match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["list"] => mcp_server::list(&dir, io::stdout().lock()),
+        ["add", name, address] => {
+            person()?;
+            if !mcp_config::valid_name(name) {
+                return Err(bad("Use a valid MCP server name (a-z, 0-9, _, -; not collab).".into()));
+            }
+            mcp_config::endpoint(address).map_err(|reason| bad(format!("Invalid MCP address: {reason}.")))?;
+            let Some(token) = hidden_input("MCP token (leave blank if none)", "Add MCP servers in an interactive terminal.")? else {
+                return Ok(());
+            };
+            let stop = AtomicBool::new(false);
+            let added = mcp_server::add(
+                &dir,
+                name,
+                address,
+                (!token.is_empty()).then_some(token.as_str()),
+                io::stdin().lock(),
+                io::stderr().lock(),
+                |name, address, token| collab::mcp::discover(name, address, token, &stop).map_err(|error| bad(error.to_string())),
+            )?;
+            if added {
+                println!("Added {name}. Its tools are available in new sessions.");
+            }
+            Ok(())
+        }
+        ["remove", name] => {
+            person()?;
+            if mcp_config::remove(&dir, name)? {
+                println!("Removed {name}. Its tools can no longer be called.");
+            } else {
+                println!("No MCP server named {name} is configured.");
+            }
+            Ok(())
+        }
+        _ => Err(usage("mcp-server")),
+    }
 }
 
 fn mcp(args: &[String]) -> std::io::Result<()> {

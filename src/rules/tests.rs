@@ -943,6 +943,29 @@ fn an_openai_member_s_calls_are_held_to_the_same_rules() {
     assert!(hooked.contains("your Edit or Write tool:") && !hooked.contains("apply_patch"), "{hooked}");
 }
 
+#[test]
+fn mcp_settings_are_not_writable_from_a_member() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path();
+    let cwd = data.join("worktrees/bob");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let file = crate::mcp_config::directory().unwrap().join("test-mcp-rules.json");
+    let reason = |tool, input| refusal(data, Some("bob"), tool, &input, &cwd, false, false);
+    assert!(reason("Edit", json!({"file_path": file})).is_some());
+    assert!(reason("apply_patch", json!({"command": format!("*** Add File: {}\n+fixture", file.display())})).is_some());
+    for cmd in [
+        format!("printf fixture > '{}'", file.display()),
+        format!("tee '{}'", file.display()),
+        format!("rm '{}'", file.display()),
+        "collab mcp-server add test https://example.invalid".to_owned(),
+        "sh -c 'collab mcp-server remove test'".to_owned(),
+    ] {
+        assert!(reason("Bash", json!({"command": cmd})).is_some(), "{cmd}");
+    }
+    assert!(reason("Bash", json!({"command": "collab mcp-server list"})).is_none());
+    assert!(reason("Edit", json!({"file_path": "src/mcp/tool.rs"})).is_none());
+}
+
 /// The hook's cost per call, run alone: `cargo test --release --lib
 /// hook_cost -- --ignored --nocapture --test-threads 1`.
 #[test]
