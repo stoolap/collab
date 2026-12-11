@@ -373,6 +373,7 @@ fn api_start(provider: Provider, ids: Option<&[String]>) -> ControlFlow<Start, S
     let Some(ids) = ids else {
         return Continue(Step::Error(Retry::SignIn(provider), "The API key cannot list models. Try a key with model list access.".into()));
     };
+    // Use the same catalog order as /model, not the API response order.
     provider.api_models(Some(ids)).first().map_or_else(
         || Continue(Step::Error(Retry::SignIn(provider), "The API key listed no OpenAI models.".into())),
         |model| Break(Start::Model(provider.member_model(model.slug))),
@@ -832,8 +833,10 @@ mod tests {
         HOME.set(Some(home.path().to_owned()));
         assert!(matches!(Provider::Codex.access(), Access::Missing), "the user's own key never reaches a test");
         let provider = Provider::Codex;
-        std::fs::write(home.path().join("openai-api-key.json"), r#"{"key":"test-file-key","models":["fake-listed-model","gpt-5.4-mini"]}"#).unwrap();
-        assert!(matches!(provider.access().start(provider), Break(Start::Model(m)) if m == "openai/gpt-5.4-mini"));
+        std::fs::write(home.path().join("openai-api-key.json"), r#"{"key":"test-file-key","models":["gpt-6.2-sol","gpt-5.4-mini"]}"#).unwrap();
+        let picker = provider.api_catalog().unwrap();
+        assert_eq!(picker, ["gpt-5.4-mini", "gpt-6.2-sol"]);
+        assert!(matches!(provider.access().start(provider), Break(Start::Model(m)) if m == provider.member_model(&picker[0])));
         TEST_ENV.set(Some("test-env-key".to_owned()));
         assert!(matches!(provider.access().start(provider), Continue(Step::Error(Retry::SignIn(_), _))));
         assert!(matches!(api_start(provider, Some(&[])), Continue(Step::Error(Retry::SignIn(_), _))));

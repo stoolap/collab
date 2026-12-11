@@ -281,9 +281,9 @@ def shot(binary, out, front, choices_only):
             # fixture instead; do not submit it or send a turn on that route.
             api = root / "api"
             api.mkdir()
-            (api / "openai-api-key.json").write_text(json.dumps({"key": "fake-setup-key", "models": ["fixture-api"]}))
+            (api / "openai-api-key.json").write_text(json.dumps({"key": "fake-setup-key", "models": ["gpt-6.2-sol", "gpt-5.4-mini"]}))
             run("api", [*expect("Ready, API key"), "key o", *expect("alice"), "shot first"], "api")
-            group(api, "openai/fixture-api")
+            group(api, "openai/gpt-5.4-mini")
 
             before_slow = server.paths.count("/v1/models")
             server.models.append("slow")

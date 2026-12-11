@@ -272,7 +272,7 @@ mod tests {
         let url = format!("http://{}/v1", listener.local_addr().unwrap());
         let server = std::thread::spawn(move || {
             for (key, status, body) in [
-                ("fake-first", 200, r#"{"data":[{"id":"model"}]}"#),
+                ("fake-first", 200, r#"{"data":[{"id":"gpt-6.2-sol"},{"id":"gpt-5.4-mini"}]}"#),
                 ("fake-refused-private", 401, r#"{"error":"fake-refused"}"#),
                 ("fake-limited-private", 403, r#"{"error":"fake-limited"}"#),
             ] {
@@ -286,7 +286,7 @@ mod tests {
         let stop = AtomicBool::new(false);
         let save = |key: &str| check_and_save_at(home.path(), ApiKey::parse(key.into()).unwrap(), &url, &stop);
         assert_eq!(save("fake-first"), Ok(Checked::Listed));
-        assert_eq!(Saved::read(home.path()).unwrap().unwrap().models.unwrap(), ["model"]);
+        assert_eq!(Saved::read(home.path()).unwrap().unwrap().models.unwrap(), ["gpt-5.4-mini", "gpt-6.2-sol"]);
         assert_eq!(save("fake-refused-private"), Err("OpenAI did not accept the API key (HTTP 401).".into()));
         assert_eq!(Saved::read(home.path()).unwrap().unwrap().key.0, "fake-first");
         assert_eq!(save("fake-limited-private"), Ok(Checked::ListDenied));
