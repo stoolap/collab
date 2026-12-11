@@ -559,8 +559,8 @@ impl Session {
             )?,
             session_get: db.prepare("SELECT session, origin FROM sessions WHERE name = $1")?,
             session_set: db.prepare(
-                "INSERT INTO sessions (name, session, origin, cwd) VALUES ($1, $2, $3, $4) \
-                 ON CONFLICT (name) DO UPDATE SET session = $2, origin = $3, cwd = $4",
+                "INSERT INTO sessions (name, session, origin, cwd, cwd_session) VALUES ($1, $2, $3, $4, $5) \
+                 ON CONFLICT (name) DO UPDATE SET session = $2, origin = $3, cwd = $4, cwd_session = $5",
             )?,
             session_drop: db.prepare("DELETE FROM sessions WHERE name = $1")?,
             call_get: db.prepare("SELECT status, result, pgid, started, is_error FROM calls WHERE session = $1 AND call = $2")?,
@@ -940,12 +940,12 @@ impl Session {
     }
 
     pub(crate) fn save_session_at(&self, name: &str, session: &str, origin: Option<&str>, cwd: Option<&str>) -> Result<()> {
-        self.session_set.execute((name, session, origin, cwd))?;
+        self.session_set.execute((name, session, origin, cwd, cwd.map(|_| session)))?;
         Ok(())
     }
 
     pub(crate) fn session_cwd(&self, name: &str, session: &str) -> Result<Option<String>> {
-        let mut rows = self.db.query("SELECT cwd FROM sessions WHERE name = $1 AND session = $2", (name, session))?;
+        let mut rows = self.db.query("SELECT cwd FROM sessions WHERE name = $1 AND session = $2 AND cwd_session = $2", (name, session))?;
         if !rows.advance() {
             return rows.error().map_or(Ok(None), Err);
         }

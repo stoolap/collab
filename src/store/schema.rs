@@ -136,6 +136,8 @@ pub fn init_schema(db: &Database) -> Result<()> {
         "ALTER TABLE agents ADD COLUMN antigravity_output INTEGER",
         // the directory proved by Antigravity's startup hook; NULL cannot resume
         "ALTER TABLE sessions ADD COLUMN cwd TEXT",
+        // an older writer can change session without clearing cwd
+        "ALTER TABLE sessions ADD COLUMN cwd_session TEXT",
     ] {
         match db.execute(sql, ()) {
             Ok(_) | Err(stoolap::Error::DuplicateColumn) => {}

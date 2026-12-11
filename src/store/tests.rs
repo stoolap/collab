@@ -44,6 +44,20 @@ fn antigravity_session_directory_migrates_and_cannot_be_paired_with_the_wrong_id
     assert_eq!(store.session_cwd("ann", "proved").unwrap().as_deref(), Some("/repo/ann"));
     assert_eq!(store.session_cwd("bob", "proved").unwrap(), None);
     assert_eq!(store.session_cwd("ann", "original").unwrap(), None);
+    // 0.4.7 changes the session but leaves the newer proof columns alone.
+    db.execute(
+        "INSERT INTO sessions (name, session, origin) VALUES ($1, $2, $3) \
+         ON CONFLICT (name) DO UPDATE SET session = $2, origin = $3",
+        ("ann", "old_writer", Some("/repo/old")),
+    )
+    .unwrap();
+    assert_eq!(store.saved_session("ann").unwrap(), Some(("old_writer".into(), Some("/repo/old".into()))));
+    assert_eq!(store.session_cwd("ann", "old_writer").unwrap(), None);
+    assert_eq!(store.session_cwd("ann", "proved").unwrap(), None);
+    db.execute("UPDATE sessions SET cwd_session = NULL WHERE name = 'ann'", ()).unwrap();
+    assert_eq!(store.session_cwd("ann", "old_writer").unwrap(), None);
+    db.execute("UPDATE sessions SET cwd = NULL, cwd_session = 'old_writer' WHERE name = 'ann'", ()).unwrap();
+    assert_eq!(store.session_cwd("ann", "old_writer").unwrap(), None);
     store.save_session("ann", "other", None).unwrap();
     assert_eq!(store.session_cwd("ann", "other").unwrap(), None);
 }
