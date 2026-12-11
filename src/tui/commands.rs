@@ -507,6 +507,7 @@ impl App {
         };
         self.withdraw_asks(i);
         self.agents[i].remove();
+        self.forget_context_selection(i);
         self.sync_roster();
         // its dropped connection keeps what it held: this takes it
         let gone = self.agents[i].name.clone();

@@ -918,9 +918,9 @@ fn spend_thresholds_include_antigravity_context_history() {
     assert_eq!(
         all["series"],
         serde_json::json!([
-            {"label": "@alice", "values": [100.0, 30.0]},
-            {"label": "@olga", "values": [60.0, 120.0, 80.0]},
-            {"label": "@gemini", "values": [40.0, 20.0]}
+            {"label": "@alice", "token": "accent", "values": [100.0, 30.0]},
+            {"label": "@olga", "token": "syntaxNumber", "values": [60.0, 120.0, 80.0]},
+            {"label": "@gemini", "token": "warning", "values": [40.0, 20.0]}
         ])
     );
     assert_eq!(all["marks"][0]["value"], 100.0);
@@ -937,6 +937,88 @@ fn spend_thresholds_include_antigravity_context_history() {
     assert!(s.contains("120K ") && s.contains("100K ") && s.contains("┄") && s.contains("  0K "), "{s}");
     let dots: std::collections::HashSet<_> = term.backend().buffer().content.iter().filter(|c| c.symbol() == "•").map(|c| c.fg).collect();
     assert_eq!(dots.len(), 3, "{s}");
+}
+
+#[test]
+fn spend_context_chips_keep_their_colors_and_toggle_only_charted_members() {
+    let mut app = App::offline(&["alice", "bob", "carol", "dave"]);
+    for (a, v) in app.agents.iter_mut().zip([[20_000, 40_000], [300_000, 280_000], [50_000, 20_000]]) {
+        a.contexts.extend(v);
+    }
+    app.on_msg(Msg::Spend);
+    let graph = |app: &App| {
+        let nodes: Vec<_> = app.spend().iter().map(Node::to_json).collect();
+        let node = |key| nodes.iter().find(|n| n["p"]["key"] == key).unwrap();
+        (node("contexts")["p"]["series"].as_array().unwrap().clone(), node("context-legend")["c"].as_array().unwrap().clone())
+    };
+    let (all, chips) = graph(&app);
+    assert_eq!((all.len(), chips.len()), (3, 3));
+    app.on_msg(Msg::SpendContext(3));
+    assert_eq!(graph(&app).0, all);
+
+    app.on_msg(Msg::SpendContext(0));
+    app.on_msg(Msg::SpendContext(2));
+    let (drawn, chips) = graph(&app);
+    assert_eq!(drawn, [all[0].clone(), all[2].clone()]);
+    assert_eq!(chips.iter().map(|c| c["p"]["on"].as_bool()).collect::<Vec<_>>(), [Some(true), Some(false), Some(true)]);
+
+    app.on_msg(Msg::SpendContext(0));
+    assert_eq!(graph(&app).0, [all[2].clone()]);
+    app.on_msg(Msg::SpendContext(2));
+    assert_eq!(graph(&app).0, all);
+
+    app.on_msg(Msg::SpendContext(0));
+    app.on_msg(Msg::ClosePanel);
+    app.on_msg(Msg::SpendContext(1));
+    app.on_msg(Msg::Spend);
+    assert_eq!(graph(&app).0, all);
+
+    app.on_msg(Msg::SpendContext(0));
+    app.agents[0].contexts.clear();
+    assert_eq!(graph(&app).0, [all[1].clone(), all[2].clone()]);
+    app.on_msg(Msg::SpendContext(2));
+    app.remove("carol");
+    assert_eq!(graph(&app).0, [all[1].clone()]);
+    app.agents[2].removed = false;
+    assert_eq!(graph(&app).0, [all[1].clone(), all[2].clone()]);
+
+    app.agents[2].contexts[1] = 22_000;
+    assert_eq!(graph(&app).0[1]["values"], serde_json::json!([50.0, 22.0]));
+}
+
+#[test]
+fn clicking_the_terminal_context_legend_filters_the_plot_and_its_scale() {
+    let mut app = App::offline(&["alice", "bob", "gemini", "carol"]);
+    for (a, c) in app.agents.iter_mut().zip([50_000, 300_000, 20_000, 240_000]) {
+        a.contexts.push(c);
+    }
+    app.panel = Some((Panel::Spend, 0));
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(42, 25)).unwrap();
+    let draw = |term: &mut ratatui::Terminal<ratatui::backend::TestBackend>, app: &App| {
+        term.draw(|f| app.draw(f)).unwrap();
+        super::super::buffer_text(term.backend().buffer(), false)
+    };
+    let click = |screen: &str, name: &str, app: &mut App| {
+        let (y, x) = screen.lines().enumerate().find_map(|(y, s)| s.find(name).map(|x| (y, s[..x].chars().count()))).expect("visible legend name");
+        app.click(ratatui::layout::Position::new(x as u16, y as u16));
+    };
+    let all = draw(&mut term, &app);
+    assert!(all.contains("300K "));
+    click(&all, "@alice 50K", &mut app);
+    assert_eq!(app.context_selection(), [0]);
+    let filtered = draw(&mut term, &app);
+    assert!(filtered.contains("│100K ") || filtered.contains("│ 100K "), "{filtered}");
+    assert!(!filtered.contains("│300K ") && !filtered.contains("│ 300K "), "{filtered}");
+    click(&filtered, "@gemini 20K", &mut app);
+    assert_eq!(app.context_selection(), [0, 2]);
+    let _ = draw(&mut term, &app);
+    app.panel = Some((Panel::Spend, 3));
+    let scrolled = draw(&mut term, &app);
+    click(&scrolled, "@gemini 20K", &mut app);
+    assert_eq!(app.context_selection(), [0]);
+    let scrolled = draw(&mut term, &app);
+    click(&scrolled, "@alice 50K", &mut app);
+    assert!(app.context_selection().is_empty());
 }
 
 #[test]
@@ -1054,8 +1136,8 @@ fn the_spend_seg_opens_what_the_group_spent() {
     app.agents[0].context = 40_000;
     app.agents[0].on_turn_end(1.6, 0);
     let o = sheet(&app);
-    let p = &o["c"][2]["p"];
-    assert_eq!(p["series"], serde_json::json!([{"label": "@alice", "values": [130.0, 40.0]}]));
+    let p = &o["c"].as_array().unwrap().iter().find(|n| n["p"]["key"] == "contexts").expect("the context chart")["p"];
+    assert_eq!(p["series"], serde_json::json!([{"label": "@alice", "token": "accent", "values": [130.0, 40.0]}]));
     assert_eq!(p["marks"][0]["value"], serde_json::json!(100.0));
     // who worked when: each member's tool calls per 10 minutes, a
     // quiet slot blank, the busiest cell the full shade

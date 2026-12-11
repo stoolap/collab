@@ -254,6 +254,7 @@ impl App {
             let _ = self.hub.board(&mut board);
             let mut lines = Vec::new();
             let mut spend_hits = Vec::new();
+            let mut context_hits = Vec::new();
             let title = match open {
                 Panel::Tasks => {
                     // tern's checklist: a task with parts a phase, its done
@@ -439,27 +440,50 @@ impl App {
                         chart(format!("spent each day, the last {}; {when} ${spent:.2}", days.len()), &days, 0.0);
                     }
                     // every member on one axis, each its own color, as Tern's chart
-                    let charted: Vec<&Agent> = members.iter().copied().filter(|a| !a.contexts.is_empty()).collect();
+                    let picked = self.context_selection();
+                    let visible = || self.context_series().filter(|(i, _)| picked.is_empty() || picked.contains(i));
+                    let charted: Vec<_> = visible().map(|(_, a)| a).collect();
                     if !charted.is_empty() {
                         let (summary, marked) = contexts_summary(&charted);
                         let k: Vec<Vec<f64>> = charted.iter().map(|a| a.contexts.iter().map(|&c| (c / 1000) as f64).collect()).collect();
-                        let series: Vec<(Color, &[f64])> = k.iter().enumerate().map(|(i, v)| (SERIES_COLORS[i % SERIES_COLORS.len()], v.as_slice())).collect();
+                        let color = |i| SERIES_COLORS[i % SERIES_COLORS.len()];
+                        let series: Vec<(Color, &[f64])> = visible().zip(&k).map(|((i, _), v)| (color(i), v.as_slice())).collect();
                         lines.push(Line::raw(""));
                         for line in wrap(&summary, w.max(1)) {
                             lines.push(Line::styled(line, dim));
                         }
                         // its legend, each member's context now, on as many
                         // lines as the width needs, so no member's key is cut
+                        let inner_width = area.width.saturating_sub(2);
+                        let height = |line: &Line<'_>| -> u16 {
+                            if line.width() <= inner_width as usize {
+                                1
+                            } else {
+                                Paragraph::new(line.clone()).wrap(Wrap { trim: false }).line_count(inner_width) as u16
+                            }
+                        };
+                        let mut y = lines.iter().map(height).fold(0u16, u16::saturating_add);
                         let (mut legend, mut used) = (Vec::new(), 0);
-                        for (a, &(color, _)) in charted.iter().zip(&series) {
+                        for (i, a) in self.context_series() {
                             let key = format!("@{} {}K  ", a.name, a.contexts.last().map_or(0, |c| c / 1000));
                             let key_w = 2 + key.chars().count();
                             if used > 0 && used + key_w > w {
-                                lines.push(Line::from(std::mem::take(&mut legend)));
+                                let line = Line::from(std::mem::take(&mut legend));
+                                y = y.saturating_add(height(&line));
+                                lines.push(line);
                                 used = 0;
                             }
-                            legend.push(Span::styled("● ", Style::default().fg(color)));
-                            legend.push(Span::raw(key));
+                            let selected = picked.contains(&i);
+                            let style = if selected {
+                                bold
+                            } else if picked.is_empty() {
+                                Style::default()
+                            } else {
+                                dim
+                            };
+                            legend.push(Span::styled("● ", style.fg(if picked.is_empty() || selected { color(i) } else { Color::DarkGray })));
+                            legend.push(Span::styled(key, style));
+                            context_hits.push((Rect::new(used as u16, y, key_w as u16 - 2, 1), i));
                             used += key_w;
                         }
                         lines.push(Line::from(legend));
@@ -527,7 +551,7 @@ impl App {
                             }
                         }
                     }
-                    " Spend · ↑↓ scroll · Esc closes · ←→ show usage · Enter hides usage "
+                    " Spend · ↑↓ scroll · Esc closes · ←→ show usage · Enter hides usage · click a chart name to filter "
                 }
                 Panel::Members
                 | Panel::Member(_)
@@ -570,9 +594,16 @@ impl App {
                 self.hit_rows(area.inner(ratatui::layout::Margin { horizontal: 1, vertical: 1 }), top as usize, 2, rows);
             }
             if open == Panel::Spend {
+                let inner = area.inner(ratatui::layout::Margin { horizontal: 1, vertical: 1 });
+                for (mut bounds, i) in context_hits {
+                    let Some(y) = bounds.y.checked_sub(top).filter(|&y| y < inner.height) else { continue };
+                    bounds.y = inner.y + y;
+                    bounds.x = inner.x.saturating_add(bounds.x);
+                    self.hit(bounds.intersection(inner), tsp::Msg::SpendContext(i));
+                }
                 let first = need.saturating_sub(2 + spend_hits.len() as u16);
                 self.spend_list_at(first);
-                let mut inner = area.inner(ratatui::layout::Margin { horizontal: 1, vertical: 1 });
+                let mut inner = inner;
                 let pad = first.saturating_sub(top).min(inner.height);
                 inner.y += pad;
                 inner.height -= pad;

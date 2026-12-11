@@ -36,6 +36,7 @@ mod input;
 mod members;
 mod review;
 mod spend;
+pub(super) use spend::ContextChart;
 mod tape;
 mod text;
 mod transcript;
@@ -222,6 +223,7 @@ pub(super) enum Msg {
     /// A click on the $ seg: what the group spent opens, or closes.
     Spend,
     SpendDetail(usize),
+    SpendContext(usize),
     /// A post in the inbox: the stream shows it, the inbox closed.
     Goto(usize),
     /// A tool card opened (true) or closed: an old one carries its

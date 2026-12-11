@@ -16,6 +16,28 @@
 
 use super::*;
 
+// The chart and its buttons use the same Tern palette, even when a line is hidden.
+const CONTEXT_COLORS: [&str; 10] =
+    ["accent", "syntaxNumber", "warning", "success", "info", "error", "syntaxString", "syntaxType", "syntaxKeyword", "syntaxFunction"];
+
+/// Reuse the built legend and plot when traffic elsewhere redraws Spend.
+pub(in crate::tui) struct ContextChart {
+    members: Vec<(usize, String, Vec<u64>, bool)>,
+    picked: Vec<usize>,
+    legend: Node<Msg>,
+    plot: Node<Msg>,
+}
+
+impl ContextChart {
+    fn matches<'a>(&'a self, picked: &[usize], histories: impl Iterator<Item = (usize, &'a Agent)>) -> bool {
+        self.picked == picked && self.members.iter().map(|(i, name, values, auto)| (*i, name.as_str(), values.as_slice(), *auto)).eq(histories.map(context_key))
+    }
+}
+
+fn context_key((i, a): (usize, &Agent)) -> (usize, &str, &[u64], bool) {
+    (i, &a.name, &a.contexts, a.harness.features().auto_compact)
+}
+
 impl App {
     /// Each merge's group cost and each task's cost, in task order.
     pub(in crate::tui) fn costs(&self) -> (Vec<f64>, Vec<f64>) {
@@ -121,24 +143,7 @@ impl App {
             let summary = format!("spent each day, the last {}; {when} ${spent:.2}", days.len());
             rows.push(ui::chart(ui::ChartKind::Bars).series(bars).summary(summary).key("days").into());
         }
-        // every member on one chart, each its own color
-        let charted: Vec<&Agent> = members.iter().copied().filter(|a| !a.contexts.is_empty()).collect();
-        if !charted.is_empty() {
-            let series: Vec<_> = charted
-                .iter()
-                .map(|a| ui::Series::new(a.contexts.iter().map(|&c| Some((c / 1000) as f64)).collect::<Vec<_>>()).label(format!("@{}", a.name)))
-                .collect();
-            let (summary, marked) = super::super::contexts_summary(&charted);
-            let mut chart = ui::chart(ui::ChartKind::Line).multi_series(series).unit("K").key("contexts");
-            if marked {
-                chart = chart.marks(vec![ui::ChartMark {
-                    value: (super::super::COMPACT_AT / 1000) as f64,
-                    title: Some("compacted past this after a merge".into()),
-                    ..ui::ChartMark::default()
-                }]);
-            }
-            rows.push(chart.summary(summary).into());
-        }
+        self.context_chart(&mut rows);
         if let Some(map) = self.activity_map() {
             rows.push(map);
         }
@@ -166,6 +171,50 @@ impl App {
             rows.push(ui::text(ui::span(label).href(url)).key("manage-usage").into());
         }
         rows
+    }
+
+    fn context_chart(&self, rows: &mut Vec<Node<Msg>>) {
+        let mut histories = self.context_series().peekable();
+        let mut cache = self.spend.context_chart.borrow_mut();
+        if histories.peek().is_none() {
+            *cache = None;
+            return;
+        }
+        let picked = self.context_selection();
+        if let Some(cached) = cache.as_ref().filter(|c| c.matches(picked, self.context_series())) {
+            rows.extend([cached.legend.clone(), cached.plot.clone()]);
+            return;
+        }
+        let mut legend = ui::row().key("context-legend").role("collab.context-legend").wrap(true);
+        let mut charted = Vec::new();
+        let mut series = Vec::new();
+        for (i, a) in histories {
+            let color = CONTEXT_COLORS[i % CONTEXT_COLORS.len()];
+            let selected = picked.contains(&i);
+            let label = format!("@{}", a.name);
+            legend = legend.child(ui::button(label.as_str()).key(i).role(color).on(selected).on_click(Msg::SpendContext(i)));
+            if picked.is_empty() || selected {
+                charted.push(a);
+                series.push(ui::Series::new(a.contexts.iter().map(|&c| Some((c / 1000) as f64)).collect::<Vec<_>>()).label(label).token(color));
+            }
+        }
+        let (summary, marked) = super::super::contexts_summary(&charted);
+        let mut chart = ui::chart(ui::ChartKind::Line).multi_series(series).unit("K").key("contexts").role("collab.context-chart");
+        if marked {
+            chart = chart.marks(vec![ui::ChartMark {
+                value: (super::super::COMPACT_AT / 1000) as f64,
+                title: Some("compacted past this after a merge".into()),
+                ..ui::ChartMark::default()
+            }]);
+        }
+        let (legend, plot): (Node<Msg>, Node<Msg>) = (legend.into(), chart.summary(summary).into());
+        *cache = Some(ContextChart {
+            members: self.context_series().map(context_key).map(|(i, name, v, auto)| (i, name.to_owned(), v.to_vec(), auto)).collect(),
+            picked: picked.to_vec(),
+            legend: legend.clone(),
+            plot: plot.clone(),
+        });
+        rows.extend([legend, plot]);
     }
 
     /// Who worked when: a row per member, a column per 10 minutes of the

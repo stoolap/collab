@@ -70,6 +70,8 @@ fn recorded_tokens(hub: &Hub, names: Vec<String>, stop: &AtomicBool) -> Vec<(Str
 pub(super) struct State {
     /// Terminal line at which the member list starts in Spend.
     list_top: std::cell::Cell<u16>,
+    context_selection: Vec<usize>,
+    pub(super) context_chart: std::cell::RefCell<Option<tsp::ContextChart>>,
     /// Spend's OpenAI API limits line and the limits it says: made again
     /// only when a response says new ones, not each frame.
     api_limits_line: std::cell::RefCell<Option<(ApiLimits, String)>>,
@@ -92,6 +94,8 @@ impl State {
     pub(super) fn new(spent_merged: f64) -> Self {
         Self {
             list_top: Default::default(),
+            context_selection: Vec::new(),
+            context_chart: Default::default(),
             api_limits_line: Default::default(),
             codex_read: None,
             codex_missing: false,
@@ -496,6 +500,7 @@ impl App {
         self.panel = Some((Panel::Spend, 0));
         self.read_codex_limits();
         if opening {
+            self.spend.context_selection.clear();
             self.read_antigravity_usage(QUOTA_TIMEOUT, true);
         }
     }
@@ -788,6 +793,32 @@ impl App {
         }
     }
 
+    pub(super) fn context_series(&self) -> impl Iterator<Item = (usize, &Agent)> {
+        self.agents.iter().enumerate().filter(|(_, a)| has_context_history(a))
+    }
+
+    pub(super) fn context_selection(&self) -> &[usize] {
+        let picked = &self.spend.context_selection;
+        if picked.iter().any(|&i| self.agents.get(i).is_some_and(has_context_history)) { picked } else { &[] }
+    }
+
+    pub(super) fn forget_context_selection(&mut self, i: usize) {
+        self.spend.context_selection.retain(|&picked| picked != i);
+    }
+
+    pub(super) fn toggle_context_selection(&mut self, i: usize) {
+        if !matches!(self.panel, Some((Panel::Spend, _))) || !self.agents.get(i).is_some_and(has_context_history) {
+            return;
+        }
+        let picked = &mut self.spend.context_selection;
+        picked.retain(|&i| self.agents.get(i).is_some_and(has_context_history));
+        if let Some(at) = picked.iter().position(|&n| n == i) {
+            picked.swap_remove(at);
+        } else {
+            picked.push(i);
+        }
+    }
+
     pub(super) fn next_spend_detail(&mut self, back: bool) {
         let mut rows: Vec<_> = self.spend_members().into_iter().enumerate().filter_map(|(n, (i, a))| spend_detail_available(a).then_some((n, i))).collect();
         if back {
@@ -800,4 +831,8 @@ impl App {
             self.panel = Some((Panel::Spend, self.spend.list_top.get().saturating_add(line as u16)));
         }
     }
+}
+
+fn has_context_history(a: &Agent) -> bool {
+    !a.removed && !a.contexts.is_empty()
 }
