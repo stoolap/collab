@@ -216,10 +216,15 @@ pub fn review(
                 s.add_accept(id, f)?;
             }
         }
+        let accept = if approve {
+            s.accept(id).map_err(|e| stoolap::Error::internal(format!("Could not read acceptance criteria for task {id}: {e}")))?
+        } else {
+            String::new()
+        };
         s.review(id, approve, note)?;
-        Ok(Ok((owner, title, s.pr(id)?, s.no_commit(id)?)))
+        Ok(Ok((owner, title, s.pr(id)?, s.no_commit(id)?, accept)))
     })?;
-    let (owner, title, pr, none) = match task {
+    let (owner, title, pr, none, accept) = match task {
         Ok(t) => t,
         Err(why) => {
             out.push_str(&why);
@@ -281,6 +286,12 @@ pub fn review(
     }
     for n in nits {
         let _ = write!(text, "\n- nit: {n}");
+    }
+    if !accept.is_empty() {
+        text.push_str("\nAcceptance criteria:");
+        for line in accept.lines() {
+            let _ = write!(text, "\n- {line}");
+        }
     }
     if let Some(c) = &rebased {
         let _ = write!(text, "\ncollab rebased collab/{owner} on the main branch at {}, with no conflict and its own lines as approved.", &c[..c.len().min(7)]);

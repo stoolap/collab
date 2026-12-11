@@ -963,9 +963,9 @@ impl Session {
     }
 
     /// Member `old` is called `new` from now on (/rename @old new): what it
-    /// holds, its read, session, spend, measurements and votes go with it,
-    /// in one transaction; what it wrote stays as written. Refused when
-    /// `new` was a member here before.
+    /// holds, its read, session, spend, measurements and votes go with it.
+    /// Log the rename in the same transaction. What it wrote stays as
+    /// written. Refused when `new` was a member here before.
     pub fn rename_member(&self, old: &str, new: &str) -> Result<()> {
         if self.known(new)? {
             return Err(stoolap::Error::internal(format!("@{new} was a member here before")));
@@ -982,6 +982,7 @@ impl Session {
             "UPDATE metrics SET author = $2 WHERE author = $1",
             "UPDATE votes SET voter = $2 WHERE voter = $1",
             "UPDATE polls SET author = $2 WHERE author = $1",
+            "INSERT INTO renames (old, new) VALUES ($1, $2)",
         ]
         .iter()
         .try_for_each(|sql| db.execute(sql, (old, new)).map(drop));

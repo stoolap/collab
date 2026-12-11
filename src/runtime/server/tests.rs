@@ -837,6 +837,36 @@ fn task_accept_edits_only_the_authors_open_claimed_or_scheduled_task() {
 }
 
 #[test]
+fn task_approval_notices_record_the_current_criteria_only_when_present() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+    let (hub, _server) = start(&paths).unwrap();
+    let (tx, posts) = mpsc::channel();
+    hub.set_listener(tx);
+    hub.write(|s| {
+        for (id, accept) in [(1, Some("author criterion")), (2, None)] {
+            s.add_task(id, "parse", "eve", None, accept).unwrap();
+            assert!(s.claim(id, "ann", &mut String::new()).unwrap().is_none());
+            assert!(s.done_as(id, "ann", None, Some("bob"), true, &mut String::new()).unwrap().is_none());
+        }
+    });
+    let verdict = |id, approve, findings| {
+        assert!(review(&hub, tmp.path(), &paths.data, "bob", id, approve, "verdict", findings, &[], &[], &mut String::new()).unwrap());
+    };
+    verdict(1, false, &["$ echo repro"]);
+    hub.write(|s| assert!(s.done_as(1, "ann", None, Some("bob"), true, &mut String::new()).unwrap().is_none()));
+    verdict(1, true, &[]);
+    verdict(2, true, &[]);
+    let notices: Vec<_> = posts.try_iter().filter(|p| p.about.step.as_deref() == Some("review.approve")).collect();
+    assert_eq!(notices.len(), 2);
+    assert_eq!(
+        notices[0].body,
+        format!("@bob approved task 1 by @ann (parse): verdict\nAcceptance criteria:\n- author criterion\n- $ echo repro{NO_COMMIT_END}")
+    );
+    assert_eq!(notices[1].body, format!("@bob approved task 2 by @ann (parse): verdict{NO_COMMIT_END}"));
+}
+
+#[test]
 fn check_timeout_is_a_positive_number_of_seconds() {
     let tmp = tempfile::tempdir().unwrap();
     assert_eq!(check_limit(tmp.path()).as_secs(), 600);
@@ -1355,7 +1385,7 @@ mod check_queue {
     }
 
     #[test]
-    fn a_rebase_is_not_approved_when_its_criteria_cannot_be_read() {
+    fn a_review_cannot_approve_or_rebase_when_its_criteria_cannot_be_read() {
         let f = Fixture::new();
         let root = &f.paths.root;
         assert!(git(root, &["config", "user.name", "Test"]).is_some());
@@ -1369,24 +1399,16 @@ mod check_queue {
         f.prepare(1, "ann");
         f.hub.write(|s| s.add_accept(1, "$ false")).unwrap();
         f.hub.set_done_at(1, &head).unwrap();
-        // Without a project check, treating a read error as an empty list
-        // would approve and merge the rebased commit immediately.
+        // Without the criteria, the review cannot record its decision or
+        // approve a commit that would otherwise be rebased and merged.
         let db = Database::open(&f.paths.dsn).unwrap();
         db.execute("ALTER TABLE tasks DROP COLUMN accept", ()).unwrap();
-        assert!(review(&f.hub, root, &f.paths.data, "person", 1, true, "approved", &[], &[], &[], &mut String::new()).unwrap());
-        let rebased = f.hub.done_at(1).unwrap();
-        assert_ne!(rebased, head);
-        let until = Instant::now() + Duration::from_secs(8);
-        loop {
-            let notice = f.posts.recv_timeout(until.saturating_duration_since(Instant::now())).expect("missing check failure");
-            if notice.kind == "check" {
-                assert_eq!(notice.about.step.as_deref(), Some("check.back"), "{}", notice.body);
-                assert!(notice.body.contains("Could not read acceptance criteria"), "{}", notice.body);
-                break;
-            }
-        }
-        assert_eq!(f.status(1), "claimed");
-        assert_eq!(f.hub.approved_at("ann").as_deref(), Some(head.as_str()));
+        let err = review(&f.hub, root, &f.paths.data, "person", 1, true, "approved", &[], &[], &[], &mut String::new()).unwrap_err();
+        assert!(err.to_string().contains("Could not read acceptance criteria for task 1"), "{err}");
+        assert!(f.posts.try_iter().all(|p| p.about.step.as_deref() != Some("review.approve")));
+        assert_eq!(f.status(1), "review");
+        assert!(f.hub.approved_at("ann").is_none());
+        assert_eq!(git(root, &["rev-parse", "collab/ann"]).unwrap(), head);
         assert_eq!(git(root, &["rev-parse", "HEAD"]).unwrap(), main);
     }
 }

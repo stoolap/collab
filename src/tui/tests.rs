@@ -9206,6 +9206,9 @@ fn a_renamed_member_keeps_its_task_and_conversation_under_its_new_name() {
     // the old name is no member now; the session's own /rename still works
     app.submit("/rename @alice bea");
     assert!(last(&app).contains("@alice is not a member"), "{}", last(&app));
+    let mut log = String::new();
+    app.hub.read(|s| s.query("SELECT id, old, new FROM renames WHERE at IS NOT NULL ORDER BY id", 4000, &mut log)).unwrap();
+    assert_eq!(log, "id | old | new\n1 | alice | ann");
     app.submit("/rename work");
     assert_eq!(app.opts.name.as_deref(), Some("work"));
     // the roles not kept: the rename is undone whole, its role on its

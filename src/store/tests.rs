@@ -1,5 +1,34 @@
 use super::*;
 
+#[test]
+fn an_old_database_gains_an_empty_rename_log_without_rewriting_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let dsn = format!("file://{}", dir.path().join("db").display());
+    {
+        let db = Database::open(&dsn).unwrap();
+        init_schema(&db).unwrap();
+        db.execute("DROP TABLE renames", ()).unwrap();
+        db.execute("INSERT INTO messages (id, author, kind, body) VALUES (7, 'ann', 'say', 'history')", ()).unwrap();
+        db.close().unwrap();
+    }
+    let db = Database::open(&dsn).unwrap();
+    init_schema(&db).unwrap();
+    assert_eq!(db.query_one::<i64, _>("SELECT COUNT(*) FROM renames", ()).unwrap(), 0);
+    assert_eq!(db.query_one::<String, _>("SELECT author FROM messages WHERE id = 7 AND body = 'history'", ()).unwrap(), "ann");
+}
+
+#[test]
+fn a_rename_rolls_back_if_its_log_cannot_be_written() {
+    let db = Database::open_in_memory().unwrap();
+    init_schema(&db).unwrap();
+    let s = Session::new(db.clone()).unwrap();
+    s.save_session("ann", "session", None).unwrap();
+    db.execute("DROP TABLE renames", ()).unwrap();
+    assert!(s.rename_member("ann", "bob").is_err());
+    assert_eq!(s.saved_session("ann").unwrap(), Some(("session".into(), None)));
+    assert_eq!(s.saved_session("bob").unwrap(), None);
+}
+
 /// What a start's read of the held tasks' history costs:
 /// 100,000 messages, a tenth of them claims, dones, send-backs and
 /// give-backs of 2,000 tasks, 20 of them not finished, by 4 members
