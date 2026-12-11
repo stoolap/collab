@@ -7393,6 +7393,29 @@ fn welcome_centers_a_short_news_item_at_its_own_width() {
     assert!(lines.iter().any(|line| line.to_string().find(headline) == Some((200 - headline.len()) / 2)));
 }
 
+/// What the full welcome logo costs per draw. FRAMES=0 for the setup alone
+/// under `perf stat -e cpu_core/instructions/u`. Run alone:
+/// cargo nextest run logo_cost --run-ignored only --no-capture
+#[test]
+#[ignore]
+fn logo_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let n: u64 = std::env::var("FRAMES").ok().and_then(|n| n.parse().ok()).unwrap_or(5000);
+    drop(std::hint::black_box(logo(usize::MAX)));
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = Instant::now();
+    for _ in 0..n {
+        drop(std::hint::black_box(logo(usize::MAX)));
+    }
+    let n = n.max(1);
+    println!(
+        "{:.1} allocs, {:.1} B, {:.2} µs per draw",
+        (crate::ALLOCS.load(Relaxed) - allocs) as f64 / n as f64,
+        (crate::ALLOC_BYTES.load(Relaxed) - bytes) as f64 / n as f64,
+        start.elapsed().as_secs_f64() * 1e6 / n as f64,
+    );
+}
+
 #[test]
 fn the_logo_blooms_from_the_centre_out_and_the_spinner_goes_round() {
     // a dot's colour its own: as many colours as dots shown
