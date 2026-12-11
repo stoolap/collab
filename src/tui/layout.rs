@@ -438,21 +438,32 @@ impl App {
                         let days: Vec<f64> = self.days.iter().map(|&(_, d)| d).collect();
                         chart(format!("spent each day, the last {}; {when} ${spent:.2}", days.len()), &days, 0.0);
                     }
-                    // Scale to the merge threshold only for members collab compacts.
-                    for a in members.iter().filter(|a| !a.contexts.is_empty()) {
-                        let k: Vec<f64> = a.contexts.iter().map(|&c| (c / 1000) as f64).collect();
-                        let now = a.contexts.last().map_or(0, |c| c / 1000);
-                        if a.harness.features().auto_compact {
-                            let title = format!(
-                                "@{} context at each turn's end, now {now}K; a merge compacts past {}K, no task past {}K",
-                                a.name,
-                                COMPACT_AT / 1000,
-                                TURN_COMPACT_AT / 1000
-                            );
-                            chart(title, &k, (COMPACT_AT / 1000) as f64);
-                        } else {
-                            chart(format!("@{} context at each turn's end, now {now}K; {NO_AUTO_COMPACT}", a.name), &k, 0.0);
+                    // every member on one axis, each its own color, as Tern's chart
+                    let charted: Vec<&Agent> = members.iter().copied().filter(|a| !a.contexts.is_empty()).collect();
+                    if !charted.is_empty() {
+                        let (summary, marked) = contexts_summary(&charted);
+                        let k: Vec<Vec<f64>> = charted.iter().map(|a| a.contexts.iter().map(|&c| (c / 1000) as f64).collect()).collect();
+                        let series: Vec<(Color, &[f64])> = k.iter().enumerate().map(|(i, v)| (SERIES_COLORS[i % SERIES_COLORS.len()], v.as_slice())).collect();
+                        lines.push(Line::raw(""));
+                        for line in wrap(&summary, w.max(1)) {
+                            lines.push(Line::styled(line, dim));
                         }
+                        // its legend, each member's context now, on as many
+                        // lines as the width needs, so no member's key is cut
+                        let (mut legend, mut used) = (Vec::new(), 0);
+                        for (a, &(color, _)) in charted.iter().zip(&series) {
+                            let key = format!("@{} {}K  ", a.name, a.contexts.last().map_or(0, |c| c / 1000));
+                            let key_w = 2 + key.chars().count();
+                            if used > 0 && used + key_w > w {
+                                lines.push(Line::from(std::mem::take(&mut legend)));
+                                used = 0;
+                            }
+                            legend.push(Span::styled("● ", Style::default().fg(color)));
+                            legend.push(Span::raw(key));
+                            used += key_w;
+                        }
+                        lines.push(Line::from(legend));
+                        lines.extend(plot(&series, marked.then_some((COMPACT_AT / 1000) as f64), "K", w, 6));
                     }
                     // who worked when: a row a member, a cell each 10 minutes
                     if let Some((slots, most)) = self.activity_slots() {

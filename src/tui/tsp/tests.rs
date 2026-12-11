@@ -901,28 +901,102 @@ fn help_opens_the_keys_panel() {
 
 #[test]
 fn spend_thresholds_include_antigravity_context_history() {
-    let mut app = App::offline(&["alice", "gemini"]);
+    let mut app = App::offline(&["alice", "olga", "gemini"]);
     app.agents[0].contexts.extend([100_000, 30_000]);
-    let a = &mut app.agents[1];
+    app.agents[1].harness = crate::harness::Kind::OpenAi;
+    app.agents[1].contexts.extend([60_000, 120_000, 80_000]);
+    let a = &mut app.agents[2];
     a.harness = crate::harness::Kind::Antigravity;
     a.contexts.extend([40_000, 20_000]);
     app.panel = Some((Panel::Spend, 0));
-    app.spend_detail = Some(1);
+    app.spend_detail = Some(2);
 
-    // collab compacts an Antigravity member as any other: one chart, its
-    // thresholds said for both
+    // collab compacts every platform's members alike: one chart, a series
+    // each, its thresholds said for all
     let nodes: Vec<_> = app.spend().iter().map(Node::to_json).collect();
-    let auto = &nodes.iter().find(|n| n["p"]["key"] == "contexts").unwrap()["p"];
-    assert_eq!(auto["series"], serde_json::json!([{"label": "@alice", "values": [100.0, 30.0]}, {"label": "@gemini", "values": [40.0, 20.0]}]));
-    assert_eq!(auto["marks"][0]["value"], 100.0);
-    assert!(!nodes.iter().any(|n| n["p"]["key"] == "contexts-manual"));
+    let all = &nodes.iter().find(|n| n["p"]["key"] == "contexts").unwrap()["p"];
+    assert_eq!(
+        all["series"],
+        serde_json::json!([
+            {"label": "@alice", "values": [100.0, 30.0]},
+            {"label": "@olga", "values": [60.0, 120.0, 80.0]},
+            {"label": "@gemini", "values": [40.0, 20.0]}
+        ])
+    );
+    assert_eq!(all["marks"][0]["value"], 100.0);
+    assert_eq!(all["summary"], "context at each turn's end; a merge compacts past 100K, a turn with no task past 150K");
+    assert_eq!(nodes.iter().filter(|n| n["p"]["key"].as_str().is_some_and(|k| k.starts_with("contexts"))).count(), 1);
 
-    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 30)).unwrap();
+    // the terminal: the same words once, a legend, and one plot with a dot color a member
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 60)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
     let s = super::super::buffer_text(term.backend().buffer(), false);
-    assert!(s.contains("@alice context at each turn's end, now 30K; a merge compacts past 100K, no task past 150K"), "{s}");
-    assert!(s.contains("@gemini context at each turn's end, now 20K; a merge compacts past 100K, no task past 150K"), "{s}");
-    assert!(!s.contains("collab does not auto-compact"), "{s}");
+    assert_eq!(s.matches("context at each turn's end").count(), 1, "{s}");
+    assert!(s.contains("a merge compacts past 100K, a turn with no task past 150K") && !s.contains("collab does not auto-compact"), "{s}");
+    assert!(s.contains("● @alice 30K  ● @olga 80K  ● @gemini 20K"), "{s}");
+    assert!(s.contains("120K ") && s.contains("100K ") && s.contains("┄") && s.contains("  0K "), "{s}");
+    let dots: std::collections::HashSet<_> = term.backend().buffer().content.iter().filter(|c| c.symbol() == "•").map(|c| c.fg).collect();
+    assert_eq!(dots.len(), 3, "{s}");
+}
+
+#[test]
+fn the_terminal_context_chart_draws_one_sample_once_and_keeps_every_key() {
+    // a new member's one turn is one dot, not a line across the chart
+    let one = [40.0];
+    let plotted = super::super::render::plot(&[(ratatui::style::Color::Cyan, &one)], Some(100.0), "K", 60, 6);
+    let dots: usize = plotted.iter().flat_map(|l| &l.spans).filter(|s| s.content.starts_with('•')).map(|s| s.content.chars().count()).sum();
+    assert_eq!(dots, 1);
+
+    // a narrow terminal wraps the legend: the last member's key stays
+    let mut app = App::offline(&["alice", "olga", "gemini"]);
+    for (a, c) in app.agents.iter_mut().zip([30_000, 80_000, 20_000]) {
+        a.contexts.push(c);
+    }
+    app.panel = Some((Panel::Spend, 0));
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(40, 60)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let s = super::super::buffer_text(term.backend().buffer(), false);
+    assert!(s.contains("● @gemini 20K"), "{s}");
+    let dots = term.backend().buffer().content.iter().filter(|c| c.symbol() == "•").count();
+    assert_eq!(dots, 3, "{s}");
+}
+
+/// The Spend sheet's frame with a Claude, an OpenAI and an Antigravity
+/// member's context histories: FRAMES frames (10000), Tern's nodes or, with
+/// TERMINAL set, the terminal's draw.
+#[test]
+#[ignore]
+fn spend_contexts_frame() {
+    use std::sync::atomic::Ordering::Relaxed;
+
+    let mut app = App::offline(&["alice", "olga", "gemini"]);
+    app.agents[1].harness = crate::harness::Kind::OpenAi;
+    app.agents[2].harness = crate::harness::Kind::Antigravity;
+    for (i, a) in app.agents.iter_mut().enumerate() {
+        a.contexts.extend((0..50u64).map(|t| 20_000 + (t * 7_919 + i as u64 * 13_000) % 180_000));
+    }
+    app.panel = Some((Panel::Spend, 0));
+    let n: u32 = std::env::var("FRAMES").ok().and_then(|n| n.parse().ok()).unwrap_or(10_000);
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 50)).unwrap();
+    let terminal = std::env::var_os("TERMINAL").is_some();
+    let mut frame = || {
+        if terminal {
+            term.draw(|f| app.draw(f)).unwrap();
+        } else {
+            drop(std::hint::black_box(app.spend()));
+        }
+    };
+    frame();
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = Instant::now();
+    for _ in 0..n {
+        frame();
+    }
+    let took = start.elapsed();
+    if n > 0 {
+        let (allocs, bytes) = (crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes);
+        println!("{:.2} allocations, {:.2} bytes, {:?} per frame", allocs as f64 / n as f64, bytes as f64 / n as f64, took / n);
+    }
 }
 
 #[test]

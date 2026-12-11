@@ -105,6 +105,22 @@ pub(super) const TURN_COMPACT_AT: u64 = 150_000;
 /// What Spend says for context histories collab does not compact automatically.
 pub(super) const NO_AUTO_COMPACT: &str = "collab does not auto-compact";
 
+/// What Spend's context chart says, and whether it marks the merge
+/// threshold: the thresholds only while a charted member is one collab
+/// compacts, the members it does not compact named.
+pub(super) fn contexts_summary(charted: &[&Agent]) -> (String, bool) {
+    let manual: Vec<String> = charted.iter().filter(|a| !a.harness.features().auto_compact).map(|a| format!("@{}", a.name)).collect();
+    let marked = manual.len() < charted.len();
+    let mut summary = "context at each turn's end".to_owned();
+    if marked {
+        summary.push_str(&format!("; a merge compacts past {}K, a turn with no task past {}K", COMPACT_AT / 1000, TURN_COMPACT_AT / 1000));
+    }
+    if !manual.is_empty() {
+        summary.push_str(&format!("; {NO_AUTO_COMPACT} {}", manual.join(", ")));
+    }
+    (summary, marked)
+}
+
 /// The context past which a member idle until shortly before its prompt
 /// cache ends is compacted: a summary of ~28k written then costs less than
 /// all of it written again after.

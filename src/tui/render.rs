@@ -437,6 +437,78 @@ pub(super) fn spark(values: &[f64], top: f64, w: usize) -> String {
     out
 }
 
+/// The colors of a chart's series, in order, as Tern gives each the next.
+pub(super) const SERIES_COLORS: [Color; 6] = [Color::Cyan, Color::Magenta, Color::Yellow, Color::Green, Color::LightRed, Color::Blue];
+
+/// Long runs of a plot's characters, to borrow its runs from.
+static DOTS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| "•".repeat(400));
+static DASHES: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| "┄".repeat(400));
+static SPACES: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| " ".repeat(400));
+
+/// Series on one axis in `h` rows of `w` columns: a dot a column in the
+/// series' color, x its index from the first, y from 0 to the highest
+/// value or `mark`, `mark`'s row dashed where no dot is. A gutter labels
+/// the top, the mark and 0 in `unit`.
+pub(super) fn plot(series: &[(Color, &[f64])], mark: Option<f64>, unit: &str, w: usize, h: usize) -> Vec<Line<'static>> {
+    let h = h.max(2);
+    let n = series.iter().map(|s| s.1.len()).max().unwrap_or(0);
+    let top = series.iter().flat_map(|s| s.1.iter().copied()).chain(mark).fold(0.0, f64::max);
+    let label = |v: f64| format!("{v:.0}{unit}");
+    let gutter = label(top).len().max(mark.map_or(0, |m| label(m).len())) + 1;
+    let cols = w.saturating_sub(gutter).max(1);
+    let row = |v: f64| if top > 0.0 { h - 1 - ((v / top) * (h - 1) as f64).round().clamp(0.0, (h - 1) as f64) as usize } else { h - 1 };
+    let mut grid = vec![vec![None; cols]; h];
+    for &(color, values) in series {
+        let Some(last) = values.len().checked_sub(1) else { continue };
+        for (c, col) in (0..cols).map(|c| (c, c as f64 * n.saturating_sub(1) as f64 / cols.saturating_sub(1).max(1) as f64)) {
+            // one sample is one dot, not a history across the chart
+            if col > last as f64 || (n == 1 && c > 0) {
+                break;
+            }
+            let (i, f) = (col as usize, col.fract());
+            let v = if i < last { values[i] * (1.0 - f) + values[i + 1] * f } else { values[i] };
+            grid[row(v)][c] = Some(color);
+        }
+    }
+    let dim = Style::default().fg(Color::DarkGray);
+    let mark_row = mark.map(row);
+    grid.into_iter()
+        .enumerate()
+        .map(|(r, cells)| {
+            let name = match r {
+                0 => label(top),
+                _ if Some(r) == mark_row => label(mark.unwrap_or_default()),
+                _ if r == h - 1 => label(0.0),
+                _ => String::new(),
+            };
+            let mut spans = vec![Span::styled(format!("{name:>0$} ", gutter - 1), dim)];
+            // a span a run of cells alike, borrowed from a long run of its
+            // character: no string a run
+            let gap = if Some(r) == mark_row { "┄" } else { " " };
+            let mut push = |cell: Option<Color>, count: usize| {
+                let ch = if cell.is_some() { "•" } else { gap };
+                let all: &'static str = match ch {
+                    "•" => &DOTS,
+                    "┄" => &DASHES,
+                    _ => &SPACES,
+                };
+                let text: std::borrow::Cow<'static, str> = all.get(..count * ch.len()).map_or_else(|| ch.repeat(count).into(), std::borrow::Cow::Borrowed);
+                spans.push(Span::styled(text, cell.map_or(dim, |c| Style::default().fg(c))));
+            };
+            let mut run = (cells[0], 0);
+            for cell in cells {
+                if cell != run.0 {
+                    push(run.0, run.1);
+                    run = (cell, 0);
+                }
+                run.1 += 1;
+            }
+            push(run.0, run.1);
+            Line::from(spans)
+        })
+        .collect()
+}
+
 /// A heatmap's cell, two columns wide: how many of the `most` calls.
 pub(super) fn shade(n: u32, most: u32) -> &'static str {
     match n * 4 / most.max(1) {

@@ -121,45 +121,23 @@ impl App {
             let summary = format!("spent each day, the last {}; {when} ${spent:.2}", days.len());
             rows.push(ui::chart(ui::ChartKind::Bars).series(bars).summary(summary).key("days").into());
         }
-        // Do not draw the merge threshold through histories it does not apply to.
-        let (mut lines, mut manual) = (Vec::new(), Vec::new());
-        for a in members.iter().filter(|a| !a.contexts.is_empty()) {
-            let series = ui::Series::new(a.contexts.iter().map(|&c| Some((c / 1000) as f64)).collect::<Vec<_>>()).label(format!("@{}", a.name));
-            if a.harness.features().auto_compact {
-                lines.push(series);
-            } else {
-                manual.push(series);
+        // every member on one chart, each its own color
+        let charted: Vec<&Agent> = members.iter().copied().filter(|a| !a.contexts.is_empty()).collect();
+        if !charted.is_empty() {
+            let series: Vec<_> = charted
+                .iter()
+                .map(|a| ui::Series::new(a.contexts.iter().map(|&c| Some((c / 1000) as f64)).collect::<Vec<_>>()).label(format!("@{}", a.name)))
+                .collect();
+            let (summary, marked) = super::super::contexts_summary(&charted);
+            let mut chart = ui::chart(ui::ChartKind::Line).multi_series(series).unit("K").key("contexts");
+            if marked {
+                chart = chart.marks(vec![ui::ChartMark {
+                    value: (super::super::COMPACT_AT / 1000) as f64,
+                    title: Some("compacted past this after a merge".into()),
+                    ..ui::ChartMark::default()
+                }]);
             }
-        }
-        if !lines.is_empty() {
-            let at = ui::ChartMark {
-                value: (super::super::COMPACT_AT / 1000) as f64,
-                title: Some("compacted past this after a merge".into()),
-                ..ui::ChartMark::default()
-            };
-            rows.push(
-                ui::chart(ui::ChartKind::Line)
-                    .multi_series(lines)
-                    .marks(vec![at])
-                    .unit("K")
-                    .summary(format!(
-                        "context at each turn's end; a merge compacts past {}K, a turn with no task past {}K",
-                        super::super::COMPACT_AT / 1000,
-                        super::super::TURN_COMPACT_AT / 1000
-                    ))
-                    .key("contexts")
-                    .into(),
-            );
-        }
-        if !manual.is_empty() {
-            rows.push(
-                ui::chart(ui::ChartKind::Line)
-                    .multi_series(manual)
-                    .unit("K")
-                    .summary(format!("context at each turn's end; {}", super::super::NO_AUTO_COMPACT))
-                    .key("contexts-manual")
-                    .into(),
-            );
+            rows.push(chart.summary(summary).into());
         }
         if let Some(map) = self.activity_map() {
             rows.push(map);
