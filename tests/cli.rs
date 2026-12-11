@@ -85,6 +85,49 @@ fn mcp_server_ignores_repository_settings_and_refuses_unattended_mutations() {
 }
 
 #[test]
+fn mcp_credentials_are_not_read_through_member_tools() {
+    use serde_json::{Value, json};
+    use std::{io::Write, process::Stdio};
+
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    let group = root.path().join("group");
+    let cwd = group.join("worktrees/bob");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let token = "fake-local-punctuation+/~==";
+    let settings = home.join("mcp");
+    collab::mcp_config::save(&settings, "calendar", "https://example.invalid/mcp", Some(token), &[]).unwrap();
+    let secret = settings.join("calendar.token");
+    let plain = cwd.join("ordinary.token");
+    std::fs::write(&plain, "normal fixture file").unwrap();
+    let hook = |tool: &str, input: Value| {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_collab"))
+            .arg("hook")
+            .arg(&group)
+            .arg("bob")
+            .env("COLLAB_HOME", &home)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let event = json!({"tool_name":tool,"tool_input":input,"cwd":cwd,"permission_mode":"auto"});
+        child.stdin.take().unwrap().write_all(event.to_string().as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success());
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(!text.contains(token));
+        text
+    };
+    assert!(hook("Read", json!({"file_path":secret})).contains("MCP settings are private"));
+    assert!(hook("Grep", json!({"path":settings,"pattern":"fixture"})).contains("MCP settings are private"));
+    for item in [format!("cat '{}'", secret.display()), format!("cat < '{}'", secret.display()), format!("cp '{}' ordinary.token", secret.display())] {
+        assert!(hook("Bash", json!({"command":item})).contains("MCP settings are private"), "{item}");
+    }
+    assert!(hook("Read", json!({"file_path":plain})).is_empty());
+    assert!(hook("Bash", json!({"command":format!("cat '{}'", plain.display())})).is_empty());
+}
+
+#[test]
 fn retention_apply_refuses_a_pipe_before_opening_the_database() {
     let home = tempfile::tempdir().unwrap();
     let repo = tempfile::tempdir().unwrap();

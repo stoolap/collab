@@ -373,6 +373,31 @@ fn an_answer_with_the_token_in_it_is_refused() {
     assert_eq!(err.why, Why::Protocol("the server's answer has its token in it"));
 }
 
+#[test]
+fn an_accepted_bearer_token_is_not_returned_in_a_result_or_rpc_error() {
+    const BEARER: &str = "fake-bearer_9.~+/-==";
+    assert!(crate::mcp_config::valid_token(BEARER));
+    for rpc_error in [false, true] {
+        let (url, seen) = serve(move |req| {
+            if req.json()["method"] != "tools/call" {
+                return recorded("call_json")(req);
+            }
+            let id = req.json()["id"].clone();
+            let body = if rpc_error {
+                json!({"jsonrpc":"2.0", "id":id, "error":{"code":-32000, "message":BEARER}})
+            } else {
+                json!({"jsonrpc":"2.0", "id":id, "result":{"content":[{"type":"text", "text":BEARER}]}})
+            };
+            Some(format!("HTTP/1.1 200 X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.to_string().len()).into_bytes())
+        });
+        let err = call("srv", &url, Some(BEARER), &call_body("fixture_echo", &json!({})), &no_stop()).unwrap_err();
+        assert_eq!(err.why, Why::Protocol("the server's answer has its token in it"));
+        assert!(!format!("{err} {err:?}").contains(BEARER));
+        let requests = seen.lock().unwrap();
+        assert_eq!(requests.last().unwrap().header("Authorization"), Some(format!("Bearer {BEARER}").as_str()));
+    }
+}
+
 /// The server's own requests in a stream (sampling, elicitation, roots)
 /// are answered "no such method", and the call's answer still comes.
 #[test]

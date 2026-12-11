@@ -462,6 +462,14 @@ fn stash_popped(args: &[&str]) -> bool {
 /// collab, the tree `cwd` is in). None for a call that edits no file in it.
 /// Codex's `apply_patch` edits every file its patch names.
 fn closed(data: &Path, name: Option<&str>, cwd: &Path, tool: &str, input: &serde_json::Value) -> Option<String> {
+    let read = match tool {
+        "Read" => input["file_path"].as_str(),
+        "Grep" | "Glob" => input["path"].as_str(),
+        _ => None,
+    };
+    if read.is_some_and(|p| mcp_settings_access(&cwd.join(p))) {
+        return Some(mcp_private_message());
+    }
     let paths = match tool {
         "Edit" | "Write" | "MultiEdit" => vec![input["file_path"].as_str()?],
         "NotebookEdit" => vec![input["notebook_path"].as_str()?],
@@ -561,13 +569,17 @@ fn mcp_settings_message() -> String {
     "Only the person can change MCP servers. Ask them to use collab mcp-server in their terminal.".into()
 }
 
+fn mcp_private_message() -> String {
+    "MCP settings are private. Use collab mcp-server list to see the configured server names and hosts.".into()
+}
+
 fn mcp_settings_path(at: &Path) -> bool {
     // Ordinary tool paths never need to look up the person's settings directory.
     at.components().any(|part| part.as_os_str().eq_ignore_ascii_case("mcp"))
         && crate::mcp_config::directory().is_ok_and(|dir| under(at, &dir) || real(&dir, 0).is_some_and(|dir| under(at, &dir)))
 }
 
-fn mcp_settings_write(at: &Path) -> bool {
+fn mcp_settings_access(at: &Path) -> bool {
     mcp_settings_path(&lexical(at)) || real(at, 0).is_some_and(|p| mcp_settings_path(&p))
 }
 
@@ -738,13 +750,13 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
     for cmd in words.split(|w| matches!(w, Word::Op(op) if starts(op))) {
         for (i, w) in cmd.iter().enumerate() {
             if let (Word::Op(op), Some(Word::Text(t, _))) = (w, cmd.get(i + 1))
-                && matches!(op.as_str(), ">" | ">>" | ">|" | "&>" | "&>>")
+                && matches!(op.as_str(), "<" | ">" | ">>" | ">|" | "&>" | "&>>")
                 && let Some(a) = at(&here, t, &vars)
             {
-                if mcp_settings_write(&a) {
-                    return Some(mcp_settings_message());
+                if mcp_settings_access(&a) {
+                    return Some(mcp_private_message());
                 }
-                if ours(&a) {
+                if op != "<" && ours(&a) {
                     return Some(refused(t, &a));
                 }
             }
@@ -762,6 +774,12 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
         }
         let (prefix, first, rest) = (&args[..start], args[start], &args[start + 1..]);
         let name = program(first);
+        let read_only = reads(name, rest);
+        if (matches!(name, "cd" | "cp" | "dd" | "tar" | "zip") || (read_only && !matches!(name, "cargo" | "git" | "echo" | "printf")))
+            && rest.iter().copied().flat_map(paths).filter(|t| !t.starts_with('-')).any(|t| at(&here, t, &vars).is_some_and(|p| mcp_settings_access(&p)))
+        {
+            return Some(mcp_private_message());
+        }
         let effect = read_option(name, prefix, rest).or_else(|| {
             (name == "git").then(|| vars.iter().find(|(key, _)| git_override(key))).flatten().map(|(key, _)| (key.as_str(), "can change how Git runs"))
         });
@@ -771,7 +789,7 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
             "tee" => {
                 for t in rest.iter().filter(|t| !t.starts_with('-')) {
                     if let Some(a) = at(&here, t, &vars) {
-                        if mcp_settings_write(&a) {
+                        if mcp_settings_access(&a) {
                             return Some(mcp_settings_message());
                         }
                         if ours(&a) {
@@ -785,7 +803,7 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
                 if let Some(t) = ps_written(rest)
                     && let Some(a) = at(&here, t, &vars)
                 {
-                    if mcp_settings_write(&a) {
+                    if mcp_settings_access(&a) {
                         return Some(mcp_settings_message());
                     }
                     if ours(&a) {
@@ -824,7 +842,7 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
             // a cd there, runs only if it reads:
             // rm, ln, dd of=, git -C ../alice reset; so does one that names
             // what holds the data (rm -rf ~/.collab, ~)
-            _ if (effect.is_some() || !reads(name, rest)) && !built(first) => {
+            _ if (effect.is_some() || !read_only) && !built(first) => {
                 let hit = here.clone().filter(|h| shut(h)).or_else(|| {
                     let sed = if name == "sed" { sed_written(rest) } else { Vec::new() };
                     prefix

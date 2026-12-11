@@ -131,7 +131,9 @@ pub fn token(dir: &Path, name: &str, server: &Server) -> io::Result<Option<Strin
 }
 
 pub fn valid_token(token: &str) -> bool {
-    !token.is_empty() && token.len() <= 16 * 1024 && token.bytes().all(|b| b.is_ascii_graphic())
+    // RFC 6750 b64token. No quote or backslash can hide the token in JSON.
+    let value = token.trim_end_matches('=');
+    !value.is_empty() && token.len() <= 16 * 1024 && value.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._~+/".contains(&b))
 }
 
 /// Publish the settings last. The caller has already shown the tools and asked.
@@ -262,6 +264,14 @@ pub fn endpoint(address: &str) -> Result<&str, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mcp_credentials_use_the_bearer_token_alphabet() {
+        assert!(valid_token("a-Z_0.~+/=="));
+        for invalid in ["", "=", "a=b", "a b", "a\r\nb", "a\"b", "a\\b"] {
+            assert!(!valid_token(invalid));
+        }
+    }
 
     #[test]
     fn mcp_settings_ignore_repository_files_and_report_unknown_formats() {
