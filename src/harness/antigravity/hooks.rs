@@ -23,12 +23,18 @@ use super::tools::{self, Policy};
 use crate::harness::acp::{Permission, Probed};
 use crate::rules::{self, Verdict};
 
+#[cfg(windows)]
+mod windows;
+
 pub(super) struct HookFiles {
+    #[cfg(windows)]
+    protection: windows::Protection,
     pub root: tempfile::TempDir,
     pub workspace: PathBuf,
     pub prompt: String,
 }
 
+#[cfg(not(windows))]
 fn write_access(path: &Path, directory: bool, writable: bool) -> io::Result<()> {
     #[cfg(unix)]
     {
@@ -51,7 +57,13 @@ impl HookFiles {
         ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut nonce)
             .map_err(|_| io::Error::other("no randomness for the Antigravity hook check"))?;
         let key: String = nonce.into_iter().map(|b| format!("{b:02x}")).collect();
-        let files = Self { root, workspace, prompt: probe_prompt(&key) };
+        let files = Self {
+            #[cfg(windows)]
+            protection: windows::Protection::default(),
+            root,
+            workspace,
+            prompt: probe_prompt(&key),
+        };
         let dir = files.workspace.join(".agents");
         fs::create_dir_all(&dir)?;
         let config = dir.join("hooks.json");
@@ -69,9 +81,21 @@ impl HookFiles {
                 "PreToolUse": [{"matcher":"*", "hooks":[hook]}], "PreInvocation":[hook]
             }}))?,
         )?;
-        write_access(&config, false, false)?;
-        write_access(&dir, true, false)?;
-        write_access(&files.workspace, true, false)?;
+        #[cfg(not(windows))]
+        {
+            write_access(&config, false, false)?;
+            write_access(&dir, true, false)?;
+            write_access(&files.workspace, true, false)?;
+        }
+        #[cfg(windows)]
+        let files = {
+            let mut files = files;
+            files
+                .protection
+                .lock(&files.workspace, &dir, &config)
+                .map_err(|error| io::Error::new(error.kind(), format!("Cannot protect the Antigravity hook directory: {error}")))?;
+            files
+        };
         Ok(files)
     }
 
@@ -103,6 +127,7 @@ const RECEIPT: &str = "proof";
 const MOVED: &str = "moved ";
 const FAILED: &str = "failed ";
 
+#[cfg(not(windows))]
 impl Drop for HookFiles {
     fn drop(&mut self) {
         // Let TempDir remove its files. The agent is reaped before drop.
@@ -314,5 +339,43 @@ pub(super) fn event(data: &Path, member: &str, cwd: &Path, probe: &Path, key: &s
         Decision::Deny(reason) => json!({"decision":"deny", "reason":reason}),
         Decision::Ask(reason) => json!({"decision":"force_ask", "reason":reason}),
         Decision::Unknown { .. } => json!({"decision":"deny", "reason":"collab does not know this Antigravity tool"}),
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn protected_hooks_remain_readable_and_can_be_removed_on_close() {
+        let data = tempfile::tempdir().unwrap();
+        let dir = data.path();
+        let exe = std::env::current_exe().unwrap();
+        let files = HookFiles::install(dir, "alice", dir, &exe).unwrap();
+        let root = files.root.path().to_owned();
+        let agents = files.workspace.join(".agents");
+        let config = agents.join("hooks.json");
+        assert!(fs::read_to_string(&config).unwrap().contains("PreInvocation"));
+        for result in [
+            fs::write(&config, "replacement"),
+            fs::remove_file(&config),
+            fs::write(agents.join("new"), "replacement"),
+            fs::write(files.workspace.join("new"), "replacement"),
+            fs::rename(&agents, files.workspace.join("moved")),
+            fs::rename(&files.workspace, root.join("moved")),
+        ] {
+            let error = result.unwrap_err();
+            assert!(
+                error.kind() == io::ErrorKind::PermissionDenied || error.raw_os_error() == Some(windows_sys::Win32::Foundation::ERROR_SHARING_VIOLATION as i32),
+                "{error}"
+            );
+        }
+        fs::write(root.join(RECEIPT), "session").unwrap();
+        assert!(matches!(files.verify("session"), Ok(Probed::Here)));
+        // A second startup uses a separate tree, even if an old tree remains.
+        let next = HookFiles::install(dir, "alice", dir, &exe).unwrap();
+        assert_ne!(next.root.path(), root);
+        drop(files);
+        assert!(!root.exists());
     }
 }

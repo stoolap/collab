@@ -40,8 +40,8 @@ libc = "0.2.191"
 [target.'cfg(windows)'.dependencies]
 interprocess = "2.4.11"
 # a check's or a $ command's processes in one Job Object (src/platform/proc.rs);
-# a file's identity by its handle (src/harness/openai/image.rs)
-windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Threading"] }
+# a file's identity by its handle (src/harness/openai/image.rs); Antigravity hook permissions
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 # a real Claude Code member: `cargo nextest run --test real --run-ignored only`
 [[test]]
