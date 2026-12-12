@@ -218,10 +218,24 @@ pub fn remove(dir: &Path, name: &str) -> io::Result<bool> {
     Ok(removed || credential)
 }
 
-fn lock(dir: &Path) -> io::Result<File> {
+/// Held while a change writes. A child forked meanwhile shares the open
+/// file until its exec, so the drop unlocks before it closes.
+struct Lock(File);
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+/// Reports another change at once; it does not wait.
+fn lock(dir: &Path) -> io::Result<Lock> {
     let file = File::options().create(true).truncate(false).read(true).write(true).open(dir.join(".lock"))?;
-    file.try_lock().map_err(|_| io::Error::other("Cannot lock MCP server settings. Try again."))?;
-    Ok(file)
+    match file.try_lock() {
+        Ok(()) => Ok(Lock(file)),
+        Err(std::fs::TryLockError::WouldBlock) => Err(io::Error::other("Another change to MCP server settings is running. Try again.")),
+        Err(std::fs::TryLockError::Error(e)) => Err(io::Error::other(format!("Cannot lock MCP server settings: {e}"))),
+    }
 }
 
 fn settings_dir(dir: &Path) -> io::Result<bool> {
@@ -280,6 +294,53 @@ pub fn endpoint(address: &str) -> Result<&str, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_change_during_another_reports_it_without_waiting() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("mcp");
+        save(&dir, "first", "https://example.invalid/mcp", None, &[]).unwrap();
+        let held = lock(&dir).unwrap();
+        let busy = "Another change to MCP server settings is running. Try again.";
+        let error = save(&dir, "second", "https://example.invalid/mcp", None, &[]).unwrap_err();
+        assert_eq!(error.to_string(), busy);
+        assert_eq!(remove(&dir, "first").unwrap_err().to_string(), busy);
+        drop(held);
+        assert!(remove(&dir, "first").unwrap());
+    }
+
+    /// A fork shares the lock's open file until the child execs. The
+    /// guard's drop still releases the lock at once.
+    #[cfg(unix)]
+    #[test]
+    fn a_fork_holding_the_lock_file_does_not_block_the_next_change() {
+        use std::io::Read;
+        use std::os::fd::AsRawFd;
+        use std::os::unix::process::CommandExt;
+
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("mcp");
+        save(&dir, "first", "https://example.invalid/mcp", None, &[]).unwrap();
+        let guard = lock(&dir).unwrap();
+        let (mut forked, signal) = io::pipe().unwrap();
+        let child = std::thread::spawn(move || {
+            let fd = signal.as_raw_fd();
+            let mut cmd = std::process::Command::new("true");
+            // SAFETY: write and nanosleep are async-signal-safe.
+            unsafe {
+                cmd.pre_exec(move || {
+                    libc::write(fd, b"x".as_ptr().cast(), 1);
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                    Ok(())
+                });
+            }
+            cmd.status().unwrap()
+        });
+        forked.read_exact(&mut [0]).unwrap();
+        drop(guard);
+        save(&dir, "second", "https://example.invalid/mcp", None, &[]).unwrap();
+        assert!(child.join().unwrap().success());
+    }
 
     #[test]
     fn mcp_credentials_use_the_bearer_token_alphabet() {
