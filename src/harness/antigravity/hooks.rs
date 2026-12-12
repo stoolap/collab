@@ -455,7 +455,7 @@ mod windows_tests {
             );
         }
         fs::write(root.join(RECEIPT), "session").unwrap();
-        assert!(matches!(files.verify("session"), Ok(Probed::Here)));
+        assert!(matches!(files.verify("session", None), Ok(Probed::Here)));
         // A second startup uses a separate tree, even if an old tree remains.
         let next = HookFiles::install(dir, "alice", dir, &exe).unwrap();
         assert_ne!(next.root.path(), root);
