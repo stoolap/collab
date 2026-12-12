@@ -31,7 +31,7 @@ mod windows {
     use std::time::{Duration, Instant};
 
     use collab::harness::{Kind, Launch};
-    use collab::platform::paths::Paths;
+    use collab::platform::paths::{Paths, canonical};
     use collab::runtime::agents::AgentEvent;
     use serde_json::{Value, json};
 
@@ -104,8 +104,9 @@ mod windows {
         let until = Instant::now() + Duration::from_secs(25);
         loop {
             match rx.recv_timeout(until.saturating_duration_since(Instant::now())).expect("Antigravity startup did not finish").1 {
-                AgentEvent::Session(_) => {
+                AgentEvent::SessionAt(_, verified_dir) => {
                     assert!(matches!(case, "ok" | "live"));
+                    assert_eq!(verified_dir, canonical(&cwd).unwrap());
                     let root = fs::read_dir(&paths.data)
                         .unwrap()
                         .flatten()
@@ -116,6 +117,7 @@ mod windows {
                     println!("{case}: hook proof passed; protected write denied");
                     break;
                 }
+                AgentEvent::Session(_) => panic!("Antigravity started without a verified working directory"),
                 AgentEvent::LaunchFailed(why) => {
                     assert!(matches!(case, "missing" | "wrong"), "Antigravity startup failed: {why}");
                     assert!(why.contains("prove") || why.contains("another session"), "{why}");
