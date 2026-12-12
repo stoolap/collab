@@ -361,6 +361,9 @@ you trust them. The preview does not show those scripts.
   settings, including project MCP servers, `CLAUDE.md`, skills, commands,
   and subagents. Even project servers approved in Claude Code do not load
   in this mode. Your user-scope servers and Collab's own server still load.
+  A Claude Code member keeps its session when trust changes. Project
+  settings stop while the files are not trusted and load again after you
+  trust them. Text that the member already read stays in its conversation.
   Antigravity members with untrusted launch files do not start. Collab has
   not verified a way to disable those files while starting Antigravity.
   Your own Antigravity profile servers still load when the member starts.
