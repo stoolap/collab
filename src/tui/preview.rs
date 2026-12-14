@@ -354,10 +354,11 @@ pub(super) fn staged(scene: &str) -> io::Result<App> {
                 a.status = Status::Idle;
             }
             match scene {
-                "inbox-picked" => app.mailbox.pick = app.entries.iter().position(|e| e.post == plan),
+                // each is its conversation's first post
+                "inbox-picked" => app.mailbox.pick = Some(tsp::RowId::Post(plan)),
                 "inbox-info" => {
                     app.mailbox.tab = Some(false);
-                    app.mailbox.pick = Some(answer);
+                    app.mailbox.pick = Some(tsp::RowId::Post(app.entries[answer].post));
                 }
                 "inbox-empty" => {
                     for r in app.inbox().iter().filter(|r| r.waiting).map(|r| r.i).collect::<Vec<_>>() {

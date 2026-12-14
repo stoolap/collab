@@ -102,11 +102,23 @@ impl Category {
     }
 }
 
+/// Which conversation a row is, kept while replies come and the stream
+/// is cut: its first post's id; a failure's member; else its entry.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(in crate::tui) enum RowId {
+    Post(i64),
+    Failed(usize),
+    Entry(usize),
+}
+
 /// A row of My messages: a conversation, or a member's failed turn.
 #[derive(Clone, Debug)]
 pub(in crate::tui) struct Row {
+    pub id: RowId,
     /// Its newest post to the person, or the failure.
     pub i: usize,
+    /// The post that waits on the person, which its buttons act on.
+    pub cause: Option<usize>,
     pub category: Category,
     /// In the Waiting tab: something in it waits on the person's action.
     pub waiting: bool,
@@ -135,14 +147,60 @@ pub(in crate::tui) struct Mailbox {
     /// The keys go to the sidebar, not the composer: Ctrl+P gives them,
     /// Esc gives them back.
     pub keys: bool,
-    /// The sidebar's picked row, by its entry: a new row keeps it.
-    pub pick: Option<usize>,
+    /// The sidebar's picked row: a reply to it or a new row keeps it.
+    pub pick: Option<RowId>,
     /// The terminal's width as last drawn; tern's is the surface's.
     pub width: Cell<u32>,
     generation: Cell<u64>,
-    rows: Cached<RowsKey, Rc<[Row]>>,
+    rows: Cached<RowsKey, Rc<Rows>>,
     /// The open row, by its entry: a frame does not search its thread again.
     open: Cached<(RowsKey, usize), OpenRow>,
+    /// tern's sidebar as last built: a frame with no change sends it again.
+    side: Cached<(RowsKey, bool, Option<usize>, bool), Node<Msg>>,
+}
+
+/// My messages' rows: what waits first, so each tab is a slice.
+pub(in crate::tui) struct Rows {
+    all: Vec<Row>,
+    waiting: usize,
+    by_id: HashMap<RowId, usize>,
+}
+
+impl std::ops::Deref for Rows {
+    type Target = [Row];
+    fn deref(&self) -> &[Row] {
+        &self.all
+    }
+}
+
+impl Rows {
+    /// How many rows wait on the person.
+    pub(in crate::tui) fn waiting(&self) -> usize {
+        self.waiting
+    }
+}
+
+/// One tab of My messages: a slice of the rows, no copy.
+pub(in crate::tui) struct Tab {
+    rows: Rc<Rows>,
+    waiting: bool,
+}
+
+impl std::ops::Deref for Tab {
+    type Target = [Row];
+    fn deref(&self) -> &[Row] {
+        let w = self.rows.waiting;
+        if self.waiting { &self.rows.all[..w] } else { &self.rows.all[w..] }
+    }
+}
+
+impl Tab {
+    /// The place in this tab of the row `id`, if it is in it.
+    pub(in crate::tui) fn find(&self, id: RowId) -> Option<usize> {
+        let n = *self.rows.by_id.get(&id)?;
+        let w = self.rows.waiting;
+        if self.waiting { (n < w).then_some(n) } else { n.checked_sub(w) }
+    }
 }
 
 /// An open row's post and its buttons, each its label and what its click
@@ -204,14 +262,17 @@ impl App {
     /// My messages' rows: those waiting on the person first, then the rest;
     /// in each, by category, then newest first. Built once per change (see
     /// `inbox_changed`), not per frame.
-    pub(in crate::tui) fn inbox(&self) -> Rc<[Row]> {
+    pub(in crate::tui) fn inbox(&self) -> Rc<Rows> {
         let key = self.rows_key();
         if let Some((k, rows)) = &*self.mailbox.rows.borrow()
             && *k == key
         {
             return rows.clone();
         }
-        let rows: Rc<[Row]> = self.inbox_rows().into();
+        let all = self.inbox_rows();
+        let waiting = all.partition_point(|r| r.waiting);
+        let by_id = all.iter().enumerate().map(|(n, r)| (r.id, n)).collect();
+        let rows = Rc::new(Rows { all, waiting, by_id });
         *self.mailbox.rows.borrow_mut() = Some((key, rows.clone()));
         rows
     }
@@ -223,21 +284,21 @@ impl App {
     }
 
     /// The rows of one tab of My messages.
-    pub(in crate::tui) fn inbox_tab(&self, waiting: bool) -> Vec<Row> {
-        self.inbox().iter().filter(|r| r.waiting == waiting).cloned().collect()
+    pub(in crate::tui) fn inbox_tab(&self, waiting: bool) -> Tab {
+        Tab { rows: self.inbox(), waiting }
     }
 
     /// The tab My messages shows: the waiting one while it has rows, unless
     /// the person picked the other.
     pub(in crate::tui) fn inbox_waiting_tab(&self) -> bool {
-        self.mailbox.tab.unwrap_or_else(|| self.inbox().iter().any(|r| r.waiting))
+        self.mailbox.tab.unwrap_or_else(|| self.inbox().waiting > 0)
     }
 
     /// My messages' seg on the bar, after its icon: "3 waiting" while
     /// something waits on the person, else "messages · 2 new" while
     /// something is unread, else "messages".
     pub(in crate::tui) fn inbox_seg(&self) -> String {
-        let waiting = self.inbox().iter().filter(|r| r.waiting).count();
+        let waiting = self.inbox().waiting;
         let unread = self.unread.len() + self.unseen_failures().count();
         match (waiting, unread) {
             (0, 0) => "messages".to_owned(),
@@ -267,7 +328,9 @@ impl App {
         let mut rows: Vec<Row> = self
             .unseen_failures()
             .map(|(member, i, _)| Row {
+                id: RowId::Failed(member),
                 i,
+                cause: Some(i),
                 category: Category::Failed,
                 waiting: !self.mailbox.done.contains(&i),
                 // "@ann's turn failed", "@ann did not start: …"
@@ -314,7 +377,9 @@ impl App {
                 who.push_str(&format!(" · {} messages", thread.len()));
             }
             rows.push(Row {
+                id: self.row_id(root(i)),
                 i,
+                cause: cause.filter(|_| waiting),
                 category,
                 waiting,
                 // plain text: no markdown marks in a one-line glimpse
@@ -325,6 +390,19 @@ impl App {
         }
         rows.sort_by_key(|r| (!r.waiting, r.category, std::cmp::Reverse(r.i)));
         rows
+    }
+
+    /// The id of the conversation whose first post is entry `root`.
+    fn row_id(&self, root: usize) -> RowId {
+        match self.entries[root].post {
+            0 => RowId::Entry(root),
+            id => RowId::Post(id),
+        }
+    }
+
+    /// The id of the row whose newest post is entry `i`.
+    fn id_of(&self, i: usize) -> Option<RowId> {
+        self.inbox().iter().find(|r| r.i == i).map(|r| r.id)
     }
 
     /// What in a conversation waits on the person, its category and the
@@ -397,13 +475,12 @@ impl App {
         }
     }
 
-    /// The sidebar's picked row: the one picked while it is still in the
-    /// tab, else the tab's first.
-    pub(in crate::tui) fn side_pick(&self) -> Option<Row> {
-        let (rows, waiting) = (self.inbox(), self.inbox_waiting_tab());
-        let mut tab = rows.iter().filter(|r| r.waiting == waiting);
-        let first = tab.clone().next();
-        tab.find(|r| Some(r.i) == self.mailbox.pick).or(first).cloned()
+    /// The sidebar's tab and the place in it of its picked row: the one
+    /// picked while it is still in the tab, else the tab's first.
+    pub(in crate::tui) fn side_tab(&self) -> (Tab, Option<usize>) {
+        let tab = self.inbox_tab(self.inbox_waiting_tab());
+        let at = self.mailbox.pick.and_then(|id| tab.find(id)).or((!tab.is_empty()).then_some(0));
+        (tab, at)
     }
 
     /// Ctrl+P: with the sidebar shown, the keys go to it, and a second
@@ -434,11 +511,11 @@ impl App {
             return false;
         }
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
-        let rows = self.inbox_tab(self.inbox_waiting_tab());
-        let at = self.side_pick().and_then(|p| rows.iter().position(|r| r.i == p.i)).unwrap_or(0);
+        let (rows, at) = self.side_tab();
+        let at = at.unwrap_or(0);
         match k.code {
-            KeyCode::Up => self.mailbox.pick = rows.get(at.saturating_sub(1)).map(|r| r.i),
-            KeyCode::Down => self.mailbox.pick = rows.get((at + 1).min(rows.len().saturating_sub(1))).map(|r| r.i),
+            KeyCode::Up => self.mailbox.pick = rows.get(at.saturating_sub(1)).map(|r| r.id),
+            KeyCode::Down => self.mailbox.pick = rows.get((at + 1).min(rows.len().saturating_sub(1))).map(|r| r.id),
             KeyCode::Tab => self.inbox_tab_to(!self.inbox_waiting_tab()),
             KeyCode::Enter => {
                 if let Some(r) = rows.get(at) {
@@ -461,18 +538,16 @@ impl App {
 
     /// The buttons under a picked row, each its label and what its click
     /// sends: what the row waits on done at once, then Done; else Open.
+    /// They act on the post that waits, the one the row shows.
     fn row_actions(&self, r: &Row) -> Vec<(&'static str, Msg)> {
-        let thread = self.thread(r.i);
         let mut acts = Vec::new();
         match r.category {
             _ if !r.waiting => {}
-            Category::Plan if let Some(p) = thread.iter().rev().copied().find(|&j| self.plan_waiting(j)) => {
+            Category::Plan if let Some(p) = r.cause.filter(|&p| self.plan_waiting(p)) => {
                 acts.push(("Approve", Msg::PlanApprove(p)));
                 acts.push(("Send back", Msg::PlanBack(p)));
             }
-            Category::Review
-                if let Some(id) = thread.iter().rev().find_map(|&j| self.review_for_me(&self.entries[j]).then(|| done_task(&self.entries[j])).flatten()) =>
-            {
+            Category::Review if let Some(id) = r.cause.map(|j| &self.entries[j]).filter(|e| self.review_for_me(e)).and_then(done_task) => {
                 acts.push(("Diff", Msg::Diff(id)));
                 acts.push(("Approve", Msg::Review(id, "ok".into())));
                 acts.push(("Send back", Msg::Review(id, "back".into())));
@@ -491,8 +566,10 @@ impl App {
         acts
     }
 
-    /// The picked row opened in the sidebar: its newest post, as written,
-    /// and its buttons. Built once per change: both search its thread.
+    /// The picked row opened in the sidebar: who wrote the post its
+    /// buttons act on and that post as written (else its newest post not
+    /// the person's), and its buttons. Built once per change: both search
+    /// its thread.
     pub(in crate::tui) fn open_row(&self, r: &Row) -> OpenRow {
         let key = (self.rows_key(), r.i);
         if let Some((k, open)) = &*self.mailbox.open.borrow()
@@ -503,9 +580,18 @@ impl App {
         // a failure: what to do, then the error
         let body: Rc<str> = match self.unseen_failures().find(|f| f.1 == r.i) {
             Some((_, _, why)) => format!("{why}\n\n{}", self.entries[r.i].detail.trim()).into(),
-            None => {
-                self.conversation(r.i).into_iter().rev().find(|(j, ..)| self.entries[*j].kind != Kind::Mine).map(|(_, _, body)| body).unwrap_or_default().into()
-            }
+            None => r
+                .cause
+                .or_else(|| self.thread(r.i).into_iter().rev().find(|&j| self.entries[j].kind != Kind::Mine))
+                .map(|j| {
+                    let e = &self.entries[j];
+                    let kind = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).map_or("", |(k, _)| k);
+                    let at = self.surface.clock(&e.at);
+                    let head = if kind.is_empty() { format!("**@{}** · {at}", e.who) } else { format!("**@{}** · {kind} · {at}", e.who) };
+                    format!("{head}\n\n{}", text::unheaded(&e.detail))
+                })
+                .unwrap_or_default()
+                .into(),
         };
         let open = (body, self.row_actions(r).into());
         *self.mailbox.open.borrow_mut() = Some((key, open.clone()));
@@ -515,7 +601,7 @@ impl App {
     /// tern's tabs of My messages, each with how many rows it has.
     pub(super) fn inbox_tabs(&self) -> Node<Msg> {
         let rows = self.inbox();
-        let n = rows.iter().filter(|r| r.waiting).count();
+        let n = rows.waiting;
         ui::tabs()
             .key("tabs")
             .active(if self.inbox_waiting_tab() { "waiting" } else { "info" }.to_owned())
@@ -564,11 +650,21 @@ impl App {
 
     /// The sidebar in tern, at the stream's right: its head with ×, the
     /// tabs, a tab's rows, the picked one open in place with its newest
-    /// post and its buttons.
+    /// post and its buttons. Built once per change, not per frame.
     pub(super) fn inbox_side_node(&self) -> Node<Msg> {
-        let waiting = self.inbox_waiting_tab();
-        let rows = self.inbox_tab(waiting);
-        let pick = self.side_pick();
+        let (rows, at) = self.side_tab();
+        let key = (self.rows_key(), rows.waiting, at, self.surface.hour12);
+        if let Some((k, side)) = &*self.mailbox.side.borrow()
+            && *k == key
+        {
+            return side.clone();
+        }
+        let side = self.build_side(&rows, at);
+        *self.mailbox.side.borrow_mut() = Some((key, side.clone()));
+        side
+    }
+
+    fn build_side(&self, rows: &Tab, at: Option<usize>) -> Node<Msg> {
         let hide = ui::button("")
             .key("hide")
             .icon("x")
@@ -581,36 +677,34 @@ impl App {
             .child(ui::text(vec![ui::span("Ctrl+P pick · Ctrl+E done").style(ui::Token::Muted)]).key("keys"))
             .child(hide);
         let mut parts: Vec<Node<Msg>> = vec![head.into(), self.inbox_tabs()];
-        if rows.is_empty() {
-            parts.push(Self::inbox_empty_node(waiting));
-        } else {
-            // the rows up to the picked one, it open, then the rest
-            let at = pick.as_ref().and_then(|p| rows.iter().position(|r| r.i == p.i)).unwrap_or(0);
-            let list = |key: &str, rows: &[Row]| -> Node<Msg> {
-                let selected =
-                    rows.iter().find(|r| Some(r.i) == pick.as_ref().map(|p| p.i)).map(|r| format!("layer.side.rows.{key}.{}", r.i)).unwrap_or_default();
-                ui::list()
-                    .key(key.to_owned())
-                    .selected(selected)
-                    .children(rows.iter().map(|r| Node::from(self.inbox_item(r))))
-                    .on_select(|id| Msg::InboxPick(id.rsplit('.').next().and_then(|n| n.parse().ok()).unwrap_or(usize::MAX)))
-                    .into()
-            };
-            let mut inside = vec![list("above", &rows[..=at])];
-            if let Some(r) = rows.get(at) {
-                let (body, acts) = self.open_row(r);
-                let acts = acts.iter().fold(buttons_row("acts"), |b, (label, msg)| {
-                    let primary = matches!(*label, "Approve" | "Reply" | "Vote" | "Retry");
-                    let button = ui::button(*label).key(label.to_lowercase().replace(' ', "-")).size(ui::ButtonSize::Sm).on_click(msg.clone());
-                    b.child(if primary { button.variant(ui::ButtonVariant::Primary) } else { button })
-                });
-                let body: String = body.lines().take(super::super::sidebar::BODY_LINES).collect::<Vec<_>>().join("\n");
-                inside.push(ui::col().key("open").role("collab.side-open").child(ui::md(body).key("body")).child(acts).into());
+        match at {
+            None => parts.push(Self::inbox_empty_node(rows.waiting)),
+            Some(at) => {
+                // the rows up to the picked one, it open, then the rest
+                let list = |key: &str, rows: &[Row], selected: String| -> Node<Msg> {
+                    ui::list()
+                        .key(key.to_owned())
+                        .selected(selected)
+                        .children(rows.iter().map(|r| Node::from(self.inbox_item(r))))
+                        .on_select(|id| Msg::InboxPick(id.rsplit('.').next().and_then(|n| n.parse().ok()).unwrap_or(usize::MAX)))
+                        .into()
+                };
+                let mut inside = vec![list("above", &rows[..=at], format!("layer.side.rows.above.{}", rows[at].i))];
+                if let Some(r) = rows.get(at) {
+                    let (body, acts) = self.open_row(r);
+                    let acts = acts.iter().fold(buttons_row("acts"), |b, (label, msg)| {
+                        let primary = matches!(*label, "Approve" | "Reply" | "Vote" | "Retry");
+                        let button = ui::button(*label).key(label.to_lowercase().replace(' ', "-")).size(ui::ButtonSize::Sm).on_click(msg.clone());
+                        b.child(if primary { button.variant(ui::ButtonVariant::Primary) } else { button })
+                    });
+                    let body: String = body.lines().take(super::super::sidebar::BODY_LINES).collect::<Vec<_>>().join("\n");
+                    inside.push(ui::col().key("open").role("collab.side-open").child(ui::md(body).key("body")).child(acts).into());
+                }
+                if at + 1 < rows.len() {
+                    inside.push(list("below", &rows[at + 1..], String::new()));
+                }
+                parts.push(ui::scroll().key("rows").prop("grow", true).children(inside).into());
             }
-            if at + 1 < rows.len() {
-                inside.push(list("below", &rows[at + 1..]));
-            }
-            parts.push(ui::scroll().key("rows").prop("grow", true).children(inside).into());
         }
         ui::col().key("side").role("collab.side").children(parts).into()
     }
@@ -621,7 +715,7 @@ impl App {
         if i >= self.entries.len() {
             return;
         }
-        self.mailbox.pick = Some(i);
+        self.mailbox.pick = self.id_of(i);
         let thread = self.thread(i);
         self.unread.retain(|u| !thread.contains(u));
         self.inbox_changed();
@@ -630,7 +724,7 @@ impl App {
     /// The person picked a tab of My messages: its first row is picked.
     pub(in crate::tui) fn inbox_tab_to(&mut self, waiting: bool) {
         self.mailbox.tab = Some(waiting);
-        self.mailbox.pick = self.inbox_tab(waiting).first().map(|r| r.i);
+        self.mailbox.pick = self.inbox_tab(waiting).first().map(|r| r.id);
         if let Some((Panel::Inbox, row)) = &mut self.panel {
             *row = 0;
         }
@@ -641,11 +735,13 @@ impl App {
     /// ask's card is in sight already; the rest open their conversation,
     /// to read whole and reply.
     pub(in crate::tui) fn inbox_act(&mut self, i: usize) {
-        self.mailbox.pick = Some(i);
         let row = self.inbox().iter().find(|r| r.i == i).cloned();
+        self.mailbox.pick = row.as_ref().map(|r| r.id);
         let thread = self.thread(i);
-        let plan = thread.iter().rev().copied().find(|&j| self.plan_waiting(j));
-        let poll = thread.iter().rev().find_map(|&j| opened(&self.entries[j].text).filter(|_| self.entries[j].text.starts_with("[poll] ")));
+        // what the row waits on, as its buttons
+        let cause = row.as_ref().and_then(|r| r.cause);
+        let plan = cause.filter(|&p| self.plan_waiting(p));
+        let poll = cause.and_then(|j| opened(&self.entries[j].text).filter(|_| self.entries[j].text.starts_with("[poll] ")));
         self.mailbox.keys = false;
         match row.map(|r| (r.waiting, r.category)) {
             Some((true, Category::Plan)) if let Some(p) = plan => {

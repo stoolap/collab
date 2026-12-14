@@ -33,7 +33,7 @@ mod branch_preview;
 mod cards;
 mod close;
 mod inbox;
-pub(super) use inbox::{Mailbox, Row, SIDE_W};
+pub(super) use inbox::{Mailbox, Row, RowId, SIDE_W};
 mod input;
 mod members;
 mod review;

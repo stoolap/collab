@@ -153,6 +153,46 @@ fn a_waiting_row_leaves_on_the_person_s_action_not_on_opening_it() {
 }
 
 #[test]
+fn the_picked_conversation_stays_picked_through_a_reply_and_a_cut_stream() {
+    let mut app = app();
+    post(&mut app, "bob", "question", "@robin tabs or spaces?");
+    let second = post(&mut app, "alice", "question", "@robin which branch?");
+    let picked = row(&app, second).unwrap().id;
+    app.inbox_pick(second);
+    let shown = |app: &App| {
+        let (tab, at) = app.side_tab();
+        at.map(|n| tab[n].id)
+    };
+    assert_eq!(shown(&app), Some(picked));
+    // a reply in it moves its newest post; the pick stays on it
+    let id = app.entries[second].post;
+    let reply = post(&mut app, "alice", "question", &format!("@robin re #{id}: and which commit?"));
+    assert!(row(&app, reply).is_some_and(|r| r.id == picked));
+    assert_eq!(shown(&app), Some(picked));
+    // the stream's oldest entries cut: the entries move, the pick stays
+    app.drop_oldest(1);
+    assert_eq!(shown(&app), Some(picked));
+}
+
+#[test]
+fn a_reply_to_a_waiting_plan_leaves_its_buttons_on_the_plan() {
+    let mut app = app();
+    let plan = waiting_plan(&mut app);
+    let id = app.entries[plan].post;
+    // a member answers the plan: the row's newest post is the answer
+    let answer = post(&mut app, "bob", "answer", &format!("@robin re #{id}: the lexer part is done"));
+    let r = row(&app, answer).expect("the plan's conversation");
+    assert_eq!((r.category, r.cause), (Category::Plan, Some(plan)));
+    // the open row shows the plan and its author, and Approve approves it
+    let (body, acts) = app.open_row(&r);
+    assert!(body.starts_with("**@alice** · plan") && body.contains("Test the lexer") && !body.contains("lexer part is done"), "{body}");
+    let approve = acts.iter().find(|(label, _)| *label == "Approve").map(|(_, m)| m.clone()).expect("Approve");
+    assert!(matches!(approve, Msg::PlanApprove(p) if p == plan));
+    app.on_msg(approve);
+    assert!(!waits(&app, answer));
+}
+
+#[test]
 fn rows_are_built_once_per_change() {
     let mut app = app();
     post(&mut app, "bob", "question", "@robin which way?");
@@ -269,21 +309,16 @@ fn tern_s_sidebar_is_beside_the_stream_in_a_wide_window() {
     let mut app = app();
     app.surface.cols = 160;
     waiting_plan(&mut app);
-    // the stream and the dock start with a hidden mark: what follows it
-    // gives the sidebar its columns (a sheet cannot reach the regions)
+    // the stream starts with a hidden mark: what follows it gives the
+    // sidebar its columns (a sheet cannot reach the regions); the dock
+    // keeps its whole width
     let mark = |view: &tern_sdk::ui::View<Msg>, region: usize| {
         let first = &view.regions()[region].unwrap().to_json()["c"][0]["p"];
         first["key"] == "side-mark" && first["hidden"] == true
     };
     let view = app.view();
-    assert!(mark(&view, 0) && mark(&view, 1));
-    for rule in [
-        "[data-id='main.side-mark'] ~ * {",
-        "[data-id='dock.side-mark'] ~ :not(.sf-status) {",
-        "[data-id='dock.side-mark'] ~ .sf-status[data-role='collab.beside'] {",
-    ] {
-        assert!(SHEET.contains(rule), "{rule}");
-    }
+    assert!(mark(&view, 0) && !mark(&view, 1));
+    assert!(SHEET.contains("[data-id='main.side-mark'] ~ * {") && !SHEET.contains("dock.side-mark"));
     let layer = view.regions()[2].expect("the sidebar").to_json();
     let side = &layer["c"][0];
     assert_eq!((&side["p"]["key"], &side["p"]["role"]), (&serde_json::json!("side"), &serde_json::json!("collab.side")));

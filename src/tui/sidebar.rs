@@ -49,8 +49,7 @@ impl App {
     /// The tabs' labels, "Waiting 2" and "Info 14".
     fn inbox_tab_labels(&self) -> (String, String) {
         let rows = self.inbox();
-        let waiting = rows.iter().filter(|r| r.waiting).count();
-        (format!("Waiting {waiting}"), format!("Info {}", rows.len() - waiting))
+        (format!("Waiting {}", rows.waiting()), format!("Info {}", rows.len() - rows.waiting()))
     }
 
     /// The tabs' line: the shown one in bold and underlined.
@@ -119,18 +118,14 @@ impl App {
             return;
         }
         let w = inner.width as usize;
-        let mut lines: Vec<Line> = vec![self.inbox_tabs_line(), Line::raw("")];
         // each line's click, by its index
         let mut hits: Vec<(usize, u16, u16, tsp::Msg)> = Vec::new();
         let waiting = self.inbox_waiting_tab();
-        let all = self.inbox();
-        let rows: Vec<&tsp::Row> = all.iter().filter(|r| r.waiting == waiting).collect();
-        let pick = self.side_pick();
-        let p = pick.as_ref().and_then(|p| rows.iter().position(|r| r.i == p.i));
+        let (rows, p) = self.side_tab();
         // the picked row's body and its buttons, under its two lines
         let mut open: Vec<Line> = Vec::new();
         let mut open_hits: Vec<(usize, u16, u16, tsp::Msg)> = Vec::new();
-        if let Some(r) = p.map(|p| rows[p]) {
+        if let Some(r) = p.map(|p| &rows[p]) {
             let (body, acts) = self.open_row(r);
             for l in md::render(&body, w.saturating_sub(4), Style::default()).into_iter().take(BODY_LINES) {
                 open.push(Line::from([vec![Span::raw("    ")], l].concat()));
@@ -153,22 +148,23 @@ impl App {
         // tabs and a blank line, then three lines a row
         let h = inner.height as usize;
         let top = p.map_or(0, |p| {
-            let at = lines.len() + 3 * p;
+            let at = 2 + 3 * p;
             (at + 2 + open.len()).saturating_sub(h).min(at)
         });
-        // only the rows in sight are drawn: a long tab costs no more
-        for (n, r) in rows.iter().enumerate() {
-            let at = lines.len();
+        // only the rows in sight are visited: a long tab costs no more. The
+        // first is the first whose three lines reach the top; `base` is its
+        // first line's index, at or above the top
+        let first = if top < 5 { 0 } else { (top - 5) / 3 + 1 };
+        let base = if first == 0 { 0 } else { 2 + 3 * first };
+        let mut lines: Vec<Line> = if first == 0 { vec![self.inbox_tabs_line(), Line::raw("")] } else { Vec::new() };
+        for (n, r) in rows.iter().enumerate().skip(first) {
+            let at = base + lines.len();
             if at >= top + h {
                 break;
             }
-            if at + 2 > top {
-                hits.push((at, 0, inner.width, tsp::Msg::InboxPick(r.i)));
-                hits.push((at + 1, 0, inner.width, tsp::Msg::InboxPick(r.i)));
-                lines.extend(self.inbox_lines(r, w, p == Some(n)));
-            } else {
-                lines.extend([Line::default(), Line::default()]);
-            }
+            hits.push((at, 0, inner.width, tsp::Msg::InboxPick(r.i)));
+            hits.push((at + 1, 0, inner.width, tsp::Msg::InboxPick(r.i)));
+            lines.extend(self.inbox_lines(r, w, p == Some(n)));
             if p == Some(n) {
                 hits.extend(open_hits.drain(..).map(|(l, x, width, msg)| (at + 2 + l, x, width, msg)));
                 lines.append(&mut open);
@@ -179,7 +175,7 @@ impl App {
             lines.extend(inbox_empty(waiting));
         }
         // the rows fit their width; an empty tab's words wrap
-        let text = Paragraph::new(lines.split_off(top.min(lines.len())));
+        let text = Paragraph::new(lines.split_off((top - base).min(lines.len())));
         f.render_widget(if rows.is_empty() { text.wrap(Wrap { trim: false }) } else { text }, inner);
         self.hit_inbox_tabs(Rect { height: u16::from(top == 0), ..inner });
         for (line, x, width, msg) in hits {

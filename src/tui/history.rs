@@ -81,6 +81,10 @@ impl App {
         self.surface.unseen_failures.retain(|_, (i, _)| keep(i));
         self.mailbox.done = std::mem::take(&mut self.mailbox.done).into_iter().filter_map(&moved).collect();
         self.mailbox.seen = std::mem::take(&mut self.mailbox.seen).into_iter().filter_map(&moved).collect();
+        // a conversation's pick is its first post's id: only an entry's moves
+        if let Some(tsp::RowId::Entry(i)) = self.mailbox.pick {
+            self.mailbox.pick = moved(i).map(tsp::RowId::Entry);
+        }
         self.inbox_changed();
         self.opened.retain_mut(keep);
         self.asks.retain_mut(keep);

@@ -625,8 +625,8 @@ impl App {
                 }
                 inner.y += 1.min(inner.height);
                 inner.height = inner.height.saturating_sub(1);
-                let rows = self.inbox_tab(self.inbox_waiting_tab()).into_iter().map(|r| Some(tsp::Msg::Read(Some(r.i))));
-                self.hit_rows(inner, top as usize, 2, rows);
+                let tab = self.inbox_tab(self.inbox_waiting_tab());
+                self.hit_rows(inner, top as usize, 2, tab.iter().map(|r| Some(tsp::Msg::Read(Some(r.i)))));
             }
             if open == Panel::Spend {
                 let inner = area.inner(ratatui::layout::Margin { horizontal: 1, vertical: 1 });
