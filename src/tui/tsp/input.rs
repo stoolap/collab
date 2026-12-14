@@ -242,7 +242,7 @@ impl App {
                 if self.input.is_empty()
                     && self.searching.is_none()
                     && self.replying().is_none()
-                    && self.sign_in.is_none()
+                    && !self.secret_window()
                     && let Some(offset) = self.ghosts.iter().rev().take(VISIBLE_SUGGESTIONS).skip(1).position(|o| *o == g)
                 {
                     self.input.set(self.ghosts.remove(self.ghosts.len() - 2 - offset));

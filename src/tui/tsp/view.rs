@@ -604,7 +604,8 @@ impl App {
         // other line, as /help's answer, ends it. It names the members, so
         // their tray waits.
         let fresh = self.first_screen();
-        let suggest = self.input.is_empty() && self.replying().is_none() && !why_shown && self.searching.is_none();
+        let secret_window = self.secret_window();
+        let suggest = !secret_window && self.input.is_empty() && self.replying().is_none() && !why_shown && self.searching.is_none();
         if !fresh && !self.surface.no_tray {
             dock.push(self.tray(&board));
         }
@@ -651,16 +652,16 @@ impl App {
         let address = self.draft_address();
         if let Some((name, member, _)) = address {
             composer = composer.child(Self::address_chip(name, member));
-        } else if !self.secret_window() {
+        } else if !secret_window {
             // Tern 0.9.54 adds a blank lead when the editor is the first child of omp.editor.
             composer = composer.child(ui::col().key("lead").hidden(true));
         }
-        if !self.secret_window() {
+        if !secret_window {
             composer = composer.child(ed);
         }
         composer = composer.child(self.composer_bar(address.is_none()));
         // Tab takes the placeholder; the older suggestions share one native row.
-        if suggest && self.sign_in.is_none() && self.ghosts.len() > 1 {
+        if suggest && self.ghosts.len() > 1 {
             let items: Vec<_> = self
                 .ghosts
                 .iter()

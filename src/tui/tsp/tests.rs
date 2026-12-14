@@ -1745,6 +1745,23 @@ fn waiting_chip_events_cannot_overwrite_a_draft_or_take_a_replaced_suggestion() 
 }
 
 #[test]
+fn the_endpoint_window_hides_suggestions_and_ignores_waiting_chip_events() {
+    let mut app = App::offline(&["ann", "bob"]);
+    app.agent_event(0, AgentEvent::Suggestion("read the code".into()));
+    app.agent_event(1, AgentEvent::Suggestion("run the tests".into()));
+    let dock = |app: &App| app.view().regions()[1].unwrap().to_json().to_string();
+    assert!(dock(&app).contains(r#""k":"suggestions""#));
+    let home = tempfile::tempdir().unwrap();
+    app.other_endpoints = Some(crate::tui::other_endpoints::Window::new(home.path().into(), false));
+    assert!(!dock(&app).contains(r#""k":"suggestions""#));
+    let suggestions = app.ghosts.clone();
+    let effect = app.on_msg(Msg::Suggest("@ann read the code".into()));
+    assert!(app.input.is_empty());
+    assert_eq!(app.ghosts, suggestions);
+    assert!(effect.caret.is_none());
+}
+
+#[test]
 fn a_todo_list_shows_as_a_checklist() {
     use crate::runtime::agents::AgentEvent;
     let mut app = app();
