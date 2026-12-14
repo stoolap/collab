@@ -56,10 +56,11 @@ const MESSAGE_MAX: usize = 300;
 const IDLE: Duration = Duration::from_secs(30);
 /// The time a tool-call probe may take in all.
 const PROBE_LIMIT: Duration = Duration::from_secs(15);
-/// A saved key this long or longer is masked wherever an endpoint echoes
-/// it, and inside a URL or a model list makes them refused. A shorter one
-/// ("x", "ollama", a placeholder of a local server) occurs inside ordinary
-/// words: it is masked only where it is a word of its own.
+/// A saved key this long or longer is found wherever an endpoint echoes
+/// it. A shorter one ("x", "ollama", a placeholder of a local server)
+/// occurs inside ordinary words: it is found only where no letter or digit
+/// touches it. Found, it is masked in a message, and a URL or a model list
+/// that holds it is refused.
 const MASK_MIN: usize = 8;
 
 /// Whether `name` can name an endpoint: it is a file name and a model
@@ -323,7 +324,8 @@ pub fn add(home: &Path, name: &str, url: &str, key: String, stop: &AtomicBool) -
     }
     let key = Key::parse(key)?;
     let url = parse_base_url(url)?;
-    if echoes(&url, key.secret()) {
+    // a short key in an address is a placeholder: "1" in 127.0.0.1
+    if key.secret().len() >= MASK_MIN && url.contains(key.secret()) {
         return Err("The API base URL must not contain the API key.".to_owned());
     }
     let models = fetch_models(name, &url, &key, stop)?;
@@ -471,7 +473,15 @@ pub fn error_text(name: &str, status: u16, body: &str, secret: &str) -> String {
 
 /// `text` with the saved key, a `Bearer` token and an `sk-`/`sk_` key masked.
 fn mask(text: &str, secret: &str) -> String {
-    let text = if secret.len() >= MASK_MIN { text.replace(secret, MASK) } else { text.to_owned() };
+    let mut keyless = String::with_capacity(text.len());
+    let mut copied = 0;
+    for at in key_starts(text, secret) {
+        keyless.push_str(&text[copied..at]);
+        keyless.push_str(MASK);
+        copied = at + secret.len();
+    }
+    keyless.push_str(&text[copied..]);
+    let text = keyless;
     let word = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
     let mut out = String::with_capacity(text.len());
     let mut at = 0;
@@ -492,8 +502,7 @@ fn mask(text: &str, secret: &str) -> String {
             // a word: a sentence's full stop after it stays
             let n = rest.find(|c| !word(c)).unwrap_or(rest.len());
             let token = rest[..n].trim_end_matches('.');
-            // a short saved key is masked where it is a word of its own
-            if rest.starts_with("sk-") || rest.starts_with("sk_") || (!secret.is_empty() && token == secret) {
+            if rest.starts_with("sk-") || rest.starts_with("sk_") {
                 at += token.len();
                 out.push_str(MASK);
                 in_word = true;
@@ -518,9 +527,20 @@ fn clean(text: &str, max: usize) -> String {
     out.trim().to_owned()
 }
 
-/// Whether `text` holds a saved key long enough to be no ordinary word.
+/// Whether the saved key shows in `text`, as [`key_starts`] finds it.
 fn echoes(text: &str, secret: &str) -> bool {
-    secret.len() >= MASK_MIN && text.contains(secret)
+    key_starts(text, secret).next().is_some()
+}
+
+/// Where the saved key `secret` starts in `text`: at each place when it is
+/// `MASK_MIN` bytes or longer; a shorter one only where no letter or digit
+/// touches it, so `x` in `xai` or `llama` in `llama3` is not the key.
+fn key_starts<'a>(text: &'a str, secret: &'a str) -> impl Iterator<Item = usize> + 'a {
+    let alone = move |at: usize| {
+        let touches = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric());
+        secret.len() >= MASK_MIN || !(touches(text[..at].chars().next_back()) || touches(text[at + secret.len()..].chars().next()))
+    };
+    (!secret.is_empty()).then(|| text.match_indices(secret).map(|(at, _)| at).filter(move |&at| alone(at))).into_iter().flatten()
 }
 
 fn fetch_models(name: &str, url: &str, key: &Key, stop: &AtomicBool) -> Result<Vec<Model>, String> {
@@ -559,12 +579,18 @@ pub fn parse_models(text: &str, secret: &str) -> Result<Vec<Model>, &'static str
         let Some(id) = entry.get("id").and_then(Value::as_str).map(str::trim) else {
             continue;
         };
-        let raw_name = entry.get("name").and_then(Value::as_str);
-        // whole, before a cut could leave a part of the key
-        if echoes(id, secret) || raw_name.is_some_and(|n| echoes(n, secret)) {
-            return Err(NOT_VALID);
+        // an id goes in each request as it is: one holding a real key makes
+        // the list refused; a short key that is a whole id leaves it out,
+        // and one that is only a part of it is a placeholder, no secret
+        if secret.len() >= MASK_MIN && id.contains(secret) {
+            return Err("the endpoint's model list shows the API key.");
         }
-        let shown = raw_name.map(|n| clean(n, DISPLAY_MAX)).filter(|n| !n.is_empty());
+        if id == secret {
+            continue;
+        }
+        // a name that shows the key is left out for the id, checked whole,
+        // before a cut could leave a part of the key
+        let shown = entry.get("name").and_then(Value::as_str).filter(|n| !echoes(n, secret)).map(|n| clean(n, DISPLAY_MAX)).filter(|n| !n.is_empty());
         if !valid_model_id(id) || models.iter().any(|m| m.id == id) {
             continue;
         }

@@ -184,18 +184,36 @@ fn the_model_list_reads_only_windows_with_a_source_and_cleans_what_reaches_the_s
     let many: Vec<Value> = (0..1500).map(|i| serde_json::json!({"id": format!("m{i}")})).collect();
     assert_eq!(parse_models(&serde_json::json!({ "data": many }).to_string(), secret).unwrap().len(), 1000);
 
-    // a list that echoes the key is refused whole, and the error names no key
-    // a key past the name's cut too: a cut name would show its start
-    for echoed in [
-        serde_json::json!({"data": [{"id": format!("leak/{secret}")}]}),
-        serde_json::json!({"data": [{"id": "ok", "name": format!("Name {secret}")}]}),
-        serde_json::json!({"data": [{"id": "ok", "name": format!("{}{secret}", "n".repeat(70))}]}),
-        serde_json::json!({"data": [{"id": "ok", "name": "Short fake-k1y"}]}),
+    // an id that holds the key makes the list refused, and the error names no key
+    let err = parse_models(&serde_json::json!({"data": [{"id": format!("leak/{secret}")}]}).to_string(), secret).unwrap_err();
+    assert_eq!(err, "the endpoint's model list shows the API key.");
+    // a name that shows the key gives way to the id: past the name's cut
+    // too, where a cut name would show its start
+    for (key, name) in [
+        (secret, format!("Name {secret}")),
+        (secret, format!("{}{secret}", "n".repeat(70))),
+        ("fake-k1y", "Short fake-k1y".to_owned()),
+        ("abc1234", "abc1234".to_owned()),
+        ("ab+c12", "key ab+c12 here".to_owned()),
     ] {
-        let secret = if echoed.to_string().contains("fake-k1y") { "fake-k1y" } else { secret };
-        let err = parse_models(&echoed.to_string(), secret).unwrap_err();
-        assert!(!err.contains(secret), "{err}");
+        let got = parse_models(&serde_json::json!({"data": [{"id": "ok", "name": name}]}).to_string(), key).unwrap();
+        assert_eq!(got[0].name, "ok", "{name}");
     }
+    // a short key that is a whole id leaves it out; one inside an id or a
+    // name, touched by letters or digits, is a placeholder
+    let local = r#"{"data":[{"id":"abc1234"},{"id":"qwen2.5:1.5b","name":"Qwen 1.5B"},{"id":"xabc1234"}]}"#;
+    let got = parse_models(local, "abc1234").unwrap();
+    assert_eq!(got.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["qwen2.5:1.5b", "xabc1234"]);
+    let got = parse_models(local, "1").unwrap();
+    assert_eq!(
+        got.iter().map(|m| (m.id.as_str(), m.name.as_str())).collect::<Vec<_>>(),
+        [
+            ("abc1234", "abc1234"),
+            // "1" stands alone in the name: the same rule as a message's
+            ("qwen2.5:1.5b", "qwen2.5:1.5b"),
+            ("xabc1234", "xabc1234")
+        ]
+    );
     for bad in [r#"{"data":[]}"#, r#"{"data":[{"no_id":1}]}"#, r#"{"models":[{"id":"m"}]}"#, "not json", r#"{"data":{}}"#] {
         assert!(parse_models(bad, secret).is_err(), "{bad}");
     }
@@ -379,6 +397,9 @@ fn an_endpoint_s_error_keeps_its_cause_and_masks_every_key() {
     assert_eq!(error_text("e", 401, "invalid key abc1234.", "abc1234"), "e: HTTP 401: invalid key ••••.");
     assert_eq!(error_text("e", 401, r#"{"error":"key 'abc1234' xabc1234 abc12345"}"#, "abc1234"), "e: HTTP 401: key '••••' xabc1234 abc12345");
     assert_eq!(error_text("e", 401, "abc1234", "abc1234"), "e: HTTP 401: ••••");
+    // the whole key, whatever visible characters it has
+    assert_eq!(error_text("e", 401, "invalid key ab+c12", "ab+c12"), "e: HTTP 401: invalid key ••••");
+    assert_eq!(error_text("e", 401, "k=a.b/c, xa.b/c", "a.b/c"), "e: HTTP 401: k=••••, xa.b/c");
 
     let long = format!("line one\r\n\x1b[31mred{}", "y".repeat(1000));
     let text = error_text("e", 500, &long, saved);
