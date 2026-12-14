@@ -2358,29 +2358,37 @@ fn spend_context_menu_keeps_colors_and_picks_only_charted_members() {
         a.contexts.extend(v);
     }
     app.on_msg(Msg::Spend);
+    // the drawn series, and each checkbox's label and state while Members is open
     let graph = |app: &App| {
         let nodes: Vec<_> = app.spend().iter().map(Node::to_json).collect();
         let node = |key| nodes.iter().find(|n| n["p"]["key"] == key).unwrap();
-        (node("contexts")["p"]["series"].as_array().unwrap().clone(), node("context-menu")["c"][1]["p"]["items"].as_array().unwrap().clone())
+        let menu = node("context-menu");
+        let boxes = menu["c"][1]["c"].as_array().map_or(Vec::new(), |labels| {
+            labels.iter().map(|l| (l["c"][1]["p"]["text"].as_str().unwrap().to_owned(), l["c"][0]["p"]["checked"].as_bool().unwrap())).collect()
+        });
+        (node("contexts")["p"]["series"].as_array().unwrap().clone(), boxes)
     };
     let button = |app: &App| app.spend().iter().map(Node::to_json).find(|n| n["p"]["key"] == "context-menu").unwrap()["c"][0]["p"]["text"].clone();
     assert_eq!(button(&app), "Members");
-    let (all, rows) = graph(&app);
-    assert_eq!((all.len(), rows.len()), (3, 3));
+    let (all, boxes) = graph(&app);
+    assert_eq!((all.len(), boxes.len()), (3, 0));
     // tern's own legend names the lines: no buttons of collab's, no rule
     assert_eq!(all.iter().map(|s| s["label"].as_str().unwrap()).collect::<Vec<_>>(), ["@alice", "@bob", "@carol"]);
-    assert_eq!(rows[1], serde_json::json!({"id": "1", "label": "@bob", "checked": false}));
     assert!(!SHEET.contains("context-legend") && !SHEET.contains(".lg"));
     app.on_msg(Msg::SpendContext(3));
     assert_eq!(graph(&app).0, all);
+    app.on_msg(Msg::SpendMembers(true));
+    let boxes = graph(&app).1;
+    assert_eq!(boxes, [("@alice".to_owned(), false), ("@bob".to_owned(), false), ("@carol".to_owned(), false)]);
+    app.on_msg(Msg::SpendMembers(false));
 
-    // Members opens the menu; tern's own open and close, and a pick in it,
-    // reach collab as the terminal legend's click does
+    // Members opens and closes the row of tern's checkboxes; a flip in it
+    // reaches collab as the terminal legend's click does
     let events = [
         (r#"{"ev":"action","sf":"s1","id":"layer.context-menu.members","act":"click"}"#, true),
-        (r#"{"ev":"toggle","sf":"s1","id":"layer.context-menu.context-members","open":false}"#, false),
-        (r#"{"ev":"toggle","sf":"s1","id":"layer.context-menu.context-members","open":true}"#, true),
-        (r#"{"ev":"action","sf":"s1","id":"layer.context-menu.context-members","act":"0","checked":true}"#, true),
+        (r#"{"ev":"action","sf":"s1","id":"layer.context-menu.members","act":"click"}"#, false),
+        (r#"{"ev":"action","sf":"s1","id":"layer.context-menu.members","act":"click"}"#, true),
+        (r#"{"ev":"change","sf":"s1","id":"layer.context-menu.context-members.0.0","name":"member","value":"0","checked":true}"#, true),
     ];
     let fake = Fake(Default::default(), events.iter().map(|(e, _)| format!("\x1b_tsp;e;{e}\x1b\\").into_bytes()).collect());
     let mut session = Session::with_terminal(fake, Options::new().app("collab").record(None)).unwrap().unwrap();
@@ -2394,10 +2402,12 @@ fn spend_context_menu_keeps_colors_and_picks_only_charted_members() {
     }
     assert_eq!(graph(&app).0, [all[0].clone()]);
     app.on_msg(Msg::SpendContext(2));
-    let (drawn, rows) = graph(&app);
+    let (drawn, boxes) = graph(&app);
     assert_eq!(drawn, [all[0].clone(), all[2].clone()]);
-    assert_eq!(rows.iter().map(|c| c["checked"].as_bool()).collect::<Vec<_>>(), [Some(true), Some(false), Some(true)]);
+    assert_eq!(boxes.iter().map(|(_, on)| *on).collect::<Vec<_>>(), [true, false, true]);
     // the closed button tells the chart is narrowed
+    app.on_msg(Msg::SpendMembers(false));
+    assert_eq!(graph(&app).1, []);
     assert_eq!(button(&app), "Members · 2");
 
     app.on_msg(Msg::SpendContext(0));

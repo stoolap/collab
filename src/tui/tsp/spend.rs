@@ -190,26 +190,20 @@ impl App {
             rows.extend([cached.menu.clone(), cached.plot.clone()]);
             return;
         }
-        // tern's legend names the lines; its own menu picks whose are drawn,
-        // none checked drawing all. Tern 0.9.55 draws a menu's own button
-        // bare, but a split group's menu part as a button, so Members is the
-        // group's button and opens the menu too.
-        let mut menu = ui::menu()
-            .key("context-members")
-            .icon("chev")
-            .title("Members".to_owned())
-            .variant(ui::MenuVariant::Dense)
-            .open(open)
-            .on_toggle(|closed| Msg::SpendMembers(!closed));
-        let mut items = Vec::new();
+        // tern's legend names the lines; Members opens a row of tern's
+        // checkboxes over the chart that picks whose are drawn, none checked
+        // drawing all
+        let mut boxes = ui::row().key("context-members").gap(ui::Gap::Md).wrap(true);
         let mut charted = Vec::new();
         let mut series = Vec::new();
         for (i, a) in histories {
             let color = CONTEXT_COLORS[i % CONTEXT_COLORS.len()];
             let selected = picked.contains(&i);
             let label = format!("@{}", a.name);
-            items.push(ui::MenuItem::new(i.to_string(), label.as_str()).checked(selected).into());
-            menu = menu.on_action(i.to_string(), Msg::SpendContext(i));
+            if open {
+                let check = ui::html::checkbox("member", i.to_string()).checked(selected).on_change(move |_| Msg::SpendContext(i));
+                boxes = boxes.child(ui::html::label().key(i.to_string()).child(check).child(ui::html::span(label.as_str())));
+            }
             if picked.is_empty() || selected {
                 charted.push(a);
                 series.push(ui::Series::new(a.contexts.iter().map(|&c| Some((c / 1000) as f64)).collect::<Vec<_>>()).label(label).token(color));
@@ -227,7 +221,11 @@ impl App {
         // the button names how many are picked, so a narrowed chart shows it closed
         let label = if picked.is_empty() { "Members".to_owned() } else { format!("Members · {}", charted.len()) };
         let members = ui::button(label).key("members").icon("users").on_click(Msg::SpendMembers(!open));
-        let menu = ui::buttons().key("context-menu").variant(ui::ButtonsVariant::Split).child(members).child(menu.items(items)).into();
+        let mut menu = ui::col().key("context-menu").gap(ui::Gap::Sm).align(ui::Align::Start).child(members);
+        if open {
+            menu = menu.child(boxes);
+        }
+        let menu = menu.into();
         let (menu, plot): (Node<Msg>, Node<Msg>) = (menu, chart.summary(summary).into());
         *cache = Some(ContextChart {
             members: self.context_series().map(context_key).map(|(i, name, v, auto)| (i, name.to_owned(), v.to_vec(), auto)).collect(),
