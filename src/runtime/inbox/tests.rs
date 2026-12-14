@@ -1,5 +1,8 @@
 use std::io::{BufRead, BufReader};
 
+#[cfg(windows)]
+use interprocess::local_socket::traits::Listener as _;
+
 use super::*;
 use crate::platform::paths::Paths;
 use crate::runtime::server::{self, Server};
