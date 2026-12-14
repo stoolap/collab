@@ -172,23 +172,40 @@ impl App {
                     ask = ask.child(ui::md(body.to_owned()).key("body"));
                 }
             }
-            if e.ask.as_ref().is_some_and(|a| a.group_commands) {
-                ask = ask
-                    .prop("ask", serde_json::json!({ "text": AGY_COMMAND_WARNING, "allow": "Allow once", "deny": "Deny", "always": AGY_COMMAND_ANSWERS[1].0 }))
-                    .prop("note", format!("{more}Ctrl+A saves approval"));
+            let (mut panel, keys) = if e.ask.as_ref().is_some_and(|a| a.group_commands) {
+                (
+                    serde_json::json!({ "text": AGY_COMMAND_WARNING, "allow": "Allow once", "deny": "Deny", "always": AGY_COMMAND_ANSWERS[1].0 }),
+                    "Ctrl+A saves approval",
+                )
             } else if e.ask.as_ref().is_some_and(|a| a.mcp) {
-                ask = ask
-                    .prop("ask", serde_json::json!({ "allow": MCP_ANSWERS[0].0, "always": MCP_ANSWERS[1].0, "deny": MCP_ANSWERS[2].0 }))
-                    .prop("note", format!("{more}Ctrl+Y allow once · Ctrl+A saves approval · Ctrl+N deny"));
+                (
+                    serde_json::json!({ "allow": MCP_ANSWERS[0].0, "always": MCP_ANSWERS[1].0, "deny": MCP_ANSWERS[2].0 }),
+                    "Ctrl+Y allow once · Ctrl+A saves approval · Ctrl+N deny",
+                )
             } else if self.answers().len() == RULE_ANSWERS.len() {
-                ask = ask
-                    .prop("ask", serde_json::json!({ "allow": "Allow once", "deny": "Deny", "always": false }))
-                    .prop("note", format!("{more}Ctrl+Y allow once · Ctrl+N deny"));
+                (serde_json::json!({ "allow": "Allow once", "deny": "Deny", "always": false }), "Ctrl+Y allow once · Ctrl+N deny")
             } else {
-                ask = ask.prop("note", format!("{more}Ctrl+Y allow · Ctrl+A always, every member · Ctrl+N deny"));
+                (serde_json::Value::Null, "Ctrl+Y allow · Ctrl+A always, every member · Ctrl+N deny")
+            };
+            // Give the command its own row above the choices. In the tool head
+            // the shortcut hint and approval chip can squeeze it to one glyph.
+            if ask.props()["targetKind"] == "command"
+                && let Some(command) = ask.props()["target"].as_str().filter(|s| !s.is_empty())
+            {
+                panel["text"] = match panel["text"].as_str() {
+                    Some(warning) => format!("{command}\n\n{warning}"),
+                    None => command.to_owned(),
+                }
+                .into();
+                let command = command.to_owned();
+                ask = ask.prop("target", "").prop("command", command);
+            }
+            if !panel.is_null() {
+                ask = ask.prop("ask", panel);
             }
             dock.push(
                 ask.key("ask")
+                    .prop("note", format!("{more}{keys}"))
                     .on_action("allow", Msg::Answer(i, true, false))
                     .on_action("always", Msg::Answer(i, true, true))
                     .on_action("deny", Msg::Answer(i, false, false)),

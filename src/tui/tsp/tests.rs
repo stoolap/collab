@@ -720,7 +720,13 @@ fn approval_titles_and_targets_match_across_both_front_ends() {
         let view = app.view();
         let card = view.regions()[1].unwrap().child_nodes().iter().find(|n| n.kind() == "tool").unwrap();
         assert_eq!(card.props()["title"], *title, "{harness:?}/{tool}");
-        assert_eq!(card.props()["target"], *target, "{harness:?}/{tool}");
+        if matches!(*tool, "Bash" | "run_command") {
+            assert_eq!(card.props()["target"], "", "{harness:?}/{tool}");
+            assert_eq!(card.props()["ask"]["text"], *target, "{harness:?}/{tool}");
+            assert_eq!(card.props()["command"], *target, "{harness:?}/{tool}");
+        } else {
+            assert_eq!(card.props()["target"], *target, "{harness:?}/{tool}");
+        }
         let lines = app.ask_lines(100).iter().map(|(l, _)| l.to_string()).collect::<Vec<_>>().join("\n");
         assert!(lines.contains(title) && lines.contains(target), "{harness:?}/{tool}: {lines}");
         app.answer(false, false);
@@ -2662,7 +2668,7 @@ fn antigravity_command_card_states_the_scope_of_saved_approval() {
     let dock = view.regions()[1].unwrap();
     let card = dock.child_nodes().iter().find(|n| n.kind() == "tool").unwrap();
     assert_eq!(card.props()["ask"]["always"], AGY_COMMAND_ANSWERS[1].0);
-    assert_eq!(card.props()["ask"]["text"], AGY_COMMAND_WARNING);
+    assert_eq!(card.props()["ask"]["text"], format!("git status\n\n{AGY_COMMAND_WARNING}"));
     assert!(AGY_COMMAND_ANSWERS[1].0.contains(card.props()["title"].as_str().unwrap()));
 }
 
