@@ -150,7 +150,7 @@ fn tern_classes(sheet: &str) -> (usize, usize) {
 /// none raises it, nor the count on its stable `.sf-<kind>` hooks.
 #[test]
 fn collab_css_writes_no_new_rule_on_tern_s_inner_classes() {
-    assert_eq!(tern_classes(SHEET), (29, 25), "a rule on a Tern class came or went: lower the count when one goes (1692)");
+    assert_eq!(tern_classes(SHEET), (29, 24), "a rule on a Tern class came or went: lower the count when one goes (1692)");
     // a rule on an inner part counts, as one on a stable hook alone does
     assert_eq!(tern_classes(".sf-tray-card[data-role='a.b'] { top: 0; }\n.sf-message[data-side='end'] { top: 0; }\n"), (1, 1));
     assert_eq!(tern_classes("@media (x) { .sf-tool .sf-tool-head { top: 0; } }\n[data-role='omp.tray.tail'] { top: 0; }\n"), (1, 0));
@@ -6434,8 +6434,8 @@ fn the_members_are_tern_tray_over_the_composer() {
     assert_eq!(facts["p"]["spans"], serde_json::json!([{ "t": text, "s": "dim" }]));
     // the tray is Tern's, as omp's: the sheet sets none of it (1692)
     assert!(!SHEET.contains("omp.tray") && !SHEET.contains(".sf-tray"));
-    // the task pill over it flush with its right edge
-    assert!(SHEET.contains(".sf-row[data-role='omp.hud.activity'] > [data-role='omp.hud.todo'] { margin-right: 0; }"));
+    // Tern aligns the task pill over the tray, as it does for omp.
+    assert!(!SHEET.contains("omp.hud.todo"));
     app.peek = None;
     assert!(tray(&app).props().get("peek").is_none());
     // the status bar holds no member: the tray has them
