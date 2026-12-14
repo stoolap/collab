@@ -56,12 +56,11 @@ const MESSAGE_MAX: usize = 300;
 const IDLE: Duration = Duration::from_secs(30);
 /// The time a tool-call probe may take in all.
 const PROBE_LIMIT: Duration = Duration::from_secs(15);
-/// A saved key this long or longer is masked where an endpoint echoes it.
-/// Shorter ones ("1", "x", "ollama") are placeholders of local servers and
-/// occur in ordinary words.
+/// A saved key this long or longer is masked wherever an endpoint echoes
+/// it, and inside a URL or a model list makes them refused. A shorter one
+/// ("x", "ollama", a placeholder of a local server) occurs inside ordinary
+/// words: it is masked only where it is a word of its own.
 const MASK_MIN: usize = 8;
-/// A key this long or longer, inside a model list, makes the list refused.
-const ECHO_MIN: usize = 16;
 
 /// Whether `name` can name an endpoint: it is a file name and a model
 /// prefix both.
@@ -271,10 +270,16 @@ impl Endpoint {
         Ok(Some(Self { name: name.to_owned(), url, key: stored.key, models: stored.models }))
     }
 
-    fn write(&self, home: &Path) -> Result<(), String> {
+    /// Writes the file whole; `new`: only when there is none, so an endpoint
+    /// another collab saved by the name meanwhile stays.
+    fn write(&self, home: &Path, new: bool) -> Result<(), String> {
         let stored = Stored { v: VERSION, url: self.url.clone(), key: self.key.clone(), models: self.models.clone() };
-        paths::write_secret(&home.join(DIR), &format!("{}.json", self.name), &stored)
-            .map_err(|e| format!("{}: collab cannot save the endpoint: {e}", self.name))
+        let (dir, file) = (home.join(DIR), format!("{}.json", self.name));
+        let written = if new { paths::create_secret(&dir, &file, &stored) } else { paths::write_secret(&dir, &file, &stored) };
+        written.map_err(|e| match e.kind() {
+            io::ErrorKind::AlreadyExists => taken(&self.name),
+            _ => format!("{}: collab cannot save the endpoint: {e}", self.name),
+        })
     }
 
     /// Model `id`'s window and whether it is assumed: the endpoint's own,
@@ -312,8 +317,9 @@ pub fn list(home: &Path) -> Vec<(String, Result<Endpoint, String>)> {
 /// as `name`. Another endpoint by that name is not replaced.
 pub fn add(home: &Path, name: &str, url: &str, key: String, stop: &AtomicBool) -> Result<Endpoint, String> {
     valid_name(name)?;
+    // asked first, so a name taken asks nothing; the write checks again
     if path(home, name).exists() {
-        return Err(format!("{name}: an endpoint with this name is saved. Use a different name."));
+        return Err(taken(name));
     }
     let key = Key::parse(key)?;
     let url = parse_base_url(url)?;
@@ -322,8 +328,12 @@ pub fn add(home: &Path, name: &str, url: &str, key: String, stop: &AtomicBool) -
     }
     let models = fetch_models(name, &url, &key, stop)?;
     let endpoint = Endpoint { name: name.to_owned(), url, key, models };
-    endpoint.write(home)?;
+    endpoint.write(home, true)?;
     Ok(endpoint)
+}
+
+fn taken(name: &str) -> String {
+    format!("{name}: an endpoint with this name is saved. Use a different name.")
 }
 
 /// Reads endpoint `name`'s model list again. A model kept keeps the window
@@ -355,7 +365,7 @@ pub fn remove(home: &Path, name: &str) -> Result<bool, String> {
 fn update(home: &Path, name: &str, change: impl FnOnce(&mut Endpoint) -> Result<(), String>) -> Result<Endpoint, String> {
     let mut endpoint = Endpoint::read(home, name)?.ok_or_else(|| not_saved(name))?;
     change(&mut endpoint)?;
-    endpoint.write(home)?;
+    endpoint.write(home, false)?;
     Ok(endpoint)
 }
 
@@ -409,12 +419,27 @@ fn probe_send(endpoint: &Endpoint, body: &[u8], stop: &AtomicBool) -> Result<boo
     let ok = (200..300).contains(&res.status);
     let text = res.text(if ok { BODY_MAX } else { ERROR_BODY_MAX }).map_err(|e| failed(name, e, stop))?;
     match res.status {
-        _ if ok => {
-            let answer: Value = serde_json::from_str(&text).map_err(|_| format!("{name}: the endpoint sent an answer that is not valid JSON."))?;
-            Ok(answer.pointer("/choices/0/message/tool_calls").and_then(Value::as_array).is_some_and(|calls| !calls.is_empty()))
-        }
+        _ if ok => probe_answer(&text).ok_or_else(|| format!("{name}: the endpoint's answer has no message and no tool call.")),
         400 | 422 if text.to_ascii_lowercase().contains("tool") => Ok(false),
         status => Err(error_text(name, status, &text, endpoint.key.secret())),
+    }
+}
+
+/// What a probe's answer proves: true, a message with tool calls, each a
+/// function with a name; false, a message with text and no tool call.
+/// Anything else (no message, an error in a 200, a call with no name)
+/// proves nothing.
+fn probe_answer(text: &str) -> Option<bool> {
+    let answer: Value = serde_json::from_str(text).ok()?;
+    let message = answer.pointer("/choices/0/message")?;
+    match message.get("tool_calls") {
+        Some(Value::Array(calls)) if !calls.is_empty() => {
+            calls.iter().all(|c| c.pointer("/function/name").and_then(Value::as_str).is_some_and(|n| !n.is_empty())).then_some(true)
+        }
+        None | Some(Value::Null) | Some(Value::Array(_)) => {
+            message.get("content").and_then(Value::as_str).is_some_and(|t| !t.trim().is_empty()).then_some(false)
+        }
+        Some(_) => None,
     }
 }
 
@@ -464,10 +489,12 @@ fn mask(text: &str, secret: &str) -> String {
                     continue;
                 }
             }
-            if rest.starts_with("sk-") || rest.starts_with("sk_") {
-                // a sentence's full stop after the key stays
-                let n = rest.find(|c| !word(c)).unwrap_or(rest.len());
-                at += rest[..n].trim_end_matches('.').len();
+            // a word: a sentence's full stop after it stays
+            let n = rest.find(|c| !word(c)).unwrap_or(rest.len());
+            let token = rest[..n].trim_end_matches('.');
+            // a short saved key is masked where it is a word of its own
+            if rest.starts_with("sk-") || rest.starts_with("sk_") || (!secret.is_empty() && token == secret) {
+                at += token.len();
                 out.push_str(MASK);
                 in_word = true;
                 continue;
@@ -491,8 +518,9 @@ fn clean(text: &str, max: usize) -> String {
     out.trim().to_owned()
 }
 
+/// Whether `text` holds a saved key long enough to be no ordinary word.
 fn echoes(text: &str, secret: &str) -> bool {
-    secret.len() >= ECHO_MIN && text.contains(secret)
+    secret.len() >= MASK_MIN && text.contains(secret)
 }
 
 fn fetch_models(name: &str, url: &str, key: &Key, stop: &AtomicBool) -> Result<Vec<Model>, String> {
@@ -531,10 +559,12 @@ pub fn parse_models(text: &str, secret: &str) -> Result<Vec<Model>, &'static str
         let Some(id) = entry.get("id").and_then(Value::as_str).map(str::trim) else {
             continue;
         };
-        let shown = entry.get("name").and_then(Value::as_str).map(|n| clean(n, DISPLAY_MAX)).filter(|n| !n.is_empty());
-        if echoes(id, secret) || shown.as_deref().is_some_and(|n| echoes(n, secret)) {
+        let raw_name = entry.get("name").and_then(Value::as_str);
+        // whole, before a cut could leave a part of the key
+        if echoes(id, secret) || raw_name.is_some_and(|n| echoes(n, secret)) {
             return Err(NOT_VALID);
         }
+        let shown = raw_name.map(|n| clean(n, DISPLAY_MAX)).filter(|n| !n.is_empty());
         if !valid_model_id(id) || models.iter().any(|m| m.id == id) {
             continue;
         }

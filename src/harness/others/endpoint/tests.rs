@@ -185,9 +185,14 @@ fn the_model_list_reads_only_windows_with_a_source_and_cleans_what_reaches_the_s
     assert_eq!(parse_models(&serde_json::json!({ "data": many }).to_string(), secret).unwrap().len(), 1000);
 
     // a list that echoes the key is refused whole, and the error names no key
-    for echoed in
-        [serde_json::json!({"data": [{"id": format!("leak/{secret}")}]}), serde_json::json!({"data": [{"id": "ok", "name": format!("Name {secret}")}]})]
-    {
+    // a key past the name's cut too: a cut name would show its start
+    for echoed in [
+        serde_json::json!({"data": [{"id": format!("leak/{secret}")}]}),
+        serde_json::json!({"data": [{"id": "ok", "name": format!("Name {secret}")}]}),
+        serde_json::json!({"data": [{"id": "ok", "name": format!("{}{secret}", "n".repeat(70))}]}),
+        serde_json::json!({"data": [{"id": "ok", "name": "Short fake-k1y"}]}),
+    ] {
+        let secret = if echoed.to_string().contains("fake-k1y") { "fake-k1y" } else { secret };
         let err = parse_models(&echoed.to_string(), secret).unwrap_err();
         assert!(!err.contains(secret), "{err}");
     }
@@ -299,6 +304,7 @@ fn a_window_is_the_endpoint_s_then_the_user_s_then_assumed_and_a_refresh_keeps_t
 fn a_probe_keeps_true_or_false_only_on_certain_evidence() {
     let home = tempfile::tempdir().unwrap();
     let key = "fake-probe-key-0123456789";
+    const NO_ANSWER: &str = "e: the endpoint's answer has no message and no tool call.";
     let list = r#"{"data":[{"id":"m"}]}"#;
     let calls = r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"ping","arguments":"{}"}}]}}]}"#;
     let plain = r#"{"choices":[{"message":{"role":"assistant","content":"pong"}}]}"#;
@@ -313,6 +319,15 @@ fn a_probe_keeps_true_or_false_only_on_certain_evidence() {
         (401, r#"{"error":{"message":"invalid key fake-probe-key-0123456789 for tools"}}"#, Err("e: HTTP 401: invalid key •••• for tools")),
         (403, r#"{"error":"tool access denied"}"#, Err("e: HTTP 403: tool access denied")),
         (500, "upstream tool failure", Err("e: HTTP 500: upstream tool failure")),
+        // a 200 that is neither text nor a tool call proves nothing
+        (200, "{}", Err(NO_ANSWER)),
+        (200, r#"{"error":{"message":"busy"}}"#, Err(NO_ANSWER)),
+        (200, r#"{"choices":[]}"#, Err(NO_ANSWER)),
+        (200, r#"{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[]}}]}"#, Err(NO_ANSWER)),
+        (200, r#"{"choices":[{"message":{"role":"assistant","content":null,"tool_calls":[null]}}]}"#, Err(NO_ANSWER)),
+        (200, r#"{"choices":[{"message":{"role":"assistant","tool_calls":[{"type":"function","function":{"arguments":"{}"}}]}}]}"#, Err(NO_ANSWER)),
+        (200, r#"{"choices":[{"message":{"role":"assistant","content":"x","tool_calls":"ping"}}]}"#, Err(NO_ANSWER)),
+        (200, "not json", Err(NO_ANSWER)),
     ];
     let mut replies = vec![models(list)];
     replies.extend(answers.iter().map(|(s, b, _)| (*s, b.to_string())));
@@ -359,8 +374,11 @@ fn an_endpoint_s_error_keeps_its_cause_and_masks_every_key() {
 
     let echoes = format!("key {saved} with header Authorization: Bearer abc.def-ghi and sk_live_123, task-sk-1 kept");
     assert_eq!(error_text("e", 400, &echoes, saved), "e: HTTP 400: key •••• with header Authorization: Bearer •••• and ••••, task-sk-1 kept");
-    // a short placeholder key masks nothing: it is in ordinary words
+    // a short key is masked where it is a word of its own, not inside others
     assert_eq!(error_text("e", 400, "model llama3 not found", "l"), "e: HTTP 400: model llama3 not found");
+    assert_eq!(error_text("e", 401, "invalid key abc1234.", "abc1234"), "e: HTTP 401: invalid key ••••.");
+    assert_eq!(error_text("e", 401, r#"{"error":"key 'abc1234' xabc1234 abc12345"}"#, "abc1234"), "e: HTTP 401: key '••••' xabc1234 abc12345");
+    assert_eq!(error_text("e", 401, "abc1234", "abc1234"), "e: HTTP 401: ••••");
 
     let long = format!("line one\r\n\x1b[31mred{}", "y".repeat(1000));
     let text = error_text("e", 500, &long, saved);
@@ -392,6 +410,39 @@ fn a_model_list_s_404_says_where_to_look_and_a_failure_keeps_the_saved_endpoint(
     let err = refresh(home.path(), "e", &stop).unwrap_err();
     assert!(err.starts_with("e: collab cannot connect to the endpoint"), "{err}");
     assert_eq!(Endpoint::read(home.path(), "e").unwrap().unwrap(), saved);
+}
+
+#[test]
+fn an_add_that_ends_after_another_saved_the_name_leaves_the_first_one() {
+    let home = tempfile::tempdir().unwrap();
+    // an endpoint that holds its model list until told
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let slow = format!("http://{}/v1", listener.local_addr().unwrap());
+    let (asked_tx, asked_rx) = mpsc::channel();
+    let (go_tx, go_rx) = mpsc::channel::<()>();
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let mut head = [0; 64];
+        let _ = socket.read(&mut head);
+        asked_tx.send(()).unwrap();
+        go_rx.recv().unwrap();
+        let body = r#"{"data":[{"id":"slow"}]}"#;
+        write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+    });
+    let late = {
+        let home = home.path().to_owned();
+        std::thread::spawn(move || add(&home, "e", &slow, "slow-key".into(), &AtomicBool::new(false)))
+    };
+    asked_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    let (fast, _took, fast_server) = fake(vec![models(r#"{"data":[{"id":"fast"}]}"#)]);
+    let first = add(home.path(), "e", &fast, "fast-key".into(), &AtomicBool::new(false)).unwrap();
+    fast_server.join().unwrap();
+    go_tx.send(()).unwrap();
+    assert_eq!(late.join().unwrap().unwrap_err(), "e: an endpoint with this name is saved. Use a different name.");
+    server.join().unwrap();
+    assert_eq!(Endpoint::read(home.path(), "e").unwrap().unwrap(), first);
+    // no temporary file is left beside it
+    assert_eq!(std::fs::read_dir(home.path().join("others")).unwrap().count(), 1);
 }
 
 #[test]

@@ -278,6 +278,16 @@ pub fn collab_home() -> io::Result<PathBuf> {
 
 /// Replaces a credential file without changing the old file on failure.
 pub fn write_secret(dir: &Path, file: &str, value: &impl serde::Serialize) -> io::Result<()> {
+    secret_file(dir, file, value, true)
+}
+
+/// `write_secret` for a file that must be new: one there already stays as
+/// it is, and the error is `AlreadyExists`.
+pub fn create_secret(dir: &Path, file: &str, value: &impl serde::Serialize) -> io::Result<()> {
+    secret_file(dir, file, value, false)
+}
+
+fn secret_file(dir: &Path, file: &str, value: &impl serde::Serialize, replace: bool) -> io::Result<()> {
     use std::io::Write;
     make_dir(dir)?;
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
@@ -289,7 +299,11 @@ pub fn write_secret(dir: &Path, file: &str, value: &impl serde::Serialize) -> io
     serde_json::to_writer_pretty(&mut tmp, value).map_err(io::Error::from)?;
     tmp.flush()?;
     tmp.as_file().sync_all()?;
-    tmp.persist(dir.join(file)).map_err(|e| e.error)?;
+    if replace {
+        tmp.persist(dir.join(file)).map_err(|e| e.error)?;
+    } else {
+        tmp.persist_noclobber(dir.join(file)).map_err(|e| e.error)?;
+    }
     Ok(())
 }
 
