@@ -727,13 +727,16 @@ impl App {
             }
             main = vec![welcome.into()];
         }
-        // My messages' sidebar, in the layer at the right above the dock:
-        // the stream gives it its right columns (collab.css)
+        // My messages' sidebar, in the layer at the right: the stream and
+        // the composer give it their right columns (collab.css)
         if self.inbox_side() {
             // a sheet cannot reach the region elements: a hidden mark first
-            // in the stream moves what follows it out of the sidebar's
-            // columns (collab.css); the dock keeps its whole width
-            main.insert(0, ui::col().key("side-mark").hidden(true).into());
+            // in the stream and in the dock moves what follows it out of the
+            // sidebar's columns (collab.css): tern has no panel that ends
+            // at the dock's top, so the composer narrows too
+            let mark = || Node::from(ui::col().key("side-mark").hidden(true));
+            main.insert(0, mark());
+            dock.insert(0, mark());
             layer.insert(0, self.inbox_side_node());
         }
         let view = View::new().main(ui::col().children(main)).dock(ui::col().children(dock));

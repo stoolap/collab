@@ -356,15 +356,19 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--page)) r g b / 20%)
 .sf-overlay[data-role='collab.inbox'] .sf-ov-body > .sf-scroll { flex: 1 1 0; min-height: 0; margin-bottom: 16px; }
 /* its reply box is two lines high from the start */
 .sf-overlay[data-role='collab.inbox'] .sf-editor .sf-ed-text { min-height: 2.8em; }
-/* My messages' sidebar sits in the layer at the right, 44 columns wide, and ends at the dock's top (Tern's
-   --tv-dock-h): it takes its columns from the stream alone. A sheet cannot reach the region elements, so a hidden
-   mark first in the stream moves what follows it out of those columns. */
+/* My messages' sidebar sits in the layer at the right, 44 columns wide. A sheet cannot reach the region elements, so a
+   hidden mark first in the stream and in the dock moves what follows it out of those columns: the stream's measure
+   ends left of it, the composer is centered in the room left, and the beside bar ends at its edge. Tern has no panel
+   that ends at the dock's top. */
 .sf-col[data-role='collab.side'] {
-  position: absolute; top: 0; right: 0; bottom: calc(var(--tv-dock-h, 0px) / var(--sf-zoom, 1)); box-sizing: border-box;
+  position: absolute; top: 0; right: 0; bottom: 0; box-sizing: border-box;
   width: calc(44 * var(--sf-cw)); display: flex; flex-direction: column; gap: 8px; padding: 10px 12px;
   border-left: 1px solid color-mix(in srgb, var(--t1) 12%, transparent); background: var(--panel);
 }
 .sf-hidden[data-id='main.side-mark'] ~ * { margin-right: calc(44 * var(--sf-cw)); max-width: min(var(--rd-measure, 100%), calc(100% - 44 * var(--sf-cw))); }
+.sf-hidden[data-id='dock.side-mark'] ~ :not(.sf-status) { position: relative; left: calc(-22 * var(--sf-cw)); max-width: min(var(--rd-composer, 736px), calc(100% - 44 * var(--sf-cw) - 24px)); }
+.sf-hidden[data-id='dock.side-mark'] ~ .sf-status[data-role='collab.beside'] { right: calc(44 * var(--sf-cw)); }
+.sf-hidden[data-id='dock.side-mark'] ~ .sf-status:not([data-role='collab.beside']) { margin-right: calc(44 * var(--sf-cw)); }
 /* a row is two lines: its subject with its category and time, and under it who wrote it */
 [data-role='collab.side'] .sf-item, .sf-overlay[data-role='collab.inbox'] .sf-item {
   display: grid; grid-template-columns: auto minmax(0, 1fr) max-content; height: auto; row-gap: 2px; align-items: center;

@@ -309,16 +309,17 @@ fn tern_s_sidebar_is_beside_the_stream_in_a_wide_window() {
     let mut app = app();
     app.surface.cols = 160;
     waiting_plan(&mut app);
-    // the stream starts with a hidden mark: what follows it gives the
-    // sidebar its columns (a sheet cannot reach the regions); the dock
-    // keeps its whole width
+    // the stream and the dock start with a hidden mark: what follows it
+    // gives the sidebar its columns (a sheet cannot reach the regions)
     let mark = |view: &tern_sdk::ui::View<Msg>, region: usize| {
         let first = &view.regions()[region].unwrap().to_json()["c"][0]["p"];
         first["key"] == "side-mark" && first["hidden"] == true
     };
     let view = app.view();
-    assert!(mark(&view, 0) && !mark(&view, 1));
-    assert!(SHEET.contains("[data-id='main.side-mark'] ~ * {") && !SHEET.contains("dock.side-mark"));
+    assert!(mark(&view, 0) && mark(&view, 1));
+    for rule in ["[data-id='main.side-mark'] ~ * {", "[data-id='dock.side-mark'] ~ :not(.sf-status) {"] {
+        assert!(SHEET.contains(rule), "{rule}");
+    }
     let layer = view.regions()[2].expect("the sidebar").to_json();
     let side = &layer["c"][0];
     assert_eq!((&side["p"]["key"], &side["p"]["role"]), (&serde_json::json!("side"), &serde_json::json!("collab.side")));
