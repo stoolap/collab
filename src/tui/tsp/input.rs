@@ -260,6 +260,7 @@ impl App {
                 }
             }
             Msg::ClosePanel => {
+                self.cancel_model_choice(None);
                 self.panel = None;
             }
             Msg::StopAll => self.stop_named(&["all".to_owned()]),
@@ -320,10 +321,10 @@ impl App {
                     return fx;
                 }
                 if let Some((Panel::Model(i), _)) = self.panel
-                    && self.knows_model(&m)
+                    && self.knows_picker_model(&m)
                 {
                     self.panel = None;
-                    self.set_model(i, &m);
+                    self.choose_model(i, &m);
                 }
             }
             Msg::Effort(e) => {
@@ -348,8 +349,12 @@ impl App {
                     self.open_sign_in(provider);
                     return fx;
                 }
-                if i < self.agents.len() && self.knows_model(&m) && self.agents[i].model.as_deref().unwrap_or("default") != m {
-                    self.set_model(i, &m);
+                if i < self.agents.len() && self.knows_picker_model(&m) {
+                    if self.agents[i].model.as_deref().unwrap_or("default") != m {
+                        self.choose_model(i, &m);
+                    } else {
+                        self.cancel_model_choice(None);
+                    }
                 }
                 if let (Some((Panel::Members, _)), false) = (&self.panel, self.tern) {
                     let at = self.picker_at(&m);

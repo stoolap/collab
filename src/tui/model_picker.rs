@@ -15,12 +15,29 @@
 //! The person's pick of a member's model and effort, the providers' state and the picks kept.
 
 use super::*;
+use crate::harness::others::endpoint;
+use std::path::PathBuf;
+
+#[cfg(test)]
+mod tests;
 
 pub(super) const EXTERNAL_STATUS: &str = "status:antigravity";
+
+struct Choice {
+    member: usize,
+    name: String,
+    from: Option<String>,
+    model: String,
+    checked: String,
+    check: other_endpoints::ToolCheck,
+}
 
 /// What the model picker keeps of the providers' sign-in and catalog.
 #[derive(Default)]
 pub(super) struct State {
+    others: Vec<(String, endpoint::Model)>,
+    others_home: Option<PathBuf>,
+    choice: Option<Choice>,
     pub(super) api_stamp: Option<(std::time::SystemTime, u64)>,
     pub(super) api_catalog: Option<Vec<String>>,
     pub(super) external_models: Option<Vec<String>>,
@@ -54,6 +71,112 @@ impl State {
 }
 
 impl App {
+    pub(super) fn refresh_others(&mut self) {
+        if let Ok(home) = crate::platform::paths::collab_home() {
+            self.read_others(&home);
+        }
+    }
+
+    fn read_others(&mut self, home: &Path) {
+        self.picker.others_home = Some(home.to_owned());
+        self.picker.others = endpoint::list(home)
+            .into_iter()
+            .filter_map(|(name, entry)| entry.ok().map(|e| (name, e.models)))
+            .flat_map(|(name, models)| models.into_iter().map(move |m| (endpoint::member_model(&name, &m.id), m)))
+            .collect();
+    }
+
+    fn others_model(&self, model: &str) -> Option<&endpoint::Model> {
+        self.picker.others.iter().find(|(id, _)| id == model).map(|(_, row)| row)
+    }
+
+    pub(super) fn has_tool_check(&self) -> bool {
+        self.picker.choice.is_some()
+    }
+
+    pub(super) fn cancel_model_choice(&mut self, member: Option<usize>) {
+        if self.picker.choice.as_ref().is_some_and(|choice| member.is_none_or(|i| choice.member == i)) {
+            self.picker.choice = None;
+        }
+    }
+
+    pub(super) fn poll_model_choice(&mut self) {
+        let Some(result) = self.picker.choice.as_ref().and_then(|choice| choice.check.poll()) else { return };
+        let Some(choice) = self.picker.choice.take() else { return };
+        if let Ok(value) = result
+            && let Some((_, row)) = self.picker.others.iter_mut().find(|(id, _)| *id == choice.checked)
+        {
+            row.tools = Some(value);
+        }
+        if self.agents.get(choice.member).is_some_and(|a| !a.removed && a.name == choice.name && a.model == choice.from) {
+            match result {
+                Ok(false) => self.info(other_endpoints::NO_TOOLS.into()),
+                Err(reason) => self.error(reason),
+                Ok(true) => {}
+            }
+            self.set_model(choice.member, &choice.model);
+        }
+    }
+
+    pub(super) fn knows_picker_model(&self, model: &str) -> bool {
+        if model.starts_with(endpoint::PREFIX) { self.others_model(model).is_some() } else { self.knows_model(model) }
+    }
+
+    pub(super) fn other_model_facts(&self, member: &Agent) -> impl Iterator<Item = String> + use<> {
+        let others = member.harness == harness::Kind::Others;
+        let model = member.model.as_deref().or(self.opts.model.as_deref()).filter(|_| others).and_then(|m| self.others_model(m));
+        let window = model.map(|row| match (row.window, row.window_set, member.window) {
+            (None, None, _) => "Context window: 32k (assumed). The endpoint did not report a window. Set it in /login others.".into(),
+            (Some(n), _, 0) => format!("Context window: {n} (from the endpoint)"),
+            (None, Some(n), 0) => format!("Context window: {n}"),
+            _ => String::new(),
+        });
+        window.filter(|w| !w.is_empty()).into_iter().chain(others.then(|| "This member cannot use MCP tools or read images.".into()))
+    }
+
+    pub(super) fn other_switch_note(&self, i: usize, to: &str) -> Option<String> {
+        let default = self.opts.model.as_deref();
+        let from = self.agents[i].model.as_deref().or(default)?;
+        let to = if to == "default" { default? } else { to };
+        let (name, _) = endpoint::split_model(from)?;
+        (endpoint::split_model(to).is_some() && harness::new_conversation(Some(from), Some(to)))
+            .then(|| format!("Starts a new conversation: the current one stays with {name}."))
+    }
+
+    pub(super) fn choose_model(&mut self, i: usize, model: &str) {
+        if self.picker.choice.as_ref().is_some_and(|c| c.member == i && c.model == model) {
+            return;
+        }
+        self.cancel_model_choice(None);
+        let Some(a) = self.agents.get(i).filter(|a| !a.removed) else { return };
+        let checked = if model == "default" { self.opts.model.as_deref().unwrap_or(model) } else { model };
+        if let Some(row) = self.others_model(checked) {
+            if matches!(a.status, Status::Working | Status::Asking)
+                && harness::new_conversation(a.model.as_deref().or(self.opts.model.as_deref()), Some(checked))
+            {
+                return self.set_model(i, model);
+            }
+            match row.tools {
+                Some(true) => {}
+                Some(false) => self.info(other_endpoints::NO_TOOLS.into()),
+                None => {
+                    let Some(home) = self.picker.others_home.clone() else { return };
+                    let check = other_endpoints::ToolCheck::start(home, checked);
+                    match check {
+                        Ok(check) => {
+                            self.picker.choice =
+                                Some(Choice { member: i, name: a.name.clone(), from: a.model.clone(), model: model.into(), checked: checked.into(), check });
+                            let note = format!("Checking tool calls for {checked}… Esc or /stop cancels.");
+                            return self.info(note);
+                        }
+                        Err(reason) => self.error(reason),
+                    }
+                }
+            }
+        }
+        self.set_model(i, model);
+    }
+
     pub(super) fn query_external_models(&mut self) {
         self.query_external_models_from(None);
     }
@@ -108,6 +231,7 @@ impl App {
     }
 
     pub(super) fn open_models(&mut self) -> Option<(Panel, u16)> {
+        self.refresh_others();
         self.query_external_models();
         Some((Panel::Members, self.members_at()))
     }
@@ -129,13 +253,22 @@ impl App {
         match words.next() {
             // the picker, on both screens; the terminal's on the one it runs on
             None => {
+                self.refresh_others();
                 self.sign_read();
                 self.query_external_models();
                 let on = self.agents[i].model.as_deref().unwrap_or("default");
                 let at = if self.tern { 0 } else { self.picker_at(on) };
                 self.panel = Some((Panel::Model(i), at));
             }
-            Some(m) if self.knows_model(m) => self.set_model(i, m),
+            Some(m) if m.starts_with(endpoint::PREFIX) => {
+                self.refresh_others();
+                if self.knows_picker_model(m) {
+                    self.choose_model(i, m);
+                } else {
+                    self.error(format!("No saved model {m}. Run /login others to see your endpoints."));
+                }
+            }
+            Some(m) if self.knows_model(m) => self.choose_model(i, m),
             Some(m) if let Some(provider) = sign_in_choice(m) => self.open_sign_in(provider),
             Some(m) => {
                 // Signed-out catalogs have no OpenAI rows, but an explicit
@@ -561,12 +694,22 @@ impl App {
         let external = self.picker.external_models.as_ref();
         let external_status =
             self.picker.external_error.or_else(|| (external.is_none() && self.picker.external_job.is_some()).then_some("Antigravity: reading models…"));
-        model_rows()
+        model_rows(false)
             .filter(move |(m, _)| use_plan || harness::sign_in::Provider::for_model(m).is_none())
             .chain(catalog)
             .chain(self.sign_in_rows().map(|p| (format!("login:{}", p.id()), p.button().to_owned())))
             .chain(external.into_iter().flatten().map(|m| (m.clone(), String::new())))
             .chain(external_status.map(|why| (EXTERNAL_STATUS.to_owned(), why.to_owned())))
+            .chain(self.picker.others.iter().map(|(id, model)| {
+                let tools = model.tools.map(|has_tools| if has_tools { "calls tools" } else { "no tool calls" });
+                let name = (model.name != model.id).then_some(model.name.as_str());
+                let detail = match (name, tools) {
+                    (Some(name), Some(tools)) => format!("{name} · {tools}"),
+                    (Some(text), None) | (None, Some(text)) => text.to_owned(),
+                    _ => String::new(),
+                };
+                (id.clone(), detail)
+            }))
     }
 
     /// Where model `m` is in the pickers' rows.

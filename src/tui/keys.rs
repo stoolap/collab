@@ -18,6 +18,9 @@ use super::*;
 
 impl App {
     pub(super) fn key(&mut self, k: KeyEvent) {
+        if k.code == KeyCode::Esc && self.has_tool_check() {
+            self.cancel_model_choice(None);
+        }
         if let Some(window) = &mut self.other_endpoints {
             if window.key(k) {
                 self.other_endpoints = None;

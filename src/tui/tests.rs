@@ -2519,7 +2519,7 @@ fn model_picker_rows_cost() {
             let api = app.picker.api_catalog.as_ref();
             let catalog: Vec<_> = api.into_iter().flatten().map(|m| (format!("openai/{m}"), String::new())).collect();
             let use_plan = ready && api.is_none();
-            for row in model_rows()
+            for row in model_rows(true)
                 .filter(move |(m, _)| use_plan || harness::sign_in::Provider::for_model(m).is_none())
                 .chain(catalog)
                 .chain(app.sign_in_rows().map(|p| (format!("login:{}", p.id()), p.button().to_owned())))

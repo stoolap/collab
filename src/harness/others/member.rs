@@ -76,8 +76,8 @@ pub(crate) const FEATURES: Features = Features {
     billing: crate::harness::Billing::Unknown,
     turn_tokens: false,
     turns_usage: true,
-    efforts: None,
-    default_effort: None,
+    efforts: Some(&["default"]),
+    default_effort: Some("default"),
     catalog_ids: false,
 };
 

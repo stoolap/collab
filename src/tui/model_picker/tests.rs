@@ -1,0 +1,129 @@
+use super::*;
+use crate::harness::others::fake::{json_reply, serve, take};
+
+const ID: &str = "team/tool:1";
+const MODEL: &str = "others/a/team/tool:1";
+const LIST: &str = r#"{"data":[{"id":"team/tool:1"}]}"#;
+
+#[test]
+fn picker_uses_a_key_free_snapshot_of_three_hundred_models_with_full_ids() {
+    let home = tempfile::tempdir().unwrap();
+    let data = (0..299).map(|i| serde_json::json!({"id": format!("owner/fixture:{i}")})).chain([serde_json::json!({"id": ID})]).collect::<Vec<_>>();
+    let (url, _, server) = serve(vec![json_reply(200, &serde_json::json!({"data": data}).to_string()), json_reply(200, LIST)]);
+    for name in ["a", "b"] {
+        endpoint::add(home.path(), name, &url, "fake-picker-key".into(), &AtomicBool::new(false)).unwrap();
+    }
+    server.join().unwrap();
+    endpoint::set_tools(home.path(), "a", ID, Some(true)).unwrap();
+    endpoint::set_tools(home.path(), "b", ID, Some(false)).unwrap();
+    let mut app = App::offline(&["alice"]);
+    app.read_others(home.path());
+    endpoint::remove(home.path(), "a").unwrap();
+    // Removing the file does not change a frame. Opening the picker anew reads it again.
+    assert_eq!(app.picker_models().filter(|(m, _)| m.starts_with("others/a/")).count(), 300);
+    assert_eq!(app.picker_models().find(|(m, _)| m == MODEL).unwrap().1, "calls tools");
+    let b = "others/b/team/tool:1";
+    assert_eq!(app.picker_models().find(|(m, _)| m == b).unwrap().1, "no tool calls");
+    assert_eq!(app.picker_models().nth(usize::from(app.picker_at(MODEL))).unwrap().0, MODEL);
+    app.panel = Some((Panel::Model(0), app.picker_at(MODEL)));
+    let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    let frame = terminal.draw(|f| app.draw(f)).unwrap();
+    let text: String = frame.buffer.content.iter().map(|c| c.symbol()).collect();
+    assert!(text.contains(MODEL) && text.contains("calls tools") && !text.contains("fake-picker-key"));
+    app.on_msg(tsp::Msg::Model(MODEL.into()));
+    assert_eq!(app.agents[0].model.as_deref(), Some(MODEL));
+    assert!(app.other_model_facts(&app.agents[0]).any(|line| line.contains("32k (assumed)")));
+    assert_eq!(app.other_switch_note(0, b).as_deref(), Some("Starts a new conversation: the current one stays with a."));
+    app.agents[0].status = Status::Working;
+    endpoint::set_tools(home.path(), "b", ID, None).unwrap();
+    app.read_others(home.path());
+    assert!(!app.knows_picker_model(MODEL) && app.knows_picker_model(b));
+    app.choose_model(0, b);
+    assert!(!app.has_tool_check());
+    assert_eq!(app.agents[0].model.as_deref(), Some(MODEL));
+    assert!(app.entries.iter().any(|e| e.text.contains("once its turn ends")));
+}
+
+#[test]
+fn checks_an_unknown_model_once_and_keeps_a_transient_failure_unknown() {
+    let home = tempfile::tempdir().unwrap();
+    let (url, received, server) = serve(vec![
+        json_reply(200, LIST),
+        json_reply(503, r#"{"error":{"message":"Try again later"}}"#),
+        json_reply(200, r#"{"choices":[{"message":{"tool_calls":[{"function":{"name":"ping"}}]}}]}"#),
+    ]);
+    let stop = AtomicBool::new(false);
+    endpoint::add(home.path(), "a", &url, "fake-picker-key".into(), &stop).unwrap();
+    let mut app = App::offline(&["alice"]);
+    app.read_others(home.path());
+    app.choose_model(0, MODEL);
+    assert!(app.has_tool_check());
+    app.choose_model(0, MODEL);
+    finish(&mut app);
+    assert_eq!(app.agents[0].model.as_deref(), Some(MODEL));
+    assert_eq!(app.others_model(MODEL).unwrap().tools, None);
+    assert!(app.entries.iter().any(|e| e.text.contains("Try again later")));
+    app.opts.model = Some(MODEL.into());
+    app.choose_model(0, "default");
+    finish(&mut app);
+    assert!(app.agents[0].model.is_none());
+    app.choose_model(0, MODEL);
+    assert!(!app.has_tool_check());
+    assert_eq!(app.others_model(MODEL).unwrap().tools, Some(true));
+    server.join().unwrap();
+    assert_eq!(received.try_iter().filter(|r| r.line.starts_with("POST")).count(), 2);
+}
+
+#[test]
+fn a_late_tool_check_cannot_switch_a_member_after_escape_stop_or_removal() {
+    for cancel in ["esc", "stop", "removed", "different model"] {
+        let home = tempfile::tempdir().unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let (started, request) = mpsc::channel();
+        let (release, reply) = mpsc::channel();
+        let server = thread::spawn(move || {
+            use std::io::Write;
+            let send = |mut socket: std::net::TcpStream, body: &str| {
+                let _ =
+                    write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            };
+            let (socket, _) = listener.accept().unwrap();
+            take(&socket);
+            send(socket, LIST);
+            let (socket, _) = listener.accept().unwrap();
+            assert!(take(&socket).line.starts_with("POST"));
+            started.send(()).unwrap();
+            reply.recv_timeout(Duration::from_secs(5)).unwrap();
+            send(socket, r#"{"choices":[{"message":{"content":"Done"}}]}"#);
+        });
+        endpoint::add(home.path(), "a", &url, "fake-picker-key".into(), &AtomicBool::new(false)).unwrap();
+        let mut app = App::offline(&["alice"]);
+        app.read_others(home.path());
+        app.choose_model(0, MODEL);
+        request.recv_timeout(Duration::from_secs(5)).unwrap();
+        match cancel {
+            "esc" => app.key(KeyEvent::from(KeyCode::Esc)),
+            "stop" => app.stop_named(&["alice".into()]),
+            "removed" => {
+                app.remove("alice");
+                app.spawn("alice");
+            }
+            _ => app.choose_model(0, "opus"),
+        }
+        release.send(()).unwrap();
+        server.join().unwrap();
+        assert!(!app.has_tool_check(), "{cancel}");
+        app.poll_endpoints();
+        assert_eq!(app.agents[0].model.as_deref(), (cancel == "different model").then_some("opus"));
+    }
+}
+
+fn finish(app: &mut App) {
+    let until = Instant::now() + Duration::from_secs(5);
+    while app.has_tool_check() {
+        app.poll_endpoints();
+        assert!(Instant::now() < until, "the tool check did not finish");
+        thread::sleep(Duration::from_millis(2));
+    }
+}

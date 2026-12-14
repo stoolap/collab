@@ -420,6 +420,9 @@ pub fn probe(home: &Path, name: &str, id: &str, stop: &AtomicBool) -> Result<boo
         "tools": [{"type": "function", "function": {"name": "ping", "parameters": {"type": "object", "properties": {}}}}],
     });
     let tools = probe_send(&endpoint, body.to_string().as_bytes(), stop)?;
+    if stop.load(Ordering::Acquire) {
+        return Err(http::Error::Stopped.to_string());
+    }
     set_tools(home, name, id, Some(tools))?;
     Ok(tools)
 }

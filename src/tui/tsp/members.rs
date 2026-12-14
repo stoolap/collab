@@ -343,6 +343,9 @@ impl App {
             // dim as a span: tern draws no text's tone here
             row = row.child(ui::text(ui::span(facts.join(" · ")).style(ui::Token::Dim)).key("facts"));
         }
+        for (i, note) in self.other_model_facts(a).enumerate() {
+            row = row.child(ui::text(note).key(format!("others-{i}")));
+        }
         for (n, t) in tasks.iter().enumerate().skip(1) {
             row = row.child(ui::text(ui::span(t.clone()).style(ui::Token::Dim)).key(format!("t{n}")));
         }
@@ -397,6 +400,12 @@ impl App {
                 };
                 if m == on {
                     detail = if detail.is_empty() { "now".into() } else { format!("{detail} · now") };
+                }
+                if let Some(note) = self.other_switch_note(i, &m) {
+                    if !detail.is_empty() {
+                        detail.push_str(" · ");
+                    }
+                    detail.push_str(&note);
                 }
                 if !detail.is_empty() {
                     item.detail = Some(detail.into());
@@ -467,7 +476,7 @@ impl App {
         let effort = a.effort.as_deref().unwrap_or("default");
         let items: Vec<PickerItem> = self
             .picker_models()
-            .map(|(m, name)| {
+            .map(|(m, mut name)| {
                 if m == super::super::model_picker::EXTERNAL_STATUS {
                     return PickerItem { disabled: Some(true.into()), ..PickerItem::new(&m, name) };
                 }
@@ -479,6 +488,12 @@ impl App {
                     item.detail = Some(self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}")).into());
                     item.icon = Some("settings".into());
                 } else {
+                    if let Some(note) = self.other_switch_note(i, &m) {
+                        if !name.is_empty() {
+                            name.push_str(" · ");
+                        }
+                        name.push_str(&note);
+                    }
                     item.detail = (!name.is_empty()).then(|| name.into());
                     let provider = crate::harness::Kind::of(Some(&m)).features().icon;
                     item.mark = Some(serde_json::json!({ "text": m, "icon": provider }));

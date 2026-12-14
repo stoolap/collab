@@ -694,6 +694,7 @@ impl App {
         } else if compacted(a) {
             facts.push(vec![Span::styled("context compacted", dim)]);
         }
+        facts.extend(self.other_model_facts(a).map(|note| vec![Span::styled(note, dim)]));
         facts.push(vec![Span::styled(self.usage_detail(a), dim)]);
         if let Some(calls) = requests(a) {
             facts.push(vec![Span::styled(calls, dim)]);
@@ -1023,10 +1024,14 @@ impl App {
                 if n == picked { line.patch_style(Modifier::REVERSED | Modifier::BOLD) } else { line }
             })
             .collect();
+        let mut switch_note = None;
         let mut rows: Vec<Line> = self
             .picker_models()
             .enumerate()
             .map(|(n, (m, name))| {
+                if n == at {
+                    switch_note = self.other_switch_note(i, &m);
+                }
                 let mark = if m == model { Span::styled(" ✓ ", Style::default().fg(Color::Green)) } else { Span::raw("   ") };
                 let (label, detail) = if sign_in_choice(&m).is_some() || m == model_picker::EXTERNAL_STATUS {
                     (name, String::new())
@@ -1055,7 +1060,7 @@ impl App {
             Span::styled("━".repeat(on * STEP), Style::default().fg(Color::Cyan)),
             Span::styled("─".repeat((levels - on) * STEP), dim),
         ]));
-        let bar_row = rows.len() as u16 - 1;
+        let bar_row = rows.len() - 1;
         let mut names_row = vec![Span::raw(" ")];
         for &e in efforts {
             names_row.push(Span::styled(format!("{e:<STEP$}"), if e == effort { cyan } else { dim }));
@@ -1064,7 +1069,7 @@ impl App {
         // its role, picked as its effort; none: collab picks as before
         let role = self.hub.role(&a.name);
         rows.push(Line::raw(""));
-        let role_row = rows.len() as u16;
+        let role_row = rows.len();
         let mut role_spans = vec![Span::styled(" Role    ", dim)];
         let mut role_hits = Vec::new();
         let mut x = 9;
@@ -1082,7 +1087,11 @@ impl App {
         let mut board = String::new();
         let _ = self.hub.board(&mut board);
         let facts_w = area.width.saturating_sub(2 + rail_w + models_w + 2);
-        let facts = Paragraph::new(self.member_facts(a, &board, facts_w as usize)).wrap(Wrap { trim: false });
+        let mut facts = self.member_facts(a, &board, facts_w as usize);
+        if let Some(note) = switch_note {
+            facts.insert(0, Line::styled(note, dim));
+        }
+        let facts = Paragraph::new(facts).wrap(Wrap { trim: false });
         let high = names.len().max(rows.len()).max(facts.line_count(facts_w)) as u16 + 2;
         let area = Rect { height: area.height.min(high), ..area };
         f.render_widget(Clear, area);
@@ -1090,21 +1099,23 @@ impl App {
         f.render_widget(block, area);
         let [rail, models, facts_area] = Layout::horizontal([Constraint::Length(rail_w), Constraint::Length(models_w), Constraint::Min(10)]).areas(inner);
         f.render_widget(Paragraph::new(names).block(Block::default().borders(Borders::RIGHT).border_style(dim)), rail);
-        f.render_widget(Paragraph::new(rows).block(Block::default().borders(Borders::RIGHT).border_style(dim)), models);
+        let height = usize::from(models.height);
+        let top = at.saturating_sub(height.saturating_sub(1));
+        f.render_widget(Paragraph::new(rows).scroll((top as u16, 0)).block(Block::default().borders(Borders::RIGHT).border_style(dim)), models);
         // a click on a member picks it, as Tab; on a model it switches to it
         self.hit_rows(rail, 0, 1, members.iter().map(|(_, a)| Some(tsp::Msg::Crew(a.name.clone()))));
-        self.hit_rows(models, 0, 1, self.picker_models().map(|(m, _)| (m != model_picker::EXTERNAL_STATUS).then_some(tsp::Msg::SetModel(i, m))));
+        self.hit_rows(models, 0, 1, self.picker_models().skip(top).map(|(m, _)| (m != model_picker::EXTERNAL_STATUS).then_some(tsp::Msg::SetModel(i, m))));
         // a click on a level, on its bar or its name, sets it
-        if bar_row + 2 <= models.height {
+        if let Some(row) = bar_row.checked_sub(top).filter(|&row| row + 2 <= height) {
             for (n, &e) in efforts.iter().enumerate() {
                 let x = 1 + (n * STEP) as u16;
-                let rect = Rect { x: models.x + x, y: models.y + bar_row, width: (STEP as u16).min(models.width.saturating_sub(x)), height: 2 };
+                let rect = Rect { x: models.x + x, y: models.y + row as u16, width: (STEP as u16).min(models.width.saturating_sub(x)), height: 2 };
                 self.hit(rect, tsp::Msg::SetEffort(i, e.to_owned()));
             }
         }
-        if role_row < models.height {
+        if let Some(row) = role_row.checked_sub(top).filter(|&row| row < height) {
             for (x, w, r) in role_hits {
-                let rect = Rect { x: models.x + x, y: models.y + role_row, width: w.min(models.width.saturating_sub(x)), height: 1 };
+                let rect = Rect { x: models.x + x, y: models.y + row as u16, width: w.min(models.width.saturating_sub(x)), height: 1 };
                 self.hit(rect, tsp::Msg::SetRole(i, r));
             }
         }
@@ -1128,9 +1139,14 @@ impl App {
         let (title, sub, rows): (String, String, Vec<Line>) = match open {
             Panel::Model(_) => {
                 let on = a.model.as_deref().unwrap_or("default");
+                let mut switch_note = None;
                 let rows = self
                     .picker_models()
-                    .map(|(m, name)| {
+                    .enumerate()
+                    .map(|(n, (m, name))| {
+                        if n == at {
+                            switch_note = self.other_switch_note(i, &m);
+                        }
                         if sign_in_choice(&m).is_some() || m == model_picker::EXTERNAL_STATUS {
                             return Line::raw(format!("  {name}"));
                         }
@@ -1146,7 +1162,8 @@ impl App {
                         Line::from(vec![mark(m == on), Span::raw(format!("{label:<width$}")), Span::styled(detail, dim)])
                     })
                     .collect();
-                (format!(" Model · @{} ", a.name), self.model_picker_hint(i), rows)
+                let sub = switch_note.unwrap_or_else(|| self.model_picker_hint(i));
+                (format!(" Model · @{} ", a.name), sub, rows)
             }
             Panel::Effort(_) => {
                 let on = a.effort.as_deref().unwrap_or("default");

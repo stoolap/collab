@@ -44,7 +44,10 @@ fn setup_fits_the_brand_status_and_keys_in_an_80_by_24_terminal() {
         let version = concat!("v", env!("CARGO_PKG_VERSION"));
         let v = rows.iter().position(|row| row.trim() == version).unwrap();
         let keys = rows.iter().position(|row| row.contains("(R) Recheck    Esc  Exit")).unwrap();
-        assert!(frame.buffer.content[..80 * v].iter().any(|cell| matches!(cell.fg, Color::Rgb(..))), "{rows:#?}");
+        assert!(rows[..v].iter().any(|row| row.contains('█')), "{rows:#?}");
+        if agy == AgyStatus::Ready && claude == ClaudeStatus::Ready {
+            assert!(frame.buffer.content[..80 * v].iter().any(|cell| matches!(cell.fg, Color::Rgb(..))), "{rows:#?}");
+        }
         assert!(rows[v + 1..keys].iter().any(|row| row.contains(installed)));
         assert!(rows[v + 1..keys].iter().any(|row| row.contains(ready)));
         // All routes alike and in alphabetical order, none picked for the user.
@@ -53,6 +56,7 @@ fn setup_fits_the_brand_status_and_keys_in_an_80_by_24_terminal() {
         assert!(named("Claude Code") < named("OpenAI"));
         assert_eq!(rows.iter().any(|row| row.contains("(A) Start with Antigravity")), agy == AgyStatus::Ready, "{rows:#?}");
         assert!(rows[v + 1..=keys].iter().any(|row| row.contains("(O) Start with OpenAI")));
+        assert!(rows[v + 1..=keys].iter().any(|row| row.contains("(E) Others (OpenAI-compatible)")));
         assert_eq!(rows.iter().any(|row| row.contains("(C) Start with Claude Code")), claude == ClaudeStatus::Ready, "{rows:#?}");
         assert!(rows[keys + 1..].iter().all(|r| Span::raw(r.trim()).width() <= usize::from(BRAND_TEXT_WIDTH)), "{rows:#?}");
         // no route is the default: only Recheck, what Enter does, stands out
@@ -71,8 +75,8 @@ fn each_key_drawn_on_a_tern_button_does_what_the_button_does() {
     let routes = [Route::Antigravity(AgyStatus::Ready), Route::Claude(ClaudeStatus::Ready), Route::Provider(Provider::Codex, Access::Plan)];
     let catalog = Catalog::Provider(Provider::Codex);
     let error = || Step::Error(Retry::Models(catalog), "HTTP 403".into());
-    let mut pairs: Vec<(Step, event::KeyEvent, Action)> = routes.iter().filter_map(Route::start).map(|(k, _, a)| (Step::Routes, letter(k), a)).collect();
-    assert_eq!(pairs.len(), 3);
+    let mut pairs: Vec<(Step, event::KeyEvent, Action)> = choices(&routes).map(|(k, _, a)| (Step::Routes, letter(k), a)).collect();
+    assert_eq!(pairs.len(), 4);
     pairs.extend([
         (Step::Routes, letter('R'), Action::Recheck),
         (Step::Routes, ESC, Action::Back),

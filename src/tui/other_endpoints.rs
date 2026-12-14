@@ -9,6 +9,7 @@ const MASK: &str = "••••••••";
 const RECORDING: &str = "This session records input. Open a session without TSP recording to enter an API key.";
 const MAX_FIELD: usize = 16 * 1024;
 const FIELDS: [&str; 3] = ["API base URL", "Endpoint name", "API key"];
+pub(super) const NO_TOOLS: &str = "The tool check found no tool calls. A member needs them; the turn stops if the endpoint refuses.";
 
 #[cfg(test)]
 mod tests;
@@ -35,6 +36,7 @@ enum Page {
     Endpoint(usize),
     Window { endpoint: usize, model: usize, input: String },
     Remove(usize),
+    Choose { endpoint: usize, model: String },
 }
 
 struct Row {
@@ -63,6 +65,44 @@ impl Drop for Job {
     }
 }
 
+pub(super) struct ToolCheck {
+    stop: Arc<AtomicBool>,
+    result: mpsc::Receiver<Result<bool, String>>,
+}
+
+impl ToolCheck {
+    pub(super) fn start(home: PathBuf, model: &str) -> Result<Self, String> {
+        let (name, id) = endpoint::split_model(model).ok_or("Choose a saved endpoint model.")?;
+        let (name, id) = (name.to_owned(), id.to_owned());
+        let (tx, result) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let check = stop.clone();
+        thread::Builder::new()
+            .name("endpoint-tool-check".into())
+            .spawn(move || {
+                if !check.load(Ordering::Acquire) {
+                    let _ = tx.send(endpoint::probe(&home, &name, &id, &check));
+                }
+            })
+            .map_err(|e| format!("Cannot start the tool check: {e}"))?;
+        Ok(Self { stop, result })
+    }
+
+    pub(super) fn poll(&self) -> Option<Result<bool, String>> {
+        match self.result.try_recv() {
+            Ok(result) => Some(result),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err("The tool check stopped.".into())),
+        }
+    }
+}
+
+impl Drop for ToolCheck {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+    }
+}
+
 pub(super) struct Window {
     home: PathBuf,
     saves: Vec<Saved>,
@@ -71,6 +111,9 @@ pub(super) struct Window {
     pick: usize,
     note: Option<String>,
     recording: bool,
+    setup: bool,
+    check: Option<ToolCheck>,
+    chosen: Option<String>,
 }
 
 impl App {
@@ -79,13 +122,14 @@ impl App {
     }
 
     pub(super) fn checking_endpoint(&self) -> bool {
-        self.other_endpoints.as_ref().is_some_and(Window::busy)
+        self.has_tool_check() || self.other_endpoints.as_ref().is_some_and(Window::busy)
     }
 
     pub(super) fn poll_endpoints(&mut self) {
-        if let Some(window) = &mut self.other_endpoints {
-            window.poll();
+        if self.other_endpoints.as_mut().is_some_and(Window::poll) {
+            self.refresh_others();
         }
+        self.poll_model_choice();
     }
 }
 
@@ -96,18 +140,44 @@ fn saved(home: &Path) -> Vec<Saved> {
 impl Window {
     pub(super) fn new(home: PathBuf, recording: bool) -> Self {
         let saves = saved(&home);
-        Self { home, saves, job: None, page: Page::List, pick: 0, note: None, recording }
+        Self { home, saves, job: None, page: Page::List, pick: 0, note: None, recording, setup: false, check: None, chosen: None }
+    }
+
+    pub(super) fn setup(home: PathBuf, recording: bool) -> Self {
+        Self { setup: true, ..Self::new(home, recording) }
+    }
+
+    pub(super) fn take_model(&mut self) -> Option<String> {
+        self.chosen.take()
     }
 
     pub(super) fn busy(&self) -> bool {
-        self.job.is_some()
+        self.job.is_some() || self.check.is_some()
     }
 
-    pub(super) fn poll(&mut self) {
-        let Some(job) = &self.job else { return };
+    pub(super) fn poll(&mut self) -> bool {
+        if let Some(result) = self.check.as_ref().and_then(ToolCheck::poll) {
+            self.check = None;
+            if let Page::Choose { endpoint, model } = &self.page {
+                if let Ok(tools) = result
+                    && let Some((_, id)) = endpoint::split_model(model)
+                    && let Ok(models) = &mut self.saves[*endpoint].models
+                    && let Some(row) = models.iter_mut().find(|m| m.id == id)
+                {
+                    row.tools = Some(tools);
+                }
+                match result {
+                    Ok(true) => self.chosen = Some(model.clone()),
+                    Ok(false) => self.note = Some(NO_TOOLS.into()),
+                    Err(reason) => self.note = Some(reason),
+                }
+            }
+            return true;
+        }
+        let Some(job) = &self.job else { return false };
         let result = match job.result.try_recv() {
             Ok(result) => result,
-            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Empty) => return false,
             Err(mpsc::TryRecvError::Disconnected) => Err("The endpoint check stopped.".into()),
         };
         self.job = None;
@@ -120,6 +190,7 @@ impl Window {
             }
             Err(reason) => self.note = Some(reason),
         }
+        true
     }
 
     fn run(&mut self, operation: impl FnOnce(&Path, &AtomicBool) -> Result<(), String> + Send + 'static) {
@@ -138,6 +209,14 @@ impl Window {
     }
 
     pub(super) fn act(&mut self, action: Action) -> bool {
+        if matches!(action, Action::Back)
+            && self.check.is_some()
+            && let Page::Choose { endpoint, .. } = self.page
+        {
+            self.check = None;
+            self.show(Page::Endpoint(endpoint));
+            return false;
+        }
         if matches!(action, Action::Close) || (matches!(action, Action::Back) && (self.busy() || matches!(self.page, Page::List))) {
             return true;
         }
@@ -150,6 +229,25 @@ impl Window {
             (Action::Add, Page::List) => self.show(Page::Add { fields: Default::default(), name_set: false }),
             (Action::Pick(i), Page::List) if i < self.saves.len() => self.show(Page::Endpoint(i)),
             (Action::Pick(i), Page::Add { .. }) if i < 3 => self.pick = i,
+            (Action::Pick(i), Page::Endpoint(at)) if self.setup => {
+                let at = *at;
+                if let Some(m) = self.model(at, i) {
+                    let tools = m.tools;
+                    let model = endpoint::member_model(&self.saves[at].name, &m.id);
+                    match tools {
+                        Some(true) => {
+                            self.chosen = Some(model);
+                            return false;
+                        }
+                        Some(false) => self.note = Some(NO_TOOLS.into()),
+                        None => match ToolCheck::start(self.home.clone(), &model) {
+                            Ok(check) => self.check = Some(check),
+                            Err(reason) => self.note = Some(reason),
+                        },
+                    }
+                    self.show(Page::Choose { endpoint: at, model });
+                }
+            }
             (Action::Pick(i), Page::Endpoint(at)) => {
                 let at = *at;
                 if let Some(model) = self.model(at, i).filter(|m| m.window.is_none()) {
@@ -192,7 +290,8 @@ impl Window {
                     _ => {}
                 }
             }
-            (Action::Back, Page::Window { endpoint, .. } | Page::Remove(endpoint)) => {
+            (Action::Save, Page::Choose { model, .. }) => self.chosen = Some(model.clone()),
+            (Action::Back, Page::Window { endpoint, .. } | Page::Remove(endpoint) | Page::Choose { endpoint, .. }) => {
                 let at = *endpoint;
                 self.show(Page::Endpoint(at));
             }
@@ -265,7 +364,7 @@ impl Window {
                 });
                 return false;
             }
-            KeyCode::Enter if matches!(self.page, Page::Add { .. } | Page::Window { .. } | Page::Remove(_)) => Action::Save,
+            KeyCode::Enter if self.save_button().is_some() => Action::Save,
             KeyCode::Enter => self.row(self.pick).map_or(Action::Add, |r| r.action),
             KeyCode::Up | KeyCode::Down | KeyCode::Tab | KeyCode::BackTab => {
                 let count = self.rows().max(1);
@@ -282,7 +381,7 @@ impl Window {
             Page::List => self.saves.len() + 1,
             Page::Endpoint(at) => self.saves[*at].models.as_ref().map_or(0, Vec::len) + 2,
             Page::Add { .. } => 3,
-            Page::Window { .. } | Page::Remove(_) => 0,
+            Page::Window { .. } | Page::Remove(_) | Page::Choose { .. } => 0,
         }
     }
 
@@ -295,7 +394,12 @@ impl Window {
                 (1, _) => ("Remove endpoint".into(), Action::Remove),
                 (_, Some(m)) => {
                     let context = m.window.map(|w| format!("{w} (from the endpoint)")).or_else(|| m.window_set.map(|w| w.to_string()));
-                    (format!("{} · Context window: {}", m.id, context.as_deref().unwrap_or("32k (assumed)")), Action::Pick(i - 2))
+                    let tools = match m.tools {
+                        Some(true) => " · calls tools",
+                        Some(false) => " · no tool calls",
+                        None => "",
+                    };
+                    (format!("{} · Context window: {}{tools}", m.id, context.as_deref().unwrap_or("32k (assumed)")), Action::Pick(i - 2))
                 }
                 _ => return None,
             },
@@ -319,6 +423,7 @@ impl Window {
             Page::Remove(at) => {
                 Some(format!("Remove {}?\nMembers that use this endpoint cannot start a new turn until you add it again.", self.saves[*at].name))
             }
+            Page::Choose { model, .. } => Some(model.clone()),
             _ => None,
         }
     }
@@ -328,6 +433,7 @@ impl Window {
             Page::Add { .. } => Some("Save endpoint"),
             Page::Window { .. } => Some("Save"),
             Page::Remove(_) => Some("Remove"),
+            Page::Choose { .. } => Some("Use this model"),
             _ => None,
         }
     }
@@ -335,6 +441,10 @@ impl Window {
     fn shown_rows(&self, count: usize) -> impl Iterator<Item = (usize, Row)> + '_ {
         let first = self.pick.saturating_sub(count.saturating_sub(1));
         (first..self.rows().min(first + count)).filter_map(move |i| self.row(i).map(|r| (i, r)))
+    }
+
+    fn checking(&self) -> &'static str {
+        if self.check.is_some() { "Checking tool calls…" } else { "Checking the model list…" }
     }
 
     pub(super) fn tern(&self) -> tern_sdk::ui::Node<tsp::Msg> {
@@ -345,7 +455,7 @@ impl Window {
             body = body.child(ui::text(prompt).key("prompt"));
         }
         if self.busy() {
-            body = body.child(ui::text("Checking the model list…").key("checking"));
+            body = body.child(ui::text(self.checking()).key("checking"));
         } else {
             if let Page::Add { fields, .. } = &self.page {
                 for (i, label) in FIELDS.iter().enumerate() {
@@ -422,7 +532,7 @@ impl Window {
             }
         }
         if self.busy() {
-            draw("Checking the model list…", false, None);
+            draw(self.checking(), false, None);
         } else {
             if let Some(label) = self.save_button() {
                 draw(&format!("{label} [Enter]"), false, Some(Action::Save));

@@ -30,8 +30,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 use tern_sdk::{Input, Session, SurfaceOptions, ui};
 
-use super::signin;
 use super::tsp::Msg;
+use super::{other_endpoints, signin};
 use crate::cli::doctor::{ClaudeStatus, probe_claude};
 use crate::harness::sign_in::Model;
 use crate::harness::{
@@ -55,10 +55,12 @@ pub(super) enum Action {
     Redraw,
     Claude,
     Antigravity,
+    Others,
     Provider(Provider),
     Retry,
     Back,
     SignIn(signin::Action),
+    Endpoint(other_endpoints::Action),
     Exit,
 }
 
@@ -142,6 +144,10 @@ impl Route {
     }
 }
 
+fn choices(routes: &[Route]) -> impl Iterator<Item = (char, &'static str, Action)> + '_ {
+    routes.iter().filter_map(Route::start).chain([('E', "Others (OpenAI-compatible)", Action::Others)])
+}
+
 struct Probe {
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<Vec<Route>>>,
@@ -207,6 +213,7 @@ impl Drop for Fetch {
 enum Step {
     Routes,
     SignIn(signin::Window),
+    Endpoints(other_endpoints::Window),
     Loading(Catalog, Fetch),
     Error(Retry, String),
 }
@@ -275,7 +282,11 @@ fn plan_model(provider: Provider, models: &[Model]) -> Option<Start> {
 }
 
 /// The front ends share readiness, actions, and the decision to start.
-fn choose(mut show: impl FnMut(&[Route], bool, &Step) -> io::Result<()>, mut input: impl FnMut(&mut Step) -> io::Result<Option<Action>>) -> io::Result<Start> {
+fn choose(
+    recording: bool,
+    mut show: impl FnMut(&[Route], bool, &Step) -> io::Result<()>,
+    mut input: impl FnMut(&mut Step) -> io::Result<Option<Action>>,
+) -> io::Result<Start> {
     let mut probe = Some(Probe::start()?);
     let mut report = None;
     let mut dirty = true;
@@ -320,6 +331,12 @@ fn choose(mut show: impl FnMut(&[Route], bool, &Step) -> io::Result<()>, mut inp
                 dirty = true;
             }
         }
+        if let Step::Endpoints(window) = &mut step {
+            dirty |= window.poll();
+            if let Some(model) = window.take_model() {
+                return Ok(Start::Model(model));
+            }
+        }
         if dirty && let Some(report) = &report {
             show(report, probe.is_some(), &step)?;
             dirty = false;
@@ -329,6 +346,15 @@ fn choose(mut show: impl FnMut(&[Route], bool, &Step) -> io::Result<()>, mut inp
         match (action, &mut step) {
             (Action::Exit, _) | (Action::Back, Step::Routes) => return Ok(Start::Exit),
             (Action::Back | Action::SignIn(signin::Action::Cancel), _) => step = Step::Routes,
+            (Action::Others, Step::Routes) if report.is_some() => {
+                let home = crate::platform::paths::collab_home()?;
+                step = Step::Endpoints(other_endpoints::Window::setup(home, recording));
+            }
+            (Action::Endpoint(action), Step::Endpoints(window)) => {
+                if window.act(action) {
+                    step = Step::Routes;
+                }
+            }
             (Action::Claude, Step::Routes)
                 if probe.is_none() && report.as_ref().is_some_and(|r| r.iter().any(|r| matches!(r, Route::Claude(ClaudeStatus::Ready)))) =>
             {
@@ -394,7 +420,7 @@ fn terminal_body(routes: &[Route], checking: bool, step: &Step, area: Rect) -> i
                 lines.push("Checking…".into());
             } else {
                 let mut row = Line::default().centered();
-                let mut choices = routes.iter().filter_map(Route::start).peekable();
+                let mut choices = choices(routes).peekable();
                 if let Some((key, label, _)) = choices.next() {
                     let first = Span::raw(format!("({key}) {label}"));
                     if choices.peek().is_none() && first.width() + 4 + keys.width() <= width {
@@ -422,7 +448,7 @@ fn terminal_body(routes: &[Route], checking: bool, step: &Step, area: Rect) -> i
             lines.push(keys);
             lines.push(Line::styled(START_NOTE, Style::default().add_modifier(Modifier::DIM)));
         }
-        Step::SignIn(_) => {}
+        Step::SignIn(_) | Step::Endpoints(_) => {}
         Step::Loading(..) => lines.extend([Line::from("Checking models…").centered(), Line::from("Esc  Back").centered()]),
         Step::Error(_, error) => lines.extend([error.clone().into(), Line::from("(R) Retry    Esc  Back").centered()]),
     }
@@ -523,13 +549,14 @@ pub(super) fn run(session: Option<&mut Session<Msg>>) -> io::Result<Start> {
     let _ = crossterm::execute!(out, event::EnableBracketedPaste, event::EnableMouseCapture);
     let hits = std::cell::RefCell::new(Vec::new());
     let result = choose(
+        false,
         |routes, checking, step| {
             term.draw(|f| {
                 hits.borrow_mut().clear();
-                if let Step::SignIn(window) = step {
-                    window.terminal(&[], f, |area, action| hits.borrow_mut().push((area, action)));
-                } else {
-                    f.render_widget(terminal_body(routes, checking, step, f.area()), f.area());
+                match step {
+                    Step::SignIn(window) => window.terminal(&[], f, |area, action| hits.borrow_mut().push((area, Action::SignIn(action)))),
+                    Step::Endpoints(window) => window.terminal(f, |area, action| hits.borrow_mut().push((area, Action::Endpoint(action)))),
+                    _ => f.render_widget(terminal_body(routes, checking, step, f.area()), f.area()),
                 }
             })?;
             Ok(())
@@ -540,15 +567,13 @@ pub(super) fn run(session: Option<&mut Session<Msg>>) -> io::Result<Start> {
             }
             match event::read()? {
                 Event::Key(key) if key.kind != KeyEventKind::Release => Ok(key_action(step, key, copy_terminal)),
-                Event::Paste(text) => {
-                    if let Step::SignIn(window) = step {
-                        window.paste(text);
-                    }
-                    Ok(None)
-                }
+                Event::Paste(text) => Ok(paste(step, text)),
                 Event::Mouse(m) if m.kind == event::MouseEventKind::Down(event::MouseButton::Left) => {
                     let action = hits.borrow().iter().find(|(area, _)| area.contains(ratatui::layout::Position::new(m.column, m.row))).map(|(_, a)| *a);
-                    Ok(action.and_then(|a| sign_in_action(step, a, copy_terminal)))
+                    Ok(action.and_then(|a| match a {
+                        Action::SignIn(a) => sign_in_action(step, a, copy_terminal),
+                        _ => Some(a),
+                    }))
                 }
                 Event::Resize(..) => Ok(Some(Action::Redraw)),
                 _ => Ok(None),
@@ -580,16 +605,34 @@ fn key_action(step: &mut Step, key: event::KeyEvent, copy: impl FnOnce(&str)) ->
     if let Step::SignIn(window) = step {
         return window.key(key).and_then(|action| sign_in_action(step, action, copy));
     }
+    if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+        return Some(Action::Exit);
+    }
+    if let Step::Endpoints(window) = step {
+        return Some(if window.key(key) { Action::Back } else { Action::Redraw });
+    }
     match key.code {
         KeyCode::Esc => Some(Action::Back),
-        KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => Some(Action::Exit),
         KeyCode::Char('a' | 'A') if matches!(step, Step::Routes) => Some(Action::Antigravity),
         KeyCode::Char('c' | 'C') if matches!(step, Step::Routes) => Some(Action::Claude),
         KeyCode::Char('o' | 'O') if matches!(step, Step::Routes) => Provider::ALL.first().copied().map(Action::Provider),
+        KeyCode::Char('e' | 'E') if matches!(step, Step::Routes) => Some(Action::Others),
         KeyCode::Char('r' | 'R') => Some(if matches!(step, Step::Error(..)) { Action::Retry } else { Action::Recheck }),
         KeyCode::Enter if matches!(step, Step::Routes) => Some(Action::Recheck),
         _ => None,
     }
+}
+
+fn paste(step: &mut Step, text: String) -> Option<Action> {
+    match step {
+        Step::SignIn(window) => window.paste(text),
+        Step::Endpoints(window) => {
+            window.paste(&text);
+            return Some(Action::Redraw);
+        }
+        _ => {}
+    }
+    None
 }
 
 const ESC: event::KeyEvent = event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
@@ -605,6 +648,7 @@ fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
     let session = std::cell::RefCell::new(session);
     let surface = std::cell::Cell::new(None);
     let result = choose(
+        std::env::var_os("TERN_TSP_RECORD").is_some(),
         |routes, checking, step| {
             let mut session = session.borrow_mut();
             let sf = match surface.get() {
@@ -628,6 +672,10 @@ fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
                             .role("collab.brand.body")
                             .child(ui::button("Cancel").key("cancel").on_click(Msg::Setup(Action::SignIn(signin::Action::Cancel))));
                     }
+                    Step::Endpoints(window) => {
+                        let view = ui::View::new().layer(ui::col().child(window.tern()));
+                        return session.render(sf, view).map_err(io::Error::other);
+                    }
                     Step::Routes => {
                         for (i, route) in routes.iter().enumerate() {
                             body = body.child(ui::text(format!("{}: {}", route.title(), route.status())).key(format!("choice-{i}")));
@@ -635,7 +683,7 @@ fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
                         if checking {
                             body = body.child(ui::text("Checking…").key("checking"));
                         } else {
-                            for (i, (key, label, action)) in routes.iter().filter_map(Route::start).enumerate() {
+                            for (i, (key, label, action)) in choices(routes).enumerate() {
                                 buttons = buttons.child(keyed(label, letter(key)).key(format!("start-{i}")).on_click(Msg::Setup(action)));
                             }
                             buttons = buttons
@@ -665,12 +713,8 @@ fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
             match input {
                 Ok(Some(Input::Msg(Msg::Setup(Action::SignIn(action)), _))) => Ok(sign_in_action(step, action, copy)),
                 Ok(Some(Input::Msg(Msg::Setup(action), _))) => Ok(Some(action)),
-                Ok(Some(Input::Key(key))) if key.name == "paste" => {
-                    if let Step::SignIn(window) = step {
-                        window.paste(key.text.unwrap_or_default());
-                    }
-                    Ok(None)
-                }
+                Ok(Some(Input::Msg(Msg::EndpointAction(action), _))) => Ok(Some(Action::Endpoint(action))),
+                Ok(Some(Input::Key(key))) if key.name == "paste" => Ok(paste(step, key.text.unwrap_or_default())),
                 Ok(Some(Input::Key(key))) => Ok(super::tsp::key_event(&key).and_then(|key| key_action(step, key, copy))),
                 Ok(_) => Ok(None),
                 Err(tern_sdk::Error::InputClosed) => Ok(Some(Action::Exit)),

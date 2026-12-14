@@ -68,6 +68,7 @@ impl App {
             "/login" if rest == "claude" => self.info("Claude Code: run `claude` in a terminal and sign in there.".into()),
             "/login" if rest == "others" => match crate::platform::paths::collab_home() {
                 Ok(home) => {
+                    self.cancel_model_choice(None);
                     self.other_endpoints = Some(other_endpoints::Window::new(home, self.tern && std::env::var_os("TERN_TSP_RECORD").is_some()));
                 }
                 Err(error) => self.error(error.to_string()),
@@ -556,6 +557,7 @@ impl App {
             return self.info(format!("/kill @name: @{name} is not a member"));
         };
         self.hub.stop_question_calls(std::slice::from_ref(&self.agents[i].name));
+        self.cancel_model_choice(Some(i));
         self.withdraw_asks(i);
         self.agents[i].remove();
         self.held.retain(|(member, id, text)| member != name || !agents::is_question_reply(*id, text));
@@ -627,6 +629,7 @@ impl App {
             }
         }
         if all {
+            self.cancel_model_choice(None);
             for who in self.merges.as_ref().map(server::Merges::stop).unwrap_or_default() {
                 self.info(server::stopped(&who));
             }
@@ -638,6 +641,9 @@ impl App {
         }
         for i in 0..self.agents.len() {
             if all || named.contains(&self.agents[i].name) {
+                if !all {
+                    self.cancel_model_choice(Some(i));
+                }
                 crate::runtime::grant::revoke(&self.agents[i].name);
                 if !all && self.agents[i].harness.features().billing == harness::Billing::Quota {
                     self.stop_antigravity_quota();

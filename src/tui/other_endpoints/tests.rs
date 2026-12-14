@@ -15,6 +15,36 @@ fn finish(w: &mut Window) {
 }
 
 #[test]
+fn setup_selects_only_an_explicit_model_and_keeps_its_full_id() {
+    let home = tempfile::tempdir().unwrap();
+    let (url, received, server) = serve(vec![
+        json_reply(200, r#"{"data":[{"id":"first"},{"id":"owner/fast:latest"}]}"#),
+        json_reply(200, r#"{"choices":[{"message":{"content":"This model does not call tools."}}]}"#),
+    ]);
+    endpoint::add(home.path(), "local", &url, "fake-key".into(), &AtomicBool::new(false)).unwrap();
+    let mut w = Window::setup(home.path().to_owned(), false);
+    act(&mut w, Action::Pick(0));
+    assert!(w.take_model().is_none());
+    act(&mut w, Action::Pick(1));
+    assert!(w.busy());
+    act(&mut w, Action::Pick(1));
+    finish(&mut w);
+    assert!(w.take_model().is_none());
+    assert_eq!(w.message(), Some(NO_TOOLS));
+    act(&mut w, Action::Back);
+    assert!(w.row(3).unwrap().text.ends_with("no tool calls"));
+    act(&mut w, Action::Pick(1));
+    assert!(!w.busy());
+    act(&mut w, Action::Save);
+    assert_eq!(w.take_model().as_deref(), Some("others/local/owner/fast:latest"));
+    server.join().unwrap();
+    let requests: Vec<_> = received.try_iter().collect();
+    assert_eq!(requests.len(), 2);
+    let body: serde_json::Value = serde_json::from_str(&requests[1].body).unwrap();
+    assert_eq!(body["model"], "owner/fast:latest");
+}
+
+#[test]
 fn adds_refreshes_sets_a_window_and_removes_an_endpoint() {
     let home = tempfile::tempdir().unwrap();
     let (url, received, server) =

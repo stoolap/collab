@@ -1036,11 +1036,12 @@ const RESTART_WAIT: Duration = Duration::from_secs(10 * 60);
 /// Each program's suggested models in picker order, each followed by the
 /// ones its service lists, then the group's default; beside each, the
 /// name its service gives it ("GPT-6.2 Sol"), else "".
-fn model_rows() -> impl Iterator<Item = (String, String)> {
+fn model_rows(include_others: bool) -> impl Iterator<Item = (String, String)> {
     harness::Kind::ALL
         .into_iter()
         // the codex wrapper is no choice: its models run on OpenAI
         .filter(|&k| k != harness::Kind::Wrapper)
+        .filter(move |&k| include_others || k != harness::Kind::Others)
         .flat_map(|k| {
             let f = k.features();
             let listed = f.listed.map(|l| l()).unwrap_or_default();
@@ -1051,7 +1052,7 @@ fn model_rows() -> impl Iterator<Item = (String, String)> {
 
 /// `model_rows`' models alone.
 fn model_ids() -> impl Iterator<Item = String> {
-    model_rows().map(|(m, _)| m)
+    model_rows(true).map(|(m, _)| m)
 }
 
 fn sign_in_choice(id: &str) -> Option<harness::sign_in::Provider> {

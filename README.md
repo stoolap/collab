@@ -92,7 +92,7 @@ collab
 ```
 
 The first time, setup shows Claude Code, OpenAI and Antigravity with the
-state of each. No provider is selected in advance. Choose a provider or
+state of each, plus Others (OpenAI-compatible). No provider is selected in advance. Choose a provider or
 follow its sign-in instructions. `collab --members ann,ben` starts
 other members, and `collab --model MODEL` sets the model for members
 without a saved choice. Those members keep the model on restart.
@@ -201,7 +201,7 @@ from its next start.
 
 ## Providers and sign-in
 
-Choose Claude Code, OpenAI or Antigravity. collab does not recommend a
+Choose Claude Code, OpenAI, Antigravity or your own Chat Completions endpoint. collab does not recommend a
 provider. One group can mix providers. Setup starts three members on the
 provider you choose. For OpenAI and Antigravity, setup uses the catalog's
 default model or the first listed model if there is no default. Later,
@@ -269,10 +269,23 @@ hook, file edits and MCP calls have not been verified.
 Live Antigravity model switching was not verified. See the
 [verification notes](docs/verification.md) for the scope of the tests.
 
+**Others.** Use `/login others` to add a Chat Completions endpoint. Collab
+uses streaming and tool calls. Model quality depends on the model you
+choose. The tool check sends one small request to your endpoint. Others
+members do not support MCP tools or image input. In setup, select a saved
+model explicitly, or use `/model @name others/<endpoint>/<model>` later.
+
+Collab stores each endpoint in a separate file in its data directory. On
+Unix, Collab sets the file mode to 0600. On Windows, the file inherits
+the directory’s access permissions. Keep the data directory in a place
+that only your account can read. An `http` address works only for this
+computer; other addresses need `https`.
+
 **Models.** `/model @alice openai/gpt-6.2-astra` moves alice to an OpenAI
 model. `/model @alice sonnet` moves her to a Claude model. `/model @alice`
 alone opens the list, including Antigravity models with the `google/`
-prefix. A move between providers starts a new conversation.
+prefix. A move between providers or between saved endpoints starts a new
+conversation.
 `/effort @name high` sets how hard a member thinks.
 
 **Spend.** `/spend` separates USD reported by active providers from
@@ -286,7 +299,8 @@ it resets, if reported. The stream warns when a quota group goes above
 80% and again when it runs out. Open an Antigravity member's row to see
 its input, cached, and output tokens across recorded Antigravity turns.
 The total excludes older turns with no provider and turns on another
-provider. Spend does not estimate dollars for Antigravity. The context
+provider. Spend does not estimate dollars for Antigravity. For Others
+members, Spend shows tokens, not a cost. The context
 chart shows members from all providers on one axis.
 [docs/openai-usage.md](docs/openai-usage.md) explains the OpenAI request data.
 
