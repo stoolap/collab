@@ -154,7 +154,7 @@ fn tern_classes(sheet: &str) -> (usize, usize) {
 /// none raises it, nor the count on its stable `.sf-<kind>` hooks.
 #[test]
 fn collab_css_writes_no_new_rule_on_tern_s_inner_classes() {
-    assert_eq!(tern_classes(SHEET), (0, 23), "a rule on a Tern class came or went: lower the count when one goes (1692)");
+    assert_eq!(tern_classes(SHEET), (0, 14), "a rule on a Tern class came or went: lower the count when one goes (1692)");
     // a rule on an inner part counts, as one on a stable hook alone does
     assert_eq!(tern_classes(".sf-tray-card[data-role='a.b'] { top: 0; }\n.sf-message[data-side='end'] { top: 0; }\n"), (1, 1));
     assert_eq!(tern_classes("@media (x) { .sf-tool .sf-tool-head { top: 0; } }\n[data-role='omp.tray.tail'] { top: 0; }\n"), (1, 0));
@@ -4864,8 +4864,8 @@ fn effort_sets_how_hard_a_member_thinks_from_a_picker() {
     assert_eq!(app.agents[0].effort, None);
     let picker = app.effort_picker(0).to_json().to_string();
     assert!(picker.contains(r#""id":"medium""#) && picker.contains(r#""id":"high""#), "{picker}");
-    let tabs = app.members_picker().to_json().to_string();
-    assert!(tabs.contains(r#""collab.effort.medium""#) && tabs.contains("collab.effort.high"), "{tabs}");
+    let level = &app.members_picker().to_json()["p"]["level"];
+    assert!(level["steps"].as_array().unwrap().iter().any(|s| s["id"] == "medium") && level["value"] == "default", "{level}");
 }
 
 #[test]
@@ -7517,35 +7517,35 @@ fn the_stream_is_drawn_as_messages_and_tool_cards() {
     app.hub.set_roles(Vec::new());
     // as omp's model selector: the members in the rail,
     // the picked one's models as rows, the one it runs on checked; its
-    // effort over its row: its glyph and name, then the levels by name,
-    // default then low .. max, its own lit
-    // the effort group, then the role group, apart
-    let effort = |app: &App| app.view().regions()[2].unwrap().child_nodes()[0].child_nodes()[0].child_nodes()[0].child_nodes()[0].to_json().to_string();
-    let groups = app.view().regions()[2].unwrap().child_nodes()[0].child_nodes()[0].child_nodes()[0].to_json().to_string();
-    assert!(groups.starts_with(r#"{"k":"col","p":{"key":"effort-pick","gap":"lg"},"c":[{"k":"col","p":{"key":"effort-group"}"#), "{groups}");
-    assert!(groups.contains(r#"{"k":"col","p":{"key":"role-group"},"c":[{"k":"text","p":{"spans":[{"t":"Role · ""#), "{groups}");
-    let s = effort(&app);
-    assert!(s.contains("Effort · ") && s.contains("default, Claude Code's own") && !s.contains(r#""kind":"effort""#), "{s}");
-    // the levels as small joined buttons, each with its
-    // role for its color, the member's pressed
-    let levels = |app: &App| {
-        let pick = app.view().regions()[2].unwrap().child_nodes()[0].child_nodes()[0].child_nodes()[0].child_nodes()[0].child_nodes()[1].clone();
-        pick.child_nodes().iter().map(|b| b.to_json()).collect::<Vec<_>>()
-    };
-    let lit = |app: &App| levels(app).into_iter().filter(|b| b.to_string().contains(r#""on":true"#)).map(|b| b.to_string()).collect::<Vec<_>>();
-    let all = levels(&app);
-    for (b, e) in all.iter().zip(["default", "low", "medium", "high", "xhigh", "max"]) {
-        let b = b.to_string();
-        assert!(b.contains(&format!(r#""text":"{e}""#)) && b.contains(&format!(r#""collab.effort.{e}""#)), "{b}");
-    }
-    assert_eq!(all.len(), 6);
-    assert!(matches!(&lit(&app)[..], [b] if b.contains(r#""text":"default""#)), "{:?}", lit(&app));
-    assert!(s.contains(r#""size":"sm""#) && !s.contains("slider"), "{s}");
-    app.agents[0].effort = Some("high".into());
-    let s = effort(&app);
-    assert!(s.contains(r#""level":"high""#) && s.contains(r#""t":"high""#), "{s}");
-    assert!(matches!(&lit(&app)[..], [b] if b.contains(r#""text":"high""#)), "{:?}", lit(&app));
+    // effort on the picker's level slider, default then low .. max; its
+    // role over its row in the preview
     let props = |app: &App| app.view().regions()[2].unwrap().child_nodes()[0].props().clone();
+    let pick = app.view().regions()[2].unwrap().child_nodes()[0].child_nodes()[0].child_nodes()[0].to_json().to_string();
+    assert!(pick.starts_with(r#"{"k":"col","p":{"key":"role-group"},"c":[{"k":"text","p":{"spans":[{"t":"Role · ""#), "{pick}");
+    let level = props(&app)["level"].clone();
+    let steps: Vec<_> = level["steps"].as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap().to_owned()).collect();
+    assert_eq!(steps, ["default", "low", "medium", "high", "xhigh", "max"]);
+    assert_eq!(
+        (&level["value"], &level["detail"], &level["keys"]),
+        (&serde_json::json!("default"), &serde_json::json!("Claude Code's own"), &serde_json::json!(["left", "right"]))
+    );
+    assert!(level.get("disabled").is_none(), "{level}");
+    // ←→ step it in its order, default first, and stop at its ends
+    let tern = std::mem::replace(&mut app.tern, true);
+    for (code, want) in [(KeyCode::Left, None), (KeyCode::Right, Some("low")), (KeyCode::Right, Some("medium")), (KeyCode::Left, Some("low"))] {
+        app.key(KeyEvent::from(code));
+        assert_eq!(app.agents[0].effort.as_deref(), want);
+    }
+    app.tern = tern;
+    app.agents[0].effort = Some("high".into());
+    let level = props(&app)["level"].clone();
+    assert!(level["value"] == "high" && level.get("detail").is_none(), "{level}");
+    // an endpoint with no effort to pick: frozen, its reason said
+    app.agents[0].harness = crate::harness::Kind::Others;
+    let level = props(&app)["level"].clone();
+    assert!(level["disabled"].as_str().is_some_and(|d| d.ends_with("picks its own effort")), "{level}");
+    app.agents[0].harness = crate::harness::Kind::Claude;
+    app.agents[0].effort = Some("high".into());
     let p = props(&app);
     let rail: Vec<_> = p["scopes"].as_array().unwrap().iter().map(|s| s["label"].as_str().unwrap().to_owned()).collect();
     assert_eq!(rail, app.agents.iter().map(|a| format!("@{}", a.name)).collect::<Vec<_>>());

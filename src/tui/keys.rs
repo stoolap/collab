@@ -198,6 +198,20 @@ impl App {
             }
             return;
         }
+        // Tern's Members picker: ←→ step its effort slider, as omp's
+        if self.tern
+            && matches!(self.panel, Some((Panel::Members, _)))
+            && matches!(k.code, KeyCode::Left | KeyCode::Right)
+            && k.modifiers.is_empty()
+            && let Some(i) =
+                self.agents.iter().position(|a| !a.removed && Some(&a.name) == self.crew.as_ref()).or_else(|| self.agents.iter().position(|a| !a.removed))
+        {
+            let steps: Vec<&str> = effort_steps(self.agents[i].harness).collect();
+            let at = steps.iter().position(|e| *e == self.agents[i].effort.as_deref().unwrap_or("default")).unwrap_or(0);
+            let to = if k.code == KeyCode::Left { at.saturating_sub(1) } else { (at + 1).min(steps.len() - 1) };
+            self.on_msg(tsp::Msg::SetEffort(i, steps[to].to_owned()));
+            return;
+        }
         // the Members window's: Tab a member, ↑↓ a model and Enter switches
         // to it, ←→ its effort at once, as tern's clicks
         if !self.tern
