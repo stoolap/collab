@@ -1220,15 +1220,27 @@ pub fn screen(scene: &str, width: u16, height: u16, color: bool) -> io::Result<S
 pub fn try_screen(scene: &str) -> io::Result<()> {
     let mut app = staged(scene)?;
     let (tx, rx) = mpsc::channel::<Ev>();
-    if scene == "question" {
+    // My messages' scenes answer and open beside collab: a reply shows,
+    // and the block has a socket to reach
+    let inbox = scene.starts_with("inbox");
+    if scene == "question" || inbox {
         let (posts, posted) = mpsc::channel();
         app.hub.set_listener(posts);
         startup::forward(posted, tx.clone(), Ev::Post);
     }
+    // a post comes into the long conversation while it is read
+    if let Some(root) = app.entries.iter().find(|e| scene == "inbox-thread" && e.text.contains("which EOF cases")).map(|e| e.post) {
+        let hub = app.hub.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_secs(25));
+            let _ = hub.post("alice", "answer", &format!("@robin re #{root}: case 13: a file that ends in a raw string"));
+        });
+    }
     // in tern, its surface: the same scene as tern shows a group
     if let Some(session) = tsp::connect() {
         let _keep = tx;
-        return app.run_tsp(session, rx, &mut None, &mut false, None);
+        let mut server = if inbox { Some(crate::runtime::server::start(&app.paths)?.1) } else { None };
+        return app.run_tsp(session, rx, &mut server, &mut false, None);
     }
     let mut term = ratatui::init();
     let _ = crossterm::execute!(io::stdout(), crossterm::event::EnableBracketedPaste, crossterm::event::EnableMouseCapture);

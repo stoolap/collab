@@ -325,7 +325,7 @@ pub(super) fn staged(scene: &str) -> io::Result<App> {
         // question wait on the person; an answer, a finding and a decision
         // are for them to read. -picked opens the plan, -info and -empty
         // are the other tab and nothing waiting, -narrow the popup
-        "inbox" | "inbox-picked" | "inbox-info" | "inbox-empty" | "inbox-narrow" => {
+        "inbox" | "inbox-picked" | "inbox-info" | "inbox-empty" | "inbox-narrow" | "inbox-thread" => {
             let say = |app: &mut App, author: &str, kind: &str, body: &str| -> io::Result<(i64, usize)> {
                 let id = app.hub.post(author, kind, body).map_err(io::Error::other)?;
                 app.posted(post(id, author, kind, body));
@@ -370,6 +370,31 @@ pub(super) fn staged(scene: &str) -> io::Result<App> {
                     app.mailbox.tab = Some(true);
                 }
                 "inbox-narrow" => app.panel = Some((Panel::Inbox, 0)),
+                // a long conversation to read whole, and a plan written
+                // with a heading, a list and code
+                "inbox-thread" => {
+                    let (root, _) = say(&mut app, "alice", "question", "@robin which EOF cases should the lexer test cover?")?;
+                    for n in 1..=12 {
+                        let (who, kind) = if n % 2 == 0 { ("robin", "say") } else { ("alice", "answer") };
+                        let to = if who == "robin" { "alice" } else { "robin" };
+                        say(
+                            &mut app,
+                            who,
+                            kind,
+                            &format!("@{to} re #{root}: case {n}: a file that ends {}", ["in a string", "in a comment", "mid-escape"][n % 3]),
+                        )?;
+                    }
+                    let about = About { step: Some("plan.review".into()), whom: Some("bob".into()), ..About::default() };
+                    let body = "## Lexer EOF fix\n\n- read the last byte in `next_char`\n- keep `span_of` clamped until merged\n\n```rust\nfn next_char(&mut self) -> Option<char> {\n    self.src[self.at..].chars().next()\n}\n```";
+                    let plan = app.hub.post_about("alice", "plan", body, &about).map_err(io::Error::other)?;
+                    server::review_plan(&app.hub, "bob", plan, true, false, "Reads well.", &[], &[], None, &mut String::new()).map_err(io::Error::other)?;
+                    let mut recent = Vec::new();
+                    app.hub.write(|s| s.recent(2, &mut recent)).map_err(io::Error::other)?;
+                    for p in recent {
+                        app.posted(Posted { id: p.id, author: p.author, kind: p.kind, body: p.body, mentions: Vec::new(), about: p.about });
+                    }
+                    app.mailbox.pick = Some(tsp::RowId::Post(plan));
+                }
                 _ => {}
             }
         }

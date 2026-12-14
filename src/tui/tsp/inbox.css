@@ -9,5 +9,9 @@
 :is([data-role='collab.inbox'], [data-role='collab.inbox.block']) .sf-item-detail { grid-column: 2; grid-row: 2; }
 [data-role='collab.inbox.block'] { font-family: system-ui, sans-serif; font-size: 14px; padding: 8px 12px; }
 [data-role='collab.inbox.block.head'] { justify-content: space-between; align-items: center; margin-bottom: 8px; }
-[data-role='collab.inbox.block.preview'] { padding: 8px 12px; overflow-wrap: anywhere; }
-[data-role='collab.inbox.block.actions'] { gap: 6px; flex-wrap: wrap; }
+[data-role='collab.inbox.block.nav'] { justify-content: space-between; align-items: center; }
+[data-role='collab.inbox.block.subject'] { margin: 8px 0; overflow-wrap: anywhere; }
+/* a conversation's buttons and composer, at the block's bottom */
+/* tern's dock has no background of its own: the conversation under it showed through */
+[data-role='collab.inbox.block.dock'] { font-family: system-ui, sans-serif; font-size: 14px; padding: 4px 12px 8px; background: var(--tv-bg); box-shadow: 0 -1px 0 var(--l1); }
+[data-role='collab.inbox.block.actions'] { gap: 6px; flex-wrap: wrap; margin-bottom: 4px; }

@@ -45,6 +45,8 @@ fn child_loop(path: &Path, stop: &AtomicBool) -> io::Result<()> {
     let socket = wire::connect(path, stop)?;
     let link = Link::<Click, Frame>::start(socket, s.waker())?;
     let sf = s.open(SurfaceOptions::inline().title("My messages").role("collab.inbox.block")).map_err(io::Error::other)?;
+    // collab's own sheet too: a conversation reads as the popup's does
+    s.stylesheet(sf, "collab", Some(SHEET)).map_err(io::Error::other)?;
     s.stylesheet(sf, "collab-inbox", Some(inbox::SHEET)).map_err(io::Error::other)?;
     let mut block = Helper::default();
     while !stop.load(Ordering::Acquire) {
@@ -866,19 +868,25 @@ impl Frame {
                     main.push(ui::text("Return to collab to type.").key("hint").into());
                 }
             }
-            Body::Thread(t) => main.extend(self.thread(t, block)),
+            Body::Thread(t) => {
+                let (read, dock) = self.thread(t, block);
+                main.extend(read);
+                let main = ui::col().key("inbox").role("collab.inbox.block").children(main);
+                return View::new().main([main]).dock([ui::col().key(DOCK_KEY).role("collab.inbox.block.dock").children(dock)]);
+            }
         }
         View::new().main([ui::col().key("inbox").role("collab.inbox.block").children(main)])
     }
 
     /// A conversation as the popup shows it, its buttons and the block's
     /// own composer under it.
-    fn thread(&self, t: &ThreadView, block: &Helper) -> Vec<Node<Ui>> {
+    fn thread(&self, t: &ThreadView, block: &Helper) -> (Vec<Node<Ui>>, Vec<Node<Ui>>) {
         let nav = ui::row()
             .key("thread-head")
+            .role("collab.inbox.block.nav")
             .child(ui::button("← Back").key("back").size(ui::ButtonSize::Sm).on_click(self.ui(Action::Back)))
-            .child(ui::text(ui::span(t.subject.clone()).style(ui::Token::Strong)).key("subject"))
             .child(ui::button("Show in stream").key("goto").size(ui::ButtonSize::Sm).on_click(self.ui(Action::Goto)));
+        let subject = ui::text(ui::span(t.subject.clone()).style(ui::Token::Strong)).key("subject").role("collab.inbox.block.subject");
         let mut posts: Vec<Node<Ui>> = Vec::with_capacity(t.posts.len() + 2);
         if t.earlier > 0 {
             posts.push(
@@ -890,14 +898,16 @@ impl Frame {
             posts.push(ui::button(format!("Show later ({})", t.later)).key("later").size(ui::ButtonSize::Sm).on_click(self.ui(Action::Older(false))).into());
         }
         // its key is the conversation's: a frame keeps where the person reads
-        let scroll = ui::scroll().key(format!("thread-{}", t.conv)).prop("stick", "end").prop("grow", true).children(posts);
+        let scroll = ui::scroll().key(format!("thread-{}", t.conv)).role("collab.inbox.block.thread").prop("stick", "end").prop("grow", true).children(posts);
         // a button's id names its frame: a click on one drawn before does
         // not reach the button now in its place
         let mut acts = ui::row().key(format!("actions-{}", self.epoch)).role("collab.inbox.block.actions");
         for (n, label) in t.buttons.iter().enumerate() {
             acts = acts.child(ui::button(label.clone()).key(n).size(ui::ButtonSize::Sm).on_click(self.ui(Action::Button(n))));
         }
-        let mut parts: Vec<Node<Ui>> = vec![nav.into(), scroll.into(), acts.into()];
+        let read: Vec<Node<Ui>> = vec![nav.into(), subject.into(), scroll.into()];
+        // the buttons and the composer stay at the block's bottom
+        let mut parts: Vec<Node<Ui>> = vec![acts.into()];
         if t.buttons.iter().any(|l| l.ends_with(ELSEWHERE)) {
             parts.push(ui::text(ui::span(format!("Buttons with{ELSEWHERE} go on in the collab block.")).style(ui::Token::Muted)).key("away").into());
         }
@@ -923,7 +933,7 @@ impl Frame {
         if let Some(why) = &block.notice {
             parts.push(ui::text(ui::span(why.clone()).style(ui::Token::Error)).key("notice").into());
         }
-        parts
+        (read, parts)
     }
 
     fn key(&self, key: &Key) -> Option<Click> {
@@ -953,7 +963,8 @@ impl Frame {
 
 /// The block's composer, as Tern names it to focus.
 const REPLY_KEY: &str = "reply";
-const REPLY_ID: &str = "main.inbox.reply";
+const DOCK_KEY: &str = "compose";
+const REPLY_ID: &str = "dock.compose.reply";
 
 /// What the block's view sends: a click goes to the main process; the
 /// composer's edits and its send stay in the block until Enter.
@@ -1036,31 +1047,39 @@ impl Helper {
 
     /// A key Tern did not take in the composer: paste, a new line, Enter
     /// and Esc. True when the view changed.
+    /// A key in a conversation. Tern sends the composer's keys too, as it
+    /// does the main block's: they edit the draft here, and only Enter's
+    /// reply leaves the block. True when the view changed.
     fn compose(&mut self, key: &Key) -> (bool, Option<Click>) {
         if key.name == "paste" {
             let text = key.text.clone().unwrap_or_default();
-            return match self.draft() {
-                Some(d) => {
-                    d.insert_str(&text);
-                    (true, None)
-                }
-                None => (false, None),
-            };
+            return (self.draft().map(|d| d.insert_str(&text)).is_some(), None);
         }
         let Some(k) = key_event(key) else { return (false, None) };
-        let newline = (k.code == KeyCode::Enter && k.modifiers.intersects(KeyModifiers::SHIFT | KeyModifiers::ALT))
-            || (k.code == KeyCode::Char('j') && k.modifiers.contains(KeyModifiers::CONTROL));
-        if newline {
-            return match self.draft() {
-                Some(d) => {
-                    d.insert('\n');
-                    (true, None)
-                }
-                None => (false, None),
-            };
-        }
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        let alt = k.modifiers.contains(KeyModifiers::ALT);
         let empty = self.conv().is_none_or(|t| self.drafts.get(&t.conv).is_none_or(|d| d.is_empty()));
+        let edit: Option<fn(&mut crate::tui::prompt::Prompt)> = match k.code {
+            KeyCode::Enter if alt || k.modifiers.contains(KeyModifiers::SHIFT) => Some(|d| d.insert('\n')),
+            KeyCode::Char('j') if ctrl => Some(|d| d.insert('\n')),
+            KeyCode::Char('u') if ctrl => Some(|d| d.delete_to_home()),
+            KeyCode::Char('w') if ctrl => Some(|d| d.delete_word()),
+            KeyCode::Backspace if alt => Some(|d| d.delete_word()),
+            KeyCode::Backspace => Some(|d| d.backspace()),
+            KeyCode::Delete => Some(|d| d.delete()),
+            KeyCode::Left => Some(|d| d.left()),
+            KeyCode::Right => Some(|d| d.right()),
+            KeyCode::Home => Some(|d| d.home()),
+            KeyCode::End => Some(|d| d.end()),
+            KeyCode::Up => Some(|d| _ = d.up()),
+            KeyCode::Down => Some(|d| _ = d.down()),
+            _ => None,
+        };
+        if let Some(edit) = edit {
+            return (self.draft().map(edit).is_some(), None);
+        }
         match k.code {
+            KeyCode::Char(c) if !ctrl && !alt => (self.draft().map(|d| d.insert(c)).is_some(), None),
             KeyCode::Enter if !empty => {
                 let text = self.conv().and_then(|t| self.drafts.get(&t.conv)).map(|d| d.text().to_owned()).unwrap_or_default();
                 let click = self.send(&text);
@@ -1268,7 +1287,7 @@ mod tests {
         let fresh = routes.frame.as_ref().unwrap();
         assert!(matches!(routes.buttons[0], Msg::PlanApprove(i) if i == second));
         let click = |f: &Frame| {
-            let id = format!("main.inbox.actions-{}.0", f.epoch);
+            let id = format!("dock.{DOCK_KEY}.actions-{}.0", f.epoch);
             format!("\x1b_tsp;e;{{\"ev\":\"action\",\"sf\":\"s1\",\"id\":\"{id}\",\"act\":\"click\"}}\x1b\\").into_bytes()
         };
         // Render both views before the terminal delivers the first click.
