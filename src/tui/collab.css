@@ -1,7 +1,4 @@
 .sf-status { height: auto; border: none; box-shadow: none; font-size: 14px; }
-/* Tern puts the busy summary inside the folded phone composer. Keep that input free of status text. */
-.sf-caption.sf-busy:is(.tn-phone *) [data-role='omp.working'] > * { display: none !important; }
-.sf-caption.sf-busy:not(.sf-drafted):is(.tn-phone *) > .sf-caption-name { display: inline !important; }
 /* a turn's receipt ("finished · 1s · 1 tool call") is words, in the stream's font, not code's */
 .sf-col[data-role='omp.fleet.receipt'] > [data-role='omp.fleet.receipt.head'] > [data-role='omp.fleet.receipt.meta'] { font-family: inherit; }
 :where(*) { overflow-wrap: break-word; }
