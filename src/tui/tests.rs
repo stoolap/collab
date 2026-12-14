@@ -11244,6 +11244,41 @@ fn a_member_not_running_moved_to_another_company_leaves_its_session() {
     models::HOME.set(None);
 }
 
+/// Another of the user's endpoints is another server: a member moved to
+/// it starts a new conversation, as on another company's model; another
+/// model on the same endpoint goes on with its conversation.
+#[test]
+fn a_member_moved_to_another_endpoint_starts_a_new_conversation() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::offline(&["alice"]);
+    app.paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
+    app.paths.make_data().unwrap();
+    let on = |app: &mut App, model: &str, session: &str| {
+        let a = &mut app.agents[0];
+        (a.model, a.harness, a.session) = (Some(model.into()), harness::Kind::Others, Some(session.into()));
+        app.hub.write(|s| s.save_session("alice", session, None)).unwrap();
+    };
+    on(&mut app, "others/a/m", "others-1");
+    app.set_model(0, "others/a/m2");
+    assert_eq!(app.agents[0].session.as_deref(), Some("others-1"));
+    assert!(app.entries.last().unwrap().text.contains("its prompt cache starts cold"));
+    // another endpoint, and back: each a new conversation
+    for (from, to) in [("others/a/m2", "others/b/m"), ("others/b/m", "others/a/m")] {
+        on(&mut app, from, "others-2");
+        app.set_model(0, to);
+        assert_eq!((app.agents[0].session.as_deref(), app.agents[0].model.as_deref()), (None, Some(to)));
+        assert_eq!(app.hub.read(|s| s.saved_session("alice")).unwrap(), None);
+        assert_eq!(app.entries.last().unwrap().text, format!("@alice now runs on {to}; it starts a new conversation there"));
+    }
+    // at work: refused with the move to another company's words
+    on(&mut app, "others/a/m", "others-3");
+    app.agents[0].status = Status::Working;
+    app.set_model(0, "others/b/m");
+    assert_eq!((app.agents[0].session.as_deref(), app.agents[0].model.as_deref()), (Some("others-3"), Some("others/a/m")));
+    let refused = "could not switch @alice's model: @alice is at work: move it to another company's model once its turn ends";
+    assert!(app.entries.iter().any(|e| e.text == refused));
+}
+
 #[test]
 fn a_start_says_a_large_history_once_and_that_nothing_is_deleted() {
     // the line is the person's alone, an entry, never a group message

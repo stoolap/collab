@@ -206,6 +206,16 @@ impl Kind {
     }
 }
 
+/// Whether a member that moves from model `from` to `to` starts a new
+/// conversation: another program runs `to`, or another of the user's
+/// endpoints serves it. That endpoint is another server, so the old
+/// conversation does not go to it.
+pub fn new_conversation(from: Option<&str>, to: Option<&str>) -> bool {
+    let endpoint = |m: Option<&str>| m.and_then(others::endpoint::split_model).map(|(name, _)| name.to_owned());
+    let kind = Kind::of(to);
+    Kind::of(from) != kind || (kind == Kind::Others && endpoint(from) != endpoint(to))
+}
+
 /// A heading for a tool named by a provider, rather than by collab.
 pub(crate) fn external_tool_summary(name: &str, input: &Value, dir: &Path) -> Option<String> {
     antigravity::tool_summary(name, input, dir)

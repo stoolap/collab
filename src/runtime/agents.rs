@@ -1022,9 +1022,9 @@ impl Agent {
         // another company's model runs in another program: its conversation
         // cannot go with it, so the member starts a new one there
         // so too for one not running: the other program cannot go on with
-        // the session it kept
+        // the session it kept. Another endpoint is another server: the same.
         let to = Kind::of(model.as_deref().or(default));
-        let moves = to != Kind::of(self.model.as_deref().or(default));
+        let moves = crate::harness::new_conversation(self.model.as_deref().or(default), model.as_deref().or(default));
         if moves && matches!(self.status, Status::Working | Status::Asking) {
             return Err(io::Error::other(format!("@{} is at work: move it to another company's model once its turn ends", self.name)));
         }

@@ -66,24 +66,38 @@ fn member_held(url: Option<&str>, window: Option<u64>, context: u64, retries: [D
     }
     let db = stoolap::Database::open_in_memory().unwrap();
     crate::store::init_schema(&db).unwrap();
-    let own = Own {
+    let mut own = own(dir.path(), home.path(), &db, "others/local/m", "others-s1");
+    (own.context, own.retries, own.mode) = (context, retries, mode.into());
+    let (member, events) = spawn(own, go);
+    Run { member, events, _dir: dir, home, store: Session::new(db).unwrap() }
+}
+
+/// Member "ann" in `dir` on `model`, in `session` of `db`, the endpoints
+/// saved under `home`.
+fn own(dir: &Path, home: &Path, db: &stoolap::Database, model: &str, session: &str) -> Own {
+    Own {
         name: "ann".into(),
-        dir: dir.path().into(),
+        dir: dir.into(),
         // apart from its dir, where a write runs
-        data: dir.path().join("data"),
-        home: home.path().into(),
-        session: "others-s1".into(),
+        data: dir.join("data"),
+        home: home.into(),
+        session: session.into(),
         system: system(BASE),
         specs: tools(false).unwrap(),
-        model: Some("others/local/m".into()),
-        mode: mode.into(),
+        model: Some(model.into()),
+        mode: "auto".into(),
         live: Arc::new(Live::default()),
         store: Session::new(db.clone()).unwrap(),
-        context,
+        context: 0,
         unkept: false,
         collab: Collab(None),
-        retries,
-    };
+        retries: QUICK,
+    }
+}
+
+/// `own`'s thread, taking no command until `go` ends, if any, and its
+/// events.
+fn spawn(own: Own, go: Option<Receiver<()>>) -> (Handle, Receiver<(usize, AgentEvent)>) {
     let (tx, events) = mpsc::channel();
     let (cmds, rx) = mpsc::channel();
     let (answers, answered) = mpsc::channel();
@@ -98,8 +112,7 @@ fn member_held(url: Option<&str>, window: Option<u64>, context: u64, retries: [D
             let _ = tx.send((0, e));
         });
     });
-    let member = Handle::new(cmds, answers, stop, hint, cut, live, thread);
-    Run { member, events, _dir: dir, home, store: Session::new(db).unwrap() }
+    (Handle::new(cmds, answers, stop, hint, cut, live, thread), events)
 }
 
 /// The events up to the turn's end, and its error, if any.
@@ -176,6 +189,41 @@ fn a_new_member_s_first_request_is_the_kept_one() {
         std::fs::write(&path, &body).unwrap();
     }
     assert_eq!(body, std::fs::read_to_string(&path).unwrap(), "the first request changed");
+}
+
+/// Another endpoint is a new conversation (`harness::new_conversation`):
+/// B's first request holds nothing of A's, and A's stays kept.
+#[test]
+fn another_endpoint_s_first_request_holds_nothing_of_the_old_one() {
+    let (dir, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let db = stoolap::Database::open_in_memory().unwrap();
+    crate::store::init_schema(&db).unwrap();
+    let mut took = Vec::new();
+    let a_s = vec![calls(&[call("c1", "shell", r#"{"command":"echo a-out"}"#)], None), said("a's answer", None)];
+    for (name, replies) in [("a", a_s), ("b", vec![said("b's answer", None)])] {
+        let (url, sent, _server) = serve(replies);
+        std::fs::create_dir_all(home.path().join("others")).unwrap();
+        let file = json!({"v": 1, "url": url, "key": KEY, "models": [{"id": "m", "name": "M"}]});
+        std::fs::write(home.path().join(format!("others/{name}.json")), file.to_string()).unwrap();
+        took.push(sent);
+    }
+    let (mut a, events) = spawn(own(dir.path(), home.path(), &db, "others/a/m", "others-a"), None);
+    a.send("the secret of a", &NO_MODEL).unwrap();
+    assert_eq!(turn_end(&events).1, None);
+    drop(a);
+    assert!(crate::harness::new_conversation(Some("others/a/m"), Some("others/b/m")));
+    let (mut b, events) = spawn(own(dir.path(), home.path(), &db, "others/b/m", "others-b"), None);
+    b.send("hi b", &NO_MODEL).unwrap();
+    assert_eq!(turn_end(&events).1, None);
+    let body = took[1].recv_timeout(Duration::from_secs(5)).unwrap().body;
+    for a_s in ["the secret of a", "a-out", "c1", "a's answer"] {
+        assert!(!body.contains(a_s), "{a_s} went to b: {body}");
+    }
+    let sent: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(sent["messages"].as_array().unwrap().len(), 2, "{body}");
+    let mut kept = Vec::new();
+    Session::new(db).unwrap().items_of("others-a", &mut kept).unwrap();
+    assert_eq!(kept.len(), 4, "A's question, call, output and answer stay");
 }
 
 #[test]

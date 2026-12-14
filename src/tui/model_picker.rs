@@ -218,9 +218,10 @@ impl App {
         let a = &mut self.agents[i];
         let name = a.name.clone();
         let default = self.opts.model.as_deref();
-        // another company's model is another program: a new conversation
+        // another company's model is another program, another endpoint
+        // another server: a new conversation
         let to = harness::Kind::of(own.or(default));
-        let moves = harness::Kind::of(a.model.as_deref().or(default)) != to;
+        let moves = harness::new_conversation(a.model.as_deref().or(default), own.or(default));
         // a codex thread goes on. Codex owns it: OpenAI rows kept
         // under its name, from a move back, are older than it, and move to a
         // name of their own first, so the OpenAI start reads the thread
