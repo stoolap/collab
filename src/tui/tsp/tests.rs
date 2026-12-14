@@ -3079,10 +3079,22 @@ fn a_message_for_the_person_stands_out() {
     assert!(app.panel.is_none());
     app.tern_key(ctrl_p);
     assert!(matches!(app.panel, Some((Panel::Inbox, _))));
-    // its head's end closes it, as Esc does: only the esc keycap, as
-    // tern's picker heads, no × (1712)
-    let head = sheet.to_string();
-    assert!(head.contains(r#""keys":["esc"]"#) && head.contains(r#""title":"Close  esc""#) && !head.contains(r#""icon":"x""#), "{head}");
+    // Tern hides key hints in phone mode. The close button needs visible text.
+    let close = keyed(&sheet, "end");
+    assert_eq!(close["k"], "button");
+    assert_eq!(close["p"]["text"], "esc");
+    assert_eq!(close["p"]["title"], "Close");
+    assert_eq!(close["p"]["aria"], "Close");
+    assert!(close["p"]["keys"].is_null() && close["p"]["icon"].is_null(), "{close}");
+    let event = concat!("\x1b_tsp;e;", r#"{"ev":"action","sf":"s1","id":"layer.inbox.end","act":"click"}"#, "\x1b\\");
+    let fake = Fake(Default::default(), [event.as_bytes().to_vec()].into());
+    let mut session = Session::with_terminal(fake, Options::new().app("collab").record(None)).unwrap().unwrap();
+    let sf = session.open(SurfaceOptions::inline()).unwrap();
+    session.render(sf, app.view()).unwrap();
+    let Some(Input::Msg(msg, _)) = session.next(Some(Duration::from_millis(20))).unwrap() else { panic!("no route for inbox close") };
+    assert!(matches!(msg, Msg::ClosePanel));
+    app.on_msg(msg);
+    assert!(app.panel.is_none());
     // a mail list: who and the kind, the first line, "new" while unread,
     // and a dot before its who in bold
     let posts = sheet["c"][0]["c"].as_array().unwrap();
