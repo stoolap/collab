@@ -396,8 +396,9 @@ pub fn set_tools(home: &Path, name: &str, id: &str, tools: Option<bool>) -> Resu
 
 /// Asks model `id` on endpoint `name` once to call a tool, and keeps the
 /// answer on the model. True: it called one. False: it answered without
-/// one, or the endpoint refused the tools (HTTP 400 or 422 that names
-/// them). Any other failure keeps nothing and comes back as its cause.
+/// one, or the endpoint refused the tools as a member's turn reads it
+/// (`chat::is_tool_rejection`). Any other failure keeps nothing and comes
+/// back as its cause.
 pub fn probe(home: &Path, name: &str, id: &str, stop: &AtomicBool) -> Result<bool, String> {
     let endpoint = Endpoint::read(home, name)?.ok_or_else(|| not_saved(name))?;
     let body = serde_json::json!({
@@ -423,7 +424,7 @@ fn probe_send(endpoint: &Endpoint, body: &[u8], stop: &AtomicBool) -> Result<boo
     let text = res.text(if ok { BODY_MAX } else { ERROR_BODY_MAX }).map_err(|e| failed(name, e, stop))?;
     match res.status {
         _ if ok => probe_answer(&text).ok_or_else(|| format!("{name}: the endpoint's answer has no message and no tool call.")),
-        400 | 422 if text.to_ascii_lowercase().contains("tool") => Ok(false),
+        status if super::chat::is_tool_rejection(status, &text) => Ok(false),
         status => Err(error_text(name, status, &text, endpoint.key.secret())),
     }
 }
@@ -457,8 +458,8 @@ fn failed(name: &str, err: http::Error, stop: &AtomicBool) -> String {
 }
 
 /// An endpoint's error as the user reads it: `<name>: HTTP <status>:
-/// <message>`, the message the endpoint's own (`error.message`, `error` or
-/// `message`, else the body), its keys masked, without control characters
+/// <message>`, the message the endpoint's own (`error.message`, `error`,
+/// `message` or `detail`, else the body), its keys masked, without control characters
 /// and at most `MESSAGE_MAX` characters.
 pub fn error_text(name: &str, status: u16, body: &str, secret: &str) -> String {
     let said = said(body, secret);
@@ -471,7 +472,8 @@ pub fn said(body: &str, secret: &str) -> String {
         .ok()
         .and_then(|v| {
             let error = v.get("error");
-            error.and_then(|e| e.get("message")).or(error).or_else(|| v.get("message")).and_then(Value::as_str).map(str::to_owned)
+            let message = error.and_then(|e| e.get("message")).or(error).or_else(|| v.get("message")).or_else(|| v.get("detail"));
+            message.and_then(Value::as_str).map(str::to_owned)
         })
         .unwrap_or_else(|| body.to_owned());
     clean(&mask(&said, secret), MESSAGE_MAX)

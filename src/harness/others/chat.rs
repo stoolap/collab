@@ -212,7 +212,8 @@ fn refusal(endpoint: &Endpoint, status: u16, text: &str, tools: bool) -> Failure
         return Failure::Tools(endpoint::said(text, secret));
     }
     let said = endpoint::error_text(&endpoint.name, status, text, secret);
-    if status == 429 || status >= 500 { Failure::Again(said) } else { Failure::Other(said) }
+    // 501: the endpoint does not have it, and another try does not change that
+    if status == 429 || (status >= 500 && status != 501) { Failure::Again(said) } else { Failure::Other(said) }
 }
 
 #[derive(Default, Deserialize)]
@@ -281,18 +282,19 @@ fn is_context_overflow(text: &str) -> bool {
         || msg.contains("too many tokens")
 }
 
-/// Whether a refusal says the tools are not supported: a tools field
-/// named, or a message on tools that says no. A 400 on a call's id or
-/// arguments is no such refusal.
-fn is_tool_rejection(status: u16, text: &str) -> bool {
-    if !matches!(status, 400 | 404 | 422 | 501) {
+/// Whether a refusal says the model takes no tools: an HTTP 400 or 422
+/// whose message (or code) names the tools and says no. A refusal of one
+/// tool's schema, or of a call's id or arguments, is no such refusal: the
+/// model may take tools.
+pub(super) fn is_tool_rejection(status: u16, text: &str) -> bool {
+    if !matches!(status, 400 | 422) {
         return false;
     }
     let (msg, code, _, param) = parse_error_fields(text);
-    if matches!(param.as_str(), "tools" | "tool_choice" | "functions" | "function_call") || param.starts_with("tools.") || param.starts_with("tools[") {
-        return status != 404;
+    if param.starts_with("tools[") || param.starts_with("tools.") || msg.contains("tools[") || msg.contains("schema") {
+        return false;
     }
-    if code.contains("tool") || code.contains("function_call") {
+    if (code.contains("tool") || code.contains("function_call")) && code.contains("support") {
         return true;
     }
     let mentions_tools = msg.contains("tool") || msg.contains("function call") || msg.contains("functions");
@@ -304,9 +306,7 @@ fn is_tool_rejection(status: u16, text: &str) -> bool {
         || msg.contains("cannot use")
         || msg.contains("unrecognized")
         || msg.contains("unknown field")
-        || msg.contains("extra inputs")
-        || msg.contains("no endpoints found")
-        || status == 501;
+        || msg.contains("extra inputs");
     mentions_tools && rejects
 }
 
@@ -452,6 +452,8 @@ fn chunk(data: &[u8], endpoint: &Endpoint, tools: bool, state: &mut StreamState,
         on(Event::Progress);
         return Ok(());
     };
+    // a whole message, not a delta: each of its calls is whole, in its place
+    let whole = choice.delta.is_none();
     if let Some(delta) = choice.delta.as_ref().or(choice.message.as_ref()) {
         if let Some(thought) = delta.reasoning_content.as_deref().or(delta.reasoning.as_deref()).filter(|r| !r.is_empty()) {
             on(Event::Thinking(thought));
@@ -471,8 +473,14 @@ fn chunk(data: &[u8], endpoint: &Endpoint, tools: bool, state: &mut StreamState,
         }
         if let Some(calls) = &delta.tool_calls {
             on(Event::Progress);
-            for tc in calls {
-                accumulate_tool_call(&mut state.calls, tc.index, tc.id.as_deref(), tc.function.as_ref());
+            for (n, tc) in calls.iter().enumerate() {
+                if whole {
+                    let f = tc.function.as_ref();
+                    let (name, arguments) = (f.and_then(|f| f.name.clone()).unwrap_or_default(), f.and_then(|f| f.arguments.clone()).unwrap_or_default());
+                    state.calls.push(AccumulatedCall { index: Some(n), id: tc.id.clone().unwrap_or_default(), name, arguments });
+                } else {
+                    accumulate_tool_call(&mut state.calls, tc.index, tc.id.as_deref(), tc.function.as_ref());
+                }
             }
         }
         if let Some(fc) = &delta.function_call {
@@ -550,6 +558,10 @@ fn finish(state: StreamState, name: &str, taken: &dyn Fn(&str) -> bool) -> Resul
         // empty arguments are no arguments; any others go as the model wrote them
         let args = if call.arguments.trim().is_empty() { "{}".to_owned() } else { call.arguments };
         calls.push(Call { id, name: tool.to_owned(), args });
+    }
+    // no text and no call: nothing to keep, and another try may answer
+    if calls.is_empty() && state.text.trim().is_empty() {
+        return Err(Failure::Again(format!("{name}: the model sent an empty answer.")));
     }
     let mut message = json!({"role": "assistant", "content": if state.text.is_empty() { Value::Null } else { Value::String(state.text.clone()) }});
     if !calls.is_empty() {

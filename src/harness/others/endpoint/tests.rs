@@ -13,48 +13,16 @@
 // limitations under the License.
 
 use super::*;
-use std::io::{BufRead, BufReader, Read, Write};
+use crate::harness::others::fake::{Took, json_reply, serve, take};
+use std::io::Write;
 use std::net::TcpListener;
 use std::sync::Arc;
 use std::sync::mpsc;
 
-/// A request a fake endpoint took: its request line, its headers and its body.
-struct Took {
-    line: String,
-    headers: Vec<String>,
-    body: String,
-}
-
 /// A loopback endpoint that answers each request in turn with a status and
-/// a body, and sends what it took back; its url ends in `/v1`.
+/// a JSON body, and sends what it took back; its url ends in `/v1`.
 fn fake(answers: Vec<(u16, String)>) -> (String, mpsc::Receiver<Took>, std::thread::JoinHandle<()>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    let (tx, rx) = mpsc::channel();
-    let server = std::thread::spawn(move || {
-        for (status, body) in answers {
-            let (mut socket, _) = listener.accept().unwrap();
-            let mut reader = BufReader::new(socket.try_clone().unwrap());
-            let mut lines = Vec::new();
-            loop {
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                let line = line.trim_end().to_owned();
-                if line.is_empty() {
-                    break;
-                }
-                lines.push(line);
-            }
-            let length = lines.iter().find_map(|h| h.to_ascii_lowercase().strip_prefix("content-length: ").map(|n| n.parse::<usize>().unwrap())).unwrap_or(0);
-            let mut took = vec![0; length];
-            reader.read_exact(&mut took).unwrap();
-            let line = lines.remove(0);
-            tx.send(Took { line, headers: lines, body: String::from_utf8(took).unwrap() }).unwrap();
-            write!(socket, "HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
-                .unwrap();
-        }
-    });
-    (url, rx, server)
+    serve(answers.iter().map(|(status, body)| json_reply(*status, body)).collect())
 }
 
 fn models(json: &str) -> (u16, String) {
@@ -443,8 +411,7 @@ fn an_add_that_ends_after_another_saved_the_name_leaves_the_first_one() {
     let (go_tx, go_rx) = mpsc::channel::<()>();
     let server = std::thread::spawn(move || {
         let (mut socket, _) = listener.accept().unwrap();
-        let mut head = [0; 64];
-        let _ = socket.read(&mut head);
+        take(&socket);
         asked_tx.send(()).unwrap();
         go_rx.recv().unwrap();
         let body = r#"{"data":[{"id":"slow"}]}"#;
@@ -489,9 +456,8 @@ fn stop_ends_a_model_list_and_a_probe_before_and_while_they_run_and_keeps_what_w
         let (accepted_tx, accepted_rx) = mpsc::channel();
         let (done_tx, done_rx) = mpsc::channel::<()>();
         let server = std::thread::spawn(move || {
-            let (mut socket, _) = listener.accept().unwrap();
-            let mut head = [0; 64];
-            let _ = socket.read(&mut head);
+            let (socket, _) = listener.accept().unwrap();
+            take(&socket);
             accepted_tx.send(()).unwrap();
             let _ = done_rx.recv_timeout(Duration::from_secs(5));
         });

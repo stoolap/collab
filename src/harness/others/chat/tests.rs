@@ -13,57 +13,23 @@
 // limitations under the License.
 
 use super::*;
-use std::io::{BufRead, BufReader, Read, Write};
+use crate::harness::others::fake::{Reply, Took, json_reply, serve, sse, take};
+use std::io::Write;
 use std::net::TcpListener;
 use std::sync::Arc;
 use std::sync::mpsc;
 
 const KEY: &str = "fake-chat-key-0123456789";
 
-/// What a fake endpoint answers: a status, a content type and a body.
-struct Reply(u16, &'static str, String);
-
-fn sse(events: &[Value]) -> Reply {
-    let mut body = String::new();
-    for e in events {
-        body.push_str(&format!("data: {e}\n\n"));
-    }
-    body.push_str("data: [DONE]\n\n");
-    Reply(200, "text/event-stream", body)
+/// The fake endpoint, as an Endpoint.
+fn fake(replies: Vec<Reply>) -> (Endpoint, mpsc::Receiver<Took>, std::thread::JoinHandle<()>) {
+    let (url, took, server) = serve(replies);
+    (endpoint_at(&url), took, server)
 }
 
-fn json_reply(status: u16, body: &str) -> Reply {
-    Reply(status, "application/json", body.to_owned())
-}
-
-/// A loopback endpoint that answers each request in turn and sends the
-/// bodies it took back.
-fn fake(replies: Vec<Reply>) -> (Endpoint, mpsc::Receiver<Value>, std::thread::JoinHandle<()>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/v1", listener.local_addr().unwrap());
-    let (tx, rx) = mpsc::channel();
-    let server = std::thread::spawn(move || {
-        for Reply(status, kind, body) in replies {
-            let (mut socket, _) = listener.accept().unwrap();
-            let mut reader = BufReader::new(socket.try_clone().unwrap());
-            let mut length = 0;
-            loop {
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                if line.trim().is_empty() {
-                    break;
-                }
-                if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length: ") {
-                    length = n.trim().parse().unwrap();
-                }
-            }
-            let mut took = vec![0; length];
-            reader.read_exact(&mut took).unwrap();
-            tx.send(serde_json::from_slice(&took).unwrap()).unwrap();
-            write!(socket, "HTTP/1.1 {status} Test\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
-        }
-    });
-    (endpoint_at(&url), rx, server)
+/// The next body the endpoint took.
+fn sent(took: &mpsc::Receiver<Took>) -> Value {
+    serde_json::from_str(&took.recv().unwrap().body).unwrap()
 }
 
 fn endpoint_at(url: &str) -> Endpoint {
@@ -103,7 +69,7 @@ fn a_stream_gives_its_text_and_its_tool_calls_as_one_standard_message() {
     ])]);
     let (got, heard) = ask(&e, &none);
     server.join().unwrap();
-    let sent = took.recv().unwrap();
+    let sent = sent(&took);
     assert_eq!(sent["stream_options"], json!({"include_usage": true}));
     let answer = got.unwrap();
     assert_eq!(heard, ["thinking:look first", "text:Listing ", "text:files."]);
@@ -151,8 +117,8 @@ fn an_endpoint_that_refuses_stream_options_is_asked_again_without_them() {
     let (got, _) = ask(&e, &none);
     server.join().unwrap();
     assert_eq!(got.unwrap().text, "ok");
-    assert!(took.recv().unwrap().get("stream_options").is_some());
-    let again = took.recv().unwrap();
+    assert!(sent(&took).get("stream_options").is_some());
+    let again = sent(&took);
     assert!(again.get("stream_options").is_none());
     assert_eq!(again["stream"], true);
 }
@@ -161,12 +127,25 @@ fn an_endpoint_that_refuses_stream_options_is_asked_again_without_them() {
 fn a_refusal_says_whether_tools_the_window_or_a_retry_is_the_cause() {
     let cases: Vec<(Reply, Failure)> = vec![
         (json_reply(400, r#"{"error":{"message":"tools are not supported for this model"}}"#), Failure::Tools("tools are not supported for this model".into())),
-        (json_reply(400, r#"{"error":{"message":"bad","param":"tools"}}"#), Failure::Tools("bad".into())),
+        (
+            json_reply(422, r#"{"error":{"message":"Unrecognized request argument supplied: tools","param":"tools"}}"#),
+            Failure::Tools("Unrecognized request argument supplied: tools".into()),
+        ),
+        (json_reply(400, r#"{"detail":"Tool use is not enabled"}"#), Failure::Tools("Tool use is not enabled".into())),
+        // only a 400 or a 422 says the model takes no tools: a 404 or a 501
+        // is the endpoint's, and nothing is saved of it
         (
             json_reply(404, r#"{"error":{"message":"No endpoints found that support tool use."}}"#),
-            Failure::Tools("No endpoints found that support tool use.".into()),
+            Failure::Other("e: HTTP 404: No endpoints found that support tool use.".into()),
         ),
-        // a call's id or arguments refused is no refusal of the tools
+        (json_reply(501, r#"{"error":{"message":"tools are not supported"}}"#), Failure::Other("e: HTTP 501: tools are not supported".into())),
+        // a tool's schema, a call's id or its arguments refused is no
+        // refusal of the tools
+        (json_reply(400, r#"{"error":{"message":"bad","param":"tools"}}"#), Failure::Other("e: HTTP 400: bad".into())),
+        (
+            json_reply(400, r#"{"error":{"message":"Invalid schema: unknown field `strict` is not supported","param":"tools[0].function.parameters"}}"#),
+            Failure::Other("e: HTTP 400: Invalid schema: unknown field `strict` is not supported".into()),
+        ),
         (
             json_reply(400, r#"{"error":{"message":"tool_call_id call_9 has no tool message"}}"#),
             Failure::Other("e: HTTP 400: tool_call_id call_9 has no tool message".into()),
@@ -186,6 +165,20 @@ fn a_refusal_says_whether_tools_the_window_or_a_retry_is_the_cause() {
         (
             sse(&[json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]})]),
             Failure::Other("e: the model said it called a tool but sent no call.".into()),
+        ),
+        // no text and no call: [DONE] alone, an empty message, or only
+        // reasoning and usage
+        (Reply(200, "text/event-stream", "data: [DONE]\n\n".into()), Failure::Again("e: the model sent an empty answer.".into())),
+        (
+            json_reply(200, r#"{"choices":[{"index":0,"message":{"role":"assistant","content":null},"finish_reason":"stop"}]}"#),
+            Failure::Again("e: the model sent an empty answer.".into()),
+        ),
+        (
+            sse(&[
+                json!({"choices":[{"index":0,"delta":{"reasoning_content":"hmm","content":" "},"finish_reason":"stop"}]}),
+                json!({"choices":[],"usage":{"prompt_tokens":5,"completion_tokens":1}}),
+            ]),
+            Failure::Again("e: the model sent an empty answer.".into()),
         ),
     ];
     let (replies, wants): (Vec<_>, Vec<_>) = cases.into_iter().unzip();
@@ -208,6 +201,23 @@ fn an_answer_that_is_no_stream_is_read_whole() {
     assert_eq!(heard, ["text:plain"]);
     assert_eq!(answer.calls[0].name, "read");
     assert_eq!(answer.usage, Some(Usage { input: 10, output: 2, cached: 0 }));
+
+    // its calls in their order, each whole: the same id twice, or none,
+    // is two calls, not one
+    let two = |a: &str, b: &str| {
+        json!({"choices":[{"index":0,"message":{"role":"assistant","content":null,"tool_calls":[
+            {"id":a,"type":"function","function":{"name":"read","arguments":"{\"before\":1}"}},
+            {"id":b,"type":"function","function":{"name":"query","arguments":"{\"sql\":\"x\"}"}},
+        ]},"finish_reason":"tool_calls"}]})
+        .to_string()
+    };
+    let (e, _took, server) = fake(vec![json_reply(200, &two("same", "same")), json_reply(200, &two("", ""))]);
+    for want in [["same", "same_2"], ["call_1", "call_2"]] {
+        let answer = ask(&e, &none).0.unwrap();
+        let calls: Vec<(&str, &str, &str)> = answer.calls.iter().map(|c| (c.id.as_str(), c.name.as_str(), c.args.as_str())).collect();
+        assert_eq!(calls, [(want[0], "read", r#"{"before":1}"#), (want[1], "query", r#"{"sql":"x"}"#)]);
+    }
+    server.join().unwrap();
 }
 
 #[test]
@@ -222,8 +232,7 @@ fn stop_ends_the_request_before_it_and_while_it_streams() {
     let (done_tx, done_rx) = mpsc::channel::<()>();
     let server = std::thread::spawn(move || {
         let (mut socket, _) = listener.accept().unwrap();
-        let mut head = [0; 256];
-        let _ = socket.read(&mut head);
+        take(&socket);
         let first = json!({"choices":[{"index":0,"delta":{"content":"working"}}]});
         write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: {first}\n\n").unwrap();
         socket.flush().unwrap();
