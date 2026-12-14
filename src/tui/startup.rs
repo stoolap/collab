@@ -190,7 +190,8 @@ impl App {
         for a in &mut self.agents {
             let kind = match a.harness {
                 harness::Kind::Claude => CLAUDE,
-                harness::Kind::OpenAi | harness::Kind::Wrapper => OPENAI,
+                // in-process threads, stopped as OpenAI's are
+                harness::Kind::OpenAi | harness::Kind::Wrapper | harness::Kind::Others => OPENAI,
                 harness::Kind::Antigravity => ANTIGRAVITY,
             };
             if !a.removed && a.harness != harness::Kind::Wrapper {

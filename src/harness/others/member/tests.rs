@@ -1,0 +1,496 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+use std::io::Write;
+use std::net::TcpListener;
+use std::path::Path;
+
+use super::*;
+use crate::harness::others::fake::{Reply, Took, json_reply, serve, sse, take};
+use crate::harness::{Harness, Turn as Sent};
+
+const KEY: &str = "fake-member-key-0123456789";
+const NO_MODEL: Sent = Sent { model: None, effort: None, planning: false, suggest: None };
+const QUICK: [Duration; 3] = [Duration::from_millis(10); 3];
+
+/// A member on endpoint "local", with its events, its dir, collab's home
+/// and its store.
+struct Run {
+    member: Handle,
+    events: Receiver<(usize, AgentEvent)>,
+    _dir: tempfile::TempDir,
+    home: tempfile::TempDir,
+    store: Session,
+}
+
+/// Saves endpoint "local" at `url` under `home`, its model m's window
+/// `window`, if any.
+fn save(home: &Path, url: &str, window: Option<u64>) {
+    std::fs::create_dir_all(home.join("others")).unwrap();
+    let mut model = json!({"id": "m", "name": "M"});
+    if let Some(w) = window {
+        model["window"] = w.into();
+    }
+    std::fs::write(home.join("others/local.json"), json!({"v": 1, "url": url, "key": KEY, "models": [model]}).to_string()).unwrap();
+}
+
+fn tools_of(home: &Path) -> Option<bool> {
+    Endpoint::read(home, "local").unwrap().unwrap().models[0].tools
+}
+
+/// Member "ann" on others/local/m, the endpoint saved at `url` (none: not
+/// saved), its context `context` as start() estimates it, waiting
+/// `retries` before each new try.
+fn member(url: Option<&str>, window: Option<u64>, context: u64, retries: [Duration; 3]) -> Run {
+    member_held(url, window, context, retries, "auto", None)
+}
+
+/// member() in `mode`, its thread taking no command until `go` ends,
+/// if any.
+fn member_held(url: Option<&str>, window: Option<u64>, context: u64, retries: [Duration; 3], mode: &str, go: Option<Receiver<()>>) -> Run {
+    let dir = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    if let Some(url) = url {
+        save(home.path(), url, window);
+    }
+    let db = stoolap::Database::open_in_memory().unwrap();
+    crate::store::init_schema(&db).unwrap();
+    let own = Own {
+        name: "ann".into(),
+        dir: dir.path().into(),
+        // apart from its dir, where a write runs
+        data: dir.path().join("data"),
+        home: home.path().into(),
+        session: "others-s1".into(),
+        system: system(BASE),
+        specs: tools(false).unwrap(),
+        model: Some("others/local/m".into()),
+        mode: mode.into(),
+        live: Arc::new(Live::default()),
+        store: Session::new(db.clone()).unwrap(),
+        context,
+        unkept: false,
+        collab: Collab(None),
+        retries,
+    };
+    let (tx, events) = mpsc::channel();
+    let (cmds, rx) = mpsc::channel();
+    let (answers, answered) = mpsc::channel();
+    let (stop, hint) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    let cut = Arc::new(AtomicU64::new(0));
+    let (flag, cut_, live) = (stop.clone(), cut.clone(), own.live.clone());
+    let thread = std::thread::spawn(move || {
+        if let Some(go) = go {
+            let _ = go.recv();
+        }
+        run(own, Vec::new(), &rx, &answered, &flag, &cut_, &mut |e| {
+            let _ = tx.send((0, e));
+        });
+    });
+    let member = Handle::new(cmds, answers, stop, hint, cut, live, thread);
+    Run { member, events, _dir: dir, home, store: Session::new(db).unwrap() }
+}
+
+/// The events up to the turn's end, and its error, if any.
+fn turn_end(events: &Receiver<(usize, AgentEvent)>) -> (Vec<AgentEvent>, Option<String>) {
+    let mut seen = Vec::new();
+    loop {
+        match events.recv_timeout(Duration::from_secs(10)).unwrap().1 {
+            AgentEvent::TurnEnd { is_error, error, .. } => return (seen, is_error.then_some(error)),
+            e => seen.push(e),
+        }
+    }
+}
+
+/// Waits for the first event `which` takes.
+fn wait_for(events: &Receiver<(usize, AgentEvent)>, which: impl Fn(&AgentEvent) -> bool) {
+    while !which(&events.recv_timeout(Duration::from_secs(10)).unwrap().1) {}
+}
+
+fn sent(took: &Receiver<Took>) -> Value {
+    serde_json::from_str(&took.recv_timeout(Duration::from_secs(5)).unwrap().body).unwrap()
+}
+
+fn call(id: &str, name: &str, args: &str) -> Value {
+    json!({"id": id, "type": "function", "function": {"name": name, "arguments": args}})
+}
+
+/// An answer that calls `list`, with `usage`, if any.
+fn calls(list: &[Value], usage: Option<Value>) -> Reply {
+    let mut events: Vec<Value> = list
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let mut c = c.clone();
+            c["index"] = i.into();
+            json!({"choices": [{"index": 0, "delta": {"tool_calls": [c]}}]})
+        })
+        .collect();
+    events.push(json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]}));
+    events.extend(usage.map(|u| json!({"choices": [], "usage": u})));
+    sse(&events)
+}
+
+/// An answer of `text`, with `usage`, if any.
+fn said(text: &str, usage: Option<Value>) -> Reply {
+    let mut events = vec![json!({"choices": [{"index": 0, "delta": {"content": text}, "finish_reason": "stop"}]})];
+    events.extend(usage.map(|u| json!({"choices": [], "usage": u})));
+    sse(&events)
+}
+
+fn usage(input: u64) -> Option<Value> {
+    Some(json!({"prompt_tokens": input, "completion_tokens": 10}))
+}
+
+fn kept(store: &Session) -> Vec<Value> {
+    let mut items = Vec::new();
+    store.items_of("others-s1", &mut items).unwrap();
+    items.iter().map(|i| serde_json::from_str(i.get()).unwrap()).collect()
+}
+
+/// The first request of a new member, kept in a file: a change to the
+/// instructions, the tools or the body's shape shows here. Write the file
+/// again with COLLAB_GOLDEN=write for a change meant to change it.
+#[test]
+fn a_new_member_s_first_request_is_the_kept_one() {
+    const KEPT: &str = "src/harness/others/member/first_request.json";
+    let (url, took, server) = serve(vec![said("done", None)]);
+    let mut r = member(Some(&url), None, 0, QUICK);
+    r.member.send("hi", &NO_MODEL).unwrap();
+    assert_eq!(turn_end(&r.events).1, None);
+    server.join().unwrap();
+    let body = took.recv().unwrap().body;
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(KEPT);
+    if std::env::var_os("COLLAB_GOLDEN").is_some_and(|v| v == "write") {
+        std::fs::write(&path, &body).unwrap();
+    }
+    assert_eq!(body, std::fs::read_to_string(&path).unwrap(), "the first request changed");
+}
+
+#[test]
+fn a_round_runs_each_call_in_order_and_sends_each_output_back() {
+    let (url, took, server) = serve(vec![
+        calls(&[call("c1", "shell", r#"{"command":"echo hi"}"#), call("c2", "shell", "{bad"), call("c3", "nosuch", "{}")], None),
+        said("done", usage(50)),
+    ]);
+    let mut r = member(Some(&url), None, 0, QUICK);
+    assert_eq!(tools_of(r.home.path()), None);
+    r.member.send("hi", &NO_MODEL).unwrap();
+    let (seen, error) = turn_end(&r.events);
+    assert_eq!(error, None);
+    server.join().unwrap();
+    let _ = sent(&took);
+    let second = sent(&took);
+    let messages = second["messages"].as_array().unwrap();
+    let n = messages.len();
+    assert_eq!(messages[n - 4]["tool_calls"].as_array().unwrap().len(), 3);
+    let outputs: Vec<(&str, &str)> = messages[n - 3..].iter().map(|m| (m["tool_call_id"].as_str().unwrap(), m["content"].as_str().unwrap())).collect();
+    assert_eq!(outputs[0].0, "c1");
+    assert!(outputs[0].1.starts_with("exit code: 0\nhi"), "{}", outputs[0].1);
+    // a call with arguments that are not JSON, and a tool no one has: an
+    // error for the model, and the turn goes on
+    assert_eq!(outputs[1].0, "c2");
+    assert!(outputs[1].1.starts_with("shell refused: the arguments are not JSON"), "{}", outputs[1].1);
+    assert_eq!(outputs[2], ("c3", "nosuch refused: collab's tools are not here."));
+    // the model called a tool: the endpoint is saved as one that takes them
+    assert_eq!(tools_of(r.home.path()), Some(true));
+    // kept as sent, the system message apart, and the answer after
+    let kept = kept(&r.store);
+    assert_eq!(kept.len(), n);
+    assert_eq!(kept[..n - 1], messages[1..]);
+    assert_eq!(kept[n - 1], json!({"role": "assistant", "content": "done"}));
+    assert!(seen.iter().any(|e| matches!(e, AgentEvent::Context(60, None))));
+    assert!(seen.iter().any(|e| matches!(e, AgentEvent::Text(t) if t == "done")));
+}
+
+#[test]
+fn a_model_that_refuses_tools_ends_the_turn_with_why_and_is_saved_so() {
+    let (url, took, server) = serve(vec![json_reply(400, r#"{"error":{"message":"tools are not supported for this model"}}"#)]);
+    let mut r = member(Some(&url), None, 0, QUICK);
+    r.member.send("hi", &NO_MODEL).unwrap();
+    let error = turn_end(&r.events).1;
+    assert_eq!(
+        error.as_deref(),
+        Some("others/local/m: this model does not support tool calls, so it cannot work as a member: tools are not supported for this model")
+    );
+    server.join().unwrap();
+    took.recv().unwrap();
+    assert!(took.try_recv().is_err(), "one request only");
+    assert_eq!(tools_of(r.home.path()), Some(false));
+
+    // a refusal by its code, its message empty: the line ends with the sentence
+    let (url, _took, server) = serve(vec![json_reply(400, r#"{"error":{"message":"","code":"tools_not_supported"}}"#)]);
+    let mut r = member(Some(&url), None, 0, QUICK);
+    r.member.send("hi", &NO_MODEL).unwrap();
+    let error = turn_end(&r.events).1;
+    server.join().unwrap();
+    assert_eq!(error.as_deref(), Some("others/local/m: this model does not support tool calls, so it cannot work as a member."));
+}
+
+#[test]
+fn an_endpoint_not_saved_ends_the_turn_and_sends_nothing() {
+    let mut r = member(None, None, 0, QUICK);
+    r.member.send("hi", &NO_MODEL).unwrap();
+    assert_eq!(turn_end(&r.events).1, Some(endpoint::not_saved("local")));
+    assert!(kept(&r.store).is_empty());
+}
+
+#[test]
+fn a_refused_key_is_not_tried_again_and_its_echo_is_masked() {
+    let (url, took, server) = serve(vec![json_reply(401, &format!(r#"{{"error":{{"message":"invalid key {KEY}"}}}}"#))]);
+    let mut r = member(Some(&url), None, 0, QUICK);
+    r.member.send("hi", &NO_MODEL).unwrap();
+    assert_eq!(turn_end(&r.events).1.as_deref(), Some("local: HTTP 401: invalid key ••••"));
+    server.join().unwrap();
+    took.recv().unwrap();
+    assert!(took.try_recv().is_err(), "one request only");
+}
+
+#[test]
+fn a_429_or_5xx_is_tried_again_after_a_wait_that_stop_ends() {
+    let (url, took, server) = serve(vec![json_reply(429, r#"{"error":{"message":"slow down"}}"#), json_reply(503, "busy"), said("done", None)]);
+    let mut r = member(Some(&url), None, 0, QUICK);
+    r.member.send("hi", &NO_MODEL).unwrap();
+    let (seen, error) = turn_end(&r.events);
+    assert_eq!(error, None);
+    let retries: Vec<&str> = seen.iter().filter_map(|e| if let AgentEvent::RequestRetry(t) = e { Some(t.as_str()) } else { None }).collect();
+    assert_eq!(retries.len(), 2);
+    assert!(retries[0].starts_with("local: HTTP 429: slow down Collab tries again in"), "{}", retries[0]);
+    server.join().unwrap();
+    assert_eq!(took.iter().count(), 3);
+
+    // /stop in the wait: no try after it
+    let (url, took, server) = serve(vec![json_reply(503, "busy")]);
+    let mut r = member(Some(&url), None, 0, [Duration::from_secs(30); 3]);
+    r.member.send("hi", &NO_MODEL).unwrap();
+    wait_for(&r.events, |e| matches!(e, AgentEvent::RequestRetry(_)));
+    let at = Instant::now();
+    r.member.interrupt().unwrap();
+    assert_eq!(turn_end(&r.events).1, None);
+    assert!(at.elapsed() < Duration::from_secs(1));
+    server.join().unwrap();
+    assert_eq!(took.iter().count(), 1);
+}
+
+/// A loopback endpoint that starts its answer and holds it until the
+/// sender is dropped.
+fn hold() -> (String, mpsc::Sender<()>, std::thread::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let (release, held) = mpsc::channel::<()>();
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        take(&socket);
+        let first = json!({"choices": [{"index": 0, "delta": {"content": "working"}}]});
+        write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: {first}\n\n").unwrap();
+        socket.flush().unwrap();
+        let _ = held.recv_timeout(Duration::from_secs(10));
+    });
+    (url, release, server)
+}
+
+#[test]
+fn stop_ends_a_turn_and_a_compaction_while_the_endpoint_answers() {
+    for compact in [false, true] {
+        let (url, release, server) = hold();
+        let mut r = member(Some(&url), None, 0, QUICK);
+        if compact {
+            r.member.compact().unwrap();
+        } else {
+            r.member.send("hi", &NO_MODEL).unwrap();
+        }
+        wait_for(&r.events, |e| matches!(e, AgentEvent::Delta(_) | AgentEvent::RequestState(_)));
+        let at = Instant::now();
+        r.member.interrupt().unwrap();
+        assert_eq!(turn_end(&r.events).1, None);
+        assert!(at.elapsed() < Duration::from_secs(1));
+        drop(release);
+        server.join().unwrap();
+        // the user's message is kept; a compaction changed nothing
+        let want = if compact { Vec::new() } else { vec![json!({"role": "user", "content": "hi"})] };
+        assert_eq!(kept(&r.store), want);
+    }
+}
+
+#[test]
+fn a_send_stopped_before_the_thread_takes_it_never_runs() {
+    let (url, took, server) = serve(Vec::new());
+    let (go, held) = mpsc::channel();
+    let mut r = member_held(Some(&url), None, 0, QUICK, "auto", Some(held));
+    r.member.send("hi", &NO_MODEL).unwrap();
+    r.member.interrupt().unwrap();
+    drop(go);
+    assert_eq!(turn_end(&r.events).1, None);
+    server.join().unwrap();
+    assert!(took.try_recv().is_err());
+    assert!(kept(&r.store).is_empty());
+}
+
+#[test]
+fn a_plan_block_in_plan_mode_is_asked_and_only_the_rest_shows() {
+    let (url, _took, server) = serve(vec![said("Here is the plan.\n<proposed_plan>\n1. Fix it\n</proposed_plan>\n", None)]);
+    let mut r = member_held(Some(&url), None, 0, QUICK, "plan", None);
+    r.member.send("plan it", &NO_MODEL).unwrap();
+    let (seen, error) = turn_end(&r.events);
+    assert_eq!(error, None);
+    server.join().unwrap();
+    assert!(!seen.iter().any(|e| matches!(e, AgentEvent::Delta(_))), "a plan's lines do not stream");
+    let shown: Vec<&str> = seen.iter().filter_map(|e| if let AgentEvent::Text(t) = e { Some(t.as_str()) } else { None }).collect();
+    assert_eq!(shown, ["Here is the plan.\n"]);
+    let asked = seen.iter().find_map(|e| if let AgentEvent::Ask { tool, input, .. } = e { Some((tool.clone(), input.clone())) } else { None });
+    assert_eq!(asked, Some(("ExitPlanMode".into(), json!({"plan": "1. Fix it"}))));
+}
+
+#[test]
+fn a_call_left_open_is_answered_on_resume_and_not_run_again() {
+    let db = stoolap::Database::open_in_memory().unwrap();
+    crate::store::init_schema(&db).unwrap();
+    let store = Session::new(db).unwrap();
+    let round = json!({"role": "assistant", "content": null, "tool_calls": [
+        call("c1", "shell", r#"{"command":"touch x"}"#),
+        call("c2", "apply_patch", "{}"),
+        call("c3", "query", "{}"),
+        call("c4", "read", r#"{"before":5}"#),
+        call("c5", "post", "{}"),
+    ]});
+    let mut items = vec![message(&json!({"role": "user", "content": "go"})), message(&round)];
+    store.items_add("others-s1", &items).unwrap();
+    store.call_started("others-s1", "c1", "shell").unwrap();
+    store.call_started("others-s1", "c2", "apply_patch").unwrap();
+    store.call_done("others-s1", "c2", "patched", false).unwrap();
+    answer_open(&store, "others-s1", &mut items).unwrap();
+    let outputs: Vec<Value> = items[2..].iter().map(|i| serde_json::from_str(i.get()).unwrap()).collect();
+    let texts: Vec<(&str, &str)> = outputs.iter().map(|o| (o["tool_call_id"].as_str().unwrap(), o["content"].as_str().unwrap())).collect();
+    assert_eq!(
+        texts,
+        [
+            ("c1", unknown("shell").as_str()),
+            ("c2", "patched"),
+            ("c3", "query not run: collab stopped first. Call it again."),
+            ("c4", "read not run: collab stopped first. Call it again."),
+            ("c5", unknown("post").as_str()),
+        ]
+    );
+    assert!(outputs.iter().all(|o| o["role"] == "tool"));
+    // kept: a second resume adds nothing
+    let mut again = Vec::new();
+    store.items_of("others-s1", &mut again).unwrap();
+    assert_eq!(again.len(), 7);
+    answer_open(&store, "others-s1", &mut again).unwrap();
+    assert_eq!(again.len(), 7);
+}
+
+#[test]
+fn the_window_compacts_by_the_endpoint_s_count_else_by_the_estimate() {
+    // (window, the first answer's count, whether the turn compacts)
+    for (window, count, compacts) in [(100_000, usage(85_000), true), (100_000, usage(1_000), false), (2_000, None, true)] {
+        let mut replies = vec![calls(&[call("c1", "nosuch", "{}")], count)];
+        if compacts {
+            replies.push(said("the summary", None));
+        }
+        replies.push(said("done", None));
+        let (url, took, server) = serve(replies);
+        let mut r = member(Some(&url), Some(window), 0, QUICK);
+        r.member.send("hi", &NO_MODEL).unwrap();
+        let (seen, error) = turn_end(&r.events);
+        assert_eq!(error, None);
+        server.join().unwrap();
+        let bodies: Vec<Value> = took.iter().map(|t| serde_json::from_str(&t.body).unwrap()).collect();
+        assert_eq!(bodies.len(), if compacts { 3 } else { 2 }, "window {window}");
+        assert_eq!(seen.iter().any(|e| matches!(e, AgentEvent::Compacted { auto: true, .. })), compacts);
+        if compacts {
+            let ask = bodies[1]["messages"].as_array().unwrap().last().unwrap().clone();
+            assert_eq!(ask, json!({"role": "user", "content": SUMMARIZE}));
+            // the user's message, then the summary in place of the round
+            let after = &bodies[2]["messages"].as_array().unwrap()[1..];
+            assert_eq!(after[0], json!({"role": "user", "content": "hi"}));
+            assert_eq!(after[1]["content"], format!("{SUMMARY}\nthe summary"));
+            assert_eq!(after.len(), 2);
+            assert_eq!(kept(&r.store).len(), 3);
+        }
+    }
+}
+
+#[test]
+fn a_full_conversation_is_summed_up_before_the_next_message_and_after_a_refusal() {
+    // full before the request: the summary comes before the new message
+    let (url, took, server) = serve(vec![said("the summary", None), said("done", None)]);
+    let mut r = member(Some(&url), Some(100_000), 90_000, QUICK);
+    r.member.send("hi", &NO_MODEL).unwrap();
+    assert_eq!(turn_end(&r.events).1, None);
+    server.join().unwrap();
+    let _ = sent(&took);
+    let turn = sent(&took);
+    let messages = &turn["messages"].as_array().unwrap()[1..];
+    assert_eq!(messages[0]["content"], format!("{SUMMARY}\nthe summary"));
+    assert_eq!(messages[1], json!({"role": "user", "content": "hi"}));
+
+    // a refusal for the window: summed up once, and the request goes again
+    let full = json_reply(400, r#"{"error":{"message":"This model's maximum context length is 8192 tokens"}}"#);
+    let (url, took, server) = serve(vec![full, said("the summary", None), said("done", None)]);
+    let mut r = member(Some(&url), None, 0, QUICK);
+    r.member.send("hi", &NO_MODEL).unwrap();
+    assert_eq!(turn_end(&r.events).1, None);
+    server.join().unwrap();
+    assert_eq!(took.iter().count(), 3);
+    assert_eq!(kept(&r.store).last().unwrap(), &json!({"role": "assistant", "content": "done"}));
+}
+
+#[test]
+fn a_session_keeps_its_first_prompt_after_collab_s_changes() {
+    let db = stoolap::Database::open_in_memory().unwrap();
+    crate::store::init_schema(&db).unwrap();
+    let store = Session::new(db).unwrap();
+    let old = || Ok(("old instructions".to_owned(), tools(false).unwrap()));
+    let new = || Ok(("new instructions".to_owned(), tools(true).unwrap()));
+    let (text, specs) = prompt_kept(&store, "others-s1", old).unwrap();
+    assert_eq!(text, "old instructions");
+    // a later collab, its text and tools changed: the session sends what it kept
+    let (text, kept) = prompt_kept(&store, "others-s1", new).unwrap();
+    assert_eq!((text.as_str(), kept.get()), ("old instructions", specs.get()));
+    // a new session takes the new ones
+    assert_eq!(prompt_kept(&store, "others-s2", new).unwrap().0, "new instructions");
+}
+
+#[test]
+fn a_failed_compaction_leaves_the_conversation_as_it_was() {
+    let refused = json_reply(400, r#"{"error":{"message":"bad request"}}"#);
+    let (url, _took, server) = serve(vec![said("first", None), refused]);
+    let mut r = member(Some(&url), None, 0, QUICK);
+    r.member.send("hi", &NO_MODEL).unwrap();
+    assert_eq!(turn_end(&r.events).1, None);
+    let before = kept(&r.store);
+    r.member.compact().unwrap();
+    let (seen, error) = turn_end(&r.events);
+    server.join().unwrap();
+    assert!(error.unwrap().contains("bad request"));
+    assert!(!seen.iter().any(|e| matches!(e, AgentEvent::Compacted { .. })));
+    assert_eq!(kept(&r.store), before);
+    assert_eq!(before.len(), 2);
+}
+
+#[test]
+fn a_session_keeps_its_tools_and_a_model_id_is_sent_as_json() {
+    let questions = tools(true).unwrap();
+    assert!(has_questions(&questions));
+    assert!(!has_questions(&tools(false).unwrap()));
+    let names: Vec<String> =
+        serde_json::from_str::<Vec<Value>>(questions.get()).unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap().to_owned()).collect();
+    assert_eq!(names[..2], ["shell", "apply_patch"]);
+    assert!(!names.iter().any(|n| n == "wait" || n == "view_image"));
+    let body = body(r#"a"b\c"#, &system("s"), &tools(false).unwrap(), &[], None);
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(v["model"], r#"a"b\c"#);
+    assert_eq!(v["stream_options"], json!({"include_usage": true}));
+}

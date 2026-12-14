@@ -19,6 +19,7 @@
 
 pub mod chat;
 pub mod endpoint;
+pub mod member;
 
 #[cfg(test)]
 mod fake;

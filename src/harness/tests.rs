@@ -48,13 +48,14 @@ fn run_command_uses_the_callers_stderr_and_checks_stop_before_spawn() {
 fn each_capability_decides_as_the_program_check_did() {
     for k in Kind::ALL {
         let f = k.features();
-        let (claude, openai, agy) = (k == Kind::Claude, k == Kind::OpenAi, k == Kind::Antigravity);
+        let (claude, openai, agy, others) = (k == Kind::Claude, k == Kind::OpenAi, k == Kind::Antigravity, k == Kind::Others);
         // tui.rs requested, context.rs, events.rs Context and Compacted,
         // delivery.rs kept_prompt, tsp/cards.rs and panels.rs cache state,
         // spend.rs openai_card
         assert_eq!(f.records_requests, openai, "{k:?} records_requests");
-        // events.rs: the idle compaction before a long cache ends
-        assert_eq!(f.idle_compaction, !openai, "{k:?} idle_compaction");
+        // events.rs: the idle compaction before a long cache ends; an
+        // endpoint's cache is not known
+        assert_eq!(f.idle_compaction, !openai && !others, "{k:?} idle_compaction");
         // events.rs ToolUse: the plan_mode call's reply sets plan mode
         assert_eq!(f.plan_mode_tool && f.plan_marker.is_none(), f.plan_mode_tool && !agy, "{k:?} plan_mode call");
         // agents.rs: the planning file kept, restored and told on resume
@@ -95,7 +96,7 @@ fn each_capability_decides_as_the_program_check_did() {
             Kind::Claude => Billing::Login,
             Kind::OpenAi => Billing::Collab,
             Kind::Antigravity => Billing::Quota,
-            Kind::Wrapper => Billing::Unknown,
+            Kind::Wrapper | Kind::Others => Billing::Unknown,
         };
         assert_eq!(f.billing, billing, "{k:?} billing");
         // store.rs add_turn's kept tokens, spend.rs token rows, events.rs
@@ -107,7 +108,7 @@ fn each_capability_decides_as_the_program_check_did() {
         let default_effort = match k {
             Kind::OpenAi => Some("default · OpenAI model default"),
             Kind::Antigravity => Some("default · Antigravity session default"),
-            Kind::Claude | Kind::Wrapper => None,
+            Kind::Claude | Kind::Wrapper | Kind::Others => None,
         };
         assert_eq!(f.default_effort, default_effort, "{k:?} default_effort");
         // model_picker.rs knows_model, tui.rs models_shown

@@ -91,6 +91,8 @@ pub enum Kind {
     OpenAi,
     /// Google models run in Antigravity's ACP process.
     Antigravity,
+    /// Models on an endpoint the user saved, run by collab itself.
+    Others,
 }
 
 /// The codex wrapper's picks, read only to move them to OpenAI. Its prefix
@@ -144,7 +146,7 @@ pub(crate) enum McpAsk {
 }
 
 impl Kind {
-    pub const ALL: [Self; 4] = [Self::Claude, Self::Wrapper, Self::OpenAi, Self::Antigravity];
+    pub const ALL: [Self; 5] = [Self::Claude, Self::Wrapper, Self::OpenAi, Self::Antigravity, Self::Others];
 
     pub fn features(self) -> &'static Features {
         match self {
@@ -152,6 +154,7 @@ impl Kind {
             Self::Wrapper => &WRAPPER,
             Self::OpenAi => &openai::member::FEATURES,
             Self::Antigravity => &antigravity::FEATURES,
+            Self::Others => &others::member::FEATURES,
         }
     }
 
@@ -162,7 +165,7 @@ impl Kind {
     pub(crate) fn mcp_ask(self, hub: &Hub, name: &str, request_id: &str, tool: &str, input: &Value, blocked: impl FnOnce() -> bool) -> McpAsk {
         match self {
             Self::Claude => claude::mcp_ask(hub, name, request_id, tool, input, blocked),
-            Self::Wrapper | Self::OpenAi | Self::Antigravity => McpAsk::Card(None),
+            Self::Wrapper | Self::OpenAi | Self::Antigravity | Self::Others => McpAsk::Card(None),
         }
     }
 
@@ -173,6 +176,7 @@ impl Kind {
             Self::Wrapper => None,
             Self::OpenAi => Some("openai"),
             Self::Antigravity => Some("antigravity"),
+            Self::Others => Some("others"),
         }
     }
 
@@ -559,6 +563,7 @@ impl Kind {
             Kind::Wrapper => Err(io::Error::other(format!("@{} is on the codex wrapper, which collab no longer starts. Restart collab to move it.", l.name))),
             Kind::OpenAi => openai::member::start(l, ix, tx),
             Kind::Antigravity => antigravity::start(l, ix, tx),
+            Kind::Others => others::member::start(l, ix, tx),
         }
     }
 }
