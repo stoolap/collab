@@ -20,7 +20,7 @@ const WINDOW: usize = 16;
 const INCOMING: usize = 16;
 const MAX_FRAME: usize = 256 * 1024;
 const COMMAND: &str = "inbox-pane";
-pub(super) const MIN_COLUMNS: u32 = 160;
+pub(super) const MIN_COLUMNS: u32 = 115;
 pub(in crate::tui) const REOPEN: &str = "inbox.reopen";
 
 pub(super) fn take_reopen(path: &Path) -> bool {
@@ -212,7 +212,7 @@ impl Pane {
 
     pub(super) fn launch(&mut self, app: &mut App, server: Option<&Server>, wake: Option<tern_sdk::Waker>, columns: u32) {
         if columns < MIN_COLUMNS {
-            self.fallback(app, "this block needs at least 160 columns");
+            app.panel = Some((Panel::Inbox, 0));
             return;
         }
         let start = || {
@@ -800,16 +800,29 @@ mod tests {
     }
 
     #[test]
-    fn narrow_and_unconnected_splits_fall_back_without_repeating_the_reason() {
+    fn narrow_windows_open_the_popup_without_reporting_an_error() {
         let mut app = App::offline(&["alice"]);
         let mut pane = Pane::default();
-        pane.launch(&mut app, None, None, MIN_COLUMNS - 1);
         let count = app.entries.len();
-        assert!(matches!(app.panel, Some((Panel::Inbox, _))));
-        assert!(app.entries.last().unwrap().text.contains("160 columns"));
-        pane.launch(&mut app, None, None, MIN_COLUMNS - 1);
-        assert_eq!(app.entries.len(), count);
+        for _ in 0..2 {
+            app.panel = None;
+            pane.launch(&mut app, None, None, MIN_COLUMNS - 1);
+            assert!(matches!(app.panel, Some((Panel::Inbox, _))));
+            assert!(!pane.waiting());
+            assert_eq!(app.entries.len(), count);
+        }
 
+        // At the threshold, launch reports an error if the group cannot open a block.
+        pane.launch(&mut app, None, None, MIN_COLUMNS);
+        assert_eq!(app.entries.len(), count + 1);
+        assert!(app.entries.last().unwrap().text.starts_with("Could not open My messages beside collab:"));
+    }
+
+    #[test]
+    fn an_unconnected_split_cleans_up_and_reports_the_reason_once() {
+        let mut app = App::offline(&["alice"]);
+        let mut pane = Pane::default();
+        let count = app.entries.len();
         let (_, server) = crate::runtime::server::start(&app.paths).unwrap();
         let invite = server.invite_inbox_within(Duration::ZERO).unwrap();
         let invitation = invite.path().to_owned();
@@ -825,6 +838,9 @@ mod tests {
         assert!(matches!(app.panel, Some((Panel::Inbox, _))));
         assert_eq!(app.entries.len(), count + 1);
         assert!(!pane.poll(&mut app, None).0);
+        let reason = pane.reason.clone().unwrap();
+        pane.fallback(&mut app, &reason);
+        assert_eq!(app.entries.len(), count + 1);
         server.close().unwrap();
     }
 
