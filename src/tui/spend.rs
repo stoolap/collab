@@ -70,6 +70,8 @@ pub(super) struct State {
     /// Terminal line at which the member list starts in Spend.
     list_top: std::cell::Cell<u16>,
     context_selection: Vec<usize>,
+    /// Tern's members menu over the context chart shows.
+    pub(super) context_menu: bool,
     pub(super) context_chart: std::cell::RefCell<Option<tsp::ContextChart>>,
     /// Spend's OpenAI API limits line and the limits it says: made again
     /// only when a response says new ones, not each frame.
@@ -94,6 +96,7 @@ impl State {
         Self {
             list_top: Default::default(),
             context_selection: Vec::new(),
+            context_menu: false,
             context_chart: Default::default(),
             api_limits_line: Default::default(),
             codex_read: None,
@@ -616,6 +619,7 @@ impl App {
         if opening {
             self.spend.recaps = self.hub.read(|s| s.turn_api(crate::store::RECAP)).unwrap_or(0.0);
             self.spend.context_selection.clear();
+            self.spend.context_menu = false;
             self.read_antigravity_usage(QUOTA_TIMEOUT, true);
         }
     }

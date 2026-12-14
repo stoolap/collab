@@ -16,15 +16,16 @@
 
 use super::*;
 
-// The chart and its buttons use the same Tern palette, even when a line is hidden.
+// A member keeps its color when another's line is hidden.
 const CONTEXT_COLORS: [&str; 10] =
     ["accent", "syntaxNumber", "warning", "success", "info", "error", "syntaxString", "syntaxType", "syntaxKeyword", "syntaxFunction"];
 
-/// Reuse the built legend and plot when traffic elsewhere redraws Spend.
+/// Reuse the built members menu and plot when traffic elsewhere redraws Spend.
 pub(in crate::tui) struct ContextChart {
     members: Vec<(usize, String, Vec<u64>, bool)>,
     picked: Vec<usize>,
-    legend: Node<Msg>,
+    open: bool,
+    menu: Node<Msg>,
     plot: Node<Msg>,
 }
 
@@ -184,18 +185,31 @@ impl App {
             return;
         }
         let picked = self.context_selection();
-        if let Some(cached) = cache.as_ref().filter(|c| c.matches(picked, self.context_series())) {
-            rows.extend([cached.legend.clone(), cached.plot.clone()]);
+        let open = self.spend.context_menu;
+        if let Some(cached) = cache.as_ref().filter(|c| c.open == open && c.matches(picked, self.context_series())) {
+            rows.extend([cached.menu.clone(), cached.plot.clone()]);
             return;
         }
-        let mut legend = ui::row().key("context-legend").role("collab.context-legend").wrap(true);
+        // tern's legend names the lines; its own menu picks whose are drawn,
+        // none checked drawing all. Tern 0.9.55 draws a menu's own button
+        // bare, but a split group's menu part as a button, so Members is the
+        // group's button and opens the menu too.
+        let mut menu = ui::menu()
+            .key("context-members")
+            .icon("chev")
+            .title("Members".to_owned())
+            .variant(ui::MenuVariant::Dense)
+            .open(open)
+            .on_toggle(|closed| Msg::SpendMembers(!closed));
+        let mut items = Vec::new();
         let mut charted = Vec::new();
         let mut series = Vec::new();
         for (i, a) in histories {
             let color = CONTEXT_COLORS[i % CONTEXT_COLORS.len()];
             let selected = picked.contains(&i);
             let label = format!("@{}", a.name);
-            legend = legend.child(ui::button(label.as_str()).key(i).role(color).on(selected).on_click(Msg::SpendContext(i)));
+            items.push(ui::MenuItem::new(i.to_string(), label.as_str()).checked(selected).into());
+            menu = menu.on_action(i.to_string(), Msg::SpendContext(i));
             if picked.is_empty() || selected {
                 charted.push(a);
                 series.push(ui::Series::new(a.contexts.iter().map(|&c| Some((c / 1000) as f64)).collect::<Vec<_>>()).label(label).token(color));
@@ -210,14 +224,19 @@ impl App {
                 ..ui::ChartMark::default()
             }]);
         }
-        let (legend, plot): (Node<Msg>, Node<Msg>) = (legend.into(), chart.summary(summary).into());
+        // the button names how many are picked, so a narrowed chart shows it closed
+        let label = if picked.is_empty() { "Members".to_owned() } else { format!("Members · {}", charted.len()) };
+        let members = ui::button(label).key("members").icon("users").on_click(Msg::SpendMembers(!open));
+        let menu = ui::buttons().key("context-menu").variant(ui::ButtonsVariant::Split).child(members).child(menu.items(items)).into();
+        let (menu, plot): (Node<Msg>, Node<Msg>) = (menu, chart.summary(summary).into());
         *cache = Some(ContextChart {
             members: self.context_series().map(context_key).map(|(i, name, v, auto)| (i, name.to_owned(), v.to_vec(), auto)).collect(),
             picked: picked.to_vec(),
-            legend: legend.clone(),
+            open,
+            menu: menu.clone(),
             plot: plot.clone(),
         });
-        rows.extend([legend, plot]);
+        rows.extend([menu, plot]);
     }
 
     /// Who worked when: a row per member, a column per 10 minutes of the

@@ -144,6 +144,7 @@ impl App {
             }
             Msg::SpendDetail(i) => self.toggle_spend_detail(i),
             Msg::SpendContext(i) => self.toggle_context_selection(i),
+            Msg::SpendMembers(open) => self.spend.context_menu = open,
             Msg::Goto(i) => {
                 self.goto(i);
                 fx.reveal = Some(i);

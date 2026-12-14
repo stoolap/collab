@@ -287,6 +287,8 @@ pub(super) enum Msg {
     Spend,
     SpendDetail(usize),
     SpendContext(usize),
+    /// Spend's members menu opened (true) or closed.
+    SpendMembers(bool),
     /// A post in the inbox: the stream shows it, the inbox closed.
     Goto(usize),
     /// A tool card opened (true) or closed: an old one carries its

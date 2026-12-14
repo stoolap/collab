@@ -132,7 +132,7 @@ fn tern_classes(sheet: &str) -> (usize, usize) {
 /// none raises it, nor the count on its stable `.sf-<kind>` hooks.
 #[test]
 fn collab_css_writes_no_new_rule_on_tern_s_inner_classes() {
-    assert_eq!(tern_classes(SHEET), (30, 28), "a rule on a Tern class came or went: lower the count when one goes (1692)");
+    assert_eq!(tern_classes(SHEET), (29, 25), "a rule on a Tern class came or went: lower the count when one goes (1692)");
     // a rule on an inner part counts, as one on a stable hook alone does
     assert_eq!(tern_classes(".sf-tray-card[data-role='a.b'] { top: 0; }\n.sf-message[data-side='end'] { top: 0; }\n"), (1, 1));
     assert_eq!(tern_classes("@media (x) { .sf-tool .sf-tool-head { top: 0; } }\n[data-role='omp.tray.tail'] { top: 0; }\n"), (1, 0));
@@ -2334,7 +2334,7 @@ fn spend_thresholds_include_antigravity_context_history() {
 }
 
 #[test]
-fn spend_context_chips_keep_their_colors_and_toggle_only_charted_members() {
+fn spend_context_menu_keeps_colors_and_picks_only_charted_members() {
     let mut app = App::offline(&["alice", "bob", "carol", "dave"]);
     for (a, v) in app.agents.iter_mut().zip([[20_000, 40_000], [300_000, 280_000], [50_000, 20_000]]) {
         a.contexts.extend(v);
@@ -2343,18 +2343,44 @@ fn spend_context_chips_keep_their_colors_and_toggle_only_charted_members() {
     let graph = |app: &App| {
         let nodes: Vec<_> = app.spend().iter().map(Node::to_json).collect();
         let node = |key| nodes.iter().find(|n| n["p"]["key"] == key).unwrap();
-        (node("contexts")["p"]["series"].as_array().unwrap().clone(), node("context-legend")["c"].as_array().unwrap().clone())
+        (node("contexts")["p"]["series"].as_array().unwrap().clone(), node("context-menu")["c"][1]["p"]["items"].as_array().unwrap().clone())
     };
-    let (all, chips) = graph(&app);
-    assert_eq!((all.len(), chips.len()), (3, 3));
+    let button = |app: &App| app.spend().iter().map(Node::to_json).find(|n| n["p"]["key"] == "context-menu").unwrap()["c"][0]["p"]["text"].clone();
+    assert_eq!(button(&app), "Members");
+    let (all, rows) = graph(&app);
+    assert_eq!((all.len(), rows.len()), (3, 3));
+    // tern's own legend names the lines: no buttons of collab's, no rule
+    assert_eq!(all.iter().map(|s| s["label"].as_str().unwrap()).collect::<Vec<_>>(), ["@alice", "@bob", "@carol"]);
+    assert_eq!(rows[1], serde_json::json!({"id": "1", "label": "@bob", "checked": false}));
+    assert!(!SHEET.contains("context-legend") && !SHEET.contains(".lg"));
     app.on_msg(Msg::SpendContext(3));
     assert_eq!(graph(&app).0, all);
 
-    app.on_msg(Msg::SpendContext(0));
+    // Members opens the menu; tern's own open and close, and a pick in it,
+    // reach collab as the terminal legend's click does
+    let events = [
+        (r#"{"ev":"action","sf":"s1","id":"layer.context-menu.members","act":"click"}"#, true),
+        (r#"{"ev":"toggle","sf":"s1","id":"layer.context-menu.context-members","open":false}"#, false),
+        (r#"{"ev":"toggle","sf":"s1","id":"layer.context-menu.context-members","open":true}"#, true),
+        (r#"{"ev":"action","sf":"s1","id":"layer.context-menu.context-members","act":"0","checked":true}"#, true),
+    ];
+    let fake = Fake(Default::default(), events.iter().map(|(e, _)| format!("\x1b_tsp;e;{e}\x1b\\").into_bytes()).collect());
+    let mut session = Session::with_terminal(fake, Options::new().app("collab").record(None)).unwrap().unwrap();
+    let sf = session.open(SurfaceOptions::inline()).unwrap();
+    for (event, open) in events {
+        let menu = app.spend().into_iter().find(|n| n.to_json()["p"]["key"] == "context-menu").unwrap();
+        session.render(sf, View::new().main(ui::col()).layer(ui::col().child(menu))).unwrap();
+        let Some(Input::Msg(msg, _)) = session.next(Some(Duration::from_millis(20))).unwrap() else { panic!("no route for {event}") };
+        app.on_msg(msg);
+        assert_eq!(app.spend.context_menu, open, "{event}");
+    }
+    assert_eq!(graph(&app).0, [all[0].clone()]);
     app.on_msg(Msg::SpendContext(2));
-    let (drawn, chips) = graph(&app);
+    let (drawn, rows) = graph(&app);
     assert_eq!(drawn, [all[0].clone(), all[2].clone()]);
-    assert_eq!(chips.iter().map(|c| c["p"]["on"].as_bool()).collect::<Vec<_>>(), [Some(true), Some(false), Some(true)]);
+    assert_eq!(rows.iter().map(|c| c["checked"].as_bool()).collect::<Vec<_>>(), [Some(true), Some(false), Some(true)]);
+    // the closed button tells the chart is narrowed
+    assert_eq!(button(&app), "Members · 2");
 
     app.on_msg(Msg::SpendContext(0));
     assert_eq!(graph(&app).0, [all[2].clone()]);
