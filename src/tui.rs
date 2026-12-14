@@ -79,6 +79,7 @@ mod term;
 mod testrun;
 mod trust;
 mod tsp;
+pub use tsp::inbox_child;
 
 pub(crate) use crate::platform::paths::{NAME_FILE, TITLE_FILE};
 pub(crate) use crate::text::base64;

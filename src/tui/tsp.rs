@@ -33,6 +33,8 @@ mod branch_preview;
 mod cards;
 mod close;
 mod inbox;
+mod inbox_pane;
+pub use inbox_pane::child as inbox_child;
 mod input;
 mod members;
 mod review;
@@ -71,6 +73,11 @@ pub(super) struct State {
     wide: bool,
     /// Tern's pane width in columns, 0 until it says.
     cols: u32,
+    inbox_offer: bool,
+    inbox_opening: bool,
+    pub(in crate::tui) inbox_history: u64,
+    pub(in crate::tui) inbox_beside: bool,
+    pub(in crate::tui) inbox_stop: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// The terminal did not offer its Agents tray.
     no_tray: bool,
     /// The person's system reads a 12-hour clock, as Tern's hello says.
@@ -292,6 +299,7 @@ pub(super) enum Msg {
     Retry(usize),
     /// A click on the bell seg: the person's inbox opens, or closes.
     Inbox,
+    InboxBeside,
     /// A click on the keys seg: the keys and commands open, or close.
     Keys,
     /// A click on the $ seg: what the group spent opens, or closes.

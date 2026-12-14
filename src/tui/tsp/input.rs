@@ -120,6 +120,7 @@ impl App {
             Msg::Inbox => {
                 self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Inbox)).then_some((Panel::Inbox, 0));
             }
+            Msg::InboxBeside => {}
             Msg::Members => {
                 // the terminal's on the model the member runs on, as Ctrl+O
                 self.panel = if matches!(self.panel, Some((Panel::Members, _))) { None } else { self.open_models() };
@@ -457,6 +458,10 @@ impl App {
         resume: Option<&crate::tui::ResumeToken>,
     ) -> io::Result<()> {
         self.tern = true;
+        self.surface.inbox_offer = s.caps().term == "tern" && inbox_pane::parent_id().is_some();
+        let mut pane = None::<inbox_pane::Pane>;
+        let mut inbox = inbox_pane::Draft::default();
+        let mut detached = false;
         self.surface.no_tray = !s.caps().has_feature("tray");
         self.surface.hour12 = s.caps().hour12;
         self.surface.pace = s.caps().has_feature("pace");
@@ -549,12 +554,15 @@ impl App {
             self.surface.wide = s.caps().cols >= 130;
             self.surface.cols = s.caps().cols;
             // My messages opens on its list again
-            if !matches!(self.panel, Some((Panel::Inbox, _))) && self.reading.take().is_some() {
+            if !detached && !matches!(self.panel, Some((Panel::Inbox, _))) && self.reading.take().is_some() {
                 self.left_post();
             }
             // an armed recap wakes the loop when the group has been settled
             // long enough; one due now is written before this frame
             let recap = self.recap_tick(Instant::now());
+            if let Some(pane) = pane.as_mut().filter(|p| p.ready) {
+                pane.frame(inbox.frame(self));
+            }
             if visible && !skip {
                 drawn_at = Instant::now();
                 // a done's png goes to tern once, as the blob its card shows;
@@ -620,6 +628,12 @@ impl App {
                     break;
                 }
                 Ok(Some(Input::Event(event))) => self.terminal_event(event, s.surface_id(sf), &mut visible),
+                Ok(Some(Input::Key(k))) if pane.is_some() && k.is("ctrl+p") => {}
+                Ok(Some(Input::Key(k))) if detached && pane.is_none() && k.is("ctrl+p") => {
+                    inbox.reopen(self);
+                    detached = false;
+                    caret = Some(self.editor_focus());
+                }
                 Ok(Some(Input::Key(k))) if self.close_screen.confirming => {
                     if let Some(k) = key_event(&k) {
                         self.close_key(k);
@@ -670,6 +684,27 @@ impl App {
                         }
                     }
                 }
+                Ok(Some(Input::Msg(Msg::Inbox, _))) if pane.is_some() => {}
+                Ok(Some(Input::Msg(Msg::Inbox, _))) if detached => {
+                    inbox.reopen(self);
+                    detached = false;
+                    caret = Some(self.editor_focus());
+                }
+                Ok(Some(Input::Msg(Msg::InboxBeside, _))) => {
+                    if self.surface.inbox_offer
+                        && pane.is_none()
+                        && matches!(self.panel, Some((Panel::Inbox, _)))
+                        && let Some(server) = server.as_ref()
+                    {
+                        match inbox_pane::Pane::launch(server, s.waker(), self.surface.inbox_stop.clone()) {
+                            Ok(new) => {
+                                self.surface.inbox_opening = true;
+                                pane = Some(new);
+                            }
+                            Err(_) => self.bell(),
+                        }
+                    }
+                }
                 Ok(Some(Input::Msg(m, _))) => {
                     let fx = self.on_msg(m);
                     // OSC 52, which tern puts on the clipboard as it lets programs
@@ -685,6 +720,53 @@ impl App {
                     break;
                 }
                 Err(e) => return Err(io::Error::other(e)),
+            }
+            let mut close_pane = false;
+            if let Some(pane) = &mut pane {
+                loop {
+                    match pane.event() {
+                        Ok(inbox_pane::Event::Ready) if matches!(self.panel, Some((Panel::Inbox, _))) => {
+                            inbox.detach(self);
+                            detached = true;
+                            self.surface.inbox_beside = true;
+                            self.surface.inbox_opening = false;
+                            pane.ready = true;
+                            drawn = true;
+                        }
+                        Ok(inbox_pane::Event::Ready) => {
+                            close_pane = true;
+                            break;
+                        }
+                        Ok(inbox_pane::Event::Input(input)) => {
+                            let (close, fx) = inbox.input(self, *input);
+                            if let Some(osc) = fx.copy {
+                                s.write_raw(osc.as_bytes()).map_err(io::Error::other)?;
+                            }
+                            reveal = fx.reveal.or(reveal);
+                            if self.panel.is_some() {
+                                caret = fx.caret.or(caret);
+                            }
+                            close_pane |= close;
+                            drawn = true;
+                            if close {
+                                break;
+                            }
+                        }
+                        Err(mpsc::TryRecvError::Empty) => break,
+                        Err(mpsc::TryRecvError::Disconnected) => {
+                            if self.surface.inbox_opening {
+                                self.bell();
+                            }
+                            close_pane = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if close_pane {
+                pane = None;
+                self.surface.inbox_opening = false;
+                drawn = true;
             }
             while let Ok(ev) = events.try_recv() {
                 drawn |= self.handle_drawn(ev);
@@ -703,6 +785,7 @@ impl App {
             }
             skip = !drawn;
         }
+        drop(pane);
         if gone {
             self.restart = false;
         }

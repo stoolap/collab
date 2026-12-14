@@ -70,6 +70,9 @@ impl App {
     }
 
     fn move_entry_indexes(&mut self, moved: impl Fn(usize) -> Option<usize>) {
+        if self.surface.inbox_beside {
+            self.surface.inbox_history = self.surface.inbox_history.wrapping_add(1);
+        }
         let keep = |i: &mut usize| {
             moved(*i).is_some_and(|to| {
                 *i = to;

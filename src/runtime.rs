@@ -19,6 +19,7 @@ pub mod agents;
 pub(crate) mod forward;
 pub(crate) mod grant;
 pub mod hub;
+pub(crate) mod inbox;
 pub mod ipc;
 pub mod mcp;
 pub(crate) mod move_lines;
