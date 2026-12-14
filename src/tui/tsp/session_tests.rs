@@ -343,15 +343,9 @@ impl Terminal for Waits {
     }
 }
 
-/// The Tern loop draws the recap at the first timeout, with no other
-/// input after it.
-#[test]
-fn the_tern_loop_draws_the_recap_when_its_wait_ends() {
-    let mut app = conversation();
+fn run_to_timeout(app: &mut App) -> String {
     let (hub, server) = crate::runtime::server::start(&app.paths).unwrap();
     app.hub = hub;
-    app.recap.armed = true;
-    app.recap.idle = Duration::from_millis(50);
     let hello = serde_json::json!({"r":"hello","v":1,"term":"tern","apc":65536,"credits":1000000,"cols":100,"features":[]});
     let gone = serde_json::json!({"ev":"gone","sf":"s1","ids":["s1"]});
     // the hello, waits that time out, then the pane goes
@@ -363,8 +357,32 @@ fn the_tern_loop_draws_the_recap_when_its_wait_ends() {
     let (_tx, rx) = mpsc::sync_channel(0);
     let session = Session::with_terminal(Waits(peer.clone(), tern_sdk::term::Waker::new().unwrap()), options().record(None)).unwrap().unwrap();
     app.run_tsp(session, rx, &mut Some(server), &mut false, None).unwrap();
+    String::from_utf8_lossy(&peer.borrow().writes).into_owned()
+}
+
+#[test]
+fn the_tern_loop_draws_the_recap_when_its_wait_ends() {
+    let mut app = conversation();
+    app.recap.armed = true;
+    app.recap.idle = Duration::from_millis(50);
+    let output = run_to_timeout(&mut app);
     assert_eq!(app.entries.iter().filter(|e| e.topic == "recap").count(), 1);
-    assert!(String::from_utf8_lossy(&peer.borrow().writes).contains("Recap while you were away"), "the recap row was not drawn");
+    assert!(output.contains("Recap while you were away"), "the recap row was not drawn");
+}
+
+#[test]
+fn the_tern_loop_redraws_when_suggestions_expire_without_input() {
+    use crate::tui::SUGGESTION_TTL;
+    let mut app = conversation();
+    let now = Instant::now();
+    let old = now - (SUGGESTION_TTL - Duration::from_millis(500));
+    app.remember_suggestion("alice", "first suggestion", old);
+    app.remember_suggestion("bob", "newest suggestion", old);
+    let output = run_to_timeout(&mut app);
+    let (_, expired) = output.split_once("@bob newest suggestion").expect("show the suggestion first");
+    assert!(expired.contains("Message the group (@name for one member; / for commands)"), "normal hint was not restored");
+    assert!(expired.contains(r#"["del","dock.next"]"#), "the older suggestion was not removed");
+    assert!(app.ghosts.is_empty());
 }
 
 /// An app whose member works, with no progress label shown yet. Its group

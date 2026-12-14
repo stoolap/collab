@@ -1023,7 +1023,7 @@ impl App {
                 if n > 0 {
                     push(&mut line, Span::styled("  ·  ", dim), None);
                 }
-                push(&mut line, Span::styled(suggestion_label(g, space.min(40)), dim), Some(tsp::Msg::Suggest(g.clone())));
+                push(&mut line, Span::styled(suggestion_label(&g.text, space.min(40)), dim), Some(tsp::Msg::Suggest(g.text.clone())));
             }
             lines.push(line);
         }
@@ -1192,8 +1192,8 @@ impl App {
             && let Some(line) = lines.first_mut()
         {
             let ghost = match self.replying() {
-                Some(e) => self.ghosts.iter().find_map(|g| g.strip_prefix('@')?.strip_prefix(&e.who)?.strip_prefix(' ')),
-                None => self.ghosts.last().map(String::as_str),
+                Some(e) => self.ghosts.iter().find_map(|g| g.for_member(&e.who)),
+                None => self.ghosts.last().map(|g| g.text.as_str()),
             };
             if let Some(g) = ghost {
                 let width = usize::from(area.width).saturating_sub(line.width());

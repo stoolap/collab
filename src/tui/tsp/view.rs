@@ -377,7 +377,7 @@ impl App {
                 let cursor: usize = text[..self.input.cursor()].chars().map(char::len_utf16).sum();
                 let placeholder = if text.is_empty()
                     && self.searching.is_none()
-                    && let Some(g) = self.ghosts.iter().find_map(|g| g.strip_prefix('@')?.strip_prefix(&e.who)?.strip_prefix(' '))
+                    && let Some(g) = self.ghosts.iter().find_map(|g| g.for_member(&e.who))
                 {
                     suggestion_placeholder(g, suggestion_width)
                 } else {
@@ -639,7 +639,7 @@ impl App {
             .on_edit(|e| Msg::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len))
             .on_focus(Msg::Focus);
         let mut ed = if suggest && let Some(g) = self.ghosts.last() {
-            ed.placeholder(suggestion_placeholder(g, suggestion_width))
+            ed.placeholder(suggestion_placeholder(&g.text, suggestion_width))
         } else if self.searching.is_some() {
             ed.placeholder("Search what you sent (Esc: your draft back)")
         } else {
@@ -749,7 +749,7 @@ impl App {
                 .rev()
                 .take(VISIBLE_SUGGESTIONS)
                 .skip(1)
-                .map(|g| ui::Suggestion::new(suggestion_label(g, suggestion_width)).id(g.clone()).icon("sparkles"))
+                .map(|g| ui::Suggestion::new(suggestion_label(&g.text, suggestion_width)).id(g.text.clone()).icon("sparkles"))
                 .collect();
             dock.push(
                 ui::col()

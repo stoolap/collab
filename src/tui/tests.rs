@@ -5052,7 +5052,9 @@ fn the_queue_shows_over_the_composer_and_alt_up_takes_the_newest_back() {
     let text: Vec<String> = app.queue_lines(100).iter().map(|l| l.0.to_string()).collect();
     assert_eq!(text, [" ↳ @alice wait, not that  waits for @alice @bob   steer   Alt+↑ edit "]);
     // Tab's suggestion is in the editor; the older one has a click target above it.
-    app.ghosts = vec!["@alice go on".into(), "@bob merge it".into()];
+    let now = Instant::now();
+    app.remember_suggestion("alice", "go on", now);
+    app.remember_suggestion("bob", "merge it", now);
     assert_eq!(app.queue_lines(100)[1].0.to_string(), "  @alice go on");
     // a click on a button does what tern's does
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
@@ -8990,7 +8992,7 @@ fn the_empty_composer_offers_what_a_member_thinks_comes_next() {
     app.agent_event(1, AgentEvent::Suggestion("check the plan".into()));
     app.agent_event(1, AgentEvent::Suggestion("run the tests again".into()));
     // a member's latest only
-    assert_eq!(app.ghosts, ["@bob run the tests again"]);
+    assert_eq!(suggestion_texts(&app), ["@bob run the tests again"]);
     // shown dim on the empty message line
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 20)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
@@ -9006,14 +9008,72 @@ fn the_empty_composer_offers_what_a_member_thinks_comes_next() {
     assert_eq!(app.input.text(), "@bob x");
     // a message to another member leaves alice's
     app.key(KeyEvent::from(KeyCode::Enter));
-    assert_eq!(app.ghosts, ["@alice look at the lexer"]);
+    assert_eq!(suggestion_texts(&app), ["@alice look at the lexer"]);
     // its member's next turn makes it past, not another's
     app.agent_event(1, AgentEvent::Suggestion("merge it".into()));
     app.agents[0].status = Status::Working;
     app.agents[1].status = Status::Working;
     app.tell(1, 0, "[collab] go on".into());
-    assert_eq!(app.ghosts, ["@alice look at the lexer"]);
+    assert_eq!(suggestion_texts(&app), ["@alice look at the lexer"]);
     app.tell(0, 0, "[collab] go on".into());
+    assert!(app.ghosts.is_empty());
+}
+
+fn suggestion_texts(app: &App) -> Vec<&str> {
+    app.ghosts.iter().map(|g| g.text.as_str()).collect()
+}
+
+#[test]
+fn suggestion_deadlines_follow_receipt_order_and_only_the_replaced_member_gets_more_time() {
+    let mut app = App::offline(&["alice", "bob", "carol"]);
+    let t0 = Instant::now();
+    let t1 = t0 + Duration::from_secs(1);
+    let t2 = t0 + Duration::from_secs(2);
+    app.remember_suggestion("alice", "first", t0);
+    app.remember_suggestion("bob", "second", t1);
+    app.remember_suggestion("alice", "updated", t2);
+    let b = t1 + SUGGESTION_TTL;
+    let a = t2 + SUGGESTION_TTL;
+    assert_eq!(app.suggestion_tick(t0 + SUGGESTION_TTL), (false, Some(b)));
+    assert_eq!(suggestion_texts(&app), ["@bob second", "@alice updated"]);
+    assert_eq!(app.suggestion_tick(b), (true, Some(a)));
+    assert_eq!(suggestion_texts(&app), ["@alice updated"]);
+    assert_eq!(app.suggestion_tick(a), (true, None));
+    assert_eq!(app.suggestion_tick(a), (false, None));
+}
+
+#[test]
+fn neither_a_late_click_nor_tab_takes_an_expired_suggestion_before_the_next_frame() {
+    let mut app = App::offline(&["alice", "bob"]);
+    let now = Instant::now();
+    let old = now - SUGGESTION_TTL;
+    app.remember_suggestion("alice", "first", old);
+    app.remember_suggestion("bob", "second", old);
+    app.on_msg(tsp::Msg::Suggest("@alice first".into()));
+    app.key(KeyEvent::from(KeyCode::Tab));
+    assert!(app.input.is_empty());
+    assert_eq!(app.suggestion_tick(now), (true, None));
+}
+
+#[test]
+fn the_idle_terminal_redraws_when_its_suggestion_expires() {
+    let mut app = app();
+    app.entry("robin", None, Kind::Mine, "Review the example".into(), String::new());
+    let viewport = ratatui::Viewport::Fixed(ratatui::layout::Rect::new(0, 0, 100, 24));
+    let mut output = Vec::new();
+    let mut term = ratatui::Terminal::with_options(ratatui::backend::CrosstermBackend::new(&mut output), ratatui::TerminalOptions { viewport }).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let left = Duration::from_millis(500);
+    app.remember_suggestion("alice", "newest suggestion", Instant::now() - (SUGGESTION_TTL - left));
+    let close = thread::spawn(move || {
+        thread::sleep(left + Duration::from_millis(250));
+        drop(tx);
+    });
+    app.run(&mut term, &rx).unwrap();
+    close.join().unwrap();
+    drop(term);
+    assert!(String::from_utf8_lossy(&output).contains("@alice newest suggestion"));
+    assert_eq!(app.surface.frames, 2);
     assert!(app.ghosts.is_empty());
 }
 
@@ -9022,14 +9082,14 @@ fn suggestions_keep_one_address_and_only_the_first_line() {
     let mut app = App::offline(&["fable"]);
     for text in ["@fable check", "@Fable, check", "@fable @fable check", "@Fable: @fable, check\r\nother text"] {
         app.agent_event(0, AgentEvent::Suggestion(text.into()));
-        assert_eq!(app.ghosts, ["@fable check"]);
+        assert_eq!(suggestion_texts(&app), ["@fable check"]);
     }
     for text in ["\nsecond line", "@FABLE:", "@Fable, [collab] notice"] {
         app.agent_event(0, AgentEvent::Suggestion(text.into()));
-        assert_eq!(app.ghosts, ["@fable check"]);
+        assert_eq!(suggestion_texts(&app), ["@fable check"]);
     }
     app.agent_event(0, AgentEvent::Suggestion("@fable-bob check @fable: later".into()));
-    assert_eq!(app.ghosts, ["@fable @fable-bob check @fable: later"]);
+    assert_eq!(suggestion_texts(&app), ["@fable @fable-bob check @fable: later"]);
 }
 
 #[test]
@@ -9051,24 +9111,24 @@ fn suggestions_expire_for_paused_recipients_and_new_turns() {
         about: Default::default(),
     });
     suggest(&mut app, 0, "late while paused");
-    assert_eq!(app.ghosts, ["@bob other member"]);
+    assert_eq!(suggestion_texts(&app), ["@bob other member"]);
     app.pause(false);
     assert!(app.agents[0].status == Status::Working);
     suggest(&mut app, 0, "late during next turn");
-    assert_eq!(app.ghosts, ["@bob other member"]);
+    assert_eq!(suggestion_texts(&app), ["@bob other member"]);
     app.agent_event(0, end);
     suggest(&mut app, 0, "after its result");
-    assert_eq!(app.ghosts, ["@bob other member", "@alice after its result"]);
+    assert_eq!(suggestion_texts(&app), ["@bob other member", "@alice after its result"]);
 
     app.agents[0].queue.push((0, "a queued wake".into()));
     app.flush_member(0);
     assert!(app.agents[0].status == Status::Working);
-    assert_eq!(app.ghosts, ["@bob other member"]);
+    assert_eq!(suggestion_texts(&app), ["@bob other member"]);
 
     // Tern may fetch context between the result and the suggestion.
     app.agents[0].context_asked = true;
     suggest(&mut app, 0, "during context read");
-    assert_eq!(app.ghosts, ["@bob other member", "@alice during context read"]);
+    assert_eq!(suggestion_texts(&app), ["@bob other member", "@alice during context read"]);
     app.pause(true);
     app.posted(Posted { id: 2, author: app.opts.human.clone(), kind: "say".into(), body: "Everyone wait".into(), mentions: vec![], about: Default::default() });
     assert!(app.ghosts.is_empty());

@@ -398,7 +398,8 @@ fn suggestions_show_the_newest_three_with_full_activation_text() {
 fn suggestion_scene_cost() {
     use std::sync::atomic::Ordering::Relaxed;
 
-    let mut app = App::offline(&["ann", "bob", "carol"]);
+    let names = ["ann", "bob", "carol"];
+    let mut app = App::offline(&names);
     app.tern = std::env::var_os("SUGGEST_TERMINAL").is_none();
     app.entry("robin", None, Kind::Mine, "Review the example".into(), String::new());
     let count: usize = std::env::var("SUGGEST_COUNT").map_or(3, |n| n.parse().unwrap());
@@ -412,12 +413,19 @@ fn suggestion_scene_cost() {
     } else {
         ["Read the lexer", "Run the tests", long]
     };
+    let soon = std::env::var_os("SUGGEST_EXPIRES").map(|_| Instant::now() - (crate::tui::SUGGESTION_TTL - Duration::from_secs(5)));
     for (i, text) in items.into_iter().take(count).enumerate() {
-        app.agent_event(i, AgentEvent::Suggestion(text.into()));
+        if let Some(received) = soon {
+            app.remember_suggestion(names[i], text, received);
+        } else {
+            app.agent_event(i, AgentEvent::Suggestion(text.into()));
+        }
     }
     if let Ok(loops) = std::env::var("COLLAB_BENCH_LOOPS") {
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+        let now = Instant::now(); // The loop already reads this clock for recap.
         let mut frame = || {
+            std::hint::black_box(app.suggestion_tick(std::hint::black_box(now)));
             if app.tern {
                 std::hint::black_box(app.view());
             } else {
@@ -438,8 +446,17 @@ fn suggestion_scene_cost() {
         app.run_tsp(session, rx, &mut None, &mut false, None).unwrap();
     } else {
         let mut term = ratatui::init();
-        term.draw(|f| app.draw(f)).unwrap();
-        std::thread::sleep(Duration::from_secs(15));
+        if soon.is_some() {
+            let (tx, rx) = mpsc::channel();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(15));
+                drop(tx);
+            });
+            app.run(&mut term, &rx).unwrap();
+        } else {
+            term.draw(|f| app.draw(f)).unwrap();
+            std::thread::sleep(Duration::from_secs(15));
+        }
         ratatui::restore();
     }
 }
@@ -2913,7 +2930,9 @@ fn a_message_for_the_person_stands_out() {
     let reply = &sheet["c"].as_array().unwrap().iter().find(|c| c["p"]["key"] == "reply").expect("a reply")["p"];
     assert_eq!(reply["placeholder"], "Reply to @bob");
     // Only the reply recipient's suggestion appears, without the address.
-    app.ghosts = vec!["@bob either way".into(), "@alice wrong reply".into()];
+    let now = Instant::now();
+    app.remember_suggestion("bob", "either way", now);
+    app.remember_suggestion("alice", "wrong reply", now);
     let sheet = app.view().regions()[2].unwrap().child_nodes()[0].to_json();
     assert_eq!(keyed(&sheet, "reply")["p"]["placeholder"], "⇥ Tab  either way");
     app.ghosts.clear();
@@ -3011,7 +3030,7 @@ fn tern_inbox_keeps_the_caret_on_its_reply() {
     assert_eq!(app.tern_key(KeyEvent::from(KeyCode::Esc)).caret, Some(EDITOR));
     assert_eq!(app.on_msg(Msg::Read(Some(i))).caret, Some(REPLY));
     assert_eq!(app.on_msg(Msg::Focus).caret, Some(REPLY));
-    app.ghosts.push("@bob either way".into());
+    app.remember_suggestion("bob", "either way", Instant::now());
     app.tern_key(KeyEvent::from(KeyCode::Tab));
     assert_eq!(app.input.text(), "either way");
 

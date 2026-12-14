@@ -512,7 +512,10 @@ impl App {
             }
             // an armed recap wakes the loop when the group has been settled
             // long enough; one due now is written before this frame
-            let recap = self.recap_tick(Instant::now());
+            let now = Instant::now();
+            let recap = self.recap_tick(now);
+            let (expired, suggestion) = self.suggestion_tick(now);
+            skip &= !expired;
             if !skip {
                 term.draw(|f| {
                     if self.close_screen.confirming {
@@ -534,22 +537,18 @@ impl App {
             let ticks =
                 self.sign_in.is_some() || self.checking_endpoint() || self.agents.iter().any(|a| a.since.is_some()) || !self.hub.checks().is_empty() || bloom;
             let tick = drawn_at + Duration::from_millis(if bloom { 34 } else { 100 });
-            let ev = if ticks {
-                // the spinner's comet steps a dot each 100ms
-                match rx.recv_timeout(tick.saturating_duration_since(std::time::Instant::now())) {
+            let wake = ticks.then_some(tick).into_iter().chain(recap.map(|left| now + left)).chain(suggestion).min();
+            let ev = if let Some(at) = wake {
+                match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
                     Ok(ev) => ev,
                     Err(mpsc::RecvTimeoutError::Timeout) => {
-                        // a waiting restart gives up on time, with no event
-                        self.restart_if_idle();
+                        if ticks {
+                            // a waiting restart gives up on time, with no event
+                            self.restart_if_idle();
+                        }
                         skip = false;
                         continue;
                     }
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                }
-            } else if let Some(left) = recap {
-                match rx.recv_timeout(left) {
-                    Ok(ev) => ev,
-                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
             } else {

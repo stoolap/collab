@@ -745,10 +745,9 @@ struct App {
     watched: HashMap<String, Option<Vec<ci::Job>>>,
     /// The post My messages shows whole (tern only), else its list.
     reading: Option<usize>,
-    /// The messages the members' Claude Code think the person writes next,
-    /// as "@name text", a member's latest only, the newest last: the empty
-    /// composer shows the newest dim and Tab takes it; tern offers each.
-    ghosts: Vec<String>,
+    /// One next-message suggestion per member, in receipt order. The
+    /// empty composer offers the newest, and Tab takes it.
+    ghosts: Vec<Suggestion>,
     /// Each task's title, from its notice of being added or claimed: a
     /// done's rail line names it.
     titles: HashMap<i64, String>,
@@ -818,9 +817,39 @@ struct App {
 
 const MAX_ENTRIES: usize = 20_000;
 const VISIBLE_SUGGESTIONS: usize = 3;
+const SUGGESTION_TTL: Duration = Duration::from_secs(10 * 60);
 
-fn forget_suggestion(suggestions: &mut Vec<String>, name: &str) {
-    suggestions.retain(|text| !text.strip_prefix('@').and_then(|text| text.strip_prefix(name)).is_some_and(|tail| tail.starts_with(' ')));
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Suggestion {
+    text: String,
+    expires: Instant,
+}
+
+impl Suggestion {
+    fn for_member(&self, name: &str) -> Option<&str> {
+        self.text.strip_prefix('@')?.strip_prefix(name)?.strip_prefix(' ')
+    }
+}
+
+fn forget_suggestion(suggestions: &mut Vec<Suggestion>, name: &str) {
+    suggestions.retain(|s| s.for_member(name).is_none());
+}
+
+impl App {
+    fn remember_suggestion(&mut self, name: &str, body: &str, now: Instant) {
+        forget_suggestion(&mut self.ghosts, name);
+        self.ghosts.push(Suggestion { text: format!("@{name} {body}"), expires: now + SUGGESTION_TTL });
+    }
+
+    /// Receipt order is also deadline order. When nothing is due, read
+    /// only the first deadline; otherwise remove the expired prefix.
+    fn suggestion_tick(&mut self, now: Instant) -> (bool, Option<Instant>) {
+        let expired = self.ghosts.iter().take_while(|s| s.expires <= now).count();
+        if expired > 0 {
+            self.ghosts.drain(..expired);
+        }
+        (expired > 0, self.ghosts.first().map(|s| s.expires))
+    }
 }
 
 fn suggestion_placeholder(text: &str, width: usize) -> String {

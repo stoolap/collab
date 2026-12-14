@@ -1270,8 +1270,7 @@ impl App {
                     return;
                 }
                 if let Some(text) = suggestion_body(&name, &text) {
-                    forget_suggestion(&mut self.ghosts, &name);
-                    self.ghosts.push(format!("@{name} {text}"));
+                    self.remember_suggestion(&name, text, Instant::now());
                 }
             }
             // its session is gone only when Claude Code says so: an exit for

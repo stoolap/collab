@@ -534,22 +534,21 @@ impl App {
             let text = format!("{}{rest}", self.input.text());
             return self.input.set(text);
         }
-        // Tab on an empty reply takes what its member thinks the person answers
-        if k.code == KeyCode::Tab
-            && self.input.is_empty()
-            && let Some(theirs) = self.replying().map(|e| format!("@{} ", e.who))
-            && let Some(n) = self.ghosts.iter().position(|g| g.starts_with(&theirs))
-        {
-            let g = self.ghosts.remove(n);
-            return self.input.set(g[theirs.len()..].to_owned());
-        }
-        // Tab on an empty composer takes what it offers
-        if k.code == KeyCode::Tab
-            && self.input.is_empty()
-            && self.replying().is_none()
-            && let Some(g) = self.ghosts.pop()
-        {
-            return self.input.set(g);
+        // Tab takes the newest suggestion, or only the reply recipient's.
+        // A key already in flight may arrive as the deadline passes.
+        if k.code == KeyCode::Tab && self.input.is_empty() && !self.ghosts.is_empty() {
+            let now = Instant::now();
+            if let Some(e) = self.replying() {
+                if let Some((i, body)) = self.ghosts.iter().enumerate().find_map(|(i, g)| (g.expires > now).then_some((i, g.for_member(&e.who)?))) {
+                    let body = body.to_owned();
+                    self.ghosts.remove(i);
+                    return self.input.set(body);
+                }
+            } else if self.ghosts.last().is_some_and(|g| g.expires > now)
+                && let Some(g) = self.ghosts.pop()
+            {
+                return self.input.set(g.text);
+            }
         }
         match k.code {
             // while something is written, permission requests take Ctrl keys

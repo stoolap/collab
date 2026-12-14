@@ -243,9 +243,10 @@ impl App {
                     && self.searching.is_none()
                     && self.replying().is_none()
                     && !self.secret_window()
-                    && let Some(offset) = self.ghosts.iter().rev().take(VISIBLE_SUGGESTIONS).skip(1).position(|o| *o == g)
+                    && let Some((i, offer)) = self.ghosts.iter().enumerate().rev().take(VISIBLE_SUGGESTIONS).skip(1).find(|(_, o)| o.text == g)
+                    && offer.expires > Instant::now()
                 {
-                    self.input.set(self.ghosts.remove(self.ghosts.len() - 2 - offset));
+                    self.input.set(self.ghosts.remove(i).text);
                     focus_editor = true;
                 }
             }
@@ -558,7 +559,10 @@ impl App {
             }
             // an armed recap wakes the loop when the group has been settled
             // long enough; one due now is written before this frame
-            let recap = self.recap_tick(Instant::now());
+            let now = Instant::now();
+            let recap = self.recap_tick(now);
+            let (expired, suggestion) = self.suggestion_tick(now);
+            skip &= !expired;
             if visible && !skip {
                 drawn_at = Instant::now();
                 // a done's png goes to tern once, as the blob its card shows;
@@ -605,13 +609,10 @@ impl App {
                 }
                 deadline = timeout.map(|t| Instant::now() + t);
             }
-            if let Some(left) = recap {
-                let at = Instant::now() + left;
-                deadline = Some(deadline.map_or(at, |d| d.min(at)));
-            }
-            let input = s.next(deadline.map(|d| d.saturating_duration_since(Instant::now())));
+            let wake = deadline.into_iter().chain(recap.map(|left| now + left)).chain(suggestion).min();
+            let input = s.next(wake.map(|d| d.saturating_duration_since(Instant::now())));
             // only a wake before the deadline, with events that change nothing drawn, skips the frame
-            let mut drawn = !matches!(input, Ok(None)) || self.sign_in.is_some() || self.checking_endpoint() || deadline.is_some_and(|d| Instant::now() >= d);
+            let mut drawn = !matches!(input, Ok(None)) || self.sign_in.is_some() || self.checking_endpoint() || wake.is_some_and(|d| Instant::now() >= d);
             // a button of the person's, counted; typing and sending are not
             if let Ok(Some(Input::Msg(m, _))) = &input
                 && let Some(name) = button(m)
