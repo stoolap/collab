@@ -82,6 +82,7 @@ pub(super) enum Event {
 pub(super) struct Frame {
     view: View<Msg>,
     reply: Option<String>,
+    selection: u64,
 }
 
 pub(super) struct Pane {
@@ -162,6 +163,25 @@ pub(super) fn close_pane(app: &mut App, pane: &mut Option<Pane>) {
 
 type SdkResult = Result<(), tern_sdk::Error>;
 
+fn send_event(events: &SyncSender<Event>, mut event: Event, cancelled: &dyn Fn() -> bool, wake: &dyn Fn()) -> bool {
+    while !cancelled() {
+        match events.try_send(event) {
+            Ok(()) => {
+                wake();
+                return true;
+            }
+            Err(TrySendError::Disconnected(_)) => return false,
+            Err(TrySendError::Full(pending)) => {
+                // Keep the input in order even when typing outruns a frame.
+                wake();
+                thread::sleep(TICK);
+                event = pending;
+            }
+        }
+    }
+    false
+}
+
 fn serve(
     stream: crate::runtime::ipc::Stream,
     stop: Arc<AtomicBool>,
@@ -174,28 +194,24 @@ fn serve(
     let Some(mut s) = Session::with_terminal(terminal, super::options().record(None))? else { return Ok(()) };
     let sf = s.open(SurfaceOptions::screen().title("My messages"))?;
     s.stylesheet(sf, "collab", Some(super::SHEET))?;
-    let send = |event| {
-        if events.try_send(event).is_err() {
-            return false;
-        }
-        wake();
-        true
-    };
+    let send = |event| send_event(events, event, cancelled, wake);
     if !send(Event::Ready) {
         return Ok(());
     }
     let mut focused = None;
-    let mut opened_reply = false;
+    let mut selection = None;
     while !cancelled() && s.is_open(sf) {
         match frames.try_recv() {
             Ok(frame) => {
                 s.render(sf, frame.view)?;
-                if !opened_reply && let Some(id) = frame.reply {
-                    // This connection has no older editor that could
-                    // have produced a raw key.
-                    s.focus(sf, Some(&id))?;
-                    focused = Some(id);
-                    opened_reply = true;
+                if selection != Some(frame.selection) {
+                    selection = Some(frame.selection);
+                    // A list selection is an explicit editor change. A
+                    // newer reply in that thread cannot rebind raw keys.
+                    focused = frame.reply;
+                    if let Some(id) = &focused {
+                        s.focus(sf, Some(id))?;
+                    }
                 }
                 wake();
             }
@@ -234,6 +250,8 @@ fn serve(
 pub(super) struct Draft {
     prompt: Prompt,
     row: u16,
+    /// Changes when the person opens or leaves a conversation.
+    selection: u64,
     seen: Option<(usize, usize, usize, u64)>,
 }
 
@@ -288,10 +306,11 @@ impl Draft {
             return None;
         }
         let row = self.row;
+        let selection = self.selection;
         Some(self.scoped(app, |app| {
             let key = view_key(app);
             let reply = app.replying().map(|e| format!("layer.{key}.reply-{}", e.post));
-            Frame { view: View::new().layer([app.inbox_node(row, Some(&key), 48)]), reply }
+            Frame { view: View::new().layer([app.inbox_node(row, Some(&key), 48)]), reply, selection }
         }))
     }
 
@@ -300,6 +319,7 @@ impl Draft {
         let before = app.reading;
         let out = self.input_one(app, input, editor);
         if app.reading != before {
+            self.selection = self.selection.wrapping_add(1);
             app.surface.inbox_history = app.surface.inbox_history.wrapping_add(1);
         }
         out
@@ -492,6 +512,7 @@ mod tests {
             let (mut app, mut draft) = conversation();
             let first = draft.frame(&mut app).unwrap();
             let bob = first.reply.clone().unwrap();
+            let selection = first.selection;
             assert!(bob.ends_with(".reply-2"));
             let old_send = if raw { Input::Key(tern_sdk::Key::named("enter")) } else { sdk_send(first, &bob) };
             if !raw {
@@ -499,6 +520,7 @@ mod tests {
             }
             answer(&mut app, 3);
             let updated = draft.frame(&mut app).unwrap();
+            assert_eq!(updated.selection, selection);
             let alice = updated.reply.clone().unwrap();
             assert!(alice.ends_with(".reply-3"));
             let (sent, output) = mpsc::channel();
@@ -547,6 +569,33 @@ mod tests {
             assert!(matches!(app.panel, Some((Panel::Inbox, _))));
             assert_eq!(app.input.text(), "draft");
             assert_eq!(app.surface.draft.as_deref(), Some("main prompt"));
+        }
+    }
+
+    #[test]
+    fn a_full_input_queue_keeps_the_key_or_stops_on_cancel() {
+        for cancel in [false, true] {
+            let (tx, rx) = mpsc::sync_channel(1);
+            assert!(tx.try_send(Event::Ready).is_ok());
+            let stopped = std::cell::Cell::new(false);
+            let first = std::cell::Cell::new(true);
+            let key = Input::Key(tern_sdk::Key::named("enter"));
+            let sent = send_event(&tx, Event::Input(Box::new(key), None), &|| stopped.get(), &|| {
+                if first.replace(false) {
+                    if cancel {
+                        stopped.set(true);
+                    } else {
+                        assert!(matches!(rx.try_recv(), Ok(Event::Ready)));
+                    }
+                }
+            });
+            assert_eq!(sent, !cancel);
+            if cancel {
+                assert!(matches!(rx.try_recv(), Ok(Event::Ready)));
+            } else {
+                assert!(matches!(rx.try_recv(), Ok(Event::Input(key, _)) if matches!(&*key, Input::Key(k) if k.is("enter"))));
+            }
+            assert!(rx.try_recv().is_err());
         }
     }
 
