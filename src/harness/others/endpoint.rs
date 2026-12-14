@@ -336,6 +336,9 @@ pub fn add(home: &Path, name: &str, url: &str, key: String, stop: &AtomicBool) -
     }
     let models = fetch_models(name, &url, &key, stop)?;
     let endpoint = Endpoint { name: name.to_owned(), url, key, models };
+    if stop.load(Ordering::Acquire) {
+        return Err(http::Error::Stopped.to_string());
+    }
     endpoint.write(home, true)?;
     Ok(endpoint)
 }
@@ -350,6 +353,9 @@ pub fn refresh(home: &Path, name: &str, stop: &AtomicBool) -> Result<Endpoint, S
     let before = Endpoint::read(home, name)?.ok_or_else(|| not_saved(name))?;
     let fresh = fetch_models(name, &before.url, &before.key, stop)?;
     update(home, name, |now| {
+        if stop.load(Ordering::Acquire) {
+            return Err(http::Error::Stopped.to_string());
+        }
         if now.url != before.url || now.key != before.key {
             return Err(format!("{name}: the endpoint changed while its models were loading."));
         }

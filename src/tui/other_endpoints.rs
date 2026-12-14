@@ -47,6 +47,16 @@ struct Job {
     result: mpsc::Receiver<Result<Vec<Saved>, String>>,
 }
 
+impl Job {
+    fn execute(home: &Path, stop: &AtomicBool, operation: impl FnOnce(&Path, &AtomicBool) -> Result<(), String>) -> Option<Result<Vec<Saved>, String>> {
+        if stop.load(Ordering::Acquire) {
+            return None;
+        }
+        let result = operation(home, stop);
+        (!stop.load(Ordering::Acquire)).then(|| result.map(|()| saved(home)))
+    }
+}
+
 impl Drop for Job {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
@@ -118,8 +128,9 @@ impl Window {
         let stop = Arc::new(AtomicBool::new(false));
         let check = stop.clone();
         match thread::Builder::new().name("endpoint-check".into()).spawn(move || {
-            let got = operation(&home, &check).map(|()| saved(&home));
-            let _ = tx.send(got);
+            if let Some(got) = Job::execute(&home, &check, operation) {
+                let _ = tx.send(got);
+            }
         }) {
             Ok(_) => self.job = Some(Job { stop, result }),
             Err(error) => self.note = Some(format!("Cannot start the endpoint check: {error}")),

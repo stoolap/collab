@@ -1,5 +1,5 @@
 use super::*;
-use crate::harness::others::fake::{json_reply, serve};
+use crate::harness::others::fake::{json_reply, serve, take};
 
 fn act(w: &mut Window, action: Action) {
     assert!(!w.act(action));
@@ -114,4 +114,69 @@ fn blocks_recorded_keys_and_cancels_an_open_window_on_stop() {
     assert!(stop.load(Ordering::Acquire));
     assert!(send.send(Ok(Vec::new())).is_err());
     assert!(app.other_endpoints.is_none());
+}
+
+#[test]
+fn a_cancel_before_the_worker_starts_does_not_remove_a_saved_file() {
+    let home = tempfile::tempdir().unwrap();
+    let file = home.path().join("others/keep.json");
+    std::fs::create_dir(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "broken endpoint file that can still be removed").unwrap();
+    let mut app = App::offline(&["alice"]);
+    let mut w = Window::new(home.path().to_owned(), false);
+    let (release, start) = mpsc::channel();
+    let (_send, result) = mpsc::channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    w.job = Some(Job { stop: stop.clone(), result });
+    app.other_endpoints = Some(w);
+    let path = home.path().to_owned();
+    let thread = thread::spawn(move || {
+        start.recv().unwrap();
+        Job::execute(&path, &stop, |home, _| endpoint::remove(home, "keep").map(drop)).is_none()
+    });
+    app.stop_named(&["all".into()]);
+    release.send(()).unwrap();
+    assert!(thread.join().unwrap());
+    assert!(file.exists());
+}
+
+#[test]
+fn escape_during_a_model_check_discards_the_late_answer() {
+    use std::{io::Write, net::TcpListener};
+    let home = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let (arrived, request) = mpsc::channel();
+    let (release, reply) = mpsc::channel();
+    let server = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        assert_eq!(take(&socket).line, "GET /v1/models HTTP/1.1");
+        arrived.send(()).unwrap();
+        reply.recv().unwrap();
+        let body = r#"{"data":[{"id":"one"}]}"#;
+        let _ = write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+    });
+    let mut w = Window::new(home.path().to_owned(), false);
+    act(&mut w, Action::Add);
+    w.paste(&url);
+    act(&mut w, Action::Pick(2));
+    w.paste("fake-key");
+    act(&mut w, Action::Save);
+    let worker = Arc::downgrade(&w.job.as_ref().unwrap().stop);
+    let mut app = App::offline(&["alice"]);
+    app.other_endpoints = Some(w);
+    request.recv_timeout(Duration::from_secs(5)).unwrap();
+    app.key(KeyEvent::from(KeyCode::Esc));
+    assert!(app.other_endpoints.is_none());
+    app.other_endpoints = Some(Window::new(home.path().to_owned(), false));
+    release.send(()).unwrap();
+    server.join().unwrap();
+    let until = Instant::now() + Duration::from_secs(5);
+    while worker.strong_count() != 0 {
+        assert!(Instant::now() < until, "canceled check did not finish");
+        thread::sleep(Duration::from_millis(2));
+    }
+    app.poll_endpoints();
+    assert_eq!(app.other_endpoints.as_ref().unwrap().message(), Some("No saved endpoints."));
+    assert!(endpoint::list(home.path()).is_empty());
 }
