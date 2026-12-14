@@ -317,15 +317,20 @@ impl App {
             _ if cmd.starts_with('/') && !cmd[1..].contains('/') => self.info(format!("unknown command {cmd}; /help lists them")),
             _ => {
                 let to = self.replying().map(|e| e.post);
-                self.say(text, to);
+                // the next reply answers the conversation's newest again
+                self.mailbox.to = None;
+                if let Err(e) = self.say(text, to) {
+                    self.error(format!("database error: {e}"));
+                }
             }
         }
     }
 
     /// Posts what the person wrote, as a reply to post `to` when given (a
     /// reply in My messages, the popup's or the Tern block's): urgent with
-    /// a leading `!`, else waiting for the member's turn to end.
-    pub(super) fn say(&mut self, text: &str, to: Option<i64>) {
+    /// a leading `!`, else waiting for the member's turn to end. The caller
+    /// shows a failure where the person wrote.
+    pub(super) fn say(&mut self, text: &str, to: Option<i64>) -> stoolap::Result<()> {
         let human = self.opts.human.clone();
         let body = match text.strip_prefix('!') {
             Some(urgent) => {
@@ -340,11 +345,7 @@ impl App {
         // replies in My messages quote the post they answer.
         let quoted = to.and_then(|n| self.entries.iter().rfind(|e| e.post == n)).map(|e| hub::reply(&e.who, e.post, &e.detail, &human, body));
         let reply = self.approve_written_plan(body).or(quoted);
-        // the next reply answers the conversation's newest again
-        self.mailbox.to = None;
-        if let Err(e) = self.hub.post(&human, "say", reply.as_deref().unwrap_or(body)) {
-            self.error(format!("database error: {e}"));
-        }
+        self.hub.post(&human, "say", reply.as_deref().unwrap_or(body)).map(drop)
     }
 
     /// No other member runs to review a plan.

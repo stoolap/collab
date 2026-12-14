@@ -70,8 +70,8 @@ fn child_loop(path: &Path, stop: &AtomicBool) -> io::Result<()> {
             render(&mut s, &block)?;
         }
         // a conversation opened: its composer takes the keys
-        if opened {
-            s.focus(sf, Some(REPLY_ID)).map_err(io::Error::other)?;
+        if opened && let Some(t) = block.conv() {
+            s.focus(sf, Some(reply_id(&t.conv).as_str())).map_err(io::Error::other)?;
         }
         let timeout = if s.waker().is_some() { Duration::from_millis(200) } else { Duration::from_millis(30) };
         let click = match s.next(Some(timeout)) {
@@ -82,8 +82,8 @@ fn child_loop(path: &Path, stop: &AtomicBool) -> io::Result<()> {
                 }
                 None
             }
-            Ok(Some(Input::Msg(Ui::Send(text), _))) => {
-                let click = block.send(&text);
+            Ok(Some(Input::Msg(Ui::Send(conv, text), _))) => {
+                let click = block.send(&conv, &text);
                 render(&mut s, &block)?;
                 click
             }
@@ -348,7 +348,7 @@ impl Pane {
                     }
                     Action::Return => effect.caret = Some(app.editor_focus()),
                     Action::Send { seq, to, text } => {
-                        let refused = open.routes.send(app, to, &text);
+                        let refused = open.routes.send(app, click.epoch, to, &text);
                         open.routes.ack(seq, refused);
                         changed = true;
                     }
@@ -528,8 +528,9 @@ const POST_BYTES: usize = 32 * 1024;
 const THREAD_BYTES: usize = 192 * 1024;
 /// The longest reply the block sends.
 const REPLY_BYTES: usize = 32 * 1024;
-const CUT: &str = "\n\n*Cut at 32 KB. Show in stream reads it whole.*";
+const CUT: &str = "\n\n*Cut at 32 KB. Show in stream shows all of it.*";
 const CHANGED: &str = "The conversation changed; read it and send again.";
+const TOO_LONG: &str = "The reply is over 32 KB. Shorten it.";
 /// A button that goes on in the collab block, as its label ends.
 const ELSEWHERE: &str = " ↗";
 
@@ -600,10 +601,11 @@ impl Routes {
         self.key = Some((rows, app.mailbox.tab, app.mailbox.pick, self.reading, self.skip));
         // the same labels in the same view act the same
         self.buttons = buttons;
-        // a post to another row changes nothing in sight: no frame goes
+        // a post to another row changes nothing in sight: no frame goes; a
+        // conversation shows no tab counts, and Back draws them anew
         if let Some(f) = &self.frame
             && f.body == body
-            && (f.waiting, f.waits, f.infos) == next
+            && (matches!(body, Body::Thread(_)) || (f.waiting, f.waits, f.infos) == next)
         {
             return;
         }
@@ -681,7 +683,8 @@ impl Routes {
             if p.body.len() > POST_BYTES {
                 p.body = clip(&p.body, POST_BYTES) + CUT;
             }
-            size += p.body.len() + p.who.len() + p.time.len() + 64;
+            // the Link bounds the JSON line, where `\` and `"` take two bytes
+            size += json_len(p) + 1;
             if size > THREAD_BYTES && start < end {
                 break;
             }
@@ -713,18 +716,18 @@ impl Routes {
     }
 
     /// A reply written in the block: sent to the post it was written to,
-    /// else refused with why, so the block keeps it.
-    fn send(&mut self, app: &mut App, to: i64, text: &str) -> Option<String> {
+    /// in the frame `epoch` it was begun in, else refused with why, so the
+    /// block keeps it. A post that could not be saved is refused too.
+    fn send(&mut self, app: &mut App, epoch: u64, to: i64, text: &str) -> Option<String> {
         self.update(app);
         if text.len() > REPLY_BYTES {
-            return Some(too_long(text.len()));
+            return Some(TOO_LONG.into());
         }
-        if self.reading.is_none() || self.to != Some(to) {
+        if self.reading.is_none() || epoch != self.epoch || self.to != Some(to) {
             return Some(CHANGED.into());
         }
         app.recap.disarm();
-        app.say(text, Some(to));
-        None
+        app.say(text, Some(to)).err().map(|e| format!("The reply was not sent: {e}"))
     }
 
     /// The answer to reply `seq`: it goes in the next frame, even one that
@@ -819,8 +822,21 @@ fn ages(app: &App, body: &mut Body, now: i64) -> (bool, Option<i64>) {
     (changed, next)
 }
 
-fn too_long(bytes: usize) -> String {
-    format!("A reply holds at most 32 KB; this one has {} KB.", bytes.div_ceil(1024))
+/// How long `v` is as JSON, counted without writing it out.
+fn json_len<T: Serialize>(v: &T) -> usize {
+    struct Count(usize);
+    impl Write for Count {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+            self.0 += b.len();
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut n = Count(0);
+    let _ = serde_json::to_writer(&mut n, v);
+    n.0
 }
 
 fn clip(s: &str, bytes: usize) -> String {
@@ -909,15 +925,17 @@ impl Frame {
         // the buttons and the composer stay at the block's bottom
         let mut parts: Vec<Node<Ui>> = vec![acts.into()];
         if t.buttons.iter().any(|l| l.ends_with(ELSEWHERE)) {
-            parts.push(ui::text(ui::span(format!("Buttons with{ELSEWHERE} go on in the collab block.")).style(ui::Token::Muted)).key("away").into());
+            parts.push(ui::text(ui::span(format!("A button with{ELSEWHERE} continues in collab.")).style(ui::Token::Muted)).key("away").into());
         }
         if let Some((_, who)) = &t.to {
+            // a late send names the conversation it was written in
+            let conv = t.conv.clone();
             let draft = block.drafts.get(&t.conv);
             let text = draft.map_or("", |d| d.text());
             let cursor: usize = draft.map_or(0, |d| text[..d.cursor()].chars().map(char::len_utf16).sum());
             parts.push(
                 ui::editor()
-                    .key(REPLY_KEY)
+                    .key(format!("{REPLY_KEY}-{}", t.conv))
                     .text(text.to_owned())
                     .cursor(cursor)
                     .placeholder(format!("Reply to @{who}"))
@@ -925,12 +943,12 @@ impl Frame {
                     .max_lines(8u32)
                     .sendable(true)
                     .readonly(block.sending.is_some())
-                    .on_send(|t| Ui::Send(t.to_owned()))
+                    .on_send(move |t| Ui::Send(conv.clone(), t.to_owned()))
                     .on_edit(|e| Ui::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len))
                     .into(),
             );
         }
-        if let Some(why) = &block.notice {
+        if let Some((_, why)) = block.notice.as_ref().filter(|(conv, _)| *conv == t.conv) {
             parts.push(ui::text(ui::span(why.clone()).style(ui::Token::Error)).key("notice").into());
         }
         (read, parts)
@@ -961,10 +979,14 @@ impl Frame {
     }
 }
 
-/// The block's composer, as Tern names it to focus.
+/// The block's composer, one id per conversation: a send Tern delivers
+/// late from one drawn before has no handler in another's view.
 const REPLY_KEY: &str = "reply";
 const DOCK_KEY: &str = "compose";
-const REPLY_ID: &str = "dock.compose.reply";
+
+fn reply_id(conv: &str) -> String {
+    format!("dock.{DOCK_KEY}.{REPLY_KEY}-{conv}")
+}
 
 /// What the block's view sends: a click goes to the main process; the
 /// composer's edits and its send stay in the block until Enter.
@@ -972,7 +994,8 @@ const REPLY_ID: &str = "dock.compose.reply";
 enum Ui {
     Click(Click),
     Edit(usize, usize, String, usize, usize),
-    Send(String),
+    /// Enter in conversation `.0`'s composer.
+    Send(String, String),
 }
 
 /// The block's own state: the frame shown and the person's drafts, one per
@@ -982,11 +1005,14 @@ struct Helper {
     frame: Option<Frame>,
     hint: bool,
     drafts: HashMap<String, crate::tui::prompt::Prompt>,
+    /// The frame and the post each draft was begun in: its reply answers
+    /// them or is refused, never a post that came after.
+    pins: HashMap<String, (u64, i64)>,
     /// The reply sent and not answered yet, and its conversation.
     sending: Option<(u64, String)>,
     seq: u64,
-    /// Why the last reply was not sent.
-    notice: Option<String>,
+    /// Why a conversation's last reply was not sent.
+    notice: Option<(String, String)>,
 }
 
 impl Helper {
@@ -1007,42 +1033,61 @@ impl Helper {
                 None => {
                     self.drafts.remove(&conv);
                 }
-                Some(why) => self.notice = Some(why.clone()),
+                // read again, the person sends to what this frame shows
+                Some(why) => {
+                    if let Body::Thread(ThreadView { conv: shown, to: Some((to, _)), .. }) = &f.body
+                        && *shown == conv
+                    {
+                        self.pins.insert(conv.clone(), (f.epoch, *to));
+                    }
+                    self.notice = Some((conv, why.clone()));
+                }
             }
         }
         let before = self.conv().map(|t| t.conv.clone());
         self.frame = Some(f);
         let now = self.conv().map(|t| t.conv.clone());
-        if before != now {
-            self.notice = None;
-        }
         now.is_some() && before != now && self.conv().is_some_and(|t| t.to.is_some())
     }
 
+    /// The draft of the conversation in sight; writing in it from empty
+    /// pins it to the frame and the post it answers.
     fn draft(&mut self) -> Option<&mut crate::tui::prompt::Prompt> {
-        let t = self.conv().filter(|t| t.to.is_some() && self.sending.is_none())?;
-        let conv = t.conv.clone();
-        Some(self.drafts.entry(conv).or_default())
+        let f = self.frame.as_ref().filter(|_| self.sending.is_none())?;
+        let Body::Thread(ThreadView { conv, to: Some((to, _)), .. }) = &f.body else { return None };
+        let d = self.drafts.entry(conv.clone()).or_default();
+        if d.is_empty() {
+            self.pins.insert(conv.clone(), (f.epoch, *to));
+        }
+        Some(d)
     }
 
-    /// Enter in the composer: the reply goes once; one too long, or a
-    /// second Enter before the answer, sends nothing.
-    fn send(&mut self, text: &str) -> Option<Click> {
-        let f = self.frame.as_ref()?;
-        let Body::Thread(t) = &f.body else { return None };
-        let (to, conv) = (t.to.as_ref()?.0, t.conv.clone());
+    /// Enter in conversation `conv`'s composer: the reply goes once, to
+    /// the post its draft was begun for. One too long, one from a view no
+    /// longer in sight, or a second Enter before the answer sends nothing;
+    /// the text stays.
+    fn send(&mut self, conv: &str, text: &str) -> Option<Click> {
         if self.sending.is_some() || text.trim().is_empty() {
             return None;
         }
-        self.drafts.entry(conv.clone()).or_default().set(text.to_owned());
+        self.drafts.entry(conv.to_owned()).or_default().set(text.to_owned());
+        let shown = self.frame.as_ref().and_then(|f| match &f.body {
+            Body::Thread(ThreadView { conv: c, to: Some((to, _)), .. }) if c == conv => Some((f.epoch, *to)),
+            _ => None,
+        });
+        let Some(shown) = shown else {
+            self.notice = Some((conv.to_owned(), CHANGED.into()));
+            return None;
+        };
         if text.len() > REPLY_BYTES {
-            self.notice = Some(too_long(text.len()));
+            self.notice = Some((conv.to_owned(), TOO_LONG.into()));
             return None;
         }
+        let (epoch, to) = self.pins.remove(conv).unwrap_or(shown);
         self.seq += 1;
         self.notice = None;
-        self.sending = Some((self.seq, conv));
-        Some(f.click(Action::Send { seq: self.seq, to, text: text.to_owned() }))
+        self.sending = Some((self.seq, conv.to_owned()));
+        Some(Click { epoch, action: Action::Send { seq: self.seq, to, text: text.to_owned() } })
     }
 
     /// A key Tern did not take in the composer: paste, a new line, Enter
@@ -1081,8 +1126,9 @@ impl Helper {
         match k.code {
             KeyCode::Char(c) if !ctrl && !alt => (self.draft().map(|d| d.insert(c)).is_some(), None),
             KeyCode::Enter if !empty => {
-                let text = self.conv().and_then(|t| self.drafts.get(&t.conv)).map(|d| d.text().to_owned()).unwrap_or_default();
-                let click = self.send(&text);
+                let conv = self.conv().map(|t| t.conv.clone()).unwrap_or_default();
+                let text = self.drafts.get(&conv).map(|d| d.text().to_owned()).unwrap_or_default();
+                let click = self.send(&conv, &text);
                 (true, click)
             }
             // Esc leaves a conversation only with nothing written
@@ -1211,10 +1257,14 @@ mod tests {
         assert_eq!(thread(&routes).buttons, ["Done"]);
         assert!(matches!(routes.route(&app, Click { epoch: older, action: Action::Button(0) }), Some(Msg::InboxDone(i)) if i == alice));
         assert!(routes.route(&app, Click { epoch: older, action: Action::Button(40) }).is_none());
+        // another row's post leaves the view, and its buttons, as they were
         post(&mut app, "bob", "question", "@robin Is the lexer ready?");
+        assert!(matches!(routes.route(&app, Click { epoch: older, action: Action::Button(0) }), Some(Msg::InboxDone(i)) if i == alice));
+        let n = app.entries[alice].post;
+        post(&mut app, "alice", "question", &format!("@robin re://{n} And the lexer?"));
         assert!(routes.route(&app, Click { epoch: older, action: Action::Button(0) }).is_none());
         let epoch = routes.epoch;
-        assert!(matches!(routes.route(&app, Click { epoch, action: Action::Button(0) }), Some(Msg::InboxDone(i)) if i == alice));
+        assert!(matches!(routes.route(&app, Click { epoch, action: Action::Button(0) }), Some(Msg::InboxDone(_))));
         assert!(thread(&routes).posts[0].body.contains("Is the parser ready?"));
         routes.pending = false;
         routes.update(&app);
@@ -1339,6 +1389,33 @@ mod tests {
     }
 
     #[test]
+    fn a_click_on_any_row_in_sight_does_not_scroll_the_list() {
+        let mut app = App::offline(&["alice"]);
+        app.hub.set_person("robin");
+        app.tern = true;
+        let questions: Vec<_> = (0..(WINDOW * 3)).map(|n| post(&mut app, "alice", "question", &format!("@robin Check {n}?"))).collect();
+        app.inbox_pick(questions[WINDOW + 4]);
+        let mut routes = Routes::default();
+        routes.update(&app);
+        let list = |routes: &Routes| match &routes.frame.as_ref().unwrap().body {
+            Body::List { first, picked, .. } => (*first, *picked),
+            Body::Thread(_) => panic!("the list shows"),
+        };
+        let (first, _) = list(&routes);
+        assert!(first > 0 && first + WINDOW < questions.len(), "a window in the middle");
+        for i in first..first + WINDOW {
+            let m = routes.route(&app, routes.frame.as_ref().unwrap().click(Action::Pick(i))).unwrap();
+            assert!(matches!(m, Msg::InboxPick(_)));
+            app.on_msg(m);
+            routes.update(&app);
+            assert!(matches!(routes.frame.as_ref().unwrap().body, Body::Thread(_)), "row {i} opens");
+            routes.route(&app, Click { epoch: 0, action: Action::Back });
+            routes.update(&app);
+            assert_eq!(list(&routes), (first, Some(i)), "row {i}");
+        }
+    }
+
+    #[test]
     fn a_row_opens_its_whole_conversation_and_a_post_elsewhere_sends_nothing() {
         let mut app = App::offline(&["alice", "bob"]);
         app.hub.set_person("robin");
@@ -1360,15 +1437,18 @@ mod tests {
         let epoch = routes.epoch;
         post(&mut app, "bob", "finding", "@robin The lexer is slow.");
         routes.update(&app);
-        assert_eq!(routes.epoch, epoch + 1, "the tab's count changed");
-        routes.pending = false;
-        app.inbox_changed();
-        routes.update(&app);
-        assert!(!routes.pending, "nothing in sight changed");
+        assert!(!routes.pending, "a post to another row changes nothing in sight");
+        assert_eq!(routes.epoch, epoch);
         post(&mut app, "alice", "answer", &format!("@robin re://{n} Or the old one."));
         routes.update(&app);
         assert!(routes.pending);
         assert_eq!(thread(&routes).posts.len(), 3);
+        // the list it goes back to counts bob's finding
+        routes.route(&app, Click { epoch: 0, action: Action::Back });
+        routes.update(&app);
+        let f = routes.frame.as_ref().unwrap();
+        assert_eq!((f.waits, f.infos), (app.inbox().waiting(), app.inbox().len() - app.inbox().waiting()));
+        assert!(matches!(f.body, Body::List { .. }));
     }
 
     #[test]
@@ -1410,6 +1490,31 @@ mod tests {
     }
 
     #[test]
+    fn a_conversation_of_escaped_text_pages_by_its_json_size() {
+        let mut app = App::offline(&["alice"]);
+        app.hub.set_person("robin");
+        app.tern = true;
+        // 30 KiB of `\` is 60 KiB as JSON: five fit the raw budget, not the wire
+        let slashes = "\\".repeat(30 * 1024);
+        let root = post(&mut app, "alice", "question", &format!("@robin {slashes}"));
+        let n = app.entries[root].post;
+        for _ in 0..5 {
+            post(&mut app, "alice", "answer", &format!("@robin re://{n} {slashes}"));
+        }
+        app.inbox_pick(root);
+        let mut routes = Routes::default();
+        open(&mut app, &mut routes);
+        let size = |routes: &Routes| serde_json::to_vec(routes.frame.as_ref().unwrap()).unwrap().len();
+        assert!(size(&routes) < MAX_FRAME, "{}", size(&routes));
+        assert!(thread(&routes).earlier > 0);
+        while thread(&routes).earlier > 0 {
+            routes.route(&app, Click { epoch: 0, action: Action::Older(true) });
+            routes.update(&app);
+            assert!(size(&routes) < MAX_FRAME);
+        }
+    }
+
+    #[test]
     fn a_reply_from_the_block_answers_its_post_and_a_changed_one_is_refused() {
         let mut app = App::offline(&["alice", "bob"]);
         app.hub.set_person("robin");
@@ -1420,19 +1525,36 @@ mod tests {
         app.inbox_pick(asked);
         let mut routes = Routes::default();
         open(&mut app, &mut routes);
-        assert!(routes.send(&mut app, n + 99, "yes").is_some_and(|why| why == CHANGED));
-        assert!(routes.send(&mut app, n, &"z".repeat(REPLY_BYTES + 1)).is_some_and(|why| why.contains("32 KB")));
-        assert_eq!(routes.send(&mut app, n, "Yes, ship it."), None);
+        let epoch = routes.epoch;
+        assert!(routes.send(&mut app, epoch, n + 99, "yes").is_some_and(|why| why == CHANGED));
+        // the same post, from a frame before this one
+        assert!(routes.send(&mut app, epoch - 1, n, "yes").is_some_and(|why| why == CHANGED));
+        assert!(routes.send(&mut app, epoch, n, &"z".repeat(REPLY_BYTES + 1)).is_some_and(|why| why.contains("32 KB")));
+        // the main composer's own reply target stays
+        let theirs = post(&mut app, "bob", "question", "@robin Lexer next?");
+        app.mailbox.to = Some(app.entries[theirs].post);
+        assert_eq!(routes.send(&mut app, epoch, n, "Yes, ship it."), None);
         let mut recent = Vec::new();
         app.hub.write(|s| s.recent(1, &mut recent)).unwrap();
         // as the popup's reply quotes it
         assert_eq!(recent[0].body, format!("@alice re #{n} (\"Ship it?\"): Yes, ship it."));
         assert_eq!(app.input.text(), "A draft in collab");
+        assert_eq!(app.mailbox.to, Some(app.entries[theirs].post));
         routes.ack(1, None);
         assert!(routes.pending && routes.frame.as_ref().unwrap().ack.as_ref().is_some_and(|a| a.seq == 1 && a.refused.is_none()));
+        // a reply the store did not save is refused, with why
+        routes.update(&app);
+        let epoch = routes.epoch;
+        app.hub.write(|s| s.exec("DROP TABLE messages")).unwrap();
+        let why = routes.send(&mut app, epoch, n, "Ship it again.").unwrap();
+        assert!(why.starts_with("The reply was not sent: ") && !why.contains("Ship it again"), "{why}");
     }
 
     fn thread_frame(conv: &str, to: Option<i64>, ack: Option<Ack>) -> Frame {
+        thread_at(1, conv, to, ack)
+    }
+
+    fn thread_at(epoch: u64, conv: &str, to: Option<i64>, ack: Option<Ack>) -> Frame {
         let view = ThreadView {
             conv: conv.into(),
             subject: "Ship it?".into(),
@@ -1442,7 +1564,7 @@ mod tests {
             posts: Vec::new(),
             buttons: Vec::new(),
         };
-        Frame { epoch: 1, waiting: true, waits: 1, infos: 0, body: Body::Thread(view), ack }
+        Frame { epoch, waiting: true, waits: 1, infos: 0, body: Body::Thread(view), ack }
     }
 
     #[test]
@@ -1456,23 +1578,68 @@ mod tests {
         block.frame(thread_frame("p1", Some(1), None));
         assert_eq!(block.draft().unwrap().text(), "Yes");
         // too long: refused here, kept
-        assert!(block.send(&"z".repeat(REPLY_BYTES + 1)).is_none());
-        assert!(block.notice.as_ref().is_some_and(|n| n.contains("32 KB")));
-        let Some(Click { action: Action::Send { seq, to: 1, text }, .. }) = block.send("Yes") else { panic!("the reply goes") };
+        assert!(block.send("p1", &"z".repeat(REPLY_BYTES + 1)).is_none());
+        assert!(block.notice.as_ref().is_some_and(|(c, n)| c == "p1" && n.contains("32 KB")));
+        let Some(Click { epoch: 1, action: Action::Send { seq, to: 1, text } }) = block.send("p1", "Yes") else { panic!("the reply goes") };
         assert_eq!(text, "Yes");
-        assert!(block.send("Yes").is_none(), "one reply in flight");
+        assert!(block.send("p1", "Yes").is_none(), "one reply in flight");
         assert!(block.draft().is_none(), "the composer waits for the answer");
         // refused: the text stays, with why
         block.frame(thread_frame("p1", Some(1), Some(Ack { seq, refused: Some(CHANGED.into()) })));
         assert_eq!(block.drafts["p1"].text(), "Yes");
-        assert_eq!(block.notice.as_deref(), Some(CHANGED));
+        assert_eq!(block.notice, Some(("p1".into(), CHANGED.into())));
         // sent: the draft goes
-        let Some(Click { action: Action::Send { seq, .. }, .. }) = block.send("Yes") else { panic!("sent again") };
+        let Some(Click { action: Action::Send { seq, .. }, .. }) = block.send("p1", "Yes") else { panic!("sent again") };
         block.frame(thread_frame("p1", Some(1), Some(Ack { seq, refused: None })));
         assert!(!block.drafts.contains_key("p1"));
         // a row that takes no reply has no composer
         block.frame(thread_frame("f3", None, None));
         assert!(block.draft().is_none());
+    }
+
+    #[test]
+    fn a_late_reply_keeps_the_post_and_view_it_was_written_for() {
+        let mut block = Helper::default();
+        block.frame(thread_at(1, "p1", Some(1), None));
+        assert!(block.edit(0, 0, "Yes", 3, 0));
+        // alice answered while the person wrote: the reply still names
+        // post 1 in frame 1, which the main process refuses
+        block.frame(thread_at(2, "p1", Some(5), None));
+        let Some(Click { epoch: 1, action: Action::Send { seq, to: 1, .. } }) = block.send("p1", "Yes") else { panic!("pinned to post 1") };
+        block.frame(thread_at(2, "p1", Some(5), Some(Ack { seq, refused: Some(CHANGED.into()) })));
+        assert_eq!(block.drafts["p1"].text(), "Yes");
+        // read again, it answers what is in sight
+        let Some(Click { epoch: 2, action: Action::Send { seq, to: 5, .. } }) = block.send("p1", "Yes") else { panic!("sent to post 5") };
+        block.frame(thread_at(2, "p1", Some(5), Some(Ack { seq, refused: None })));
+
+        // Tern delivers p1's send after p2 is drawn: nothing goes, p1 keeps it
+        block.frame(thread_at(3, "p2", Some(7), None));
+        assert!(block.send("p1", "Later").is_none());
+        assert_eq!(block.drafts["p1"].text(), "Later");
+        assert!(!block.drafts.contains_key("p2"));
+        let shown = |block: &Helper| block.frame.as_ref().unwrap().view(block).regions()[1].unwrap().to_json().to_string();
+        assert!(!shown(&block).contains(CHANGED), "p2 does not show p1's notice");
+        block.frame(thread_at(4, "p1", Some(5), None));
+        assert!(shown(&block).contains(CHANGED));
+
+        // the SDK sends a fixed id only to the view drawn last
+        let send = |conv: &str| {
+            let id = reply_id(conv);
+            format!("\x1b_tsp;e;{{\"ev\":\"send\",\"sf\":\"s1\",\"id\":\"{id}\",\"text\":\"Later\"}}\x1b\\").into_bytes()
+        };
+        let (p1, p2) = (thread_at(4, "p1", Some(5), None), thread_at(5, "p2", Some(7), None));
+        let fake = super::super::tests::Fake(Default::default(), vec![send("p1"), send("p2")]);
+        let mut s = Session::with_terminal(fake, options().record(None)).unwrap().unwrap();
+        let sf = s.open(SurfaceOptions::inline()).unwrap();
+        s.render(sf, p1.view(&block)).unwrap();
+        s.render(sf, p2.view(&block)).unwrap();
+        let mut got = Vec::new();
+        for _ in 0..4 {
+            if let Ok(Some(Input::Msg(Ui::Send(conv, _), _))) = s.next(Some(Duration::from_millis(20))) {
+                got.push(conv);
+            }
+        }
+        assert_eq!(got, ["p2"]);
     }
 
     #[test]
