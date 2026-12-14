@@ -117,11 +117,17 @@ impl App {
             // as in tern: ↑↓ walk what was sent, Alt+↑ takes back a queued
             // post; Shift+↑↓ and PgUp/PgDn pick an entry
             Ev::Key(k) => {
-                if self.sign_in.is_some() || self.terminal_question().is_some() || (!self.edit_queued(&k) && !self.recall(&k)) {
+                if self.other_endpoints.is_some() || self.sign_in.is_some() || self.terminal_question().is_some() || (!self.edit_queued(&k) && !self.recall(&k))
+                {
                     self.key(k)
                 }
             }
             Ev::Click(column, row) => self.click(Position { x: column, y: row }),
+            Ev::Scroll(by) if self.other_endpoints.is_some() => {
+                for _ in 0..by.unsigned_abs() {
+                    self.key(KeyEvent::from(if by < 0 { KeyCode::Up } else { KeyCode::Down }));
+                }
+            }
             // the Work Tape over the screen takes the wheel, a lane a step
             Ev::Scroll(by) if self.tape => self.scroll_tape(by),
             Ev::Scroll(by) if self.terminal_question().is_some() => self.scroll_question(by * 3),
@@ -165,6 +171,11 @@ impl App {
                     lift => self.lift.set(lift.saturating_add_signed(-by * 3)),
                 },
             },
+            Ev::Paste(s) if self.other_endpoints.is_some() => {
+                if let Some(window) = &mut self.other_endpoints {
+                    window.paste(&s);
+                }
+            }
             Ev::Paste(s) if self.sign_in.is_some() => {
                 if let Some(group) = &mut self.sign_in {
                     group.window.paste(s);

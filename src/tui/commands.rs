@@ -66,9 +66,15 @@ impl App {
             }
             "/login" if rest == "antigravity" => self.info(setup::antigravity_login_help()),
             "/login" if rest == "claude" => self.info("Claude Code: run `claude` in a terminal and sign in there.".into()),
+            "/login" if rest == "others" => match crate::platform::paths::collab_home() {
+                Ok(home) => {
+                    self.other_endpoints = Some(other_endpoints::Window::new(home, self.tern && std::env::var_os("TERN_TSP_RECORD").is_some()));
+                }
+                Err(error) => self.error(error.to_string()),
+            },
             "/login" => match harness::sign_in::Provider::named(rest) {
                 Some(provider) => self.open_sign_in(provider),
-                None => self.info("Sign-in help: /login antigravity, /login claude, or /login openai.".into()),
+                None => self.info("Sign-in help: /login antigravity, /login claude, /login openai, or /login others.".into()),
             },
             "/logout" => self.logout(rest),
             "/uses" => self.uses(),
@@ -625,6 +631,7 @@ impl App {
                 self.info(server::stopped(&who));
             }
             self.sign_in = None;
+            self.other_endpoints = None;
             self.logout_stop.store(true, Ordering::Relaxed);
             self.picker.stop_external_models();
             self.stop_antigravity_quota();

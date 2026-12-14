@@ -22,4 +22,4 @@ pub mod endpoint;
 pub mod member;
 
 #[cfg(test)]
-mod fake;
+pub(crate) mod fake;

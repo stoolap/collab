@@ -179,6 +179,7 @@ impl App {
     pub(super) fn begin_close_with(&mut self, mut server: server::Server, at_database: impl FnOnce() + Send + 'static) -> io::Result<Closing> {
         // what members hold stays theirs, to go on with when collab starts again
         self.sign_in = None;
+        self.other_endpoints = None;
         self.stop_branch_preview(false);
         self.hub.stop();
         self.logout_stop.store(true, Ordering::Relaxed);
@@ -473,6 +474,7 @@ impl App {
                 self.stop_branch_preview(false);
             }
             self.poll_sign_in();
+            self.poll_endpoints();
             self.tick_api_waits();
             self.publish();
             if tern {
@@ -529,7 +531,8 @@ impl App {
             // and a check's bar
             // the welcome's logo blooms in frames of 34ms
             let bloom = self.blooming().is_some();
-            let ticks = self.sign_in.is_some() || self.agents.iter().any(|a| a.since.is_some()) || !self.hub.checks().is_empty() || bloom;
+            let ticks =
+                self.sign_in.is_some() || self.checking_endpoint() || self.agents.iter().any(|a| a.since.is_some()) || !self.hub.checks().is_empty() || bloom;
             let tick = drawn_at + Duration::from_millis(if bloom { 34 } else { 100 });
             let ev = if ticks {
                 // the spinner's comet steps a dot each 100ms

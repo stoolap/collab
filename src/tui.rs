@@ -60,6 +60,7 @@ mod matches;
 mod members;
 mod model_picker;
 pub mod nocommit;
+mod other_endpoints;
 mod panels;
 mod preview;
 mod program_resume;
@@ -626,6 +627,7 @@ struct App {
     /// Writes each card shown and its answer to the asks table.
     ask_log: asks::Log,
     sign_in: Option<signin::Group>,
+    other_endpoints: Option<other_endpoints::Window>,
     /// Per member, in its current turn: whether it posted, and its last text.
     turns: Vec<(bool, Option<usize>)>,
     /// Per member, its last tool call while nothing else came from it.
@@ -1224,6 +1226,7 @@ pub fn try_screen(scene: &str) -> io::Result<()> {
     let _ = crossterm::execute!(io::stdout(), crossterm::event::EnableBracketedPaste, crossterm::event::EnableMouseCapture);
     let mut result = read_keys(tx);
     while result.is_ok() && !app.quit {
+        app.poll_endpoints();
         if let Err(e) = term.draw(|f| app.draw(f)) {
             result = Err(e);
             break;

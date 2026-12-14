@@ -1,0 +1,117 @@
+use super::*;
+use crate::harness::others::fake::{json_reply, serve};
+
+fn act(w: &mut Window, action: Action) {
+    assert!(!w.act(action));
+}
+
+fn finish(w: &mut Window) {
+    let until = Instant::now() + Duration::from_secs(5);
+    while w.busy() {
+        w.poll();
+        assert!(Instant::now() < until, "the endpoint check did not finish");
+        thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn adds_refreshes_sets_a_window_and_removes_an_endpoint() {
+    let home = tempfile::tempdir().unwrap();
+    let (url, received, server) =
+        serve(vec![json_reply(200, r#"{"data":[{"id":"model","context_length":40000},{"id":"other"}]}"#), json_reply(200, r#"{"data":[{"id":"other"}]}"#)]);
+    let mut w = Window::new(home.path().to_owned(), false);
+    act(&mut w, Action::Add);
+    w.paste(&url);
+    assert!(w.row(1).unwrap().text.ends_with("local"));
+    act(&mut w, Action::Pick(2));
+    let secret = "fake-key-endpoint-ui";
+    w.paste(secret);
+    let surface = w.tern().to_json().to_string();
+    assert!(surface.contains(MASK) && !surface.contains(secret), "{surface}");
+    act(&mut w, Action::Save);
+    finish(&mut w);
+    assert_eq!(w.message(), Some("Endpoint saved."));
+
+    act(&mut w, Action::Pick(0));
+    assert!(w.row(2).unwrap().text.contains("40000 (from the endpoint)"));
+    act(&mut w, Action::Pick(0));
+    assert!(matches!(w.page, Page::Endpoint(_)));
+    act(&mut w, Action::Pick(1));
+    assert!(w.prompt().unwrap().contains("Leave empty to use 32k."));
+    w.paste("64000");
+    act(&mut w, Action::Save);
+    finish(&mut w);
+    act(&mut w, Action::Pick(0));
+    act(&mut w, Action::Refresh);
+    finish(&mut w);
+    act(&mut w, Action::Pick(0));
+    assert_eq!(w.row(2).unwrap().text, "other · Context window: 64000");
+    server.join().unwrap();
+    let lines: Vec<_> = received.try_iter().map(|request| request.line).collect();
+    assert_eq!(lines, ["GET /v1/models HTTP/1.1"; 2]);
+    act(&mut w, Action::Remove);
+    assert!(w.prompt().unwrap().contains("Remove local?"));
+    act(&mut w, Action::Save);
+    finish(&mut w);
+    assert_eq!(w.message(), Some("No saved endpoints."));
+}
+
+#[test]
+fn a_broken_file_is_shown_without_hiding_or_removing_another_saved_endpoint() {
+    let home = tempfile::tempdir().unwrap();
+    let (url, _received, server) = serve(vec![json_reply(200, r#"{"data":[{"id":"one"}]}"#)]);
+    endpoint::add(home.path(), "sound", &url, "fake-key".into(), &AtomicBool::new(false)).unwrap();
+    server.join().unwrap();
+    std::fs::write(home.path().join("others/broken.json"), "not an endpoint").unwrap();
+    let mut w = Window::new(home.path().to_owned(), false);
+    assert_eq!(w.row(0).unwrap().text, "broken");
+    assert_eq!(w.row(1).unwrap().text, "sound");
+    act(&mut w, Action::Pick(0));
+    assert!(w.message().unwrap().contains("broken"));
+    act(&mut w, Action::Remove);
+    act(&mut w, Action::Save);
+    finish(&mut w);
+    assert_eq!(w.row(0).unwrap().text, "sound");
+}
+
+#[test]
+fn rejects_plain_remote_http_and_invalid_or_taken_names_in_the_form() {
+    let home = tempfile::tempdir().unwrap();
+    let (url, _received, server) = serve(vec![json_reply(200, r#"{"data":[{"id":"one"}]}"#)]);
+    endpoint::add(home.path(), "taken", &url, "fake-key".into(), &AtomicBool::new(false)).unwrap();
+    server.join().unwrap();
+    let mut w = Window::new(home.path().to_owned(), false);
+    act(&mut w, Action::Add);
+    w.paste("http://192.168.1.2:11434/v1");
+    act(&mut w, Action::Save);
+    assert!(w.message().unwrap().contains("localhost"));
+    assert!(matches!(w.page, Page::Add { .. }));
+    w.paste(&url);
+    act(&mut w, Action::Pick(1));
+    w.paste("../bad");
+    act(&mut w, Action::Save);
+    assert_eq!(w.message(), endpoint::valid_name("../bad").err());
+    w.paste("taken");
+    act(&mut w, Action::Save);
+    finish(&mut w);
+    assert!(w.message().unwrap().contains("Use a different name"));
+    assert!(matches!(w.page, Page::Add { .. }));
+}
+
+#[test]
+fn blocks_recorded_keys_and_cancels_an_open_window_on_stop() {
+    let home = tempfile::tempdir().unwrap();
+    let mut w = Window::new(home.path().to_owned(), true);
+    act(&mut w, Action::Add);
+    assert_eq!(w.message(), Some(RECORDING));
+    assert!(matches!(w.page, Page::List));
+    let (send, result) = mpsc::channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    w.job = Some(Job { stop: stop.clone(), result });
+    let mut app = App::offline(&["alice"]);
+    app.other_endpoints = Some(w);
+    app.stop_named(&["all".into()]);
+    assert!(stop.load(Ordering::Acquire));
+    assert!(send.send(Ok(Vec::new())).is_err());
+    assert!(app.other_endpoints.is_none());
+}

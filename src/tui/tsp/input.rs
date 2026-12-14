@@ -39,7 +39,7 @@ impl App {
     /// The leading address, its member (none for @all), and the length to clear.
     pub(super) fn draft_address(&self) -> Option<(&str, Option<&Agent>, usize)> {
         let tail = self.input.text().strip_prefix('@')?;
-        if !self.tern || self.panel.is_some() || self.searching.is_some() || self.sign_in.is_some() || self.tape || self.close_screen.confirming {
+        if !self.tern || self.panel.is_some() || self.searching.is_some() || self.secret_window() || self.tape || self.close_screen.confirming {
             return None;
         }
         let n = tail.bytes().take_while(|&b| crate::runtime::hub::is_name_byte(b)).count();
@@ -89,7 +89,7 @@ impl App {
             }
             return fx;
         }
-        if self.sign_in.is_some() && matches!(&m, Msg::Edit(..) | Msg::WhyEdit(..) | Msg::Send(_) | Msg::Focus | Msg::Submit) {
+        if self.secret_window() && matches!(&m, Msg::Edit(..) | Msg::WhyEdit(..) | Msg::Send(_) | Msg::Focus | Msg::Submit) {
             if let Msg::Send(text) = &m
                 && (text == "/stop" || text.starts_with("/stop "))
             {
@@ -115,6 +115,12 @@ impl App {
             Msg::SignInAction(action) => {
                 if let Some(group) = &mut self.sign_in {
                     fx.copy = group.window.act(action).map(osc52);
+                }
+            }
+            Msg::EndpointAction(action) => {
+                if self.other_endpoints.as_mut().is_some_and(|window| window.act(action)) {
+                    self.other_endpoints = None;
+                    focus_editor = true;
                 }
             }
             Msg::Inbox => {
@@ -513,10 +519,11 @@ impl App {
         let (mut drawn_at, mut deadline, mut skip) = (Instant::now(), None, false);
         self.prepare_report(true);
         while !self.quit {
-            let was_signing_in = self.sign_in.is_some();
+            let was_signing_in = self.secret_window();
             self.poll_sign_in();
+            self.poll_endpoints();
             self.tick_api_waits();
-            if was_signing_in && self.sign_in.is_none() {
+            if was_signing_in && !self.secret_window() {
                 caret = Some(self.editor_focus());
             }
             self.publish();
@@ -595,7 +602,7 @@ impl App {
                 scanned = 0;
             }
             if !skip {
-                let mut timeout = if self.sign_in.is_some() { Some(Duration::from_millis(100)) } else { wait };
+                let mut timeout = if self.sign_in.is_some() || self.checking_endpoint() { Some(Duration::from_millis(100)) } else { wait };
                 if visible && let Some(redraw) = crate::tui::wait_redraw(&self.agents, Instant::now(), drawn_at) {
                     timeout = Some(timeout.map_or(redraw, |t| t.min(redraw)));
                 }
@@ -607,7 +614,7 @@ impl App {
             }
             let input = s.next(deadline.map(|d| d.saturating_duration_since(Instant::now())));
             // only a wake before the deadline, with events that change nothing drawn, skips the frame
-            let mut drawn = !matches!(input, Ok(None)) || self.sign_in.is_some() || deadline.is_some_and(|d| Instant::now() >= d);
+            let mut drawn = !matches!(input, Ok(None)) || self.sign_in.is_some() || self.checking_endpoint() || deadline.is_some_and(|d| Instant::now() >= d);
             // a button of the person's, counted; typing and sending are not
             if let Ok(Some(Input::Msg(m, _))) = &input
                 && let Some(name) = button(m)
@@ -631,12 +638,12 @@ impl App {
                 // Cmd+A selects the composer's text: tern leaves selecting
                 // to the app, as stoolap-tern does it; not the
                 // reply's or a vote's why, which show only part of the text
-                Ok(Some(Input::Key(k))) if self.sign_in.is_some() => {
+                Ok(Some(Input::Key(k))) if self.secret_window() => {
                     if k.name == "paste" {
                         self.handle(Ev::Paste(k.text.unwrap_or_default()));
                     } else if let Some(k) = key_event(&k) {
                         self.key(k);
-                        if self.sign_in.is_none() {
+                        if !self.secret_window() {
                             caret = Some(self.editor_focus());
                         }
                     }

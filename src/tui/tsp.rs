@@ -231,6 +231,7 @@ pub(super) enum Msg {
     Trust(super::trust::Action),
     SignIn(crate::harness::sign_in::Provider),
     SignInAction(super::signin::Action),
+    EndpointAction(super::other_endpoints::Action),
     /// tern submits text into the composer.
     Send(String),
     /// Native editing: UTF-16 `[from, to)` becomes the text, the caret goes

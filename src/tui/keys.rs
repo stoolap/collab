@@ -18,6 +18,12 @@ use super::*;
 
 impl App {
     pub(super) fn key(&mut self, k: KeyEvent) {
+        if let Some(window) = &mut self.other_endpoints {
+            if window.key(k) {
+                self.other_endpoints = None;
+            }
+            return;
+        }
         if let Some(group) = &mut self.sign_in {
             if let Some(action) = group.window.key(k)
                 && let Some(copy) = self.on_msg(tsp::Msg::SignInAction(action)).copy

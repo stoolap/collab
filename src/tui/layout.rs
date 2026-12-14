@@ -49,6 +49,10 @@ impl App {
             self.layout.hits.borrow_mut().retain(|(_, msg)| matches!(msg, tsp::Msg::StopAll));
             group.window.terminal(&self.sign_in_waiting(), f, |area, act| self.hit(area, tsp::Msg::SignInAction(act)));
         }
+        if let Some(window) = &self.other_endpoints {
+            self.layout.hits.borrow_mut().retain(|(_, msg)| matches!(msg, tsp::Msg::StopAll));
+            window.terminal(f, |area, act| self.hit(area, tsp::Msg::EndpointAction(act)));
+        }
     }
 
     fn draw_main(&self, f: &mut Frame) {
