@@ -9,6 +9,29 @@ fn the_brief_names_the_edit_and_plan_tools() {
     assert!(b.contains("end your turn: collab sends you"));
 }
 
+/// The first request of a new member, as collab sends it: its bytes stay
+/// those kept in `first_request.json`. A change to code another harness
+/// shares with OpenAI may not change them. `COLLAB_GOLDEN=write` writes
+/// the file again, for a change meant to change the request.
+#[test]
+fn a_new_member_s_first_request_is_the_kept_one() {
+    use super::super::turn::tests::{answer, server_on};
+    const KEPT: &str = "src/harness/openai/member/first_request.json";
+    let db = stoolap::Database::open_in_memory().unwrap();
+    crate::store::init_schema(&db).unwrap();
+    let (url, got) = server_on(vec![Some(answer("done"))], true);
+    let (mut n, events, _dir, go) = member_at(&url, Some("openai/gpt-test"), db);
+    drop(go);
+    n.send("hi", &NO_MODEL).unwrap();
+    assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
+    let body = got.lock().unwrap()[0]["_raw"].as_str().unwrap().to_owned();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(KEPT);
+    if std::env::var_os("COLLAB_GOLDEN").is_some_and(|v| v == "write") {
+        std::fs::write(&path, &body).unwrap();
+    }
+    assert_eq!(body, std::fs::read_to_string(&path).unwrap(), "the first request changed");
+}
+
 #[test]
 fn the_user_s_own_instructions_reach_an_openai_member() {
     let with = with_users("brief", "place", Some("No Co-Author lines.\n"));
