@@ -237,6 +237,7 @@ impl App {
     /// `/stop $`: the person's running `$` commands end, with what they
     /// started.
     pub(super) fn stop_shells(&mut self) {
+        self.surface.inbox_stop.fetch_add(1, Ordering::Release);
         if self.shells.is_empty() {
             return self.info("no command of yours runs".into());
         }

@@ -565,7 +565,7 @@ impl App {
                 acts.push(("Approve", Msg::Review(id, "ok".into())));
                 acts.push(("Send back", Msg::Review(id, "back".into())));
             }
-            Category::Question if !self.entries[r.i].text.starts_with("[ask] ") => acts.push(("Reply", Msg::InboxAct(r.i))),
+            Category::Question if r.cause.is_some_and(|p| !self.entries[p].text.starts_with("[ask] ")) => acts.push(("Reply", Msg::InboxAct(r.i))),
             Category::Poll => acts.push(("Vote", Msg::InboxAct(r.i))),
             Category::Failed => acts.push(("Retry", Msg::Retry(r.i))),
             _ => {}
@@ -705,7 +705,10 @@ impl App {
                 self.bring(id);
                 self.poll_at = (id, 0);
             }
-            Some((true, Category::Question)) if self.entries[i].text.starts_with("[ask] ") => {
+            Some((true, Category::Question)) if let Some(p) = cause.filter(|&p| self.entries[p].text.starts_with("[ask] ")) => {
+                if self.tern {
+                    self.show_question(self.entries[p].post);
+                }
                 self.unread.retain(|u| !thread.contains(u));
                 self.inbox_changed();
             }

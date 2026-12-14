@@ -111,12 +111,13 @@ fn a_tern_question_shares_answers_across_pages_and_sends_once() {
 fn tern_choice_events_pick_and_clear_radio_and_checkbox_rows() {
     let mut app = super::super::preview::staged("question").unwrap();
     app.tern = true;
-    let change = |page: usize, value: Value| serde_json::json!({"ev": "change", "sf": "s1", "id": format!("dock.question.body.options{page}"), "item": "answer", "value": value});
+    let id = app.questions[0].id;
+    let change = |page: usize, value: Value| serde_json::json!({"ev": "change", "sf": "s1", "id": format!("dock.question.body.options-{id}-{page}"), "item": "answer", "value": value});
     let click = |id: &str| serde_json::json!({"ev": "action", "sf": "s1", "id": id, "act": "click"});
     let picks = [
         (change(0, serde_json::json!("0")), Some(r#""0""#)),
-        (click("dock.question.body.custom-actions.clear"), None),
-        (click("dock.question.foot.next"), None),
+        (click(&format!("dock.question.body.custom-actions-{id}.clear")), None),
+        (click(&format!("dock.question.foot-{id}.next")), None),
         (change(1, serde_json::json!(["0"])), Some(r#"["0"]"#)),
         (change(1, serde_json::json!(["0", "1"])), Some(r#"["0","1"]"#)),
         (change(1, serde_json::json!(["1"])), Some(r#"["1"]"#)),
@@ -7109,7 +7110,7 @@ fn the_stream_is_drawn_as_messages_and_tool_cards() {
 
 /// A terminal that says hello as tern does, with plenty of credits, and
 /// counts what is written.
-struct Fake(std::rc::Rc<std::cell::Cell<usize>>, Vec<Vec<u8>>);
+pub(super) struct Fake(pub(super) std::rc::Rc<std::cell::Cell<usize>>, pub(super) Vec<Vec<u8>>);
 
 impl tern_sdk::term::Terminal for Fake {
     fn write(&mut self, bytes: &[u8]) -> io::Result<()> {

@@ -72,6 +72,18 @@ impl State {
 }
 
 impl App {
+    pub(super) fn active_question(&self) -> Option<&PendingQuestion> {
+        self.questions.iter().find(|c| c.id == self.question_drafts.active).or_else(|| self.questions.first())
+    }
+
+    pub(super) fn show_question(&mut self, id: i64) {
+        if self.questions.iter().any(|card| card.id == id) {
+            self.question_drafts.active = id;
+            self.question_drafts.reset_cursor();
+            self.panel = None;
+        }
+    }
+
     pub(super) fn terminal_question(&self) -> Option<&PendingQuestion> {
         if self.questions.is_empty()
             || self.tern
@@ -85,7 +97,7 @@ impl App {
         {
             return None;
         }
-        self.questions.iter().find(|c| c.id == self.question_drafts.active).or_else(|| self.questions.first())
+        self.active_question()
     }
 
     pub(super) fn question_action(&mut self, id: i64, page: usize, action: Action) {

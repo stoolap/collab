@@ -22,7 +22,7 @@ pub(in crate::tui) const OTHER: &str = "dock.question.body.other";
 
 impl App {
     pub(in crate::tui) fn tern_question_editing(&self) -> bool {
-        self.question_drafts.edit.is_some()
+        self.question_drafts.edit.as_ref().is_some_and(|(id, _, _)| self.active_question().is_some_and(|card| card.id == *id))
             && self.asks.is_empty()
             && self.panel.is_none()
             && self.sign_in.is_none()
@@ -31,7 +31,7 @@ impl App {
     }
 
     pub(in crate::tui) fn question_card(&self) -> Option<Node<Msg>> {
-        let card = self.questions.first()?;
+        let card = self.active_question()?;
         let id = card.id;
         let state = &self.question_drafts;
         let draft = state.drafts.get(&id);
@@ -59,7 +59,7 @@ impl App {
             }
             return Some(
                 card.child(body.child(ui::text(question.question.as_str()).key("prompt")).child(editor))
-                    .child(buttons_row("foot").child(ui::button("Cancel edit").key("cancel").on_click(msg(Action::BackOther))).child(primary(
+                    .child(buttons_row(&format!("foot-{id}")).child(ui::button("Cancel edit").key("cancel").on_click(msg(Action::BackOther))).child(primary(
                         "save",
                         "Save answer",
                         msg(Action::SaveOther),
@@ -76,7 +76,7 @@ impl App {
             .iter()
             .enumerate()
             .fold(item, |item, (n, option)| item.choice(ui::QuestionChoice::new(n.to_string(), option.label.as_str()).detail(option.description.as_str())));
-        let mut rows = choice_rows(format!("options{page}")).question(item).on_change(move |event| {
+        let mut rows = choice_rows(format!("options-{id}-{page}")).question(item).on_change(move |event| {
             let index = |value: &serde_json::Value| value.as_str().and_then(|s| s.parse().ok());
             let action = event
                 .value
@@ -94,7 +94,7 @@ impl App {
             };
             rows = rows.answers([("answer".into(), picks)]);
         }
-        let mut tools = buttons_row("custom-actions").child(ui::button("Other").key("edit").on_click(msg(Action::EditOther)));
+        let mut tools = buttons_row(&format!("custom-actions-{id}")).child(ui::button("Other").key("edit").on_click(msg(Action::EditOther)));
         // Tern does not emit a change when the selected radio is clicked again.
         if let Some(&n) = answer.filter(|_| !multi).and_then(|a| a.selected.first()) {
             tools = tools.child(ui::button("Clear choice").key("clear").variant(ui::ButtonVariant::Quiet).on_click(msg(Action::Toggle(n))));
@@ -106,7 +106,7 @@ impl App {
         if let Some(error) = draft.and_then(|d| d.error.as_deref()) {
             body = body.child(ui::text(error).key("error").role("collab.question.error"));
         }
-        let mut foot = buttons_row("foot").child(ui::button("Dismiss").key("dismiss").on_click(msg(Action::Close)));
+        let mut foot = buttons_row(&format!("foot-{id}")).child(ui::button("Dismiss").key("dismiss").on_click(msg(Action::Close)));
         if page > 0 {
             foot = foot.child(ui::button("Back").key("back").on_click(msg(Action::Go(page - 1))));
         }

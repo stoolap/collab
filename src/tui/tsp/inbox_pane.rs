@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc::{SyncSender, TryRecvError, TrySendError},
 };
 
@@ -17,8 +17,10 @@ use crate::runtime::ipc::{self, Stream};
 use crate::runtime::{inbox as wire, server::Server};
 
 const WINDOW: usize = 16;
+const INCOMING: usize = 16;
 const MAX_FRAME: usize = 256 * 1024;
 const COMMAND: &str = "inbox-pane";
+pub(super) const MIN_COLUMNS: u32 = 160;
 pub(in crate::tui) const REOPEN: &str = "inbox.reopen";
 
 pub(super) fn take_reopen(path: &Path) -> bool {
@@ -30,9 +32,11 @@ pub(super) fn take_reopen(path: &Path) -> bool {
 pub fn child(path: &Path) -> io::Result<()> {
     let id = parent_id().ok_or_else(|| io::Error::other("Not in a Tern block."))?;
     let interrupt = crate::mcp::stdio::Interrupt::catch();
-    let result = child_loop(path, interrupt.flag());
+    let stop = interrupt.flag();
+    let result = child_loop(path, stop);
     // A successful exit can still leave an exited block in Tern's list.
-    let _ = control(["close", &id.to_string()], &|| false);
+    stop.store(false, Ordering::Release);
+    let _ = control(["close", &id.to_string()], &|| stop.load(Ordering::Acquire));
     result
 }
 
@@ -98,6 +102,22 @@ fn control<'a>(args: impl IntoIterator<Item = &'a str>, cancelled: &dyn Fn() -> 
     done.success().then_some(bytes)
 }
 
+#[derive(Clone)]
+struct CommandCut {
+    counter: Arc<AtomicU64>,
+    before: u64,
+}
+
+impl CommandCut {
+    fn start(counter: &Arc<AtomicU64>) -> Self {
+        Self { counter: counter.clone(), before: counter.load(Ordering::Acquire) }
+    }
+
+    fn cancelled(&self) -> bool {
+        self.counter.load(Ordering::Acquire) != self.before
+    }
+}
+
 #[derive(Deserialize)]
 struct Split {
     block: u64,
@@ -120,21 +140,44 @@ impl Launch {
     fn close(&self, id: u64, cancelled: &dyn Fn() -> bool) {
         let id = id.to_string();
         let Some(json) = control(["process", &id, "--json"], cancelled) else { return };
-        let Ok(proc) = serde_json::from_slice::<serde_json::Value>(&json) else { return };
+        if self.owns(&json) {
+            let _ = control(["close", &id], cancelled);
+        }
+    }
+
+    fn owns(&self, json: &[u8]) -> bool {
         // Another program can now be in this pane. Only our exact command
         // with its unique permit identifies the process we started.
-        let Some(argv) = proc.pointer("/foreground/argv").and_then(serde_json::Value::as_array) else { return };
-        if argv.iter().map(serde_json::Value::as_str).eq([self.executable.to_str(), Some(COMMAND), self.permit.to_str()]) {
-            let _ = control(["close", &id], cancelled);
+        let Ok(proc) = serde_json::from_slice::<serde_json::Value>(json) else { return false };
+        let Some(argv) = proc.pointer("/foreground/argv").and_then(serde_json::Value::as_array) else { return false };
+        argv.iter().map(serde_json::Value::as_str).eq([self.executable.to_str(), Some(COMMAND), self.permit.to_str()])
+    }
+}
+
+/// Own the split even before the invitation succeeds. A dropped response,
+/// refusal or shutdown all tidy up the same verified block off the UI loop.
+struct Block {
+    launch: Option<Launch>,
+    id: u64,
+    stop: Arc<AtomicU64>,
+}
+
+impl Drop for Block {
+    fn drop(&mut self) {
+        if let Some(launch) = self.launch.take() {
+            let id = self.id;
+            let stop = CommandCut::start(&self.stop);
+            thread::spawn(move || launch.close(id, &|| stop.cancelled()));
         }
     }
 }
 
 struct Opening {
     invite: wire::Invitation,
-    result: Receiver<Result<(Launch, u64), &'static str>>,
+    result: Receiver<Result<Block, &'static str>>,
     cancel: Arc<AtomicBool>,
-    split: Option<(Launch, u64)>,
+    stop: CommandCut,
+    split: Option<Block>,
 }
 
 impl Drop for Opening {
@@ -144,9 +187,8 @@ impl Drop for Opening {
 }
 
 struct Open {
-    launch: Launch,
-    pane: u64,
     link: Link<Frame, Click>,
+    _block: Block,
     routes: Routes,
 }
 
@@ -168,7 +210,11 @@ impl Pane {
         self.opening.is_some()
     }
 
-    pub(super) fn launch(&mut self, app: &mut App, server: Option<&Server>, wake: Option<tern_sdk::Waker>) {
+    pub(super) fn launch(&mut self, app: &mut App, server: Option<&Server>, wake: Option<tern_sdk::Waker>, columns: u32) {
+        if columns < MIN_COLUMNS {
+            self.fallback(app, "this block needs at least 160 columns");
+            return;
+        }
         let start = || {
             let parent = parent_id().ok_or("Tern did not identify this block")?;
             let executable = crate::platform::paths::exe().map_err(|_| "the collab executable is unavailable")?;
@@ -177,14 +223,19 @@ impl Pane {
             let (done, result) = mpsc::sync_channel(1);
             let cancel = Arc::new(AtomicBool::new(false));
             let stopped = cancel.clone();
+            let stop = CommandCut::start(&app.surface.inbox_stop);
+            let running = stop.clone();
             thread::spawn(move || {
-                let res = launch.open(&|| stopped.load(Ordering::Acquire)).map(|id| (launch, id)).ok_or("Tern could not split this block");
+                let res = launch
+                    .open(&|| stopped.load(Ordering::Acquire) || running.cancelled())
+                    .map(|id| Block { launch: Some(launch), id, stop: running.counter })
+                    .ok_or("Tern could not split this block");
                 let _ = done.try_send(res);
                 if let Some(w) = wake {
                     w.wake();
                 }
             });
-            Ok(Opening { invite, result, cancel, split: None })
+            Ok(Opening { invite, result, cancel, stop, split: None })
         };
         match start() {
             Ok(opening) => self.opening = Some(opening),
@@ -202,33 +253,31 @@ impl Pane {
 
     pub(super) fn close(&mut self, app: &mut App, hide: bool) {
         self.opening = None;
-        if let Some(open) = self.open.take() {
-            let Open { link, launch, pane, .. } = open;
-            // Closing the socket makes a live helper close its own pane.
-            // Check the identity before tidying up an unresponsive helper.
-            drop(link);
-            thread::spawn(move || launch.close(pane, &|| false));
-        }
+        self.open = None;
         if hide {
             app.hide_side(true);
         }
     }
 
-    pub(super) fn focus_main(&self) {
+    pub(super) fn focus_main(&self, app: &App) {
         if let Some(parent) = parent_id() {
+            let stop = CommandCut::start(&app.surface.inbox_stop);
             thread::spawn(move || {
-                let _ = control(["focus", &parent.to_string()], &|| false);
+                let _ = control(["focus", &parent.to_string()], &|| stop.cancelled());
             });
         }
     }
 
     /// Run on the Tern loop after the group's events. There is no socket
     /// read, command wait or transcript walk on an unchanged frame.
-    pub(super) fn poll(&mut self, app: &mut App, wake: Option<tern_sdk::Waker>) -> (bool, bool) {
+    pub(super) fn poll(&mut self, app: &mut App, wake: Option<tern_sdk::Waker>) -> (bool, Effect) {
         let mut changed = false;
-        let mut focus = false;
+        let mut effect = Effect::default();
         if let Some(opening) = &mut self.opening {
             let connected = (|| {
+                if opening.stop.cancelled() {
+                    return Err("opening the block was stopped".to_owned());
+                }
                 if opening.split.is_none() {
                     match opening.result.try_recv() {
                         Ok(res) => opening.split = Some(res?),
@@ -237,9 +286,9 @@ impl Pane {
                     }
                 }
                 let Some(socket) = opening.invite.try_accept().map_err(|err| err.to_string())? else { return Ok(None) };
-                let Some((launch, pane)) = opening.split.take() else { return Err("Tern did not return a block".into()) };
                 let link = Link::start(socket, wake).map_err(|_| "could not connect the local block".to_owned())?;
-                Ok(Some(Open { launch, pane, link, routes: Routes::default() }))
+                let Some(block) = opening.split.take() else { return Err("Tern did not return a block".into()) };
+                Ok(Some(Open { link, _block: block, routes: Routes::default() }))
             })();
             match connected {
                 Ok(Some(open)) => {
@@ -260,7 +309,8 @@ impl Pane {
                 }
             }
         }
-        while let Some(open) = &mut self.open {
+        for _ in 0..INCOMING {
+            let Some(open) = &mut self.open else { break };
             match open.link.recv.try_recv() {
                 Ok(click) => match click.action {
                     Action::Hide => {
@@ -268,11 +318,13 @@ impl Pane {
                         changed = true;
                         break;
                     }
-                    Action::Return => focus = true,
+                    Action::Return => effect.caret = Some(app.editor_focus()),
                     _ => {
                         if let Some(m) = open.routes.route(app, click) {
                             let fx = app.on_msg(m);
-                            focus |= fx.caret.is_some();
+                            effect.caret = fx.caret.or(effect.caret);
+                            effect.reveal = fx.reveal.or(effect.reveal);
+                            effect.copy = fx.copy.or(effect.copy);
                             changed = true;
                         }
                     }
@@ -298,14 +350,14 @@ impl Pane {
                 }
             }
         }
-        (changed, focus)
+        (changed, effect)
     }
 
-    pub(super) fn key(&mut self, app: &mut App, key: KeyEvent) -> bool {
+    pub(super) fn key(&mut self, app: &mut App, key: KeyEvent) -> Option<Effect> {
         if !app.mailbox.keys {
-            return false;
+            return None;
         }
-        let Some(open) = &mut self.open else { return false };
+        let open = self.open.as_mut()?;
         open.routes.update(app);
         let action = match key.code {
             KeyCode::Up => Action::Step(-1),
@@ -315,23 +367,24 @@ impl Pane {
             KeyCode::Char('e') if key.modifiers.contains(KeyModifiers::CONTROL) => Action::Done,
             _ => {
                 app.mailbox.keys = false;
-                return false;
+                return None;
             }
         };
-        if let Some(m) = open.routes.route(app, Click { epoch: open.routes.epoch, action }) {
-            app.on_msg(m);
-        }
-        true
+        Some(open.routes.route(app, Click { epoch: open.routes.epoch, action }).map(|m| app.on_msg(m)).unwrap_or_default())
     }
 
     #[cfg(all(test, unix))]
     pub(super) fn test_connection() -> (Self, impl Drop) {
+        Self::test_pair()
+    }
+
+    #[cfg(all(test, unix))]
+    fn test_pair() -> (Self, Link<Click, Frame>) {
         let (main, helper) = Stream::pair().unwrap();
         let helper = Link::<Click, Frame>::start(helper, None).unwrap();
         let open = Open {
-            launch: Launch { parent: 1, executable: PathBuf::new(), permit: PathBuf::new() },
-            pane: 2,
             link: Link::start(main, None).unwrap(),
+            _block: Block { launch: None, id: 2, stop: Arc::new(AtomicU64::new(0)) },
             routes: Routes::default(),
         };
         (Self { open: Some(open), ..Self::default() }, helper)
@@ -471,15 +524,15 @@ impl Frame {
     fn view(&self, hint: bool) -> View<Click> {
         let epoch = self.epoch;
         let tabs = ui::tabs()
-            .key("tabs")
+            .key(format!("tabs-{epoch}"))
             .active(if self.waiting { "waiting" } else { "info" })
             .tab("waiting", format!("Waiting {}", self.waits))
             .tab("info", format!("Info {}", self.infos))
             .on_select(move |id| Click { epoch, action: Action::Tab(id == "waiting") });
         let list = if let Some(picked) = self.picked {
             ui::list()
-                .key("posts")
-                .selected(format!("main.inbox.posts.{picked}"))
+                .key(format!("posts-{epoch}"))
+                .selected(format!("main.inbox.posts-{epoch}.{picked}"))
                 .children(
                     self.rows.iter().enumerate().map(|(i, r)| inbox::inbox_item::<Click>(r.category, r.unread, &r.title, &r.who, &r.time).key(i + self.first)),
                 )
@@ -488,11 +541,11 @@ impl Frame {
         } else {
             App::inbox_empty_node(self.waiting)
         };
-        let mut nav = ui::row().key("nav");
+        let mut nav = ui::row().key(format!("nav-{epoch}"));
         if self.total > self.rows.len() {
             nav = nav.child(ui::button("Previous").on_click(self.click(Action::Page(-1)))).child(ui::button("Next").on_click(self.click(Action::Page(1))));
         }
-        let mut proof = ui::row().key("actions");
+        let mut proof = ui::row().key(format!("actions-{epoch}")).role("collab.inbox.block.actions");
         for (n, label) in self.buttons.iter().enumerate() {
             proof = proof.child(ui::button(label.clone()).key(n).on_click(self.click(Action::Button(n))));
         }
@@ -538,13 +591,14 @@ impl Frame {
 struct Link<Send, Recv> {
     send: SyncSender<Send>,
     recv: Receiver<Recv>,
+    #[cfg(unix)]
     socket: Stream,
 }
 
 impl<S: Serialize + Send + 'static, R: DeserializeOwned + Send + 'static> Link<S, R> {
     fn start(socket: Stream, wake: Option<tern_sdk::Waker>) -> io::Result<Self> {
         let (send, outgoing) = mpsc::sync_channel(1);
-        let (incoming, recv) = mpsc::sync_channel(16);
+        let (incoming, recv) = mpsc::sync_channel(INCOMING);
         let mut writer = ipc::clone(&socket)?;
         let mut reader = BufReader::new(ipc::clone(&socket)?);
         let written = wake.clone();
@@ -563,6 +617,7 @@ impl<S: Serialize + Send + 'static, R: DeserializeOwned + Send + 'static> Link<S
                     w.wake();
                 }
             }
+            #[cfg(unix)]
             let _ = ipc::shutdown_write(&writer);
         });
         thread::spawn(move || {
@@ -585,16 +640,19 @@ impl<S: Serialize + Send + 'static, R: DeserializeOwned + Send + 'static> Link<S
                 w.wake();
             }
         });
-        Ok(Self { send, recv, socket })
+        Ok(Self {
+            send,
+            recv,
+            #[cfg(unix)]
+            socket,
+        })
     }
 }
 
+#[cfg(unix)]
 impl<S, R> Drop for Link<S, R> {
     fn drop(&mut self) {
-        #[cfg(unix)]
         let _ = self.socket.shutdown(std::net::Shutdown::Both);
-        #[cfg(not(unix))]
-        let _ = ipc::shutdown_write(&self.socket);
     }
 }
 
@@ -632,6 +690,42 @@ mod tests {
         assert!(!routes.pending);
         assert!(routes.route(&app, Click { epoch: older, action: Action::Button(0) }).is_none());
         assert!(routes.pending, "the current frame is sent back after a stale click");
+    }
+
+    #[test]
+    fn a_late_tsp_approve_does_not_route_to_the_next_plan() {
+        let mut app = App::offline(&["alice", "bob"]);
+        app.hub.set_person("robin");
+        app.tern = true;
+        let first = super::super::inbox_tests::waiting_plan(&mut app);
+        let mut routes = Routes::default();
+        routes.update(&app);
+        let old = routes.frame.take().unwrap();
+        let second = super::super::inbox_tests::waiting_plan(&mut app);
+        app.inbox_pick(second);
+        routes.update(&app);
+        let fresh = routes.frame.as_ref().unwrap();
+        assert!(matches!(routes.buttons.as_ref().unwrap().1[0].1, Msg::PlanApprove(i) if i == second));
+        let click = |f: &Frame| {
+            let id = format!("main.inbox.actions-{}.0", f.epoch);
+            format!("\x1b_tsp;e;{{\"ev\":\"action\",\"sf\":\"s1\",\"id\":\"{id}\",\"act\":\"click\"}}\x1b\\").into_bytes()
+        };
+        // Render both views before the terminal delivers the first click.
+        // The generation must be in native IDs, not just Rust closures.
+        let fake = super::super::tests::Fake(Default::default(), vec![click(&old)]);
+        let mut s = Session::with_terminal(fake, options().record(None)).unwrap().unwrap();
+        let sf = s.open(SurfaceOptions::inline()).unwrap();
+        s.render(sf, old.view(false)).unwrap();
+        s.render(sf, fresh.view(false)).unwrap();
+        assert!(!matches!(s.next(Some(Duration::from_millis(20))).unwrap(), Some(Input::Msg(..))));
+        assert!(app.plan_waiting(first) && app.plan_waiting(second));
+
+        let fake = super::super::tests::Fake(Default::default(), vec![click(fresh)]);
+        let mut s = Session::with_terminal(fake, options().record(None)).unwrap().unwrap();
+        let sf = s.open(SurfaceOptions::inline()).unwrap();
+        s.render(sf, fresh.view(false)).unwrap();
+        let Some(Input::Msg(click, _)) = s.next(Some(Duration::from_millis(20))).unwrap() else { panic!("the new plan's button must route") };
+        assert!(matches!(routes.route(&app, click), Some(Msg::PlanApprove(i)) if i == second));
     }
 
     #[test]
@@ -678,6 +772,93 @@ mod tests {
         assert_eq!(main.recv.recv_timeout(Duration::from_secs(1)).unwrap().epoch, 7);
         drop(main);
         assert!(matches!(helper.recv.recv_timeout(Duration::from_secs(1)), Err(mpsc::RecvTimeoutError::Disconnected)));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn send_back_from_the_pane_keeps_the_plan_note_focus() {
+        let mut app = App::offline(&["alice", "bob"]);
+        app.hub.set_person("robin");
+        app.tern = true;
+        super::super::inbox_tests::waiting_plan(&mut app);
+        let (mut pane, helper) = Pane::test_pair();
+        pane.poll(&mut app, None);
+        let frame = helper.recv.recv_timeout(Duration::from_secs(1)).unwrap();
+        let button = frame.buttons.iter().position(|label| label == "Send back").unwrap();
+        helper.send.try_send(frame.click(Action::Button(button))).unwrap();
+        let until = Instant::now() + Duration::from_secs(1);
+        loop {
+            let (changed, effect) = pane.poll(&mut app, None);
+            if changed {
+                assert_eq!(effect.caret, Some(PLAN_NOTE));
+                break;
+            }
+            assert!(Instant::now() < until, "click did not reach the app");
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(app.noting.is_some());
+    }
+
+    #[test]
+    fn narrow_and_unconnected_splits_fall_back_without_repeating_the_reason() {
+        let mut app = App::offline(&["alice"]);
+        let mut pane = Pane::default();
+        pane.launch(&mut app, None, None, MIN_COLUMNS - 1);
+        let count = app.entries.len();
+        assert!(matches!(app.panel, Some((Panel::Inbox, _))));
+        assert!(app.entries.last().unwrap().text.contains("160 columns"));
+        pane.launch(&mut app, None, None, MIN_COLUMNS - 1);
+        assert_eq!(app.entries.len(), count);
+
+        let (_, server) = crate::runtime::server::start(&app.paths).unwrap();
+        let invite = server.invite_inbox_within(Duration::ZERO).unwrap();
+        let invitation = invite.path().to_owned();
+        let stop = Arc::new(AtomicU64::new(0));
+        let ownership = Arc::downgrade(&stop);
+        let (result, receiver) = mpsc::sync_channel(1);
+        assert!(result.try_send(Ok(Block { launch: None, id: 21, stop })).is_ok());
+        pane.opening =
+            Some(Opening { invite, result: receiver, cancel: Arc::new(AtomicBool::new(false)), stop: CommandCut::start(&app.surface.inbox_stop), split: None });
+        assert!(pane.poll(&mut app, None).0);
+        assert!(ownership.upgrade().is_none());
+        assert!(!invitation.exists());
+        assert!(matches!(app.panel, Some((Panel::Inbox, _))));
+        assert_eq!(app.entries.len(), count + 1);
+        assert!(!pane.poll(&mut app, None).0);
+        server.close().unwrap();
+    }
+
+    #[test]
+    fn stop_cancels_old_commands_and_cleanup_checks_the_exact_foreground() {
+        let mut app = App::offline(&[]);
+        let old = CommandCut::start(&app.surface.inbox_stop);
+        app.stop_named(&["all".into()]);
+        assert!(old.cancelled());
+        assert!(!CommandCut::start(&app.surface.inbox_stop).cancelled());
+        let launch = Launch { parent: 1, executable: "collab".into(), permit: "permit".into() };
+        assert!(launch.owns(br#"{"foreground":{"argv":["collab","inbox-pane","permit"]}}"#));
+        assert!(!launch.owns(br#"{"foreground":{"argv":["collab","inbox-pane","other"]}}"#));
+        assert!(!launch.owns(br#"{"foreground":{"argv":["bash"]}}"#));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unread_socket_does_not_stall_enqueue_or_close() {
+        let (main, _unread) = Stream::pair().unwrap();
+        let done = thread::spawn(move || {
+            let client = Link::<String, Click>::start(main, None).unwrap();
+            let big = "x".repeat(MAX_FRAME - 16);
+            client.send.send(big.clone()).unwrap();
+            client.send.send(big.clone()).unwrap();
+            assert!(matches!(client.send.try_send(big), Err(TrySendError::Full(_))));
+            drop(client);
+        });
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while !done.is_finished() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(done.is_finished());
+        done.join().unwrap();
     }
 
     #[cfg(unix)]

@@ -26,8 +26,10 @@ impl App {
         self.entries.get(i).is_some_and(|e| matches!(e.kind, Kind::Error | Kind::Info) && e.agent.is_some())
     }
 
-    fn editor_focus(&self) -> &'static str {
-        if self.reply_index().is_some_and(|i| !self.inbox_failure(i)) {
+    pub(super) fn editor_focus(&self) -> &'static str {
+        if self.tern_question_editing() {
+            crate::tui::question::OTHER
+        } else if self.reply_index().is_some_and(|i| !self.inbox_failure(i)) {
             REPLY
         } else if self.voting().is_some() && self.why_open() {
             WHY
@@ -475,8 +477,8 @@ impl App {
         let waker = s.waker();
         let mut inbox = inbox_pane::Pane::default();
         let reopen = self.paths.data.join(inbox_pane::REOPEN);
-        if inbox_pane::take_reopen(&reopen) && !self.mailbox.hidden && s.caps().cols >= 160 && s.caps().term == "tern" {
-            inbox.launch(self, server.as_ref(), waker.clone());
+        if inbox_pane::take_reopen(&reopen) && !self.mailbox.hidden && s.caps().cols >= inbox_pane::MIN_COLUMNS && s.caps().term == "tern" {
+            inbox.launch(self, server.as_ref(), waker.clone(), s.caps().cols);
         }
         let event_waker = waker.clone();
         // and a quiet group's screen is drawn again each 30 s, for what
@@ -692,13 +694,17 @@ impl App {
                                 self.mailbox.keys = true;
                             } else if inbox.active() || inbox.waiting() {
                                 inbox.close(self, true);
-                            } else if s.caps().cols >= 160 {
-                                inbox.launch(self, server.as_ref(), waker.clone());
-                                self.mailbox.keys = true;
                             } else {
-                                self.inbox_key();
+                                inbox.launch(self, server.as_ref(), waker.clone(), s.caps().cols);
+                                self.mailbox.keys = inbox.waiting();
                             }
-                        } else if !inbox.key(self, k) && !self.edit_queued(&k) && !self.recall(&k) {
+                        } else if let Some(fx) = inbox.key(self, k) {
+                            if let Some(osc) = &fx.copy {
+                                s.write_raw(osc.as_bytes()).map_err(io::Error::other)?;
+                            }
+                            reveal = fx.reveal.or(reveal);
+                            caret = fx.caret.or(caret);
+                        } else if !self.edit_queued(&k) && !self.recall(&k) {
                             let fx = self.tern_key(k);
                             reveal = fx.reveal.or(reveal);
                             caret = fx.caret.or(caret);
@@ -709,10 +715,8 @@ impl App {
                     if matches!(m, Msg::Inbox) && !matches!(self.panel, Some((Panel::Inbox, _))) && s.caps().term == "tern" && !self.close_screen.confirming {
                         if inbox.active() || inbox.waiting() {
                             inbox.close(self, true);
-                        } else if s.caps().cols >= 160 {
-                            inbox.launch(self, server.as_ref(), waker.clone());
                         } else {
-                            self.on_msg(m);
+                            inbox.launch(self, server.as_ref(), waker.clone(), s.caps().cols);
                         }
                     } else {
                         let fx = self.on_msg(m);
@@ -735,11 +739,15 @@ impl App {
                 drawn |= self.handle_drawn(ev);
             }
             if inbox.active() || inbox.waiting() {
-                let (inbox_changed, inbox_focus) = inbox.poll(self, waker.clone());
+                let (inbox_changed, fx) = inbox.poll(self, waker.clone());
                 drawn |= inbox_changed;
-                if inbox_focus {
-                    inbox.focus_main();
-                    caret = Some(self.editor_focus());
+                reveal = fx.reveal.or(reveal);
+                if let Some(osc) = &fx.copy {
+                    s.write_raw(osc.as_bytes()).map_err(io::Error::other)?;
+                }
+                if fx.caret.is_some() {
+                    inbox.focus_main(self);
+                    caret = fx.caret;
                     drawn = true;
                 }
             }

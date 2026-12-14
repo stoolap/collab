@@ -69,6 +69,8 @@ pub(super) use text::{commit_parts, patch_rows, plan_rows, short_age};
 pub(super) struct State {
     /// The title in Tern's tab.
     pub(super) title: String,
+    /// A new /stop cancels an Inbox block command already in flight.
+    pub(in crate::tui) inbox_stop: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// The spinner blob Tern holds.
     spin: Option<String>,
     /// At 130 columns or wider, the bar sits beside the composer.

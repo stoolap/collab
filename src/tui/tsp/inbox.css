@@ -10,4 +10,4 @@
 [data-role='collab.inbox.block'] { font-family: system-ui, sans-serif; font-size: 14px; padding: 8px 12px; }
 [data-role='collab.inbox.block.head'] { justify-content: space-between; align-items: center; margin-bottom: 8px; }
 [data-role='collab.inbox.block.preview'] { padding: 8px 12px; overflow-wrap: anywhere; }
-[data-role='collab.inbox.block'] > [data-id='main.inbox.actions'] { gap: 6px; flex-wrap: wrap; }
+[data-role='collab.inbox.block.actions'] { gap: 6px; flex-wrap: wrap; }

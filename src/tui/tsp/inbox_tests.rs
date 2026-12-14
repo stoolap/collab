@@ -41,7 +41,7 @@ fn say(app: &mut App, body: &str) -> usize {
 
 /// A plan of alice's that waits for the person's verdict, bob having
 /// approved it.
-fn waiting_plan(app: &mut App) -> usize {
+pub(super) fn waiting_plan(app: &mut App) -> usize {
     let about = crate::store::About { step: Some("plan.review".into()), whom: Some("bob".into()), ..Default::default() };
     let id = app.hub.post_about("alice", "plan", "1. Test the lexer.\n2. Split the parser.", &about).unwrap();
     assert!(crate::runtime::server::review_plan(&app.hub, "bob", id, true, false, "Both paths tested.", &[], &[], None, &mut String::new()).unwrap());
@@ -317,6 +317,39 @@ fn tern_can_still_open_my_messages_as_a_popup_without_a_block() {
     let s = serde_json::to_string(&app.view().regions()[2].unwrap().to_json()).unwrap();
     assert!(s.contains("Waiting 1") && s.contains("@alice · plan"), "{s}");
     assert!(super::inbox::SHEET.contains(".sf-item-detail { grid-column: 2 / 4; grid-row: 2; }"));
+}
+
+#[test]
+fn opening_the_second_ask_from_my_messages_shows_that_ask() {
+    let mut app = app();
+    let (tx, rx) = mpsc::channel();
+    app.hub.set_listener(tx);
+    let mut questions = serde_json::from_str::<Vec<crate::store::questions::Question>>(include_str!("../question-example.json")).unwrap();
+    app.hub.open_question("alice", &questions, || false).unwrap();
+    let first = rx.try_recv().unwrap();
+    let first_id = first.id;
+    app.posted(first);
+    questions[0].header = "Second member's question".into();
+    app.hub.open_question("bob", &questions, || false).unwrap();
+    let second = rx.try_recv().unwrap();
+    let second_id = second.id;
+    app.posted(second);
+    assert_eq!(app.active_question().unwrap().id, first_id);
+
+    let effect = app.on_msg(Msg::InboxAct(at(&app, second_id)));
+    assert_eq!(effect.caret, Some(EDITOR));
+    assert_eq!(app.active_question().unwrap().id, second_id);
+    let shown = app.question_card().unwrap().to_json().to_string();
+    assert!(shown.contains("@bob asks"), "{shown}");
+    assert!(shown.contains("Second member's question"), "{shown}");
+
+    let old_close = format!("\x1b_tsp;e;{{\"ev\":\"action\",\"sf\":\"s1\",\"id\":\"dock.question.foot-{first_id}.dismiss\",\"act\":\"click\"}}\x1b\\");
+    let fake = super::tests::Fake(Default::default(), vec![old_close.into_bytes()]);
+    let mut s = Session::with_terminal(fake, options().record(None)).unwrap().unwrap();
+    let sf = s.open(SurfaceOptions::inline()).unwrap();
+    s.render(sf, app.view()).unwrap();
+    assert!(!matches!(s.next(Some(Duration::from_millis(20))).unwrap(), Some(Input::Msg(..))));
+    assert_eq!(app.questions.len(), 2);
 }
 
 #[test]
