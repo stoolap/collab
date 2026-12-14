@@ -71,6 +71,8 @@ pub(super) struct State {
     pub(super) title: String,
     /// A new /stop cancels an Inbox block command already in flight.
     pub(in crate::tui) inbox_stop: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    /// None where the Inbox cannot split, Some(true) while it connects.
+    inbox_pane: Option<bool>,
     /// The spinner blob Tern holds.
     spin: Option<String>,
     /// At 130 columns or wider, the bar sits beside the composer.
@@ -299,6 +301,8 @@ pub(super) enum Msg {
     /// A click on the bell seg: the sidebar shows in a wide window, else
     /// the person's inbox opens, or closes.
     Inbox,
+    /// Move the Inbox popup beside the main Tern block.
+    InboxBeside,
     /// A row of the sidebar clicked: it is picked, its newest post shows.
     InboxPick(usize),
     /// A row's Open or Reply: its conversation, or its plan, poll or ask.

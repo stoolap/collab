@@ -107,7 +107,7 @@ impl App {
         let had_reply = self.tern && self.reply_index().is_some();
         let mut focus_editor = false;
         match m {
-            Msg::Setup(_) | Msg::NoCommit(_) | Msg::Trust(_) | Msg::ExitDecision(_) => {}
+            Msg::Setup(_) | Msg::NoCommit(_) | Msg::Trust(_) | Msg::ExitDecision(_) | Msg::InboxBeside => {}
             Msg::Exit => self.ask_to_close(),
             Msg::SignIn(provider) => self.open_sign_in(provider),
             Msg::SignInAction(super::super::signin::Action::Cancel) => {
@@ -476,9 +476,10 @@ impl App {
         // the hub's and the members' events wake the wait for keys
         let waker = s.waker();
         let mut inbox = inbox_pane::Pane::default();
+        let local_tern = s.caps().term == "tern" && inbox_pane::parent_id().is_some();
         let reopen = self.paths.data.join(inbox_pane::REOPEN);
-        if inbox_pane::take_reopen(&reopen) && !self.mailbox.hidden && s.caps().cols >= inbox_pane::MIN_COLUMNS && s.caps().term == "tern" {
-            inbox.launch(self, server.as_ref(), waker.clone(), s.caps().cols);
+        if inbox_pane::take_reopen(&reopen) && !self.mailbox.hidden && local_tern {
+            inbox.launch(self, server.as_ref(), waker.clone());
         }
         let event_waker = waker.clone();
         // and a quiet group's screen is drawn again each 30 s, for what
@@ -595,6 +596,7 @@ impl App {
                         self.surface.shots.insert(path.to_owned(), blob);
                     }
                 }
+                self.surface.inbox_pane = (local_tern && !inbox.active()).then(|| inbox.waiting());
                 s.render(sf, self.view()).map_err(io::Error::other)?;
                 #[cfg(test)]
                 {
@@ -685,18 +687,9 @@ impl App {
                             if !self.tern_question_editing() {
                                 caret = Some(self.editor_focus());
                             }
-                        } else if k.code == KeyCode::Char('p')
-                            && k.modifiers.contains(KeyModifiers::CONTROL)
-                            && !matches!(self.panel, Some((Panel::Inbox, _)))
-                            && s.caps().term == "tern"
-                        {
-                            if inbox.active() && !self.mailbox.keys {
+                        } else if k.code == KeyCode::Char('p') && k.modifiers.contains(KeyModifiers::CONTROL) && (inbox.active() || inbox.waiting()) {
+                            if inbox.active() {
                                 self.mailbox.keys = true;
-                            } else if inbox.active() || inbox.waiting() {
-                                inbox.close(self, true);
-                            } else {
-                                inbox.launch(self, server.as_ref(), waker.clone(), s.caps().cols);
-                                self.mailbox.keys = inbox.waiting();
                             }
                         } else if let Some(fx) = inbox.key(self, k) {
                             if let Some(osc) = &fx.copy {
@@ -711,22 +704,18 @@ impl App {
                         }
                     }
                 }
+                Ok(Some(Input::Msg(Msg::InboxBeside, _))) if local_tern && matches!(self.panel, Some((Panel::Inbox, _))) && !self.close_screen.confirming => {
+                    inbox.launch(self, server.as_ref(), waker.clone());
+                }
+                Ok(Some(Input::Msg(Msg::Inbox, _))) if inbox.active() || inbox.waiting() => {}
                 Ok(Some(Input::Msg(m, _))) => {
-                    if matches!(m, Msg::Inbox) && !matches!(self.panel, Some((Panel::Inbox, _))) && s.caps().term == "tern" && !self.close_screen.confirming {
-                        if inbox.active() || inbox.waiting() {
-                            inbox.close(self, true);
-                        } else {
-                            inbox.launch(self, server.as_ref(), waker.clone(), s.caps().cols);
-                        }
-                    } else {
-                        let fx = self.on_msg(m);
-                        // OSC 52, which tern puts on the clipboard as it lets programs
-                        if let Some(osc) = &fx.copy {
-                            s.write_raw(osc.as_bytes()).map_err(io::Error::other)?;
-                        }
-                        reveal = fx.reveal.or(reveal);
-                        caret = fx.caret.or(caret);
+                    let fx = self.on_msg(m);
+                    // OSC 52, which tern puts on the clipboard as it lets programs
+                    if let Some(osc) = &fx.copy {
+                        s.write_raw(osc.as_bytes()).map_err(io::Error::other)?;
                     }
+                    reveal = fx.reveal.or(reveal);
+                    caret = fx.caret.or(caret);
                 }
                 Ok(_) => {}
                 Err(tern_sdk::Error::InputClosed) => {

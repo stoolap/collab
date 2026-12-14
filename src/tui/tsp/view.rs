@@ -383,7 +383,24 @@ impl App {
             Some((Panel::Inbox, row)) => {
                 // the tabs, then a tab's rows as a mail list; a click shows
                 // one whole here, as Enter on the row; ↑↓ pick
-                layer.push(inbox(self.inbox_list(row), close_x(true).into()));
+                let end = match self.surface.inbox_pane {
+                    Some(connecting) => buttons_row("inbox-head")
+                        .child(
+                            ui::button("")
+                                .key("beside")
+                                .icon(ui::Icon::Split)
+                                .title("Open beside collab")
+                                .aria("Open beside collab")
+                                .variant(ui::ButtonVariant::Quiet)
+                                .size(ui::ButtonSize::Sm)
+                                .disabled(connecting)
+                                .on_click(Msg::InboxBeside),
+                        )
+                        .child(close_x(true).key("x"))
+                        .into(),
+                    None => close_x(true).into(),
+                };
+                layer.push(inbox(self.inbox_list(row), end));
             }
             Some((Panel::Keys, _)) => layer.push(keys_panel(
                 self.paths.data.join(crate::rules::FILE).display().to_string(),

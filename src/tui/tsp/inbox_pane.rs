@@ -20,7 +20,6 @@ const WINDOW: usize = 16;
 const INCOMING: usize = 16;
 const MAX_FRAME: usize = 256 * 1024;
 const COMMAND: &str = "inbox-pane";
-pub(super) const MIN_COLUMNS: u32 = 130;
 pub(in crate::tui) const REOPEN: &str = "inbox.reopen";
 
 pub(super) fn take_reopen(path: &Path) -> bool {
@@ -90,7 +89,7 @@ fn child_loop(path: &Path, stop: &AtomicBool) -> io::Result<()> {
     Ok(())
 }
 
-fn parent_id() -> Option<u64> {
+pub(super) fn parent_id() -> Option<u64> {
     std::env::var("TERN_PANE").ok()?.parse().ok().filter(|n| *n != 0)
 }
 
@@ -210,9 +209,8 @@ impl Pane {
         self.opening.is_some()
     }
 
-    pub(super) fn launch(&mut self, app: &mut App, server: Option<&Server>, wake: Option<tern_sdk::Waker>, columns: u32) {
-        if columns < MIN_COLUMNS {
-            app.panel = Some((Panel::Inbox, 0));
+    pub(super) fn launch(&mut self, app: &mut App, server: Option<&Server>, wake: Option<tern_sdk::Waker>) {
+        if self.active() || self.waiting() {
             return;
         }
         let start = || {
@@ -248,7 +246,9 @@ impl Pane {
             app.info(format!("Could not open My messages beside collab: {reason}."));
             self.reason = Some(reason.to_owned());
         }
-        app.panel = Some((Panel::Inbox, 0));
+        if !matches!(app.panel, Some((Panel::Inbox, _))) {
+            app.panel = Some((Panel::Inbox, 0));
+        }
     }
 
     pub(super) fn close(&mut self, app: &mut App, hide: bool) {
@@ -800,28 +800,49 @@ mod tests {
     }
 
     #[test]
-    fn narrow_windows_open_the_popup_without_reporting_an_error() {
+    fn inbox_popup_opens_without_a_split_even_in_a_narrow_tern_surface() {
         let mut app = App::offline(&["alice"]);
-        let mut pane = Pane::default();
+        app.tern = true;
+        app.surface.cols = 40;
         let count = app.entries.len();
-        for _ in 0..2 {
-            app.panel = None;
-            pane.launch(&mut app, None, None, MIN_COLUMNS - 1);
-            assert!(matches!(app.panel, Some((Panel::Inbox, _))));
-            assert!(!pane.waiting());
-            assert_eq!(app.entries.len(), count);
-        }
-
-        // At the threshold, launch reports an error if the group cannot open a block.
-        pane.launch(&mut app, None, None, MIN_COLUMNS);
-        assert_eq!(app.entries.len(), count + 1);
-        assert!(app.entries.last().unwrap().text.starts_with("Could not open My messages beside collab:"));
+        app.on_msg(Msg::Inbox);
+        assert!(matches!(app.panel, Some((Panel::Inbox, 0))));
+        app.tern_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+        assert!(app.panel.is_none());
+        app.tern_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+        assert!(matches!(app.panel, Some((Panel::Inbox, 0))));
+        assert_eq!(app.entries.len(), count);
     }
 
     #[test]
-    fn an_unconnected_split_cleans_up_and_reports_the_reason_once() {
+    fn open_beside_requires_local_tern_and_is_disabled_while_connecting() {
+        let mut app = App::offline(&["alice"]);
+        app.tern = true;
+        app.panel = Some((Panel::Inbox, 0));
+        let layer = |app: &App| app.view().regions()[2].unwrap().to_json();
+        fn button(node: &serde_json::Value) -> Option<&serde_json::Value> {
+            if node["p"]["key"] == "beside" {
+                return Some(&node["p"]);
+            }
+            node["c"].as_array()?.iter().find_map(button)
+        }
+        assert!(button(&layer(&app)).is_none());
+        for busy in [false, true] {
+            app.surface.inbox_pane = Some(busy);
+            let view = layer(&app);
+            let props = button(&view).unwrap();
+            assert_eq!(props["icon"], "split");
+            assert_eq!(props["title"], "Open beside collab");
+            assert_eq!(props["aria"], "Open beside collab");
+            assert_eq!(props["disabled"], busy);
+        }
+    }
+
+    #[test]
+    fn duplicate_and_failed_opens_preserve_the_popup_and_clean_up() {
         let mut app = App::offline(&["alice"]);
         let mut pane = Pane::default();
+        app.panel = Some((Panel::Inbox, 7));
         let count = app.entries.len();
         let (_, server) = crate::runtime::server::start(&app.paths).unwrap();
         let invite = server.invite_inbox_within(Duration::ZERO).unwrap();
@@ -832,10 +853,13 @@ mod tests {
         assert!(result.try_send(Ok(Block { launch: None, id: 21, stop })).is_ok());
         pane.opening =
             Some(Opening { invite, result: receiver, cancel: Arc::new(AtomicBool::new(false)), stop: CommandCut::start(&app.surface.inbox_stop), split: None });
+        pane.launch(&mut app, None, None);
+        assert_eq!(pane.opening.as_ref().unwrap().invite.path(), invitation);
+        assert_eq!(app.entries.len(), count);
         assert!(pane.poll(&mut app, None).0);
         assert!(ownership.upgrade().is_none());
         assert!(!invitation.exists());
-        assert!(matches!(app.panel, Some((Panel::Inbox, _))));
+        assert!(matches!(app.panel, Some((Panel::Inbox, 7))));
         assert_eq!(app.entries.len(), count + 1);
         assert!(!pane.poll(&mut app, None).0);
         let reason = pane.reason.clone().unwrap();
