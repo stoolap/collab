@@ -938,7 +938,7 @@ impl App {
                 let text = self.input.text();
                 let cursor: usize = text[..self.input.cursor()].chars().map(char::len_utf16).sum();
                 let reply = ui::editor()
-                    .key("reply")
+                    .key(if side_key.is_some() { format!("reply-{}", e.post) } else { "reply".into() })
                     .text(text.to_owned())
                     .cursor(cursor)
                     .placeholder(format!("Reply to @{}", e.who))

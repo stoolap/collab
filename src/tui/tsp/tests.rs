@@ -7097,7 +7097,7 @@ fn the_stream_is_drawn_as_messages_and_tool_cards() {
 
 /// A terminal that says hello as tern does, with plenty of credits, and
 /// counts what is written.
-struct Fake(std::rc::Rc<std::cell::Cell<usize>>, Vec<Vec<u8>>);
+pub(super) struct Fake(pub(super) std::rc::Rc<std::cell::Cell<usize>>, pub(super) Vec<Vec<u8>>);
 
 impl tern_sdk::term::Terminal for Fake {
     fn write(&mut self, bytes: &[u8]) -> io::Result<()> {

@@ -622,18 +622,15 @@ impl App {
             {
                 self.used(&name);
             }
+            let show_popup =
+                (detached || pane.is_some()) && input.as_ref().is_ok_and(|i| i.as_ref().is_some_and(|i| inbox.open_popup(self, &mut pane, &mut detached, i)));
             match input {
+                _ if show_popup => caret = Some(self.editor_focus()),
                 Ok(Some(Input::Event(Event::Gone(_)))) if !s.is_open(sf) => {
                     gone = true;
                     break;
                 }
                 Ok(Some(Input::Event(event))) => self.terminal_event(event, s.surface_id(sf), &mut visible),
-                Ok(Some(Input::Key(k))) if pane.is_some() && k.is("ctrl+p") => {}
-                Ok(Some(Input::Key(k))) if detached && pane.is_none() && k.is("ctrl+p") => {
-                    inbox.reopen(self);
-                    detached = false;
-                    caret = Some(self.editor_focus());
-                }
                 Ok(Some(Input::Key(k))) if self.close_screen.confirming => {
                     if let Some(k) = key_event(&k) {
                         self.close_key(k);
@@ -684,12 +681,6 @@ impl App {
                         }
                     }
                 }
-                Ok(Some(Input::Msg(Msg::Inbox, _))) if pane.is_some() => {}
-                Ok(Some(Input::Msg(Msg::Inbox, _))) if detached => {
-                    inbox.reopen(self);
-                    detached = false;
-                    caret = Some(self.editor_focus());
-                }
                 Ok(Some(Input::Msg(Msg::InboxBeside, _))) => {
                     if self.surface.inbox_offer
                         && pane.is_none()
@@ -737,8 +728,8 @@ impl App {
                             close_pane = true;
                             break;
                         }
-                        Ok(inbox_pane::Event::Input(input)) => {
-                            let (close, fx) = inbox.input(self, *input);
+                        Ok(inbox_pane::Event::Input(input, editor)) => {
+                            let (close, fx) = inbox.input(self, *input, editor.as_deref());
                             if let Some(osc) = fx.copy {
                                 s.write_raw(osc.as_bytes()).map_err(io::Error::other)?;
                             }
@@ -764,8 +755,7 @@ impl App {
                 }
             }
             if close_pane {
-                pane = None;
-                self.surface.inbox_opening = false;
+                inbox_pane::close_pane(self, &mut pane);
                 drawn = true;
             }
             while let Ok(ev) = events.try_recv() {

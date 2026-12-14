@@ -76,7 +76,7 @@ impl Launch {
 
 pub(super) enum Event {
     Ready,
-    Input(Box<Input<Msg>>),
+    Input(Box<Input<Msg>>, Option<String>),
 }
 
 pub(super) struct Frame {
@@ -154,6 +154,12 @@ impl Drop for Pane {
     }
 }
 
+pub(super) fn close_pane(app: &mut App, pane: &mut Option<Pane>) {
+    *pane = None;
+    app.surface.inbox_opening = false;
+    app.surface.inbox_beside = false;
+}
+
 type SdkResult = Result<(), tern_sdk::Error>;
 
 fn serve(
@@ -178,16 +184,18 @@ fn serve(
     if !send(Event::Ready) {
         return Ok(());
     }
-    let mut reply = None;
+    let mut focused = None;
+    let mut opened_reply = false;
     while !cancelled() && s.is_open(sf) {
         match frames.try_recv() {
             Ok(frame) => {
                 s.render(sf, frame.view)?;
-                if reply != frame.reply {
-                    reply = frame.reply;
-                    if let Some(id) = &reply {
-                        s.focus(sf, Some(id))?;
-                    }
+                if !opened_reply && let Some(id) = frame.reply {
+                    // This connection has no older editor that could
+                    // have produced a raw key.
+                    s.focus(sf, Some(&id))?;
+                    focused = Some(id);
+                    opened_reply = true;
                 }
                 wake();
             }
@@ -197,8 +205,19 @@ fn serve(
         if let Some(event) = s.next(Some(TICK))? {
             match event {
                 Input::Key(key) if key.is("ctrl+c") => break,
+                Input::Event(tern_sdk::Event::Focus(focus)) => focused = Some(focus.id),
                 event @ (Input::Key(_) | Input::Msg(..)) => {
-                    if !send(Event::Input(Box::new(event))) {
+                    // Tern can report a click in the editor as a caret edit.
+                    // An unaddressed raw Enter uses that editor, not a
+                    // newly drawn recipient it did not come from.
+                    if let Input::Msg(Msg::Edit(..), ev) = &event {
+                        focused = ev.id().map(str::to_owned);
+                    }
+                    let editor = match &event {
+                        Input::Key(key) if key.is("enter") => focused.clone(),
+                        _ => None,
+                    };
+                    if !send(Event::Input(Box::new(event), editor)) {
                         break;
                     }
                 }
@@ -219,6 +238,17 @@ pub(super) struct Draft {
 }
 
 impl Draft {
+    pub(super) fn open_popup(&mut self, app: &mut App, pane: &mut Option<Pane>, detached: &mut bool, input: &Input<Msg>) -> bool {
+        if (!*detached && pane.is_none()) || !(matches!(input, Input::Msg(Msg::Inbox, _)) || matches!(input, Input::Key(k) if k.is("ctrl+p"))) {
+            return false;
+        }
+        close_pane(app, pane);
+        if std::mem::take(detached) {
+            self.reopen(app);
+        }
+        true
+    }
+
     pub(super) fn detach(&mut self, app: &mut App) {
         self.seen = None;
         self.row = app.panel.take().filter(|p| p.0 == Panel::Inbox).map_or(0, |p| p.1);
@@ -260,22 +290,22 @@ impl Draft {
         let row = self.row;
         Some(self.scoped(app, |app| {
             let key = view_key(app);
-            let reply = app.reply_index().filter(|&i| !app.inbox_failure(i)).map(|_| format!("layer.{key}.reply"));
+            let reply = app.replying().map(|e| format!("layer.{key}.reply-{}", e.post));
             Frame { view: View::new().layer([app.inbox_node(row, Some(&key), 48)]), reply }
         }))
     }
 
-    pub(super) fn input(&mut self, app: &mut App, input: Input<Msg>) -> (bool, Effect) {
+    pub(super) fn input(&mut self, app: &mut App, input: Input<Msg>, editor: Option<&str>) -> (bool, Effect) {
         self.seen = None;
         let before = app.reading;
-        let out = self.input_one(app, input);
+        let out = self.input_one(app, input, editor);
         if app.reading != before {
             app.surface.inbox_history = app.surface.inbox_history.wrapping_add(1);
         }
         out
     }
 
-    fn input_one(&mut self, app: &mut App, input: Input<Msg>) -> (bool, Effect) {
+    fn input_one(&mut self, app: &mut App, input: Input<Msg>, editor: Option<&str>) -> (bool, Effect) {
         let input = match input {
             Input::Msg(_, ref ev) if !current(app, ev.id()) => return (false, Effect::default()),
             Input::Msg(Msg::Goto(i), _) if i < app.entries.len() => return (true, app.on_msg(Msg::Goto(i))),
@@ -283,7 +313,7 @@ impl Draft {
             input => input,
         };
         self.scoped(app, |app| match input {
-            Input::Msg(msg, _) => match msg {
+            Input::Msg(msg, ev) => match msg {
                 Msg::ClosePanel => (true, Effect::default()),
                 Msg::Read(None) => {
                     app.input.clear();
@@ -291,7 +321,7 @@ impl Draft {
                 }
                 Msg::Read(Some(i)) if i < app.entries.len() => (false, app.on_msg(Msg::Read(Some(i)))),
                 Msg::Send(text) => {
-                    reply(app, &text);
+                    reply(app, ev.id(), &text);
                     (false, Effect::default())
                 }
                 msg @ (Msg::Edit(..) | Msg::Copy(_) | Msg::Suggest(_) | Msg::Unsuggest(_)) => (false, app.on_msg(msg)),
@@ -304,9 +334,9 @@ impl Draft {
                         app.input.clear();
                         app.read(None);
                     }
-                    "enter" if app.reply_index().is_some() && !key.alt && !key.shift => {
-                        let text = app.input.take();
-                        reply(app, &text);
+                    "enter" if app.reply_index().is_some() && key.is("enter") => {
+                        let text = app.input.text().to_owned();
+                        reply(app, editor, &text);
                     }
                     _ if app.reply_index().is_none() => list_key(app, &key),
                     _ if app.reply_index().is_some_and(|i| !app.inbox_failure(i)) => edit(&mut app.input, key),
@@ -378,12 +408,15 @@ fn edit(prompt: &mut Prompt, key: tern_sdk::Key) {
     }
 }
 
-fn reply(app: &mut App, text: &str) {
+fn reply(app: &mut App, editor: Option<&str>, text: &str) {
     let text = text.trim();
     if text.is_empty() || crate::harness::sign_in::Provider::is_return_address(text) {
         return;
     }
     let Some(entry) = app.replying() else { return };
+    if !current(app, editor) || editor.and_then(|id| id.rsplit_once(".reply-")?.1.parse::<i64>().ok()) != Some(entry.post) {
+        return;
+    }
     let who = &app.opts.human;
     let body = crate::runtime::hub::reply(&entry.who, entry.post, &entry.detail, who, text);
     if let Err(e) = app.hub.post(who, "say", &body) {
@@ -395,6 +428,7 @@ fn reply(app: &mut App, text: &str) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::Fake;
     use super::*;
     use crate::runtime::hub::Posted;
     use crate::tui::tests::app;
@@ -420,6 +454,102 @@ mod tests {
         Input::Msg(msg, tern_sdk::Event::decode(serde_json::json!({"ev": "action", "id": id, "act": "click"}).as_object().unwrap().clone()))
     }
 
+    fn conversation() -> (App, Draft) {
+        let mut app = fixture();
+        let mut draft = Draft::default();
+        draft.detach(&mut app);
+        app.surface.inbox_beside = true;
+        let index = app.inbox()[0].0;
+        let id = format!("layer.{}.posts", view_key(&app));
+        draft.input(&mut app, click(Msg::Read(Some(index)), &id), None);
+        draft.prompt.set("draft".into());
+        (app, draft)
+    }
+
+    fn answer(app: &mut App, id: i64) {
+        app.posted(Posted {
+            id,
+            author: "alice".into(),
+            kind: "answer".into(),
+            body: "@robin re #2: a different author".into(),
+            mentions: vec!["robin".into()],
+            about: Default::default(),
+        });
+    }
+
+    fn sdk_send(frame: Frame, editor: &str) -> Input<Msg> {
+        let event = serde_json::json!({"ev":"send", "sf":"s1", "id":editor, "text":"draft"});
+        let terminal = Fake(Default::default(), vec![format!("\x1b_tsp;e;{event}\x1b\\").into_bytes()]);
+        let mut sdk = Session::with_terminal(terminal, super::super::options().record(None)).unwrap().unwrap();
+        let surface = sdk.open(SurfaceOptions::screen()).unwrap();
+        sdk.render(surface, frame.view).unwrap();
+        sdk.next(Some(Duration::ZERO)).unwrap().unwrap()
+    }
+
+    #[test]
+    fn changing_the_author_rejects_both_a_queued_sdk_send_and_raw_enter() {
+        for raw in [false, true] {
+            let (mut app, mut draft) = conversation();
+            let first = draft.frame(&mut app).unwrap();
+            let bob = first.reply.clone().unwrap();
+            assert!(bob.ends_with(".reply-2"));
+            let old_send = if raw { Input::Key(tern_sdk::Key::named("enter")) } else { sdk_send(first, &bob) };
+            if !raw {
+                assert!(matches!(&old_send, Input::Msg(Msg::Send(text), _) if text == "draft"));
+            }
+            answer(&mut app, 3);
+            let updated = draft.frame(&mut app).unwrap();
+            let alice = updated.reply.clone().unwrap();
+            assert!(alice.ends_with(".reply-3"));
+            let (sent, output) = mpsc::channel();
+            app.hub.set_listener(sent);
+            draft.input(&mut app, old_send, raw.then_some(bob.as_str()));
+            assert!(output.try_recv().is_err());
+            assert_eq!(draft.prompt.text(), "draft");
+            let new_send = if raw { Input::Key(tern_sdk::Key::named("enter")) } else { sdk_send(updated, &alice) };
+            draft.input(&mut app, new_send, raw.then_some(alice.as_str()));
+            assert!(output.try_recv().unwrap().body.starts_with("@alice re #3 "));
+            assert!(draft.prompt.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_failed_post_does_not_consume_the_enter_draft() {
+        let (mut app, mut draft) = conversation();
+        let editor = draft.frame(&mut app).unwrap().reply.unwrap();
+        app.hub.write(|s| s.exec("ALTER TABLE messages RENAME TO offline_messages")).unwrap();
+        draft.input(&mut app, Input::Key(tern_sdk::Key::named("enter")), Some(&editor));
+        assert_eq!(draft.prompt.text(), "draft");
+        assert!(app.entries.last().unwrap().text.contains("database error"));
+    }
+
+    #[test]
+    fn replies_to_the_side_conversation_are_read_only_while_open() {
+        let (mut app, _) = conversation();
+        answer(&mut app, 3);
+        assert!(!app.unread.contains(&(app.entries.len() - 1)));
+        close_pane(&mut app, &mut None);
+        answer(&mut app, 4);
+        assert!(app.unread.contains(&(app.entries.len() - 1)));
+    }
+
+    #[test]
+    fn envelope_and_ctrl_p_move_the_open_side_draft_to_the_popup() {
+        let ctrl_p = tern_sdk::Key { ctrl: true, ..tern_sdk::Key::named("p") };
+        for input in [click(Msg::Inbox, "dock.envelope"), Input::Key(ctrl_p)] {
+            let (mut app, mut draft) = conversation();
+            app.input.set("main prompt".into());
+            let stop = Arc::new(AtomicBool::new(false));
+            let mut pane = Some(Pane { stopped: stop.clone(), frames: mpsc::sync_channel(1).0, events: mpsc::sync_channel(1).1, next: None, ready: true });
+            let mut detached = true;
+            assert!(draft.open_popup(&mut app, &mut pane, &mut detached, &input));
+            assert!(stop.load(Ordering::Acquire) && pane.is_none() && !detached && !app.surface.inbox_beside);
+            assert!(matches!(app.panel, Some((Panel::Inbox, _))));
+            assert_eq!(app.input.text(), "draft");
+            assert_eq!(app.surface.draft.as_deref(), Some("main prompt"));
+        }
+    }
+
     #[test]
     fn old_row_events_do_not_open_a_different_conversation_after_trim() {
         let mut app = fixture();
@@ -430,11 +560,11 @@ mod tests {
         app.drop_oldest(1);
         let next = format!("layer.{}.posts", view_key(&app));
         let index = app.inbox()[0].0;
-        draft.input(&mut app, click(Msg::Read(Some(index)), &previous));
+        draft.input(&mut app, click(Msg::Read(Some(index)), &previous), None);
         assert!(app.reading.is_none());
-        draft.input(&mut app, click(Msg::Read(Some(index)), &next));
+        draft.input(&mut app, click(Msg::Read(Some(index)), &next), None);
         assert_eq!(app.reading, Some(index));
-        draft.input(&mut app, click(Msg::Read(None), &next));
+        draft.input(&mut app, click(Msg::Read(None), &next), None);
         assert_eq!(app.reading, Some(index));
     }
 
@@ -446,15 +576,15 @@ mod tests {
         draft.detach(&mut app);
         let id = format!("layer.{}.posts", view_key(&app));
         let index = app.inbox()[0].0;
-        draft.input(&mut app, click(Msg::Read(Some(index)), &id));
+        draft.input(&mut app, click(Msg::Read(Some(index)), &id), None);
         assert!(draft.frame(&mut app).is_some());
         assert!(draft.frame(&mut app).is_none());
         let paste = tern_sdk::Key { name: "paste".into(), text: Some("draft".into()), ..Default::default() };
-        draft.input(&mut app, Input::Key(paste));
+        draft.input(&mut app, Input::Key(paste), None);
         assert_eq!(app.input.text(), "original");
         assert!(draft.frame(&mut app).is_some());
         let id = format!("layer.{}.end", view_key(&app));
-        assert!(draft.input(&mut app, click(Msg::ClosePanel, &id)).0);
+        assert!(draft.input(&mut app, click(Msg::ClosePanel, &id), None).0);
         draft.reopen(&mut app);
         assert_eq!(app.input.text(), "draft");
         assert_eq!(app.surface.draft.as_deref(), Some("original"));

@@ -174,7 +174,7 @@ impl App {
             self.receipt(ix, &p);
         }
         // one in the conversation open in My messages is read as it comes
-        let open = matches!(self.panel, Some((Panel::Inbox, _))) && self.reading.is_some_and(|r| self.thread(r).contains(&ix));
+        let open = (matches!(self.panel, Some((Panel::Inbox, _))) || self.surface.inbox_beside) && self.reading.is_some_and(|r| self.thread(r).contains(&ix));
         if kind == (Kind::Post { to_me: true }) && !open {
             self.unread.push(ix);
         }
