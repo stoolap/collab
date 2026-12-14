@@ -122,12 +122,16 @@ pub(in crate::tui) fn choice_card(key: &str, tag: impl Into<String>) -> ui::Col<
     ui::col().key(key).role("collab.choice").child(ui::text(tag.into()).key("tag").role("collab.choice.tag"))
 }
 
-/// The × at a sheet's head end: it closes the sheet, as a click outside
-/// it does, and as Esc does where `esc` says so (not where Esc goes back
-/// or drops a note), its keycap then drawn after it.
+/// The close button at a sheet's head end: it closes the sheet, as a
+/// click outside it does. Where Esc closes it too, only the `esc` keycap,
+/// as tern's picker heads draw theirs; where Esc goes back or drops a
+/// note, an ×.
 pub(super) fn close_x(esc: bool) -> ui::Button<Msg> {
-    let x = ui::button("").icon("x").variant(ui::ButtonVariant::Quiet).size(ui::ButtonSize::Sm).on_click(Msg::ClosePanel);
-    if esc { x.keys(["esc"]) } else { x }
+    let x = ui::button("").size(ui::ButtonSize::Sm).on_click(Msg::ClosePanel);
+    // a button's keys have no cap of their own: its default look gives
+    // the box tern's picker heads draw round their esc
+    // omp's bare esc keycap at a view's corner names itself Close
+    if esc { x.keys(["esc"]).prop("title", "Close  esc").prop("aria", "Close") } else { x.variant(ui::ButtonVariant::Quiet).icon("x") }
 }
 
 /// The color of a notice of collab's that moves the work: a review's

@@ -3010,8 +3010,10 @@ fn a_message_for_the_person_stands_out() {
     assert!(app.panel.is_none());
     app.tern_key(ctrl_p);
     assert!(matches!(app.panel, Some((Panel::Inbox, _))));
-    // an × at its head closes it
-    assert!(sheet.to_string().contains(r#""icon":"x""#), "{sheet}");
+    // its head's end closes it, as Esc does: only the esc keycap, as
+    // tern's picker heads, no × (1712)
+    let head = sheet.to_string();
+    assert!(head.contains(r#""keys":["esc"]"#) && head.contains(r#""title":"Close  esc""#) && !head.contains(r#""icon":"x""#), "{head}");
     // a mail list: who and the kind, the first line, "new" while unread,
     // and a dot before its who in bold
     let posts = sheet["c"][0]["c"].as_array().unwrap();
