@@ -1058,23 +1058,26 @@ impl App {
         // STEP wide; default leaves the bar empty
         const STEP: usize = 8;
         let efforts = efforts_for(a.harness);
-        let levels = efforts.len() - 1;
+        let levels = efforts.len().saturating_sub(1);
         let on = efforts.iter().position(|&e| e == effort).filter(|&n| n < levels).map_or(0, |n| n + 1);
         let cyan = Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD);
         let what = super::members_effort_label(a.harness, effort, "default · Claude Code's own");
         rows.push(Line::raw(""));
         rows.push(Line::from(vec![Span::styled(" Effort  ", dim), Span::styled(what, cyan)]));
-        rows.push(Line::from(vec![
-            Span::raw(" "),
-            Span::styled("━".repeat(on * STEP), Style::default().fg(Color::Cyan)),
-            Span::styled("─".repeat((levels - on) * STEP), dim),
-        ]));
-        let bar_row = rows.len() as u16 - 1;
-        let mut names_row = vec![Span::raw(" ")];
-        for &e in efforts {
-            names_row.push(Span::styled(format!("{e:<STEP$}"), if e == effort { cyan } else { dim }));
+        let mut bar_row = None;
+        if levels > 0 {
+            rows.push(Line::from(vec![
+                Span::raw(" "),
+                Span::styled("━".repeat(on * STEP), Style::default().fg(Color::Cyan)),
+                Span::styled("─".repeat((levels - on) * STEP), dim),
+            ]));
+            bar_row = Some(rows.len() as u16 - 1);
+            let mut names_row = vec![Span::raw(" ")];
+            for &e in efforts {
+                names_row.push(Span::styled(format!("{e:<STEP$}"), if e == effort { cyan } else { dim }));
+            }
+            rows.push(Line::from(names_row));
         }
-        rows.push(Line::from(names_row));
         // its role, picked as its effort; none: collab picks as before
         let role = self.hub.role(&a.name);
         rows.push(Line::raw(""));
@@ -1108,7 +1111,9 @@ impl App {
         self.hit_rows(rail, 0, 1, members.iter().map(|(_, a)| Some(tsp::Msg::Crew(a.name.clone()))));
         self.hit_rows(models, 0, 1, self.picker_models().map(|(m, _)| (m != model_picker::EXTERNAL_STATUS).then_some(tsp::Msg::SetModel(i, m))));
         // a click on a level, on its bar or its name, sets it
-        if bar_row + 2 <= models.height {
+        if let Some(bar_row) = bar_row
+            && bar_row + 2 <= models.height
+        {
             for (n, &e) in efforts.iter().enumerate() {
                 let x = 1 + (n * STEP) as u16;
                 let rect = Rect { x: models.x + x, y: models.y + bar_row, width: (STEP as u16).min(models.width.saturating_sub(x)), height: 2 };
@@ -1169,13 +1174,13 @@ impl App {
             Panel::Effort(_) => {
                 let on = a.effort.as_deref().unwrap_or("default");
                 let efforts = efforts_for(a.harness);
-                let levels = efforts.len() - 1;
+                let levels = efforts.len().saturating_sub(1);
                 let rows = efforts
                     .iter()
                     .enumerate()
                     .map(|(n, &e)| {
                         // a bar of its depth; default none
-                        let bar = if e == "default" { String::new() } else { format!("{:<8}", "▮".repeat((n + 1) * 8 / levels)) };
+                        let bar = if e == "default" || levels == 0 { String::new() } else { format!("{:<8}", "▮".repeat((n + 1) * 8 / levels)) };
                         let mut detail = if e == "default" { members_effort_label(a.harness, e, "Claude Code's own").to_owned() } else { String::new() };
                         if e == on {
                             detail = if detail.is_empty() { "now".into() } else { format!("{detail} · now") };

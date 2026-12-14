@@ -506,13 +506,17 @@ impl App {
         // fit the preview; collab.css gives each level a theme color and
         // marks the selected one.
         let efforts = super::super::efforts_for(a.harness);
-        let tabs = std::iter::once(&"default").chain(&efforts[..efforts.len() - 1]).fold(
-            ui::buttons().key("effort").variant(ui::ButtonsVariant::Joined).size(ui::ButtonSize::Sm).label("Effort"),
-            |b, &e| {
-                let button = ui::button(e).key(e).role(format!("collab.effort.{e}")).variant(ui::ButtonVariant::Quiet).size(ui::ButtonSize::Sm);
-                b.child(button.on(e == effort).on_click(Msg::SetEffort(i, e.to_owned())))
-            },
-        );
+        let mut effort_group = ui::col().key("effort-group").child(head);
+        if efforts.len() > 1 {
+            let tabs = std::iter::once(&"default").chain(&efforts[..efforts.len() - 1]).fold(
+                ui::buttons().key("effort").variant(ui::ButtonsVariant::Joined).size(ui::ButtonSize::Sm).label("Effort"),
+                |b, &e| {
+                    let button = ui::button(e).key(e).role(format!("collab.effort.{e}")).variant(ui::ButtonVariant::Quiet).size(ui::ButtonSize::Sm);
+                    b.child(button.on(e == effort).on_click(Msg::SetEffort(i, e.to_owned())))
+                },
+            );
+            effort_group = effort_group.child(tabs);
+        }
         // its role as its effort, none first: collab picks as before
         let role = self.hub.role(&a.name);
         let roles = super::super::ROLES.into_iter().fold(
@@ -527,11 +531,7 @@ impl App {
             ui::span(role.map_or("none", crate::runtime::hub::Role::name)).style(ui::Token::Strong),
         ]);
         // two groups, apart as the member row is from them
-        let pick = ui::col()
-            .key("effort-pick")
-            .gap(ui::Gap::Lg)
-            .child(ui::col().key("effort-group").child(head).child(tabs))
-            .child(ui::col().key("role-group").child(role_head).child(roles));
+        let pick = ui::col().key("effort-pick").gap(ui::Gap::Lg).child(effort_group).child(ui::col().key("role-group").child(role_head).child(roles));
         let mut board = String::new();
         let _ = self.hub.board(&mut board);
         let route = if a.harness == crate::harness::Kind::Compatible {
@@ -562,7 +562,7 @@ impl App {
         let a = &self.agents[i];
         let on = a.effort.as_deref().unwrap_or("default");
         let efforts = super::super::efforts_for(a.harness);
-        let levels = efforts.len() - 1;
+        let levels = efforts.len().saturating_sub(1);
         let items: Vec<PickerItem> = efforts
             .iter()
             .enumerate()
@@ -575,7 +575,7 @@ impl App {
                 if !detail.is_empty() {
                     item.detail = Some(detail.into());
                 }
-                if e != "default" {
+                if e != "default" && levels > 0 {
                     item.facts.insert("depth".into(), ((n + 1) as f64 / levels as f64).into());
                 }
                 item.icon = Some(if e == on { "check" } else { "brain" }.into());

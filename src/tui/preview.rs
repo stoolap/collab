@@ -176,12 +176,18 @@ pub(super) fn staged(scene: &str) -> io::Result<App> {
         }
         "compatible-model" => {
             let model = "compatible/qwen/qwen3-coder:free";
+            app.picker.compatible_ready = true;
+            app.picker.compatible_models = Some(vec![
+                (model.to_owned(), "OpenAI Compatible · Qwen3 Coder".into()),
+                ("compatible/deepseek/deepseek-r1".into(), "OpenAI Compatible · DeepSeek R1".into()),
+                ("compatible/llama3.3:70b".into(), "OpenAI Compatible".into()),
+            ]);
             app.agents[0].harness = harness::Kind::Compatible;
             app.agents[0].model = Some(model.to_owned());
             app.agents[0].window = 262_144;
             app.agents[0].context = 42_000;
             app.agents[0].tokens = [4, 38_000, 12_000, 4_000];
-            app.panel = Some((Panel::Members, 0));
+            app.panel = Some((Panel::Members, app.picker_at(model)));
         }
         "group" | "commands" | "tasks" | "members" | "messages" | "message" | "spend" | "tape" | "markdown" | "reply" => {
             // an edit is placed by the file it changes

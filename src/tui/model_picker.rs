@@ -25,6 +25,7 @@ pub(super) struct State {
     pub(super) api_catalog: Option<Vec<String>>,
     pub(super) compatible_stamp: Option<Option<(std::time::SystemTime, u64)>>,
     pub(super) compatible_ready: bool,
+    pub(super) compatible_models: Option<Vec<(String, String)>>,
     pub(super) external_models: Option<Vec<String>>,
     pub(super) external_error: Option<&'static str>,
     pub(super) external_job: Option<Arc<AtomicBool>>,
@@ -570,10 +571,16 @@ impl App {
         let external = self.picker.external_models.as_ref();
         let external_status =
             self.picker.external_error.or_else(|| (external.is_none() && self.picker.external_job.is_some()).then_some("Antigravity: reading models…"));
+        let compatible_override = self.picker.compatible_models.as_ref();
+        let has_compatible_override = compatible_override.is_some();
         let compatible_action = self.picker.compatible_ready.then(|| (COMPATIBLE_ACTION.to_owned(), "OpenAI Compatible · refresh or change".to_owned()));
         model_rows()
-            .filter(move |(m, _)| use_plan || harness::sign_in::Provider::for_model(m).is_none())
+            .filter(move |(m, _)| {
+                (!has_compatible_override || harness::Kind::of(Some(m)) != harness::Kind::Compatible)
+                    && (use_plan || harness::sign_in::Provider::for_model(m).is_none())
+            })
             .chain(catalog)
+            .chain(compatible_override.into_iter().flatten().cloned())
             .chain(self.sign_in_rows().map(|p| (format!("login:{}", p.id()), p.button().to_owned())))
             .chain(compatible_action)
             .chain(external.into_iter().flatten().map(|m| (m.clone(), String::new())))

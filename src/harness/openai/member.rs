@@ -112,7 +112,7 @@ pub(crate) const COMPATIBLE_FEATURES: Features = Features {
     always_allow: true,
     billing: crate::harness::Billing::Compatible,
     turn_tokens: false,
-    efforts: None,
+    efforts: Some(&["default"]),
     default_effort: Some("default · endpoint model default"),
     catalog_ids: false,
 };

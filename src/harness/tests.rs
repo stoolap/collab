@@ -104,7 +104,11 @@ fn each_capability_decides_as_the_program_check_did() {
         // a compaction's turn
         assert_eq!(f.turn_tokens, agy, "{k:?} turn_tokens");
         // tui.rs efforts_for and members_effort_label
-        let efforts: Option<&[&str]> = agy.then_some(&["low", "medium", "high", "xhigh", "default"]);
+        let efforts: Option<&[&str]> = match k {
+            Kind::Antigravity => Some(&["low", "medium", "high", "xhigh", "default"]),
+            Kind::Compatible => Some(&["default"]),
+            Kind::Claude | Kind::OpenAi | Kind::Wrapper => None,
+        };
         assert_eq!(f.efforts, efforts, "{k:?} efforts");
         let default_effort = match k {
             Kind::OpenAi => Some("default · OpenAI model default"),

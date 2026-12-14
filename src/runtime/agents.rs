@@ -1052,6 +1052,9 @@ impl Agent {
             }
             self.rewind_at = None;
             self.harness = to;
+            if to.features().efforts.is_some_and(|levels| self.effort.as_deref().is_some_and(|e| !levels.contains(&e))) {
+                self.effort = None;
+            }
             self.reported_usd = None;
             self.api_spent = 0.0;
             self.login = crate::store::Paid::Unknown;

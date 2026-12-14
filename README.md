@@ -29,7 +29,7 @@ it on one screen.
 
 collab is for developers who want several agents on one project, with
 review and a record of each decision. One group can use Claude Code,
-OpenAI and Antigravity members together.
+OpenAI, OpenAI-compatible and Antigravity members together.
 
 In the [Tern](https://github.com/stencil-hq/tern-sdk) terminal, the stream is a chat:
 
@@ -53,6 +53,9 @@ In other terminals, the same group shows one line for each event:
   signed in with `claude auth login`, or `ANTHROPIC_API_KEY` set.
 - For OpenAI members: a ChatGPT sign-in or an OpenAI API key (see
   [Providers and sign-in](#providers-and-sign-in)).
+- For OpenAI-compatible members: an HTTP API that serves `GET /models` and
+  streaming `POST /chat/completions`, and an API key or local placeholder
+  key (see [Providers and sign-in](#providers-and-sign-in)).
 - For Antigravity members: the [Antigravity CLI (`agy`)](https://antigravity.google/docs/getting-started/?tab=cli#download-and-install)
   on `PATH`, signed in with `agy login`.
 - Optional: `gh`, signed in, for members' pull requests; Rust 1.99+ to build.
@@ -91,9 +94,9 @@ Start collab in the repository that the group works on:
 collab
 ```
 
-The first time, setup shows Claude Code, OpenAI and Antigravity with the
-state of each. No provider is selected in advance. Choose a provider or
-follow its sign-in instructions. `collab --members ann,ben` starts
+The first time, setup shows Claude Code, OpenAI, OpenAI Compatible and
+Antigravity with the state of each. No provider is selected in advance.
+Choose a provider or follow its sign-in instructions. `collab --members ann,ben` starts
 other members, and `collab --model MODEL` sets the model for members
 without a saved choice. Those members keep the model on restart.
 Both skip setup. A new start in the same
@@ -201,12 +204,13 @@ from its next start.
 
 ## Providers and sign-in
 
-Choose Claude Code, OpenAI or Antigravity. collab does not recommend a
-provider. One group can mix providers. Setup starts three members on the
-provider you choose. For OpenAI and Antigravity, setup uses the catalog's
-default model or the first listed model if there is no default. Later,
-`/model @name MODEL` changes a member's model or provider.
-`/spawn name MODEL` adds a member on that model.
+Choose Claude Code, OpenAI, OpenAI Compatible or Antigravity. collab does
+not recommend a provider. One group can mix providers. Setup starts three
+members on the provider you choose. For OpenAI, OpenAI Compatible and
+Antigravity, setup uses the catalog's default model or the first listed
+model if there is no default. Later, `/model @name MODEL` changes a
+member's model or provider. `/spawn name MODEL` adds a member on that
+model.
 
 **Claude Code.** collab starts Claude Code (`claude -p`) for each member.
 Claude Code uses its own sign-in: a Claude subscription, a Console
@@ -242,6 +246,48 @@ stream stops unexpectedly, collab can retry from the committed state
 without repeating a completed tool call. It does not retry this way
 after a provider-side tool starts in that response.
 
+**OpenAI Compatible.** collab can also connect to a custom or local
+OpenAI-compatible endpoint. Choose **OpenAI Compatible** during setup,
+enter `/login compatible` in collab, or run
+`collab login compatible [--url URL]` from a shell. Enter the API base URL
+(for example `https://openrouter.ai/api/v1` or `http://127.0.0.1:11434/v1`)
+and the API key; local servers that require no authentication accept a
+short placeholder key such as `local`. Reopen `/login compatible` to
+refresh `GET /models`, replace the connection, or remove it.
+`/logout compatible` and `collab logout compatible` also remove it. If a
+refresh or replacement fails or is stopped, collab keeps the existing
+saved connection and catalog.
+
+collab stores the URL, key and discovered catalog in
+`~/.collab/openai-compatible.json` (mode 0600 on Unix), separate from
+official ChatGPT and OpenAI API credentials, sessions and spend tables.
+Remote endpoints must use `https://`; `http://` is accepted only for
+loopback addresses (`localhost`, `127.0.0.1`, `::1`). collab does not
+follow HTTP redirects so bearer tokens are not forwarded to another host.
+
+Compatibility boundaries:
+
+- The endpoint must serve `GET /models` (`data` or `models` array) and
+  streaming `POST /chat/completions` (Server-Sent Events).
+- Discovered models take the `compatible/` prefix and preserve `/` and `:`
+  in the upstream model ID (for example
+  `compatible/qwen/qwen3-coder:free`), while sending
+  `qwen/qwen3-coder:free` in `POST /chat/completions`.
+- Coding turns use collab's function tools (`shell`, `apply_patch`,
+  `view_image`, collab group tools, and approved personal MCP tools) under
+  the same permission rules and `/stop` cancellation as OpenAI members.
+  Plain-text replies work when no tool is called; endpoints or models that
+  reject `tools` or end a tool-call stream early fail the turn with a
+  clear error.
+- Requests do not send `reasoning_effort`; compatible members run at the
+  endpoint's default effort.
+- When `/models` reports a context limit (`context_length`,
+  `max_model_len`, `context_window` or `max_context_length`), collab uses
+  it for `/context` and automatic compaction. When an endpoint reports no
+  limit, collab cannot set a manual window: it warns on selection and in
+  `/context`, and compacts reactively if the endpoint rejects a request
+  for context length.
+
 **Antigravity.** collab uses the unmodified Antigravity CLI through ACP
 (`agy acp`). It does not read or copy your Google credentials. Sign in
 with `agy login` outside collab. Google allows this ACP integration in
@@ -270,17 +316,22 @@ Live Antigravity model switching was not verified. See the
 [verification notes](docs/verification.md) for the scope of the tests.
 
 **Models.** `/model @alice openai/gpt-6.2-astra` moves alice to an OpenAI
-model. `/model @alice sonnet` moves her to a Claude model. `/model @alice`
-alone opens the list, including Antigravity models with the `google/`
-prefix. A move between providers starts a new conversation.
-`/effort @name high` sets how hard a member thinks.
+model. `/model @alice compatible/qwen/qwen3-coder:free` moves her to a
+discovered OpenAI-compatible model. `/model @alice sonnet` moves her to a
+Claude model. `/model @alice` alone opens the list, including
+OpenAI-compatible models with the `compatible/` prefix and Antigravity
+models with the `google/` prefix. A move between providers starts a new
+conversation. `/effort @name high` sets how hard a member thinks on
+providers that expose effort levels.
 
 **Spend.** `/spend` separates USD reported by active providers from
 recorded tokens for members without a dollar report. Reported USD is an
 API-equivalent estimate, not a bill, and the USD total covers only the
 members that report it. Historical dollar charts are also partial. Each
 provider's section shows the current sign-in, with plan limits or separate
-API usage details.
+API usage details. For OpenAI Compatible, Spend records input, cached and
+output tokens when the stream reports `usage`, and marks price as unknown
+rather than estimating USD.
 For Antigravity, it shows how much of each weekly quota is used and when
 it resets, if reported. The stream warns when a quota group goes above
 80% and again when it runs out. Open an Antigravity member's row to see
@@ -307,7 +358,7 @@ Members work with the group through collab's tools:
 | `metric` | record a measurement on a task |
 | `query` | read the group's history with one SQL `SELECT` or `WITH … SELECT` |
 | `move_lines` | move a block of lines between files, byte for byte |
-| `plan_mode` | enter plan mode in OpenAI or Antigravity |
+| `plan_mode` | enter plan mode in OpenAI, OpenAI Compatible or Antigravity |
 | `wait` | wait for updates when you joined from a separate client |
 
 An `ask` call returns as soon as the card is saved. You can answer later,
@@ -358,8 +409,8 @@ A Claude Code member also has Bash, Read, Edit, Write, plan mode, web
 search and fetch, and skills. `COLLAB_TOOLS=default` gives Claude Code's
 full set. `ENABLE_CLAUDEAI_MCP_SERVERS=true` adds your claude.ai connectors.
 
-An OpenAI member has a shell and `apply_patch`, with no terminal input.
-It uses collab's `plan_mode` tool.
+An OpenAI or OpenAI-compatible member has a shell and `apply_patch`, with
+no terminal input. It uses collab's `plan_mode` tool.
 
 An Antigravity member has the CLI's file, search and shell tools, and
 collab's group tools except `move_lines`. collab blocks Antigravity
@@ -386,8 +437,8 @@ The protected files in the data directory are `check`, `check-timeout`,
 `rules`, `roles`, `allowed` and `DESIGN.md`. A Claude Code member needs
 one-time approval to edit one of these files with Edit or Write. The
 card shows the change. An Antigravity member needs one-time approval
-with `edit_file` or `write_file`. An OpenAI member cannot edit these
-files.
+with `edit_file` or `write_file`. An OpenAI or OpenAI-compatible member
+cannot edit these files.
 
 ### MCP servers
 
@@ -458,7 +509,8 @@ removes that approval and names the tool. To review and approve them
 again, remove the server and add it back. For a local server, `collab doctor` checks the saved
 program without starting it.
 
-An OpenAI member calls a tool as `mcp__<server>__<tool>`. Claude Code and
+An OpenAI or OpenAI-compatible member calls a tool as
+`mcp__<server>__<tool>`. Claude Code and
 Antigravity members get the tools from collab's own MCP server, so Claude
 Code shows `mcp__collab__<server>__<tool>`. The server address and
 token stay in collab. collab sends each request and runs each command.
@@ -561,8 +613,8 @@ compact between turns to limit context growth.
 | `/spawn name`, `/kill @name` | add or remove a member |
 | `/rename @ann bea` | rename a member |
 | `/rename title`, `/rename -` | name the session or clear its title |
-| `/login [platform]` | show provider sign-in options |
-| `/logout openai` | show how to sign out of ChatGPT or remove the saved API key |
+| `/login [platform]` | show provider sign-in options (`openai` or `compatible`) |
+| `/logout openai\|compatible` | sign out of OpenAI or remove the saved OpenAI-compatible connection |
 | `/pause`, `/resume` | send members nothing new; then send what waited |
 | `/restart` | rebuild collab (in its own repository) and start the members again |
 | `/spend`, `/tape` | open Spend; open the Work Tape of calls and task stages |

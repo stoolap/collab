@@ -365,7 +365,8 @@ fn model_and_spawn_persist_compatible_alongside_all_three_providers_and_render_l
         "facts column must stay visible alongside truncated long model names in 100x30:\n{term_members_100}"
     );
     assert!(term_members_110.contains("OpenAI Compatible · price unknown"), "{term_members_110}");
-    assert!(tern_members.contains("at default effort · OpenAI Compatible"), "{tern_members}");
+    assert!(term_members_110.contains("Effort  default · endpoint model default") && !term_members_110.contains("xhigh"), "{term_members_110}");
+    assert!(tern_members.contains("at default effort · OpenAI Compatible") && !tern_members.contains("collab.effort.xhigh"), "{tern_members}");
     assert!(tern_members.contains("qwen/qwen3-coder:free"), "tray card must preserve slash inside compatible model slug:\n{tern_members}");
 
     // 3. `/spend` in Terminal and Tern: shows `OpenAI Compatible` section, token counts, and `OpenAI Compatible · price unknown`.
@@ -384,10 +385,236 @@ fn model_and_spawn_persist_compatible_alongside_all_three_providers_and_render_l
     assert!(app.entries.last().unwrap().text.contains("Saved OpenAI-compatible connection removed."));
 
     // 5. Staged `collab screen` scenes render deterministically without touching network.
-    for (scene, expected) in
-        [("compatible-login", "https://openrouter.ai/api/v1"), ("compatible-manage", "Refresh models"), ("compatible-model", "OpenAI Compatible")]
-    {
-        let rendered = screen(scene, 100, 30, false).unwrap();
-        assert!(rendered.contains(expected), "{scene} missing {expected:?}:\n{rendered}");
+    for (scene, expected) in [
+        ("compatible-login", &["https://openrouter.ai/api/v1", "••••••••"][..]),
+        ("compatible-manage", &["Refresh models", "http://127.0.0.1:11434/v1"][..]),
+        (
+            "compatible-model",
+            &[
+                "runs on compatible/qwen/qwen3-coder:free",
+                "✓ compatible/qwen/qwen3",
+                "OpenAI Compatible · refresh or change",
+                "Effort  default · endpoint model default",
+                "OpenAI Compatible · price unknown",
+            ][..],
+        ),
+    ] {
+        let rendered = screen(scene, 110, 30, false).unwrap();
+        for text in expected {
+            assert!(rendered.contains(text), "{scene} missing {text:?}:\n{rendered}");
+        }
     }
+}
+
+#[test]
+fn end_to_end_setup_to_member_assignment_and_tool_turn_against_local_fake_server() {
+    use std::io::Read;
+
+    let home = HomeGuard::new();
+    let official_key = r#"{"key":"official-openai-secret-key-0001","models":["gpt-5.4"]}"#;
+    let official_models = r#"[{"slug":"gpt-5.4","display_name":"GPT-5.4","window":1050000,"priority":1}]"#;
+    std::fs::write(home.path().join(api_key::FILE), official_key).unwrap();
+    std::fs::write(home.path().join(models::FILE), official_models).unwrap();
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+    let secret = "sk-e2e-compat-secret-424242";
+
+    let read_http = |stream: &mut std::net::TcpStream| -> (Vec<String>, Vec<u8>) {
+        let mut reader = BufReader::new(stream);
+        let mut headers = Vec::new();
+        let mut content_len = 0usize;
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let trimmed = line.trim_end_matches(['\r', '\n']);
+            if trimmed.is_empty() {
+                break;
+            }
+            if let Some((k, v)) = trimmed.split_once(':')
+                && k.trim().eq_ignore_ascii_case("content-length")
+            {
+                content_len = v.trim().parse().unwrap();
+            }
+            headers.push(trimmed.to_owned());
+        }
+        let mut body = vec![0u8; content_len];
+        reader.read_exact(&mut body).unwrap();
+        (headers, body)
+    };
+
+    let server = std::thread::spawn(move || {
+        // 1. Setup discovery: `GET /v1/models`
+        {
+            let (mut s, _) = listener.accept().unwrap();
+            let (headers, _) = read_http(&mut s);
+            assert_eq!(headers[0], "GET /v1/models HTTP/1.1");
+            assert!(headers.iter().any(|h| h == &format!("Authorization: Bearer {secret}")));
+            let body = r#"{"data":[{"id":"qwen/qwen3-coder:free","name":"Qwen3 Coder","context_length":262144}]}"#;
+            write!(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        }
+        // 2. First turn request: `POST /v1/chat/completions` -> streams an `apply_patch` tool call
+        {
+            let (mut s, _) = listener.accept().unwrap();
+            let (headers, raw) = read_http(&mut s);
+            assert_eq!(headers[0], "POST /v1/chat/completions HTTP/1.1");
+            assert!(headers.iter().any(|h| h == &format!("Authorization: Bearer {secret}")));
+            assert!(!headers.iter().any(|h| h.to_ascii_lowercase().starts_with("session_id:")));
+            let body: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+            assert_eq!(body["model"], "qwen/qwen3-coder:free");
+            assert_eq!(body["stream"], true);
+            let tool_names: Vec<&str> = body["tools"].as_array().unwrap().iter().filter_map(|t| t["function"]["name"].as_str()).collect();
+            assert!(tool_names.contains(&"apply_patch") && tool_names.contains(&"shell"), "{tool_names:?}");
+
+            let patch_args = serde_json::json!({
+                "patch": "*** Begin Patch\n*** Add File: e2e.txt\n+hello from compatible e2e\n*** End Patch"
+            })
+            .to_string();
+            let chunk1 = serde_json::json!({
+                "choices": [{
+                    "index": 0,
+                    "delta": {
+                        "role": "assistant",
+                        "tool_calls": [{
+                            "index": 0,
+                            "id": "call_e2e_1",
+                            "type": "function",
+                            "function": { "name": "apply_patch", "arguments": patch_args }
+                        }]
+                    }
+                }]
+            });
+            let chunk2 = serde_json::json!({
+                "choices": [{ "index": 0, "delta": {}, "finish_reason": "tool_calls" }],
+                "usage": { "prompt_tokens": 1200, "completion_tokens": 80 }
+            });
+            let sse = format!("data: {chunk1}\n\ndata: {chunk2}\n\ndata: [DONE]\n\n");
+            write!(s, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{sse}", sse.len()).unwrap();
+        }
+        // 3. Continuation after user approves `apply_patch`: carries `role: "tool"` result and streams final reply
+        {
+            let (mut s, _) = listener.accept().unwrap();
+            let (headers, raw) = read_http(&mut s);
+            assert_eq!(headers[0], "POST /v1/chat/completions HTTP/1.1");
+            let body: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+            assert_eq!(body["model"], "qwen/qwen3-coder:free");
+            let msgs = body["messages"].as_array().unwrap();
+            assert!(
+                msgs.iter().any(|m| m["role"] == "tool" && m["tool_call_id"] == "call_e2e_1"),
+                "second request must pair role:tool with call_e2e_1: {msgs:?}"
+            );
+
+            let chunk1 = serde_json::json!({
+                "choices": [{ "index": 0, "delta": { "role": "assistant", "content": "Created e2e.txt via OpenAI Compatible." } }]
+            });
+            let chunk2 = serde_json::json!({
+                "choices": [{ "index": 0, "delta": {}, "finish_reason": "stop" }],
+                "usage": { "prompt_tokens": 1400, "prompt_tokens_details": { "cached_tokens": 600 }, "completion_tokens": 40 }
+            });
+            let sse = format!("data: {chunk1}\n\ndata: {chunk2}\n\ndata: [DONE]\n\n");
+            write!(s, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{sse}", sse.len()).unwrap();
+        }
+    });
+
+    let mut app = App::offline(&["claude"]);
+    {
+        let disk_db = stoolap::Database::open(&app.paths.dsn).unwrap();
+        crate::store::init_schema(&disk_db).unwrap();
+    }
+    app.opts.permission_mode = Some("default".into());
+    let (agent_tx, agent_rx) = mpsc::channel();
+    let (hub_tx, hub_rx) = mpsc::channel();
+    app.delivery = crate::tui::delivery::State::new(agent_tx.clone());
+    app.hub.set_listener(hub_tx);
+    app.opts.hub = Some(app.hub.clone());
+
+    // Step 1: Connect through `/login compatible` UI modal.
+    app.submit("/login compatible");
+    app.handle(Ev::Paste(endpoint.clone()));
+    app.key(KeyEvent::from(KeyCode::Enter));
+    app.handle(Ev::Paste(secret.into()));
+    app.key(KeyEvent::from(KeyCode::Enter));
+    wait_for(&mut app, |a| a.compatible.is_none());
+
+    // Step 2: Spawn a member on the discovered model, attach its live Compatible harness, and send a coding prompt.
+    app.submit("/spawn coder compatible/qwen/qwen3-coder:free");
+    assert_eq!(app.agents.len(), 2);
+    assert_eq!(app.agents[1].harness, harness::Kind::Compatible);
+    assert_eq!(app.agents[1].window, 262_144);
+    assert_eq!(app.paths.picks("coder").0.as_deref(), Some("compatible/qwen/qwen3-coder:free"));
+
+    let coder_dir = app.agents[1].dir.clone();
+    let coder_model = app.agents[1].model.clone();
+    let started = harness::Kind::Compatible
+        .start(
+            &harness::Launch {
+                name: "coder",
+                dir: &coder_dir,
+                paths: &app.paths,
+                model: coder_model.as_deref(),
+                effort: None,
+                session: None,
+                origin: None,
+                rewind_at: None,
+                place: "Test workspace.",
+                mode: "default",
+                edits: false,
+                group: None,
+                hub: Some(&app.hub),
+            },
+            1,
+            &agent_tx,
+        )
+        .unwrap();
+    app.agents[1].run_on(started.proc);
+    app.agents[1].status = agents::Status::Idle;
+
+    app.submit("@coder Create e2e.txt.");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut approved = false;
+    loop {
+        while let Ok(post) = hub_rx.try_recv() {
+            app.posted(post);
+        }
+        while let Ok((ix, ev)) = agent_rx.try_recv() {
+            app.agent_event(ix, ev);
+        }
+        if !approved && !app.asks.is_empty() {
+            let ask_screen = draw_term(&app, 100, 30);
+            assert!(ask_screen.contains("e2e.txt"), "{ask_screen}");
+            app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL));
+            approved = true;
+        }
+        if approved && app.agents[1].status == agents::Status::Idle && app.entries.iter().any(|e| e.text.contains("Created e2e.txt via OpenAI Compatible.")) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out: approved={approved}, activity={}, entries={:?}",
+            crate::tui::render::activity(&app.agents[1]),
+            app.entries.iter().map(|e| (&e.who, &e.text, &e.detail)).collect::<Vec<_>>()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    server.join().unwrap();
+    for a in &mut app.agents {
+        a.kill();
+    }
+
+    assert_eq!(std::fs::read_to_string(app.agents[1].dir.join("e2e.txt")).unwrap(), "hello from compatible e2e\n");
+    assert_eq!(app.agents[1].tokens, [2, 2600, 600, 120]);
+    assert_eq!(app.agents[1].context, 1440);
+    assert_eq!(app.hub.api_spend.group().api.requests, 0, "compatible turns must not record official OpenAI spend");
+    assert_eq!(std::fs::read_to_string(home.path().join(api_key::FILE)).unwrap(), official_key);
+    assert_eq!(std::fs::read_to_string(home.path().join(models::FILE)).unwrap(), official_models);
+
+    app.open_spend();
+    let spend_term = draw_term(&app, 110, 36);
+    assert!(
+        spend_term.contains("OpenAI API · no recorded requests")
+            && spend_term.contains("OpenAI Compatible · price unknown")
+            && spend_term.contains("2k in (23% cached) · 120 out"),
+        "{spend_term}"
+    );
 }
