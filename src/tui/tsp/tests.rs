@@ -209,7 +209,7 @@ fn a_tern_question_shares_answers_across_pages_and_sends_once() {
     let rendered = app.view();
     let question = rendered.regions()[1].unwrap().child_nodes().iter().find(|node| node.props()["key"] == "question").unwrap();
     let foot = question.child_nodes().iter().find(|node| node.props()["key"] == "foot").unwrap();
-    assert_eq!(foot.child_nodes().iter().map(|node| node.props()["text"].as_str().unwrap()).collect::<Vec<_>>(), ["Other", "Clear choice", "Dismiss"]);
+    assert_eq!(foot.child_nodes().iter().map(|node| node.props()["text"].as_str().unwrap()).collect::<Vec<_>>(), ["Clear choice", "Dismiss"]);
     app.on_msg(Msg::Question(id, 0, Action::Go(1)));
     view = dock(&app);
     assert!(view.contains(r#""step":1"#) && view.contains("Checks") && view.contains("Which checks should run before publishing?"));
@@ -246,11 +246,11 @@ fn a_tern_question_shares_answers_across_pages_and_sends_once() {
     assert!(!app.tern_question_editing());
     assert_eq!(app.input.text(), "Keep this group draft");
     app.on_msg(Msg::Question(id, 1, Action::Go(0)));
-    assert!(dock(&app).contains(r#""answers":{"0":"0","1":["0","1","other:Clippy !🙂"]}"#));
+    assert!(dock(&app).contains(r#""answers":{"0":"0","1":["0","1","other"]}"#));
     app.on_msg(Msg::Question(id, 0, Action::Go(1)));
     let view = dock(&app);
-    assert!(view.contains(r#""answers":{"0":"0","1":["0","1","other:Clippy !🙂"]}"#));
-    assert!(view.contains("Clippy !🙂"));
+    assert!(view.contains(r#""answers":{"0":"0","1":["0","1","other"]}"#));
+    assert!(view.contains("Other: Clippy !🙂"));
     // Submit uses the app draft even if the event omits the Other value.
     let submit = serde_json::json!({"ev":"action", "sf":"s1", "id":"dock.question.body.options1", "act":"submit", "value":{"0":"0", "1":["0","1"]}});
     let fake = Fake(Default::default(), [format!("\x1b_tsp;e;{submit}\x1b\\").into_bytes()].into());
@@ -279,34 +279,54 @@ fn tern_choice_events_pick_and_clear_radio_and_checkbox_rows() {
     let id = app.questions[0].id;
     let view = |app: &App| app.view().regions()[1].unwrap().to_json().to_string();
     app.on_msg(Msg::Question(id, 0, Action::Other(" \t".into())));
-    assert!(view(&app).contains(r#""answers":{}"#));
-    assert_eq!(view(&app).matches(r#""required":true"#).count(), 2);
-    app.on_msg(Msg::Question(id, 0, Action::Other("Use a scratch folder".into())));
-    assert!(view(&app).contains(r#""answers":{"0":"other:Use a scratch folder"}"#));
+    let dock = view(&app);
+    assert!(dock.contains(r#""answers":{}"#));
+    assert_eq!(dock.matches(r#""required":true"#).count(), 2);
+    assert_eq!(dock.matches(r#"{"value":"other","label":"Other…"}]"#).count(), 2, "Other must be the last choice: {dock}");
 
     let picks = [
+        (change(0, serde_json::json!("other")), 0, r#"{"0":"other"}"#),
+        (click("dock.question.foot.clear"), 0, "{}"),
         (change(0, serde_json::json!("0")), 0, r#"{"0":"0"}"#),
         (click("dock.question.foot.clear"), 0, "{}"),
         (change(0, serde_json::json!("1")), 0, r#"{"0":"1"}"#),
         (action(0, "next"), 1, r#"{"0":"1"}"#),
         (action(1, "back"), 0, r#"{"0":"1"}"#),
         (action(0, "next"), 1, r#"{"0":"1"}"#),
-        (change(1, serde_json::json!(["0"])), 1, r#"{"0":"1","1":["0","other:Clippy"]}"#),
-        (change(1, serde_json::json!(["0", "1", "other:Clippy"])), 1, r#"{"0":"1","1":["0","1","other:Clippy"]}"#),
-        (change(1, serde_json::json!(["1", "other:Clippy"])), 1, r#"{"0":"1","1":["1","other:Clippy"]}"#),
-        (change(1, serde_json::json!(["other:Clippy"])), 1, r#"{"0":"1","1":["other:Clippy"]}"#),
+        (change(1, serde_json::json!(["0"])), 1, r#"{"0":"1","1":["0"]}"#),
+        (change(1, serde_json::json!(["0", "other"])), 1, r#"{"0":"1","1":["0","other"]}"#),
+        (change(1, serde_json::json!(["0", "1", "other"])), 1, r#"{"0":"1","1":["0","1","other"]}"#),
+        (change(1, serde_json::json!(["1", "other"])), 1, r#"{"0":"1","1":["1","other"]}"#),
+        (change(1, serde_json::json!(["1"])), 1, r#"{"0":"1","1":["1","other"]}"#),
+        (click("dock.question.foot.clear"), 1, r#"{"0":"1","1":["1"]}"#),
     ];
     let events = picks.iter().map(|(event, ..)| format!("\x1b_tsp;e;{event}\x1b\\").into_bytes());
     let fake = Fake(Default::default(), events.collect());
     let mut session = Session::with_terminal(fake, Options::new().app("collab").record(None)).unwrap().unwrap();
     let sf = session.open(SurfaceOptions::inline()).unwrap();
     for (event, step, answers) in picks {
-        if event["value"] == serde_json::json!(["0"]) {
-            app.on_msg(Msg::Question(id, 1, Action::Other("Clippy".into())));
-        }
         session.render(sf, app.view()).unwrap();
         let Some(Input::Msg(msg, _)) = session.next(Some(Duration::from_millis(20))).unwrap() else { panic!("no route for {event}") };
         app.on_msg(msg);
+        match &event["value"] {
+            value if value == "other" => {
+                assert!(app.tern_question_editing());
+                app.paste_question("Scratch folder\nSecond line");
+                app.on_msg(Msg::Question(id, 0, Action::SaveOther));
+                assert!(view(&app).contains("Other: Scratch folder…") && !view(&app).contains("Second line"));
+            }
+            value if value == &serde_json::json!(["0", "other"]) => {
+                assert!(app.tern_question_editing());
+                app.paste_question("Clippy");
+                app.on_msg(Msg::Question(id, 1, Action::SaveOther));
+            }
+            value if value == &serde_json::json!(["1"]) => {
+                assert!(app.tern_question_editing());
+                assert!(view(&app).contains("Clippy"));
+                app.on_msg(Msg::Question(id, 1, Action::BackOther));
+            }
+            _ => assert!(!app.tern_question_editing()),
+        }
         let dock = view(&app);
         assert!(dock.contains(&format!(r#""step":{step}"#)), "{dock}");
         assert!(dock.contains(&format!(r#""answers":{answers}"#)), "{dock}");

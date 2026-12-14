@@ -19,7 +19,7 @@ use super::{
 use tern_sdk::{Node, ui};
 
 pub(in crate::tui) const OTHER: &str = "dock.question.body.other";
-const CUSTOM: &str = "other:";
+const CUSTOM: &str = "other";
 
 impl App {
     pub(in crate::tui) fn tern_question_editing(&self) -> bool {
@@ -69,6 +69,7 @@ impl App {
             );
         }
         let multi = question.multi;
+        let other_saved = answer.is_some_and(|a| !a.other.trim().is_empty());
         let items = pending.questions.iter().enumerate().map(|(at, q)| {
             let mut item = ui::Question::new(at.to_string(), q.question.as_str())
                 .description(if q.multi { "Select all that apply." } else { "Select one answer." })
@@ -77,7 +78,8 @@ impl App {
             for (n, option) in q.options.iter().enumerate() {
                 item = item.choice(ui::QuestionChoice::new(n.to_string(), option.label.as_str()).detail(option.description.as_str()));
             }
-            item
+            let other = draft.and_then(|d| d.answers.get(at)).map_or("", |a| a.other.trim());
+            item.choice(ui::QuestionChoice::new(CUSTOM, other_label(other)))
         });
         let mut rows = ui::questions()
             .key(format!("options{page}"))
@@ -85,18 +87,7 @@ impl App {
             .step(page as u32)
             .items(items.collect::<Vec<_>>())
             .submit("Send answers")
-            .on_change(move |event| {
-                let index = |value: &serde_json::Value| value.as_str().and_then(|s| s.parse().ok());
-                let action = event
-                    .value
-                    .as_array()
-                    .filter(|_| multi)
-                    .and_then(|values| {
-                        values.iter().filter(|value| !value.as_str().is_some_and(|s| s.starts_with(CUSTOM))).map(index).collect::<Option<Vec<_>>>()
-                    })
-                    .map_or_else(|| Action::Toggle(index(&event.value).unwrap_or(usize::MAX)), Action::ChooseMany);
-                Msg::Question(id, page, action)
-            });
+            .on_change(move |event| Msg::Question(id, page, choice_action(&event.value, multi, other_saved)));
         if page > 0 {
             rows = rows.on_action("back", msg(Action::Go(page - 1)));
         }
@@ -112,26 +103,59 @@ impl App {
             .filter_map(|(at, a)| tern_answer(a, pending.questions[at].multi).map(|picks| (at.to_string(), picks)));
         rows = rows.answers(answers.collect::<std::collections::BTreeMap<_, _>>());
         body = body.child(rows);
-        if let Some(answer) = answer.filter(|a| !a.other.is_empty()) {
-            body = body.child(ui::text(answer.other.as_str()).key("custom"));
-        }
         if let Some(error) = draft.and_then(|d| d.error.as_deref()) {
             body = body.child(ui::text(error).key("error").role("collab.question.error"));
         }
-        let mut foot = buttons_row("foot").child(ui::button("Other").key("edit").on_click(msg(Action::EditOther)));
+        let mut foot = buttons_row("foot");
         // Tern does not emit a change when the selected radio is clicked again.
-        if let Some(&n) = answer.filter(|_| !multi).and_then(|a| a.selected.first()) {
-            foot = foot.child(ui::button("Clear choice").key("clear").variant(ui::ButtonVariant::Quiet).on_click(msg(Action::Toggle(n))));
+        let clear = if other_saved {
+            Some(Action::Other(String::new()))
+        } else {
+            answer.filter(|_| !multi).and_then(|a| a.selected.first()).copied().map(Action::Toggle)
+        };
+        if let Some(clear) = clear {
+            foot = foot.child(ui::button("Clear choice").key("clear").variant(ui::ButtonVariant::Quiet).on_click(msg(clear)));
+        }
+        if other_saved && !multi {
+            // The selected Other radio cannot be clicked again to edit it.
+            foot = foot.child(ui::button("Edit other answer").key("edit").on_click(msg(Action::EditOther)));
         }
         let foot = foot.child(ui::button("Dismiss").key("dismiss").on_click(msg(Action::Close)));
         Some(card.child(body).child(foot).into())
     }
 }
 
-// Tern counts a non-choice value as an answer. Use this value only to
-// enable its controls; Collab submits the original draft, not Tern's map.
+fn choice_action(value: &serde_json::Value, multi: bool, other_saved: bool) -> Action {
+    let index = |value: &serde_json::Value| value.as_str().and_then(|s| s.parse().ok());
+    let is_other = |value: &serde_json::Value| value.as_str() == Some(CUSTOM);
+    if let Some(values) = value.as_array().filter(|_| multi) {
+        // Tern flips a checkbox before it reports the change. Only a change
+        // to Other opens the editor; ordinary picks keep the custom answer.
+        if values.iter().any(is_other) != other_saved {
+            return Action::EditOther;
+        }
+        if let Some(picks) = values.iter().filter(|value| !is_other(value)).map(index).collect() {
+            return Action::ChooseMany(picks);
+        }
+    } else if !multi && is_other(value) {
+        return Action::EditOther;
+    }
+    Action::Toggle(index(value).unwrap_or(usize::MAX))
+}
+
+fn other_label(other: &str) -> String {
+    if other.is_empty() {
+        return "Other…".into();
+    }
+    let mut chars = other.chars();
+    let line: String = chars.by_ref().take(48).take_while(|&ch| ch != '\n').collect();
+    let suffix = if line.len() < other.len() { "…" } else { "" };
+    format!("Other: {line}{suffix}")
+}
+
+// Collab submits its original draft, not the Other choice marker.
 fn tern_answer(answer: &Answer, multi: bool) -> Option<ui::QuestionAnswer> {
-    let custom = (!answer.other.trim().is_empty()).then(|| format!("{CUSTOM}{}", answer.other));
+    let custom = (!answer.other.trim().is_empty()).then(|| CUSTOM.to_owned());
     let mut values = answer.selected.iter().map(usize::to_string).chain(custom);
     let first = values.next()?;
     Some(if multi { std::iter::once(first).chain(values).collect::<Vec<_>>().into() } else { first.into() })
