@@ -11290,6 +11290,15 @@ fn a_member_moved_to_another_endpoint_starts_a_new_conversation() {
     let said = &app.entries.last().unwrap().text;
     assert!(said.ends_with(". @alice stays on others/a/m; it starts a new conversation there"), "{said}");
     std::fs::remove_dir(&picks).unwrap();
+    // B written, the old picks file not removed: B is what a restart reads,
+    // so it stays on B
+    let old = app.paths.data.join("picks");
+    std::fs::create_dir(&old).unwrap();
+    app.set_model(0, "others/b/m");
+    assert!(app.entries.last().unwrap().text.starts_with("could not keep @alice's model for the next start: "));
+    assert_eq!((app.agents[0].model.as_deref(), app.paths.picks("alice").0.as_deref()), (Some("others/b/m"), Some("others/b/m")));
+    assert_eq!(app.agents[0].session, None);
+    std::fs::remove_dir(&old).unwrap();
     // a session not forgotten: no move, A's session and pick stay
     on(&mut app, "others/a/m", "others-4");
     app.hub.write(|s| s.exec("DROP TABLE mcp_offers")).unwrap();

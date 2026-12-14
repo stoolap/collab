@@ -267,10 +267,12 @@ impl App {
         }
         let picks = self.agents.iter().map(|a| (a.name.as_str(), a.model.as_deref(), a.effort.as_deref()));
         if let Err(e) = self.paths.keep_picks(picks) {
-            // a restart reads the model before the move: a session begun on
-            // the new one would go to it. It goes back, on a new conversation
+            // a restart that reads the model before the move would take a
+            // session begun on the new one to it: it goes back, on a new
+            // conversation. A pick written, its old file left, stays
+            let kept = self.paths.picks(&name).0;
             let mut stays = String::new();
-            if let Some((before, default)) = back
+            if let Some((before, default)) = back.filter(|_| kept != self.agents[i].model)
                 && self.agents[i].set_model(before.clone(), default.as_deref()).is_ok()
             {
                 stays = format!(". @{name} stays on {}; it starts a new conversation there", before.or(default).as_deref().unwrap_or("default"));
