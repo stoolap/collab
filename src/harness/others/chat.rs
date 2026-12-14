@@ -140,12 +140,12 @@ pub fn stream(
     });
     let mut state = StreamState::default();
     let mut on = |e: Event<'_>| on(e);
-    let read = |state: &mut StreamState, data: &[u8], on: &mut dyn FnMut(Event<'_>)| sse_payload(data, endpoint, tools, state, on);
+    let read = |state: &mut StreamState, data: &[u8], on: &mut dyn FnMut(Event<'_>)| sse_payload(data, endpoint, state, on);
     if json {
         let body = res.text(EVENT_MAX).map_err(failed)?;
         let trimmed = body.trim();
         if !trimmed.starts_with("data:") {
-            chunk(trimmed.as_bytes(), endpoint, tools, &mut state, &mut on)?;
+            chunk(trimmed.as_bytes(), endpoint, &mut state, &mut on)?;
             return finish(state, name, taken);
         }
         for line in trimmed.lines() {
@@ -414,7 +414,7 @@ impl ChatUsage {
 }
 
 /// One event's data; true at `[DONE]`.
-fn sse_payload(data: &[u8], endpoint: &Endpoint, tools: bool, state: &mut StreamState, on: &mut dyn FnMut(Event<'_>)) -> Result<bool, Failure> {
+fn sse_payload(data: &[u8], endpoint: &Endpoint, state: &mut StreamState, on: &mut dyn FnMut(Event<'_>)) -> Result<bool, Failure> {
     let trimmed = data.trim_ascii();
     if trimmed.is_empty() {
         return Ok(false);
@@ -424,11 +424,11 @@ fn sse_payload(data: &[u8], endpoint: &Endpoint, tools: bool, state: &mut Stream
         state.saw_chunk = true;
         return Ok(true);
     }
-    chunk(trimmed, endpoint, tools, state, on)?;
+    chunk(trimmed, endpoint, state, on)?;
     Ok(false)
 }
 
-fn chunk(data: &[u8], endpoint: &Endpoint, tools: bool, state: &mut StreamState, on: &mut dyn FnMut(Event<'_>)) -> Result<(), Failure> {
+fn chunk(data: &[u8], endpoint: &Endpoint, state: &mut StreamState, on: &mut dyn FnMut(Event<'_>)) -> Result<(), Failure> {
     let name = &endpoint.name;
     let chunk: Chunk = serde_json::from_slice(data).map_err(|_| Failure::Other(format!("{name}: the endpoint sent an event that is not valid JSON.")))?;
     state.saw_chunk = true;
@@ -437,9 +437,7 @@ fn chunk(data: &[u8], endpoint: &Endpoint, tools: bool, state: &mut StreamState,
         if is_context_overflow(&raw) {
             return Err(Failure::Full);
         }
-        if tools && is_tool_rejection(400, &raw) {
-            return Err(Failure::Tools(endpoint::said(&raw, endpoint.key.secret())));
-        }
+        // only an HTTP 400 or 422 says the model takes no tools
         return Err(Failure::Other(format!("{name}: the endpoint failed during the answer: {}", endpoint::said(&raw, endpoint.key.secret()))));
     }
     if let Some(u) = chunk.usage {

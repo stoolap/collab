@@ -156,7 +156,16 @@ fn a_refusal_says_whether_tools_the_window_or_a_retry_is_the_cause() {
         (json_reply(401, &format!(r#"{{"error":{{"message":"invalid key {KEY}"}}}}"#)), Failure::Other("e: HTTP 401: invalid key ••••".into())),
         // in the stream
         (sse(&[json!({"error":{"message":"context_length_exceeded"}})]), Failure::Full),
-        (sse(&[json!({"error":{"message":"function calling is not enabled"}})]), Failure::Tools("function calling is not enabled".into())),
+        // a refusal of the tools in a 200's stream is no 400 or 422: the
+        // endpoint's failure, and nothing is saved of it
+        (
+            sse(&[json!({"error":{"message":"function calling is not enabled"}})]),
+            Failure::Other("e: the endpoint failed during the answer: function calling is not enabled".into()),
+        ),
+        (
+            sse(&[json!({"error":{"code":501,"message":"tools are not supported"}})]),
+            Failure::Other("e: the endpoint failed during the answer: tools are not supported".into()),
+        ),
         (sse(&[json!({"error":{"message":format!("oops {KEY}")}})]), Failure::Other("e: the endpoint failed during the answer: oops ••••".into())),
         (
             Reply(200, "text/event-stream", "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"cut\"}}]}\n\n".into()),
