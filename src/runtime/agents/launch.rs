@@ -112,6 +112,8 @@ impl Agent {
         self.init = None;
         self.login = crate::store::Paid::Unknown;
         self.paid_from = None;
+        // its events, read after this, say it anew
+        self.turn_provider = None;
         Ok(())
     }
 

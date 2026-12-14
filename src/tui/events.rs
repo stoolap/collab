@@ -1142,7 +1142,7 @@ impl App {
                 a.resuming = false;
                 a.first = None;
                 // its turns' kept use, all sessions': each turn's end adds on
-                if let (true, Some(provider)) = (a.harness.features().turns_usage, a.harness.provider())
+                if let (true, Some(provider)) = (a.harness.features().turns_usage, a.turn_provider.as_deref().or(a.harness.provider()))
                     && let Ok(used) = self.hub.read(|s| s.turns_used(&name, provider))
                 {
                     self.agents[i].tokens = used;
@@ -1225,6 +1225,17 @@ impl App {
                     init.model = model;
                 }
                 self.its_model(i);
+            }
+            AgentEvent::Provider(provider) => {
+                let a = &mut self.agents[i];
+                // another endpoint's turns are another sum
+                if a.turn_provider.as_ref() != Some(&provider)
+                    && a.harness.features().turns_usage
+                    && let Ok(used) = self.hub.read(|s| s.turns_used(&name, &provider))
+                {
+                    a.tokens = used;
+                }
+                a.turn_provider = Some(provider);
             }
             AgentEvent::StopRefused(why) => self.error(format!("@{name} could not stop a background task: {why}")),
             AgentEvent::Unrecorded(n, why) => {

@@ -474,6 +474,8 @@ fn each_request_s_counted_use_is_reported_once_and_an_estimate_never() {
     let used: Vec<[u64; 4]> = seen.iter().filter_map(|e| if let AgentEvent::Used(u) = e { Some(*u) } else { None }).collect();
     assert_eq!(used, [[1, 85_000, 0, 10], [1, 900, 0, 10], [1, 1_000, 0, 10]]);
     const { assert!(FEATURES.turns_usage && !FEATURES.turn_tokens) };
+    // kept under the endpoint the turn started on, said before its use
+    assert!(matches!(&seen[0], AgentEvent::Provider(p) if p == "others/local"));
 
     // no count from the endpoint: nothing is reported
     let (url, _took, server) = serve(vec![said("done", None)]);

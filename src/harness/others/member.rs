@@ -228,6 +228,10 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
             },
             None => None,
         };
+        // the use Spend reads as its session starts is its endpoint's
+        if let Some((name, _)) = own.model.as_deref().and_then(endpoint::split_model) {
+            let _ = tx.send((ix, AgentEvent::Provider(endpoint::provider(name))));
+        }
         let _ = tx.send((ix, AgentEvent::Session(own.session.clone())));
         run(own, items, &rx, &answered, &flag, &cut_, &mut |e| {
             let _ = tx.send((ix, e));
@@ -426,6 +430,8 @@ fn turn(
     let Some((name, id)) = endpoint::split_model(model) else {
         return fail(format!("no model: pick {}<endpoint>/<model>", endpoint::PREFIX), emit);
     };
+    // the turn's use is its starting endpoint's, also after a /model in it
+    emit(AgentEvent::Provider(endpoint::provider(name)));
     let endpoint = match Endpoint::read(&own.home, name) {
         Ok(Some(e)) => e,
         Ok(None) => return fail(endpoint::not_saved(name), emit),

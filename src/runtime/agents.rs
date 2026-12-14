@@ -330,6 +330,9 @@ pub enum AgentEvent {
     Limits(Vec<Limit>),
     /// The model it switched to (/model), as Claude Code names it.
     Model(String),
+    /// What its turns' use is kept under, as a turn or its session starts:
+    /// an others member's endpoint, "others/<name>".
+    Provider(String),
     /// Claude Code refused to stop a background task (stop_task): why.
     StopRefused(String),
     /// A compaction began (true) or ended (false), as an OpenAI member
@@ -536,6 +539,9 @@ pub struct Agent {
     /// How it paid as its turn now running started, Mixed after a change
     /// in it; none with no turn started.
     pub paid_from: Option<crate::store::Paid>,
+    /// What its turns' use is kept under, as its harness last said; none:
+    /// its harness's provider.
+    pub turn_provider: Option<String>,
     proc: Option<Box<dyn Harness>>,
     /// The session of an earlier process, continued by the next one.
     pub session: Option<String>,
@@ -702,6 +708,7 @@ impl Agent {
             base_unknown: false,
             api_spent: 0.0,
             paid_from: None,
+            turn_provider: None,
             proc: None,
         }
     }

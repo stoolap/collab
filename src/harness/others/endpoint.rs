@@ -114,6 +114,11 @@ pub fn member_model(name: &str, id: &str) -> String {
     format!("{PREFIX}{name}/{id}")
 }
 
+/// What a member's use on endpoint `name` is kept under: "others/<name>".
+pub fn provider(name: &str) -> String {
+    format!("{PREFIX}{name}")
+}
+
 /// The endpoint's name and the model's id in `others/<name>/<model>`; the
 /// id keeps its own `/` and `:`.
 pub fn split_model(model: &str) -> Option<(&str, &str)> {

@@ -7049,15 +7049,29 @@ fn an_others_member_s_use_is_kept_by_its_turns_apart_from_antigravity_s() {
     let antigravity = app.hub.read(|s| s.kept_tokens("alice")).unwrap();
     app.agents[0].harness = harness::Kind::Others;
     app.agents[0].tokens = [0; 4];
+    app.agent_event(0, AgentEvent::Provider("others/a".into()));
     app.agent_event(0, AgentEvent::Session("others-1".into()));
     assert_eq!(shown(&app), None);
     turn(&mut app, [1, 1_000, 200, 30]);
+    // a /model to endpoint b while a turn on a runs: the turn is a's
+    app.agents[0].model = Some("others/b/m".into());
     turn(&mut app, [2, 3_000, 900, 70]);
     assert_eq!(shown(&app), Some([4_000, 1_100, 100]));
-    // a restart reads the kept turns again
+    // the next turn starts on b: its own sum
+    app.agent_event(0, AgentEvent::Provider("others/b".into()));
+    assert_eq!(shown(&app), None);
+    turn(&mut app, [1, 5_000, 0, 10]);
+    assert_eq!(shown(&app), Some([5_000, 0, 10]));
+    // a restart reads each endpoint's kept turns again, with no endpoint file
     app.agents[0].tokens = [0; 4];
+    app.agents[0].turn_provider = None;
+    app.agent_event(0, AgentEvent::Provider("others/a".into()));
     app.agent_event(0, AgentEvent::Session("others-2".into()));
     assert_eq!(shown(&app), Some([4_000, 1_100, 100]));
+    app.agent_event(0, AgentEvent::Provider("others/b".into()));
+    assert_eq!(shown(&app), Some([5_000, 0, 10]));
+    assert_eq!(app.hub.read(|s| s.turns_used("alice", "others/a")).unwrap(), [3, 4_000, 1_100, 100]);
+    assert_eq!(app.hub.read(|s| s.turns_used("alice", "others/b")).unwrap(), [1, 5_000, 0, 10]);
     assert_eq!(app.hub.read(|s| s.kept_tokens("alice")).unwrap(), antigravity);
     assert_eq!(antigravity, [0, 500, 100, 50]);
 }
