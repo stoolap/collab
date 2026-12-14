@@ -75,6 +75,40 @@ fn checks_an_unknown_model_once_and_keeps_a_transient_failure_unknown() {
 }
 
 #[test]
+fn a_restart_with_a_new_default_forgets_only_an_incompatible_others_session() {
+    for (model, saved, follows) in [
+        ("others/a/team/tool:2", "others-fixture@a", true),
+        ("others/b/team/tool:1", "others-fixture@a", false),
+        ("others/a/team/tool:2", "others-fixture", false),
+        ("openai/fixture", "others-fixture@a", false),
+        ("others/a/team/tool:2", "other-provider-session", false),
+    ] {
+        let mut app = App::offline(&["alice"]);
+        app.opts.model = Some(MODEL.into());
+        app.keep_start_model();
+        app.choose_model(0, "default");
+        assert!(app.paths.picks("alice").0.is_none());
+        let item = serde_json::value::RawValue::from_string(r#"{"role":"user","content":"Old conversation"}"#.into()).unwrap();
+        app.hub
+            .write(|s| {
+                s.save_session("alice", saved, None)?;
+                s.items_add(saved, &[item])
+            })
+            .unwrap();
+        app.opts.model = Some(model.into());
+        let (a, moves) = kept_agent(&app.paths, &app.hub, &app.opts, harness::provider::Route::Plan, "alice");
+        assert!(a.model.is_none());
+        assert_eq!(a.harness, harness::Kind::of(Some(model)));
+        assert_eq!(moves, !follows, "{saved} → {model}");
+        assert_eq!(a.session.as_deref(), follows.then_some(saved));
+        assert_eq!(app.hub.read(|s| s.saved_session("alice")).unwrap().as_ref().map(|(s, _)| s.as_str()), follows.then_some(saved));
+        let mut items = Vec::new();
+        app.hub.read(|s| s.items_of(saved, &mut items)).unwrap();
+        assert_eq!(items.len(), 1, "the old conversation stays stored");
+    }
+}
+
+#[test]
 fn a_late_tool_check_cannot_switch_a_member_after_escape_stop_or_removal() {
     for cancel in ["esc", "stop", "removed", "different model"] {
         let home = tempfile::tempdir().unwrap();

@@ -66,7 +66,7 @@ pub(super) fn kept_pick(a: &mut Agent, paths: &Paths, default: Option<&str>) {
 
 /// Member `n` as a start finds it: its saved session, picks, spend and
 /// what it was told before a restart.
-pub(super) fn kept_agent(paths: &Paths, hub: &Hub, opts: &Options, route: harness::provider::Route, n: &str) -> Agent {
+pub(super) fn kept_agent(paths: &Paths, hub: &Hub, opts: &Options, route: harness::provider::Route, n: &str) -> (Agent, bool) {
     let saved = hub.write(|s| s.saved_session(n)).unwrap_or_else(|e| {
         crate::log!("collab: @{n}'s saved session: {e}");
         None
@@ -79,10 +79,21 @@ pub(super) fn kept_agent(paths: &Paths, hub: &Hub, opts: &Options, route: harnes
         (None, Some((s, o))) => (o, Some(s)),
         (None, None) => (None, None),
     };
-    // a session belongs to the directory it began in
-    let dir = if origin.is_some() { paths.root.clone() } else { agents::workdir(paths, n) };
-    let mut a = Agent::new(n, dir, origin, session);
+    let mut a = Agent::new(n, paths.root.clone(), origin, session);
     kept_pick(&mut a, paths, opts.model.as_deref());
+    let model = a.model.as_deref().or(opts.model.as_deref());
+    let moves = a.session.as_deref().into_iter().chain(a.origin.as_deref()).any(|s| !harness::others::member::session_matches(s, model));
+    if moves {
+        a.session = None;
+        a.origin = None;
+        if let Err(e) = hub.write(|s| s.forget_session(n)) {
+            crate::log!("collab: could not forget @{n}'s session: {e}");
+        }
+    }
+    // a session belongs to the directory it began in
+    if a.origin.is_none() {
+        a.dir = agents::workdir(paths, n);
+    }
     // its spend and contexts before a restart
     match hub.write(|s| stoolap::Result::Ok((s.turns(n, agents::CONTEXTS)?, s.turn_cost(n, a.harness.provider())?, s.turn_api(n)?))) {
         Ok((turns, (base, reported_usd), api)) => {
@@ -97,7 +108,7 @@ pub(super) fn kept_agent(paths: &Paths, hub: &Hub, opts: &Options, route: harnes
     // told its new name, as /rename tells it
     // (kept: a restart before its next start does not lose it)
     a.renamed_from = agents::kept_renamed(paths, n);
-    a
+    (a, moves)
 }
 
 /// The server while collab starts: a start that fails or panics before

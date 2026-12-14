@@ -82,7 +82,18 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool, res
     // the roles the person set, under the names after it
     load_roles(&paths, &hub);
     let names: Vec<String> = names.into_iter().map(|n| renamed.as_ref().filter(|(old, _)| *old == n).map_or(n, |(_, new)| new.clone())).collect();
-    let agents: Vec<Agent> = names.iter().map(|n| kept_agent(&paths, &hub, &opts, route, n)).collect();
+    let mut moved = Vec::new();
+    let agents: Vec<Agent> = names
+        .iter()
+        .map(|n| {
+            let (agent, moves) = kept_agent(&paths, &hub, &opts, route, n);
+            if moves {
+                let model = agent.model.as_deref().or(opts.model.as_deref()).unwrap_or("default");
+                moved.push(format!("@{n} now runs on {}; it starts a new conversation there", shown(model)));
+            }
+            agent
+        })
+        .collect();
     // only a member going on with its session: a new one's table is not it
     let resumed: Vec<String> = agents.iter().filter(|a| a.session.is_some()).map(|a| a.name.clone()).collect();
     let usages = kept_usages(&paths, &resumed);
@@ -204,6 +215,9 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool, res
             names.iter().map(|n| format!("@{n}")).collect::<Vec<_>>().join(", "),
             app.wakes()
         ));
+    }
+    for note in moved {
+        app.info(note);
     }
     // the first start on a newer release: its notes, once
     let version = app.paths.data.join(VERSION_FILE);

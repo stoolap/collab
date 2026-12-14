@@ -1455,7 +1455,7 @@ fn a_member_s_text_grows_as_it_is_written_and_comes_once() {
 fn reported_usd_survives_missing_reports_and_clear_but_not_a_harness_change() {
     let mut app = app();
     let end = |app: &mut App, cost| app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost, window: 0, error: String::new(), retry: Never });
-    let reload = |app: &App| super::kept_agent(&app.paths, &app.hub, &app.opts, harness::provider::Route::Plan, "alice");
+    let reload = |app: &App| super::kept_agent(&app.paths, &app.hub, &app.opts, harness::provider::Route::Plan, "alice").0;
     let reported_before = |app: &App| app.hub.read(|s| s.turn_cost("alice", Some("claude"))).unwrap().1;
     end(&mut app, None);
     assert_eq!(reported_before(&app), None);
@@ -9756,7 +9756,7 @@ fn a_start_model_is_kept_for_the_next_start() {
         let mut app = App::offline(&["ann", "gem"]);
         (app.paths, app.hub) = (paths(), hub.clone());
         app.opts.model = model.map(str::to_owned);
-        app.agents = ["ann", "gem"].map(|n| super::kept_agent(&app.paths, &app.hub, &app.opts, harness::provider::Route::Plan, n)).into();
+        app.agents = ["ann", "gem"].map(|n| super::kept_agent(&app.paths, &app.hub, &app.opts, harness::provider::Route::Plan, n).0).into();
         app.keep_start_model();
         app
     };

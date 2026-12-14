@@ -108,9 +108,20 @@ fn listed() -> Vec<Listed> {
         .collect()
 }
 
-fn new_session() -> String {
+fn new_session(endpoint: &str) -> String {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    format!("{SESSION}{nanos:x}-{:x}", std::process::id())
+    format!("{SESSION}{nanos:x}-{:x}@{endpoint}", std::process::id())
+}
+
+/// A session on an Others endpoint cannot go to a different endpoint or
+/// provider. Without an endpoint in an older ID, there is no match.
+pub(crate) fn session_matches(session: &str, model: Option<&str>) -> bool {
+    let target = model.and_then(endpoint::split_model).map(|(name, _)| name);
+    match (session.strip_prefix(SESSION), target) {
+        (None, None) => true,
+        (Some(id), Some(target)) => id.split_once('@').is_some_and(|(_, name)| name == target),
+        _ => false,
+    }
 }
 
 /// A Chat message as the conversation keeps it.
@@ -175,15 +186,20 @@ struct Own {
 /// new one.
 pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<Started> {
     let home = crate::platform::paths::collab_home()?;
+    start_in(l, ix, tx, home)
+}
+
+fn start_in(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>, home: PathBuf) -> io::Result<Started> {
+    let (name, _) = l.model.and_then(endpoint::split_model).ok_or_else(|| io::Error::other("Choose a saved endpoint model with /model."))?;
     let store = Session::new(stoolap::Database::open(&l.paths.dsn).map_err(io::Error::other)?).map_err(io::Error::other)?;
     let mut items = Vec::new();
-    let session = match l.session.filter(|s| s.starts_with(SESSION)) {
+    let session = match l.session.filter(|s| session_matches(s, l.model)) {
         Some(s) => {
             store.items_of(s, &mut items).map_err(io::Error::other)?;
             answer_open(&store, s, &mut items)?;
             s.to_owned()
         }
-        None => new_session(),
+        None => new_session(name),
     };
     let (instructions, specs) = prompt_kept(&store, &session, || {
         let user = crate::platform::paths::user_home();

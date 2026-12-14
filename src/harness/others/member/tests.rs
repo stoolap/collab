@@ -20,6 +20,71 @@ use super::*;
 use crate::harness::others::fake::{Reply, Took, json_reply, serve, sse, take};
 use crate::harness::{Harness, Turn as Sent};
 
+#[test]
+fn a_resumed_session_only_sends_its_items_to_the_same_endpoint() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = crate::platform::paths::Paths::new(root.path().to_owned(), root.path().join("unused"));
+    paths.make_data().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let db = stoolap::Database::open(&paths.dsn).unwrap();
+    crate::store::init_schema(&db).unwrap();
+    let store = Session::new(db).unwrap();
+    let b = "other-2";
+    assert!(endpoint::valid_name(b).is_ok() && endpoint::valid_name("local@other-2").is_err());
+    let answer = || sse(&[json!({"choices":[{"index":0,"delta":{"content":"answered"}}]}), json!({"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]})]);
+    let (url_a, a_requests, server_a) = serve(vec![answer(), answer()]);
+    let (url_b, b_requests, server_b) = serve(vec![json_reply(200, r#"{"data":[{"id":"m"}]}"#), answer(), answer()]);
+    endpoint::add(home.path(), b, &url_b, KEY.into(), &AtomicBool::new(false)).unwrap();
+    let run = |model: &str, session, input| {
+        let (tx, rx) = mpsc::channel();
+        let launch = Launch {
+            name: "alice",
+            dir: &paths.root,
+            paths: &paths,
+            model: Some(model),
+            effort: None,
+            session,
+            origin: None,
+            rewind_at: None,
+            place: "test",
+            mode: "auto",
+            edits: false,
+            group: None,
+            hub: None,
+        };
+        let mut member = start_in(&launch, 0, &tx, home.path().to_owned()).unwrap().proc;
+        member.send(input, &NO_MODEL).unwrap();
+        let (events, error) = turn_end(&rx);
+        assert_eq!(error, None);
+        events.into_iter().find_map(|e| if let AgentEvent::Session(s) = e { Some(s) } else { None }).unwrap()
+    };
+    // Add the second model to A's catalog so a restart can pick it.
+    let path = home.path().join("others/local.json");
+    std::fs::write(&path, json!({"v":1,"url":url_a,"key":KEY,"models":[{"id":"m","name":"m"},{"id":"v/2:next","name":"v/2:next"}]}).to_string()).unwrap();
+    let session = run("others/local/m", None, "Only A should get this");
+    assert!(session.ends_with("@local") && session_matches(&session, Some("others/local/v/2:next")));
+    assert_eq!(run("others/local/v/2:next", Some(&session), "New model, same address"), session);
+    let b_session = run("others/other-2/m", Some(&session), "New address");
+    assert!(b_session.ends_with("@other-2") && b_session != session);
+    let old_id = "others-legacy-123";
+    store.items_add(old_id, &[serde_json::value::RawValue::from_string(r#"{"role":"user","content":"Legacy private text"}"#.into()).unwrap()]).unwrap();
+    assert_ne!(run("others/other-2/m", Some(old_id), "Legacy restart"), old_id);
+    server_a.join().unwrap();
+    server_b.join().unwrap();
+    let sent_to_a: Vec<_> = a_requests.try_iter().collect();
+    assert_eq!(sent_to_a.len(), 2);
+    assert!(sent_to_a[1].body.contains("Only A should get this"));
+    let sent_to_b: Vec<_> = b_requests.try_iter().filter(|r| r.line.starts_with("POST")).collect();
+    assert_eq!(sent_to_b.len(), 2);
+    for request in sent_to_b {
+        assert!(!request.body.contains("Only A should get this") && !request.body.contains("Legacy private text"));
+        assert!(!request.body.contains(&session) && !request.body.contains(&b_session) && !request.body.contains("prompt_cache_key"));
+    }
+    let mut kept = Vec::new();
+    store.items_of(&session, &mut kept).unwrap();
+    assert!(kept.iter().any(|i| i.get().contains("Only A should get this")));
+}
+
 const KEY: &str = "fake-member-key-0123456789";
 const NO_MODEL: Sent = Sent { model: None, effort: None, planning: false, suggest: None };
 const QUICK: [Duration; 3] = [Duration::from_millis(10); 3];

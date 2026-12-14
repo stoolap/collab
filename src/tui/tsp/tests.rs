@@ -9,6 +9,24 @@ fn tray_card(a: &Agent, role: Option<crate::runtime::hub::Role>, board: &str) ->
     super::cards::tray_card(a, role, board, None)
 }
 
+#[test]
+fn both_model_pickers_warn_when_default_changes_an_others_endpoint() {
+    let mut app = app();
+    app.agents[0].model = Some("others/a/team/model:v1".into());
+    app.agents[0].harness = crate::harness::Kind::Others;
+    for (default, moves) in [("others/a/team/model:v2", false), ("others/b/team/model:v1", true)] {
+        app.opts.model = Some(default.into());
+        for picker in [app.model_picker(0), app.members_picker()] {
+            let view = picker.to_json();
+            let row = view["p"]["items"].as_array().unwrap().iter().find(|row| row["id"] == "default").unwrap();
+            let detail = row["detail"].as_str().unwrap();
+            assert!(detail.contains(default), "{row}");
+            assert_eq!(detail.starts_with("Starts a new conversation: the current one stays with a."), moves, "{row}");
+            assert_eq!(row["title"].as_str(), moves.then_some(detail), "{row}");
+        }
+    }
+}
+
 /// The node kinds of Tern's element pages (`tern docs elements/*`): their
 /// `.sf-<kind>` classes are stable hooks (`tern docs styles/index`).
 const TERN_KINDS: &[&str] = &[

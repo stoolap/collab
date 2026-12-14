@@ -378,6 +378,22 @@ impl App {
         format!("{}{}", f.prefix, seen.unwrap_or(known))
     }
 
+    fn model_row_detail(&self, i: usize, item: &mut ui::PickerItem, name: String, now: bool) {
+        let name = if item.id == "default" { self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}")) } else { name };
+        let (mut detail, tail, warn) = match self.other_switch_note(i, &item.id) {
+            Some(warning) => (warning, Some(name), true),
+            None => (name, None, false),
+        };
+        for note in tail.as_deref().filter(|s| !s.is_empty()).into_iter().chain(now.then_some("now")) {
+            if !detail.is_empty() {
+                detail.push_str(" · ");
+            }
+            detail.push_str(note);
+        }
+        item.title = warn.then(|| detail.clone());
+        item.detail = (!detail.is_empty()).then(|| detail.into());
+    }
+
     /// The /model picker: the models member `i` can switch to, the one it
     /// is on picked and marked.
     pub(super) fn model_picker(&self, i: usize) -> Node<Msg> {
@@ -394,22 +410,7 @@ impl App {
                     return PickerItem::new(&m, name);
                 }
                 let mut item = PickerItem::new(&m, self.listed(&m));
-                let mut detail = match m.as_str() {
-                    "default" => self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}")),
-                    _ => name,
-                };
-                if m == on {
-                    detail = if detail.is_empty() { "now".into() } else { format!("{detail} · now") };
-                }
-                if let Some(note) = self.other_switch_note(i, &m) {
-                    if !detail.is_empty() {
-                        detail.push_str(" · ");
-                    }
-                    detail.push_str(&note);
-                }
-                if !detail.is_empty() {
-                    item.detail = Some(detail.into());
-                }
+                self.model_row_detail(i, &mut item, name, m == on);
                 item.icon = Some(if m == on { "check" } else { "cpu" }.into());
                 if m != "default" {
                     let provider = crate::harness::Kind::of(Some(&m)).features().icon;
@@ -476,7 +477,7 @@ impl App {
         let effort = a.effort.as_deref().unwrap_or("default");
         let items: Vec<PickerItem> = self
             .picker_models()
-            .map(|(m, mut name)| {
+            .map(|(m, name)| {
                 if m == super::super::model_picker::EXTERNAL_STATUS {
                     return PickerItem { disabled: Some(true.into()), ..PickerItem::new(&m, name) };
                 }
@@ -484,17 +485,10 @@ impl App {
                     return PickerItem::new(&m, name);
                 }
                 let mut item = PickerItem::new(&m, self.listed(&m));
+                self.model_row_detail(i, &mut item, name, false);
                 if m == "default" {
-                    item.detail = Some(self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}")).into());
                     item.icon = Some("settings".into());
                 } else {
-                    if let Some(note) = self.other_switch_note(i, &m) {
-                        if !name.is_empty() {
-                            name.push_str(" · ");
-                        }
-                        name.push_str(&note);
-                    }
-                    item.detail = (!name.is_empty()).then(|| name.into());
                     let provider = crate::harness::Kind::of(Some(&m)).features().icon;
                     item.mark = Some(serde_json::json!({ "text": m, "icon": provider }));
                 }
