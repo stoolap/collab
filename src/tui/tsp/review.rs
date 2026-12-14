@@ -489,6 +489,9 @@ impl App {
         // whose each pull request is: on GitHub every one is the person's
         let mut said = Vec::new();
         let _ = self.hub.write(|s| s.prs(20, &mut said));
+        // a pull request said twice is one row: its number is the row's id,
+        // and tern draws rows of one id over each other (1713)
+        let mut seen = std::collections::HashSet::new();
         self.review.prs = said
             .into_iter()
             .filter_map(|(body, at, about)| {
@@ -499,6 +502,7 @@ impl App {
                 let when = at.map_or(String::new(), |t| t.timestamp().to_string());
                 Some([n.to_owned(), who.to_owned(), url.to_owned(), when])
             })
+            .filter(|p| seen.insert(p[0].clone()))
             .collect();
         // each one's title and state from gh, in the background: one merged or
         // closed is not read again, nor one still being read; each shows as

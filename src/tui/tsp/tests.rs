@@ -5952,7 +5952,10 @@ fn the_branch_seg_opens_the_commits_and_the_members_branches() {
     let bar = app.composer_bar(true, Vec::new()).to_json().to_string();
     assert!(bar.contains(r#""text":"main""#) && bar.contains("git-branch"), "{bar}");
     // a pull request a member opened says whose it is
-    app.hub.notice_to("pr", "@alice opened PR #12: https://github.com/o/r/pull/12", None, Default::default()).unwrap();
+    // said twice, it is one row: tern draws rows of one id over each other (1713)
+    for _ in 0..2 {
+        app.hub.notice_to("pr", "@alice opened PR #12: https://github.com/o/r/pull/12", None, Default::default()).unwrap();
+    }
     // whose a commit is: the merge that brought it, not git's author
     let (base, head) = (rev("HEAD~1"), rev("HEAD"));
     app.hub.post("collab", "merge", &format!("merged collab/alice into main ({base}..{head}): 1 file changed")).unwrap();
@@ -5960,6 +5963,7 @@ fn the_branch_seg_opens_the_commits_and_the_members_branches() {
     assert!(app.panel == Some((Panel::Branch, 0)));
     let sheet = |app: &App| app.branch_picker().to_json().to_string();
     let s = sheet(&app);
+    assert_eq!(s.matches(r##""label":"#12""##).count(), 1, "{s}");
     // tern's picker: the main checkout's name and state at its head
     // tern's own sheet and preview: no rule on its inner parts (1703)
     assert!(!SHEET.contains("collab.branch"));
