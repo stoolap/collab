@@ -2,82 +2,11 @@
 /* Tern puts the busy summary inside the folded phone composer. Keep that input free of status text. */
 .sf-caption.sf-busy:is(.tn-phone *) [data-role='omp.working'] > * { display: none !important; }
 .sf-caption.sf-busy:not(.sf-drafted):is(.tn-phone *) > .sf-caption-name { display: inline !important; }
-/* The tray rules below use tern's inner .sf-tray-* classes, which may change: the tray's documented roles and props set no card size, edge or place. */
-/* a member's closer look scrolls its steps inside the peek; tern sets no height for omp.tray.tail */
-.sf-col.sf-tray .sf-col[data-role='omp.tray.peek'] > .sf-col[data-role='omp.tray.tail'] { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
-/* collab has no main conversation in the tray: tern's button for it keeps an empty 20px column at the left; without it
-   the cards start at the strip's edge */
-.sf-col.sf-tray .sf-tray-main:not(.live, .sel) { display: none; }
-.sf-col.sf-tray .sf-tray-cards:has(> .sf-tray-main:not(.live, .sel)) > .sf-tray-strip { margin-left: 0; }
-/* the counts and Tape on a line of their own, at the right: clear of the cards over them and of the composer under them */
-.sf-col.sf-tray.tier-full .sf-tray-cards { height: 86px; }
-/* A fourth member row gets a full line instead of compressed text. */
-.sf-col.sf-tray .sf-tray-cards:has(.sf-tray-card[data-item='agent'] > .sf-row:nth-child(4 of .sf-row)) { --collab-tall-card: 86px; height: calc(var(--collab-tall-card) + 22px); }
-.sf-col.sf-tray .sf-tray-strip, .sf-col.sf-tray .sf-tray-strip > .sf-tray-card { height: var(--collab-tall-card, 64px); }
-.sf-col.sf-tray.tier-full .sf-tray-lane { height: 22px; left: 0; right: 0; justify-content: flex-end; }
-.sf-col.sf-tray :is(.sf-tray-counts, .sf-tray-tape) { margin-top: 2px; }
-.sf-col.sf-tray.tier-full .sf-tray-counts > span { gap: 5px; }
-/* each member's state is its own card's bottom edge, and scrolls with it: tern's map of every member under the cards,
-   apart from them, did not read as whose was which */
-.sf-col.sf-tray .sf-tray-scrub { display: none; }
-/* the edge's colors: tern draws a card's state as a shape and a word, and has no prop for an edge */
-.sf-col.sf-tray .sf-tray-card { position: relative; }
-/* Leave two pixels above the 3px status edge without moving the card or its cue. */
-.sf-col.sf-tray .sf-tray-card[data-item='agent'] > .sf-row { position: relative; top: -2px; }
-.sf-col.sf-tray .sf-tray-card::after { content: ''; position: absolute; left: 1px; right: 1px; bottom: 0; height: 3px; border-radius: 2px; background: var(--sf-c-muted); opacity: 0.5; }
-.sf-col.sf-tray .sf-tray-card[data-tone='accent']::after { background: var(--sf-c-accent); opacity: 1; }
-.sf-col.sf-tray .sf-tray-card[data-tone='success']::after { background: var(--sf-c-success); opacity: 1; }
-.sf-col.sf-tray .sf-tray-card[data-tone='warning']::after { background: var(--sf-c-warning); opacity: 1; }
-.sf-col.sf-tray .sf-tray-card[data-waiting]::after { background: var(--sf-c-error); opacity: 1; }
-/* a process that ended on its own: red, dashed, apart from a wait's solid red */
-.sf-col.sf-tray .sf-tray-card[data-tone='error']::after { background: repeating-linear-gradient(90deg, var(--sf-c-error) 0 6px, transparent 6px 10px); opacity: 1; }
-/* the arrows stand at the strip's edges, over its faded ends and only while the pointer is on the cards: a card keeps
-   its whole width when they scroll, as padding every card for them left its words in a narrower box */
-.sf-col.sf-tray .sf-tray-chev.prev { left: 2px; }
-.sf-col.sf-tray .sf-tray-chev.next { right: 2px; }
-/* the time in a card's head ends clear of the ^ in its corner, and the context under it ends with it */
-.sf-tray-card:not([data-look='false']) > .sf-row:is([data-role='omp.tray.head'], [data-role='omp.tray.meta']) { padding-right: 8px; }
-/* A card's labels take their own width before the meter fills the rest.
-   On narrow cards the meter goes down to a short bar first, then the labels
-   shrink, never the effort or percentage. */
-.sf-tray-card[data-item='agent'] > [data-role='omp.tray.meta']:has(> .sf-meter) > .sf-text { flex-grow: 0 !important; }
-.sf-tray-card[data-item='agent'] > [data-role='omp.tray.meta'] > .sf-meter { flex: 1 1 0px !important; min-width: 64px; }
-/* The box can only shrink from the span's full width. At the far end,
-   left adds the box's width and translate subtracts the span's: zero
-   displacement at full width, only the clipped width otherwise. */
-.sf-tray-card [data-role='omp.tray.runs'] { flex-grow: 0 !important; min-width: 0; overflow: hidden; display: flex; }
-.sf-tray-card [data-role='omp.tray.runs'] > .sf-text { flex: none; position: relative; animation: collab-model-name 12s ease-in-out infinite; }
-.sf-tray-card:nth-child(3n + 2) [data-role='omp.tray.runs'] > .sf-text { animation-delay: 3s; }
-.sf-tray-card:nth-child(3n) [data-role='omp.tray.runs'] > .sf-text { animation-delay: 6s; }
-:is(.sf-paused, .sf-covered) .sf-tray-card [data-role='omp.tray.runs'] > .sf-text { animation-play-state: paused; }
-@media (prefers-reduced-motion: reduce) {
-    .sf-tray-card [data-role='omp.tray.runs'] > .sf-text { animation: none; }
-}
-@keyframes collab-model-name {
-    0%, 50%, 87.5%, 100% { left: 0; transform: translateX(0); }
-    62.5%, 75% { left: 100%; transform: translateX(-100%); }
-}
-/* what follows the model's name stands at the card's right; Tape keeps clear of the lane's right edge */
-.sf-tray-card [data-role='omp.tray.runs'] + * { margin-left: auto; }
-.sf-col.sf-tray .sf-tray-tape { margin-right: 8px; }
-/* a member's role after its name, quiet as tern's dim token: a plain node, as a styled span costs a map per frame */
-.sf-tray-card [data-role='omp.tray.role'] { color: var(--sf-c-dim); white-space: nowrap; flex-shrink: 1000; overflow: hidden; text-overflow: ellipsis; }
-.sf-tray-card > .sf-row:has(> [data-role='omp.tray.role']) > [data-role='omp.tray.name'] { flex-shrink: 0; }
-/* tern's own state word ("queued") goes after the name: the role stays beside the name, the word at the right */
-.sf-tray-card > .sf-row:has(> [data-role='omp.tray.role']) > .sf-tray-word { order: 1; }
 .sf-row[data-role='omp.hud.activity'] > [data-role='omp.hud.todo'] { margin-right: 0; }
 /* a turn's receipt ("finished · 1s · 1 tool call") is words, in the stream's font, not code's */
 .sf-col[data-role='omp.fleet.receipt'] > [data-role='omp.fleet.receipt.head'] > [data-role='omp.fleet.receipt.meta'] { font-family: inherit; }
 :where(*) { overflow-wrap: break-word; }
 [data-role='omp.queue.item'] > .sf-text[data-role='omp.queue.count'] { flex: none; position: relative; top: 3px; }
-/* Keep Markdown thought titles at normal weight. Tern styles the rest. */
-[data-chat-part='thought'] .sf-step-head .md :is(strong, b) { font-weight: inherit; }
-/* a notice's step: the icon in green for what went through, in the waiting color while it waits on someone; tool's props have no icon color.
-   A folded step is hidden and tern draws its line (.sf-work-line) just before it, so the line's icon takes the color from the step after it. */
-[data-role='collab.step.ok'] > .sf-tool-head > .sf-tool-ic,
-.sf-work-line:has(+ [data-role='collab.step.ok']) .sf-work-ic { color: var(--omp-success, var(--ok)); }
-[data-role='collab.step.waits'] > .sf-tool-head > .sf-tool-ic,
-.sf-work-line:has(+ [data-role='collab.step.waits']) .sf-work-ic { color: var(--omp-warning, var(--warn)); }
 /* The poll rules use tern's inner .q-* classes, which may change: variant "inline" and "list" draw chips or a foot, not this card. */
 /* one question: no "1 of 1" bar and no foot; the why field and Vote stand under it */
 .sf-questions[data-role='collab.choice.rows'] :is(.q-top, .q-foot) { display: none; }
@@ -116,20 +45,6 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--page)) r g b / 20%)
 .sf-message[data-role='collab.for-me'] .sf-msg-body { border-left: 2px solid var(--sf-c-accent); padding: 2px 12px; }
 [data-role='collab.shot'] { align-self: start; max-width: 100%; border-radius: 6px; }
 .sf-message[data-side='end'] { --msg-bubble: light-dark(rgb(from var(--t1) r g b / 7%), rgb(from var(--t1) r g b / 10%)); }
-/* The tool rules below use tern's inner .sf-tool-* classes, which may change: tool's props set its head's content, not where each part stands. */
-/* a running or failed step's glyph stands where its icon is, at the head's left, and the icon gives way to it */
-.sf-tool:not(.ask-card) > .sf-tool-head { position: relative; padding-right: 6px; }
-.sf-tool:not(.ask-card) > .sf-tool-head > :is(.sf-tool-st, .sf-chev, .sf-tool-copy) { position: absolute; top: 50%; transform: translateY(-50%); }
-.sf-tool:not(.ask-card) > .sf-tool-head > .sf-tool-st { left: 6px; }
-.sf-tool:not(.ask-card):not(.st-done) > .sf-tool-head > .sf-tool-ic { visibility: hidden; }
-/* the chevron and Copy stand at fixed places at the right, over the meta and time they hide on hover: the head does not move */
-.sf-tool:not(.ask-card) > .sf-tool-head > .sf-chev { right: 34px; }
-.sf-tool:not(.ask-card) > .sf-tool-head > .sf-tool-copy { right: 6px; }
-.sf-tool:not(.ask-card) > .sf-tool-head:hover :is(.sf-tool-meta, .sf-tool-time) { visibility: hidden; }
-/* the note before the +N −N meta, at the line's end; digits keep one width in a sans face too (1448) */
-.sf-tool:not(.ask-card) .sf-tool-line > .sf-tool-note { order: 1; }
-.sf-tool:not(.ask-card) .sf-tool-line > .sf-tool-meta { order: 2; font-variant-numeric: tabular-nums; align-self: center; line-height: 1; }
-.sf-tool:not(.ask-card) > .sf-tool-head > .sf-tool-time { font-variant-numeric: tabular-nums; }
 @keyframes collab-in { from { opacity: 0; } to { opacity: 1; } }
 [data-role='collab.welcome'] { margin: auto; padding: 18vh 0 24px; align-items: center; gap: 6px; text-align: center; animation: collab-in 0.5s ease-out both; }
 /* Both sections meet at a fixed point, so a longer step does not move the brand. */
@@ -258,23 +173,11 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--page)) r g b / 20%)
 /* under 640px tern hides a preview; Branch's change is what the person came for, so it goes under the list */
 .sf-picker.pv-hide[data-role='collab.branch'] .pk-center { flex-direction: column; }
 .sf-picker.sz-screen.pv-hide[data-role='collab.branch'] .pk-pv { display: flex; flex: none; width: auto; height: 50%; padding: 12px 14px; box-shadow: inset 0 1px 0 var(--l1); }
-/* Without search, leave room below the header and on both sides of the selection. */
-.sf-picker.no-query .pk-rows { margin: 8px 10px 0; }
-/* Keep Tern's own Done button and touch target on phones; use X in place of the desktop keycap. */
-:where(.sf-picker:not(.ph)) .pk-esc > .kbd { display: none; }
-:where(.sf-picker:not(.ph)) .pk-esc { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border-radius: 8px; color: var(--sf-c-muted, currentColor); margin-left: auto; }
-/* a bare count beside the X says nothing: only Branch's shows, saying what it counts, apart from the X */
-.pk-count { display: none; margin-right: 10px; }
 [data-role='collab.branch'] .pk-count { display: inline; margin-left: auto; }
 /* The desktop X pushes itself to the right, or Branch's count pushes it. */
 [data-role='collab.branch']:where(:not(.ph)) .pk-esc { margin-left: 0; }
 /* Branch's count names what it counts */
 [data-role='collab.branch'] .pk-count::after { content: ' rows'; }
-/* the title stays whole ("Memb…" was cut); the subtitle beside it is what gives way */
-.pk-title .t { flex: none; min-width: max-content; }
-/* the X: a quiet chip on hover, its glyph in place of the hidden keycap */
-:where(.sf-picker:not(.ph)) .pk-esc:hover { background: rgb(from var(--t1) r g b / 7%); color: inherit; }
-:where(.sf-picker:not(.ph)) .pk-esc::before { content: '×'; font-size: 20px; line-height: 1; }
 /* The chart rules use tern's inner .hm, .rls, .rl, .mls and .lg classes, which may change: chart's props set no row label width and always draw a legend for named series. */
 /* the activity map's rows are members' names, wider than a weekday's */
 [data-role='collab.activity'] .hm .rls { width: 52px; min-width: 52px; }

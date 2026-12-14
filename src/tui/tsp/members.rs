@@ -615,7 +615,6 @@ impl App {
         }
         picker
             .key("rewind")
-            // collab.css keeps its rows off the head
             .role("collab.rewind")
             .size(ui::PickerSize::Lg)
             .preview(ui::PickerPreview::Side)

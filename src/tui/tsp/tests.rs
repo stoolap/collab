@@ -9,6 +9,137 @@ fn tray_card(a: &Agent, role: Option<crate::runtime::hub::Role>, board: &str) ->
     super::cards::tray_card(a, role, board, None)
 }
 
+/// The node kinds of Tern's element pages (`tern docs elements/*`): their
+/// `.sf-<kind>` classes are stable hooks (`tern docs styles/index`).
+const TERN_KINDS: &[&str] = &[
+    "agent",
+    "ansi",
+    "attachment",
+    "avatar",
+    "avatars",
+    "badge",
+    "block",
+    "breadcrumb",
+    "button",
+    "buttons",
+    "calendar",
+    "card",
+    "carousel",
+    "chart",
+    "checklist",
+    "code",
+    "col",
+    "date",
+    "diff",
+    "doc",
+    "editor",
+    "effort",
+    "el",
+    "elapsed",
+    "empty",
+    "field",
+    "icon",
+    "image",
+    "input",
+    "item",
+    "json",
+    "kbd",
+    "kv",
+    "list",
+    "math",
+    "md",
+    "media",
+    "menu",
+    "menubar",
+    "message",
+    "meter",
+    "nav",
+    "otp",
+    "overlay",
+    "pager",
+    "picker",
+    "prefs",
+    "progress",
+    "questions",
+    "rate",
+    "row",
+    "rows",
+    "rule",
+    "scroll",
+    "section",
+    "seg",
+    "select",
+    "shell",
+    "shimmer",
+    "skeleton",
+    "slider",
+    "spacer",
+    "spinner",
+    "split",
+    "stacktrace",
+    "stats",
+    "status",
+    "suggestions",
+    "switch",
+    "table",
+    "tabs",
+    "text",
+    "toast",
+    "tool",
+    "trace",
+    "tree",
+    "web",
+];
+
+/// The rules of `sheet` whose selector names a class of Tern's: those with
+/// one Tern says may change (its kinds' inner parts and state classes) or
+/// does not document, then those with its stable `.sf-<kind>` hooks alone.
+fn tern_classes(sheet: &str) -> (usize, usize) {
+    let (mut fragile, mut stable) = (0, 0);
+    // comments name classes too (".q-*"): they are no selector
+    let text: String = sheet.split("/*").enumerate().map(|(i, s)| if i == 0 { s } else { s.split_once("*/").map_or("", |(_, r)| r) }).collect();
+    let mut rest = text.as_str();
+    while let Some(open) = rest.find('{') {
+        // a selector runs from the end of the rule before it to its brace, over as many lines as it takes
+        let selector = rest[..open].rsplit('}').next().unwrap_or_default();
+        rest = &rest[open + 1..];
+        // an at-rule's own rules follow inside its brace
+        if selector.trim_start().starts_with('@') {
+            continue;
+        }
+        rest = rest.split_once('}').map_or("", |(_, r)| r);
+        // attribute values ('collab.choice') are not classes
+        let bare: String = selector.split('\'').step_by(2).collect();
+        // a class starts with a letter: "0.5" is no class
+        let classes: Vec<&str> = bare
+            .split('.')
+            .skip(1)
+            .map(|c| c.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')).next().unwrap_or_default())
+            .filter(|c| c.starts_with(|ch: char| ch.is_ascii_alphabetic()))
+            .collect();
+        let stable_hook = |c: &str| c == "sf" || c.strip_prefix("sf-").is_some_and(|k| TERN_KINDS.contains(&k));
+        if classes.iter().any(|c| !stable_hook(c)) {
+            fragile += 1;
+        } else if !classes.is_empty() {
+            stable += 1;
+        }
+    }
+    (fragile, stable)
+}
+
+/// collab.css keeps to Tern's stable hooks, as omp's sheet does (1692):
+/// each part of 1692 lowers the count of rules on Tern's inner classes, and
+/// none raises it, nor the count on its stable `.sf-<kind>` hooks.
+#[test]
+fn collab_css_writes_no_new_rule_on_tern_s_inner_classes() {
+    assert_eq!(tern_classes(SHEET), (30, 28), "a rule on a Tern class came or went: lower the count when one goes (1692)");
+    // a rule on an inner part counts, as one on a stable hook alone does
+    assert_eq!(tern_classes(".sf-tray-card[data-role='a.b'] { top: 0; }\n.sf-message[data-side='end'] { top: 0; }\n"), (1, 1));
+    assert_eq!(tern_classes("@media (x) { .sf-tool .sf-tool-head { top: 0; } }\n[data-role='omp.tray.tail'] { top: 0; }\n"), (1, 0));
+    // a selector list broken over lines is one rule; a comment is none
+    assert_eq!(tern_classes("/* .q-pick */\n.sf-tray-card,\n[data-role='a'] { top: 0; }\n"), (1, 0));
+}
+
 /// Tern draws the same card as the terminal: its row is written once, as
 /// the card opens, not per frame.
 #[test]
@@ -1222,14 +1353,8 @@ fn the_context_picker_says_a_member_in_a_turn_answers_after_it() {
     let picker = app.context_picker().to_json().to_string();
     assert!(picker.contains("? of 1m tokens; its table") && !picker.contains("\"0 of"), "{picker}");
     app.agents[0].context = 40_000;
-    // Its close has an X on desktop only. Tern draws Done on phones.
-    assert!(picker.contains(r#""role":"collab.context""#) && SHEET.contains("\n:where(.sf-picker:not(.ph)) .pk-esc::before { content: '×';"), "{picker}");
-    // and no bare count stands beside it, only Branch's "N rows"
-    assert!(
-        SHEET.contains("\n.pk-count { display: none;")
-            && SHEET.contains("\n[data-role='collab.branch'] .pk-count { display: inline;")
-            && SHEET.contains("\n[data-role='collab.branch']:where(:not(.ph)) .pk-esc { margin-left: 0; }")
-    );
+    // its close and count are Tern's own: its esc key, Done on phones (1692)
+    assert!(picker.contains(r#""role":"collab.context""#) && !SHEET.contains(".pk-esc::before") && !SHEET.contains("\n.pk-count {"), "{picker}");
     // a saved table shows at once, its messages at the count now
     let row = |c: &str, n: u64, s: f64| (c.to_owned(), n, s);
     let u = crate::tui::Usage {
@@ -2619,11 +2744,8 @@ fn an_edit_is_a_numbered_diff_and_a_long_one_folds() {
     assert_eq!((&diff["p"]["path"], &diff["p"]["hunks"][0]["oldStart"]), (&serde_json::json!("src/lib.rs"), &serde_json::json!(3)));
     // the head names the line the change starts at
     assert_eq!(c["p"]["target"], "src/lib.rs:5");
-    // every card's head ends where its box ends: who, +N −M and the time
-    // side by side there; its status in its icon's
-    // place, fold and copy past the box's edge
-    assert!(SHEET.contains(".sf-tool:not(.ask-card) > .sf-tool-head { position: relative; padding-right: 6px; }"));
-    assert!(SHEET.contains(".sf-tool-head > .sf-tool-st { left: 6px; }"));
+    // its head is laid out as Tern lays out a tool's (1692)
+    assert!(!SHEET.contains(".sf-tool-head"));
     assert!(c["p"].get("collapsed").is_none());
     // past EDIT_LINES it folds to them, "N more lines" under
     app.entries[edit].diff = (0..30).map(|n| s(Mark::Add, &n.to_string())).collect();
@@ -6247,8 +6369,8 @@ fn the_members_are_tern_tray_over_the_composer() {
     let text = format!("context 75% (150k of 200k tokens) · {calls} tool call{} · collab/alice 2 ahead", if calls == 1 { "" } else { "s" });
     // dim as a span: tern draws no text's tone there
     assert_eq!(facts["p"]["spans"], serde_json::json!([{ "t": text, "s": "dim" }]));
-    // the calls scroll in tern's fixed height rather than clip
-    assert!(SHEET.contains("[data-role='omp.tray.tail'] { flex: 1 1 auto; min-height: 0; overflow-y: auto; }"));
+    // the tray is Tern's, as omp's: the sheet sets none of it (1692)
+    assert!(!SHEET.contains("omp.tray") && !SHEET.contains(".sf-tray"));
     // the task pill over it flush with its right edge
     assert!(SHEET.contains(".sf-row[data-role='omp.hud.activity'] > [data-role='omp.hud.todo'] { margin-right: 0; }"));
     app.peek = None;

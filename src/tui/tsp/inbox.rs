@@ -305,7 +305,6 @@ impl App {
         }
         ui::picker()
             .key("context")
-            // collab.css closes it with an X, as Branch
             .role("collab.context")
             .size(ui::PickerSize::Lg)
             .preview(ui::PickerPreview::Side)

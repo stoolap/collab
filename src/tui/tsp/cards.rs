@@ -262,7 +262,6 @@ pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str, failure: Opt
         .child(ui::text("").key("dot").role("omp.tray.dot").prop("status", status))
         .child(ui::text(me).key("name").role("omp.tray.name").prop("wrap", "none"));
     // Tern fits these labels to the card it lays out, not a share of the pane.
-    // collab.css dims the role and lets it give up room before the name.
     if let Some(r) = role.map(Role::name) {
         head = head.child(ui::text(r).role("omp.tray.role"));
     }
@@ -307,8 +306,7 @@ pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str, failure: Opt
     if let Some(runs) = model.map(|m| m.split_once('/').map_or(m, |(_, name)| name)) {
         // Tern knows the width of this card. The pane's column count does
         // not: the tray can scroll, and an absent meter takes no space.
-        // The outer row clips the text without shortening it. CSS can then
-        // reveal its end without asking Collab to draw another frame.
+        // The row clips the name; its title gives the whole name on hover.
         meta = meta
             .child(ui::row().key("runs").role("omp.tray.runs").title(runs.to_owned()).prop("shrink", 1).child(ui::text(runs.to_owned()).prop("wrap", "none")));
     }
