@@ -2657,10 +2657,9 @@ fn a_message_for_the_person_stands_out() {
     // both posts in a bubble, as the person's own are
     assert_eq!(main.matches(r#""variant":"bubble""#).count(), 2, "{main}");
     assert!(SHEET.contains(FOR_ME) && SHEET.contains("font-size: 14px") && SHEET.contains("border-left: 2px solid var(--sf-c-accent)"));
-    // an earlier reply keeps no blank row for its hover actions
-    assert!(SHEET.contains(".sf-message[data-side='start']:not([data-variant='bubble']):not(.reveal) > .sf-msg-foot { position: absolute;"));
-    // and a bubble's beside it
-    assert!(SHEET.contains(".sf-message[data-variant='bubble'][data-side='start'] > .sf-msg-foot { grid-column: 3; grid-row: 2;"));
+    // a member's Copy stays where tern puts it, under its message: moved
+    // beside it, tern 0.9.55 left it at the row's far right
+    assert!(!SHEET.contains(".sf-msg-foot"));
     // the stream's text is tern's own 13px: 12 and 12.5 were too small
     assert!(!SHEET.contains(".sf-message, .sf-tool:not(.ask-card), .sf-card"));
     assert!(!SHEET.contains("var(--warn) r g b"));

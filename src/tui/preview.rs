@@ -258,6 +258,11 @@ pub(super) fn staged(scene: &str) -> io::Result<App> {
             // a member's report in markdown: a table, a list, a rule, a link
             if scene == "markdown" {
                 let text = "## Done\n\n| Task | Who | What |\n|---|---|---|\n| 575 | alice | a click selects the entry in place, the view staying |\n| 579 | bob | panels end above the composer |\n\n---\n- *italic*, ~~struck~~ and **bold**\n- the [PR](https://github.com/x/y/pull/1), `code`";
+                // after a long closing note, a flat post with its Copy on hover
+                app.agent_event(1, AgentEvent::Text("Task 4078 is merged.\nThe check passed.\nThe summary is in #4078.".into()));
+                if let Some(e) = app.entries.last_mut() {
+                    e.fold = true;
+                }
                 app.agent_event(0, AgentEvent::Text(text.into()));
                 app.input.clear();
             }

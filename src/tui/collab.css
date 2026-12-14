@@ -145,14 +145,6 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--page)) r g b / 20%)
 .sf-message[data-role='collab.for-me'] .sf-msg-body { border-left: 2px solid var(--sf-c-accent); padding: 2px 12px; }
 [data-role='collab.shot'] { align-self: start; max-width: 100%; border-radius: 6px; }
 .sf-message[data-side='end'] { --msg-bubble: light-dark(rgb(from var(--t1) r g b / 7%), rgb(from var(--t1) r g b / 10%)); }
-/* a flat post's Copy stands at its head's right, over no row of its own */
-.sf-message[data-side='start']:not([data-variant='bubble']):not(.reveal) { position: relative; }
-.sf-message[data-side='start']:not([data-variant='bubble']):not(.reveal) > .sf-msg-foot { position: absolute; top: 8px; right: 0; }
-/* a member's bubble has Copy and its status beside its foot, in no row of their own */
-.sf-message[data-variant='bubble'][data-side='start'] { --msg-other: light-dark(rgb(from var(--t1) r g b / 4%), rgb(from var(--t1) r g b / 5.5%)); grid-template-columns: var(--msg-av) minmax(0, max-content) minmax(0, 1fr); }
-.sf-message[data-variant='bubble'][data-side='start'] > :is(.sf-msg-head, .sf-msg-reacts) { grid-column: 2 / -1; }
-.sf-message[data-variant='bubble'][data-side='start'] > .sf-msg-body { max-width: 560px; }
-.sf-message[data-variant='bubble'][data-side='start'] > .sf-msg-foot { grid-column: 3; grid-row: 2; align-self: end; margin: 0 0 0 4px; }
 /* The tool rules below use tern's inner .sf-tool-* classes, which may change: tool's props set its head's content, not where each part stands. */
 /* a running or failed step's glyph stands where its icon is, at the head's left, and the icon gives way to it */
 .sf-tool:not(.ask-card) > .sf-tool-head { position: relative; padding-right: 6px; }
