@@ -33,7 +33,7 @@ use stoolap::Database;
 use crate::platform::paths::Paths;
 use crate::runtime::hub::{self, About, Hub, Role, SYSTEM, Woke};
 use crate::runtime::ipc::{self, Listener, Stream};
-use crate::runtime::{inbox, mcp};
+use crate::runtime::mcp;
 use crate::store::{self, Msg, Refusal, Session};
 #[cfg(windows)]
 use interprocess::{TryClone, local_socket::prelude::*};
@@ -93,18 +93,12 @@ pub struct Server {
     hub: Arc<Hub>,
     db: Database,
     socket: std::path::PathBuf,
-    data: std::path::PathBuf,
-    inbox: Arc<inbox::Pending>,
     accept: thread::JoinHandle<()>,
     due: thread::JoinHandle<()>,
     accept_woken: bool,
 }
 
 impl Server {
-    pub(crate) fn invite_inbox(&self) -> io::Result<inbox::Invitation> {
-        self.inbox.invite(&self.data, &self.socket, inbox::TTL)
-    }
-
     pub fn join(self) -> thread::Result<()> {
         self.accept.join()
     }
@@ -113,7 +107,6 @@ impl Server {
     /// also stop before the owner calls `close`.
     pub fn stop(&mut self) -> io::Result<()> {
         self.hub.stop_work();
-        self.inbox.close();
         if !self.accept_woken && !self.accept.is_finished() {
             if let Err(e) = ipc::wake_accept(&self.socket)
                 && !self.accept.is_finished()
@@ -175,8 +168,6 @@ pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, Server)> {
     }
     let hub = Arc::new(Hub::new(session).map_err(other)?);
     let listener = bind(paths)?;
-    inbox::sweep(&paths.data);
-    let invites = Arc::new(inbox::Pending::default());
     let root: Arc<Path> = paths.root.clone().into();
     let data: Arc<Path> = paths.data.clone().into();
     // a branch's move to its rebase, cut by a stop, ends before any
@@ -201,7 +192,6 @@ pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, Server)> {
     })?;
     let served = hub.clone();
     let served_db = db.clone();
-    let served_invites = invites.clone();
     let accept = match thread::Builder::new().name("accept".into()).spawn(move || {
         let hub = served;
         for stream in listener.incoming() {
@@ -209,9 +199,9 @@ pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, Server)> {
                 break;
             }
             let Ok(stream) = stream else { continue };
-            let (hub, db, root, data, invites) = (hub.clone(), served_db.clone(), root.clone(), data.clone(), served_invites.clone());
+            let (hub, db, root, data) = (hub.clone(), served_db.clone(), root.clone(), data.clone());
             let _ = thread::Builder::new().name("conn".into()).spawn(move || {
-                if let Err(e) = serve(hub, db, root, data, &invites, stream) {
+                if let Err(e) = serve(hub, db, root, data, stream) {
                     crate::log!("collab: connection: {e}");
                 }
             });
@@ -225,7 +215,7 @@ pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, Server)> {
             return Err(e);
         }
     };
-    Ok((hub.clone(), Server { hub, db, socket: paths.sock.clone(), data: paths.data.clone(), inbox: invites, accept, due, accept_woken: false }))
+    Ok((hub.clone(), Server { hub, db, socket: paths.sock.clone(), accept, due, accept_woken: false }))
 }
 
 /// The longest `open` waits for a lock no running collab holds.
@@ -408,13 +398,10 @@ fn read_frame(reader: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<usize
     Ok(n)
 }
 
-fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, invites: &inbox::Pending, stream: Stream) -> io::Result<()> {
+fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: Stream) -> io::Result<()> {
     let mut reader = BufReader::with_capacity(64 << 10, stream.try_clone()?);
     let mut line = Vec::with_capacity(64 << 10);
     read_frame(&mut reader, &mut line)?;
-    if let Some(rest) = line.strip_prefix(inbox::INBOX) {
-        return invites.serve(rest, stream);
-    }
     if let Some(cmd) = line.strip_prefix(CLI) {
         let cmd = String::from_utf8_lossy(cmd).trim_end().to_owned();
         return cli(&hub, db, &root, &cmd, reader, stream);

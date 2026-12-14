@@ -247,6 +247,33 @@ fn ipc_frame_read_cost() {
     println!("COLLAB_BENCH {} {} {took}", crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes);
 }
 
+/// An earlier collab opened My messages beside it through a helper that
+/// an invitation file let in. Its file, and a helper still knocking, are
+/// nothing to this collab: it starts, refuses the helper and serves on.
+#[cfg(unix)]
+#[test]
+fn a_side_inbox_left_by_an_earlier_collab_is_ignored() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::new(dir.path().to_owned(), dir.path().join("s.sock"));
+    std::fs::create_dir_all(&paths.data).unwrap();
+    let token = "0123456789abcdef0123456789abcdef";
+    std::fs::write(paths.data.join(format!("inbox-{token}.invite")), format!("{}\n{token}\n", paths.sock.display())).unwrap();
+    let (_hub, _server) = start(&paths).unwrap();
+    let mut helper = ipc::connect(&paths.sock).unwrap();
+    ipc::read_timeout(&helper, Some(Duration::from_secs(2))).unwrap();
+    writeln!(helper, "collab-inbox 3 {token}").unwrap();
+    let mut answer = String::new();
+    helper.read_to_string(&mut answer).unwrap();
+    assert!(!answer.starts_with("ok"), "{answer}");
+    // and the next caller is served
+    let mut stream = ipc::connect(&paths.sock).unwrap();
+    ipc::read_timeout(&stream, Some(Duration::from_secs(2))).unwrap();
+    writeln!(stream, "collab-cli alice say {}", FRAME_MAX + 1).unwrap();
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).unwrap();
+    assert_eq!(answer, format!("error: {FRAME_TOO_LONG}"));
+}
+
 #[cfg(unix)]
 #[test]
 fn cli_say_bounds_the_body_with_or_without_a_byte_count() {

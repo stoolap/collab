@@ -393,7 +393,6 @@ fn main() -> ExitCode {
     }
     let result = match first {
         Some("up") => up(&args[1..], resume.as_ref()),
-        Some("inbox-pane") if args.len() == 2 => tui::inbox_child(Path::new(&args[1])),
         None => up(&[], resume.as_ref()),
         Some("--version" | "-V" | "version") if args.len() == 1 => {
             println!("collab {}", env!("CARGO_PKG_VERSION"));

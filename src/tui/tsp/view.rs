@@ -254,6 +254,22 @@ impl App {
                 .end(close_x(true))
                 .into()
         };
+        // My messages: a wide window in the middle, as Spend, to read and
+        // write in; its head's end holds what it needs at hand
+        let inbox = |rows: Vec<Node<Msg>>, end: Node<Msg>| -> Node<Msg> {
+            ui::overlay()
+                .key("inbox")
+                .head("My messages")
+                // one size, Branch's (collab.css), whether a list or a post
+                .role("collab.inbox")
+                .size(ui::OverlaySize::Lg)
+                .modal(true)
+                .prop("actions", serde_json::json!({"outside": "close"}))
+                .on_action("close", Msg::ClosePanel)
+                .children(rows)
+                .end(end)
+                .into()
+        };
         match self.panel {
             Some((Panel::Tasks, _)) => {
                 let mut board = String::new();
@@ -298,7 +314,102 @@ impl App {
             }
             // A failure is not a post to answer. Open its existing card even
             // if it has scrolled out of the transcript's rendered window.
-            Some((Panel::Inbox, row)) => layer.push(self.inbox_node(row, None, suggestion_width)),
+            Some((Panel::Inbox, _)) if let Some(i) = self.reply_index().filter(|&i| self.inbox_failure(i)) => {
+                let nav = buttons_row("nav")
+                    .child(ui::button("← Back").key("back").size(ui::ButtonSize::Sm).keys(["esc"]).on_click(Msg::Read(None)))
+                    .child(close_x(false).key("x"));
+                layer.push(inbox(vec![self.node(i, false, false)], nav.into()));
+            }
+            // a post read whole in the sheet: back to the list,
+            // or to where it is in the stream
+            Some((Panel::Inbox, _)) if let Some(i) = self.reply_index() => {
+                // its whole conversation, oldest first: what it answers and
+                // the answers to it, the person's own at the other side
+                let posts = self.conversation(i).into_iter().map(|(j, time, body)| {
+                    let e = &self.entries[j];
+                    let m = ui::message().key(j).prop("time", time).prop("chatPart", "reply").child(ui::md(body).key("t"));
+                    // a plan is reviewed from here too, as from its card in
+                    // the stream
+                    let m = if let Some(p) = self.plan_review_at(j) { m.child(self.plan_buttons(p)) } else { m };
+                    // and a task that waits for their review
+                    let m = match self.review_for_me(e).then(|| done_task(e)).flatten() {
+                        Some(id) => m.child(self.review_buttons(id)),
+                        None => m,
+                    };
+                    match e.kind {
+                        Kind::Mine => m.prop("author", "you").prop("side", "end"),
+                        _ => super::transcript::with_copy(m)
+                            .prop("author", format!("@{}", e.who))
+                            .prop("side", "start")
+                            .variant(ui::MessageVariant::Bubble)
+                            .avatar(ui::avatar(e.who.clone()).seed(e.who.clone()).size(ui::AvatarSize::Sm)),
+                    }
+                });
+                let posts = ui::scroll().key("thread").prop("stick", "end").prop("grow", true).children(posts);
+                // the reply answers its newest post not the person's
+                let e = self.replying().unwrap_or(&self.entries[i]);
+                // in the head, so a long post needs no scroll back up to them
+                let nav = buttons_row("nav")
+                    // Esc goes back here, so the × draws no keycap
+                    .child(ui::button("← Back").key("back").size(ui::ButtonSize::Sm).keys(["esc"]).on_click(Msg::Read(None)))
+                    .child(ui::button("Show in stream").key("goto").size(ui::ButtonSize::Sm).on_click(Msg::Goto(i)))
+                    .child(close_x(false).key("x"));
+                // under it the reply, written in the composer's text: tern
+                // sends the keys, not which field has them
+                let text = self.input.text();
+                let cursor: usize = text[..self.input.cursor()].chars().map(char::len_utf16).sum();
+                let reply = ui::editor()
+                    .key("reply")
+                    .text(text.to_owned())
+                    .cursor(cursor)
+                    .placeholder(format!("Reply to @{}", e.who))
+                    .variant(ui::InputVariant::Field)
+                    .max_lines(8u32)
+                    .sendable(true)
+                    .on_send(|t| Msg::Send(t.to_owned()))
+                    .on_edit(|e| Msg::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len));
+                let mut parts = vec![posts.into()];
+                // what that member thinks the person answers, a chip to take
+                let theirs = format!("@{} ", e.who);
+                if let Some(g) = self.ghosts.iter().find(|g| g.starts_with(&theirs))
+                    && text.is_empty()
+                {
+                    let chip = ui::Suggestion::new(suggestion_label(&g[theirs.len()..], suggestion_width)).id(g.clone()).icon("sparkles");
+                    parts.push(next_chip("next".into(), chip, g));
+                }
+                parts.push(reply.into());
+                layer.push(inbox(parts, nav.into()));
+            }
+            Some((Panel::Inbox, row)) => {
+                // the posts to the person as a mail list: a row a post, newest first, who
+                // and its kind, its first line, its time and "new" while
+                // unread; a click shows it whole here, as Enter on the row
+                // ↑↓ pick
+                let rows = self.inbox();
+                let picked = rows.get(row as usize).or(rows.last()).map(|r| format!("layer.inbox.posts.{}", r.0)).unwrap_or_default();
+                let mine: Vec<Node<Msg>> = rows
+                    .into_iter()
+                    .map(|(i, who, first, unread)| {
+                        let e = &self.entries[i];
+                        // unread with a dot, in bold and "new" in the seg's
+                        // color, as a mail list's; read ones quiet
+                        let (who, when) = match unread {
+                            true => (
+                                vec![ui::span("● ").style(ui::Token::Accent), ui::span(who).style(ui::Token::Strong)],
+                                vec![ui::span("new").style(ui::Token::Warning), ui::span(format!(" · {}", self.surface.clock(&e.at)))],
+                            ),
+                            false => (vec![ui::span(who).style(ui::Token::Muted)], vec![ui::span(self.surface.clock(&e.at))]),
+                        };
+                        ui::item(who).key(i).detail(first).value(when).into()
+                    })
+                    .collect();
+                let body: Node<Msg> = if mine.is_empty() {
+                    ui::empty("Nothing for you yet").key("none").prop("icon", "inbox").text("Posts that mention you show here.").into()
+                } else {
+                    ui::list().key("posts").selected(picked).children(mine).on_select(|id| Msg::Read(id.rsplit('.').next().and_then(|n| n.parse().ok()))).into()
+                };
+                layer.push(inbox(vec![body], close_x(true).into()));
+            }
             Some((Panel::Keys, _)) => layer.push(keys_panel(
                 self.paths.data.join(crate::rules::FILE).display().to_string(),
                 self.paths.data.join(crate::runtime::agents::ALLOWED).display().to_string(),
@@ -855,135 +966,4 @@ fn next_chip(key: String, chip: ui::Suggestion, id: &str) -> Node<Msg> {
                 .on_click(Msg::Unsuggest(id.to_owned())),
         )
         .into()
-}
-impl App {
-    pub(super) fn inbox_node(&self, row: u16, side_key: Option<&str>, suggestion_width: usize) -> Node<Msg> {
-        let key = side_key.unwrap_or("inbox");
-        let inbox = |rows: Vec<Node<Msg>>, end: Node<Msg>| -> Node<Msg> {
-            ui::overlay()
-                .key(key)
-                .head("My messages")
-                // one size, Branch's (collab.css), whether a list or a post
-                .role("collab.inbox")
-                .size(ui::OverlaySize::Lg)
-                .modal(true)
-                .prop("actions", serde_json::json!({"outside": "close"}))
-                .on_action("close", Msg::ClosePanel)
-                .children(rows)
-                .end(end)
-                .into()
-        };
-        let split = || {
-            ui::button("")
-                .key("beside")
-                .icon(ui::Icon::Split)
-                .variant(ui::ButtonVariant::Quiet)
-                .size(ui::ButtonSize::Sm)
-                .title("Open beside collab")
-                .aria("Open beside collab")
-                .disabled(self.surface.inbox_opening)
-                .on_click(Msg::InboxBeside)
-        };
-        let offer = side_key.is_none() && self.surface.inbox_offer;
-        let header = |nav: ui::Row<Msg>, esc: bool| -> Node<Msg> {
-            let nav = if offer { nav.child(split()) } else { nav };
-            nav.child(close_x(esc).key("x")).into()
-        };
-        match self.reply_index() {
-            Some(i) if self.inbox_failure(i) => {
-                let nav = buttons_row("nav").child(ui::button("← Back").key("back").size(ui::ButtonSize::Sm).keys(["esc"]).on_click(Msg::Read(None)));
-                inbox(vec![self.node(i, false, false)], header(nav, false))
-            }
-            // a post read whole in the sheet: back to the list,
-            // or to where it is in the stream
-            Some(i) => {
-                // its whole conversation, oldest first: what it answers and
-                // the answers to it, the person's own at the other side
-                let posts = self.conversation(i).into_iter().map(|(j, time, body)| {
-                    let e = &self.entries[j];
-                    let m = ui::message().key(j).prop("time", time).prop("chatPart", "reply").child(ui::md(body).key("t"));
-                    // a plan is reviewed from here too, as from its card in
-                    // the stream
-                    let m = if let Some(p) = self.plan_review_at(j) { m.child(self.plan_buttons(p)) } else { m };
-                    // and a task that waits for their review
-                    let m = match self.review_for_me(e).then(|| done_task(e)).flatten() {
-                        Some(id) => m.child(self.review_buttons(id)),
-                        None => m,
-                    };
-                    match e.kind {
-                        Kind::Mine => m.prop("author", "you").prop("side", "end"),
-                        _ => super::transcript::with_copy(m)
-                            .prop("author", format!("@{}", e.who))
-                            .prop("side", "start")
-                            .variant(ui::MessageVariant::Bubble)
-                            .avatar(ui::avatar(e.who.clone()).seed(e.who.clone()).size(ui::AvatarSize::Sm)),
-                    }
-                });
-                let posts = ui::scroll().key("thread").prop("stick", "end").prop("grow", true).children(posts);
-                // the reply answers its newest post not the person's
-                let e = self.replying().unwrap_or(&self.entries[i]);
-                // in the head, so a long post needs no scroll back up to them
-                let nav = buttons_row("nav")
-                    // Esc goes back here, so the × draws no keycap
-                    .child(ui::button("← Back").key("back").size(ui::ButtonSize::Sm).keys(["esc"]).on_click(Msg::Read(None)))
-                    .child(ui::button("Show in stream").key("goto").size(ui::ButtonSize::Sm).on_click(Msg::Goto(i)));
-                // under it the reply, written in the composer's text: tern
-                // sends the keys, not which field has them
-                let text = self.input.text();
-                let cursor: usize = text[..self.input.cursor()].chars().map(char::len_utf16).sum();
-                let reply = ui::editor()
-                    .key(if side_key.is_some() { format!("reply-{}", e.post) } else { "reply".into() })
-                    .text(text.to_owned())
-                    .cursor(cursor)
-                    .placeholder(format!("Reply to @{}", e.who))
-                    .variant(ui::InputVariant::Field)
-                    .max_lines(8u32)
-                    .sendable(true)
-                    .on_send(|t| Msg::Send(t.to_owned()))
-                    .on_edit(|e| Msg::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len));
-                let mut parts = vec![posts.into()];
-                // what that member thinks the person answers, a chip to take
-                let theirs = format!("@{} ", e.who);
-                if let Some(g) = self.ghosts.iter().find(|g| g.starts_with(&theirs))
-                    && text.is_empty()
-                {
-                    let chip = ui::Suggestion::new(suggestion_label(&g[theirs.len()..], suggestion_width)).id(g.clone()).icon("sparkles");
-                    parts.push(next_chip("next".into(), chip, g));
-                }
-                parts.push(reply.into());
-                inbox(parts, header(nav, false))
-            }
-            None => {
-                // the posts to the person as a mail list: a row a post, newest first, who
-                // and its kind, its first line, its time and "new" while
-                // unread; a click shows it whole here, as Enter on the row
-                // ↑↓ pick
-                let rows = self.inbox();
-                let picked = rows.get(row as usize).or(rows.last()).map(|r| format!("layer.{key}.posts.{}", r.0)).unwrap_or_default();
-                let mine: Vec<Node<Msg>> = rows
-                    .into_iter()
-                    .map(|(i, who, first, unread)| {
-                        let e = &self.entries[i];
-                        // unread with a dot, in bold and "new" in the seg's
-                        // color, as a mail list's; read ones quiet
-                        let (who, when) = match unread {
-                            true => (
-                                vec![ui::span("● ").style(ui::Token::Accent), ui::span(who).style(ui::Token::Strong)],
-                                vec![ui::span("new").style(ui::Token::Warning), ui::span(format!(" · {}", self.surface.clock(&e.at)))],
-                            ),
-                            false => (vec![ui::span(who).style(ui::Token::Muted)], vec![ui::span(self.surface.clock(&e.at))]),
-                        };
-                        ui::item(who).key(i).detail(first).value(when).into()
-                    })
-                    .collect();
-                let body: Node<Msg> = if mine.is_empty() {
-                    ui::empty("Nothing for you yet").key("none").prop("icon", "inbox").text("Posts that mention you show here.").into()
-                } else {
-                    ui::list().key("posts").selected(picked).children(mine).on_select(|id| Msg::Read(id.rsplit('.').next().and_then(|n| n.parse().ok()))).into()
-                };
-                let end = if offer { header(buttons_row("nav"), true) } else { close_x(true).into() };
-                inbox(vec![body], end)
-            }
-        }
-    }
 }
