@@ -640,7 +640,7 @@ fn show_approval(app: &mut App, (harness, tool, _, _, input): &ApprovalCase) {
         crate::harness::claude::events(serde_json::json!({"type":"control_request","request_id":"r1",
             "request":{"subtype":"can_use_tool","tool_name":tool,"input":input}}))
     } else if let Some(patch) = input["patch"].as_str() {
-        let event = crate::harness::openai::patch::asked("r1".into(), patch, &app.agents[0].dir);
+        let event = crate::harness::native::patch::asked("r1".into(), patch, &app.agents[0].dir);
         assert!(matches!(&event, AgentEvent::FileChangeAsk { tool: actual, .. } if actual == tool));
         vec![event]
     } else {

@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn looking_up_a_command_does_not_run_it() {
-    use crate::harness::openai::permit::{Decision, decide};
+    use crate::harness::native::permit::{Decision, decide};
 
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path();

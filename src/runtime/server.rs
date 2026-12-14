@@ -163,7 +163,7 @@ pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, Server)> {
     store::openai_migration::init(&db, &paths.data)?;
     let session = Session::new(db.clone()).map_err(other)?;
     // the OpenAI members' commands collab died under, before any resumes
-    if let Err(e) = crate::harness::openai::group::sweep(&session) {
+    if let Err(e) = crate::harness::native::group::sweep(&session) {
         crate::log!("collab: OpenAI members' commands left from before: {e}");
     }
     let hub = Arc::new(Hub::new(session).map_err(other)?);

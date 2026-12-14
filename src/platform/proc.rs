@@ -61,7 +61,7 @@ fn start_group(cmd: &mut Command, tied: bool) -> std::io::Result<Child> {
 
 /// `spawn_group`, but on Windows its job also ends when collab does, however
 /// collab ends: an OpenAI member's command. On Unix collab's
-/// start looks for what is left (`harness::openai::group`).
+/// start looks for what is left (`harness::native::group`).
 pub fn spawn_tied(cmd: &mut Command) -> std::io::Result<Child> {
     start_group(cmd, true)
 }

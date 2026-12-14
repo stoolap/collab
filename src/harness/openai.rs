@@ -21,29 +21,21 @@
 pub mod api_key;
 pub mod auth;
 pub mod failures;
-pub mod group;
-pub mod image;
 pub mod limits;
 pub mod member;
 pub mod models;
 pub mod oauth;
-pub mod patch;
-pub mod permit;
 pub mod pricing;
 pub mod responses;
 pub mod rollout;
-pub mod shell;
-pub mod skills;
 pub mod turn;
+
+use super::native::{Call, Output, Tools, group, image, patch, permit, shell, skills};
 
 /// OpenAI's ChatGPT plan usage page (SIWC UI guidelines).
 pub const MANAGE_USAGE: &str = "https://chatgpt.com/settings/usage";
 pub const MANAGE_USAGE_LABEL: &str = "Manage ChatGPT usage";
 const CYBER_REFUSAL_REASON: &str = "OpenAI blocked this request under its cybersecurity policy.";
-
-use std::sync::atomic::AtomicBool;
-
-use serde_json::Value;
 
 /// The code of the refusal that says the plan's usage limit is reached:
 /// collab sends no new request until the person chooses Retry.
@@ -114,32 +106,4 @@ pub(crate) fn low(url: &str, sign_in: Option<&str>) -> bool {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
             .any(|u| u.url == url && u.sign_in.as_deref() == sign_in && u.windows.iter().any(|&(_, v)| v >= GUESS_UP_TO))
-}
-
-/// A call the model made to one of collab's own tools (post, read, task …).
-pub struct Call<'a> {
-    /// The member's session: a call is known again by it and `id`.
-    pub session: &'a str,
-    /// The model's id for the call: the same call delivered again has it.
-    pub id: &'a str,
-    pub name: &'a str,
-    pub args: &'a Value,
-}
-
-/// What a tool call gives the model back.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Output {
-    pub text: String,
-    pub is_error: bool,
-}
-
-/// collab's tools as an OpenAI member calls them, in its own process: the
-/// call blocks its loop until the answer is there (a `wait` until it is
-/// woken), or `stop` is set by /stop or its end, which it then answers.
-pub trait Tools: Send {
-    fn call(&mut self, call: &Call, stop: &AtomicBool) -> Output;
-
-    /// The store kept the result of the last call, or could not: what the
-    /// call read is read only once its result is kept.
-    fn kept(&mut self, _kept: bool) {}
 }

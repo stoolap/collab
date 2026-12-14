@@ -87,7 +87,7 @@ pub fn decide(data: &Path, name: &str, cwd: &Path, mode: &str, tool: &str, input
     }
 }
 
-pub(super) const MCP_PLAN_REFUSAL: &str = "you are planning: an MCP tool runs only after your plan is approved";
+pub(in crate::harness) const MCP_PLAN_REFUSAL: &str = "you are planning: an MCP tool runs only after your plan is approved";
 
 #[cfg(test)]
 mod tests {
