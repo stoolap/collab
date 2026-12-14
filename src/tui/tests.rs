@@ -7028,6 +7028,40 @@ fn antigravity_compaction_without_usage_does_not_record_zero_tokens() {
     assert_eq!(app.hub.read(|s| s.turns("alice", 2)).unwrap().len(), 1);
 }
 
+/// An others member's counted use is kept with each of its turns and shown
+/// in Spend, also after a restart; an Antigravity member of the same name
+/// keeps its own totals.
+#[test]
+fn an_others_member_s_use_is_kept_by_its_turns_apart_from_antigravity_s() {
+    let mut app = App::offline(&["alice"]);
+    let shown = |app: &App| match app.member_usage(&app.agents[0]) {
+        Some(super::spend::MemberUsage::Tokens(t)) => Some(t),
+        _ => None,
+    };
+    let turn = |app: &mut App, used| {
+        app.agents[0].status = Status::Working;
+        app.agent_event(0, AgentEvent::Used(used));
+        app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: Never });
+    };
+    // alice ran on Antigravity first
+    app.agents[0].harness = harness::Kind::Antigravity;
+    turn(&mut app, [0, 500, 100, 50]);
+    let antigravity = app.hub.read(|s| s.kept_tokens("alice")).unwrap();
+    app.agents[0].harness = harness::Kind::Others;
+    app.agents[0].tokens = [0; 4];
+    app.agent_event(0, AgentEvent::Session("others-1".into()));
+    assert_eq!(shown(&app), None);
+    turn(&mut app, [1, 1_000, 200, 30]);
+    turn(&mut app, [2, 3_000, 900, 70]);
+    assert_eq!(shown(&app), Some([4_000, 1_100, 100]));
+    // a restart reads the kept turns again
+    app.agents[0].tokens = [0; 4];
+    app.agent_event(0, AgentEvent::Session("others-2".into()));
+    assert_eq!(shown(&app), Some([4_000, 1_100, 100]));
+    assert_eq!(app.hub.read(|s| s.kept_tokens("alice")).unwrap(), antigravity);
+    assert_eq!(antigravity, [0, 500, 100, 50]);
+}
+
 /// An API member's known window is for its
 /// card alone; its turns compact at 100k as before, the plan's at 150k.
 #[test]

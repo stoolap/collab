@@ -777,6 +777,12 @@ impl App {
                 if let Some(api) = api {
                     self.agents[i].api_spent = api;
                 }
+                // its kept turns' sum, as its session's start read it
+                if self.agents[i].harness.features().turns_usage {
+                    for (sum, n) in self.agents[i].tokens.iter_mut().zip(used) {
+                        *sum += n;
+                    }
+                }
                 let name = &self.agents[i].name;
                 // after the turn's own time: a task's tokens are the turns
                 // after one of its member's turn ends

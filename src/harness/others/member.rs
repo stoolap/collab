@@ -74,7 +74,8 @@ pub(crate) const FEATURES: Features = Features {
     move_lines_asks: false,
     always_allow: true,
     billing: crate::harness::Billing::Unknown,
-    turn_tokens: true,
+    turn_tokens: false,
+    turns_usage: true,
     efforts: None,
     default_effort: None,
     catalog_ids: false,
@@ -479,7 +480,6 @@ impl Turn<'_> {
         endpoint::member_model(&self.endpoint.name, self.id)
     }
 
-    /// The context's size at which it is compacted before the next request.
     /// Saves whether the model takes tools, once: the turn's copy of the
     /// endpoint keeps what it saved.
     fn tools_saved(&mut self, takes: bool) {
@@ -489,6 +489,7 @@ impl Turn<'_> {
         }
     }
 
+    /// The context's size at which it is compacted before the next request.
     fn compact_at(&self) -> u64 {
         self.window * 8 / 10
     }

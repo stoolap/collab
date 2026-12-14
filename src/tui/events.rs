@@ -1141,6 +1141,13 @@ impl App {
                 let a = &mut self.agents[i];
                 a.resuming = false;
                 a.first = None;
+                // its turns' kept use, all sessions': each turn's end adds on
+                if let (true, Some(provider)) = (a.harness.features().turns_usage, a.harness.provider())
+                    && let Ok(used) = self.hub.read(|s| s.turns_used(&name, provider))
+                {
+                    self.agents[i].tokens = used;
+                }
+                let a = &mut self.agents[i];
                 if a.session.as_deref() != Some(&id) {
                     let origin = a.origin.clone();
                     if let Err(e) = self.hub.write(|s| s.save_session_at(&name, &id, origin.as_deref(), cwd.as_deref().and_then(std::path::Path::to_str))) {

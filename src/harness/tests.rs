@@ -101,7 +101,9 @@ fn each_capability_decides_as_the_program_check_did() {
         assert_eq!(f.billing, billing, "{k:?} billing");
         // store.rs add_turn's kept tokens, spend.rs token rows, events.rs
         // a compaction's turn
-        assert_eq!(f.turn_tokens, agy || others, "{k:?} turn_tokens");
+        assert_eq!(f.turn_tokens, agy, "{k:?} turn_tokens");
+        // events.rs Session's read, delivery.rs keep_turn, spend.rs rows
+        assert_eq!(f.turns_usage, others, "{k:?} turns_usage");
         // tui.rs efforts_for and members_effort_label
         let efforts: Option<&[&str]> = agy.then_some(&["low", "medium", "high", "xhigh", "default"]);
         assert_eq!(f.efforts, efforts, "{k:?} efforts");

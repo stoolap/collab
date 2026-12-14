@@ -130,6 +130,7 @@ const WRAPPER: Features = Features {
     always_allow: true,
     billing: Billing::Unknown,
     turn_tokens: false,
+    turns_usage: false,
     efforts: None,
     default_effort: None,
     catalog_ids: false,
@@ -344,6 +345,9 @@ pub struct Features {
     /// per member, also of a compaction's turn once its use is reported,
     /// and Spend shows them.
     pub turn_tokens: bool,
+    /// Its turns report tokens, kept with each turn alone: Spend shows the
+    /// sum of its turns under its provider, read as its session starts.
+    pub turns_usage: bool,
     /// The effort levels it takes, least first, when not all of /effort's.
     pub efforts: Option<&'static [&'static str]>,
     /// What its "default" effort means, as the member panels say it; none

@@ -485,6 +485,7 @@ pub(super) const FEATURES: super::Features = super::Features {
     always_allow: true,
     billing: super::Billing::Login,
     turn_tokens: false,
+    turns_usage: false,
     efforts: None,
     default_effort: None,
     catalog_ids: false,

@@ -302,7 +302,8 @@ pub(super) fn requests(a: &Agent) -> Option<String> {
 /// Whether a member's Spend row opens with ▸ on its token line: an
 /// Antigravity member has no request count, only the tokens of its turns.
 pub(super) fn spend_detail_available(a: &Agent) -> bool {
-    if a.harness.features().turn_tokens { a.tokens[1..].iter().any(|&n| n > 0) } else { a.tokens[0] > 0 }
+    let f = a.harness.features();
+    if f.turn_tokens || f.turns_usage { a.tokens[1..].iter().any(|&n| n > 0) } else { a.tokens[0] > 0 }
 }
 
 /// A member's token line under its opened Spend row. An Antigravity
@@ -312,7 +313,8 @@ pub(super) fn spend_tokens(a: &Agent, expanded: bool) -> Option<String> {
     if !expanded || !spend_detail_available(a) {
         return None;
     }
-    if a.harness.features().turn_tokens {
+    let f = a.harness.features();
+    if f.turn_tokens || f.turns_usage {
         let [_, input, cached, output] = a.tokens;
         Some(format!("{} in, {} cached, {} out in all recorded turns", count(input), count(cached), count(output)))
     } else {
@@ -578,7 +580,7 @@ impl App {
         let f = a.harness.features();
         let tokens = if f.records_requests {
             self.hub.api_spend.member(&a.name).tokens
-        } else if f.turn_tokens {
+        } else if f.turn_tokens || f.turns_usage {
             let [_, input, cached, output] = a.tokens;
             [input, cached, output]
         } else {
