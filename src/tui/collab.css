@@ -6,9 +6,6 @@
 .sf-col[data-role='omp.fleet.receipt'] > [data-role='omp.fleet.receipt.head'] > [data-role='omp.fleet.receipt.meta'] { font-family: inherit; }
 :where(*) { overflow-wrap: break-word; }
 [data-role='omp.queue.item'] > .sf-text[data-role='omp.queue.count'] { flex: none; position: relative; top: 3px; }
-/* The poll rules use tern's inner .q-* classes, which may change: variant "inline" and "list" draw chips or a foot, not this card. */
-/* one question: no "1 of 1" bar and no foot; the why field and Vote stand under it */
-.sf-questions[data-role='collab.choice.rows'] :is(.q-top, .q-foot) { display: none; }
 /* Help's keys start a little under their group's head, not against it */
 [data-role='collab.keys'] { margin-top: 8px; }
 /* Let CSS fit the task title to the final row width, after reserving the button. */
@@ -26,19 +23,11 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--page)) r g b / 20%)
 [data-role='collab.choice.tag'] { color: var(--sf-c-accent); font-weight: 600; font-size: 13px; margin-bottom: 10px; }
 [data-role='collab.choice.body'] { gap: 8px; }
 [data-role='collab.choice.body'] > * { flex-shrink: 0; }
-[data-role='collab.choice'] :is(.sf-text, .q-prompt, .q-text) { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-/* the question in a quiet well, its choices plain rows with an accent bar at the picked one's left, not tern's ringed cards */
-[data-role='collab.choice.rows'] .q-body { background: rgb(from var(--t1) r g b / 2.5%); border: 1px solid rgb(from var(--t1) r g b / 7%); border-radius: 12px; }
-[data-role='collab.choice.rows'] .q-choices > .q-choice { border-color: transparent; outline: none; box-shadow: none; background: transparent; border-radius: 10px; position: relative; }
-[data-role='collab.choice.rows'] .q-choices > .q-choice:hover { background: rgb(from var(--t1) r g b / 4%); }
-[data-role='collab.choice.rows'] .q-choices > .q-choice.on { background: rgb(from var(--t1) r g b / 5.5%); box-shadow: none; }
-[data-role='collab.choice.rows'] .q-choice.on::before { content: ''; position: absolute; left: -2px; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: var(--sf-c-accent); }
 [data-role='collab.ballot.why'] { margin-top: 12px; font-family: inherit; font-size: 14px; }
 [data-role='collab.choice'] > .sf-row { justify-content: flex-end; flex-wrap: wrap; margin: 14px -18px 0; padding: 12px 18px; border-top: 1px solid rgb(from var(--t1) r g b / 7%); }
 [data-role='collab.choice'] > .sf-row > .sf-button { border-radius: 999px; padding: 0 18px; }
 [data-role='collab.question.heading'] { font-weight: 600; }
 [data-role='collab.question.error'] { color: var(--err); }
-@media (max-width: 480px) { [data-role='collab.choice'] :is(.sf-button, .q-choice) { min-height: 44px; } }
 /* A post to the person stands out by an accent bar beside its text. */
 [data-role='collab.for-me'] { border-left: 2px solid var(--sf-c-accent); padding-left: 8px; }
 [data-role='collab.shot'] { align-self: start; max-width: 100%; border-radius: 6px; }

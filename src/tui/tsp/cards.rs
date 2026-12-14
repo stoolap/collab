@@ -122,10 +122,6 @@ pub(in crate::tui) fn choice_card(key: &str, tag: impl Into<String>) -> ui::Col<
     ui::col().key(key).role("collab.choice").child(ui::text(tag.into()).key("tag").role("collab.choice.tag"))
 }
 
-pub(in crate::tui) fn choice_rows(key: impl Into<String>) -> ui::Questions<Msg> {
-    ui::questions().key(key.into()).role("collab.choice.rows")
-}
-
 /// The × at a sheet's head end: it closes the sheet, as a click outside
 /// it does, and as Esc does where `esc` says so (not where Esc goes back
 /// or drops a note), its keycap then drawn after it.

@@ -13,12 +13,13 @@
 // limitations under the License.
 
 use super::{
-    Action, App,
-    tsp::{Msg, buttons_row, choice_card, choice_rows},
+    Action, Answer, App,
+    tsp::{Msg, buttons_row, choice_card},
 };
 use tern_sdk::{Node, ui};
 
 pub(in crate::tui) const OTHER: &str = "dock.question.body.other";
+const CUSTOM: &str = "other:";
 
 impl App {
     pub(in crate::tui) fn tern_question_editing(&self) -> bool {
@@ -31,16 +32,16 @@ impl App {
     }
 
     pub(in crate::tui) fn question_card(&self) -> Option<Node<Msg>> {
-        let card = self.questions.first()?;
-        let id = card.id;
+        let pending = self.questions.first()?;
+        let id = pending.id;
         let state = &self.question_drafts;
         let draft = state.drafts.get(&id);
         let page = draft.map_or(0, |d| d.page);
-        let count = card.questions.len();
-        let question = &card.questions[page];
+        let count = pending.questions.len();
+        let question = &pending.questions[page];
         let answer = draft.and_then(|d| d.answers.get(page));
         let msg = |action| Msg::Question(id, page, action);
-        let card = choice_card("question", format!("@{} asks · {} / {count}", card.member, page + 1));
+        let card = choice_card("question", format!("@{} asks", pending.member));
         let mut body = ui::col().key("body").role("collab.choice.body").child(ui::text(question.header.as_str()).key("header").role("collab.question.heading"));
         if let Some((_, _, prompt)) = state.edit.as_ref().filter(|(who, at, _)| (*who, *at) == (id, page)) {
             let cursor = prompt.text()[..prompt.cursor()].encode_utf16().count();
@@ -68,32 +69,48 @@ impl App {
             );
         }
         let multi = question.multi;
-        let item = ui::Question::new("answer", question.question.as_str())
-            .description(if multi { "Select all that apply." } else { "Select one answer." })
-            .multi(multi);
-        let item = question
-            .options
-            .iter()
-            .enumerate()
-            .fold(item, |item, (n, option)| item.choice(ui::QuestionChoice::new(n.to_string(), option.label.as_str()).detail(option.description.as_str())));
-        let mut rows = choice_rows(format!("options{page}")).question(item).on_change(move |event| {
-            let index = |value: &serde_json::Value| value.as_str().and_then(|s| s.parse().ok());
-            let action = event
-                .value
-                .as_array()
-                .filter(|_| multi)
-                .and_then(|values| values.iter().map(index).collect::<Option<Vec<_>>>())
-                .map_or_else(|| Action::Toggle(index(&event.value).unwrap_or(usize::MAX)), Action::ChooseMany);
-            Msg::Question(id, page, action)
+        let items = pending.questions.iter().enumerate().map(|(at, q)| {
+            let mut item = ui::Question::new(at.to_string(), q.question.as_str())
+                .description(if q.multi { "Select all that apply." } else { "Select one answer." })
+                .multi(q.multi)
+                .required(true);
+            for (n, option) in q.options.iter().enumerate() {
+                item = item.choice(ui::QuestionChoice::new(n.to_string(), option.label.as_str()).detail(option.description.as_str()));
+            }
+            item
         });
-        if let Some(a) = answer.filter(|a| !a.selected.is_empty()) {
-            let picks = if multi {
-                ui::QuestionAnswer::from(a.selected.iter().map(usize::to_string).collect::<Vec<_>>())
-            } else {
-                ui::QuestionAnswer::from(a.selected[0].to_string())
-            };
-            rows = rows.answers([("answer".into(), picks)]);
+        let mut rows = ui::questions()
+            .key(format!("options{page}"))
+            .variant(ui::QuestionsVariant::Steps)
+            .step(page as u32)
+            .items(items.collect::<Vec<_>>())
+            .submit("Send answers")
+            .on_change(move |event| {
+                let index = |value: &serde_json::Value| value.as_str().and_then(|s| s.parse().ok());
+                let action = event
+                    .value
+                    .as_array()
+                    .filter(|_| multi)
+                    .and_then(|values| {
+                        values.iter().filter(|value| !value.as_str().is_some_and(|s| s.starts_with(CUSTOM))).map(index).collect::<Option<Vec<_>>>()
+                    })
+                    .map_or_else(|| Action::Toggle(index(&event.value).unwrap_or(usize::MAX)), Action::ChooseMany);
+                Msg::Question(id, page, action)
+            });
+        if page > 0 {
+            rows = rows.on_action("back", msg(Action::Go(page - 1)));
         }
+        if page + 1 < count {
+            rows = rows.on_action("next", msg(Action::Go(page + 1)));
+        } else {
+            rows = rows.on_action("submit", msg(Action::Send));
+        }
+        let answers = draft
+            .into_iter()
+            .flat_map(|d| d.answers.iter())
+            .enumerate()
+            .filter_map(|(at, a)| tern_answer(a, pending.questions[at].multi).map(|picks| (at.to_string(), picks)));
+        rows = rows.answers(answers.collect::<std::collections::BTreeMap<_, _>>());
         let mut tools = buttons_row("custom-actions").child(ui::button("Other").key("edit").on_click(msg(Action::EditOther)));
         // Tern does not emit a change when the selected radio is clicked again.
         if let Some(&n) = answer.filter(|_| !multi).and_then(|a| a.selected.first()) {
@@ -106,17 +123,18 @@ impl App {
         if let Some(error) = draft.and_then(|d| d.error.as_deref()) {
             body = body.child(ui::text(error).key("error").role("collab.question.error"));
         }
-        let mut foot = buttons_row("foot").child(ui::button("Dismiss").key("dismiss").on_click(msg(Action::Close)));
-        if page > 0 {
-            foot = foot.child(ui::button("Back").key("back").on_click(msg(Action::Go(page - 1))));
-        }
-        foot = if page + 1 < count {
-            foot.child(primary("next", "Next", msg(Action::Go(page + 1))))
-        } else {
-            foot.child(primary("send", "Send answers", msg(Action::Send)))
-        };
+        let foot = buttons_row("foot").child(ui::button("Dismiss").key("dismiss").on_click(msg(Action::Close)));
         Some(card.child(body).child(foot).into())
     }
+}
+
+// Tern counts a non-choice value as an answer. Use this value only to
+// enable its controls; Collab submits the original draft, not Tern's map.
+fn tern_answer(answer: &Answer, multi: bool) -> Option<ui::QuestionAnswer> {
+    let custom = (!answer.other.trim().is_empty()).then(|| format!("{CUSTOM}{}", answer.other));
+    let mut values = answer.selected.iter().map(usize::to_string).chain(custom);
+    let first = values.next()?;
+    Some(if multi { std::iter::once(first).chain(values).collect::<Vec<_>>().into() } else { first.into() })
 }
 
 fn primary(key: &str, label: &str, msg: Msg) -> ui::Button<Msg> {

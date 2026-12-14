@@ -260,14 +260,14 @@ impl App {
                 options.iter().enumerate().map(|(n, o)| serde_json::json!({ "value": (n + 1).to_string(), "label": o })).collect();
             let prefix = format!("/vote {id} ");
             let picked = self.input.text().strip_prefix(&prefix).and_then(|r| r.split(' ').next()).filter(|n| !n.is_empty());
-            let mut card = choice_rows(format!("poll{id}"))
-                // one question: no "1 of 1" bar and no foot, the why field
-                // and Vote under it instead (SHEET)
+            let mut card = ui::questions()
+                .key(format!("poll{id}"))
+                .variant(ui::QuestionsVariant::Inline)
+                .hint(format!("poll {id} · {voted} voted"))
                 .prop(
                     "items",
                     serde_json::json!([{
                         "id": id.to_string(), "prompt": question, "choices": choices, "required": true,
-                        "description": format!("poll {id} · {voted} voted"),
                     }]),
                 )
                 .on_change(move |c| Msg::Vote(id, c.value.as_str().unwrap_or_default().to_owned()));
