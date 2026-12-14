@@ -29,10 +29,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use serde_json::value::RawValue;
 
+#[cfg(test)]
+use super::Call;
 use super::auth::{Login, Route};
-use super::permit::{self, Decision};
 use super::responses::{self, Event};
-use super::{Call, Output, Tools, group, image, patch, shell};
+use super::{Output, Tools};
 use crate::harness::http::{self, Error};
 use crate::runtime::agents::{AgentEvent, ApiAttempt, TurnRetry};
 use crate::store::{self, Session};
@@ -41,22 +42,22 @@ mod compact;
 mod request;
 mod tools;
 
+pub use crate::harness::native::plan::PLAN_ASK;
+use crate::harness::native::plan::{plan_line, proposed, unplanned};
+pub(super) use crate::harness::native::prompt::SUMMARY;
+pub(super) use crate::harness::native::run::unkept;
+pub use crate::harness::native::run::{Answered, Live, unknown};
+use crate::harness::native::run::{Pending, Runner, error};
 pub use crate::harness::now_ms;
-pub(super) use compact::SUMMARY;
 #[cfg(all(test, unix))]
 pub(super) use compact::WINDOW;
 pub use compact::compact_at;
 use compact::unseen;
 use request::{ApiRetry, keep_on, send_on};
 pub use request::{Tried, keep};
-pub(super) use tools::unkept;
 pub(super) use tools::{WEB, WEB_AT, has_web, mcp_refused};
-use tools::{attachment_hint, error, web_call};
-pub use tools::{mcp_spec, mcp_specs, specs, unknown, web_offer};
-
-/// The id an Ask carries for a plan from plan mode: no call waits on it,
-/// so its answer goes to the model as the user's next words.
-pub const PLAN_ASK: &str = "plan:";
+use tools::{attachment_hint, web_call};
+pub use tools::{mcp_spec, mcp_specs, specs, web_offer};
 
 /// Estimate cache warmth for dispatch, not a guarantee of a cache hit.
 fn cache_ttl(route: Route, model: &str, usage: &responses::Usage) -> Option<Duration> {
@@ -67,14 +68,6 @@ fn cache_ttl(route: Route, model: &str, usage: &responses::Usage) -> Option<Dura
     // For other requests use five minutes, the low end for in-memory caches.
     let minutes = if route == Route::Api && model.starts_with("gpt-6.2") { 30 } else { 5 };
     Some(Duration::from_secs(minutes * 60))
-}
-
-/// The person's answer to an `Ask`: its request id (the call's), and why
-/// not if refused.
-pub struct Answered {
-    pub id: String,
-    pub refused: Option<String>,
-    pub always: bool,
 }
 
 /// Member::fresh: the instructions and tools from the web search's offer
@@ -138,17 +131,6 @@ pub struct Member<'a> {
     /// many, and why the last could not.
     pub unrecorded: (u32, String),
     pub retry: TurnRetry,
-}
-
-/// A member's mode as collab sets it, which collab's thread writes and
-/// each call of a running turn reads: plan while `planning`
-/// holds, else the mode collab set last, if any, else the turn's. A member
-/// started in plan mode has plan as the turn's mode: its approval sets
-/// `mode` too.
-#[derive(Default)]
-pub struct Live {
-    pub planning: AtomicBool,
-    pub mode: std::sync::Mutex<Option<String>>,
 }
 
 /// What one turn runs with.
@@ -365,13 +347,6 @@ fn encrypted_reasoning(item: &RawValue) -> bool {
     serde_json::from_str::<Reasoning>(item.get()).is_ok_and(|r| r.kind == "reasoning" && r.encrypted_content.is_some())
 }
 
-/// A function call the model made: its id, name and arguments.
-struct Pending {
-    id: String,
-    name: String,
-    args: String,
-}
-
 /// `v` as an item of the input.
 pub(super) fn item(v: &Value) -> Box<RawValue> {
     // a Value always writes as JSON; a null in its place would be kept and
@@ -410,59 +385,32 @@ fn is_user(raw: &RawValue) -> bool {
     serde_json::from_str::<Item>(raw.get()).is_ok_and(|it| it.kind == "message" && it.role.as_deref() == Some("user"))
 }
 
-/// The plan in `text`: what stands between its last `<proposed_plan>` line
-/// and the `</proposed_plan>` line after it, or the text's end, as codex-rs's
-/// utils/stream-parser/src/proposed_plan.rs reads it; none if empty.
-fn proposed(text: &str) -> Option<&str> {
-    // the last block: each one opened puts the one before aside, as
-    // extract_proposed_plan_text there does
-    let (mut open, mut start, mut last) = (false, 0, None);
-    let mut at = 0;
-    for line in text.split_inclusive('\n') {
-        let was = open;
-        plan_line(&mut open, line);
-        match (was, open) {
-            (false, true) => start = at + line.len(),
-            (true, false) => last = Some(&text[start..at]),
-            _ => {}
-        }
-        at += line.len();
-    }
-    open.then(|| &text[start..]).or(last).map(str::trim).filter(|p| !p.is_empty())
-}
-
-/// Reads one line of a message: a tag line opens or closes a plan block.
-/// True if the line shows in the stream: not a tag line, not in a block.
-fn plan_line(open: &mut bool, line: &str) -> bool {
-    let tag = line.trim();
-    if *open {
-        *open = tag != "</proposed_plan>";
-        false
-    } else {
-        *open = tag == "<proposed_plan>";
-        !*open
-    }
-}
-
-/// `text` without its plan blocks and their tag lines: the plan shows on
-/// its card only.
-fn unplanned(text: &str) -> String {
-    let mut open = false;
-    text.split_inclusive('\n').filter(|line| plan_line(&mut open, line)).collect()
-}
-
 impl Member<'_> {
     /// Its permission mode now, as [`Live`] says.
     fn mode(&self, fallback: &str) -> String {
-        self.with_mode(fallback, str::to_owned)
+        self.live.mode(fallback)
     }
 
-    fn with_mode<T>(&self, fallback: &str, f: impl FnOnce(&str) -> T) -> T {
-        if self.live.planning.load(Ordering::SeqCst) {
-            return f("plan");
-        }
-        let set_now = self.live.mode.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        f(set_now.as_deref().unwrap_or(fallback))
+    /// Runs call `p` in `mode` as `native::run` does, with this member's
+    /// session, store and tools; an MCP call by the spec its tools hold.
+    fn run(&mut self, p: &Pending, mode: &str, emit: &mut dyn FnMut(AgentEvent)) -> (Output, Option<String>) {
+        let specs: &RawValue = self.specs;
+        let spec_of = |name: &str| mcp_specs(specs).into_iter().find(|t| t["name"] == name);
+        let mut runner = Runner {
+            name: self.name,
+            session: &self.session,
+            dir: self.dir,
+            data: self.data,
+            store: self.store,
+            tools: &mut *self.tools,
+            no_images: self.no_images.as_deref(),
+            mcp: self.mcp,
+            mcp_spec: &spec_of,
+            answers: self.answers,
+            stop: self.stop,
+            live: self.live,
+        };
+        runner.run(p, mode, emit)
     }
 
     /// Sends `body`, a request of `kind` (turn or compact), as `send`, and

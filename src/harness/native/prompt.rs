@@ -1,0 +1,184 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! What a native member's model is told before its conversation, and
+//! collab's own tools it calls: the same text for each harness whose turns
+//! collab runs, so a change here changes each of them.
+
+use std::path::Path;
+use std::sync::atomic::AtomicBool;
+
+use serde_json::Value;
+
+use super::{Call, Output, Tools};
+
+/// What the user tells every Claude Code session, ~/.claude/CLAUDE.md:
+/// the model reads only AGENTS.md, so an OpenAI member has it from collab.
+fn users() -> Option<String> {
+    // a test's conversations do not open with the file of who runs it
+    if cfg!(test) {
+        return None;
+    }
+    std::fs::read_to_string(crate::platform::paths::account_home()?.join(".claude/CLAUDE.md")).ok()
+}
+
+/// The member's brief, its place, and what the user tells every session,
+/// when they wrote any.
+pub fn with_users(brief: &str, place: &str, users: Option<&str>) -> String {
+    match users.map(str::trim).filter(|u| !u.is_empty()) {
+        Some(u) => format!("{brief}\n\n{place}\n\nThe user's own instructions for every project (their ~/.claude/CLAUDE.md):\n\n{u}"),
+        None => format!("{brief}\n\n{place}"),
+    }
+}
+
+pub fn brief(name: &str) -> String {
+    use crate::runtime::mcp::{Brief, Idle};
+    Brief {
+        agents: "several coding agents (Claude Code and Codex)",
+        plan: "starts in plan mode: call `plan_mode` and end your turn, collab starts your next one in plan \
+mode; read what it touches, write the plan, end the turn; collab posts it, a member reviews it, the \
+user approves it, and collab takes you out of plan mode.",
+        edits: format_args!("apply_patch"),
+        moves: true,
+        idle: Idle::EndTurn(""),
+    }
+    .render(name)
+}
+
+/// What member `name`'s model is told before its conversation: `base`,
+/// how the harness works; its place in the group, its worktree `dir`'s
+/// AGENTS.md (else `root`'s) and the skills of the user (under `home`) and
+/// of the project.
+pub fn instructions_at(base: &str, name: &str, place: &str, dir: &Path, root: &Path, home: Option<&Path>) -> String {
+    let mut instructions = format!("{base}\n\n{}", with_users(&brief(name), place, users().as_deref()));
+    if let Some(doc) = project_doc(dir, root) {
+        instructions.push_str(AGENTS_HEAD);
+        instructions.push_str(&doc);
+    }
+    if let Some(skills) = super::skills::list(home, dir, root) {
+        instructions.push_str("\n\n");
+        instructions.push_str(&skills);
+    }
+    instructions
+}
+
+/// What comes before the project's AGENTS.md in the instructions.
+pub const AGENTS_HEAD: &str = "\n\nThe project's own instructions (its AGENTS.md):\n\n";
+
+/// Bytes per token, as o200k_base counts collab's own instructions (4.1
+/// to 4.9) and tools' JSON (4.13): an estimate's only ratios.
+const TEXT_BYTES_PER_TOKEN: f64 = 4.3;
+pub const JSON_BYTES_PER_TOKEN: f64 = 4.1;
+
+/// The tokens `bytes` of text, or of JSON, take, estimated from their size:
+/// collab's one estimate. Not for images or encrypted
+/// reasoning, whose tokens are not in proportion to their bytes: those
+/// [`estimated_context`] counts as codex does.
+pub fn estimated_tokens(bytes: usize, json: bool) -> u64 {
+    (bytes as f64 / if json { JSON_BYTES_PER_TOKEN } else { TEXT_BYTES_PER_TOKEN }).round() as u64
+}
+
+/// The most of a project's AGENTS.md a member is told, in bytes: codex's
+/// limit. Each request sends it.
+pub const PROJECT_DOC_MAX: usize = 32 * 1024;
+
+/// The project's AGENTS.md, which the codex CLI gives its model and a
+/// OpenAI member has from here: its worktree `dir`'s, else the main
+/// checkout `root`'s (a file kept out of git is only there). It is read
+/// for a new session and at a compaction: between them, the session's
+/// instructions stay the same bytes.
+pub fn project_doc(dir: &Path, root: &Path) -> Option<String> {
+    [dir, root].iter().find_map(|d| doc_start(&d.join("AGENTS.md")))
+}
+
+/// The first PROJECT_DOC_MAX bytes of the file at `path`, as text: no
+/// more of it is read. A character the limit cuts, or bytes that are not
+/// UTF-8, end the text before them. None for no file or no text.
+fn doc_start(path: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path).ok()?.take(PROJECT_DOC_MAX as u64).read_to_end(&mut bytes).ok()?;
+    let valid = match std::str::from_utf8(&bytes) {
+        Ok(_) => bytes.len(),
+        Err(e) => e.valid_up_to(),
+    };
+    let text = std::str::from_utf8(&bytes[..valid]).ok()?.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// collab's own tools, called in its process; none with no hub (a test).
+pub struct Collab(pub Option<crate::runtime::server::Local>);
+
+impl Tools for Collab {
+    fn call(&mut self, call: &Call, stop: &AtomicBool) -> Output {
+        let Some(local) = &mut self.0 else {
+            return Output { text: format!("{} refused: collab's tools are not here.", call.name), is_error: true };
+        };
+        let args = serde_json::value::to_raw_value(call.args).ok();
+        let (text, is_error) = local.call(call.name, args.as_deref(), call.id, stop);
+        Output { text, is_error }
+    }
+
+    fn kept(&mut self, kept: bool) {
+        if let Some(local) = &mut self.0 {
+            local.kept(kept);
+        }
+    }
+}
+
+/// How a native member works, before its brief: the model has no other
+/// instructions. Simplified Technical English.
+pub const BASE: &str = "You are a coding agent in a terminal. You work in a git worktree.\n\
+- Use the shell tool to read files, search, build and test.\n\
+- Use the apply_patch tool for each file edit. Do not edit files with the shell.\n\
+- Make only the changes that the task needs.\n\
+- Before you say that a change is done, run the tests that check the change.\n\
+- In plan mode, end the turn with the plan between a <proposed_plan> line and a </proposed_plan> line.";
+
+/// collab's tools a native member is given, as `mcp::TOOLS` lists them
+/// (`name`, `description`, `inputSchema`) and in its order, but `wait`
+/// (collab runs the member) and, without `questions`, `ask`. Without
+/// `images`, a session from before view_image, the list of before the
+/// asks table, as it is from then too.
+pub fn collab_tools(images: bool, questions: bool) -> Vec<Value> {
+    let mut list: Value = serde_json::from_str(crate::runtime::mcp::TOOLS).unwrap_or_default();
+    let Some(list) = list["tools"].as_array_mut() else { return Vec::new() };
+    if !images {
+        crate::runtime::mcp::before_asks(list);
+    }
+    list.retain(|t| t["name"] != "wait" && (questions || t["name"] != "ask"));
+    std::mem::take(list)
+}
+
+/// The tools the model calls that are not collab's: a command and a patch,
+/// two function specs as the Responses API takes them, a comma between.
+/// Another wire wraps each as its own.
+pub const OWN_TOOLS: &str = r#"{"type":"function","name":"shell","description":"Run a command in your worktree. Use the command to read files, search, build and test. You get the output and the exit code.","strict":false,"parameters":{"type":"object","properties":{"command":{"type":"string","description":"The command line for the shell."},"timeout_ms":{"type":"integer","description":"The maximum time for the command in milliseconds. The default is 120000. The limit is 600000."}},"required":["command"],"additionalProperties":false}},{"type":"function","name":"apply_patch","description":"Change files in your worktree with a patch. Use apply_patch for each file edit. Write the patch in this format:\n*** Begin Patch\n*** Add File: <path>\n+<line>\n*** Delete File: <path>\n*** Update File: <path>\n*** Move to: <new path>\n@@ <a line before the change>\n <context line>\n-<removed line>\n+<added line>\n*** End Patch\nWrite each path relative to the worktree. Give 3 context lines before and after each change.","strict":false,"parameters":{"type":"object","properties":{"patch":{"type":"string","description":"The patch, from *** Begin Patch to *** End Patch."}},"required":["patch"],"additionalProperties":false}}"#;
+
+/// The tool that shows the model an image file, as codex's view_image
+/// (core/src/tools/handlers/view_image.rs): sessions begun since it was added.
+pub const VIEW_IMAGE: &str = r#"{"type":"function","name":"view_image","description":"Show a PNG or JPEG file to you as an image. Use view_image to look at a screenshot.","strict":false,"parameters":{"type":"object","properties":{"path":{"type":"string","description":"The path of the file, relative to your worktree or absolute."}},"required":["path"],"additionalProperties":false}}"#;
+
+/// How much of the user's latest messages a compaction keeps before its
+/// summary, in bytes: codex's 20K tokens (COMPACT_USER_MESSAGE_MAX_TOKENS),
+/// at 4 bytes a token.
+pub const RETAINED: usize = 20_000 * 4;
+
+/// What a compaction asks the model for, after the conversation: codex's
+/// summarization prompt, in STE.
+pub const SUMMARIZE: &str = "Write a summary of this conversation for the model that continues the work. Include the task, the decisions, the constraints and the user's preferences. Include the work that is done, the work that is not done and the next steps. Include the file paths, commands and data that the next model needs. Do not call tools.";
+
+/// What starts the user message that holds a compaction's summary: codex's
+/// SUMMARY_PREFIX, in STE.
+pub const SUMMARY: &str = "This is a summary of the earlier conversation. Another model wrote it. The earlier messages were removed.";

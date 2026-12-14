@@ -17,6 +17,7 @@
 
 use super::tools::unweb;
 use super::*;
+pub(super) use crate::harness::native::prompt::{RETAINED, SUMMARIZE};
 
 /// The tokens a request may hold when the model's window is not known:
 /// the usable 95% of codex's 272K.
@@ -35,20 +36,6 @@ pub fn compact_at(window: Option<u64>, route: Route) -> u64 {
     let at = window.map_or(COMPACT_AT, |w| w * 9 / 10);
     if route == Route::Api { at.min(COMPACT_AT) } else { at }
 }
-
-/// How much of the user's latest messages a compaction keeps before its
-/// summary, in bytes: codex's 20K tokens (COMPACT_USER_MESSAGE_MAX_TOKENS),
-/// at 4 bytes a token.
-pub(super) const RETAINED: usize = 20_000 * 4;
-
-/// What a compaction asks the model for, after the conversation: codex's
-/// summarization prompt, in STE.
-pub(super) const SUMMARIZE: &str = "Write a summary of this conversation for the model that continues the work. Include the task, the decisions, the constraints and the user's preferences. Include the work that is done, the work that is not done and the next steps. Include the file paths, commands and data that the next model needs. Do not call tools.";
-
-/// What starts the user message that holds a compaction's summary: codex's
-/// SUMMARY_PREFIX, in STE.
-pub(in crate::harness::openai) const SUMMARY: &str =
-    "This is a summary of the earlier conversation. Another model wrote it. The earlier messages were removed.";
 
 /// A compaction's list: the user's latest messages that fit in RETAINED,
 /// in their order, then the current standing decisions and `summary`.

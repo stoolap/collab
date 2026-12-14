@@ -90,7 +90,7 @@ fn member_on_session(
         });
         let _ = tx.send((0, AgentEvent::Exited));
     });
-    (OpenAi { cmds: Some(cmds), answers, stop, hint, cut, live, sent: 0, thread: Some(thread) }, events, dir, go)
+    (OpenAi::new(cmds, answers, stop, hint, cut, live, thread), events, dir, go)
 }
 
 /// What member "ann"'s thread works with in `dir`, on `session` of

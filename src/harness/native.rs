@@ -24,8 +24,12 @@ pub mod group;
 pub mod image;
 pub mod patch;
 pub mod permit;
+pub mod plan;
+pub mod prompt;
+pub mod run;
 pub mod shell;
 pub mod skills;
+pub mod thread;
 
 use std::sync::atomic::AtomicBool;
 

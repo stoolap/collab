@@ -30,7 +30,9 @@ pub mod responses;
 pub mod rollout;
 pub mod turn;
 
-use super::native::{Call, Output, Tools, group, image, patch, permit, shell, skills};
+#[cfg(test)]
+use super::native::{Call, shell};
+use super::native::{Output, Tools, skills};
 
 /// OpenAI's ChatGPT plan usage page (SIWC UI guidelines).
 pub const MANAGE_USAGE: &str = "https://chatgpt.com/settings/usage";

@@ -24,7 +24,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -33,9 +32,19 @@ use serde_json::value::RawValue;
 use super::auth::{self, Failure, Login};
 use super::rollout;
 use super::turn::{Answered, Live, Member, Settings, WEB, item};
-use super::{Call, Output, Tools};
+pub use crate::harness::native::prompt::estimated_tokens;
+use crate::harness::native::prompt::{self, AGENTS_HEAD, BASE, Collab};
+#[cfg(test)]
+use crate::harness::native::prompt::{JSON_BYTES_PER_TOKEN, PROJECT_DOC_MAX, brief, project_doc, with_users};
+use crate::harness::native::thread::{Cmd, ENDED, Handle};
 use crate::harness::sign_in::Provider;
-use crate::harness::{Answer, Features, Harness, Launch, SideAnswer, SideQuestion, SideRun, Started, Turn};
+use crate::harness::{Features, Launch, SideAnswer, SideQuestion, SideRun, Started};
+#[cfg(test)]
+use crate::harness::{Harness, Turn};
+
+/// An OpenAI member running, as its tests name it.
+#[cfg(test)]
+type OpenAi = Handle;
 use crate::runtime::agents::{AgentEvent, TurnRetry};
 use crate::store::{self, Session};
 
@@ -109,58 +118,6 @@ fn windows(slug: &str, route: auth::Route) -> (Option<u64>, Option<&'static str>
     if route == auth::Route::Api { super::models::api_model(slug) } else { (super::models::window(slug), None) }
 }
 
-/// How the OpenAI member works, before its brief: the model has no other
-/// instructions. Simplified Technical English.
-const BASE: &str = "You are a coding agent in a terminal. You work in a git worktree.\n\
-- Use the shell tool to read files, search, build and test.\n\
-- Use the apply_patch tool for each file edit. Do not edit files with the shell.\n\
-- Make only the changes that the task needs.\n\
-- Before you say that a change is done, run the tests that check the change.\n\
-- In plan mode, end the turn with the plan between a <proposed_plan> line and a </proposed_plan> line.";
-
-/// What the thread is told.
-enum Cmd {
-    /// `seq` counts the sends and compacts: /stop cuts each one sent
-    /// before it.
-    Send {
-        seq: u64,
-        text: String,
-        wake: Option<crate::runtime::hub::QuestionWake>,
-        /// The member's read it carries, stored with its user item.
-        read: Option<crate::runtime::hub::ReadMark>,
-        model: Option<String>,
-        effort: Option<String>,
-        /// The person whose next message it guesses after the turn.
-        suggest: Option<String>,
-    },
-    Model(Option<String>),
-    Effort(Option<String>),
-    Mode(String),
-    Compact {
-        seq: u64,
-    },
-}
-
-/// collab's own tools, called in its process; none with no hub (a test).
-struct Collab(Option<crate::runtime::server::Local>);
-
-impl Tools for Collab {
-    fn call(&mut self, call: &Call, stop: &AtomicBool) -> Output {
-        let Some(local) = &mut self.0 else {
-            return Output { text: format!("{} refused: collab's tools are not here.", call.name), is_error: true };
-        };
-        let args = serde_json::value::to_raw_value(call.args).ok();
-        let (text, is_error) = local.call(call.name, args.as_deref(), call.id, stop);
-        Output { text, is_error }
-    }
-
-    fn kept(&mut self, kept: bool) {
-        if let Some(local) = &mut self.0 {
-            local.kept(kept);
-        }
-    }
-}
-
 /// The tools a session keeps sending: `kept`, or those of before view_image
 /// (no view_image) if it kept none or they are not JSON.
 fn kept_tools(kept: Option<String>) -> Box<RawValue> {
@@ -179,16 +136,8 @@ fn tools(images: bool, web: bool) -> Box<RawValue> {
 /// `web`. Made the same for a turn, a turn in plan mode and a side
 /// question, so the prompt cache serves all.
 fn tools_with(images: bool, web: bool, mcp: &[Value], questions: bool) -> Box<RawValue> {
-    let mut list: Value = serde_json::from_str(crate::runtime::mcp::TOOLS).unwrap_or_default();
-    let list = list["tools"].as_array_mut().map(Vec::as_mut_slice).unwrap_or_default();
-    // the list of before view_image (a session that kept none) is also
-    // from before the asks table
-    if !images {
-        crate::runtime::mcp::before_asks(list);
-    }
-    let mut collab: Vec<Value> = list
+    let mut collab: Vec<Value> = prompt::collab_tools(images, questions)
         .iter()
-        .filter(|t| t["name"] != "wait" && (questions || t["name"] != "ask"))
         .map(|t| serde_json::json!({"type": "function", "name": t["name"], "description": t["description"], "strict": false, "parameters": t["inputSchema"]}))
         .collect();
     collab.extend_from_slice(mcp);
@@ -199,29 +148,6 @@ fn has_questions(specs: &RawValue) -> bool {
     serde_json::from_str::<Vec<Value>>(specs.get())
         .is_ok_and(|list| list.iter().any(|t| t["type"] == "namespace" && t["tools"].as_array().is_some_and(|tools| tools.iter().any(|t| t["name"] == "ask"))))
 }
-
-/// An OpenAI member running: its thread, and what reaches it.
-pub struct OpenAi {
-    cmds: Option<Sender<Cmd>>,
-    answers: Sender<Answered>,
-    /// The running turn's stop, which the stream and a command read.
-    stop: Arc<AtomicBool>,
-    /// The stop of a guess at the person's next message: a new send,
-    /// /stop and the member's end make it of no use.
-    hint: Arc<AtomicBool>,
-    /// The last send /stop cut; `ENDED` once the member ends. A send still
-    /// in the channel then never runs.
-    cut: Arc<AtomicU64>,
-    /// Its mode as collab said last: a send's planning, or the mode set
-    /// since. Its turn reads it at each call, so a plan approved during
-    /// the turn lets the next call write.
-    live: Arc<Live>,
-    sent: u64,
-    thread: Option<JoinHandle<()>>,
-}
-
-/// `cut` once the member ends: every send is cut, and the thread returns.
-const ENDED: u64 = u64::MAX;
 
 /// What the thread works with, made before it starts so a failure is the
 /// start's error.
@@ -406,34 +332,6 @@ impl Login for SignIn {
     }
 }
 
-/// The most of a project's AGENTS.md a member is told, in bytes: codex's
-/// limit. Each request sends it.
-const PROJECT_DOC_MAX: usize = 32 * 1024;
-
-/// The project's AGENTS.md, which the codex CLI gives its model and a
-/// OpenAI member has from here: its worktree `dir`'s, else the main
-/// checkout `root`'s (a file kept out of git is only there). It is read
-/// for a new session and at a compaction: between them, the session's
-/// instructions stay the same bytes.
-fn project_doc(dir: &Path, root: &Path) -> Option<String> {
-    [dir, root].iter().find_map(|d| doc_start(&d.join("AGENTS.md")))
-}
-
-/// The first PROJECT_DOC_MAX bytes of the file at `path`, as text: no
-/// more of it is read. A character the limit cuts, or bytes that are not
-/// UTF-8, end the text before them. None for no file or no text.
-fn doc_start(path: &Path) -> Option<String> {
-    use std::io::Read;
-    let mut bytes = Vec::new();
-    std::fs::File::open(path).ok()?.take(PROJECT_DOC_MAX as u64).read_to_end(&mut bytes).ok()?;
-    let valid = match std::str::from_utf8(&bytes) {
-        Ok(_) => bytes.len(),
-        Err(e) => e.valid_up_to(),
-    };
-    let text = std::str::from_utf8(&bytes[..valid]).ok()?.trim();
-    (!text.is_empty()).then(|| text.to_owned())
-}
-
 /// The instructions and tools of `session`, as kept, else `fresh` ones,
 /// kept now; and whether its first turn offers the MCP tools. A session
 /// with no items has sent no request yet: it is offered them, though a
@@ -555,7 +453,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         });
         let _ = tx.send((ix, AgentEvent::Exited));
     })?;
-    Ok(Started { proc: Box::new(OpenAi { cmds: Some(cmds), answers, stop, hint, cut, live, sent: 0, thread: Some(thread) }), prompt: None, resuming: false })
+    Ok(Started { proc: Box::new(Handle::new(cmds, answers, stop, hint, cut, live, thread)), prompt: None, resuming: false })
 }
 
 /// What member `name`'s model is told before its conversation, now: its
@@ -567,68 +465,11 @@ fn instructions(name: &str, place: &str, dir: &Path, root: &Path, web: bool) -> 
     instructions_at(name, place, dir, root, web, home.as_deref())
 }
 
-/// What the user tells every Claude Code session, ~/.claude/CLAUDE.md:
-/// the model reads only AGENTS.md, so an OpenAI member has it from collab.
-fn users() -> Option<String> {
-    // a test's conversations do not open with the file of who runs it
-    if cfg!(test) {
-        return None;
-    }
-    std::fs::read_to_string(crate::platform::paths::account_home()?.join(".claude/CLAUDE.md")).ok()
-}
-
-/// The member's brief, its place, and what the user tells every session,
-/// when they wrote any.
-fn with_users(brief: &str, place: &str, users: Option<&str>) -> String {
-    match users.map(str::trim).filter(|u| !u.is_empty()) {
-        Some(u) => format!("{brief}\n\n{place}\n\nThe user's own instructions for every project (their ~/.claude/CLAUDE.md):\n\n{u}"),
-        None => format!("{brief}\n\n{place}"),
-    }
-}
-
-fn brief(name: &str) -> String {
-    use crate::runtime::mcp::{Brief, Idle};
-    Brief {
-        agents: "several coding agents (Claude Code and Codex)",
-        plan: "starts in plan mode: call `plan_mode` and end your turn, collab starts your next one in plan \
-mode; read what it touches, write the plan, end the turn; collab posts it, a member reviews it, the \
-user approves it, and collab takes you out of plan mode.",
-        edits: format_args!("apply_patch"),
-        moves: true,
-        idle: Idle::EndTurn(""),
-    }
-    .render(name)
-}
-
-/// [`instructions`], with the user's skills under `home`.
+/// [`instructions`], with the user's skills under `home`: native's, with
+/// the web's line after BASE when it has the web search.
 fn instructions_at(name: &str, place: &str, dir: &Path, root: &Path, web: bool, home: Option<&Path>) -> String {
     let base = if web { Cow::Owned(format!("{BASE}{WEB}")) } else { Cow::Borrowed(BASE) };
-    let mut instructions = format!("{base}\n\n{}", with_users(&brief(name), place, users().as_deref()));
-    if let Some(doc) = project_doc(dir, root) {
-        instructions.push_str(AGENTS_HEAD);
-        instructions.push_str(&doc);
-    }
-    if let Some(skills) = super::skills::list(home, dir, root) {
-        instructions.push_str("\n\n");
-        instructions.push_str(&skills);
-    }
-    instructions
-}
-
-/// What comes before the project's AGENTS.md in the instructions.
-const AGENTS_HEAD: &str = "\n\nThe project's own instructions (its AGENTS.md):\n\n";
-
-/// Bytes per token, as o200k_base counts collab's own instructions (4.1
-/// to 4.9) and tools' JSON (4.13): an estimate's only ratios.
-const TEXT_BYTES_PER_TOKEN: f64 = 4.3;
-const JSON_BYTES_PER_TOKEN: f64 = 4.1;
-
-/// The tokens `bytes` of text, or of JSON, take, estimated from their size:
-/// collab's one estimate. Not for images or encrypted
-/// reasoning, whose tokens are not in proportion to their bytes: those
-/// [`estimated_context`] counts as codex does.
-pub fn estimated_tokens(bytes: usize, json: bool) -> u64 {
-    (bytes as f64 / if json { JSON_BYTES_PER_TOKEN } else { TEXT_BYTES_PER_TOKEN }).round() as u64
+    prompt::instructions_at(&base, name, place, dir, root, home)
 }
 
 /// The tokens a session's kept prompt takes, estimated from its size: its
@@ -1218,120 +1059,6 @@ fn fork(store: &Session, from: &str, at: &str, new: impl FnOnce() -> String) -> 
         }
     }
     Ok((session, items, None))
-}
-
-impl OpenAi {
-    fn tell(&self, cmd: Cmd) -> io::Result<()> {
-        self.cmds.as_ref().and_then(|c| c.send(cmd).ok()).ok_or_else(|| io::Error::other("the member has ended"))
-    }
-
-    fn queue_turn(
-        &mut self,
-        text: &str,
-        turn: &Turn,
-        wake: Option<crate::runtime::hub::QuestionWake>,
-        read: Option<crate::runtime::hub::ReadMark>,
-    ) -> io::Result<()> {
-        self.sent += 1;
-        // a guess still asked is of no use now
-        self.hint.store(true, Ordering::SeqCst);
-        // set here, in collab's order of sends and modes: a send still in
-        // the channel takes no approval back
-        self.live.planning.store(turn.planning, Ordering::SeqCst);
-        self.tell(Cmd::Send {
-            seq: self.sent,
-            text: text.to_owned(),
-            wake,
-            read,
-            model: turn.model.map(str::to_owned),
-            effort: turn.effort.map(str::to_owned),
-            suggest: turn.suggest.map(str::to_owned),
-        })
-    }
-}
-
-impl Harness for OpenAi {
-    fn send(&mut self, text: &str, turn: &Turn) -> io::Result<()> {
-        self.queue_turn(text, turn, None, None)
-    }
-
-    fn send_question(&mut self, text: &str, turn: &Turn, wake: crate::runtime::hub::QuestionWake) -> io::Result<()> {
-        self.queue_turn(text, turn, Some(wake), None)
-    }
-
-    fn send_read(&mut self, text: &str, turn: &Turn, wake: Option<crate::runtime::hub::QuestionWake>, read: crate::runtime::hub::ReadMark) -> io::Result<()> {
-        self.queue_turn(text, turn, wake, Some(read))
-    }
-
-    fn compact(&mut self) -> io::Result<()> {
-        self.sent += 1;
-        self.hint.store(true, Ordering::SeqCst);
-        self.tell(Cmd::Compact { seq: self.sent })
-    }
-
-    /// Stops the running turn and a guess after it, and cuts each send
-    /// still in the channel.
-    fn interrupt(&mut self) -> io::Result<()> {
-        self.cut.fetch_max(self.sent, Ordering::SeqCst);
-        self.stop.store(true, Ordering::SeqCst);
-        self.hint.store(true, Ordering::SeqCst);
-        Ok(())
-    }
-
-    fn hush(&mut self) {
-        self.hint.store(true, Ordering::SeqCst);
-    }
-
-    fn set_model(&mut self, model: Option<&str>) -> io::Result<()> {
-        self.tell(Cmd::Model(model.map(str::to_owned)))
-    }
-
-    fn set_effort(&mut self, effort: Option<&str>) -> io::Result<()> {
-        self.tell(Cmd::Effort(effort.map(str::to_owned)))
-    }
-
-    fn set_mode(&mut self, mode: &str) -> io::Result<()> {
-        // a plan approved: the running turn's next call reads it at once,
-        // the mode first, as the turn's own may be plan
-        if mode == "plan" {
-            self.live.planning.store(true, Ordering::SeqCst);
-        } else {
-            *self.live.mode.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(mode.to_owned());
-            self.live.planning.store(false, Ordering::SeqCst);
-        }
-        self.tell(Cmd::Mode(mode.to_owned()))
-    }
-
-    fn answer(&mut self, request_id: &str, answer: Answer) -> io::Result<()> {
-        // a plan's Ask is no request: its turn has ended
-        if request_id.starts_with(super::turn::PLAN_ASK) {
-            return Ok(());
-        }
-        let (refused, always) = match answer {
-            Answer::Allow { always, .. } => (None, always),
-            Answer::Deny(why) => (Some(why.to_owned()), false),
-        };
-        self.answers.send(Answered { id: request_id.to_owned(), refused, always }).map_err(|_| io::Error::other("the member has ended"))
-    }
-
-    /// Ends the turn and the thread: the stream and a running command see
-    /// the stop at once; the thread runs no command still in the channel.
-    fn kill(&mut self) {
-        self.cut.store(ENDED, Ordering::SeqCst);
-        self.stop.store(true, Ordering::SeqCst);
-        self.hint.store(true, Ordering::SeqCst);
-        self.cmds = None;
-    }
-
-    fn wait(&mut self) -> bool {
-        self.thread.take().is_none_or(|thread| thread.join().is_ok())
-    }
-}
-
-impl Drop for OpenAi {
-    fn drop(&mut self) {
-        self.kill();
-    }
 }
 
 #[cfg(all(test, unix))]
