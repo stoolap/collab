@@ -150,7 +150,7 @@ fn tern_classes(sheet: &str) -> (usize, usize) {
 /// none raises it, nor the count on its stable `.sf-<kind>` hooks.
 #[test]
 fn collab_css_writes_no_new_rule_on_tern_s_inner_classes() {
-    assert_eq!(tern_classes(SHEET), (17, 23), "a rule on a Tern class came or went: lower the count when one goes (1692)");
+    assert_eq!(tern_classes(SHEET), (10, 23), "a rule on a Tern class came or went: lower the count when one goes (1692)");
     // a rule on an inner part counts, as one on a stable hook alone does
     assert_eq!(tern_classes(".sf-tray-card[data-role='a.b'] { top: 0; }\n.sf-message[data-side='end'] { top: 0; }\n"), (1, 1));
     assert_eq!(tern_classes("@media (x) { .sf-tool .sf-tool-head { top: 0; } }\n[data-role='omp.tray.tail'] { top: 0; }\n"), (1, 0));
@@ -2629,8 +2629,7 @@ fn the_spend_seg_opens_what_the_group_spent() {
     let o = sheet(&app);
     let map = o["c"].as_array().unwrap().iter().find(|c| c["p"]["kind"] == "heatmap").expect("the heatmap");
     let p = &map["p"];
-    let names: Vec<_> = app.agents.iter().map(|a| serde_json::json!(format!("@{}", a.name))).collect();
-    assert_eq!(p["rows"], serde_json::Value::Array(names));
+    assert_eq!(p["rows"], serde_json::json!(["al"]));
     let alice: Vec<_> = p["cells"][0].as_array().unwrap().iter().rev().take(3).rev().cloned().collect();
     assert_eq!(alice, [serde_json::json!(1.0), serde_json::json!(0.5), serde_json::Value::Null]);
     let tips = p["tips"][0].to_string();
@@ -2656,6 +2655,23 @@ fn the_spend_seg_opens_what_the_group_spent() {
     assert_eq!((p["series"].as_array().unwrap().len(), &p["summary"]), (MERGE_POINTS, &serde_json::json!(summary)));
     app.key(KeyEvent::from(KeyCode::Esc));
     assert!(app.panel.is_none());
+}
+
+#[test]
+fn activity_labels_follow_the_spend_list_and_distinguish_matching_prefixes() {
+    let names = ["claude", "z", "clara"];
+    let mut app = App::offline(&names);
+    for (i, name) in names.into_iter().enumerate() {
+        let entry = app.entry(name, Some(i), Kind::Tool(ToolState::Ok), "Bash x".into(), String::new());
+        app.entries[entry].at = "14:03".into();
+    }
+    let spend = app.spend();
+    let map = spend.iter().find(|node| node.props()["key"] == "activity").unwrap();
+    let list = spend.iter().find(|node| node.props()["key"] == "members").unwrap();
+    let listed: Vec<_> = list.child_nodes().iter().map(|node| node.props()["label"].as_str().unwrap()).collect();
+    assert_eq!(listed, ["@clara", "@claude", "@z"]);
+    assert_eq!(map.props()["rows"], serde_json::json!(["cr", "cu", "z"]));
+    assert_eq!(map.props()["tips"], serde_json::json!([["@clara 14:00: 1 call"], ["@claude 14:00: 1 call"], ["@z 14:00: 1 call"]]));
 }
 
 #[test]
@@ -2928,10 +2944,13 @@ fn a_message_for_the_person_stands_out() {
         (&serde_json::json!("@bob wrote to you"), &serde_json::json!("@robin which way?"), &serde_json::json!("info"))
     );
     // the message says it is for the person until read; the other does not
-    let main = view.regions()[0].unwrap().to_json().to_string();
+    let stream = view.regions()[0].unwrap();
+    let main = stream.to_json().to_string();
     assert_eq!(main.matches(r#""status":"for you""#).count(), 1, "{main}");
     // and it has collab's quiet accent bar, no yellow, the other not
     assert_eq!(main.matches(FOR_ME).count(), 1, "{main}");
+    let text = stream.child_nodes()[0].child_nodes().iter().find(|n| n.kind() == "md").unwrap();
+    assert_eq!(text.props()["role"].as_str(), Some(FOR_ME));
     // both posts in a bubble, as the person's own are
     assert_eq!(main.matches(r#""variant":"bubble""#).count(), 2, "{main}");
     assert!(SHEET.contains(FOR_ME) && SHEET.contains("font-size: 14px") && SHEET.contains("border-left: 2px solid var(--sf-c-accent)"));
@@ -3094,6 +3113,60 @@ fn a_message_for_the_person_stands_out() {
     // Esc on the list closes it
     app.tern_key(KeyEvent::from(KeyCode::Esc));
     assert!(app.panel.is_none());
+}
+
+/// Shared input for the three Tern style scenes and their frame measurements.
+#[test]
+#[ignore = "run in a Tern pane, or measure on a quiet core"]
+fn native_styles_scene_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+
+    let names = ["ann", "bob", "claude", "clara", "release-reviewer"];
+    let mut app = App::offline(&names);
+    app.tern = true;
+    match std::env::var("COLLAB_SCENE").as_deref() {
+        Ok("activity") => {
+            for slot in 0..9 {
+                for (member, who) in names.into_iter().enumerate() {
+                    for _ in 0..(slot + member) % 4 {
+                        let n = app.entry(who, Some(member), Kind::Tool(ToolState::Ok), "Bash: check the fixture".into(), String::new());
+                        app.entries[n].at = format!("{:02}:{:02}", 14 + slot / 6, slot % 6 * 10);
+                    }
+                }
+            }
+            app.open_spend();
+        }
+        Ok("addressed") => {
+            app.entry("robin", None, Kind::Mine, "Review the example".into(), String::new());
+            for (to_me, unread, text) in [
+                (true, false, "@robin, the first check passed.\nThe new fixture covers the previous failure."),
+                (false, false, "@ann, can you run the same check?"),
+                (true, true, "@robin, the second check passed too."),
+            ] {
+                let n = app.entry("bob", Some(1), Kind::Post { to_me }, format!("[finding] {text}"), String::new());
+                if unread {
+                    app.unread.push(n);
+                }
+            }
+        }
+        _ => app.info("collab for /r. Members: @ann, @bob, @release-reviewer.".into()),
+    }
+    if let Ok(loops) = std::env::var("COLLAB_BENCH_LOOPS") {
+        app.logo = Some("a".repeat(64));
+        let frame = || drop(std::hint::black_box(app.view()));
+        frame();
+        let (a, b) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+        let start = Instant::now();
+        for _ in 0..loops.parse::<usize>().unwrap() {
+            frame();
+        }
+        let elapsed = start.elapsed().as_nanos();
+        println!("COLLAB_BENCH {} {} {elapsed}", crate::ALLOCS.load(Relaxed) - a, crate::ALLOC_BYTES.load(Relaxed) - b);
+    } else {
+        let session = connect().expect("run in a Tern pane");
+        let (_tx, rx) = mpsc::channel();
+        app.run_tsp(session, rx, &mut None, &mut false, None).unwrap();
+    }
 }
 
 #[test]
@@ -5706,8 +5779,13 @@ fn ctrl_g_keeps_no_pick_an_empty_enter_would_open_unseen() {
 #[test]
 fn the_first_screen_is_a_welcome_until_something_is_said() {
     let mut app = app();
+    app.logo = Some("test-logo".into());
     app.info("collab for /r. Members: @alice.".into());
-    let main = app.view().regions()[0].unwrap().to_json().to_string();
+    let view = app.view();
+    let welcome = &view.regions()[0].unwrap().child_nodes()[0];
+    let logo = welcome.child_nodes().iter().find(|n| n.kind() == "image").unwrap();
+    assert_eq!((logo.props()["w"].as_f64(), logo.props()["h"].as_f64()), (Some(126.0), Some(119.0)));
+    let main = view.regions()[0].unwrap().to_json().to_string();
     // collab's own welcome, not omp's
     assert!(main.contains(r#""role":"collab.welcome""#) && main.contains(r#""text":"collab""#) && main.contains("@alice"), "{main}");
     assert!(!main.contains("collab for /r") && !main.contains("omp.welcome"), "{main}");

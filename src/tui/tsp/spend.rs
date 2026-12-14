@@ -147,11 +147,12 @@ impl App {
             rows.push(ui::chart(ui::ChartKind::Bars).series(bars).summary(summary).key("days").into());
         }
         self.context_chart(&mut rows);
-        if let Some(map) = self.activity_map() {
+        let listed = self.spend_members();
+        if let Some(map) = self.activity_map(&listed) {
             rows.push(map);
         }
         let mut list = ui::list().key("members").on_select(|id| Msg::SpendDetail(id.rsplit('.').next().and_then(|n| n.parse().ok()).unwrap_or(usize::MAX)));
-        for (i, a) in self.spend_members() {
+        for (i, a) in listed {
             let shown = self.spend_detail == Some(i);
             let label = format!("@{}", a.name);
             let has_tokens = super::super::spend_detail_available(a);
@@ -241,30 +242,43 @@ impl App {
     /// stream (its last 24, by its entries' times, so a quiet stretch with
     /// nothing in the stream has none), each cell shaded by the member's
     /// tool calls then. None before any member made one.
-    fn activity_map(&self) -> Option<Node<Msg>> {
+    fn activity_map(&self, members: &[(usize, &Agent)]) -> Option<Node<Msg>> {
         let (slots, most) = self.activity_slots()?;
-        let members: Vec<usize> = (0..self.agents.len()).filter(|&i| !self.agents[i].removed).collect();
-        let cells: Vec<Vec<_>> = members.iter().map(|&i| slots.iter().map(|(_, c)| (c[i] > 0).then(|| c[i] as f64 / most as f64)).collect()).collect();
+        let cells: Vec<Vec<_>> = members.iter().map(|&(i, _)| slots.iter().map(|(_, c)| (c[i] > 0).then(|| c[i] as f64 / most as f64)).collect()).collect();
         let tips: Vec<Vec<_>> = members
             .iter()
-            .map(|&i| {
-                slots
-                    .iter()
-                    .map(|(s, c)| (c[i] > 0).then(|| format!("@{} {s}: {} call{}", self.agents[i].name, c[i], if c[i] == 1 { "" } else { "s" })))
-                    .collect()
+            .map(|&(i, a)| {
+                slots.iter().map(|(s, c)| (c[i] > 0).then(|| format!("@{} {s}: {} call{}", a.name, c[i], if c[i] == 1 { "" } else { "s" }))).collect()
+            })
+            .collect();
+        // Tern's native gutter is sized for weekday labels. Keep each label
+        // to two characters, using the first difference when prefixes match.
+        let labels: Vec<String> = members
+            .iter()
+            .map(|&(i, a)| {
+                let name = a.name.as_bytes();
+                if let [first, second, ..] = name {
+                    let shared = members
+                        .iter()
+                        .filter(|(j, other)| *j != i && other.name.as_bytes().starts_with(&name[..2]))
+                        .map(|(_, other)| name.iter().zip(other.name.as_bytes()).take_while(|(a, b)| a == b).count())
+                        .max();
+                    [*first, shared.and_then(|n| name.get(n)).copied().unwrap_or(*second)].into_iter().map(char::from).collect()
+                } else {
+                    a.name.clone()
+                }
             })
             .collect();
         // a label each half hour, so they stay apart
         let cols: Vec<_> = slots.iter().enumerate().step_by(3).map(|(at, (s, _))| ui::ChartCol { at: at as u32, label: s.clone() }).collect();
         Some(
             ui::chart(ui::ChartKind::Heatmap)
-                .rows(members.iter().map(|&i| format!("@{}", self.agents[i].name)).collect::<Vec<_>>())
+                .rows(labels)
                 .cols(cols)
                 .cells(cells)
                 .tips(tips)
                 .summary("tool calls per 10 minutes: who worked when")
                 .key("activity")
-                .role("collab.activity")
                 .into(),
         )
     }

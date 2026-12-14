@@ -39,9 +39,8 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--page)) r g b / 20%)
 [data-role='collab.question.heading'] { font-weight: 600; }
 [data-role='collab.question.error'] { color: var(--err); }
 @media (max-width: 480px) { [data-role='collab.choice'] :is(.sf-button, .q-choice) { min-height: 44px; } }
-/* The message rules use tern's inner .sf-msg-* classes, which may change: message's props set its parts' content, not their edge or place. */
-/* a post to the person stands out by an accent bar at its body's left; message has no prop that marks one */
-.sf-message[data-role='collab.for-me'] .sf-msg-body { border-left: 2px solid var(--sf-c-accent); padding: 2px 12px; }
+/* A post to the person stands out by an accent bar beside its text. */
+[data-role='collab.for-me'] { border-left: 2px solid var(--sf-c-accent); padding-left: 8px; }
 [data-role='collab.shot'] { align-self: start; max-width: 100%; border-radius: 6px; }
 .sf-message[data-side='end'] { --msg-bubble: light-dark(rgb(from var(--t1) r g b / 7%), rgb(from var(--t1) r g b / 10%)); }
 @keyframes collab-in { from { opacity: 0; } to { opacity: 1; } }
@@ -84,10 +83,8 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--page)) r g b / 20%)
 [data-role='collab.close.hint'] { margin-top: 6px; }
 [data-role='collab.close'] :is([data-role='collab.word'], [data-role='collab.version'], [data-role='collab.logo'], [data-role='collab.logo'] *) { animation: none; }
 [data-role='collab.logo'] { margin: 0 0 8px; color: var(--sf-c-accent); }
-/* The logo and spinner rules use tern's inner .sf-img-svg class, which may change: image's w and h set no size for a short window, nor an animation. */
-/* Keep logo.svg's 72:68 ratio. A short window keeps space for the controls. */
-[data-role='collab.logo'] .sf-img-svg { width: 126px !important; height: 119px !important; }
-@media (max-height: 560px) { [data-role='collab.logo'] .sf-img-svg { width: 72px !important; height: 68px !important; } }
+/* A short window keeps space for the controls. */
+@media (max-height: 560px) { [data-role='collab.logo'] { max-width: 72px; } }
 /* the working spinner is the bloom in pixels, round: its pixels light one by one from
    the centre out, in spiral order, then go out in the same order; steps, not a fade, so it stays crisp and draws few
    frames. Each is lit 0.88s of 1.6s, longer than the 0.75s the lighting takes to reach the edge, so the centre comes
@@ -122,7 +119,7 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--page)) r g b / 20%)
 @keyframes collab-gather { from { transform: scale(1.9); } }
 [data-role='collab.logo'] g { transform-box: view-box; transform-origin: 36px 34px; animation: collab-gather 1.5s ease-out both; }
 @keyframes collab-turn { to { transform: rotate(360deg); } }
-[data-role='collab.logo'] .sf-img-svg { overflow: visible; animation: collab-turn 60s steps(600) 1.5s infinite; }
+[data-role='collab.logo'] svg { overflow: visible; animation: collab-turn 60s steps(600) 1.5s infinite; }
 [data-role='collab.logo'] circle:nth-child(2) { animation-delay: 35ms; }
 [data-role='collab.logo'] circle:nth-child(3) { animation-delay: 70ms; }
 [data-role='collab.logo'] circle:nth-child(4) { animation-delay: 105ms; }
@@ -164,11 +161,6 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--page)) r g b / 20%)
 [data-role='collab.members'] { animation-delay: 1.5s; }
 [data-role='collab.tip'] { animation-delay: 1.65s; }
 @media (prefers-reduced-motion: reduce) { [data-role='collab.welcome'], [data-role='collab.welcome'] * { animation: none !important; } }
-/* The chart rules use tern's inner .hm, .rls, .rl and .mls classes, which may change: chart's props set no row label width. */
-/* the activity map's rows are members' names, wider than a weekday's */
-[data-role='collab.activity'] .hm .rls { width: 52px; min-width: 52px; }
-[data-role='collab.activity'] .hm .rl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-[data-role='collab.activity'] .hm .mls { margin-left: 55px; padding-left: 0; }
 /* the colors of the syntax tokens the context chart's members take */
 [data-role='collab.context-chart'] {
   --omp-syntaxNumber: var(--live);

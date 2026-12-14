@@ -238,18 +238,23 @@ impl App {
             Kind::Thinking => self.thought(i, e, named),
             Kind::Post { to_me } => {
                 // the post's kind goes by the time, quiet: "21:25 · finding"
-                let m: Node<Msg> = match e.text.strip_prefix('[').and_then(|t| t.split_once("] ")) {
-                    Some((kind, body)) => {
-                        let m = bubble().prop("time", format!("{} · {kind}", self.surface.clock(&e.at))).child(ui::md(body.to_owned()).key("t"));
-                        // a plan, line by line to note and answer; from the
-                        // notice that it waits for the person too
-                        if let Some(j) = self.plan_review_at(i) { m.child(self.plan_buttons(j)).into() } else { m.into() }
+                let tagged = e.text.strip_prefix('[').and_then(|t| t.split_once("] "));
+                let mut m = bubble();
+                let mut text = ui::md(tagged.map_or(e.text.as_str(), |(_, body)| body).to_owned()).key("t");
+                if to_me {
+                    text = text.role(FOR_ME);
+                    if self.unread.contains(&i) {
+                        m = m.prop("status", "for you");
                     }
-                    None => message(),
-                };
-                // a bar down a post to the person, as the ratatui screen has (collab's sheet)
-                let m = if to_me { m.prop("role", FOR_ME) } else { m };
-                if to_me && self.unread.contains(&i) { m.prop("status", "for you") } else { m }
+                }
+                m = m.child(text);
+                if let Some((kind, _)) = tagged {
+                    m = m.prop("time", format!("{} · {kind}", self.surface.clock(&e.at)));
+                    if let Some(j) = self.plan_review_at(i) {
+                        m = m.child(self.plan_buttons(j));
+                    }
+                }
+                m.into()
             }
             Kind::Text if e.fold => {
                 if super::super::md::inline_fits(&e.text, super::super::CLOSING_NOTE_WIDTH) {
