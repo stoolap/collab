@@ -550,11 +550,7 @@ impl App {
                 self.log = None;
                 self.stop_branch_preview(false);
             }
-            // the pane's width in columns, kept up by tern's resize events:
-            // its cell size is in device pixels (twice as many on a Retina
-            // screen), the columns are not; 130 are ~1040px at tern's 8px
-            // cell, and a bigger font's wide pane has fewer
-            self.surface.wide = s.caps().cols >= 130;
+            // the pane's width in columns, kept up by tern's resize events
             self.surface.cols = s.caps().cols;
             // My messages opens on its list again
             if !matches!(self.panel, Some((Panel::Inbox, _))) && self.reading.take().is_some() {

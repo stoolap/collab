@@ -1,22 +1,4 @@
 .sf-status { height: auto; border: none; box-shadow: none; font-size: 14px; }
-.sf-status[data-id='dock.bar'] { padding: 4px 10px; box-shadow: none; }
-.sf-status[data-id='dock.bar'] .sf-seg { height: 28px; padding: 0 10px; gap: 7px; border-radius: 7px; }
-.sf-status[data-role='collab.beside'] { position: absolute; left: 0; right: 0; bottom: 2px; pointer-events: none; }
-/* The beside rules use tern's inner .sf-st-* and .sf-seg-t classes, which may change: status and seg props set no group width, wrap or text shrink. */
-/* each side keeps to the room beside the composer and goes up a line, not under it */
-.sf-status[data-role='collab.beside'] .sf-st-l, .sf-status[data-role='collab.beside'] .sf-st-r { max-width: calc(50% - 380px); flex-wrap: wrap-reverse; pointer-events: auto; }
-.sf-status[data-role='collab.beside'] .sf-st-r { justify-content: flex-end; }
-.sf-status[data-role='collab.beside'] .sf-st-row { align-items: flex-end; }
-.sf-status[data-role='collab.beside'] .sf-seg { max-width: 100%; min-width: 0; }
-/* a long seg ends in "…" inside its side; tern's own ellipsis needs a seg that can shrink */
-.sf-status[data-role='collab.beside'] .sf-seg-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Tern can show a desktop pane on the phone. Put its status above the composer, away from the system gesture. */
-.sf-status[data-id='dock.bar']:is(.tn-phone *) { position: static; order: -1; padding: 0 8px 6px; pointer-events: auto; }
-.sf-status[data-id='dock.bar']:is(.tn-phone *) .sf-st-row { flex-wrap: wrap; gap: 4px; }
-.sf-status[data-id='dock.bar']:is(.tn-phone *) :is(.sf-st-l, .sf-st-r) { max-width: 100%; min-width: 0; flex-wrap: wrap; gap: 4px; }
-/* The phone wraps segments instead of dropping them to fit one line. */
-.sf-status[data-id='dock.bar']:is(.tn-phone *) .sf-seg { display: inline-flex; min-height: 44px; max-width: 100%; min-width: 0; }
-.sf-status[data-id='dock.bar']:is(.tn-phone *) :is([data-id='dock.bar.exit'], [data-id='dock.bar.keys']) { display: none; }
 /* Tern puts the busy summary inside the folded phone composer. Keep that input free of status text. */
 .sf-caption.sf-busy:is(.tn-phone *) [data-role='omp.working'] > * { display: none !important; }
 .sf-caption.sf-busy:not(.sf-drafted):is(.tn-phone *) > .sf-caption-name { display: inline !important; }

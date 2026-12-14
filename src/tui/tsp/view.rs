@@ -676,7 +676,71 @@ impl App {
         if !secret_window {
             composer = composer.child(ed);
         }
-        composer = composer.child(self.composer_bar(address.is_none()));
+        // the group's own facts go in the composer's bar after its own, as
+        // omp puts its status line there: no row of their own, and tern
+        // drops the lowest priority first when the bar runs out of room
+        let mut facts: Vec<Node<Msg>> = Vec::new();
+        // a narrowed stream says so, or what is not shown seems gone
+        let only = match self.filter {
+            Filter::All => None,
+            Filter::Group => Some("group only".to_owned()),
+            Filter::Agent(i) => Some(format!("@{} only", self.agents[i].name)),
+        };
+        if let Some(only) = only {
+            facts.push(
+                ui::seg(format!("{only} · click for all"))
+                    .key("filter")
+                    .tone(Tone::Accent)
+                    .prop("icon", "funnel-x")
+                    .prop("priority", 2)
+                    .on_click(Msg::ShowAll)
+                    .into(),
+            );
+        }
+        // an open poll, so it is not forgotten; one the person has not voted
+        // on waits in the warning tone, and a click makes its card the one
+        // over the composer and shows the post that opened it
+        let mut options = Vec::new();
+        for (id, voted, question) in board.lines().filter_map(poll_item) {
+            let Ok(n) = id.parse::<i64>() else { continue };
+            let seg = if self.hub.ballot(n, &self.opts.human, &mut options).unwrap_or(false) {
+                ui::seg(format!("poll {id} · vote · {}", cut(question, 28))).tone(Tone::Warning).on_click(Msg::Ballot(n))
+            } else {
+                ui::seg(format!("poll {id} {voted} {}", cut(question, 28))).tone(Tone::Info)
+            };
+            facts.push(seg.key(format!("poll{id}")).side(Side::Right).prop("icon", "list-checks").prop("priority", 2).into());
+        }
+        // a pause stands out until a click on it, or /resume, ends it
+        if self.paused {
+            let n = self.held.len();
+            let label = if n == 0 { "Paused".to_owned() } else { format!("Paused · {n} waiting") };
+            facts.push(
+                ui::seg(label)
+                    .key("paused")
+                    .side(Side::Right)
+                    .tone(Tone::Warning)
+                    .prop("icon", "pause")
+                    .prop("priority", 2)
+                    .prop("title", "Resume: send the members what waits")
+                    .on_click(Msg::Resume)
+                    .into(),
+            );
+        }
+        // the restart stands out, green as a go: a new build waits on it,
+        // and a click runs it; it takes the Keys seg's place
+        if let Some((r, _)) = self.restart_label() {
+            let mut seg =
+                ui::seg(r.trim_start_matches("⟳ ").to_owned()).key("restart").side(Side::Right).tone(Tone::Success).prop("icon", "repeat").prop("priority", 2);
+            if !self.building && !self.waiting {
+                seg = seg.on_click(Msg::Restart);
+            }
+            facts.push(seg.into());
+        } else if !fresh {
+            // the keys and commands, a click away, so none has to be known first
+            facts.push(ui::seg("Help").key("keys").side(Side::Right).prop("icon", "keyboard").on_click(Msg::Keys).into());
+        }
+        facts.push(ui::seg("Exit").key("exit").side(Side::Right).prop("title", "Close Collab · Ctrl+D").on_click(Msg::Exit).into());
+        composer = composer.child(self.composer_bar(address.is_none(), facts));
         // Tab takes the placeholder; the older suggestions share one native row.
         if suggest && self.ghosts.len() > 1 {
             let items: Vec<_> = self
@@ -696,62 +760,6 @@ impl App {
             );
         }
         dock.push(composer.into());
-        let mut bar = ui::status().key("bar").prop("transparent", true);
-        if self.surface.wide {
-            bar = bar.role("collab.beside");
-        }
-        // a narrowed stream says so, or what is not shown seems gone
-        let only = match self.filter {
-            Filter::All => None,
-            Filter::Group => Some("group only".to_owned()),
-            Filter::Agent(i) => Some(format!("@{} only", self.agents[i].name)),
-        };
-        if let Some(only) = only {
-            bar = bar.child(
-                ui::seg(format!("{only} · click for all")).key("filter").tone(Tone::Accent).prop("icon", "funnel-x").prop("priority", 2).on_click(Msg::ShowAll),
-            );
-        }
-        // an open poll, so it is not forgotten; one the person has not voted
-        // on waits in the warning tone, and a click makes its card the one
-        // over the composer and shows the post that opened it
-        let mut options = Vec::new();
-        for (id, voted, question) in board.lines().filter_map(poll_item) {
-            let Ok(n) = id.parse::<i64>() else { continue };
-            let seg = if self.hub.ballot(n, &self.opts.human, &mut options).unwrap_or(false) {
-                ui::seg(format!("poll {id} · vote · {}", cut(question, 28))).tone(Tone::Warning).on_click(Msg::Ballot(n))
-            } else {
-                ui::seg(format!("poll {id} {voted} {}", cut(question, 28))).tone(Tone::Info)
-            };
-            bar = bar.child(seg.key(format!("poll{id}")).side(Side::Right).prop("icon", "list-checks"));
-        }
-        // a pause stands out until a click on it, or /resume, ends it
-        if self.paused {
-            let n = self.held.len();
-            let label = if n == 0 { "Paused".to_owned() } else { format!("Paused · {n} waiting") };
-            bar = bar.child(
-                ui::seg(label)
-                    .key("paused")
-                    .side(Side::Right)
-                    .tone(Tone::Warning)
-                    .prop("icon", "pause")
-                    .prop("title", "Resume: send the members what waits")
-                    .on_click(Msg::Resume),
-            );
-        }
-        // the restart stands out, green as a go: a new build waits on it,
-        // and a click runs it; it takes the Keys seg's place
-        if let Some((r, _)) = self.restart_label() {
-            let mut seg = ui::seg(r.trim_start_matches("⟳ ").to_owned()).key("restart").side(Side::Right).tone(Tone::Success).prop("icon", "repeat");
-            if !self.building && !self.waiting {
-                seg = seg.on_click(Msg::Restart);
-            }
-            bar = bar.child(seg);
-        } else if !fresh {
-            // the keys and commands, a click away, so none has to be known first
-            bar = bar.child(ui::seg("Help").key("keys").side(Side::Right).prop("icon", "keyboard").on_click(Msg::Keys));
-        }
-        bar = bar.child(ui::seg("Exit").key("exit").side(Side::Right).prop("title", "Close Collab · Ctrl+D").on_click(Msg::Exit));
-        dock.push(bar.into());
         if self.tape {
             layer.push(self.tape());
         }
@@ -843,7 +851,7 @@ impl App {
         .into()
     }
 
-    pub(super) fn composer_bar(&self, show_recipients: bool) -> Node<Msg> {
+    pub(super) fn composer_bar(&self, show_recipients: bool, facts: Vec<Node<Msg>>) -> Node<Msg> {
         let mut place = ui::status().key("extras").role("omp.composer.extras").prop("transparent", true).prop("grow", 1);
         // the person's inbox, first under the prompt, as the ratatui rule
         // has it: what is unread in the warning tone (it shows on the
@@ -939,7 +947,7 @@ impl App {
                     .on_click(Msg::Members),
             );
         }
-        place = place.child(ui::seg("spend").key("spend").tone(Tone::Muted).prop("icon", "gauge").on_click(Msg::Spend));
+        place = place.child(ui::seg("spend").key("spend").tone(Tone::Muted).prop("icon", "gauge").on_click(Msg::Spend)).children(facts);
         let working = self.agents.iter().any(|a| !a.removed && matches!(a.status, Status::Working | Status::Asking));
         let end: Node<Msg> = if working {
             ui::text("").key("stop").role("omp.composer.stop").prop("title", "Stop every member at work").on_click(Msg::StopAll).into()

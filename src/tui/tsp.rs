@@ -67,8 +67,6 @@ pub(super) struct State {
     pub(super) title: String,
     /// The spinner blob Tern holds.
     spin: Option<String>,
-    /// At 130 columns or wider, the bar sits beside the composer.
-    wide: bool,
     /// Tern's pane width in columns, 0 until it says.
     cols: u32,
     /// The terminal did not offer its Agents tray.
@@ -180,17 +178,11 @@ const FOR_ME: &str = "collab.for-me";
 /// body's 14px rather than the kit's 11.5px), and a post to the person has
 /// a bar in the warning color down its body, as the ratatui screen has; the
 /// calls in a tray card's closer look scroll in its fixed height, not clipped;
-/// a queued post's "waits for" keeps its width, at the row's end; the bar's
-/// segs sized for that 14px, so a hover's background has room;
+/// a queued post's "waits for" keeps its width, at the row's end;
 /// the task pill flush with the tray's right edge, not 42px short of it as
-/// tern sets it. In a pane 130 columns (~1040px) or wider the bar (role
-/// `collab.beside`) takes no row of its own: its segs sit at the
-/// composer's left and right, low by its bottom edge, each side kept to the
-/// room beside the composer (a long seg ends in "…", another goes up a
-/// line). It is placed against tern's own positioned box round the dock,
-/// which collab's sheet cannot name. A narrower pane keeps the row; the
-/// pane's width, not the window's, which @media reads. A rule a line, in
-/// collab.css.
+/// tern sets it. The group's segs are in the composer's bar, as omp's
+/// status line is (`omp.composer.extras`), with no row of their own. A rule
+/// a line, in collab.css.
 pub(super) const SHEET: &str = include_str!("collab.css");
 use super::close_screen::LOGO_SVG;
 

@@ -185,6 +185,19 @@ fn keyed<'a>(node: &'a Value, key: &str) -> &'a Value {
     node["c"].as_array().and_then(|kids| kids.iter().find(|n| n["p"]["key"] == key)).unwrap_or(&Value::Null)
 }
 
+/// The composer bar's facts (`omp.composer.extras`) in the view's dock:
+/// the group's segs are there, as omp's status line is.
+fn extras(app: &App) -> Value {
+    fn find(v: &Value) -> Option<&Value> {
+        if v["p"]["role"] == "omp.composer.extras" {
+            return Some(v);
+        }
+        v["c"].as_array()?.iter().find_map(find)
+    }
+    let dock = app.view().regions()[1].unwrap().to_json();
+    dock.as_array().into_iter().flatten().find_map(find).or_else(|| find(&dock)).expect("the composer bar's facts").clone()
+}
+
 #[test]
 fn only_the_empty_composer_shows_the_tab_suggestion() {
     let mut app = App::offline(&["ann"]);
@@ -2095,15 +2108,12 @@ fn help_opens_the_keys_panel() {
     // past the welcome, which has no Keys seg
     app.entry("robin", None, Kind::Mine, "hi".into(), String::new());
     // a seg in the bar opens it too
-    let bar = app.view().regions()[1].unwrap().child_nodes().iter().find(|n| n.kind() == "status").unwrap().to_json();
+    let bar = extras(&app);
     assert!(bar["c"].as_array().unwrap().iter().any(|s| s["p"]["key"] == "keys" && s["p"]["text"] == "Help" && s["p"]["icon"] == "keyboard"));
-    // beside the composer only in a wide pane; a narrow one keeps its row
-    assert!(bar["p"].get("role").is_none());
-    app.surface.wide = true;
-    let bar = app.view().regions()[1].unwrap().child_nodes().iter().find(|n| n.kind() == "status").unwrap().to_json();
-    assert_eq!(bar["p"]["role"], "collab.beside");
-    // the bar's segs sized for its 14px, so a hover has room
-    assert!(SHEET.contains(".sf-status[data-id='dock.bar'] .sf-seg { height: 28px; padding: 0 10px;"));
+    // in the composer's bar, as omp's status line: no status row of its
+    // own in the dock, which collab's sheet would place
+    assert!(!app.view().regions()[1].unwrap().child_nodes().iter().any(|n| n.kind() == "status"));
+    assert!(!SHEET.contains("collab.beside") && !SHEET.contains("dock.bar"));
     // a word with no space ("open_branch/pick_branch_row/…") breaks in
     // its box, the task list's popup too, rather than run past it;
     // with no weight, any rule of the kit's wins
@@ -2709,10 +2719,8 @@ fn a_message_for_the_person_stands_out() {
     assert!(!SHEET.contains(".sf-message, .sf-tool:not(.ask-card), .sf-card"));
     assert!(!SHEET.contains("var(--warn) r g b"));
     // the seg shows its tone on a bell, and a click goes to it; first
-    // under the prompt, not in the status bar
-    let bar = dock.child_nodes().iter().find(|n| n.kind() == "status").unwrap().to_json();
-    assert!(!bar["c"].as_array().unwrap().iter().any(|s| s["p"]["key"] == "unread"), "{bar}");
-    let bar = app.composer_bar(true).to_json();
+    // under the prompt
+    let bar = app.composer_bar(true, Vec::new()).to_json();
     let seg = &bar["c"][0]["c"][0];
     assert_eq!((&bar["c"][0]["p"]["key"], &seg["p"]["key"]), (&serde_json::json!("extras"), &serde_json::json!("unread")), "{bar}");
     assert_eq!(seg["p"]["spans"], serde_json::json!([{ "t": "messages · 1 new", "s": "warning" }]));
@@ -2797,7 +2805,7 @@ fn a_message_for_the_person_stands_out() {
     assert_eq!(app.sel, Some(0));
     let view = app.view();
     assert!(!view.regions()[0].unwrap().to_json().to_string().contains("for you"));
-    let bar = app.composer_bar(true).to_json();
+    let bar = app.composer_bar(true, Vec::new()).to_json();
     let seg = &bar["c"][0]["c"][0];
     assert_eq!((&seg["p"]["text"], seg["p"].get("tone")), (&serde_json::json!("messages"), None));
     assert_eq!(seg["p"]["icon"], "inbox");
@@ -3817,8 +3825,7 @@ fn an_open_poll_is_an_ask_box_until_the_person_votes() {
     // until voted, it waits in the footer too: a click shows its post,
     // the card over the composer
     let seg = |app: &App| {
-        let view = app.view();
-        let bar = view.regions()[1].unwrap().child_nodes().iter().find(|n| n.kind() == "status").unwrap().to_json();
+        let bar = extras(app);
         bar["c"].as_array().unwrap().iter().find(|s| s["p"]["text"].as_str().unwrap_or_default().starts_with("poll 1")).cloned()
     };
     let s = seg(&app).expect("the poll's seg");
@@ -5203,7 +5210,7 @@ fn only_the_persons_explicit_approval_of_the_right_waiting_plan_is_a_verdict() {
 fn the_composer_says_whom_the_message_goes_to() {
     let mut app = app();
     let to = |app: &App| {
-        let bar = app.composer_bar(true).to_json();
+        let bar = app.composer_bar(true, Vec::new()).to_json();
         let extras = &bar["c"][0]["c"];
         extras
             .as_array()
@@ -5389,7 +5396,7 @@ fn collab_s_info_and_errors_are_colored_spans() {
 #[test]
 fn a_folded_tray_still_says_a_context_near_its_compaction() {
     let mut app = app();
-    let bar = |app: &App| app.composer_bar(true).to_json().to_string();
+    let bar = |app: &App| app.composer_bar(true, Vec::new()).to_json().to_string();
     (app.agents[0].context, app.agents[0].window) = (130_000, 200_000);
     assert!(!bar(&app).contains("context."), "{}", bar(&app));
     app.agents[0].context = 150_000;
@@ -5429,7 +5436,7 @@ fn the_spend_sheet_keeps_totals_off_both_footers() {
     app.agents[1].harness = crate::harness::Kind::OpenAi;
     app.hub.api_spend.record("bob", Total::count("fixture", true, 1, [12_400_000, 12_152_000, 88_000], 12_400_000));
     let text = |width| app.status_line(Rect::new(0, 0, width, 1)).spans.iter().map(|s| s.content.as_ref()).collect::<String>();
-    let bar = app.composer_bar(true).to_json().to_string();
+    let bar = app.composer_bar(true, Vec::new()).to_json().to_string();
     // in lower case, as the bar's other words
     assert!(bar.contains(r#""key":"spend""#) && bar.contains(r#""icon":"gauge""#) && bar.contains(r#""text":"spend""#), "{bar}");
     for words in [&text(100), &bar] {
@@ -5611,7 +5618,7 @@ fn the_branch_seg_opens_the_commits_and_the_members_branches() {
     app.hub.write(|s| s.claim(1, "alice", &mut t)).unwrap();
     app.hub.write(|s| s.done(1, "alice", None, Some("bob"), &mut t)).unwrap();
     // the seg in the composer's bar opens it
-    let bar = app.composer_bar(true).to_json().to_string();
+    let bar = app.composer_bar(true, Vec::new()).to_json().to_string();
     assert!(bar.contains(r#""text":"main""#) && bar.contains("git-branch"), "{bar}");
     // a pull request a member opened says whose it is
     app.hub.notice_to("pr", "@alice opened PR #12: https://github.com/o/r/pull/12", None, Default::default()).unwrap();
@@ -6247,8 +6254,7 @@ fn the_members_are_tern_tray_over_the_composer() {
     app.peek = None;
     assert!(tray(&app).props().get("peek").is_none());
     // the status bar holds no member: the tray has them
-    let view = app.view();
-    let bar = view.regions()[1].unwrap().child_nodes().iter().find(|n| n.kind() == "status").unwrap().to_json().to_string();
+    let bar = extras(&app).to_string();
     assert!(!bar.contains("alice"), "{bar}");
     // a click opens the member's sheet at the right: its row, then
     // its stream following the newest; another click closes it
@@ -6507,8 +6513,7 @@ fn a_task_is_a_lane_of_its_stages_on_the_tape() {
 fn a_narrowed_stream_says_so_in_the_status_bar() {
     let mut app = app();
     let seg = |app: &App| {
-        let view = app.view();
-        let bar = view.regions()[1].unwrap().child_nodes().iter().find(|n| n.kind() == "status").unwrap().to_json();
+        let bar = extras(app);
         bar["c"].as_array().and_then(|c| c.iter().find(|s| s["p"]["key"] == "filter")).map(|s| {
             // its tone shows on its icon; a narrow bar drops it last
             assert_eq!((s["p"]["icon"].clone(), s["p"]["priority"].clone()), (serde_json::json!("funnel-x"), serde_json::json!(2)));
@@ -6612,8 +6617,7 @@ fn pause_holds_what_members_are_sent_until_resume() {
     let mut app = app();
     app.entry("robin", None, Kind::Mine, "hi".into(), String::new());
     let paused = |app: &App| {
-        let view = app.view();
-        let bar = view.regions()[1].unwrap().child_nodes().iter().find(|n| n.kind() == "status").unwrap().to_json();
+        let bar = extras(app);
         bar["c"].as_array().unwrap().iter().find(|s| s["p"]["key"] == "paused").cloned()
     };
     assert!(paused(&app).is_none());
@@ -6694,13 +6698,11 @@ fn a_new_build_stands_out_in_the_status_bar() {
     app.entry("robin", None, Kind::Mine, "hi".into(), String::new());
     app.review.stale = Some("New build: /restart");
     let seg = |app: &App| {
-        let view = app.view();
-        let bar = view.regions()[1].unwrap().child_nodes().iter().find(|n| n.kind() == "status").unwrap().to_json();
+        let bar = extras(app);
         bar["c"].as_array().unwrap().iter().find(|s| s["p"]["key"] == "restart").cloned().expect("the restart seg")
     };
     // the strip has no band of its own: the screen shows through
-    let view = app.view();
-    assert_eq!(view.regions()[1].unwrap().child_nodes().iter().find(|n| n.kind() == "status").unwrap().props()["transparent"], true);
+    assert_eq!(extras(&app)["p"]["transparent"], true);
     let s = seg(&app);
     assert_eq!(
         (s["p"]["tone"].clone(), s["p"]["icon"].clone(), s["p"]["text"].clone()),
@@ -6709,7 +6711,7 @@ fn a_new_build_stands_out_in_the_status_bar() {
     // at the right, apart from the person's inbox at the left
     assert_eq!(s["p"]["side"], "right");
     // in the Keys seg's place
-    let bar = app.view().regions()[1].unwrap().child_nodes().iter().find(|n| n.kind() == "status").unwrap().to_json();
+    let bar = extras(&app);
     assert!(!bar["c"].as_array().unwrap().iter().any(|s| s["p"]["key"] == "keys"));
     // while it builds it says so, in the same tone
     app.building = true;
@@ -6962,7 +6964,7 @@ fn the_stream_is_drawn_as_messages_and_tool_cards() {
     let view = app.view();
     let dock = view.regions()[1].unwrap();
     let kinds: Vec<&str> = dock.child_nodes().iter().map(|n| n.kind()).collect();
-    assert_eq!(kinds, ["toast", "row", "col", "col", "status"]);
+    assert_eq!(kinds, ["toast", "row", "col", "col"]);
     // the panel is a sheet at the right that a click outside closes
     let layer = view.regions()[2].expect("the layer");
     let sheet = &layer.child_nodes()[0];
