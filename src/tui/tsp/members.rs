@@ -436,9 +436,8 @@ impl App {
     /// The Members window, as omp's model selector:
     /// the members in the rail at the left, each by its avatar and a dot
     /// of its state; the picked one's models as rows, the one it runs on
-    /// checked; its effort on the picker's level slider, default then low
-    /// to max; in the preview its role over its row (state, task, context,
-    /// spend). A click switches at once.
+    /// checked; in the preview its effort and role above its member row.
+    /// A click switches at once.
     pub(super) fn members_picker(&self) -> Node<Msg> {
         use ui::{PickerItem, Scope};
         let members = self.urgent_members();
@@ -495,20 +494,32 @@ impl App {
                 item
             })
             .collect();
-        // as omp's model picker: the picker's own level slider, default
-        // first, then low .. max, the chip naming the member's; ←/→ step it
-        // (keys.rs) and a release on a step sets it
-        let efforts = super::super::efforts_for(a.harness);
-        let steps: Vec<_> = super::super::effort_steps(a.harness).map(|e| serde_json::json!({ "id": e, "label": e })).collect();
-        let mut level = serde_json::json!({ "label": "Effort", "steps": steps, "value": effort, "icon": "brain", "keys": ["left", "right"] });
-        if effort == "default" {
-            let named = super::super::members_effort_label(a.harness, effort, "Claude Code's own");
-            level["detail"] = named.trim_start_matches("default").trim_start_matches(" · ").into();
+        let own_effort = super::super::efforts_for(a.harness).len() < 2;
+        let effort_head = ui::text(vec![ui::span("Effort · ").style(ui::Token::Muted), ui::span(effort).style(ui::Token::Strong)]);
+        let mut efforts = ui::buttons().key("effort").variant(ui::ButtonsVariant::Joined).size(ui::ButtonSize::Sm).label("Effort");
+        for step in super::super::effort_steps(a.harness) {
+            let tone = match step {
+                "low" => ui::Tone::Info,
+                "medium" => ui::Tone::Success,
+                "high" => ui::Tone::Warning,
+                "xhigh" => ui::Tone::Pending,
+                "max" => ui::Tone::Error,
+                _ => ui::Tone::Neutral,
+            };
+            let button =
+                ui::button(step).key(step).role("collab.effort-step").variant(ui::ButtonVariant::Quiet).size(ui::ButtonSize::Sm).tone(tone).on(step == effort);
+            efforts = efforts.child(if own_effort { button.disabled(true) } else { button.on_click(Msg::SetEffort(i, step.to_owned())) });
         }
-        if efforts.len() < 2 {
-            level["disabled"] = format!("{} picks its own effort", self.model_of(i)).into();
+        let mut effort_group = ui::col().key("effort-group").child(effort_head).child(efforts);
+        if own_effort || effort == "default" {
+            let note = if own_effort {
+                format!("{} picks its own effort", self.model_of(i))
+            } else {
+                let named = super::super::members_effort_label(a.harness, effort, "Claude Code's own");
+                named.trim_start_matches("default · ").to_owned()
+            };
+            effort_group = effort_group.child(ui::text(vec![ui::span(note).style(ui::Token::Muted)]));
         }
-        // its role as its effort, none first: collab picks as before
         let role = self.hub.role(&a.name);
         let roles = super::super::ROLES.into_iter().fold(
             ui::buttons().key("role").variant(ui::ButtonsVariant::Joined).size(ui::ButtonSize::Sm).label("Role"),
@@ -521,7 +532,7 @@ impl App {
             ui::span("Role · ").style(ui::Token::Muted),
             ui::span(role.map_or("none", crate::runtime::hub::Role::name)).style(ui::Token::Strong),
         ]);
-        let pick = ui::col().key("role-group").child(role_head).child(roles);
+        let role_group = ui::col().key("role-group").child(role_head).child(roles);
         let mut board = String::new();
         let _ = self.hub.board(&mut board);
         let route = if a.harness.features().billing != crate::harness::Billing::Collab {
@@ -538,9 +549,7 @@ impl App {
             .current(vec![model.to_owned()])
             .selected(model.to_owned())
             .on_select(move |m| Msg::SetModel(i, m.to_owned()))
-            .prop("level", level)
-            .on_action_with("level", move |a| Msg::SetEffort(i, a.value.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned()))
-            .child(ui::col().key("member").gap(ui::Gap::Sm).child(pick).child(self.agent_row(a, &board)));
+            .child(ui::col().key("member").gap(ui::Gap::Lg).child(effort_group).child(role_group).child(self.agent_row(a, &board)));
         picker.into()
     }
 

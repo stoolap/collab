@@ -198,7 +198,7 @@ impl App {
             }
             return;
         }
-        // Tern's Members picker: ←→ step its effort slider, as omp's
+        // Tern's Members picker: ←→ step through the effort choices.
         if self.tern
             && matches!(self.panel, Some((Panel::Members, _)))
             && matches!(k.code, KeyCode::Left | KeyCode::Right)

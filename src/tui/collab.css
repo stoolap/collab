@@ -27,6 +27,8 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--page)) r g b / 20%)
 [data-role='collab.for-me'] { border-left: 2px solid var(--sf-c-accent); padding-left: 8px; }
 [data-role='collab.shot'] { align-self: start; max-width: 100%; border-radius: 6px; }
 .sf-message[data-side='end'] { --msg-bubble: light-dark(rgb(from var(--t1) r g b / 7%), rgb(from var(--t1) r g b / 10%)); }
+/* Joined buttons do not use the node's tone for their text. */
+[data-role='collab.effort-step'] { color: var(--tc) !important; }
 @keyframes collab-in { from { opacity: 0; } to { opacity: 1; } }
 [data-role='collab.welcome'] { margin: auto; padding: 18vh 0 24px; text-align: center; animation: collab-in 0.5s ease-out both; }
 /* Both sections meet at a fixed point, so a longer step does not move the brand. */

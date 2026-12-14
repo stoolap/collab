@@ -1103,8 +1103,7 @@ fn efforts_for(kind: harness::Kind) -> &'static [&'static str] {
     kind.features().efforts.unwrap_or(&EFFORTS)
 }
 
-/// The steps of Tern's Members effort slider: default first, then least
-/// to most.
+/// The steps of Tern's Members effort control: default first, then least to most.
 fn effort_steps(kind: harness::Kind) -> impl Iterator<Item = &'static str> {
     let efforts = efforts_for(kind);
     std::iter::once("default").chain(efforts[..efforts.len() - 1].iter().copied())

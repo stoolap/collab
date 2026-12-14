@@ -163,10 +163,10 @@ fn collab_css_writes_no_new_rule_on_tern_s_inner_classes() {
 }
 
 /// `tern docs styles/variables` lists the readable theme tokens. The message
-/// fill is documented in `elements/work`; the syntax colors are theme tokens.
+/// fill is documented in `elements/work`, and `--tc` under `styles` → Tones.
 fn undocumented_css_variables(sheet: &str) -> (Vec<String>, Vec<String>) {
     const READ: &[&str] =
-        &["accent", "card", "live", "ok", "page", "sf-c-accent", "sf-c-error", "sf-c-muted", "sf-c-success", "sf-c-warning", "t1", "t2", "warn"];
+        &["accent", "card", "live", "ok", "page", "sf-c-accent", "sf-c-error", "sf-c-muted", "sf-c-success", "sf-c-warning", "t1", "t2", "tc", "warn"];
     const WRITE: &[&str] = &["msg-bubble", "omp-syntaxFunction", "omp-syntaxKeyword", "omp-syntaxNumber", "omp-syntaxString", "omp-syntaxType"];
     let local = |name: &str| name.starts_with("collab-");
     let text = without_css_comments(sheet);
@@ -4878,8 +4878,56 @@ fn effort_sets_how_hard_a_member_thinks_from_a_picker() {
     assert_eq!(app.agents[0].effort, None);
     let picker = app.effort_picker(0).to_json().to_string();
     assert!(picker.contains(r#""id":"medium""#) && picker.contains(r#""id":"high""#), "{picker}");
-    let level = &app.members_picker().to_json()["p"]["level"];
-    assert!(level["steps"].as_array().unwrap().iter().any(|s| s["id"] == "medium") && level["value"] == "default", "{level}");
+}
+
+#[test]
+fn tern_members_effort_buttons_click_step_and_show_the_disabled_reason() {
+    let mut app = app();
+    app.tern = true;
+    app.panel = Some((Panel::Members, 0));
+    let picker = app.members_picker().to_json();
+    let preview = &picker["c"][0]["c"];
+    assert_eq!(preview[0]["p"]["key"], "effort-group");
+    assert_eq!(preview[1]["p"]["key"], "role-group");
+    assert!(picker["p"].get("level").is_none());
+    assert!(preview[0].to_string().contains("Claude Code's own"));
+    let buttons = &preview[0]["c"][1];
+    assert_eq!(buttons["p"]["variant"], "joined");
+    let steps = buttons["c"].as_array().unwrap();
+    let names: Vec<_> = steps.iter().map(|b| b["p"]["text"].as_str().unwrap()).collect();
+    let tones: Vec<_> = steps.iter().map(|b| b["p"]["tone"].as_str().unwrap()).collect();
+    assert_eq!(names, ["default", "low", "medium", "high", "xhigh", "max"]);
+    assert_eq!(tones, ["neutral", "info", "success", "warning", "pending", "error"]);
+    assert_eq!(steps[0]["p"]["on"], true);
+    app.key(KeyEvent::from(KeyCode::Left));
+    assert!(app.agents[0].effort.is_none());
+
+    let event = concat!("\x1b_tsp;e;", r#"{"ev":"action","sf":"s1","id":"layer.members.member.effort-group.effort.high","act":"click"}"#, "\x1b\\");
+    let fake = Fake(Default::default(), [event.as_bytes().to_vec()].into());
+    let mut session = Session::with_terminal(fake, Options::new().app("collab").record(None)).unwrap().unwrap();
+    let sf = session.open(SurfaceOptions::inline()).unwrap();
+    session.render(sf, app.view()).unwrap();
+    let Some(Input::Msg(msg, _)) = session.next(Some(Duration::from_millis(20))).unwrap() else { panic!("no route for effort click") };
+    assert!(matches!(&msg, Msg::SetEffort(0, step) if step == "high"));
+    app.on_msg(msg);
+    assert_eq!(app.agents[0].effort.as_deref(), Some("high"));
+    assert_eq!(app.members_picker().to_json()["c"][0]["c"][0]["c"][1]["c"][3]["p"]["on"], true);
+    for (code, want) in [(KeyCode::Left, "medium"), (KeyCode::Right, "high"), (KeyCode::Right, "xhigh"), (KeyCode::Right, "max"), (KeyCode::Right, "max")] {
+        app.key(KeyEvent::from(code));
+        assert_eq!(app.agents[0].effort.as_deref(), Some(want));
+    }
+
+    app.agents[0].harness = crate::harness::Kind::Others;
+    app.agents[0].effort = None;
+    let picker = app.members_picker().to_json();
+    let effort = &picker["c"][0]["c"][0];
+    let steps = effort["c"][1]["c"].as_array().unwrap();
+    assert_eq!(steps.len(), 1);
+    assert_eq!(steps[0]["p"]["disabled"], true);
+    assert!(steps[0]["p"].get("actions").is_none());
+    assert!(effort.to_string().contains("picks its own effort"));
+    app.key(KeyEvent::from(KeyCode::Right));
+    assert!(app.agents[0].effort.is_none());
 }
 
 #[test]
@@ -7507,8 +7555,7 @@ fn the_stream_is_drawn_as_messages_and_tool_cards() {
     app.branches.insert("alice".into(), (0, 0));
     let view = app.view();
     let preview = &view.regions()[2].unwrap().child_nodes()[0].child_nodes()[0];
-    let alice = &preview.child_nodes()[1];
-    assert_eq!(alice.kind(), "agent");
+    let alice = preview.child_nodes().iter().find(|n| n.kind() == "agent").expect("the member row");
     let p = serde_json::to_string(alice.props()).unwrap();
     for want in [
         r#""name":"@alice""#,
@@ -7527,40 +7574,13 @@ fn the_stream_is_drawn_as_messages_and_tool_cards() {
     assert!(!p.contains(r#""agent":"#), "{p}");
     app.hub.set_roles(vec![("alice".into(), crate::runtime::hub::Role::Writer)]);
     let view = app.view();
-    let alice = &view.regions()[2].unwrap().child_nodes()[0].child_nodes()[0].child_nodes()[1];
+    let preview = &view.regions()[2].unwrap().child_nodes()[0].child_nodes()[0];
+    let alice = preview.child_nodes().iter().find(|n| n.kind() == "agent").expect("the member row");
     assert_eq!(alice.props()["agent"], "writer");
     app.hub.set_roles(Vec::new());
     // as omp's model selector: the members in the rail,
-    // the picked one's models as rows, the one it runs on checked; its
-    // effort on the picker's level slider, default then low .. max; its
-    // role over its row in the preview
+    // and the picked one's models as rows, the one it runs on checked
     let props = |app: &App| app.view().regions()[2].unwrap().child_nodes()[0].props().clone();
-    let pick = app.view().regions()[2].unwrap().child_nodes()[0].child_nodes()[0].child_nodes()[0].to_json().to_string();
-    assert!(pick.starts_with(r#"{"k":"col","p":{"key":"role-group"},"c":[{"k":"text","p":{"spans":[{"t":"Role · ""#), "{pick}");
-    let level = props(&app)["level"].clone();
-    let steps: Vec<_> = level["steps"].as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap().to_owned()).collect();
-    assert_eq!(steps, ["default", "low", "medium", "high", "xhigh", "max"]);
-    assert_eq!(
-        (&level["value"], &level["detail"], &level["keys"]),
-        (&serde_json::json!("default"), &serde_json::json!("Claude Code's own"), &serde_json::json!(["left", "right"]))
-    );
-    assert!(level.get("disabled").is_none(), "{level}");
-    // ←→ step it in its order, default first, and stop at its ends
-    let tern = std::mem::replace(&mut app.tern, true);
-    for (code, want) in [(KeyCode::Left, None), (KeyCode::Right, Some("low")), (KeyCode::Right, Some("medium")), (KeyCode::Left, Some("low"))] {
-        app.key(KeyEvent::from(code));
-        assert_eq!(app.agents[0].effort.as_deref(), want);
-    }
-    app.tern = tern;
-    app.agents[0].effort = Some("high".into());
-    let level = props(&app)["level"].clone();
-    assert!(level["value"] == "high" && level.get("detail").is_none(), "{level}");
-    // an endpoint with no effort to pick: frozen, its reason said
-    app.agents[0].harness = crate::harness::Kind::Others;
-    let level = props(&app)["level"].clone();
-    assert!(level["disabled"].as_str().is_some_and(|d| d.ends_with("picks its own effort")), "{level}");
-    app.agents[0].harness = crate::harness::Kind::Claude;
-    app.agents[0].effort = Some("high".into());
     let p = props(&app);
     let rail: Vec<_> = p["scopes"].as_array().unwrap().iter().map(|s| s["label"].as_str().unwrap().to_owned()).collect();
     assert_eq!(rail, app.agents.iter().map(|a| format!("@{}", a.name)).collect::<Vec<_>>());
