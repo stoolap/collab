@@ -725,9 +725,9 @@ impl App {
         // /help, not on the bar.
         let n = self.unread.len() + self.unseen_failures().count();
         let inbox = if n == 0 {
-            ui::seg(format!("{ENVELOPE}messages"))
+            ui::seg(format!("{ENVELOPE} messages"))
         } else {
-            ui::seg(ui::span(format!("{ENVELOPE}messages · {n} new")).style(ui::Token::Warning)).tone(Tone::Warning)
+            ui::seg(ui::span(format!("{ENVELOPE} messages · {n} new")).style(ui::Token::Warning)).tone(Tone::Warning)
         };
         // on the welcome there is nothing in it, and the keys are in its tip's /help
         if !self.first_screen() || n > 0 {
