@@ -537,8 +537,29 @@ const ELSEWHERE: &str = " ↗";
 /// Have no route from the wire to an arbitrary `Msg`. Button numbers are
 /// meaningful only in the frame in which the main App offered them.
 /// What a frame was built from: the rows, the tab, the pick, the row read
-/// and how many of its newest posts are paged past.
-type FrameKey = (Rc<inbox::Rows>, Option<bool>, Option<inbox::RowId>, Option<inbox::RowId>, usize);
+/// and its page.
+type FrameKey = (Rc<inbox::Rows>, Option<bool>, Option<inbox::RowId>, Option<inbox::RowId>, Page);
+
+/// Which posts of the conversation a frame carries, as many as fit: the
+/// newest, those before post `To(n)`, or those from post `From(n)`. A page
+/// begins where the one paged from ends, so none is passed over.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+enum Page {
+    #[default]
+    Newest,
+    To(usize),
+    From(usize),
+}
+
+/// The open conversation's posts as the block shows them, each with its
+/// size on the wire: a post is built once, not again when another row or
+/// another post changes.
+#[derive(Default)]
+struct Posts {
+    /// The entries they are, whether they are a failure, and the clock's form.
+    key: (Vec<usize>, bool, bool),
+    posts: Vec<(PostView, usize)>,
+}
 
 #[derive(Default)]
 struct Routes {
@@ -550,8 +571,9 @@ struct Routes {
     next_age: Option<i64>,
     /// The row whose conversation the block shows.
     reading: Option<inbox::RowId>,
-    /// How many of its newest posts are paged past.
-    skip: usize,
+    /// Its posts in sight, and all of them built.
+    page: Page,
+    posts: Posts,
     /// The post a reply answers now, and the entry the row is.
     to: Option<i64>,
     entry: Option<usize>,
@@ -570,7 +592,7 @@ impl Routes {
         if self
             .key
             .as_ref()
-            .is_some_and(|(old, w, p, r, s)| Rc::ptr_eq(old, &rows) && (*w, *p, *r, *s) == (app.mailbox.tab, app.mailbox.pick, self.reading, self.skip))
+            .is_some_and(|(old, w, p, r, s)| Rc::ptr_eq(old, &rows) && (*w, *p, *r, *s) == (app.mailbox.tab, app.mailbox.pick, self.reading, self.page))
         {
             // only an age that turned changes an unchanged list
             if self.next_age.is_some_and(|at| now >= at)
@@ -587,20 +609,22 @@ impl Routes {
         if row.is_none() {
             self.reading = None;
         }
-        let (mut body, buttons) = match row {
+        let (body, buttons) = match row {
             Some(r) => self.thread(app, r),
             None => {
                 self.to = None;
-                (self.list(app), Vec::new())
+                (Some(self.list(app)), Vec::new())
             }
         };
-        self.next_age = ages(app, &mut body, now).1;
         self.entry = row.map(|r| r.i);
         let (waits, infos) = (rows.waiting(), rows.len() - rows.waiting());
         let next = (app.inbox_waiting_tab(), waits, infos);
-        self.key = Some((rows, app.mailbox.tab, app.mailbox.pick, self.reading, self.skip));
+        self.key = Some((rows, app.mailbox.tab, app.mailbox.pick, self.reading, self.page));
         // the same labels in the same view act the same
         self.buttons = buttons;
+        // the conversation in sight is as shown
+        let Some(mut body) = body else { return };
+        self.next_age = ages(app, &mut body, now).1;
         // a post to another row changes nothing in sight: no frame goes; a
         // conversation shows no tab counts, and Back draws them anew
         if let Some(f) = &self.frame
@@ -647,54 +671,48 @@ impl Routes {
 
     /// Row `r`'s conversation, as the popup shows it, the newest posts a
     /// frame has room for; its buttons but Reply and Open, which the
-    /// block's own composer and this view are.
-    fn thread(&mut self, app: &App, r: &inbox::Row) -> (Body, Vec<Msg>) {
+    /// block's own composer and this view are. None for its body when the
+    /// frame shows it as it is.
+    fn thread(&mut self, app: &App, r: &inbox::Row) -> (Option<Body>, Vec<Msg>) {
         let ask = r.cause.is_some_and(|p| app.entries[p].text.starts_with("[ask] "));
         let failure = app.inbox_failure(r.i);
-        let (text, acts) = app.open_row(r);
-        let mut posts: Vec<PostView> = if failure {
-            let e = &app.entries[r.i];
-            vec![PostView { key: r.i, who: e.who.clone(), mine: false, time: app.surface.clock(&e.at), body: text.to_string() }]
-        } else {
-            app.conversation(r.i)
-                .into_iter()
-                .map(|(j, time, body)| {
-                    let e = &app.entries[j];
-                    PostView { key: j, who: e.who.clone(), mine: e.kind == Kind::Mine, time, body }
+        let key = (if failure { vec![r.i] } else { app.thread(r.i) }, failure, app.surface.hour12);
+        // a failure's text is what to do now, so it is built each time
+        if failure || self.posts.key != key {
+            let reuse = !failure && (self.posts.key.1, self.posts.key.2) == (key.1, key.2);
+            let mut built: HashMap<usize, (PostView, usize)> =
+                std::mem::take(&mut self.posts.posts).into_iter().filter(|_| reuse).map(|p| (p.0.key, p)).collect();
+            self.posts.posts = key
+                .0
+                .iter()
+                .map(|&j| {
+                    built.remove(&j).unwrap_or_else(|| {
+                        let e = &app.entries[j];
+                        let (time, body) = if failure { (app.surface.clock(&e.at), app.open_row(r).0.to_string()) } else { app.conversation_entry(j) };
+                        let mut p = PostView { key: j, who: e.who.clone(), mine: e.kind == Kind::Mine, time, body };
+                        if p.body.len() > POST_BYTES {
+                            p.body = clip(&p.body, POST_BYTES) + CUT;
+                        }
+                        // the Link bounds the JSON line, where `\` and `"` take two bytes
+                        let size = json_len(&p) + 1;
+                        (p, size)
+                    })
                 })
-                .collect()
-        };
+                .collect();
+            self.posts.key = key;
+        }
         let to = (!failure && !ask)
             .then(|| {
                 let fixed = (r.waiting && r.category == inbox::Category::Question).then(|| r.cause.map(|c| app.entries[c].post)).flatten();
-                app.reply_in(r.i, &app.thread(r.i), fixed)
+                app.reply_in(r.i, &self.posts.key.0, fixed)
             })
             .flatten()
             .map(|j| (app.entries[j].post, app.entries[j].who.clone()));
         self.to = to.as_ref().map(|(n, _)| *n);
-        // the newest posts that fit, from the page asked for
-        let n = posts.len();
-        self.skip = self.skip.min(n.saturating_sub(1));
-        let end = n - self.skip;
-        let mut start = end;
-        let mut size = 0;
-        while start > 0 {
-            let p = &mut posts[start - 1];
-            if p.body.len() > POST_BYTES {
-                p.body = clip(&p.body, POST_BYTES) + CUT;
-            }
-            // the Link bounds the JSON line, where `\` and `"` take two bytes
-            size += json_len(p) + 1;
-            if size > THREAD_BYTES && start < end {
-                break;
-            }
-            start -= 1;
-        }
-        posts.truncate(end);
-        posts.drain(..start);
+        let (start, end) = self.window();
         let mut buttons = Vec::new();
         let mut labels = Vec::new();
-        for (label, m) in acts.iter() {
+        for (label, m) in &app.row_actions(r) {
             let label = match (*label, m) {
                 ("Reply", _) => continue,
                 ("Open", _) if !ask => continue,
@@ -711,8 +729,44 @@ impl Routes {
             inbox::RowId::Failed(m) => format!("f{m}"),
             inbox::RowId::Entry(i) => format!("e{i}"),
         };
-        let view = ThreadView { conv, subject: clip(&r.subject, 512), to, earlier: start, later: n - end, posts, buttons: labels };
-        (Body::Thread(view), buttons)
+        let (subject, later, shown) = (clip(&r.subject, 512), self.posts.posts.len() - end, &self.posts.posts[start..end]);
+        if let Some(Frame { body: Body::Thread(t), .. }) = &self.frame
+            && (&t.conv, &t.subject, &t.to, t.earlier, t.later, &t.buttons) == (&conv, &subject, &to, start, later, &labels)
+            && t.posts.iter().eq(shown.iter().map(|(p, _)| p))
+        {
+            return (None, buttons);
+        }
+        let posts = shown.iter().map(|(p, _)| p.clone()).collect();
+        (Some(Body::Thread(ThreadView { conv, subject, to, earlier: start, later, posts, buttons: labels })), buttons)
+    }
+
+    /// The posts of the page in sight, as many as a frame has room for.
+    fn window(&self) -> (usize, usize) {
+        let posts = &self.posts.posts;
+        let n = posts.len();
+        let fits = |size: &mut usize, k: usize, first: bool| {
+            *size += posts[k].1;
+            first || *size <= THREAD_BYTES
+        };
+        let mut size = 0;
+        match self.page {
+            Page::From(s) => {
+                let start = s.min(n.saturating_sub(1));
+                let mut end = start;
+                while end < n && fits(&mut size, end, end == start) {
+                    end += 1;
+                }
+                (start, end)
+            }
+            page => {
+                let end = if let Page::To(e) = page { e.min(n) } else { n };
+                let mut start = end;
+                while start > 0 && fits(&mut size, start - 1, start == end) {
+                    start -= 1;
+                }
+                (start, end)
+            }
+        }
     }
 
     /// A reply written in the block: sent to the post it was written to,
@@ -773,8 +827,13 @@ impl Routes {
                 None
             }
             Action::Older(back) => {
+                // the next page begins where the one in sight ends
                 if let Some(Body::Thread(t)) = self.frame.as_ref().map(|f| &f.body) {
-                    self.skip = if back { self.skip + t.posts.len() } else { self.skip.saturating_sub(t.posts.len().max(1)) };
+                    match back {
+                        true if t.earlier > 0 => self.page = Page::To(t.earlier),
+                        false if t.later > 0 => self.page = Page::From(t.earlier + t.posts.len()),
+                        _ => {}
+                    }
                 }
                 None
             }
@@ -797,7 +856,7 @@ impl Routes {
 
     fn open(&mut self, r: &inbox::Row) {
         self.reading = Some(r.id);
-        self.skip = 0;
+        self.page = Page::Newest;
     }
 }
 
@@ -1470,7 +1529,6 @@ mod tests {
         assert!(t.earlier > 0 && t.later == 0);
         assert_eq!(t.earlier + t.posts.len(), 51);
         assert!(t.posts.last().unwrap().body.contains("49 "));
-        let (shown, earlier) = (t.posts.len(), t.earlier);
         // Show earlier reaches the first post, cut, and Show later comes back
         let mut pages = 0;
         while thread(&routes).earlier > 0 {
@@ -1486,7 +1544,72 @@ mod tests {
             routes.route(&app, Click { epoch: 0, action: Action::Older(false) });
             routes.update(&app);
         }
-        assert_eq!((thread(&routes).posts.len(), thread(&routes).earlier), (shown, earlier));
+        assert!(thread(&routes).posts.last().unwrap().body.contains("49 "));
+    }
+
+    /// Each post of the conversation in the pages paged through, in order.
+    fn page_through(app: &App, routes: &mut Routes, back: bool) -> Vec<usize> {
+        let mut seen = Vec::new();
+        loop {
+            let t = thread(routes);
+            let keys = t.posts.iter().map(|p| p.key);
+            if back {
+                seen.splice(0..0, keys);
+            } else {
+                seen.extend(keys);
+            }
+            if (if back { t.earlier } else { t.later }) == 0 {
+                return seen;
+            }
+            routes.route(app, Click { epoch: 0, action: Action::Older(back) });
+            routes.update(app);
+        }
+    }
+
+    #[test]
+    fn pages_of_different_sizes_pass_over_no_post_either_way() {
+        let mut app = App::offline(&["alice"]);
+        app.hub.set_person("robin");
+        app.tern = true;
+        let root = post(&mut app, "alice", "question", "@robin Read these");
+        let n = app.entries[root].post;
+        for k in 0..24 {
+            let kib = if k < 12 { 8 } else { 30 };
+            post(&mut app, "alice", "answer", &format!("@robin re://{n} {k} {}", "y".repeat(kib * 1024)));
+        }
+        app.inbox_pick(root);
+        let mut routes = Routes::default();
+        open(&mut app, &mut routes);
+        let all = app.thread(root);
+        assert_eq!(all.len(), 25);
+        assert_eq!(page_through(&app, &mut routes, true), all, "Show earlier");
+        assert_eq!(page_through(&app, &mut routes, false), all, "Show later");
+    }
+
+    #[test]
+    fn a_post_to_another_row_builds_no_post_and_a_reply_shows() {
+        let mut app = App::offline(&["alice", "bob"]);
+        app.hub.set_person("robin");
+        app.tern = true;
+        let asked = post(&mut app, "alice", "question", "@robin Ship it?");
+        let n = app.entries[asked].post;
+        app.inbox_pick(asked);
+        let mut routes = Routes::default();
+        open(&mut app, &mut routes);
+        let built = |routes: &Routes| routes.posts.posts.iter().map(|(p, _)| p.body.as_ptr()).collect::<Vec<_>>();
+        let before = built(&routes);
+        let epoch = routes.epoch;
+        post(&mut app, "bob", "finding", "@robin Unrelated");
+        routes.update(&app);
+        assert_eq!(built(&routes), before, "no post is built again");
+        assert_eq!(routes.epoch, epoch);
+        // the person's own reply comes in sight; the post before is kept
+        post(&mut app, "robin", "say", &format!("@alice re #{n} (\"Ship it?\"): Yes, ship it"));
+        routes.update(&app);
+        let t = thread(&routes);
+        assert_eq!(t.posts.len(), 2);
+        assert!(t.posts[1].mine && t.posts[1].body.contains("Yes, ship it"));
+        assert_eq!(built(&routes)[0], before[0]);
     }
 
     #[test]

@@ -603,7 +603,7 @@ impl App {
     /// The buttons under a picked row, each its label and what its click
     /// sends: what the row waits on done at once, then Done; else Open.
     /// They act on the post that waits, the one the row shows.
-    fn row_actions(&self, r: &Row) -> Vec<(&'static str, Msg)> {
+    pub(in crate::tui) fn row_actions(&self, r: &Row) -> Vec<(&'static str, Msg)> {
         let mut acts = Vec::new();
         match r.category {
             _ if !r.waiting => {}
@@ -784,18 +784,24 @@ impl App {
         self.thread(i)
             .into_iter()
             .map(|j| {
-                let e = &self.entries[j];
-                let kind = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).map_or("", |(k, _)| k);
-                let at = self.surface.clock(&e.at);
-                let time = if kind.is_empty() { at } else { format!("{at} · {kind}") };
-                // the post as written, without its "[kind] "; the
-                // person's own is kept unmasked, to take back
-                let body = if e.kind == Kind::Mine { super::super::secrets::mask(&e.detail) } else { e.detail.clone() };
-                // a reply's head, `@bob re #12 ("…"): `, the person's or
-                // a member's, says what the conversation shows already
-                (j, time, text::unheaded(&body).to_owned())
+                let (time, body) = self.conversation_entry(j);
+                (j, time, body)
             })
             .collect()
+    }
+
+    /// Post `j` of a conversation: its time and kind, and its body.
+    pub(in crate::tui) fn conversation_entry(&self, j: usize) -> (String, String) {
+        let e = &self.entries[j];
+        let kind = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).map_or("", |(k, _)| k);
+        let at = self.surface.clock(&e.at);
+        let time = if kind.is_empty() { at } else { format!("{at} · {kind}") };
+        // the post as written, without its "[kind] "; the
+        // person's own is kept unmasked, to take back
+        let body = if e.kind == Kind::Mine { super::super::secrets::mask(&e.detail) } else { e.detail.clone() };
+        // a reply's head, `@bob re #12 ("…"): `, the person's or
+        // a member's, says what the conversation shows already
+        (time, text::unheaded(&body).to_owned())
     }
 
     /// A row's click in My messages: its post whole in the sheet, and it
