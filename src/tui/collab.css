@@ -28,12 +28,13 @@
 .sf-col.sf-tray .sf-tray-main:not(.live, .sel) { display: none; }
 .sf-col.sf-tray .sf-tray-cards:has(> .sf-tray-main:not(.live, .sel)) > .sf-tray-strip { margin-left: 0; }
 /* the counts and Tape on a line of their own, at the right: clear of the cards over them and of the composer under them */
-.sf-col.sf-tray .sf-tray-cards { height: 86px; }
+.sf-col.sf-tray.tier-full .sf-tray-cards { height: 86px; }
 /* A fourth member row gets a full line instead of compressed text. */
 .sf-col.sf-tray .sf-tray-cards:has(.sf-tray-card[data-item='agent'] > .sf-row:nth-child(4 of .sf-row)) { --collab-tall-card: 86px; height: calc(var(--collab-tall-card) + 22px); }
 .sf-col.sf-tray .sf-tray-strip, .sf-col.sf-tray .sf-tray-strip > .sf-tray-card { height: var(--collab-tall-card, 64px); }
-.sf-col.sf-tray .sf-tray-lane { height: 22px; left: 0; right: 0; justify-content: flex-end; }
+.sf-col.sf-tray.tier-full .sf-tray-lane { height: 22px; left: 0; right: 0; justify-content: flex-end; }
 .sf-col.sf-tray :is(.sf-tray-counts, .sf-tray-tape) { margin-top: 2px; }
+.sf-col.sf-tray.tier-full .sf-tray-counts > span { gap: 5px; }
 /* each member's state is its own card's bottom edge, and scrolls with it: tern's map of every member under the cards,
    apart from them, did not read as whose was which */
 .sf-col.sf-tray .sf-tray-scrub { display: none; }
