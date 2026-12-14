@@ -168,7 +168,7 @@ fn undocumented_css_variables(sheet: &str) -> (Vec<String>, Vec<String>) {
     const READ: &[&str] =
         &["accent", "card", "live", "ok", "page", "sf-c-accent", "sf-c-error", "sf-c-muted", "sf-c-success", "sf-c-warning", "t1", "t2", "warn"];
     const WRITE: &[&str] = &["msg-bubble", "omp-syntaxFunction", "omp-syntaxKeyword", "omp-syntaxNumber", "omp-syntaxString", "omp-syntaxType"];
-    let local = |name: &str| name.starts_with("collab-") || name == "lv";
+    let local = |name: &str| name.starts_with("collab-");
     let text = without_css_comments(sheet);
     let mut reads = Vec::new();
     let mut writes = Vec::new();
@@ -251,6 +251,8 @@ fn a_tern_question_shares_answers_across_pages_and_sends_once() {
     let rendered = app.view();
     let question = rendered.regions()[1].unwrap().child_nodes().iter().find(|node| node.props()["key"] == "question").unwrap();
     let foot = question.child_nodes().iter().find(|node| node.props()["key"] == "foot").unwrap();
+    assert_eq!(foot.props()["justify"], "end");
+    assert_eq!(foot.props()["wrap"], true);
     assert_eq!(foot.child_nodes().iter().map(|node| node.props()["text"].as_str().unwrap()).collect::<Vec<_>>(), ["Clear choice", "Dismiss"]);
     app.on_msg(Msg::Question(id, 0, Action::Go(1)));
     view = dock(&app);
@@ -269,7 +271,13 @@ fn a_tern_question_shares_answers_across_pages_and_sends_once() {
     app.on_msg(Msg::Question(id, 1, Action::Toggle(1)));
     app.input.set("Keep this group draft".into());
     assert_eq!(app.on_msg(Msg::Question(id, 1, Action::EditOther)).caret, Some(OTHER));
-    assert!(app.tern_question_editing() && dock(&app).contains("\"readonly\":true"));
+    let editor = dock(&app);
+    assert!(app.tern_question_editing() && editor.contains("\"readonly\":true"));
+    let editor_view = app.view();
+    let card = editor_view.regions()[1].unwrap().child_nodes().iter().find(|node| node.props()["key"] == "question").unwrap();
+    let foot = card.child_nodes().iter().find(|node| node.props()["key"] == "foot").unwrap();
+    assert_eq!(foot.props()["justify"], "end");
+    assert_eq!(foot.props()["wrap"], true);
     app.on_msg(Msg::Question(id, 1, Action::EditText { from: 0, to: 0, text: "Clippy 🙂".into(), cursor: 9, len: 0 }));
     app.on_msg(Msg::Question(id, 1, Action::EditText { from: 0, to: 0, text: "stale".into(), cursor: 5, len: 0 }));
     assert!(dock(&app).contains("Clippy 🙂") && !dock(&app).contains("stale"));
@@ -4192,6 +4200,11 @@ fn an_open_poll_is_an_ask_box_until_the_person_votes() {
         ballot.and_then(|b| b.child_nodes().iter().find(|n| n.kind() == "questions").map(|n| n.props().clone()))
     };
     let q = card(&app).expect("a poll card");
+    let view = app.view();
+    let ballot = view.regions()[1].unwrap().child_nodes().iter().find(|node| node.props()["key"] == "ballot").unwrap();
+    let foot = ballot.child_nodes().iter().find(|node| node.props()["key"] == "foot").unwrap();
+    assert_eq!(foot.props()["justify"], "end");
+    assert_eq!(foot.props()["wrap"], true);
     // as wide as the stream, with Later to put it off; its seg brings
     // it back; a raised box with a shadow, as omp's ask
     // popup
@@ -5889,6 +5902,7 @@ fn the_first_screen_is_a_welcome_until_something_is_said() {
     app.info("collab for /r. Members: @alice.".into());
     let view = app.view();
     let welcome = &view.regions()[0].unwrap().child_nodes()[0];
+    assert_eq!(welcome.props()["align"], "center");
     let logo = welcome.child_nodes().iter().find(|n| n.kind() == "image").unwrap();
     assert_eq!((logo.props()["w"].as_f64(), logo.props()["h"].as_f64()), (Some(126.0), Some(119.0)));
     let main = view.regions()[0].unwrap().to_json().to_string();

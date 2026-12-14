@@ -45,7 +45,7 @@ mod text;
 mod transcript;
 mod view;
 use cards::*;
-pub(super) use cards::{buttons_row, choice_card};
+pub(super) use cards::{buttons_row, choice_card, choice_footer};
 use tape::Slots;
 // the terminal's done card says it too
 pub(super) use review::IN_ROOT;
@@ -191,7 +191,7 @@ pub(super) fn logo_blob(session: &mut Session<Msg>) -> Option<String> {
 }
 
 pub(super) fn brand(body: ui::Col<Msg>, logo: Option<&String>) -> ui::Col<Msg> {
-    let mut body = body.gap(ui::Gap::Sm);
+    let mut body = body.gap(ui::Gap::Sm).prop("align", "center");
     if let Some(blob) = logo {
         body = body.child(ui::image().blob(blob.clone()).alt("collab").w(126.0).h(119.0).key("logo").role("collab.logo"));
     }

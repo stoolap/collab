@@ -378,6 +378,7 @@ fn tern(paths: &Paths, missing: Missing, session: &mut Session<Msg>) -> io::Resu
                 .key("body")
                 .role("collab.brand.body")
                 .gap(ui::Gap::Sm)
+                .prop("align", "center")
                 .child(ui::text(shown.missing.said(shown.root)).key("title").role("collab.setup.title"));
             for (i, line) in shown.lines().into_iter().enumerate() {
                 body = body.child(ui::text(line).key(format!("line-{i}")));

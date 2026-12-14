@@ -251,7 +251,7 @@ impl App {
                 .on_edit(|e| Msg::WhyEdit(e.from, e.to, e.text.clone(), e.cursor, e.len));
             // Enter sends the composer's "/vote N n why", as Vote does
             let vote = ui::button("Vote").key("vote").variant(ui::ButtonVariant::Primary).disabled(picked.is_none()).keys(["enter"]).on_click(Msg::Cast);
-            let foot = buttons_row("foot").child(later).child(vote);
+            let foot = choice_footer().child(later).child(vote);
             dock.push(choice_card("ballot", "Poll").child(card).child(field).child(foot).into());
         }
         // the Ctrl+T or Ctrl+O panel: a sheet at the right of the stream,

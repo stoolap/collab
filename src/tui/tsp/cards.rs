@@ -122,6 +122,10 @@ pub(in crate::tui) fn choice_card(key: &str, tag: impl Into<String>) -> ui::Col<
     ui::col().key(key).role("collab.choice").child(ui::text(tag.into()).key("tag").role("collab.choice.tag"))
 }
 
+pub(in crate::tui) fn choice_footer() -> ui::Row<Msg> {
+    buttons_row("foot").prop("justify", "end").prop("wrap", true)
+}
+
 /// The close button at a sheet's head end. Show `esc` where Escape closes
 /// the sheet and × where Escape goes back or drops a note.
 pub(super) fn close_x(esc: bool) -> ui::Button<Msg> {

@@ -14,7 +14,7 @@
 
 use super::{
     Action, Answer, App,
-    tsp::{Msg, buttons_row, choice_card},
+    tsp::{Msg, choice_card, choice_footer},
 };
 use tern_sdk::{Node, ui};
 
@@ -64,7 +64,7 @@ impl App {
             }
             return Some(
                 card.child(body.child(ui::text(question.question.as_str()).key("prompt")).child(editor))
-                    .child(buttons_row("foot").child(ui::button("Cancel edit").key("cancel").on_click(msg(Action::BackOther))).child(primary(
+                    .child(choice_footer().child(ui::button("Cancel edit").key("cancel").on_click(msg(Action::BackOther))).child(primary(
                         "save",
                         "Save answer",
                         msg(Action::SaveOther),
@@ -110,7 +110,7 @@ impl App {
         if let Some(error) = draft.and_then(|d| d.error.as_deref()) {
             body = body.child(ui::text(ui::span(error).style(ui::Token::Error)).key("error"));
         }
-        let mut foot = buttons_row("foot");
+        let mut foot = choice_footer();
         // Tern does not emit a change when the selected radio is clicked again.
         let clear = if other_saved {
             Some(Action::Other(String::new()))

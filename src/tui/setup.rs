@@ -663,13 +663,19 @@ fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
             };
             let brand = brand(ui::col().key("brand").role("collab.setup.brand"), logo.as_ref());
             let body = 'step: {
-                let mut body = ui::col().key("step").role("collab.brand.body").gap(ui::Gap::Sm).child(ui::text(TITLE).key("title").role("collab.setup.title"));
+                let mut body = ui::col()
+                    .key("step")
+                    .role("collab.brand.body")
+                    .gap(ui::Gap::Sm)
+                    .prop("align", "center")
+                    .child(ui::text(TITLE).key("title").role("collab.setup.title"));
                 let mut buttons = buttons_row("actions").role("collab.setup.actions");
                 match step {
                     Step::SignIn(window) => {
                         break 'step window
                             .tern_body(&[], |action| Msg::Setup(Action::SignIn(action)))
                             .role("collab.brand.body")
+                            .prop("align", "center")
                             .child(ui::button("Cancel").key("cancel").on_click(Msg::Setup(Action::SignIn(signin::Action::Cancel))));
                     }
                     Step::Endpoints(window) => {

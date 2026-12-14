@@ -488,6 +488,7 @@ fn view(review: &Review, logo: Option<&String>) -> ui::View<Msg> {
         .key("body")
         .role("collab.brand.body")
         .gap(ui::Gap::Sm)
+        .prop("align", "center")
         .child(ui::text(title(review)).key("title").role("collab.setup.title"))
         .child(if review.open { ui::text(LIMIT).key("limit") } else { ui::text(WHY).key("why") });
     if let Some(issue) = &review.issue {

@@ -53,6 +53,7 @@ impl App {
             .key("prompt")
             .role("collab.brand.body")
             .gap(ui::Gap::Sm)
+            .prop("align", "center")
             .child(ui::text(summary.working_line()).key("working"))
             .children(summary.usage.into_iter().enumerate().map(|(i, line)| ui::text(line).key(format!("usage{i}"))))
             .child(
