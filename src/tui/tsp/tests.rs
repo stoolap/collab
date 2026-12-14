@@ -3070,7 +3070,8 @@ fn a_message_for_the_person_stands_out() {
     assert_eq!(sheet["p"]["head"], "My messages");
     assert_eq!(sheet["p"]["side"], "right");
     assert_eq!(sheet["p"]["size"], "lg");
-    assert_eq!(sheet["p"]["modal"], true);
+    // not modal, as the Tasks sheet: a modal one pauses the stream's animations
+    assert_eq!(sheet["p"]["modal"], serde_json::Value::Null);
     assert_eq!(sheet["p"]["actions"]["outside"], "close");
     assert!(!SHEET.contains("collab.inbox"));
     // Ctrl+P closes it, and opens it again

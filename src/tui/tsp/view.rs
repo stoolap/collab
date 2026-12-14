@@ -272,7 +272,9 @@ impl App {
                 .into()
         };
         // My messages: a sheet beside the stream, with the reply below the
-        // scrolling thread and the controls in the head.
+        // scrolling thread and the controls in the head. Not modal, as the
+        // Tasks sheet: a modal one pauses every animation in the stream
+        // beside it (Tern's .sf-covered), so new posts stay hidden.
         let inbox = |body: Node<Msg>, end: Node<Msg>| {
             ui::overlay()
                 .key("inbox")
@@ -280,7 +282,6 @@ impl App {
                 .role("collab.inbox")
                 .side(ui::OverlaySide::Right)
                 .size(ui::OverlaySize::Lg)
-                .modal(true)
                 .prop("actions", serde_json::json!({"outside": "close"}))
                 .on_action("close", Msg::ClosePanel)
                 .child(body)
