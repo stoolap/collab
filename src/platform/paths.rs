@@ -276,6 +276,32 @@ pub fn collab_home() -> io::Result<PathBuf> {
     }
 }
 
+/// Replaces a credential file without changing the old file on failure.
+pub fn write_secret(dir: &Path, file: &str, value: &impl serde::Serialize) -> io::Result<()> {
+    use std::io::Write;
+    make_dir(dir)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        tmp.as_file().set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    serde_json::to_writer_pretty(&mut tmp, value).map_err(io::Error::from)?;
+    tmp.flush()?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(dir.join(file)).map_err(|e| e.error)?;
+    Ok(())
+}
+
+/// A directory of collab's home, made its owner's alone when it is new.
+pub fn make_dir(dir: &Path) -> io::Result<()> {
+    let mut b = std::fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    b.create(dir)
+}
+
 /// The user's home from the environment only: HOME, else Windows'
 /// USERPROFILE.
 pub fn user_home() -> Option<PathBuf> {

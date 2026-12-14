@@ -35,6 +35,8 @@ use crate::harness::sign_in::{AUTHORIZE, BadAddress, CALLBACK, PastedAddress, Si
 
 use super::auth::{Failure, Login, NOT_SIGNED_IN, local};
 use crate::harness::http;
+use crate::platform::paths::make_dir;
+pub(super) use crate::platform::paths::write_secret;
 
 /// OpenAI's authorization server.
 const ISSUER: &str = "https://auth.openai.com";
@@ -228,31 +230,6 @@ impl Store {
             }
         }
     }
-}
-
-/// Replaces a credential file without changing the old file on failure.
-pub(super) fn write_secret(dir: &std::path::Path, file: &str, value: &impl Serialize) -> io::Result<()> {
-    make_dir(dir)?;
-    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        tmp.as_file().set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    }
-    serde_json::to_writer_pretty(&mut tmp, value).map_err(io::Error::from)?;
-    tmp.flush()?;
-    tmp.as_file().sync_all()?;
-    tmp.persist(dir.join(file)).map_err(|e| e.error)?;
-    Ok(())
-}
-
-/// collab's home, made its owner's alone when it is new.
-fn make_dir(dir: &std::path::Path) -> io::Result<()> {
-    let mut b = std::fs::DirBuilder::new();
-    b.recursive(true);
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
-    b.create(dir)
 }
 
 /// One sign-in attempt: what its answer is checked against.
