@@ -13,6 +13,7 @@ use std::fmt;
 use std::fs::OpenOptions;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -25,12 +26,16 @@ pub const INBOX: &[u8] = b"collab-inbox ";
 pub const VERSION: u32 = 1;
 /// How long an invitation waits for its helper.
 pub(crate) const TTL: Duration = Duration::from_secs(30);
-/// How long the helper waits for collab's answer.
+/// How long the helper's whole handshake may take.
 const ANSWER_WAIT: Duration = Duration::from_secs(5);
+/// How often a waiting handshake looks at its stop flag.
+const STOP_POLL: Duration = Duration::from_millis(10);
 const ACCEPTED: &str = "ok";
 const REFUSED: &str = "refused ";
 const FILE_PREFIX: &str = "inbox-";
 const FILE_SUFFIX: &str = ".invite";
+/// The random bytes of an invitation file's name.
+const NAME_BYTES: usize = 16;
 
 type Token = [u8; 32];
 
@@ -92,16 +97,8 @@ impl Pending {
     pub(crate) fn invite(self: &Arc<Self>, data: &Path, sock: &Path, ttl: Duration) -> io::Result<Invitation> {
         let sock = sock.to_str().filter(|s| !s.contains('\n')).ok_or_else(|| io::Error::other("The socket path is not valid UTF-8 on one line."))?;
         let token: Token = random()?;
-        let path = data.join(format!("{FILE_PREFIX}{}{FILE_SUFFIX}", hex(&random::<16>()?)));
-        let mut open = OpenOptions::new();
-        open.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
-        let written = open.open(&path).and_then(|mut f| f.write_all(format!("{sock}\n{}\n", hex(&token)).as_bytes()));
-        if let Err(e) = written {
-            let _ = std::fs::remove_file(&path);
-            return Err(e);
-        }
+        let path = data.join(format!("{FILE_PREFIX}{}{FILE_SUFFIX}", hex(&random::<NAME_BYTES>()?)));
+        write_new(&path, format!("{sock}\n{}\n", hex(&token)).as_bytes())?;
         let (tx, rx) = mpsc::sync_channel(1);
         let deadline = Instant::now() + ttl;
         let mut slots = self.lock();
@@ -200,8 +197,41 @@ impl Drop for Invitation {
 }
 
 /// The helper's side: reads the invitation at `path` and connects to collab
-/// with it. A refusal is an error whose inner value is `Refused`.
-pub fn connect(path: &Path) -> io::Result<Stream> {
+/// with it. A refusal is an error whose inner value is `Refused`. The whole
+/// handshake ends within ANSWER_WAIT, and `stop` set ends it at once.
+pub fn connect(path: &Path, stop: &AtomicBool) -> io::Result<Stream> {
+    connect_within(path, stop, ANSWER_WAIT)
+}
+
+/// `connect`, ending within `wait`. The handshake runs on a thread of its
+/// own, since a named pipe's read has no timeout: one that never ends is
+/// left behind, and goes with the helper.
+pub(crate) fn connect_within(path: &Path, stop: &AtomicBool, wait: Duration) -> io::Result<Stream> {
+    if stop.load(Ordering::Relaxed) {
+        return Err(io::Error::new(io::ErrorKind::Interrupted, "Stopped before the connection started."));
+    }
+    let deadline = Instant::now() + wait;
+    let path = path.to_owned();
+    let (tx, rx) = mpsc::sync_channel(1);
+    std::thread::Builder::new().name("inbox-connect".into()).spawn(move || {
+        let _ = tx.send(handshake(&path));
+    })?;
+    loop {
+        match rx.recv_timeout(STOP_POLL.min(deadline.saturating_duration_since(Instant::now()))) {
+            Ok(r) => return r,
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Err(io::Error::other("The connection thread ended without an answer.")),
+            Err(mpsc::RecvTimeoutError::Timeout) if stop.load(Ordering::Relaxed) => {
+                return Err(io::Error::new(io::ErrorKind::Interrupted, "Stopped while waiting for collab."));
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() >= deadline => {
+                return Err(io::Error::new(io::ErrorKind::TimedOut, "collab did not answer in time."));
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+    }
+}
+
+fn handshake(path: &Path) -> io::Result<Stream> {
     let text = std::fs::read_to_string(path)?;
     let mut lines = text.lines();
     let (Some(sock), Some(token), None) = (lines.next(), lines.next(), lines.next()) else {
@@ -209,9 +239,7 @@ pub fn connect(path: &Path) -> io::Result<Stream> {
     };
     let mut stream = ipc::connect(Path::new(sock))?;
     writeln!(stream, "collab-inbox {VERSION} {token}")?;
-    ipc::read_timeout(&stream, Some(ANSWER_WAIT))?;
     let answer = read_line(&mut stream)?;
-    ipc::read_timeout(&stream, None)?;
     if answer == ACCEPTED {
         return Ok(stream);
     }
@@ -237,13 +265,34 @@ fn read_line(stream: &mut Stream) -> io::Result<String> {
     Err(io::Error::new(io::ErrorKind::InvalidData, "collab's answer is too long."))
 }
 
-/// Removes the invitation files a collab that stopped left in `data`.
+/// Writes `bytes` to `path`, a file this call makes, with mode 0600. A file
+/// already there is left as it is; only the one made here goes when the
+/// write fails.
+fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut open = OpenOptions::new();
+    open.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+    let mut file = open.open(path)?;
+    file.write_all(bytes).inspect_err(|_| {
+        let _ = std::fs::remove_file(path);
+    })
+}
+
+/// Whether `name` is one `invite` makes: the prefix, NAME_BYTES in hex,
+/// the suffix.
+fn invitation_name(name: &str) -> bool {
+    name.strip_prefix(FILE_PREFIX)
+        .and_then(|n| n.strip_suffix(FILE_SUFFIX))
+        .is_some_and(|n| n.len() == 2 * NAME_BYTES && n.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+}
+
+/// Removes the invitation files a collab that stopped left in `data`, and
+/// no other file.
 pub(crate) fn sweep(data: &Path) {
     let Ok(entries) = std::fs::read_dir(data) else { return };
     for e in entries.flatten() {
-        let name = e.file_name();
-        let name = name.to_string_lossy();
-        if name.starts_with(FILE_PREFIX) && name.ends_with(FILE_SUFFIX) {
+        if e.file_name().to_str().is_some_and(invitation_name) {
             let _ = std::fs::remove_file(e.path());
         }
     }

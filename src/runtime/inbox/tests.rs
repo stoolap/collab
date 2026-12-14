@@ -4,6 +4,9 @@ use super::*;
 use crate::platform::paths::Paths;
 use crate::runtime::server::{self, Server};
 
+/// A stop flag never set.
+static GO: AtomicBool = AtomicBool::new(false);
+
 fn started() -> (tempfile::TempDir, Paths, Server) {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::new(dir.path().to_owned(), dir.path().join("socket"));
@@ -58,7 +61,7 @@ fn an_invitation_lets_its_helper_in_once() {
     let (sock, token) = contents(&inv);
     // nothing yet, and the main process does not wait
     assert!(matches!(inv.try_accept(), Ok(None)));
-    let mut helper = connect(inv.path()).unwrap();
+    let mut helper = connect(inv.path(), &GO).unwrap();
     let mut main = accepted(&mut inv).unwrap();
     assert!(!inv.path().exists());
     // one stream: what the main process writes, the helper reads
@@ -70,7 +73,7 @@ fn an_invitation_lets_its_helper_in_once() {
     // the token nor the path
     let again = answer(&sock, &format!("collab-inbox {VERSION} {token}\n"));
     assert_eq!(again, "refused the invitation is unknown or used\n");
-    let e = connect(&inv.path().with_extension("gone")).unwrap_err();
+    let e = connect(&inv.path().with_extension("gone"), &GO).unwrap_err();
     assert!(!e.to_string().contains(&token));
 }
 
@@ -80,7 +83,7 @@ fn an_expired_or_wrong_version_invitation_is_refused_with_its_reason() {
     // expired: the helper and the main process both learn it
     let mut old = server.invite_inbox_within(Duration::ZERO).unwrap();
     let path = old.path().to_owned();
-    let e = connect(&path).unwrap_err();
+    let e = connect(&path, &GO).unwrap_err();
     assert_eq!(refusal(&e), Some(Refused::Expired));
     assert!(!e.to_string().contains(&*path.to_string_lossy()), "{e}");
     assert_eq!(accepted(&mut old).err(), Some(Refused::Expired));
@@ -103,7 +106,7 @@ fn a_bad_line_is_refused_and_the_invitation_still_waits() {
         assert_eq!(answer(&sock, line), "refused the invitation is unknown or used\n", "{line}");
     }
     assert!(matches!(inv.try_accept(), Ok(None)));
-    connect(inv.path()).unwrap();
+    connect(inv.path(), &GO).unwrap();
     accepted(&mut inv).unwrap();
 }
 
@@ -123,11 +126,63 @@ fn a_withdrawn_invitation_or_a_stopped_collab_lets_no_one_in() {
     assert!(!inv.path().exists());
     assert!(server.invite_inbox().is_err());
     server.close().unwrap();
-    // a file a killed collab left goes at the next start
-    let left = paths.data.join("inbox-left.invite");
-    std::fs::write(&left, "x").unwrap();
+    // a file a killed collab left goes at the next start; one of another
+    // name, even close to it, stays
+    let left = paths.data.join(format!("inbox-{}.invite", "0f".repeat(NAME_BYTES)));
+    let notes = paths.data.join("inbox-notes.invite");
+    for f in [&left, &notes] {
+        std::fs::write(f, "x").unwrap();
+    }
     let (_, server) = server::start(&paths).unwrap();
-    assert!(!left.exists());
+    assert!(!left.exists() && notes.exists());
     server.close().unwrap();
     drop(dir);
+}
+
+#[test]
+fn an_invitation_never_writes_over_a_file_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let there = dir.path().join("inbox-x.invite");
+    std::fs::write(&there, "someone's").unwrap();
+    assert_eq!(write_new(&there, b"sock\ntoken\n").unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read_to_string(&there).unwrap(), "someone's");
+}
+
+/// An invitation to a socket that takes the connection and never answers.
+fn silent() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let sock = dir.path().join("silent.sock");
+    let listener = ipc::bind(&sock).unwrap();
+    std::thread::spawn(move || {
+        let held: Vec<Stream> = listener.incoming().flatten().collect();
+        drop(held);
+    });
+    let path = dir.path().join("invite");
+    std::fs::write(&path, format!("{}\n{}\n", sock.display(), "ab".repeat(32))).unwrap();
+    (dir, path)
+}
+
+#[test]
+fn the_helper_s_handshake_ends_on_stop_and_in_time() {
+    // stopped before it starts: no connection
+    let stop = AtomicBool::new(true);
+    let e = connect(Path::new("never-read"), &stop).unwrap_err();
+    assert_eq!(e.kind(), io::ErrorKind::Interrupted);
+    // stopped while it waits for an answer that never comes
+    let (_dir, path) = silent();
+    let stop = Arc::new(AtomicBool::new(false));
+    let setter = stop.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(50));
+        setter.store(true, Ordering::Relaxed);
+    });
+    let started = Instant::now();
+    let e = connect(&path, &stop).unwrap_err();
+    assert_eq!(e.kind(), io::ErrorKind::Interrupted);
+    assert!(started.elapsed() < Duration::from_secs(2));
+    // no answer at all: it ends at its time
+    let started = Instant::now();
+    let e = connect_within(&path, &GO, Duration::from_millis(100)).unwrap_err();
+    assert_eq!(e.kind(), io::ErrorKind::TimedOut);
+    assert!(started.elapsed() < Duration::from_secs(2));
 }
