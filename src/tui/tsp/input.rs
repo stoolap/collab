@@ -117,9 +117,18 @@ impl App {
                     fx.copy = group.window.act(action).map(osc52);
                 }
             }
+            Msg::Inbox if self.side_fits() && !matches!(self.panel, Some((Panel::Inbox, _))) => self.hide_side(false),
             Msg::Inbox => {
                 self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Inbox)).then_some((Panel::Inbox, 0));
             }
+            Msg::InboxPick(i) => self.inbox_pick(i),
+            Msg::InboxAct(i) => {
+                self.inbox_act(i);
+                focus_editor = true;
+            }
+            Msg::InboxDone(i) => self.inbox_done(i),
+            Msg::InboxTab(waiting) => self.inbox_tab_to(waiting),
+            Msg::InboxHide => self.hide_side(true),
             Msg::Members => {
                 // the terminal's on the model the member runs on, as Ctrl+O
                 self.panel = if matches!(self.panel, Some((Panel::Members, _))) { None } else { self.open_models() };

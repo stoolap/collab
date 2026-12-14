@@ -165,10 +165,13 @@ fn a_hidden_turn_error_is_sent_once_until_opened_in_my_messages() {
     );
     assert_eq!(output.iter().map(|chunk| chunk.matches("7501;state=error:").count()).sum::<usize>(), 1);
     assert!(output[3].contains("7501;state=error:") && !output[3].contains("\x1b_tsp;f;"));
-    assert!(output.iter().any(|chunk| chunk.contains("@alice · turn failed")));
-    let opened = output.iter().position(|chunk| chunk.contains("Raw provider account: fixture-123")).unwrap();
-    assert!(output[opened].contains("7501;state=idle:") && output[opened].contains("← Back"));
-    assert!(app.surface.unseen_failures.is_empty());
+    assert!(output.iter().any(|chunk| chunk.contains("@alice")));
+    // the list's row names the failure; the conversation opened is read
+    let opened = output.iter().position(|chunk| chunk.contains("← Back")).unwrap();
+    assert!(output[opened].contains("7501;state=idle:") && output[opened].contains("Raw provider account: fixture-123"));
+    // seen, it no longer says error, but it waits in My messages till
+    // Retry or Done
+    assert!(app.inbox().iter().any(|r| r.waiting && r.category == super::inbox::Category::Failed));
 }
 
 #[test]

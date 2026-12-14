@@ -1,0 +1,297 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! My messages: its categories and tabs, what settles a row, the sidebar.
+
+use std::rc::Rc;
+
+use super::inbox::Category;
+use super::*;
+use crate::runtime::hub::Posted;
+
+/// A member's post to the person, given to the screen as the hub would.
+fn post(app: &mut App, who: &str, kind: &str, body: &str) -> usize {
+    let id = app.hub.post(who, kind, body).unwrap();
+    app.posted(Posted { id, author: who.into(), kind: kind.into(), body: body.into(), mentions: vec!["robin".into()], about: Default::default() });
+    at(app, id)
+}
+
+/// The entry of post `id`.
+fn at(app: &App, id: i64) -> usize {
+    app.entries.iter().rposition(|e| e.post == id).unwrap()
+}
+
+/// The person's own post, as the hub gives it back.
+fn say(app: &mut App, body: &str) -> usize {
+    let id = app.hub.post("robin", "say", body).unwrap();
+    app.posted(Posted { id, author: "robin".into(), kind: "say".into(), body: body.into(), mentions: Vec::new(), about: Default::default() });
+    at(app, id)
+}
+
+/// A plan of alice's that waits for the person's verdict, bob having
+/// approved it.
+fn waiting_plan(app: &mut App) -> usize {
+    let about = crate::store::About { step: Some("plan.review".into()), whom: Some("bob".into()), ..Default::default() };
+    let id = app.hub.post_about("alice", "plan", "1. Test the lexer.\n2. Split the parser.", &about).unwrap();
+    assert!(crate::runtime::server::review_plan(&app.hub, "bob", id, true, false, "Both paths tested.", &[], &[], None, &mut String::new()).unwrap());
+    let mut recent = Vec::new();
+    app.hub.write(|s| s.recent(2, &mut recent)).unwrap();
+    for p in recent {
+        app.posted(Posted { id: p.id, author: p.author, kind: p.kind, body: p.body, mentions: Vec::new(), about: p.about });
+    }
+    app.entries.iter().position(|e| e.post == id).unwrap()
+}
+
+/// bob's poll, open, that the person has not voted on.
+fn poll(app: &mut App) -> (i64, usize) {
+    let mut body = String::new();
+    let id = app.hub.open_poll("bob", "Tabs or spaces?", &["tabs", "spaces"], i64::MAX, &mut body).unwrap().unwrap();
+    let mut recent = Vec::new();
+    app.hub.write(|s| s.recent(1, &mut recent)).unwrap();
+    let post = recent[0].id;
+    app.posted(Posted { id: post, author: "bob".into(), kind: "poll".into(), body, mentions: vec!["all".into()], about: Default::default() });
+    (id, at(app, post))
+}
+
+/// A member's failed turn, as the screen keeps it.
+fn failure(app: &mut App) -> usize {
+    let i = app.entry("alice", Some(0), Kind::Info, "@alice's turn failed".into(), "The provider was overloaded.".into());
+    app.surface.unseen_failures.insert(0, (i, "The provider was overloaded."));
+    app.inbox_changed();
+    i
+}
+
+fn row(app: &App, i: usize) -> Option<Row> {
+    app.inbox().iter().find(|r| r.i == i).cloned()
+}
+
+fn waits(app: &App, i: usize) -> bool {
+    row(app, i).is_some_and(|r| r.waiting)
+}
+
+fn app() -> App {
+    let mut app = App::offline(&["alice", "bob"]);
+    app.hub.set_person("robin");
+    app.tern = true;
+    app.preview.quiet = true;
+    app
+}
+
+#[test]
+fn what_waits_on_the_person_is_one_tab_by_urgency_and_the_rest_another() {
+    let mut app = app();
+    let answer = post(&mut app, "bob", "answer", "@robin it is in next_char");
+    let finding = post(&mut app, "alice", "finding", "@robin the lexer stops one byte early");
+    let question = post(&mut app, "bob", "question", "@robin tabs or spaces in the docs?");
+    let (_, ballot) = poll(&mut app);
+    let plan = waiting_plan(&mut app);
+    let failed = failure(&mut app);
+    let rows = app.inbox();
+    let waiting: Vec<(usize, Category)> = rows.iter().filter(|r| r.waiting).map(|r| (r.i, r.category)).collect();
+    // the most urgent first: a failure, a plan, a question, a poll
+    assert_eq!(waiting, [(failed, Category::Failed), (plan, Category::Plan), (question, Category::Question), (ballot, Category::Poll)]);
+    let info: Vec<(usize, Category)> = rows.iter().filter(|r| !r.waiting).map(|r| (r.i, r.category)).collect();
+    assert_eq!(info, [(answer, Category::Answer), (finding, Category::Finding)]);
+    // it opens on what waits; the seg counts only that
+    assert!(app.inbox_waiting_tab());
+    assert_eq!(app.inbox_seg(), "4 waiting");
+    // with nothing waiting it opens on the rest, and the seg says what is new
+    for i in [failed, plan, question, ballot] {
+        app.inbox_done(i);
+    }
+    assert!(!app.inbox_waiting_tab());
+    assert_eq!(app.inbox_seg(), "messages · 2 new");
+}
+
+#[test]
+fn a_waiting_row_leaves_on_the_person_s_action_not_on_opening_it() {
+    let mut app = app();
+    // a question: opened, it still waits; answered, it is info
+    let question = post(&mut app, "bob", "question", "@robin tabs or spaces?");
+    app.panel = Some((Panel::Inbox, 0));
+    app.read(Some(question));
+    assert!(waits(&app, question) && !row(&app, question).unwrap().unread);
+    let post_id = app.entries[question].post;
+    say(&mut app, &format!("@bob re #{post_id}: spaces"));
+    assert!(!waits(&app, question));
+    app.read(None);
+    // a plan: its approval settles it
+    let plan = waiting_plan(&mut app);
+    assert!(waits(&app, plan));
+    app.on_msg(Msg::PlanApprove(plan));
+    assert!(!waits(&app, plan));
+    // a poll: the person's vote
+    let (id, ballot) = poll(&mut app);
+    assert!(waits(&app, ballot));
+    app.vote_now(id, 2, "");
+    assert!(!waits(&app, ballot));
+    // a failure: Retry, or Done
+    let failed = failure(&mut app);
+    app.read(Some(failed));
+    assert!(waits(&app, failed));
+    app.on_msg(Msg::InboxDone(failed));
+    assert!(row(&app, failed).is_none());
+    // Done on a question that needs no answer
+    let other = post(&mut app, "alice", "question", "@robin did you see the CI?");
+    app.on_msg(Msg::InboxDone(other));
+    assert!(!waits(&app, other) && !row(&app, other).unwrap().unread);
+    // a new question in a conversation marked Done waits again
+    let other_id = app.entries[other].post;
+    let again = post(&mut app, "alice", "question", &format!("@robin re #{other_id}: and now?"));
+    assert!(waits(&app, again));
+}
+
+#[test]
+fn rows_are_built_once_per_change() {
+    let mut app = app();
+    post(&mut app, "bob", "question", "@robin which way?");
+    let first = app.inbox();
+    // frames with no change draw the same rows
+    assert!(Rc::ptr_eq(&first, &app.inbox()));
+    // a change builds them again
+    post(&mut app, "bob", "answer", "@robin either way");
+    assert!(!Rc::ptr_eq(&first, &app.inbox()));
+    let second = app.inbox();
+    app.read(Some(second[0].i));
+    assert!(!Rc::ptr_eq(&second, &app.inbox()));
+}
+
+#[test]
+fn done_marks_and_the_hidden_sidebar_are_kept_across_a_restart() {
+    let mut app = app();
+    let done = post(&mut app, "bob", "question", "@robin did the build pass?");
+    let open = post(&mut app, "alice", "question", "@robin which branch?");
+    app.inbox_done(done);
+    app.keep().unwrap();
+    let mut resumed = App::offline(&["alice", "bob"]);
+    std::mem::swap(&mut app.paths, &mut resumed.paths);
+    resumed.hub = app.hub.clone();
+    assert!(resumed.replay());
+    let waiting: Vec<i64> = resumed.inbox().iter().filter(|r| r.waiting).map(|r| resumed.entries[r.i].post).collect();
+    assert_eq!(waiting, [app.entries[open].post]);
+    // the sidebar's hiding is the person's own choice, kept in a file
+    resumed.hide_side(true);
+    assert!(Mailbox::load(&resumed.paths.data).hidden);
+    resumed.hide_side(false);
+    assert!(!Mailbox::load(&resumed.paths.data).hidden && !resumed.paths.data.join("inbox").exists());
+}
+
+#[test]
+fn a_stream_line_with_a_field_its_reader_does_not_know_still_reads() {
+    // 0.6.1's reader of the stream file takes a line with `done`: no field
+    // it does not know is refused
+    let line = r#"{"at":"10:00","who":"bob","agent":null,"kind":"Mine","text":"hi","detail":"hi","fold":false,"hidden":false,"run":0,"diff":[],"topic":"","took":null,"post":3,"done":true,"later":1}"#;
+    let kept: crate::tui::Kept = serde_json::from_str(line).unwrap();
+    assert!(kept.done && !kept.unread);
+    // and a line from before it is not done
+    let old = line.replace(r#""done":true,"#, "");
+    assert!(!serde_json::from_str::<crate::tui::Kept>(&old).unwrap().done);
+}
+
+/// The terminal drawn `w` columns wide: its rows of text.
+fn terminal(app: &App, w: u16) -> Vec<String> {
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, 30)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let buf = term.backend().buffer().clone();
+    (0..buf.area.height).map(|y| (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect()).collect()
+}
+
+#[test]
+fn the_terminal_sidebar_takes_its_columns_from_the_stream_alone() {
+    let mut app = app();
+    app.tern = false;
+    let plan = waiting_plan(&mut app);
+    post(&mut app, "bob", "question", "@robin tabs or spaces?");
+    // a wide terminal: the sidebar at the stream's right, its tabs and rows
+    let rows = terminal(&app, 160);
+    let side = SIDE_W as usize;
+    assert!(rows.iter().any(|r| r.chars().skip(160 - side).collect::<String>().contains("My messages")), "{rows:#?}");
+    assert!(rows.iter().any(|r| r.contains("Waiting 2")), "{rows:#?}");
+    assert!(rows.iter().any(|r| r.contains("[Approve]") && r.contains("[Send back]")), "{rows:#?}");
+    // the status line and the composer's rule keep the full width
+    assert!(!rows[0].chars().skip(160 - side).collect::<String>().contains('│'));
+    // a window with less than 80 columns left for the stream: no sidebar
+    let narrow = terminal(&app, 123);
+    assert!(!narrow.iter().any(|r| r.contains("Waiting 2")), "{narrow:#?}");
+    // Ctrl+P gives it the keys; Enter on the plan opens its panel, where a
+    // approves: two keys
+    app.mailbox.width.set(160);
+    let ctrl = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL);
+    app.key(ctrl('p'));
+    assert!(app.mailbox.keys);
+    app.key(KeyEvent::from(KeyCode::Enter));
+    assert!(app.panel == Some((Panel::Plan, 0)));
+    app.key(KeyEvent::from(KeyCode::Char('a')));
+    assert!(!waits(&app, plan));
+}
+
+#[test]
+fn the_sidebar_never_takes_what_is_typed() {
+    let mut app = app();
+    app.tern = false;
+    app.mailbox.width.set(160);
+    let q = post(&mut app, "bob", "question", "@robin tabs or spaces?");
+    app.input.set("half a draft".into());
+    // a new post keeps the draft and leaves the keys in the composer
+    post(&mut app, "alice", "question", "@robin which branch?");
+    assert_eq!(app.input.text(), "half a draft");
+    // Ctrl+E in the composer marks nothing Done
+    app.key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL));
+    assert!(waits(&app, q));
+    // with the keys, ↓ picks, Ctrl+E marks it Done
+    app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::from(KeyCode::Down));
+    app.key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL));
+    assert!(!waits(&app, q));
+    // a letter goes to the composer and takes the keys back there
+    app.key(KeyEvent::from(KeyCode::Char('!')));
+    assert!(!app.mailbox.keys);
+    assert!(app.input.text().ends_with('!'));
+    // Ctrl+P twice hides it
+    app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+    assert!(app.mailbox.hidden && !app.inbox_side());
+}
+
+#[test]
+fn tern_s_sidebar_is_beside_the_stream_in_a_wide_window() {
+    let mut app = app();
+    app.surface.cols = 160;
+    waiting_plan(&mut app);
+    // the stream and the dock start with a hidden mark: what follows it
+    // gives the sidebar its columns (a sheet cannot reach the regions)
+    let mark = |view: &tern_sdk::ui::View<Msg>, region: usize| {
+        let first = &view.regions()[region].unwrap().to_json()["c"][0]["p"];
+        first["key"] == "side-mark" && first["hidden"] == true
+    };
+    let view = app.view();
+    assert!(mark(&view, 0) && mark(&view, 1));
+    for rule in [
+        "[data-id='main.side-mark'] ~ * {",
+        "[data-id='dock.side-mark'] ~ :not(.sf-status) {",
+        "[data-id='dock.side-mark'] ~ .sf-status[data-role='collab.beside'] {",
+    ] {
+        assert!(SHEET.contains(rule), "{rule}");
+    }
+    let layer = view.regions()[2].expect("the sidebar").to_json();
+    let side = &layer["c"][0];
+    assert_eq!((&side["p"]["key"], &side["p"]["role"]), (&serde_json::json!("side"), &serde_json::json!("collab.side")));
+    let s = side.to_string();
+    assert!(s.contains("Waiting 1") && s.contains(r#""text":"Approve""#) && s.contains(r#""text":"Send back""#), "{s}");
+    // a narrow one: the stream alone, My messages a popup
+    app.surface.cols = 100;
+    let view = app.view();
+    assert!(!mark(&view, 0) && !mark(&view, 1));
+    assert!(view.regions()[2].is_none());
+}

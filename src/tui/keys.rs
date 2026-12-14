@@ -54,13 +54,16 @@ impl App {
             }
             return;
         }
-        // Ctrl+P: My Messages, opened or closed (Ctrl+G, K, Y and J are
-        // tern's editor chords while something is written)
+        // Ctrl+P: My Messages, its sidebar's keys or the popup (Ctrl+G, K,
+        // Y and J are tern's editor chords while something is written)
         if ctrl && k.code == KeyCode::Char('p') {
-            self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Inbox)).then_some((Panel::Inbox, 0));
+            return self.inbox_key();
+        }
+        if self.side_key(k) {
             return;
         }
         if let Some((Panel::Inbox, scroll)) = self.panel {
+            let last = self.inbox_tab(self.inbox_waiting_tab()).len().saturating_sub(1) as u16;
             match (self.reading, k.code) {
                 // Esc in a conversation goes back to the list, as ← Back
                 // does; on the list it closes the window
@@ -68,15 +71,21 @@ impl App {
                 // on the list ↑↓ pick a conversation and Enter opens it, in
                 // tern too
                 (None, KeyCode::Up) => return self.panel = Some((Panel::Inbox, scroll.saturating_sub(1))),
-                (None, KeyCode::Down) => return self.panel = Some((Panel::Inbox, (scroll + 1).min(self.inbox().len().saturating_sub(1) as u16))),
+                (None, KeyCode::Down) => return self.panel = Some((Panel::Inbox, (scroll + 1).min(last))),
                 // PgUp PgDn a page of them, never past the last
                 (None, KeyCode::PageUp) => return self.panel = Some((Panel::Inbox, scroll.saturating_sub(10))),
-                (None, KeyCode::PageDown) => {
-                    return self.panel = Some((Panel::Inbox, scroll.saturating_add(10).min(self.inbox().len().saturating_sub(1) as u16)));
-                }
+                (None, KeyCode::PageDown) => return self.panel = Some((Panel::Inbox, scroll.saturating_add(10).min(last))),
                 (None, KeyCode::Enter) => {
-                    if let Some(&(i, ..)) = self.inbox().get(scroll as usize) {
-                        self.read(Some(i));
+                    if let Some(r) = self.inbox_tab(self.inbox_waiting_tab()).get(scroll as usize) {
+                        self.read(Some(r.i));
+                    }
+                    return;
+                }
+                // Tab the other tab, Ctrl+E Done on the picked row
+                (None, KeyCode::Tab) => return self.inbox_tab_to(!self.inbox_waiting_tab()),
+                (None, KeyCode::Char('e')) if ctrl => {
+                    if let Some(r) = self.inbox_tab(self.inbox_waiting_tab()).get(scroll as usize) {
+                        self.inbox_done(r.i);
                     }
                     return;
                 }
@@ -602,6 +611,7 @@ impl App {
                 // unread until it is opened there
                 if !self.tern {
                     self.unread.clear();
+                    self.inbox_changed();
                 }
             }
             KeyCode::Enter => {
@@ -685,6 +695,7 @@ impl App {
         };
         self.sel = if at >= shown.len() as isize { None } else { Some(shown[at.max(0) as usize]) };
         self.unread.retain(|&i| Some(i) != self.sel);
+        self.inbox_changed();
         // the view goes with the selection, not where the wheel left it
         self.lift.set(0);
     }

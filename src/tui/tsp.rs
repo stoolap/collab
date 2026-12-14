@@ -33,6 +33,7 @@ mod branch_preview;
 mod cards;
 mod close;
 mod inbox;
+pub(super) use inbox::{Mailbox, Row, SIDE_W};
 mod input;
 mod members;
 mod review;
@@ -290,8 +291,19 @@ pub(super) enum Msg {
     Resume,
     /// Retry on a member's failed turn (its entry): it is told to go on.
     Retry(usize),
-    /// A click on the bell seg: the person's inbox opens, or closes.
+    /// A click on the bell seg: the sidebar shows in a wide window, else
+    /// the person's inbox opens, or closes.
     Inbox,
+    /// A row of the sidebar clicked: it is picked, its newest post shows.
+    InboxPick(usize),
+    /// A row's Open or Reply: its conversation, or its plan, poll or ask.
+    InboxAct(usize),
+    /// A row's Done: it waits on the person no more.
+    InboxDone(usize),
+    /// A tab of My messages: true Waiting, false Info.
+    InboxTab(bool),
+    /// The sidebar's ×: hidden till the bell seg or Ctrl+P.
+    InboxHide,
     /// A click on the keys seg: the keys and commands open, or close.
     Keys,
     /// A click on the $ seg: what the group spent opens, or closes.
@@ -465,5 +477,7 @@ pub(super) struct Effect {
     pub(super) copy: Option<String>,
 }
 
+#[cfg(test)]
+mod inbox_tests;
 #[cfg(test)]
 mod tests;

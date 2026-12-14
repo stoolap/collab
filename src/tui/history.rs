@@ -79,6 +79,9 @@ impl App {
         self.tools.retain(|_, i| keep(i));
         self.unread.retain_mut(keep);
         self.surface.unseen_failures.retain(|_, (i, _)| keep(i));
+        self.mailbox.done = std::mem::take(&mut self.mailbox.done).into_iter().filter_map(&moved).collect();
+        self.mailbox.seen = std::mem::take(&mut self.mailbox.seen).into_iter().filter_map(&moved).collect();
+        self.inbox_changed();
         self.opened.retain_mut(keep);
         self.asks.retain_mut(keep);
         for t in &mut self.turns {
@@ -336,6 +339,7 @@ impl App {
         }) {
             crate::log!("collab: could not restore the plans: {e}");
         }
+        self.inbox_changed();
         for post in approved {
             self.read_plan_verdict(post);
         }
@@ -371,6 +375,7 @@ impl App {
                 post: e.post,
                 about: e.about.clone(),
                 unread: self.unread.contains(&i),
+                done: self.mailbox.done.contains(&i),
             };
             out.push_str(&serde_json::to_string(&kept)?);
             out.push('\n');
@@ -454,6 +459,9 @@ impl App {
             });
             if k.unread {
                 self.unread.push(ix);
+            }
+            if k.done {
+                self.mailbox.done.insert(ix);
             }
             if self.entries[ix].who == SYSTEM && kind == Kind::Notice {
                 if let Some((id, title)) = tsp::task_named(&self.entries[ix].text).filter(|_| matches!(self.entries[ix].topic.as_str(), "task" | "claim")) {

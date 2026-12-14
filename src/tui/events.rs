@@ -269,6 +269,7 @@ impl App {
             Ev::Git(stale, branches, reviews) => {
                 self.git_read();
                 (self.review.stale, self.branches, self.reviews) = (stale, branches, reviews);
+                self.inbox_changed();
                 match self.clear_reads {
                     Some(true) => self.cleared_branches(),
                     // it started before the /clear: one more
@@ -389,8 +390,8 @@ impl App {
             if !self.surface.member_failures.is_empty() {
                 self.surface.member_failures.remove(&i);
             }
-            if !self.surface.unseen_failures.is_empty() {
-                self.surface.unseen_failures.remove(&i);
+            if self.surface.unseen_failures.remove(&i).is_some() {
+                self.inbox_changed();
             }
         }
         match e {
@@ -981,7 +982,8 @@ impl App {
                     } else if !report {
                         self.entries[ix].topic = "failed".into();
                     }
-                    if self.tern && !retrying {
+                    // in My messages, the terminal's too, till Retry or Done
+                    if !retrying {
                         let why = if self.agents[i].limited {
                             "the ChatGPT plan's usage is used up. Choose Retry when it resets."
                         } else if let agents::TurnRetry::Refused(why) = retry {

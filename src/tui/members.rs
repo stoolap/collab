@@ -117,8 +117,8 @@ impl App {
         let hub = &self.hub;
         let idle = a.status == Status::Idle;
         let sent = self.agents[i].flush_wakes(seen, || server::read_for(hub, &name, by_command), Some(hub));
-        if self.agents[i].since.is_some() && !self.surface.unseen_failures.is_empty() {
-            self.surface.unseen_failures.remove(&i);
+        if self.agents[i].since.is_some() && self.surface.unseen_failures.remove(&i).is_some() {
+            self.inbox_changed();
         }
         if idle && self.agents[i].status == Status::Working && !self.agents[i].context_asked {
             forget_suggestion(&mut self.ghosts, &name);

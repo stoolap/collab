@@ -116,6 +116,7 @@ impl App {
             rules_said: Ok(Vec::new()),
             clear_reads: None,
             unread: Vec::new(),
+            mailbox: tsp::Mailbox::default(),
             opened: Vec::new(),
             tern: false,
             asked: None,
@@ -320,6 +321,54 @@ pub(super) fn staged(scene: &str) -> io::Result<App> {
             );
         }
         // nothing said yet
+        // My messages beside the stream: a failed turn, a plan and a
+        // question wait on the person; an answer, a finding and a decision
+        // are for them to read. -picked opens the plan, -info and -empty
+        // are the other tab and nothing waiting, -narrow the popup
+        "inbox" | "inbox-picked" | "inbox-info" | "inbox-empty" | "inbox-narrow" => {
+            let say = |app: &mut App, author: &str, kind: &str, body: &str| -> io::Result<(i64, usize)> {
+                let id = app.hub.post(author, kind, body).map_err(io::Error::other)?;
+                app.posted(post(id, author, kind, body));
+                Ok((id, app.entries.iter().rposition(|e| e.post == id).unwrap_or_default()))
+            };
+            let (mine, _) = say(&mut app, "robin", "say", "@alice the lexer stops one byte early at EOF: can you look?")?;
+            let reply = format!("@robin re #{mine}: found it: `next_char` drops the last byte. The fix and a test are on collab/alice.");
+            let (_, answer) = say(&mut app, "alice", "answer", &reply)?;
+            say(&mut app, "bob", "finding", "@robin the parser leans on the same edge in three places: `parse_block`, `parse_string` and `span_of`.")?;
+            say(&mut app, "claude", "decision", "@robin `span_of` keeps its clamp until the fix is merged, so no span moves twice.")?;
+            let about = About { step: Some("plan.review".into()), whom: Some("bob".into()), ..About::default() };
+            let body = "1. **Lexer**: `next_char` reads the last byte\n2. **Parser**: drop the clamp in `span_of`\n3. Tests: a file with no newline at its end";
+            let plan = app.hub.post_about("alice", "plan", body, &about).map_err(io::Error::other)?;
+            server::review_plan(&app.hub, "bob", plan, true, false, "Both paths have a test.", &[], &[], None, &mut String::new()).map_err(io::Error::other)?;
+            let mut recent = Vec::new();
+            app.hub.write(|s| s.recent(2, &mut recent)).map_err(io::Error::other)?;
+            for p in recent {
+                app.posted(Posted { id: p.id, author: p.author, kind: p.kind, body: p.body, mentions: Vec::new(), about: p.about });
+            }
+            say(&mut app, "bob", "question", "@robin should the EOF fix go into 0.6.2, or wait for 0.7?")?;
+            app.agents[0].works();
+            app.agents[0].begin_turn();
+            let error = "API Error: 529 overloaded".to_owned();
+            app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: None, window: 0, error, retry: agents::TurnRetry::Never });
+            for a in &mut app.agents {
+                a.status = Status::Idle;
+            }
+            match scene {
+                "inbox-picked" => app.mailbox.pick = app.entries.iter().position(|e| e.post == plan),
+                "inbox-info" => {
+                    app.mailbox.tab = Some(false);
+                    app.mailbox.pick = Some(answer);
+                }
+                "inbox-empty" => {
+                    for r in app.inbox().iter().filter(|r| r.waiting).map(|r| r.i).collect::<Vec<_>>() {
+                        app.inbox_done(r);
+                    }
+                    app.mailbox.tab = Some(true);
+                }
+                "inbox-narrow" => app.panel = Some((Panel::Inbox, 0)),
+                _ => {}
+            }
+        }
         "welcome" => app.info("collab for /r. Members: @claude, @alice, @bob.".into()),
         "help" => {
             app.info("collab for /r. Members: @claude, @alice, @bob.".into());

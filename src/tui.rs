@@ -71,6 +71,8 @@ mod render;
 mod secrets;
 mod session;
 mod setup;
+mod sidebar;
+use sidebar::inbox_empty;
 mod signin;
 mod spend;
 mod startup;
@@ -401,6 +403,9 @@ struct Kept {
     /// Unread in My messages: a restart keeps it so.
     #[serde(default)]
     unread: bool,
+    /// Marked Done in My messages: it no longer waits on the person.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    done: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -772,6 +777,8 @@ struct App {
     /// Posts that mention the user and that the user has not looked at yet,
     /// oldest first: Ctrl+G goes to the first.
     unread: Vec<usize>,
+    /// My messages' tab, its Done marks and its rows built.
+    mailbox: tsp::Mailbox,
     /// The tool calls the person opened in tern: past the last few, a call
     /// carries its output only once opened.
     opened: Vec<usize>,
