@@ -353,6 +353,7 @@ pub struct Session {
     antigravity_tokens_of: Statement,
     turns_of: Statement,
     turns_between: Statement,
+    turns_provider: Statement,
     turns_from: Statement,
     turn_base_of: Statement,
     turn_api_of: Statement,
@@ -712,6 +713,7 @@ impl Session {
                 "SELECT antigravity_input, antigravity_cached, antigravity_output FROM agents WHERE name = $1",
             )?,
             turns_between: db.prepare("SELECT SUM(requests), SUM(input), SUM(cached), SUM(output) FROM turns WHERE name = $1 AND at > $2 AND at <= $3")?,
+            turns_provider: db.prepare("SELECT SUM(requests), SUM(input), SUM(cached), SUM(output) FROM turns WHERE name = $1 AND provider = $2")?,
             // a member's turn ends from the last at or before a time on
             turns_from: db.prepare(
                 "SELECT cost, at FROM turns WHERE name = $1 AND id >= COALESCE((SELECT MAX(id) FROM turns WHERE name = $1 AND at <= $2), 0) ORDER BY id",
@@ -1328,6 +1330,12 @@ impl Session {
     /// requests_between counts an OpenAI member's requests.
     pub fn turns_between(&self, name: &str, from: At, to: At) -> Result<[u64; 4]> {
         sums(self.turns_between.query((name, from, to))?)
+    }
+
+    /// Cumulative requests and tokens recorded on `turns` for member `name`
+    /// under `provider`.
+    pub fn provider_tokens(&self, name: &str, provider: &str) -> Result<[u64; 4]> {
+        sums(self.turns_provider.query((name, provider))?)
     }
 
     /// Cumulative tokens recorded on `agents` for member `name` by turns

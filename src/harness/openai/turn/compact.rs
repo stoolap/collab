@@ -183,7 +183,7 @@ impl Member<'_> {
         };
         emit(AgentEvent::CredentialTransition(note.into()));
         let mut summary = None;
-        let (got, row, _) = self.request("transition", set, &body, |event| {
+        let (got, row, _) = self.request("transition", set, Payload::Responses(&body), |event| {
             if let Event::Item(raw, _) = event
                 && let Some(text) = text_of(raw, "assistant", "output_text")
             {
@@ -294,26 +294,35 @@ impl Member<'_> {
                 None => (&mut *items, from),
             };
             list.push(ask.clone());
-            let req = Request {
-                model: set.model,
-                input: Input { instructions: self.instructions, items: &list[at..] },
-                tools: self.specs,
-                tool_choice: "auto",
-                parallel_tool_calls: false,
-                reasoning: Reasoning { effort: set.effort, summary: "auto" },
-                store: false,
-                stream: true,
-                include: ["reasoning.encrypted_content"],
-                prompt_cache_key: &self.session,
-                max_output_tokens: None,
+            let (responses_body, chat_req);
+            let payload = if self.login.route() == Route::Compatible {
+                let built = super::super::chat::request(set.model, self.instructions, &list[at..], self.specs, "none", None);
+                list.pop();
+                chat_req = built.map_err(|e| format!("the compaction's request: {e}"))?;
+                Payload::Chat(&chat_req)
+            } else {
+                let req = Request {
+                    model: set.model,
+                    input: Input { instructions: self.instructions, items: &list[at..] },
+                    tools: self.specs,
+                    tool_choice: "auto",
+                    parallel_tool_calls: false,
+                    reasoning: Reasoning { effort: set.effort, summary: "auto" },
+                    store: false,
+                    stream: true,
+                    include: ["reasoning.encrypted_content"],
+                    prompt_cache_key: &self.session,
+                    max_output_tokens: None,
+                };
+                let body = serde_json::to_vec(&req);
+                list.pop();
+                responses_body = body.map_err(|e| format!("the compaction's request: {e}"))?;
+                Payload::Responses(&responses_body)
             };
-            let body = serde_json::to_vec(&req);
-            list.pop();
-            let body = body.map_err(|e| format!("the compaction's request: {e}"))?;
             // the last message's text, as codex's last assistant message,
             // and whether the model called a tool in its place
             let (mut summary, mut called) = (None, false);
-            let (got, row, limits) = self.request("compact", set, &body, |e| match e {
+            let (got, row, limits) = self.request("compact", set, payload, |e| match e {
                 Event::ApiAttempt(attempt) => {
                     if matches!(attempt, ApiAttempt::Discard(_)) {
                         summary = None;
@@ -332,7 +341,11 @@ impl Member<'_> {
                 emit(AgentEvent::Limits(limits));
             }
             match got {
-                Ok(_) => {}
+                Ok(usage) => {
+                    if self.login.route() == Route::Compatible && (usage.input > 0 || usage.output > 0) {
+                        emit(AgentEvent::Used([1, usage.input, usage.cached, usage.output]));
+                    }
+                }
                 Err(Error::Stopped) => return Err(String::new()),
                 Err(Error::Full) => {
                     // 4 bytes a token can be too few: each refusal of a cut

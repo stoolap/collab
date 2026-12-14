@@ -79,6 +79,44 @@ pub(crate) const FEATURES: Features = Features {
     catalog_ids: false,
 };
 
+/// Features for an OpenAI-compatible custom API endpoint (`compatible/<model>`).
+pub(crate) const COMPATIBLE_FEATURES: Features = Features {
+    prefix: super::compatible::PREFIX,
+    icon: "provider:openai",
+    models: &[],
+    listed: Some(super::compatible::listed),
+    versions: &[],
+    bare_aliases: false,
+    diff_by_command: true,
+    auto_compact: true,
+    plan_price: None,
+    plan_mode_tool: true,
+    context: false,
+    context_total_only: Some("OpenAI-compatible endpoints do not report context by category."),
+    rewind: true,
+    jobs: false,
+    suggestions: false,
+    side_chat: Some(&crate::harness::SideChat { prepare: btw_compatible }),
+    recap: Some(recap_compatible),
+    records_requests: false,
+    idle_compaction: false,
+    plan_marker: None,
+    mode: None,
+    bare_model: false,
+    prompt_attested: true,
+    stop_ends_start: false,
+    trust_blocks_start: false,
+    lost_session: None,
+    mcp_news: crate::harness::McpNews::Own,
+    move_lines_asks: false,
+    always_allow: true,
+    billing: crate::harness::Billing::Compatible,
+    turn_tokens: false,
+    efforts: None,
+    default_effort: Some("default · endpoint model default"),
+    catalog_ids: false,
+};
+
 /// The name a request's `model` field carries: a kept model without its
 /// "openai/", or its old alias: a session begun on either goes on
 /// with the same bytes.
@@ -90,10 +128,16 @@ fn slug(model: &str) -> &str {
 /// it as the session id and the prompt cache key, and Stoolap keeps it,
 /// so a new name would start every session's cache cold.
 pub(crate) const SESSION: &str = "openai-";
+pub(crate) const COMPATIBLE_SESSION: &str = "compatible-";
 
 pub(super) fn new_session() -> String {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     format!("{SESSION}{nanos:x}-{:x}", std::process::id())
+}
+
+pub(super) fn new_compatible_session() -> String {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    format!("{COMPATIBLE_SESSION}{nanos:x}-{:x}", std::process::id())
 }
 
 /// Model `model`'s context window ("openai/gpt-6-sol") on `route`: the API
@@ -280,6 +324,7 @@ struct SignIn {
     starting: bool,
     login: auth::Loaded,
     managed: Option<Option<Arc<crate::runtime::hub::Hub>>>,
+    compatible: Option<PathBuf>,
 }
 
 enum Reply {
@@ -309,6 +354,15 @@ impl SignIn {
         }
     }
 
+    fn prepare_compatible(&mut self, home: &Path) -> Result<String, Failure> {
+        let (base_url, login) = super::compatible::effective_in(home);
+        self.login = login;
+        match &self.login {
+            Ok(_) => Ok(format!("{base_url}/chat/completions")),
+            Err(err) => Err(err.clone()),
+        }
+    }
+
     fn reload(&mut self) -> Result<(), Failure> {
         let next = self.load()?;
         // A turn that waited for sign-in already has its model and body.
@@ -322,6 +376,9 @@ impl SignIn {
     }
 
     fn ask(&mut self, why: &Failure) {
+        if self.compatible.is_some() {
+            return;
+        }
         if matches!(self.reply, Reply::NotAsked) {
             let (reply, rx) = mpsc::channel();
             let _ = self.events.send((self.ix, AgentEvent::LoginNeeded(Provider::Codex, why.need(), reply)));
@@ -362,6 +419,9 @@ impl SignIn {
 
 impl Login for SignIn {
     fn route(&self) -> auth::Route {
+        if self.compatible.is_some() {
+            return auth::Route::Compatible;
+        }
         self.login.as_ref().map_or(auth::Route::Plan, |login| login.route())
     }
 
@@ -374,6 +434,9 @@ impl Login for SignIn {
             Ok(login) => login.access(stop),
             Err(error) => Err(error.clone()),
         };
+        if self.compatible.is_some() {
+            return got;
+        }
         if let Err(why @ Failure::SignIn(_)) = &got {
             if self.starting {
                 self.login = Err(why.clone());
@@ -468,9 +531,10 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     let home = rollout::home().ok_or_else(|| io::Error::other("no home directory for codex's threads"))?;
     let db = stoolap::Database::open(&l.paths.dsn).map_err(io::Error::other)?;
     let store = Session::new(db).map_err(io::Error::other)?.with_api_spend(l.hub.map(|h| &h.api_spend));
-    let (session, items, gone) = match (l.session, l.rewind_at) {
+    let asked_session = l.session.filter(|s| !s.starts_with(COMPATIBLE_SESSION));
+    let (session, items, gone) = match (asked_session, l.rewind_at) {
         (Some(s), Some(at)) => fork(&store, s, at, new_session)?,
-        _ => resume(&store, &home, l.session, new_session)?,
+        _ => resume(&store, &home, asked_session, new_session)?,
     };
     let (instructions, specs, mcp_due) = prompt(&store, &session, &items, || {
         let web = super::turn::web_offer(&store, login.as_ref().ok().and_then(|l| l.sign_in()).as_deref(), &session);
@@ -508,7 +572,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         mode: l.mode.to_owned(),
         // started while its plan waits: plan until collab sets a mode
         live: Arc::new(Live { planning: AtomicBool::new(l.mode == "plan"), ..Live::default() }),
-        login: SignIn { ix, events: tx.clone(), reply: Reply::NotAsked, starting: true, login, managed: Some(l.hub.cloned()) },
+        login: SignIn { ix, events: tx.clone(), reply: Reply::NotAsked, starting: true, login, managed: Some(l.hub.cloned()), compatible: None },
         store,
         context: 0,
         estimate,
@@ -556,6 +620,101 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         let _ = tx.send((ix, AgentEvent::Exited));
     })?;
     Ok(Started { proc: Box::new(OpenAi { cmds: Some(cmds), answers, stop, hint, cut, live, sent: 0, thread: Some(thread) }), prompt: None, resuming: false })
+}
+
+/// Starts member `l` on an OpenAI-compatible Chat Completions endpoint,
+/// strictly isolated from official OpenAI credentials, sessions, and spend.
+pub fn start_compatible(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<Started> {
+    let home = super::compatible::home_dir().map_err(io::Error::other)?;
+    let (base_url, login) = super::compatible::effective_in(&home);
+    if let Err(Failure::Other(error)) = &login {
+        return Err(io::Error::other(error.clone()));
+    }
+    let db = stoolap::Database::open(&l.paths.dsn).map_err(io::Error::other)?;
+    // Compatible members never attach `hub.api_spend`.
+    let store = Session::new(db).map_err(io::Error::other)?;
+    let asked_session = l.session.filter(|s| s.starts_with(COMPATIBLE_SESSION));
+    let (session, items, gone) = match (asked_session, l.rewind_at) {
+        (Some(s), Some(at)) => fork(&store, s, at, new_compatible_session)?,
+        _ => resume_compatible(&store, asked_session, new_compatible_session)?,
+    };
+    let (instructions, specs, mcp_due) = prompt(&store, &session, &items, || {
+        (instructions(l.name, l.place, l.dir, &l.paths.root, false), tools_with(true, false, &[], items.is_empty() && l.hub.is_some()))
+    })?;
+    let (cmds, rx) = mpsc::channel();
+    let (answers, answered) = mpsc::channel();
+    let (stop, hint) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+    let cut = Arc::new(AtomicU64::new(0));
+    let (tx, flag, hint_, cut_) = (tx.clone(), stop.clone(), hint.clone(), cut.clone());
+    let thread_name = format!("compatible-{}", l.name);
+    let estimate = estimated_context(&instructions, &specs, &items);
+    let questions = has_questions(&specs);
+    let chat_url = if base_url.is_empty() { String::new() } else { format!("{base_url}/chat/completions") };
+    let mut own = Own {
+        name: l.name.to_owned(),
+        dir: l.dir.to_path_buf(),
+        data: l.paths.data.clone(),
+        url: chat_url,
+        history_route: auth::Route::Compatible,
+        session,
+        instructions,
+        specs,
+        questions,
+        no_images: None,
+        mcp: l.hub.and_then(|h| h.mcp()).map(Path::to_owned),
+        mcp_due,
+        web_ok: false,
+        place: l.place.to_owned(),
+        root: l.paths.root.clone(),
+        model: l.model.map(str::to_owned),
+        effort: l.effort.map(str::to_owned),
+        mode: l.mode.to_owned(),
+        live: Arc::new(Live { planning: AtomicBool::new(l.mode == "plan"), ..Live::default() }),
+        login: SignIn { ix, events: tx.clone(), reply: Reply::NotAsked, starting: true, login, managed: None, compatible: Some(home) },
+        store,
+        context: 0,
+        estimate,
+        auto: true,
+        unkept: false,
+        collab: Collab(
+            l.hub.map(|h| crate::runtime::server::Local::join(h.clone(), l.paths, l.name).map(|local| local.with_questions(questions))).transpose()?,
+        ),
+    };
+    let live = own.live.clone();
+    let hub = l.hub.cloned();
+    let thread = std::thread::Builder::new().name(thread_name).spawn(move || {
+        let _work = match &hub {
+            Some(hub) => match hub.admit() {
+                Some(work) => Some(work),
+                None => return,
+            },
+            None => None,
+        };
+        own.login.starting = false;
+        let _ = tx.send((ix, AgentEvent::Session(own.session.clone())));
+        if let Some(why) = gone {
+            let _ = tx.send((ix, AgentEvent::SessionGone(why)));
+        }
+        if let Some(id) = reply_id(&items) {
+            let _ = tx.send((ix, AgentEvent::Reply(id)));
+        }
+        run(own, items, &rx, &answered, &flag, &hint_, &cut_, &mut |e| {
+            let _ = tx.send((ix, e));
+        });
+        let _ = tx.send((ix, AgentEvent::Exited));
+    })?;
+    Ok(Started { proc: Box::new(OpenAi { cmds: Some(cmds), answers, stop, hint, cut, live, sent: 0, thread: Some(thread) }), prompt: None, resuming: false })
+}
+
+fn resume_compatible(store: &Session, asked: Option<&str>, new: impl FnOnce() -> String) -> io::Result<(String, Vec<Box<RawValue>>, Option<String>)> {
+    let mut items = Vec::new();
+    let Some(s) = asked else { return Ok((new(), items, None)) };
+    store.items_of(s, &mut items).map_err(io::Error::other)?;
+    if !items.is_empty() {
+        answer_open(store, s, &mut items)?;
+        return Ok((s.to_owned(), items, None));
+    }
+    Ok((new(), items, None))
 }
 
 /// What member `name`'s model is told before its conversation, now: its
@@ -811,6 +970,86 @@ fn recap_error(error: crate::harness::http::Error) -> io::Error {
     io::Error::new(if refused { io::ErrorKind::PermissionDenied } else { io::ErrorKind::Other }, error.to_string())
 }
 
+fn btw_compatible(l: &Launch, side: SideQuestion) -> io::Result<SideRun> {
+    let model = l.model.and_then(super::compatible::model_slug).map(str::to_owned).ok_or_else(|| io::Error::other("no model: pick compatible/<model>"))?;
+    let home = super::compatible::home_dir().map_err(io::Error::other)?;
+    let (base_url, login) = super::compatible::effective_in(&home);
+    let mut login = login.map_err(|e| io::Error::other(e.to_string()))?;
+    let store = Session::new(stoolap::Database::open(&l.paths.dsn).map_err(io::Error::other)?).map_err(io::Error::other)?;
+    let mut items = Vec::new();
+    if side.session.starts_with(COMPATIBLE_SESSION) {
+        store.items_of(side.session, &mut items).map_err(io::Error::other)?;
+    }
+    if side.active {
+        let n = reply_at(&items, side.last_reply).ok_or_else(|| io::Error::other("wait for the member's turn to end"))?;
+        items.truncate(n);
+    }
+    items.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": super::super::side_prompt(&side)}]})));
+    let (instructions, tools) = match store.prompt_of(side.session).map_err(io::Error::other)? {
+        Some((kept, tools)) => (kept, kept_tools(tools)),
+        None => (instructions(l.name, l.place, l.dir, &l.paths.root, false), tools(true, false)),
+    };
+    let (session, effort, name) = (side.session.to_owned(), l.effort.map(str::to_owned), l.name.to_owned());
+    let url = format!("{base_url}/chat/completions");
+    let hub = l.hub.cloned();
+    Ok(SideRun::Exchange(Box::new(move |cancelled| {
+        let _work = hub.as_ref().map(|h| h.admit().ok_or_else(|| io::Error::other("collab is closing"))).transpose()?;
+        match super::turn::aside(
+            &url,
+            &mut *login,
+            &store,
+            &name,
+            "btw",
+            &model,
+            effort.as_deref(),
+            &instructions,
+            &items,
+            &tools,
+            &session,
+            cancelled,
+            Duration::from_secs(90),
+        ) {
+            Ok((text, usage, limits)) => Ok(SideAnswer::Text { text, cost: None, cached: usage.cached, limits }),
+            Err(e) => Err(io::Error::other(e.to_string())),
+        }
+    })))
+}
+
+fn recap_compatible(l: &Launch, records: &str, _api: Option<bool>) -> io::Result<SideRun> {
+    let model = l.model.and_then(super::compatible::model_slug).map(str::to_owned).ok_or_else(|| io::Error::other("no model: pick compatible/<model>"))?;
+    let home = super::compatible::home_dir().map_err(io::Error::other)?;
+    let (base_url, login) = super::compatible::effective_in(&home);
+    let mut login = login.map_err(|e| io::Error::new(io::ErrorKind::PermissionDenied, e.to_string()))?;
+    let store = Session::new(stoolap::Database::open(&l.paths.dsn).map_err(io::Error::other)?).map_err(io::Error::other)?;
+    let items = [item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": records}]}))];
+    let (session, name) = (format!("recap:{}", l.name), l.name.to_owned());
+    let url = format!("{base_url}/chat/completions");
+    let hub = l.hub.cloned();
+    Ok(SideRun::Exchange(Box::new(move |cancelled| {
+        let _work = hub.as_ref().map(|h| h.admit().ok_or_else(|| io::Error::other("collab is closing"))).transpose()?;
+        let tools = RawValue::from_string("[]".into()).map_err(io::Error::other)?;
+        match super::turn::aside_capped(
+            &url,
+            &mut *login,
+            &store,
+            &name,
+            "recap",
+            &model,
+            None,
+            crate::harness::RECAP_PROMPT,
+            &items,
+            &tools,
+            &session,
+            Some(RECAP_OUTPUT),
+            cancelled,
+            Duration::from_secs(60),
+        ) {
+            Ok((text, usage, limits)) => Ok(SideAnswer::Text { text, cost: None, cached: usage.cached, limits }),
+            Err(e) => Err(recap_error(e)),
+        }
+    })))
+}
+
 /// How many of `items` reply `at` ends: none when `at` is not one of them.
 fn reply_at(items: &[Box<RawValue>], at: &str) -> Option<usize> {
     at.split_once('-').and_then(|(n, _)| n.parse::<usize>().ok()).filter(|&n| n <= items.len() && reply_id(&items[..n]).as_deref() == Some(at))
@@ -939,19 +1178,43 @@ fn run(
         // the turn borrows `own` whole: the mode is its own; plan mode over
         // it is `own.live`, which each call reads
         let mode = own.mode.clone();
-        let Some(model) = model.as_deref().map(slug) else {
-            emit(AgentEvent::TurnEnd { is_error: true, cost: None, window: 0, error: "no model: pick openai/<model>".into(), retry: TurnRetry::Never });
-            continue;
+        let (resolved_model, window, default_effort) = if let Some(home) = own.login.compatible.clone() {
+            let Some(m) = model.as_deref().and_then(super::compatible::model_slug) else {
+                emit(AgentEvent::TurnEnd { is_error: true, cost: None, window: 0, error: "no model: pick compatible/<model>".into(), retry: TurnRetry::Never });
+                continue;
+            };
+            match own.login.prepare_compatible(&home) {
+                Ok(chat_url) => own.url = chat_url,
+                Err(error) => {
+                    emit(AgentEvent::TurnEnd {
+                        is_error: !stop.load(Ordering::Acquire),
+                        cost: None,
+                        window: 0,
+                        error: error.to_string(),
+                        retry: TurnRetry::Never,
+                    });
+                    continue;
+                }
+            }
+            (m, super::compatible::window_in(&home, m), None)
+        } else {
+            let Some(m) = model.as_deref().map(slug) else {
+                emit(AgentEvent::TurnEnd { is_error: true, cost: None, window: 0, error: "no model: pick openai/<model>".into(), retry: TurnRetry::Never });
+                continue;
+            };
+            if let Err(error) = own.login.prepare() {
+                emit(AgentEvent::TurnEnd { is_error: !stop.load(Ordering::Acquire), cost: None, window: 0, error: error.to_string(), retry: TurnRetry::Never });
+                continue;
+            }
+            let (w, eff) = windows(m, own.login.route());
+            (m, w, eff)
         };
-        if let Err(error) = own.login.prepare() {
-            emit(AgentEvent::TurnEnd { is_error: !stop.load(Ordering::Acquire), cost: None, window: 0, error: error.to_string(), retry: TurnRetry::Never });
-            continue;
-        }
-        let (window, default_effort) = windows(model, own.login.route());
-        let set = Settings { model, effort: effort.as_deref().or(default_effort), mode: &mode, window };
+        let set = Settings { model: resolved_model, effort: effort.as_deref().or(default_effort), mode: &mode, window };
         let done = catch_unwind(AssertUnwindSafe(|| {
             let ended = turn(&mut own, (text.as_deref(), wake.as_ref(), read), &set, &mut items, answers, stop, emit);
-            if let Some(human) = suggest.as_deref().filter(|_| ended) {
+            if own.login.compatible.is_none()
+                && let Some(human) = suggest.as_deref().filter(|_| ended)
+            {
                 guess(&mut own, human, &set, &mut items, hint, emit);
             }
         }));

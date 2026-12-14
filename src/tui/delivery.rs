@@ -370,7 +370,8 @@ impl App {
         let id = rest.and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next()).and_then(|n| n.parse::<i64>().ok());
         let Some(id) = p.about.task.or(id) else { return };
         let Some(a) = self.agents.iter().find(|a| a.name == who) else { return };
-        let (spent, on_plan, removed) = (a.cost(), a.harness.features().plan_price.is_some(), a.removed);
+        let (spent, unpriced, removed) =
+            (a.cost(), a.harness.features().plan_price.is_some() || a.harness.features().billing == harness::Billing::Compatible, a.removed);
         let idle = !matches!(a.status, Status::Working | Status::Asking);
         if p.kind == "drop" {
             // given back: its owner's part ends with its turn, when its
@@ -379,7 +380,7 @@ impl App {
                 self.delivery.given.push((id, part));
                 // one removed left no turn end: its part is not known
                 if idle {
-                    self.end_parts(who, (!removed).then_some(spent), on_plan);
+                    self.end_parts(who, (!removed).then_some(spent), unpriced);
                     let end = self.turn_end(who, spent);
                     self.work_on(who, end);
                 } else if !self.delivery.leaving.iter().any(|w| w == who) {
@@ -607,7 +608,7 @@ impl App {
             harness::Billing::Collab if self.uses_api(a) => Paid::Api,
             harness::Billing::Collab => Paid::Plan,
             harness::Billing::Login => spend::claude_paid(a),
-            harness::Billing::Unknown | harness::Billing::Quota => Paid::Unknown,
+            harness::Billing::Unknown | harness::Billing::Quota | harness::Billing::Compatible => Paid::Unknown,
         };
         match self.delivery.paying.get_mut(who) {
             Some(seen) => {
@@ -807,11 +808,11 @@ impl App {
 
     pub(super) fn costed(&mut self, who: &str) {
         let Some(a) = self.agents.iter().find(|a| a.name == who) else { return };
-        let (spent, on_plan) = (a.cost(), a.harness.features().plan_price.is_some());
+        let (spent, unpriced) = (a.cost(), a.harness.features().plan_price.is_some() || a.harness.features().billing == harness::Billing::Compatible);
         // how it pays, at each turn end: a part over a change is Mixed
         let now = self.paid_now(who);
         // a part it gave back ends with this turn
-        self.end_parts(who, Some(spent), on_plan);
+        self.end_parts(who, Some(spent), unpriced);
         let (mine, rest) = std::mem::take(&mut self.delivery.unpriced).into_iter().partition(|u| u.0 == who);
         self.delivery.unpriced = rest;
         // now, read once and only when used, as most turn ends have no
@@ -827,7 +828,7 @@ impl App {
             // its turns on it so far: its tokens, kept with its dollars
             // once the parts given back end
             let spans = owner.spans_to(at()).collect();
-            let own = part(owner, spent, on_plan).map(|own| (own, owner.paid(now)));
+            let own = part(owner, spent, unpriced).map(|own| (own, owner.paid(now)));
             self.delivery.due.push((id, ix, post, own, spans));
             if !self.delivery.given.iter().any(|g| g.0 == id) {
                 self.priced(id);

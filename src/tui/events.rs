@@ -796,6 +796,11 @@ impl App {
                 for (sum, n) in a.used.iter_mut().zip(used) {
                     *sum += n;
                 }
+                if a.harness.features().billing == harness::Billing::Compatible {
+                    for (sum, n) in a.tokens.iter_mut().zip(used) {
+                        *sum += n;
+                    }
+                }
             }
             AgentEvent::Context(tokens, ttl) => {
                 let a = &mut self.agents[i];

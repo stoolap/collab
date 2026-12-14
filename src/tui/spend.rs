@@ -519,7 +519,7 @@ pub(super) fn pays(a: &Agent) -> hub::Pays {
     match a.harness.features().billing {
         harness::Billing::Login if claude_paid(a) == Paid::Plan => hub::Pays::Plan,
         harness::Billing::Collab => hub::Pays::OpenAi,
-        harness::Billing::Login | harness::Billing::Unknown | harness::Billing::Quota => hub::Pays::Other,
+        harness::Billing::Login | harness::Billing::Unknown | harness::Billing::Quota | harness::Billing::Compatible => hub::Pays::Other,
     }
 }
 
@@ -578,7 +578,7 @@ impl App {
         let f = a.harness.features();
         let tokens = if f.records_requests {
             self.hub.api_spend.member(&a.name).tokens
-        } else if f.turn_tokens {
+        } else if f.turn_tokens || f.billing == harness::Billing::Compatible {
             let [_, input, cached, output] = a.tokens;
             [input, cached, output]
         } else {
@@ -857,6 +857,7 @@ impl App {
             }
             harness::Billing::Unknown => return SPEND_ROUTE_UNKNOWN.into(),
             harness::Billing::Quota => return "Antigravity quota".into(),
+            harness::Billing::Compatible => return "API · price unknown".into(),
             harness::Billing::Collab if !self.uses_api(a) => {
                 return if self.plan_signed_in() { "ChatGPT plan" } else { SPEND_SIGNED_OUT }.into();
             }

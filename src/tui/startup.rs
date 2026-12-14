@@ -90,6 +90,14 @@ pub(super) fn kept_agent(paths: &Paths, hub: &Hub, opts: &Options, route: harnes
             a.reported_usd = reported_usd;
             a.api_spent = api;
             openai_card(&mut a, hub, opts.model.as_deref(), route);
+            if a.harness.features().billing == harness::Billing::Compatible {
+                a.window = a.model.as_deref().or(opts.model.as_deref()).and_then(harness::openai::compatible::window).unwrap_or(0);
+                if let Some(provider) = a.harness.provider()
+                    && let Ok(tokens) = hub.write(|s| s.provider_tokens(n, provider))
+                {
+                    a.tokens = tokens;
+                }
+            }
         }
         Err(e) => crate::log!("collab: @{n}'s turns: {e}"),
     }
@@ -121,6 +129,7 @@ const ANTIGRAVITY: u8 = 1 << 2;
 const DATABASE: u8 = 1 << 3;
 const FINISHED: u8 = 1 << 4;
 const ABANDONED: u8 = 1 << 5;
+const COMPATIBLE: u8 = 1 << 6;
 
 pub(super) struct Closing {
     phase: Arc<AtomicU8>,
@@ -148,6 +157,7 @@ impl Closing {
             (true, _) => "Closing the database. Ctrl+C to exit without waiting.",
             (false, pending) if pending & CLAUDE != 0 => "Closing Claude Code. Ctrl+C to exit without waiting.",
             (false, pending) if pending & OPENAI != 0 => "Closing OpenAI members. Ctrl+C to exit without waiting.",
+            (false, pending) if pending & COMPATIBLE != 0 => "Closing OpenAI Compatible members. Ctrl+C to exit without waiting.",
             (false, pending) if pending & ANTIGRAVITY != 0 => "Closing Antigravity members. Ctrl+C to exit without waiting.",
             _ => "Closing the MCP server. Ctrl+C to exit without waiting.",
         }
@@ -191,6 +201,7 @@ impl App {
             let kind = match a.harness {
                 harness::Kind::Claude => CLAUDE,
                 harness::Kind::OpenAi | harness::Kind::Wrapper => OPENAI,
+                harness::Kind::Compatible => COMPATIBLE,
                 harness::Kind::Antigravity => ANTIGRAVITY,
             };
             if !a.removed && a.harness != harness::Kind::Wrapper {
@@ -202,10 +213,15 @@ impl App {
                 processes.push((kind, process));
             }
         }
-        let member_steps: Vec<_> = [(close_screen::Step::Claude, CLAUDE), (close_screen::Step::OpenAi, OPENAI), (close_screen::Step::Antigravity, ANTIGRAVITY)]
-            .into_iter()
-            .filter(|&(_, kind)| present & kind != 0)
-            .collect();
+        let member_steps: Vec<_> = [
+            (close_screen::Step::Claude, CLAUDE),
+            (close_screen::Step::OpenAi, OPENAI),
+            (close_screen::Step::Compatible, COMPATIBLE),
+            (close_screen::Step::Antigravity, ANTIGRAVITY),
+        ]
+        .into_iter()
+        .filter(|&(_, kind)| present & kind != 0)
+        .collect();
         let mut steps: Vec<_> = member_steps.iter().map(|&(step, _)| step).collect();
         steps.extend([close_screen::Step::Mcp, close_screen::Step::Database]);
         let shells = std::mem::take(&mut self.shells);

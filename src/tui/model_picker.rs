@@ -240,7 +240,8 @@ impl App {
         if changed.is_ok() && different {
             self.hub.api_spend.model_changed(&name);
         }
-        let api_model = (changed.is_ok() && self.picker.api_catalog.is_some()).then(|| own.or(default).map(str::to_owned)).flatten();
+        let api_model =
+            (changed.is_ok() && to == harness::Kind::OpenAi && self.picker.api_catalog.is_some()).then(|| own.or(default).map(str::to_owned)).flatten();
         match changed {
             Ok(()) if thread && runs_in_collab => self.info(format!("@{name} now runs on {}; it goes on with its codex thread", shown(m))),
             Ok(()) if thread => self.info(format!(

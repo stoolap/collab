@@ -107,6 +107,7 @@ pub enum Route {
     #[default]
     Plan,
     Api,
+    Compatible,
 }
 
 /// A token given whole, which no refresh changes.

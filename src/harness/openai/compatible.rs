@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use super::oauth;
+use super::{auth, oauth};
 use crate::harness::http;
 
 /// Prefix for models assigned to members on the OpenAI-compatible provider.
@@ -233,6 +233,55 @@ impl Saved {
     }
 }
 
+/// Resolves collab's home directory on the calling thread.
+pub(crate) fn home_dir() -> Result<PathBuf, String> {
+    super::api_key::home().map_err(str::to_owned)
+}
+
+struct CompatibleLogin {
+    home: PathBuf,
+    key: CompatibleKey,
+    fingerprint: [u8; 32],
+}
+
+impl auth::Login for CompatibleLogin {
+    fn route(&self) -> auth::Route {
+        auth::Route::Compatible
+    }
+
+    fn access(&mut self, stop: &AtomicBool) -> Result<String, auth::Failure> {
+        if stop.load(Ordering::Acquire) {
+            return Err("stopped".into());
+        }
+        let current = Saved::read(&self.home)?.ok_or_else(|| auth::Failure::SignIn(NOT_CONFIGURED.to_owned()))?;
+        if current.fingerprint() != self.fingerprint {
+            return Err("The OpenAI-compatible connection changed. Send the request again.".into());
+        }
+        Ok(self.key.secret().to_owned())
+    }
+
+    fn refused(&mut self, _: &str, _: &AtomicBool) -> Result<bool, auth::Failure> {
+        Ok(false)
+    }
+
+    fn sign_in(&self) -> Option<String> {
+        None
+    }
+}
+
+/// Resolves the saved OpenAI-compatible base URL and login from `home`.
+pub(crate) fn effective_in(home: &Path) -> (String, auth::Loaded) {
+    match Saved::read(home) {
+        Ok(Some(saved)) => {
+            let base_url = saved.base_url.clone();
+            let fingerprint = saved.fingerprint();
+            (base_url, Ok(Box::new(CompatibleLogin { home: home.to_owned(), key: saved.key, fingerprint })))
+        }
+        Ok(None) => (String::new(), Err(auth::Failure::SignIn(NOT_CONFIGURED.to_owned()))),
+        Err(err) => (String::new(), Err(auth::Failure::Other(err))),
+    }
+}
+
 /// Checks the connection against `GET {base_url}/models` and saves it in
 /// collab's home. On failure or cancellation, existing saved settings stay intact.
 pub fn connect_and_save(base_url: &str, key: String, stop: &AtomicBool) -> Result<ConnectionSummary, String> {
@@ -407,9 +456,11 @@ pub fn parse_models(text: &str, secret: &str) -> Result<Vec<CompatibleModel>, St
     let mut models: Vec<CompatibleModel> = Vec::with_capacity(entries.len());
     for entry in entries {
         let Some(obj) = entry.as_object() else {
-            return Err("The API endpoint sent an invalid model list.".to_owned());
+            continue;
         };
-        let slug = obj.get("id").and_then(Value::as_str).map(str::trim).ok_or_else(|| "The API endpoint sent an invalid model list.".to_owned())?;
+        let Some(slug) = obj.get("id").and_then(Value::as_str).map(str::trim) else {
+            continue;
+        };
         if echoes_secret(slug, secret) {
             return Err("The API endpoint sent an invalid model list.".to_owned());
         }
@@ -434,7 +485,7 @@ pub fn parse_models(text: &str, secret: &str) -> Result<Vec<CompatibleModel>, St
         models.push(CompatibleModel { slug: slug.to_owned(), display_name, window });
     }
     if models.is_empty() {
-        return Err("The API endpoint sent an invalid model list.".to_owned());
+        return Err("The API endpoint listed no usable models.".to_owned());
     }
     Ok(models)
 }
@@ -605,9 +656,11 @@ mod tests {
         let err = parse_models(&echoed_name, secret).unwrap_err();
         assert!(!err.contains(secret), "{err}");
 
-        // Reject empty or malformed lists.
-        assert!(parse_models(r#"{"data":[]}"#, secret).is_err());
-        assert!(parse_models(r#"{"data":[{"no_id":1}]}"#, secret).is_err());
+        // Reject empty, unusable, or malformed lists, while skipping bad individual entries when usable ones exist.
+        let mixed = serde_json::json!({"data": ["not-an-object", {"no_id": 1}, {"id": "valid/model:1"}]}).to_string();
+        assert_eq!(parse_models(&mixed, secret).unwrap().len(), 1);
+        assert_eq!(parse_models(r#"{"data":[]}"#, secret), Err("The API endpoint listed no models.".into()));
+        assert_eq!(parse_models(r#"{"data":[{"no_id":1},"bad"]}"#, secret), Err("The API endpoint listed no usable models.".into()));
         assert!(parse_models("not-json", secret).is_err());
     }
 
