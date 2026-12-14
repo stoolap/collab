@@ -20,7 +20,7 @@ const WINDOW: usize = 16;
 const INCOMING: usize = 16;
 const MAX_FRAME: usize = 256 * 1024;
 const COMMAND: &str = "inbox-pane";
-pub(super) const MIN_COLUMNS: u32 = 115;
+pub(super) const MIN_COLUMNS: u32 = 130;
 pub(in crate::tui) const REOPEN: &str = "inbox.reopen";
 
 pub(super) fn take_reopen(path: &Path) -> bool {
