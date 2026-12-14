@@ -109,13 +109,17 @@ const TERN_KINDS: &[&str] = &[
     "web",
 ];
 
+fn without_css_comments(sheet: &str) -> String {
+    sheet.split("/*").enumerate().map(|(i, s)| if i == 0 { s } else { s.split_once("*/").map_or("", |(_, r)| r) }).collect()
+}
+
 /// The rules of `sheet` whose selector names a class of Tern's: those with
 /// one Tern says may change (its kinds' inner parts and state classes) or
 /// does not document, then those with its stable `.sf-<kind>` hooks alone.
 fn tern_classes(sheet: &str) -> (usize, usize) {
     let (mut fragile, mut stable) = (0, 0);
     // comments name classes too (".q-*"): they are no selector
-    let text: String = sheet.split("/*").enumerate().map(|(i, s)| if i == 0 { s } else { s.split_once("*/").map_or("", |(_, r)| r) }).collect();
+    let text = without_css_comments(sheet);
     let mut rest = text.as_str();
     while let Some(open) = rest.find('{') {
         // a selector runs from the end of the rule before it to its brace, over as many lines as it takes
@@ -156,6 +160,44 @@ fn collab_css_writes_no_new_rule_on_tern_s_inner_classes() {
     assert_eq!(tern_classes("@media (x) { .sf-tool .sf-tool-head { top: 0; } }\n[data-role='omp.tray.tail'] { top: 0; }\n"), (1, 0));
     // a selector list broken over lines is one rule; a comment is none
     assert_eq!(tern_classes("/* .q-pick */\n.sf-tray-card,\n[data-role='a'] { top: 0; }\n"), (1, 0));
+}
+
+/// `tern docs styles/variables` lists the readable theme tokens. The message
+/// fill is documented in `elements/work`; the syntax colors are theme tokens.
+fn undocumented_css_variables(sheet: &str) -> (Vec<String>, Vec<String>) {
+    const READ: &[&str] =
+        &["accent", "card", "live", "ok", "page", "sf-c-accent", "sf-c-error", "sf-c-muted", "sf-c-success", "sf-c-warning", "t1", "t2", "warn"];
+    const WRITE: &[&str] = &["msg-bubble", "omp-syntaxFunction", "omp-syntaxKeyword", "omp-syntaxNumber", "omp-syntaxString", "omp-syntaxType"];
+    let local = |name: &str| name.starts_with("collab-") || name == "lv";
+    let text = without_css_comments(sheet);
+    let mut reads = Vec::new();
+    let mut writes = Vec::new();
+    let mut defined = Vec::new();
+    for (i, _) in text.match_indices("--") {
+        let suffix = &text[i + 2..];
+        let name = suffix.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')).next().unwrap_or_default();
+        if text[..i].trim_end().ends_with("var(") {
+            reads.push(name);
+        } else if suffix[name.len()..].trim_start().starts_with(':') {
+            defined.push(name);
+            if !local(name) && !WRITE.contains(&name) {
+                writes.push(name.to_owned());
+            }
+        }
+    }
+    let reads = reads.into_iter().filter(|n| !(READ.contains(n) || WRITE.contains(n) || local(n) && defined.contains(n))).map(str::to_owned).collect();
+    (reads, writes)
+}
+
+#[test]
+fn collab_css_uses_documented_tern_variables() {
+    assert_eq!(undocumented_css_variables(SHEET), (vec![], vec![]), "undocumented variable reads and writes");
+    assert_eq!(
+        undocumented_css_variables(
+            "/* var(--ignored); --ignored: 0 */ x { --collab-local: 0; --mystery: 1; color: var( --err, var(--t1)); x: var(--collab-local); }"
+        ),
+        (vec!["err".into()], vec!["mystery".into()]),
+    );
 }
 
 /// Tern draws the same card as the terminal: its row is written once, as
@@ -215,7 +257,13 @@ fn a_tern_question_shares_answers_across_pages_and_sends_once() {
     assert!(view.contains(r#""step":1"#) && view.contains("Checks") && view.contains("Which checks should run before publishing?"));
     assert!(view.contains("Run all three providers with fakes.") && view.contains(r#""submit":"Send answers""#));
     app.on_msg(Msg::Question(id, 1, Action::Send));
-    assert!(dock(&app).contains("collab.question.error"));
+    let error_view = app.view();
+    let card = error_view.regions()[1].unwrap().child_nodes().iter().find(|node| node.props()["key"] == "question").unwrap();
+    let body = card.child_nodes().iter().find(|node| node.props()["key"] == "body").unwrap();
+    let error = body.child_nodes().iter().find(|node| node.props()["key"] == "error").unwrap();
+    let span = &error.props()["spans"][0];
+    assert_eq!(span["s"], "error");
+    assert!(!span["t"].as_str().unwrap().is_empty());
     assert!(rx.try_recv().is_err());
     app.on_msg(Msg::Question(id, 1, Action::Toggle(0)));
     app.on_msg(Msg::Question(id, 1, Action::Toggle(1)));

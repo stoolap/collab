@@ -108,7 +108,7 @@ impl App {
         rows = rows.answers(answers.collect::<std::collections::BTreeMap<_, _>>());
         body = body.child(rows);
         if let Some(error) = draft.and_then(|d| d.error.as_deref()) {
-            body = body.child(ui::text(error).key("error").role("collab.question.error"));
+            body = body.child(ui::text(ui::span(error).style(ui::Token::Error)).key("error"));
         }
         let mut foot = buttons_row("foot");
         // Tern does not emit a change when the selected radio is clicked again.

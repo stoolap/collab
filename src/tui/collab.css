@@ -23,7 +23,6 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--page)) r g b / 20%)
 [data-role='collab.choice'] > .sf-row { justify-content: flex-end; flex-wrap: wrap; margin: 14px -18px 0; padding: 12px 18px; border-top: 1px solid rgb(from var(--t1) r g b / 7%); }
 [data-role='collab.choice'] > .sf-row > .sf-button { border-radius: 999px; padding: 0 18px; }
 [data-role='collab.question.heading'] { font-weight: 600; }
-[data-role='collab.question.error'] { color: var(--err); }
 /* A post to the person stands out by an accent bar beside its text. */
 [data-role='collab.for-me'] { border-left: 2px solid var(--sf-c-accent); padding-left: 8px; }
 [data-role='collab.shot'] { align-self: start; max-width: 100%; border-radius: 6px; }
