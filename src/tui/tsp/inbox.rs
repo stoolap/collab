@@ -149,14 +149,12 @@ pub(in crate::tui) struct Mailbox {
     pub keys: bool,
     /// The sidebar's picked row: a reply to it or a new row keeps it.
     pub pick: Option<RowId>,
-    /// The terminal's width as last drawn; tern's is the surface's.
+    /// The terminal's width as last drawn.
     pub width: Cell<u32>,
     generation: Cell<u64>,
     rows: Cached<RowsKey, Rc<Rows>>,
     /// The open row, by its entry: a frame does not search its thread again.
     open: Cached<(RowsKey, usize), OpenRow>,
-    /// tern's sidebar as last built: a frame with no change sends it again.
-    side: Cached<(RowsKey, bool, Option<usize>, bool), Node<Msg>>,
 }
 
 /// My messages' rows: what waits first, so each tab is a slice.
@@ -215,8 +213,6 @@ type Cached<K, V> = RefCell<Option<(K, V)>>;
 
 /// The sidebar's width, in columns.
 pub(in crate::tui) const SIDE_W: u32 = 44;
-/// The most rows tern's sidebar sends past the picked one's place.
-const SIDE_SHOWN: usize = 40;
 /// The least the stream keeps beside the sidebar: a narrower window has
 /// My messages as a popup.
 const STREAM_MIN: u32 = 80;
@@ -444,16 +440,11 @@ impl App {
         }
     }
 
-    /// The screen's width in columns: tern's surface, or the terminal as
-    /// last drawn.
-    fn screen_cols(&self) -> u32 {
-        if self.tern { self.surface.cols } else { self.mailbox.width.get() }
-    }
-
-    /// Whether the window is wide enough for the sidebar: the stream keeps
-    /// STREAM_MIN columns beside it.
+    /// Whether the terminal is wide enough for the sidebar: the stream
+    /// keeps STREAM_MIN columns beside it. Tern has My messages as a popup:
+    /// a sheet cannot end a panel at its dock's top.
     pub(in crate::tui) fn side_fits(&self) -> bool {
-        self.screen_cols() >= SIDE_W + STREAM_MIN
+        !self.tern && self.mailbox.width.get() >= SIDE_W + STREAM_MIN
     }
 
     /// Whether My messages shows as the sidebar: wide enough, not hidden.
@@ -648,74 +639,6 @@ impl App {
         let items: Vec<Node<Msg>> = rows.iter().map(|r| self.inbox_item(r).into()).collect();
         let list = ui::list().key("posts").selected(picked).children(items).on_select(|id| Msg::Read(id.rsplit('.').next().and_then(|n| n.parse().ok())));
         vec![self.inbox_tabs(), list.into()]
-    }
-
-    /// The sidebar in tern, at the stream's right: its head with ×, the
-    /// tabs, a tab's rows, the picked one open in place with its newest
-    /// post and its buttons. Built once per change, not per frame.
-    pub(super) fn inbox_side_node(&self) -> Node<Msg> {
-        let (rows, at) = self.side_tab();
-        let key = (self.rows_key(), rows.waiting, at, self.surface.hour12);
-        if let Some((k, side)) = &*self.mailbox.side.borrow()
-            && *k == key
-        {
-            return side.clone();
-        }
-        let side = self.build_side(&rows, at);
-        *self.mailbox.side.borrow_mut() = Some((key, side.clone()));
-        side
-    }
-
-    fn build_side(&self, rows: &Tab, at: Option<usize>) -> Node<Msg> {
-        let hide = ui::button("")
-            .key("hide")
-            .icon("x")
-            .variant(ui::ButtonVariant::Quiet)
-            .size(ui::ButtonSize::Sm)
-            .prop("title", "Hide · Ctrl+P twice")
-            .on_click(Msg::InboxHide);
-        let head = buttons_row("head")
-            .child(ui::text(vec![ui::span("My messages").style(ui::Token::Strong)]).key("title"))
-            .child(ui::text(vec![ui::span("Ctrl+P pick · Ctrl+E done").style(ui::Token::Muted)]).key("keys"))
-            .child(hide);
-        let mut parts: Vec<Node<Msg>> = vec![head.into(), self.inbox_tabs()];
-        match at {
-            None => parts.push(Self::inbox_empty_node(rows.waiting)),
-            Some(at) => {
-                // the rows up to the picked one, it open, then the rest
-                let list = |key: &str, rows: &[Row], selected: String| -> Node<Msg> {
-                    ui::list()
-                        .key(key.to_owned())
-                        .selected(selected)
-                        .children(rows.iter().map(|r| Node::from(self.inbox_item(r))))
-                        .on_select(|id| Msg::InboxPick(id.rsplit('.').next().and_then(|n| n.parse().ok()).unwrap_or(usize::MAX)))
-                        .into()
-                };
-                let mut inside = vec![list("above", &rows[..=at], format!("layer.side.rows.above.{}", rows[at].i))];
-                if let Some(r) = rows.get(at) {
-                    let (body, acts) = self.open_row(r);
-                    let acts = acts.iter().fold(buttons_row("acts"), |b, (label, msg)| {
-                        let primary = matches!(*label, "Approve" | "Reply" | "Vote" | "Retry");
-                        let button = ui::button(*label).key(label.to_lowercase().replace(' ', "-")).size(ui::ButtonSize::Sm).on_click(msg.clone());
-                        b.child(if primary { button.variant(ui::ButtonVariant::Primary) } else { button })
-                    });
-                    let body: String = body.lines().take(super::super::sidebar::BODY_LINES).collect::<Vec<_>>().join("\n");
-                    inside.push(ui::col().key("open").role("collab.side-open").child(ui::md(body).key("body")).child(acts).into());
-                }
-                // SIDE_SHOWN rows at most, and through the picked one: a
-                // long tab costs a frame no more; ↓ reaches the rest
-                let end = rows.len().min((at + 1).max(SIDE_SHOWN));
-                if at + 1 < end {
-                    inside.push(list("below", &rows[at + 1..end], String::new()));
-                }
-                if end < rows.len() {
-                    let more = format!("{} more · Ctrl+P, then ↓", rows.len() - end);
-                    inside.push(ui::text(vec![ui::span(more).style(ui::Token::Muted)]).key("more").into());
-                }
-                parts.push(ui::scroll().key("rows").prop("grow", true).children(inside).into());
-            }
-        }
-        ui::col().key("side").role("collab.side").children(parts).into()
     }
 
     /// A sidebar row clicked: it is picked and its newest post shows, so

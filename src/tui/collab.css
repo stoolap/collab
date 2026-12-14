@@ -356,30 +356,15 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--page)) r g b / 20%)
 .sf-overlay[data-role='collab.inbox'] .sf-ov-body > .sf-scroll { flex: 1 1 0; min-height: 0; margin-bottom: 16px; }
 /* its reply box is two lines high from the start */
 .sf-overlay[data-role='collab.inbox'] .sf-editor .sf-ed-text { min-height: 2.8em; }
-/* My messages' sidebar sits in the layer at the right, 44 columns wide. A sheet cannot reach the region elements, so a
-   hidden mark first in the stream and in the dock moves what follows it out of those columns: the stream's measure
-   ends left of it, the composer is centered in the room left, and the beside bar ends at its edge. Tern has no panel
-   that ends at the dock's top. */
-.sf-col[data-role='collab.side'] {
-  position: absolute; top: 0; right: 0; bottom: 0; box-sizing: border-box;
-  width: calc(44 * var(--sf-cw)); display: flex; flex-direction: column; gap: 8px; padding: 10px 12px;
-  border-left: 1px solid color-mix(in srgb, var(--t1) 12%, transparent); background: var(--panel);
-}
-.sf-hidden[data-id='main.side-mark'] ~ * { margin-right: calc(44 * var(--sf-cw)); max-width: min(var(--rd-measure, 100%), calc(100% - 44 * var(--sf-cw))); }
-.sf-hidden[data-id='dock.side-mark'] ~ :not(.sf-status) { position: relative; left: calc(-22 * var(--sf-cw)); max-width: min(var(--rd-composer, 736px), calc(100% - 44 * var(--sf-cw) - 24px)); }
-.sf-hidden[data-id='dock.side-mark'] ~ .sf-status[data-role='collab.beside'] { right: calc(44 * var(--sf-cw)); }
-.sf-hidden[data-id='dock.side-mark'] ~ .sf-status:not([data-role='collab.beside']) { margin-right: calc(44 * var(--sf-cw)); }
-/* a row is two lines: its subject with its category and time, and under it who wrote it */
-[data-role='collab.side'] .sf-item, .sf-overlay[data-role='collab.inbox'] .sf-item {
+/* My messages' row is two lines: its subject with its category and time, and under it who wrote it */
+.sf-overlay[data-role='collab.inbox'] .sf-item {
   display: grid; grid-template-columns: auto minmax(0, 1fr) max-content; height: auto; row-gap: 2px; align-items: center;
+  padding-top: 5px; padding-bottom: 5px;
 }
-[data-role='collab.side'] .sf-item-ic, .sf-overlay[data-role='collab.inbox'] .sf-item-ic { grid-column: 1; grid-row: 1; }
-[data-role='collab.side'] .sf-item-label, .sf-overlay[data-role='collab.inbox'] .sf-item-label { grid-column: 2; grid-row: 1; }
-[data-role='collab.side'] .sf-item-value, .sf-overlay[data-role='collab.inbox'] .sf-item-value { grid-column: 3; grid-row: 1; }
-[data-role='collab.side'] .sf-item-detail, .sf-overlay[data-role='collab.inbox'] .sf-item-detail { grid-column: 2 / 4; grid-row: 2; }
-[data-role='collab.side'] > * { flex: none; }
-[data-role='collab.side'] > .sf-scroll { flex: 1 1 0; min-height: 0; }
-[data-role='collab.side-open'] { padding: 6px 8px 10px 28px; gap: 8px; }
+.sf-overlay[data-role='collab.inbox'] .sf-item-ic { grid-column: 1; grid-row: 1; }
+.sf-overlay[data-role='collab.inbox'] .sf-item-label { grid-column: 2; grid-row: 1; }
+.sf-overlay[data-role='collab.inbox'] .sf-item-value { grid-column: 3; grid-row: 1; max-width: none; overflow: visible; }
+.sf-overlay[data-role='collab.inbox'] .sf-item-detail { grid-column: 2 / 4; grid-row: 2; }
 /* The Members window uses theme colors for effort. A ring marks the selected level. */
 .sf-buttons .sf-button[data-role^='collab.effort.'] { --lv: var(--sf-c-muted); }
 .sf-buttons .sf-button[data-role='collab.effort.low'] { --lv: var(--t2); }

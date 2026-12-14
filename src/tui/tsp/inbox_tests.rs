@@ -193,17 +193,6 @@ fn a_reply_to_a_waiting_plan_leaves_its_buttons_on_the_plan() {
 }
 
 #[test]
-fn tern_s_sidebar_sends_a_bounded_number_of_rows() {
-    let mut app = app();
-    app.surface.cols = 160;
-    for n in 0..50 {
-        post(&mut app, "bob", "question", &format!("@robin step {n}?"));
-    }
-    let s = serde_json::to_string(&app.view().regions()[2].unwrap().to_json()).unwrap();
-    assert!(s.contains("10 more · Ctrl+P, then ↓") && !s.contains("step 9?"), "{s}");
-}
-
-#[test]
 fn rows_are_built_once_per_change() {
     let mut app = app();
     post(&mut app, "bob", "question", "@robin which way?");
@@ -316,29 +305,16 @@ fn the_sidebar_never_takes_what_is_typed() {
 }
 
 #[test]
-fn tern_s_sidebar_is_beside_the_stream_in_a_wide_window() {
+fn tern_has_my_messages_as_a_popup_in_any_window() {
     let mut app = app();
-    app.surface.cols = 160;
+    app.surface.cols = 200;
     waiting_plan(&mut app);
-    // the stream and the dock start with a hidden mark: what follows it
-    // gives the sidebar its columns (a sheet cannot reach the regions)
-    let mark = |view: &tern_sdk::ui::View<Msg>, region: usize| {
-        let first = &view.regions()[region].unwrap().to_json()["c"][0]["p"];
-        first["key"] == "side-mark" && first["hidden"] == true
-    };
-    let view = app.view();
-    assert!(mark(&view, 0) && mark(&view, 1));
-    for rule in ["[data-id='main.side-mark'] ~ * {", "[data-id='dock.side-mark'] ~ :not(.sf-status) {"] {
-        assert!(SHEET.contains(rule), "{rule}");
-    }
-    let layer = view.regions()[2].expect("the sidebar").to_json();
-    let side = &layer["c"][0];
-    assert_eq!((&side["p"]["key"], &side["p"]["role"]), (&serde_json::json!("side"), &serde_json::json!("collab.side")));
-    let s = side.to_string();
-    assert!(s.contains("Waiting 1") && s.contains(r#""text":"Approve""#) && s.contains(r#""text":"Send back""#), "{s}");
-    // a narrow one: the stream alone, My messages a popup
-    app.surface.cols = 100;
-    let view = app.view();
-    assert!(!mark(&view, 0) && !mark(&view, 1));
-    assert!(view.regions()[2].is_none());
+    // no sidebar: a sheet cannot end a panel at the dock's top
+    assert!(!app.inbox_side() && app.view().regions()[2].is_none());
+    // Ctrl+P opens the popup, with its tabs and its two-line rows
+    app.inbox_key();
+    assert!(matches!(app.panel, Some((Panel::Inbox, _))));
+    let s = serde_json::to_string(&app.view().regions()[2].unwrap().to_json()).unwrap();
+    assert!(s.contains("Waiting 1") && s.contains("@alice · plan"), "{s}");
+    assert!(SHEET.contains(".sf-overlay[data-role='collab.inbox'] .sf-item-detail { grid-column: 2 / 4; grid-row: 2; }"));
 }
