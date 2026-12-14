@@ -260,6 +260,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool, res
     let result = if let Some(session) = tsp {
         app.run_tsp(session, rx, &mut server, &mut forced, resume)
     } else {
+        let _ = std::fs::remove_file(app.paths.data.join(tsp::INBOX_REOPEN));
         let mut term = ratatui::init();
         // a paste arrives whole, not as keys that would send each line; a
         // click reaches the buttons, as tern's do (Shift+drag still

@@ -356,15 +356,6 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--page)) r g b / 20%)
 .sf-overlay[data-role='collab.inbox'] .sf-ov-body > .sf-scroll { flex: 1 1 0; min-height: 0; margin-bottom: 16px; }
 /* its reply box is two lines high from the start */
 .sf-overlay[data-role='collab.inbox'] .sf-editor .sf-ed-text { min-height: 2.8em; }
-/* My messages' row is two lines: its subject with its category and time, and under it who wrote it */
-.sf-overlay[data-role='collab.inbox'] .sf-item {
-  display: grid; grid-template-columns: auto minmax(0, 1fr) max-content; height: auto; row-gap: 2px; align-items: center;
-  padding-top: 5px; padding-bottom: 5px;
-}
-.sf-overlay[data-role='collab.inbox'] .sf-item-ic { grid-column: 1; grid-row: 1; }
-.sf-overlay[data-role='collab.inbox'] .sf-item-label { grid-column: 2; grid-row: 1; }
-.sf-overlay[data-role='collab.inbox'] .sf-item-value { grid-column: 3; grid-row: 1; max-width: none; overflow: visible; }
-.sf-overlay[data-role='collab.inbox'] .sf-item-detail { grid-column: 2 / 4; grid-row: 2; }
 /* The Members window uses theme colors for effort. A ring marks the selected level. */
 .sf-buttons .sf-button[data-role^='collab.effort.'] { --lv: var(--sf-c-muted); }
 .sf-buttons .sf-button[data-role='collab.effort.low'] { --lv: var(--t2); }

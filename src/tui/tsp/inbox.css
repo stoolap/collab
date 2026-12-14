@@ -1,0 +1,13 @@
+/* My messages' row is two lines: its subject with its category and time, and under it who wrote it */
+:is([data-role='collab.inbox'], [data-role='collab.inbox.block']) .sf-item {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) max-content; height: auto; row-gap: 2px; align-items: center;
+  padding-top: 5px; padding-bottom: 5px;
+}
+:is([data-role='collab.inbox'], [data-role='collab.inbox.block']) .sf-item-ic { grid-column: 1; grid-row: 1; }
+:is([data-role='collab.inbox'], [data-role='collab.inbox.block']) .sf-item-label { grid-column: 2; grid-row: 1; }
+:is([data-role='collab.inbox'], [data-role='collab.inbox.block']) .sf-item-value { grid-column: 3; grid-row: 1; max-width: none; overflow: visible; }
+:is([data-role='collab.inbox'], [data-role='collab.inbox.block']) .sf-item-detail { grid-column: 2 / 4; grid-row: 2; }
+[data-role='collab.inbox.block'] { font-family: system-ui, sans-serif; font-size: 14px; padding: 8px 12px; }
+[data-role='collab.inbox.block.head'] { justify-content: space-between; align-items: center; margin-bottom: 8px; }
+[data-role='collab.inbox.block.preview'] { padding: 8px 12px; overflow-wrap: anywhere; }
+[data-role='collab.inbox.block'] > [data-id='main.inbox.actions'] { gap: 6px; flex-wrap: wrap; }

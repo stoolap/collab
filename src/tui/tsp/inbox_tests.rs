@@ -305,7 +305,7 @@ fn the_sidebar_never_takes_what_is_typed() {
 }
 
 #[test]
-fn tern_has_my_messages_as_a_popup_in_any_window() {
+fn tern_can_still_open_my_messages_as_a_popup_without_a_block() {
     let mut app = app();
     app.surface.cols = 200;
     waiting_plan(&mut app);
@@ -316,7 +316,7 @@ fn tern_has_my_messages_as_a_popup_in_any_window() {
     assert!(matches!(app.panel, Some((Panel::Inbox, _))));
     let s = serde_json::to_string(&app.view().regions()[2].unwrap().to_json()).unwrap();
     assert!(s.contains("Waiting 1") && s.contains("@alice · plan"), "{s}");
-    assert!(SHEET.contains(".sf-overlay[data-role='collab.inbox'] .sf-item-detail { grid-column: 2 / 4; grid-row: 2; }"));
+    assert!(super::inbox::SHEET.contains(".sf-item-detail { grid-column: 2 / 4; grid-row: 2; }"));
 }
 
 #[test]

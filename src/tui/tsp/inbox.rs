@@ -21,9 +21,11 @@ use std::rc::Rc;
 
 use super::*;
 
+pub(super) const SHEET: &str = include_str!("inbox.css");
+
 /// What a row of My messages is, in the order a tab shows them: first
 /// what waits on the person, the most urgent first, then the rest.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, serde::Serialize, serde::Deserialize)]
 pub(in crate::tui) enum Category {
     Failed,
     Plan,
@@ -100,6 +102,17 @@ impl Category {
             Self::Note => ui::Token::Muted,
         }
     }
+}
+
+/// The same two-line row in the popup and in a separate Tern block.
+pub(super) fn inbox_item<M>(category: Category, unread: bool, title: &str, who: &str, time: &str) -> ui::Item<M> {
+    let subject = if unread {
+        vec![ui::span("● ").style(ui::Token::Accent), ui::span(title.to_owned()).style(ui::Token::Strong)]
+    } else {
+        vec![ui::span(title.to_owned())]
+    };
+    let when = vec![ui::span(category.label()).style(category.token()), ui::span(format!(" · {time}")).style(ui::Token::Muted)];
+    ui::item(subject).icon(category.icon()).detail(who.to_owned()).value(when)
 }
 
 /// Which conversation a row is, kept while replies come and the stream
@@ -615,19 +628,11 @@ impl App {
     /// in bold; its subject, who wrote it under it, and at the right its
     /// category and time in the category's color.
     pub(super) fn inbox_item(&self, r: &Row) -> ui::Item<Msg> {
-        let subject = match r.unread {
-            true => vec![ui::span("● ").style(ui::Token::Accent), ui::span(r.subject.clone()).style(ui::Token::Strong)],
-            false => vec![ui::span(r.subject.clone())],
-        };
-        let when = vec![
-            ui::span(r.category.label()).style(r.category.token()),
-            ui::span(format!(" · {}", self.surface.clock(&self.entries[r.i].at))).style(ui::Token::Muted),
-        ];
-        ui::item(subject).key(r.i).icon(r.category.icon()).detail(r.who.clone()).value(when)
+        inbox_item(r.category, r.unread, &r.subject, &r.who, &self.surface.clock(&self.entries[r.i].at)).key(r.i)
     }
 
     /// What an empty tab says.
-    fn inbox_empty_node(waiting: bool) -> Node<Msg> {
+    pub(super) fn inbox_empty_node<M>(waiting: bool) -> Node<M> {
         match waiting {
             true => ui::empty("Nothing waits on you").key("none").prop("icon", "inbox").text("Plans, questions and polls for you show here.").into(),
             false => ui::empty("Nothing for you yet").key("none").prop("icon", "inbox").text("Posts that mention you show here.").into(),

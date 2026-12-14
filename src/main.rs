@@ -400,6 +400,7 @@ fn main() -> ExitCode {
         }
         Some(a) if a.starts_with("--") => up(&args, resume.as_ref()),
         Some("serve") if args.len() <= 2 => serve(args.get(1).map_or(".", String::as_str)),
+        Some("inbox-pane") if args.len() == 2 => tui::open_inbox_child(Path::new(&args[1])),
         Some(c @ ("say" | "read" | "tasks")) => group(c, &args[1..]),
         Some("status") if args.len() <= 2 => status(&args[1..]),
         Some("mcp") => mcp(&args[1..]),

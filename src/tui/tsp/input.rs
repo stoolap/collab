@@ -473,6 +473,12 @@ impl App {
             s.open(SurfaceOptions::inline().title(self.opts.name.clone().unwrap_or_else(|| "collab".into())).role("omp.session")).map_err(io::Error::other)?;
         // the hub's and the members' events wake the wait for keys
         let waker = s.waker();
+        let mut inbox = inbox_pane::Pane::default();
+        let reopen = self.paths.data.join(inbox_pane::REOPEN);
+        if inbox_pane::take_reopen(&reopen) && !self.mailbox.hidden && s.caps().cols >= 160 && s.caps().term == "tern" {
+            inbox.launch(self, server.as_ref(), waker.clone());
+        }
+        let event_waker = waker.clone();
         // and a quiet group's screen is drawn again each 30 s, for what
         // counts time on it (an idle member's cache)
         let wait = Some(if waker.is_some() { Duration::from_secs(30) } else { Duration::from_millis(200) });
@@ -482,7 +488,7 @@ impl App {
                 if tx.send(ev).is_err() {
                     break;
                 }
-                if let Some(w) = &waker {
+                if let Some(w) = &event_waker {
                     w.wake();
                 }
             }
@@ -490,6 +496,7 @@ impl App {
         // the status strip is part of the screen: no band of its own, the
         // body's text size rather than the kit's 11.5 px
         s.stylesheet(sf, "collab", Some(SHEET)).map_err(io::Error::other)?;
+        s.stylesheet(sf, "collab-inbox", Some(inbox::SHEET)).map_err(io::Error::other)?;
         s.focus(sf, Some(EDITOR)).map_err(io::Error::other)?;
         let resume = resume
             .filter(|_| s.caps().term == "tern")
@@ -610,6 +617,10 @@ impl App {
                 }
                 deadline = timeout.map(|t| Instant::now() + t);
             }
+            if inbox.waiting() {
+                let poll = Instant::now() + Duration::from_millis(30);
+                deadline = Some(deadline.map_or(poll, |d| d.min(poll)));
+            }
             if let Some(left) = recap {
                 let at = Instant::now() + left;
                 deadline = Some(deadline.map_or(at, |d| d.min(at)));
@@ -672,7 +683,22 @@ impl App {
                             if !self.tern_question_editing() {
                                 caret = Some(self.editor_focus());
                             }
-                        } else if !self.edit_queued(&k) && !self.recall(&k) {
+                        } else if k.code == KeyCode::Char('p')
+                            && k.modifiers.contains(KeyModifiers::CONTROL)
+                            && !matches!(self.panel, Some((Panel::Inbox, _)))
+                            && s.caps().term == "tern"
+                        {
+                            if inbox.active() && !self.mailbox.keys {
+                                self.mailbox.keys = true;
+                            } else if inbox.active() || inbox.waiting() {
+                                inbox.close(self, true);
+                            } else if s.caps().cols >= 160 {
+                                inbox.launch(self, server.as_ref(), waker.clone());
+                                self.mailbox.keys = true;
+                            } else {
+                                self.inbox_key();
+                            }
+                        } else if !inbox.key(self, k) && !self.edit_queued(&k) && !self.recall(&k) {
                             let fx = self.tern_key(k);
                             reveal = fx.reveal.or(reveal);
                             caret = fx.caret.or(caret);
@@ -680,13 +706,23 @@ impl App {
                     }
                 }
                 Ok(Some(Input::Msg(m, _))) => {
-                    let fx = self.on_msg(m);
-                    // OSC 52, which tern puts on the clipboard as it lets programs
-                    if let Some(osc) = &fx.copy {
-                        s.write_raw(osc.as_bytes()).map_err(io::Error::other)?;
+                    if matches!(m, Msg::Inbox) && !matches!(self.panel, Some((Panel::Inbox, _))) && s.caps().term == "tern" && !self.close_screen.confirming {
+                        if inbox.active() || inbox.waiting() {
+                            inbox.close(self, true);
+                        } else if s.caps().cols >= 160 {
+                            inbox.launch(self, server.as_ref(), waker.clone());
+                        } else {
+                            self.on_msg(m);
+                        }
+                    } else {
+                        let fx = self.on_msg(m);
+                        // OSC 52, which tern puts on the clipboard as it lets programs
+                        if let Some(osc) = &fx.copy {
+                            s.write_raw(osc.as_bytes()).map_err(io::Error::other)?;
+                        }
+                        reveal = fx.reveal.or(reveal);
+                        caret = fx.caret.or(caret);
                     }
-                    reveal = fx.reveal.or(reveal);
-                    caret = fx.caret.or(caret);
                 }
                 Ok(_) => {}
                 Err(tern_sdk::Error::InputClosed) => {
@@ -697,6 +733,15 @@ impl App {
             }
             while let Ok(ev) = events.try_recv() {
                 drawn |= self.handle_drawn(ev);
+            }
+            if inbox.active() || inbox.waiting() {
+                let (inbox_changed, inbox_focus) = inbox.poll(self, waker.clone());
+                drawn |= inbox_changed;
+                if inbox_focus {
+                    inbox.focus_main();
+                    caret = Some(self.editor_focus());
+                    drawn = true;
+                }
             }
             self.restart_if_idle();
             self.prepare_report(true);
@@ -715,6 +760,8 @@ impl App {
         if gone {
             self.restart = false;
         }
+        let reopen_inbox = inbox.active() && !self.mailbox.hidden;
+        inbox.close(self, false);
         let closing = self.begin_close(server.take().ok_or_else(|| io::Error::other("missing server"))?)?;
         if gone {
             return closing.wait();
@@ -728,6 +775,13 @@ impl App {
         }
         if !s.is_open(sf) {
             self.restart = false;
+        }
+        if closed.is_ok()
+            && self.restart
+            && reopen_inbox
+            && let Err(e) = std::fs::write(reopen, "")
+        {
+            crate::log!("collab: could not remember the Inbox block for restart: {e}");
         }
         closed.and(s.close().map_err(io::Error::other))
     }
