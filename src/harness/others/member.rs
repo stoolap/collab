@@ -74,7 +74,7 @@ pub(crate) const FEATURES: Features = Features {
     move_lines_asks: false,
     always_allow: true,
     billing: crate::harness::Billing::Unknown,
-    turn_tokens: false,
+    turn_tokens: true,
     efforts: None,
     default_effort: None,
     catalog_ids: false,
@@ -480,6 +480,15 @@ impl Turn<'_> {
     }
 
     /// The context's size at which it is compacted before the next request.
+    /// Saves whether the model takes tools, once: the turn's copy of the
+    /// endpoint keeps what it saved.
+    fn tools_saved(&mut self, takes: bool) {
+        let Some(m) = self.endpoint.models.iter_mut().find(|m| m.id == self.id) else { return };
+        if m.tools != Some(takes) && endpoint::set_tools(&self.own.home, &self.endpoint.name, self.id, Some(takes)).is_ok() {
+            m.tools = Some(takes);
+        }
+    }
+
     fn compact_at(&self) -> u64 {
         self.window * 8 / 10
     }
@@ -555,6 +564,8 @@ impl Turn<'_> {
         let mut kept = items.len();
         // a refusal for the window compacts once, and the request goes again
         let mut resent = false;
+        // until the first answer, the user's message is items' last
+        let mut answered = false;
         loop {
             let planning = self.own.live.mode(&self.own.mode) == "plan";
             let body = body(self.id, &self.own.system, &self.own.specs, items, None);
@@ -576,7 +587,10 @@ impl Turn<'_> {
                 Err(Failure::Stopped) => return self.end(String::new(), &items[kept..], emit),
                 Err(Failure::Full) if !resent => {
                     resent = true;
-                    if let Err(error) = self.compact(items, true, None, emit) {
+                    // the user's message no answer follows yet stays whole after the summary
+                    let next = if answered { None } else { items.pop() };
+                    if let Err(error) = self.compact(items, true, next.as_deref(), emit) {
+                        items.extend(next);
                         return self.end(error, &[], emit);
                     }
                     kept = items.len();
@@ -587,7 +601,7 @@ impl Turn<'_> {
                     return self.end(error, &items[kept..], emit);
                 }
                 Err(Failure::Tools(said)) => {
-                    let _ = endpoint::set_tools(&self.own.home, &self.endpoint.name, self.id, Some(false));
+                    self.tools_saved(false);
                     let mut error = format!("{}: this model does not support tool calls, so it cannot work as a member", self.model());
                     error.push_str(&if said.is_empty() { ".".to_owned() } else { format!(": {said}") });
                     return self.end(error, &items[kept..], emit);
@@ -607,10 +621,15 @@ impl Turn<'_> {
             };
             drop(body);
             emit(AgentEvent::Context(self.own.context, None));
-            if !answer.calls.is_empty() && self.endpoint.models.iter().any(|m| m.id == self.id && m.tools.is_none()) {
-                let _ = endpoint::set_tools(&self.own.home, &self.endpoint.name, self.id, Some(true));
+            if let Some(u) = &answer.usage {
+                emit(AgentEvent::Used([1, u.input, u.cached, u.output]));
+            }
+            // a real call proves the tools, whatever a probe saved before
+            if !answer.calls.is_empty() {
+                self.tools_saved(true);
             }
             items.push(answer.message);
+            answered = true;
             // the round is kept before its calls run: collab may end while
             // one runs, and a resume answers it from calls
             if let Err(e) = self.own.store.items_add(&self.own.session, &items[kept..]) {
@@ -728,6 +747,10 @@ impl Turn<'_> {
             Err(Failure::Tools(said)) => return Err(format!("{}: the endpoint refused the summary request: {said}", self.model())),
             Err(Failure::Again(error) | Failure::Other(error)) => return Err(error),
         };
+        // a summary's use is the turn's too, kept or not
+        if let Some(u) = &answer.usage {
+            emit(AgentEvent::Used([1, u.input, u.cached, u.output]));
+        }
         if self.stop.load(Ordering::Relaxed) {
             return Err(String::new());
         }

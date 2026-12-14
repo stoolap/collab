@@ -436,15 +436,63 @@ fn a_full_conversation_is_summed_up_before_the_next_message_and_after_a_refusal(
     assert_eq!(messages[0]["content"], format!("{SUMMARY}\nthe summary"));
     assert_eq!(messages[1], json!({"role": "user", "content": "hi"}));
 
-    // a refusal for the window: summed up once, and the request goes again
+    // a refusal for the window: summed up once, and the request goes again,
+    // the new message after the summary whole, also one longer than RETAINED
+    let long = "x".repeat(RETAINED + 10);
     let full = json_reply(400, r#"{"error":{"message":"This model's maximum context length is 8192 tokens"}}"#);
-    let (url, took, server) = serve(vec![full, said("the summary", None), said("done", None)]);
+    let (url, took, server) = serve(vec![said("first", None), full, said("the summary", None), said("done", None)]);
     let mut r = member(Some(&url), None, 0, QUICK);
+    r.member.send("before", &NO_MODEL).unwrap();
+    assert_eq!(turn_end(&r.events).1, None);
+    r.member.send(&long, &NO_MODEL).unwrap();
+    assert_eq!(turn_end(&r.events).1, None);
+    server.join().unwrap();
+    let bodies: Vec<Value> = took.iter().map(|t| serde_json::from_str(&t.body).unwrap()).collect();
+    assert_eq!(bodies.len(), 4);
+    // the summary sums up what came before the new message, not it
+    let ask = bodies[2]["messages"].as_array().unwrap();
+    assert_eq!(ask.last().unwrap()["content"], SUMMARIZE);
+    assert!(!ask.iter().any(|m| m["content"] == long.as_str()));
+    let after = &bodies[3]["messages"].as_array().unwrap()[1..];
+    assert_eq!(after.len(), 3);
+    assert_eq!(after[0], json!({"role": "user", "content": "before"}));
+    assert_eq!(after[1]["content"], format!("{SUMMARY}\nthe summary"));
+    assert_eq!(after[2], json!({"role": "user", "content": long}));
+    assert_eq!(kept(&r.store).last().unwrap(), &json!({"role": "assistant", "content": "done"}));
+}
+
+#[test]
+fn each_request_s_counted_use_is_reported_once_and_an_estimate_never() {
+    // a round, the summary of a compaction it brings, then the answer
+    let replies = vec![calls(&[call("c1", "nosuch", "{}")], usage(85_000)), said("the summary", usage(900)), said("done", usage(1_000))];
+    let (url, _took, server) = serve(replies);
+    let mut r = member(Some(&url), Some(100_000), 0, QUICK);
+    r.member.send("hi", &NO_MODEL).unwrap();
+    let (seen, error) = turn_end(&r.events);
+    assert_eq!(error, None);
+    server.join().unwrap();
+    let used: Vec<[u64; 4]> = seen.iter().filter_map(|e| if let AgentEvent::Used(u) = e { Some(*u) } else { None }).collect();
+    assert_eq!(used, [[1, 85_000, 0, 10], [1, 900, 0, 10], [1, 1_000, 0, 10]]);
+    const { assert!(FEATURES.turn_tokens) };
+
+    // no count from the endpoint: nothing is reported
+    let (url, _took, server) = serve(vec![said("done", None)]);
+    let mut r = member(Some(&url), None, 0, QUICK);
+    r.member.send("hi", &NO_MODEL).unwrap();
+    let (seen, _) = turn_end(&r.events);
+    server.join().unwrap();
+    assert!(!seen.iter().any(|e| matches!(e, AgentEvent::Used(_))));
+}
+
+#[test]
+fn a_real_call_saves_tools_also_over_a_probe_s_false() {
+    let (url, _took, server) = serve(vec![calls(&[call("c1", "nosuch", "{}")], None), calls(&[call("c2", "nosuch", "{}")], None), said("done", None)]);
+    let mut r = member(Some(&url), None, 0, QUICK);
+    endpoint::set_tools(r.home.path(), "local", "m", Some(false)).unwrap();
     r.member.send("hi", &NO_MODEL).unwrap();
     assert_eq!(turn_end(&r.events).1, None);
     server.join().unwrap();
-    assert_eq!(took.iter().count(), 3);
-    assert_eq!(kept(&r.store).last().unwrap(), &json!({"role": "assistant", "content": "done"}));
+    assert_eq!(tools_of(r.home.path()), Some(true));
 }
 
 #[test]
@@ -493,4 +541,32 @@ fn a_session_keeps_its_tools_and_a_model_id_is_sent_as_json() {
     let v: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(v["model"], r#"a"b\c"#);
     assert_eq!(v["stream_options"], json!({"include_usage": true}));
+}
+
+/// The cost of one request's body on a 200-turn conversation of ~10 KB
+/// rounds as a turn keeps them. Run alone, pinned, under perf:
+/// tests/bench-compare.sh … harness::others::member::tests::body_cost
+#[test]
+#[ignore]
+fn body_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let round = |n: usize| {
+        [
+            message(&json!({"role": "user", "content": format!("ask {n}\n{}", "x".repeat(2_000))})),
+            message(&json!({"role": "assistant", "content": null, "tool_calls": [call(&format!("c{n}"), "shell", r#"{"command":"cargo test -q"}"#)]})),
+            message(&json!({"role": "tool", "tool_call_id": format!("c{n}"), "content": "ok \"quoted\"\n".repeat(300)})),
+            message(&json!({"role": "assistant", "content": "done ".repeat(1_000)})),
+        ]
+    };
+    let items: Vec<Box<RawValue>> = (0..200).flat_map(round).collect();
+    let (system, specs) = (system(BASE), tools(true).unwrap());
+    let n: u64 = std::env::var("COLLAB_BENCH_LOOPS").expect("set loop count").parse().unwrap();
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = Instant::now();
+    for _ in 0..n {
+        std::hint::black_box(body("others/local/m", &system, &specs, &items, None));
+    }
+    let took = start.elapsed().as_nanos();
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes);
+    println!("COLLAB_BENCH {allocs} {bytes} {took}");
 }
