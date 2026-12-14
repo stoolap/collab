@@ -236,31 +236,46 @@ impl App {
             }
         }
         let a = &mut self.agents[i];
-        let different = a.model.as_deref().or(default) != own.or(default);
+        let idle = !matches!(a.status, agents::Status::Working | agents::Status::Asking);
+        // the kept session is the other program's or endpoint's: forgotten
+        // before the move, so no start takes it to `to`; not forgotten, no move
+        if moves
+            && !thread
+            && idle
+            && let Err(e) = self.hub.write(|s| s.forget_session(&name))
+        {
+            return self.error(format!("could not switch @{name}'s model: could not forget its session: {e}"));
+        }
+        let a = &mut self.agents[i];
+        let (before, different) = (a.model.clone(), a.model.as_deref().or(default) != own.or(default));
         let changed = a.set_model(own.map(str::to_owned), default);
         if changed.is_ok() && different {
             self.hub.api_spend.model_changed(&name);
         }
         let api_model = (changed.is_ok() && self.picker.api_catalog.is_some()).then(|| own.or(default).map(str::to_owned)).flatten();
+        // what it goes back to when the move is not kept
+        let back = (changed.is_ok() && moves && !thread).then(|| (before, self.opts.model.clone()));
         match changed {
             Ok(()) if thread && runs_in_collab => self.info(format!("@{name} now runs on {}; it goes on with its codex thread", shown(m))),
             Ok(()) if thread => self.info(format!(
                 "@{name} now runs on {}; it goes on with its codex thread. Its turns run in collab stay saved, but the codex thread does not have them",
                 shown(m)
             )),
-            Ok(()) if moves => {
-                // the kept session is the other program's: not its next start's
-                if let Err(e) = self.hub.write(|s| s.forget_session(&name)) {
-                    self.error(format!("could not forget @{name}'s session: {e}"));
-                }
-                self.info(format!("@{name} now runs on {}; it starts a new conversation there", shown(m)))
-            }
+            Ok(()) if moves => self.info(format!("@{name} now runs on {}; it starts a new conversation there", shown(m))),
             Ok(()) => self.info(format!("@{name} now runs on {}; its prompt cache starts cold", shown(m))),
             Err(e) => self.error(format!("could not switch @{name}'s model: {e}")),
         }
         let picks = self.agents.iter().map(|a| (a.name.as_str(), a.model.as_deref(), a.effort.as_deref()));
         if let Err(e) = self.paths.keep_picks(picks) {
-            self.error(format!("could not keep @{name}'s model for the next start: {e}"));
+            // a restart reads the model before the move: a session begun on
+            // the new one would go to it. It goes back, on a new conversation
+            let mut stays = String::new();
+            if let Some((before, default)) = back
+                && self.agents[i].set_model(before.clone(), default.as_deref()).is_ok()
+            {
+                stays = format!(". @{name} stays on {}; it starts a new conversation there", before.or(default).as_deref().unwrap_or("default"));
+            }
+            self.error(format!("could not keep @{name}'s model for the next start: {e}{stays}"));
         }
         self.tell_pays();
         self.warn_api_window(api_model.as_deref());

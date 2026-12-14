@@ -211,7 +211,9 @@ impl Kind {
 /// endpoints serves it. That endpoint is another server, so the old
 /// conversation does not go to it.
 pub fn new_conversation(from: Option<&str>, to: Option<&str>) -> bool {
-    let endpoint = |m: Option<&str>| m.and_then(others::endpoint::split_model).map(|(name, _)| name.to_owned());
+    fn endpoint(m: Option<&str>) -> Option<&str> {
+        m.and_then(others::endpoint::split_model).map(|(name, _)| name)
+    }
     let kind = Kind::of(to);
     Kind::of(from) != kind || (kind == Kind::Others && endpoint(from) != endpoint(to))
 }

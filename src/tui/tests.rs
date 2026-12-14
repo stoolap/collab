@@ -11277,6 +11277,26 @@ fn a_member_moved_to_another_endpoint_starts_a_new_conversation() {
     assert_eq!((app.agents[0].session.as_deref(), app.agents[0].model.as_deref()), (Some("others-3"), Some("others/a/m")));
     let refused = "could not switch @alice's model: @alice is at work: move it to another company's model once its turn ends";
     assert!(app.entries.iter().any(|e| e.text == refused));
+    app.agents[0].status = Status::NotStarted;
+    // a restart reads the kept pick and session apart: the move is kept
+    // whole or not at all. A pick not kept goes back to A, on a new
+    // conversation
+    let picks = app.paths.data.join("models");
+    std::fs::remove_file(&picks).unwrap();
+    std::fs::create_dir(&picks).unwrap();
+    app.set_model(0, "others/b/m");
+    assert_eq!((app.agents[0].session.as_deref(), app.agents[0].model.as_deref()), (None, Some("others/a/m")));
+    assert_eq!(app.hub.read(|s| s.saved_session("alice")).unwrap(), None);
+    let said = &app.entries.last().unwrap().text;
+    assert!(said.ends_with(". @alice stays on others/a/m; it starts a new conversation there"), "{said}");
+    std::fs::remove_dir(&picks).unwrap();
+    // a session not forgotten: no move, A's session and pick stay
+    on(&mut app, "others/a/m", "others-4");
+    app.hub.write(|s| s.exec("DROP TABLE mcp_offers")).unwrap();
+    app.set_model(0, "others/b/m");
+    assert_eq!((app.agents[0].session.as_deref(), app.agents[0].model.as_deref()), (Some("others-4"), Some("others/a/m")));
+    assert_eq!(app.hub.read(|s| s.saved_session("alice")).unwrap(), Some(("others-4".into(), None)));
+    assert!(app.entries.last().unwrap().text.starts_with("could not switch @alice's model: could not forget its session: "));
 }
 
 #[test]
