@@ -354,7 +354,7 @@ pub(super) fn ask(paths: &Paths, missing: Missing, session: Option<&mut Session<
 }
 
 fn tern(paths: &Paths, missing: Missing, session: &mut Session<Msg>) -> io::Result<bool> {
-    use super::tsp::{SHEET, brand, keyed, logo_blob};
+    use super::tsp::{SHEET, brand, buttons_row, keyed, logo_blob};
     let logo = logo_blob(session);
     let session = std::cell::RefCell::new(session);
     let surface = std::cell::Cell::new(None);
@@ -374,15 +374,18 @@ fn tern(paths: &Paths, missing: Missing, session: &mut Session<Msg>) -> io::Resu
             };
             // as the setup screen: the brand above the middle, the body below it
             let brand = brand(ui::col().key("brand").role("collab.setup.brand"), logo.as_ref());
-            let mut body =
-                ui::col().key("body").role("collab.brand.body").child(ui::text(shown.missing.said(shown.root)).key("title").role("collab.setup.title"));
+            let mut body = ui::col()
+                .key("body")
+                .role("collab.brand.body")
+                .gap(ui::Gap::Sm)
+                .child(ui::text(shown.missing.said(shown.root)).key("title").role("collab.setup.title"));
             for (i, line) in shown.lines().into_iter().enumerate() {
                 body = body.child(ui::text(line).key(format!("line-{i}")));
             }
             if let Some(error) = shown.error {
                 body = body.child(ui::text(error).key("error"));
             }
-            let mut buttons = ui::row().key("actions").role("collab.setup.actions");
+            let mut buttons = buttons_row("actions").role("collab.setup.actions");
             if shown.making {
                 body = body.child(ui::text("Creating the first commit…").key("making"));
                 buttons = buttons.child(keyed("Cancel", ESC).key("cancel").on_click(Msg::NoCommit(Action::Cancel)));

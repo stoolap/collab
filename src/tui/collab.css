@@ -18,7 +18,6 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--page)) r g b / 20%)
 [data-role='collab.choice'] > * { flex-shrink: 0; min-width: 0; }
 [data-role='collab.choice'] > :is(.sf-questions, [data-role='collab.choice.body']) { flex-shrink: 1; min-height: 0; overflow-y: auto; }
 [data-role='collab.choice.tag'] { color: var(--sf-c-accent); font-weight: 600; font-size: 13px; margin-bottom: 10px; }
-[data-role='collab.choice.body'] { gap: 8px; }
 [data-role='collab.choice.body'] > * { flex-shrink: 0; }
 [data-role='collab.ballot.why'] { margin-top: 12px; font-family: inherit; font-size: 14px; }
 [data-role='collab.choice'] > .sf-row { justify-content: flex-end; flex-wrap: wrap; margin: 14px -18px 0; padding: 12px 18px; border-top: 1px solid rgb(from var(--t1) r g b / 7%); }
@@ -30,10 +29,10 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--page)) r g b / 20%)
 [data-role='collab.shot'] { align-self: start; max-width: 100%; border-radius: 6px; }
 .sf-message[data-side='end'] { --msg-bubble: light-dark(rgb(from var(--t1) r g b / 7%), rgb(from var(--t1) r g b / 10%)); }
 @keyframes collab-in { from { opacity: 0; } to { opacity: 1; } }
-[data-role='collab.welcome'] { margin: auto; padding: 18vh 0 24px; align-items: center; gap: 6px; text-align: center; animation: collab-in 0.5s ease-out both; }
+[data-role='collab.welcome'] { margin: auto; padding: 18vh 0 24px; align-items: center; text-align: center; animation: collab-in 0.5s ease-out both; }
 /* Both sections meet at a fixed point, so a longer step does not move the brand. */
 [data-role='collab.setup'] { position: relative; flex: 1; min-height: 360px; text-align: center; overflow-wrap: anywhere; }
-[data-role='collab.setup.brand'] { position: absolute; left: 12px; right: 12px; bottom: calc(53% + 6px); align-items: center; gap: 6px; }
+[data-role='collab.setup.brand'] { position: absolute; left: 12px; right: 12px; bottom: calc(53% + 6px); align-items: center; }
 /* A natural control row or a capped explanation can size the centered block. */
 :is([data-role='collab.brand.body'], [data-role='collab.close.log'], [data-role='collab.news']) { --collab-brand-text: 320px; max-width: calc(100% - 24px); margin-inline: auto; overflow-wrap: anywhere; }
 [data-role='collab.brand.body'] { width: max-content; align-items: center; }
@@ -41,7 +40,7 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--page)) r g b / 20%)
 [data-role='collab.brand.body'] > .sf-row { max-width: 100%; justify-content: center; flex-wrap: wrap; }
 [data-role='collab.brand.body'] .sf-button { max-width: 100%; justify-content: center; }
 [data-role='collab.brand.body'] > .sf-button { align-self: center; }
-:is([data-role='collab.news'], [data-role='collab.close.lines']) { align-items: stretch; gap: 6px; text-align: left; }
+:is([data-role='collab.news'], [data-role='collab.close.lines']) { align-items: stretch; text-align: left; }
 :is([data-role='collab.news'], [data-role='collab.close.log']) { width: max-content; max-width: min(var(--collab-brand-text), calc(100% - 24px)); }
 /* A release's summary: one short line per item. */
 [data-role='collab.news'] { --collab-brand-text: 720px; margin-top: 18px; }
@@ -52,17 +51,16 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--page)) r g b / 20%)
 [data-role='collab.close.log'] > * { grid-area: 1 / 1; }
 [data-role='collab.close.sizing'] { visibility: hidden; height: 0; overflow: hidden; white-space: pre; text-align: left; }
 [data-role='collab.close.lines'] { contain: inline-size; }
-[data-role='collab.close'] > [data-role='collab.brand.body'] { gap: 6px; }
 [data-role='collab.brand.body'] > .sf-input { width: var(--collab-brand-text); max-width: 100%; align-self: stretch; }
-[data-role='collab.setup'] > [data-role='collab.brand.body'] { position: absolute; left: 0; right: 0; top: calc(47% + 6px); bottom: 6px; gap: 4px; overflow: auto; }
+[data-role='collab.setup'] > [data-role='collab.brand.body'] { position: absolute; left: 0; right: 0; top: calc(47% + 6px); bottom: 6px; overflow: auto; }
 [data-role='collab.setup'] > [data-role='collab.brand.body'] > * { flex-shrink: 0; }
 [data-role='collab.setup.title'] { max-width: 100%; align-self: center; font-weight: 600; }
-[data-role='collab.setup.actions'] { margin-top: 10px; gap: 8px; }
+[data-role='collab.setup.actions'] { margin-top: 10px; }
 /* the trust list: where an entry is, apart from its command below it */
 [data-role='collab.trust.place'] { margin-top: 6px; font-weight: 600; }
 [data-role='collab.setup.note'] { margin-top: 6px; font-size: 13px; opacity: 0.6; }
 [data-role='collab.setup'] :is([data-role='collab.word'], [data-role='collab.version'], [data-role='collab.logo'], [data-role='collab.logo'] *) { animation: none; }
-[data-role='collab.close'] { margin-block: auto; padding: 18vh 0 24px; align-items: center; gap: 6px; text-align: center; }
+[data-role='collab.close'] { margin-block: auto; padding: 18vh 0 24px; align-items: center; text-align: center; }
 [data-role='collab.close.pending'] { opacity: 0.6; }
 /* A usage limit past its reset: its share is from before it. */
 [data-role='collab.stale'] { opacity: 0.45; }

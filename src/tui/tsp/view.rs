@@ -773,7 +773,7 @@ impl App {
             let mut news = (0..self.entries.len()).filter(|&i| super::super::is_update(&self.entries[i])).map(|i| self.node(i, false, false)).peekable();
             let mut welcome = self.welcome();
             if news.peek().is_some() {
-                welcome = welcome.child(ui::col().key("news").role("collab.news").children(news));
+                welcome = welcome.child(ui::col().key("news").role("collab.news").gap(ui::Gap::Sm).children(news));
             }
             main = vec![welcome.into()];
         }

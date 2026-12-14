@@ -643,7 +643,7 @@ fn letter(c: char) -> event::KeyEvent {
 }
 
 fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
-    use super::tsp::{SHEET, brand, keyed, logo_blob};
+    use super::tsp::{SHEET, brand, buttons_row, keyed, logo_blob};
     let logo = logo_blob(session);
     let session = std::cell::RefCell::new(session);
     let surface = std::cell::Cell::new(None);
@@ -663,8 +663,8 @@ fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
             };
             let brand = brand(ui::col().key("brand").role("collab.setup.brand"), logo.as_ref());
             let body = 'step: {
-                let mut body = ui::col().key("step").role("collab.brand.body").child(ui::text(TITLE).key("title").role("collab.setup.title"));
-                let mut buttons = ui::row().key("actions").role("collab.setup.actions");
+                let mut body = ui::col().key("step").role("collab.brand.body").gap(ui::Gap::Sm).child(ui::text(TITLE).key("title").role("collab.setup.title"));
+                let mut buttons = buttons_row("actions").role("collab.setup.actions");
                 match step {
                     Step::SignIn(window) => {
                         break 'step window

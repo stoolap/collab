@@ -42,7 +42,11 @@ impl App {
         let answer = draft.and_then(|d| d.answers.get(page));
         let msg = |action| Msg::Question(id, page, action);
         let card = choice_card("question", format!("@{} asks", pending.member));
-        let mut body = ui::col().key("body").role("collab.choice.body").child(ui::text(question.header.as_str()).key("header").role("collab.question.heading"));
+        let mut body = ui::col()
+            .key("body")
+            .role("collab.choice.body")
+            .gap(ui::Gap::Sm)
+            .child(ui::text(question.header.as_str()).key("header").role("collab.question.heading"));
         if let Some((_, _, prompt)) = state.edit.as_ref().filter(|(who, at, _)| (*who, *at) == (id, page)) {
             let cursor = prompt.text()[..prompt.cursor()].encode_utf16().count();
             let mut editor = ui::editor()

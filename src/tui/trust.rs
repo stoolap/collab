@@ -487,6 +487,7 @@ fn view(review: &Review, logo: Option<&String>) -> ui::View<Msg> {
     let mut body = ui::col()
         .key("body")
         .role("collab.brand.body")
+        .gap(ui::Gap::Sm)
         .child(ui::text(title(review)).key("title").role("collab.setup.title"))
         .child(if review.open { ui::text(LIMIT).key("limit") } else { ui::text(WHY).key("why") });
     if let Some(issue) = &review.issue {
@@ -513,7 +514,7 @@ fn view(review: &Review, logo: Option<&String>) -> ui::View<Msg> {
             body = body.child(ui::text(decline).key("decline"));
         }
     }
-    let mut actions = ui::row().key("actions").role("collab.setup.actions");
+    let mut actions = tsp::buttons_row("actions").role("collab.setup.actions");
     if review.can_trust() {
         actions = actions.child(tsp::keyed(TRUST, T).key("trust").on_click(Msg::Trust(Action::Trust)));
     }
