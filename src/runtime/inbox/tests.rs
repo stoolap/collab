@@ -91,12 +91,15 @@ fn an_expired_or_wrong_version_invitation_is_refused_with_its_reason() {
     assert!(!e.to_string().contains(&*path.to_string_lossy()), "{e}");
     assert_eq!(accepted(&mut old).err(), Some(Refused::Expired));
     assert!(!path.exists());
-    // another version: refused, and the main process falls back
-    let mut inv = server.invite_inbox().unwrap();
-    let (sock, token) = contents(&inv);
-    assert_eq!(answer(&sock, &format!("collab-inbox 2 {token}\n")), "refused the helper speaks another version\n");
-    assert_eq!(accepted(&mut inv).err(), Some(Refused::Version));
-    assert!(!inv.path().exists());
+    // another version, the one before the conversation view and a later
+    // one: refused, and the main process falls back
+    for other in [1, VERSION + 1] {
+        let mut inv = server.invite_inbox().unwrap();
+        let (sock, token) = contents(&inv);
+        assert_eq!(answer(&sock, &format!("collab-inbox {other} {token}\n")), "refused the helper speaks another version\n");
+        assert_eq!(accepted(&mut inv).err(), Some(Refused::Version));
+        assert!(!inv.path().exists());
+    }
 }
 
 #[test]

@@ -140,6 +140,22 @@ pub(super) fn inbox_item<M>(category: Category, unread: bool, title: &str, who: 
     ui::item(subject).icon(category.icon()).detail(who.to_owned()).value(when)
 }
 
+/// A post of a conversation, as the popup and the Tern block show it: its
+/// time and kind, its body as Markdown; the person's own at the end side,
+/// a member's at the start with its avatar and a copy action.
+pub(super) fn conversation_post<M>(key: usize, who: &str, mine: bool, time: String, body: String) -> ui::Message<M> {
+    let m = ui::message().key(key).prop("time", time).prop("chatPart", "reply").child(ui::md(body).key("t"));
+    if mine {
+        m.prop("author", "you").prop("side", "end")
+    } else {
+        super::transcript::with_copy(m)
+            .prop("author", format!("@{who}"))
+            .prop("side", "start")
+            .variant(ui::MessageVariant::Bubble)
+            .avatar(ui::avatar(who.to_owned()).seed(who.to_owned()).size(ui::AvatarSize::Sm))
+    }
+}
+
 /// Which conversation a row is, kept while replies come and the stream
 /// is cut: its first post's id; a failure's member; else its entry.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -224,6 +240,11 @@ impl Rows {
     /// How many rows wait on the person.
     pub(in crate::tui) fn waiting(&self) -> usize {
         self.waiting
+    }
+
+    /// The row `id`, in either tab.
+    pub(in crate::tui) fn get(&self, id: RowId) -> Option<&Row> {
+        self.by_id.get(&id).map(|&n| &self.all[n])
     }
 }
 

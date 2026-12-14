@@ -327,22 +327,14 @@ impl App {
                 // the answers to it, the person's own at the other side
                 let posts = self.conversation(i).into_iter().map(|(j, time, body)| {
                     let e = &self.entries[j];
-                    let m = ui::message().key(j).prop("time", time).prop("chatPart", "reply").child(ui::md(body).key("t"));
+                    let m = super::inbox::conversation_post(j, &e.who, e.kind == Kind::Mine, time, body);
                     // a plan is reviewed from here too, as from its card in
                     // the stream
                     let m = if let Some(p) = self.plan_review_at(j) { m.child(self.plan_buttons(p)) } else { m };
                     // and a task that waits for their review
-                    let m = match self.review_for_me(e).then(|| done_task(e)).flatten() {
+                    match self.review_for_me(e).then(|| done_task(e)).flatten() {
                         Some(id) => m.child(self.review_buttons(id)),
                         None => m,
-                    };
-                    match e.kind {
-                        Kind::Mine => m.prop("author", "you").prop("side", "end"),
-                        _ => super::transcript::with_copy(m)
-                            .prop("author", format!("@{}", e.who))
-                            .prop("side", "start")
-                            .variant(ui::MessageVariant::Bubble)
-                            .avatar(ui::avatar(e.who.clone()).seed(e.who.clone()).size(ui::AvatarSize::Sm)),
                     }
                 });
                 let posts = ui::scroll().key("thread").prop("stick", "end").prop("grow", true).children(posts);

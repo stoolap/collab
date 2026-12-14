@@ -22,8 +22,9 @@ use super::ipc::{self, Stream};
 
 /// The first line the helper sends: "collab-inbox VERSION TOKEN".
 pub const INBOX: &[u8] = b"collab-inbox ";
-/// The version of the inbox connection this collab speaks.
-pub const VERSION: u32 = 1;
+/// The version of the inbox connection this collab speaks: 2 opens a
+/// conversation in the block and sends its replies.
+pub const VERSION: u32 = 2;
 /// How long an invitation waits for its helper.
 pub(crate) const TTL: Duration = Duration::from_secs(30);
 /// How long the helper's whole handshake may take.

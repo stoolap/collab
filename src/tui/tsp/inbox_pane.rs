@@ -1,5 +1,6 @@
 //! The Tern Inbox block. Only the main App owns rows, selection and actions.
 
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -40,38 +41,63 @@ pub fn child(path: &Path) -> io::Result<()> {
 }
 
 fn child_loop(path: &Path, stop: &AtomicBool) -> io::Result<()> {
-    let mut s: Session<Click> =
-        Session::connect(super::options()).map_err(io::Error::other)?.ok_or_else(|| io::Error::other("Tern's surface is unavailable."))?;
+    let mut s: Session<Ui> = Session::connect(super::options()).map_err(io::Error::other)?.ok_or_else(|| io::Error::other("Tern's surface is unavailable."))?;
     let socket = wire::connect(path, stop)?;
     let link = Link::<Click, Frame>::start(socket, s.waker())?;
     let sf = s.open(SurfaceOptions::inline().title("My messages").role("collab.inbox.block")).map_err(io::Error::other)?;
     s.stylesheet(sf, "collab-inbox", Some(inbox::SHEET)).map_err(io::Error::other)?;
-    let mut frame = None;
-    let mut hint = false;
+    let mut block = Helper::default();
     while !stop.load(Ordering::Acquire) {
-        let mut next = None;
+        let mut opened = false;
+        let mut next = false;
         loop {
             match link.recv.try_recv() {
-                Ok(f) => next = Some(f),
+                Ok(f) => {
+                    opened |= block.frame(f);
+                    next = true;
+                }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return Ok(()),
             }
         }
-        if let Some(f) = next {
-            s.render(sf, f.view(hint)).map_err(io::Error::other)?;
-            frame = Some(f);
+        let render = |s: &mut Session<Ui>, block: &Helper| match &block.frame {
+            Some(f) => s.render(sf, f.view(block)).map_err(io::Error::other),
+            None => Ok(()),
+        };
+        if next {
+            render(&mut s, &block)?;
+        }
+        // a conversation opened: its composer takes the keys
+        if opened {
+            s.focus(sf, Some(REPLY_ID)).map_err(io::Error::other)?;
         }
         let timeout = if s.waker().is_some() { Duration::from_millis(200) } else { Duration::from_millis(30) };
         let click = match s.next(Some(timeout)) {
-            Ok(Some(Input::Msg(click, _))) => Some(click),
+            Ok(Some(Input::Msg(Ui::Click(click), _))) => Some(click),
+            Ok(Some(Input::Msg(Ui::Edit(from, to, text, cursor, len), _))) => {
+                if block.edit(from, to, &text, cursor, len) {
+                    render(&mut s, &block)?;
+                }
+                None
+            }
+            Ok(Some(Input::Msg(Ui::Send(text), _))) => {
+                let click = block.send(&text);
+                render(&mut s, &block)?;
+                click
+            }
+            Ok(Some(Input::Key(key))) if block.conv().is_some() => {
+                let (changed, click) = block.compose(&key);
+                if changed {
+                    render(&mut s, &block)?;
+                }
+                click
+            }
             Ok(Some(Input::Key(key))) => {
-                let action = frame.as_ref().and_then(|f| f.key(&key));
-                let next_hint = action.is_none();
-                if let Some(f) = &frame
-                    && hint != next_hint
-                {
-                    hint = next_hint;
-                    s.render(sf, f.view(hint)).map_err(io::Error::other)?;
+                let action = block.frame.as_ref().and_then(|f| f.key(&key));
+                let hint = action.is_none();
+                if block.hint != hint {
+                    block.hint = hint;
+                    render(&mut s, &block)?;
                 }
                 action
             }
@@ -319,9 +345,19 @@ impl Pane {
                         break;
                     }
                     Action::Return => effect.caret = Some(app.editor_focus()),
+                    Action::Send { seq, to, text } => {
+                        let refused = open.routes.send(app, to, &text);
+                        open.routes.ack(seq, refused);
+                        changed = true;
+                    }
                     _ => {
+                        let goto = matches!(click.action, Action::Goto);
                         if let Some(m) = open.routes.route(app, click) {
                             let fx = app.on_msg(m);
+                            // the stream shows the post: the keys go there
+                            if goto {
+                                effect.caret = Some(app.editor_focus());
+                            }
                             effect.caret = fx.caret.or(effect.caret);
                             effect.reveal = fx.reveal.or(effect.reveal);
                             effect.copy = fx.copy.or(effect.copy);
@@ -363,6 +399,7 @@ impl Pane {
             KeyCode::Up => Action::Step(-1),
             KeyCode::Down => Action::Step(1),
             KeyCode::Enter => Action::Open,
+            KeyCode::Esc if open.routes.reading.is_some() => Action::Back,
             KeyCode::Tab => Action::Tab(!app.inbox_waiting_tab()),
             KeyCode::Char('e') if key.modifiers.contains(KeyModifiers::CONTROL) => Action::Done,
             _ => {
@@ -396,7 +433,7 @@ impl Pane {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 struct RowView {
     category: inbox::Category,
     unread: bool,
@@ -411,21 +448,57 @@ struct Frame {
     waiting: bool,
     waits: usize,
     infos: usize,
-    first: usize,
-    total: usize,
-    picked: Option<usize>,
-    rows: Vec<RowView>,
-    preview: String,
+    body: Body,
+    /// The answer to the block's last reply.
+    ack: Option<Ack>,
+}
+
+/// What the block shows: the list, or one row's conversation.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+enum Body {
+    List { first: usize, total: usize, picked: Option<usize>, rows: Vec<RowView> },
+    Thread(ThreadView),
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct ThreadView {
+    /// Which conversation: the block keeps a draft for each.
+    conv: String,
+    subject: String,
+    /// The post a reply answers and its author; none when the row takes
+    /// no reply (a failure, an ask).
+    to: Option<(i64, String)>,
+    /// The posts before and after those carried, which a frame has no
+    /// room for.
+    earlier: usize,
+    later: usize,
+    posts: Vec<PostView>,
     buttons: Vec<String>,
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+struct PostView {
+    key: usize,
+    who: String,
+    mine: bool,
+    time: String,
+    body: String,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Ack {
+    seq: u64,
+    /// Why the reply was not sent; none when it was.
+    refused: Option<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 struct Click {
     epoch: u64,
     action: Action,
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 enum Action {
     Pick(usize),
     Tab(bool),
@@ -436,18 +509,52 @@ enum Action {
     Done,
     Hide,
     Return,
+    Back,
+    /// Show the posts before (true) or after those shown.
+    Older(bool),
+    Goto,
+    Send {
+        seq: u64,
+        to: i64,
+        text: String,
+    },
 }
+
+/// How much of one post the block shows.
+const POST_BYTES: usize = 32 * 1024;
+/// How much of a conversation one frame carries, under MAX_FRAME.
+const THREAD_BYTES: usize = 192 * 1024;
+/// The longest reply the block sends.
+const REPLY_BYTES: usize = 32 * 1024;
+const CUT: &str = "\n\n*Cut at 32 KB. Show in stream reads it whole.*";
+const CHANGED: &str = "The conversation changed; read it and send again.";
+/// A button that goes on in the collab block, as its label ends.
+const ELSEWHERE: &str = " ↗";
 
 /// Have no route from the wire to an arbitrary `Msg`. Button numbers are
 /// meaningful only in the frame in which the main App offered them.
+/// What a frame was built from: the rows, the tab, the pick, the row read
+/// and how many of its newest posts are paged past.
+type FrameKey = (Rc<inbox::Rows>, Option<bool>, Option<inbox::RowId>, Option<inbox::RowId>, usize);
+
 #[derive(Default)]
 struct Routes {
-    key: Option<(Rc<inbox::Rows>, Option<bool>, Option<inbox::RowId>)>,
+    key: Option<FrameKey>,
     epoch: u64,
-    buttons: Option<inbox::OpenRow>,
+    buttons: Vec<Msg>,
     frame: Option<Frame>,
     pending: bool,
     next_age: Option<i64>,
+    /// The row whose conversation the block shows.
+    reading: Option<inbox::RowId>,
+    /// How many of its newest posts are paged past.
+    skip: usize,
+    /// The post a reply answers now, and the entry the row is.
+    to: Option<i64>,
+    entry: Option<usize>,
+    ack: Option<Ack>,
+    /// The list's first row in sight.
+    first: Option<usize>,
 }
 
 impl Routes {
@@ -457,23 +564,65 @@ impl Routes {
 
     fn update_at(&mut self, app: &App, now: i64) {
         let rows = app.inbox();
-        if self.key.as_ref().is_some_and(|(old, w, p)| Rc::ptr_eq(old, &rows) && *w == app.mailbox.tab && *p == app.mailbox.pick) {
-            if self.next_age.is_some_and(|at| now >= at) {
-                let (tab, _) = app.side_tab();
-                self.refresh_ages(app, &tab, now);
+        if self
+            .key
+            .as_ref()
+            .is_some_and(|(old, w, p, r, s)| Rc::ptr_eq(old, &rows) && (*w, *p, *r, *s) == (app.mailbox.tab, app.mailbox.pick, self.reading, self.skip))
+        {
+            // only an age that turned changes an unchanged list
+            if self.next_age.is_some_and(|at| now >= at)
+                && let Some(f) = &mut self.frame
+            {
+                let (changed, next) = ages(app, &mut f.body, now);
+                self.next_age = next;
+                self.pending |= changed;
             }
             return;
         }
-        let (tab, picked) = app.side_tab();
-        let waiting = app.inbox_waiting_tab();
+        // a row that went (the stream was cut) leaves the list in sight
+        let row = self.reading.and_then(|id| rows.get(id));
+        if row.is_none() {
+            self.reading = None;
+        }
+        let (mut body, buttons) = match row {
+            Some(r) => self.thread(app, r),
+            None => {
+                self.to = None;
+                (self.list(app), Vec::new())
+            }
+        };
+        self.next_age = ages(app, &mut body, now).1;
+        self.entry = row.map(|r| r.i);
+        let (waits, infos) = (rows.waiting(), rows.len() - rows.waiting());
+        let next = (app.inbox_waiting_tab(), waits, infos);
+        self.key = Some((rows, app.mailbox.tab, app.mailbox.pick, self.reading, self.skip));
+        // the same labels in the same view act the same
+        self.buttons = buttons;
+        // a post to another row changes nothing in sight: no frame goes
+        if let Some(f) = &self.frame
+            && f.body == body
+            && (f.waiting, f.waits, f.infos) == next
+        {
+            return;
+        }
         self.epoch = self.epoch.wrapping_add(1);
-        let first = picked.unwrap_or_default().saturating_sub(WINDOW / 2).min(tab.len().saturating_sub(WINDOW));
-        let open = picked.map(|i| app.open_row(&tab[i]));
-        self.frame = Some(Frame {
-            epoch: self.epoch,
-            waiting,
-            waits: rows.waiting(),
-            infos: rows.len() - rows.waiting(),
+        self.frame = Some(Frame { epoch: self.epoch, waiting: next.0, waits, infos, body, ack: self.ack.clone() });
+        self.pending = true;
+    }
+
+    /// The tab's rows around the pick. The window moves only when the
+    /// pick leaves it, so a click does not scroll the list.
+    /// Back from a conversation, the list is where it was.
+    fn list(&mut self, app: &App) -> Body {
+        let (tab, picked) = app.side_tab();
+        let at = picked.unwrap_or_default();
+        let last = tab.len().saturating_sub(WINDOW);
+        let first = match self.first {
+            Some(first) if (first..first + WINDOW).contains(&at) => first.min(last),
+            _ => at.saturating_sub(WINDOW / 2).min(last),
+        };
+        self.first = Some(first);
+        Body::List {
             first,
             total: tab.len(),
             picked,
@@ -489,36 +638,109 @@ impl Routes {
                     time: String::new(),
                 })
                 .collect(),
-            preview: open.as_ref().map(|(text, _)| text.lines().take(12).map(|line| clip(line, 1024)).collect::<Vec<_>>().join("\n")).unwrap_or_default(),
-            buttons: open.as_ref().map(|(_, buttons)| buttons.iter().map(|(label, _)| (*label).into()).collect()).unwrap_or_default(),
-        });
-        self.pending = true;
-        self.key = Some((rows, app.mailbox.tab, app.mailbox.pick));
-        self.buttons = open;
-        self.refresh_ages(app, &tab, now);
+        }
     }
 
-    // The visible window is bounded. A label change does not change the actions
-    // or their epoch, so a click from before this refresh is still valid.
-    fn refresh_ages(&mut self, app: &App, tab: &[inbox::Row], now: i64) {
-        let Some(frame) = &mut self.frame else { return };
-        self.next_age = None;
-        for (view, row) in frame.rows.iter_mut().zip(tab.iter().skip(frame.first)) {
-            let Some(then) = app.entries[row.i].timestamp else { continue };
-            if let Some(at) = super::text::next_short_age(then, now) {
-                self.next_age = Some(self.next_age.map_or(at, |next| next.min(at)));
+    /// Row `r`'s conversation, as the popup shows it, the newest posts a
+    /// frame has room for; its buttons but Reply and Open, which the
+    /// block's own composer and this view are.
+    fn thread(&mut self, app: &App, r: &inbox::Row) -> (Body, Vec<Msg>) {
+        let ask = r.cause.is_some_and(|p| app.entries[p].text.starts_with("[ask] "));
+        let failure = app.inbox_failure(r.i);
+        let (text, acts) = app.open_row(r);
+        let mut posts: Vec<PostView> = if failure {
+            let e = &app.entries[r.i];
+            vec![PostView { key: r.i, who: e.who.clone(), mine: false, time: app.surface.clock(&e.at), body: text.to_string() }]
+        } else {
+            app.conversation(r.i)
+                .into_iter()
+                .map(|(j, time, body)| {
+                    let e = &app.entries[j];
+                    PostView { key: j, who: e.who.clone(), mine: e.kind == Kind::Mine, time, body }
+                })
+                .collect()
+        };
+        let to = (!failure && !ask)
+            .then(|| {
+                let fixed = (r.waiting && r.category == inbox::Category::Question).then(|| r.cause.map(|c| app.entries[c].post)).flatten();
+                app.reply_in(r.i, &app.thread(r.i), fixed)
+            })
+            .flatten()
+            .map(|j| (app.entries[j].post, app.entries[j].who.clone()));
+        self.to = to.as_ref().map(|(n, _)| *n);
+        // the newest posts that fit, from the page asked for
+        let n = posts.len();
+        self.skip = self.skip.min(n.saturating_sub(1));
+        let end = n - self.skip;
+        let mut start = end;
+        let mut size = 0;
+        while start > 0 {
+            let p = &mut posts[start - 1];
+            if p.body.len() > POST_BYTES {
+                p.body = clip(&p.body, POST_BYTES) + CUT;
             }
-            let age = short_age(now.saturating_sub(then));
-            if age != view.time {
-                view.time = age;
-                self.pending = true;
+            size += p.body.len() + p.who.len() + p.time.len() + 64;
+            if size > THREAD_BYTES && start < end {
+                break;
             }
+            start -= 1;
+        }
+        posts.truncate(end);
+        posts.drain(..start);
+        let mut buttons = Vec::new();
+        let mut labels = Vec::new();
+        for (label, m) in acts.iter() {
+            let label = match (*label, m) {
+                ("Reply", _) => continue,
+                ("Open", _) if !ask => continue,
+                ("Open", _) => "Answer",
+                (label, _) => label,
+            };
+            // what asks for more than a click goes on in the collab block
+            let away = matches!(m, Msg::PlanBack(_) | Msg::Diff(_) | Msg::InboxAct(_)) || matches!(m, Msg::Review(_, v) if v == "back");
+            labels.push(if away { format!("{label}{ELSEWHERE}") } else { label.to_owned() });
+            buttons.push(m.clone());
+        }
+        let conv = match r.id {
+            inbox::RowId::Post(n) => format!("p{n}"),
+            inbox::RowId::Failed(m) => format!("f{m}"),
+            inbox::RowId::Entry(i) => format!("e{i}"),
+        };
+        let view = ThreadView { conv, subject: clip(&r.subject, 512), to, earlier: start, later: n - end, posts, buttons: labels };
+        (Body::Thread(view), buttons)
+    }
+
+    /// A reply written in the block: sent to the post it was written to,
+    /// else refused with why, so the block keeps it.
+    fn send(&mut self, app: &mut App, to: i64, text: &str) -> Option<String> {
+        self.update(app);
+        if text.len() > REPLY_BYTES {
+            return Some(too_long(text.len()));
+        }
+        if self.reading.is_none() || self.to != Some(to) {
+            return Some(CHANGED.into());
+        }
+        app.recap.disarm();
+        app.say(text, Some(to));
+        None
+    }
+
+    /// The answer to reply `seq`: it goes in the next frame, even one that
+    /// has nothing else new.
+    fn ack(&mut self, seq: u64, refused: Option<String>) {
+        self.ack = Some(Ack { seq, refused });
+        if let Some(f) = &mut self.frame {
+            f.ack = self.ack.clone();
+            self.pending = true;
         }
     }
 
     fn route(&mut self, app: &App, click: Click) -> Option<Msg> {
         self.update(app);
-        if click.epoch != self.epoch {
+        // what names a row or a button by its place holds only in the
+        // frame that drew it; Back, paging and the stream do not
+        let placed = !matches!(click.action, Action::Back | Action::Older(_) | Action::Goto);
+        if placed && click.epoch != self.epoch {
             self.pending = true;
             return None;
         }
@@ -526,23 +748,77 @@ impl Routes {
         let selected = selected.and_then(|i| tab.get(i));
         let action = match click.action {
             Action::Pick(i) => {
-                let f = self.frame.as_ref()?;
-                (f.first..f.first + f.rows.len()).contains(&i).then(|| Msg::InboxPick(tab[i].i))
+                let shown = match &self.frame.as_ref()?.body {
+                    Body::List { first, rows, .. } => (*first..first + rows.len()).contains(&i),
+                    Body::Thread(_) => false,
+                };
+                // a row clicked opens its conversation here
+                shown.then(|| {
+                    self.open(&tab[i]);
+                    Msg::InboxPick(tab[i].i)
+                })
             }
             Action::Tab(waiting) => Some(Msg::InboxTab(waiting)),
-            Action::Open => selected.map(|r| Msg::InboxAct(r.i)),
-            Action::Done => selected.filter(|r| r.waiting).map(|r| Msg::InboxDone(r.i)),
-            Action::Button(i) => self.buttons.as_ref().and_then(|(_, buttons)| buttons.get(i)).map(|(_, m)| m.clone()),
+            Action::Open => selected.map(|r| {
+                self.open(r);
+                Msg::InboxPick(r.i)
+            }),
+            Action::Back => {
+                self.reading = None;
+                None
+            }
+            Action::Older(back) => {
+                if let Some(Body::Thread(t)) = self.frame.as_ref().map(|f| &f.body) {
+                    self.skip = if back { self.skip + t.posts.len() } else { self.skip.saturating_sub(t.posts.len().max(1)) };
+                }
+                None
+            }
+            Action::Goto => self.entry.map(Msg::Goto),
+            Action::Done => match self.reading {
+                Some(id) => app.inbox().get(id).filter(|r| r.waiting).map(|r| Msg::InboxDone(r.i)),
+                None => selected.filter(|r| r.waiting).map(|r| Msg::InboxDone(r.i)),
+            },
+            Action::Button(i) => self.buttons.get(i).cloned(),
             Action::Step(n) | Action::Page(n) => {
                 let (_, at) = app.side_tab();
                 let at = at?.saturating_add_signed(n.signum() as isize * if matches!(click.action, Action::Page(_)) { WINDOW as isize } else { 1 });
                 tab.get(at.min(tab.len().saturating_sub(1))).map(|r| Msg::InboxPick(r.i))
             }
-            Action::Hide | Action::Return => None,
+            Action::Hide | Action::Return | Action::Send { .. } => None,
         };
         self.pending |= action.is_none();
         action
     }
+
+    fn open(&mut self, r: &inbox::Row) {
+        self.reading = Some(r.id);
+        self.skip = 0;
+    }
+}
+
+/// The list's ages at `now`: whether one changed, and when the next turns.
+/// The window is bounded; an age is a label, so it keeps the frame's
+/// actions and epoch, and a click from before still holds.
+fn ages(app: &App, body: &mut Body, now: i64) -> (bool, Option<i64>) {
+    let Body::List { first, rows, .. } = body else { return (false, None) };
+    let (tab, _) = app.side_tab();
+    let (mut changed, mut next) = (false, None::<i64>);
+    for (view, row) in rows.iter_mut().zip(tab.iter().skip(*first)) {
+        let Some(then) = app.entries[row.i].timestamp else { continue };
+        if let Some(at) = super::text::next_short_age(then, now) {
+            next = Some(next.map_or(at, |n| n.min(at)));
+        }
+        let age = short_age(now.saturating_sub(then));
+        if age != view.time {
+            view.time = age;
+            changed = true;
+        }
+    }
+    (changed, next)
+}
+
+fn too_long(bytes: usize) -> String {
+    format!("A reply holds at most 32 KB; this one has {} KB.", bytes.div_ceil(1024))
 }
 
 fn clip(s: &str, bytes: usize) -> String {
@@ -554,51 +830,112 @@ impl Frame {
         Click { epoch: self.epoch, action }
     }
 
-    fn view(&self, hint: bool) -> View<Click> {
-        let epoch = self.epoch;
-        let tabs = inbox::tabs(format!("tabs-{epoch}"), self.waiting, [self.waits, self.infos], |waiting| self.click(Action::Tab(waiting)));
-        let list = if let Some(picked) = self.picked {
-            ui::list()
-                .key(format!("posts-{epoch}"))
-                .selected(format!("main.inbox.posts-{epoch}.{picked}"))
-                .children(
-                    self.rows.iter().enumerate().map(|(i, r)| inbox::inbox_item::<Click>(r.category, r.unread, &r.title, &r.who, &r.time).key(i + self.first)),
-                )
-                .on_select(move |id| Click { epoch, action: id.rsplit('.').next().and_then(|n| n.parse().ok()).map_or(Action::Return, Action::Pick) })
-                .into()
-        } else {
-            App::inbox_empty_node(self.waiting)
-        };
-        let mut nav = ui::row().key(format!("nav-{epoch}"));
-        if self.total > self.rows.len() {
-            nav = nav.child(ui::button("Previous").on_click(self.click(Action::Page(-1)))).child(ui::button("Next").on_click(self.click(Action::Page(1))));
-        }
-        let mut proof = ui::row().key(format!("actions-{epoch}")).role("collab.inbox.block.actions");
-        for (n, label) in self.buttons.iter().enumerate() {
-            proof = proof.child(ui::button(label.clone()).key(n).on_click(self.click(Action::Button(n))));
-        }
-        let mut main: Vec<Node<Click>> = vec![
-            ui::row()
-                .key("head")
-                .role("collab.inbox.block.head")
-                .child(ui::text(ui::span("My messages").style(ui::Token::Strong)))
-                .child(ui::button("Close").on_click(self.click(Action::Hide)))
-                .into(),
-            tabs,
-            list,
-            nav.into(),
-            ui::md(self.preview.clone()).key("preview").role("collab.inbox.block.preview").into(),
-            proof.into(),
-        ];
-        if hint {
-            main.push(ui::text("Return to collab to type.").key("hint").into());
+    fn ui(&self, action: Action) -> Ui {
+        Ui::Click(self.click(action))
+    }
+
+    fn view(&self, block: &Helper) -> View<Ui> {
+        let head = ui::row()
+            .key("head")
+            .role("collab.inbox.block.head")
+            .child(ui::text(ui::span("My messages").style(ui::Token::Strong)))
+            .child(ui::button("Close").on_click(self.ui(Action::Hide)));
+        let mut main: Vec<Node<Ui>> = vec![head.into()];
+        match &self.body {
+            Body::List { first, total, picked, rows } => {
+                let epoch = self.epoch;
+                let tabs = inbox::tabs(format!("tabs-{epoch}"), self.waiting, [self.waits, self.infos], |waiting| self.ui(Action::Tab(waiting)));
+                let list = if let Some(picked) = picked {
+                    ui::list()
+                        .key(format!("posts-{epoch}"))
+                        .selected(format!("main.inbox.posts-{epoch}.{picked}"))
+                        .children(rows.iter().enumerate().map(|(i, r)| inbox::inbox_item::<Ui>(r.category, r.unread, &r.title, &r.who, &r.time).key(i + first)))
+                        .on_select(move |id| {
+                            Ui::Click(Click { epoch, action: id.rsplit('.').next().and_then(|n| n.parse().ok()).map_or(Action::Return, Action::Pick) })
+                        })
+                        .into()
+                } else {
+                    App::inbox_empty_node(self.waiting)
+                };
+                let mut nav = ui::row().key(format!("nav-{epoch}"));
+                if *total > rows.len() {
+                    nav = nav.child(ui::button("Previous").on_click(self.ui(Action::Page(-1)))).child(ui::button("Next").on_click(self.ui(Action::Page(1))));
+                }
+                main.extend([tabs, list, nav.into()]);
+                if block.hint {
+                    main.push(ui::text("Return to collab to type.").key("hint").into());
+                }
+            }
+            Body::Thread(t) => main.extend(self.thread(t, block)),
         }
         View::new().main([ui::col().key("inbox").role("collab.inbox.block").children(main)])
+    }
+
+    /// A conversation as the popup shows it, its buttons and the block's
+    /// own composer under it.
+    fn thread(&self, t: &ThreadView, block: &Helper) -> Vec<Node<Ui>> {
+        let nav = ui::row()
+            .key("thread-head")
+            .child(ui::button("← Back").key("back").size(ui::ButtonSize::Sm).on_click(self.ui(Action::Back)))
+            .child(ui::text(ui::span(t.subject.clone()).style(ui::Token::Strong)).key("subject"))
+            .child(ui::button("Show in stream").key("goto").size(ui::ButtonSize::Sm).on_click(self.ui(Action::Goto)));
+        let mut posts: Vec<Node<Ui>> = Vec::with_capacity(t.posts.len() + 2);
+        if t.earlier > 0 {
+            posts.push(
+                ui::button(format!("Show earlier ({})", t.earlier)).key("earlier").size(ui::ButtonSize::Sm).on_click(self.ui(Action::Older(true))).into(),
+            );
+        }
+        posts.extend(t.posts.iter().map(|p| inbox::conversation_post(p.key, &p.who, p.mine, p.time.clone(), p.body.clone()).into()));
+        if t.later > 0 {
+            posts.push(ui::button(format!("Show later ({})", t.later)).key("later").size(ui::ButtonSize::Sm).on_click(self.ui(Action::Older(false))).into());
+        }
+        // its key is the conversation's: a frame keeps where the person reads
+        let scroll = ui::scroll().key(format!("thread-{}", t.conv)).prop("stick", "end").prop("grow", true).children(posts);
+        // a button's id names its frame: a click on one drawn before does
+        // not reach the button now in its place
+        let mut acts = ui::row().key(format!("actions-{}", self.epoch)).role("collab.inbox.block.actions");
+        for (n, label) in t.buttons.iter().enumerate() {
+            acts = acts.child(ui::button(label.clone()).key(n).size(ui::ButtonSize::Sm).on_click(self.ui(Action::Button(n))));
+        }
+        let mut parts: Vec<Node<Ui>> = vec![nav.into(), scroll.into(), acts.into()];
+        if t.buttons.iter().any(|l| l.ends_with(ELSEWHERE)) {
+            parts.push(ui::text(ui::span(format!("Buttons with{ELSEWHERE} go on in the collab block.")).style(ui::Token::Muted)).key("away").into());
+        }
+        if let Some((_, who)) = &t.to {
+            let draft = block.drafts.get(&t.conv);
+            let text = draft.map_or("", |d| d.text());
+            let cursor: usize = draft.map_or(0, |d| text[..d.cursor()].chars().map(char::len_utf16).sum());
+            parts.push(
+                ui::editor()
+                    .key(REPLY_KEY)
+                    .text(text.to_owned())
+                    .cursor(cursor)
+                    .placeholder(format!("Reply to @{who}"))
+                    .variant(ui::InputVariant::Field)
+                    .max_lines(8u32)
+                    .sendable(true)
+                    .readonly(block.sending.is_some())
+                    .on_send(|t| Ui::Send(t.to_owned()))
+                    .on_edit(|e| Ui::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len))
+                    .into(),
+            );
+        }
+        if let Some(why) = &block.notice {
+            parts.push(ui::text(ui::span(why.clone()).style(ui::Token::Error)).key("notice").into());
+        }
+        parts
     }
 
     fn key(&self, key: &Key) -> Option<Click> {
         let key = key_event(key)?;
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        if let Body::Thread(_) = self.body {
+            return match key.code {
+                KeyCode::Esc => Some(self.click(Action::Back)),
+                KeyCode::Char('e') if ctrl => Some(self.click(Action::Done)),
+                _ => None,
+            };
+        }
         let action = match key.code {
             KeyCode::Up => Action::Step(-1),
             KeyCode::Down => Action::Step(1),
@@ -611,6 +948,137 @@ impl Frame {
             _ => return None,
         };
         Some(self.click(action))
+    }
+}
+
+/// The block's composer, as Tern names it to focus.
+const REPLY_KEY: &str = "reply";
+const REPLY_ID: &str = "main.inbox.reply";
+
+/// What the block's view sends: a click goes to the main process; the
+/// composer's edits and its send stay in the block until Enter.
+#[derive(Clone)]
+enum Ui {
+    Click(Click),
+    Edit(usize, usize, String, usize, usize),
+    Send(String),
+}
+
+/// The block's own state: the frame shown and the person's drafts, one per
+/// conversation. A draft lives only here, so closing the block loses it.
+#[derive(Default)]
+struct Helper {
+    frame: Option<Frame>,
+    hint: bool,
+    drafts: HashMap<String, crate::tui::prompt::Prompt>,
+    /// The reply sent and not answered yet, and its conversation.
+    sending: Option<(u64, String)>,
+    seq: u64,
+    /// Why the last reply was not sent.
+    notice: Option<String>,
+}
+
+impl Helper {
+    fn conv(&self) -> Option<&ThreadView> {
+        match &self.frame.as_ref()?.body {
+            Body::Thread(t) => Some(t),
+            Body::List { .. } => None,
+        }
+    }
+
+    /// A frame from the main process: a reply's answer settles its draft.
+    /// True when a conversation opened, so its composer takes the keys.
+    fn frame(&mut self, f: Frame) -> bool {
+        if let Some(ack) = &f.ack
+            && let Some((_, conv)) = self.sending.take_if(|(seq, _)| *seq == ack.seq)
+        {
+            match &ack.refused {
+                None => {
+                    self.drafts.remove(&conv);
+                }
+                Some(why) => self.notice = Some(why.clone()),
+            }
+        }
+        let before = self.conv().map(|t| t.conv.clone());
+        self.frame = Some(f);
+        let now = self.conv().map(|t| t.conv.clone());
+        if before != now {
+            self.notice = None;
+        }
+        now.is_some() && before != now && self.conv().is_some_and(|t| t.to.is_some())
+    }
+
+    fn draft(&mut self) -> Option<&mut crate::tui::prompt::Prompt> {
+        let t = self.conv().filter(|t| t.to.is_some() && self.sending.is_none())?;
+        let conv = t.conv.clone();
+        Some(self.drafts.entry(conv).or_default())
+    }
+
+    /// Enter in the composer: the reply goes once; one too long, or a
+    /// second Enter before the answer, sends nothing.
+    fn send(&mut self, text: &str) -> Option<Click> {
+        let f = self.frame.as_ref()?;
+        let Body::Thread(t) = &f.body else { return None };
+        let (to, conv) = (t.to.as_ref()?.0, t.conv.clone());
+        if self.sending.is_some() || text.trim().is_empty() {
+            return None;
+        }
+        self.drafts.entry(conv.clone()).or_default().set(text.to_owned());
+        if text.len() > REPLY_BYTES {
+            self.notice = Some(too_long(text.len()));
+            return None;
+        }
+        self.seq += 1;
+        self.notice = None;
+        self.sending = Some((self.seq, conv));
+        Some(f.click(Action::Send { seq: self.seq, to, text: text.to_owned() }))
+    }
+
+    /// A key Tern did not take in the composer: paste, a new line, Enter
+    /// and Esc. True when the view changed.
+    fn compose(&mut self, key: &Key) -> (bool, Option<Click>) {
+        if key.name == "paste" {
+            let text = key.text.clone().unwrap_or_default();
+            return match self.draft() {
+                Some(d) => {
+                    d.insert_str(&text);
+                    (true, None)
+                }
+                None => (false, None),
+            };
+        }
+        let Some(k) = key_event(key) else { return (false, None) };
+        let newline = (k.code == KeyCode::Enter && k.modifiers.intersects(KeyModifiers::SHIFT | KeyModifiers::ALT))
+            || (k.code == KeyCode::Char('j') && k.modifiers.contains(KeyModifiers::CONTROL));
+        if newline {
+            return match self.draft() {
+                Some(d) => {
+                    d.insert('\n');
+                    (true, None)
+                }
+                None => (false, None),
+            };
+        }
+        let empty = self.conv().is_none_or(|t| self.drafts.get(&t.conv).is_none_or(|d| d.is_empty()));
+        match k.code {
+            KeyCode::Enter if !empty => {
+                let text = self.conv().and_then(|t| self.drafts.get(&t.conv)).map(|d| d.text().to_owned()).unwrap_or_default();
+                let click = self.send(&text);
+                (true, click)
+            }
+            // Esc leaves a conversation only with nothing written
+            KeyCode::Esc if !empty => (false, None),
+            _ => (false, self.frame.as_ref().and_then(|f| f.key(key))),
+        }
+    }
+
+    fn edit(&mut self, from: usize, to: usize, text: &str, cursor: usize, len: usize) -> bool {
+        let Some(d) = self.draft() else { return false };
+        if len != d.text().encode_utf16().count() {
+            return false;
+        }
+        d.edit(from, to, text, cursor);
+        true
     }
 }
 
@@ -695,6 +1163,22 @@ mod tests {
         app.entries.iter().position(|e| e.post == id).unwrap()
     }
 
+    /// Opens the picked row in the block, as Enter does, and applies what
+    /// the click routes.
+    fn open(app: &mut App, routes: &mut Routes) {
+        routes.update(app);
+        let m = routes.route(app, Click { epoch: routes.epoch, action: Action::Open }).unwrap();
+        app.on_msg(m);
+        routes.update(app);
+    }
+
+    fn thread(routes: &Routes) -> &ThreadView {
+        match &routes.frame.as_ref().unwrap().body {
+            Body::Thread(t) => t,
+            Body::List { .. } => panic!("the block shows its list"),
+        }
+    }
+
     #[test]
     fn a_pane_click_can_only_use_a_current_frame_and_its_offered_actions() {
         let mut app = App::offline(&["alice", "bob"]);
@@ -702,17 +1186,17 @@ mod tests {
         app.tern = true;
         let alice = post(&mut app, "alice", "question", "@robin Is the parser ready?");
         let mut routes = Routes::default();
-        routes.update(&app);
+        open(&mut app, &mut routes);
         let older = routes.epoch;
-        assert!(matches!(routes.route(&app, Click { epoch: older, action: Action::Button(0) }), Some(Msg::InboxAct(i)) if i == alice));
+        // Reply is the block's composer, not a button
+        assert_eq!(thread(&routes).buttons, ["Done"]);
+        assert!(matches!(routes.route(&app, Click { epoch: older, action: Action::Button(0) }), Some(Msg::InboxDone(i)) if i == alice));
         assert!(routes.route(&app, Click { epoch: older, action: Action::Button(40) }).is_none());
         post(&mut app, "bob", "question", "@robin Is the lexer ready?");
         assert!(routes.route(&app, Click { epoch: older, action: Action::Button(0) }).is_none());
-        app.inbox_pick(alice);
-        routes.update(&app);
         let epoch = routes.epoch;
-        assert!(matches!(routes.route(&app, Click { epoch, action: Action::Button(0) }), Some(Msg::InboxAct(i)) if i == alice));
-        assert!(routes.frame.as_ref().unwrap().preview.contains("Is the parser ready?"));
+        assert!(matches!(routes.route(&app, Click { epoch, action: Action::Button(0) }), Some(Msg::InboxDone(i)) if i == alice));
+        assert!(thread(&routes).posts[0].body.contains("Is the parser ready?"));
         routes.pending = false;
         routes.update(&app);
         assert!(!routes.pending);
@@ -728,7 +1212,7 @@ mod tests {
         let mut routes = Routes::default();
         routes.update(&app);
         let frame = routes.frame.as_ref().unwrap();
-        let shown = frame.view(false).regions()[0].unwrap().to_json().to_string();
+        let shown = frame.view(&Helper::default()).regions()[0].unwrap().to_json().to_string();
         assert!(shown.contains("Needs you 0") && shown.contains("Updates 0"), "{shown}");
         for waiting in [true, false] {
             assert!(shown.contains(inbox::inbox_empty_text(waiting).1));
@@ -747,22 +1231,26 @@ mod tests {
         app.inbox_pick(row);
         let mut routes = Routes::default();
         routes.update_at(&app, at);
-        let frame = routes.frame.as_ref().unwrap();
-        assert_eq!(frame.rows[0].time, "now");
-        let click = frame.click(Action::Button(0));
+        let age = |routes: &Routes| match &routes.frame.as_ref().unwrap().body {
+            Body::List { rows, .. } => rows[0].time.clone(),
+            Body::Thread(_) => panic!("the list shows"),
+        };
+        assert_eq!(age(&routes), "now");
+        let click = routes.frame.as_ref().unwrap().click(Action::Pick(0));
 
         routes.pending = false;
         routes.update_at(&app, at + 59);
         assert!(!routes.pending);
         routes.update_at(&app, at + 60);
         assert!(routes.pending);
-        assert_eq!(routes.frame.as_ref().unwrap().rows[0].time, "1m");
+        assert_eq!(age(&routes), "1m");
         assert_eq!(routes.frame.as_ref().unwrap().epoch, click.epoch);
-        assert!(matches!(routes.route(&app, click), Some(Msg::InboxAct(i)) if i == row));
 
         routes.pending = false;
         routes.update_at(&app, at + 119);
         assert!(!routes.pending);
+        // the click from before the ages turned still opens its row
+        assert!(matches!(routes.route(&app, click), Some(Msg::InboxPick(i)) if i == row));
     }
 
     #[test]
@@ -772,13 +1260,13 @@ mod tests {
         app.tern = true;
         let first = super::super::inbox_tests::waiting_plan(&mut app);
         let mut routes = Routes::default();
-        routes.update(&app);
+        open(&mut app, &mut routes);
         let old = routes.frame.take().unwrap();
         let second = super::super::inbox_tests::waiting_plan(&mut app);
         app.inbox_pick(second);
-        routes.update(&app);
+        open(&mut app, &mut routes);
         let fresh = routes.frame.as_ref().unwrap();
-        assert!(matches!(routes.buttons.as_ref().unwrap().1[0].1, Msg::PlanApprove(i) if i == second));
+        assert!(matches!(routes.buttons[0], Msg::PlanApprove(i) if i == second));
         let click = |f: &Frame| {
             let id = format!("main.inbox.actions-{}.0", f.epoch);
             format!("\x1b_tsp;e;{{\"ev\":\"action\",\"sf\":\"s1\",\"id\":\"{id}\",\"act\":\"click\"}}\x1b\\").into_bytes()
@@ -788,16 +1276,17 @@ mod tests {
         let fake = super::super::tests::Fake(Default::default(), vec![click(&old)]);
         let mut s = Session::with_terminal(fake, options().record(None)).unwrap().unwrap();
         let sf = s.open(SurfaceOptions::inline()).unwrap();
-        s.render(sf, old.view(false)).unwrap();
-        s.render(sf, fresh.view(false)).unwrap();
+        let block = Helper::default();
+        s.render(sf, old.view(&block)).unwrap();
+        s.render(sf, fresh.view(&block)).unwrap();
         assert!(!matches!(s.next(Some(Duration::from_millis(20))).unwrap(), Some(Input::Msg(..))));
         assert!(app.plan_waiting(first) && app.plan_waiting(second));
 
         let fake = super::super::tests::Fake(Default::default(), vec![click(fresh)]);
         let mut s = Session::with_terminal(fake, options().record(None)).unwrap().unwrap();
         let sf = s.open(SurfaceOptions::inline()).unwrap();
-        s.render(sf, fresh.view(false)).unwrap();
-        let Some(Input::Msg(click, _)) = s.next(Some(Duration::from_millis(20))).unwrap() else { panic!("the new plan's button must route") };
+        s.render(sf, fresh.view(&block)).unwrap();
+        let Some(Input::Msg(Ui::Click(click), _)) = s.next(Some(Duration::from_millis(20))).unwrap() else { panic!("the new plan's button must route") };
         assert!(matches!(routes.route(&app, click), Some(Msg::PlanApprove(i)) if i == second));
     }
 
@@ -811,14 +1300,160 @@ mod tests {
         let picked = app.mailbox.pick;
         let mut routes = Routes::default();
         routes.update(&app);
-        let frame = routes.frame.as_ref().unwrap();
-        assert_eq!(frame.total, questions.len());
-        assert_eq!(frame.rows.len(), WINDOW);
-        assert!(frame.preview.contains("Check 9?"));
+        let Body::List { total, rows, picked: at, first } = &routes.frame.as_ref().unwrap().body else { panic!("the list shows first") };
+        assert_eq!(*total, questions.len());
+        assert_eq!(rows.len(), WINDOW);
+        let (first, at) = (*first, at.unwrap());
+        assert!(rows[at - first].title.contains("Check 9?"));
         post(&mut app, "alice", "question", "@robin A newer question?");
         routes.update(&app);
         assert_eq!(app.mailbox.pick, picked);
-        assert!(routes.frame.unwrap().preview.contains("Check 9?"));
+        // a click opens the row, and the list it goes back to is where it was
+        open(&mut app, &mut routes);
+        assert!(thread(&routes).posts[0].body.contains("Check 9?"));
+        let m = routes.route(&app, Click { epoch: 0, action: Action::Back });
+        assert!(m.is_none());
+        routes.update(&app);
+        let Body::List { first: again, picked: still, .. } = &routes.frame.as_ref().unwrap().body else { panic!("Back shows the list") };
+        assert_eq!(app.mailbox.pick, picked);
+        assert_eq!((*again, *still), (first, Some(at + 1)));
+    }
+
+    #[test]
+    fn a_row_opens_its_whole_conversation_and_a_post_elsewhere_sends_nothing() {
+        let mut app = App::offline(&["alice", "bob"]);
+        app.hub.set_person("robin");
+        app.tern = true;
+        let asked = post(&mut app, "alice", "question", "@robin Which parser?\n\n```rust\nfn parse() {}\n```");
+        let n = app.entries[asked].post;
+        post(&mut app, "bob", "answer", &format!("@robin re://{n} The new one."));
+        app.inbox_pick(asked);
+        let mut routes = Routes::default();
+        open(&mut app, &mut routes);
+        let t = thread(&routes);
+        assert_eq!(t.posts.len(), 2);
+        assert!(t.posts[0].body.contains("```rust"));
+        assert_eq!(t.to.as_ref().map(|(to, _)| *to), Some(n), "a reply answers the waiting question");
+        // opened is read, and it still waits
+        assert!(app.thread(asked).iter().all(|i| !app.unread.contains(i)));
+        assert!(app.inbox().iter().any(|r| r.i >= asked && r.waiting));
+        routes.pending = false;
+        let epoch = routes.epoch;
+        post(&mut app, "bob", "finding", "@robin The lexer is slow.");
+        routes.update(&app);
+        assert_eq!(routes.epoch, epoch + 1, "the tab's count changed");
+        routes.pending = false;
+        app.inbox_changed();
+        routes.update(&app);
+        assert!(!routes.pending, "nothing in sight changed");
+        post(&mut app, "alice", "answer", &format!("@robin re://{n} Or the old one."));
+        routes.update(&app);
+        assert!(routes.pending);
+        assert_eq!(thread(&routes).posts.len(), 3);
+    }
+
+    #[test]
+    fn a_long_conversation_pages_within_a_frame_and_cuts_a_long_post() {
+        let mut app = App::offline(&["alice"]);
+        app.hub.set_person("robin");
+        app.tern = true;
+        let root = post(&mut app, "alice", "question", &format!("@robin {}", "x".repeat(40 * 1024)));
+        let n = app.entries[root].post;
+        for k in 0..50 {
+            post(&mut app, "alice", "answer", &format!("@robin re://{n} {k} {}", "y".repeat(8 * 1024)));
+        }
+        app.inbox_pick(root);
+        let mut routes = Routes::default();
+        open(&mut app, &mut routes);
+        let size = |routes: &Routes| serde_json::to_vec(routes.frame.as_ref().unwrap()).unwrap().len();
+        let t = thread(&routes);
+        assert!(size(&routes) < MAX_FRAME);
+        assert!(t.earlier > 0 && t.later == 0);
+        assert_eq!(t.earlier + t.posts.len(), 51);
+        assert!(t.posts.last().unwrap().body.contains("49 "));
+        let (shown, earlier) = (t.posts.len(), t.earlier);
+        // Show earlier reaches the first post, cut, and Show later comes back
+        let mut pages = 0;
+        while thread(&routes).earlier > 0 {
+            routes.route(&app, Click { epoch: 0, action: Action::Older(true) });
+            routes.update(&app);
+            assert!(size(&routes) < MAX_FRAME);
+            pages += 1;
+            assert!(pages < 10);
+        }
+        let first = &thread(&routes).posts[0];
+        assert!(first.body.ends_with(CUT) && first.body.len() < POST_BYTES + CUT.len() + 8);
+        while thread(&routes).later > 0 {
+            routes.route(&app, Click { epoch: 0, action: Action::Older(false) });
+            routes.update(&app);
+        }
+        assert_eq!((thread(&routes).posts.len(), thread(&routes).earlier), (shown, earlier));
+    }
+
+    #[test]
+    fn a_reply_from_the_block_answers_its_post_and_a_changed_one_is_refused() {
+        let mut app = App::offline(&["alice", "bob"]);
+        app.hub.set_person("robin");
+        app.tern = true;
+        app.input.insert_str("A draft in collab");
+        let asked = post(&mut app, "alice", "question", "@robin Ship it?");
+        let n = app.entries[asked].post;
+        app.inbox_pick(asked);
+        let mut routes = Routes::default();
+        open(&mut app, &mut routes);
+        assert!(routes.send(&mut app, n + 99, "yes").is_some_and(|why| why == CHANGED));
+        assert!(routes.send(&mut app, n, &"z".repeat(REPLY_BYTES + 1)).is_some_and(|why| why.contains("32 KB")));
+        assert_eq!(routes.send(&mut app, n, "Yes, ship it."), None);
+        let mut recent = Vec::new();
+        app.hub.write(|s| s.recent(1, &mut recent)).unwrap();
+        // as the popup's reply quotes it
+        assert_eq!(recent[0].body, format!("@alice re #{n} (\"Ship it?\"): Yes, ship it."));
+        assert_eq!(app.input.text(), "A draft in collab");
+        routes.ack(1, None);
+        assert!(routes.pending && routes.frame.as_ref().unwrap().ack.as_ref().is_some_and(|a| a.seq == 1 && a.refused.is_none()));
+    }
+
+    fn thread_frame(conv: &str, to: Option<i64>, ack: Option<Ack>) -> Frame {
+        let view = ThreadView {
+            conv: conv.into(),
+            subject: "Ship it?".into(),
+            to: to.map(|n| (n, "alice".into())),
+            earlier: 0,
+            later: 0,
+            posts: Vec::new(),
+            buttons: Vec::new(),
+        };
+        Frame { epoch: 1, waiting: true, waits: 1, infos: 0, body: Body::Thread(view), ack }
+    }
+
+    #[test]
+    fn the_block_keeps_a_draft_per_conversation_until_its_reply_is_sent() {
+        let mut block = Helper::default();
+        assert!(block.frame(thread_frame("p1", Some(1), None)), "a conversation opened takes the keys");
+        assert!(block.edit(0, 0, "Yes", 3, 0));
+        assert!(!block.edit(0, 0, "stale", 5, 0), "an edit measured on other text is dropped");
+        block.frame(thread_frame("p2", Some(2), None));
+        assert!(block.draft().unwrap().is_empty());
+        block.frame(thread_frame("p1", Some(1), None));
+        assert_eq!(block.draft().unwrap().text(), "Yes");
+        // too long: refused here, kept
+        assert!(block.send(&"z".repeat(REPLY_BYTES + 1)).is_none());
+        assert!(block.notice.as_ref().is_some_and(|n| n.contains("32 KB")));
+        let Some(Click { action: Action::Send { seq, to: 1, text }, .. }) = block.send("Yes") else { panic!("the reply goes") };
+        assert_eq!(text, "Yes");
+        assert!(block.send("Yes").is_none(), "one reply in flight");
+        assert!(block.draft().is_none(), "the composer waits for the answer");
+        // refused: the text stays, with why
+        block.frame(thread_frame("p1", Some(1), Some(Ack { seq, refused: Some(CHANGED.into()) })));
+        assert_eq!(block.drafts["p1"].text(), "Yes");
+        assert_eq!(block.notice.as_deref(), Some(CHANGED));
+        // sent: the draft goes
+        let Some(Click { action: Action::Send { seq, .. }, .. }) = block.send("Yes") else { panic!("sent again") };
+        block.frame(thread_frame("p1", Some(1), Some(Ack { seq, refused: None })));
+        assert!(!block.drafts.contains_key("p1"));
+        // a row that takes no reply has no composer
+        block.frame(thread_frame("f3", None, None));
+        assert!(block.draft().is_none());
     }
 
     #[test]
@@ -857,7 +1492,20 @@ mod tests {
         let (mut pane, helper) = Pane::test_pair();
         pane.poll(&mut app, None);
         let frame = helper.recv.recv_timeout(Duration::from_secs(1)).unwrap();
-        let button = frame.buttons.iter().position(|label| label == "Send back").unwrap();
+        helper.send.try_send(frame.click(Action::Open)).unwrap();
+        let until = Instant::now() + Duration::from_secs(1);
+        let frame = loop {
+            pane.poll(&mut app, None);
+            if let Ok(f) = helper.recv.try_recv()
+                && matches!(f.body, Body::Thread(_))
+            {
+                break f;
+            }
+            assert!(Instant::now() < until, "the conversation did not open");
+            thread::sleep(Duration::from_millis(1));
+        };
+        let Body::Thread(t) = &frame.body else { unreachable!() };
+        let button = t.buttons.iter().position(|label| label == &format!("Send back{ELSEWHERE}")).unwrap();
         helper.send.try_send(frame.click(Action::Button(button))).unwrap();
         let until = Instant::now() + Duration::from_secs(1);
         loop {

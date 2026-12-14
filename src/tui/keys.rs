@@ -666,10 +666,16 @@ impl App {
             return None;
         }
         let i = self.reading.filter(|&i| i < self.entries.len())?;
-        let thread = self.thread(i);
-        let fixed = self.mailbox.to.and_then(|to| thread.iter().copied().find(|&j| self.entries[j].post == to));
-        let newest = fixed.or_else(|| thread.into_iter().rev().find(|&j| self.entries[j].kind != Kind::Mine));
-        self.entries.get(newest.unwrap_or(i)).filter(|e| e.post > 0)
+        self.reply_in(i, &self.thread(i), self.mailbox.to).map(|j| &self.entries[j])
+    }
+
+    /// The post a reply in entry `i`'s conversation `thread` answers: the
+    /// one with id `fixed`, else its newest not the person's; none when
+    /// that is no post.
+    pub(in crate::tui) fn reply_in(&self, i: usize, thread: &[usize], fixed: Option<i64>) -> Option<usize> {
+        let fixed = fixed.and_then(|to| thread.iter().copied().find(|&j| self.entries[j].post == to));
+        let newest = fixed.or_else(|| thread.iter().copied().rev().find(|&j| self.entries[j].kind != Kind::Mine));
+        Some(newest.unwrap_or(i)).filter(|&j| self.entries.get(j).is_some_and(|e| e.post > 0))
     }
 
     pub(super) fn visible(&self, e: &Entry) -> bool {
