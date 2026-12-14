@@ -66,10 +66,9 @@ impl App {
             }
             "/login" if rest == "antigravity" => self.info(setup::antigravity_login_help()),
             "/login" if rest == "claude" => self.info("Claude Code: run `claude` in a terminal and sign in there.".into()),
-            "/login" if matches!(rest, "compatible" | "openai-compatible") => self.open_compatible(),
             "/login" => match harness::sign_in::Provider::named(rest) {
                 Some(provider) => self.open_sign_in(provider),
-                None => self.info("Sign-in help: /login antigravity, /login claude, /login openai, or /login compatible.".into()),
+                None => self.info("Sign-in help: /login antigravity, /login claude, or /login openai.".into()),
             },
             "/logout" => self.logout(rest),
             "/uses" => self.uses(),
@@ -374,14 +373,6 @@ impl App {
         let mut words = rest.split_whitespace();
         let name = words.next().unwrap_or_default().trim_start_matches('@');
         let model = words.next();
-        if model.is_some_and(is_compatible_action) {
-            self.open_compatible();
-            return;
-        }
-        if model.is_some_and(|m| m.starts_with(harness::provider::compatible_prefix())) && !self.picker.compatible_ready {
-            self.open_compatible();
-            return;
-        }
         if let Some(provider) = model.and_then(sign_in_choice) {
             self.open_sign_in(provider);
             return;
@@ -418,11 +409,7 @@ impl App {
                 let dir = agents::workdir(&self.paths, name);
                 let mut a = Agent::new(name, dir, None, None);
                 a.model = model.map(typed);
-                let effective = a.model.as_deref().or(self.opts.model.as_deref());
-                a.harness = harness::Kind::of(effective);
-                if a.harness == harness::Kind::Compatible {
-                    a.window = effective.and_then(harness::provider::compatible_window).unwrap_or(0);
-                }
+                a.harness = harness::Kind::of(a.model.as_deref().or(self.opts.model.as_deref()));
                 self.agents.push(a);
                 self.keep_picks();
                 self.turns.push((false, None));
@@ -434,7 +421,6 @@ impl App {
         self.sync_roster();
         self.info(format!("@{name} is a member; it starts on its first message"));
         self.warn_api_window(model);
-        self.warn_compatible_window(model);
     }
 
     /// /btw @name QUESTION: a fork of the member's session answers it in
@@ -639,7 +625,6 @@ impl App {
                 self.info(server::stopped(&who));
             }
             self.sign_in = None;
-            self.compatible = None;
             self.logout_stop.store(true, Ordering::Relaxed);
             self.picker.stop_external_models();
             self.stop_antigravity_quota();
@@ -665,7 +650,6 @@ impl App {
     /// new build is made first: the restart comes when it succeeds.
     pub(super) fn restart(&mut self) {
         self.sign_in = None;
-        self.compatible = None;
         if self.building {
             return self.info("/restart: the build is running; the restart follows it".into());
         }

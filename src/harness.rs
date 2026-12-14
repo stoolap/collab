@@ -87,8 +87,6 @@ pub enum Kind {
     Wrapper,
     /// OpenAI's models run by collab itself, no program.
     OpenAi,
-    /// Third-party or local OpenAI-compatible Chat Completions endpoints.
-    Compatible,
     /// Google models run in Antigravity's ACP process.
     Antigravity,
 }
@@ -144,14 +142,13 @@ pub(crate) enum McpAsk {
 }
 
 impl Kind {
-    pub const ALL: [Self; 5] = [Self::Claude, Self::Wrapper, Self::OpenAi, Self::Compatible, Self::Antigravity];
+    pub const ALL: [Self; 4] = [Self::Claude, Self::Wrapper, Self::OpenAi, Self::Antigravity];
 
     pub fn features(self) -> &'static Features {
         match self {
             Self::Claude => &claude::FEATURES,
             Self::Wrapper => &WRAPPER,
             Self::OpenAi => &openai::member::FEATURES,
-            Self::Compatible => &openai::member::COMPATIBLE_FEATURES,
             Self::Antigravity => &antigravity::FEATURES,
         }
     }
@@ -163,7 +160,7 @@ impl Kind {
     pub(crate) fn mcp_ask(self, hub: &Hub, name: &str, request_id: &str, tool: &str, input: &Value, blocked: impl FnOnce() -> bool) -> McpAsk {
         match self {
             Self::Claude => claude::mcp_ask(hub, name, request_id, tool, input, blocked),
-            Self::Wrapper | Self::OpenAi | Self::Compatible | Self::Antigravity => McpAsk::Card(None),
+            Self::Wrapper | Self::OpenAi | Self::Antigravity => McpAsk::Card(None),
         }
     }
 
@@ -173,7 +170,6 @@ impl Kind {
             Self::Claude => Some("claude"),
             Self::Wrapper => None,
             Self::OpenAi => Some("openai"),
-            Self::Compatible => Some("compatible"),
             Self::Antigravity => Some("antigravity"),
         }
     }
@@ -360,8 +356,6 @@ pub enum Billing {
     Login,
     /// Collab's own requests: the ChatGPT plan, or the API key when set.
     Collab,
-    /// An OpenAI-compatible endpoint: token usage may be reported, price is unknown.
-    Compatible,
     /// Its program's quota, read after its turns and stopped with them;
     /// Spend has only the dollars its turns recorded.
     Quota,
@@ -562,7 +556,6 @@ impl Kind {
             // the wrapper starts no more: its members run on OpenAI
             Kind::Wrapper => Err(io::Error::other(format!("@{} is on the codex wrapper, which collab no longer starts. Restart collab to move it.", l.name))),
             Kind::OpenAi => openai::member::start(l, ix, tx),
-            Kind::Compatible => openai::member::start_compatible(l, ix, tx),
             Kind::Antigravity => antigravity::start(l, ix, tx),
         }
     }

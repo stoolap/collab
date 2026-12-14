@@ -83,9 +83,6 @@ impl App {
                 if !self.sign_in.as_ref().is_some_and(|group| group.window.using_api_key()) {
                     self.sign_in = None;
                 }
-                if !self.compatible.as_ref().is_some_and(compatible::Window::is_editing) {
-                    self.compatible = None;
-                }
                 self.building = false;
                 if self.asked.is_some() {
                     self.waiting = true;
@@ -120,7 +117,7 @@ impl App {
             // as in tern: ↑↓ walk what was sent, Alt+↑ takes back a queued
             // post; Shift+↑↓ and PgUp/PgDn pick an entry
             Ev::Key(k) => {
-                if self.auth_modal_open() || self.terminal_question().is_some() || (!self.edit_queued(&k) && !self.recall(&k)) {
+                if self.sign_in.is_some() || self.terminal_question().is_some() || (!self.edit_queued(&k) && !self.recall(&k)) {
                     self.key(k)
                 }
             }
@@ -168,11 +165,6 @@ impl App {
                     lift => self.lift.set(lift.saturating_add_signed(-by * 3)),
                 },
             },
-            Ev::Paste(s) if self.compatible.is_some() => {
-                if let Some(window) = &mut self.compatible {
-                    window.paste(s);
-                }
-            }
             Ev::Paste(s) if self.sign_in.is_some() => {
                 if let Some(group) = &mut self.sign_in {
                     group.window.paste(s);
@@ -803,11 +795,6 @@ impl App {
                 }
                 for (sum, n) in a.used.iter_mut().zip(used) {
                     *sum += n;
-                }
-                if a.harness.features().billing == harness::Billing::Compatible {
-                    for (sum, n) in a.tokens.iter_mut().zip(used) {
-                        *sum += n;
-                    }
                 }
             }
             AgentEvent::Context(tokens, ttl) => {

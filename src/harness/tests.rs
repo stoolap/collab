@@ -22,7 +22,6 @@ fn account_selection_accepts_native_and_legacy_models_without_changing_their_kin
     assert_eq!(Provider::for_model("codex/gpt-test"), account);
     assert_eq!(Provider::for_model(&format!("{}gpt-test", crate::store::openai_migration::OLD_MODEL)), account);
     assert_eq!(Provider::for_kind(Kind::Wrapper), None);
-    assert_eq!(Provider::for_model("compatible/qwen/qwen3-coder:free"), None);
     assert_eq!(Provider::for_model("opus"), None);
     assert_eq!(Provider::for_model("google/gemini-test"), None);
 }
@@ -49,13 +48,13 @@ fn run_command_uses_the_callers_stderr_and_checks_stop_before_spawn() {
 fn each_capability_decides_as_the_program_check_did() {
     for k in Kind::ALL {
         let f = k.features();
-        let (claude, openai, compatible, agy) = (k == Kind::Claude, k == Kind::OpenAi, k == Kind::Compatible, k == Kind::Antigravity);
+        let (claude, openai, agy) = (k == Kind::Claude, k == Kind::OpenAi, k == Kind::Antigravity);
         // tui.rs requested, context.rs, events.rs Context and Compacted,
         // delivery.rs kept_prompt, tsp/cards.rs and panels.rs cache state,
         // spend.rs openai_card
         assert_eq!(f.records_requests, openai, "{k:?} records_requests");
         // events.rs: the idle compaction before a long cache ends
-        assert_eq!(f.idle_compaction, !openai && !compatible, "{k:?} idle_compaction");
+        assert_eq!(f.idle_compaction, !openai, "{k:?} idle_compaction");
         // events.rs ToolUse: the plan_mode call's reply sets plan mode
         assert_eq!(f.plan_mode_tool && f.plan_marker.is_none(), f.plan_mode_tool && !agy, "{k:?} plan_mode call");
         // agents.rs: the planning file kept, restored and told on resume
@@ -95,7 +94,6 @@ fn each_capability_decides_as_the_program_check_did() {
         let billing = match k {
             Kind::Claude => Billing::Login,
             Kind::OpenAi => Billing::Collab,
-            Kind::Compatible => Billing::Compatible,
             Kind::Antigravity => Billing::Quota,
             Kind::Wrapper => Billing::Unknown,
         };
@@ -104,15 +102,10 @@ fn each_capability_decides_as_the_program_check_did() {
         // a compaction's turn
         assert_eq!(f.turn_tokens, agy, "{k:?} turn_tokens");
         // tui.rs efforts_for and members_effort_label
-        let efforts: Option<&[&str]> = match k {
-            Kind::Antigravity => Some(&["low", "medium", "high", "xhigh", "default"]),
-            Kind::Compatible => Some(&["default"]),
-            Kind::Claude | Kind::OpenAi | Kind::Wrapper => None,
-        };
+        let efforts: Option<&[&str]> = agy.then_some(&["low", "medium", "high", "xhigh", "default"]);
         assert_eq!(f.efforts, efforts, "{k:?} efforts");
         let default_effort = match k {
             Kind::OpenAi => Some("default · OpenAI model default"),
-            Kind::Compatible => Some("default · endpoint model default"),
             Kind::Antigravity => Some("default · Antigravity session default"),
             Kind::Claude | Kind::Wrapper => None,
         };

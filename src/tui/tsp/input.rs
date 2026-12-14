@@ -39,7 +39,7 @@ impl App {
     /// The leading address, its member (none for @all), and the length to clear.
     pub(super) fn draft_address(&self) -> Option<(&str, Option<&Agent>, usize)> {
         let tail = self.input.text().strip_prefix('@')?;
-        if !self.tern || self.panel.is_some() || self.searching.is_some() || self.auth_modal_open() || self.tape || self.close_screen.confirming {
+        if !self.tern || self.panel.is_some() || self.searching.is_some() || self.sign_in.is_some() || self.tape || self.close_screen.confirming {
             return None;
         }
         let n = tail.bytes().take_while(|&b| crate::runtime::hub::is_name_byte(b)).count();
@@ -89,7 +89,7 @@ impl App {
             }
             return fx;
         }
-        if self.auth_modal_open() && matches!(&m, Msg::Edit(..) | Msg::WhyEdit(..) | Msg::Send(_) | Msg::Focus | Msg::Submit) {
+        if self.sign_in.is_some() && matches!(&m, Msg::Edit(..) | Msg::WhyEdit(..) | Msg::Send(_) | Msg::Focus | Msg::Submit) {
             if let Msg::Send(text) = &m
                 && (text == "/stop" || text.starts_with("/stop "))
             {
@@ -115,19 +115,6 @@ impl App {
             Msg::SignInAction(action) => {
                 if let Some(group) = &mut self.sign_in {
                     fx.copy = group.window.act(action).map(osc52);
-                }
-            }
-            Msg::Compatible => self.open_compatible(),
-            Msg::CompatibleAction(super::super::compatible::Action::Cancel) => {
-                self.cancel_compatible();
-                focus_editor = true;
-            }
-            Msg::CompatibleAction(action) => {
-                let outcome = self.compatible.as_mut().and_then(|w| w.act(action));
-                if let Some(super::super::compatible::Outcome::Removed(note)) = outcome {
-                    self.compatible = None;
-                    self.compatible_removed(note);
-                    focus_editor = true;
                 }
             }
             Msg::Inbox => {
@@ -319,11 +306,6 @@ impl App {
                 }
             }
             Msg::Model(m) => {
-                if super::super::is_compatible_action(&m) {
-                    self.panel = None;
-                    self.open_compatible();
-                    return fx;
-                }
                 if let Some(provider) = super::super::sign_in_choice(&m) {
                     self.open_sign_in(provider);
                     return fx;
@@ -353,11 +335,6 @@ impl App {
             }
             // a click on the one it is on already switches nothing
             Msg::SetModel(i, m) => {
-                if super::super::is_compatible_action(&m) {
-                    self.panel = None;
-                    self.open_compatible();
-                    return fx;
-                }
                 if let Some(provider) = super::super::sign_in_choice(&m) {
                     self.open_sign_in(provider);
                     return fx;
@@ -536,11 +513,10 @@ impl App {
         let (mut drawn_at, mut deadline, mut skip) = (Instant::now(), None, false);
         self.prepare_report(true);
         while !self.quit {
-            let was_signing_in = self.auth_modal_open();
+            let was_signing_in = self.sign_in.is_some();
             self.poll_sign_in();
-            self.poll_compatible();
             self.tick_api_waits();
-            if was_signing_in && !self.auth_modal_open() {
+            if was_signing_in && self.sign_in.is_none() {
                 caret = Some(self.editor_focus());
             }
             self.publish();
@@ -619,7 +595,7 @@ impl App {
                 scanned = 0;
             }
             if !skip {
-                let mut timeout = if self.auth_modal_open() { Some(Duration::from_millis(100)) } else { wait };
+                let mut timeout = if self.sign_in.is_some() { Some(Duration::from_millis(100)) } else { wait };
                 if visible && let Some(redraw) = crate::tui::wait_redraw(&self.agents, Instant::now(), drawn_at) {
                     timeout = Some(timeout.map_or(redraw, |t| t.min(redraw)));
                 }
@@ -631,7 +607,7 @@ impl App {
             }
             let input = s.next(deadline.map(|d| d.saturating_duration_since(Instant::now())));
             // only a wake before the deadline, with events that change nothing drawn, skips the frame
-            let mut drawn = !matches!(input, Ok(None)) || self.auth_modal_open() || deadline.is_some_and(|d| Instant::now() >= d);
+            let mut drawn = !matches!(input, Ok(None)) || self.sign_in.is_some() || deadline.is_some_and(|d| Instant::now() >= d);
             // a button of the person's, counted; typing and sending are not
             if let Ok(Some(Input::Msg(m, _))) = &input
                 && let Some(name) = button(m)
@@ -655,12 +631,12 @@ impl App {
                 // Cmd+A selects the composer's text: tern leaves selecting
                 // to the app, as stoolap-tern does it; not the
                 // reply's or a vote's why, which show only part of the text
-                Ok(Some(Input::Key(k))) if self.auth_modal_open() => {
+                Ok(Some(Input::Key(k))) if self.sign_in.is_some() => {
                     if k.name == "paste" {
                         self.handle(Ev::Paste(k.text.unwrap_or_default()));
                     } else if let Some(k) = key_event(&k) {
                         self.key(k);
-                        if !self.auth_modal_open() {
+                        if self.sign_in.is_none() {
                             caret = Some(self.editor_focus());
                         }
                     }

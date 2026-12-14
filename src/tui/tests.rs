@@ -2151,7 +2151,7 @@ fn spend_shows_the_claude_recaps_on_the_api_alone() {
     use std::sync::{Arc, atomic::AtomicBool};
     let lines = |app: &App| {
         let members: Vec<&Agent> = app.agents.iter().collect();
-        let [_, _, (_, claude), _] = app.spend_sections(&members);
+        let [_, (_, claude), _] = app.spend_sections(&members);
         claude.into_iter().map(|l| if let SpendLine::Text { key, text, .. } = l { format!("{key}: {text}") } else { String::new() }).collect::<Vec<_>>()
     };
     let mut app = App::offline(&["alice"]);
@@ -11288,72 +11288,4 @@ fn the_group_check_says_once_why_the_rules_file_cannot_be_read_and_when_it_can()
     app.check_rules();
     app.check_rules();
     assert_eq!(said(&app)[2..], ["info: collab reads its rules file again.".to_owned()]);
-}
-
-#[test]
-fn compatible_turns_and_provider_switches_never_fabricate_window_or_spend() {
-    let mut app = App::offline(&["ann"]);
-    app.agents[0].model = Some("compatible/qwen/qwen3-coder:free".into());
-    app.agents[0].harness = harness::Kind::Compatible;
-
-    // Unknown window and unknown usage: never shows fake 272K window, 0 tokens, or $0.00 spend.
-    assert_eq!(spend::spend_context(&app.agents[0]), "context unknown");
-    assert_eq!(app.spend_member_value(&app.agents[0]), "OpenAI Compatible · price unknown");
-    assert_eq!(app.usage_detail(&app.agents[0]), "Usage not recorded");
-    assert_eq!(requests(&app.agents[0]), None);
-
-    // Claim task 9, run a turn with NO usage reported, and finish task 9: neither turn receipt nor done card shows "$".
-    let claim_about = About::of("ann", Some(9), None);
-    app.posted(Posted {
-        id: 1,
-        author: SYSTEM.into(),
-        kind: "claim".into(),
-        body: "@ann claimed task 9: Test compatible".into(),
-        mentions: vec![],
-        about: claim_about,
-    });
-    app.agents[0].begin_turn();
-    app.agent_event(0, AgentEvent::ToolUse { id: "c1".into(), name: "Bash".into(), input: serde_json::json!({"command": "ls"}) });
-    app.agent_event(0, AgentEvent::ToolResult { id: "c1".into(), is_error: false, text: "Cargo.toml".into() });
-    app.agent_event(0, AgentEvent::Text("Completed compatible check.".into()));
-    app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: agents::TurnRetry::Never });
-    app.posted(Posted {
-        id: 2,
-        author: SYSTEM.into(),
-        kind: "done".into(),
-        body: "@ann finished task 9".into(),
-        mentions: vec![],
-        about: About::of("ann", Some(9), Some("done.alone")),
-    });
-
-    assert!(app.entries.iter().any(|e| e.topic == "receipt"), "expected turn receipt");
-    for e in &app.entries {
-        assert!(!e.text.contains('$'), "fabricated dollar figure in {:?}: {}", e.topic, e.text);
-        assert!(!e.text.contains("0 tok"), "fabricated zero tokens in {:?}: {}", e.topic, e.text);
-    }
-    assert_eq!(app.agents[0].window, 0);
-
-    // Second turn WITH reported token usage and reported 65536 window: shows real tokens and window, still no fake USD.
-    app.agents[0].begin_turn();
-    app.agent_event(0, AgentEvent::Window(65_536));
-    app.agent_event(0, AgentEvent::ToolUse { id: "c2".into(), name: "Bash".into(), input: serde_json::json!({"command": "pwd"}) });
-    app.agent_event(0, AgentEvent::ToolResult { id: "c2".into(), is_error: false, text: "/tmp".into() });
-    app.agent_event(0, AgentEvent::Used([1, 1_500, 300, 200]));
-    app.agent_event(0, AgentEvent::Context(1_700, None));
-    app.agent_event(0, AgentEvent::Text("Measured turn.".into()));
-    app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: None, window: 65_536, error: String::new(), retry: agents::TurnRetry::Never });
-
-    assert_eq!(app.agents[0].window, 65_536);
-    assert_eq!(app.agents[0].tokens, [1, 1_500, 300, 200]);
-    assert_eq!(requests(&app.agents[0]).as_deref(), Some("1K in, 300 cached, 200 out in 1 request"));
-    assert_eq!(app.spend_member_value(&app.agents[0]), "OpenAI Compatible · price unknown");
-    let receipt = app.entries.iter().rev().find(|e| e.topic == "receipt").unwrap();
-    assert!(receipt.text.contains("1k tok") && !receipt.text.contains('$'), "unexpected receipt: {}", receipt.text);
-
-    // Switching away to Claude resets compatible tokens, window, and context cleanly.
-    app.set_model(0, "opus");
-    assert_eq!(app.agents[0].harness, harness::Kind::Claude);
-    assert_eq!(app.agents[0].tokens, [0; 4]);
-    assert_eq!(app.agents[0].window, 0);
-    assert_eq!(app.agents[0].context, 0);
 }

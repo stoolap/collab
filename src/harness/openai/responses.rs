@@ -656,7 +656,7 @@ fn stream_upto(
 ) -> Result<Usage, Error> {
     let keep: &[_] = match route {
         Route::Plan => &KEEP,
-        Route::Api | Route::Compatible => &API_KEEP,
+        Route::Api => &API_KEEP,
     };
     let mut res = http::post(url, headers, body, keep, stop, idle)?;
     on(Event::Status(res.status));
@@ -724,7 +724,6 @@ fn stream_upto(
                         let code = failure.code.as_deref();
                         let error = match route {
                             Route::Api => api_error(code).unwrap_or_else(|| Error::Failed("The OpenAI API did not complete the response".into())),
-                            Route::Compatible => Error::Failed("The OpenAI-compatible endpoint did not complete the response".into()),
                             Route::Plan if code == Some(FULL) => Error::Full,
                             Route::Plan => Error::Failed(code.and_then(|c| meaning(c, None)).unwrap_or_else(|| "OpenAI did not complete the response".into())),
                         };

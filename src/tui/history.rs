@@ -168,8 +168,7 @@ impl App {
             let after = a.turn_from.1;
             a.session.as_deref().and_then(|session| self.hub.read(|s| s.turn_requests(session, after)).ok()).unwrap_or_default()
         });
-        let (tokens, spent) =
-            a.turn_used(features.plan_price.is_none() && !matches!(features.billing, harness::Billing::Quota | harness::Billing::Compatible), requests);
+        let (tokens, spent) = a.turn_used(features.plan_price.is_none() && features.billing != harness::Billing::Quota, requests);
         use std::fmt::Write as _;
         let mut numbers = elapsed(since.elapsed());
         if let Some(n) = tokens {

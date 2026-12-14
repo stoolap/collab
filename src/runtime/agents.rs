@@ -1035,16 +1035,8 @@ impl Agent {
             if !thread {
                 self.session = None;
             }
-            // its tokens, context, window, side chat, login and spend belonged to the old provider
+            // its tokens were the session's
             (self.tokens, self.tokens_to) = ([0; 4], None);
-            (self.last_compact, self.last, self.last_at) = (false, [0; 4], None);
-            *self.cache_line.borrow_mut() = None;
-            self.prompt_tokens = None;
-            self.used = [0; 4];
-            self.compaction_usage_reported = false;
-            (self.context, self.window, self.told_window) = (0, 0, 0);
-            self.contexts.clear();
-            self.side.clear();
             // nor does it go back to the conversation it joined from: a
             // move back would fork that one again, from before the group
             if !thread {
@@ -1052,13 +1044,7 @@ impl Agent {
             }
             self.rewind_at = None;
             self.harness = to;
-            if to.features().efforts.is_some_and(|levels| self.effort.as_deref().is_some_and(|e| !levels.contains(&e))) {
-                self.effort = None;
-            }
             self.reported_usd = None;
-            self.api_spent = 0.0;
-            self.login = crate::store::Paid::Unknown;
-            self.paid_from = None;
             // the old conversation's points to rewind to went with it
             self.turns.clear();
             self.last_reply.clear();

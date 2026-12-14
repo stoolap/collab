@@ -47,7 +47,7 @@ pub(super) use compact::SUMMARY;
 pub(super) use compact::WINDOW;
 pub use compact::compact_at;
 use compact::unseen;
-use request::{ApiRetry, Payload, keep_on, send_on};
+use request::{ApiRetry, keep_on, send_on};
 pub use request::{Tried, keep};
 pub(super) use tools::unkept;
 pub(super) use tools::{WEB, WEB_AT, has_web, mcp_refused};
@@ -60,9 +60,6 @@ pub const PLAN_ASK: &str = "plan:";
 
 /// Estimate cache warmth for dispatch, not a guarantee of a cache hit.
 fn cache_ttl(route: Route, model: &str, usage: &responses::Usage) -> Option<Duration> {
-    if route == Route::Compatible {
-        return (usage.cached > 0).then_some(Duration::from_secs(5 * 60));
-    }
     if usage.input < 1024 && usage.cached == 0 {
         return None;
     }
@@ -212,7 +209,6 @@ pub fn aside_capped(
         return Err(Error::Stopped);
     }
     if kind == "btw"
-        && login.route() != Route::Compatible
         && input.iter().any(|i| encrypted_reasoning(i))
         && store
             .request_route(session)
@@ -221,27 +217,20 @@ pub fn aside_capped(
     {
         return Err(Error::Bad("The OpenAI credential changed. Send a message to the member before you ask a side question."));
     }
-    let (responses_body, chat_req);
-    let payload = if login.route() == Route::Compatible {
-        chat_req = super::chat::request(model, instructions, input, tools, "none", max_output).map_err(Error::Bad)?;
-        Payload::Chat(&chat_req)
-    } else {
-        let req = Request {
-            model,
-            input: Input { instructions, items: input },
-            tools,
-            tool_choice: "none",
-            parallel_tool_calls: false,
-            reasoning: Reasoning { effort, summary: "auto" },
-            store: false,
-            stream: true,
-            include: ["reasoning.encrypted_content"],
-            prompt_cache_key: session,
-            max_output_tokens: max_output,
-        };
-        responses_body = serde_json::to_vec(&req).map_err(|_| Error::Bad("the side question's request is not JSON"))?;
-        Payload::Responses(&responses_body)
+    let req = Request {
+        model,
+        input: Input { instructions, items: input },
+        tools,
+        tool_choice: "none",
+        parallel_tool_calls: false,
+        reasoning: Reasoning { effort, summary: "auto" },
+        store: false,
+        stream: true,
+        include: ["reasoning.encrypted_content"],
+        prompt_cache_key: session,
+        max_output_tokens: max_output,
     };
+    let body = serde_json::to_vec(&req).map_err(|_| Error::Bad("the side question's request is not JSON"))?;
     let mut text = String::new();
     let stop = AtomicBool::new(cancelled());
     // The stream's end wakes the timer at once. The timer reads external
@@ -268,7 +257,7 @@ pub fn aside_capped(
         // each is sent once, never again
         let api = (login.route() == Route::Api).then(|| ApiRetry { name, deadline: Some(deadline), ledger: store.api_ledger(), epoch: login.api_epoch() });
         let once = matches!(kind, "suggest" | "recap");
-        let got = send_on(url, login, session, payload, stop, &|| false, !once, &mut tried, api, |e| match e {
+        let got = send_on(url, login, session, &body, stop, &|| false, !once, &mut tried, api, |e| match e {
             Event::Text(d) => text.push_str(d),
             Event::ApiAttempt(ApiAttempt::Discard(_)) => text.clear(),
             _ => {}
@@ -277,7 +266,7 @@ pub fn aside_capped(
         got
     });
     // a failed sign-in before the first try sent no request: none is kept
-    if tried.tries > 0 && tried.route != Route::Compatible {
+    if tried.tries > 0 {
         let row = store::Request { name, session, turn: now_ms(), seq: 0, kind, model, effort };
         keep(store, &row, &mut got, &tried);
     }
@@ -479,11 +468,11 @@ impl Member<'_> {
     /// Sends `body`, a request of `kind` (turn or compact), as `send`, and
     /// keeps it in openai_requests: its row's id, none when not kept, and
     /// the plan's usage its answer said.
-    fn request<'p>(
+    fn request(
         &mut self,
         kind: &str,
         set: &Settings,
-        payload: impl Into<Payload<'p>>,
+        body: &[u8],
         on: impl FnMut(Event<'_>),
     ) -> (Result<responses::Usage, Error>, Option<i64>, Vec<crate::runtime::agents::Limit>) {
         // a side question the plan's usage limit refused in this turn holds
@@ -495,14 +484,8 @@ impl Member<'_> {
         let scope = store.api_ledger().and_then(|ledger| ledger.capture(self.login.api_epoch(), self.name).map(|attempt| (ledger, attempt)));
         let api =
             (self.login.route() == Route::Api).then(|| ApiRetry { name: self.name, deadline: None, ledger: store.api_ledger(), epoch: self.login.api_epoch() });
-        let mut got = send_on(self.url, self.login, session, payload, self.stop, &held, kind != "transition", &mut tried, api, on);
+        let mut got = send_on(self.url, self.login, session, body, self.stop, &held, kind != "transition", &mut tried, api, on);
         self.retry = tried.retry(&got);
-        if tried.route == Route::Compatible {
-            if tried.tries > 0 {
-                self.seq += 1;
-            }
-            return (got, None, Vec::new());
-        }
         if let (Some((ledger, attempt)), Some(limits), Some(at)) = (scope, tried.api_limits, tried.api_observed) {
             ledger.report_at(attempt, self.name, set.model, limits, at);
         }
@@ -579,11 +562,7 @@ impl Member<'_> {
             emit(AgentEvent::TurnEnd { is_error: true, cost: None, window: 0, error: e, retry: TurnRetry::Never });
             return true;
         }
-        if self.auto
-            && (self.context > 0 || !items.is_empty())
-            && self.history_route == self.login.route()
-            && self.context.max(self.estimate) >= compact_at(set.window, self.login.route())
-        {
+        if self.auto && self.history_route == self.login.route() && self.context.max(self.estimate) >= compact_at(set.window, self.login.route()) {
             if let Err(error) = self.compact_before(set, items, true, Some(&user), emit) {
                 items.push(user);
                 emit(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: None, window: 0, error, retry: self.retry });
@@ -609,37 +588,25 @@ impl Member<'_> {
             // in plan mode, the last message: its plan block goes to the
             // group; a plan approved during the turn ends it
             let planning = self.mode(set.mode) == "plan";
-            let (responses_body, chat_req);
-            let payload = if self.login.route() == Route::Compatible {
-                chat_req = match super::chat::request(set.model, self.instructions, items, self.specs, "auto", None) {
-                    Ok(r) => r,
-                    Err(e) => return self.end(format!("the request: {e}"), &items[kept..], emit),
-                };
-                Payload::Chat(&chat_req)
-            } else {
-                responses_body = {
-                    let req = Request {
-                        model: set.model,
-                        input: Input { instructions: self.instructions, items },
-                        tools: self.specs,
-                        tool_choice: "auto",
-                        parallel_tool_calls: false,
-                        reasoning: Reasoning { effort: set.effort, summary: "auto" },
-                        store: false,
-                        stream: true,
-                        include: ["reasoning.encrypted_content"],
-                        prompt_cache_key: &self.session,
-                        max_output_tokens: None,
-                    };
-                    match serde_json::to_vec(&req) {
-                        Ok(b) => b,
-                        Err(e) => return self.end(format!("the request: {e}"), &items[kept..], emit),
-                    }
-                };
-                Payload::Responses(&responses_body)
+            let req = Request {
+                model: set.model,
+                input: Input { instructions: self.instructions, items },
+                tools: self.specs,
+                tool_choice: "auto",
+                parallel_tool_calls: false,
+                reasoning: Reasoning { effort: set.effort, summary: "auto" },
+                store: false,
+                stream: true,
+                include: ["reasoning.encrypted_content"],
+                prompt_cache_key: &self.session,
+                max_output_tokens: None,
+            };
+            let body = match serde_json::to_vec(&req) {
+                Ok(b) => b,
+                Err(e) => return self.end(format!("the request: {e}"), &items[kept..], emit),
             };
             let before = items.len();
-            let (got, _, limits) = self.request("turn", set, payload, |e| match e {
+            let (got, _, limits) = self.request("turn", set, &body, |e| match e {
                 Event::ApiAttempt(attempt) => {
                     if matches!(attempt, ApiAttempt::Discard(_)) {
                         items.truncate(before);
@@ -722,6 +689,7 @@ impl Member<'_> {
             if !limits.is_empty() {
                 emit(AgentEvent::Limits(limits));
             }
+            drop(body);
             if matches!(got, Err(Error::EncryptedReasoning))
                 && !transitioned
                 && items.len() == kept
@@ -813,25 +781,15 @@ impl Member<'_> {
             }
             let failed = match got {
                 Ok(usage) => {
-                    if self.login.route() == Route::Compatible {
-                        if usage.input > 0 || usage.output > 0 {
-                            emit(AgentEvent::Used([1, usage.input, usage.cached, usage.output]));
-                            (self.context, self.estimate) = (usage.input + usage.output, 0);
-                            emit(AgentEvent::Context(self.context, cache_ttl(Route::Compatible, set.model, &usage)));
-                        } else {
-                            self.estimate = super::member::estimated_context(self.instructions, self.specs, items);
-                        }
-                    } else {
-                        (self.context, self.estimate) = (usage.input + usage.output, 0);
-                        emit(AgentEvent::Context(self.context, cache_ttl(self.login.route(), set.model, &usage)));
-                        // the service took the web search: each new session of
-                        // this sign-in gets it now, once this run says so
-                        if !*self.web_ok
-                            && has_web(self.specs)
-                            && let Some(s) = self.login.sign_in()
-                        {
-                            *self.web_ok = self.store.web_took(&s).is_ok();
-                        }
+                    (self.context, self.estimate) = (usage.input + usage.output, 0);
+                    emit(AgentEvent::Context(self.context, cache_ttl(self.login.route(), set.model, &usage)));
+                    // the service took the web search: each new session of
+                    // this sign-in gets it now, once this run says so
+                    if !*self.web_ok
+                        && has_web(self.specs)
+                        && let Some(s) = self.login.sign_in()
+                    {
+                        *self.web_ok = self.store.web_took(&s).is_ok();
                     }
                     None
                 }
@@ -902,7 +860,7 @@ impl Member<'_> {
                 return false;
             }
             if self.auto
-                && self.context.max(self.estimate) >= compact_at(set.window, self.login.route())
+                && self.context >= compact_at(set.window, self.login.route())
                 && let Err(error) = self.compact(set, items, true, emit)
             {
                 emit(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: None, window: 0, error, retry: self.retry });

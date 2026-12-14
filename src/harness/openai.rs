@@ -20,8 +20,6 @@
 
 pub mod api_key;
 pub mod auth;
-pub mod chat;
-pub mod compatible;
 pub mod failures;
 pub mod group;
 pub mod image;

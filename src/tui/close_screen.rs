@@ -49,7 +49,6 @@ impl Dissolve {
 pub(super) enum Step {
     Claude,
     OpenAi,
-    Compatible,
     Antigravity,
     Mcp,
     Database,
@@ -60,7 +59,6 @@ impl Step {
         match self {
             Self::Claude => "Claude Code",
             Self::OpenAi => "OpenAI",
-            Self::Compatible => "OpenAI Compatible",
             Self::Antigravity => "Antigravity",
             Self::Mcp => "MCP server",
             Self::Database => "Stoolap DB",

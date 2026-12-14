@@ -304,13 +304,7 @@ pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str, failure: Opt
     // before its first turn says it, an alias by the version it stands for
     let alias = a.model.as_deref().map(|m| a.harness.features().versions.iter().find(|(alias, _)| *alias == m).map_or(m, |&(_, v)| v));
     let model = a.init.as_ref().map(|x| x.model.as_str()).filter(|m| !m.is_empty()).or(alias);
-    let prefix = a.harness.features().prefix;
-    let is_compatible = a.harness == crate::harness::Kind::Compatible;
-    if let Some(runs) = model.map(|m| match m.strip_prefix(prefix) {
-        Some(rest) => rest,
-        None if is_compatible => m,
-        None => m.split_once('/').map_or(m, |(_, name)| name),
-    }) {
+    if let Some(runs) = model.map(|m| m.split_once('/').map_or(m, |(_, name)| name)) {
         // Tern knows the width of this card. The pane's column count does
         // not: the tray can scroll, and an absent meter takes no space.
         // The outer row clips the text without shortening it. CSS can then

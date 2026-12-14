@@ -64,7 +64,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool, res
         LIGHT.store(light_ground(), std::sync::atomic::Ordering::Relaxed);
         read_keys(tx.clone())?;
     }
-    watch_sign_in(tx.clone(), SIGN_EVERY, move || (account.changed_at(), account.key_changed_at(), harness::provider::compatible_changed_at()))?;
+    watch_sign_in(tx.clone(), SIGN_EVERY, move || (account.changed_at(), account.key_changed_at()))?;
     // a newer release, installed in the background, hourly till one is:
     // the restart seg then offers it
     let update = crate::cli::update::automatic()
@@ -103,7 +103,6 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool, res
         asks: VecDeque::new(),
         ask_log: Default::default(),
         sign_in: None,
-        compatible: None,
         turns: vec![(false, None); names.len()],
         runs: vec![None; names.len()],
         live: vec![None; names.len()],

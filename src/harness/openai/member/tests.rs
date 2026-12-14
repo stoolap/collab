@@ -109,7 +109,7 @@ fn own_of(
         effort: None,
         mode: "auto".into(),
         live: Arc::new(Live::default()),
-        login: SignIn { ix: 0, events: tx.clone(), reply: Reply::NotAsked, starting: false, login: Ok(login), managed: None, compatible: None },
+        login: SignIn { ix: 0, events: tx.clone(), reply: Reply::NotAsked, starting: false, login: Ok(login), managed: None },
         store,
         context: 0,
         estimate,
@@ -617,7 +617,6 @@ fn signing_in_with_an_api_key_does_not_resume_a_waiting_plan_request() {
         starting: false,
         login: Err(Failure::SignIn(auth::NOT_SIGNED_IN.into())),
         managed: Some(Some(hub.clone())),
-        compatible: None,
     };
     hub.openai_selection.lock().unwrap().test_api =
         Some(auth::TestApi { url: "http://127.0.0.1:1/v1".into(), home: home.path().to_owned(), env: Some("test-api-key".into()) });
@@ -646,7 +645,7 @@ fn a_sign_in_request_says_why() {
     for (failure, need) in [(auth::NOT_SIGNED_IN, Need::Missing), ("signed out", Need::Ended)] {
         let (tx, events) = mpsc::channel();
         let login: Box<dyn Login> = Box::new(Fails(Failure::SignIn(failure.into())));
-        let mut s = SignIn { ix: 0, events: tx, reply: Reply::NotAsked, starting: false, login: Ok(login), managed: None, compatible: None };
+        let mut s = SignIn { ix: 0, events: tx, reply: Reply::NotAsked, starting: false, login: Ok(login), managed: None };
         let asked = std::thread::spawn(move || s.access(&AtomicBool::new(false)));
         let Ok((0, AgentEvent::LoginNeeded(Provider::Codex, got, reply))) = events.recv_timeout(Duration::from_secs(5)) else { panic!("no sign-in asked") };
         assert_eq!(got, need, "{failure}");

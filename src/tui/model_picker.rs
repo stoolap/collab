@@ -23,9 +23,6 @@ pub(super) const EXTERNAL_STATUS: &str = "status:antigravity";
 pub(super) struct State {
     pub(super) api_stamp: Option<(std::time::SystemTime, u64)>,
     pub(super) api_catalog: Option<Vec<String>>,
-    pub(super) compatible_stamp: Option<Option<(std::time::SystemTime, u64)>>,
-    pub(super) compatible_ready: bool,
-    pub(super) compatible_models: Option<Vec<(String, String)>>,
     pub(super) external_models: Option<Vec<String>>,
     pub(super) external_error: Option<&'static str>,
     pub(super) external_job: Option<Arc<AtomicBool>>,
@@ -139,8 +136,6 @@ impl App {
                 self.panel = Some((Panel::Model(i), at));
             }
             Some(m) if self.knows_model(m) => self.set_model(i, m),
-            Some(m) if is_compatible_action(m) => self.open_compatible(),
-            Some(m) if m.starts_with(harness::provider::compatible_prefix()) && !self.picker.compatible_ready => self.open_compatible(),
             Some(m) if let Some(provider) = sign_in_choice(m) => self.open_sign_in(provider),
             Some(m) => {
                 // Signed-out catalogs have no OpenAI rows, but an explicit
@@ -160,12 +155,8 @@ impl App {
             Some(x) => x.model.clone(),
             None => a.model.clone().or(self.opts.model.clone()).unwrap_or_else(|| "Claude Code's default".into()),
         };
-        // company/model, as the pickers' rows; compatible slugs may carry '/' themselves
-        let prefix = a.harness.features().prefix;
-        if a.harness == harness::Kind::Compatible && !m.starts_with(prefix) && !m.contains(' ') {
-            return format!("{prefix}{m}");
-        }
-        if m.contains('/') || m.contains(' ') { m } else { format!("{prefix}{m}") }
+        // company/model, as the pickers' rows
+        if m.contains('/') || m.contains(' ') { m } else { format!("{}{m}", a.harness.features().prefix) }
     }
 
     pub(super) fn model_picker_hint(&self, i: usize) -> String {
@@ -249,12 +240,7 @@ impl App {
         if changed.is_ok() && different {
             self.hub.api_spend.model_changed(&name);
         }
-        let api_model =
-            (changed.is_ok() && to == harness::Kind::OpenAi && self.picker.api_catalog.is_some()).then(|| own.or(default).map(str::to_owned)).flatten();
-        let compat_model = (changed.is_ok() && to == harness::Kind::Compatible).then(|| own.or(default).map(str::to_owned)).flatten();
-        if let Some(ref cm) = compat_model {
-            a.window = harness::provider::compatible_window(cm).unwrap_or(0);
-        }
+        let api_model = (changed.is_ok() && self.picker.api_catalog.is_some()).then(|| own.or(default).map(str::to_owned)).flatten();
         match changed {
             Ok(()) if thread && runs_in_collab => self.info(format!("@{name} now runs on {}; it goes on with its codex thread", shown(m))),
             Ok(()) if thread => self.info(format!(
@@ -277,7 +263,6 @@ impl App {
         }
         self.tell_pays();
         self.warn_api_window(api_model.as_deref());
-        self.warn_compatible_window(compat_model.as_deref());
         // off a signed-out provider it may work, and be picked, again
         self.sign_state();
     }
@@ -497,11 +482,6 @@ impl App {
     /// Reads the kept sign-in into `sign_stamp`: the file read again only
     /// when it changed.
     pub(super) fn sign_read(&mut self) {
-        let compat_stamp = Some(harness::provider::compatible_changed_at());
-        if self.picker.compatible_stamp != compat_stamp {
-            self.picker.compatible_stamp = compat_stamp;
-            self.picker.compatible_ready = matches!(harness::provider::compatible_configured(), Ok(true));
-        }
         let p = harness::provider::Provider::group_account();
         let stamp = Some(p.changed_at());
         let api_stamp = p.key_changed_at();
@@ -546,14 +526,6 @@ impl App {
         }
     }
 
-    pub(super) fn warn_compatible_window(&mut self, model: Option<&str>) {
-        if let Some(model) = model.filter(|m| harness::Kind::of(Some(m)) == harness::Kind::Compatible)
-            && harness::provider::compatible_window(model).is_none()
-        {
-            self.info(format!("Collab does not know the context window for {model}."));
-        }
-    }
-
     /// The providers whose sign-in a picker and /spawn's usage offer: those
     /// with none that lets a member run, as last read.
     pub(super) fn sign_in_rows(&self) -> impl Iterator<Item = harness::sign_in::Provider> + use<> {
@@ -571,18 +543,10 @@ impl App {
         let external = self.picker.external_models.as_ref();
         let external_status =
             self.picker.external_error.or_else(|| (external.is_none() && self.picker.external_job.is_some()).then_some("Antigravity: reading models…"));
-        let compatible_override = self.picker.compatible_models.as_ref();
-        let has_compatible_override = compatible_override.is_some();
-        let compatible_action = self.picker.compatible_ready.then(|| (COMPATIBLE_ACTION.to_owned(), "OpenAI Compatible · refresh or change".to_owned()));
         model_rows()
-            .filter(move |(m, _)| {
-                (!has_compatible_override || harness::Kind::of(Some(m)) != harness::Kind::Compatible)
-                    && (use_plan || harness::sign_in::Provider::for_model(m).is_none())
-            })
+            .filter(move |(m, _)| use_plan || harness::sign_in::Provider::for_model(m).is_none())
             .chain(catalog)
-            .chain(compatible_override.into_iter().flatten().cloned())
             .chain(self.sign_in_rows().map(|p| (format!("login:{}", p.id()), p.button().to_owned())))
-            .chain(compatible_action)
             .chain(external.into_iter().flatten().map(|m| (m.clone(), String::new())))
             .chain(external_status.map(|why| (EXTERNAL_STATUS.to_owned(), why.to_owned())))
     }
@@ -655,13 +619,6 @@ impl App {
     /// signs in again, or go on with an API key, as the ask says.
     pub(super) fn logout(&mut self, rest: &str) {
         match rest {
-            "compatible" | "openai-compatible" => {
-                self.picker.logout_ask = None;
-                return match harness::provider::compatible_remove() {
-                    Ok(note) => self.compatible_removed(note),
-                    Err(error) => self.error(error),
-                };
-            }
             "openai --api-key" => {
                 self.picker.logout_ask = None;
                 return match harness::provider::Provider::group_account().remove_key() {
@@ -679,13 +636,7 @@ impl App {
             _ => {}
         }
         let Some(provider) = harness::sign_in::Provider::named(if rest == "openai --chatgpt" { "openai" } else { rest }) else {
-            self.sign_read();
-            let help = if self.picker.compatible_ready {
-                "Use /logout openai to choose which OpenAI credential to remove, or /logout compatible to remove OpenAI Compatible."
-            } else {
-                "Use /logout openai to choose which credential to remove."
-            };
-            return self.info(help.into());
+            return self.info("Use /logout openai to choose which credential to remove.".into());
         };
         // one at a time: a second would take the stop /stop @all gives the
         // first

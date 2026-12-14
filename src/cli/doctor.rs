@@ -36,7 +36,7 @@ enum Mark {
     Bad,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 struct Line {
     mark: Mark,
     what: String,
@@ -60,9 +60,8 @@ pub fn run(dir: &Path) -> std::io::Result<Result<String, String>> {
     let claude = claude(v, output(&exe, &["auth", "status"], None), key);
     let account = provider::Provider::group_account();
     let openai = [chatgpt(account.ready()), openai_key(account.key_configured())];
-    let compat = compatible_check(provider::compatible_configured());
     let agy = std::env::var_os("PATH").and_then(|path| agy_on_path(&path));
-    let mut lines = provider_checks(claude, openai, agy_checks(agy.as_deref(), Duration::from_secs(5)), compat);
+    let mut lines = provider_checks(claude, openai, agy_checks(agy.as_deref(), Duration::from_secs(5)));
     lines.push(session_env(&claude::session_env::configs(&paths)));
     lines.push(repository_trust(&paths));
     lines.extend(mcp_checks(mcp_config::directory().as_deref(), &AtomicBool::new(false), Duration::from_secs(5)));
@@ -178,17 +177,15 @@ fn checked(name: &str, status: &str, tools: &[mcp::Tool]) -> Vec<Line> {
         .collect()
 }
 
-fn provider_checks(mut claude: Vec<Line>, openai: [Line; 2], (agy, agy_ready): (Vec<Line>, bool), compat: Option<Line>) -> Vec<Line> {
+fn provider_checks(mut claude: Vec<Line>, openai: [Line; 2], (agy, agy_ready): (Vec<Line>, bool)) -> Vec<Line> {
     // Claude Code is optional when another provider can start a member.
-    let compat_ready = compat.as_ref().is_some_and(|l| l.mark == Mark::Ok);
-    if agy_ready || compat_ready || openai.iter().any(|l| l.mark == Mark::Ok) {
+    if agy_ready || openai.iter().any(|l| l.mark == Mark::Ok) {
         for l in claude.iter_mut().filter(|l| l.mark == Mark::Bad) {
             l.mark = Mark::Warn;
         }
     }
     claude.extend(openai);
     claude.extend(agy);
-    claude.extend(compat);
     claude
 }
 
@@ -325,14 +322,6 @@ fn openai_key(configured: Result<bool, String>) -> Line {
         Ok(true) => line(Mark::Ok, "OpenAI API key: configured (not checked)", ""),
         Ok(false) => line(Mark::Warn, "OpenAI API key: not configured", "collab login openai --api-key or set OPENAI_API_KEY"),
         Err(error) => line(Mark::Warn, format!("OpenAI API key: {error}"), "collab login openai --api-key"),
-    }
-}
-
-fn compatible_check(configured: Result<bool, String>) -> Option<Line> {
-    match configured {
-        Ok(true) => Some(line(Mark::Ok, "OpenAI Compatible: configured (not checked)", "")),
-        Ok(false) => None,
-        Err(error) => Some(line(Mark::Warn, format!("OpenAI Compatible: {error}"), "collab login compatible")),
     }
 }
 
@@ -716,21 +705,8 @@ mod tests {
         assert!(agy_on_path(missing.path().as_os_str()).is_none());
         let without_agy = agy_checks(None, Duration::ZERO);
         assert_eq!(without_agy, (vec![line(Mark::Warn, "agy: not found on PATH", antigravity::INSTALL_URL)], false));
-        assert!(summary(&provider_checks(claude(None, None, false), [chatgpt(Ok(true)), openai_key(Ok(false))], without_agy.clone(), None)).is_ok());
-        assert!(
-            summary(&provider_checks(claude(None, None, false), [chatgpt(Ok(false)), openai_key(Ok(false))], without_agy.clone(), compatible_check(Ok(true)),))
-                .is_ok()
-        );
-        assert!(
-            summary(&provider_checks(
-                claude(None, None, false),
-                [chatgpt(Ok(false)), openai_key(Ok(false))],
-                without_agy,
-                compatible_check(Err("invalid settings".into())),
-            ))
-            .is_err()
-        );
-        let without_others = |agy| provider_checks(claude(None, None, false), [chatgpt(Ok(false)), openai_key(Ok(false))], agy, None);
+        assert!(summary(&provider_checks(claude(None, None, false), [chatgpt(Ok(true)), openai_key(Ok(false))], without_agy)).is_ok());
+        let without_others = |agy| provider_checks(claude(None, None, false), [chatgpt(Ok(false)), openai_key(Ok(false))], agy);
 
         let dir = tempfile::tempdir().unwrap();
         let path = std::env::join_paths([missing.path(), dir.path()]).unwrap();
@@ -823,7 +799,7 @@ mod tests {
         let dir = Path::new("/repo");
         // the lines a run gives: providers, then git and gh
         let run = |claude: Vec<Line>, committed: bool, gh_signed: Option<bool>| {
-            let mut lines = provider_checks(claude, openai(), agy(), None);
+            let mut lines = provider_checks(claude, openai(), agy());
             lines.extend(git(ok("git version 2.53.0"), committed, dir));
             lines.extend(gh(gh_signed.map(|_| (true, "gh version 2.80.0".to_owned())), gh_signed == Some(true)));
             summary(&lines)

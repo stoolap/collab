@@ -16,7 +16,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use collab::cli::{mcp_server, shim};
-use collab::harness::provider::{Provider, compatible_connect_and_save, compatible_remove};
+use collab::harness::provider::Provider;
 use collab::platform::paths::Paths;
 use collab::runtime::agents::Options;
 use collab::runtime::hub::valid_name;
@@ -28,32 +28,6 @@ fn login_api_key() -> std::io::Result<()> {
         let stop = std::sync::atomic::AtomicBool::new(false);
         let note = Provider::group_account().save_key(key, &stop).map_err(bad)?;
         println!("{note}");
-    }
-    Ok(())
-}
-
-fn login_compatible(url_arg: Option<&str>) -> std::io::Result<()> {
-    use std::io::{self, IsTerminal, Write};
-
-    let url = match url_arg {
-        Some(url) => url.to_owned(),
-        None => {
-            if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
-                return Err(bad("Pass --url URL or enter the API base URL in an interactive terminal.".into()));
-            }
-            let mut err = io::stderr();
-            write!(err, "OpenAI-compatible API base URL: ")?;
-            err.flush()?;
-            let mut line = String::new();
-            io::stdin().read_line(&mut line)?;
-            line.trim().to_owned()
-        }
-    };
-    if let Some(key) = hidden_input("OpenAI-compatible API key", "Enter the API key in an interactive terminal.")? {
-        let stop = std::sync::atomic::AtomicBool::new(false);
-        let summary = compatible_connect_and_save(&url, key, &stop).map_err(bad)?;
-        let noun = if summary.model_count == 1 { "model" } else { "models" };
-        println!("OpenAI Compatible connected: {} ({} {noun} listed).", summary.base_url, summary.model_count);
     }
     Ok(())
 }
@@ -128,10 +102,9 @@ bob and carol the first time.
   --resume NAME=SESSION  make NAME a member that goes on with a Claude Code
                          session of DIR (as a copy)
   --model M              set and keep the model for members with no saved model:
-                         Antigravity:       google/gemini-4-hydrogen
-                         Claude Code:       sonnet
-                         OpenAI:            openai/gpt-6.2-astra
-                         OpenAI Compatible: compatible/qwen/qwen3-coder:free
+                         Antigravity: google/gemini-4-hydrogen
+                         Claude Code: sonnet
+                         OpenAI:      openai/gpt-6.2-astra
                          /model @name switches one member
   --permission-mode M    set the members' permission mode
                          Claude Code and OpenAI start in auto unless set.
@@ -225,8 +198,7 @@ and wheel working, still with no member running; Ctrl+D leaves. In tern,
 --live draws it on tern's own screen (COLLAB_TSP=0: the terminal's).
 
 scenes: group (default), commands, tasks, members, messages, message, spend,
-tape, markdown, mcp-ask, mcp-ask-local, question, welcome, help,
-compatible-login, compatible-manage, compatible-model
+tape, markdown, mcp-ask, mcp-ask-local, question, welcome, help
 
 example:
   collab screen tasks --width 100
@@ -296,10 +268,9 @@ Spend totals are kept. Collab does not remove backups.",
     (
         "Tools",
         "login",
-        "sign in with ChatGPT, save an OpenAI API key, or connect an OpenAI-compatible API",
+        "sign in with ChatGPT or save an OpenAI API key",
         "\
 usage: collab login openai [--no-browser | --api-key]
-       collab login compatible [--url URL]
 
 Signs in with ChatGPT in a browser, so that OpenAI members use
 your ChatGPT plan. collab registers as its own app the first time; the tokens
@@ -313,11 +284,7 @@ the browser ends on. Its page does not open there; this is expected.
   --no-browser   open no browser here, only print the steps
   --api-key      enter an API key without echo. API use is billed separately.
 
-`collab login compatible [--url URL]` connects a custom OpenAI-compatible API
-endpoint (checking GET /models and storing ~/.collab/openai-compatible.json
-separately from official OpenAI credentials).
-
-For official OpenAI API use, you can also set OPENAI_API_KEY instead of saving a key.
+For API use, you can also set OPENAI_API_KEY instead of saving a key.
 `collab login codex` remains an alias for ChatGPT sign-in.
 
 With `ssh -L 1455:127.0.0.1:1455 HOST`, a browser on your machine reaches
@@ -326,14 +293,12 @@ collab on HOST, and no paste is needed.",
     (
         "Tools",
         "logout",
-        "sign out of ChatGPT or remove a saved API connection",
+        "sign out of ChatGPT or remove the saved OpenAI API key",
         "\
 usage: collab logout openai --chatgpt | --api-key
-       collab logout compatible
 
 --chatgpt revokes the ChatGPT sign-in and removes its tokens here.
---api-key removes the saved OpenAI API key. It does not unset OPENAI_API_KEY.
-`collab logout compatible` removes the saved OpenAI-compatible endpoint and key.
+--api-key removes the saved key. It does not unset OPENAI_API_KEY.
 `collab logout codex` remains an alias for ChatGPT sign-out.",
     ),
     ("Tools", "version", "print collab's version (also --version, -V)", "usage: collab version\n\nPrints collab's version."),
@@ -449,15 +414,12 @@ fn main() -> ExitCode {
         Some("hook") if args.len() == 7 && args[3] == "--agy" => agy_hook(&args[1], &args[2], &args[4], &args[5], &args[6]),
         Some("hook") if (2..=3).contains(&args.len()) => hook(&args[1], args.get(2).map(String::as_str)),
         Some("update") if args.len() == 1 => update(),
-        Some("login") if args[1..] == ["compatible"] => login_compatible(None),
-        Some("login") if args.len() == 4 && args[1] == "compatible" && args[2] == "--url" => login_compatible(Some(&args[3])),
         Some("login") if args[1..] == ["openai", "--api-key"] => login_api_key(),
         Some("login") if matches!(args.get(1).map(String::as_str), Some("codex" | "openai"))
             && (args.len() == 2 || args[2..] == ["--no-browser"]) => {
             let stop = std::sync::atomic::AtomicBool::new(false);
             Provider::group_account().sign_in_cli(&mut std::io::stdout(), args.len() == 2, &stop).map_err(bad)
         }
-        Some("logout") if args[1..] == ["compatible"] => compatible_remove().map(|note| println!("{note}")).map_err(bad),
         Some("logout") if args[1..] == ["openai", "--api-key"] => {
             Provider::group_account().remove_key().map(|note| println!("{note}")).map_err(bad)
         }

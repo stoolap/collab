@@ -72,39 +72,6 @@ impl ApiRetry<'_> {
     }
 }
 
-/// Request payload sent by a turn: Responses bytes or a Chat Completions request.
-pub(super) enum Payload<'a> {
-    Responses(&'a [u8]),
-    Chat(&'a super::super::chat::ChatRequest),
-}
-
-impl<'a> Payload<'a> {
-    fn bytes(&self) -> &'a [u8] {
-        match self {
-            Self::Responses(body) => body,
-            Self::Chat(req) => &req.without_usage,
-        }
-    }
-}
-
-impl<'a> From<&'a [u8]> for Payload<'a> {
-    fn from(body: &'a [u8]) -> Self {
-        Self::Responses(body)
-    }
-}
-
-impl<'a, const N: usize> From<&'a [u8; N]> for Payload<'a> {
-    fn from(body: &'a [u8; N]) -> Self {
-        Self::Responses(body)
-    }
-}
-
-impl<'a> From<&'a Vec<u8>> for Payload<'a> {
-    fn from(body: &'a Vec<u8>) -> Self {
-        Self::Responses(body)
-    }
-}
-
 /// POSTs `body` to `url` with `login`'s token and tells `on` the answer's
 /// events, as responses::stream. A refusal before the stream starts is
 /// sent again: a 401 once, when `login` gives a new token; a 503 after
@@ -130,15 +97,15 @@ pub(super) fn send(
     tried: &mut Tried,
     on: impl FnMut(Event<'_>),
 ) -> Result<responses::Usage, Error> {
-    send_on(url, login, session, Payload::Responses(body), stop, held, retry, tried, None, on)
+    send_on(url, login, session, body, stop, held, retry, tried, None, on)
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn send_on<'a>(
+pub(super) fn send_on(
     url: &str,
     login: &mut dyn Login,
     session: &str,
-    payload: impl Into<Payload<'a>>,
+    body: &[u8],
     stop: &AtomicBool,
     held: &dyn Fn() -> bool,
     retry: bool,
@@ -147,8 +114,6 @@ pub(super) fn send_on<'a>(
     mut on: impl FnMut(Event<'_>),
 ) -> Result<responses::Usage, Error> {
     use crate::runtime::agents::RequestState;
-
-    let payload = payload.into();
 
     // no retry: a 401 is not renewed and a 503 not waited out
     let waits: &[Duration] = if retry { &BUSY } else { &[] };
@@ -207,8 +172,7 @@ pub(super) fn send_on<'a>(
         let mut remote_tool = false;
         on(Event::RequestState(RequestState::Response));
         let sent = Instant::now();
-        let body = payload.bytes();
-        let mut on_event = |e: Event<'_>| match e {
+        let got = responses::stream(route, url, headers, body, stop, idle(), |e| match e {
             Event::Status(s) => {
                 tried.status = Some(s);
                 if (200..300).contains(&s) {
@@ -255,11 +219,7 @@ pub(super) fn send_on<'a>(
                 on(e)
             }
             e => on(e),
-        };
-        let got = match payload {
-            Payload::Responses(body) => responses::stream(route, url, headers, body, stop, idle(), &mut on_event),
-            Payload::Chat(req) => super::super::chat::stream(url, headers, req, stop, idle(), &mut on_event),
-        };
+        });
         tried.ms = elapsed_ms(sent);
         if let Err(e) = &got {
             last_failure = Some(FailedAttempt {
@@ -278,11 +238,9 @@ pub(super) fn send_on<'a>(
         if staged {
             on(Event::ApiAttempt(if got.is_ok() { ApiAttempt::Commit } else { ApiAttempt::Discard(None) }));
         }
-        if route == Route::Plan {
-            super::super::mark_low(url, tried.code.as_deref());
-            if !tried.limits.is_empty() {
-                super::super::mark_used(url, login.sign_in(), &tried.limits);
-            }
+        super::super::mark_low(url, tried.code.as_deref());
+        if !tried.limits.is_empty() {
+            super::super::mark_used(url, login.sign_in(), &tried.limits);
         }
         let failure = tried.api_failures.last_mut().filter(|f| f.try_no == tried.tries);
         let refusal = failure.as_ref().map(|f| f.refusal());
