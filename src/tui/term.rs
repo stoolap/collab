@@ -395,6 +395,12 @@ impl App {
                     line.spans.push(label);
                     lines.push(line);
                     buttons.push(hit);
+                } else if e.topic == "failed" && e.detail.contains("/login compatible") {
+                    let mut line = Line::from(pad());
+                    let (label, hit) = button(&line, "OpenAI Compatible", Msg::Compatible, lines.len());
+                    line.spans.push(label);
+                    lines.push(line);
+                    buttons.push(hit);
                 }
                 // the plan's usage page, whole on its own line: the cut
                 // reason above hides it

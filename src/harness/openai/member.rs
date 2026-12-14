@@ -82,7 +82,7 @@ pub(crate) const FEATURES: Features = Features {
 /// Features for an OpenAI-compatible custom API endpoint (`compatible/<model>`).
 pub(crate) const COMPATIBLE_FEATURES: Features = Features {
     prefix: super::compatible::PREFIX,
-    icon: "provider:openai",
+    icon: "server",
     models: &[],
     listed: Some(super::compatible::listed),
     versions: &[],

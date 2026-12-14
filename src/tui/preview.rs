@@ -52,6 +52,7 @@ impl App {
             asks: VecDeque::new(),
             ask_log: Default::default(),
             sign_in: None,
+            compatible: None,
             turns: vec![(false, None); names.len()],
             runs: vec![None; names.len()],
             live: vec![None; names.len()],
@@ -164,6 +165,23 @@ pub(super) fn staged(scene: &str) -> io::Result<App> {
             app.agents[0].harness = harness::Kind::Antigravity;
             app.agents[0].model = Some(model.to_owned());
             app.panel = Some((Panel::Model(0), app.picker_at(model)));
+        }
+        "compatible-login" => {
+            app.info("collab for /r. Members: @claude, @alice, @bob.".into());
+            app.compatible = Some(compatible::Window::staged_form("https://openrouter.ai/api/v1", 24));
+        }
+        "compatible-manage" => {
+            app.info("collab for /r. Members: @claude, @alice, @bob.".into());
+            app.compatible = Some(compatible::Window::staged_manage("http://127.0.0.1:11434/v1", 3));
+        }
+        "compatible-model" => {
+            let model = "compatible/qwen/qwen3-coder:free";
+            app.agents[0].harness = harness::Kind::Compatible;
+            app.agents[0].model = Some(model.to_owned());
+            app.agents[0].window = 262_144;
+            app.agents[0].context = 42_000;
+            app.agents[0].tokens = [4, 38_000, 12_000, 4_000];
+            app.panel = Some((Panel::Members, 0));
         }
         "group" | "commands" | "tasks" | "members" | "messages" | "message" | "spend" | "tape" | "markdown" | "reply" => {
             // an edit is placed by the file it changes

@@ -37,6 +37,10 @@ pub(super) fn in_tern(tern: bool) {
     IN_TERN.store(tern, Ordering::Relaxed);
 }
 
+pub(super) fn is_in_tern() -> bool {
+    IN_TERN.load(Ordering::Relaxed)
+}
+
 const UNOPENED: &str = "The browser did not open on this computer. Copy the sign-in link and open it in your browser.";
 /// What comes before the tunnel command, with a browser on another computer.
 const TUNNEL: &str = "With no paste: before you open the link, connect with";

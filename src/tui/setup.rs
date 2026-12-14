@@ -30,14 +30,14 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 use tern_sdk::{Input, Session, SurfaceOptions, ui};
 
-use super::signin;
 use super::tsp::Msg;
+use super::{compatible, signin};
 use crate::cli::doctor::{ClaudeStatus, probe_claude};
 use crate::harness::sign_in::Model;
 use crate::harness::{
     Kind,
     antigravity::INSTALL_URL as AGY_INSTALL_URL,
-    provider::{Access, Provider},
+    provider::{Access, CompatibleAccess, Provider, compatible_access, compatible_first_model},
 };
 
 const TICK: Duration = Duration::from_millis(50);
@@ -56,9 +56,11 @@ pub(super) enum Action {
     Claude,
     Antigravity,
     Provider(Provider),
+    Compatible,
     Retry,
     Back,
     SignIn(signin::Action),
+    CompatibleWindow(compatible::Action),
     Exit,
 }
 
@@ -72,6 +74,7 @@ enum Route {
     Antigravity(AgyStatus),
     Claude(ClaudeStatus),
     Provider(Provider, Access),
+    Compatible(CompatibleAccess),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,6 +112,7 @@ impl Route {
             Self::Antigravity(_) => "Antigravity",
             Self::Claude(_) => "Claude Code",
             Self::Provider(_, _) => "OpenAI",
+            Self::Compatible(_) => "OpenAI Compatible",
         }
     }
 
@@ -127,6 +131,12 @@ impl Route {
             Self::Provider(_, Access::Api(_)) => "Ready, API key. OpenAI bills API use separately.".into(),
             Self::Provider(_, Access::Missing) => "Sign in with ChatGPT or use an API key".into(),
             Self::Provider(_, Access::Unavailable) => "The OpenAI credential cannot be used".into(),
+            Self::Compatible(CompatibleAccess::Ready(n)) => {
+                let noun = if *n == 1 { "model" } else { "models" };
+                format!("Ready, {n} {noun} listed").into()
+            }
+            Self::Compatible(CompatibleAccess::Missing) => "Set an API URL and key".into(),
+            Self::Compatible(CompatibleAccess::Unavailable) => "Saved settings cannot be used".into(),
         }
     }
 
@@ -137,6 +147,7 @@ impl Route {
             Self::Antigravity(AgyStatus::Ready) => Some(('A', "Start with Antigravity", Action::Antigravity)),
             Self::Claude(ClaudeStatus::Ready) => Some(('C', "Start with Claude Code", Action::Claude)),
             Self::Provider(p, _) => Some(('O', "Start with OpenAI", Action::Provider(*p))),
+            Self::Compatible(_) => Some(('P', "Start with OpenAI Compatible", Action::Compatible)),
             _ => None,
         }
     }
@@ -158,6 +169,9 @@ impl Probe {
             }
             if !check.load(Ordering::Relaxed) {
                 routes.extend(Provider::ALL.into_iter().map(|p| Route::Provider(p, p.access())));
+            }
+            if !check.load(Ordering::Relaxed) {
+                routes.push(Route::Compatible(compatible_access()));
             }
             routes
         })?;
@@ -207,12 +221,14 @@ impl Drop for Fetch {
 enum Step {
     Routes,
     SignIn(signin::Window),
+    Compatible(compatible::Window),
     Loading(Catalog, Fetch),
     Error(Retry, String),
 }
 
 enum Retry {
     SignIn(Provider),
+    Compatible,
     Models(Catalog),
 }
 
@@ -241,7 +257,27 @@ impl Retry {
     fn start(&self) -> Step {
         match *self {
             Self::SignIn(p) => Step::SignIn(signin::Window::first_member(p)),
+            Self::Compatible => Step::Compatible(compatible::Window::first_member()),
             Self::Models(p) => load(p),
+        }
+    }
+}
+
+#[derive(Default)]
+struct CompatibleFrame(Option<u64>);
+
+impl CompatibleFrame {
+    fn poll(&mut self, step: &mut Step) -> (bool, Option<compatible::Outcome>) {
+        let Step::Compatible(window) = step else {
+            self.0 = None;
+            return (false, None);
+        };
+        match window.poll() {
+            Some(outcome) => (true, Some(outcome)),
+            None => {
+                let key = window.frame_key();
+                (self.0.replace(key) != Some(key), None)
+            }
         }
     }
 }
@@ -281,6 +317,7 @@ fn choose(mut show: impl FnMut(&[Route], bool, &Step) -> io::Result<()>, mut inp
     let mut dirty = true;
     let mut step = Step::Routes;
     let mut sign_in_frame = SignInFrame::default();
+    let mut compatible_frame = CompatibleFrame::default();
     loop {
         if let Some(result) = probe.as_mut().map(Probe::take).transpose()?.flatten() {
             probe = None;
@@ -289,6 +326,23 @@ fn choose(mut show: impl FnMut(&[Route], bool, &Step) -> io::Result<()>, mut inp
         }
         let (changed, signed_in) = sign_in_frame.poll(&mut step);
         dirty |= changed;
+        let (compat_changed, compat_done) = compatible_frame.poll(&mut step);
+        dirty |= compat_changed;
+        if let Some(outcome) = compat_done {
+            match outcome {
+                compatible::Outcome::Connected(_) | compatible::Outcome::Refreshed(_) => match compatible_first_model() {
+                    Some(model) => return Ok(Start::Model(model)),
+                    None => step = Step::Error(Retry::Compatible, "The API endpoint listed no usable models.".into()),
+                },
+                compatible::Outcome::Removed(_) => {
+                    if let Some(routes) = &mut report
+                        && let Some(Route::Compatible(previous)) = routes.iter_mut().find(|r| matches!(r, Route::Compatible(_)))
+                    {
+                        *previous = CompatibleAccess::Missing;
+                    }
+                }
+            }
+        }
         if let Some((p, api_key)) = signed_in {
             let openai = p.access();
             // Saving a key does not displace an existing ChatGPT login.
@@ -328,7 +382,7 @@ fn choose(mut show: impl FnMut(&[Route], bool, &Step) -> io::Result<()>, mut inp
         dirty = true;
         match (action, &mut step) {
             (Action::Exit, _) | (Action::Back, Step::Routes) => return Ok(Start::Exit),
-            (Action::Back | Action::SignIn(signin::Action::Cancel), _) => step = Step::Routes,
+            (Action::Back | Action::SignIn(signin::Action::Cancel) | Action::CompatibleWindow(compatible::Action::Cancel), _) => step = Step::Routes,
             (Action::Claude, Step::Routes)
                 if probe.is_none() && report.as_ref().is_some_and(|r| r.iter().any(|r| matches!(r, Route::Claude(ClaudeStatus::Ready)))) =>
             {
@@ -344,6 +398,14 @@ fn choose(mut show: impl FnMut(&[Route], bool, &Step) -> io::Result<()>, mut inp
                         Continue(next) => step = next,
                     }
                 }
+            }
+            (Action::Compatible, Step::Routes) if probe.is_none() => {
+                if report.iter().flatten().any(|r| matches!(r, Route::Compatible(CompatibleAccess::Ready(_))))
+                    && let Some(model) = compatible_first_model()
+                {
+                    return Ok(Start::Model(model));
+                }
+                step = Step::Compatible(compatible::Window::first_member());
             }
             (Action::Antigravity, Step::Routes)
                 if probe.is_none() && report.as_ref().is_some_and(|r| r.iter().any(|r| matches!(r, Route::Antigravity(AgyStatus::Ready)))) =>
@@ -422,7 +484,7 @@ fn terminal_body(routes: &[Route], checking: bool, step: &Step, area: Rect) -> i
             lines.push(keys);
             lines.push(Line::styled(START_NOTE, Style::default().add_modifier(Modifier::DIM)));
         }
-        Step::SignIn(_) => {}
+        Step::SignIn(_) | Step::Compatible(_) => {}
         Step::Loading(..) => lines.extend([Line::from("Checking models…").centered(), Line::from("Esc  Back").centered()]),
         Step::Error(_, error) => lines.extend([error.clone().into(), Line::from("(R) Retry    Esc  Back").centered()]),
     }
@@ -522,14 +584,16 @@ pub(super) fn run(session: Option<&mut Session<Msg>>) -> io::Result<Start> {
     let mut out = io::stdout();
     let _ = crossterm::execute!(out, event::EnableBracketedPaste, event::EnableMouseCapture);
     let hits = std::cell::RefCell::new(Vec::new());
+    let compat_hits = std::cell::RefCell::new(Vec::new());
     let result = choose(
         |routes, checking, step| {
             term.draw(|f| {
                 hits.borrow_mut().clear();
-                if let Step::SignIn(window) = step {
-                    window.terminal(&[], f, |area, action| hits.borrow_mut().push((area, action)));
-                } else {
-                    f.render_widget(terminal_body(routes, checking, step, f.area()), f.area());
+                compat_hits.borrow_mut().clear();
+                match step {
+                    Step::SignIn(window) => window.terminal(&[], f, |area, action| hits.borrow_mut().push((area, action))),
+                    Step::Compatible(window) => window.terminal(f, |area, action| compat_hits.borrow_mut().push((area, action))),
+                    _ => f.render_widget(terminal_body(routes, checking, step, f.area()), f.area()),
                 }
             })?;
             Ok(())
@@ -541,13 +605,19 @@ pub(super) fn run(session: Option<&mut Session<Msg>>) -> io::Result<Start> {
             match event::read()? {
                 Event::Key(key) if key.kind != KeyEventKind::Release => Ok(key_action(step, key, copy_terminal)),
                 Event::Paste(text) => {
-                    if let Step::SignIn(window) = step {
-                        window.paste(text);
+                    match step {
+                        Step::SignIn(window) => window.paste(text),
+                        Step::Compatible(window) => window.paste(text),
+                        _ => {}
                     }
                     Ok(None)
                 }
                 Event::Mouse(m) if m.kind == event::MouseEventKind::Down(event::MouseButton::Left) => {
-                    let action = hits.borrow().iter().find(|(area, _)| area.contains(ratatui::layout::Position::new(m.column, m.row))).map(|(_, a)| *a);
+                    let pos = ratatui::layout::Position::new(m.column, m.row);
+                    if let Some(a) = compat_hits.borrow().iter().find(|(area, _)| area.contains(pos)).map(|(_, a)| *a) {
+                        return Ok(compatible_action(step, a));
+                    }
+                    let action = hits.borrow().iter().find(|(area, _)| area.contains(pos)).map(|(_, a)| *a);
                     Ok(action.and_then(|a| sign_in_action(step, a, copy_terminal)))
                 }
                 Event::Resize(..) => Ok(Some(Action::Redraw)),
@@ -576,9 +646,21 @@ fn sign_in_action(step: &mut Step, action: signin::Action, copy: impl FnOnce(&st
     None
 }
 
+fn compatible_action(step: &mut Step, action: compatible::Action) -> Option<Action> {
+    let Step::Compatible(window) = step else { return None };
+    if matches!(action, compatible::Action::Cancel) {
+        return Some(Action::Back);
+    }
+    let _ = window.act(action);
+    None
+}
+
 fn key_action(step: &mut Step, key: event::KeyEvent, copy: impl FnOnce(&str)) -> Option<Action> {
     if let Step::SignIn(window) = step {
         return window.key(key).and_then(|action| sign_in_action(step, action, copy));
+    }
+    if let Step::Compatible(window) = step {
+        return window.key(key).and_then(|action| compatible_action(step, action));
     }
     match key.code {
         KeyCode::Esc => Some(Action::Back),
@@ -586,6 +668,7 @@ fn key_action(step: &mut Step, key: event::KeyEvent, copy: impl FnOnce(&str)) ->
         KeyCode::Char('a' | 'A') if matches!(step, Step::Routes) => Some(Action::Antigravity),
         KeyCode::Char('c' | 'C') if matches!(step, Step::Routes) => Some(Action::Claude),
         KeyCode::Char('o' | 'O') if matches!(step, Step::Routes) => Provider::ALL.first().copied().map(Action::Provider),
+        KeyCode::Char('p' | 'P') if matches!(step, Step::Routes) => Some(Action::Compatible),
         KeyCode::Char('r' | 'R') => Some(if matches!(step, Step::Error(..)) { Action::Retry } else { Action::Recheck }),
         KeyCode::Enter if matches!(step, Step::Routes) => Some(Action::Recheck),
         _ => None,
@@ -628,6 +711,12 @@ fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
                             .role("collab.brand.body")
                             .child(ui::button("Cancel").key("cancel").on_click(Msg::Setup(Action::SignIn(signin::Action::Cancel))));
                     }
+                    Step::Compatible(window) => {
+                        break 'step window
+                            .tern_body(|action| Msg::Setup(Action::CompatibleWindow(action)))
+                            .role("collab.brand.body")
+                            .child(ui::button("Cancel").key("cancel").on_click(Msg::Setup(Action::CompatibleWindow(compatible::Action::Cancel))));
+                    }
                     Step::Routes => {
                         for (i, route) in routes.iter().enumerate() {
                             body = body.child(ui::text(format!("{}: {}", route.title(), route.status())).key(format!("choice-{i}")));
@@ -664,10 +753,13 @@ fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
             };
             match input {
                 Ok(Some(Input::Msg(Msg::Setup(Action::SignIn(action)), _))) => Ok(sign_in_action(step, action, copy)),
+                Ok(Some(Input::Msg(Msg::Setup(Action::CompatibleWindow(action)), _))) => Ok(compatible_action(step, action)),
                 Ok(Some(Input::Msg(Msg::Setup(action), _))) => Ok(Some(action)),
                 Ok(Some(Input::Key(key))) if key.name == "paste" => {
-                    if let Step::SignIn(window) = step {
-                        window.paste(key.text.unwrap_or_default());
+                    match step {
+                        Step::SignIn(window) => window.paste(key.text.unwrap_or_default()),
+                        Step::Compatible(window) => window.paste(key.text.unwrap_or_default()),
+                        _ => {}
                     }
                     Ok(None)
                 }

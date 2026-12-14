@@ -75,7 +75,7 @@ impl App {
 
     /// The transcript in `main`; the permission ask, the composer and the
     /// members' state in `dock`.
-    pub(super) fn view(&self) -> View<Msg> {
+    pub(in crate::tui) fn view(&self) -> View<Msg> {
         // Leave room for the icon and Tab hint. The composer stops growing
         // before a wide pane does.
         let suggestion_width = if self.surface.cols == 0 { 64 } else { self.surface.cols.saturating_sub(12).min(72) as usize };
@@ -672,11 +672,11 @@ impl App {
         let address = self.draft_address();
         if let Some((name, member, _)) = address {
             composer = composer.child(Self::address_chip(name, member));
-        } else if self.sign_in.is_none() {
+        } else if !self.auth_modal_open() {
             // Tern 0.9.54 adds a blank lead when the editor is the first child of omp.editor.
             composer = composer.child(ui::col().key("lead").hidden(true));
         }
-        if self.sign_in.is_none() {
+        if !self.auth_modal_open() {
             composer = composer.child(ed);
         }
         composer = composer.child(self.composer_bar(address.is_none()));
@@ -742,6 +742,9 @@ impl App {
         }
         if let Some(group) = &self.sign_in {
             layer.push(group.window.tern(&self.sign_in_waiting(), Msg::SignInAction));
+        }
+        if let Some(window) = &self.compatible {
+            layer.push(window.tern(Msg::CompatibleAction));
         }
         if fresh {
             // a release's notes stay, under it, centred with it as one block

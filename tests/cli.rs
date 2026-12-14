@@ -49,13 +49,20 @@ fn help_lists_the_commands_and_shows_each() {
     // a command's own: from help and from --help alike
     let (code, up, _) = collab(&["help", "up"]);
     assert!(code == 0 && up.starts_with("usage: collab [up] [DIR]") && up.contains("examples:"), "{up}");
-    for want in ["Antigravity: google/gemini-4-hydrogen", "Claude Code: sonnet", "OpenAI:      openai/gpt-6.2-astra"] {
+    for want in [
+        "Antigravity:       google/gemini-4-hydrogen",
+        "Claude Code:       sonnet",
+        "OpenAI:            openai/gpt-6.2-astra",
+        "OpenAI Compatible: compatible/qwen/qwen3-coder:free",
+    ] {
         assert!(up.contains(want), "{want} missing: {up}");
     }
     assert!(up.contains("Claude Code and OpenAI start in auto") && up.contains("Antigravity starts in default"), "{up}");
     assert_eq!(collab(&["up", "--help"]).1, up);
     assert!(collab(&["screen", "-h"]).1.starts_with("usage: collab screen"));
     assert!(collab(&["help", "doctor"]).1.starts_with("usage: collab doctor [DIR]"));
+    assert!(collab(&["help", "login"]).1.contains("collab login compatible"));
+    assert!(collab(&["help", "logout"]).1.contains("collab logout compatible"));
     assert!(collab(&["help", "mcp-server"]).1.starts_with("usage: collab mcp-server add NAME URL"));
 }
 

@@ -48,6 +48,7 @@ mod asks;
 mod ci;
 mod close_screen;
 mod commands;
+mod compatible;
 mod context;
 mod delivery;
 mod diags;
@@ -626,6 +627,7 @@ struct App {
     /// Writes each card shown and its answer to the asks table.
     ask_log: asks::Log,
     sign_in: Option<signin::Group>,
+    compatible: Option<compatible::Window>,
     /// Per member, in its current turn: whether it posted, and its last text.
     turns: Vec<(bool, Option<usize>)>,
     /// Per member, its last tool call while nothing else came from it.
@@ -1014,8 +1016,20 @@ fn model_ids() -> impl Iterator<Item = String> {
     model_rows().map(|(m, _)| m)
 }
 
+pub(super) const COMPATIBLE_ACTION: &str = "login:compatible";
+
+fn is_compatible_action(id: &str) -> bool {
+    id == COMPATIBLE_ACTION
+}
+
 fn sign_in_choice(id: &str) -> Option<harness::sign_in::Provider> {
     harness::sign_in::Provider::named(id.strip_prefix("login:")?)
+}
+
+impl App {
+    pub(super) fn auth_modal_open(&self) -> bool {
+        self.sign_in.is_some() || self.compatible.is_some()
+    }
 }
 
 /// Why no OpenAI model is listed, when none is: the plan's list comes
@@ -1100,8 +1114,8 @@ const COMMANDS: &[(&str, &str)] = &[
         "ask a member aside, even mid-turn: a fork of its conversation answers without tools; neither it nor the group sees it; the next carries its last 3 (/btw @name alone forgets them)",
     ),
     ("/spawn name", "add a member while the group runs; a model after the name: on it"),
-    ("/login [platform]", "sign-in help for Antigravity, Claude Code, or OpenAI"),
-    ("/logout openai", "choose to sign out of ChatGPT or remove the saved OpenAI API key"),
+    ("/login [platform]", "sign-in or setup for Antigravity, Claude Code, OpenAI, or OpenAI Compatible"),
+    ("/logout [platform]", "sign out of ChatGPT, remove the saved OpenAI API key, or remove OpenAI Compatible"),
     ("/kill @name", "stop a member and take it out; its claimed tasks reopen"),
     ("/rename …", "rename a member: /rename @ann bea; name the session: /rename <title>; /rename - takes its name away"),
     ("/restart", "build collab if it is this project's, then stop every member and start again; members go on with their conversations"),

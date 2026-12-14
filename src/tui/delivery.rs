@@ -1336,7 +1336,7 @@ impl App {
     }
 
     fn reports_enabled(&self) -> bool {
-        !self.quit && !self.waiting && !self.building && !self.paused && !self.close_screen.confirming && self.sign_in.is_none()
+        !self.quit && !self.waiting && !self.building && !self.paused && !self.close_screen.confirming && !self.auth_modal_open()
     }
 
     /// The main loops call only after startup or an event batch. Runtime

@@ -288,7 +288,7 @@ fn in_dot((cx, cy, r): (f64, f64, f64), x: f64, y: f64) -> bool {
 
 fn logo_where(compact: bool, dot_at: impl Fn(&[(f64, f64, f64)], f64, f64) -> Option<usize>) -> Vec<Line<'static>> {
     // A cell is two pixels high, so the dot reads as a circle.
-    let px_per_cell = if compact { 3.4 } else { 3.1 };
+    let px_per_cell = if compact { 3.8 } else { 3.1 };
     let num = |s: &str, key: &str| -> Option<f64> { s.split(key).nth(1)?.split('"').nth(1)?.parse().ok() };
     let dots: Vec<(f64, f64, f64)> = super::close_screen::LOGO_SVG
         .lines()
@@ -332,8 +332,8 @@ pub(super) fn brand_lines(shown: usize, room_for_logo: usize) -> Vec<Line<'stati
 }
 
 pub(super) fn brand_mark(mark: Vec<Line<'static>>, room_for_logo: usize) -> Vec<Line<'static>> {
-    let mut lines = if mark.len() < room_for_logo { mark } else { Vec::new() };
-    if !lines.is_empty() {
+    let mut lines = if mark.len() <= room_for_logo { mark } else { Vec::new() };
+    if !lines.is_empty() && lines.len() < room_for_logo {
         lines.push(Line::default());
     }
     lines.extend(big_name());

@@ -34,7 +34,7 @@ fn setup_fits_the_brand_status_and_keys_in_an_80_by_24_terminal() {
         (AgyStatus::SignInRequired, ClaudeStatus::Missing, "Claude Code: Not installed", Access::Plan, "OpenAI: Ready, ChatGPT plan"),
         (AgyStatus::Ready, ClaudeStatus::Ready, "Claude Code: Ready", Access::Plan, "OpenAI: Ready, ChatGPT plan"),
     ] {
-        let routes = [Route::Antigravity(agy), Route::Claude(claude), Route::Provider(Provider::Codex, openai)];
+        let routes = [Route::Antigravity(agy), Route::Claude(claude), Route::Provider(Provider::Codex, openai), Route::Compatible(CompatibleAccess::Missing)];
         let frame = terminal
             .draw(|f| {
                 f.render_widget(terminal_body(&routes, false, &Step::Routes, f.area()), f.area());
@@ -51,8 +51,10 @@ fn setup_fits_the_brand_status_and_keys_in_an_80_by_24_terminal() {
         let named = |name: &str| rows.iter().position(|row| row.contains(&format!("{name}: "))).unwrap();
         assert!(named("Antigravity") < named("Claude Code"));
         assert!(named("Claude Code") < named("OpenAI"));
+        assert!(named("OpenAI") < named("OpenAI Compatible"));
         assert_eq!(rows.iter().any(|row| row.contains("(A) Start with Antigravity")), agy == AgyStatus::Ready, "{rows:#?}");
         assert!(rows[v + 1..=keys].iter().any(|row| row.contains("(O) Start with OpenAI")));
+        assert!(rows[v + 1..=keys].iter().any(|row| row.contains("(P) Start with OpenAI Compatible")));
         assert_eq!(rows.iter().any(|row| row.contains("(C) Start with Claude Code")), claude == ClaudeStatus::Ready, "{rows:#?}");
         assert!(rows[keys + 1..].iter().all(|r| Span::raw(r.trim()).width() <= usize::from(BRAND_TEXT_WIDTH)), "{rows:#?}");
         // no route is the default: only Recheck, what Enter does, stands out
@@ -68,11 +70,16 @@ fn setup_fits_the_brand_status_and_keys_in_an_80_by_24_terminal() {
 
 #[test]
 fn each_key_drawn_on_a_tern_button_does_what_the_button_does() {
-    let routes = [Route::Antigravity(AgyStatus::Ready), Route::Claude(ClaudeStatus::Ready), Route::Provider(Provider::Codex, Access::Plan)];
+    let routes = [
+        Route::Antigravity(AgyStatus::Ready),
+        Route::Claude(ClaudeStatus::Ready),
+        Route::Provider(Provider::Codex, Access::Plan),
+        Route::Compatible(CompatibleAccess::Ready(2)),
+    ];
     let catalog = Catalog::Provider(Provider::Codex);
     let error = || Step::Error(Retry::Models(catalog), "HTTP 403".into());
     let mut pairs: Vec<(Step, event::KeyEvent, Action)> = routes.iter().filter_map(Route::start).map(|(k, _, a)| (Step::Routes, letter(k), a)).collect();
-    assert_eq!(pairs.len(), 3);
+    assert_eq!(pairs.len(), 4);
     pairs.extend([
         (Step::Routes, letter('R'), Action::Recheck),
         (Step::Routes, ESC, Action::Back),
@@ -96,6 +103,9 @@ fn a_starts_antigravity_c_claude_code_o_openai_and_enter_rechecks() {
     }
     for code in [KeyCode::Char('o'), KeyCode::Char('O')] {
         assert!(matches!(key_action(&mut step, key(code), |_| {}), Some(Action::Provider(Provider::Codex))));
+    }
+    for code in [KeyCode::Char('p'), KeyCode::Char('P')] {
+        assert!(matches!(key_action(&mut step, key(code), |_| {}), Some(Action::Compatible)));
     }
     for code in [KeyCode::Enter, KeyCode::Char('r'), KeyCode::Char('R')] {
         assert!(matches!(key_action(&mut step, key(code), |_| {}), Some(Action::Recheck)));
@@ -170,5 +180,62 @@ fn setup_selects_the_catalog_of_the_local_credential() {
     sign_out_fake(home.path(), false);
     assert!(matches!(provider.access().start(provider), Continue(Step::SignIn(_))));
     TEST_ENV.set(None);
+    HOME.set(None);
+}
+
+#[test]
+fn setup_shows_openai_compatible_status_and_connects_first_member_without_idle_redraws() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+    use std::time::{Duration, Instant};
+
+    use crate::harness::openai::{compatible as compat_store, models::HOME};
+
+    let home = tempfile::tempdir().unwrap();
+    HOME.set(Some(home.path().to_owned()));
+
+    assert_eq!(Route::Compatible(CompatibleAccess::Missing).status(), "Set an API URL and key");
+    assert_eq!(Route::Compatible(CompatibleAccess::Ready(1)).status(), "Ready, 1 model listed");
+    assert_eq!(Route::Compatible(CompatibleAccess::Ready(3)).status(), "Ready, 3 models listed");
+    assert_eq!(Route::Compatible(CompatibleAccess::Unavailable).status(), "Saved settings cannot be used");
+
+    let mut step = Step::Compatible(compatible::Window::first_member());
+    let mut frame = CompatibleFrame::default();
+    assert_eq!(frame.poll(&mut step), (true, None));
+    for _ in 0..50 {
+        assert_eq!(frame.poll(&mut step), (false, None));
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let headers: Vec<_> = BufReader::new(&mut socket).lines().map(Result::unwrap).take_while(|l| !l.is_empty()).collect();
+        assert_eq!(headers[0], "GET /v1/models HTTP/1.1");
+        assert!(headers.iter().any(|h| h == "Authorization: Bearer local-setup-secret-key-99"));
+        let body = r#"{"data":[{"id":"qwen/qwen3-coder:free","context_length":262144},{"id":"llama3.2:latest"}]}"#;
+        write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+    });
+
+    let Step::Compatible(window) = &mut step else { panic!("expected compatible setup step") };
+    window.paste(url);
+    assert_eq!(window.key(event::KeyEvent::from(KeyCode::Enter)), None);
+    window.paste("local-setup-secret-key-99".into());
+    assert_eq!(window.key(event::KeyEvent::from(KeyCode::Enter)), Some(compatible::Action::Submit));
+    assert!(window.act(compatible::Action::Submit).is_none());
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let outcome = loop {
+        let (_, done) = frame.poll(&mut step);
+        if let Some(done) = done {
+            break done;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for setup connect");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    server.join().unwrap();
+    assert!(matches!(outcome, compatible::Outcome::Connected(ref s) if s.model_count == 2));
+    assert_eq!(compatible_first_model().as_deref(), Some("compatible/qwen/qwen3-coder:free"));
+    assert!(home.path().join(compat_store::FILE).is_file());
     HOME.set(None);
 }

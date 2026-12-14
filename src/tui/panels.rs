@@ -705,6 +705,8 @@ impl App {
             if let Some(limits) = self.openai_limits(a) {
                 facts.push(vec![Span::styled(limits, dim)]);
             }
+        } else if a.harness == harness::Kind::Compatible {
+            facts.push(vec![Span::styled("OpenAI Compatible · price unknown", dim)]);
         } else {
             if let Some(plan) = a.harness.features().plan_price {
                 facts.push(vec![Span::styled(plan, dim)]);
@@ -999,7 +1001,9 @@ impl App {
         let Some(&(i, a)) = members.get(picked) else { return };
         let model = a.model.as_deref().unwrap_or("default");
         let effort = a.effort.as_deref().unwrap_or("default");
-        let route = if a.harness.features().billing != harness::Billing::Collab {
+        let route = if a.harness == harness::Kind::Compatible {
+            " · OpenAI Compatible"
+        } else if a.harness.features().billing != harness::Billing::Collab {
             ""
         } else if self.uses_api(a) {
             " · API"
@@ -1023,19 +1027,29 @@ impl App {
                 if n == picked { line.patch_style(Modifier::REVERSED | Modifier::BOLD) } else { line }
             })
             .collect();
+        let rail_w = names.iter().map(|l| l.width() as u16 + 2).max().unwrap_or(8);
+        let max_row_w = area.width.saturating_sub(2 + rail_w + 39).max(44) as usize;
         let mut rows: Vec<Line> = self
             .picker_models()
             .enumerate()
             .map(|(n, (m, name))| {
                 let mark = if m == model { Span::styled(" ✓ ", Style::default().fg(Color::Green)) } else { Span::raw("   ") };
-                let (label, detail) = if sign_in_choice(&m).is_some() || m == model_picker::EXTERNAL_STATUS {
+                let (mut label, mut detail) = if sign_in_choice(&m).is_some() || is_compatible_action(&m) || m == model_picker::EXTERNAL_STATUS {
                     (name, String::new())
                 } else {
                     let detail =
                         if m == "default" { self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}")) } else { name };
                     (shown(&m), detail)
                 };
-                let width = 21.max(label.len() + usize::from(!detail.is_empty()));
+                let detail_w = usize::from(!detail.is_empty()) + detail.chars().count();
+                if 3 + label.chars().count() + detail_w > max_row_w {
+                    let cap = max_row_w.saturating_sub(3 + detail_w).max(21);
+                    label = cut(&label, cap);
+                }
+                let width = 21.max(label.chars().count() + usize::from(!detail.is_empty()));
+                if !detail.is_empty() && 3 + width + detail.chars().count() > max_row_w {
+                    detail = cut(&detail, max_row_w.saturating_sub(3 + width).max(8));
+                }
                 let line = Line::from(vec![mark, Span::raw(format!("{label:<width$}")), Span::styled(detail, dim)]);
                 if n == at { line.patch_style(Modifier::REVERSED) } else { line }
             })
@@ -1077,8 +1091,7 @@ impl App {
         rows.push(Line::from(role_spans));
         // each column as wide as its lines, the facts the rest; the panel
         // as high as its longest column
-        let rail_w = names.iter().map(|l| l.width() as u16 + 2).max().unwrap_or(8);
-        let models_w = rows.iter().map(|l| l.width() as u16 + 1).max().unwrap_or(10);
+        let models_w = rows.iter().map(|l| l.width() as u16 + 1).max().unwrap_or(10).min(area.width.saturating_sub(2 + rail_w + 14).max(20));
         let mut board = String::new();
         let _ = self.hub.board(&mut board);
         let facts_w = area.width.saturating_sub(2 + rail_w + models_w + 2);
@@ -1128,10 +1141,11 @@ impl App {
         let (title, sub, rows): (String, String, Vec<Line>) = match open {
             Panel::Model(_) => {
                 let on = a.model.as_deref().unwrap_or("default");
+                let row_budget = area.width.saturating_sub(4).max(24) as usize;
                 let rows = self
                     .picker_models()
                     .map(|(m, name)| {
-                        if sign_in_choice(&m).is_some() || m == model_picker::EXTERNAL_STATUS {
+                        if sign_in_choice(&m).is_some() || is_compatible_action(&m) || m == model_picker::EXTERNAL_STATUS {
                             return Line::raw(format!("  {name}"));
                         }
                         let mut detail = match m.as_str() {
@@ -1141,7 +1155,11 @@ impl App {
                         if m == on {
                             detail = if detail.is_empty() { "now".into() } else { format!("{detail} · now") };
                         }
-                        let label = shown(&m);
+                        let mut label = shown(&m);
+                        if 2 + label.chars().count() + usize::from(!detail.is_empty()) + detail.chars().count() > row_budget {
+                            let cap = row_budget.saturating_sub(2 + usize::from(!detail.is_empty()) + detail.chars().count()).max(14);
+                            label = cut(&label, cap);
+                        }
                         let width = 21.max(label.len() + usize::from(!detail.is_empty()));
                         Line::from(vec![mark(m == on), Span::raw(format!("{label:<width$}")), Span::styled(detail, dim)])
                     })

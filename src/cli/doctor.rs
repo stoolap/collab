@@ -60,8 +60,17 @@ pub fn run(dir: &Path) -> std::io::Result<Result<String, String>> {
     let claude = claude(v, output(&exe, &["auth", "status"], None), key);
     let account = provider::Provider::group_account();
     let openai = [chatgpt(account.ready()), openai_key(account.key_configured())];
+    let compat = compatible_check(provider::compatible_configured());
     let agy = std::env::var_os("PATH").and_then(|path| agy_on_path(&path));
     let mut lines = provider_checks(claude, openai, agy_checks(agy.as_deref(), Duration::from_secs(5)));
+    if let Some(compat_line) = compat {
+        if compat_line.mark == Mark::Ok {
+            for l in lines.iter_mut().filter(|l| l.mark == Mark::Bad) {
+                l.mark = Mark::Warn;
+            }
+        }
+        lines.push(compat_line);
+    }
     lines.push(session_env(&claude::session_env::configs(&paths)));
     lines.push(repository_trust(&paths));
     lines.extend(mcp_checks(mcp_config::directory().as_deref(), &AtomicBool::new(false), Duration::from_secs(5)));
@@ -322,6 +331,14 @@ fn openai_key(configured: Result<bool, String>) -> Line {
         Ok(true) => line(Mark::Ok, "OpenAI API key: configured (not checked)", ""),
         Ok(false) => line(Mark::Warn, "OpenAI API key: not configured", "collab login openai --api-key or set OPENAI_API_KEY"),
         Err(error) => line(Mark::Warn, format!("OpenAI API key: {error}"), "collab login openai --api-key"),
+    }
+}
+
+fn compatible_check(configured: Result<bool, String>) -> Option<Line> {
+    match configured {
+        Ok(true) => Some(line(Mark::Ok, "OpenAI Compatible: configured (not checked)", "")),
+        Ok(false) => None,
+        Err(error) => Some(line(Mark::Warn, format!("OpenAI Compatible: {error}"), "collab login compatible")),
     }
 }
 

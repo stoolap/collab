@@ -361,9 +361,22 @@ pub fn kept_in(home: &Path) -> Arc<[CompatibleModel]> {
     kept_at(&home.join(FILE))
 }
 
-/// Models as `(slug, display_name)` pairs for `Features::listed` and pickers.
+/// Models as `(slug, detail)` pairs for `Features::listed` and pickers.
+/// Labels every row clearly as `OpenAI Compatible`, appending a distinct
+/// display name when the endpoint reported one.
 pub fn listed() -> Vec<(String, String)> {
-    kept().iter().map(|m| (m.slug.clone(), m.display_name.clone())).collect()
+    kept()
+        .iter()
+        .map(|m| {
+            let detail = if m.display_name != m.slug { format!("OpenAI Compatible · {}", m.display_name) } else { "OpenAI Compatible".to_owned() };
+            (m.slug.clone(), detail)
+        })
+        .collect()
+}
+
+/// First discovered member model (`compatible/<slug>`), when configured.
+pub fn first_model() -> Option<String> {
+    kept().first().map(|m| member_model(&m.slug))
 }
 
 /// Context window of `model` (`compatible/<slug>` or bare `<slug>`), when

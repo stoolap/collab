@@ -25,7 +25,7 @@ impl App {
         self.question_drafts.edit.is_some()
             && self.asks.is_empty()
             && self.panel.is_none()
-            && self.sign_in.is_none()
+            && !self.auth_modal_open()
             && !self.tape
             && !self.close_screen.confirming
     }

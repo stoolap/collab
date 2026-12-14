@@ -29,6 +29,7 @@ pub use super::sign_in::Provider;
 use crate::runtime::agents::Limit;
 use crate::runtime::hub::Hub;
 pub use openai::auth::Route;
+pub use openai::compatible::{ConnectionSummary as CompatibleSummary, MASK as COMPATIBLE_MASK, NOT_CONFIGURED as COMPATIBLE_NOT_CONFIGURED};
 pub use openai::models::ApiModel;
 pub use openai::pricing::Estimate;
 #[cfg(test)]
@@ -396,4 +397,71 @@ impl Provider {
             Self::Codex => openai::limits::read_limits(program, wait),
         }
     }
+}
+
+/// Readiness of the saved OpenAI-compatible custom endpoint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompatibleAccess {
+    /// Configured with a valid saved catalog of `usize` models.
+    Ready(usize),
+    /// Not configured yet.
+    Missing,
+    /// Saved file exists, cannot be read, or lists no models.
+    Unavailable,
+}
+
+pub fn compatible_access() -> CompatibleAccess {
+    match openai::compatible::summary() {
+        Ok(Some(s)) if s.model_count > 0 => CompatibleAccess::Ready(s.model_count),
+        Ok(Some(_)) | Err(_) => CompatibleAccess::Unavailable,
+        Ok(None) => CompatibleAccess::Missing,
+    }
+}
+
+pub fn compatible_summary() -> Result<Option<CompatibleSummary>, String> {
+    openai::compatible::summary()
+}
+
+pub fn compatible_configured() -> Result<bool, String> {
+    openai::compatible::configured()
+}
+
+pub fn compatible_changed_at() -> Option<(std::time::SystemTime, u64)> {
+    openai::compatible::changed_at()
+}
+
+pub fn compatible_home() -> Result<std::path::PathBuf, String> {
+    openai::compatible::home_dir()
+}
+
+pub fn compatible_connect_and_save(base_url: &str, key: String, stop: &AtomicBool) -> Result<CompatibleSummary, String> {
+    openai::compatible::connect_and_save(base_url, key, stop)
+}
+
+pub fn compatible_connect_in(home: &std::path::Path, base_url: &str, key: String, stop: &AtomicBool) -> Result<CompatibleSummary, String> {
+    openai::compatible::connect_and_save_in(home, base_url, key, stop).map(|saved| saved.summary())
+}
+
+pub fn compatible_refresh_models(stop: &AtomicBool) -> Result<usize, String> {
+    openai::compatible::refresh_catalog(stop).map(|models| models.len())
+}
+
+pub fn compatible_refresh_in(home: &std::path::Path, stop: &AtomicBool) -> Result<usize, String> {
+    openai::compatible::refresh_catalog_in(home, stop).map(|models| models.len())
+}
+
+pub fn compatible_remove() -> Result<String, String> {
+    openai::compatible::remove_here()
+}
+
+pub fn compatible_first_model() -> Option<String> {
+    openai::compatible::first_model()
+}
+
+pub fn compatible_window(model: &str) -> Option<u64> {
+    openai::compatible::window(model)
+}
+
+pub const fn compatible_prefix() -> &'static str {
+    openai::compatible::PREFIX
 }

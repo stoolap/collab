@@ -2151,7 +2151,7 @@ fn spend_shows_the_claude_recaps_on_the_api_alone() {
     use std::sync::{Arc, atomic::AtomicBool};
     let lines = |app: &App| {
         let members: Vec<&Agent> = app.agents.iter().collect();
-        let [_, (_, claude), _] = app.spend_sections(&members);
+        let [_, _, (_, claude), _] = app.spend_sections(&members);
         claude.into_iter().map(|l| if let SpendLine::Text { key, text, .. } = l { format!("{key}: {text}") } else { String::new() }).collect::<Vec<_>>()
     };
     let mut app = App::offline(&["alice"]);
@@ -11298,7 +11298,7 @@ fn compatible_turns_and_provider_switches_never_fabricate_window_or_spend() {
 
     // Unknown window and unknown usage: never shows fake 272K window, 0 tokens, or $0.00 spend.
     assert_eq!(spend::spend_context(&app.agents[0]), "context unknown");
-    assert_eq!(app.spend_member_value(&app.agents[0]), "API · price unknown");
+    assert_eq!(app.spend_member_value(&app.agents[0]), "OpenAI Compatible · price unknown");
     assert_eq!(app.usage_detail(&app.agents[0]), "Usage not recorded");
     assert_eq!(requests(&app.agents[0]), None);
 
@@ -11346,7 +11346,7 @@ fn compatible_turns_and_provider_switches_never_fabricate_window_or_spend() {
     assert_eq!(app.agents[0].window, 65_536);
     assert_eq!(app.agents[0].tokens, [1, 1_500, 300, 200]);
     assert_eq!(requests(&app.agents[0]).as_deref(), Some("1K in, 300 cached, 200 out in 1 request"));
-    assert_eq!(app.spend_member_value(&app.agents[0]), "API · price unknown");
+    assert_eq!(app.spend_member_value(&app.agents[0]), "OpenAI Compatible · price unknown");
     let receipt = app.entries.iter().rev().find(|e| e.topic == "receipt").unwrap();
     assert!(receipt.text.contains("1k tok") && !receipt.text.contains('$'), "unexpected receipt: {}", receipt.text);
 

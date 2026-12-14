@@ -72,18 +72,7 @@ impl ApiRetry<'_> {
     }
 }
 
-/// POSTs `body` to `url` with `login`'s token and tells `on` the answer's
-/// events, as responses::stream. A refusal before the stream starts is
-/// sent again: a 401 once, when `login` gives a new token; a 503 after
-/// each of `busy`'s waits (BUSY, or none). A wait ends at /stop. `session`, the prompt
-/// cache's key, names the session and the thread, as codex's
-/// build_session_headers (codex-api requests/headers.rs).
-/// `tried` gets the tries and the last one's status and error code.
-/// `held` is asked before each try: true, the plan's usage limit holds
-/// the session, and nothing more is sent.
-/// A stream that says nothing for IDLE before its first output is sent
-/// again once, with `Event::Resending` around the resend; one with output
-/// is not, so no tool runs twice.
+/// Request payload sent by a turn: Responses bytes or a Chat Completions request.
 pub(super) enum Payload<'a> {
     Responses(&'a [u8]),
     Chat(&'a super::super::chat::ChatRequest),
@@ -116,6 +105,18 @@ impl<'a> From<&'a Vec<u8>> for Payload<'a> {
     }
 }
 
+/// POSTs `body` to `url` with `login`'s token and tells `on` the answer's
+/// events, as responses::stream. A refusal before the stream starts is
+/// sent again: a 401 once, when `login` gives a new token; a 503 after
+/// each of `busy`'s waits (BUSY, or none). A wait ends at /stop. `session`, the prompt
+/// cache's key, names the session and the thread, as codex's
+/// build_session_headers (codex-api requests/headers.rs).
+/// `tried` gets the tries and the last one's status and error code.
+/// `held` is asked before each try: true, the plan's usage limit holds
+/// the session, and nothing more is sent.
+/// A stream that says nothing for IDLE before its first output is sent
+/// again once, with `Event::Resending` around the resend; one with output
+/// is not, so no tool runs twice.
 #[cfg(all(test, unix))]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn send(

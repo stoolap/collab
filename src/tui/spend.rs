@@ -776,7 +776,7 @@ impl App {
     /// Spend's provider sections, OpenAI then Claude, each of the login used
     /// now only: a plan's line and limits, or the API's dollars. An earlier
     /// route's dollars stay kept and come back with it.
-    pub(super) fn spend_sections<'a>(&'a self, members: &[&Agent]) -> [(&'static str, Vec<SpendLine<'a>>); 3] {
+    pub(super) fn spend_sections<'a>(&'a self, members: &[&Agent]) -> [(&'static str, Vec<SpendLine<'a>>); 4] {
         let text = |key, text: String, dim| SpendLine::Text { key, text, dim, warn: false };
         let limits = |company: &'static str| {
             shown_limits(&self.limits).filter(move |l| limit_window(&l.name).0 == company).map(|l| SpendLine::Limit {
@@ -836,7 +836,20 @@ impl App {
         } else {
             Vec::new()
         };
-        [("OpenAI", openai), ("Claude", claude), ("Antigravity", antigravity)]
+        let compatible = if members.iter().any(|a| a.harness.features().billing == harness::Billing::Compatible) {
+            let endpoint = match crate::harness::provider::compatible_summary() {
+                Ok(Some(s)) => format!("Custom endpoint · {}", s.base_url),
+                Ok(None) => "Not configured. /login compatible sets the endpoint and API key.".into(),
+                Err(why) => why,
+            };
+            vec![
+                text("compatible-endpoint", endpoint, false),
+                text("compatible-pricing", "Custom endpoints report token counts when available; USD pricing is unknown.".into(), true),
+            ]
+        } else {
+            Vec::new()
+        };
+        [("OpenAI", openai), ("OpenAI Compatible", compatible), ("Claude", claude), ("Antigravity", antigravity)]
     }
 
     /// A member's one Spend value, of the route it pays by now only: "Claude
@@ -857,7 +870,7 @@ impl App {
             }
             harness::Billing::Unknown => return SPEND_ROUTE_UNKNOWN.into(),
             harness::Billing::Quota => return "Antigravity quota".into(),
-            harness::Billing::Compatible => return "API · price unknown".into(),
+            harness::Billing::Compatible => return "OpenAI Compatible · price unknown".into(),
             harness::Billing::Collab if !self.uses_api(a) => {
                 return if self.plan_signed_in() { "ChatGPT plan" } else { SPEND_SIGNED_OUT }.into();
             }

@@ -480,6 +480,9 @@ impl App {
                     "failed" if let Some(provider) = crate::harness::sign_in::Provider::in_error(&e.detail) => row
                         .child(ui::button(provider.button()).key("sign-in").on_click(Msg::SignIn(provider)))
                         .child(ui::button("Retry").key("retry").on_click(Msg::Retry(i))),
+                    "failed" if e.detail.contains("/login compatible") => row
+                        .child(ui::button("OpenAI Compatible").key("compatible").on_click(Msg::Compatible))
+                        .child(ui::button("Retry").key("retry").on_click(Msg::Retry(i))),
                     "failed" | "btw failed" | "report failed" => row.child(ui::button("Retry").key("retry").on_click(Msg::Retry(i))),
                     _ => row.child(ui::text(ui::span("retried").style(ui::Token::Dim)).key("retried").prop("wrap", "none").prop("shrink", 0)),
                 };

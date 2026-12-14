@@ -387,8 +387,12 @@ impl App {
                 if m == super::super::model_picker::EXTERNAL_STATUS {
                     return PickerItem { disabled: Some(true.into()), ..PickerItem::new(&m, name) };
                 }
-                if super::super::sign_in_choice(&m).is_some() {
-                    return PickerItem::new(&m, name);
+                if super::super::sign_in_choice(&m).is_some() || super::super::is_compatible_action(&m) {
+                    let mut item = PickerItem::new(&m, name);
+                    if super::super::is_compatible_action(&m) {
+                        item.icon = Some("settings".into());
+                    }
+                    return item;
                 }
                 let mut item = PickerItem::new(&m, self.listed(&m));
                 let mut detail = match m.as_str() {
@@ -471,8 +475,12 @@ impl App {
                 if m == super::super::model_picker::EXTERNAL_STATUS {
                     return PickerItem { disabled: Some(true.into()), ..PickerItem::new(&m, name) };
                 }
-                if super::super::sign_in_choice(&m).is_some() {
-                    return PickerItem::new(&m, name);
+                if super::super::sign_in_choice(&m).is_some() || super::super::is_compatible_action(&m) {
+                    let mut item = PickerItem::new(&m, name);
+                    if super::super::is_compatible_action(&m) {
+                        item.icon = Some("settings".into());
+                    }
+                    return item;
                 }
                 let mut item = PickerItem::new(&m, self.listed(&m));
                 if m == "default" {
@@ -526,7 +534,9 @@ impl App {
             .child(ui::col().key("role-group").child(role_head).child(roles));
         let mut board = String::new();
         let _ = self.hub.board(&mut board);
-        let route = if a.harness.features().billing != crate::harness::Billing::Collab {
+        let route = if a.harness == crate::harness::Kind::Compatible {
+            " · OpenAI Compatible"
+        } else if a.harness.features().billing != crate::harness::Billing::Collab {
             ""
         } else if self.uses_api(a) {
             " · API"
