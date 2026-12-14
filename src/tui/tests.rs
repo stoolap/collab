@@ -3808,6 +3808,94 @@ fn a_claude_member_s_move_lines_call_is_allowed_once_as_its_mode_says() {
     assert!(!allowed("toolu_tui_10", &input));
 }
 
+/// A member's program that keeps each answer it is given.
+struct Answers(Arc<std::sync::Mutex<Vec<String>>>);
+
+impl harness::Harness for Answers {
+    fn send(&mut self, _: &str, _: &harness::Turn) -> io::Result<()> {
+        Ok(())
+    }
+    fn compact(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+    fn interrupt(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+    fn set_model(&mut self, _: Option<&str>) -> io::Result<()> {
+        Ok(())
+    }
+    fn set_effort(&mut self, _: Option<&str>) -> io::Result<()> {
+        Ok(())
+    }
+    fn set_mode(&mut self, _: &str) -> io::Result<()> {
+        Ok(())
+    }
+    fn answer(&mut self, request_id: &str, answer: harness::Answer) -> io::Result<()> {
+        self.0.lock().unwrap().push(match answer {
+            harness::Answer::Allow { always, .. } => format!("{request_id} allow {always}"),
+            harness::Answer::Deny(why) => format!("{request_id} deny {why}"),
+        });
+        Ok(())
+    }
+    fn kill(&mut self) {}
+    fn wait(&mut self) -> bool {
+        true
+    }
+}
+
+/// Claude Code 2.1.346 asks of collab's own tools in plan mode, its
+/// --allowedTools aside (#21191): collab answers with no card and keeps
+/// no ask; `ready` and `restart` wait for the plan's approval.
+#[test]
+fn a_claude_member_in_plan_mode_calls_collab_s_own_tools_with_no_card() {
+    let mut app = App::offline(&["planner"]);
+    let answers = Arc::new(std::sync::Mutex::new(Vec::new()));
+    app.agents[0].run_on(Box::new(Answers(answers.clone())));
+    // the request as a loopback probe of Claude Code 2.1.346 in plan mode
+    // got it: decision_reason_type "mode", no decision_reason
+    let ask = |app: &mut App, request: &str, tool: &str| {
+        let m = serde_json::json!({"type": "control_request", "request_id": request, "request": {
+            "subtype": "can_use_tool", "tool_name": tool, "mcp_server": {"name": "collab", "source": "dynamic"},
+            "display_name": "Post", "input": {"text": "hi"}, "decision_reason_type": "mode", "tool_use_id": format!("toolu_{request}")}});
+        for e in crate::harness::claude::member_events("planner", None, m) {
+            app.agent_event(0, e);
+        }
+    };
+    let taken = |answers: &Arc<std::sync::Mutex<Vec<String>>>| std::mem::take(&mut *answers.lock().unwrap());
+    app.agents[0].planning = true;
+    ask(&mut app, "p1", "mcp__collab__post");
+    ask(&mut app, "p2", "mcp__collab__done");
+    assert!(app.asks.is_empty());
+    assert_eq!(taken(&answers), ["p1 allow false", "p2 allow false"]);
+    ask(&mut app, "p3", "mcp__collab__ready");
+    ask(&mut app, "p4", "mcp__collab__restart");
+    ask(&mut app, "p5", "mcp__collab__move_lines");
+    assert!(app.asks.is_empty());
+    assert_eq!(
+        taken(&answers),
+        [
+            format!("p3 deny `ready` {}", events::PLAN_WAITS),
+            format!("p4 deny `restart` {}", events::PLAN_WAITS),
+            // Move Lines' own refusal, unchanged: no hook's mode comes here
+            "p5 deny Move Lines cannot verify the edit permission mode.".into(),
+        ]
+    );
+    assert_eq!(events::PLAN_WAITS, "cannot run in plan mode. The plan's approval ends plan mode. Call it after the approval.");
+    // a person's MCP tool that collab forwards is refused as before
+    ask(&mut app, "p6", "mcp__collab__fixture__echo");
+    assert_eq!(taken(&answers), ["p6 deny mcp__collab__fixture__echo refused: this member has no MCP server settings."]);
+    // out of plan mode, another tool, or after a /stop: the card, no answer
+    app.agents[0].planning = false;
+    ask(&mut app, "p7", "mcp__collab__post");
+    app.agents[0].planning = true;
+    ask(&mut app, "p8", "Bash");
+    app.agents[0].status = agents::Status::Working;
+    app.agents[0].interrupt().unwrap();
+    ask(&mut app, "p9", "mcp__collab__post");
+    assert!(taken(&answers).is_empty());
+    assert_eq!(app.asks.len(), 3);
+}
+
 #[test]
 fn a_permission_request_is_not_repeated_in_the_stream() {
     let mut app = app();
