@@ -104,17 +104,6 @@
 /* Let CSS fit the task title to the final row width, after reserving the button. */
 [data-role='collab.plans'] > .sf-row > .sf-text:first-child { flex: 1 1 auto; min-width: 0; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [data-role='collab.plans'] > .sf-row > .sf-text:not(:first-child) { max-width: 50%; }
-/* the members' next-message chips stand over the composer's column */
-[data-role='collab.next'] { width: 100%; max-width: 736px; margin: 0 auto 6px; padding: 0 8px; box-sizing: border-box; flex-wrap: wrap; gap: 10px 6px; }
-/* Reserve space inside the chip for the separate close button. */
-[data-role='collab.next.chip'] { position: relative; flex: none; align-self: flex-start; max-width: 100%; }
-[data-role='collab.next.chip'] > .sf-suggestions { width: auto; min-width: 0; }
-[data-role='collab.next.chip'] > .sf-suggestions[data-variant='chips'] > .sf-sug { padding-right: 24px; }
-button.sf.sf-button[data-role='collab.next.close'] { position: absolute; inset: 0 2px 0 auto; z-index: 1; width: 20px; height: auto; min-width: 0; min-height: 0; padding: 0;
-border: 0; border-radius: 0; background: none; color: var(--sf-c-dim); }
-button.sf.sf-button[data-role='collab.next.close']:is(:hover, :focus-visible) { background: none; color: var(--t1); }
-button.sf.sf-button[data-role='collab.next.close'] .sf-btn-ic { width: 10px; height: 10px; }
-button.sf.sf-button[data-role='collab.next.close'] .sf-btn-ic > svg { width: 100%; height: 100%; }
 /* the checks collab runs end at the composer's right edge, not the screen's */
 [data-role='collab.checks'] { width: 100%; max-width: 736px; margin: 0 auto 4px; padding: 0 8px; box-sizing: border-box; }
 /* so do the tasks that wait for the person's review */

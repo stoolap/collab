@@ -16,6 +16,7 @@
 //! keys and its history.
 
 use super::*;
+use crate::tui::VISIBLE_SUGGESTIONS;
 
 impl App {
     pub(super) fn reply_index(&self) -> Option<usize> {
@@ -238,16 +239,16 @@ impl App {
                 focus_editor = true;
             }
             Msg::Suggest(g) => {
-                self.ghosts.retain(|o| *o != g);
-                // a reply names its member itself
-                let text = match self.replying().map(|e| format!("@{} ", e.who)) {
-                    Some(who) => g.strip_prefix(&who).unwrap_or(&g).to_owned(),
-                    None => g,
-                };
-                self.input.set(text);
-                focus_editor = true;
+                if self.input.is_empty()
+                    && self.searching.is_none()
+                    && self.replying().is_none()
+                    && self.sign_in.is_none()
+                    && let Some(offset) = self.ghosts.iter().rev().take(VISIBLE_SUGGESTIONS).skip(1).position(|o| *o == g)
+                {
+                    self.input.set(self.ghosts.remove(self.ghosts.len() - 2 - offset));
+                    focus_editor = true;
+                }
             }
-            Msg::Unsuggest(g) => self.ghosts.retain(|o| *o != g),
             Msg::Tape(on) => self.tape = on,
             Msg::Peek(name) => self.peek = Some(name).filter(|n| !n.is_empty()),
             Msg::Thread(name) => {

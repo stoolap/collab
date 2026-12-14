@@ -261,8 +261,6 @@ pub(super) enum Msg {
     /// A chip over the composer: what a member thinks the person writes
     /// next, "@name text", put in the composer to edit and send.
     Suggest(String),
-    /// A chip's close button: that suggestion goes, nothing is written.
-    Unsuggest(String),
     /// Steer on a queued post: the members it waits for stop their turns,
     /// so it reaches them now, as `!@name` does.
     SteerQueued(Vec<String>),

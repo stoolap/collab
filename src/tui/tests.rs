@@ -5051,9 +5051,9 @@ fn the_queue_shows_over_the_composer_and_alt_up_takes_the_newest_back() {
     app.held.push(("bob".into(), id, format!("[collab] #{id} @robin wrote to you:\n{body}")));
     let text: Vec<String> = app.queue_lines(100).iter().map(|l| l.0.to_string()).collect();
     assert_eq!(text, [" ↳ @alice wait, not that  waits for @alice @bob   steer   Alt+↑ edit "]);
-    // more than one suggestion: each, newest first, Tab takes them one by one
+    // Tab's suggestion is in the editor; the older one has a click target above it.
     app.ghosts = vec!["@alice go on".into(), "@bob merge it".into()];
-    assert_eq!(app.queue_lines(100)[1].0.to_string(), " ⇥ @bob merge it  ·  @alice go on");
+    assert_eq!(app.queue_lines(100)[1].0.to_string(), "  @alice go on");
     // a click on a button does what tern's does
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
     let mut click = |app: &mut App, label: &str| {
@@ -8994,7 +8994,7 @@ fn the_empty_composer_offers_what_a_member_thinks_comes_next() {
     // shown dim on the empty message line
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 20)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
-    assert!(buffer_text(term.backend().buffer(), false).contains("> @bob run the tests again  ⇥"));
+    assert!(buffer_text(term.backend().buffer(), false).contains("> ⇥ Tab  @bob run the tests again"));
     // Tab takes it; written over, it is not taken
     app.key(tab);
     assert_eq!(app.input.text(), "@bob run the tests again");

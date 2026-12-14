@@ -16,7 +16,7 @@
 //! and the composer.
 
 use super::*;
-use crate::tui::{AGY_COMMAND_ANSWERS, AGY_COMMAND_WARNING, MCP_ANSWERS, RULE_ANSWERS, VISIBLE_SUGGESTIONS, suggestion_label};
+use crate::tui::{AGY_COMMAND_ANSWERS, AGY_COMMAND_WARNING, MCP_ANSWERS, RULE_ANSWERS, VISIBLE_SUGGESTIONS, suggestion_label, suggestion_placeholder};
 
 impl App {
     /// The terminal summarizes runs in their last row. Tern folds the
@@ -358,27 +358,25 @@ impl App {
                 // sends the keys, not which field has them
                 let text = self.input.text();
                 let cursor: usize = text[..self.input.cursor()].chars().map(char::len_utf16).sum();
+                let placeholder = if text.is_empty()
+                    && self.searching.is_none()
+                    && let Some(g) = self.ghosts.iter().find_map(|g| g.strip_prefix('@')?.strip_prefix(&e.who)?.strip_prefix(' '))
+                {
+                    suggestion_placeholder(g, suggestion_width)
+                } else {
+                    format!("Reply to @{}", e.who)
+                };
                 let reply = ui::editor()
                     .key("reply")
                     .text(text.to_owned())
                     .cursor(cursor)
-                    .placeholder(format!("Reply to @{}", e.who))
+                    .placeholder(placeholder)
                     .variant(ui::InputVariant::Field)
                     .max_lines(8u32)
                     .sendable(true)
                     .on_send(|t| Msg::Send(t.to_owned()))
                     .on_edit(|e| Msg::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len));
-                let mut parts = vec![posts.into()];
-                // what that member thinks the person answers, a chip to take
-                let theirs = format!("@{} ", e.who);
-                if let Some(g) = self.ghosts.iter().find(|g| g.starts_with(&theirs))
-                    && text.is_empty()
-                {
-                    let chip = ui::Suggestion::new(suggestion_label(&g[theirs.len()..], suggestion_width)).id(g.clone()).icon("sparkles");
-                    parts.push(next_chip("next".into(), chip, g));
-                }
-                parts.push(reply.into());
-                layer.push(inbox(parts, nav.into()));
+                layer.push(inbox(vec![posts.into(), reply.into()], nav.into()));
             }
             Some((Panel::Inbox, row)) => {
                 // the posts to the person as a mail list: a row a post, newest first, who
@@ -606,28 +604,7 @@ impl App {
         // other line, as /help's answer, ends it. It names the members, so
         // their tray waits.
         let fresh = self.first_screen();
-        // what each member thinks the person writes next, newest first: a
-        // click puts it in the empty composer, to edit before it goes
-        if self.input.is_empty() && self.replying().is_none() && !why_shown && !self.ghosts.is_empty() {
-            const TAB_HINT: &str = "⇥ Tab  ";
-            let items: Vec<_> = self
-                .ghosts
-                .iter()
-                .rev()
-                .take(VISIBLE_SUGGESTIONS)
-                .enumerate()
-                .map(|(i, g)| {
-                    let label = if i == 0 && self.searching.is_none() {
-                        let width = suggestion_width.saturating_sub(unicode_width::UnicodeWidthStr::width(TAB_HINT));
-                        format!("{TAB_HINT}{}", suggestion_label(g, width))
-                    } else {
-                        suggestion_label(g, suggestion_width)
-                    };
-                    next_chip(format!("next{i}"), ui::Suggestion::new(label).id(g.clone()).icon("sparkles"), g)
-                })
-                .collect();
-            dock.push(ui::row().key("next").role("collab.next").children(items).into());
-        }
+        let suggest = self.input.is_empty() && self.replying().is_none() && !why_shown && self.searching.is_none();
         if !fresh && !self.surface.no_tray {
             dock.push(self.tray(&board));
         }
@@ -635,19 +612,21 @@ impl App {
         // and a vote's why in its card's field
         let (text, cursor) = if self.replying().is_some() || why_shown { ("", 0) } else { (self.input.text(), self.input.cursor()) };
         let cursor: usize = text[..cursor].chars().map(char::len_utf16).sum();
-        let mut ed = ui::editor()
+        let ed = ui::editor()
             .key("ed")
             .text(text.to_owned())
             .cursor(cursor)
-            .placeholder(if self.searching.is_some() {
-                "Search what you sent (Esc: your draft back)"
-            } else {
-                "Message the group (@name for one member; / for commands)"
-            })
             .sendable(true)
             .on_send(|t| Msg::Send(t.to_owned()))
             .on_edit(|e| Msg::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len))
             .on_focus(Msg::Focus);
+        let mut ed = if suggest && let Some(g) = self.ghosts.last() {
+            ed.placeholder(suggestion_placeholder(g, suggestion_width))
+        } else if self.searching.is_some() {
+            ed.placeholder("Search what you sent (Esc: your draft back)")
+        } else {
+            ed.placeholder("Message the group (@name for one member; / for commands)")
+        };
         if self.tern_question_editing() {
             ed = ed.readonly(true);
         }
@@ -680,6 +659,24 @@ impl App {
             composer = composer.child(ed);
         }
         composer = composer.child(self.composer_bar(address.is_none()));
+        // Tab takes the placeholder; the older suggestions share one native row.
+        if suggest && self.sign_in.is_none() && self.ghosts.len() > 1 {
+            let items: Vec<_> = self
+                .ghosts
+                .iter()
+                .rev()
+                .take(VISIBLE_SUGGESTIONS)
+                .skip(1)
+                .map(|g| ui::Suggestion::new(suggestion_label(g, suggestion_width)).id(g.clone()).icon("sparkles"))
+                .collect();
+            dock.push(
+                ui::col()
+                    .key("next")
+                    .prop("align", "center")
+                    .child(ui::suggestions().key("chips").items(items).on_activate(|g| Msg::Suggest(g.to_owned())))
+                    .into(),
+            );
+        }
         dock.push(composer.into());
         let mut bar = ui::status().key("bar").prop("transparent", true);
         if self.surface.wide {
@@ -944,26 +941,4 @@ impl App {
             .map(|(s, e, scheme, n)| ui::Decor { from: u16_at(s), to: u16_at(e), s: super::super::refs::style(scheme, n, &gh.refs).into(), fx: None })
             .collect()
     }
-}
-
-/// One member's next-message chip and its close button at the right:
-/// a click on the chip takes it, a click on the button drops it. Tern's
-/// `suggestions` has no close action, so each chip is its own node beside
-/// its own button.
-fn next_chip(key: String, chip: ui::Suggestion, id: &str) -> Node<Msg> {
-    ui::row()
-        .key(key)
-        .role("collab.next.chip")
-        .child(ui::suggestions().key("chip").items(vec![chip]).on_activate(|g| Msg::Suggest(g.to_owned())))
-        .child(
-            ui::button("")
-                .icon("x")
-                .variant(ui::ButtonVariant::Quiet)
-                .key("close")
-                .role("collab.next.close")
-                .size(ui::ButtonSize::Sm)
-                .prop("title", "Close this suggestion")
-                .on_click(Msg::Unsuggest(id.to_owned())),
-        )
-        .into()
 }

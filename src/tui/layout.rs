@@ -1014,12 +1014,12 @@ impl App {
             })
             .collect();
         // a click takes one, as Tab takes the newest
-        if self.input.is_empty() && self.replying().is_none() && self.ghosts.len() > 1 {
-            let count = self.ghosts.len().min(VISIBLE_SUGGESTIONS);
-            let space = width.saturating_sub(3 + 5 * (count - 1)) / count;
+        if self.input.is_empty() && self.replying().is_none() && self.searching.is_none() && self.ghosts.len() > 1 {
+            let count = self.ghosts.len().min(VISIBLE_SUGGESTIONS) - 1;
+            let space = width.saturating_sub(2 + 5 * (count - 1)) / count;
             let mut line = (Line::default(), Vec::new());
-            push(&mut line, Span::styled(" ⇥ ", key), None);
-            for (n, g) in self.ghosts.iter().rev().take(count).enumerate() {
+            push(&mut line, Span::raw("  "), None);
+            for (n, g) in self.ghosts.iter().rev().skip(1).take(count).enumerate() {
                 if n > 0 {
                     push(&mut line, Span::styled("  ·  ", dim), None);
                 }
@@ -1187,16 +1187,18 @@ impl App {
         drop(gh);
         // what a member thinks the person writes next, dim, for Tab
         // a reply's, what its member thinks the person answers
-        let ghost = match self.replying() {
-            Some(e) => {
-                let theirs = format!("@{} ", e.who);
-                self.ghosts.iter().find_map(|g| g.strip_prefix(&theirs))
+        if self.input.is_empty()
+            && self.searching.is_none()
+            && let Some(line) = lines.first_mut()
+        {
+            let ghost = match self.replying() {
+                Some(e) => self.ghosts.iter().find_map(|g| g.strip_prefix('@')?.strip_prefix(&e.who)?.strip_prefix(' ')),
+                None => self.ghosts.last().map(String::as_str),
+            };
+            if let Some(g) = ghost {
+                let width = usize::from(area.width).saturating_sub(line.width());
+                line.spans.push(Span::styled(suggestion_placeholder(g, width), dim));
             }
-            None => self.ghosts.last().map(String::as_str),
-        };
-        if let (true, Some(g), Some(line)) = (self.input.is_empty(), ghost, lines.first_mut()) {
-            let label = suggestion_label(g, usize::from(area.width).saturating_sub(line.width() + 3));
-            line.spans.push(Span::styled(format!("{label}  ⇥"), dim));
         }
         // the rest of a message sent before, dim after the caret: its line
         if let (Some(g), Some(line)) = (self.history_ghost().and_then(|g| g.lines().next()), lines.get_mut(cursor.1 - top)) {

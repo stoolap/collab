@@ -181,25 +181,19 @@ fn a_tern_question_waits_behind_permission_and_can_be_dismissed() {
     assert_eq!(rx.try_recv().unwrap().body, format!("The user closed question #{id} without an answer."));
 }
 
-/// The next-message chips among a node's children, each chip's item in
-/// order: the dock's row of them, or the reply's one.
-fn next_items(parent: &Value) -> Vec<Value> {
-    let kids = parent["c"].as_array().unwrap();
-    let chips: Vec<&Value> = match kids.iter().find(|n| n["p"]["role"] == "collab.next") {
-        Some(row) => row["c"].as_array().unwrap().iter().collect(),
-        None => kids.iter().filter(|n| n["p"]["role"] == "collab.next.chip").collect(),
-    };
-    chips.iter().map(|c| c["c"][0]["p"]["items"][0].clone()).collect()
+fn keyed<'a>(node: &'a Value, key: &str) -> &'a Value {
+    node["c"].as_array().and_then(|kids| kids.iter().find(|n| n["p"]["key"] == key)).unwrap_or(&Value::Null)
 }
 
 #[test]
-fn next_suggestion_is_not_repeated_in_the_editor_placeholder() {
+fn only_the_empty_composer_shows_the_tab_suggestion() {
     let mut app = App::offline(&["ann"]);
-    app.agent_event(0, AgentEvent::Suggestion("Run the checks".into()));
     let dock = |app: &App| app.view().regions()[1].unwrap().to_json().to_string();
+    assert!(dock(&app).contains(r#""placeholder":"Message the group (@name for one member; / for commands)""#));
+    app.agent_event(0, AgentEvent::Suggestion("Run the checks".into()));
     let normal = dock(&app);
-    assert!(normal.contains(r#""placeholder":"Message the group (@name for one member; / for commands)""#));
-    assert!(normal.contains(r#""text":"⇥ Tab  @ann Run the checks""#));
+    assert!(normal.contains(r#""placeholder":"⇥ Tab  @ann Run the checks""#));
+    assert!(!normal.contains(r#""k":"suggestions""#));
     app.searching = Some(String::new());
     let search = dock(&app);
     assert!(search.contains(r#""placeholder":"Search what you sent (Esc: your draft back)""#));
@@ -216,16 +210,22 @@ fn suggestions_show_the_newest_three_with_full_activation_text() {
     }
     let view = app.view();
     let dock = view.regions()[1].unwrap().to_json();
-    let items = next_items(&dock);
-    assert_eq!(items.len(), 3);
-    for (i, (item, name)) in items.iter().zip(["erin", "dave", "carol"]).enumerate() {
+    let nodes = dock["c"].as_array().unwrap();
+    let composer = nodes.iter().find(|n| n["p"]["role"] == "omp.editor").unwrap();
+    let placeholder = keyed(composer, "ed")["p"]["placeholder"].as_str().unwrap();
+    assert!(placeholder.starts_with("⇥ Tab  @erin ") && placeholder.ends_with('…'));
+    assert!(unicode_width::UnicodeWidthStr::width(placeholder) <= 40);
+    let next = keyed(keyed(&dock, "next"), "chips");
+    assert_eq!(next["k"], "suggestions");
+    let items = next["p"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    for (item, name) in items.iter().zip(["dave", "carol"]) {
         assert_eq!(item["id"], format!("@{name} {text}"));
         let label = item["text"].as_str().unwrap();
-        let hint = if i == 0 { "⇥ Tab  " } else { "" };
-        assert!(label.starts_with(&format!("{hint}@{name} ")) && label.ends_with('…'));
+        assert!(label.starts_with(&format!("@{name} ")) && label.ends_with('…'));
         assert!(unicode_width::UnicodeWidthStr::width(label) <= 40);
     }
-    app.on_msg(Msg::Suggest(items[1]["id"].as_str().unwrap().into()));
+    app.on_msg(Msg::Suggest(items[0]["id"].as_str().unwrap().into()));
     assert_eq!(app.input.text(), format!("@dave {text}"));
     app.agents[3].status = Status::Working;
     let send = |app: &mut App, expected: String| {
@@ -240,12 +240,64 @@ fn suggestions_show_the_newest_three_with_full_activation_text() {
     let line = &rows[0].0;
     assert!(line.width() <= 48);
     let line = line.to_string();
-    assert!(line.starts_with(" ⇥ @erin") && line.contains("@carol") && line.contains("@bob") && !line.contains("@ann"));
+    assert!(line.starts_with("  @carol") && line.contains("@bob") && !line.contains("@erin") && !line.contains("@ann"));
     app.key(KeyEvent::from(KeyCode::Tab));
     assert_eq!(app.input.text(), format!("@erin {text}"));
     app.agents[4].status = Status::Working;
     app.input.insert('!');
     send(&mut app, format!("@erin {text}!"));
+}
+
+/// The same suggestion inputs for the screenshots and frame measurements.
+#[test]
+#[ignore = "run in a Tern or terminal pane, or measure on a quiet core"]
+fn suggestion_scene_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+
+    let mut app = App::offline(&["ann", "bob", "carol"]);
+    app.tern = std::env::var_os("SUGGEST_TERMINAL").is_none();
+    app.entry("robin", None, Kind::Mine, "Review the example".into(), String::new());
+    let count: usize = std::env::var("SUGGEST_COUNT").map_or(3, |n| n.parse().unwrap());
+    let long = "Explain which input reproduces the issue before changing the lexer and add a regression test for it";
+    let items = if std::env::var_os("SUGGEST_WRAP").is_some() {
+        [
+            "Show which Windows workflows would catch a regression in the newest fixture with the change applied",
+            "Work through how wide inputs cross the window boundary without hiding the next message in the composer",
+            long,
+        ]
+    } else {
+        ["Read the lexer", "Run the tests", long]
+    };
+    for (i, text) in items.into_iter().take(count).enumerate() {
+        app.agent_event(i, AgentEvent::Suggestion(text.into()));
+    }
+    if let Ok(loops) = std::env::var("COLLAB_BENCH_LOOPS") {
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+        let mut frame = || {
+            if app.tern {
+                std::hint::black_box(app.view());
+            } else {
+                std::hint::black_box(term.draw(|f| app.draw(f)).unwrap());
+            }
+        };
+        frame();
+        let (a, b) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+        let start = Instant::now();
+        for _ in 0..loops.parse::<usize>().unwrap() {
+            frame();
+        }
+        let elapsed = start.elapsed().as_nanos();
+        println!("COLLAB_BENCH {} {} {elapsed}", crate::ALLOCS.load(Relaxed) - a, crate::ALLOC_BYTES.load(Relaxed) - b);
+    } else if app.tern {
+        let session = connect().expect("run in a Tern pane");
+        let (_tx, rx) = mpsc::channel();
+        app.run_tsp(session, rx, &mut None, &mut false, None).unwrap();
+    } else {
+        let mut term = ratatui::init();
+        term.draw(|f| app.draw(f)).unwrap();
+        std::thread::sleep(Duration::from_secs(15));
+        ratatui::restore();
+    }
 }
 
 /// Deterministic transcript for Tern's hover and clipboard scenario.
@@ -1669,57 +1721,27 @@ fn a_sign_in_is_offered_only_when_none_lets_a_member_run() {
 }
 
 #[test]
-fn what_members_think_comes_next_are_chips_over_the_composer() {
-    use crate::runtime::agents::AgentEvent;
-    let chips = |app: &App| {
-        let dock = app.view().regions()[1].unwrap().to_json();
-        let next = next_items(&dock);
-        (!next.is_empty()).then(|| next.iter().map(|i| i["text"].as_str().unwrap().to_owned()).collect::<Vec<_>>())
-    };
-    let mut app = app();
-    app.spawn("bob");
-    assert_eq!(chips(&app), None);
-    app.agent_event(0, AgentEvent::Suggestion("look at the lexer".into()));
-    app.agent_event(1, AgentEvent::Suggestion("run the tests again".into()));
-    // the newest first, one a member
-    let first = format!("@{} look at the lexer", app.agents[0].name);
-    assert_eq!(chips(&app).unwrap(), ["⇥ Tab  @bob run the tests again".to_owned(), first]);
-    // not while something is written
-    app.input.set("hi".into());
-    assert_eq!(chips(&app), None);
-}
-
-#[test]
-fn a_closed_suggestion_stays_closed_until_its_member_makes_a_new_one() {
-    use crate::runtime::agents::AgentEvent;
-    let texts = |app: &App| next_items(&app.view().regions()[1].unwrap().to_json()).iter().map(|i| i["text"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+fn waiting_chip_events_cannot_overwrite_a_draft_or_take_a_replaced_suggestion() {
+    let dock = |app: &App| app.view().regions()[1].unwrap().to_json().to_string();
     let mut app = App::offline(&["ann", "bob", "carol"]);
     app.agent_event(0, AgentEvent::Suggestion("look at the lexer".into()));
     app.agent_event(1, AgentEvent::Suggestion("run the tests".into()));
     app.agent_event(2, AgentEvent::Suggestion("merge it".into()));
-    assert_eq!(texts(&app), ["⇥ Tab  @carol merge it", "@bob run the tests", "@ann look at the lexer"]);
-    // each chip has its own close button, which names that chip
-    let dock = app.view().regions()[1].unwrap().to_json();
-    let row = dock["c"].as_array().unwrap().iter().find(|n| n["p"]["role"] == "collab.next").unwrap();
-    for chip in row["c"].as_array().unwrap() {
-        assert_eq!((&chip["c"][1]["p"]["role"], &chip["c"][1]["p"]["icon"]), (&serde_json::json!("collab.next.close"), &serde_json::json!("x")));
-    }
-    // closing the first: the composer stays empty, Tab's hint goes to the next
-    app.on_msg(Msg::Unsuggest("@carol merge it".into()));
-    assert_eq!(app.input.text(), "");
-    assert_eq!(texts(&app), ["⇥ Tab  @bob run the tests", "@ann look at the lexer"]);
-    // a new frame, a resize or a new view after a reconnect does not bring it back
-    app.surface.cols = 40;
-    assert_eq!(texts(&app).len(), 2);
-    app.surface.cols = 0;
-    assert!(!texts(&app).iter().any(|t| t.contains("merge it")));
-    // Tab takes what the hint names
-    app.key(crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Tab));
-    assert_eq!(app.input.text(), "@bob run the tests");
+    let bob = || Msg::Suggest("@bob run the tests".into());
+    assert!(dock(&app).contains("@bob run the tests"));
+    app.input.set("hi".into());
+    assert!(!dock(&app).contains(r#""k":"suggestions""#));
+    app.on_msg(bob());
+    assert_eq!(app.input.text(), "hi");
     app.input.clear();
-    // carol's next suggestion shows
-    app.agent_event(2, AgentEvent::Suggestion("tag it".into()));
-    assert_eq!(texts(&app), ["⇥ Tab  @carol tag it", "@ann look at the lexer"]);
+    assert!(dock(&app).contains("@bob run the tests"));
+    app.agent_event(1, AgentEvent::Suggestion("run the lints".into()));
+    app.on_msg(bob());
+    assert!(app.input.is_empty());
+    app.key(KeyEvent::from(KeyCode::Tab));
+    assert_eq!(app.input.text(), "@bob run the lints");
+    app.input.clear();
+    assert!(dock(&app).contains(r#""placeholder":"⇥ Tab  @carol merge it""#));
 }
 
 #[test]
@@ -2737,16 +2759,10 @@ fn a_message_for_the_person_stands_out() {
     assert!(!kids[0].to_string().contains("← Back"), "{}", kids[0]);
     let reply = &sheet["c"].as_array().unwrap().iter().find(|c| c["p"]["key"] == "reply").expect("a reply")["p"];
     assert_eq!(reply["placeholder"], "Reply to @bob");
-    // bob's next-message guess is a chip over the reply, without the name
-    app.ghosts = vec!["@bob either way".into()];
+    // Only the reply recipient's suggestion appears, without the address.
+    app.ghosts = vec!["@bob either way".into(), "@alice wrong reply".into()];
     let sheet = app.view().regions()[2].unwrap().child_nodes()[0].to_json();
-    let chips = next_items(&sheet);
-    assert_eq!((&chips[0]["text"], &chips[0]["id"]), (&serde_json::json!("either way"), &serde_json::json!("@bob either way")));
-    // its close button drops it and writes nothing in the reply
-    app.on_msg(Msg::Unsuggest("@bob either way".into()));
-    let sheet = app.view().regions()[2].unwrap().child_nodes()[0].to_json();
-    assert!(next_items(&sheet).is_empty());
-    assert_eq!(app.input.text(), "");
+    assert_eq!(keyed(&sheet, "reply")["p"]["placeholder"], "⇥ Tab  either way");
     app.ghosts.clear();
     // Back is the list again; Show in stream shows it there, the inbox closed
     app.read(None);
@@ -2843,7 +2859,7 @@ fn tern_inbox_keeps_the_caret_on_its_reply() {
     assert_eq!(app.on_msg(Msg::Read(Some(i))).caret, Some(REPLY));
     assert_eq!(app.on_msg(Msg::Focus).caret, Some(REPLY));
     app.ghosts.push("@bob either way".into());
-    assert_eq!(app.on_msg(Msg::Suggest("@bob either way".into())).caret, Some(REPLY));
+    app.tern_key(KeyEvent::from(KeyCode::Tab));
     assert_eq!(app.input.text(), "either way");
 
     let before = Doc::from_view(app.view()).unwrap();

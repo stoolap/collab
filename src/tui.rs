@@ -823,6 +823,15 @@ fn forget_suggestion(suggestions: &mut Vec<String>, name: &str) {
     suggestions.retain(|text| !text.strip_prefix('@').and_then(|text| text.strip_prefix(name)).is_some_and(|tail| tail.starts_with(' ')));
 }
 
+fn suggestion_placeholder(text: &str, width: usize) -> String {
+    use unicode_width::UnicodeWidthStr;
+    const HINT: &str = "⇥ Tab  ";
+    if width <= HINT.width() {
+        return suggestion_label(HINT, width);
+    }
+    format!("{HINT}{}", suggestion_label(text, width - HINT.width()))
+}
+
 fn suggestion_label(text: &str, width: usize) -> String {
     use unicode_width::UnicodeWidthStr;
     if text.width() <= width {
