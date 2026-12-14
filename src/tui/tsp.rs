@@ -33,10 +33,6 @@ mod branch_preview;
 mod cards;
 mod close;
 mod inbox;
-mod inbox_pane;
-pub(super) use inbox::{Mailbox, Row, RowId, SIDE_W, inbox_empty_text, inbox_label};
-pub(super) use inbox_pane::REOPEN as INBOX_REOPEN;
-pub use inbox_pane::child as open_inbox_child;
 mod input;
 mod members;
 mod review;
@@ -69,10 +65,6 @@ pub(super) use text::{commit_parts, patch_rows, plan_rows, short_age};
 pub(super) struct State {
     /// The title in Tern's tab.
     pub(super) title: String,
-    /// A new /stop cancels an Inbox block command already in flight.
-    pub(in crate::tui) inbox_stop: std::sync::Arc<std::sync::atomic::AtomicU64>,
-    /// None where the Inbox cannot split, Some(true) while it connects.
-    inbox_pane: Option<bool>,
     /// The spinner blob Tern holds.
     spin: Option<String>,
     /// At 130 columns or wider, the bar sits beside the composer.
@@ -298,21 +290,8 @@ pub(super) enum Msg {
     Resume,
     /// Retry on a member's failed turn (its entry): it is told to go on.
     Retry(usize),
-    /// A click on the bell seg: the sidebar shows in a wide window, else
-    /// the person's inbox opens, or closes.
+    /// A click on the bell seg: the person's inbox opens, or closes.
     Inbox,
-    /// Move the Inbox popup beside the main Tern block.
-    InboxBeside,
-    /// A row of the sidebar clicked: it is picked, its newest post shows.
-    InboxPick(usize),
-    /// A row's Open or Reply: its conversation, or its plan, poll or ask.
-    InboxAct(usize),
-    /// A row's Done: it waits on the person no more.
-    InboxDone(usize),
-    /// A tab of My messages: true Needs you, false Updates.
-    InboxTab(bool),
-    /// The sidebar's ×: hidden till the bell seg or Ctrl+P.
-    InboxHide,
     /// A click on the keys seg: the keys and commands open, or close.
     Keys,
     /// A click on the $ seg: what the group spent opens, or closes.
@@ -486,7 +465,5 @@ pub(super) struct Effect {
     pub(super) copy: Option<String>,
 }
 
-#[cfg(test)]
-mod inbox_tests;
 #[cfg(test)]
 mod tests;

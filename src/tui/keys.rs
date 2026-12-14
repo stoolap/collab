@@ -54,16 +54,13 @@ impl App {
             }
             return;
         }
-        // Ctrl+P: My Messages, its sidebar's keys or the popup (Ctrl+G, K,
-        // Y and J are tern's editor chords while something is written)
+        // Ctrl+P: My Messages, opened or closed (Ctrl+G, K, Y and J are
+        // tern's editor chords while something is written)
         if ctrl && k.code == KeyCode::Char('p') {
-            return self.inbox_key();
-        }
-        if self.side_key(k) {
+            self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Inbox)).then_some((Panel::Inbox, 0));
             return;
         }
         if let Some((Panel::Inbox, scroll)) = self.panel {
-            let last = self.inbox_tab(self.inbox_waiting_tab()).len().saturating_sub(1) as u16;
             match (self.reading, k.code) {
                 // Esc in a conversation goes back to the list, as ← Back
                 // does; on the list it closes the window
@@ -71,21 +68,15 @@ impl App {
                 // on the list ↑↓ pick a conversation and Enter opens it, in
                 // tern too
                 (None, KeyCode::Up) => return self.panel = Some((Panel::Inbox, scroll.saturating_sub(1))),
-                (None, KeyCode::Down) => return self.panel = Some((Panel::Inbox, (scroll + 1).min(last))),
+                (None, KeyCode::Down) => return self.panel = Some((Panel::Inbox, (scroll + 1).min(self.inbox().len().saturating_sub(1) as u16))),
                 // PgUp PgDn a page of them, never past the last
                 (None, KeyCode::PageUp) => return self.panel = Some((Panel::Inbox, scroll.saturating_sub(10))),
-                (None, KeyCode::PageDown) => return self.panel = Some((Panel::Inbox, scroll.saturating_add(10).min(last))),
-                (None, KeyCode::Enter) => {
-                    if let Some(r) = self.inbox_tab(self.inbox_waiting_tab()).get(scroll as usize) {
-                        self.read(Some(r.i));
-                    }
-                    return;
+                (None, KeyCode::PageDown) => {
+                    return self.panel = Some((Panel::Inbox, scroll.saturating_add(10).min(self.inbox().len().saturating_sub(1) as u16)));
                 }
-                // Tab the other tab, Ctrl+E Done on the picked row
-                (None, KeyCode::Tab) => return self.inbox_tab_to(!self.inbox_waiting_tab()),
-                (None, KeyCode::Char('e')) if ctrl => {
-                    if let Some(r) = self.inbox_tab(self.inbox_waiting_tab()).get(scroll as usize) {
-                        self.inbox_done(r.i);
+                (None, KeyCode::Enter) => {
+                    if let Some(&(i, ..)) = self.inbox().get(scroll as usize) {
+                        self.read(Some(i));
                     }
                     return;
                 }
@@ -611,7 +602,6 @@ impl App {
                 // unread until it is opened there
                 if !self.tern {
                     self.unread.clear();
-                    self.inbox_changed();
                 }
             }
             KeyCode::Enter => {
@@ -659,23 +649,14 @@ impl App {
     }
 
     /// The post what is written answers: in the conversation read in My
-    /// messages, the one fixed in `mailbox.to`, else its newest not the
-    /// person's.
+    /// messages, its newest not the person's.
     pub(super) fn replying(&self) -> Option<&Entry> {
         if !matches!(self.panel, Some((Panel::Inbox, _))) {
             return None;
         }
         let i = self.reading.filter(|&i| i < self.entries.len())?;
-        self.reply_in(i, &self.thread(i), self.mailbox.to).map(|j| &self.entries[j])
-    }
-
-    /// The post a reply in entry `i`'s conversation `thread` answers: the
-    /// one with id `fixed`, else its newest not the person's; none when
-    /// that is no post.
-    pub(in crate::tui) fn reply_in(&self, i: usize, thread: &[usize], fixed: Option<i64>) -> Option<usize> {
-        let fixed = fixed.and_then(|to| thread.iter().copied().find(|&j| self.entries[j].post == to));
-        let newest = fixed.or_else(|| thread.iter().copied().rev().find(|&j| self.entries[j].kind != Kind::Mine));
-        Some(newest.unwrap_or(i)).filter(|&j| self.entries.get(j).is_some_and(|e| e.post > 0))
+        let newest = self.thread(i).into_iter().rev().find(|&j| self.entries[j].kind != Kind::Mine);
+        self.entries.get(newest.unwrap_or(i)).filter(|e| e.post > 0)
     }
 
     pub(super) fn visible(&self, e: &Entry) -> bool {
@@ -704,7 +685,6 @@ impl App {
         };
         self.sel = if at >= shown.len() as isize { None } else { Some(shown[at.max(0) as usize]) };
         self.unread.retain(|&i| Some(i) != self.sel);
-        self.inbox_changed();
         // the view goes with the selection, not where the wheel left it
         self.lift.set(0);
     }

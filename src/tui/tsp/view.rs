@@ -327,14 +327,22 @@ impl App {
                 // the answers to it, the person's own at the other side
                 let posts = self.conversation(i).into_iter().map(|(j, time, body)| {
                     let e = &self.entries[j];
-                    let m = super::inbox::conversation_post(j, &e.who, e.kind == Kind::Mine, time, body);
+                    let m = ui::message().key(j).prop("time", time).prop("chatPart", "reply").child(ui::md(body).key("t"));
                     // a plan is reviewed from here too, as from its card in
                     // the stream
                     let m = if let Some(p) = self.plan_review_at(j) { m.child(self.plan_buttons(p)) } else { m };
                     // and a task that waits for their review
-                    match self.review_for_me(e).then(|| done_task(e)).flatten() {
+                    let m = match self.review_for_me(e).then(|| done_task(e)).flatten() {
                         Some(id) => m.child(self.review_buttons(id)),
                         None => m,
+                    };
+                    match e.kind {
+                        Kind::Mine => m.prop("author", "you").prop("side", "end"),
+                        _ => super::transcript::with_copy(m)
+                            .prop("author", format!("@{}", e.who))
+                            .prop("side", "start")
+                            .variant(ui::MessageVariant::Bubble)
+                            .avatar(ui::avatar(e.who.clone()).seed(e.who.clone()).size(ui::AvatarSize::Sm)),
                     }
                 });
                 let posts = ui::scroll().key("thread").prop("stick", "end").prop("grow", true).children(posts);
@@ -373,26 +381,34 @@ impl App {
                 layer.push(inbox(parts, nav.into()));
             }
             Some((Panel::Inbox, row)) => {
-                // the tabs, then a tab's rows as a mail list; a click shows
-                // one whole here, as Enter on the row; ↑↓ pick
-                let end = match self.surface.inbox_pane {
-                    Some(connecting) => buttons_row("inbox-head")
-                        .child(
-                            ui::button("")
-                                .key("beside")
-                                .icon(ui::Icon::Split)
-                                .title("Open beside collab")
-                                .aria("Open beside collab")
-                                .variant(ui::ButtonVariant::Quiet)
-                                .size(ui::ButtonSize::Sm)
-                                .disabled(connecting)
-                                .on_click(Msg::InboxBeside),
-                        )
-                        .child(close_x(true).key("x"))
-                        .into(),
-                    None => close_x(true).into(),
+                // the posts to the person as a mail list: a row a post, newest first, who
+                // and its kind, its first line, its time and "new" while
+                // unread; a click shows it whole here, as Enter on the row
+                // ↑↓ pick
+                let rows = self.inbox();
+                let picked = rows.get(row as usize).or(rows.last()).map(|r| format!("layer.inbox.posts.{}", r.0)).unwrap_or_default();
+                let mine: Vec<Node<Msg>> = rows
+                    .into_iter()
+                    .map(|(i, who, first, unread)| {
+                        let e = &self.entries[i];
+                        // unread with a dot, in bold and "new" in the seg's
+                        // color, as a mail list's; read ones quiet
+                        let (who, when) = match unread {
+                            true => (
+                                vec![ui::span("● ").style(ui::Token::Accent), ui::span(who).style(ui::Token::Strong)],
+                                vec![ui::span("new").style(ui::Token::Warning), ui::span(format!(" · {}", self.surface.clock(&e.at)))],
+                            ),
+                            false => (vec![ui::span(who).style(ui::Token::Muted)], vec![ui::span(self.surface.clock(&e.at))]),
+                        };
+                        ui::item(who).key(i).detail(first).value(when).into()
+                    })
+                    .collect();
+                let body: Node<Msg> = if mine.is_empty() {
+                    ui::empty("Nothing for you yet").key("none").prop("icon", "inbox").text("Posts that mention you show here.").into()
+                } else {
+                    ui::list().key("posts").selected(picked).children(mine).on_select(|id| Msg::Read(id.rsplit('.').next().and_then(|n| n.parse().ok()))).into()
                 };
-                layer.push(inbox(self.inbox_list(row), end));
+                layer.push(inbox(vec![body], close_x(true).into()));
             }
             Some((Panel::Keys, _)) => layer.push(keys_panel(
                 self.paths.data.join(crate::rules::FILE).display().to_string(),
@@ -736,7 +752,7 @@ impl App {
             }
             main = vec![welcome.into()];
         }
-        let view = View::new().main(ui::col().children(main)).dock(ui::col().children(dock));
+        let view = View::new().main(ui::col().children(main)).dock(dock);
         if layer.is_empty() { view } else { view.layer(ui::col().children(layer)) }
     }
 
@@ -818,13 +834,11 @@ impl App {
         // as an icon in the text; with no icon slot the tone shows on the
         // text, as its span's color. Its key in its hover tip and in
         // /help, not on the bar.
-        // what waits on the person first; else what is unread
-        let label = self.inbox_seg();
         let n = self.unread.len() + self.unseen_failures().count();
-        let inbox = if n == 0 && !label.contains(" waiting") {
-            ui::seg(format!("{ENVELOPE}{label}"))
+        let inbox = if n == 0 {
+            ui::seg(format!("{ENVELOPE}messages"))
         } else {
-            ui::seg(ui::span(format!("{ENVELOPE}{label}")).style(ui::Token::Warning)).tone(Tone::Warning)
+            ui::seg(ui::span(format!("{ENVELOPE}messages · {n} new")).style(ui::Token::Warning)).tone(Tone::Warning)
         };
         // on the welcome there is nothing in it, and the keys are in its tip's /help
         if !self.first_screen() || n > 0 {

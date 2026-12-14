@@ -93,7 +93,6 @@ impl App {
 
     pub(super) fn read_plan_verdict(&mut self, post: i64) {
         self.review.formal_plans.insert(post, false);
-        self.inbox_changed();
         if self.plan.as_ref().is_some_and(|(i, _)| self.entries[*i].post == post) && self.noting.as_ref().is_some_and(|n| n.0 == Self::PLAN_BACK) {
             self.drop_note();
         }
@@ -111,7 +110,6 @@ impl App {
             return;
         }
         let Some(done) = self.entries.iter().rposition(|e| e.post < verdict && e.topic == "done" && tsp::done_task(e) == Some(task)) else { return };
-        self.inbox_changed();
         self.unread.retain(|&i| {
             let e = &self.entries[i];
             i != done && !(i > done && e.post < verdict && e.about.task == Some(task) && e.about.step.as_deref() == Some("check.pass"))
@@ -136,12 +134,6 @@ impl App {
     }
 
     pub(super) fn posted(&mut self, p: Posted) {
-        // a post can settle a plan, a review or a question in My messages
-        self.inbox_changed();
-        // a reply being written keeps what it answers
-        if self.mailbox.to.is_none() && !self.input.is_empty() {
-            self.mailbox.to = self.replying().map(|e| e.post);
-        }
         if p.kind == "ask" {
             self.refresh_questions();
         }
@@ -1066,7 +1058,6 @@ impl App {
             Ok(questions) => {
                 self.question_drafts.retain(&questions);
                 self.questions = questions;
-                self.inbox_changed();
             }
             Err(e) => self.error(format!("could not read saved questions: {e}")),
         }
@@ -1075,8 +1066,6 @@ impl App {
     /// Retry on a member's failed turn: it is told to go on where it
     /// stopped, once.
     pub(super) fn retry(&mut self, ix: usize) {
-        // a Retry settles the failure in My messages
-        self.inbox_changed();
         let Some(e) = self.entries.get_mut(ix).filter(|e| matches!(e.topic.as_str(), "failed" | "btw failed" | "report failed")) else { return };
         let Some(i) = e.agent.filter(|&i| !self.agents[i].removed) else { return };
         // a side question's: it is asked again aside, and the member's
@@ -1299,8 +1288,8 @@ impl App {
                 }
             }
         }
-        if self.agents[i].since.is_some() && self.surface.unseen_failures.remove(&i).is_some() {
-            self.inbox_changed();
+        if self.agents[i].since.is_some() {
+            self.surface.unseen_failures.remove(&i);
         }
         // just started for this wake: it goes once its collab server joins,
         // with its read, or after JOIN_WAIT without

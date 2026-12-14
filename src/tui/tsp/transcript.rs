@@ -18,7 +18,7 @@
 use super::*;
 
 /// A message with Tern's native copy button.
-pub(super) fn with_copy<M>(m: ui::Message<M>) -> ui::Message<M> {
+pub(super) fn with_copy(m: ui::Message<Msg>) -> ui::Message<Msg> {
     m.prop("actions", serde_json::json!([{"act": "copy"}]))
 }
 

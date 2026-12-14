@@ -3548,7 +3548,7 @@ fn a_plan_mode_exit_is_a_plan_post_and_the_persons_approval_ends_plan_mode() {
     let about = notice.about.clone();
     app.replayed(notice);
     assert!(app.entries[plan].kind == Kind::Post { to_me: true } && !app.unread.contains(&plan));
-    assert!(app.inbox().iter().any(|r| r.i == plan));
+    assert!(app.inbox().iter().any(|r| r.0 == plan));
     app.entries[plan].kind = Kind::Post { to_me: false };
     let posted = crate::runtime::hub::Posted { id: id + 1, author: SYSTEM.into(), kind: "review".into(), body, mentions: Vec::new(), about };
     app.posted(posted);
@@ -4758,11 +4758,8 @@ fn my_messages_opens_on_ctrl_p_and_a_conversation_is_read_and_answered_there() {
     let answer = |id: i64, to: i64| Posted { mentions: Vec::new(), ..post(id, &format!("re://{to} it reads well")) };
     app.posted(answer(mine + 1, mine));
     app.posted(answer(mine + 2, 1));
-    // its row's subject is the person's post it answers
-    let inbox: Vec<usize> = app.inbox().iter().map(|r| r.i).collect();
-    let answers: Vec<&usize> = inbox.iter().filter(|&&i| app.entries[i].text.contains("it reads well")).collect();
-    assert_eq!(answers.len(), 1, "{inbox:?}");
-    assert_eq!(app.inbox().iter().find(|r| r.i == *answers[0]).unwrap().subject, "how does it look?");
+    let inbox: Vec<String> = app.inbox().into_iter().map(|(_, _, first, _)| first).collect();
+    assert_eq!(inbox.iter().filter(|f| f.contains("it reads well")).count(), 1, "{inbox:?}");
 }
 
 #[test]
@@ -8559,12 +8556,11 @@ fn tern_only_uses_local_reasons_for_openai_turn_errors() {
         app.program_status(&mut out, &mut msg);
         assert_eq!(msg.text, expected);
     }
-    // bob's, the newer, marked Done: alice's is next
-    let i = app.inbox()[0].i;
-    app.inbox_done(i);
+    let &(i, ..) = app.inbox().first().unwrap();
+    app.read(Some(i));
     app.program_status(&mut out, &mut msg);
     assert_eq!(msg.text, "@alice's turn failed: OpenAI blocked this request under its cybersecurity policy.");
-    let previous = app.inbox()[0].i;
+    let previous = app.inbox()[0].0;
     app.agents[0].works();
     app.agents[0].begin_turn();
     assert!(app.inbox().is_empty());
@@ -8575,7 +8571,7 @@ fn tern_only_uses_local_reasons_for_openai_turn_errors() {
     assert_eq!(msg.text, "@alice's turn failed: See the error in the transcript.");
     let rows = app.inbox();
     assert_eq!(rows.len(), 1);
-    assert_ne!(rows[0].i, previous);
+    assert_ne!(rows[0].0, previous);
 }
 
 #[test]

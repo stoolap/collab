@@ -23,22 +23,6 @@ fn collab(args: &[&str]) -> (i32, String, String) {
 }
 
 #[test]
-fn an_inbox_helper_outside_tern_does_not_start_or_open_a_group() {
-    let dir = tempfile::tempdir().unwrap();
-    let data = dir.path().join("collab-home");
-    let out = Command::new(env!("CARGO_BIN_EXE_collab"))
-        .args(["inbox-pane", "expired-invitation"])
-        .env_remove("TERN_PANE")
-        .env("COLLAB_HOME", &data)
-        .current_dir(dir.path())
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(1));
-    assert_eq!(String::from_utf8_lossy(&out.stderr).trim(), "collab: Not in a Tern block.");
-    assert!(!data.exists());
-}
-
-#[test]
 fn help_lists_the_commands_and_shows_each() {
     let (code, out, _) = collab(&["help"]);
     assert_eq!(code, 0);

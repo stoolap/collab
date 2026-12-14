@@ -15,289 +15,7 @@
 //! The person's messages in tern: the toast, the inbox, conversations and
 //! threads, and the copy and context pickers.
 
-use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
-
 use super::*;
-
-pub(super) const SHEET: &str = include_str!("inbox.css");
-
-pub(in crate::tui) fn inbox_label(waiting: bool, n: usize) -> String {
-    if waiting { format!("Needs you {n}") } else { format!("Updates {n}") }
-}
-
-pub(in crate::tui) fn inbox_empty_text(waiting: bool) -> (&'static str, &'static str) {
-    if waiting { ("Nothing needs you", "Act on plans, asks, polls, reviews, errors.") } else { ("No updates yet", "Answers and reports. No action needed.") }
-}
-
-pub(super) fn tabs<M: Clone + Send + Sync + 'static>(key: impl Into<String>, selected: bool, counts: [usize; 2], action: impl Fn(bool) -> M) -> Node<M> {
-    let button = |waiting, n| {
-        let label = inbox_label(waiting, n);
-        let (_, help) = inbox_empty_text(waiting);
-        ui::button(label.clone())
-            .key(if waiting { "waiting" } else { "info" })
-            .on(selected == waiting)
-            .prop("title", help)
-            .aria(format!("{label}. {help}"))
-            .on_click(action(waiting))
-    };
-    ui::row().key(key.into()).gap(ui::Gap::Xs).child(button(true, counts[0])).child(button(false, counts[1])).into()
-}
-
-/// What a row of My messages is, in the order a tab shows them: first
-/// what waits on the person, the most urgent first, then the rest.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, serde::Serialize, serde::Deserialize)]
-pub(in crate::tui) enum Category {
-    Failed,
-    Plan,
-    Question,
-    Poll,
-    Review,
-    Answer,
-    Finding,
-    Decision,
-    Finished,
-    Note,
-}
-
-impl Category {
-    /// A post's category by its kind; a done notice's is Finished.
-    fn of(e: &super::super::Entry, review: bool) -> Self {
-        if review {
-            return Self::Review;
-        }
-        if e.kind == Kind::Notice && e.topic == "done" {
-            return Self::Finished;
-        }
-        match e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).map_or("", |(k, _)| k) {
-            "plan" => Self::Plan,
-            "question" | "ask" => Self::Question,
-            "poll" => Self::Poll,
-            "answer" => Self::Answer,
-            "finding" => Self::Finding,
-            "decision" => Self::Decision,
-            _ => Self::Note,
-        }
-    }
-
-    /// Its name on the row.
-    pub(in crate::tui) fn label(self) -> &'static str {
-        match self {
-            Self::Failed => "failed",
-            Self::Plan => "plan",
-            Self::Question => "question",
-            Self::Poll => "poll",
-            Self::Review => "review",
-            Self::Answer => "answer",
-            Self::Finding => "finding",
-            Self::Decision => "decision",
-            Self::Finished => "finished",
-            Self::Note => "note",
-        }
-    }
-
-    /// Its icon in tern.
-    pub(in crate::tui) fn icon(self) -> &'static str {
-        match self {
-            Self::Failed => "warn",
-            Self::Plan => "flow",
-            Self::Question => "help",
-            Self::Poll => "list-checks",
-            Self::Review => "diff",
-            Self::Answer => "message",
-            Self::Finding => "search",
-            Self::Decision => "scale",
-            Self::Finished => "check",
-            Self::Note => "note",
-        }
-    }
-
-    /// Its color in tern; the terminal's follow it.
-    pub(in crate::tui) fn token(self) -> ui::Token {
-        match self {
-            Self::Failed => ui::Token::Error,
-            Self::Plan | Self::Decision => ui::Token::Accent,
-            Self::Question | Self::Poll => ui::Token::Warning,
-            Self::Review | Self::Finding => ui::Token::Info,
-            Self::Answer | Self::Finished => ui::Token::Success,
-            Self::Note => ui::Token::Muted,
-        }
-    }
-}
-
-/// The same two-line row in the popup and in a separate Tern block.
-pub(super) fn inbox_item<M>(category: Category, unread: bool, title: &str, who: &str, time: &str) -> ui::Item<M> {
-    let subject = if unread {
-        vec![ui::span("● ").style(ui::Token::Accent), ui::span(title.to_owned()).style(ui::Token::Strong)]
-    } else {
-        vec![ui::span(title.to_owned())]
-    };
-    let mut when = vec![ui::span(category.label()).style(category.token())];
-    if !time.is_empty() {
-        when.push(ui::span(format!(" · {time}")).style(ui::Token::Muted));
-    }
-    ui::item(subject).icon(category.icon()).detail(who.to_owned()).value(when)
-}
-
-/// A post of a conversation, as the popup and the Tern block show it: its
-/// time and kind, its body as Markdown; the person's own at the end side,
-/// a member's at the start with its avatar and a copy action.
-pub(super) fn conversation_post<M>(key: usize, who: &str, mine: bool, time: String, body: String) -> ui::Message<M> {
-    let m = ui::message().key(key).prop("time", time).prop("chatPart", "reply").child(ui::md(body).key("t"));
-    if mine {
-        m.prop("author", "you").prop("side", "end")
-    } else {
-        super::transcript::with_copy(m)
-            .prop("author", format!("@{who}"))
-            .prop("side", "start")
-            .variant(ui::MessageVariant::Bubble)
-            .avatar(ui::avatar(who.to_owned()).seed(who.to_owned()).size(ui::AvatarSize::Sm))
-    }
-}
-
-/// Which conversation a row is, kept while replies come and the stream
-/// is cut: its first post's id; a failure's member; else its entry.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub(in crate::tui) enum RowId {
-    Post(i64),
-    Failed(usize),
-    Entry(usize),
-}
-
-/// A row of My messages: a conversation, or a member's failed turn.
-#[derive(Clone, Debug)]
-pub(in crate::tui) struct Row {
-    pub id: RowId,
-    /// Its newest post to the person, or the failure.
-    pub i: usize,
-    /// The post that waits on the person, which its buttons act on.
-    pub cause: Option<usize>,
-    pub category: Category,
-    /// In Needs you: something in it waits on the person's action.
-    pub waiting: bool,
-    /// Its task's title, else what the person wrote that it answers, else
-    /// its first line.
-    pub subject: String,
-    /// Who wrote its newest post.
-    pub who: String,
-    pub count: usize,
-    /// Any post in it is unread.
-    pub unread: bool,
-}
-
-impl Row {
-    pub(super) fn tern_sender(&self) -> std::borrow::Cow<'_, str> {
-        if self.count > 1 { format!("{} · {} messages", self.who, self.count).into() } else { (&*self.who).into() }
-    }
-}
-
-/// My messages' own state.
-#[derive(Default)]
-pub(in crate::tui) struct Mailbox {
-    /// The entries the person marked Done: kept in the stream file.
-    pub done: HashSet<usize>,
-    /// The failures the person opened: they still wait, but tern's tab no
-    /// longer says error for them.
-    pub seen: HashSet<usize>,
-    /// The tab the person picked: Some(true) Needs you, Some(false) Updates;
-    /// None follows what waits.
-    pub tab: Option<bool>,
-    /// The person hid the sidebar: kept in the data directory's `inbox`.
-    pub hidden: bool,
-    /// The keys go to the sidebar, not the composer: Ctrl+P gives them,
-    /// Esc gives them back.
-    pub keys: bool,
-    /// The sidebar's picked row: a reply to it or a new row keeps it.
-    pub pick: Option<RowId>,
-    /// The post a reply answers, by its id, once it is fixed: the waiting
-    /// question opened, or the newest when a post came while the reply
-    /// was written. None follows the conversation's newest.
-    pub to: Option<i64>,
-    /// The terminal's width as last drawn.
-    pub width: Cell<u32>,
-    generation: Cell<u64>,
-    rows: Cached<RowsKey, Rc<Rows>>,
-    /// The open row, by its entry: a frame does not search its thread again.
-    open: Cached<(RowsKey, usize), OpenRow>,
-}
-
-/// My messages' rows: what waits first, so each tab is a slice.
-pub(in crate::tui) struct Rows {
-    all: Vec<Row>,
-    waiting: usize,
-    by_id: HashMap<RowId, usize>,
-}
-
-impl std::ops::Deref for Rows {
-    type Target = [Row];
-    fn deref(&self) -> &[Row] {
-        &self.all
-    }
-}
-
-impl Rows {
-    /// How many rows wait on the person.
-    pub(in crate::tui) fn waiting(&self) -> usize {
-        self.waiting
-    }
-
-    /// The row `id`, in either tab.
-    pub(in crate::tui) fn get(&self, id: RowId) -> Option<&Row> {
-        self.by_id.get(&id).map(|&n| &self.all[n])
-    }
-}
-
-/// One tab of My messages: a slice of the rows, no copy.
-pub(in crate::tui) struct Tab {
-    rows: Rc<Rows>,
-    waiting: bool,
-}
-
-impl std::ops::Deref for Tab {
-    type Target = [Row];
-    fn deref(&self) -> &[Row] {
-        let w = self.rows.waiting;
-        if self.waiting { &self.rows.all[..w] } else { &self.rows.all[w..] }
-    }
-}
-
-impl Tab {
-    /// The place in this tab of the row `id`, if it is in it.
-    pub(in crate::tui) fn find(&self, id: RowId) -> Option<usize> {
-        let n = *self.rows.by_id.get(&id)?;
-        let w = self.rows.waiting;
-        if self.waiting { (n < w).then_some(n) } else { n.checked_sub(w) }
-    }
-}
-
-/// An open row's post and its buttons, each its label and what its click
-/// sends.
-pub(in crate::tui) type OpenRow = (Rc<str>, Rc<[(&'static str, Msg)]>);
-
-/// What the cached rows were built from: the change count, the stream's
-/// length and how many failures show.
-type RowsKey = (u64, usize, usize);
-/// A value and what it was built from.
-type Cached<K, V> = RefCell<Option<(K, V)>>;
-
-/// The sidebar's width, in columns.
-pub(in crate::tui) const SIDE_W: u32 = 44;
-/// The least the stream keeps beside the sidebar: a narrower window has
-/// My messages as a popup.
-const STREAM_MIN: u32 = 80;
-/// The data directory's file that says the person hid the sidebar.
-const HIDDEN_FILE: &str = "inbox";
-/// The rows tern's popup gets at a time, around the picked one: more than
-/// a tall window shows.
-const POPUP_ROWS: usize = 60;
-
-impl Mailbox {
-    /// Whether the person hid the sidebar, as the data directory keeps it.
-    pub(in crate::tui) fn load(data: &std::path::Path) -> Self {
-        Self { hidden: std::fs::read_to_string(data.join(HIDDEN_FILE)).is_ok_and(|s| s.trim() == "hidden"), ..Self::default() }
-    }
-}
 
 impl App {
     pub(in crate::tui) fn unseen_failures(&self) -> impl Iterator<Item = (usize, usize, &'static str)> + '_ {
@@ -330,451 +48,37 @@ impl App {
         Some((i, head.to_owned(), title.to_owned(), tone))
     }
 
-    /// My messages' rows: those waiting on the person first, then the rest;
-    /// in each, by category, then newest first. Built once per change (see
-    /// `inbox_changed`), not per frame.
-    pub(in crate::tui) fn inbox(&self) -> Rc<Rows> {
-        let key = self.rows_key();
-        if let Some((k, rows)) = &*self.mailbox.rows.borrow()
-            && *k == key
-        {
-            return rows.clone();
-        }
-        let all = self.inbox_rows();
-        let waiting = all.partition_point(|r| r.waiting);
-        let by_id = all.iter().enumerate().map(|(n, r)| (r.id, n)).collect();
-        let rows = Rc::new(Rows { all, waiting, by_id });
-        *self.mailbox.rows.borrow_mut() = Some((key, rows.clone()));
-        rows
-    }
-
-    fn rows_key(&self) -> RowsKey {
-        // a member's new turn hides its failure with no call to
-        // inbox_changed: how many show is in the key
-        (self.mailbox.generation.get(), self.entries.len(), self.unseen_failures().count())
-    }
-
-    /// The rows of one tab of My messages.
-    pub(in crate::tui) fn inbox_tab(&self, waiting: bool) -> Tab {
-        Tab { rows: self.inbox(), waiting }
-    }
-
-    /// The tab My messages shows: the waiting one while it has rows, unless
-    /// the person picked the other.
-    pub(in crate::tui) fn inbox_waiting_tab(&self) -> bool {
-        self.mailbox.tab.unwrap_or_else(|| self.inbox().waiting > 0)
-    }
-
-    /// My messages' seg on the bar, after its icon: "3 waiting" while
-    /// something waits on the person, else "messages · 2 new" while
-    /// something is unread, else "messages".
-    pub(in crate::tui) fn inbox_seg(&self) -> String {
-        let waiting = self.inbox().waiting;
-        let unread = self.unread.len() + self.unseen_failures().count();
-        match (waiting, unread) {
-            (0, 0) => "messages".to_owned(),
-            (0, n) => format!("messages · {n} new"),
-            (n, _) => format!("{n} waiting"),
-        }
-    }
-
-    /// Something My messages shows changed: its rows are built again at
-    /// the next frame. Every change to what `inbox_rows` reads calls it.
-    pub(in crate::tui) fn inbox_changed(&self) {
-        self.mailbox.generation.set(self.mailbox.generation.get().wrapping_add(1));
-    }
-
-    fn inbox_rows(&self) -> Vec<Row> {
+    /// My messages' rows, newest first: a row a conversation, its newest
+    /// post to the person, who wrote it with its kind and how many posts it
+    /// holds, its first line, and whether any of them is unread.
+    pub(in crate::tui) fn inbox(&self) -> Vec<(usize, String, String, bool)> {
         let me = format!("@{}", self.opts.human);
         let roots = self.threads();
         let root = |j: usize| roots[j].unwrap_or(j);
-        // each conversation's posts, oldest first, in one pass
-        let mut threads: HashMap<usize, Vec<usize>> = HashMap::new();
-        for (j, r) in roots.iter().enumerate() {
-            if let Some(r) = r {
-                threads.entry(*r).or_default().push(j);
-            }
-        }
-        let asks: HashSet<i64> = self.questions.iter().map(|q| q.id).collect();
-        let mut rows: Vec<Row> = self
-            .unseen_failures()
-            .map(|(member, i, _)| Row {
-                id: RowId::Failed(member),
-                i,
-                cause: Some(i),
-                category: Category::Failed,
-                waiting: !self.mailbox.done.contains(&i),
-                // "@ann's turn failed", "@ann did not start: …"
-                subject: crate::text::md::subject(self.entries[i].text.lines().next().unwrap_or_default()),
-                who: format!("@{}", self.agents[member].name),
-                count: 1,
-                unread: !self.mailbox.seen.contains(&i),
-            })
-            .collect();
-        let mut seen = HashSet::new();
-        let mut info = 0;
-        for i in (0..self.entries.len()).rev() {
-            let e = &self.entries[i];
-            let ask = e.text.starts_with("[ask] ") && asks.contains(&e.post);
-            if !(e.kind == (Kind::Post { to_me: true }) || ask || self.review_for_me(e)) || !seen.insert(root(i)) {
-                continue;
-            }
-            let one = [i];
-            let thread = threads.get(&root(i)).map_or(&one[..], Vec::as_slice);
-            let (category, cause) = self.waits(thread, &asks);
-            // Done on a post at or after what waits settles it
-            let waiting = cause.is_some_and(|c| !thread.iter().any(|j| *j >= c && self.mailbox.done.contains(j)));
-            if !waiting {
-                if info >= MEMBER_SHOWN {
-                    continue;
+        let mut seen = std::collections::HashSet::new();
+        let mut rows: Vec<_> =
+            self.unseen_failures().map(|(member, i, why)| (i, format!("@{} · turn failed", self.agents[member].name), why.to_owned(), true)).collect();
+        rows.sort_unstable_by_key(|r| std::cmp::Reverse(r.0));
+        let more = (0..self.entries.len())
+            .rev()
+            .filter(|&i| (self.entries[i].kind == (Kind::Post { to_me: true }) || self.review_for_me(&self.entries[i])) && seen.insert(root(i)))
+            .take(MEMBER_SHOWN.saturating_sub(rows.len()))
+            .map(|i| {
+                let e = &self.entries[i];
+                let thread: Vec<usize> = (0..roots.len()).filter(|&j| root(j) == root(i)).collect();
+                let (kind, body) = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).unwrap_or(("", &e.text));
+                let first = text::unheaded(body).lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
+                // all of them are to the person: its name leading one says nothing
+                let first = first.strip_prefix(&me).map_or(first, |r| r.trim_start_matches([' ', ',', ':']));
+                let mut who = if kind.is_empty() { format!("@{}", e.who) } else { format!("@{} · {kind}", e.who) };
+                if thread.len() > 1 {
+                    who.push_str(&format!(" · {} messages", thread.len()));
                 }
-                info += 1;
-            }
-            let category = if waiting { category } else { Category::of(e, self.review_for_me(e)) };
-            let body = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).map_or(e.text.as_str(), |(_, body)| body);
-            let first = text::unheaded(body).lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
-            // all of them are to the person: its name leading one says nothing
-            let first = first.strip_prefix(&me).map_or(first, |r| r.trim_start_matches([' ', ',', ':']));
-            // the subject: its task's title, else what the person wrote that
-            // it answers, else its own first line
-            let task = e.about.task.and_then(|t| self.titles.get(&t));
-            let mine = thread.first().map(|&r| &self.entries[r]).filter(|r| r.kind == Kind::Mine);
-            let subject = match (task, mine) {
-                (Some(t), _) => t.lines().next().unwrap_or_default(),
-                (None, Some(r)) => text::unheaded(&r.text).lines().find(|l| !l.trim().is_empty()).unwrap_or_default(),
-                (None, None) => first,
-            };
-            rows.push(Row {
-                id: self.row_id(root(i)),
-                i,
-                cause: cause.filter(|_| waiting),
-                category,
-                waiting,
                 // plain text: no markdown marks in a one-line glimpse
-                subject: crate::text::md::subject(subject),
-                who: format!("@{}", e.who),
-                count: thread.len(),
-                unread: thread.iter().any(|j| self.unread.contains(j)),
+                (i, who, first.replace(['*', '`'], ""), thread.iter().any(|j| self.unread.contains(j)))
             });
-        }
-        rows.sort_by_key(|r| (!r.waiting, r.category, std::cmp::Reverse(r.i)));
+        rows.extend(more);
         rows
-    }
-
-    /// The id of the conversation whose first post is entry `root`.
-    fn row_id(&self, root: usize) -> RowId {
-        match self.entries[root].post {
-            0 => RowId::Entry(root),
-            id => RowId::Post(id),
-        }
-    }
-
-    /// The id of the row whose newest post is entry `i`.
-    fn id_of(&self, i: usize) -> Option<RowId> {
-        self.inbox().iter().find(|r| r.i == i).map(|r| r.id)
-    }
-
-    /// What in a conversation waits on the person, its category and the
-    /// post that waits; None for a conversation that waits on nothing.
-    /// Only what is sure: a plan for their verdict, a task for their
-    /// review, a question or an ask not answered, a poll not voted on.
-    fn waits(&self, thread: &[usize], asks: &HashSet<i64>) -> (Category, Option<usize>) {
-        // the most urgent; of one category the newest, so a Done before
-        // it does not settle it
-        let mut found: Option<(Category, usize)> = None;
-        let mut keep = |c: Category, j: usize| {
-            if found.is_none_or(|(f, _)| c <= f) {
-                found = Some((c, j));
-            }
-        };
-        for (n, &j) in thread.iter().enumerate() {
-            let e = &self.entries[j];
-            let answered = || thread[n + 1..].iter().any(|&k| self.entries[k].kind == Kind::Mine);
-            if self.plan_waiting(j) {
-                keep(Category::Plan, j);
-            } else if self.review_for_me(e) {
-                keep(Category::Review, j);
-            } else if (e.text.starts_with("[ask] ") && asks.contains(&e.post))
-                || (e.kind == (Kind::Post { to_me: true }) && e.text.starts_with("[question] ") && !answered())
-            {
-                keep(Category::Question, j);
-            } else if e.text.starts_with("[poll] ")
-                && let Some(id) = opened(&e.text)
-                && self.hub.ballot(id, &self.opts.human, &mut Vec::new()).unwrap_or(false)
-            {
-                keep(Category::Poll, j);
-            }
-        }
-        match found {
-            Some((c, j)) => (c, Some(j)),
-            None => (Category::Note, None),
-        }
-    }
-
-    /// Whether the terminal is wide enough for the sidebar: the stream
-    /// keeps STREAM_MIN columns beside it. Tern has My messages as a popup:
-    /// a sheet cannot end a panel at its dock's top.
-    pub(in crate::tui) fn side_fits(&self) -> bool {
-        !self.tern && self.mailbox.width.get() >= SIDE_W + STREAM_MIN
-    }
-
-    /// Whether My messages shows as the sidebar: wide enough, not hidden.
-    pub(in crate::tui) fn inbox_side(&self) -> bool {
-        !self.mailbox.hidden && self.side_fits()
-    }
-
-    /// The person hides or shows the sidebar; the data directory keeps
-    /// the choice. A failed write is logged: it stays as picked this run.
-    pub(in crate::tui) fn hide_side(&mut self, hidden: bool) {
-        self.mailbox.hidden = hidden;
-        self.mailbox.keys &= !hidden;
-        let file = self.paths.data.join(HIDDEN_FILE);
-        let kept = if hidden {
-            std::fs::write(&file, "hidden\n")
-        } else {
-            std::fs::remove_file(&file).or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
-        };
-        if let Err(e) = kept {
-            crate::log!("collab: could not keep the sidebar's choice in {}: {e}", file.display());
-        }
-    }
-
-    /// The sidebar's tab and the place in it of its picked row: the one
-    /// picked while it is still in the tab, else the tab's first.
-    pub(in crate::tui) fn side_tab(&self) -> (Tab, Option<usize>) {
-        let tab = self.inbox_tab(self.inbox_waiting_tab());
-        let at = self.mailbox.pick.and_then(|id| tab.find(id)).or((!tab.is_empty()).then_some(0));
-        (tab, at)
-    }
-
-    /// Ctrl+P: with the sidebar shown, the keys go to it, and a second
-    /// Ctrl+P hides it; hidden in a wide window, it shows with the keys;
-    /// in a narrow one My messages opens or closes as a popup.
-    pub(in crate::tui) fn inbox_key(&mut self) {
-        if matches!(self.panel, Some((Panel::Inbox, _))) {
-            self.panel = None;
-        } else if self.inbox_side() {
-            if self.mailbox.keys {
-                self.hide_side(true);
-            } else {
-                self.mailbox.keys = true;
-            }
-        } else if self.side_fits() {
-            self.hide_side(false);
-            self.mailbox.keys = true;
-        } else {
-            self.panel = Some((Panel::Inbox, 0));
-        }
-    }
-
-    /// A key while the sidebar has the keys; false gives it back to the
-    /// composer, which takes it: what is typed is never lost.
-    pub(in crate::tui) fn side_key(&mut self, k: KeyEvent) -> bool {
-        if !self.mailbox.keys || !self.inbox_side() || self.panel.is_some() {
-            self.mailbox.keys = false;
-            return false;
-        }
-        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
-        let (rows, at) = self.side_tab();
-        let at = at.unwrap_or(0);
-        match k.code {
-            KeyCode::Up => self.mailbox.pick = rows.get(at.saturating_sub(1)).map(|r| r.id),
-            KeyCode::Down => self.mailbox.pick = rows.get((at + 1).min(rows.len().saturating_sub(1))).map(|r| r.id),
-            KeyCode::Tab => self.inbox_tab_to(!self.inbox_waiting_tab()),
-            KeyCode::Enter => {
-                if let Some(r) = rows.get(at) {
-                    self.inbox_act(r.i);
-                }
-            }
-            KeyCode::Char('e') if ctrl => {
-                if let Some(r) = rows.get(at) {
-                    self.inbox_done(r.i);
-                }
-            }
-            KeyCode::Esc => self.mailbox.keys = false,
-            _ => {
-                self.mailbox.keys = false;
-                return false;
-            }
-        }
-        true
-    }
-
-    /// The buttons under a picked row, each its label and what its click
-    /// sends: what the row waits on done at once, then Done; else Open.
-    /// They act on the post that waits, the one the row shows.
-    pub(in crate::tui) fn row_actions(&self, r: &Row) -> Vec<(&'static str, Msg)> {
-        let mut acts = Vec::new();
-        match r.category {
-            _ if !r.waiting => {}
-            Category::Plan if let Some(p) = r.cause.filter(|&p| self.plan_waiting(p)) => {
-                acts.push(("Approve", Msg::PlanApprove(p)));
-                acts.push(("Send back", Msg::PlanBack(p)));
-            }
-            Category::Review if let Some(id) = r.cause.map(|j| &self.entries[j]).filter(|e| self.review_for_me(e)).and_then(done_task) => {
-                acts.push(("Diff", Msg::Diff(id)));
-                acts.push(("Approve", Msg::Review(id, "ok".into())));
-                acts.push(("Send back", Msg::Review(id, "back".into())));
-            }
-            Category::Question if r.cause.is_some_and(|p| !self.entries[p].text.starts_with("[ask] ")) => acts.push(("Reply", Msg::InboxAct(r.i))),
-            Category::Poll => acts.push(("Vote", Msg::InboxAct(r.i))),
-            Category::Failed => acts.push(("Retry", Msg::Retry(r.i))),
-            _ => {}
-        }
-        if r.waiting {
-            acts.push(("Done", Msg::InboxDone(r.i)));
-        }
-        if !acts.iter().any(|(_, m)| matches!(m, Msg::InboxAct(_))) && r.category != Category::Failed {
-            acts.push(("Open", Msg::InboxAct(r.i)));
-        }
-        acts
-    }
-
-    /// The picked row opened in the sidebar: who wrote the post its
-    /// buttons act on and that post as written (else its newest post not
-    /// the person's), and its buttons. Built once per change: both search
-    /// its thread.
-    pub(in crate::tui) fn open_row(&self, r: &Row) -> OpenRow {
-        let key = (self.rows_key(), r.i);
-        if let Some((k, open)) = &*self.mailbox.open.borrow()
-            && *k == key
-        {
-            return open.clone();
-        }
-        // a failure: what to do, then the error
-        let body: Rc<str> = match self.unseen_failures().find(|f| f.1 == r.i) {
-            Some((_, _, why)) => format!("{why}\n\n{}", self.entries[r.i].detail.trim()).into(),
-            None => r
-                .cause
-                .or_else(|| self.thread(r.i).into_iter().rev().find(|&j| self.entries[j].kind != Kind::Mine))
-                .map(|j| {
-                    let e = &self.entries[j];
-                    let kind = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).map_or("", |(k, _)| k);
-                    let at = self.surface.clock(&e.at);
-                    let head = if kind.is_empty() { format!("**@{}** · {at}", e.who) } else { format!("**@{}** · {kind} · {at}", e.who) };
-                    format!("{head}\n\n{}", text::unheaded(&e.detail))
-                })
-                .unwrap_or_default()
-                .into(),
-        };
-        let open = (body, self.row_actions(r).into());
-        *self.mailbox.open.borrow_mut() = Some((key, open.clone()));
-        open
-    }
-
-    /// tern's tabs of My messages, each with how many rows it has.
-    pub(super) fn inbox_tabs(&self) -> Node<Msg> {
-        let rows = self.inbox();
-        let n = rows.waiting;
-        tabs("tabs", self.inbox_waiting_tab(), [n, rows.len() - n], Msg::InboxTab)
-    }
-
-    pub(in crate::tui) fn inbox_age(&self, r: &Row, now: i64) -> String {
-        self.entries[r.i].timestamp.map_or_else(String::new, |then| short_age(now.saturating_sub(then)))
-    }
-
-    /// What an empty tab says.
-    pub(super) fn inbox_empty_node<M>(waiting: bool) -> Node<M> {
-        let (title, help) = inbox_empty_text(waiting);
-        ui::empty(title).key("none").prop("icon", "inbox").text(help).into()
-    }
-
-    /// My messages as tern's popup list: the tabs, then a tab's rows; a
-    /// click opens one whole, as Enter on it.
-    pub(super) fn inbox_list(&self, row: u16) -> Vec<Node<Msg>> {
-        let waiting = self.inbox_waiting_tab();
-        let rows = self.inbox_tab(waiting);
-        if rows.is_empty() {
-            return vec![self.inbox_tabs(), Self::inbox_empty_node(waiting)];
-        }
-        let at = (row as usize).min(rows.len() - 1);
-        let picked = format!("layer.inbox.posts.{}", rows[at].i);
-        // the rows around the picked one, as many as a tall window shows:
-        // ↑↓ move them with the pick, so a frame's cost does not grow with
-        // the tab
-        let first = at.saturating_sub(POPUP_ROWS / 2).min(rows.len().saturating_sub(POPUP_ROWS));
-        let now = chrono::Utc::now().timestamp();
-        let items: Vec<Node<Msg>> = rows[first..rows.len().min(first + POPUP_ROWS)]
-            .iter()
-            .map(|r| inbox_item(r.category, r.unread, &r.subject, &r.tern_sender(), &self.inbox_age(r, now)).key(r.i).into())
-            .collect();
-        let list = ui::list().key("posts").selected(picked).children(items).on_select(|id| Msg::Read(id.rsplit('.').next().and_then(|n| n.parse().ok())));
-        vec![self.inbox_tabs(), list.into()]
-    }
-
-    /// A sidebar row clicked: it is picked and its newest post shows, so
-    /// it is read; one that waits still waits.
-    pub(in crate::tui) fn inbox_pick(&mut self, i: usize) {
-        if i >= self.entries.len() {
-            return;
-        }
-        self.mailbox.pick = self.id_of(i);
-        let thread = self.thread(i);
-        self.unread.retain(|u| !thread.contains(u));
-        self.inbox_changed();
-    }
-
-    /// The person picked a tab of My messages: its first row is picked.
-    pub(in crate::tui) fn inbox_tab_to(&mut self, waiting: bool) {
-        self.mailbox.tab = Some(waiting);
-        self.mailbox.pick = self.inbox_tab(waiting).first().map(|r| r.id);
-        if let Some((Panel::Inbox, row)) = &mut self.panel {
-            *row = 0;
-        }
-    }
-
-    /// Enter on a row of the sidebar, or its click: a waiting plan opens
-    /// in the Plan panel, where `a` approves it; a poll's ballot shows; an
-    /// ask's card is in sight already; the rest open their conversation,
-    /// to read whole and reply.
-    pub(in crate::tui) fn inbox_act(&mut self, i: usize) {
-        let row = self.inbox().iter().find(|r| r.i == i).cloned();
-        self.mailbox.pick = row.as_ref().map(|r| r.id);
-        let thread = self.thread(i);
-        // what the row waits on, as its buttons
-        let cause = row.as_ref().and_then(|r| r.cause);
-        let plan = cause.filter(|&p| self.plan_waiting(p));
-        let poll = cause.and_then(|j| opened(&self.entries[j].text).filter(|_| self.entries[j].text.starts_with("[poll] ")));
-        self.mailbox.keys = false;
-        match row.map(|r| (r.waiting, r.category)) {
-            Some((true, Category::Plan)) if let Some(p) = plan => {
-                self.unread.retain(|u| !thread.contains(u));
-                self.inbox_changed();
-                self.open_plan(p);
-            }
-            Some((true, Category::Poll)) if let Some(id) = poll => {
-                self.unread.retain(|u| !thread.contains(u));
-                self.inbox_changed();
-                // its card over the composer, as a click on its seg
-                self.bring(id);
-                self.poll_at = (id, 0);
-            }
-            Some((true, Category::Question)) if let Some(p) = cause.filter(|&p| self.entries[p].text.starts_with("[ask] ")) => {
-                if self.tern {
-                    self.show_question(self.entries[p].post);
-                }
-                self.unread.retain(|u| !thread.contains(u));
-                self.inbox_changed();
-            }
-            _ => {
-                self.panel = Some((Panel::Inbox, 0));
-                self.read(Some(i));
-            }
-        }
-    }
-
-    /// The person's Done on a row of My messages: it no longer waits on
-    /// them, and it is read.
-    pub(in crate::tui) fn inbox_done(&mut self, i: usize) {
-        if let Some(member) = self.entries.get(i).and_then(|e| e.agent)
-            && self.surface.unseen_failures.get(&member).is_some_and(|&(entry, _)| entry == i)
-        {
-            self.surface.unseen_failures.remove(&member);
-        }
-        self.mailbox.done.insert(i);
-        let thread = self.thread(i);
-        self.unread.retain(|u| !thread.contains(u));
-        self.inbox_changed();
     }
 
     /// The conversation of entry `i` as My messages shows it, oldest first:
@@ -784,39 +88,32 @@ impl App {
         self.thread(i)
             .into_iter()
             .map(|j| {
-                let (time, body) = self.conversation_entry(j);
-                (j, time, body)
+                let e = &self.entries[j];
+                let kind = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).map_or("", |(k, _)| k);
+                let at = self.surface.clock(&e.at);
+                let time = if kind.is_empty() { at } else { format!("{at} · {kind}") };
+                // the post as written, without its "[kind] "; the
+                // person's own is kept unmasked, to take back
+                let body = if e.kind == Kind::Mine { super::super::secrets::mask(&e.detail) } else { e.detail.clone() };
+                // a reply's head, `@bob re #12 ("…"): `, the person's or
+                // a member's, says what the conversation shows already
+                (j, time, text::unheaded(&body).to_owned())
             })
             .collect()
-    }
-
-    /// Post `j` of a conversation: its time and kind, and its body.
-    pub(in crate::tui) fn conversation_entry(&self, j: usize) -> (String, String) {
-        let e = &self.entries[j];
-        let kind = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).map_or("", |(k, _)| k);
-        let at = self.surface.clock(&e.at);
-        let time = if kind.is_empty() { at } else { format!("{at} · {kind}") };
-        // the post as written, without its "[kind] "; the
-        // person's own is kept unmasked, to take back
-        let body = if e.kind == Kind::Mine { super::super::secrets::mask(&e.detail) } else { e.detail.clone() };
-        // a reply's head, `@bob re #12 ("…"): `, the person's or
-        // a member's, says what the conversation shows already
-        (time, text::unheaded(&body).to_owned())
     }
 
     /// A row's click in My messages: its post whole in the sheet, and it
     /// counts as read; none goes back to the list.
     pub(in crate::tui) fn read(&mut self, i: Option<usize>) {
-        // a failure opened still waits: Done, Retry or its member's next
-        // turn settles it
         if let Some(i) = i {
-            if self.inbox_failure(i) {
-                self.mailbox.seen.insert(i);
+            if let Some(member) = self.entries.get(i).and_then(|e| e.agent)
+                && self.surface.unseen_failures.get(&member).is_some_and(|&(entry, _)| entry == i)
+            {
+                self.surface.unseen_failures.remove(&member);
             }
             // the whole conversation shows, so all of it is read
             let thread = self.thread(i);
             self.unread.retain(|u| !thread.contains(u));
-            self.inbox_changed();
         }
         // a draft in the composer waits aside while a post is answered
         match (self.reading, i) {
@@ -829,20 +126,13 @@ impl App {
         let row = match (self.reading, i) {
             (Some(r), None) => {
                 let thread = self.thread(r);
-                self.inbox_tab(self.inbox_waiting_tab()).iter().position(|row| thread.contains(&row.i)).unwrap_or(0) as u16
+                self.inbox().iter().position(|row| thread.contains(&row.0)).unwrap_or(0) as u16
             }
             _ => 0,
         };
         if let Some((Panel::Inbox, scroll)) = &mut self.panel {
             *scroll = row;
         }
-        // a waiting question opened is what the reply answers, whoever
-        // wrote in its conversation after it
-        self.mailbox.to = i.and_then(|i| {
-            let rows = self.inbox();
-            let r = rows.iter().find(|r| r.i == i && r.waiting && r.category == Category::Question)?;
-            r.cause.map(|c| self.entries[c].post)
-        });
         self.reading = i;
     }
 
@@ -893,7 +183,6 @@ impl App {
             self.filter = Filter::All;
         }
         self.unread.retain(|&u| u != i);
-        self.inbox_changed();
     }
 
     /// What /copy offers, newest first: the stream's last COPY_SHOWN

@@ -598,7 +598,7 @@ impl App {
             msg.text.clear();
             let _ = write!(msg.text, "@{}'s plan #{} waits for your approval", e.who, e.post);
             "blocked:kind=permission"
-        } else if let Some((i, _, why)) = self.unseen_failures().filter(|(_, entry, _)| !self.mailbox.seen.contains(entry)).max_by_key(|&(_, entry, _)| entry) {
+        } else if let Some((i, _, why)) = self.unseen_failures().max_by_key(|&(_, entry, _)| entry) {
             msg.text.clear();
             let _ = write!(msg.text, "@{}'s turn failed: {why}", self.agents[i].name);
             "error"

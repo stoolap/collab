@@ -316,36 +316,23 @@ impl App {
             // a path (tern's pasted screenshot) is a message, not a command
             _ if cmd.starts_with('/') && !cmd[1..].contains('/') => self.info(format!("unknown command {cmd}; /help lists them")),
             _ => {
-                let to = self.replying().map(|e| e.post);
-                // the next reply answers the conversation's newest again
-                self.mailbox.to = None;
-                if let Err(e) = self.say(text, to) {
+                let body = match text.strip_prefix('!') {
+                    Some(urgent) => {
+                        let mut named = Vec::new();
+                        for_each_mention(urgent, |n| named.push(n.to_owned()));
+                        self.interrupt(&named);
+                        urgent
+                    }
+                    None => text,
+                };
+                // An explicit plan verdict already names its target. Other
+                // replies in My messages quote the post they answer.
+                let reply = self.approve_written_plan(body).or_else(|| self.replying().map(|e| hub::reply(&e.who, e.post, &e.detail, &human, body)));
+                if let Err(e) = self.hub.post(&human, "say", reply.as_deref().unwrap_or(body)) {
                     self.error(format!("database error: {e}"));
                 }
             }
         }
-    }
-
-    /// Posts what the person wrote, as a reply to post `to` when given (a
-    /// reply in My messages, the popup's or the Tern block's): urgent with
-    /// a leading `!`, else waiting for the member's turn to end. The caller
-    /// shows a failure where the person wrote.
-    pub(super) fn say(&mut self, text: &str, to: Option<i64>) -> stoolap::Result<()> {
-        let human = self.opts.human.clone();
-        let body = match text.strip_prefix('!') {
-            Some(urgent) => {
-                let mut named = Vec::new();
-                for_each_mention(urgent, |n| named.push(n.to_owned()));
-                self.interrupt(&named);
-                urgent
-            }
-            None => text,
-        };
-        // An explicit plan verdict already names its target. Other
-        // replies in My messages quote the post they answer.
-        let quoted = to.and_then(|n| self.entries.iter().rfind(|e| e.post == n)).map(|e| hub::reply(&e.who, e.post, &e.detail, &human, body));
-        let reply = self.approve_written_plan(body).or(quoted);
-        self.hub.post(&human, "say", reply.as_deref().unwrap_or(body)).map(drop)
     }
 
     /// No other member runs to review a plan.
@@ -617,7 +604,6 @@ impl App {
     }
 
     pub(super) fn stop_named(&mut self, named: &[String]) {
-        self.surface.inbox_stop.fetch_add(1, Ordering::Release);
         self.hub.stop_question_calls(named);
         if named.iter().any(|n| n == "all" || Some(n.as_str()) == self.branch_pick.strip_prefix("m:")) {
             self.stop_branch_preview(true);

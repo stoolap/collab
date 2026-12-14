@@ -120,15 +120,6 @@ impl App {
         ])
         .areas(f.area());
         f.render_widget(Paragraph::new(self.status_line(status)), status);
-        // My messages' sidebar takes its columns from the stream alone
-        self.mailbox.width.set(u32::from(f.area().width));
-        let stream = if self.inbox_side() {
-            let [stream, side] = Layout::horizontal([Constraint::Min(1), Constraint::Length(tsp::SIDE_W as u16)]).areas(stream);
-            self.draw_inbox_side(f, side);
-            stream
-        } else {
-            stream
-        };
         self.draw_stream(f, stream);
         // a peek asked for, under the status line's
         self.draw_peek(f, stream);
@@ -272,9 +263,6 @@ impl App {
             let mut lines = Vec::new();
             let mut spend_hits = Vec::new();
             let mut context_hits = Vec::new();
-            // lines counted in the box but not made, above and below the
-            // ones made: My messages' rows out of sight
-            let mut unmade = (0u16, 0u16);
             let title = match open {
                 Panel::Tasks => {
                     // tern's checklist: a task with parts a phase, its done
@@ -353,27 +341,30 @@ impl App {
                 }
                 // the posts to the person as a mail list: a row a
                 // conversation, newest first, the picked one marked
-                // the tabs, then a tab's rows, two lines each
                 Panel::Inbox => {
-                    let waiting = self.inbox_waiting_tab();
-                    lines.push(self.inbox_tabs_line());
-                    let rows = self.inbox_tab(waiting);
-                    // only the rows in sight are drawn: the lines above
-                    // and below them are counted, not made
-                    let all = 1 + 2 * rows.len() as u16;
-                    let top = (scroll * 2 + 3).saturating_sub(room.height.min(all).saturating_sub(2));
-                    let first = (top.saturating_sub(1) / 2) as usize;
-                    let end = rows.len().min(first + room.height as usize / 2 + 2);
-                    let w = area.width.saturating_sub(2) as usize;
-                    let now = chrono::Utc::now().timestamp();
-                    for (n, r) in rows[first.min(end)..end].iter().enumerate() {
-                        lines.extend(self.inbox_lines(r, w, first + n == scroll as usize, now));
+                    let rows = self.inbox();
+                    let dim = Style::default().fg(Color::DarkGray);
+                    for (n, (i, who, first, unread)) in rows.into_iter().enumerate() {
+                        let mut head = vec![Span::styled(if n == scroll as usize { "› " } else { "  " }, Style::default().fg(Color::Cyan))];
+                        // unread with a dot, in bold and "new", as a mail
+                        // list's; read ones quiet
+                        if unread {
+                            head.push(Span::styled("● ", Style::default().fg(Color::Cyan)));
+                            head.push(Span::styled(who, Style::default().add_modifier(Modifier::BOLD)));
+                            head.push(Span::styled("  new", Style::default().fg(Color::Yellow)));
+                            head.push(Span::styled(format!(" · {}", self.entries[i].at), dim));
+                        } else {
+                            head.push(Span::styled(who, Style::default().fg(Color::Gray)));
+                            head.push(Span::styled(format!("  {}", self.entries[i].at), dim));
+                        }
+                        lines.push(Line::from(head));
+                        lines.push(Line::styled(format!("    {}", cut(&first, area.width.saturating_sub(8) as usize)), dim));
                     }
-                    unmade = (2 * first as u16, 2 * (rows.len() - end) as u16);
-                    if rows.is_empty() {
-                        lines.extend(inbox_empty(waiting, w));
+                    if lines.is_empty() {
+                        lines.push(Line::raw("Nothing for you yet"));
+                        lines.push(Line::styled("Posts that mention you show here.", dim));
                     }
-                    " My messages · ↑↓ pick · Enter opens · Tab tab · Ctrl+E done · Esc closes "
+                    " My messages · ↑↓ pick · Enter opens · Esc closes "
                 }
                 Panel::Keys => {
                     lines = self.keys_lines(area.width.saturating_sub(2) as usize);
@@ -614,32 +605,24 @@ impl App {
             let p = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(hint(title, area.width)));
             // as high as the lines need, wrapped as drawn (borders in), up
             // to the screen; it scrolls as far as its last line
-            let need = (p.line_count(area.width) + unmade.0 as usize + unmade.1 as usize).min(u16::MAX as usize) as u16;
+            let need = p.line_count(area.width).min(u16::MAX as usize) as u16;
             area.height = area.height.min(need);
             let end = need.saturating_sub(area.height);
             self.panel_end.set(end);
             let top = match (open, self.reading) {
                 // a conversation from its newest, `scroll` lines up
                 (Panel::Inbox, Some(_)) => end.saturating_sub(scroll),
-                // the list keeps its picked row in sight: the tabs' line,
-                // then two lines a row
-                (Panel::Inbox, None) => (scroll * 2 + 3).saturating_sub(area.height.saturating_sub(2)),
+                // the list keeps its picked row in sight: two lines a row
+                (Panel::Inbox, None) => (scroll * 2 + 2).saturating_sub(area.height.saturating_sub(2)),
                 (Panel::Spend, _) => scroll.min(end),
                 _ => scroll,
             };
             f.render_widget(Clear, area);
-            f.render_widget(p.scroll((top.saturating_sub(unmade.0), 0)), area);
+            f.render_widget(p.scroll((top, 0)), area);
             // a click on a conversation's two rows opens it, as Enter
             if open == Panel::Inbox && self.reading.is_none() {
-                let mut inner = area.inner(ratatui::layout::Margin { horizontal: 1, vertical: 1 });
-                if top == 0 {
-                    self.hit_inbox_tabs(Rect { height: 1.min(inner.height), ..inner });
-                }
-                inner.y += 1.min(inner.height);
-                inner.height = inner.height.saturating_sub(1);
-                let tab = self.inbox_tab(self.inbox_waiting_tab());
-                let above = (top as usize / 2).min(tab.len());
-                self.hit_rows(inner, top as usize - 2 * above, 2, tab[above..].iter().map(|r| Some(tsp::Msg::Read(Some(r.i)))));
+                let rows = self.inbox().into_iter().map(|(i, ..)| Some(tsp::Msg::Read(Some(i))));
+                self.hit_rows(area.inner(ratatui::layout::Margin { horizontal: 1, vertical: 1 }), top as usize, 2, rows);
             }
             if open == Panel::Spend {
                 let inner = area.inner(ratatui::layout::Margin { horizontal: 1, vertical: 1 });
@@ -1101,13 +1084,12 @@ impl App {
         let fresh = self.first_screen();
         let mut left: Vec<Seg> = Vec::new();
         // first on the bar, in color so its ✉ shows
-        // what waits on the person first, else what is unread
-        let label = self.inbox_seg();
-        if !fresh || label != "messages" {
-            let inbox = if label == "messages" {
+        let n = self.unread.len();
+        if !fresh || n > 0 {
+            let inbox = if n == 0 {
                 Span::styled("✉ messages", Style::default().fg(Color::Cyan))
             } else {
-                Span::styled(format!("✉ {label}"), Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))
+                Span::styled(format!("✉ messages · {n} new"), Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))
             };
             left.push((inbox, Some(tsp::Msg::Inbox)));
         }

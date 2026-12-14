@@ -71,8 +71,6 @@ mod render;
 mod secrets;
 mod session;
 mod setup;
-mod sidebar;
-use sidebar::inbox_empty;
 mod signin;
 mod spend;
 mod startup;
@@ -81,7 +79,6 @@ mod term;
 mod testrun;
 mod trust;
 mod tsp;
-pub use tsp::open_inbox_child;
 
 pub(crate) use crate::platform::paths::{NAME_FILE, TITLE_FILE};
 pub(crate) use crate::text::base64;
@@ -296,8 +293,6 @@ enum AttemptLine {
 
 struct Entry {
     at: String,
-    /// UTC seconds, absent from older stream files that only kept a clock face.
-    timestamp: Option<i64>,
     who: String,
     /// The member whose conversation this is from, if any.
     agent: Option<usize>,
@@ -406,9 +401,6 @@ struct Kept {
     /// Unread in My messages: a restart keeps it so.
     #[serde(default)]
     unread: bool,
-    /// Marked Done in My messages: it no longer waits on the person.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    done: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -780,8 +772,6 @@ struct App {
     /// Posts that mention the user and that the user has not looked at yet,
     /// oldest first: Ctrl+G goes to the first.
     unread: Vec<usize>,
-    /// My messages' tab, its Done marks and its rows built.
-    mailbox: tsp::Mailbox,
     /// The tool calls the person opened in tern: past the last few, a call
     /// carries its output only once opened.
     opened: Vec<usize>,
@@ -1220,27 +1210,15 @@ pub fn screen(scene: &str, width: u16, height: u16, color: bool) -> io::Result<S
 pub fn try_screen(scene: &str) -> io::Result<()> {
     let mut app = staged(scene)?;
     let (tx, rx) = mpsc::channel::<Ev>();
-    // My messages' scenes answer and open beside collab: a reply shows,
-    // and the block has a socket to reach
-    let inbox = scene.starts_with("inbox");
-    if scene == "question" || inbox {
+    if scene == "question" {
         let (posts, posted) = mpsc::channel();
         app.hub.set_listener(posts);
         startup::forward(posted, tx.clone(), Ev::Post);
     }
-    // a post comes into the long conversation while it is read
-    if let Some(root) = app.entries.iter().find(|e| scene == "inbox-thread" && e.text.contains("which EOF cases")).map(|e| e.post) {
-        let hub = app.hub.clone();
-        thread::spawn(move || {
-            thread::sleep(Duration::from_secs(25));
-            let _ = hub.post("alice", "answer", &format!("@robin re #{root}: case 13: a file that ends in a raw string"));
-        });
-    }
     // in tern, its surface: the same scene as tern shows a group
     if let Some(session) = tsp::connect() {
         let _keep = tx;
-        let mut server = if inbox { Some(crate::runtime::server::start(&app.paths)?.1) } else { None };
-        return app.run_tsp(session, rx, &mut server, &mut false, None);
+        return app.run_tsp(session, rx, &mut None, &mut false, None);
     }
     let mut term = ratatui::init();
     let _ = crossterm::execute!(io::stdout(), crossterm::event::EnableBracketedPaste, crossterm::event::EnableMouseCapture);

@@ -167,7 +167,6 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool, res
         rules_said: Ok(Vec::new()),
         clear_reads: None,
         unread: Vec::new(),
-        mailbox: tsp::Mailbox::default(),
         opened: Vec::new(),
         tern: false,
         asked: None,
@@ -190,8 +189,6 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool, res
     if !rules.exists() {
         let _ = std::fs::write(&rules, crate::rules::DEFAULT);
     }
-    // whether the person hid My messages' sidebar
-    app.mailbox = tsp::Mailbox::load(&app.paths.data);
     // what was being written when collab restarted
     let draft = app.paths.data.join(DRAFT_FILE);
     if let Ok(text) = std::fs::read_to_string(&draft) {
@@ -260,7 +257,6 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool, res
     let result = if let Some(session) = tsp {
         app.run_tsp(session, rx, &mut server, &mut forced, resume)
     } else {
-        let _ = std::fs::remove_file(app.paths.data.join(tsp::INBOX_REOPEN));
         let mut term = ratatui::init();
         // a paste arrives whole, not as keys that would send each line; a
         // click reaches the buttons, as tern's do (Shift+drag still

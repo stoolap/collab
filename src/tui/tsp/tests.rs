@@ -111,13 +111,12 @@ fn a_tern_question_shares_answers_across_pages_and_sends_once() {
 fn tern_choice_events_pick_and_clear_radio_and_checkbox_rows() {
     let mut app = super::super::preview::staged("question").unwrap();
     app.tern = true;
-    let id = app.questions[0].id;
-    let change = |page: usize, value: Value| serde_json::json!({"ev": "change", "sf": "s1", "id": format!("dock.question.body.options-{id}-{page}"), "item": "answer", "value": value});
+    let change = |page: usize, value: Value| serde_json::json!({"ev": "change", "sf": "s1", "id": format!("dock.question.body.options{page}"), "item": "answer", "value": value});
     let click = |id: &str| serde_json::json!({"ev": "action", "sf": "s1", "id": id, "act": "click"});
     let picks = [
         (change(0, serde_json::json!("0")), Some(r#""0""#)),
-        (click(&format!("dock.question.body.custom-actions-{id}.clear")), None),
-        (click(&format!("dock.question.foot-{id}.next")), None),
+        (click("dock.question.body.custom-actions.clear"), None),
+        (click("dock.question.foot.next"), None),
         (change(1, serde_json::json!(["0"])), Some(r#"["0"]"#)),
         (change(1, serde_json::json!(["0", "1"])), Some(r#"["0","1"]"#)),
         (change(1, serde_json::json!(["1"])), Some(r#"["1"]"#)),
@@ -2672,8 +2671,7 @@ fn a_message_for_the_person_stands_out() {
     let bar = app.composer_bar(true).to_json();
     let seg = &bar["c"][0]["c"][0];
     assert_eq!((&bar["c"][0]["p"]["key"], &seg["p"]["key"]), (&serde_json::json!("extras"), &serde_json::json!("unread")), "{bar}");
-    // a question waits on the person: the seg counts it
-    assert_eq!(seg["p"]["spans"], serde_json::json!([{ "t": format!("{ENVELOPE}1 waiting"), "s": "warning" }]));
+    assert_eq!(seg["p"]["spans"], serde_json::json!([{ "t": format!("{ENVELOPE}messages · 1 new"), "s": "warning" }]));
     // its key is in its hover tip, not on the bar
     assert_eq!(seg["p"]["title"], "My Messages  Ctrl+P");
     // a click on it opens the person's inbox: the posts to it, newest first
@@ -2696,11 +2694,9 @@ fn a_message_for_the_person_stands_out() {
     assert!(matches!(app.panel, Some((Panel::Inbox, _))));
     // an × at its head closes it
     assert!(sheet.to_string().contains(r#""icon":"x""#), "{sheet}");
-    // the tabs, then a mail list: the subject in bold with a dot while
-    // unread, then who wrote it and its category on the second line
-    assert_eq!(sheet["c"][0]["c"][0]["p"]["key"], "waiting");
-    assert_eq!(sheet["c"][0]["c"][0]["p"]["on"], true);
-    let posts = sheet["c"][1]["c"].as_array().unwrap();
+    // a mail list: who and the kind, the first line, "new" while unread,
+    // and a dot before its who in bold
+    let posts = sheet["c"][0]["c"].as_array().unwrap();
     let rows: Vec<(&str, &str, bool, &str, &str)> = posts
         .iter()
         .map(|p| {
@@ -2714,7 +2710,7 @@ fn a_message_for_the_person_stands_out() {
             )
         })
         .collect();
-    assert_eq!(rows, [("● ", "and this?", true, "@bob", "question"), ("● ", "which way?", true, "@bob", "question")]);
+    assert_eq!(rows, [("● ", "@bob · question", true, "and this?", "new"), ("● ", "@bob · question", true, "which way?", "new")]);
     let newest = app.entries.len() - 1;
     // sending a message in tern reads none of them: My messages does;
     // closed, as Enter on its list opens a row
@@ -2753,16 +2749,11 @@ fn a_message_for_the_person_stands_out() {
     app.ghosts.clear();
     // Back is the list again; Show in stream shows it there, the inbox closed
     app.read(None);
-    // read, its subject is plain: no dot, not bold
-    assert!(app.view().regions()[2].unwrap().to_json().to_string().contains(r#""label":[{"t":"and this?"}]"#));
+    assert!(app.view().regions()[2].unwrap().to_json().to_string().contains(r#""label":[{"t":"@bob · question","s":"muted"}]"#));
     app.goto(newest);
     assert!(app.panel.is_none());
-    // with nothing unread nor waiting the seg stays, quiet: the inbox is
-    // always a click away
+    // with nothing unread the seg stays, quiet: the inbox is always a click away
     app.next_mention();
-    for r in app.inbox().iter().map(|r| r.i).collect::<Vec<_>>() {
-        app.on_msg(Msg::InboxDone(r));
-    }
     assert_eq!(app.sel, Some(0));
     let view = app.view();
     assert!(!view.regions()[0].unwrap().to_json().to_string().contains("for you"));
@@ -2807,7 +2798,7 @@ fn a_message_for_the_person_stands_out() {
     app.read(None);
     assert_eq!(app.input.text(), "half a draft");
     let s = app.view().regions()[2].unwrap().to_json().to_string();
-    assert!(s.contains("@bob · 3 messages") && s.contains(r#""t":"question""#) && s.contains("carol agrees") && !s.contains("and this?"), "{s}");
+    assert!(s.contains("@bob · question · 3 messages") && s.contains("carol agrees") && !s.contains("and this?"), "{s}");
     // "re #N" and re://N name what a post answers, as a word of its own
     assert_eq!([text::answers("ok, re #12 and re #3"), text::answers("x (re://7)"), text::answers("more #5")], [Some(12), Some(7), None]);
     // a reply's head, of one name, goes in a conversation; the quote's
@@ -2844,7 +2835,7 @@ fn tern_inbox_keeps_the_caret_on_its_reply() {
     };
     app.posted(post(1, "@robin which way?"));
     app.on_msg(Msg::Inbox);
-    let i = app.inbox()[0].i;
+    let i = app.inbox()[0].0;
     assert_eq!(app.tern_key(KeyEvent::from(KeyCode::Enter)).caret, Some(REPLY));
     assert_eq!(app.tern_key(KeyEvent::from(KeyCode::Esc)).caret, Some(EDITOR));
     assert_eq!(app.on_msg(Msg::Read(Some(i))).caret, Some(REPLY));
@@ -2856,9 +2847,8 @@ fn tern_inbox_keeps_the_caret_on_its_reply() {
     let before = Doc::from_view(app.view()).unwrap();
     app.posted(post(2, "@robin re #1: any news?"));
     let after = Doc::from_view(app.view()).unwrap();
-    // A new post changes the thread, not the focused editor's identity,
-    // nor what the reply being written answers.
-    assert_eq!(app.replying().unwrap().post, 1);
+    // A new post changes the thread, not the focused editor's identity.
+    assert_eq!(app.replying().unwrap().post, 2);
     assert!(
         !before
             .ops(&after, "s")
@@ -2886,9 +2876,8 @@ fn my_messages_in_tern_opens_on_its_first_row_and_keys_walk_the_list() {
             about: Default::default(),
         });
     }
-    // the window's children: the tabs, then the list
-    let picked = |app: &App| app.view().regions()[2].unwrap().child_nodes()[0].to_json()["c"][1]["p"]["selected"].clone();
-    let row = |app: &App, n: usize| serde_json::json!(format!("layer.inbox.posts.{}", app.inbox()[n].i));
+    let picked = |app: &App| app.view().regions()[2].unwrap().child_nodes()[0].to_json()["c"][0]["p"]["selected"].clone();
+    let row = |app: &App, n: usize| serde_json::json!(format!("layer.inbox.posts.{}", app.inbox()[n].0));
     let key = |app: &mut App, code: KeyCode| app.tern_key(KeyEvent::from(code));
     app.tern_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
     assert_eq!(picked(&app), row(&app, 0));
@@ -2903,7 +2892,7 @@ fn my_messages_in_tern_opens_on_its_first_row_and_keys_walk_the_list() {
     // a draft is neither sent nor lost by Enter on the list
     app.input.set("draft".into());
     key(&mut app, KeyCode::Enter);
-    let opened = app.inbox()[1].i;
+    let opened = app.inbox()[1].0;
     assert_eq!((app.reading, app.input.text()), (Some(opened), ""));
     key(&mut app, KeyCode::Esc);
     assert!(app.reading.is_none() && app.panel == Some((Panel::Inbox, 1)));
@@ -3098,14 +3087,11 @@ fn an_unseen_failure_and_pending_permission_survive_stream_trims() {
     assert!(out.starts_with("\x1b]7501;state=error:"), "{out:?}");
 
     app.panel = Some((Panel::Inbox, 0));
-    let failure = app.inbox()[0].i;
+    let failure = app.inbox()[0].0;
     app.read(Some(failure));
     assert_eq!(app.reading, Some(failure));
     let card = app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
     assert!(card.contains("fixture turn error") && card.contains("\"Retry\""), "{card}");
-    // opened, it still waits: Done settles it
-    assert!(app.inbox()[0].waiting);
-    app.on_msg(Msg::InboxDone(failure));
     assert!(app.inbox().is_empty());
     app.program_status(&mut out, &mut msg);
     assert!(!out.starts_with("\x1b]7501;state=error:"), "{out:?}");
@@ -4045,7 +4031,7 @@ fn a_task_only_the_person_can_review_waits_in_my_messages_with_its_buttons() {
     let ix = app.entries.len() - 1;
     app.reviews = in_review(&app.hub, &app.paths.root);
     // in My messages at once, but unread only once its check passed
-    assert!(app.inbox().iter().any(|r| r.i == ix) && !app.unread.contains(&ix));
+    assert!(app.inbox().iter().any(|r| r.0 == ix) && !app.unread.contains(&ix));
     app.posted(notice(10, "check", &format!("✓ task 1's check passed: @{human} reviews it"), "check.pass"));
     assert!(app.unread.contains(&ix));
     // read there, it has the stream card's Diff, Approve and Send back
@@ -4056,7 +4042,7 @@ fn a_task_only_the_person_can_review_waits_in_my_messages_with_its_buttons() {
     // answered, it leaves My messages
     app.submit("/review 1 ok good");
     app.reviews = in_review(&app.hub, &app.paths.root);
-    assert!(!app.inbox().iter().any(|r| r.i == ix && r.waiting));
+    assert!(!app.inbox().iter().any(|r| r.0 == ix));
 }
 
 #[test]
@@ -5050,8 +5036,8 @@ fn plan_verdicts_read_only_the_answered_plan_and_its_review_notice() {
         }
         assert_eq!(app.hub.write(|s| s.plan(id)).unwrap().unwrap().1, step, "{path}");
         assert_eq!(app.unread, [other], "{path}");
-        assert!(app.inbox().iter().any(|r| r.i == other && r.unread), "{path}");
-        assert!(!app.inbox().iter().any(|r| r.i == review && r.unread), "{path}");
+        assert!(app.inbox().iter().any(|r| r.0 == other && r.3), "{path}");
+        assert!(!app.inbox().iter().any(|r| r.0 == review && r.3), "{path}");
 
         // Reopen the saved stream. Also exercise an older stream that kept the stale plan bit.
         if path == "written" {
@@ -5068,7 +5054,7 @@ fn plan_verdicts_read_only_the_answered_plan_and_its_review_notice() {
 }
 
 fn plan_inbox_view(app: &mut App, id: i64) -> String {
-    let i = app.inbox().iter().find(|r| app.entries[r.i].post == id).expect("plan in My messages").i;
+    let i = app.inbox().into_iter().find(|r| app.entries[r.0].post == id).expect("plan in My messages").0;
     app.panel = Some((Panel::Inbox, 0));
     app.read(Some(i));
     app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string()
@@ -7111,7 +7097,7 @@ fn the_stream_is_drawn_as_messages_and_tool_cards() {
 
 /// A terminal that says hello as tern does, with plenty of credits, and
 /// counts what is written.
-pub(super) struct Fake(pub(super) std::rc::Rc<std::cell::Cell<usize>>, pub(super) Vec<Vec<u8>>);
+struct Fake(std::rc::Rc<std::cell::Cell<usize>>, Vec<Vec<u8>>);
 
 impl tern_sdk::term::Terminal for Fake {
     fn write(&mut self, bytes: &[u8]) -> io::Result<()> {

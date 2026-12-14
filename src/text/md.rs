@@ -136,25 +136,6 @@ fn starts_with_other_block(t: &str) -> bool {
     t.starts_with("- ") || t.starts_with("* ") || t.starts_with('>') || t.starts_with("```") || (digits > 0 && t[digits..].starts_with(". "))
 }
 
-/// A one-line subject without block marks or inline styling.
-pub(crate) fn subject(line: &str) -> String {
-    let mut text = line.trim();
-    while let Some(rest) = heading_level(text)
-        .map(|n| &text[n + 1..])
-        .or_else(|| text.strip_prefix('>'))
-        .or_else(|| text.strip_prefix("- "))
-        .or_else(|| text.strip_prefix("* "))
-        .or_else(|| text.strip_prefix("+ "))
-        .or_else(|| {
-            let digits = text.bytes().take_while(u8::is_ascii_digit).count();
-            (digits > 0).then(|| &text[digits..]).and_then(|rest| rest.strip_prefix(". ").or_else(|| rest.strip_prefix(") ")))
-        })
-    {
-        text = rest.trim_start();
-    }
-    if text.contains(['`', '[', '*', '_', '~']) { inline(text, Style::default()).into_iter().map(|(content, _)| content).collect() } else { text.to_owned() }
-}
-
 /// The text of a rendered line, for tests and widths.
 pub fn plain(line: &MdLine) -> String {
     line.iter().map(|s| s.content.as_ref()).collect()

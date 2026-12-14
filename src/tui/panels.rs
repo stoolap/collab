@@ -78,7 +78,6 @@ impl App {
                 if voted {
                     self.layout.poll_why = None;
                     self.put_off.clear();
-                    self.inbox_changed();
                 }
                 self.info(out);
             }
