@@ -59,8 +59,9 @@ const PROBE_LIMIT: Duration = Duration::from_secs(15);
 /// A saved key this long or longer is found wherever an endpoint echoes
 /// it. A shorter one ("x", "ollama", a placeholder of a local server)
 /// occurs inside ordinary words: it is found only where no letter or digit
-/// touches it. Found, it is masked in a message, and a URL or a model list
-/// that holds it is refused.
+/// touches it. Found, it is masked in a message, and a model's name that
+/// holds it gives way to the model's id. A URL or a model id that holds a
+/// key this long is refused; a shorter one there is a placeholder.
 const MASK_MIN: usize = 8;
 
 /// Whether `name` can name an endpoint: it is a file name and a model
@@ -460,6 +461,12 @@ fn failed(name: &str, err: http::Error, stop: &AtomicBool) -> String {
 /// `message`, else the body), its keys masked, without control characters
 /// and at most `MESSAGE_MAX` characters.
 pub fn error_text(name: &str, status: u16, body: &str, secret: &str) -> String {
+    let said = said(body, secret);
+    if said.is_empty() { format!("{name}: HTTP {status}") } else { format!("{name}: HTTP {status}: {said}") }
+}
+
+/// An endpoint's own message in `body`, as [`error_text`] shows it.
+pub fn said(body: &str, secret: &str) -> String {
     let said = serde_json::from_str::<Value>(body)
         .ok()
         .and_then(|v| {
@@ -467,8 +474,7 @@ pub fn error_text(name: &str, status: u16, body: &str, secret: &str) -> String {
             error.and_then(|e| e.get("message")).or(error).or_else(|| v.get("message")).and_then(Value::as_str).map(str::to_owned)
         })
         .unwrap_or_else(|| body.to_owned());
-    let said = clean(&mask(&said, secret), MESSAGE_MAX);
-    if said.is_empty() { format!("{name}: HTTP {status}") } else { format!("{name}: HTTP {status}: {said}") }
+    clean(&mask(&said, secret), MESSAGE_MAX)
 }
 
 /// `text` with the saved key, a `Bearer` token and an `sk-`/`sk_` key masked.
