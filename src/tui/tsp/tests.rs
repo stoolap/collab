@@ -206,6 +206,10 @@ fn a_tern_question_shares_answers_across_pages_and_sends_once() {
     }
     assert!(!view.contains("Allow once"));
     app.on_msg(Msg::Question(id, 0, Action::Toggle(0)));
+    let rendered = app.view();
+    let question = rendered.regions()[1].unwrap().child_nodes().iter().find(|node| node.props()["key"] == "question").unwrap();
+    let foot = question.child_nodes().iter().find(|node| node.props()["key"] == "foot").unwrap();
+    assert_eq!(foot.child_nodes().iter().map(|node| node.props()["text"].as_str().unwrap()).collect::<Vec<_>>(), ["Other", "Clear choice", "Dismiss"]);
     app.on_msg(Msg::Question(id, 0, Action::Go(1)));
     view = dock(&app);
     assert!(view.contains(r#""step":1"#) && view.contains("Checks") && view.contains("Which checks should run before publishing?"));
@@ -282,7 +286,7 @@ fn tern_choice_events_pick_and_clear_radio_and_checkbox_rows() {
 
     let picks = [
         (change(0, serde_json::json!("0")), 0, r#"{"0":"0"}"#),
-        (click("dock.question.body.custom-actions.clear"), 0, "{}"),
+        (click("dock.question.foot.clear"), 0, "{}"),
         (change(0, serde_json::json!("1")), 0, r#"{"0":"1"}"#),
         (action(0, "next"), 1, r#"{"0":"1"}"#),
         (action(1, "back"), 0, r#"{"0":"1"}"#),

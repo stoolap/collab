@@ -111,19 +111,19 @@ impl App {
             .enumerate()
             .filter_map(|(at, a)| tern_answer(a, pending.questions[at].multi).map(|picks| (at.to_string(), picks)));
         rows = rows.answers(answers.collect::<std::collections::BTreeMap<_, _>>());
-        let mut tools = buttons_row("custom-actions").child(ui::button("Other").key("edit").on_click(msg(Action::EditOther)));
-        // Tern does not emit a change when the selected radio is clicked again.
-        if let Some(&n) = answer.filter(|_| !multi).and_then(|a| a.selected.first()) {
-            tools = tools.child(ui::button("Clear choice").key("clear").variant(ui::ButtonVariant::Quiet).on_click(msg(Action::Toggle(n))));
-        }
-        body = body.child(rows).child(tools);
+        body = body.child(rows);
         if let Some(answer) = answer.filter(|a| !a.other.is_empty()) {
             body = body.child(ui::text(answer.other.as_str()).key("custom"));
         }
         if let Some(error) = draft.and_then(|d| d.error.as_deref()) {
             body = body.child(ui::text(error).key("error").role("collab.question.error"));
         }
-        let foot = buttons_row("foot").child(ui::button("Dismiss").key("dismiss").on_click(msg(Action::Close)));
+        let mut foot = buttons_row("foot").child(ui::button("Other").key("edit").on_click(msg(Action::EditOther)));
+        // Tern does not emit a change when the selected radio is clicked again.
+        if let Some(&n) = answer.filter(|_| !multi).and_then(|a| a.selected.first()) {
+            foot = foot.child(ui::button("Clear choice").key("clear").variant(ui::ButtonVariant::Quiet).on_click(msg(Action::Toggle(n))));
+        }
+        let foot = foot.child(ui::button("Dismiss").key("dismiss").on_click(msg(Action::Close)));
         Some(card.child(body).child(foot).into())
     }
 }
