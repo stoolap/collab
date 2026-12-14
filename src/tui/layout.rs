@@ -364,12 +364,14 @@ impl App {
                     let top = (scroll * 2 + 3).saturating_sub(room.height.min(all).saturating_sub(2));
                     let first = (top.saturating_sub(1) / 2) as usize;
                     let end = rows.len().min(first + room.height as usize / 2 + 2);
+                    let w = area.width.saturating_sub(2) as usize;
+                    let now = chrono::Utc::now().timestamp();
                     for (n, r) in rows[first.min(end)..end].iter().enumerate() {
-                        lines.extend(self.inbox_lines(r, area.width.saturating_sub(2) as usize, first + n == scroll as usize));
+                        lines.extend(self.inbox_lines(r, w, first + n == scroll as usize, now));
                     }
                     unmade = (2 * first as u16, 2 * (rows.len() - end) as u16);
                     if rows.is_empty() {
-                        lines.extend(inbox_empty(waiting));
+                        lines.extend(inbox_empty(waiting, w));
                     }
                     " My messages · ↑↓ pick · Enter opens · Tab tab · Ctrl+E done · Esc closes "
                 }

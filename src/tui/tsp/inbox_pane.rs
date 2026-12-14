@@ -373,6 +373,11 @@ impl Pane {
         Some(open.routes.route(app, Click { epoch: open.routes.epoch, action }).map(|m| app.on_msg(m)).unwrap_or_default())
     }
 
+    pub(super) fn age_wait(&self) -> Option<Duration> {
+        let at = chrono::DateTime::from_timestamp(self.open.as_ref()?.routes.next_age?, 0)?;
+        Some((at - chrono::Utc::now()).to_std().unwrap_or_default())
+    }
+
     #[cfg(all(test, unix))]
     pub(super) fn test_connection() -> (Self, impl Drop) {
         Self::test_pair()
@@ -442,12 +447,21 @@ struct Routes {
     buttons: Option<inbox::OpenRow>,
     frame: Option<Frame>,
     pending: bool,
+    next_age: Option<i64>,
 }
 
 impl Routes {
     fn update(&mut self, app: &App) {
+        self.update_at(app, chrono::Utc::now().timestamp());
+    }
+
+    fn update_at(&mut self, app: &App, now: i64) {
         let rows = app.inbox();
         if self.key.as_ref().is_some_and(|(old, w, p)| Rc::ptr_eq(old, &rows) && *w == app.mailbox.tab && *p == app.mailbox.pick) {
+            if self.next_age.is_some_and(|at| now >= at) {
+                let (tab, _) = app.side_tab();
+                self.refresh_ages(app, &tab, now);
+            }
             return;
         }
         let (tab, picked) = app.side_tab();
@@ -471,8 +485,8 @@ impl Routes {
                     category: r.category,
                     unread: r.unread,
                     title: clip(&r.subject, 512),
-                    who: clip(&r.who, 512),
-                    time: app.surface.clock(&app.entries[r.i].at),
+                    who: clip(&r.tern_sender(), 512),
+                    time: String::new(),
                 })
                 .collect(),
             preview: open.as_ref().map(|(text, _)| text.lines().take(12).map(|line| clip(line, 1024)).collect::<Vec<_>>().join("\n")).unwrap_or_default(),
@@ -481,6 +495,25 @@ impl Routes {
         self.pending = true;
         self.key = Some((rows, app.mailbox.tab, app.mailbox.pick));
         self.buttons = open;
+        self.refresh_ages(app, &tab, now);
+    }
+
+    // The visible window is bounded. A label change does not change the actions
+    // or their epoch, so a click from before this refresh is still valid.
+    fn refresh_ages(&mut self, app: &App, tab: &[inbox::Row], now: i64) {
+        let Some(frame) = &mut self.frame else { return };
+        self.next_age = None;
+        for (view, row) in frame.rows.iter_mut().zip(tab.iter().skip(frame.first)) {
+            let Some(then) = app.entries[row.i].timestamp else { continue };
+            if let Some(at) = super::text::next_short_age(then, now) {
+                self.next_age = Some(self.next_age.map_or(at, |next| next.min(at)));
+            }
+            let age = short_age(now.saturating_sub(then));
+            if age != view.time {
+                view.time = age;
+                self.pending = true;
+            }
+        }
     }
 
     fn route(&mut self, app: &App, click: Click) -> Option<Msg> {
@@ -523,12 +556,7 @@ impl Frame {
 
     fn view(&self, hint: bool) -> View<Click> {
         let epoch = self.epoch;
-        let tabs = ui::tabs()
-            .key(format!("tabs-{epoch}"))
-            .active(if self.waiting { "waiting" } else { "info" })
-            .tab("waiting", format!("Waiting {}", self.waits))
-            .tab("info", format!("Info {}", self.infos))
-            .on_select(move |id| Click { epoch, action: Action::Tab(id == "waiting") });
+        let tabs = inbox::tabs(format!("tabs-{epoch}"), self.waiting, [self.waits, self.infos], |waiting| self.click(Action::Tab(waiting)));
         let list = if let Some(picked) = self.picked {
             ui::list()
                 .key(format!("posts-{epoch}"))
@@ -556,7 +584,7 @@ impl Frame {
                 .child(ui::text(ui::span("My messages").style(ui::Token::Strong)))
                 .child(ui::button("Close").on_click(self.click(Action::Hide)))
                 .into(),
-            tabs.into(),
+            tabs,
             list,
             nav.into(),
             ui::md(self.preview.clone()).key("preview").role("collab.inbox.block.preview").into(),
@@ -690,6 +718,51 @@ mod tests {
         assert!(!routes.pending);
         assert!(routes.route(&app, Click { epoch: older, action: Action::Button(0) }).is_none());
         assert!(routes.pending, "the current frame is sent back after a stale click");
+    }
+
+    #[test]
+    fn the_pane_shares_inbox_labels_and_explanations_without_changing_tab_ids() {
+        let mut app = App::offline(&["alice"]);
+        app.tern = true;
+        app.mailbox.tab = Some(true);
+        let mut routes = Routes::default();
+        routes.update(&app);
+        let frame = routes.frame.as_ref().unwrap();
+        let shown = frame.view(false).regions()[0].unwrap().to_json().to_string();
+        assert!(shown.contains("Needs you 0") && shown.contains("Updates 0"), "{shown}");
+        for waiting in [true, false] {
+            assert!(shown.contains(inbox::inbox_empty_text(waiting).1));
+        }
+        assert!(shown.contains(r#""key":"waiting""#) && shown.contains(r#""key":"info""#), "{shown}");
+    }
+
+    #[test]
+    fn pane_ages_refresh_at_label_boundaries_without_invalidating_clicks() {
+        let mut app = App::offline(&["alice"]);
+        app.hub.set_person("robin");
+        app.tern = true;
+        let row = post(&mut app, "alice", "question", "@robin Is the parser ready?");
+        let at = chrono::Utc::now().timestamp();
+        app.entries[row].timestamp = Some(at);
+        app.inbox_pick(row);
+        let mut routes = Routes::default();
+        routes.update_at(&app, at);
+        let frame = routes.frame.as_ref().unwrap();
+        assert_eq!(frame.rows[0].time, "now");
+        let click = frame.click(Action::Button(0));
+
+        routes.pending = false;
+        routes.update_at(&app, at + 59);
+        assert!(!routes.pending);
+        routes.update_at(&app, at + 60);
+        assert!(routes.pending);
+        assert_eq!(routes.frame.as_ref().unwrap().rows[0].time, "1m");
+        assert_eq!(routes.frame.as_ref().unwrap().epoch, click.epoch);
+        assert!(matches!(routes.route(&app, click), Some(Msg::InboxAct(i)) if i == row));
+
+        routes.pending = false;
+        routes.update_at(&app, at + 119);
+        assert!(!routes.pending);
     }
 
     #[test]

@@ -23,6 +23,28 @@ use super::*;
 
 pub(super) const SHEET: &str = include_str!("inbox.css");
 
+pub(in crate::tui) fn inbox_label(waiting: bool, n: usize) -> String {
+    if waiting { format!("Needs you {n}") } else { format!("Updates {n}") }
+}
+
+pub(in crate::tui) fn inbox_empty_text(waiting: bool) -> (&'static str, &'static str) {
+    if waiting { ("Nothing needs you", "Act on plans, asks, polls, reviews, errors.") } else { ("No updates yet", "Answers and reports. No action needed.") }
+}
+
+pub(super) fn tabs<M: Clone + Send + Sync + 'static>(key: impl Into<String>, selected: bool, counts: [usize; 2], action: impl Fn(bool) -> M) -> Node<M> {
+    let button = |waiting, n| {
+        let label = inbox_label(waiting, n);
+        let (_, help) = inbox_empty_text(waiting);
+        ui::button(label.clone())
+            .key(if waiting { "waiting" } else { "info" })
+            .on(selected == waiting)
+            .prop("title", help)
+            .aria(format!("{label}. {help}"))
+            .on_click(action(waiting))
+    };
+    ui::row().key(key.into()).gap(ui::Gap::Xs).child(button(true, counts[0])).child(button(false, counts[1])).into()
+}
+
 /// What a row of My messages is, in the order a tab shows them: first
 /// what waits on the person, the most urgent first, then the rest.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, serde::Serialize, serde::Deserialize)]
@@ -111,7 +133,10 @@ pub(super) fn inbox_item<M>(category: Category, unread: bool, title: &str, who: 
     } else {
         vec![ui::span(title.to_owned())]
     };
-    let when = vec![ui::span(category.label()).style(category.token()), ui::span(format!(" · {time}")).style(ui::Token::Muted)];
+    let mut when = vec![ui::span(category.label()).style(category.token())];
+    if !time.is_empty() {
+        when.push(ui::span(format!(" · {time}")).style(ui::Token::Muted));
+    }
     ui::item(subject).icon(category.icon()).detail(who.to_owned()).value(when)
 }
 
@@ -133,15 +158,22 @@ pub(in crate::tui) struct Row {
     /// The post that waits on the person, which its buttons act on.
     pub cause: Option<usize>,
     pub category: Category,
-    /// In the Waiting tab: something in it waits on the person's action.
+    /// In Needs you: something in it waits on the person's action.
     pub waiting: bool,
     /// Its task's title, else what the person wrote that it answers, else
     /// its first line.
     pub subject: String,
-    /// Who wrote its newest post, its kind and how many posts it holds.
+    /// Who wrote its newest post.
     pub who: String,
+    pub count: usize,
     /// Any post in it is unread.
     pub unread: bool,
+}
+
+impl Row {
+    pub(super) fn tern_sender(&self) -> std::borrow::Cow<'_, str> {
+        if self.count > 1 { format!("{} · {} messages", self.who, self.count).into() } else { (&*self.who).into() }
+    }
 }
 
 /// My messages' own state.
@@ -152,7 +184,7 @@ pub(in crate::tui) struct Mailbox {
     /// The failures the person opened: they still wait, but tern's tab no
     /// longer says error for them.
     pub seen: HashSet<usize>,
-    /// The tab the person picked: Some(true) Waiting, Some(false) Info;
+    /// The tab the person picked: Some(true) Needs you, Some(false) Updates;
     /// None follows what waits.
     pub tab: Option<bool>,
     /// The person hid the sidebar: kept in the data directory's `inbox`.
@@ -352,8 +384,9 @@ impl App {
                 category: Category::Failed,
                 waiting: !self.mailbox.done.contains(&i),
                 // "@ann's turn failed", "@ann did not start: …"
-                subject: self.entries[i].text.lines().next().unwrap_or_default().to_owned(),
+                subject: crate::text::md::subject(self.entries[i].text.lines().next().unwrap_or_default()),
                 who: format!("@{}", self.agents[member].name),
+                count: 1,
                 unread: !self.mailbox.seen.contains(&i),
             })
             .collect();
@@ -377,7 +410,7 @@ impl App {
                 info += 1;
             }
             let category = if waiting { category } else { Category::of(e, self.review_for_me(e)) };
-            let (kind, body) = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).unwrap_or(("", &e.text));
+            let body = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).map_or(e.text.as_str(), |(_, body)| body);
             let first = text::unheaded(body).lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
             // all of them are to the person: its name leading one says nothing
             let first = first.strip_prefix(&me).map_or(first, |r| r.trim_start_matches([' ', ',', ':']));
@@ -386,14 +419,10 @@ impl App {
             let task = e.about.task.and_then(|t| self.titles.get(&t));
             let mine = thread.first().map(|&r| &self.entries[r]).filter(|r| r.kind == Kind::Mine);
             let subject = match (task, mine) {
-                (Some(t), _) => t.clone(),
-                (None, Some(r)) => text::unheaded(&r.text).lines().find(|l| !l.trim().is_empty()).unwrap_or_default().to_owned(),
-                (None, None) => first.to_owned(),
+                (Some(t), _) => t.lines().next().unwrap_or_default(),
+                (None, Some(r)) => text::unheaded(&r.text).lines().find(|l| !l.trim().is_empty()).unwrap_or_default(),
+                (None, None) => first,
             };
-            let mut who = if kind.is_empty() { format!("@{}", e.who) } else { format!("@{} · {kind}", e.who) };
-            if thread.len() > 1 {
-                who.push_str(&format!(" · {} messages", thread.len()));
-            }
             rows.push(Row {
                 id: self.row_id(root(i)),
                 i,
@@ -401,8 +430,9 @@ impl App {
                 category,
                 waiting,
                 // plain text: no markdown marks in a one-line glimpse
-                subject: subject.replace(['*', '`'], ""),
-                who,
+                subject: crate::text::md::subject(subject),
+                who: format!("@{}", e.who),
+                count: thread.len(),
                 unread: thread.iter().any(|j| self.unread.contains(j)),
             });
         }
@@ -615,28 +645,17 @@ impl App {
     pub(super) fn inbox_tabs(&self) -> Node<Msg> {
         let rows = self.inbox();
         let n = rows.waiting;
-        ui::tabs()
-            .key("tabs")
-            .active(if self.inbox_waiting_tab() { "waiting" } else { "info" }.to_owned())
-            .tab("waiting", format!("Waiting {n}"))
-            .tab("info", format!("Info {}", rows.len() - n))
-            .on_select(|id| Msg::InboxTab(id == "waiting"))
-            .into()
+        tabs("tabs", self.inbox_waiting_tab(), [n, rows.len() - n], Msg::InboxTab)
     }
 
-    /// A row in tern: its category's icon, an unread one with a dot and
-    /// in bold; its subject, who wrote it under it, and at the right its
-    /// category and time in the category's color.
-    pub(super) fn inbox_item(&self, r: &Row) -> ui::Item<Msg> {
-        inbox_item(r.category, r.unread, &r.subject, &r.who, &self.surface.clock(&self.entries[r.i].at)).key(r.i)
+    pub(in crate::tui) fn inbox_age(&self, r: &Row, now: i64) -> String {
+        self.entries[r.i].timestamp.map_or_else(String::new, |then| short_age(now.saturating_sub(then)))
     }
 
     /// What an empty tab says.
     pub(super) fn inbox_empty_node<M>(waiting: bool) -> Node<M> {
-        match waiting {
-            true => ui::empty("Nothing waits on you").key("none").prop("icon", "inbox").text("Plans, questions and polls for you show here.").into(),
-            false => ui::empty("Nothing for you yet").key("none").prop("icon", "inbox").text("Posts that mention you show here.").into(),
-        }
+        let (title, help) = inbox_empty_text(waiting);
+        ui::empty(title).key("none").prop("icon", "inbox").text(help).into()
     }
 
     /// My messages as tern's popup list: the tabs, then a tab's rows; a
@@ -653,7 +672,11 @@ impl App {
         // ↑↓ move them with the pick, so a frame's cost does not grow with
         // the tab
         let first = at.saturating_sub(POPUP_ROWS / 2).min(rows.len().saturating_sub(POPUP_ROWS));
-        let items: Vec<Node<Msg>> = rows[first..rows.len().min(first + POPUP_ROWS)].iter().map(|r| self.inbox_item(r).into()).collect();
+        let now = chrono::Utc::now().timestamp();
+        let items: Vec<Node<Msg>> = rows[first..rows.len().min(first + POPUP_ROWS)]
+            .iter()
+            .map(|r| inbox_item(r.category, r.unread, &r.subject, &r.tern_sender(), &self.inbox_age(r, now)).key(r.i).into())
+            .collect();
         let list = ui::list().key("posts").selected(picked).children(items).on_select(|id| Msg::Read(id.rsplit('.').next().and_then(|n| n.parse().ok())));
         vec![self.inbox_tabs(), list.into()]
     }

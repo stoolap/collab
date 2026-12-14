@@ -248,6 +248,50 @@ fn terminal(app: &App, w: u16) -> Vec<String> {
 }
 
 #[test]
+fn inbox_subjects_are_plain_and_age_has_priority_over_the_count() {
+    let mut app = app();
+    let i = post(&mut app, "alice", "plan", "@robin > ## - **Check C#** and `cargo fmt`");
+    let parent = app.entries[i].post;
+    let reply = post(&mut app, "alice", "plan", &format!("@robin re #{parent}: ## **Check C#** and `cargo fmt`"));
+    app.entries[reply].timestamp = Some(700);
+    let rows = app.inbox();
+    let row = rows.iter().find(|r| r.i == reply).unwrap();
+    assert_eq!(row.subject, "Check C# and cargo fmt");
+    assert_eq!(row.count, 2);
+    assert!(app.entries[reply].detail.contains("## **Check C#**"));
+    let metadata = |app: &App, width| app.inbox_lines(row, width, false, 1000)[1].to_string();
+    assert_eq!(metadata(&app, 43), "    @alice · plan · 5m · 2 messages");
+    assert_eq!(metadata(&app, 24), "    @alice · plan · 5m");
+    app.entries[reply].timestamp = None;
+    assert_eq!(metadata(&app, 24), "    @alice · plan");
+}
+
+#[test]
+fn inbox_tabs_explain_their_contents_without_taking_a_terminal_list_row() {
+    let mut app = app();
+    let i = post(&mut app, "alice", "plan", "@robin ## **A plan for C#**");
+    app.entries[i].timestamp = Some(chrono::Utc::now().timestamp() - 300);
+    app.tern = false;
+    app.mailbox.tab = Some(true);
+    let empty = terminal(&app, 160).join("\n");
+    assert!(empty.contains("Needs you 0") && empty.contains("Nothing needs you"));
+    assert!(empty.contains(inbox_empty_text(true).1));
+    app.mailbox.tab = Some(false);
+    let updates = terminal(&app, 160).join("\n");
+    assert!(updates.contains("Updates 1") && updates.contains("A plan for C#") && updates.contains("@alice · plan · 5m"));
+    assert!(!updates.contains(inbox_empty_text(false).1));
+    app.tern = true;
+    app.panel = Some((Panel::Inbox, 0));
+    let region = app.view().regions()[2].unwrap().to_json();
+    let json = region.to_string();
+    assert!(json.contains("A plan for C#") && !json.contains("## **A plan for C#"));
+    for waiting in [true, false] {
+        assert!(json.contains(inbox_empty_text(waiting).1));
+    }
+    assert!(json.contains("\"aria\":\"Needs you 0.") && json.contains("\"aria\":\"Updates 1."), "{json}");
+}
+
+#[test]
 fn the_terminal_sidebar_takes_its_columns_from_the_stream_alone() {
     let mut app = app();
     app.tern = false;
@@ -257,13 +301,13 @@ fn the_terminal_sidebar_takes_its_columns_from_the_stream_alone() {
     let rows = terminal(&app, 160);
     let side = SIDE_W as usize;
     assert!(rows.iter().any(|r| r.chars().skip(160 - side).collect::<String>().contains("My messages")), "{rows:#?}");
-    assert!(rows.iter().any(|r| r.contains("Waiting 2")), "{rows:#?}");
+    assert!(rows.iter().any(|r| r.contains("Needs you 2")), "{rows:#?}");
     assert!(rows.iter().any(|r| r.contains("[Approve]") && r.contains("[Send back]")), "{rows:#?}");
     // the status line and the composer's rule keep the full width
     assert!(!rows[0].chars().skip(160 - side).collect::<String>().contains('│'));
     // a window with less than 80 columns left for the stream: no sidebar
     let narrow = terminal(&app, 123);
-    assert!(!narrow.iter().any(|r| r.contains("Waiting 2")), "{narrow:#?}");
+    assert!(!narrow.iter().any(|r| r.contains("Needs you 2")), "{narrow:#?}");
     // Ctrl+P gives it the keys; Enter on the plan opens its panel, where a
     // approves: two keys
     app.mailbox.width.set(160);
@@ -315,8 +359,8 @@ fn tern_can_still_open_my_messages_as_a_popup_without_a_block() {
     app.inbox_key();
     assert!(matches!(app.panel, Some((Panel::Inbox, _))));
     let s = serde_json::to_string(&app.view().regions()[2].unwrap().to_json()).unwrap();
-    assert!(s.contains("Waiting 1") && s.contains("@alice · plan"), "{s}");
-    assert!(super::inbox::SHEET.contains(".sf-item-detail { grid-column: 2 / 4; grid-row: 2; }"));
+    assert!(s.contains("Needs you 1") && s.contains("@alice") && s.contains("plan"), "{s}");
+    assert!(super::inbox::SHEET.contains(".sf-item-detail { grid-column: 2; grid-row: 2; }"));
 }
 
 #[test]

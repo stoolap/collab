@@ -337,13 +337,16 @@ pub(super) fn staged(scene: &str) -> io::Result<App> {
             say(&mut app, "bob", "finding", "@robin the parser leans on the same edge in three places: `parse_block`, `parse_string` and `span_of`.")?;
             say(&mut app, "claude", "decision", "@robin `span_of` keeps its clamp until the fix is merged, so no span moves twice.")?;
             let about = About { step: Some("plan.review".into()), whom: Some("bob".into()), ..About::default() };
-            let body = "1. **Lexer**: `next_char` reads the last byte\n2. **Parser**: drop the clamp in `span_of`\n3. Tests: a file with no newline at its end";
+            let body = "## **Fix the lexer at EOF**\n1. **Lexer**: `next_char` reads the last byte\n2. **Parser**: drop the clamp in `span_of`\n3. Tests: a file with no newline at its end";
             let plan = app.hub.post_about("alice", "plan", body, &about).map_err(io::Error::other)?;
             server::review_plan(&app.hub, "bob", plan, true, false, "Both paths have a test.", &[], &[], None, &mut String::new()).map_err(io::Error::other)?;
             let mut recent = Vec::new();
             app.hub.write(|s| s.recent(2, &mut recent)).map_err(io::Error::other)?;
             for p in recent {
                 app.posted(Posted { id: p.id, author: p.author, kind: p.kind, body: p.body, mentions: Vec::new(), about: p.about });
+            }
+            if let Some(e) = app.entries.iter_mut().find(|e| e.post == plan) {
+                e.timestamp = Some(chrono::Utc::now().timestamp() - 5 * 60);
             }
             say(&mut app, "bob", "question", "@robin should the EOF fix go into 0.6.2, or wait for 0.7?")?;
             app.agents[0].works();

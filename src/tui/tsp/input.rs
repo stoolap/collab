@@ -629,7 +629,9 @@ impl App {
                 let at = Instant::now() + left;
                 deadline = Some(deadline.map_or(at, |d| d.min(at)));
             }
-            let input = s.next(deadline.map(|d| d.saturating_duration_since(Instant::now())));
+            let timeout = deadline.map(|d| d.saturating_duration_since(Instant::now()));
+            let timeout = inbox.age_wait().map_or(timeout, |age| Some(timeout.map_or(age, |t| t.min(age))));
+            let input = s.next(timeout);
             // only a wake before the deadline, with events that change nothing drawn, skips the frame
             let mut drawn = !matches!(input, Ok(None)) || self.sign_in.is_some() || deadline.is_some_and(|d| Instant::now() >= d);
             // a button of the person's, counted; typing and sending are not

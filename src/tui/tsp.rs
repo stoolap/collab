@@ -34,7 +34,7 @@ mod cards;
 mod close;
 mod inbox;
 mod inbox_pane;
-pub(super) use inbox::{Mailbox, Row, RowId, SIDE_W};
+pub(super) use inbox::{Mailbox, Row, RowId, SIDE_W, inbox_empty_text, inbox_label};
 pub(super) use inbox_pane::REOPEN as INBOX_REOPEN;
 pub use inbox_pane::child as open_inbox_child;
 mod input;
@@ -309,7 +309,7 @@ pub(super) enum Msg {
     InboxAct(usize),
     /// A row's Done: it waits on the person no more.
     InboxDone(usize),
-    /// A tab of My messages: true Waiting, false Info.
+    /// A tab of My messages: true Needs you, false Updates.
     InboxTab(bool),
     /// The sidebar's ×: hidden till the bell seg or Ctrl+P.
     InboxHide,

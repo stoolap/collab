@@ -324,12 +324,22 @@ pub(super) fn numstat(out: &str) -> String {
 
 /// How long ago, short: "now", "5m", "2h", "3d", "4w".
 pub(in crate::tui) fn short_age(secs: i64) -> String {
-    match secs.max(0) {
-        s if s < 60 => "now".into(),
-        s if s < 3600 => format!("{}m", s / 60),
-        s if s < 86_400 => format!("{}h", s / 3600),
-        s if s < 14 * 86_400 => format!("{}d", s / 86_400),
-        s => format!("{}w", s / (7 * 86_400)),
+    let (unit, suffix) = age_unit(secs);
+    if secs < 60 { "now".into() } else { format!("{}{suffix}", secs / unit) }
+}
+
+pub(super) fn next_short_age(then: i64, now: i64) -> Option<i64> {
+    let secs = now.saturating_sub(then);
+    let (unit, _) = age_unit(secs);
+    then.max(now).checked_add(unit - secs.max(0) % unit)
+}
+
+fn age_unit(secs: i64) -> (i64, char) {
+    match secs {
+        s if s < 3600 => (60, 'm'),
+        s if s < 86_400 => (3600, 'h'),
+        s if s < 14 * 86_400 => (86_400, 'd'),
+        _ => (7 * 86_400, 'w'),
     }
 }
 

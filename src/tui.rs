@@ -296,6 +296,8 @@ enum AttemptLine {
 
 struct Entry {
     at: String,
+    /// UTC seconds, absent from older stream files that only kept a clock face.
+    timestamp: Option<i64>,
     who: String,
     /// The member whose conversation this is from, if any.
     agent: Option<usize>,

@@ -2697,8 +2697,9 @@ fn a_message_for_the_person_stands_out() {
     // an × at its head closes it
     assert!(sheet.to_string().contains(r#""icon":"x""#), "{sheet}");
     // the tabs, then a mail list: the subject in bold with a dot while
-    // unread, who and the kind under it, the category at the right
-    assert_eq!(sheet["c"][0]["p"]["active"], "waiting");
+    // unread, then who wrote it and its category on the second line
+    assert_eq!(sheet["c"][0]["c"][0]["p"]["key"], "waiting");
+    assert_eq!(sheet["c"][0]["c"][0]["p"]["on"], true);
     let posts = sheet["c"][1]["c"].as_array().unwrap();
     let rows: Vec<(&str, &str, bool, &str, &str)> = posts
         .iter()
@@ -2713,7 +2714,7 @@ fn a_message_for_the_person_stands_out() {
             )
         })
         .collect();
-    assert_eq!(rows, [("● ", "and this?", true, "@bob · question", "question"), ("● ", "which way?", true, "@bob · question", "question")]);
+    assert_eq!(rows, [("● ", "and this?", true, "@bob", "question"), ("● ", "which way?", true, "@bob", "question")]);
     let newest = app.entries.len() - 1;
     // sending a message in tern reads none of them: My messages does;
     // closed, as Enter on its list opens a row
@@ -2806,7 +2807,7 @@ fn a_message_for_the_person_stands_out() {
     app.read(None);
     assert_eq!(app.input.text(), "half a draft");
     let s = app.view().regions()[2].unwrap().to_json().to_string();
-    assert!(s.contains("@bob · question · 3 messages") && s.contains("carol agrees") && !s.contains("and this?"), "{s}");
+    assert!(s.contains("@bob · 3 messages") && s.contains(r#""t":"question""#) && s.contains("carol agrees") && !s.contains("and this?"), "{s}");
     // "re #N" and re://N name what a post answers, as a word of its own
     assert_eq!([text::answers("ok, re #12 and re #3"), text::answers("x (re://7)"), text::answers("more #5")], [Some(12), Some(7), None]);
     // a reply's head, of one name, goes in a conversation; the quote's

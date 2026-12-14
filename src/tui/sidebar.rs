@@ -36,20 +36,17 @@ fn token_color(t: Token) -> Color {
 }
 
 /// What an empty tab says.
-pub(super) fn inbox_empty(waiting: bool) -> [Line<'static>; 2] {
+pub(super) fn inbox_empty(waiting: bool, width: usize) -> [Line<'static>; 2] {
     let dim = Style::default().fg(Color::DarkGray);
-    if waiting {
-        [Line::raw("Nothing waits on you"), Line::styled("Plans, questions and polls for you show here.", dim)]
-    } else {
-        [Line::raw("Nothing for you yet"), Line::styled("Posts that mention you show here.", dim)]
-    }
+    let (title, help) = tsp::inbox_empty_text(waiting);
+    [Line::raw(title), Line::styled(cut(help, width), dim)]
 }
 
 impl App {
-    /// The tabs' labels, "Waiting 2" and "Info 14".
+    /// The tabs' labels, "Needs you 2" and "Updates 14".
     fn inbox_tab_labels(&self) -> (String, String) {
         let rows = self.inbox();
-        (format!("Waiting {}", rows.waiting()), format!("Info {}", rows.len() - rows.waiting()))
+        (tsp::inbox_label(true, rows.waiting()), tsp::inbox_label(false, rows.len() - rows.waiting()))
     }
 
     /// The tabs' line: the shown one in bold and underlined.
@@ -72,28 +69,32 @@ impl App {
         }
     }
 
-    /// A row as two lines `width` wide: the picked one marked, an unread
-    /// one with a dot and in bold; its subject, and at the right its
-    /// category and time; under it who wrote it.
-    pub(super) fn inbox_lines(&self, r: &tsp::Row, width: usize, picked: bool) -> [Line<'static>; 2] {
+    /// Subject above sender, category and age; keep age ahead of the count.
+    pub(super) fn inbox_lines(&self, r: &tsp::Row, width: usize, picked: bool, now: i64) -> [Line<'static>; 2] {
         let dim = Style::default().fg(Color::DarkGray);
-        let tag = format!("{} · {}", r.category.label(), self.entries[r.i].at);
         let lead = if picked { "› " } else { "  " };
         let dot = if r.unread { "● " } else { "  " };
-        let room = width.saturating_sub(lead.width() + 2 + tag.width() + 1);
-        // cut leaves room for its …
-        let subject = cut(&r.subject, room.saturating_sub(1));
-        let pad = room.saturating_sub(subject.width()) + 1;
+        let age = self.inbox_age(r, now);
+        let mut tag = format!(" · {}", r.category.label());
+        if !age.is_empty() {
+            tag.push_str(" · ");
+            tag.push_str(&age);
+        }
+        let room = width.saturating_sub(4);
+        let who = cut(&r.who, room.saturating_sub(tag.width()));
+        let count = (r.count > 1).then(|| format!(" · {} messages", r.count)).filter(|s| who.width() + tag.width() + s.width() <= room);
         let strong = if r.unread { Style::default().add_modifier(Modifier::BOLD) } else { Style::default() };
         [
             Line::from(vec![
                 Span::styled(lead, Style::default().fg(Color::Cyan)),
                 Span::styled(dot, Style::default().fg(Color::Cyan)),
-                Span::styled(subject, strong),
-                Span::raw(" ".repeat(pad)),
-                Span::styled(tag, Style::default().fg(token_color(r.category.token()))),
+                Span::styled(cut(&r.subject, room), strong),
             ]),
-            Line::styled(format!("    {}", cut(&r.who, width.saturating_sub(4))), dim),
+            Line::from(vec![
+                Span::styled(format!("    {who}"), dim),
+                Span::styled(tag, Style::default().fg(token_color(r.category.token()))),
+                Span::styled(count.unwrap_or_default(), dim),
+            ]),
         ]
     }
 
@@ -157,6 +158,7 @@ impl App {
         let first = if top < 5 { 0 } else { (top - 5) / 3 + 1 };
         let base = if first == 0 { 0 } else { 2 + 3 * first };
         let mut lines: Vec<Line> = if first == 0 { vec![self.inbox_tabs_line(), Line::raw("")] } else { Vec::new() };
+        let now = chrono::Utc::now().timestamp();
         for (n, r) in rows.iter().enumerate().skip(first) {
             let at = base + lines.len();
             if at >= top + h {
@@ -164,7 +166,7 @@ impl App {
             }
             hits.push((at, 0, inner.width, tsp::Msg::InboxPick(r.i)));
             hits.push((at + 1, 0, inner.width, tsp::Msg::InboxPick(r.i)));
-            lines.extend(self.inbox_lines(r, w, p == Some(n)));
+            lines.extend(self.inbox_lines(r, w, p == Some(n), now));
             if p == Some(n) {
                 hits.extend(open_hits.drain(..).map(|(l, x, width, msg)| (at + 2 + l, x, width, msg)));
                 lines.append(&mut open);
@@ -172,7 +174,7 @@ impl App {
             lines.push(Line::default());
         }
         if rows.is_empty() {
-            lines.extend(inbox_empty(waiting));
+            lines.extend(inbox_empty(waiting, w));
         }
         // the rows fit their width; an empty tab's words wrap
         let text = Paragraph::new(lines.split_off((top - base).min(lines.len())));

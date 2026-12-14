@@ -107,8 +107,10 @@ impl App {
             } else {
                 AttemptLine::Kept
             };
+        let at = chrono::Local::now();
         self.push(Entry {
-            at: now(),
+            at: at.format("%H:%M").to_string(),
+            timestamp: Some(at.timestamp()),
             who: who.to_owned(),
             agent,
             kind,
@@ -434,6 +436,7 @@ impl App {
             }
             let ix = self.push(Entry {
                 at: k.at,
+                timestamp: None,
                 who: k.who,
                 agent,
                 kind,
@@ -498,6 +501,7 @@ impl App {
         let ix = self.entry(&p.author, None, kind, text, p.body);
         let e = &mut self.entries[ix];
         e.post = p.id;
+        e.timestamp = p.at.map(|at| at.timestamp());
         if let Some(at) = p.at {
             e.at = at.with_timezone(&chrono::Local).format("%H:%M").to_string();
         }
