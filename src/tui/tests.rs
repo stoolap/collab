@@ -5754,7 +5754,7 @@ fn the_composer_and_status_bars_are_terns_and_their_segs_click() {
     assert!(matches!(app.panel, Some((Panel::Members, _))));
     app.panel = None;
     app.agents[0].on_turn_end(Some(1.75), 0);
-    click(&mut app, "Spend");
+    click(&mut app, "spend");
     assert!(matches!(app.panel, Some((Panel::Spend, _))));
     app.panel = None;
     click(&mut app, "✉ messages");
@@ -8432,13 +8432,13 @@ fn the_status_line_has_each_member_short_and_the_panel_the_rest() {
     let text: String = app.status_line(Rect::default()).spans.iter().map(|s| s.content.as_ref()).collect();
     // the dot and the name, the context only once it fills up: what
     // each does and for how long is the dock's spinner row (poll 21)
-    assert_eq!(text, "⠋ alice   ⠋ bob context 75%   ⠋ carol   Spend · Ctrl+O members".replace('⠋', &text[..3]), "{text}");
+    assert_eq!(text, "⠋ alice   ⠋ bob context 75%   ⠋ carol   spend · Ctrl+O members".replace('⠋', &text[..3]), "{text}");
     // too narrow: the context goes first, then the members are cut; the
     // spend and the key stay whole at the right
     let narrow = |w| -> String { app.status_line(Rect::new(0, 0, w, 1)).spans.iter().map(|s| s.content.as_ref()).collect() };
-    assert_eq!(narrow(55), "⠋ alice   ⠋ bob   ⠋ carol   Spend · Ctrl+O members".replace('⠋', &text[..3]));
+    assert_eq!(narrow(55), "⠋ alice   ⠋ bob   ⠋ carol   spend · Ctrl+O members".replace('⠋', &text[..3]));
     app.layout.hits.borrow_mut().clear();
-    assert_eq!(narrow(39), "⠋ alice   ⠋ b…   Spend · Ctrl+O members".replace('⠋', &text[..3]));
+    assert_eq!(narrow(39), "⠋ alice   ⠋ b…   spend · Ctrl+O members".replace('⠋', &text[..3]));
     // a click on bob's "b…" peeks at him; carol, cut away, has none
     let peeks: Vec<String> =
         app.layout.hits.borrow().iter().filter(|(_, m)| matches!(m, tsp::Msg::Peek(_))).map(|(r, m)| format!("{}+{} {m:?}", r.x, r.width)).collect();
@@ -8446,16 +8446,16 @@ fn the_status_line_has_each_member_short_and_the_panel_the_rest() {
     // a member's role, dim after its name; too narrow: the
     // role goes first, then the context
     app.hub.set_roles(vec![("bob".into(), Role::Reviewer)]);
-    assert_eq!(narrow(0), "⠋ alice   ⠋ bob reviewer context 75%   ⠋ carol   Spend · Ctrl+O members".replace('⠋', &text[..3]));
+    assert_eq!(narrow(0), "⠋ alice   ⠋ bob reviewer context 75%   ⠋ carol   spend · Ctrl+O members".replace('⠋', &text[..3]));
     let role = app.status_line(Rect::default()).spans.into_iter().find(|s| s.content == "reviewer").map(|s| s.style.fg);
     assert_eq!(role, Some(Some(Color::DarkGray)));
-    assert_eq!(narrow(68), "⠋ alice   ⠋ bob context 75%   ⠋ carol   Spend · Ctrl+O members".replace('⠋', &text[..3]));
-    assert_eq!(narrow(55), "⠋ alice   ⠋ bob   ⠋ carol   Spend · Ctrl+O members".replace('⠋', &text[..3]));
+    assert_eq!(narrow(68), "⠋ alice   ⠋ bob context 75%   ⠋ carol   spend · Ctrl+O members".replace('⠋', &text[..3]));
+    assert_eq!(narrow(55), "⠋ alice   ⠋ bob   ⠋ carol   spend · Ctrl+O members".replace('⠋', &text[..3]));
     app.hub.set_roles(Vec::new());
     // one stopped says so: no other row does
     app.agents[2].status = Status::Exited;
     let text: String = app.status_line(Rect::default()).spans.iter().map(|s| s.content.as_ref()).collect();
-    assert!(text.contains("○ carol stopped   Spend"), "{text}");
+    assert!(text.contains("○ carol stopped   spend"), "{text}");
     // Ctrl+O shows the one picked in full, beside its models and
     // efforts; Ctrl+T switches to the tasks, Esc closes
     app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));

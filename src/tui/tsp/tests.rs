@@ -2671,7 +2671,9 @@ fn a_message_for_the_person_stands_out() {
     let bar = app.composer_bar(true).to_json();
     let seg = &bar["c"][0]["c"][0];
     assert_eq!((&bar["c"][0]["p"]["key"], &seg["p"]["key"]), (&serde_json::json!("extras"), &serde_json::json!("unread")), "{bar}");
-    assert_eq!(seg["p"]["spans"], serde_json::json!([{ "t": format!("{ENVELOPE} messages · 1 new"), "s": "warning" }]));
+    assert_eq!(seg["p"]["spans"], serde_json::json!([{ "t": "messages · 1 new", "s": "warning" }]));
+    // tern's inbox icon in the icon slot, as the other segs have theirs, the seg in the warning tone
+    assert_eq!((&seg["p"]["icon"], &seg["p"]["tone"]), (&serde_json::json!("inbox"), &serde_json::json!("warning")), "{seg}");
     // its key is in its hover tip, not on the bar
     assert_eq!(seg["p"]["title"], "My Messages  Ctrl+P");
     // a click on it opens the person's inbox: the posts to it, newest first
@@ -2759,7 +2761,8 @@ fn a_message_for_the_person_stands_out() {
     assert!(!view.regions()[0].unwrap().to_json().to_string().contains("for you"));
     let bar = app.composer_bar(true).to_json();
     let seg = &bar["c"][0]["c"][0];
-    assert_eq!((&seg["p"]["text"], seg["p"].get("tone")), (&serde_json::json!(format!("{ENVELOPE} messages")), None));
+    assert_eq!((&seg["p"]["text"], seg["p"].get("tone")), (&serde_json::json!("messages"), None));
+    assert_eq!(seg["p"]["icon"], "inbox");
     // the reply under a post read whole takes the keys; sent, it names
     // the post and quotes it without waking anyone
     // a draft in the composer waits aside, not sent as the reply, and
@@ -5383,13 +5386,14 @@ fn the_spend_sheet_keeps_totals_off_both_footers() {
     app.hub.api_spend.record("bob", Total::count("fixture", true, 1, [12_400_000, 12_152_000, 88_000], 12_400_000));
     let text = |width| app.status_line(Rect::new(0, 0, width, 1)).spans.iter().map(|s| s.content.as_ref()).collect::<String>();
     let bar = app.composer_bar(true).to_json().to_string();
-    assert!(bar.contains(r#""key":"spend""#) && bar.contains(r#""icon":"gauge""#), "{bar}");
+    // in lower case, as the bar's other words
+    assert!(bar.contains(r#""key":"spend""#) && bar.contains(r#""icon":"gauge""#) && bar.contains(r#""text":"spend""#), "{bar}");
     for words in [&text(100), &bar] {
-        assert!(words.contains("Spend") && !words.contains('$') && !words.contains("tok"), "{words}");
+        assert!(words.contains("spend") && !words.contains("Spend") && !words.contains('$') && !words.contains("tok"), "{words}");
     }
     let narrow = text(26);
-    assert!(narrow.width() <= 26 && narrow.contains("Spend"), "{narrow}");
-    assert!(!text(10).contains("Spend") && !text(4).contains("Spend"));
+    assert!(narrow.width() <= 26 && narrow.contains("spend"), "{narrow}");
+    assert!(!text(10).contains("spend") && !text(4).contains("spend"));
     let sheet = app.spend().iter().map(|n| n.to_json().to_string()).collect::<String>();
     for want in ["Reported USD", "Recorded tokens", "Unmeasured", "12.4M in (98% cached) · 88k out"] {
         assert!(sheet.contains(want), "{want}: {sheet}");

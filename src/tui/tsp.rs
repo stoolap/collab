@@ -174,8 +174,6 @@ const NOTE: &str = "layer.diff.body.note";
 const PLAN_NOTE: &str = "layer.plan.body.note";
 /// How tall the / and @ list grows at most.
 const LIST_LINES: u32 = 8;
-/// The Nerd Font envelope (nf-fa-envelope) before the person's messages.
-const ENVELOPE: char = '\u{f0e0}';
 /// The role of a post to the person, which collab's sheet marks.
 const FOR_ME: &str = "collab.for-me";
 /// collab's own sheet: the status strip is part of the screen (no band, the

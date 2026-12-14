@@ -828,18 +828,15 @@ impl App {
     pub(super) fn composer_bar(&self, show_recipients: bool) -> Node<Msg> {
         let mut place = ui::status().key("extras").role("omp.composer.extras").prop("transparent", true).prop("grow", 1);
         // the person's inbox, first under the prompt, as the ratatui rule
-        // has it: what is unread in the warning tone (it shows
-        // on the icon); a click opens the posts to the person. An envelope:
-        // tern's icon set has none, so its Nerd Font glyph, which tern draws
-        // as an icon in the text; with no icon slot the tone shows on the
-        // text, as its span's color. Its key in its hover tip and in
-        // /help, not on the bar.
+        // has it: what is unread in the warning tone (it shows on the
+        // text, as its span's color; tern 0.9.55 leaves the icon gray in
+        // the composer bar, and collab's sheet does not restyle it); a click opens
+        // the posts to the person. tern's `inbox` icon in the icon slot, as
+        // the other segs have theirs, so its gap is theirs. Its key in its
+        // hover tip and in /help, not on the bar.
         let n = self.unread.len() + self.unseen_failures().count();
-        let inbox = if n == 0 {
-            ui::seg(format!("{ENVELOPE} messages"))
-        } else {
-            ui::seg(ui::span(format!("{ENVELOPE} messages · {n} new")).style(ui::Token::Warning)).tone(Tone::Warning)
-        };
+        let inbox = if n == 0 { ui::seg("messages") } else { ui::seg(ui::span(format!("messages · {n} new")).style(ui::Token::Warning)).tone(Tone::Warning) }
+            .prop("icon", "inbox");
         // on the welcome there is nothing in it, and the keys are in its tip's /help
         if !self.first_screen() || n > 0 {
             place = place.child(inbox.key("unread").prop("title", "My Messages  Ctrl+P").on_click(Msg::Inbox));
@@ -924,7 +921,7 @@ impl App {
                     .on_click(Msg::Members),
             );
         }
-        place = place.child(ui::seg("Spend").key("spend").tone(Tone::Muted).prop("icon", "gauge").on_click(Msg::Spend));
+        place = place.child(ui::seg("spend").key("spend").tone(Tone::Muted).prop("icon", "gauge").on_click(Msg::Spend));
         let working = self.agents.iter().any(|a| !a.removed && matches!(a.status, Status::Working | Status::Asking));
         let end: Node<Msg> = if working {
             ui::text("").key("stop").role("omp.composer.stop").prop("title", "Stop every member at work").on_click(Msg::StopAll).into()
