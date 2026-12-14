@@ -5357,16 +5357,22 @@ fn a_folded_tray_still_says_a_context_near_its_compaction() {
 }
 
 #[test]
-fn the_composer_bar_shows_what_the_group_has_spent() {
+fn the_composer_bar_offers_spend_before_the_first_turn() {
     let mut app = app();
-    assert!(!app.composer_bar(true).to_json().to_string().contains(r#""key":"spend""#));
-    app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: Some(1.754), window: 200_000, error: String::new(), retry: Never });
-    let bar = app.composer_bar(true).to_json().to_string();
-    assert!(bar.contains(r#""key":"spend""#) && bar.contains("$1.75"), "{bar}");
+    let event = concat!("\x1b_tsp;e;", r#"{"ev":"action","sf":"s1","id":"dock.line.bar.extras.spend","act":"click"}"#, "\x1b\\");
+    let fake = Fake(Default::default(), vec![event.as_bytes().to_vec(); 2]);
+    let mut session = Session::with_terminal(fake, Options::new().app("collab").record(None)).unwrap().unwrap();
+    let sf = session.open(SurfaceOptions::inline()).unwrap();
+    for panel in [Some((Panel::Spend, 0)), None] {
+        session.render(sf, app.view()).unwrap();
+        let Some(Input::Msg(Msg::Spend, _)) = session.next(Some(Duration::from_millis(20))).unwrap() else { panic!("Spend is not clickable") };
+        app.on_msg(Msg::Spend);
+        assert!(app.panel == panel);
+    }
 }
 
 #[test]
-fn both_footers_separate_reported_usd_from_recorded_tokens() {
+fn the_spend_sheet_keeps_totals_off_both_footers() {
     use crate::harness::openai::pricing::Total;
     use ratatui::layout::Rect;
     use unicode_width::UnicodeWidthStr;
@@ -5377,12 +5383,13 @@ fn both_footers_separate_reported_usd_from_recorded_tokens() {
     app.hub.api_spend.record("bob", Total::count("fixture", true, 1, [12_400_000, 12_152_000, 88_000], 12_400_000));
     let text = |width| app.status_line(Rect::new(0, 0, width, 1)).spans.iter().map(|s| s.content.as_ref()).collect::<String>();
     let bar = app.composer_bar(true).to_json().to_string();
+    assert!(bar.contains(r#""key":"spend""#) && bar.contains(r#""icon":"gauge""#), "{bar}");
     for words in [&text(100), &bar] {
-        assert!(words.contains("$0.00 · 12.5M tok · 1 unmeasured") && !words.contains("90.29"), "{words}");
+        assert!(words.contains("Spend") && !words.contains('$') && !words.contains("tok"), "{words}");
     }
     let narrow = text(26);
-    assert!(narrow.width() <= 26 && !narrow.contains('$') && narrow.contains("Spend"), "{narrow}");
-    assert!(text(10).width() <= 10);
+    assert!(narrow.width() <= 26 && narrow.contains("Spend"), "{narrow}");
+    assert!(!text(10).contains("Spend") && !text(4).contains("Spend"));
     let sheet = app.spend().iter().map(|n| n.to_json().to_string()).collect::<String>();
     for want in ["Reported USD", "Recorded tokens", "Unmeasured", "12.4M in (98% cached) · 88k out"] {
         assert!(sheet.contains(want), "{want}: {sheet}");

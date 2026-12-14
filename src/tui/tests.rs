@@ -5753,6 +5753,7 @@ fn the_composer_and_status_bars_are_terns_and_their_segs_click() {
     click(&mut app, "Ctrl+O members");
     assert!(matches!(app.panel, Some((Panel::Members, _))));
     app.panel = None;
+    app.agents[0].on_turn_end(Some(1.75), 0);
     click(&mut app, "Spend");
     assert!(matches!(app.panel, Some((Panel::Spend, _))));
     app.panel = None;

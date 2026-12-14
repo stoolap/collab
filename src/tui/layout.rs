@@ -785,12 +785,9 @@ impl App {
         };
         let members = [Span::styled(key, Style::default().add_modifier(Modifier::BOLD)), Span::styled(label, dim)];
         let members_w = width(&members);
-        let usage = self.group_usage(shown.iter().copied()).compact();
-        let spend_at = usize::from(area.width.saturating_sub(members_w + 6));
         let mut tail = Vec::with_capacity(4);
-        if area.width == 0 || spend_at >= 5 {
-            let label = if !usage.is_empty() && (area.width == 0 || usage.width() <= spend_at) { usage } else { "Spend".into() };
-            tail.push(Span::styled(label, dim));
+        if area.width == 0 || area.width.saturating_sub(members_w + 6) >= 5 {
+            tail.push(Span::styled("Spend", dim));
             tail.push(Span::styled(" · ", dim));
         }
         let spend_w = width(&tail);

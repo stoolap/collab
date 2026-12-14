@@ -802,10 +802,7 @@ impl App {
                 }
             }
         }
-        // the group's spend at a glance, as the ratatui status line has it;
-        // each member's own is on its tray card
-        // before it, the members' window, where each one's model and effort
-        // switch
+        // The members' window switches each member's model and effort.
         let members = self.agents.iter().filter(|a| !a.removed).count();
         if members > 0 {
             place = place.child(
@@ -816,10 +813,7 @@ impl App {
                     .on_click(Msg::Members),
             );
         }
-        let usage = self.group_usage(self.agents.iter().filter(|a| !a.removed)).compact();
-        if !usage.is_empty() {
-            place = place.child(ui::seg(usage).key("spend").tone(Tone::Muted).prop("title", "Reported USD and recorded tokens").on_click(Msg::Spend));
-        }
+        place = place.child(ui::seg("Spend").key("spend").tone(Tone::Muted).prop("icon", "gauge").on_click(Msg::Spend));
         let working = self.agents.iter().any(|a| !a.removed && matches!(a.status, Status::Working | Status::Asking));
         let end: Node<Msg> = if working {
             ui::text("").key("stop").role("omp.composer.stop").prop("title", "Stop every member at work").on_click(Msg::StopAll).into()
