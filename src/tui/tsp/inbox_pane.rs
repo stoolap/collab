@@ -556,8 +556,9 @@ enum Page {
 /// another post changes.
 #[derive(Default)]
 struct Posts {
-    /// The entries they are, whether they are a failure, and the clock's form.
-    key: (Vec<usize>, bool, bool),
+    /// The entries they are, their post ids, whether they are a failure,
+    /// and the clock's form.
+    key: (Vec<usize>, Vec<i64>, bool, bool),
     posts: Vec<(PostView, usize)>,
 }
 
@@ -676,17 +677,30 @@ impl Routes {
     fn thread(&mut self, app: &App, r: &inbox::Row) -> (Option<Body>, Vec<Msg>) {
         let ask = r.cause.is_some_and(|p| app.entries[p].text.starts_with("[ask] "));
         let failure = app.inbox_failure(r.i);
-        let key = (if failure { vec![r.i] } else { app.thread(r.i) }, failure, app.surface.hour12);
-        // a failure's text is what to do now, so it is built each time
-        if failure || self.posts.key != key {
-            let reuse = !failure && (self.posts.key.1, self.posts.key.2) == (key.1, key.2);
-            let mut built: HashMap<usize, (PostView, usize)> =
-                std::mem::take(&mut self.posts.posts).into_iter().filter(|_| reuse).map(|p| (p.0.key, p)).collect();
+        let thread = if failure { vec![r.i] } else { app.thread(r.i) };
+        // an entry's place moves when the stream is cut; its post id does not
+        let ids: Vec<i64> = thread.iter().map(|&j| app.entries[j].post).collect();
+        let key = (thread, ids, failure, app.surface.hour12);
+        // a failure's text is what to do now, and an entry no post has no
+        // id to know it by, so each is built each time
+        if failure || key.1.contains(&0) || self.posts.key != key {
+            let reuse = !failure && (self.posts.key.2, self.posts.key.3) == (key.2, key.3);
+            let old = std::mem::take(&mut self.posts.posts);
+            let mut built: HashMap<i64, (PostView, usize)> = self.posts.key.1.iter().copied().zip(old).filter(|(id, _)| reuse && *id > 0).collect();
             self.posts.posts = key
                 .0
                 .iter()
-                .map(|&j| {
-                    built.remove(&j).unwrap_or_else(|| {
+                .zip(&key.1)
+                .map(|(&j, id)| {
+                    let moved = |(mut p, size): (PostView, usize)| {
+                        if p.key == j {
+                            return (p, size);
+                        }
+                        p.key = j;
+                        let size = json_len(&p) + 1;
+                        (p, size)
+                    };
+                    built.remove(id).map(moved).unwrap_or_else(|| {
                         let e = &app.entries[j];
                         let (time, body) = if failure { (app.surface.clock(&e.at), app.open_row(r).0.to_string()) } else { app.conversation_entry(j) };
                         let mut p = PostView { key: j, who: e.who.clone(), mine: e.kind == Kind::Mine, time, body };
@@ -1584,6 +1598,28 @@ mod tests {
         assert_eq!(all.len(), 25);
         assert_eq!(page_through(&app, &mut routes, true), all, "Show earlier");
         assert_eq!(page_through(&app, &mut routes, false), all, "Show later");
+    }
+
+    #[test]
+    fn a_stream_cut_moves_no_post_text_to_another_post() {
+        let mut app = App::offline(&["alice", "bob"]);
+        app.hub.set_person("robin");
+        app.tern = true;
+        post(&mut app, "bob", "finding", "@robin Before");
+        let asked = post(&mut app, "alice", "question", "@robin First?");
+        let n = app.entries[asked].post;
+        post(&mut app, "bob", "answer", &format!("@robin re://{n} Second."));
+        app.inbox_pick(asked);
+        let mut routes = Routes::default();
+        open(&mut app, &mut routes);
+        let shown = |routes: &Routes| thread(routes).posts.iter().map(|p| (p.who.clone(), p.body.clone())).collect::<Vec<_>>();
+        let before = shown(&routes);
+        assert_eq!(before.len(), 2);
+        app.drop_oldest(1);
+        app.inbox_changed();
+        routes.update(&app);
+        assert_eq!(shown(&routes), before);
+        assert_eq!(thread(&routes).posts.iter().map(|p| p.key).collect::<Vec<_>>(), app.thread(asked - 1));
     }
 
     #[test]
