@@ -3019,14 +3019,11 @@ fn a_message_for_the_person_stands_out() {
     app.panel = Some((Panel::Inbox, 0));
     let view = app.view();
     let sheet = view.regions()[2].expect("the layer").child_nodes()[0].to_json();
-    // a window in the middle at Branch's size, one for the list and a
-    // post, not a sheet at a side
-    assert_eq!(
-        (&sheet["p"]["head"], sheet["p"].get("side"), &sheet["p"]["role"], &sheet["p"]["modal"]),
-        (&serde_json::json!("My messages"), None, &serde_json::json!("collab.inbox"), &serde_json::json!(true))
-    );
-    // tern's own lg card: no rule on its inner parts (1703)
+    assert_eq!(sheet["p"]["head"], "My messages");
+    assert_eq!(sheet["p"]["side"], "right");
     assert_eq!(sheet["p"]["size"], "lg");
+    assert_eq!(sheet["p"]["modal"], true);
+    assert_eq!(sheet["p"]["actions"]["outside"], "close");
     assert!(!SHEET.contains("collab.inbox"));
     // Ctrl+P closes it, and opens it again
     let ctrl_p = KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL);
@@ -3072,20 +3069,22 @@ fn a_message_for_the_person_stands_out() {
     for want in [r#""text":"← Back""#, r#""text":"Show in stream""#, r#""author":"@bob""#, "question", "@robin and this?"] {
         assert!(s.contains(want), "{want} missing: {s}");
     }
-    // Back, Show in stream and the × in its head, at hand however long
-    // the post: the head's end is its last child, the post its first
-    let kids = sheet["c"].as_array().unwrap();
-    let end = kids.last().unwrap().to_string();
+    // Keep the controls in the head and the reply below the scrolling thread.
+    assert_eq!(sheet["p"]["side"], "right");
+    let end = keyed(&sheet, "end").to_string();
     assert!(end.contains("← Back") && end.contains("Show in stream") && end.contains(r#""icon":"x""#), "{end}");
-    assert!(!kids[0].to_string().contains("← Back"), "{}", kids[0]);
-    let reply = &sheet["c"].as_array().unwrap().iter().find(|c| c["p"]["key"] == "reply").expect("a reply")["p"];
-    assert_eq!(reply["placeholder"], "Reply to @bob");
+    assert_eq!(keyed(&sheet, "thread")["k"], "scroll");
+    assert_eq!(keyed(&sheet, "foot")["p"]["placeholder"], "Reply to @bob");
+    let wire = tern_sdk::reconcile::Doc::from_view(app.view()).unwrap();
+    let overlay = &wire.regions()[2].as_ref().unwrap().children()[0];
+    assert_eq!(overlay.props()["foot"], REPLY);
+    assert!(overlay.children().iter().any(|node| node.id() == REPLY && node.kind() == "editor"));
     // Only the reply recipient's suggestion appears, without the address.
     let now = Instant::now();
     app.remember_suggestion("bob", "either way", now);
     app.remember_suggestion("alice", "wrong reply", now);
     let sheet = app.view().regions()[2].unwrap().child_nodes()[0].to_json();
-    assert_eq!(keyed(&sheet, "reply")["p"]["placeholder"], "⇥ Tab  either way");
+    assert_eq!(keyed(&sheet, "foot")["p"]["placeholder"], "⇥ Tab  either way");
     app.ghosts.clear();
     // Back is the list again; Show in stream shows it there, the inbox closed
     app.read(None);

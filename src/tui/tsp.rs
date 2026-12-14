@@ -161,7 +161,7 @@ const MERGE_POINTS: usize = 120;
 /// The composer's id: `dock` region, key `ed`.
 const EDITOR: &str = "dock.line.ed";
 /// The reply under a post read in My messages.
-const REPLY: &str = "layer.inbox.reply";
+const REPLY: &str = "layer.inbox.foot";
 /// The why under a poll's options, over the composer.
 const WHY: &str = "dock.ballot.why";
 /// The / and @ list's id: its items are `{LIST}.{n}`.

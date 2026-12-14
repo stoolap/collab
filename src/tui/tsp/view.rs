@@ -271,20 +271,20 @@ impl App {
                 .end(close_x(true))
                 .into()
         };
-        // My messages: a wide window in the middle, as Spend, to read and
-        // write in; its head's end holds what it needs at hand
-        let inbox = |rows: Vec<Node<Msg>>, end: Node<Msg>| -> Node<Msg> {
+        // My messages: a sheet beside the stream, with the reply below the
+        // scrolling thread and the controls in the head.
+        let inbox = |body: Node<Msg>, end: Node<Msg>| {
             ui::overlay()
                 .key("inbox")
                 .head("My messages")
                 .role("collab.inbox")
+                .side(ui::OverlaySide::Right)
                 .size(ui::OverlaySize::Lg)
                 .modal(true)
                 .prop("actions", serde_json::json!({"outside": "close"}))
                 .on_action("close", Msg::ClosePanel)
-                .children(rows)
+                .child(body)
                 .end(end)
-                .into()
         };
         match self.panel {
             Some((Panel::Tasks, _)) => {
@@ -334,7 +334,7 @@ impl App {
                 let nav = buttons_row("nav")
                     .child(ui::button("← Back").key("back").size(ui::ButtonSize::Sm).keys(["esc"]).on_click(Msg::Read(None)))
                     .child(close_x(false).key("x"));
-                layer.push(inbox(vec![self.node(i, false, false)], nav.into()));
+                layer.push(inbox(self.node(i, false, false), nav.into()).into());
             }
             // a post read whole in the sheet: back to the list,
             // or to where it is in the stream
@@ -383,7 +383,6 @@ impl App {
                     format!("Reply to @{}", e.who)
                 };
                 let reply = ui::editor()
-                    .key("reply")
                     .text(text.to_owned())
                     .cursor(cursor)
                     .placeholder(placeholder)
@@ -392,7 +391,7 @@ impl App {
                     .sendable(true)
                     .on_send(|t| Msg::Send(t.to_owned()))
                     .on_edit(|e| Msg::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len));
-                layer.push(inbox(vec![posts.into(), reply.into()], nav.into()));
+                layer.push(inbox(posts.into(), nav.into()).foot(reply).into());
             }
             Some((Panel::Inbox, row)) => {
                 // the posts to the person as a mail list: a row a post, newest first, who
@@ -422,7 +421,7 @@ impl App {
                 } else {
                     ui::list().key("posts").selected(picked).children(mine).on_select(|id| Msg::Read(id.rsplit('.').next().and_then(|n| n.parse().ok()))).into()
                 };
-                layer.push(inbox(vec![body], close_x(true).into()));
+                layer.push(inbox(body, close_x(true).into()).into());
             }
             Some((Panel::Keys, _)) => layer.push(keys_panel(
                 self.paths.data.join(crate::rules::FILE).display().to_string(),
