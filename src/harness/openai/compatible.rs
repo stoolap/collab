@@ -42,6 +42,14 @@ const MAX_MODELS: usize = 8 << 20;
 const IDLE: Duration = Duration::from_secs(30);
 const MODEL_ID_MAX: usize = 256;
 const DISPLAY_NAME_MAX: usize = 256;
+/// Short placeholder keys ("1", "x", "local", "ollama") are common for local
+/// servers and can naturally appear inside URLs or model names ("mixtral",
+/// "llama3"). Substring echo rejection applies only to real-length secrets.
+const ECHO_SECRET_MIN_LEN: usize = 16;
+
+fn echoes_secret(text: &str, secret: &str) -> bool {
+    secret.len() >= ECHO_SECRET_MIN_LEN && text.contains(secret)
+}
 
 /// Returns whether `id` is a safe, non-empty model identifier.
 /// Preserves characters such as `/`, `:`, `.`, `-`, `_`, `@`, and `+`.
@@ -198,11 +206,11 @@ impl Saved {
             Ok(bytes) => {
                 let saved: Self = serde_json::from_slice(&bytes).map_err(|_| "Collab cannot read the saved OpenAI-compatible settings.".to_owned())?;
                 let url = parse_base_url(&saved.base_url).map_err(|_| "The saved OpenAI-compatible base URL is not valid.".to_owned())?;
-                if url.contains(saved.key.secret())
+                if echoes_secret(&url, saved.key.secret())
                     || saved
                         .models
                         .iter()
-                        .any(|m| !valid_model_id(&m.slug) || m.slug.contains(saved.key.secret()) || m.display_name.contains(saved.key.secret()))
+                        .any(|m| !valid_model_id(&m.slug) || echoes_secret(&m.slug, saved.key.secret()) || echoes_secret(&m.display_name, saved.key.secret()))
                 {
                     return Err("The saved OpenAI-compatible settings are not valid.".to_owned());
                 }
@@ -235,7 +243,7 @@ pub fn connect_and_save(base_url: &str, key: String, stop: &AtomicBool) -> Resul
 pub fn connect_and_save_in(home: &Path, base_url: &str, key: String, stop: &AtomicBool) -> Result<Saved, String> {
     let key = CompatibleKey::parse(key)?;
     let base_url = parse_base_url(base_url)?;
-    if base_url.contains(key.secret()) {
+    if echoes_secret(&base_url, key.secret()) {
         return Err("The API base URL must not contain the API key.".to_owned());
     }
     let models = fetch_models(&base_url, &key, stop)?;
@@ -393,21 +401,24 @@ pub fn parse_models(text: &str, secret: &str) -> Result<Vec<CompatibleModel>, St
     let root: Value = serde_json::from_str(text).map_err(|_| "The API endpoint sent an invalid model list.".to_owned())?;
     let entries =
         root.get("data").or_else(|| root.get("models")).and_then(Value::as_array).ok_or_else(|| "The API endpoint sent an invalid model list.".to_owned())?;
+    if entries.is_empty() {
+        return Err("The API endpoint listed no models.".to_owned());
+    }
     let mut models: Vec<CompatibleModel> = Vec::with_capacity(entries.len());
     for entry in entries {
         let Some(obj) = entry.as_object() else {
             return Err("The API endpoint sent an invalid model list.".to_owned());
         };
         let slug = obj.get("id").and_then(Value::as_str).map(str::trim).ok_or_else(|| "The API endpoint sent an invalid model list.".to_owned())?;
-        if !valid_model_id(slug) || (!secret.is_empty() && slug.contains(secret)) {
+        if echoes_secret(slug, secret) {
             return Err("The API endpoint sent an invalid model list.".to_owned());
         }
         let raw_label = obj.get("display_name").or_else(|| obj.get("name")).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
-        if let Some(label) = raw_label
-            && !secret.is_empty()
-            && label.contains(secret)
-        {
+        if raw_label.is_some_and(|label| echoes_secret(label, secret)) {
             return Err("The API endpoint sent an invalid model list.".to_owned());
+        }
+        if !valid_model_id(slug) {
+            continue;
         }
         let display_name = match raw_label {
             Some(label) if label.len() <= DISPLAY_NAME_MAX && !label.chars().any(char::is_control) => label.to_owned(),
@@ -423,7 +434,7 @@ pub fn parse_models(text: &str, secret: &str) -> Result<Vec<CompatibleModel>, St
         models.push(CompatibleModel { slug: slug.to_owned(), display_name, window });
     }
     if models.is_empty() {
-        return Err("The API endpoint listed no models.".to_owned());
+        return Err("The API endpoint sent an invalid model list.".to_owned());
     }
     Ok(models)
 }
@@ -492,6 +503,46 @@ mod tests {
             let err = parse_base_url(bad).unwrap_err();
             assert!(!err.contains(accidental_secret), "URL error leaked input for {bad:?}: {err}");
         }
+        assert_eq!(parse_base_url(&format!("https://user:{accidental_secret}@example.com/v1")), Err("The API base URL must not include user credentials."));
+        assert_eq!(parse_base_url("ftp://127.0.0.1:8000/v1"), Err("The API base URL must start with https:// (or http:// for localhost)."));
+    }
+
+    #[test]
+    fn short_placeholder_keys_work_on_local_endpoints_while_long_secrets_reject_echoes() {
+        let home = tempfile::tempdir().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            for expected_key in ["1", "local", "x", "llama"] {
+                let (mut socket, _) = listener.accept().unwrap();
+                let headers: Vec<_> = BufReader::new(&mut socket).lines().map(Result::unwrap).take_while(|line| !line.is_empty()).collect();
+                assert!(headers.iter().any(|h| h == &format!("Authorization: Bearer {expected_key}")));
+                let body =
+                    r#"{"data":[{"id":"mixtral","name":"Mixtral Local"},{"id":"llama3:8b"},{"id":"bad id with spaces"},{"id":"qwen/qwen3-coder:free"}]}"#;
+                write!(socket, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                    .unwrap();
+            }
+        });
+
+        let stop = AtomicBool::new(false);
+        for (url, key) in [
+            (format!("http://127.0.0.1:{port}/v1"), "1"),
+            (format!("http://localhost:{port}/v1"), "local"),
+            (format!("http://127.0.0.1:{port}/v1"), "x"),
+            (format!("http://localhost:{port}/v1"), "llama"),
+        ] {
+            let saved = connect_and_save_in(home.path(), &url, key.into(), &stop).unwrap();
+            assert_eq!(saved.models.iter().map(|m| m.slug.as_str()).collect::<Vec<_>>(), ["mixtral", "llama3:8b", "qwen/qwen3-coder:free"]);
+            let reread = Saved::read(home.path()).unwrap().unwrap();
+            assert_eq!(reread, saved);
+        }
+        server.join().unwrap();
+
+        // A real-length secret (>= 16 chars) inside the URL is still rejected without network I/O.
+        let long_secret = "sk-long-secret-token-12345";
+        let url_with_secret = format!("https://example.com/{long_secret}/v1");
+        let err = connect_and_save_in(home.path(), &url_with_secret, long_secret.into(), &stop).unwrap_err();
+        assert_eq!(err, "The API base URL must not contain the API key.");
     }
 
     #[test]
