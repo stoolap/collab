@@ -193,6 +193,17 @@ fn a_reply_to_a_waiting_plan_leaves_its_buttons_on_the_plan() {
 }
 
 #[test]
+fn tern_s_sidebar_sends_a_bounded_number_of_rows() {
+    let mut app = app();
+    app.surface.cols = 160;
+    for n in 0..50 {
+        post(&mut app, "bob", "question", &format!("@robin step {n}?"));
+    }
+    let s = serde_json::to_string(&app.view().regions()[2].unwrap().to_json()).unwrap();
+    assert!(s.contains("10 more · Ctrl+P, then ↓") && !s.contains("step 9?"), "{s}");
+}
+
+#[test]
 fn rows_are_built_once_per_change() {
     let mut app = app();
     post(&mut app, "bob", "question", "@robin which way?");

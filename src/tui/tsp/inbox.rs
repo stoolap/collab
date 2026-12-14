@@ -215,6 +215,8 @@ type Cached<K, V> = RefCell<Option<(K, V)>>;
 
 /// The sidebar's width, in columns.
 pub(in crate::tui) const SIDE_W: u32 = 44;
+/// The most rows tern's sidebar sends past the picked one's place.
+const SIDE_SHOWN: usize = 40;
 /// The least the stream keeps beside the sidebar: a narrower window has
 /// My messages as a popup.
 const STREAM_MIN: u32 = 80;
@@ -700,8 +702,15 @@ impl App {
                     let body: String = body.lines().take(super::super::sidebar::BODY_LINES).collect::<Vec<_>>().join("\n");
                     inside.push(ui::col().key("open").role("collab.side-open").child(ui::md(body).key("body")).child(acts).into());
                 }
-                if at + 1 < rows.len() {
-                    inside.push(list("below", &rows[at + 1..], String::new()));
+                // SIDE_SHOWN rows at most, and through the picked one: a
+                // long tab costs a frame no more; ↓ reaches the rest
+                let end = rows.len().min((at + 1).max(SIDE_SHOWN));
+                if at + 1 < end {
+                    inside.push(list("below", &rows[at + 1..end], String::new()));
+                }
+                if end < rows.len() {
+                    let more = format!("{} more · Ctrl+P, then ↓", rows.len() - end);
+                    inside.push(ui::text(vec![ui::span(more).style(ui::Token::Muted)]).key("more").into());
                 }
                 parts.push(ui::scroll().key("rows").prop("grow", true).children(inside).into());
             }
