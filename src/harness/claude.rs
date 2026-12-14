@@ -700,6 +700,15 @@ pub(crate) fn member_events(name: &str, mcp: Option<&std::path::Path>, m: Value)
         let mode = r["decision_reason"].as_str().and_then(|w| w.strip_prefix(crate::rules::MOVE_ASK));
         crate::runtime::move_lines::asked(name, &request_id, call, mode);
     }
+    // Claude Code 2.1.346's plan mode asks of collab's own tools, its
+    // --allowedTools aside: the screen may answer it with no card
+    if r["decision_reason_type"] == "mode"
+        && tool.starts_with("mcp__collab__")
+        && tool != "mcp__collab__move_lines"
+        && !crate::runtime::forward::is_forwarded(tool)
+    {
+        return events(m).into_iter().map(|e| if matches!(e, AgentEvent::Ask { .. }) { AgentEvent::ModeAsk(Box::new(e)) } else { e }).collect();
+    }
     if !crate::runtime::forward::is_forwarded(tool) {
         return events(m);
     }

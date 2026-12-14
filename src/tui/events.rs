@@ -41,12 +41,6 @@ fn suggestion_body<'a>(name: &str, text: &'a str) -> Option<&'a str> {
 /// Why a member's plan waits refuse `ready` and `restart`, after the tool's name.
 pub(super) const PLAN_WAITS: &str = "cannot run in plan mode. The plan's approval ends plan mode. Call it after the approval.";
 
-/// One of collab's own tools that a member in plan mode calls with no card:
-/// not Move Lines, which edits files, nor a person's MCP tool it forwards.
-fn plan_own_tool(tool: &str) -> Option<&str> {
-    tool.strip_prefix("mcp__collab__").filter(|t| *t != "move_lines" && !crate::runtime::forward::is_forwarded(tool))
-}
-
 impl App {
     /// Handles `ev`, and says if the screen can show it. A member's request
     /// state changes only its wait label: false when that label stays the
@@ -672,21 +666,22 @@ impl App {
                     self.error(format!("could not answer @{name}: {e}"));
                 }
             }
-            // Claude Code 2.1.346 asks of collab's own tools in plan mode
-            // (decision_reason_type "mode"), its --allowedTools aside: collab
-            // answers with no card, and keeps no ask
-            AgentEvent::Ask { request_id, tool, input, why, .. }
-                if why == "mode" && !self.agents[i].stopped && self.agents[i].mode(&self.opts) == "plan" && plan_own_tool(&tool).is_some() =>
-            {
-                let a = &mut self.agents[i];
-                let answered = match plan_own_tool(&tool) {
-                    Some(own @ ("ready" | "restart")) => a.refuse(&request_id, &format!("`{own}` {PLAN_WAITS}")),
-                    _ => a.answer(&request_id, &input, &Value::Null, true, false),
-                };
-                if let Err(e) = answered {
-                    self.error(format!("could not answer @{name}: {e}"));
+            // Claude Code's plan mode asks of collab's own tools: collab
+            // answers with no card, and keeps no ask, while it has the
+            // member in plan mode and not stopped; else the card as before
+            AgentEvent::ModeAsk(ask) => match *ask {
+                AgentEvent::Ask { request_id, tool, input, .. } if !self.agents[i].stopped && self.agents[i].mode(&self.opts) == "plan" => {
+                    let a = &mut self.agents[i];
+                    let answered = match tool.strip_prefix("mcp__collab__") {
+                        Some(own @ ("ready" | "restart")) => a.refuse(&request_id, &format!("`{own}` {PLAN_WAITS}")),
+                        _ => a.answer(&request_id, &input, &Value::Null, true, false),
+                    };
+                    if let Err(e) = answered {
+                        self.error(format!("could not answer @{name}: {e}"));
+                    }
                 }
-            }
+                ask => self.agent_event(i, ask),
+            },
             // a request the member's provider adapter refused before a card
             AgentEvent::Refused { request_id, why } => {
                 if let Err(e) = self.agents[i].refuse(&request_id, &why) {

@@ -269,6 +269,10 @@ pub enum AgentEvent {
         name: String,
         warning: bool,
     },
+    /// An `Ask` of one of collab's own tools, not Move Lines, that Claude
+    /// Code's plan mode made (`decision_reason_type` "mode"), its
+    /// --allowedTools aside: collab may answer it with no card.
+    ModeAsk(Box<AgentEvent>),
     AskWithdrawn {
         request_id: String,
     },

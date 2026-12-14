@@ -3853,14 +3853,18 @@ fn a_claude_member_in_plan_mode_calls_collab_s_own_tools_with_no_card() {
     app.agents[0].run_on(Box::new(Answers(answers.clone())));
     // the request as a loopback probe of Claude Code 2.1.346 in plan mode
     // got it: decision_reason_type "mode", no decision_reason
-    let ask = |app: &mut App, request: &str, tool: &str| {
-        let m = serde_json::json!({"type": "control_request", "request_id": request, "request": {
+    let asked = |app: &mut App, request: &str, tool: &str, reason: Value| {
+        let mut m = serde_json::json!({"type": "control_request", "request_id": request, "request": {
             "subtype": "can_use_tool", "tool_name": tool, "mcp_server": {"name": "collab", "source": "dynamic"},
-            "display_name": "Post", "input": {"text": "hi"}, "decision_reason_type": "mode", "tool_use_id": format!("toolu_{request}")}});
+            "display_name": "Post", "input": {"text": "hi"}, "tool_use_id": format!("toolu_{request}")}});
+        for (k, v) in reason.as_object().unwrap() {
+            m["request"][k] = v.clone();
+        }
         for e in crate::harness::claude::member_events("planner", None, m) {
             app.agent_event(0, e);
         }
     };
+    let ask = |app: &mut App, request: &str, tool: &str| asked(app, request, tool, serde_json::json!({"decision_reason_type": "mode"}));
     let taken = |answers: &Arc<std::sync::Mutex<Vec<String>>>| std::mem::take(&mut *answers.lock().unwrap());
     app.agents[0].planning = true;
     ask(&mut app, "p1", "mcp__collab__post");
@@ -3884,6 +3888,15 @@ fn a_claude_member_in_plan_mode_calls_collab_s_own_tools_with_no_card() {
     // a person's MCP tool that collab forwards is refused as before
     ask(&mut app, "p6", "mcp__collab__fixture__echo");
     assert_eq!(taken(&answers), ["p6 deny mcp__collab__fixture__echo refused: this member has no MCP server settings."]);
+    // the reason's type decides, not its words: "mode" with words is
+    // answered; the words "mode" with no type, or a rule's ask, are cards
+    asked(&mut app, "p10", "mcp__collab__post", serde_json::json!({"decision_reason_type": "mode", "decision_reason": "plan mode"}));
+    assert_eq!(taken(&answers), ["p10 allow false"]);
+    asked(&mut app, "p11", "mcp__collab__post", serde_json::json!({"decision_reason": "mode"}));
+    let rule = serde_json::json!({"decision_reason_type": "hook", "decision_reason": format!("{}not yours", crate::rules::RULE_ASK)});
+    asked(&mut app, "p12", "mcp__collab__post", rule);
+    assert!(taken(&answers).is_empty());
+    assert_eq!(app.asks.len(), 2);
     // out of plan mode, another tool, or after a /stop: the card, no answer
     app.agents[0].planning = false;
     ask(&mut app, "p7", "mcp__collab__post");
@@ -3893,7 +3906,7 @@ fn a_claude_member_in_plan_mode_calls_collab_s_own_tools_with_no_card() {
     app.agents[0].interrupt().unwrap();
     ask(&mut app, "p9", "mcp__collab__post");
     assert!(taken(&answers).is_empty());
-    assert_eq!(app.asks.len(), 3);
+    assert_eq!(app.asks.len(), 5);
 }
 
 #[test]
