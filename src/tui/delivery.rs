@@ -138,6 +138,10 @@ impl App {
     pub(super) fn posted(&mut self, p: Posted) {
         // a post can settle a plan, a review or a question in My messages
         self.inbox_changed();
+        // a reply being written keeps what it answers
+        if self.mailbox.to.is_none() && !self.input.is_empty() {
+            self.mailbox.to = self.replying().map(|e| e.post);
+        }
         if p.kind == "ask" {
             self.refresh_questions();
         }

@@ -318,3 +318,52 @@ fn tern_has_my_messages_as_a_popup_in_any_window() {
     assert!(s.contains("Waiting 1") && s.contains("@alice · plan"), "{s}");
     assert!(SHEET.contains(".sf-overlay[data-role='collab.inbox'] .sf-item-detail { grid-column: 2 / 4; grid-row: 2; }"));
 }
+
+#[test]
+fn a_reply_answers_the_waiting_question_it_shows_whoever_writes_after_it() {
+    let mut app = app();
+    let q = post(&mut app, "alice", "question", "@robin which branch?");
+    let id = app.entries[q].post;
+    let answer = post(&mut app, "bob", "answer", &format!("@robin re #{id}: main, I think"));
+    let r = row(&app, answer).expect("the question's conversation");
+    assert_eq!((r.category, r.cause, r.waiting), (Category::Question, Some(q), true));
+    // Reply opens the conversation to answer alice's question, not bob
+    let reply = app.open_row(&r).1.iter().find(|(label, _)| *label == "Reply").map(|(_, m)| m.clone()).expect("Reply");
+    app.on_msg(reply);
+    assert_eq!(app.replying().map(|e| e.post), Some(id));
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.hub.set_listener(tx);
+    for c in "dev".chars() {
+        app.key(KeyEvent::from(KeyCode::Char(c)));
+    }
+    // another answer while the reply is written does not move it
+    post(&mut app, "bob", "answer", &format!("@robin re #{id}: or dev"));
+    assert_eq!(app.replying().map(|e| e.post), Some(id));
+    app.key(KeyEvent::from(KeyCode::Enter));
+    let sent: Vec<String> = rx.try_iter().filter(|p| p.author == "robin").map(|p| p.body).collect();
+    assert!(sent.len() == 1 && sent[0].starts_with(&format!("@alice re #{id} ")) && sent[0].ends_with(": dev"), "{sent:?}");
+}
+
+#[test]
+fn a_long_tab_draws_the_rows_in_sight_and_reaches_its_last() {
+    let mut app = app();
+    for n in 0..300 {
+        post(&mut app, "bob", "question", &format!("@robin question {n}?"));
+    }
+    // tern: the popup gets the rows around the picked one, not all
+    let list = |app: &App, row| app.inbox_list(row)[1].clone();
+    assert_eq!(list(&app, 0).child_nodes().len(), 60);
+    let last = list(&app, 299).to_json().to_string();
+    assert!(last.contains("question 0?") && !last.contains("question 299?"), "{last}");
+    // the terminal: PgDn to the last row shows it, the first out of sight
+    app.tern = false;
+    app.panel = Some((Panel::Inbox, 0));
+    assert!(terminal(&app, 100).iter().any(|r| r.contains("question 299?")));
+    for _ in 0..31 {
+        app.key(KeyEvent::from(KeyCode::PageDown));
+    }
+    assert!(app.panel == Some((Panel::Inbox, 299)));
+    let rows = terminal(&app, 100);
+    assert!(rows.iter().any(|r| r.contains("question 0?")) && !rows.iter().any(|r| r.contains("question 299?")), "{rows:#?}");
+    assert!(rows.iter().any(|r| r.contains("› ") && r.contains("question 0?")), "{rows:#?}");
+}

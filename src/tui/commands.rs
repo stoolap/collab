@@ -328,6 +328,8 @@ impl App {
                 // An explicit plan verdict already names its target. Other
                 // replies in My messages quote the post they answer.
                 let reply = self.approve_written_plan(body).or_else(|| self.replying().map(|e| hub::reply(&e.who, e.post, &e.detail, &human, body)));
+                // the next reply answers the conversation's newest again
+                self.mailbox.to = None;
                 if let Err(e) = self.hub.post(&human, "say", reply.as_deref().unwrap_or(body)) {
                     self.error(format!("database error: {e}"));
                 }

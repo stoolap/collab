@@ -659,13 +659,16 @@ impl App {
     }
 
     /// The post what is written answers: in the conversation read in My
-    /// messages, its newest not the person's.
+    /// messages, the one fixed in `mailbox.to`, else its newest not the
+    /// person's.
     pub(super) fn replying(&self) -> Option<&Entry> {
         if !matches!(self.panel, Some((Panel::Inbox, _))) {
             return None;
         }
         let i = self.reading.filter(|&i| i < self.entries.len())?;
-        let newest = self.thread(i).into_iter().rev().find(|&j| self.entries[j].kind != Kind::Mine);
+        let thread = self.thread(i);
+        let fixed = self.mailbox.to.and_then(|to| thread.iter().copied().find(|&j| self.entries[j].post == to));
+        let newest = fixed.or_else(|| thread.into_iter().rev().find(|&j| self.entries[j].kind != Kind::Mine));
         self.entries.get(newest.unwrap_or(i)).filter(|e| e.post > 0)
     }
 

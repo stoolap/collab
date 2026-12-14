@@ -2854,8 +2854,9 @@ fn tern_inbox_keeps_the_caret_on_its_reply() {
     let before = Doc::from_view(app.view()).unwrap();
     app.posted(post(2, "@robin re #1: any news?"));
     let after = Doc::from_view(app.view()).unwrap();
-    // A new post changes the thread, not the focused editor's identity.
-    assert_eq!(app.replying().unwrap().post, 2);
+    // A new post changes the thread, not the focused editor's identity,
+    // nor what the reply being written answers.
+    assert_eq!(app.replying().unwrap().post, 1);
     assert!(
         !before
             .ops(&after, "s")

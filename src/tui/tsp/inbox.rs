@@ -149,6 +149,10 @@ pub(in crate::tui) struct Mailbox {
     pub keys: bool,
     /// The sidebar's picked row: a reply to it or a new row keeps it.
     pub pick: Option<RowId>,
+    /// The post a reply answers, by its id, once it is fixed: the waiting
+    /// question opened, or the newest when a post came while the reply
+    /// was written. None follows the conversation's newest.
+    pub to: Option<i64>,
     /// The terminal's width as last drawn.
     pub width: Cell<u32>,
     generation: Cell<u64>,
@@ -218,6 +222,9 @@ pub(in crate::tui) const SIDE_W: u32 = 44;
 const STREAM_MIN: u32 = 80;
 /// The data directory's file that says the person hid the sidebar.
 const HIDDEN_FILE: &str = "inbox";
+/// The rows tern's popup gets at a time, around the picked one: more than
+/// a tall window shows.
+const POPUP_ROWS: usize = 60;
 
 impl Mailbox {
     /// Whether the person hid the sidebar, as the data directory keeps it.
@@ -635,8 +642,13 @@ impl App {
         if rows.is_empty() {
             return vec![self.inbox_tabs(), Self::inbox_empty_node(waiting)];
         }
-        let picked = rows.get(row as usize).or(rows.last()).map(|r| format!("layer.inbox.posts.{}", r.i)).unwrap_or_default();
-        let items: Vec<Node<Msg>> = rows.iter().map(|r| self.inbox_item(r).into()).collect();
+        let at = (row as usize).min(rows.len() - 1);
+        let picked = format!("layer.inbox.posts.{}", rows[at].i);
+        // the rows around the picked one, as many as a tall window shows:
+        // ↑↓ move them with the pick, so a frame's cost does not grow with
+        // the tab
+        let first = at.saturating_sub(POPUP_ROWS / 2).min(rows.len().saturating_sub(POPUP_ROWS));
+        let items: Vec<Node<Msg>> = rows[first..rows.len().min(first + POPUP_ROWS)].iter().map(|r| self.inbox_item(r).into()).collect();
         let list = ui::list().key("posts").selected(picked).children(items).on_select(|id| Msg::Read(id.rsplit('.').next().and_then(|n| n.parse().ok())));
         vec![self.inbox_tabs(), list.into()]
     }
@@ -766,6 +778,13 @@ impl App {
         if let Some((Panel::Inbox, scroll)) = &mut self.panel {
             *scroll = row;
         }
+        // a waiting question opened is what the reply answers, whoever
+        // wrote in its conversation after it
+        self.mailbox.to = i.and_then(|i| {
+            let rows = self.inbox();
+            let r = rows.iter().find(|r| r.i == i && r.waiting && r.category == Category::Question)?;
+            r.cause.map(|c| self.entries[c].post)
+        });
         self.reading = i;
     }
 

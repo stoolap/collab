@@ -272,6 +272,9 @@ impl App {
             let mut lines = Vec::new();
             let mut spend_hits = Vec::new();
             let mut context_hits = Vec::new();
+            // lines counted in the box but not made, above and below the
+            // ones made: My messages' rows out of sight
+            let mut unmade = (0u16, 0u16);
             let title = match open {
                 Panel::Tasks => {
                     // tern's checklist: a task with parts a phase, its done
@@ -355,9 +358,16 @@ impl App {
                     let waiting = self.inbox_waiting_tab();
                     lines.push(self.inbox_tabs_line());
                     let rows = self.inbox_tab(waiting);
-                    for (n, r) in rows.iter().enumerate() {
-                        lines.extend(self.inbox_lines(r, area.width.saturating_sub(2) as usize, n == scroll as usize));
+                    // only the rows in sight are drawn: the lines above
+                    // and below them are counted, not made
+                    let all = 1 + 2 * rows.len() as u16;
+                    let top = (scroll * 2 + 3).saturating_sub(room.height.min(all).saturating_sub(2));
+                    let first = (top.saturating_sub(1) / 2) as usize;
+                    let end = rows.len().min(first + room.height as usize / 2 + 2);
+                    for (n, r) in rows[first.min(end)..end].iter().enumerate() {
+                        lines.extend(self.inbox_lines(r, area.width.saturating_sub(2) as usize, first + n == scroll as usize));
                     }
+                    unmade = (2 * first as u16, 2 * (rows.len() - end) as u16);
                     if rows.is_empty() {
                         lines.extend(inbox_empty(waiting));
                     }
@@ -602,7 +612,7 @@ impl App {
             let p = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(hint(title, area.width)));
             // as high as the lines need, wrapped as drawn (borders in), up
             // to the screen; it scrolls as far as its last line
-            let need = p.line_count(area.width).min(u16::MAX as usize) as u16;
+            let need = (p.line_count(area.width) + unmade.0 as usize + unmade.1 as usize).min(u16::MAX as usize) as u16;
             area.height = area.height.min(need);
             let end = need.saturating_sub(area.height);
             self.panel_end.set(end);
@@ -616,7 +626,7 @@ impl App {
                 _ => scroll,
             };
             f.render_widget(Clear, area);
-            f.render_widget(p.scroll((top, 0)), area);
+            f.render_widget(p.scroll((top.saturating_sub(unmade.0), 0)), area);
             // a click on a conversation's two rows opens it, as Enter
             if open == Panel::Inbox && self.reading.is_none() {
                 let mut inner = area.inner(ratatui::layout::Margin { horizontal: 1, vertical: 1 });
@@ -626,7 +636,8 @@ impl App {
                 inner.y += 1.min(inner.height);
                 inner.height = inner.height.saturating_sub(1);
                 let tab = self.inbox_tab(self.inbox_waiting_tab());
-                self.hit_rows(inner, top as usize, 2, tab.iter().map(|r| Some(tsp::Msg::Read(Some(r.i)))));
+                let above = (top as usize / 2).min(tab.len());
+                self.hit_rows(inner, top as usize - 2 * above, 2, tab[above..].iter().map(|r| Some(tsp::Msg::Read(Some(r.i)))));
             }
             if open == Panel::Spend {
                 let inner = area.inner(ratatui::layout::Margin { horizontal: 1, vertical: 1 });
