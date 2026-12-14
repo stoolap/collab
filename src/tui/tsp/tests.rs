@@ -3611,17 +3611,23 @@ fn closing_notes_only_fold_when_long_in_both_front_ends() {
     let post = add(&mut app, "ann", 0, Kind::Post { to_me: true }, "Direct post.", false);
     let other = add(&mut app, "bob", 1, Kind::Text, "Other member.", true);
     app.unread.push(post);
-    let old = app.node(short, true, true);
-    let note = &old.child_nodes()[0];
+    let row = app.node(short, true, true);
+    assert_eq!(row.kind(), "row");
+    assert_eq!(row.props()["role"], "omp.recap");
+    assert_eq!(row.props()["title"], "Closing note");
+    assert_eq!(row.child_nodes()[0].props()["name"], "note");
+    let note = &row.child_nodes()[1];
     assert_eq!(note.kind(), "md");
-    assert_eq!(note.props()["role"], "collab.closing-note");
-    assert_eq!(note.props()["text"], short_text);
+    assert_eq!(note.props()["text"], format!("@ann · {short_text}"));
     assert_eq!(app.node(reply, false, false).props()["variant"], "bubble");
     assert_eq!(app.node(post, false, false).props()["status"], "for you");
     let (rows, hits) = app.entry_lines(short, false, 7, 64);
     assert_eq!(rows.len(), 1);
+    assert!(rows[0].to_string().contains("ann     · See"));
     assert!(rows[0].to_string().ends_with("See checks for test."));
-    assert!(rows[0].spans.iter().any(|s| s.content == "See" && s.style.fg == Some(ratatui::style::Color::DarkGray)));
+    let style = rows[0].spans.iter().find(|s| s.content == "See").unwrap().style;
+    assert_eq!(style.fg, Some(ratatui::style::Color::DarkGray));
+    assert!(style.add_modifier.contains(ratatui::style::Modifier::ITALIC));
     assert!(hits.is_empty());
     let (rows, hits) = app.entry_lines(long, false, 7, 64);
     assert_eq!(rows.len(), 3);
@@ -3639,7 +3645,7 @@ fn closing_notes_only_fold_when_long_in_both_front_ends() {
     assert!(!app.visible(&app.entries[other]));
     assert!(app.visible(&app.entries[short]));
     let view = app.view().regions()[0].unwrap().to_json().to_string();
-    assert!(view.contains("collab.closing-note") && view.contains("Direct post.") && !view.contains("Other member."));
+    assert!(view.contains("@ann · See") && view.contains("Direct post.") && !view.contains("Other member."));
 }
 
 #[test]
@@ -3649,7 +3655,7 @@ fn closing_note_task_reference_is_not_a_markdown_heading() {
     let i = app.entry("ann", Some(0), Kind::Text, text.into(), String::new());
     app.entries[i].fold = true;
     let node = app.node(i, true, false);
-    assert_eq!(node.child_nodes()[0].props()["role"], "collab.closing-note");
+    assert_eq!(node.child_nodes()[1].props()["text"], "@ann · #1497 tamamlandı.");
     let (rows, hits) = app.entry_lines(i, false, 7, 64);
     assert_eq!(rows.len(), 1);
     assert!(rows[0].to_string().ends_with(text));
@@ -3669,7 +3675,7 @@ fn the_closing_note_cutoff_counts_visible_columns_not_pane_width() {
     app.entries[i].fold = true;
     for cols in [42, 100] {
         app.surface.cols = cols;
-        assert_eq!(app.node(i, true, false).child_nodes()[0].kind(), "md");
+        assert_eq!(app.node(i, true, false).child_nodes()[1].kind(), "md");
         let (rows, hits) = app.entry_lines(i, false, 7, cols as usize - 8);
         assert_eq!(rows.iter().map(|r| r.to_string().matches('漢').count()).sum::<usize>(), 32);
         assert!(hits.is_empty());

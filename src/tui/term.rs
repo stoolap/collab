@@ -408,9 +408,10 @@ impl App {
             }
             Kind::Text if e.fold => {
                 if super::md::inline_fits(&e.text, super::CLOSING_NOTE_WIDTH) {
-                    lines = md(&e.text, dim);
+                    let style = dim.add_modifier(Modifier::ITALIC);
+                    lines = md(&e.text, style);
                     if let Some(first) = lines.first_mut() {
-                        first.spans.splice(..1, head(" ", Style::default()));
+                        first.spans.splice(..1, head("·", style));
                     }
                 } else {
                     let mut first = head(" ", Style::default());

@@ -222,6 +222,16 @@ impl App {
         // person's own are
         let bubble = || head(ui::message(), "reply").prop("side", "start").variant(ui::MessageVariant::Bubble);
         let message = || -> Node<Msg> { bubble().child(ui::md(e.text.clone()).key("t")).into() };
+        let recap_row = |title: &str, icon: &str| {
+            ui::row()
+                .key(i)
+                .role("omp.recap")
+                .prop("title", title)
+                .gap(ui::Gap::Sm)
+                .prop("align", "start")
+                .prop("chatPart", "notice")
+                .child(ui::icon(icon).key("icon"))
+        };
         match e.kind {
             // its references set off as code, as they stood out in the composer
             Kind::Mine => head(ui::message(), "prompt").prop("side", "end").child(ui::md(super::super::refs::marked(&e.text)).key("t")).into(),
@@ -242,12 +252,11 @@ impl App {
                 if to_me && self.unread.contains(&i) { m.prop("status", "for you") } else { m }
             }
             Kind::Text if e.fold => {
-                let note = ui::md(e.text.clone()).key("t");
-                let message = head(ui::message(), "reply").prop("side", "start");
                 if super::super::md::inline_fits(&e.text, super::super::CLOSING_NOTE_WIDTH) {
-                    message.child(note.role("collab.closing-note")).into()
+                    recap_row("Closing note", "note").child(ui::md(format!("@{} · {}", e.who, e.text)).key("t")).into()
                 } else {
-                    message
+                    head(ui::message(), "reply")
+                        .prop("side", "start")
                         .child(
                             ui::card()
                                 .key("fold")
@@ -255,7 +264,7 @@ impl App {
                                 .prop("collapsible", true)
                                 .prop("collapsed", true)
                                 .prop("preview", serde_json::json!({ "lines": 2 }))
-                                .child(note),
+                                .child(ui::md(e.text.clone()).key("t")),
                         )
                         .into()
                 }
@@ -396,14 +405,7 @@ impl App {
                 ui::col().key(i).child(receipt).into()
             }
             // omp's idle recap row: its history icon and the recap, dim and italic
-            Kind::Info if e.topic == "recap" => ui::row()
-                .key(i)
-                .role("omp.recap")
-                .prop("title", "Recap while you were away")
-                .gap(ui::Gap::Sm)
-                .prop("align", "start")
-                .prop("chatPart", "notice")
-                .child(ui::icon("history").key("icon"))
+            Kind::Info if e.topic == "recap" => recap_row("Recap while you were away", "history")
                 .child(ui::text(ui::span(e.text.clone()).style(ui::Token::Dim).style(ui::Token::Em)).key("text").prop("wrap", "word"))
                 .into(),
             // collab's own release, as omp's notice of its own: an icon, the
