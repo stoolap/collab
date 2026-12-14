@@ -277,7 +277,6 @@ impl App {
             ui::overlay()
                 .key("inbox")
                 .head("My messages")
-                // one size, Branch's (collab.css), whether a list or a post
                 .role("collab.inbox")
                 .size(ui::OverlaySize::Lg)
                 .modal(true)

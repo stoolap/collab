@@ -12,29 +12,31 @@ wait 3000
 # Dismiss the notification that covers the My Messages close button.
 hover .tn-nd-card
 click .tn-nd-x
-move 600 300
+hover .sf-overlay .sf-item
 wait 800
 shot list
 key Return
-wait 200
+wait 800
 shot reply-keyboard-open
 key Escape
 wait 800
-move 600 147
+# tern's lg card stands as tall as it needs, in the middle: its rows
+# have no fixed place
+hover .sf-overlay .sf-item
 wait 300
-click 600 147
+click .sf-overlay .sf-item
 wait 1500
 move 600 300
 wait 800
 shot read
 # a reply under it, in the box that has the keys
-click 225 616
+click .sf-overlay .sf-editor
 wait 150
 shot reply-after-field-click
 type "Yes: next_char, and a test for each of the three"
 wait 500
 shot reply
-click 300 375
+click .sf-overlay .sf-scroll
 wait 150
 shot reply-after-thread-click
 key Return

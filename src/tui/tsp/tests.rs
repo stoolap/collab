@@ -150,7 +150,7 @@ fn tern_classes(sheet: &str) -> (usize, usize) {
 /// none raises it, nor the count on its stable `.sf-<kind>` hooks.
 #[test]
 fn collab_css_writes_no_new_rule_on_tern_s_inner_classes() {
-    assert_eq!(tern_classes(SHEET), (29, 24), "a rule on a Tern class came or went: lower the count when one goes (1692)");
+    assert_eq!(tern_classes(SHEET), (17, 23), "a rule on a Tern class came or went: lower the count when one goes (1692)");
     // a rule on an inner part counts, as one on a stable hook alone does
     assert_eq!(tern_classes(".sf-tray-card[data-role='a.b'] { top: 0; }\n.sf-message[data-side='end'] { top: 0; }\n"), (1, 1));
     assert_eq!(tern_classes("@media (x) { .sf-tool .sf-tool-head { top: 0; } }\n[data-role='omp.tray.tail'] { top: 0; }\n"), (1, 0));
@@ -1785,6 +1785,36 @@ fn spend_panel_cost() {
     println!("COLLAB_BENCH {allocs} {bytes} {took}");
 }
 
+/// What a Tern frame costs with Branch open, then with My messages open
+/// on its list (1703): the whole view, its layer included.
+#[test]
+#[ignore]
+fn branch_and_inbox_view_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let dir = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(dir.path()).args(args).output().unwrap().status.success(), "{args:?}");
+    git(&["init", "-q", "-b", "main"]);
+    git(&["-c", "user.name=test", "-c", "user.email=t@t", "commit", "--allow-empty", "-qm", "base"]);
+    let mut app = app();
+    app.tern = true;
+    app.paths.root = dir.path().into();
+    for _ in 0..5 {
+        app.entry("alice", Some(0), Kind::Post { to_me: true }, "Does the lexer stop one byte early?".into(), String::new());
+    }
+    let n: u64 = std::env::var("COLLAB_BENCH_LOOPS").expect("set loop count").parse().unwrap();
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = Instant::now();
+    for _ in 0..n {
+        for panel in [Panel::Branch, Panel::Inbox] {
+            app.panel = Some((panel, 0));
+            std::hint::black_box(app.view());
+        }
+    }
+    let took = start.elapsed().as_nanos();
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes);
+    println!("COLLAB_BENCH {allocs} {bytes} {took}");
+}
+
 /// What the model pickers cost each frame with 20 OpenAI models kept:
 /// tern's /model and Members pickers, the terminal's Members
 /// window and /model sheet. PART picks one, for `perf stat -e
@@ -2932,7 +2962,9 @@ fn a_message_for_the_person_stands_out() {
         (&sheet["p"]["head"], sheet["p"].get("side"), &sheet["p"]["role"], &sheet["p"]["modal"]),
         (&serde_json::json!("My messages"), None, &serde_json::json!("collab.inbox"), &serde_json::json!(true))
     );
-    assert!(SHEET.contains(".sf-overlay[data-role='collab.inbox'] > .sf-ov-card { width: 100%; max-width: 1120px; height: 100%; max-height: 760px; }"));
+    // tern's own lg card: no rule on its inner parts (1703)
+    assert_eq!(sheet["p"]["size"], "lg");
+    assert!(!SHEET.contains("collab.inbox"));
     // Ctrl+P closes it, and opens it again
     let ctrl_p = KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL);
     app.tern_key(ctrl_p);
@@ -5825,12 +5857,11 @@ fn the_branch_seg_opens_the_commits_and_the_members_branches() {
     let sheet = |app: &App| app.branch_picker().to_json().to_string();
     let s = sheet(&app);
     // tern's picker: the main checkout's name and state at its head
-    // its preview, where the code is read, half the sheet
-    assert!(SHEET.contains("[data-role='collab.branch'] .pk-pv { flex: 0 0 52%;"));
+    // tern's own sheet and preview: no rule on its inner parts (1703)
+    assert!(!SHEET.contains("collab.branch"));
     for want in [
         r#""role":"collab.branch""#,
-        // the whole pane, as omp's Branch window
-        r#""size":"screen""#,
+        r#""size":"lg""#,
         r#""title":"main""#,
         r#""subtitle":"1 file not committed""#,
         // a member: its avatar, the task it holds, its branch and tasks in full the tooltip, its state as badges

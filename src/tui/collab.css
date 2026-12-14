@@ -164,19 +164,6 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--page)) r g b / 20%)
 [data-role='collab.members'] { animation-delay: 1.5s; }
 [data-role='collab.tip'] { animation-delay: 1.65s; }
 @media (prefers-reduced-motion: reduce) { [data-role='collab.welcome'], [data-role='collab.welcome'] * { animation: none !important; } }
-/* The picker rules below use tern's inner .pk-* classes, which may change: picker's props set none of these sizes or places. */
-/* Branch's change beside the list gets half the sheet: picker's preview prop places the pane, not its width */
-[data-role='collab.branch'] .pk-pv { flex: 0 0 52%; width: 52%; max-width: none; }
-/* Branch takes the whole pane: tern's screen sheet has no background of its own, so the conversation under it showed through */
-.sf-picker.sz-screen[data-role='collab.branch'] .pk-sheet { background: var(--tv-bg); }
-/* under 640px tern hides a preview; Branch's change is what the person came for, so it goes under the list */
-.sf-picker.pv-hide[data-role='collab.branch'] .pk-center { flex-direction: column; }
-.sf-picker.sz-screen.pv-hide[data-role='collab.branch'] .pk-pv { display: flex; flex: none; width: auto; height: 50%; padding: 12px 14px; box-shadow: inset 0 1px 0 var(--l1); }
-[data-role='collab.branch'] .pk-count { display: inline; margin-left: auto; }
-/* The desktop X pushes itself to the right, or Branch's count pushes it. */
-[data-role='collab.branch']:where(:not(.ph)) .pk-esc { margin-left: 0; }
-/* Branch's count names what it counts */
-[data-role='collab.branch'] .pk-count::after { content: ' rows'; }
 /* The chart rules use tern's inner .hm, .rls, .rl and .mls classes, which may change: chart's props set no row label width. */
 /* the activity map's rows are members' names, wider than a weekday's */
 [data-role='collab.activity'] .hm .rls { width: 52px; min-width: 52px; }
@@ -190,16 +177,6 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--page)) r g b / 20%)
   --omp-syntaxKeyword: oklch(from var(--ok) l c calc(h - 55));
   --omp-syntaxFunction: oklch(from var(--accent) calc(l - 0.12) calc(c * 0.7) calc(h + 25));
 }
-/* The inbox rules use tern's inner .sf-ov-* and .sf-ed-text classes, which may change: overlay's size has no 1120 × 760 card, and editor caps its lines but sets no least. */
-/* My messages stands where the Branch picker does, at its size (tern's .pk-sheet) */
-.sf-overlay[data-role='collab.inbox'] { justify-content: flex-start; padding: 28px 24px; }
-.sf-overlay[data-role='collab.inbox'] > .sf-ov-card { width: 100%; max-width: 1120px; height: 100%; max-height: 760px; }
-/* a conversation fills the window and scrolls above its reply box, which stays at the foot */
-.sf-overlay[data-role='collab.inbox'] .sf-ov-body { display: flex; flex-direction: column; min-height: 0; }
-.sf-overlay[data-role='collab.inbox'] .sf-ov-body > * { flex: none; }
-.sf-overlay[data-role='collab.inbox'] .sf-ov-body > .sf-scroll { flex: 1 1 0; min-height: 0; margin-bottom: 16px; }
-/* its reply box is two lines high from the start */
-.sf-overlay[data-role='collab.inbox'] .sf-editor .sf-ed-text { min-height: 2.8em; }
 /* The Members window uses theme colors for effort. A ring marks the selected level. */
 .sf-buttons .sf-button[data-role^='collab.effort.'] { --lv: var(--sf-c-muted); }
 .sf-buttons .sf-button[data-role='collab.effort.low'] { --lv: var(--t2); }

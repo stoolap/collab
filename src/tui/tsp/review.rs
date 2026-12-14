@@ -676,9 +676,9 @@ impl App {
         let (name, state) = head.split_once(" · ").unwrap_or((head, ""));
         ui::picker()
             .key("branch")
-            // collab.css gives its preview, the code read there, half the sheet
             .role("collab.branch")
-            .size(ui::PickerSize::Screen)
+            // tern's own sheet: "screen" has no background of its own (1703)
+            .size(ui::PickerSize::Lg)
             .preview(ui::PickerPreview::Side)
             .title(name.to_owned())
             .subtitle(state.to_owned())
