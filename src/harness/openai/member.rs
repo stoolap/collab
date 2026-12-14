@@ -34,17 +34,9 @@ use super::rollout;
 use super::turn::{Answered, Live, Member, Settings, WEB, item};
 pub use crate::harness::native::prompt::estimated_tokens;
 use crate::harness::native::prompt::{self, AGENTS_HEAD, BASE, Collab};
-#[cfg(test)]
-use crate::harness::native::prompt::{JSON_BYTES_PER_TOKEN, PROJECT_DOC_MAX, brief, project_doc, with_users};
 use crate::harness::native::thread::{Cmd, ENDED, Handle};
 use crate::harness::sign_in::Provider;
 use crate::harness::{Features, Launch, SideAnswer, SideQuestion, SideRun, Started};
-#[cfg(test)]
-use crate::harness::{Harness, Turn};
-
-/// An OpenAI member running, as its tests name it.
-#[cfg(test)]
-type OpenAi = Handle;
 use crate::runtime::agents::{AgentEvent, TurnRetry};
 use crate::store::{self, Session};
 

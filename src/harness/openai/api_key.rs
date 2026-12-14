@@ -300,7 +300,7 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             let file = std::fs::metadata(home.path().join(FILE)).unwrap();
             assert_eq!(file.permissions().mode() & 0o777, 0o600);
-            let seen = super::super::shell::run(
+            let seen = crate::harness::native::shell::run(
                 "if [ \"${OPENAI_API_KEY+x}\" = x ]; then printf set; else printf unset; fi",
                 home.path(),
                 Duration::from_secs(2),

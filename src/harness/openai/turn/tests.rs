@@ -9,6 +9,8 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use crate::harness::native::Call;
+
 mod mcp;
 
 /// A Responses server that answers each request with the next of

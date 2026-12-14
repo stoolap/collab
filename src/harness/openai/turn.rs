@@ -29,8 +29,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use serde_json::value::RawValue;
 
-#[cfg(test)]
-use super::Call;
 use super::auth::{Login, Route};
 use super::responses::{self, Event};
 use super::{Output, Tools};

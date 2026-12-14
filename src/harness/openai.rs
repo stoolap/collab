@@ -30,8 +30,6 @@ pub mod responses;
 pub mod rollout;
 pub mod turn;
 
-#[cfg(test)]
-use super::native::{Call, shell};
 use super::native::{Output, Tools, skills};
 
 /// OpenAI's ChatGPT plan usage page (SIWC UI guidelines).

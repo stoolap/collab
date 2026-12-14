@@ -2,6 +2,10 @@ use super::*;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use crate::harness::native::prompt::{JSON_BYTES_PER_TOKEN, PROJECT_DOC_MAX, brief, project_doc, with_users};
+use crate::harness::native::thread::Handle as OpenAi;
+use crate::harness::{Harness, Turn};
+
 #[test]
 fn the_brief_names_the_edit_and_plan_tools() {
     let b = crate::runtime::mcp::tests::check_workflow(brief, "9f3822b3a29bf8d169c0cbad4b48641370c1afb680da4741cbb4721d1064cc62");
