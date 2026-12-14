@@ -5984,11 +5984,13 @@ fn the_branch_seg_opens_the_commits_and_the_members_branches() {
     let s = sheet(&app);
     assert_eq!(s.matches(r##""label":"#12""##).count(), 1, "{s}");
     // tern's picker: the main checkout's name and state at its head
-    // tern's own sheet and preview: no rule on its inner parts (1703)
+    // tern's own sheet and preview: no rule on its inner parts (1703); the
+    // whole window, as omp's git app, in omp's full overlay (1723)
     assert!(!SHEET.contains("collab.branch"));
+    assert!(s.starts_with(r#"{"k":"overlay","p":{"key":"branch-screen","role":"omp.app.screen","size":"full","modal":true"#), "{s}");
     for want in [
         r#""role":"collab.branch""#,
-        r#""size":"lg""#,
+        r#""size":"screen""#,
         r#""title":"main""#,
         r#""subtitle":"1 file not committed""#,
         // a member: its avatar, the task it holds, its branch and tasks in full the tooltip, its state as badges

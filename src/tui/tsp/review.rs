@@ -678,11 +678,12 @@ impl App {
             actions.push(PickerAction { id: "merge".into(), label: Some(format!("Merge @{name}")), primary: Some(true), ..Default::default() });
         }
         let (name, state) = head.split_once(" · ").unwrap_or((head, ""));
-        ui::picker()
+        let picker = ui::picker()
             .key("branch")
             .role("collab.branch")
-            // tern's own sheet: "screen" has no background of its own (1703)
-            .size(ui::PickerSize::Lg)
+            // the whole sheet, as omp's git app: "screen" has no background
+            // of its own (1703), the full overlay round it gives it one (1723)
+            .size(ui::PickerSize::Screen)
             .preview(ui::PickerPreview::Side)
             .title(name.to_owned())
             .subtitle(state.to_owned())
@@ -697,7 +698,15 @@ impl App {
             .on_activate(|id| Msg::BranchPick(id.to_owned()))
             .on_action("merge", Msg::BranchMerge)
             .on_action("close", Msg::ClosePanel)
-            .child(self.branch_preview())
+            .child(self.branch_preview());
+        ui::overlay()
+            .key("branch-screen")
+            .role("omp.app.screen")
+            .size(ui::OverlaySize::Full)
+            .modal(true)
+            .prop("actions", serde_json::json!({"outside": "close"}))
+            .on_action("close", Msg::ClosePanel)
+            .child(picker)
             .into()
     }
 

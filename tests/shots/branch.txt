@@ -1,6 +1,6 @@
 # the Branch panel as the person sees it: tern's
 # picker of the members' branches, recent commits and pull requests, the
-# picked one's change beside
+# picked one's change beside, over the whole window as omp's git app
 type "@ann go"
 key Return
 settle 1
@@ -30,6 +30,6 @@ move 600 30
 wait 800
 shot branch-commit
 # its X closes it, as Esc does
-click 1163 66
+click 1152 80
 wait 3000
 shot branch-closed
