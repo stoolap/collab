@@ -165,6 +165,14 @@ pub fn check_build(data: &Path) -> PathBuf {
     build_dir(data, &["check-target"], data.join("check-target"))
 }
 
+/// Member `name`'s build directory under the build root, its own
+/// directory there made; None with no usable setting, where a member
+/// builds in its worktree as before.
+pub fn member_build(data: &Path, name: &str) -> Option<PathBuf> {
+    let root = build_root(data)?.inspect_err(|why| crate::log!("collab: {why}; @{name} builds in its worktree")).ok()?;
+    member_dir(&root, name).inspect_err(|e| crate::log!("collab: @{name}'s build directory: {e}")).ok().map(|dir| dir.join("target"))
+}
+
 /// The bytes free to this user on the filesystem that holds `path`, or
 /// the nearest directory above it that is there; None where it cannot
 /// be read.

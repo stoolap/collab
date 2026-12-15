@@ -366,7 +366,8 @@ impl Runner<'_> {
     fn shell(&self, p: &Pending, args: &Value) -> Output {
         let Some(cmd) = args["command"].as_str() else { return error("shell refused: the call has no command.".into()) };
         let ms = args["timeout_ms"].as_u64().unwrap_or(SHELL_TIME).min(SHELL_TIME_MAX);
-        let ran = shell::run(cmd, self.dir, Duration::from_millis(ms), self.stop, |pid| {
+        let target = crate::harness::shell_target(self.data, self.name);
+        let ran = shell::run(cmd, self.dir, target.as_deref(), Duration::from_millis(ms), self.stop, |pid| {
             // a start this system cannot say is kept as 0: never proven, never killed
             let started = group::started_at(pid).unwrap_or(0);
             self.store.call_group(self.session, &p.id, i64::from(pid), started).map_err(|e| std::io::Error::other(e.to_string()))

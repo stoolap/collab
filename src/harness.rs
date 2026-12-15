@@ -30,7 +30,7 @@ pub mod sign_in;
 mod tests;
 
 use std::io::{self, BufRead, BufReader};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
@@ -607,14 +607,48 @@ pub(crate) fn hook_command(exe: &Path, data: &Path, name: &str) -> String {
 /// Member `name`'s own environment, a KEY=VALUE a line in env/<name> in the
 /// data: a trial on one member, such as a shorter prompt cache; a shell's `export X=1` and `X = 1` read as X=1.
 pub(crate) fn own_env(cmd: &mut Command, paths: &Paths, name: &str) {
-    for (k, v) in own_vars(paths, name) {
+    let vars = vars_in(&paths.data, name);
+    if let Some(dir) = member_target(&paths.data, name, &vars, std::env::var_os(TARGET_VAR).is_some()) {
+        cmd.env(TARGET_VAR, dir);
+    }
+    for (k, v) in vars {
         cmd.env(k, v);
     }
 }
 
+/// Where Cargo builds.
+pub(crate) const TARGET_VAR: &str = "CARGO_TARGET_DIR";
+
+/// The build directory collab gives member `name`'s processes, from the
+/// person's build-dir: none when the member's own environment (`vars`)
+/// or collab's (`inherited`) names one, as that is the person's choice,
+/// or with no usable setting.
+fn member_target(data: &Path, name: &str, vars: &[(String, String)], inherited: bool) -> Option<PathBuf> {
+    if inherited || vars.iter().any(|(k, _)| k == TARGET_VAR) {
+        return None;
+    }
+    crate::platform::scratch::member_build(data, name)
+}
+
+/// The `CARGO_TARGET_DIR` a native member's shell command is given: the
+/// member's own, or the one under build-dir; none leaves collab's.
+pub(crate) fn shell_target(data: &Path, name: &str) -> Option<PathBuf> {
+    target_for(data, name, std::env::var_os(TARGET_VAR).is_some())
+}
+
+fn target_for(data: &Path, name: &str, inherited: bool) -> Option<PathBuf> {
+    let vars = vars_in(data, name);
+    let own = vars.iter().rev().find(|(k, _)| k == TARGET_VAR).map(|(_, v)| PathBuf::from(v));
+    own.or_else(|| member_target(data, name, &vars, inherited))
+}
+
 /// The pairs of member `name`'s own environment, in the order of its file.
 pub(crate) fn own_vars(paths: &Paths, name: &str) -> Vec<(String, String)> {
-    let bytes = file_text(&paths.data.join("env").join(name)).map(|(_, t)| t).unwrap_or_default();
+    vars_in(&paths.data, name)
+}
+
+fn vars_in(data: &Path, name: &str) -> Vec<(String, String)> {
+    let bytes = file_text(&data.join("env").join(name)).map(|(_, t)| t).unwrap_or_default();
     let text = String::from_utf8(bytes).unwrap_or_default();
     text.lines()
         .filter_map(|l| {

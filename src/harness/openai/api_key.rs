@@ -303,6 +303,7 @@ mod tests {
             let seen = crate::harness::native::shell::run(
                 "if [ \"${OPENAI_API_KEY+x}\" = x ]; then printf set; else printf unset; fi",
                 home.path(),
+                None,
                 Duration::from_secs(2),
                 &stop,
                 |_| Ok(()),

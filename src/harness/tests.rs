@@ -124,3 +124,29 @@ fn each_capability_decides_as_the_program_check_did() {
         assert_eq!(Kind::of(Some(&format!("{}x", f.prefix))), k, "{k:?} of its prefix");
     }
 }
+
+#[test]
+fn a_member_builds_under_build_dir_unless_its_own_or_collab_s_environment_names_a_target() {
+    let data = tempfile::tempdir().unwrap();
+    let data = data.path();
+    let base = tempfile::tempdir().unwrap();
+    // no setting: nothing is given, the worktree's target as before
+    assert_eq!(target_for(data, "ann", false), None);
+    std::fs::write(data.join(crate::platform::scratch::BUILD_FILE), base.path().to_str().unwrap()).unwrap();
+    let root = crate::platform::scratch::build_root(data).unwrap().unwrap();
+    let ann = root.join("ann").join("target");
+    assert_eq!(target_for(data, "ann", false), Some(ann.clone()));
+    assert!(root.join("ann").is_dir());
+    // collab's own CARGO_TARGET_DIR is left to the member
+    assert_eq!(target_for(data, "ann", true), None);
+    assert_eq!(member_target(data, "ann", &[], true), None);
+    // the member's env file wins, for a process and a native shell alike
+    std::fs::create_dir(data.join("env")).unwrap();
+    std::fs::write(data.join("env").join("ann"), "CARGO_TARGET_DIR=/elsewhere\n").unwrap();
+    let vars = vars_in(data, "ann");
+    assert_eq!(member_target(data, "ann", &vars, false), None);
+    assert_eq!(target_for(data, "ann", true), Some(PathBuf::from("/elsewhere")));
+    // another member keeps its own directory
+    assert_eq!(target_for(data, "bob", false), Some(root.join("bob").join("target")));
+    assert_ne!(ann, root.join("bob").join("target"));
+}

@@ -50,14 +50,17 @@ pub struct Ran {
 /// `stop` is set; then whatever is left of its group is killed. `started`
 /// is told its group's pid as it starts, to keep it; if it cannot, the
 /// command is ended and that is the error. Stopped before it starts, it
-/// never starts.
-pub fn run(cmd: &str, dir: &Path, timeout: Duration, stop: &AtomicBool, started: impl FnOnce(u32) -> io::Result<()>) -> io::Result<Ran> {
+/// never starts. `target`, when given, is its CARGO_TARGET_DIR.
+pub fn run(cmd: &str, dir: &Path, target: Option<&Path>, timeout: Duration, stop: &AtomicBool, started: impl FnOnce(u32) -> io::Result<()>) -> io::Result<Ran> {
     if stop.load(Ordering::Relaxed) {
         return Ok(Ran { output: String::new(), end: End::Stopped });
     }
     let (out, write) = io::pipe()?;
     let mut cmd = crate::platform::command_shell::merged(cmd);
     cmd.current_dir(dir).stdin(Stdio::null()).stdout(Stdio::from(write)).stderr(Stdio::null());
+    if let Some(target) = target {
+        cmd.env(crate::harness::TARGET_VAR, target);
+    }
     run_piped(cmd, out, timeout, stop, started)
 }
 
@@ -144,10 +147,18 @@ mod tests {
     fn a_command_runs_and_its_output_comes_back() {
         let dir = tempfile::tempdir().unwrap();
         let start = Instant::now();
-        let ran = run("echo hi; echo err >&2; exit 3", dir.path(), Duration::from_secs(10), &AtomicBool::new(false), |_| Ok(())).unwrap();
+        let ran = run("echo hi; echo err >&2; exit 3", dir.path(), None, Duration::from_secs(10), &AtomicBool::new(false), |_| Ok(())).unwrap();
         assert_eq!(ran.end, End::Exited(Some(3)));
         assert_eq!(ran.output, "hi\nerr\n");
         assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn a_command_builds_in_the_target_it_is_given() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("build");
+        let ran = run("printf %s \"$CARGO_TARGET_DIR\"", dir.path(), Some(&target), Duration::from_secs(10), &AtomicBool::new(false), |_| Ok(())).unwrap();
+        assert_eq!(ran.output, target.to_str().unwrap());
     }
 
     #[test]
@@ -161,7 +172,7 @@ mod tests {
             stop2.store(true, Ordering::Relaxed);
             p
         });
-        let ran = run("sleep 300 & echo $$ $! > pids; sleep 300", dir.path(), Duration::from_secs(60), &stop, |_| Ok(())).unwrap();
+        let ran = run("sleep 300 & echo $$ $! > pids; sleep 300", dir.path(), None, Duration::from_secs(60), &stop, |_| Ok(())).unwrap();
         let (leader, child) = setter.join().unwrap();
         assert_eq!(ran.end, End::Stopped);
         assert!(!alive(-leader), "group {leader} lives on");
@@ -172,7 +183,7 @@ mod tests {
     fn a_command_stopped_before_it_starts_never_runs() {
         let dir = tempfile::tempdir().unwrap();
         let mut told = false;
-        let ran = run("touch ran", dir.path(), Duration::from_secs(10), &AtomicBool::new(true), |_| {
+        let ran = run("touch ran", dir.path(), None, Duration::from_secs(10), &AtomicBool::new(true), |_| {
             told = true;
             Ok(())
         })
@@ -187,7 +198,7 @@ mod tests {
     fn a_command_whose_group_cannot_be_kept_is_ended() {
         let dir = tempfile::tempdir().unwrap();
         let mut told = None;
-        let err = run("sleep 1; touch ran", dir.path(), Duration::from_secs(60), &AtomicBool::new(false), |pid| {
+        let err = run("sleep 1; touch ran", dir.path(), None, Duration::from_secs(60), &AtomicBool::new(false), |pid| {
             told = Some(pid);
             Err(io::Error::other("no db"))
         })
@@ -203,7 +214,7 @@ mod tests {
     fn a_command_past_its_time_is_ended() {
         let dir = tempfile::tempdir().unwrap();
         let start = Instant::now();
-        let ran = run("sleep 300", dir.path(), Duration::from_millis(200), &AtomicBool::new(false), |_| Ok(())).unwrap();
+        let ran = run("sleep 300", dir.path(), None, Duration::from_millis(200), &AtomicBool::new(false), |_| Ok(())).unwrap();
         assert_eq!(ran.end, End::TimedOut);
         assert!(start.elapsed() < Duration::from_secs(5));
     }
@@ -246,7 +257,7 @@ mod tests {
     #[test]
     fn what_a_command_leaves_in_the_background_ends_with_it() {
         let dir = tempfile::tempdir().unwrap();
-        let ran = run("sleep 300 & echo $$ $! > pids", dir.path(), Duration::from_secs(60), &AtomicBool::new(false), |_| Ok(())).unwrap();
+        let ran = run("sleep 300 & echo $$ $! > pids", dir.path(), None, Duration::from_secs(60), &AtomicBool::new(false), |_| Ok(())).unwrap();
         assert_eq!(ran.end, End::Exited(Some(0)));
         let (leader, child) = pids(&dir.path().join("pids"));
         assert!(!alive(-leader), "group {leader} lives on");
@@ -256,7 +267,7 @@ mod tests {
     #[test]
     fn output_past_the_limit_is_counted_not_kept() {
         let dir = tempfile::tempdir().unwrap();
-        let ran = run("head -c 70000 /dev/zero | tr '\\0' a", dir.path(), Duration::from_secs(10), &AtomicBool::new(false), |_| Ok(())).unwrap();
+        let ran = run("head -c 70000 /dev/zero | tr '\\0' a", dir.path(), None, Duration::from_secs(10), &AtomicBool::new(false), |_| Ok(())).unwrap();
         assert!(ran.output.starts_with(&"a".repeat(KEEP)));
         assert!(ran.output.ends_with(&format!("[{} bytes more not shown]", 70000 - KEEP)), "{}", &ran.output[KEEP..]);
     }
