@@ -252,13 +252,15 @@ mouse capture in collab's terminal front end.
   or press Ctrl+P. Use **Expand** where there is room. In a narrow
   window member messages use the available width; your messages stay
   in bubbles on the right.
-- A message for you shows a notice with **Open**. Click **Open** to read
-  the message in My messages. If a message comes while Tern hides the
-  pane (another tab, or the window is covered or minimized), My messages
-  opens on the newest one when the pane shows again. It does not open
-  over a draft, a panel or a permission card. When Tern brings collab
-  over your tab, the window stays while you read a message. It goes
-  back when you reply, close the conversation or leave the window.
+- Click a message card in Tern's top-right corner to open the
+  conversation directly. A notice inside the pane has an **Open** button.
+  If a message comes while Tern hides the pane (another tab, or the window
+  is covered or minimized), My messages opens on the newest one when the
+  pane shows again. Neither returning to the pane nor clicking the
+  top-right card opens a conversation over a draft, an open panel, or a
+  permission card. When Tern brings collab over your tab, the window
+  stays while you read a message. It goes back when you reply, close
+  the conversation or leave the window.
 - When a member reads several files in a row, Tern shows one `Read (N)`
   card. Open it to see each file and its line ranges. **Output** shows
   the individual calls.
@@ -455,6 +457,9 @@ provider. Spend does not estimate dollars for Antigravity. For Others
 members, Spend shows tokens, not a cost. The context
 chart shows members from all providers on one axis.
 [docs/openai-usage.md](docs/openai-usage.md) explains the OpenAI request data.
+
+The **Activity** calendar shows recorded member turns by local day.
+It shows as many recent weeks as fit in the panel.
 
 ## Member tools
 
