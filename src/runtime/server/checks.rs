@@ -528,25 +528,37 @@ pub fn finish_rebases(hub: &Hub, root: &Path, data: &Path) {
         let ours = files.as_ref().is_some_and(|(lock, ..)| std::fs::read(lock).is_ok_and(|b| b == moving_token(rebased).as_bytes()));
         // the two-tree read leaves files that already followed as they are
         let done = match &files {
-            // cut while it held the index: the move goes on to its end
-            Some((_, temp, index)) if ours && temp.exists() => {
-                git_on(w, temp, &["read-tree", "-m", "-u", approved, rebased]).is_some()
-                    && (at.as_deref() == Some(rebased)
-                        || (at.as_deref() == Some(approved) && git(root, &["update-ref", &format!("refs/heads/{branch}"), rebased, approved]).is_some()))
-                    && std::fs::rename(temp, index).is_ok()
+            // cut while it held the index: the move goes on to its end, only
+            // from where collab left the branch; its files stay as they are
+            // when the branch went elsewhere
+            Some((lock, temp, index)) if ours && temp.exists() => {
+                let from = at.as_deref().filter(|&a| a == approved || a == rebased);
+                let moved = from.is_some()
+                    && git_on(w, temp, &["read-tree", "-m", "-u", approved, rebased]).is_some()
+                    && (from == Some(rebased) || git(root, &["update-ref", &format!("refs/heads/{branch}"), rebased, approved]).is_some())
+                    && std::fs::rename(temp, index).is_ok();
+                if !moved && from == Some(rebased) {
+                    // the branch is at its rebase and the index did not
+                    // follow: the lock, the moved index and the marker stay
+                    // for the next start, and no commit runs on the old index
+                    crate::log!("collab: @{owner}'s worktree index could not follow its rebase; collab tries again at its next start");
+                    continue;
+                }
+                // the branch did not move: its files back
+                let back = from == Some(approved) && (moved || git_on(w, temp, &["read-tree", "-m", "-u", rebased, approved]).is_some());
+                let _ = std::fs::remove_file(temp);
+                let _ = std::fs::remove_file(lock);
+                moved || back
             }
             _ => {
-                if let Some((lock, ..)) = files.as_ref().filter(|_| ours) {
+                if let Some((lock, temp, _)) = files.as_ref().filter(|_| ours) {
+                    let _ = std::fs::remove_file(temp);
                     let _ = std::fs::remove_file(lock);
                 }
                 // the branch never moved, or its files follow now
                 at.as_deref() == Some(approved) || (at.as_deref() == Some(rebased) && git(w, &["read-tree", "-m", "-u", approved, rebased]).is_some())
             }
         };
-        if let Some((lock, temp, _)) = files.as_ref().filter(|_| ours) {
-            let _ = std::fs::remove_file(temp);
-            let _ = std::fs::remove_file(lock);
-        }
         if !done {
             let short = &rebased[..rebased.len().min(7)];
             let text = format!(
