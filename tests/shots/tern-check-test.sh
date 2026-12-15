@@ -74,9 +74,25 @@ ok record --replace
 mkdir "$tmp/other"
 echo keep > "$tmp/other/keep"
 export TERN_CHECK_BASELINE="$tmp/other"
-expect 2 'no readable manifest.json' record --replace
+expect 2 'no manifest.json' record --replace
+echo '{' > "$tmp/other/manifest.json"
+expect 2 'baseline is corrupt' record --replace
 export TERN_CHECK_BASELINE="$tmp/base"
-[ "$(ls "$tmp/other")" = keep ] || { echo "record wrote into a directory it does not own" >&2; exit 1; }
+[ "$(ls "$tmp/other")" = "keep
+manifest.json" ] || { echo "record wrote into a directory it does not own" >&2; exit 1; }
+# --replace changes nothing when the old baseline is corrupt, or a new shot
+# would write over a file the old manifest does not name
+cp "$tmp/base/desktop/s/a.png" "$tmp/a.png"
+png "$tmp/base/desktop/s/a.png"
+expect 2 'baseline is corrupt: desktop/s/a.png' record --replace
+cp "$tmp/a.png" "$tmp/base/desktop/s/a.png"
+echo mine > "$tmp/base/desktop/s/c.png"
+before=$(digest)
+png "$tmp/shots/desktop/s/c.png"
+expect 2 'is not a shot of the old baseline' record --replace
+[ "$(digest)" = "$before" ] || { echo "record changed files after a refusal" >&2; exit 1; }
+rm "$tmp/base/desktop/s/c.png"
+shoot
 echo change >> "$repo/a.txt"
 expect 2 'uncommitted changes' record --replace
 git -C "$repo" checkout -q -- a.txt

@@ -19,7 +19,9 @@ changes on collab's screens before the person sees it.
 commit again, so the shots differ only by Tern, not by collab. `record`
 writes only an empty baseline directory. `--replace` changes only the
 shots that the old `manifest.json` names. It keeps the other files in the
-directory, and it refuses a full directory that has no readable manifest.
+directory. It changes nothing, and stops, when the directory has no
+manifest, when the old baseline is corrupt, or when a new shot would write
+over a file that the old manifest does not name.
 
 ## What it shoots
 

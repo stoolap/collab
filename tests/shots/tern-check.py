@@ -249,15 +249,11 @@ def manifest(top):
 
 
 def old_shots(top):
-    """The shots the baseline at top names: the only files record replaces."""
-    path = os.path.join(top, "manifest.json")
-    try:
-        with open(path) as f:
-            shots = list(json.load(f)["shots"])
-    except (OSError, ValueError, KeyError, TypeError):
-        raise Fail(f"{top} has files but no readable manifest.json: it is not a baseline "
-                   "that record wrote, so record leaves it alone. Name another directory "
-                   "with TERN_CHECK_BASELINE")
+    """The shots of the verified baseline at top: the only files record replaces."""
+    if not os.path.isfile(os.path.join(top, "manifest.json")):
+        raise Fail(f"{top} has files but no manifest.json: it is not a baseline that record "
+                   "wrote, so record leaves it alone. Name another directory with TERN_CHECK_BASELINE")
+    shots = list(manifest(top)["shots"])
     for rel in shots:
         if os.path.isabs(rel) or os.path.normpath(rel).split(os.sep)[0] == "..":
             raise Fail(f"baseline is corrupt: manifest.json names {rel}, outside {top}")
@@ -271,6 +267,14 @@ def overlaps(a, b):
 
 def install(new, top, old, found):
     """Move the shots in new into top. Other files in top stay."""
+    real = os.path.realpath(top)
+    for rel in found:
+        path = os.path.join(top, rel)
+        if rel not in old and os.path.lexists(path):
+            raise Fail(f"{path} is not a shot of the old baseline: record leaves it alone "
+                       "and changes nothing. Move it, then record again")
+        if not os.path.realpath(path).startswith(real + os.sep):
+            raise Fail(f"{path} leads outside {top}: record changes nothing")
     os.makedirs(top, exist_ok=True)
     # Without a manifest, a stop part way leaves no baseline, never a mixed one.
     if os.path.exists(os.path.join(top, "manifest.json")):
