@@ -84,21 +84,21 @@ impl fmt::Display for Error {
     }
 }
 
-enum Conn {
+enum Conn<'a> {
     Plain(TcpStream),
-    Tls(Box<rustls::StreamOwned<rustls::ClientConnection, TcpStream>>),
+    Tls(Box<rustls::StreamOwned<rustls::ClientConnection, TlsSocket<'a>>>),
 }
 
-impl Conn {
+impl Conn<'_> {
     fn socket(&self) -> &TcpStream {
         match self {
             Self::Plain(s) => s,
-            Self::Tls(s) => &s.sock,
+            Self::Tls(s) => &s.sock.socket,
         }
     }
 }
 
-impl Read for Conn {
+impl Read for Conn<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         match self {
             Conn::Plain(s) => s.read(buf),
@@ -107,7 +107,7 @@ impl Read for Conn {
     }
 }
 
-impl Write for Conn {
+impl Write for Conn<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         match self {
             Conn::Plain(s) => s.write(buf),
@@ -119,6 +119,55 @@ impl Write for Conn {
             Conn::Plain(s) => s.flush(),
             Conn::Tls(s) => s.flush(),
         }
+    }
+}
+
+/// rustls may read many pieces of a record before it returns to the caller.
+/// Check between socket operations, even when each piece arrives in time.
+struct TlsSocket<'a> {
+    socket: TcpStream,
+    stop: &'a AtomicBool,
+    until: Option<Instant>,
+}
+
+impl TlsSocket<'_> {
+    fn check(&self) -> io::Result<()> {
+        // Return an error rustls does not retry. The caller's clock maps it
+        // back to Stopped or Late, as it does for a socket timeout.
+        check_time(self.stop, self.until).map_err(|_| io::ErrorKind::TimedOut.into())
+    }
+}
+
+impl Read for TlsSocket<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.check()?;
+        self.socket.read(buf)
+    }
+}
+
+impl Write for TlsSocket<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.check()?;
+        self.socket.write(buf)
+    }
+
+    fn write_vectored(&mut self, bufs: &[io::IoSlice<'_>]) -> io::Result<usize> {
+        self.check()?;
+        self.socket.write_vectored(bufs)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.socket.flush()
+    }
+}
+
+fn check_time(stop: &AtomicBool, until: Option<Instant>) -> Result<(), Error> {
+    if stop.load(Ordering::Relaxed) {
+        Err(Error::Stopped)
+    } else if until.is_some_and(|u| Instant::now() >= u) {
+        Err(Error::Late)
+    } else {
+        Ok(())
     }
 }
 
@@ -134,13 +183,7 @@ struct Clock<'a> {
 impl Clock<'_> {
     /// `Error::Stopped` once /stop is set, `Error::Late` past `until`.
     fn check(&self) -> Result<(), Error> {
-        if self.stop.load(Ordering::Relaxed) {
-            Err(Error::Stopped)
-        } else if self.until.is_some_and(|u| Instant::now() >= u) {
-            Err(Error::Late)
-        } else {
-            Ok(())
-        }
+        check_time(self.stop, self.until)
     }
 
     fn again(&self, e: io::Error) -> Result<(), Error> {
@@ -168,7 +211,7 @@ pub struct Response<'a> {
     pub status: u16,
     /// The headers `post` was asked to keep that came, by their name there.
     headers: Vec<(&'static str, String)>,
-    r: BufReader<Conn>,
+    r: BufReader<Conn<'a>>,
     framing: Framing,
     clock: Clock<'a>,
     /// A chunk's size line, read into.
@@ -356,19 +399,21 @@ fn open(host: &str, port: u16, gone: &AtomicBool) -> Result<TcpStream, Error> {
 
 /// Writes `parts` whole on a nonblocking socket. A blocking write can
 /// outlast its timeout while the peer reads a little at a time.
-fn put(conn: &mut Conn, parts: &[&[u8]], clock: &Clock) -> Result<(), Error> {
+fn put(conn: &mut Conn<'_>, parts: &[&[u8]], clock: &Clock) -> Result<(), Error> {
     // Bound the work between stop checks to the TLS stream's 64 KiB buffer.
     const WRITE_MAX: usize = 64 << 10;
     conn.socket().set_nonblocking(true)?;
     let mut moved = Instant::now();
-    let wait = |e: io::Error, moved: Instant| match e.kind() {
-        io::ErrorKind::WouldBlock if moved.elapsed() < CONNECT => {
-            clock.check()?;
-            std::thread::sleep(TICK / 10);
-            Ok(())
+    let wait = |e: io::Error, moved: Instant| {
+        clock.check()?;
+        match e.kind() {
+            io::ErrorKind::WouldBlock if moved.elapsed() < CONNECT => {
+                std::thread::sleep(TICK / 10);
+                Ok(())
+            }
+            io::ErrorKind::Interrupted => Ok(()),
+            _ => Err(Error::Io(e)),
         }
-        io::ErrorKind::Interrupted => Ok(()),
-        _ => Err(Error::Io(e)),
     };
     for mut buf in parts.iter().copied() {
         while !buf.is_empty() {
@@ -416,6 +461,7 @@ fn send<'a>(
     sock.set_write_timeout(Some(TICK))?;
     let mut conn = if secure {
         let name = rustls::pki_types::ServerName::try_from(host.to_owned()).map_err(|_| Error::Bad("not a host name"))?;
+        let sock = TlsSocket { socket: sock, stop, until };
         let mut tls = rustls::StreamOwned::new(rustls::ClientConnection::new(tls()?, name).map_err(io::Error::other)?, sock);
         while tls.conn.is_handshaking() {
             if let Err(e) = tls.conn.complete_io(&mut tls.sock) {
@@ -687,8 +733,7 @@ mod tests {
         assert!(waits < 3 * TICK && moves < 3 * TICK, "waits {waits:?}, moves {moves:?}");
     }
 
-    #[test]
-    fn a_large_tls_body_arrives_whole_at_a_slow_reader() {
+    fn loopback_tls() -> (Arc<rustls::ClientConfig>, Arc<rustls::ServerConfig>) {
         use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
         // A self-signed localhost certificate and its test-only key.
         let pem = include_bytes!("../../tests/fixtures/loopback-test-tls.pem");
@@ -698,14 +743,22 @@ mod tests {
         roots.add(cert.clone()).unwrap();
         let client = rustls::ClientConfig::builder().with_root_certificates(roots).with_no_client_auth();
         let server = rustls::ServerConfig::builder().with_no_client_auth().with_single_cert(vec![cert], key).unwrap();
+        (Arc::new(client), Arc::new(server))
+    }
+
+    #[test]
+    fn a_large_tls_body_arrives_whole_at_a_slow_reader() {
+        let (client, server) = loopback_tls();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let sock = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         let (peer, _) = listener.accept().unwrap();
         for s in [&sock, &peer] {
             s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         }
-        let mut tls = rustls::StreamOwned::new(rustls::ClientConnection::new(Arc::new(client), "localhost".try_into().unwrap()).unwrap(), sock);
-        let mut peer = rustls::StreamOwned::new(rustls::ServerConnection::new(Arc::new(server)).unwrap(), peer);
+        let stop = AtomicBool::new(false);
+        let sock = TlsSocket { socket: sock, stop: &stop, until: None };
+        let mut tls = rustls::StreamOwned::new(rustls::ClientConnection::new(client, "localhost".try_into().unwrap()).unwrap(), sock);
+        let mut peer = rustls::StreamOwned::new(rustls::ServerConnection::new(server).unwrap(), peer);
         let body: Vec<_> = (0..6 << 20).map(|i| (i % 251) as u8).collect();
         std::thread::scope(|s| {
             s.spawn(|| {
@@ -722,7 +775,6 @@ mod tests {
             while tls.conn.is_handshaking() {
                 tls.conn.complete_io(&mut tls.sock).unwrap();
             }
-            let stop = AtomicBool::new(false);
             let clock = Clock { stop: &stop, idle: Duration::from_secs(5), heard: Instant::now(), until: None };
             let mut conn = Conn::Tls(Box::new(tls));
             put(&mut conn, &[&body], &clock).unwrap();
@@ -731,6 +783,101 @@ mod tests {
             conn.read_exact(&mut ack).unwrap();
             assert_eq!(&ack, b"K");
         });
+    }
+
+    #[test]
+    fn tls_handshake_checks_stop_and_deadline_between_socket_reads() {
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("https://{}/v1", listener.local_addr().unwrap());
+        assert!(matches!(post(&url, &[], b"{}", &[], &AtomicBool::new(true), Duration::from_secs(5)), Err(Error::Stopped)));
+        listener.set_nonblocking(true).unwrap();
+        assert!(listener.accept().is_err_and(|e| e.kind() == io::ErrorKind::WouldBlock));
+        listener.set_nonblocking(false).unwrap();
+        for deadline in [false, true] {
+            let stop = AtomicBool::new(false);
+            let until = deadline.then(|| Instant::now() + 3 * TICK);
+            std::thread::scope(|s| {
+                s.spawn(|| {
+                    let (mut peer, _) = listener.accept().unwrap();
+                    peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                    assert_ne!(peer.read(&mut [0; 4096]).unwrap(), 0);
+                    // A partial handshake record, arriving without a pause as long as TICK.
+                    peer.write_all(&[22, 3, 3, 4, 0]).unwrap();
+                    for i in 0..80 {
+                        if i == 3 && !deadline {
+                            stop.store(true, Ordering::Relaxed);
+                        }
+                        if peer.write_all(&[0]).is_err() {
+                            break;
+                        }
+                        std::thread::sleep(TICK / 10);
+                    }
+                });
+                let error = send("POST", None, &url, &[], b"", &[], &stop, Duration::from_secs(5), until).err().unwrap();
+                assert!(if deadline { matches!(error, Error::Late) } else { matches!(error, Error::Stopped) }, "{error:?}");
+            });
+        }
+    }
+
+    #[test]
+    fn tls_application_record_checks_stop_deadline_and_idle() {
+        let (client, server) = loopback_tls();
+        for mode in ["stop", "late", "idle"] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let sock = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (peer, _) = listener.accept().unwrap();
+            sock.set_read_timeout(Some(TICK)).unwrap();
+            peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let stop = AtomicBool::new(false);
+            let (ready, start) = mpsc::channel();
+            std::thread::scope(|s| {
+                let (stop, server) = (&stop, server.clone());
+                s.spawn(move || {
+                    let mut peer = rustls::StreamOwned::new(rustls::ServerConnection::new(server).unwrap(), peer);
+                    peer.read_exact(&mut [0; 1]).unwrap();
+                    start.recv_timeout(Duration::from_secs(2)).unwrap();
+                    // Raw fragment of an application data record after a valid handshake.
+                    peer.sock.write_all(&[23, 3, 3, 4, 0]).unwrap();
+                    if mode == "idle" {
+                        // Leave the record incomplete while the client waits.
+                        let _ = peer.sock.read(&mut [0; 1]);
+                        return;
+                    }
+                    for i in 0..80 {
+                        if i == 3 && mode == "stop" {
+                            stop.store(true, Ordering::Relaxed);
+                        }
+                        if peer.sock.write_all(&[0]).is_err() {
+                            break;
+                        }
+                        std::thread::sleep(TICK / 10);
+                    }
+                });
+                let sock = TlsSocket { socket: sock, stop, until: None };
+                let mut tls = rustls::StreamOwned::new(rustls::ClientConnection::new(client.clone(), "localhost".try_into().unwrap()).unwrap(), sock);
+                while tls.conn.is_handshaking() {
+                    tls.conn.complete_io(&mut tls.sock).unwrap();
+                }
+                tls.write_all(b"G").unwrap();
+                tls.flush().unwrap();
+                let until = (mode == "late").then(|| Instant::now() + 3 * TICK);
+                tls.sock.until = until;
+                let idle = if mode == "idle" { 2 * TICK } else { Duration::from_secs(5) };
+                let clock = Clock { stop, idle, heard: Instant::now(), until };
+                let mut res = Response {
+                    status: 200,
+                    headers: Vec::new(),
+                    r: BufReader::new(Conn::Tls(Box::new(tls))),
+                    framing: Framing::Close,
+                    clock,
+                    size: Vec::new(),
+                };
+                ready.send(()).unwrap();
+                let error = res.line(&mut Vec::new()).unwrap_err();
+                assert!(matches!((mode, &error), ("stop", Error::Stopped) | ("late", Error::Late) | ("idle", Error::Idle)), "{mode}: {error:?}");
+            });
+        }
     }
 
     /// Stop while two workers wait. Neither caller waits for the worker,
