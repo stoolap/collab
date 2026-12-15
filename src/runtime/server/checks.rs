@@ -665,10 +665,9 @@ pub fn finish_rebases(hub: &Hub, root: &Path, data: &Path) {
     }
 }
 
-/// The lines `commit` adds and takes out since it left the main checkout's
-/// branch, file by file, each with the line around it but not its line
-/// number: a rebase that only shifted them keeps them the same; one that
-/// changed a line next to them, or a commit that moved them, does not.
+/// What `commit` changes since it left the main branch: file modes, paths,
+/// and edited lines with their context, but without blob IDs or line
+/// numbers. A rebase that only shifts lines keeps these the same.
 pub(super) fn own_lines(root: &Path, commit: &str) -> Option<Vec<String>> {
     let base = git(root, &["merge-base", "HEAD", commit])?;
     // with the lines around each change, not its line numbers: a rebase moves
@@ -685,10 +684,15 @@ pub(super) fn own_lines(root: &Path, commit: &str) -> Option<Vec<String>> {
             lines.push(l.to_owned());
         } else if l.starts_with("@@") {
             head = false;
-        } else if head && l.starts_with("Binary files ") {
-            // no lines to compare: a binary file's change is reviewed
-            return None;
-        } else if !head && l.starts_with(['+', '-', ' ']) {
+        } else if head {
+            if l.starts_with("Binary files ") {
+                // no lines to compare: a binary file's change is reviewed
+                return None;
+            }
+            if !["index ", "--- ", "+++ ", "similarity index "].iter().any(|p| l.starts_with(p)) {
+                lines.push(l.to_owned());
+            }
+        } else if l.starts_with(['+', '-', ' ']) {
             lines.push(l.to_owned());
         }
     }

@@ -1544,6 +1544,37 @@ fn own_lines_leave_out_where_and_give_none_for_a_binary_file() {
 }
 
 #[test]
+fn own_lines_do_not_carry_an_executable_bit_or_symlink_mode() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let run = |args: &[&str]| git(root, &[&["-c", "user.name=t", "-c", "user.email=t@t"][..], args].concat()).unwrap_or_else(|| panic!("git {args:?}"));
+    run(&["init", "-qb", "main"]);
+    std::fs::write(root.join("f"), "before\n").unwrap();
+    run(&["add", "f"]);
+    run(&["commit", "-qm", "base"]);
+    run(&["switch", "-qc", "edit"]);
+    std::fs::write(root.join("f"), "after\n").unwrap();
+    std::fs::write(root.join("link"), "f").unwrap();
+    run(&["add", "f", "link"]);
+    run(&["commit", "-qm", "edit and add a regular file"]);
+
+    // Stage modes directly so this test does not depend on filesystem support.
+    run(&["switch", "-qc", "exec"]);
+    run(&["update-index", "--chmod=+x", "f"]);
+    run(&["commit", "-qm", "make the edited file executable"]);
+    run(&["switch", "-qfc", "symlink", "edit"]);
+    let blob = run(&["rev-parse", "edit:link"]);
+    run(&["update-index", "--cacheinfo", &format!("120000,{blob},link")]);
+    run(&["commit", "-qm", "add a symlink instead of a regular file"]);
+    run(&["switch", "-qf", "main"]);
+
+    let edit = own_lines(root, "edit").unwrap();
+    let exec = own_lines(root, "exec").unwrap();
+    let symlink = own_lines(root, "symlink").unwrap();
+    assert!(edit != exec && edit != symlink, "edit: {edit:?}, exec: {exec:?}, symlink: {symlink:?}");
+}
+
+#[test]
 fn a_claim_and_a_done_name_the_files_others_unmerged_branches_change() {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
