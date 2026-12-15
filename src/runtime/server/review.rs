@@ -282,7 +282,11 @@ pub fn review(
     let mut merged = approve && merges && Conn::ready_for(hub, root, &owner, &mut String::new(), &mut String::new())?;
     // one main moved past: collab rebases it itself when that is clean, and
     // it merges as it is, or once its check passes on the rebase
-    let rebased = if approve && merges && !merged { rebase_approved(hub, root, data, &owner) } else { None };
+    let rebased = if approve && merges && !merged {
+        rebase_approved(hub, root, data, &owner, &|| hub.is_stopping() || stop.is_some_and(|s| s.load(Ordering::Acquire)))
+    } else {
+        None
+    };
     let mut checks = false;
     if let Some(c) = &rebased {
         hub.set_done_at(id, c)?;

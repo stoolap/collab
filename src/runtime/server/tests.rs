@@ -2423,6 +2423,146 @@ mod check_queue {
         assert!(!marker.exists() && f.posts.try_recv().is_err());
     }
 
+    /// bob's branch, approved, checked out in its worktree with a change
+    /// of his not committed, and main moved past it: (worktree, approved).
+    fn approved_behind(f: &Fixture, tmp: &Path) -> (std::path::PathBuf, String) {
+        let root = &f.paths.root;
+        let at = |dir: &Path, args: &[&str]| git(dir, &[&["-c", "user.name=t", "-c", "user.email=t@t"][..], args].concat()).unwrap();
+        let w = tmp.join("bob");
+        at(root, &["worktree", "add", "-q", "-b", "collab/bob", &w.to_string_lossy()]);
+        std::fs::write(w.join("parser"), "bob's").unwrap();
+        at(&w, &["add", "parser"]);
+        at(&w, &["commit", "--no-gpg-sign", "-qm", "parser"]);
+        let approved = at(root, &["rev-parse", "collab/bob"]);
+        f.hub.set_approved("bob", &approved).unwrap();
+        std::fs::write(root.join("lexer"), "main's").unwrap();
+        at(root, &["add", "lexer"]);
+        at(root, &["commit", "--no-gpg-sign", "-qm", "lexer"]);
+        std::fs::write(w.join("parser"), "bob's, later").unwrap();
+        (w, approved)
+    }
+
+    /// The owner commits while collab moves the branch to its rebase: the
+    /// commit is refused, and the branch keeps main's change.
+    #[test]
+    fn a_commit_while_collab_moves_a_branch_to_its_rebase_keeps_main_s_change() {
+        let f = Fixture::new();
+        let tmp = tempfile::tempdir().unwrap();
+        let (w, _) = approved_behind(&f, tmp.path());
+        let committed = Arc::new(AtomicBool::new(false));
+        let (dir, flag) = (w.clone(), committed.clone());
+        super::checks::MOVING.with(|h| {
+            *h.borrow_mut() = Some(Box::new(move || {
+                let ok = git(&dir, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "--no-gpg-sign", "-qam", "bob's later"]).is_some();
+                flag.store(ok, Ordering::Release);
+            }))
+        });
+        let rebased = super::checks::rebase_approved(&f.hub, &f.paths.root, &f.paths.data, "bob", &|| false);
+        super::checks::MOVING.with(|h| h.borrow_mut().take());
+        assert!(rebased.is_some());
+        assert_eq!(git(&f.paths.root, &["show", "collab/bob:lexer"]).as_deref(), Some("main's"));
+        assert!(!committed.load(Ordering::Acquire));
+        assert_eq!(git(&w, &["status", "--porcelain"]).as_deref(), Some("M parser"));
+        assert_eq!(std::fs::read_to_string(w.join("lexer")).unwrap(), "main's");
+    }
+
+    /// The branch moves off the approved commit while collab moves it: the
+    /// files go back, the index is the owner's, and nothing of collab's is
+    /// left. A lock of the owner's git leaves the move to the owner.
+    #[test]
+    fn a_branch_moved_meanwhile_or_an_index_locked_leaves_the_worktree_as_it_was() {
+        let f = Fixture::new();
+        let tmp = tempfile::tempdir().unwrap();
+        let (w, approved) = approved_behind(&f, tmp.path());
+        let root = f.paths.root.clone();
+        let other =
+            git(&root, &["-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", &format!("{approved}^{{tree}}"), "-p", &approved, "-m", "x"]).unwrap();
+        let to = other.clone();
+        super::checks::MOVING.with(|h| *h.borrow_mut() = Some(Box::new(move || assert!(git(&root, &["update-ref", "refs/heads/collab/bob", &to]).is_some()))));
+        let rebased = super::checks::rebase_approved(&f.hub, &f.paths.root, &f.paths.data, "bob", &|| false);
+        super::checks::MOVING.with(|h| h.borrow_mut().take());
+        assert_eq!(rebased, None);
+        assert_eq!(git(&f.paths.root, &["rev-parse", "collab/bob"]), Some(other.clone()));
+        assert!(!w.join("lexer").exists());
+        assert_eq!(git(&w, &["diff", "--cached", "--name-only", &approved]).as_deref(), Some(""));
+        assert_eq!(std::fs::read_to_string(w.join("parser")).unwrap(), "bob's, later");
+        let index = git(&w, &["rev-parse", "--path-format=absolute", "--git-path", "index"]).unwrap();
+        for left in [format!("{index}.lock"), format!("{index}.collab")] {
+            assert!(!Path::new(&left).exists(), "{left}");
+        }
+        assert!(!f.paths.data.join("rebase/bob.moving").exists());
+        // a git of bob's holds his index: its lock stays as it is
+        assert!(git(&f.paths.root, &["update-ref", "refs/heads/collab/bob", &approved]).is_some());
+        std::fs::write(format!("{index}.lock"), "").unwrap();
+        assert_eq!(super::checks::rebase_approved(&f.hub, &f.paths.root, &f.paths.data, "bob", &|| false), None);
+        assert_eq!(std::fs::read(format!("{index}.lock")).unwrap(), b"");
+        assert_eq!(git(&f.paths.root, &["rev-parse", "collab/bob"]), Some(approved));
+        assert!(!w.join("lexer").exists() && !f.paths.data.join("rebase/bob.moving").exists());
+    }
+
+    /// A stop cut a move while collab held the index: the next start moves
+    /// the branch and the index on, and lets the index go.
+    #[test]
+    fn a_start_finishes_a_move_a_stop_cut_while_collab_held_the_index() {
+        let f = Fixture::new();
+        let tmp = tempfile::tempdir().unwrap();
+        let (w, approved) = approved_behind(&f, tmp.path());
+        let root = &f.paths.root;
+        let at = |dir: &Path, args: &[&str]| git(dir, &[&["-c", "user.name=t", "-c", "user.email=t@t"][..], args].concat()).unwrap();
+        let aside = tmp.path().join("aside");
+        at(root, &["worktree", "add", "-q", "--detach", &aside.to_string_lossy(), "main"]);
+        at(&aside, &["cherry-pick", "--no-gpg-sign", &approved]);
+        let rebased = at(&aside, &["rev-parse", "HEAD"]);
+        // cut after the lock and the copy of the index: the branch and the files as approved
+        let index = at(&w, &["rev-parse", "--path-format=absolute", "--git-path", "index"]);
+        std::fs::write(format!("{index}.lock"), format!("collab moves this branch to {rebased}\n")).unwrap();
+        std::fs::copy(&index, format!("{index}.collab")).unwrap();
+        let marker = f.paths.data.join("rebase").join("bob.moving");
+        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        std::fs::write(&marker, format!("{approved}\n{rebased}\n{}\n", w.display())).unwrap();
+        finish_rebases(&f.hub, root, &f.paths.data);
+        assert_eq!(at(root, &["rev-parse", "collab/bob"]), rebased);
+        assert_eq!(at(&w, &["status", "--porcelain"]), "M parser");
+        assert_eq!(std::fs::read_to_string(w.join("lexer")).unwrap(), "main's");
+        for left in [format!("{index}.lock"), format!("{index}.collab")] {
+            assert!(!Path::new(&left).exists(), "{left}");
+        }
+        assert!(!marker.exists() && f.posts.try_recv().is_err());
+    }
+
+    /// A pre-rebase hook that hangs: a stop before the rebase runs no git,
+    /// and one while it runs ends it and its hook; the branch stays, and
+    /// collab's rebase worktree is gone.
+    #[cfg(unix)]
+    #[test]
+    fn a_stop_ends_collab_s_rebase_before_and_while_its_hook_runs() {
+        let f = Fixture::new();
+        let tmp = tempfile::tempdir().unwrap();
+        let (_w, approved) = approved_behind(&f, tmp.path());
+        let root = &f.paths.root;
+        let pid = tmp.path().join("hook.pid");
+        let hook = root.join(".git/hooks/pre-rebase");
+        std::fs::write(&hook, format!("#!/bin/sh\necho $$ > '{}'\nexec sleep 30\n", pid.display())).unwrap();
+        std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let rebase = f.paths.data.join("rebase/bob");
+        assert_eq!(super::checks::rebase_approved(&f.hub, root, &f.paths.data, "bob", &|| true), None);
+        assert!(!pid.exists() && !rebase.exists());
+        let stop = Arc::new(AtomicBool::new(false));
+        let later = stop.clone();
+        let file = pid.clone();
+        let stopper = thread::spawn(move || {
+            wait_until(|| file.exists());
+            later.store(true, Ordering::Release);
+        });
+        let start = Instant::now();
+        assert_eq!(super::checks::rebase_approved(&f.hub, root, &f.paths.data, "bob", &|| stop.load(Ordering::Acquire)), None);
+        assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
+        stopper.join().unwrap();
+        assert!(process_gone(std::fs::read_to_string(&pid).unwrap().trim()));
+        assert_eq!(git(root, &["rev-parse", "collab/bob"]), Some(approved));
+        assert!(!rebase.exists());
+    }
+
     fn wait_until(probe: impl Fn() -> bool) {
         let start = Instant::now();
         while !probe() {
