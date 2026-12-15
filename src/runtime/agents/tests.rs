@@ -1256,7 +1256,7 @@ fn parse_speed() {
     let n = input.lines().count();
     let (tx, rx) = std::sync::mpsc::channel();
     let at = Instant::now();
-    read(input.as_bytes(), 0, tx, events);
+    read(input.as_bytes(), 0, tx, events).unwrap();
     let took = at.elapsed();
     let got = rx.try_iter().count();
     println!("claude: {n} lines, {got} events, {:.0} ns/line", took.as_nanos() as f64 / n as f64);

@@ -1,4 +1,5 @@
 use super::*;
+use std::io::BufRead;
 use std::sync::atomic::Ordering::Relaxed;
 
 // Sanitized examples from the `agy acp` probe: run2 (allow), run3 (cancel),
@@ -24,6 +25,19 @@ fn put(out: &mut impl Write, value: Value) {
 
 fn frames() -> Vec<Value> {
     EXCHANGE.lines().map(|line| serde_json::from_str(line).unwrap()).collect()
+}
+
+#[test]
+fn harness_record_acp_stops_a_line_without_waiting_for_newline() {
+    use std::io::Read as _;
+    let (tx, _rx) = mpsc::channel();
+    let mut bytes = io::repeat(b' ').take(65 << 20);
+    let error = read_frames(&mut bytes, &tx).unwrap_err();
+    assert_eq!(
+        super::super::output_error(error),
+        "ACP output record exceeds 64 MiB. collab stopped the process. The last tool may have run. Check its result before you retry."
+    );
+    assert!(bytes.limit() > 0, "the reader used all the bytes instead of enforcing the record limit");
 }
 
 // Runs as the child in the process tests. The test runner prints a preamble

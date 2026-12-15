@@ -15,7 +15,7 @@
 //! Agent Client Protocol over a child process's standard streams.
 
 use std::collections::{HashMap, VecDeque};
-use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::io::{self, BufWriter, Write};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::{self, JoinHandle};
@@ -97,6 +97,7 @@ enum Input {
     Stop,
     Close,
     Eof,
+    ReadFailed(io::Error),
 }
 
 enum Prompt {
@@ -283,8 +284,11 @@ fn run_child(
         })?;
         let tx = incoming.clone();
         thread::Builder::new().name("acp-read".into()).spawn(move || {
-            read_frames(stdout, &tx);
-            let _ = tx.send(Input::Eof);
+            let end = match read_frames(stdout, &tx) {
+                Ok(()) => Input::Eof,
+                Err(error) => Input::ReadFailed(error),
+            };
+            let _ = tx.send(end);
         })?;
         protocol.insert(Protocol::new(opts, write, emit)).run(rx, probe)
     })();
@@ -361,20 +365,14 @@ fn write_json(mut writer: impl Write, value: &Value) -> io::Result<()> {
     writer.flush()
 }
 
-fn read_frames(stdout: impl io::Read, tx: &Sender<Input>) {
-    let mut reader = BufReader::new(stdout);
-    let mut line = String::new();
-    loop {
-        line.clear();
-        if !matches!(reader.read_line(&mut line), Ok(n) if n != 0) {
-            return;
-        }
-        if let Ok(frame) = serde_json::from_str(&line)
-            && tx.send(Input::Frame(frame)).is_err()
-        {
-            return;
+fn read_frames(stdout: impl io::Read, tx: &Sender<Input>) -> io::Result<()> {
+    let mut records = super::OutputRecords::new(stdout, 8 << 10, "ACP");
+    while let Some(frame) = records.next()? {
+        if tx.send(Input::Frame(frame)).is_err() {
+            return Ok(());
         }
     }
+    Ok(())
 }
 
 #[derive(PartialEq)]
@@ -476,6 +474,7 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
                 Input::Close => return Ok(()),
                 Input::Eof if self.probe.is_some() => return Err(io::Error::other("ACP agent exited before its startup check; check the provider sign-in")),
                 Input::Eof => return Ok(()),
+                Input::ReadFailed(error) => return Err(io::Error::other(super::output_error(error))),
                 Input::Frame(frame) => self.frame(frame)?,
                 Input::Prompt(text) if !self.turn && self.prompt.is_none() => self.prompt = Some(text),
                 Input::Prompt(_) => return Err(io::Error::other("ACP turn already in progress")),

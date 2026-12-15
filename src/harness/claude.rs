@@ -20,11 +20,11 @@ use std::fmt::Write as _;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -336,8 +336,31 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     let tx = tx.clone();
     let (name, mcp) = (l.name.to_owned(), l.hub.and_then(|h| h.mcp()).map(std::path::Path::to_owned));
     proc.mcp = mcp.clone().map(|dir| McpNotice { dir, ix, tx: tx.clone() });
-    thread::Builder::new().name(format!("read-{}", l.name)).spawn(move || read(stdout, ix, tx, process_events(name, mcp, env)))?;
+    proc.listen(stdout, ix, tx, process_events(name, mcp, env))?;
     Ok(Started { proc: Box::new(proc), prompt: Some(prompt), resuming: l.session.is_some() })
+}
+
+// A child can close stdout immediately before its normal exit. Do not wait
+// for a child that closed the stream but kept running past this grace.
+const EXIT_GRACE: Duration = Duration::from_millis(250);
+
+fn finish_output(child: &Mutex<Child>, gone: &AtomicBool, grace: Duration) -> bool {
+    let deadline = Instant::now() + grace;
+    loop {
+        {
+            let mut child = child.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if matches!(child.try_wait(), Ok(Some(_))) {
+                gone.store(true, Ordering::Relaxed);
+                return false;
+            }
+            if Instant::now() >= deadline {
+                crate::platform::proc::kill_tree(&mut child);
+                gone.store(true, Ordering::Relaxed);
+                return true;
+            }
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// The events of member `name`'s process, its lines one by one. A Bash
@@ -549,7 +572,7 @@ struct McpNotice {
 
 /// A Claude Code member's running process.
 pub struct Claude {
-    child: Child,
+    child: Arc<Mutex<Child>>,
     /// Closed first as it is killed.
     stdin: Option<Writer>,
     /// The member's name: its Move Lines answers are kept as its own.
@@ -614,7 +637,36 @@ impl Writer {
 
 impl Claude {
     pub fn new(child: Child, stdin: ChildStdin, name: &str) -> io::Result<Claude> {
-        Ok(Claude { child, stdin: Some(Writer::new(stdin)?), name: name.to_owned(), ended: Arc::default(), gone: Arc::default(), grace: STOP_GRACE, mcp: None })
+        Ok(Claude {
+            child: Arc::new(Mutex::new(child)),
+            stdin: Some(Writer::new(stdin)?),
+            name: name.to_owned(),
+            ended: Arc::default(),
+            gone: Arc::default(),
+            grace: STOP_GRACE,
+            mcp: None,
+        })
+    }
+
+    fn listen(
+        &self,
+        stdout: impl io::Read + Send + 'static,
+        ix: usize,
+        tx: Sender<(usize, AgentEvent)>,
+        parse: impl FnMut(Value) -> Vec<AgentEvent> + Send + 'static,
+    ) -> io::Result<()> {
+        let (child, ended, gone) = (self.child.clone(), self.ended.clone(), self.gone.clone());
+        thread::Builder::new().name(format!("read-{}", self.name)).spawn(move || {
+            let result = read(stdout, ix, tx.clone(), parse);
+            ended.store(true, Ordering::Relaxed);
+            let forced = finish_output(&child, &gone, if result.is_ok() { EXIT_GRACE } else { Duration::ZERO });
+            let error = result.err().or_else(|| forced.then(|| io::Error::other("Claude Code closed its output without exiting.")));
+            if let Some(error) = error {
+                let _ = tx.send((ix, AgentEvent::Notice(super::output_error(error))));
+            }
+            let _ = tx.send((ix, AgentEvent::Exited));
+        })?;
+        Ok(())
     }
 
     fn write(&mut self, msg: &Value) -> io::Result<()> {
@@ -977,10 +1029,13 @@ impl Harness for Claude {
                 }
             })),
         );
-        let (pid, gone, grace) = (self.child.id(), self.gone.clone(), self.grace);
+        let (child, gone, grace) = (self.child.clone(), self.gone.clone(), self.grace);
         thread::Builder::new().name("claude stop".into()).spawn(move || {
-            if read.recv_timeout(grace).is_err() && !gone.load(Ordering::Relaxed) {
-                crate::platform::proc::kill_tree_of(pid);
+            if read.recv_timeout(grace).is_err() {
+                let mut child = child.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                if !gone.load(Ordering::Relaxed) && matches!(child.try_wait(), Ok(None)) {
+                    crate::platform::proc::kill_tree_of(child.id());
+                }
             }
         })?;
         Ok(())
@@ -1064,20 +1119,51 @@ impl Harness for Claude {
 
     fn kill(&mut self) {
         self.ended.store(true, Ordering::Relaxed);
-        self.gone.store(true, Ordering::Relaxed);
         crate::runtime::grant::revoke(&self.name);
         self.stdin = None;
-        crate::platform::proc::kill_tree(&mut self.child);
+        let mut child = self.child.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !self.gone.swap(true, Ordering::Relaxed) && !matches!(child.try_wait(), Ok(Some(_))) {
+            crate::platform::proc::kill_tree(&mut child);
+        }
     }
 
     fn wait(&mut self) -> bool {
-        self.child.wait().is_ok()
+        self.child.lock().unwrap_or_else(std::sync::PoisonError::into_inner).wait().is_ok()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn harness_record_claude_reaps_before_reporting_exit() {
+        for (script, malformed) in
+            [("exec 1>&-; exec sleep 30", false), (r#"printf '{"type":"result","result":"\377"}\n{"type":"result"}\n'; exec sleep 30"#, true)]
+        {
+            let mut child = Command::new("sh").args(["-c", script]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+            let stdin = child.stdin.take().unwrap();
+            let stdout = child.stdout.take().unwrap();
+            let mut proc = Claude::new(child, stdin, "claude-output-closed").unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let start = Instant::now();
+            proc.listen(stdout, 0, tx, |_| vec![AgentEvent::Session("unexpected".into())]).unwrap();
+            let first = rx.recv_timeout(Duration::from_secs(5));
+            let elapsed = start.elapsed();
+            let status = proc.child.lock().unwrap().try_wait().unwrap();
+            // Do not leave the fake process alive if the regression returns.
+            if status.is_none() {
+                proc.kill();
+            }
+            let reason = if malformed { "Claude Code output record is not UTF-8." } else { "Claude Code closed its output without exiting." };
+            let expected = format!("{reason} collab stopped the process. The last tool may have run. Check its result before you retry.");
+            assert!(matches!(first, Ok((0, AgentEvent::Notice(text))) if text == expected));
+            assert!(matches!(rx.recv_timeout(Duration::from_secs(5)), Ok((0, AgentEvent::Exited))));
+            assert!(malformed || elapsed >= EXIT_GRACE, "normal EOF killed the process before its exit grace");
+            assert!(status.is_some(), "the UI received the event before the child was reaped");
+        }
+    }
 
     #[test]
     fn new_and_resumed_claude_sessions_keep_their_question_tools() {
@@ -1664,7 +1750,7 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(1), "a write waited: {:?}", started.elapsed());
         // the grace ends: killed, its queued answer fails and is withdrawn
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        while claude.child.try_wait().unwrap().is_none() {
+        while claude.child.lock().unwrap().try_wait().unwrap().is_none() {
             assert!(std::time::Instant::now() < deadline, "the process outlived its /stop");
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -1689,7 +1775,7 @@ mod tests {
         }
         claude.interrupt().unwrap();
         std::thread::sleep(Duration::from_millis(400));
-        assert!(claude.child.try_wait().unwrap().is_none(), "a process that read its /stop was killed");
+        assert!(claude.child.lock().unwrap().try_wait().unwrap().is_none(), "a process that read its /stop was killed");
         claude.kill();
         let lines: Vec<Value> = std::fs::read_to_string(&out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         let texts: Vec<&str> = lines.iter().filter_map(|l| l["message"]["content"].as_str()).collect();
@@ -1723,7 +1809,7 @@ mod tests {
             }
             claude.interrupt().unwrap();
             let deadline = std::time::Instant::now() + Duration::from_secs(5);
-            while claude.child.try_wait().unwrap().is_none() {
+            while claude.child.lock().unwrap().try_wait().unwrap().is_none() {
                 assert!(std::time::Instant::now() < deadline, "the process outlived its /stop (written first: {write_first})");
                 std::thread::sleep(Duration::from_millis(10));
             }

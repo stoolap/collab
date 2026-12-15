@@ -15,6 +15,28 @@
 use super::*;
 
 #[test]
+fn harness_record_claude_ignores_invalid_preamble() {
+    let (tx, rx) = std::sync::mpsc::channel();
+    read(&b"preamble \xff\n{\"valid\":true}\n"[..], 0, tx, |value| {
+        assert_eq!(value["valid"], true);
+        vec![AgentEvent::Session("after-preamble".into())]
+    })
+    .unwrap();
+    assert!(matches!(rx.try_recv(), Ok((0, AgentEvent::Session(id))) if id == "after-preamble"));
+}
+
+#[test]
+fn harness_record_releases_large_buffer_after_a_valid_record() {
+    use std::io::Read as _;
+    let input = io::repeat(b' ').take(2 << 20).chain(&b"{\"valid\":1}\n{\"valid\":2}"[..]);
+    let mut records = OutputRecords::new(input, 8 << 10, "ACP");
+    assert_eq!(records.next().unwrap().unwrap()["valid"], 1);
+    assert!(records.line.capacity() <= OUTPUT_RECORD_RETAIN);
+    assert_eq!(records.next().unwrap().unwrap()["valid"], 2);
+    assert!(records.next().unwrap().is_none());
+}
+
+#[test]
 fn account_selection_accepts_native_and_legacy_models_without_changing_their_kind() {
     use sign_in::Provider;
     let account = Some(Provider::group_account());

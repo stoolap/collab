@@ -29,7 +29,7 @@ pub mod sign_in;
 #[cfg(test)]
 mod tests;
 
-use std::io::{self, BufRead, BufReader};
+use std::io::{self, BufRead, BufReader, Read as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -784,23 +784,70 @@ pub trait Harness: Send {
     fn wait(&mut self) -> bool;
 }
 
-/// Turns one process's stdout into events until it ends, each line by
-/// `parse`: Claude Code's `events`.
-pub fn read(stdout: impl io::Read, ix: usize, tx: Sender<(usize, AgentEvent)>, mut parse: impl FnMut(Value) -> Vec<AgentEvent>) {
-    let mut r = BufReader::with_capacity(256 << 10, stdout);
-    let mut line = String::new();
-    loop {
-        line.clear();
-        match r.read_line(&mut line) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
-        }
-        let Ok(m) = serde_json::from_str::<Value>(&line) else { continue };
-        for e in parse(m) {
-            if tx.send((ix, e)).is_err() {
-                return;
+const OUTPUT_RECORD_LIMIT: u64 = 64 << 20;
+const OUTPUT_RECORD_RETAIN: usize = 1 << 20;
+
+fn output_error(error: io::Error) -> String {
+    format!("{error} collab stopped the process. The last tool may have run. Check its result before you retry.")
+}
+
+/// NDJSON from a harness child. A preamble is not a record. Never repair
+/// bytes in a record: its call IDs and command inputs must stay exact.
+struct OutputRecords<R> {
+    input: BufReader<R>,
+    line: Vec<u8>,
+    source: &'static str,
+    warned: bool,
+}
+
+impl<R: io::Read> OutputRecords<R> {
+    fn new(input: R, capacity: usize, source: &'static str) -> Self {
+        Self { input: BufReader::with_capacity(capacity, input), line: Vec::new(), source, warned: false }
+    }
+
+    fn next(&mut self) -> io::Result<Option<Value>> {
+        loop {
+            self.line.clear();
+            let n = (&mut self.input).take(OUTPUT_RECORD_LIMIT).read_until(b'\n', &mut self.line)?;
+            if n == 0 {
+                return Ok(None);
+            }
+            if n as u64 == OUTPUT_RECORD_LIMIT && self.line.last() != Some(&b'\n') {
+                return Err(io::Error::other(format!("{} output record exceeds 64 MiB.", self.source)));
+            }
+            let parsed = match std::str::from_utf8(&self.line) {
+                Ok(line) => serde_json::from_str(line).ok(),
+                Err(_) if self.line.trim_ascii_start().starts_with(b"{") => {
+                    return Err(io::Error::other(format!("{} output record is not UTF-8.", self.source)));
+                }
+                Err(_) => {
+                    if !self.warned {
+                        self.warned = true;
+                        crate::log!("collab: {} skipped an invalid UTF-8 preamble line ({n} bytes)", self.source);
+                    }
+                    None
+                }
+            };
+            if self.line.capacity() > OUTPUT_RECORD_RETAIN {
+                self.line = Vec::new();
+            }
+            if parsed.is_some() {
+                return Ok(parsed);
             }
         }
     }
-    let _ = tx.send((ix, AgentEvent::Exited));
+}
+
+/// Turns one process's stdout into events. The owner reports its exit only
+/// after it collects the child.
+pub(crate) fn read(stdout: impl io::Read, ix: usize, tx: Sender<(usize, AgentEvent)>, mut parse: impl FnMut(Value) -> Vec<AgentEvent>) -> io::Result<()> {
+    let mut records = OutputRecords::new(stdout, 256 << 10, "Claude Code");
+    while let Some(m) = records.next()? {
+        for e in parse(m) {
+            if tx.send((ix, e)).is_err() {
+                return Ok(());
+            }
+        }
+    }
+    Ok(())
 }
