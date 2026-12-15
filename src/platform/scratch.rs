@@ -183,12 +183,12 @@ pub fn member_build(data: &Path, name: &str) -> Option<PathBuf> {
 /// The members' builds under build root `root`, each with its member's
 /// name: its own target and its main-target, for collab's main copy.
 /// Each level is a real directory: a link, which could name a directory
-/// outside the root, is not followed.
+/// outside the root, is not followed. The benchmark cache has its own lock.
 pub fn member_builds(root: &Path) -> Vec<(String, PathBuf)> {
     let mut out = Vec::new();
     for entry in fs::read_dir(root).into_iter().flatten().flatten() {
         let Ok(name) = entry.file_name().into_string() else { continue };
-        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
+        if name == ".bench" || !entry.file_type().is_ok_and(|t| t.is_dir()) {
             continue;
         }
         for build in ["target", "main-target"] {

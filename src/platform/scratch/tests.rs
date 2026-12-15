@@ -139,6 +139,14 @@ fn a_member_build_behind_a_link_is_not_listed() {
 }
 
 #[test]
+fn the_bench_cache_is_not_a_member_build() {
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir_all(root.path().join(".bench/target")).unwrap();
+    fs::create_dir_all(root.path().join("bench/target")).unwrap();
+    assert_eq!(member_builds(root.path()), vec![("bench".to_owned(), root.path().join("bench/target"))]);
+}
+
+#[test]
 fn builds_go_under_the_base_the_person_set_and_stay_in_the_data_without_a_usable_one() {
     let data = tempfile::tempdir().unwrap();
     let data = data.path();
