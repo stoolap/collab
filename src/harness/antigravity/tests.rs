@@ -330,6 +330,42 @@ fn antigravity_auto_reads_only_plain_commands_in_the_member_root() {
     assert!(matches!(permit("ls && pwd"), acp::Permission::Deny));
 }
 
+/// A member started with `--permission-mode plan` has no plan file: the
+/// mode alone holds it in plan, in both layers, with the group's commands
+/// approved too.
+#[test]
+fn a_member_started_in_plan_mode_is_planning_without_a_plan_file() {
+    use crate::runtime::agents;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = crate::platform::paths::Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+    let data = &paths.data;
+    let cwd = data.join("worktrees/alice");
+    std::fs::create_dir_all(&cwd).unwrap();
+    agents::allow_antigravity_commands(&paths).unwrap();
+    let build = rule_call(&cwd, "run_command", json!({"CommandLine":"cargo build"}));
+    let write = rule_call(&cwd, "write_file", json!({"Path":"src/fixture.rs", "Content":"x"}));
+    let read = rule_call(&cwd, "run_command", json!({"CommandLine":"git status"}));
+    for (event, planned) in [(&build, "deny"), (&write, "deny"), (&read, "allow")] {
+        let permission = hooks::permission(data, "alice", &cwd, true, true, &event["toolCall"]);
+        let want = if planned == "deny" { acp::Permission::Deny } else { acp::Permission::AllowOnce };
+        assert_eq!(std::mem::discriminant(&permission), std::mem::discriminant(&want), "{event}");
+        assert_eq!(super::plan_hook(data, "alice", &cwd, Path::new("unused"), "unused", &event.to_string())["decision"], planned, "{event}");
+    }
+    // out of plan mode the same calls run
+    assert!(matches!(hooks::permission(data, "alice", &cwd, true, false, &build["toolCall"]), acp::Permission::AllowOnce));
+    assert_eq!(super::hook(data, "alice", &cwd, Path::new("unused"), "unused", &build.to_string())["decision"], "allow");
+    // each start writes its hook file new: --plan only in plan mode
+    let exe = std::env::current_exe().unwrap();
+    let command = |plan| {
+        let files = hooks::HookFiles::install(data, "alice", &cwd, &exe, plan).unwrap();
+        let config: Value = serde_json::from_slice(&std::fs::read(files.workspace.join(".agents/hooks.json")).unwrap()).unwrap();
+        config["collab"]["PreToolUse"][0]["hooks"][0]["command"].as_str().unwrap().to_owned()
+    };
+    assert!(command(true).trim_end_matches(['\'', '"']).ends_with("--plan"));
+    assert!(!command(false).contains("--plan"));
+}
+
 #[test]
 fn group_command_approval_leaves_both_rules_layers_in_place() {
     use crate::runtime::agents;

@@ -411,7 +411,8 @@ fn main() -> ExitCode {
                 serde_json::json!({"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"a side question runs no tool"}})
             );
         }),
-        Some("hook") if args.len() == 7 && args[3] == "--agy" => agy_hook(&args[1], &args[2], &args[4], &args[5], &args[6]),
+        Some("hook") if args.len() == 7 && args[3] == "--agy" => agy_hook(&args[1], &args[2], &args[4], &args[5], &args[6], false),
+        Some("hook") if args.len() == 8 && args[3] == "--agy" && args[7] == "--plan" => agy_hook(&args[1], &args[2], &args[4], &args[5], &args[6], true),
         Some("hook") if (2..=3).contains(&args.len()) => hook(&args[1], args.get(2).map(String::as_str)),
         Some("update") if args.len() == 1 => update(),
         Some("login") if args[1..] == ["openai", "--api-key"] => login_api_key(),
@@ -516,10 +517,13 @@ fn the_hook_refuses_when_it_cannot_read_stdin_or_panics() {
     assert_eq!(hook_answer(Ok("{}".into()), |_| None), None);
 }
 
-fn agy_hook(data: &str, name: &str, cwd: &str, probe: &str, key: &str) -> std::io::Result<()> {
+/// `plan`: the member started with `--permission-mode plan`.
+fn agy_hook(data: &str, name: &str, cwd: &str, probe: &str, key: &str, plan: bool) -> std::io::Result<()> {
+    use collab::harness::antigravity::{hook, plan_hook};
     let mut event = String::new();
     std::io::Read::read_to_string(&mut std::io::stdin(), &mut event)?;
-    println!("{}", collab::harness::antigravity::hook(Path::new(data), name, Path::new(cwd), Path::new(probe), key, &event));
+    let hook = if plan { plan_hook } else { hook };
+    println!("{}", hook(Path::new(data), name, Path::new(cwd), Path::new(probe), key, &event));
     Ok(())
 }
 

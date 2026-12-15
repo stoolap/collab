@@ -173,7 +173,18 @@ impl Runner<'_> {
                     self.data,
                     IMAGE_MAX,
                     &|| self.stop.load(Ordering::Relaxed),
-                    &mut |at| {
+                    &mut |at, inside| {
+                        // the group's Read rules, by the path given and by
+                        // its real path, as Read refuses it
+                        let rule = |path: &Value| {
+                            crate::rules::refusal(self.data, Some(self.name), "Read", &serde_json::json!({ "file_path": path }), self.dir, true, false)
+                        };
+                        if let Some(why) = rule(&args["path"]).or_else(|| rule(&serde_json::json!(at))) {
+                            return Err(format!("collab's rule: {why}"));
+                        }
+                        if inside {
+                            return Ok(());
+                        }
                         // one outside, as a person's attachment: as the mode
                         // says, the card showing its real path
                         let real = serde_json::json!({ "path": at });

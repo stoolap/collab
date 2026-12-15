@@ -106,12 +106,16 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, 
         "args": args,
         "alwaysLoad": true,
     }}});
-    // every call is checked against the group's rules before it runs; a
-    // skill's description cut at 500 characters, when to use it, in
-    // every call's prefix: a person's own skill is whole, a long bundled
-    // one is cut
+    // every call is checked against the group's rules before it runs, and
+    // a side question's fork runs none; a skill's description cut at 500
+    // characters, when to use it, in every call's prefix: a person's own
+    // skill is whole, a long bundled one is cut
+    let mut hook = hook_command(&exe, &l.paths.data, l.name);
+    if server == "--btw" {
+        hook.push_str(" --btw");
+    }
     let hooks = json!({
-        "hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": hook_command(&exe, &l.paths.data, l.name)}]}]},
+        "hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": hook}]}]},
         "skillListingMaxDescChars": 500,
     });
     // the brief in the system prompt, where nothing cuts it, and not in

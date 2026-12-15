@@ -1328,6 +1328,37 @@ fn an_image_goes_as_its_output_and_a_resume_sends_it_as_kept() {
     assert_eq!(out(&got.lock().unwrap()[0]), sent);
 }
 
+/// An image in the worktree that a group Read rule refuses is refused
+/// to view_image too, with Read's reason: by the path given and by a
+/// link's real path. An image no rule names opens as before.
+#[test]
+fn a_worktree_image_a_read_rule_refuses_is_not_viewed() {
+    let (data, dir) = worktree();
+    std::fs::write(dir.join("secret.png"), b"\x89PNG\r\n\x1a\none").unwrap();
+    std::fs::write(dir.join("open.png"), b"\x89PNG\r\n\x1a\none").unwrap();
+    std::fs::write(data.path().join(crate::rules::FILE), "Read | secret.png | Do not read this screenshot").unwrap();
+    let why = |path: &str| crate::rules::refusal(data.path(), Some("ann"), "Read", &serde_json::json!({ "file_path": path }), &dir, true, false);
+    let read = why("secret.png").expect("the rule refuses Read");
+    let paths = vec!["secret.png".to_owned(), dir.join("secret.png").display().to_string()];
+    #[cfg(unix)]
+    let paths = {
+        std::os::unix::fs::symlink(dir.join("secret.png"), dir.join("alias.png")).unwrap();
+        assert!(why("alias.png").is_none(), "the link's own name is no rule's");
+        [paths, vec!["alias.png".to_owned()]].concat()
+    };
+    for path in paths {
+        let (url, got) = server(vec![Some(calls("c1", "view_image", serde_json::json!({ "path": path }))), Some(answer("ok"))]);
+        let r = turn(&url, &dir, &db(), "auto", &AtomicBool::new(false), |_| {});
+        assert_eq!(end(&r.events), (false, ""));
+        let out = got.lock().unwrap()[1]["input"].as_array().unwrap().iter().find(|i| i["type"] == "function_call_output").cloned().unwrap();
+        assert_eq!(out["output"], format!("view_image refused: collab's rule: {read}"), "{path}");
+    }
+    let (url, got) = server(vec![Some(calls("c1", "view_image", serde_json::json!({"path": "open.png"}))), Some(answer("ok"))]);
+    turn(&url, &dir, &db(), "auto", &AtomicBool::new(false), |_| {});
+    let out = got.lock().unwrap()[1]["input"].as_array().unwrap().iter().find(|i| i["type"] == "function_call_output").cloned().unwrap();
+    assert_eq!(out["output"][0]["image_url"], "data:image/png;base64,iVBORw0KGgpvbmU=");
+}
+
 /// An image outside the worktrees and shots, as a Tern
 /// attachment, opens in auto with no card; in the default mode the
 /// card asks with its real path, and a refusal reads nothing.

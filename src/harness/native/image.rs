@@ -26,9 +26,10 @@ const CHUNK: usize = 64 << 10;
 /// The file at `path` (relative to `dir`, the member's worktree, or
 /// absolute) as a data URL, with what the screen shows of it: its path,
 /// type and size, never its bytes. It must be at most `max` bytes, and a
-/// PNG or JPEG by its first bytes. One outside `data`'s worktrees and
-/// shots, as a person's attachment, opens only if `outside` allows its
-/// real path: the member's permission mode. Err says why
+/// PNG or JPEG by its first bytes. It opens only if `allowed` allows its
+/// real path, told whether that is inside `data`'s worktrees and shots:
+/// the group's Read rules hold for each file, and the member's permission
+/// mode for one outside, as a person's attachment. Err says why
 /// not. `stopped` (/stop) is asked before each chunk read.
 pub fn view(
     path: &str,
@@ -36,7 +37,7 @@ pub fn view(
     data: &Path,
     max: u64,
     stopped: &dyn Fn() -> bool,
-    outside: &mut dyn FnMut(&Path) -> Result<(), String>,
+    allowed: &mut dyn FnMut(&Path, bool) -> Result<(), String>,
 ) -> Result<(String, String), String> {
     if path.is_empty() {
         return Err("the call has no path.".into());
@@ -61,9 +62,7 @@ pub fn view(
     }
     let meta = file.metadata().map_err(cannot)?;
     let inside = ["worktrees", "shots"].iter().any(|d| data.join(d).canonicalize().is_ok_and(|root| at.starts_with(root)));
-    if !inside {
-        outside(&at)?;
-    }
+    allowed(&at, inside)?;
     if stopped() {
         return Err("the person stopped the turn.".into());
     }
@@ -136,9 +135,10 @@ mod tests {
         false
     }
 
-    /// The permission a path outside is asked for: refused here.
-    fn shut(at: &Path) -> Result<(), String> {
-        Err(format!("{} is not allowed.", at.display()))
+    /// The permission a path outside is asked for: refused here; no rule
+    /// refuses one inside.
+    fn shut(at: &Path, inside: bool) -> Result<(), String> {
+        if inside { Ok(()) } else { Err(format!("{} is not allowed.", at.display())) }
     }
 
     /// A group's data with ann's worktree and a shot.
@@ -207,7 +207,8 @@ mod tests {
         std::fs::write(&o, PNG).unwrap();
         std::os::unix::fs::symlink(&o, dir.join("link.png")).unwrap();
         let mut asked = Vec::new();
-        let mut allow = |at: &Path| {
+        let mut allow = |at: &Path, inside: bool| {
+            assert!(!inside);
             asked.push(at.to_owned());
             Ok(())
         };
@@ -244,7 +245,7 @@ mod tests {
         let other = outside.path().join("other.jpg");
         std::fs::write(&other, b"\xff\xd8\xff\xe0jpeg").unwrap();
         // the file at the path is replaced
-        let mut swap = |_: &Path| {
+        let mut swap = |_: &Path, _| {
             let new = outside.path().join("new.png");
             std::fs::copy(&other, &new).unwrap();
             std::fs::rename(&new, &o).unwrap();
@@ -261,7 +262,7 @@ mod tests {
     fn a_link_turned_while_asked_is_not_followed(data: &tempfile::TempDir, dir: &Path, o: &Path, other: &Path) {
         std::fs::write(o, PNG).unwrap();
         std::os::unix::fs::symlink(o, dir.join("link.png")).unwrap();
-        let mut turn = |_: &Path| {
+        let mut turn = |_: &Path, _| {
             std::fs::remove_file(dir.join("link.png")).unwrap();
             std::os::unix::fs::symlink(other, dir.join("link.png")).unwrap();
             Ok(())

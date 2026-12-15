@@ -397,6 +397,10 @@ fn a_side_question_forks_the_members_session_with_no_tools() {
     assert_eq!(tools(Some("default")), None);
     let settings = &args[args.iter().position(|x| x == "--settings").unwrap() + 1];
     assert!(settings.contains(r#""skillListingMaxDescChars":500"#) && settings.contains("PreToolUse"), "{settings}");
+    // its hook is the side question's, which refuses every tool, not the
+    // member's, which runs a tool the group's rules allow
+    let hook = serde_json::from_str::<serde_json::Value>(settings).unwrap()["hooks"]["PreToolUse"][0]["hooks"][0]["command"].clone();
+    assert!(hook.as_str().unwrap().ends_with(" --btw"), "{hook}");
     // nothing allowed: no tool runs, collab's own neither
     assert!(!args.iter().any(|x| x == "--allowedTools"));
     assert!(args.last().unwrap().ends_with("why so slow?"));

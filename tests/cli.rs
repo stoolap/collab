@@ -280,6 +280,38 @@ fn mcp_credentials_are_not_read_through_member_tools() {
 }
 
 #[test]
+fn a_side_questions_hook_refuses_a_tool_the_group_allows() {
+    use serde_json::{Value, json};
+    use std::{io::Write, process::Stdio};
+
+    let data = tempfile::tempdir().unwrap();
+    let cwd = data.path().join("worktrees/bob");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let event = |tool: &str, input: Value| json!({"tool_name":tool,"tool_input":input,"cwd":cwd,"permission_mode":"auto"}).to_string();
+    let run = |btw: bool, event: &str| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_collab"));
+        c.arg("hook").arg(data.path()).arg("bob");
+        if btw {
+            c.arg("--btw");
+        }
+        let mut child = c.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        child.stdin.take().unwrap().write_all(event.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let edit = event("Edit", json!({"file_path":cwd.join("a.rs"),"old_string":"a","new_string":"b"}));
+    let bash = event("Bash", json!({"command":"cat a.rs"}));
+    // the member's own hook lets both run in its worktree
+    assert!(!run(false, &edit).contains("deny") && !run(false, &bash).contains("deny"));
+    for e in [&edit, &bash] {
+        let said: Value = serde_json::from_str(&run(true, e)).unwrap();
+        assert_eq!(said["hookSpecificOutput"]["permissionDecision"], "deny", "{e}");
+        assert_eq!(said["hookSpecificOutput"]["permissionDecisionReason"], "a side question runs no tool");
+    }
+}
+
+#[test]
 fn the_hook_refuses_a_tool_call_it_cannot_read_and_logs_why() {
     use serde_json::Value;
     use std::{io::Write, process::Stdio};
@@ -384,7 +416,7 @@ fn antigravity_hook_cli_terminates_the_probe_and_refuses_another_members_edit() 
     for path in [&cwd, &probe] {
         std::fs::create_dir_all(path).unwrap();
     }
-    let run = |event: Value| -> Value {
+    let run_in = |plan: bool, event: Value| -> Value {
         let mut child = Command::new(env!("CARGO_BIN_EXE_collab"))
             .arg("hook")
             .arg(&data)
@@ -392,6 +424,7 @@ fn antigravity_hook_cli_terminates_the_probe_and_refuses_another_members_edit() 
             .arg(&cwd)
             .arg(&probe)
             .arg("nonce-fixture")
+            .args(plan.then_some("--plan"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -402,6 +435,7 @@ fn antigravity_hook_cli_terminates_the_probe_and_refuses_another_members_edit() 
         assert!(out.status.success());
         serde_json::from_slice(&out.stdout).unwrap()
     };
+    let run = |event| run_in(false, event);
     let pre = |text| json!({"hookEventName":"PreInvocation", "cwd":cwd, "conversationId":"fixture-session", "lastUserInput":text});
     assert_eq!(run(pre("An ordinary private user message.")), json!({}));
     assert!(!probe.join("proof").exists());
@@ -409,6 +443,15 @@ fn antigravity_hook_cli_terminates_the_probe_and_refuses_another_members_edit() 
     assert_eq!(std::fs::read_to_string(probe.join("proof")).unwrap(), "fixture-session");
     let edit = json!({"hookEventName":"PreToolUse", "cwd":cwd, "toolCall":{"name":"edit_file", "args":{"Path":"../bob/fixture.txt"}}});
     assert_eq!(run(edit)["decision"], "deny");
+    // a member started in plan mode: its hook has --plan, and its own
+    // edit waits for the plan; the 7-word form above stays as it was
+    let own = json!({"hookEventName":"PreToolUse", "cwd":cwd, "toolCall":{"name":"write_file", "args":{"Path":"fixture.txt", "Content":"x"}}});
+    assert_eq!(run(own.clone())["decision"], "allow");
+    let planned = run_in(true, own);
+    assert_eq!(
+        (planned["decision"].as_str(), planned["reason"].as_str()),
+        (Some("deny"), Some("Wait for the user to approve the plan before you change files"))
+    );
 }
 
 #[test]

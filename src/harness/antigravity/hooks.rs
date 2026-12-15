@@ -52,7 +52,9 @@ fn write_access(path: &Path, directory: bool, writable: bool) -> io::Result<()> 
 }
 
 impl HookFiles {
-    pub(super) fn install(data: &Path, name: &str, cwd: &Path, exe: &Path) -> io::Result<Self> {
+    /// `fixed_plan`: the member started with `--permission-mode plan`; its
+    /// hook command then ends with `--plan`.
+    pub(super) fn install(data: &Path, name: &str, cwd: &Path, exe: &Path, fixed_plan: bool) -> io::Result<Self> {
         let key = nonce()?;
         #[cfg(windows)]
         let (root, _lease) = windows::Lease::open(data, &nonce()?)?;
@@ -73,8 +75,10 @@ impl HookFiles {
         let config = dir.join("hooks.json");
         let words =
             [exe.as_os_str(), "hook".as_ref(), data.as_os_str(), name.as_ref(), "--agy".as_ref(), cwd.as_os_str(), files.root.path().as_os_str(), key.as_ref()];
+        let plan = fixed_plan.then_some("--plan".as_ref());
         let command = words
             .iter()
+            .chain(&plan)
             .map(|s| quote(s.to_str().ok_or_else(|| io::Error::other("Antigravity needs UTF-8 paths"))?))
             .collect::<io::Result<Vec<_>>>()?
             .join(" ");
@@ -199,6 +203,8 @@ fn decide<'a>(data: &Path, member: &str, cwd: &Path, call: &'a Value, fixed_plan
 
 fn checked<'a>(data: &Path, member: &str, cwd: &Path, call: &'a Value, fixed_plan: bool) -> Result<Decision<'a>, &'static str> {
     const MISSING: &str = "Antigravity did not send the tool name and arguments collab needs";
+    // started with --permission-mode plan, or in plan_mode until approval
+    let planning = || fixed_plan || crate::platform::paths::planning_file(data, member).is_file();
     let name = text(call, "name").ok_or(MISSING)?;
     let raw = call.get("rawInput");
     let args = call.get("args");
@@ -245,7 +251,7 @@ fn checked<'a>(data: &Path, member: &str, cwd: &Path, call: &'a Value, fixed_pla
             let tool = text(args, "ToolName").ok_or(MISSING)?;
             let input = args.get("Arguments").filter(|a| a.is_object()).ok_or(MISSING)?;
             collab = server == "collab";
-            if collab && tool.contains("__") && (fixed_plan || crate::platform::paths::planning_file(data, member).is_file()) {
+            if collab && tool.contains("__") && planning() {
                 return Err("A personal MCP tool cannot run in plan mode.");
             }
             if collab && tool == "move_lines" {
@@ -273,7 +279,7 @@ fn checked<'a>(data: &Path, member: &str, cwd: &Path, call: &'a Value, fixed_pla
         Policy::Legacy => (name.into(), args),
         Policy::Deny(reason) => return Err(reason),
     };
-    if matches!(policy, Policy::Change(_) | Policy::Command) && crate::platform::paths::planning_file(data, member).is_file() {
+    if matches!(policy, Policy::Change(_) | Policy::Command) && planning() {
         if matches!(policy, Policy::Change(_)) {
             return Err("Wait for the user to approve the plan before you change files");
         }
@@ -367,7 +373,7 @@ fn record_proof(event: &Value, data: &Path, cwd: &Path, probe: &Path) -> io::Res
     fs::OpenOptions::new().write(true).create_new(true).open(probe.join(RECEIPT))?.write_all(receipt.as_bytes())
 }
 
-pub(super) fn event(data: &Path, member: &str, cwd: &Path, probe: &Path, key: &str, input: &str) -> Value {
+pub(super) fn event(data: &Path, member: &str, cwd: &Path, probe: &Path, key: &str, fixed_plan: bool, input: &str) -> Value {
     let event: Value = serde_json::from_str(input).unwrap_or_default();
     if event["hookEventName"] == "PreInvocation" {
         if event["lastUserInput"].as_str() != Some(&probe_prompt(key)) {
@@ -379,7 +385,7 @@ pub(super) fn event(data: &Path, member: &str, cwd: &Path, probe: &Path, key: &s
         return json!({"injectSteps":[{"errorMessage":{"userMessage":message}}],"terminationBehavior":"terminate"});
     }
     let decision = if event["hookEventName"] == "PreToolUse" && same_cwd(&event, cwd) {
-        decide(data, member, cwd, &event["toolCall"], false)
+        decide(data, member, cwd, &event["toolCall"], fixed_plan)
     } else {
         Decision::Deny("collab cannot verify the Antigravity hook input".into())
     };
@@ -409,7 +415,7 @@ mod windows_tests {
     fn leave_hooks_after_exit() {
         let Some(dir) = std::env::var_os(CHILD) else { return };
         let dir = PathBuf::from(dir);
-        let files = HookFiles::install(&dir, "alice", &dir, &std::env::current_exe().unwrap()).unwrap();
+        let files = HookFiles::install(&dir, "alice", &dir, &std::env::current_exe().unwrap(), false).unwrap();
         fs::write(dir.join("child-root"), files.root.path().file_name().unwrap().to_str().unwrap()).unwrap();
         std::process::exit(0);
     }
@@ -419,7 +425,7 @@ mod windows_tests {
         let data = tempfile::tempdir().unwrap();
         let dir = data.path();
         let exe = std::env::current_exe().unwrap();
-        let alive = HookFiles::install(dir, "alice", dir, &exe).unwrap();
+        let alive = HookFiles::install(dir, "alice", dir, &exe, false).unwrap();
         let unrelated = dir.join(format!("agy-{}", "0".repeat(32)));
         fs::create_dir(&unrelated).unwrap();
         assert!(std::process::Command::new(&exe).arg("leave_hooks_after_exit").env(CHILD, dir).status().unwrap().success());
@@ -427,7 +433,7 @@ mod windows_tests {
         let abandoned = dir.join(&leaf);
         let lease = dir.join(format!("{leaf}.lease"));
         assert!(abandoned.exists() && lease.exists());
-        let _next = HookFiles::install(dir, "bob", dir, &exe).unwrap();
+        let _next = HookFiles::install(dir, "bob", dir, &exe, false).unwrap();
         assert!(!abandoned.exists() && !lease.exists());
         assert!(alive.workspace.join(".agents/hooks.json").is_file());
         assert!(unrelated.is_dir());
@@ -438,7 +444,7 @@ mod windows_tests {
         let data = tempfile::tempdir().unwrap();
         let dir = data.path();
         let exe = std::env::current_exe().unwrap();
-        let files = HookFiles::install(dir, "alice", dir, &exe).unwrap();
+        let files = HookFiles::install(dir, "alice", dir, &exe, false).unwrap();
         let root = files.root.path().to_owned();
         let agents = files.workspace.join(".agents");
         let config = agents.join("hooks.json");
@@ -460,7 +466,7 @@ mod windows_tests {
         fs::write(root.join(RECEIPT), "session").unwrap();
         assert!(matches!(files.verify("session", None), Ok(Probed::Here)));
         // A second startup uses a separate tree, even if an old tree remains.
-        let next = HookFiles::install(dir, "alice", dir, &exe).unwrap();
+        let next = HookFiles::install(dir, "alice", dir, &exe, false).unwrap();
         assert_ne!(next.root.path(), root);
         drop(files);
         assert!(!root.exists());

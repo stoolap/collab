@@ -111,7 +111,8 @@ fn start_with(mut cmd: Command, l: &Launch, exe: &Path, old_dir: Option<PathBuf>
     let previous = l.session.filter(|_| why_new.is_none());
     let cwd = l.dir.canonicalize()?;
     let data = l.paths.data.canonicalize()?;
-    let files = Arc::new(hooks::HookFiles::install(&data, l.name, &cwd, exe)?);
+    let fixed_plan = l.hub.is_some_and(|hub| hub.fixed_acp_plan());
+    let files = Arc::new(hooks::HookFiles::install(&data, l.name, &cwd, exe, fixed_plan)?);
     let system = format!("{}\n\n{}", brief(l.name), l.place);
     let mut session = json!({
         "cwd": cwd,
@@ -139,7 +140,6 @@ fn start_with(mut cmd: Command, l: &Launch, exe: &Path, old_dir: Option<PathBuf>
     let name = l.name.to_owned();
     // Plan mode is checked by its file, so this holds after a plan too.
     let edits = l.edits;
-    let fixed_plan = l.hub.is_some_and(|hub| hub.fixed_acp_plan());
     let usage = events.clone();
     let member = l.name.to_owned();
     cmd.current_dir(&cwd).env("COLLAB_MEMBER", l.name).stderr(Stdio::null());
@@ -226,7 +226,12 @@ fn tokens(usage: &Value) -> [u64; 4] {
 
 /// Entry point for the collab binary called by the provider's hooks.
 pub fn hook(data: &Path, member: &str, cwd: &Path, probe: &Path, key: &str, input: &str) -> Value {
-    hooks::event(data, member, cwd, probe, key, input)
+    hooks::event(data, member, cwd, probe, key, false, input)
+}
+
+/// `hook` for a member started with `--permission-mode plan`.
+pub fn plan_hook(data: &Path, member: &str, cwd: &Path, probe: &Path, key: &str, input: &str) -> Value {
+    hooks::event(data, member, cwd, probe, key, true, input)
 }
 
 #[cfg(test)]
