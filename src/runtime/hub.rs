@@ -511,8 +511,12 @@ impl Hub {
     /// is not. The board their reads gave is not read: the next read has it
     /// whole.
     fn undo_dropped(&self, st: &mut State) {
+        let mut undone = self.undone.lock().unwrap_or_else(|e| e.into_inner());
+        if undone.is_empty() {
+            return;
+        }
         let mut again: Vec<Change> = Vec::new();
-        for (slot, before, epoch, changes) in self.undone.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
+        for (slot, before, epoch, changes) in undone.drain(..) {
             let s = &mut st.agents[slot];
             if s.epoch == epoch {
                 // a read of the member's own kept what it read
@@ -521,6 +525,7 @@ impl Hub {
             s.board.clear();
             again.extend(changes);
         }
+        drop(undone);
         again.retain(|c| !st.changes.iter().any(|n| n.0 == c.0) && st.session.task(c.0).is_ok_and(|t| t.is_some_and(|t| t.0 == "review")));
         st.changes.splice(0..0, again);
     }
