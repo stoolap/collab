@@ -3655,7 +3655,7 @@ fn a_message_while_hidden_opens_when_the_pane_shows_again() {
 /// Show in stream, another panel or the pane hidden end it.
 #[test]
 fn a_message_read_in_tern_waits_until_it_is_answered_or_left() {
-    let status = |app: &App, msg: &mut crate::tui::startup::StatusMsg| {
+    let status = |app: &mut App, msg: &mut crate::tui::startup::StatusMsg| {
         let mut out = String::new();
         app.program_status(&mut out, msg);
         out
@@ -3665,7 +3665,7 @@ fn a_message_read_in_tern_waits_until_it_is_answered_or_left() {
         app.tern = tern;
         let mut msg = crate::tui::startup::StatusMsg::default();
         let i = question_for_me(&mut app, 1, "which lexer?");
-        let waiting = status(&app, &mut msg);
+        let waiting = status(&mut app, &mut msg);
         assert!(waiting.starts_with("\x1b]7501;state=blocked:kind=question:"), "{waiting:?}");
         app.open_message(i);
         // read as before: off the list and the count
@@ -3673,28 +3673,35 @@ fn a_message_read_in_tern_waits_until_it_is_answered_or_left() {
         (app, msg, waiting, i)
     };
     let (mut app, mut msg, waiting, _) = opened(true);
-    assert_eq!(status(&app, &mut msg), waiting);
+    assert_eq!(status(&mut app, &mut msg), waiting);
     for c in "half a reply".chars() {
         app.key(KeyEvent::from(KeyCode::Char(c)));
     }
     app.panel = Some((Panel::Inbox, 3));
     app.on_msg(Msg::Focus);
-    assert_eq!(status(&app, &mut msg), waiting);
+    assert_eq!(status(&mut app, &mut msg), waiting);
+    // an ask outranks it for a while; answered, the wait comes back
+    let ask = app.entry("bob", Some(1), Kind::Ask(AskState::Pending), "Bash cargo test".into(), String::new());
+    app.asks.push_back(ask);
+    assert!(status(&mut app, &mut msg).starts_with("\x1b]7501;state=blocked:kind=permission:"));
+    app.asks.clear();
+    assert_eq!(status(&mut app, &mut msg), waiting);
+    assert_eq!(app.input.text(), "half a reply");
     // a new message comes as today, and outranks the one read
     let newer = question_for_me(&mut app, 2, "and the parser?");
-    let told = status(&app, &mut msg);
+    let told = status(&mut app, &mut msg);
     assert!(told.starts_with("\x1b]7501;state=blocked:kind=question:") && told != waiting && msg.text.contains("parser"), "{told:?}");
     app.read(Some(newer));
-    assert_eq!(status(&app, &mut msg), told);
+    assert_eq!(status(&mut app, &mut msg), told);
     // the reply sent: Tern may take the window back
     app.key(KeyEvent::from(KeyCode::Enter));
     assert!(app.reading.is_some());
-    assert!(status(&app, &mut msg).starts_with("\x1b]7501;state=idle:"));
+    assert!(status(&mut app, &mut msg).starts_with("\x1b]7501;state=idle:"));
 
     let mut visible = true;
     for leave in ["back", "close", "esc", "stream", "panel", "hidden"] {
         let (mut app, mut msg, waiting, i) = opened(true);
-        assert_eq!(status(&app, &mut msg), waiting, "{leave}");
+        assert_eq!(status(&mut app, &mut msg), waiting, "{leave}");
         match leave {
             "back" => drop(app.on_msg(Msg::Read(None))),
             "close" => drop(app.on_msg(Msg::Inbox)),
@@ -3703,18 +3710,18 @@ fn a_message_read_in_tern_waits_until_it_is_answered_or_left() {
             "panel" => drop(app.on_msg(Msg::Keys)),
             _ => tern_shows(&mut app, false, &mut visible),
         }
-        let out = status(&app, &mut msg);
+        let out = status(&mut app, &mut msg);
         assert!(out.starts_with("\x1b]7501;state=idle:"), "{leave}: {out:?}");
         // and opened again, read: no wait comes back
         app.panel = Some((Panel::Inbox, 0));
         app.read(Some(i));
-        assert!(status(&app, &mut msg).starts_with("\x1b]7501;state=idle:"), "{leave}");
+        assert!(status(&mut app, &mut msg).starts_with("\x1b]7501;state=idle:"), "{leave}");
         visible = true;
     }
 
     // the terminal front end: read is no longer waited for
-    let (app, mut msg, _, _) = opened(false);
-    assert!(status(&app, &mut msg).starts_with("\x1b]7501;state=idle:"));
+    let (mut app, mut msg, _, _) = opened(false);
+    assert!(status(&mut app, &mut msg).starts_with("\x1b]7501;state=idle:"));
 
     // a plan for the person (#22919): it waits while open, as before;
     // its verdict is the answer and lets the window go, unless another
@@ -3727,13 +3734,18 @@ fn a_message_read_in_tern_waits_until_it_is_answered_or_left() {
         app.entries[plan].post = 7;
         app.review.formal_plans.insert(7, true);
         app.unread.push(plan);
-        assert!(status(&app, &mut msg).starts_with("\x1b]7501;state=blocked:kind=permission:"));
+        assert!(status(&mut app, &mut msg).starts_with("\x1b]7501;state=blocked:kind=permission:"));
         app.open_message(plan);
         assert!(app.unread.is_empty());
-        assert!(status(&app, &mut msg).starts_with("\x1b]7501;state=blocked:kind=permission:"));
+        assert!(status(&mut app, &mut msg).starts_with("\x1b]7501;state=blocked:kind=permission:"));
         let waits = other.then(|| question_for_me(&mut app, 2, "and the parser?"));
-        app.review.formal_plans.insert(7, false);
-        let out = status(&app, &mut msg);
+        // Approve answers from the Plan panel over the conversation, then
+        // My messages shows it again
+        app.open_plan(plan);
+        app.read_plan_verdict(7);
+        app.panel = Some((Panel::Inbox, 0));
+        assert_eq!(app.reading, Some(plan));
+        let out = status(&mut app, &mut msg);
         let want = if waits.is_some() { "\x1b]7501;state=blocked:kind=question:" } else { "\x1b]7501;state=idle:" };
         assert!(out.starts_with(want), "{other}: {out:?}");
     }

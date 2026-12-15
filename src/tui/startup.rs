@@ -608,9 +608,14 @@ impl App {
     /// Writes the OSC 7501 program status report to `out`: blocked on a
     /// permission ask or plan, a turn failure, then a message for the person,
     /// working while a member works, else idle. The message is base64.
-    pub(super) fn program_status(&self, out: &mut String, msg: &mut StatusMsg) {
+    pub(super) fn program_status(&mut self, out: &mut String, msg: &mut StatusMsg) {
         use std::fmt::Write as _;
         let kept = msg.unread.take();
+        // its conversation left, however: Tern's wait is over for good
+        let holding = self.holding();
+        if holding.is_none() {
+            self.surface.held = None;
+        }
         let state = if let Some(&i) = self.asks.front() {
             let e = &self.entries[i];
             msg.text.clear();
@@ -635,10 +640,15 @@ impl App {
             }
             msg.unread = Some(key);
             "blocked:kind=question"
-        } else if kept.is_some() && self.holding() {
+        } else if let Some(r) = holding {
             // read, but still open where Tern brought it: the same wait,
-            // the same text, so no second notification (#22912)
-            msg.unread = kept;
+            // the same text, so no second notification (#22912); after an
+            // ask or a failure took the text, its line again
+            if kept.is_none() {
+                msg.text.clear();
+                unread_line(&self.entries[r], 1, &mut msg.text);
+            }
+            msg.unread = kept.or(Some((r, self.entries[r].post, 1)));
             "blocked:kind=question"
         } else if self.agents.iter().any(|a| a.since.is_some()) {
             msg.text.clear();
