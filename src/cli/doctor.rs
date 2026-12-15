@@ -555,10 +555,19 @@ fn builds(setting: Result<PathBuf, String>, room: (u64, Option<u64>), data: &Pat
     let mut lines = vec![line(Mark::Ok, what, "")];
     if !old.is_empty() {
         let total = old.iter().map(|(n, _)| n).sum();
-        let list = old.iter().map(|(_, d)| d.display().to_string()).collect::<Vec<_>>().join(" ");
+        let list = old.iter().map(|(_, d)| shell_word(&d.display().to_string())).collect::<Vec<_>>().join(" ");
         lines.push(line(Mark::Ok, format!("old builds in the data: {}", bytes(total)), format!("rm -rf {list}")));
     }
     lines
+}
+
+/// `s` as one word of a POSIX shell: as it is, or in single quotes when
+/// a character in it is not plainly safe there.
+fn shell_word(s: &str) -> String {
+    if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "/._-+:@,".contains(c)) {
+        return s.to_owned();
+    }
+    format!("'{}'", s.replace('\'', r"'\''"))
 }
 
 /// Whether a collab runs for the project: its socket answers.
@@ -589,6 +598,10 @@ mod tests {
         let old = vec![(2_000_000_000, "/d/check-target".into()), (1_500_000_000, "/d/worktrees/ann/target".into())];
         let l = builds(Ok("/tmp/collab-1/g-1".into()), (0, None), data, old);
         assert_eq!((l[1].what.as_str(), l[1].fix.as_str()), ("old builds in the data: 3.5 GB", "rm -rf /d/check-target /d/worktrees/ann/target"));
+        // a path with a space or a quote stays one word
+        let old = vec![(1, "/my data/check-target".into()), (1, "/d/it's/target".into())];
+        let l = builds(Ok("/tmp/collab-1/g-1".into()), (0, None), data, old);
+        assert_eq!(l[1].fix, r"rm -rf '/my data/check-target' '/d/it'\''s/target'");
     }
 
     #[test]

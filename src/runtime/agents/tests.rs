@@ -345,6 +345,9 @@ fn a_build_under_build_dir_goes_when_idle_for_a_day_and_old_disk_builds_stay() {
     clean_builds(&paths, BUILD_LIMIT);
     assert!(!idle.exists() && !check.exists());
     assert!(busy.exists() && disk.exists() && root.join("ann/1767").exists());
+    // past the limit, a build in the data stays too: it is the person's to remove
+    clean_builds(&paths, 0);
+    assert!(!busy.exists() && disk.exists());
 }
 
 #[test]

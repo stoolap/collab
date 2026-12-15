@@ -28,14 +28,27 @@ fn idle(hub: &Hub, held: &[Held], who: &str) -> bool {
     !hub.working(who) && !held.iter().any(|h| h.owner == who || h.reviewer.as_deref() == Some(who))
 }
 
-/// The idle members' builds under `root`, least recently built first.
-fn idle_builds(hub: &Hub, root: &Path) -> Result<Vec<PathBuf>, String> {
+/// Removes member `who`'s build `dir` if `who` is idle now, read just
+/// before: a member may have started work since the build was listed.
+fn drop_if_idle(hub: &Hub, who: &str, dir: &Path, stop: &dyn Fn() -> bool) {
+    let mut held = Vec::new();
+    if !stop() && hub.write(|s| s.held(&mut held)).is_ok() && idle(hub, &held, who) {
+        drop_build(dir, stop);
+    }
+}
+
+/// The idle members' builds under `root`, each with its member, least
+/// recently built first.
+fn idle_builds(hub: &Hub, root: &Path) -> Result<Vec<(String, PathBuf)>, String> {
     let mut held = Vec::new();
     hub.write(|s| s.held(&mut held)).map_err(|e| e.to_string())?;
-    let mut builds: Vec<_> =
-        member_builds(root).into_iter().filter(|(who, dir)| idle(hub, &held, who) && idle_for(dir, IN_USE)).map(|(_, dir)| (built_at(&dir), dir)).collect();
+    let mut builds: Vec<_> = member_builds(root)
+        .into_iter()
+        .filter(|(who, dir)| idle(hub, &held, who) && idle_for(dir, IN_USE))
+        .map(|(who, dir)| (built_at(&dir), who, dir))
+        .collect();
     builds.sort();
-    Ok(builds.into_iter().map(|(_, dir)| dir).collect())
+    Ok(builds.into_iter().map(|(_, who, dir)| (who, dir)).collect())
 }
 
 /// Removes member `who`'s builds under build-dir once its work merged and
@@ -53,12 +66,8 @@ pub(super) fn after_merge(hub: Arc<Hub>, data: &Path, who: &str, stopped: impl F
             }
             std::thread::sleep(Duration::from_secs(1));
         }
-        let mut held = Vec::new();
-        if hub.write(|s| s.held(&mut held)).is_err() || !idle(&hub, &held, &who) {
-            return;
-        }
         for (_, dir) in member_builds(&root).into_iter().filter(|(name, _)| *name == who) {
-            drop_build(&dir);
+            drop_if_idle(&hub, &who, &dir, &stopped);
         }
     });
 }
@@ -84,11 +93,11 @@ pub(super) fn room_with(hub: &Hub, data: &Path, target: &Path, low: u64, free: &
     let held = crate::platform::scratch::size(target, false, until, stop).unwrap_or(0);
     let need = CLEAN_BUILD.saturating_sub(held).max(low);
     let enough = || free().is_none_or(|n| n >= need);
-    for dir in idle_builds(hub, &root)? {
+    for (who, dir) in idle_builds(hub, &root)? {
         if enough() || stop() {
             break;
         }
-        drop_build(&dir);
+        drop_if_idle(hub, &who, &dir, stop);
     }
     match free() {
         Some(n) if n < need => Err(format!("The check did not start. {}", super::checks::space_line(target, n))),

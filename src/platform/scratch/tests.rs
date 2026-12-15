@@ -122,6 +122,22 @@ fn a_link_at_the_group_or_member_level_is_never_used_nor_deleted_through() {
     assert!(member_dir(&root, ".").is_err());
 }
 
+#[cfg(unix)]
+#[test]
+fn a_member_build_behind_a_link_is_not_listed() {
+    use std::os::unix::fs::symlink;
+
+    let root = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    fs::create_dir_all(outside.path().join("target")).unwrap();
+    fs::create_dir_all(root.path().join("ann/target")).unwrap();
+    // a member's directory that is a link, and a target that is one
+    symlink(outside.path(), root.path().join("bob")).unwrap();
+    fs::create_dir(root.path().join("cid")).unwrap();
+    symlink(outside.path().join("target"), root.path().join("cid/main-target")).unwrap();
+    assert_eq!(member_builds(root.path()), vec![("ann".to_owned(), root.path().join("ann/target"))]);
+}
+
 #[test]
 fn builds_go_under_the_base_the_person_set_and_stay_in_the_data_without_a_usable_one() {
     let data = tempfile::tempdir().unwrap();

@@ -1824,6 +1824,8 @@ fn a_failed_check_says_when_its_build_directory_is_nearly_full() {
     );
 }
 
+// a directory's time is set through File::open, which Windows refuses
+#[cfg(unix)]
 #[test]
 fn a_check_makes_room_from_idle_members_builds_oldest_first_or_does_not_start() {
     use super::builds::{CLEAN_BUILD, after_merge, room_with};
@@ -1860,15 +1862,24 @@ fn a_check_makes_room_from_idle_members_builds_oldest_first_or_does_not_start() 
     let cid = build("cid", "target", 9000);
     let dan = build("dan", "target", 9000);
     let eve = build("eve", "target", 0);
-    for who in ["ann", "bob", "cid", "dan", "eve"] {
+    let fay = build("fay", "target", 5000);
+    let gus = build("gus", "target", 0);
+    for who in ["ann", "bob", "cid", "dan", "eve", "fay", "gus"] {
         hub.join(who);
     }
     hub.set_doing("dan", "Bash cargo build", Some(std::time::Instant::now()));
     // room enough: nothing goes
     assert_eq!(room_with(&hub, data, &target, 1 << 30, &|| Some(CLEAN_BUILD), &never), Ok(()));
     assert!(ann.is_dir());
-    // too little: the idle ones go, the oldest first, until there is
+    // stopped before it starts: nothing goes
+    assert!(room_with(&hub, data, &target, 1 << 30, &|| Some(500 << 20), &|| true).is_err());
+    assert!(ann.is_dir() && fay.is_dir() && bob.is_dir());
+    // too little: the idle ones go, the oldest first, until there is; fay,
+    // idle when listed, starts a turn once ann's build went and keeps hers
     let free = || {
+        if !ann.exists() {
+            hub.set_doing("fay", "Bash cargo build", Some(std::time::Instant::now()));
+        }
         Some(if ann.exists() {
             500 << 20
         } else if bob.exists() {
@@ -1879,11 +1890,23 @@ fn a_check_makes_room_from_idle_members_builds_oldest_first_or_does_not_start() 
     };
     assert_eq!(room_with(&hub, data, &target, 1 << 30, &free, &never), Ok(()));
     assert!(!ann.exists() && !bob.exists());
+    assert!(fay.is_dir());
     // a task in hand, a turn that runs or a build written now keeps its build
     assert!(cid.is_dir() && dan.is_dir() && eve.is_dir());
     // still too little with none idle left: the check does not start
     let why = room_with(&hub, data, &target, 1 << 30, &|| Some(500 << 20), &never).unwrap_err();
     assert_eq!(why, format!("The check did not start. The build directory {} has 500 MB free. Free space there or change build-dir.", target.display()));
+    // a merge stopped before it removes, or while it waits for the turn: the build stays
+    after_merge(hub.clone(), data, "gus", || true);
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = stop.clone();
+    after_merge(hub.clone(), data, "dan", move || flag.load(std::sync::atomic::Ordering::SeqCst));
+    std::thread::sleep(Duration::from_millis(300));
+    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    hub.set_doing("dan", "idle", None);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(gus.is_dir() && dan.is_dir());
+    hub.set_doing("dan", "Bash cargo build", Some(std::time::Instant::now()));
     // a merge: a member with a task in hand keeps its build; one whose turn runs loses it once the turn ends
     after_merge(hub.clone(), data, "cid", never);
     after_merge(hub.clone(), data, "dan", never);

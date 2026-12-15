@@ -180,8 +180,19 @@ pub const BUILD_LIMIT: u64 = 10 << 30;
 ///
 /// Under the person's build-dir, a memory disk that all members share,
 /// a build untouched for `IDLE_BUILD` goes too: an idle member's would
-/// hold the room the working ones need.
+/// hold the room the working ones need. Then the old builds in the data
+/// are the person's to remove: `collab doctor` lists them.
 pub fn clean_builds(paths: &Paths, limit: u64) {
+    if let Some(Ok(root)) = crate::platform::scratch::build_root(&paths.data) {
+        let builds = std::iter::once(root.join("check-target")).filter(|d| std::fs::symlink_metadata(d).is_ok_and(|m| m.is_dir()));
+        for dir in builds.chain(crate::platform::scratch::member_builds(&root).into_iter().map(|(_, d)| d)) {
+            let size = size(&dir);
+            if idle_for(&dir, IDLE_BUILD) || size > limit {
+                remove_build(&dir, size);
+            }
+        }
+        return;
+    }
     let mut builds = vec![paths.data.join("main").join("target"), paths.data.join("check-target")];
     if let Ok(dirs) = std::fs::read_dir(paths.data.join("worktrees")) {
         builds.extend(dirs.flatten().map(|d| d.path().join("target")));
@@ -189,14 +200,6 @@ pub fn clean_builds(paths: &Paths, limit: u64) {
     for dir in builds {
         let size = size(&dir);
         if size > limit {
-            remove_build(&dir, size);
-        }
-    }
-    let Some(Ok(root)) = crate::platform::scratch::build_root(&paths.data) else { return };
-    let builds = std::iter::once(root.join("check-target")).filter(|d| d.is_dir());
-    for dir in builds.chain(crate::platform::scratch::member_builds(&root).into_iter().map(|(_, d)| d)) {
-        let size = size(&dir);
-        if idle_for(&dir, IDLE_BUILD) || size > limit {
             remove_build(&dir, size);
         }
     }
@@ -211,9 +214,15 @@ pub fn idle_for(dir: &Path, time: std::time::Duration) -> bool {
     built_at(dir).is_some_and(|at| at.elapsed().is_ok_and(|d| d >= time))
 }
 
-/// Removes the build at `dir`, with a line in the log that says how big it was.
-pub fn drop_build(dir: &Path) {
-    remove_build(dir, size(dir));
+/// Removes the build at `dir`, with a line in the log that says how big
+/// it was. Nothing goes once `stop` says so; a size not counted in 10 s
+/// is logged as 0.
+pub fn drop_build(dir: &Path, stop: &dyn Fn() -> bool) {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let size = crate::platform::scratch::size(dir, false, until, stop);
+    if !stop() {
+        remove_build(dir, size.unwrap_or(0));
+    }
 }
 
 fn remove_build(dir: &Path, size: u64) {
