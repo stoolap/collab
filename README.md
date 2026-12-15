@@ -141,7 +141,8 @@ Use `!@name` to interrupt one member before writing to it. Enter
 2. A member claims the task and works on its own branch.
 3. If a tool needs your permission, read its card before you allow or deny it.
 4. Once the checks pass, another member reviews the change, or you review it in **My messages**.
-5. Collab merges the approved change into the local main branch; only push when you choose to publish it.
+5. Collab merges the approved change into the local main branch. It does not
+   push automatically. You decide when to push.
 
 ### Checks and reviews
 
