@@ -692,6 +692,12 @@ pub(super) struct StatusMsg {
     unread: Option<(usize, i64, usize)>,
 }
 
+impl StatusMsg {
+    pub(super) fn question_entry(&self) -> Option<usize> {
+        self.unread.map(|(i, _, _)| i)
+    }
+}
+
 /// Writes the newest of `n` unread messages, `e`, to `out` as a
 /// notification says it: `@luna: its first line (+2 more)`. The line is
 /// the first that says something, as plain text: no names or re://N

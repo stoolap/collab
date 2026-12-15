@@ -3612,7 +3612,7 @@ fn a_message_while_hidden_opens_when_the_pane_shows_again() {
     let before = question_for_me(&mut app, 1, "while shown");
     tern_shows(&mut app, false, &mut visible);
     tern_shows(&mut app, true, &mut visible);
-    app.open_returned();
+    app.open_returned(None);
     assert!(app.panel.is_none() && app.reading.is_none());
     tern_shows(&mut app, false, &mut visible);
     let older = question_for_me(&mut app, 2, "while hidden");
@@ -3620,7 +3620,7 @@ fn a_message_while_hidden_opens_when_the_pane_shows_again() {
     tern_shows(&mut app, true, &mut visible);
     // read only in the frame that draws it
     assert!(app.reading.is_none() && app.unread.contains(&newest));
-    app.open_returned();
+    app.open_returned(None);
     assert!(app.panel == Some((Panel::Inbox, 0)) && app.reading == Some(newest));
     assert_eq!(app.unread, [before, older]);
     // back to the list and closed: hidden and shown again, nothing new opens
@@ -3628,10 +3628,10 @@ fn a_message_while_hidden_opens_when_the_pane_shows_again() {
     app.on_msg(Msg::Inbox);
     tern_shows(&mut app, false, &mut visible);
     tern_shows(&mut app, true, &mut visible);
-    app.open_returned();
+    app.open_returned(None);
     assert!(app.panel.is_none() && app.reading.is_none());
 
-    for left in ["draft", "panel", "ask"] {
+    for left in ["draft", "panel", "ask", "closing"] {
         let mut app = self::app();
         let mut visible = true;
         tern_shows(&mut app, false, &mut visible);
@@ -3639,10 +3639,12 @@ fn a_message_while_hidden_opens_when_the_pane_shows_again() {
         match left {
             "draft" => app.input.set("half a draft".into()),
             "panel" => app.panel = Some((Panel::Keys, 0)),
-            _ => drop(decision_ask(&mut app, "ask")),
+            "ask" => drop(decision_ask(&mut app, "ask")),
+            _ => app.ask_to_close(),
         }
+        assert!(app.hidden_question(Some(message)).is_none(), "{left}");
         tern_shows(&mut app, true, &mut visible);
-        app.open_returned();
+        app.open_returned(None);
         assert!(app.reading.is_none() && app.unread.contains(&message), "{left}");
         assert!(app.panel.map(|(p, _)| p) != Some(Panel::Inbox), "{left}");
     }

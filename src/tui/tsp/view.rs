@@ -93,6 +93,20 @@ impl App {
         self.view_for_frame(written.map_or(DecisionFrame::Drawn(now), |s| DecisionFrame::AwaitingAck(s + 1)))
     }
 
+    /// The hidden frame borrows the selection until the person sees it.
+    /// Unlike read(), this leaves the draft, unread list and hold alone.
+    pub(super) fn hidden_view(&mut self, question: Option<usize>, before: Option<super::frames::Seen>, now: Instant) -> View<Msg> {
+        let (panel, reading) = (self.panel, self.reading);
+        if let Some(i) = question {
+            self.panel = Some((Panel::Inbox, 0));
+            self.reading = Some(i);
+        }
+        let view = self.view_for_tern(before, now);
+        (self.panel, self.reading) = (panel, reading);
+        self.show_decisions([None; 3], now);
+        view
+    }
+
     pub(super) fn view_for_frame(&self, frame: DecisionFrame) -> View<Msg> {
         // Leave room for the icon and Tab hint. The composer stops growing
         // before a wide pane does.

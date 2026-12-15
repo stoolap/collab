@@ -181,16 +181,32 @@ impl App {
         self.read(Some(i));
     }
 
-    /// The first frame after Tern showed the pane again: the newest message
-    /// for the person that came while it was hidden opens, the others stay
-    /// unread. Not over what the person left open: a draft, a panel, an ask
-    /// or the close screen.
-    pub(super) fn open_returned(&mut self) {
+    fn can_open_returned(&self) -> bool {
+        self.input.is_empty()
+            && self.panel.is_none()
+            && self.asks.is_empty()
+            && !self.close_screen.confirming
+            && !self.task_verdict_open()
+            && !self.secret_window()
+            && self.other_endpoints.is_none()
+            && self.searching.is_none()
+            && !self.tape
+    }
+
+    /// The question notice's conversation can be drawn before it is read.
+    pub(super) fn hidden_question(&self, question: Option<usize>) -> Option<usize> {
+        let from = self.surface.hidden_from?;
+        question.filter(|&i| self.entries[i].serial >= from && self.can_open_returned())
+    }
+
+    /// On an explicit visibility event, open the newest message from the
+    /// hidden interval. On input, only open the preview the person saw.
+    pub(super) fn open_returned(&mut self, preview: Option<u64>) {
         let Some(from) = self.surface.hidden_from.take() else { return };
-        if !self.input.is_empty() || self.panel.is_some() || !self.asks.is_empty() || self.close_screen.confirming || self.task_verdict_open() {
-            return;
-        }
-        if let Some(i) = self.unread.iter().copied().filter(|&i| self.entries[i].serial >= from).max() {
+        if self.can_open_returned()
+            && let Some(i) =
+                self.unread.iter().copied().filter(|&i| self.entries[i].serial >= from && preview.is_none_or(|s| self.entries[i].serial == s)).max()
+        {
             self.open_message(i);
         }
     }

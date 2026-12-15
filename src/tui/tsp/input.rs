@@ -688,6 +688,9 @@ impl App {
         let mut scanned = 0;
         let mut gone = false;
         let mut visible = true;
+        // Last preview submitted to the SDK, and the frame that carries it.
+        let mut preview: Option<(u64, u64)> = None;
+        let mut prepared_through = None;
         let mut last_ack = 0;
         // a line in collab's log when Tern stops acking the frames
         let (mut watch, surface) = (super::frames::Watch::default(), s.surface_id(sf).to_owned());
@@ -710,11 +713,6 @@ impl App {
                 reported.clear();
             }
             self.program_status(&mut status, &mut scratch);
-            if status != reported {
-                super::frames::notice(&status);
-                let _ = s.write_raw(status.as_bytes());
-                std::mem::swap(&mut status, &mut reported);
-            }
             // the Diff sheet closed, however: its change is not kept;
             // the Branch picker's preview keeps its picked row's
             if !matches!(self.panel, Some((Panel::Diff | Panel::Branch, _))) {
@@ -741,11 +739,23 @@ impl App {
             let recap = self.recap_tick(now);
             let (expired, suggestion) = self.suggestion_tick(now);
             skip &= !expired;
-            if visible && !skip {
-                drawn_at = Instant::now();
-                // shown again by Tern: what came meanwhile opens in this
-                // frame, read only once it is drawn
-                self.open_returned();
+            let hidden_question = if visible {
+                None
+            } else {
+                self.hidden_question(scratch.question_entry()).filter(|&i| {
+                    let serial = self.entries[i].serial;
+                    preview.is_some_and(|(current, _)| current == serial) || prepared_through.is_none_or(|last| serial > last)
+                })
+            };
+            let hidden_serial = hidden_question.map(|i| self.entries[i].serial);
+            let hidden_changed = !visible && hidden_serial != preview.map(|(serial, _)| serial);
+            if (visible && !skip) || hidden_changed {
+                if visible {
+                    drawn_at = now;
+                    preview = None;
+                    prepared_through = None;
+                    self.open_returned(None);
+                }
                 // a done's png goes to tern once, as the blob its card shows;
                 // looked for only when entries came
                 // the oldest half dropped (push): the last SHOWN again
@@ -768,13 +778,21 @@ impl App {
                 }
                 let before = self.surface.wire.seen(&surface);
                 watch.rendering(before);
-                s.render(sf, self.view_for_tern(before, drawn_at)).map_err(io::Error::other)?;
+                let view = if visible { self.view_for_tern(before, now) } else { self.hidden_view(hidden_question, before, now) };
+                s.render(sf, view).map_err(io::Error::other)?;
                 watch.rendered(self.surface.wire.seen(&surface));
                 #[cfg(test)]
                 {
                     self.surface.frames += 1;
                 }
-                if !self.close_screen.confirming {
+                if hidden_changed {
+                    // Even if all credits are in use, the SDK puts this
+                    // view in the next frame unless another view replaces it.
+                    preview = hidden_serial.map(|serial| (serial, before.map_or(1, |s| s.written + 1)));
+                    prepared_through = hidden_serial.or(prepared_through);
+                    scanned = 0;
+                }
+                if visible && !self.close_screen.confirming {
                     if let Some(target) = reveal.take().and_then(|serial| self.reveal_target(serial)) {
                         s.reveal(sf, &target, RevealAt::Start).map_err(io::Error::other)?;
                     }
@@ -790,6 +808,13 @@ impl App {
             } else if !visible {
                 // The transcript can roll over while hidden. Rescan the visible window once it returns.
                 scanned = 0;
+            }
+            // A question's hidden frame goes out before its notice can
+            // bring the pane to the middle.
+            if status != reported {
+                super::frames::notice(&status);
+                let _ = s.write_raw(status.as_bytes());
+                std::mem::swap(&mut status, &mut reported);
             }
             if !skip {
                 let mut timeout =
@@ -833,12 +858,19 @@ impl App {
                 watch.input(kind, Instant::now(), visible);
             }
             // Tern said hidden and not shown again, yet the person pressed (#22748)
+            let was_visible = visible;
             if let Ok(Some(input)) = &input
-                && super::frames::shown_by(input)
+                && (super::frames::shown_by(input)
+                    || matches!(input, Input::Msg(Msg::Edit(..), Event::Edit(edit)) if edit.id == REPLY && (edit.from != edit.to || !edit.text.is_empty())))
             {
-                // the person is at the pane already: nothing opens for them
                 if !visible {
-                    self.surface.hidden_from = None;
+                    if let Some((serial, _)) = preview.filter(|&(_, seq)| seen.is_some_and(|frames| frames.acked >= seq)) {
+                        self.open_returned(Some(serial));
+                    } else {
+                        // The person may still see the old frame. Do not
+                        // turn its key or click into a conversation action.
+                        self.surface.hidden_from = None;
+                    }
                 }
                 super::frames::show(&mut visible, true, "input");
             }
@@ -898,6 +930,10 @@ impl App {
                         }
                     }
                 }
+                // The SDK knows the latest field routes even before Tern
+                // acks them. A stale reply must never go to the group.
+                Ok(Some(Input::Msg(Msg::Edit(..), Event::Edit(edit)))) if edit.id == REPLY && !self.reply_editor_open() => {}
+                Ok(Some(Input::Msg(Msg::Send(_), Event::Send(send)))) if send.id == REPLY && !self.reply_editor_open() => {}
                 Ok(Some(Input::Msg(m, _))) => {
                     let fx = self.on_msg(m);
                     // OSC 52, which tern puts on the clipboard as it lets programs
@@ -913,6 +949,9 @@ impl App {
                     break;
                 }
                 Err(e) => return Err(io::Error::other(e)),
+            }
+            if visible && !was_visible {
+                watch.resumed(Instant::now());
             }
             while let Ok(ev) = events.try_recv() {
                 drawn |= self.handle_drawn(ev);

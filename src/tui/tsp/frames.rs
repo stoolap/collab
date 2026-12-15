@@ -130,9 +130,19 @@ pub(in crate::tui) struct Watch {
     stalled: Option<Instant>,
     /// A line said input came while hidden: once till shown again.
     hidden_said: bool,
+    /// Hidden preview frames do not spend the visible stall budget.
+    resumed_at: Option<Instant>,
 }
 
 impl Watch {
+    pub(in crate::tui) fn resumed(&mut self, at: Instant) {
+        self.resumed_at = Some(at);
+    }
+
+    fn visible_since(&self, since: Instant) -> Instant {
+        since.max(self.resumed_at.unwrap_or(since))
+    }
+
     /// Before a render of the surface whose frames are `seen`.
     pub(in crate::tui) fn rendering(&mut self, seen: Option<Seen>) {
         self.before = seen.map_or(0, |s| s.written);
@@ -160,7 +170,7 @@ impl Watch {
     /// wake before: the SDK takes an ack in its wait and wakes nobody.
     pub(in crate::tui) fn due(&self, seen: Option<Seen>, visible: bool) -> Option<Instant> {
         let since = seen?.waiting_since.filter(|_| visible && self.stalled.is_none())?;
-        Some(since + STALL)
+        Some(self.visible_since(since) + STALL)
     }
 
     /// Checks the frames `seen` at `now`, the surface `visible` or not.
@@ -170,13 +180,17 @@ impl Watch {
         }
         let Some(seen) = seen else { return };
         match (self.stalled, seen.waiting_since) {
-            (None, Some(since)) if visible && now.duration_since(since) >= STALL => {
+            (None, Some(since)) if visible => {
+                let age = now.saturating_duration_since(self.visible_since(since));
+                if age < STALL {
+                    return;
+                }
                 self.stalled = Some(since);
                 let input = self.input.map_or_else(|| "none".to_owned(), |(_, at)| now.duration_since(at).as_millis().to_string());
                 crate::log!(
                     "{} Tern frames wait for an ack: for={}ms unacked={} held={} visible={visible} last_input_ms={input}",
                     clock(),
-                    now.duration_since(since).as_millis(),
+                    age.as_millis(),
                     seen.written - seen.acked,
                     self.held,
                 );
@@ -535,6 +549,21 @@ mod tests {
         let said = lines();
         assert_eq!(said.iter().filter(|l| l.contains("Tern input while hidden: ")).count(), 2, "{said:?}");
         assert!(said[2].ends_with("Tern input while hidden: key"), "{said:?}");
+    }
+
+    #[test]
+    fn a_hidden_preview_does_not_spend_the_stall_budget() {
+        let (frames, mut watch) = (Frames::default(), Watch::default());
+        let hidden = Instant::now();
+        frames.wrote("s1", 1, hidden);
+        let visible = hidden + STALL * 5;
+        assert_eq!(watch.due(frames.seen("s1"), false), None);
+        watch.resumed(visible);
+        assert_eq!(watch.due(frames.seen("s1"), true), Some(visible + STALL));
+        watch.check(frames.seen("s1"), visible, true);
+        assert!(watch.stalled.is_none());
+        frames.acked("s1", 1, visible + STALL / 2);
+        assert_eq!(watch.due(frames.seen("s1"), true), None);
     }
 
     /// A frame head or an ack that cannot be read: no count is given from

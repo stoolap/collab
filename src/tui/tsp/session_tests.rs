@@ -203,45 +203,127 @@ fn hidden_tern_session_skips_rendering_and_catches_up_when_shown() {
     assert!(!output[8].contains(&focus) && !output[8].contains(r#"["reveal","main."#));
 }
 
-/// A message that came while Tern hid the pane opens in My messages in
-/// the frame after Tern's `visible:true` (#22802); not when the person's
-/// own press showed the pane: they are at it already.
+fn hidden_question(id: i64, author: &str, body: &str) -> Ev {
+    Ev::Post(crate::runtime::hub::Posted {
+        id,
+        author: author.into(),
+        kind: "question".into(),
+        body: format!("@robin {body}"),
+        mentions: vec!["robin".into()],
+        about: Default::default(),
+    })
+}
+
+/// Tern may bring a pane to the middle without reporting `visible:true`.
+/// Its first frame there must already show the conversation (#22969).
 #[test]
-fn a_message_while_hidden_opens_in_the_frame_after_tern_shows_the_pane() {
+fn a_hidden_message_is_drawn_before_the_pane_is_shown() {
     use serde_json::json;
-    let question = || {
-        Ev::Post(crate::runtime::hub::Posted {
-            id: 1,
-            author: "bob".into(),
-            kind: "question".into(),
-            body: "@robin which way?".into(),
-            mentions: vec!["robin".into()],
-            about: Default::default(),
-        })
-    };
-    for by_input in [false, true] {
+    let edit = || json!({"ev":"edit","sf":"s1","id":REPLY,"from":0,"to":0,"text":"reply draft","cursor":11,"len":0});
+    for (ack, show) in [
+        (false, None),
+        (false, Some(json!({"ev":"visible","sf":"s1","visible":true}))),
+        (false, Some(json!({"ev":"action","sf":"s1","id":"nothing","act":"click"}))),
+        (false, Some(edit())),
+        (false, Some(json!({"ev":"send","sf":"s1","id":REPLY,"text":"not to the group"}))),
+        (true, Some(edit())),
+    ] {
         let mut app = conversation();
-        let shown = if by_input { json!({"ev":"action","sf":"s1","id":"nothing","act":"click"}) } else { json!({"ev":"visible","sf":"s1","visible":true}) };
-        let events = vec![
-            json!({"ev":"visible","sf":"s1","visible":false}),
-            json!({"ev":"focus","sf":"s1","id":EDITOR}),
-            shown,
-            json!({"ev":"visible","sf":"s1","visible":true}),
-        ];
-        let output = run_with_member_event(&mut app, true, events, Some((1, question())));
+        let visible = show.as_ref().is_some_and(|event| event["ev"] == "visible");
+        let mut events = vec![json!({"ev":"visible","sf":"s1","visible":false}), json!({"ev":"focus","sf":"s1","id":EDITOR})];
+        if ack {
+            events.push(json!({"ev":"ack","sf":"s1","s":3}));
+        }
+        events.extend(show);
+        let output = run_with_member_event(&mut app, true, events, Some((1, hidden_question(1, "bob", "which way?"))));
         let message = app.entries.iter().rposition(|e| e.kind == (Kind::Post { to_me: true })).unwrap();
-        let opened = output.iter().position(|writes| writes.contains("\x1b_tsp;f;") && writes.contains("layer.inbox"));
-        if by_input {
-            assert!(opened.is_none() && app.reading.is_none(), "{by_input}");
-            assert_eq!(app.unread, [message]);
-        } else {
-            // drawn in the frame after `visible:true`, the 4th read
-            assert_eq!(opened, Some(4), "{output:?}");
-            assert!(output[4].contains("which way?"));
+        assert!(output[2].contains("layer.inbox") && output[2].contains("which way?"), "{}", output[2]);
+        assert!(output.iter().any(|writes| writes.contains("7501;state=blocked:kind=question")));
+        if ack || visible {
             assert_eq!(app.reading, Some(message));
             assert!(app.unread.is_empty());
+            assert_eq!(app.surface.held, Some(app.entries[message].serial));
+            assert_eq!(app.input.text(), if ack { "reply draft" } else { "" });
+        } else {
+            assert!(app.reading.is_none());
+            assert_eq!(app.unread, [message]);
+            assert!(app.input.is_empty());
+            assert!(!app.entries.iter().any(|e| e.kind == Kind::Mine));
         }
     }
+}
+
+#[test]
+fn hidden_frames_replace_a_message_but_do_not_draw_member_work() {
+    use crate::runtime::agents::AgentEvent;
+    use serde_json::json;
+    let mut app = working();
+    let focus = || json!({"ev":"focus","sf":"s1","id":EDITOR});
+    let output = run_reads(
+        &mut app,
+        vec![
+            (json!({"ev":"visible","sf":"s1","visible":false}), vec![hidden_question(1, "bob", "the first question"), Ev::Redraw]),
+            (focus(), vec![Ev::Agent(0, AgentEvent::Delta("unrelated progress".into())), Ev::Redraw]),
+            (focus(), vec![hidden_question(2, "ann", "the newer question"), Ev::Redraw]),
+            (json!({"ev":"visible","sf":"s1","visible":true}), Vec::new()),
+        ],
+    );
+    let frames: Vec<_> = output.split("\x1b_tsp;f;").filter(|f| f.contains("layer.inbox.foot")).collect();
+    assert_eq!(frames.len(), 2);
+    assert!(frames[0].contains("Reply to @bob") && !frames[0].contains("unrelated progress"));
+    assert!(frames[1].contains("Reply to @ann") && frames[1].contains("unrelated progress"));
+    assert_eq!(app.reading.map(|i| app.entries[i].post), Some(2));
+    assert_eq!(app.unread.iter().map(|&i| app.entries[i].post).collect::<Vec<_>>(), [1]);
+}
+
+#[test]
+fn an_edit_of_the_main_draft_withdraws_the_hidden_conversation_frame() {
+    use serde_json::json;
+    let mut app = working();
+    let output = run_reads(
+        &mut app,
+        vec![
+            (json!({"ev":"visible","sf":"s1","visible":false}), vec![hidden_question(1, "bob", "which way?"), Ev::Redraw]),
+            (json!({"ev":"edit","sf":"s1","id":EDITOR,"from":0,"to":0,"text":"group draft","cursor":11,"len":0}), Vec::new()),
+        ],
+    );
+    let prepared = output.find("Reply to @bob").unwrap();
+    assert!(output[prepared..].contains(r#"["del","layer"]"#));
+    assert!(output[prepared..].contains("group draft"));
+    assert_eq!(app.input.text(), "group draft");
+    assert!(app.reading.is_none());
+    assert_eq!(app.unread.len(), 1);
+}
+
+#[test]
+fn a_permission_ask_withdraws_the_hidden_conversation_frame() {
+    use crate::runtime::agents::AgentEvent;
+    use crate::tui::layout::Decision;
+    use serde_json::json;
+    let mut app = working();
+    let ask = Ev::Agent(
+        0,
+        AgentEvent::Ask {
+            request_id: "1".into(),
+            tool: "Bash".into(),
+            input: json!({"command":"review this command"}),
+            suggestions: json!(null),
+            why: String::new(),
+        },
+    );
+    let output = run_reads(
+        &mut app,
+        vec![
+            (json!({"ev":"visible","sf":"s1","visible":false}), vec![hidden_question(1, "bob", "which way?"), Ev::Redraw]),
+            (json!({"ev":"focus","sf":"s1","id":EDITOR}), vec![ask, Ev::Redraw]),
+        ],
+    );
+    let prepared = output.find("Reply to @bob").unwrap();
+    assert!(output[prepared..].contains(r#"["del","layer"]"#));
+    assert!(output[prepared..].contains("review this command"));
+    assert!(app.reading.is_none());
+    assert_eq!(app.unread.len(), 1);
+    assert!(app.ask_serial().is_some_and(|serial| !app.decision_is_shown(Decision::Ask(serial))));
 }
 
 /// Semih's freeze at 18:00:39 (#22748): Tern had said the surface was
@@ -631,7 +713,7 @@ fn working() -> App {
 
 /// Runs the Tern loop on `reads`, one at a time: each read's terminal
 /// input, and the member events sent as it comes.
-fn run_reads(app: &mut App, reads: Vec<(serde_json::Value, Vec<Ev>)>) {
+fn run_reads(app: &mut App, reads: Vec<(serde_json::Value, Vec<Ev>)>) -> String {
     let (hub, server) = crate::runtime::server::start(&app.paths).unwrap();
     app.hub = hub;
     let hello = serde_json::json!({"r":"hello","v":1,"term":"tern","apc":65536,"credits":1000000,"cols":100,"features":["tray"]});
@@ -644,8 +726,9 @@ fn run_reads(app: &mut App, reads: Vec<(serde_json::Value, Vec<Ev>)>) {
     let peer = Rc::new(RefCell::new(Peer { input, ..Peer::default() }));
     let (tx, rx) = mpsc::sync_channel(0);
     let reads = std::iter::once(Vec::new()).chain(reads.into_iter().map(|(_, events)| events)).collect();
-    let session = Session::with_terminal(Ticks(peer, tx, reads, tern_sdk::term::Waker::new().unwrap()), options().record(None)).unwrap().unwrap();
+    let session = Session::with_terminal(Ticks(peer.clone(), tx, reads, tern_sdk::term::Waker::new().unwrap()), options().record(None)).unwrap().unwrap();
     app.run_tsp(session, rx, &mut Some(server), &mut false, None).unwrap();
+    String::from_utf8_lossy(&peer.borrow().writes).into_owned()
 }
 
 /// The frames the Tern loop draws for a working member's events, one read
