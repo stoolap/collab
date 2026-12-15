@@ -421,16 +421,17 @@ fn a_refusal_says_what_the_errors_page_says_of_its_code() {
     );
 }
 
-/// Only a 400 that can be for an image starts its resend.
 #[test]
 fn a_400_for_an_image_names_it_the_input_or_no_part() {
     let unsupported = |param| meaning("subscription_sharing_unsupported_capability", param).unwrap();
-    assert!(for_images(&unsupported(None)));
-    assert!(for_images(&unsupported(Some("input[3].output[0].image_url"))));
-    assert!(!for_images(BAD_IMAGE));
-    assert!(!for_images(&unsupported(Some("tools[2]"))));
-    assert!(!for_images(&unsupported(Some("input[0].encrypted_content"))));
-    assert!(!for_images("Unknown parameter: 'reasoning.foo'."));
+    assert!(unspecified_capability(&unsupported(None)));
+    for param in ["tools[2]", "input[0].encrypted_content", "input[3].output[0].image_url"] {
+        assert!(!unspecified_capability(&unsupported(Some(param))));
+    }
+    let mut error = Failure { code: UNSUPPORTED_CODE.to_owned(), param: Some("input[3].output[0].image_url".to_owned()), ..Failure::default() };
+    assert!(matches!(image_capability(&error), Some(Error::ImageCapability(3))));
+    error.param = Some("input[3].encrypted_content".to_owned());
+    assert!(image_capability(&error).is_none());
 }
 
 #[test]

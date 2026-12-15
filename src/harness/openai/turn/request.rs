@@ -532,6 +532,7 @@ fn attempt_error<'a>(error: &Error, code: Option<&'a str>) -> &'a str {
         Error::Full => "full",
         Error::EncryptedReasoning => "invalid_encrypted_content",
         Error::InvalidImage(_) => "invalid_image",
+        Error::ImageCapability(_) => "unsupported_capability",
     })
 }
 

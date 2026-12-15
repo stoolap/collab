@@ -355,11 +355,12 @@ const REQUEST_ID: &str = "x-request-id";
 /// when the service named none.
 const UNSUPPORTED: &str = "the ChatGPT plan does not support ";
 const NO_PART: &str = "a part of the request";
+const UNSUPPORTED_CODE: &str = "subscription_sharing_unsupported_capability";
 const BAD_IMAGE: &str = "The image data you provided does not represent a valid image.";
 
-/// Whether the plan refused image support or did not name a part.
-pub(super) fn for_images(why: &str) -> bool {
-    why.strip_prefix(UNSUPPORTED).is_some_and(|part| part.starts_with(NO_PART) || part.split(':').next().is_some_and(|p| p.ends_with(".image_url")))
+/// This refusal did not name the part the plan does not support.
+pub(super) fn unspecified_capability(why: &str) -> bool {
+    why.strip_prefix(UNSUPPORTED).and_then(|part| part.split_once(':')).is_some_and(|(part, _)| part == NO_PART)
 }
 
 /// Whether a 400 that says `why` (its meaning) is for the web search
@@ -428,7 +429,7 @@ pub(super) fn meaning(code: &str, param: Option<&str>) -> Option<String> {
         super::USAGE_LIMIT => format!("the ChatGPT plan's usage is used up ({code}). {}: {}", super::MANAGE_USAGE_LABEL, super::MANAGE_USAGE),
         super::USAGE_UNAVAILABLE | "subscription_sharing_user_unavailable" => format!("ChatGPT plan usage is not available now ({code})"),
         "subscription_sharing_user_not_eligible" => "this ChatGPT account cannot use its plan in collab".into(),
-        "subscription_sharing_unsupported_capability" => {
+        UNSUPPORTED_CODE => {
             format!("{UNSUPPORTED}{}: collab does not send this request again", param.unwrap_or(NO_PART))
         }
         "subscription_sharing_route_not_supported" => "the service does not accept this route for the ChatGPT plan".into(),
@@ -445,7 +446,7 @@ pub(super) fn plan_refusal(code: &str) -> Option<&'static str> {
         super::USAGE_UNAVAILABLE,
         "subscription_sharing_user_unavailable",
         "subscription_sharing_user_not_eligible",
-        "subscription_sharing_unsupported_capability",
+        UNSUPPORTED_CODE,
         "subscription_sharing_route_not_supported",
         "subscription_sharing_invalid_user",
         "chatpass_v2_scope_not_authorized",
@@ -612,15 +613,22 @@ fn invalid_image(status: u16, error: Option<&Failure>) -> Option<Error> {
     }
     let index = match error.param.as_deref().filter(|p| !p.is_empty()) {
         None => None,
-        Some(param) => {
-            let (n, rest) = param.strip_prefix("input[")?.split_once(']')?;
-            if !n.bytes().all(|b| b.is_ascii_digit()) || !(rest.is_empty() || (rest.ends_with(".image_url") && refusal_part(param).is_some())) {
-                return None;
-            }
-            Some(n.parse().ok()?)
-        }
+        Some(param) => Some(image_index(param, true)?),
     };
     Some(Error::InvalidImage(index))
+}
+
+fn image_index(param: &str, item_ok: bool) -> Option<usize> {
+    let (index, rest) = param.strip_prefix("input[")?.split_once(']')?;
+    let path = item_ok && rest.is_empty() || rest.ends_with(".image_url") && refusal_part(param).is_some();
+    (path && index.bytes().all(|b| b.is_ascii_digit())).then(|| index.parse().ok()).flatten()
+}
+
+fn image_capability(error: &Failure) -> Option<Error> {
+    if error.code != UNSUPPORTED_CODE {
+        return None;
+    }
+    image_index(error.param.as_deref()?, false).map(Error::ImageCapability)
 }
 
 /// A text field the service may send as null: the API's errors have
@@ -719,6 +727,12 @@ fn stream_upto(
             return Err(Error::Full);
         }
         if let Some(error) = invalid_image(res.status, r.error.as_ref()) {
+            return Err(error);
+        }
+        if res.status == 400
+            && let Some(error) = r.error.as_ref().and_then(image_capability)
+        {
+            on(Event::Code(UNSUPPORTED_CODE));
             return Err(error);
         }
         return Err(Error::Status(res.status, refusal(res.status, r.error, headers, body, &mut on)));

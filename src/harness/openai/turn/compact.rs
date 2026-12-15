@@ -240,7 +240,7 @@ impl Member<'_> {
         }
         // an answer with no summary is asked once more
         let mut again = true;
-        let mut image_retry = false;
+        let mut image_retry = ImageRetry::default();
         // the summary, and its request's row: the one items_set marks kept,
         // none when that row was lost (no other row is marked)
         let (summary, row) = loop {
@@ -251,7 +251,7 @@ impl Member<'_> {
             list.push(ask.clone());
             let req = Request {
                 model: set.model,
-                input: Input { instructions: self.instructions, items: &list[at..], rejected_images: self.rejected_images },
+                input: Input { instructions: self.instructions, items: &list[at..], rejected_images: image_retry.projected(self.rejected_images) },
                 tools: self.specs,
                 tool_choice: "auto",
                 parallel_tool_calls: false,
@@ -286,6 +286,10 @@ impl Member<'_> {
             if !limits.is_empty() {
                 emit(AgentEvent::Limits(limits));
             }
+            let sent = short.as_ref().map_or(&items[from..], |(s, _)| &s[..]);
+            if image_retry.observe(self, &got, sent).map_err(|e| format!("collab cannot keep the rejected image: {e}"))? {
+                continue;
+            }
             match &got {
                 Ok(_) => {}
                 Err(Error::Stopped) => return Err(String::new()),
@@ -313,14 +317,7 @@ impl Member<'_> {
                     let why = format!("HTTP 400: {body}");
                     return Err(format!("the compaction: web_search refused: {why}. {}", self.web_refused(&why)));
                 }
-                Err(e) => {
-                    let sent = short.as_ref().map_or(&items[from..], |(s, _)| &s[..]);
-                    if self.reject_images(&got, sent).map_err(|e| format!("collab cannot keep the rejected image: {e}"))? && !image_retry {
-                        image_retry = true;
-                        continue;
-                    }
-                    return Err(format!("the compaction: {e}"));
-                }
+                Err(e) => return Err(format!("the compaction: {e}")),
             }
             // an answer that calls a tool is no summary, its text too
             match summary.filter(|s| !called && !s.trim().is_empty()) {

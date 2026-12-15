@@ -72,12 +72,12 @@ impl RejectedImages {
         Some(Replacement { kind: "function_call_output", call_id: call, output: text })
     }
 
-    /// Returns true only if a new projection was written. The indexed
-    /// part refers to the actual slice sent, after the developer item.
-    pub(super) fn reject(&mut self, store: &Session, session: &str, sent: &[Box<RawValue>], index: Option<usize>) -> std::io::Result<bool> {
+    /// A new projection, if any. The index refers to the actual slice
+    /// sent, after the developer item.
+    fn with_rejection(&self, sent: &[Box<RawValue>], index: Option<usize>) -> Option<Self> {
         let mut next = self.clone();
         if let Some(index) = index {
-            let Some(raw) = index.checked_sub(1).and_then(|i| sent.get(i)).filter(|raw| image(raw).is_some()) else { return Ok(false) };
+            let raw = sent.get(index.checked_sub(1)?).filter(|raw| image(raw).is_some())?;
             next.0.entry(digest(raw)).or_insert(false);
         } else {
             let mut unseen = Vec::new();
@@ -96,26 +96,60 @@ impl RejectedImages {
             let withheld = unseen.len() > 1;
             next.0.extend(unseen.into_iter().map(|id| (id, withheld)));
         }
-        if next.0.len() == self.0.len() {
-            return Ok(false);
-        }
-        next.save(store, session)?;
-        *self = next;
-        Ok(true)
+        (next.0.len() != self.0.len()).then_some(next)
     }
 }
 
-impl Member<'_> {
-    pub(super) fn reject_images(&mut self, got: &Result<responses::Usage, Error>, sent: &[Box<RawValue>]) -> std::io::Result<bool> {
-        let (index, unsupported) = match got {
-            Err(Error::InvalidImage(index)) => (*index, None),
-            Err(Error::Status(400, why)) if self.no_images.is_none() && responses::for_images(why) => (None, Some(why)),
-            _ => return Ok(false),
-        };
-        let changed = self.rejected_images.reject(self.store, &self.session, sent, index)?;
-        if changed && let Some(why) = unsupported {
-            *self.no_images = Some(format!("the model's service refused an image in this session (HTTP 400: {why})"));
+#[derive(Default)]
+pub(super) struct ImageRetry {
+    tried: bool,
+    trial: Option<RejectedImages>,
+    capability: Option<String>,
+}
+
+impl ImageRetry {
+    pub(super) fn projected<'a>(&'a self, kept: &'a RejectedImages) -> &'a RejectedImages {
+        self.trial.as_ref().unwrap_or(kept)
+    }
+
+    pub(super) fn observe(&mut self, member: &mut Member<'_>, got: &Result<responses::Usage, Error>, sent: &[Box<RawValue>]) -> std::io::Result<bool> {
+        let (trial, capability) = (self.trial.take(), self.capability.take());
+        match got {
+            Ok(_) => {
+                if let Some(images) = trial {
+                    images.save(member.store, &member.session)?;
+                    *member.rejected_images = images;
+                }
+                if let Some(why) = capability {
+                    *member.no_images = Some(why);
+                }
+                Ok(false)
+            }
+            Err(error) => {
+                let (index, plan, probe) = match error {
+                    Error::InvalidImage(index) => (*index, false, false),
+                    Error::ImageCapability(index) => (Some(*index), true, false),
+                    Error::Status(400, why) if !self.tried && member.no_images.is_none() && responses::unspecified_capability(why) => (None, true, true),
+                    _ => return Ok(false),
+                };
+                let Some(images) = member.rejected_images.with_rejection(sent, index) else { return Ok(false) };
+                if probe {
+                    // A refusal with no part is not evidence against an image.
+                    // Try the projection once before keeping it.
+                    self.trial = Some(images);
+                } else {
+                    images.save(member.store, &member.session)?;
+                    *member.rejected_images = images;
+                }
+                if self.tried {
+                    return Ok(false);
+                }
+                self.tried = true;
+                if plan {
+                    self.capability = Some(format!("the model's service refused an image in this session ({error})"));
+                }
+                Ok(true)
+            }
         }
-        Ok(changed)
     }
 }

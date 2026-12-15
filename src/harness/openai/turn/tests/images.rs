@@ -119,3 +119,42 @@ fn an_unrelated_billed_400_does_not_replace_an_image() {
     assert_eq!(got.lock().unwrap().len(), 1);
     assert!(store.rejected_images("s1").unwrap().is_none());
 }
+
+#[test]
+fn a_plan_refusal_projects_only_its_indexed_image() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = db();
+    let [call1, first] = image_pair("c1");
+    let [call2, second] = image_pair("c2");
+    let items = vec![call1, call2, first, second];
+    store.items_add("s1", &items).unwrap();
+    let bad = refusal(r#"{"error":{"code":"subscription_sharing_unsupported_capability","param":"input[4].output[0].image_url"}}"#);
+    let (url, got) = server_on(vec![Some(bad), Some(answer("ok"))], true);
+    let r = turn_on(items, false, &url, dir.path(), &store, "auto", &AtomicBool::new(false), &Live::default(), |_| {});
+    assert_eq!(end(&r.events), (false, ""));
+    let got = got.lock().unwrap();
+    let (first, retry) = (raw_input(&got[0]), raw_input(&got[1]));
+    assert_eq!(first[..4], retry[..4], "the other image is sent unchanged");
+    assert_eq!(output(&got[1], "c2"), "view_image refused: OpenAI rejected this image. Read a different image.");
+}
+
+#[test]
+fn an_unconfirmed_plan_capability_refusal_does_not_mark_images() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = db();
+    let items = Vec::from(image_pair("c1"));
+    store.items_add("s1", &items).unwrap();
+    let bad = refusal(r#"{"error":{"code":"subscription_sharing_unsupported_capability"}}"#);
+    let (url, got) = server_on(vec![Some(bad.clone()), Some(bad), Some(answer("ok"))], true);
+    let stop = AtomicBool::new(false);
+    let live = Live::default();
+    let r = turn_on(items, false, &url, dir.path(), &store, "auto", &stop, &live, |_| {});
+    assert!(store.rejected_images("s1").unwrap().is_none());
+    assert_eq!(end(&r.events), (true, "HTTP 400: the ChatGPT plan does not support a part of the request: collab does not send this request again"));
+    let r = turn_on(r.items, false, &url, dir.path(), &store, "auto", &stop, &live, |_| {});
+    assert_eq!(end(&r.events), (false, ""));
+    let got = got.lock().unwrap();
+    let (first, retry, later) = (raw_input(&got[0]), raw_input(&got[1]), raw_input(&got[2]));
+    assert!(first[2].contains("input_image") && !retry[2].contains("input_image"));
+    assert_eq!(first[2], later[2]);
+}

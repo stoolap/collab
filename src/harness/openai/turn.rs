@@ -51,6 +51,7 @@ pub use crate::harness::now_ms;
 #[cfg(all(test, unix))]
 pub(super) use compact::WINDOW;
 pub use compact::compact_at;
+use images::ImageRetry;
 pub(super) use images::RejectedImages;
 use request::{ApiRetry, keep_on, send_on};
 pub use request::{Tried, keep};
@@ -541,7 +542,7 @@ impl Member<'_> {
         let mut last = String::new();
         let mut resent = false;
         let mut transitioned = false;
-        let mut image_retry = false;
+        let mut image_retry = ImageRetry::default();
         loop {
             last.clear();
             // in plan mode, the bytes of `said` read line by line for the
@@ -552,7 +553,7 @@ impl Member<'_> {
             let planning = self.mode(set.mode) == "plan";
             let req = Request {
                 model: set.model,
-                input: Input { instructions: self.instructions, items, rejected_images: self.rejected_images },
+                input: Input { instructions: self.instructions, items, rejected_images: image_retry.projected(self.rejected_images) },
                 tools: self.specs,
                 tool_choice: "auto",
                 parallel_tool_calls: false,
@@ -652,6 +653,20 @@ impl Member<'_> {
                 emit(AgentEvent::Limits(limits));
             }
             drop(body);
+            match image_retry.observe(self, &got, &items[..before]) {
+                Ok(true) => {
+                    pending.clear();
+                    said.clear();
+                    thought.clear();
+                    continue;
+                }
+                Ok(false) => {}
+                Err(e) => {
+                    items.truncate(before);
+                    pending.clear();
+                    got = Err(Error::Failed(format!("collab cannot keep the rejected image: {e}")));
+                }
+            }
             if matches!(got, Err(Error::EncryptedReasoning))
                 && !transitioned
                 && items.len() == kept
@@ -686,17 +701,6 @@ impl Member<'_> {
                 let why = format!("HTTP 400: {why}");
                 let said = self.mcp_drop();
                 return self.end(format!("The model's service refused MCP tool {tool}: {why}. {said}"), &items[kept..], emit);
-            }
-            match self.reject_images(&got, &items[..before]) {
-                Ok(true) if !image_retry => {
-                    image_retry = true;
-                    pending.clear();
-                    said.clear();
-                    thought.clear();
-                    continue;
-                }
-                Ok(_) => {}
-                Err(e) => got = Err(Error::Failed(format!("collab cannot keep the rejected image: {e}"))),
             }
             // full before COMPACT_AT showed it (after a resume, context is
             // 0): compacted, the request goes once more
@@ -745,7 +749,7 @@ impl Member<'_> {
                 }
             };
             let called = !pending.is_empty();
-            image_retry = false;
+            image_retry = ImageRetry::default();
             // every call the model made gets its output, run or not, or
             // the next request is refused for a call with none
             for p in pending.drain(..) {
