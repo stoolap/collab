@@ -123,6 +123,49 @@ fn a_link_at_the_group_or_member_level_is_never_used_nor_deleted_through() {
 }
 
 #[test]
+fn builds_go_under_the_base_the_person_set_and_stay_in_the_data_without_a_usable_one() {
+    let data = tempfile::tempdir().unwrap();
+    let data = data.path();
+    let fallback = data.join("check-target");
+    // no setting, or an empty one: today's place
+    assert!(build_root(data).is_none());
+    assert_eq!(check_build(data), fallback);
+    fs::write(data.join(BUILD_FILE), "\n").unwrap();
+    assert!(build_root(data).is_none());
+    // a relative path, or a base that is not there: the reason, and the data
+    fs::write(data.join(BUILD_FILE), "tmp\n").unwrap();
+    assert!(build_root(data).unwrap().unwrap_err().contains("not an absolute path"));
+    assert_eq!(check_build(data), fallback);
+    let base = tempfile::tempdir().unwrap();
+    let gone = base.path().join("gone");
+    fs::write(data.join(BUILD_FILE), gone.to_str().unwrap()).unwrap();
+    assert!(build_root(data).unwrap().unwrap_err().contains("not a directory"));
+    assert_eq!(check_build(data), fallback);
+    // a usable base: the group's directory there, as the scratch's
+    fs::write(data.join(BUILD_FILE), format!("{}\n", base.path().display())).unwrap();
+    let root = build_root(data).unwrap().unwrap();
+    assert_eq!(root, root_in(base.path(), data).unwrap());
+    assert_eq!(check_build(data), root.join("check-target"));
+    assert!(!fallback.exists());
+    // the group's directory emptied away (a reboot clears a memory disk): made again
+    fs::remove_dir_all(root.parent().unwrap()).unwrap();
+    assert_eq!(check_build(data), root.join("check-target"));
+    assert!(root.is_dir());
+    // the base deleted later (a reboot empties /tmp's directory): the data again
+    drop(base);
+    assert_eq!(check_build(data), fallback);
+}
+
+#[cfg(unix)]
+#[test]
+fn free_bytes_reads_the_filesystem_of_the_nearest_directory_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let here = free_bytes(dir.path()).unwrap();
+    assert!(here > 0);
+    assert!(free_bytes(&dir.path().join("not/made/yet")).is_some());
+}
+
+#[test]
 fn bytes_read_as_people_write_them() {
     assert_eq!([bytes(0), bytes(999), bytes(1500), bytes(3_200_000_000), bytes(42_000_000)], ["0 B", "999 B", "1.5 KB", "3.2 GB", "42 MB"]);
 }

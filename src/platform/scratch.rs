@@ -119,6 +119,74 @@ fn make_in(top: &Path, parts: &[&str]) -> io::Result<PathBuf> {
     Ok(dir)
 }
 
+/// The person's file in the data that names where builds go: one
+/// absolute path, e.g. /tmp, where a memory disk spares the drive.
+pub const BUILD_FILE: &str = "build-dir";
+
+/// The group's directory for builds under the base the person set in
+/// `build-dir`, named and checked as the scratch is (`/tmp` gives the
+/// scratch root). None with no setting; an error says why the setting
+/// cannot be used, and builds then stay in the data.
+pub fn build_root(data: &Path) -> Option<Result<PathBuf, String>> {
+    let text = fs::read_to_string(data.join(BUILD_FILE)).ok()?;
+    let base = Path::new(text.trim());
+    if base.as_os_str().is_empty() {
+        return None;
+    }
+    if !base.is_absolute() {
+        return Some(Err(format!("{BUILD_FILE} names {}, not an absolute path", base.display())));
+    }
+    if !base.is_dir() {
+        return Some(Err(format!("{BUILD_FILE} names {}, which is not a directory", base.display())));
+    }
+    Some(root_in(base, data))
+}
+
+/// Where a build named `name` (a member's, "check-target", "main-target")
+/// goes: under the build root when it is set and usable, else `fallback`,
+/// with the reason logged.
+fn build_dir(data: &Path, name: &[&str], fallback: PathBuf) -> PathBuf {
+    match build_root(data) {
+        None => fallback,
+        Some(Ok(root)) => name.iter().fold(root, |dir, part| dir.join(part)),
+        Some(Err(why)) => {
+            crate::log!("collab: {why}; builds stay in {}", fallback.display());
+            fallback
+        }
+    }
+}
+
+/// The check's build directory.
+pub fn check_build(data: &Path) -> PathBuf {
+    build_dir(data, &["check-target"], data.join("check-target"))
+}
+
+/// The bytes free to this user on the filesystem that holds `path`, or
+/// the nearest directory above it that is there; None where it cannot
+/// be read.
+#[cfg(unix)]
+pub fn free_bytes(path: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let at = path.ancestors().find(|p| p.exists())?;
+    let name = std::ffi::CString::new(at.as_os_str().as_bytes()).ok()?;
+    let mut st = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: name is a NUL-terminated path and st is written by statvfs
+    // before it is read, only on success.
+    if unsafe { libc::statvfs(name.as_ptr(), st.as_mut_ptr()) } != 0 {
+        return None;
+    }
+    // SAFETY: statvfs returned 0, so it filled st.
+    let st = unsafe { st.assume_init() };
+    // the field types differ by system (u32 blocks on macOS)
+    #[allow(clippy::unnecessary_cast)]
+    Some(st.f_bavail as u64 * st.f_frsize as u64)
+}
+
+#[cfg(not(unix))]
+pub fn free_bytes(_: &Path) -> Option<u64> {
+    None
+}
+
 /// Member `name`'s own directory, made if it is not there.
 pub fn member_dir(root: &Path, name: &str) -> io::Result<PathBuf> {
     make_in(root, &[name])

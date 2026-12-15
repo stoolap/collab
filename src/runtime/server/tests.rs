@@ -1814,6 +1814,17 @@ fn check_timeout_is_a_positive_number_of_seconds() {
 }
 
 #[test]
+fn a_failed_check_says_when_its_build_directory_is_nearly_full() {
+    let target = Path::new("/tmp/collab-1/g-1/check-target");
+    assert_eq!(space_note(target, None), "");
+    assert_eq!(space_note(target, Some(2 << 30)), "");
+    assert_eq!(
+        space_note(target, Some(300 << 20)),
+        "\nThe build directory /tmp/collab-1/g-1/check-target has 300 MB free. Free space there or change build-dir."
+    );
+}
+
+#[test]
 fn task_accept_does_not_save_or_wake_when_its_notice_fails() {
     let db = Database::open_in_memory().unwrap();
     store::init_schema(&db).unwrap();
@@ -2045,6 +2056,22 @@ mod check_queue {
         let (text, err) = call(&mut ann, "review", serde_json::json!({"id":1,"approve":true,"note":"ok"}));
         assert!(!err, "{text}");
         assert_eq!(f.hub.approved_at("bob").as_deref(), Some(&*done));
+    }
+
+    #[test]
+    fn a_check_builds_under_the_build_dir_the_person_set() {
+        let f = Fixture::new();
+        let base = tempfile::tempdir().unwrap();
+        std::fs::write(f.paths.data.join("build-dir"), base.path().to_str().unwrap()).unwrap();
+        f.prepare(1, "bob");
+        let head = f.commit();
+        f.queue(1, "bob", &head, r#"mkdir -p "$CARGO_TARGET_DIR" && touch "$CARGO_TARGET_DIR/ran""#);
+        let post = f.result();
+        assert_eq!(post.about.step.as_deref(), Some("check.pass"), "{}", post.body);
+        let root = crate::platform::scratch::build_root(&f.paths.data).unwrap().unwrap();
+        assert!(root.starts_with(base.path()));
+        assert!(root.join("check-target/ran").is_file());
+        assert!(!f.paths.data.join("check-target").exists());
     }
 
     #[test]

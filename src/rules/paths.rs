@@ -48,7 +48,7 @@ fn not_yours(at: &Path) -> String {
 /// The files in collab's data that are the person's to change: a Claude
 /// Code member's Edit or Write of one is asked of the person, not refused.
 /// `env/` is not one of them: a key in it would show on the card.
-const PERSON_FILES: [&str; 6] = ["check", "check-timeout", "rules", "roles", "allowed", "DESIGN.md"];
+const PERSON_FILES: [&str; 7] = ["check", "check-timeout", "build-dir", "rules", "roles", "allowed", "DESIGN.md"];
 
 /// Whether a path's part names one of `PERSON_FILES` or a trust record:
 /// what a write to a path that collab cannot resolve may reach.

@@ -574,6 +574,19 @@ pub(super) fn check_limit(data: &Path) -> Duration {
     CHECK_LIMIT
 }
 
+/// Free space under which a failed check says its build may have run
+/// out of room.
+const LOW_SPACE: u64 = 1 << 30;
+
+/// The line a failed check adds when its build directory has little
+/// room left: a memory disk fills sooner than a drive.
+pub(super) fn space_note(target: &Path, free: Option<u64>) -> String {
+    match free {
+        Some(n) if n < LOW_SPACE => format!("\nThe build directory {} has {} MB free. Free space there or change build-dir.", target.display(), n >> 20),
+        _ => String::new(),
+    }
+}
+
 enum Outcome {
     Pass,
     Failed(String),
@@ -594,7 +607,7 @@ fn check_work(hub: &Hub, root: &Path, data: &Path, id: i64, commit: &str, checks
         run_limited(Command::new("git").arg("-C").arg(root).args(args).env("GIT_TERMINAL_PROMPT", "0"), WORKTREE_LIMIT, stop)
     };
     let limit = check_limit(data);
-    let target = data.join("check-target");
+    let target = crate::platform::scratch::check_build(data);
     let prepare = || {
         if dir.exists() {
             match git(&remove, stop).map_err(|e| format!("git worktree remove: {e}"))?.0 {
@@ -619,7 +632,7 @@ fn check_work(hub: &Hub, root: &Path, data: &Path, id: i64, commit: &str, checks
                 stop,
             )
             .map_err(|e| format!("could not run `{cmd}`: {e}"))?;
-            let details = |why| format!("{why}\n```\n{tail}\n```");
+            let details = |why| format!("{why}{}\n```\n{tail}\n```", space_note(&target, crate::platform::scratch::free_bytes(&target)));
             return Ok(match end {
                 End::Exit(s) if s.success() => continue,
                 End::Exit(s) => {
