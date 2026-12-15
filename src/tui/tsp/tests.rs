@@ -3478,6 +3478,163 @@ fn a_message_for_the_person_stands_out() {
     assert!(app.panel.is_none());
 }
 
+fn question_for_me(app: &mut App, id: i64, body: &str) -> usize {
+    app.posted(crate::runtime::hub::Posted {
+        id,
+        author: "bob".into(),
+        kind: "question".into(),
+        body: format!("@robin {body}"),
+        mentions: vec!["robin".into()],
+        about: Default::default(),
+    });
+    app.entries.len() - 1
+}
+
+/// The toast of a message has Open (#22802): its click opens My messages
+/// on that message's conversation, found by its serial, so a newer
+/// message or a cut of the stream after the frame opens no other one.
+#[test]
+fn a_messages_toast_opens_its_own_conversation() {
+    use serde_json::json;
+    use tern_sdk::reconcile::Doc;
+
+    for case in ["newer", "cut", "replaced"] {
+        let mut app = app();
+        app.input.set("half a draft".into());
+        let first = question_for_me(&mut app, 1, "which way?");
+        let serial = app.entries[first].serial;
+        let view = app.view();
+        let doc = Doc::from_view(view.clone()).unwrap();
+        let toast = doc.regions()[1].as_ref().unwrap().children().iter().find(|n| n.kind() == "toast").unwrap();
+        assert_eq!(toast.id(), format!("dock.toast{serial}"));
+        assert_eq!((&toast.props()["action"], &toast.props()["label"]), (&json!("open"), &json!("Open")));
+        let click = format!("\x1b_tsp;e;{}\x1b\\", json!({"ev":"action","sf":"s1","id":toast.id(),"act":"open"})).into_bytes();
+        let mut session = Session::with_terminal(Fake(Default::default(), vec![click]), Options::new().app("collab").record(None)).unwrap().unwrap();
+        let sf = session.open(SurfaceOptions::inline()).unwrap();
+        session.render(sf, view).unwrap();
+        // after the frame: a newer message, the stream cut past the first,
+        // or a newer message's toast drawn in its place
+        let newer = question_for_me(&mut app, 2, "and now?");
+        match case {
+            "cut" => app.drop_oldest(first + 1),
+            "replaced" => {
+                session.render(sf, app.view()).unwrap();
+                let Some(Input::Event(event)) = session.next(Some(Duration::from_millis(20))).unwrap() else { panic!("a route for a gone toast") };
+                let mut visible = true;
+                app.terminal_event(event, session.surface_id(sf), &mut visible);
+                assert!(app.surface.discarded_entry_actions.contains(&("open", serial)));
+                assert!(app.panel.is_none() && app.reading.is_none());
+                continue;
+            }
+            _ => {}
+        }
+        let Some(Input::Msg(msg, _)) = session.next(Some(Duration::from_millis(20))).unwrap() else { panic!("no route for Open") };
+        app.on_msg(msg);
+        if case == "cut" {
+            assert!(app.panel.is_none() && app.reading.is_none());
+            assert_eq!(app.input.text(), "half a draft");
+            continue;
+        }
+        assert!(app.panel == Some((Panel::Inbox, 0)) && app.reading == Some(first));
+        // it is read; the newer one is not; the draft waits aside
+        assert_eq!(app.unread, [newer]);
+        assert!(app.input.is_empty());
+        app.on_msg(Msg::Read(None));
+        assert_eq!(app.input.text(), "half a draft");
+    }
+}
+
+/// Open is drawn only where it can open: not over a reply or a review
+/// note half written, which it would send elsewhere or lose (#22821).
+#[test]
+fn open_is_not_offered_over_a_reply_or_a_note_half_written() {
+    let mut app = app();
+    let first = question_for_me(&mut app, 1, "which way?");
+    app.on_msg(Msg::Inbox);
+    app.read(Some(first));
+    app.input.set("half a reply".into());
+    let second = question_for_me(&mut app, 2, "and now?");
+    let toast = |app: &App| app.view().regions()[1].unwrap().child_nodes().iter().find(|n| n.kind() == "toast").map(|n| n.props().clone()).unwrap();
+    assert!(toast(&app).get("action").is_none());
+    app.on_msg(Msg::Entry(app.entries[second].serial, EntryAction::Open));
+    assert_eq!((app.reading, app.input.text()), (Some(first), "half a reply"));
+    assert_eq!(app.unread, [second]);
+    // an empty reply: Open goes to the other conversation, the draft kept aside
+    app.input.set(String::new());
+    assert_eq!(toast(&app)["action"], "open");
+    app.on_msg(Msg::Entry(app.entries[second].serial, EntryAction::Open));
+    assert_eq!(app.reading, Some(second));
+    assert!(app.unread.is_empty());
+    // a note half written in the Plan or Diff panel
+    let mut app = self::app();
+    app.input.set("the draft".into());
+    let third = question_for_me(&mut app, 3, "a third?");
+    app.noting = Some((7, app.input.take()));
+    app.panel = Some((Panel::Diff, 0));
+    app.input.set("half a note".into());
+    assert!(toast(&app).get("action").is_none());
+    app.on_msg(Msg::Entry(app.entries[third].serial, EntryAction::Open));
+    assert!(app.panel == Some((Panel::Diff, 0)) && app.input.text() == "half a note");
+    // an empty note: Open takes it down, the draft it held set aside
+    app.input.set(String::new());
+    app.on_msg(Msg::Entry(app.entries[third].serial, EntryAction::Open));
+    assert!(app.panel == Some((Panel::Inbox, 0)) && app.reading == Some(third) && app.noting.is_none());
+    app.on_msg(Msg::Read(None));
+    assert_eq!(app.input.text(), "the draft");
+}
+
+fn tern_shows(app: &mut App, shown: bool, visible: &mut bool) {
+    let event = serde_json::json!({"ev":"visible","sf":"s1","visible":shown});
+    app.terminal_event(tern_sdk::Event::decode(event.as_object().unwrap().clone()), "s1", visible);
+}
+
+/// A message that came while Tern hid the pane opens in the first frame
+/// after Tern shows it again, the newest of them; the others stay unread
+/// (#22802). Not one that came while shown, not twice, and not over a
+/// draft, a panel or an ask.
+#[test]
+fn a_message_while_hidden_opens_when_the_pane_shows_again() {
+    let mut app = app();
+    let mut visible = true;
+    let before = question_for_me(&mut app, 1, "while shown");
+    tern_shows(&mut app, false, &mut visible);
+    tern_shows(&mut app, true, &mut visible);
+    app.open_returned();
+    assert!(app.panel.is_none() && app.reading.is_none());
+    tern_shows(&mut app, false, &mut visible);
+    let older = question_for_me(&mut app, 2, "while hidden");
+    let newest = question_for_me(&mut app, 3, "the newest");
+    tern_shows(&mut app, true, &mut visible);
+    // read only in the frame that draws it
+    assert!(app.reading.is_none() && app.unread.contains(&newest));
+    app.open_returned();
+    assert!(app.panel == Some((Panel::Inbox, 0)) && app.reading == Some(newest));
+    assert_eq!(app.unread, [before, older]);
+    // back to the list and closed: hidden and shown again, nothing new opens
+    app.on_msg(Msg::Read(None));
+    app.on_msg(Msg::Inbox);
+    tern_shows(&mut app, false, &mut visible);
+    tern_shows(&mut app, true, &mut visible);
+    app.open_returned();
+    assert!(app.panel.is_none() && app.reading.is_none());
+
+    for left in ["draft", "panel", "ask"] {
+        let mut app = self::app();
+        let mut visible = true;
+        tern_shows(&mut app, false, &mut visible);
+        let message = question_for_me(&mut app, 4, "while hidden");
+        match left {
+            "draft" => app.input.set("half a draft".into()),
+            "panel" => app.panel = Some((Panel::Keys, 0)),
+            _ => drop(decision_ask(&mut app, "ask")),
+        }
+        tern_shows(&mut app, true, &mut visible);
+        app.open_returned();
+        assert!(app.reading.is_none() && app.unread.contains(&message), "{left}");
+        assert!(app.panel.map(|(p, _)| p) != Some(Panel::Inbox), "{left}");
+    }
+}
+
 /// Shared input for the three Tern style scenes and their frame measurements.
 #[test]
 #[ignore = "run in a Tern pane, or measure on a quiet core"]
@@ -8341,6 +8498,8 @@ fn the_stream_is_drawn_as_messages_and_tool_cards() {
         (&p["text"], &p["sub"], &p["tone"]),
         (&serde_json::json!("@bob sent back task 1 by @carol"), &serde_json::json!("Docs: the flow (robin #1)"), &serde_json::json!("error"))
     );
+    // news of a task has no Open: only a message does
+    assert!(p.get("action").is_none() && p.get("label").is_none(), "{p:?}");
     // every message can be copied; the latest reply keeps the button up
     let messages: Vec<&Node<Msg>> = view.regions()[0].unwrap().child_nodes().iter().filter(|n| n.kind() == "message").collect();
     assert!(messages.iter().all(|m| m.props()["actions"][0]["act"] == "copy"));

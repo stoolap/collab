@@ -90,6 +90,10 @@ pub(super) struct State {
     recall: Option<(usize, String)>,
     /// The composer's draft while a post is open for a reply.
     draft: Option<String>,
+    /// While Tern hides the pane, the serial the next entry gets: a
+    /// message from then on opens when Tern shows the pane again. None
+    /// once the person's own input showed it.
+    hidden_from: Option<u64>,
     /// The person expanded My messages during this session.
     inbox_wide: bool,
     /// The last copy and its sequence number, for the toast.
@@ -226,6 +230,8 @@ const TAPE_TASKS: usize = 12;
 pub(super) enum EntryAction {
     Goto,
     Read,
+    /// The toast's Open: My messages opens on the message.
+    Open,
     Retry,
     Unfold(bool),
 }
@@ -417,6 +423,7 @@ pub(super) fn button(m: &Msg) -> Option<String> {
         Msg::PlanDelegation(..) => "/plan-delegate",
         Msg::Entry(_, EntryAction::Goto) => "GotoEntry",
         Msg::Entry(_, EntryAction::Read) => "Read",
+        Msg::Entry(_, EntryAction::Open) => "OpenMessage",
         Msg::Entry(_, EntryAction::Retry) => "Retry",
         Msg::Entry(_, EntryAction::Unfold(_)) => "Unfold",
         _ => "",

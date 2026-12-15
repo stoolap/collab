@@ -203,6 +203,47 @@ fn hidden_tern_session_skips_rendering_and_catches_up_when_shown() {
     assert!(!output[8].contains(&focus) && !output[8].contains(r#"["reveal","main."#));
 }
 
+/// A message that came while Tern hid the pane opens in My messages in
+/// the frame after Tern's `visible:true` (#22802); not when the person's
+/// own press showed the pane: they are at it already.
+#[test]
+fn a_message_while_hidden_opens_in_the_frame_after_tern_shows_the_pane() {
+    use serde_json::json;
+    let question = || {
+        Ev::Post(crate::runtime::hub::Posted {
+            id: 1,
+            author: "bob".into(),
+            kind: "question".into(),
+            body: "@robin which way?".into(),
+            mentions: vec!["robin".into()],
+            about: Default::default(),
+        })
+    };
+    for by_input in [false, true] {
+        let mut app = conversation();
+        let shown = if by_input { json!({"ev":"action","sf":"s1","id":"nothing","act":"click"}) } else { json!({"ev":"visible","sf":"s1","visible":true}) };
+        let events = vec![
+            json!({"ev":"visible","sf":"s1","visible":false}),
+            json!({"ev":"focus","sf":"s1","id":EDITOR}),
+            shown,
+            json!({"ev":"visible","sf":"s1","visible":true}),
+        ];
+        let output = run_with_member_event(&mut app, true, events, Some((1, question())));
+        let message = app.entries.iter().rposition(|e| e.kind == (Kind::Post { to_me: true })).unwrap();
+        let opened = output.iter().position(|writes| writes.contains("\x1b_tsp;f;") && writes.contains("layer.inbox"));
+        if by_input {
+            assert!(opened.is_none() && app.reading.is_none(), "{by_input}");
+            assert_eq!(app.unread, [message]);
+        } else {
+            // drawn in the frame after `visible:true`, the 4th read
+            assert_eq!(opened, Some(4), "{output:?}");
+            assert!(output[4].contains("which way?"));
+            assert_eq!(app.reading, Some(message));
+            assert!(app.unread.is_empty());
+        }
+    }
+}
+
 /// Semih's freeze at 18:00:39 (#22748): Tern had said the surface was
 /// hidden and sent no `visible:true`, then a click came. Only a shown
 /// window takes a key or a click, so it is drawn, with what came while

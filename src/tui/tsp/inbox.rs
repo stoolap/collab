@@ -37,8 +37,9 @@ impl App {
     /// The toast: the newest message for the person, who wrote and its
     /// first line; else the latest notice that moved the work (merged,
     /// approved, sent back), who did what and the task's title. Its entry,
-    /// head, line under it and tone ("info", "success" or "error").
-    pub(super) fn toast(&self) -> Option<(usize, String, String, &'static str)> {
+    /// head, line under it, tone ("info", "success" or "error") and whether
+    /// it is a message, which Open opens.
+    pub(super) fn toast(&self) -> Option<(usize, String, String, &'static str, bool)> {
         let news = self
             .tern_drawn(false)
             .find(|&i| self.entries[i].kind == Kind::Notice && matches!(loud(&self.entries[i]), Some(ui::Token::Success | ui::Token::Warning)));
@@ -46,7 +47,7 @@ impl App {
         if let Some(i) = self.unread.iter().copied().max().filter(|&m| news.is_none_or(|n| m > n)) {
             let e = &self.entries[i];
             let body = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).map_or(e.text.as_str(), |(_, b)| b);
-            return Some((i, format!("@{} wrote to you", e.who), body.lines().next().unwrap_or_default().to_owned(), "info"));
+            return Some((i, format!("@{} wrote to you", e.who), body.lines().next().unwrap_or_default().to_owned(), "info", true));
         }
         let i = news?;
         let e = &self.entries[i];
@@ -54,7 +55,7 @@ impl App {
         let (head, title, _) = notice_parts(&e.text);
         // tern's toast has no warning tone: error is the one with the warn icon
         let tone = if loud(e) == Some(ui::Token::Success) { "success" } else { "error" };
-        Some((i, head.to_owned(), title.to_owned(), tone))
+        Some((i, head.to_owned(), title.to_owned(), tone, false))
     }
 
     /// My messages' rows, newest first: a row a conversation, its newest
@@ -143,6 +144,36 @@ impl App {
             *scroll = row;
         }
         self.reading = i;
+    }
+
+    /// Whether the toast's Open can take the composer now: not from a
+    /// reply or a review note half written, which would go to another
+    /// conversation or be lost (#22821). Without it the toast has no Open.
+    pub(super) fn can_open(&self) -> bool {
+        self.input.is_empty() || (self.reading.is_none() && self.noting.is_none())
+    }
+
+    /// The toast's Open, or the pane shown again: My messages opens on
+    /// entry `i`'s conversation, read as a row's click reads it.
+    pub(super) fn open_message(&mut self, i: usize) {
+        // an empty note goes first, so the draft it held is the one set aside
+        self.drop_note();
+        self.panel = Some((Panel::Inbox, 0));
+        self.read(Some(i));
+    }
+
+    /// The first frame after Tern showed the pane again: the newest message
+    /// for the person that came while it was hidden opens, the others stay
+    /// unread. Not over what the person left open: a draft, a panel, an ask
+    /// or the close screen.
+    pub(super) fn open_returned(&mut self) {
+        let Some(from) = self.surface.hidden_from.take() else { return };
+        if !self.input.is_empty() || self.panel.is_some() || !self.asks.is_empty() || self.close_screen.confirming {
+            return;
+        }
+        if let Some(i) = self.unread.iter().copied().filter(|&i| self.entries[i].serial >= from).max() {
+            self.open_message(i);
+        }
     }
 
     /// The post read whole is left: the draft it set aside is back, an

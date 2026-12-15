@@ -123,14 +123,16 @@ impl App {
         let index = self.entry_index(serial);
         let target = index.filter(|&i| {
             let e = &self.entries[i];
+            // what My messages lists
+            let listed = || {
+                e.kind == (Kind::Post { to_me: true })
+                    || (e.kind == Kind::Notice && e.topic == "done" && e.about.whom.as_deref() == Some(self.opts.human.as_str()))
+                    || e.agent.is_some_and(|a| self.surface.unseen_failures.get(&a).is_some_and(|&(j, _)| j == i))
+            };
             match action {
                 EntryAction::Goto => true,
-                EntryAction::Read => {
-                    matches!(self.panel, Some((Panel::Inbox, _)))
-                        && (e.kind == (Kind::Post { to_me: true })
-                            || (e.kind == Kind::Notice && e.topic == "done" && e.about.whom.as_deref() == Some(self.opts.human.as_str()))
-                            || e.agent.is_some_and(|a| self.surface.unseen_failures.get(&a).is_some_and(|&(j, _)| j == i)))
-                }
+                EntryAction::Read => matches!(self.panel, Some((Panel::Inbox, _))) && listed(),
+                EntryAction::Open => self.can_open() && listed(),
                 EntryAction::Retry => e.can_retry(),
                 EntryAction::Unfold(_) => matches!(e.kind, Kind::Tool(_)),
             }
@@ -139,6 +141,7 @@ impl App {
             let label = match action {
                 EntryAction::Goto => "goto",
                 EntryAction::Read => "read",
+                EntryAction::Open => "open",
                 EntryAction::Retry => "retry",
                 EntryAction::Unfold(_) => "unfold",
             };
@@ -161,6 +164,8 @@ impl App {
                 Some(serial) => ("goto", Some(serial)),
                 None => ("retry", a.id.strip_prefix("main.").or_else(|| a.id.strip_prefix("layer.inbox.")).and_then(|id| id.strip_suffix(".retry"))),
             },
+            // a toast's Open clicked after a newer toast took its place
+            Event::Action(a) if a.act == "open" => ("open", a.id.strip_prefix("dock.toast")),
             Event::Toggle(t) => {
                 let Some(id) = t.id.strip_prefix("main.") else { return };
                 let serial = match id.split_once('.') {
@@ -268,6 +273,10 @@ impl App {
                         }
                         EntryAction::Read => {
                             self.read(Some(i));
+                            focus_editor = true;
+                        }
+                        EntryAction::Open => {
+                            self.open_message(i);
                             focus_editor = true;
                         }
                         EntryAction::Retry => self.retry(i),
@@ -729,6 +738,9 @@ impl App {
             skip &= !expired;
             if visible && !skip {
                 drawn_at = Instant::now();
+                // shown again by Tern: what came meanwhile opens in this
+                // frame, read only once it is drawn
+                self.open_returned();
                 // a done's png goes to tern once, as the blob its card shows;
                 // looked for only when entries came
                 // the oldest half dropped (push): the last SHOWN again
@@ -818,6 +830,10 @@ impl App {
             if let Ok(Some(input)) = &input
                 && super::frames::shown_by(input)
             {
+                // the person is at the pane already: nothing opens for them
+                if !visible {
+                    self.surface.hidden_from = None;
+                }
                 super::frames::show(&mut visible, true, "input");
             }
             match input {
@@ -930,6 +946,7 @@ impl App {
     }
 
     pub(super) fn terminal_event(&mut self, event: Event, surface: &str, visible: &mut bool) {
+        let was = *visible;
         match event {
             Event::Visible(v) if v.sf.as_deref().is_none_or(|sf| sf == surface) => super::frames::show(visible, v.visible, "visible"),
             Event::Resize(r) if r.sf.as_deref().is_none_or(|sf| sf == surface) => {
@@ -954,6 +971,11 @@ impl App {
                 self.discarded_entry_event(&event);
             }
             _ => {}
+        }
+        // hidden by Tern: what comes from now on opens when it shows the
+        // pane again; a hide that ends before a frame keeps the first mark
+        if was && !*visible {
+            self.surface.hidden_from.get_or_insert(self.next_entry_serial);
         }
         if !*visible {
             self.show_decisions([None; 3], Instant::now());

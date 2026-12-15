@@ -1,0 +1,54 @@
+# 1825: a message's toast has Open, and its click opens the conversation;
+# a message that came while another tab hid the pane opens when the pane
+# shows again. openmessage.sh posts at real times.
+settle 1
+# real time for ann's first post
+split down
+run "sleep 9" done
+close
+wait 300
+shot openmessage-toast
+# the toast's Open
+click 838 501
+wait 1000
+shot openmessage-open
+key Escape
+wait 300
+key Escape
+wait 300
+# another tab hides the pane while ann's second post comes
+tab new
+run "sleep 12" done
+run "sleep 6" done
+tab 1
+wait 1500
+shot openmessage-return
+key Escape
+wait 300
+key Escape
+wait 300
+# the third post while another tab shows and the window has no focus;
+# back as a notification click brings it: the window, then its pane.
+# Headless, this scene posts no system notification to click.
+tab new
+window-focus off
+run "sleep 12" done
+run "sleep 6" done
+window-focus on
+tab 1
+wait 1500
+shot openmessage-notification
+key Escape
+wait 300
+key Escape
+wait 300
+# the fourth post while the window only lost focus, its tab still shown:
+# Tern sends no `visible`, so nothing opens and the toast has Open
+window-focus off
+split down
+run "sleep 12" done
+run "sleep 6" done
+close
+window-focus on
+wait 1500
+shot openmessage-unfocused

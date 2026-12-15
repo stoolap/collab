@@ -175,8 +175,15 @@ impl App {
             groups.finish(self, &mut main);
         }
         let mut dock: Vec<Node<Msg>> = Vec::new();
-        if let Some((i, head, sub, tone)) = self.toast() {
-            dock.push(ui::node("toast").key(format!("toast{i}")).prop("text", head).prop("sub", sub).prop("tone", tone));
+        if let Some((i, head, sub, tone, message)) = self.toast() {
+            // keyed by the entry's serial: a cut of the stream is no new toast
+            let serial = self.entries[i].serial;
+            let mut toast = ui::node("toast").key(format!("toast{serial}")).prop("text", head).prop("sub", sub).prop("tone", tone);
+            // a message's Open: My messages on its conversation
+            if message && self.can_open() {
+                toast = toast.prop("action", "open").prop("label", "Open").on_action("open", Msg::Entry(serial, EntryAction::Open));
+            }
+            dock.push(toast);
         }
         // what /copy put on the clipboard, its first line
         if let Some((n, text)) = &self.surface.copied {
