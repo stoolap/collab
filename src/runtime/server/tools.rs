@@ -20,6 +20,24 @@ pub(super) fn args<'a, T: Deserialize<'a>>(raw: Option<&'a RawValue>) -> Result<
     serde_json::from_str(raw.map_or("{}", RawValue::get))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Runs in done just before the write that finishes the task: a test's
+    /// subtask added meanwhile.
+    pub(super) static BEFORE_DONE_WRITE: std::cell::RefCell<Option<Box<dyn Fn()>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Why task `id` is not finished yet: its subtasks still on the board.
+fn open_parts(s: &Session, id: i64) -> stoolap::Result<Option<String>> {
+    let mut parts = Vec::new();
+    s.parts(id, &mut parts)?;
+    if parts.is_empty() {
+        return Ok(None);
+    }
+    let ids: Vec<String> = parts.iter().map(i64::to_string).collect();
+    Ok(Some(format!("task {id} is not finished: its subtasks {} are still on the board", ids.join(", "))))
+}
+
 fn trim_criterion(line: &str) -> &str {
     let line = line.trim_start();
     // Shell arguments can end in an escaped space.
@@ -492,15 +510,11 @@ impl Conn {
                     }
                     None => None,
                 };
-                // a task is finished once its subtasks are
-                if !claim {
-                    let mut parts = Vec::new();
-                    self.hub.write(|s| s.parts(a.id, &mut parts)).map_err(db)?;
-                    if !parts.is_empty() {
-                        let ids: Vec<String> = parts.iter().map(i64::to_string).collect();
-                        let _ = write!(b.text, "task {} is not finished: its subtasks {} are still on the board", a.id, ids.join(", "));
-                        return Ok(Some(false));
-                    }
+                // a task is finished once its subtasks are: refused here
+                // before a fetch or a check spends anything on it
+                if !claim && let Some(why) = self.hub.write(|s| open_parts(s, a.id)).map_err(db)? {
+                    b.text.push_str(&why);
+                    return Ok(Some(false));
                 }
                 // a task that made no commit: its reviewer checks its result,
                 // and its approval merges nothing
@@ -690,6 +704,8 @@ impl Conn {
                     };
                     Some(guard)
                 };
+                #[cfg(test)]
+                BEFORE_DONE_WRITE.with(|f| f.borrow().as_ref().map(|f| f()));
                 let refused = self
                     .hub
                     .write(|s| -> stoolap::Result<_> {
@@ -697,7 +713,12 @@ impl Conn {
                             return s.claim(a.id, &self.name, title).map(Ok);
                         }
                         if s.accept(a.id)? != accept {
-                            return Ok(Err("Acceptance criteria changed during `done`. Read the new criteria and call `done` again."));
+                            return Ok(Err("Acceptance criteria changed during `done`. Read the new criteria and call `done` again.".to_owned()));
+                        }
+                        // read again in the write that finishes it, so a
+                        // subtask added since is not left on the board
+                        if let Some(why) = open_parts(s, a.id)? {
+                            return Ok(Err(why));
                         }
                         if keep.is_some() {
                             reviewer.clone_from(&keep);
@@ -706,8 +727,7 @@ impl Conn {
                         }
                         s.done_as(a.id, &self.name, note, reviewer.as_deref(), none, head.as_deref(), title).map(Ok)
                     })
-                    .map_err(db)?
-                    .map_err(str::to_owned)?;
+                    .map_err(db)??;
                 let pending = if !claim && refused.is_none() {
                     match (check_at, check) {
                         (Some(c), Some(cmd)) => Some((PendingCheck::new(self.hub.clone(), a.id, c, self.name.clone()), cmd)),

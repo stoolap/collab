@@ -1642,6 +1642,34 @@ fn a_parent_done_can_use_evidence_from_two_approved_parts() {
     assert!(!paths.data.join("shots").exists());
 }
 
+/// A subtask added while `done` runs, after its first look at the board:
+/// the task is not finished, and the subtask's parent stays claimed.
+#[test]
+fn a_subtask_added_during_done_keeps_its_parent_from_finishing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    assert!(git(root, &["init", "-q", "-b", "main"]).is_some());
+    let paths = Paths::new(root.to_owned(), root.join("sock"));
+    paths.make_data().unwrap();
+    let db = Database::open(&paths.dsn).unwrap();
+    store::init_schema(&db).unwrap();
+    let hub = Arc::new(Hub::new(Session::new(db).unwrap()).unwrap());
+    let mut carol = Local::join(hub.clone(), &paths, "carol").unwrap();
+    let _fable = Local::join(hub.clone(), &paths, "fable").unwrap();
+    hub.write(|s| {
+        s.add_task(1, "parent", "fable", None, None)?;
+        s.claim(1, "carol", &mut String::new()).map(|_| ())
+    })
+    .unwrap();
+    let added = hub.clone();
+    super::tools::BEFORE_DONE_WRITE.with(|f| *f.borrow_mut() = Some(Box::new(move || added.write(|s| s.add_task(2, "part", "fable", Some(1), None)).unwrap())));
+    let done = RawValue::from_string(r#"{"id":1,"note":"n","no_commit":true}"#.into()).unwrap();
+    let (text, err) = carol.call("done", Some(&done), "d", &AtomicBool::new(false));
+    super::tools::BEFORE_DONE_WRITE.with(|f| f.borrow_mut().take());
+    assert!(err && text.contains("task 1 is not finished: its subtasks 2 are still on the board"), "{text}");
+    assert_eq!(hub.read(|s| s.task(1)).unwrap().unwrap().0, "claimed");
+}
+
 #[test]
 fn only_approved_direct_parts_supply_evidence() {
     let db = Database::open_in_memory().unwrap();
