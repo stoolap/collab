@@ -29,6 +29,17 @@ pub struct Progress {
 /// without line ends cannot grow the buffer.
 const LINE_MAX: usize = 4096;
 
+fn run_starts(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix("Starting ") else { return false };
+    let mut words = rest.split_ascii_whitespace();
+    let is_count = |word: Option<&str>| word.is_some_and(|word| word.parse::<u32>().is_ok());
+    is_count(words.next())
+        && matches!(words.next(), Some("test" | "tests"))
+        && words.next() == Some("across")
+        && is_count(words.next())
+        && matches!(words.next(), Some("binary" | "binaries"))
+}
+
 #[derive(Debug, Default)]
 pub struct Nextest {
     /// The bytes after the last line end.
@@ -89,8 +100,9 @@ impl Nextest {
         let line = line.trim_start();
         // a new run starts again; the summary ends one, and the failures
         // it lists again do not count twice
-        if line.starts_with("Starting ") || line.starts_with("Summary [") {
-            self.ended = line.starts_with("Summary [");
+        let ends = line.starts_with("Summary [");
+        if ends || run_starts(line) {
+            self.ended = ends;
             self.now = None;
             return;
         }

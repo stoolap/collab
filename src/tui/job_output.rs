@@ -367,6 +367,8 @@ mod tests {
             ambiguous: false,
         };
         assert!(matches!(scan.read(), Some(Readout::Tail(_))));
+        out.write_all(b"Starting server\nStarting many tests across 1 binary\nPASS [ 0.1s] (3/4) c third\n").unwrap();
+        assert!(matches!(scan.read(), Some(Readout::Tail(_))));
         out.write_all(b"Summary [ 0.1s] 3 tests run\nStarting 4 tests across 1 binary\nPASS [ 0.1s] (1/4) c first\n").unwrap();
         assert!(matches!(scan.read(), Some(Readout::Tests(Progress { done: 1, total: 4, failed: 0 }, _))));
     }
