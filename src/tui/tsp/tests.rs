@@ -1915,6 +1915,35 @@ fn branch_and_inbox_view_cost() {
     println!("COLLAB_BENCH {allocs} {bytes} {took}");
 }
 
+/// What a key in the composer costs with a full stream of 300 replies:
+/// the edit and the Tern view it draws, one typed and one erased per loop.
+#[test]
+#[ignore = "measure on a quiet core"]
+fn composer_key_cost_with_long_stream() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut app = App::offline(&["alice", "bob"]);
+    app.tern = true;
+    let body = "The lexer stops one byte early. **Cause:** `peek` reads past the end.\n\n- one\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n";
+    for k in 0..300 {
+        app.entry(["alice", "bob"][k % 2], Some(k % 2), Kind::Post { to_me: false }, format!("[finding] {k}: {body}"), String::new());
+    }
+    let draft = "Hello, group";
+    app.input.set(draft.into());
+    let end = draft.encode_utf16().count();
+    let n: u64 = std::env::var("COLLAB_BENCH_LOOPS").expect("set loop count").parse().unwrap();
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = Instant::now();
+    for _ in 0..n {
+        app.on_msg(Msg::Edit(end, end, "!".into(), end + 1, end));
+        std::hint::black_box(app.view());
+        app.on_msg(Msg::Edit(end, end + 1, String::new(), end, end + 1));
+        std::hint::black_box(app.view());
+    }
+    let took = start.elapsed().as_nanos();
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes);
+    println!("COLLAB_BENCH {allocs} {bytes} {took}");
+}
+
 /// What the model pickers cost each frame with 20 OpenAI models kept:
 /// tern's /model and Members pickers, the terminal's Members
 /// window and /model sheet. PART picks one, for `perf stat -e

@@ -597,4 +597,69 @@ mod tests {
         assert_eq!(lines("**bold words** wrap here", 10), ["bold words", "wrap here"]);
         assert_eq!(lines("abcdefghijkl", 8), ["abcdefgh", "ijkl"]);
     }
+
+    #[test]
+    fn a_table_too_wide_for_columns_allocates_no_cell_grid() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let mut t = String::from("| a | b |\n|---|---|\n");
+        t.push_str(&"| x ".repeat(2000));
+        t.push_str("|\n");
+        t.push_str(&"| y | z |\n".repeat(2000));
+        let bytes = crate::ALLOC_BYTES.load(Relaxed);
+        let out = render(&t, 100, Style::default());
+        // 2001 rows by 2000 columns of cell runs took 100 MB
+        assert!(crate::ALLOC_BYTES.load(Relaxed) - bytes < 10_000_000);
+        let out: Vec<String> = out.iter().map(plain).collect();
+        assert_eq!(out[0], "a │ b");
+        assert_eq!(out.last().unwrap(), "y │ z");
+        assert_eq!(out.iter().filter(|l| l.as_str() == "y │ z").count(), 2000);
+    }
+
+    #[test]
+    fn emphasis_opens_only_before_a_valid_closer() {
+        // the italic runs in /slashes/
+        let shown = |s: &str| {
+            inline(s, Style::default())
+                .into_iter()
+                .map(|(run, st)| if st.add_modifier.contains(Modifier::ITALIC) { format!("/{run}/") } else { run })
+                .collect::<String>()
+        };
+        let cases = ["*a* b", "*a *b c*", "snake_case_name", "2*3*4", "*a b *", "_x_ y", "**b** *i*", "*a `b*`", "*a* *b ", "çé *ğü* ş", "*ğ *ü"];
+        let got: Vec<String> = cases.iter().map(|s| shown(s)).collect();
+        // the closer in a code span still opens: as before the scan was hoisted
+        assert_eq!(got, ["/a/ b", "/a *b c/", "snake_case_name", "2*3*4", "*a b *", "/x/ y", "b /i/", "/a /b*", "/a/ *b ", "çé /ğü/ ş", "*ğ *ü"]);
+    }
+
+    /// Renders `text` COLLAB_BENCH_LOOPS times and prints the allocations,
+    /// bytes and nanoseconds for `tests/bench-compare.sh`.
+    fn render_cost(text: &str, width: usize) {
+        use std::sync::atomic::Ordering::Relaxed;
+        let n: u64 = std::env::var("COLLAB_BENCH_LOOPS").expect("set loop count").parse().unwrap();
+        let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+        let start = std::time::Instant::now();
+        for _ in 0..n {
+            std::hint::black_box(render(text, width, Style::default()));
+        }
+        let took = start.elapsed().as_nanos();
+        let (allocs, bytes) = (crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes);
+        println!("COLLAB_BENCH {allocs} {bytes} {took}");
+    }
+
+    /// A table whose one row has 2000 cells, then 2000 rows, 100 columns wide.
+    #[test]
+    #[ignore = "measure on a quiet core"]
+    fn wide_table_cost() {
+        let mut t = String::from("| a | b |\n|---|---|\n");
+        t.push_str(&"| x ".repeat(2000));
+        t.push_str("|\n");
+        t.push_str(&"| y | z |\n".repeat(2000));
+        render_cost(&t, 100);
+    }
+
+    /// One line of 2000 `*` openers with no closer.
+    #[test]
+    #[ignore = "measure on a quiet core"]
+    fn unmatched_emphasis_cost() {
+        render_cost(&"*a ".repeat(2000), 100);
+    }
 }
