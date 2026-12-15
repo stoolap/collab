@@ -131,7 +131,9 @@ def shoot(commit, work, rounds):
             for scene in SCENES:
                 path = os.path.join(places[size], scene + ".txt")
                 env = dict(os.environ, COLLAB=collab, OUT=os.path.join(out, size), THEME="both",
-                           SIZE=pixels, REPO=f"tern-check-{os.getpid()}")
+                           # the shots show the repo's path: a name that changes per
+                           # run would differ from the baseline's in every check
+                           SIZE=pixels, REPO="tern-check-repo")
                 for attempt in (1, 2):
                     print(f"round {r + 1} of {rounds}: shooting {size}/{scene}", flush=True)
                     p = run(["sh", os.path.join(scenes, "run.sh"), path], env=env)

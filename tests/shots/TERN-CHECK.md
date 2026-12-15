@@ -138,6 +138,9 @@ Exit status: 0 all match, 1 a shot differs, 2 an error.
   360 s: a `check` is about 400 s, with the same 2.7 GB peak.
 - With the same Tern version, the check measures only how stable the shots
   are; it says so.
+- **One run at a time.** The shots show the scene's repository,
+  `/tmp/tern-check-repo`, so its path is the same in every run. A second run
+  while one is going finds it there and stops.
 
 ## Its test
 
