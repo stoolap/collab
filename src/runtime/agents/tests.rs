@@ -315,6 +315,38 @@ fn a_build_grown_past_the_limit_goes_at_a_restart() {
     assert!(paths.data.join("worktrees/ann/src.rs").exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn a_build_under_build_dir_goes_when_idle_for_a_day_and_old_disk_builds_stay() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = tempfile::tempdir().unwrap();
+    let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+    std::fs::create_dir_all(&paths.data).unwrap();
+    std::fs::write(paths.data.join(crate::platform::scratch::BUILD_FILE), base.path().to_str().unwrap()).unwrap();
+    let root = crate::platform::scratch::build_root(&paths.data).unwrap().unwrap();
+    let build = |at: &Path, age: std::time::Duration| {
+        let deps = at.join("debug").join("deps");
+        std::fs::create_dir_all(&deps).unwrap();
+        std::fs::write(deps.join("lib"), b"x").unwrap();
+        let then = std::time::SystemTime::now() - age;
+        for d in [at.to_owned(), at.join("debug"), deps] {
+            std::fs::File::open(&d).unwrap().set_modified(then).unwrap();
+        }
+    };
+    let day = IDLE_BUILD + std::time::Duration::from_secs(60);
+    let (idle, busy, check) = (root.join("ann/target"), root.join("bob/target"), root.join("check-target"));
+    let disk = paths.data.join("worktrees/cid/target");
+    build(&idle, day);
+    build(&busy, std::time::Duration::from_secs(60));
+    build(&check, day);
+    build(&disk, day);
+    // the member's scratch beside its build stays
+    std::fs::create_dir_all(root.join("ann/1767")).unwrap();
+    clean_builds(&paths, BUILD_LIMIT);
+    assert!(!idle.exists() && !check.exists());
+    assert!(busy.exists() && disk.exists() && root.join("ann/1767").exists());
+}
+
 #[test]
 fn a_side_question_forks_the_members_session_with_no_tools() {
     let tmp = tempfile::tempdir().unwrap();

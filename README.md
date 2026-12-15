@@ -397,7 +397,7 @@ In `auto` or `acceptEdits`, an Antigravity member edits files in its own
 worktree without a card, as a Claude Code member does. In `default` it
 asks on a card. The group's rules still apply.
 The protected files in the data directory are `check`, `check-timeout`,
-`rules`, `roles`, `allowed` and `DESIGN.md`. A Claude Code member needs
+`build-dir`, `rules`, `roles`, `allowed` and `DESIGN.md`. A Claude Code member needs
 one-time approval to edit one of these files with Edit or Write. The
 card shows the change. An Antigravity member needs one-time approval
 with `edit_file` or `write_file`. An OpenAI member cannot edit these
@@ -670,6 +670,8 @@ data directory change the group:
   `cargo fmt --check && cargo nextest run`.
 - `check-timeout`: the total time in seconds for the project's check
   and all `$ command` lines of one `done` (default: 600).
+- `build-dir`: one absolute path, for example `/tmp`, where the Rust
+  builds go instead of the data directory (see below).
 - `env/<name>`: `KEY=VALUE` lines for one member's environment, from its
   next start.
 - `roles`: the members' roles, as `/role` sets them.
@@ -694,6 +696,18 @@ tasks with no commit. It keeps a member's own files outside its task
 directories, the directories of members no longer in the group, and
 unfinished tasks'. Collab never deletes scratch on its own, and it does
 not touch older `/tmp/<member>-…` directories.
+
+Builds write gigabytes each time, so on a machine where `/tmp` is a
+memory disk you can keep them off the drive: put `/tmp` in `build-dir`.
+Collab then gives each member `CARGO_TARGET_DIR` in
+`/tmp/collab-<uid>/<project>-<id>/<member>/target` from its next start,
+and the check builds in `…/check-target` there. A `CARGO_TARGET_DIR` in
+your environment or in `env/<name>` still wins. Each directory takes
+about 2 GB, so make sure the disk holds one for every member and the
+check. A restart removes a build there that has not changed for a day,
+or one over 10 GB. If `build-dir` cannot be used, builds stay in the
+data directory and `collab doctor` says why; it also lists the old
+builds in the data directory, which collab does not delete for you.
 
 ## Development
 

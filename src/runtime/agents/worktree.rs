@@ -177,6 +177,10 @@ pub const BUILD_LIMIT: u64 = 10 << 30;
 /// member's `target`, main's and the check's. Members never clean them,
 /// so each grew to tens of gigabytes; at a restart none of them runs,
 /// and the next build makes it again.
+///
+/// Under the person's build-dir, a memory disk that all members share,
+/// a build untouched for `IDLE_BUILD` goes too: an idle member's would
+/// hold the room the working ones need.
 pub fn clean_builds(paths: &Paths, limit: u64) {
     let mut builds = vec![paths.data.join("main").join("target"), paths.data.join("check-target")];
     if let Ok(dirs) = std::fs::read_dir(paths.data.join("worktrees")) {
@@ -185,12 +189,44 @@ pub fn clean_builds(paths: &Paths, limit: u64) {
     for dir in builds {
         let size = size(&dir);
         if size > limit {
-            match std::fs::remove_dir_all(&dir) {
-                Ok(()) => crate::log!("collab: removed {} ({} GB)", dir.display(), size >> 30),
-                Err(e) => crate::log!("collab: could not remove {}: {e}", dir.display()),
-            }
+            remove_build(&dir, size);
         }
     }
+    let Some(Ok(root)) = crate::platform::scratch::build_root(&paths.data) else { return };
+    let mut builds = vec![root.join("check-target")];
+    if let Ok(dirs) = std::fs::read_dir(&root) {
+        builds.extend(dirs.flatten().map(|d| d.path().join("target")));
+    }
+    let now = std::time::SystemTime::now();
+    for dir in builds.into_iter().filter(|d| d.is_dir()) {
+        let idle = built_at(&dir).is_some_and(|at| now.duration_since(at).is_ok_and(|d| d >= IDLE_BUILD));
+        let size = size(&dir);
+        if idle || size > limit {
+            remove_build(&dir, size);
+        }
+    }
+}
+
+/// How long a build under build-dir may sit unused before a restart
+/// removes it.
+pub const IDLE_BUILD: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
+
+fn remove_build(dir: &Path, size: u64) {
+    match std::fs::remove_dir_all(dir) {
+        Ok(()) => crate::log!("collab: removed {} ({} GB)", dir.display(), size >> 30),
+        Err(e) => crate::log!("collab: could not remove {}: {e}", dir.display()),
+    }
+}
+
+/// When a build last wrote: each build links its binaries anew into a
+/// profile's `deps`, which moves that directory's time.
+fn built_at(target: &Path) -> Option<std::time::SystemTime> {
+    let mut dirs = vec![target.to_owned()];
+    for profile in std::fs::read_dir(target).ok()?.flatten() {
+        dirs.push(profile.path());
+        dirs.push(profile.path().join("deps"));
+    }
+    dirs.iter().filter_map(|d| std::fs::symlink_metadata(d).ok()?.modified().ok()).max()
 }
 
 /// The bytes of the files under `path`, its links not followed.

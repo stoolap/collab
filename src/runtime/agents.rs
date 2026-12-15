@@ -42,7 +42,7 @@ mod worktree;
 #[cfg(test)]
 pub(crate) use launch::STARTS;
 pub use launch::{keep_renamed, kept_renamed};
-pub use worktree::{BUILD_LIMIT, clean_builds, finish_tree, main_tree, main_tree_git, rename_free, rename_tree, workdir};
+pub use worktree::{BUILD_LIMIT, IDLE_BUILD, clean_builds, finish_tree, main_tree, main_tree_git, rename_free, rename_tree, workdir};
 
 /// Permission choices the person saved for the group, one per line.
 pub const ALLOWED: &str = "allowed";

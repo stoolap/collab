@@ -70,6 +70,12 @@ pub fn run(dir: &Path) -> std::io::Result<Result<String, String>> {
     lines.push(version(update::latest(), update::automatic()));
     lines.push(data(&paths.data));
     lines.push(scratch(super::scratch::report(&paths, std::time::Instant::now() + Duration::from_secs(10))));
+    if let Some(setting) = crate::platform::scratch::build_root(&paths.data) {
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        let old =
+            disk_builds(&paths.data).into_iter().filter_map(|d| Some((crate::platform::scratch::size(&d, false, until, || false)?, d))).filter(|(n, _)| *n > 0);
+        lines.extend(builds(setting, &paths.data, old.collect()));
+    }
     let runs = crate::runtime::ipc::connect(&paths.sock).is_ok();
     if paths.data.join("db").exists() {
         lines.push(size(&paths.data));
@@ -511,6 +517,42 @@ fn scratch(report: Result<super::scratch::Report, String>) -> Line {
     }
 }
 
+/// The builds that stay in the data, on its drive, once build-dir moves
+/// them: main's, the check's and each worktree's.
+fn disk_builds(data: &Path) -> Vec<PathBuf> {
+    let mut dirs = vec![data.join("main").join("target"), data.join("check-target")];
+    if let Ok(list) = std::fs::read_dir(data.join("worktrees")) {
+        dirs.extend(list.flatten().map(|d| d.path().join("target")));
+    }
+    dirs.sort();
+    dirs
+}
+
+/// Where builds go with a build-dir file: there, or the reason they stay
+/// in the data; and the old builds (bytes, path) left in the data, which
+/// collab does not delete on its own.
+fn builds(setting: Result<PathBuf, String>, data: &Path, old: Vec<(u64, PathBuf)>) -> Vec<Line> {
+    use crate::platform::scratch::bytes;
+    let root = match setting {
+        Ok(root) => root,
+        Err(why) => {
+            let file = data.join(crate::platform::scratch::BUILD_FILE);
+            return vec![line(
+                Mark::Warn,
+                format!("builds: in {}, as build-dir cannot be used ({why})", data.display()),
+                format!("fix or remove {}", file.display()),
+            )];
+        }
+    };
+    let mut lines = vec![line(Mark::Ok, format!("builds: in {}; a member takes it when it starts", root.display()), "")];
+    if !old.is_empty() {
+        let total = old.iter().map(|(n, _)| n).sum();
+        let list = old.iter().map(|(_, d)| d.display().to_string()).collect::<Vec<_>>().join(" ");
+        lines.push(line(Mark::Ok, format!("old builds in the data: {}", bytes(total)), format!("rm -rf {list}")));
+    }
+    lines
+}
+
 /// Whether a collab runs for the project: its socket answers.
 fn running(sock: &Path, answers: bool) -> Line {
     match answers {
@@ -522,6 +564,22 @@ fn running(sock: &Path, answers: bool) -> Line {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn doctor_says_where_builds_go_and_what_old_ones_hold() {
+        let data = Path::new("/d");
+        let l = builds(Err("build-dir names tmp, not an absolute path".into()), data, Vec::new());
+        assert_eq!(l.len(), 1);
+        assert!(matches!(l[0].mark, Mark::Warn));
+        assert_eq!(l[0].what, "builds: in /d, as build-dir cannot be used (build-dir names tmp, not an absolute path)");
+        assert_eq!(l[0].fix, "fix or remove /d/build-dir");
+        let l = builds(Ok("/tmp/collab-1/g-1".into()), data, Vec::new());
+        assert_eq!(l.len(), 1);
+        assert_eq!(l[0].what, "builds: in /tmp/collab-1/g-1; a member takes it when it starts");
+        let old = vec![(2_000_000_000, "/d/check-target".into()), (1_500_000_000, "/d/worktrees/ann/target".into())];
+        let l = builds(Ok("/tmp/collab-1/g-1".into()), data, old);
+        assert_eq!((l[1].what.as_str(), l[1].fix.as_str()), ("old builds in the data: 3.5 GB", "rm -rf /d/check-target /d/worktrees/ann/target"));
+    }
 
     #[test]
     fn doctor_sums_the_scratch_or_says_why_members_have_none() {
