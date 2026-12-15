@@ -16,6 +16,9 @@ const FRAME: &[u8] = b"\x1b_tsp;f;";
 const EVENT: &[u8] = b"\x1b_tsp;e;";
 /// The end of a message.
 const END: &[u8] = b"\x1b\\";
+/// Frames kept waiting per surface: past this the oldest still dates the
+/// wait, and a later one an ack leaves first is dated by an earlier one.
+const WAITING_MAX: usize = 64;
 /// An event cut by a read longer than this is no ack: not kept.
 const ACK_MAX: usize = 256;
 
@@ -62,7 +65,11 @@ impl Frames {
         let f = &mut all[i];
         f.seen.written = f.seen.written.max(s);
         f.seen.written_at = at;
-        f.waiting.push_back((s, at));
+        // Tern's credits keep it short; a terminal that never acks
+        // (`listen:false`) does not make it grow
+        if f.waiting.len() < WAITING_MAX {
+            f.waiting.push_back((s, at));
+        }
         f.seen.waiting_since = f.waiting.front().map(|w| w.1);
     }
 
