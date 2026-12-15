@@ -5896,6 +5896,23 @@ fn a_folded_tray_still_says_a_context_near_its_compaction() {
 }
 
 #[test]
+fn the_composer_bar_keeps_the_members_action_on_narrow_screens() {
+    let mut app = app();
+    let bar = app.composer_bar(true, Vec::new()).to_json();
+    let segments = bar["c"][0]["c"].as_array().unwrap();
+    let crew = segments.iter().find(|seg| seg["p"]["key"] == "crew").unwrap();
+    assert_eq!(crew["p"]["priority"], 1);
+    let event = concat!("\x1b_tsp;e;", r#"{"ev":"action","sf":"s1","id":"dock.line.bar.extras.crew","act":"click"}"#, "\x1b\\");
+    let fake = Fake(Default::default(), vec![event.as_bytes().to_vec()]);
+    let mut session = Session::with_terminal(fake, Options::new().app("collab").record(None)).unwrap().unwrap();
+    let sf = session.open(SurfaceOptions::inline()).unwrap();
+    session.render(sf, app.view()).unwrap();
+    let Some(Input::Msg(Msg::Members, _)) = session.next(Some(Duration::from_millis(20))).unwrap() else { panic!("Members is not clickable") };
+    app.on_msg(Msg::Members);
+    assert!(matches!(app.panel, Some((Panel::Members, _))));
+}
+
+#[test]
 fn the_composer_bar_offers_spend_before_the_first_turn() {
     let mut app = app();
     let event = concat!("\x1b_tsp;e;", r#"{"ev":"action","sf":"s1","id":"dock.line.bar.extras.spend","act":"click"}"#, "\x1b\\");

@@ -935,13 +935,14 @@ impl App {
                 }
             }
         }
-        // The members' window switches each member's model and effort.
+        // Keep the Members action when a narrow bar drops its default-priority segments.
         let members = self.agents.iter().filter(|a| !a.removed).count();
         if members > 0 {
             place = place.child(
                 ui::seg(if members == 1 { "1 member".to_owned() } else { format!("{members} members") })
                     .key("crew")
                     .prop("icon", "users")
+                    .prop("priority", 1)
                     .prop("title", "Each member's model and effort  Ctrl+O")
                     .on_click(Msg::Members),
             );
