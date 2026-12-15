@@ -192,7 +192,12 @@ impl App {
                 match image_path(&s) {
                     Some(path) => {
                         let name = Path::new(&path).file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
-                        let mark = format!("[image {name}]");
+                        let mut mark = format!("[image {name}]");
+                        let mut n = 2;
+                        while self.input.text().contains(&mark) || self.pasted.iter().any(|(used, _)| *used == mark) {
+                            mark = format!("[image {name} #{n}]");
+                            n += 1;
+                        }
                         self.input.insert_str(&mark);
                         self.pasted.push((mark, format!("[image: {path} (open it with Read)]")));
                     }

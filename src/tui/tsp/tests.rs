@@ -3544,6 +3544,41 @@ fn tern_inbox_width_is_session_local_and_keeps_the_thread_and_drafts() {
 }
 
 #[test]
+fn image_pastes_keep_their_paths_through_inbox_expand_and_recall() {
+    let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+    let mut app = app();
+    app.tern = true;
+    app.agents[0].status = Status::Working;
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.hub.set_listener(tx);
+    let mut full = Vec::new();
+    for dir in &dirs {
+        let image = dir.path().join("screen.png");
+        std::fs::write(&image, b"png").unwrap();
+        app.handle(Ev::Paste(image.display().to_string()));
+        full.push(format!("[image: {} (open it with Read)]", image.display()));
+    }
+    let full = full.join("");
+    app.surface.inbox_can_expand = true;
+    app.on_msg(Msg::Inbox);
+    app.on_msg(Msg::InboxWidth);
+    assert!(app.surface.inbox_wide);
+    app.on_msg(Msg::ClosePanel);
+    let draft = app.input.text().to_owned();
+    assert_eq!(app.prepare_input(&draft), full);
+    app.on_msg(Msg::ComposerSend(draft));
+    let post = rx.try_recv().unwrap();
+    assert_eq!(post.body, full);
+    let id = post.id;
+    app.posted(post);
+    app.unsend(id);
+    assert_eq!(app.input.text(), full);
+    app.input.clear();
+    assert!(app.recall(&KeyEvent::from(KeyCode::Up)));
+    assert_eq!(app.input.text(), full);
+}
+
+#[test]
 fn tern_inbox_keeps_the_caret_on_its_reply() {
     use tern_sdk::{reconcile::Doc, wire::Op};
     let mut app = app();

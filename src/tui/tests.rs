@@ -8520,6 +8520,41 @@ fn a_pasted_image_path_is_found() {
 }
 
 #[test]
+fn pasted_images_with_the_same_name_keep_their_own_paths() {
+    let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+    let paths = dirs.each_ref().map(|dir| dir.path().join("screen.png"));
+    let mut app = app();
+    for path in [&paths[0], &paths[1], &paths[1]] {
+        std::fs::write(path, b"png").unwrap();
+        app.handle(Ev::Paste(path.display().to_string()));
+        app.handle(Ev::Paste(" ".into()));
+    }
+    let first = format!("[image: {} (open it with Read)]", paths[0].display());
+    let second = format!("[image: {} (open it with Read)]", paths[1].display());
+    assert_eq!(app.input.text(), "[image screen.png] [image screen.png #2] [image screen.png #3] ");
+    assert_eq!(app.prepare_input(app.input.text()), format!("{first} {second} {second} "));
+    assert_eq!(app.prepare_input("[image screen.png #2]"), second);
+    assert_eq!(app.prepare_input("[image screen.png] [image screen.png]"), format!("{first} [image screen.png]"));
+    assert_eq!(app.prepare_input("[image screen.png #z]"), "[image screen.png #z]");
+    app.submit_input(true);
+    assert_eq!(app.sent.last().map(String::as_str), Some(format!("{first} {second} {second}").as_str()));
+}
+
+#[test]
+fn a_pasted_image_does_not_take_an_existing_full_mark() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("screen.png");
+    std::fs::write(&path, b"png").unwrap();
+    let mut app = app();
+    app.handle(Ev::Paste(path.display().to_string()));
+    app.input.insert_str(" [image screen.png #2] ");
+    app.handle(Ev::Paste(path.display().to_string()));
+    assert_eq!(app.input.text(), "[image screen.png] [image screen.png #2] [image screen.png #3]");
+    let full = format!("[image: {} (open it with Read)]", path.display());
+    assert_eq!(app.prepare_input(app.input.text()), format!("{full} [image screen.png #2] {full}"));
+}
+
+#[test]
 fn wraps_at_spaces_and_splits_long_words() {
     assert_eq!(wrap("one two three", 7), ["one two", "three"]);
     assert_eq!(wrap("abcdefghij", 4), ["abcd", "efgh", "ij"]);

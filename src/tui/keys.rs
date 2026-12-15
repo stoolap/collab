@@ -731,7 +731,8 @@ impl App {
     /// The text with each paste's mark put back as what it stands for.
     pub(super) fn unmarked(&self, mut text: String) -> String {
         for (mark, full) in &self.pasted {
-            text = text.replace(mark, full);
+            // One image mark stands for one paste, not for copies typed in the draft.
+            text = if mark.starts_with("[image ") { text.replacen(mark, full, 1) } else { text.replace(mark, full) };
         }
         text
     }
