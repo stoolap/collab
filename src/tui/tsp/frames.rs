@@ -3,6 +3,7 @@
 //! A frame Tern does not ack holds every later frame in the SDK once its
 //! credits run out: the screen stops while collab runs on.
 
+use std::collections::VecDeque;
 use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -32,45 +33,57 @@ pub(in crate::tui) struct Seen {
     waiting_since: Option<Instant>,
 }
 
+/// One surface's frames: what the loop reads, and each frame not acked yet
+/// with when it went out (as many as the SDK's credits).
+struct Surface {
+    id: String,
+    seen: Seen,
+    waiting: VecDeque<(u64, Instant)>,
+}
+
 /// The frames of a session, shared by its `Counted` terminal and the loop
 /// that reads them. A session without one (inside tmux) has no `Seen`.
 #[derive(Clone, Default)]
-pub(in crate::tui) struct Frames(Arc<Mutex<Vec<(String, Seen)>>>);
+pub(in crate::tui) struct Frames(Arc<Mutex<Vec<Surface>>>);
 
 impl Frames {
     /// The frames of surface `sf`, once one was written.
     pub(in crate::tui) fn seen(&self, sf: &str) -> Option<Seen> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).iter().find(|(id, _)| id == sf).map(|(_, seen)| *seen)
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).iter().find(|f| f.id == sf).map(|f| f.seen)
     }
 
     fn wrote(&self, sf: &str, s: u64, at: Instant) {
         let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        match all.iter_mut().find(|(id, _)| id == sf) {
-            Some((_, seen)) => {
-                seen.written = seen.written.max(s);
-                seen.written_at = at;
-                seen.waiting_since = seen.waiting_since.or(Some(at));
-            }
-            None => all.push((sf.to_owned(), Seen { written: s, written_at: at, acked: 0, acked_at: None, waiting_since: Some(at) })),
-        }
+        let i = all.iter().position(|f| f.id == sf).unwrap_or_else(|| {
+            let seen = Seen { written: 0, written_at: at, acked: 0, acked_at: None, waiting_since: None };
+            all.push(Surface { id: sf.to_owned(), seen, waiting: VecDeque::new() });
+            all.len() - 1
+        });
+        let f = &mut all[i];
+        f.seen.written = f.seen.written.max(s);
+        f.seen.written_at = at;
+        f.waiting.push_back((s, at));
+        f.seen.waiting_since = f.waiting.front().map(|w| w.1);
     }
 
+    /// An ack covers every frame up to `s`: the oldest one left waits on.
     fn acked(&self, sf: &str, s: u64, at: Instant) {
         let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((_, seen)) = all.iter_mut().find(|(id, _)| id == sf)
-            && s > seen.acked
+        if let Some(f) = all.iter_mut().find(|f| f.id == sf)
+            && s > f.seen.acked
         {
-            seen.acked = s;
-            seen.acked_at = Some(at);
-            if s >= seen.written {
-                seen.waiting_since = None;
+            f.seen.acked = s;
+            f.seen.acked_at = Some(at);
+            while f.waiting.front().is_some_and(|w| w.0 <= s) {
+                f.waiting.pop_front();
             }
+            f.seen.waiting_since = f.waiting.front().map(|w| w.1);
         }
     }
 }
 
 /// How long frames wait for an ack before `Watch` writes a line.
-const STALL: Duration = Duration::from_secs(5);
+const STALL: Duration = if cfg!(test) { Duration::from_millis(300) } else { Duration::from_secs(5) };
 
 /// Writes one line to collab's log when Tern stops acking the frames of a
 /// shown surface, and one when it acks again; and one when input comes
@@ -113,6 +126,13 @@ impl Watch {
             self.hidden_said = true;
             crate::log!("{} Tern input while hidden: {kind}", clock());
         }
+    }
+
+    /// When the loop must wake to see frames `seen` stall, if it does not
+    /// wake before: the SDK takes an ack in its wait and wakes nobody.
+    pub(in crate::tui) fn due(&self, seen: Option<Seen>, visible: bool) -> Option<Instant> {
+        let since = seen?.waiting_since.filter(|_| visible && self.stalled.is_none())?;
+        Some(since + STALL)
     }
 
     /// Checks the frames `seen` at `now`, the surface `visible` or not.
@@ -390,7 +410,7 @@ mod tests {
             let at = Instant::now();
             c.read_acks(&ack[cut..], at);
             assert_eq!(frames.seen("s1").map(|f| (f.acked, f.acked_at)), Some((2, Some(at))), "{cut}");
-            frames.0.lock().unwrap()[0].1.acked = 1;
+            frames.0.lock().unwrap()[0].seen.acked = 1;
         }
         let mut c = Counted::new(Fake(Rc::default(), None), frames.clone());
         c.read_acks(b"keys\x1b_tsp;e;{\"ev\":\"visible\",\"sf\":\"s1\",\"visible\":true,\"s\":9}\x1b\\", Instant::now());
@@ -417,12 +437,12 @@ mod tests {
             watch.rendered(frames.seen("s1"));
         }
         let start = Instant::now();
-        watch.check(frames.seen("s1"), start + Duration::from_secs(4), true);
+        watch.check(frames.seen("s1"), start + STALL / 2, true);
         // hidden: no line however long
         watch.check(frames.seen("s1"), start + Duration::from_secs(60), false);
         assert!(lines().is_empty(), "{:?}", lines());
-        watch.check(frames.seen("s1"), start + Duration::from_secs(6), true);
-        watch.check(frames.seen("s1"), start + Duration::from_secs(7), true);
+        watch.check(frames.seen("s1"), start + STALL * 2, true);
+        watch.check(frames.seen("s1"), start + STALL * 3, true);
         let said = lines();
         assert_eq!(said.len(), 1, "{said:?}");
         assert!(said[0].contains("Tern frames wait for an ack: for=") && said[0].contains("unacked=1 held=2 visible=true last_input_ms=none"), "{said:?}");
@@ -443,5 +463,25 @@ mod tests {
         let said = lines();
         assert_eq!(said.iter().filter(|l| l.contains("Tern input while hidden: ")).count(), 2, "{said:?}");
         assert!(said[2].ends_with("Tern input while hidden: key"), "{said:?}");
+    }
+
+    /// Frames that go out faster than STALL, each acked a frame behind:
+    /// the oldest waits less than STALL, so nothing stalls.
+    #[test]
+    fn acks_a_frame_behind_are_no_stall() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("collab.log");
+        crate::platform::log::to_file(&log).unwrap();
+        let (frames, mut watch, start) = (Frames::default(), Watch::default(), Instant::now());
+        for s in 1..20u32 {
+            let at = start + STALL / 2 * s;
+            frames.wrote("s1", u64::from(s), at);
+            if s > 1 {
+                frames.acked("s1", u64::from(s) - 1, at);
+            }
+            watch.check(frames.seen("s1"), at + STALL / 3, true);
+        }
+        assert_eq!(frames.seen("s1").map(|f| f.written - f.acked), Some(1));
+        assert_eq!(std::fs::read_to_string(&log).unwrap_or_default(), "");
     }
 }

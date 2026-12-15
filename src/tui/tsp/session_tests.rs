@@ -351,6 +351,74 @@ impl Terminal for Waits {
     }
 }
 
+/// A Tern that sends each input after its delay, counted from the read
+/// that took the one before, and is silent in between.
+/// Its waker gives the loop its long wait.
+struct Timed(std::collections::VecDeque<(Duration, Vec<u8>)>, Instant, tern_sdk::term::Waker);
+
+impl Terminal for Timed {
+    fn waker(&self) -> Option<tern_sdk::term::Waker> {
+        Some(self.2.clone())
+    }
+
+    fn write(&mut self, _: &[u8]) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn read(&mut self, buf: &mut [u8], timeout: Option<Duration>) -> io::Result<Option<usize>> {
+        let Some((delay, _)) = self.0.front() else { return Ok(Some(0)) };
+        let left = (self.1 + *delay).saturating_duration_since(Instant::now());
+        if timeout.is_some_and(|t| t < left) {
+            std::thread::sleep(timeout.unwrap_or_default());
+            return Ok(None);
+        }
+        std::thread::sleep(left);
+        let (_, next) = self.0.pop_front().unwrap_or_default();
+        self.1 = Instant::now();
+        buf[..next.len()].copy_from_slice(&next);
+        Ok(Some(next.len()))
+    }
+}
+
+/// Tern acks nothing in a silent wait: the loop wakes to log the stall,
+/// and an ack the SDK takes in its wait ends it, named by the input
+/// before the ack, not by the input after it.
+#[test]
+fn a_silent_wait_logs_a_stall_and_the_input_before_the_ack_that_ends_it() {
+    let mut app = conversation();
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("collab.log");
+    crate::platform::log::to_file(&log).unwrap();
+    let (hub, server) = crate::runtime::server::start(&app.paths).unwrap();
+    app.hub = hub;
+    let ev = |e: serde_json::Value| format!("\x1b_tsp;e;{e}\x1b\\").into_bytes();
+    let hello = serde_json::json!({"r":"hello","v":1,"term":"tern","apc":65536,"credits":1,"cols":100,"features":[]});
+    let ms = Duration::from_millis;
+    let input = [
+        (ms(0), format!("\x1b_tsp;r;{hello}\x1b\\").into_bytes()),
+        // a key while the first frame waits, then silence past the stall
+        (ms(50), ev(serde_json::json!({"ev":"edit","sf":"s1","id":EDITOR,"from":0,"to":0,"text":"a","cursor":1,"len":0}))),
+        (ms(900), ev(serde_json::json!({"ev":"ack","sf":"s1","s":1}))),
+        (ms(100), ev(serde_json::json!({"ev":"theme","dark":true}))),
+        (ms(50), ev(serde_json::json!({"ev":"gone","sf":"s1","ids":["s1"]}))),
+    ]
+    .into();
+    app.surface.wire = Frames::default();
+    let (_tx, rx) = mpsc::sync_channel(0);
+    let session = Session::with_terminal(
+        super::frames::Counted::new(Timed(input, Instant::now(), tern_sdk::term::Waker::new().unwrap()), app.surface.wire.clone()),
+        options().record(None),
+    )
+    .unwrap()
+    .unwrap();
+    app.run_tsp(session, rx, &mut Some(server), &mut false, None).unwrap();
+    let text = std::fs::read_to_string(log).unwrap();
+    let lines: Vec<_> = text.lines().filter(|l| l.contains(" Tern ")).collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert!(lines[0].contains("Tern frames wait for an ack: for=") && lines[0].contains("unacked=1") && lines[0].contains("visible=true"), "{text}");
+    assert!(lines[1].contains("Tern acked again after") && lines[1].ends_with("input before the ack=msg"), "{text}");
+}
+
 /// `ready` runs after the group server and the session start, so a test's
 /// deadline does not include their time (seconds on a slow Windows runner).
 fn run_to_timeout(app: &mut App, ready: impl FnOnce(&mut App)) -> String {

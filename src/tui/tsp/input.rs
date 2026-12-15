@@ -667,9 +667,13 @@ impl App {
                 deadline = timeout.map(|t| Instant::now() + t);
             }
             let wake = deadline.into_iter().chain(recap.map(|left| now + left)).chain(suggestion).min();
-            let input = s.next(wake.map(|d| d.saturating_duration_since(Instant::now())));
+            // and when the frames would stall, to say so: that wake draws nothing
+            let stall = watch.due(self.surface.wire.seen(&surface), visible);
+            let input = s.next(wake.into_iter().chain(stall).min().map(|d| d.saturating_duration_since(Instant::now())));
             // only a wake before the deadline, with events that change nothing drawn, skips the frame
             let mut drawn = !matches!(input, Ok(None)) || self.sign_in.is_some() || self.checking_endpoint() || wake.is_some_and(|d| Instant::now() >= d);
+            // an ack the wait took ends a stall before this input counts
+            watch.check(self.surface.wire.seen(&surface), Instant::now(), visible);
             // a button of the person's, counted; typing and sending are not
             if let Ok(Some(Input::Msg(m, _))) = &input
                 && let Some(name) = button(m)
@@ -759,7 +763,6 @@ impl App {
                 }
                 Err(e) => return Err(io::Error::other(e)),
             }
-            watch.check(self.surface.wire.seen(&surface), Instant::now(), visible);
             while let Ok(ev) = events.try_recv() {
                 drawn |= self.handle_drawn(ev);
             }
