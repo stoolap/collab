@@ -9235,7 +9235,7 @@ fn tern_without_frame_tracking_uses_the_draw_time() {
     let answer = decision_ask(&mut app, "first");
     drop(app.view_for_frame(DecisionFrame::AwaitingAck(1)));
     let now = Instant::now();
-    drop(app.view_at(now));
+    drop(app.view_for_tern(None, now));
     let key = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL);
     app.tern_key_at(key, now + Duration::from_millis(299));
     assert_eq!(answer.try_recv(), Err(mpsc::TryRecvError::Empty));

@@ -83,12 +83,13 @@ impl App {
 
     #[cfg(test)]
     pub(super) fn view_at(&self, now: Instant) -> View<Msg> {
-        self.view_for_tern(None, now)
+        self.view_for_frame(DecisionFrame::Drawn(now))
     }
 
-    pub(super) fn view_for_tern(&self, written: Option<u64>, now: Instant) -> View<Msg> {
+    pub(super) fn view_for_tern(&self, before: Option<super::frames::Seen>, now: Instant) -> View<Msg> {
         // The SDK puts the pending view into the next frame, even if it
         // cannot send that frame until an ack releases credit.
+        let written = before.map(|seen| seen.written).or_else(|| self.surface.wire.tracking().then_some(0));
         self.view_for_frame(written.map_or(DecisionFrame::Drawn(now), |s| DecisionFrame::AwaitingAck(s + 1)))
     }
 

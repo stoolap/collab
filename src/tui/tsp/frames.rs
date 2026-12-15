@@ -52,6 +52,7 @@ pub(in crate::tui) struct Frames(Arc<Mutex<Counts>>);
 #[derive(Default)]
 struct Counts {
     all: Vec<Surface>,
+    active: bool,
     /// A frame or an ack could not be read: no count is sure any more.
     lost: bool,
 }
@@ -62,6 +63,12 @@ impl Frames {
     pub(in crate::tui) fn seen(&self, sf: &str) -> Option<Seen> {
         let counts = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         counts.all.iter().find(|f| f.id == sf && !counts.lost).map(|f| f.seen)
+    }
+
+    /// True also before a counted surface writes its first frame.
+    pub(in crate::tui) fn tracking(&self) -> bool {
+        let counts = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        counts.active && !counts.lost
     }
 
     fn lose(&self) {
@@ -201,6 +208,7 @@ pub(in crate::tui) struct Counted<T> {
 
 impl<T: Terminal> Counted<T> {
     pub(in crate::tui) fn new(inner: T, frames: Frames) -> Self {
+        frames.0.lock().unwrap_or_else(PoisonError::into_inner).active = true;
         Counted { inner, frames, carry: Vec::new() }
     }
 
@@ -502,11 +510,15 @@ mod tests {
     #[test]
     fn a_frame_or_ack_not_read_gives_no_count_after() {
         let frames = Frames::default();
+        assert!(!frames.tracking());
         let mut c = Counted::new(Fake(Rc::default(), None), frames.clone());
+        assert!(frames.tracking());
+        assert_eq!(frames.seen("s1"), None);
         c.write(b"\x1b_tsp;f;{\"sf\":\"s1\",\"s\":1,\"ops\":[]}\x1b\\").unwrap();
         assert_eq!(frames.seen("s1").map(|f| f.written), Some(1));
         c.write(b"\x1b_tsp;f;{\"s\":2,\"sf\":\"s1\",\"ops\":[]}\x1b\\").unwrap();
         assert_eq!(frames.seen("s1"), None);
+        assert!(!frames.tracking());
         c.write(b"\x1b_tsp;f;{\"sf\":\"s1\",\"s\":3,\"ops\":[]}\x1b\\").unwrap();
         assert_eq!(frames.seen("s1"), None);
         let frames = Frames::default();
@@ -514,6 +526,7 @@ mod tests {
         c.write(b"\x1b_tsp;f;{\"sf\":\"s1\",\"s\":1,\"ops\":[]}\x1b\\").unwrap();
         c.read_acks(b"\x1b_tsp;e;{\"ev\":\"ack\",\"sf\":\"s1\",\"s\":\"one\"}\x1b\\", Instant::now());
         assert_eq!(frames.seen("s1"), None);
+        assert!(!frames.tracking());
     }
 
     /// Frames that go out faster than STALL, each acked a frame behind:

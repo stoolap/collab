@@ -669,7 +669,7 @@ impl App {
                 }
                 let before = self.surface.wire.seen(&surface);
                 watch.rendering(before);
-                s.render(sf, self.view_for_tern(before.map(|seen| seen.written), drawn_at)).map_err(io::Error::other)?;
+                s.render(sf, self.view_for_tern(before, drawn_at)).map_err(io::Error::other)?;
                 watch.rendered(self.surface.wire.seen(&surface));
                 #[cfg(test)]
                 {

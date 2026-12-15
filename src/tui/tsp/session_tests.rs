@@ -87,17 +87,10 @@ fn tern_raw_key_cannot_answer_a_card_held_for_credit() {
     let first = decision_ask(&mut app, "first");
     let second = decision_ask(&mut app, "second");
     let draw = |app: &App, s: &mut Session<Msg>| {
-        s.render(sf, app.view_for_tern(frames.seen(&surface).map(|f| f.written), Instant::now())).unwrap();
+        s.render(sf, app.view_for_tern(frames.seen(&surface), Instant::now())).unwrap();
     };
-    draw(&app, &mut s);
-    assert_eq!(frames.seen(&surface).unwrap().written, 1);
-    app.handle(Ev::Forwarded("alice".into(), Card::Closed { request_id: "first".into(), expired: false }));
-    assert_eq!(first.try_recv(), Err(mpsc::TryRecvError::Disconnected));
-    draw(&app, &mut s);
-    assert_eq!(frames.seen(&surface).unwrap().written, 1, "B is still in the SDK");
-
     // Read a raw Ctrl+Y, with an optional ack in the same read as the key.
-    let mut read = |app: &App, ack: Option<u64>| {
+    let read = |app: &App, s: &mut Session<Msg>, ack: Option<u64>| {
         let mut bytes = ack.map_or_else(Vec::new, |seq| format!("\x1b_tsp;e;{{\"ev\":\"ack\",\"sf\":\"{surface}\",\"s\":{seq}}}\x1b\\").into_bytes());
         bytes.push(0x19);
         peer.borrow_mut().input.push_back(bytes);
@@ -108,14 +101,23 @@ fn tern_raw_key_cannot_answer_a_card_held_for_credit() {
         }
         (key_event(&key).unwrap(), seen)
     };
-    let (key, _) = read(&app, None);
+    draw(&app, &mut s);
+    assert_eq!(frames.seen(&surface).unwrap().written, 1);
+    let (key, _) = read(&app, &mut s, None);
+    app.tern_key_at(key, Instant::now() + Duration::from_secs(1));
+    assert_eq!(first.try_recv(), Err(mpsc::TryRecvError::Empty), "the first frame also needs an ack");
+    app.handle(Ev::Forwarded("alice".into(), Card::Closed { request_id: "first".into(), expired: false }));
+    assert_eq!(first.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+    draw(&app, &mut s);
+    assert_eq!(frames.seen(&surface).unwrap().written, 1, "B is still in the SDK");
+    let (key, _) = read(&app, &mut s, None);
     app.tern_key_at(key, Instant::now() + Duration::from_secs(1));
     assert_eq!(second.try_recv(), Err(mpsc::TryRecvError::Empty));
-    let (key, seen) = read(&app, Some(1));
+    let (key, seen) = read(&app, &mut s, Some(1));
     assert_eq!((seen.written, seen.acked), (2, 1));
     app.tern_key_at(key, Instant::now() + Duration::from_secs(1));
     assert_eq!(second.try_recv(), Err(mpsc::TryRecvError::Empty));
-    let (key, seen) = read(&app, Some(2));
+    let (key, seen) = read(&app, &mut s, Some(2));
     let ack = seen.acked_at.unwrap();
     app.tern_key_at(key, ack + Duration::from_millis(299));
     assert_eq!(second.try_recv(), Err(mpsc::TryRecvError::Empty));
