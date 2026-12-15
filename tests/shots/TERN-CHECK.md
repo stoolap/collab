@@ -116,6 +116,16 @@ So the shots that fail are the inbox scene's timing, not the threshold:
 the noise left in the other shots is at most 60 px, and the smallest
 change caught is 431 px. A 2 px move is caught, a 1 px move is not.
 
+**After the desktop Inbox change**, Tern 0.9.56 at commit `270c1682`
+recorded all 60 shots in 1026 s. Three checks against that record took
+368, 367 and 366 s. Every desktop Inbox shot matched in all three checks,
+without retries. The first two checks matched all 60 shots. The third
+had one false alarm: `phone/inbox/read-dark` showed the panel and reply
+field, but the conversation body was empty (largest patch: 8060 px).
+The largest patches among the matching shots were 94, 52 and 60 px.
+The phone scene, the noise mask algorithm and the 400 px threshold did
+not change.
+
 ## When it fails
 
 - `DIFF` lines name the shot, each patch's size and place, and a diff
