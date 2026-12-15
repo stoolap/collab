@@ -28,6 +28,8 @@ impl App {
         if self.entries.len() >= MAX_ENTRIES {
             self.trim_stream();
         }
+        e.serial = self.next_entry_serial;
+        self.next_entry_serial += 1;
         self.entries.push(e);
         self.entries.len() - 1
     }
@@ -101,6 +103,7 @@ impl App {
                 AttemptLine::Kept
             };
         self.push(Entry {
+            serial: 0,
             at: now(),
             who: who.to_owned(),
             agent,
@@ -425,6 +428,7 @@ impl App {
                 self.agents[a].plan = agents::plan(&input);
             }
             let ix = self.push(Entry {
+                serial: 0,
                 at: k.at,
                 who: k.who,
                 agent,

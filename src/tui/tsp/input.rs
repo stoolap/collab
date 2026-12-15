@@ -183,6 +183,12 @@ impl App {
                 self.goto(i);
                 fx.reveal = Some(i);
             }
+            Msg::GotoEntry(serial) => {
+                if let Ok(i) = self.entries.binary_search_by_key(&serial, |e| e.serial) {
+                    self.goto(i);
+                    fx.reveal = Some(i);
+                }
+            }
             // kept once opened: a run's toggle does not say which of its
             // lines closed, so another may still be open
             // the terminal draws the fold itself: its card closes again

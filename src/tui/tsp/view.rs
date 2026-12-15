@@ -374,7 +374,7 @@ impl App {
                 let nav = buttons_row("nav")
                     // Esc goes back here, so the × draws no keycap
                     .child(ui::button("← Back").key("back").size(ui::ButtonSize::Sm).keys(["esc"]).on_click(Msg::Read(None)))
-                    .child(ui::button("Show in stream").key("goto").size(ui::ButtonSize::Sm).on_click(Msg::Goto(i)));
+                    .child(ui::button("Show in stream").key("goto").size(ui::ButtonSize::Sm).on_click(Msg::GotoEntry(self.entries[i].serial)));
                 // under it the reply, written in the composer's text: tern
                 // sends the keys, not which field has them
                 let text = self.input.text();

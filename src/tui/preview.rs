@@ -46,6 +46,7 @@ impl App {
             opts: Options { model: None, permission_mode: None, human: "robin".into(), resume: Vec::new(), name: None, hub: None },
             agents: names.iter().map(|n| Agent::new(n, root.clone(), None, None)).collect(),
             entries: Vec::new(),
+            next_entry_serial: 0,
             tools: HashMap::new(),
             shells: Vec::new(),
             commands: Default::default(),

@@ -296,8 +296,10 @@ pub(super) enum Msg {
     SpendContext(usize),
     /// Spend's members menu opened (true) or closed.
     SpendMembers(bool),
-    /// A post in the inbox: the stream shows it, the inbox closed.
+    /// A terminal hit in the current frame.
     Goto(usize),
+    /// Show a post from a Tern frame, even if history moved since that frame.
+    GotoEntry(u64),
     /// A tool card opened (true) or closed: an old one carries its
     /// output from its first opening.
     Unfold(usize, bool),

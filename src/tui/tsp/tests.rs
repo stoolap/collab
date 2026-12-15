@@ -3772,6 +3772,51 @@ fn a_failed_turn_offers_retry_once() {
 }
 
 #[test]
+fn an_inbox_stream_link_uses_its_drawn_entry_after_a_trim() {
+    for survives in [true, false] {
+        let mut app = App::offline(&["bob", "robin"]);
+        app.tern = true;
+        if survives {
+            while app.entries.len() < crate::tui::MAX_ENTRIES - 10 {
+                app.info("ordinary entry".into());
+            }
+        }
+        app.posted(crate::runtime::hub::Posted {
+            id: 3,
+            author: "bob".into(),
+            kind: "question".into(),
+            body: "Which way?".into(),
+            mentions: vec![app.opts.human.clone()],
+            about: Default::default(),
+        });
+        let target = app.entries.iter().position(|e| e.post == 3).unwrap();
+        app.panel = Some((Panel::Inbox, 0));
+        app.read(Some(target));
+        let event = concat!("\x1b_tsp;e;", r#"{"ev":"action","sf":"s1","id":"layer.inbox.end.goto","act":"click"}"#, "\x1b\\");
+        let fake = Fake(Default::default(), [event.as_bytes().to_vec()].into());
+        let mut session = Session::with_terminal(fake, Options::new().app("collab").record(None)).unwrap().unwrap();
+        let sf = session.open(SurfaceOptions::inline()).unwrap();
+        session.render(sf, app.view()).unwrap();
+        while app.entries.len() < crate::tui::MAX_ENTRIES {
+            app.info("ordinary entry".into());
+        }
+        app.info("newest".into());
+        let Some(Input::Msg(msg, _)) = session.next(Some(Duration::from_millis(20))).unwrap() else { panic!("no route for Show in stream") };
+        let panel = app.panel;
+        let fx = app.on_msg(msg);
+        if survives {
+            let new_target = target - crate::tui::MAX_ENTRIES / 2;
+            assert_eq!(fx.reveal, Some(new_target));
+            assert_eq!(app.entries[new_target].post, 3);
+            assert!(app.panel.is_none());
+        } else {
+            assert!(fx.reveal.is_none());
+            assert!(app.panel == panel);
+        }
+    }
+}
+
+#[test]
 fn an_unseen_failure_and_pending_permission_survive_stream_trims() {
     use crate::runtime::agents::{AgentEvent, Status};
     let mut app = App::offline(&["alice", "bob"]);

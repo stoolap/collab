@@ -293,6 +293,8 @@ enum AttemptLine {
 }
 
 struct Entry {
+    /// Session-local stream identity. Trimming keeps entries in this order.
+    serial: u64,
     at: String,
     who: String,
     /// The member whose conversation this is from, if any.
@@ -618,6 +620,7 @@ struct App {
     opts: Options,
     agents: Vec<Agent>,
     entries: Vec<Entry>,
+    next_entry_serial: u64,
     /// Open tool calls: tool_use id → entry.
     tools: HashMap<String, usize>,
     /// The person's `$` commands that run, by process group, kept apart
