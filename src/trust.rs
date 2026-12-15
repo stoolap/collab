@@ -19,8 +19,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{self, Write};
 use std::fs::{self, Metadata, OpenOptions};
-use std::io::{self, Read};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
@@ -267,6 +268,81 @@ pub fn definitions(dir: &Path, tree: &Path, layout: Layout, key: &str) -> io::Re
     Ok(found)
 }
 
+/// How long a scan waits for `git ls-files`.
+const GIT_WAIT: Duration = Duration::from_secs(5);
+/// The most bytes of paths that `git ls-files` may print.
+const GIT_OUTPUT: usize = 1 << 20;
+
+/// The trees `<sub>/<tree>` below `dir` that hold files Git does not
+/// ignore, `dir`'s own `<tree>` left out: Claude Code loads a nested
+/// `.claude/skills` once a member works on files beside it. Outside a Git
+/// repository there are none. A Git error, no answer in 5 seconds or more
+/// than 1 MiB of paths fails.
+pub fn nested(dir: &Path, tree: &str) -> io::Result<Vec<PathBuf>> {
+    nested_within(dir, tree, Path::new("git"), GIT_WAIT)
+}
+
+fn nested_within(dir: &Path, tree: &str, git: &Path, wait: Duration) -> io::Result<Vec<PathBuf>> {
+    if !dir.ancestors().any(|d| d.join(".git").symlink_metadata().is_ok()) {
+        return Ok(Vec::new());
+    }
+    let failed_as = |kind, why: String| io::Error::new(kind, format!("git ls-files failed: {why}"));
+    let failed = |why| failed_as(io::ErrorKind::Other, why);
+    let mut stderr = tempfile::tempfile()?;
+    let mut cmd = std::process::Command::new(git);
+    for var in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_NAMESPACE"] {
+        cmd.env_remove(var);
+    }
+    cmd.arg("-C").arg(dir).args(["-c", "core.fsmonitor=false", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--"]);
+    cmd.arg(format!(":(glob)**/{tree}/**")).env("GIT_TERMINAL_PROMPT", "0").stderr(stderr.try_clone()?);
+    let end = Instant::now() + wait;
+    let ran = crate::harness::run_command_capped(&mut cmd, &|| Instant::now() >= end, Duration::from_millis(2), GIT_OUTPUT)?;
+    let Some((out, status)) = ran else { return Err(failed_as(io::ErrorKind::TimedOut, format!("no answer in {wait:?}"))) };
+    if !status.success() {
+        stderr.seek(SeekFrom::Start(0))?;
+        let mut said = Vec::new();
+        stderr.take(4096).read_to_end(&mut said)?;
+        let said = String::from_utf8_lossy(&said);
+        let line = said.lines().map(str::trim).find(|line| !line.is_empty());
+        return Err(failed(line.map_or_else(|| status.to_string(), one_line)));
+    }
+    if out.more > 0 || out.cut {
+        return Err(failed_as(io::ErrorKind::FileTooLarge, "more than 1 MiB of paths".to_owned()));
+    }
+    let tree = Path::new(tree);
+    let mut found = BTreeSet::new();
+    for name in out.kept.split(|&b| b == 0).filter(|name| !name.is_empty()) {
+        let name = std::str::from_utf8(name).map_err(|_| failed("a path that is no UTF-8".to_owned()))?;
+        let mut prefix = PathBuf::new();
+        for part in Path::new(name).components() {
+            prefix.push(part);
+            if prefix.ends_with(tree) && prefix != tree {
+                found.insert(prefix.clone());
+            }
+        }
+    }
+    Ok(found.into_iter().collect())
+}
+
+/// Text another program wrote, safe for one line: control and direction
+/// characters escaped, at most 200 bytes.
+fn one_line(text: &str) -> String {
+    let mut line = String::new();
+    for c in text.chars() {
+        if c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') {
+            line.extend(c.escape_unicode());
+        } else {
+            line.push(c);
+        }
+        if line.len() > 200 {
+            line.truncate(line.floor_char_boundary(200));
+            line.push('…');
+            break;
+        }
+    }
+    line
+}
+
 fn definitions_in(base: &Path, name: &Path, layout: Layout, key: &str, depth: u8, entries: &mut usize, found: &mut Vec<PathBuf>) -> io::Result<()> {
     if depth > 8 {
         return Err(invalid("a definitions tree exceeds 8 directory levels or contains a link cycle"));
@@ -503,6 +579,37 @@ mod tests {
     use super::*;
 
     const LAUNCHERS: &[&str] = &[".mcp.json", ".claude/settings.json"];
+
+    /// A Git that hangs gives up after the wait, its process group gone;
+    /// one that fails says why on one bounded line, its control and
+    /// direction characters escaped.
+    #[cfg(unix)]
+    #[test]
+    fn a_hung_or_failing_git_fails_the_nested_scan_in_bounds() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        fs::create_dir_all(repo.join(".git")).unwrap();
+        let fake = |name: &str, script: &str| {
+            let path = tmp.path().join(name);
+            fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+        let hung = fake("hung", "sleep 30");
+        let start = Instant::now();
+        let e = nested_within(&repo, ".claude/skills", &hung, Duration::from_millis(300)).unwrap_err();
+        assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+        assert_eq!((e.kind(), e.to_string()), (io::ErrorKind::TimedOut, "git ls-files failed: no answer in 300ms".to_owned()));
+        let long = "x".repeat(300);
+        let failing = fake("failing", &format!("printf '\\n  fatal: bad\\033[31m \\342\\200\\256 {long}\\nsecond line\\n' >&2; exit 128"));
+        let e = nested_within(&repo, ".claude/skills", &failing, GIT_WAIT).unwrap_err().to_string();
+        let shown = e.strip_prefix("git ls-files failed: fatal: bad\\u{1b}[31m \\u{202e} xxx").unwrap();
+        assert!(shown.ends_with('…') && !shown.contains("second") && e.len() < 240, "{e}");
+        let big = fake("big", "head -c 1100000 /dev/zero | tr '\\0' a");
+        let e = nested_within(&repo, ".claude/skills", &big, GIT_WAIT).unwrap_err();
+        assert_eq!((e.kind(), e.to_string()), (io::ErrorKind::FileTooLarge, "git ls-files failed: more than 1 MiB of paths".to_owned()));
+    }
 
     #[test]
     fn trust_records_match_the_seen_bytes_and_are_not_read_from_a_repository() {

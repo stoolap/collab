@@ -120,6 +120,24 @@ fn a_definition_that_may_run_hooks_is_its_own_row() {
     assert_eq!(review.summary(), ["Claude Code: 3 hooks"]);
 }
 
+/// A failed git ls-files says what to do next: a hang or a list too long
+/// has nothing to fix in the files.
+#[test]
+fn a_failed_git_listing_says_what_to_do() {
+    use std::io::{Error, ErrorKind};
+    let shown = |kind, why| cannot_inspect(CLAUDE, &Error::new(kind, format!("git ls-files failed: {why}")));
+    let start = "Cannot inspect Claude Code launch files: git ls-files failed:";
+    assert_eq!(shown(ErrorKind::Other, "fatal: bad"), format!("{start} fatal: bad. Check the files and restart."));
+    let run = "Run git ls-files in the repository to see why, then restart.";
+    assert_eq!(shown(ErrorKind::TimedOut, "no answer in 5s"), format!("{start} no answer in 5s. {run}"));
+    assert_eq!(shown(ErrorKind::FileTooLarge, "more than 1 MiB of paths"), format!("{start} more than 1 MiB of paths. {run}"));
+    // the longest reason git can give still leaves what to do on screen
+    for (kind, next) in [(ErrorKind::Other, "Check the files and restart."), (ErrorKind::TimedOut, run)] {
+        let long = cannot_inspect(ANTIGRAVITY, &Error::new(kind, format!("git ls-files failed: {}…", "\u{4e00}".repeat(200))));
+        assert!(plain(&long, 250).ends_with(&format!("…. {next}")), "{long}");
+    }
+}
+
 #[test]
 fn declining_says_what_each_platform_on_the_list_loses() {
     let row = |provider| Row { provider, what: What::Hook, detail: "Stop hook: a".to_owned(), places: vec!["This repository".to_owned()] };

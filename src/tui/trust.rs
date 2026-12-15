@@ -187,7 +187,7 @@ impl Review {
                 match scan {
                     Ok(items) => sources.extend(items.into_iter().map(|item| (provider, item))),
                     Err(e) if review.issue.is_none() => {
-                        review.issue = Some(format!("Cannot inspect {provider} launch files: {e}. Check the files and restart."));
+                        review.issue = Some(cannot_inspect(provider, &e));
                     }
                     Err(_) => {}
                 }
@@ -379,6 +379,18 @@ pub(super) fn ask(paths: &Paths, session: Option<&mut Session<Msg>>) -> io::Resu
         Some(session) => tern(paths, review, session),
         None => terminal(paths, review),
     }
+}
+
+/// Why the launch files cannot be trusted, and what the person can do. A
+/// git ls-files that hangs or lists too much shows nothing to fix here.
+/// The reason is cut so that what to do stays within the screen's 250
+/// characters.
+fn cannot_inspect(provider: &str, e: &io::Error) -> String {
+    let next = match e.kind() {
+        io::ErrorKind::TimedOut | io::ErrorKind::FileTooLarge => "Run git ls-files in the repository to see why, then restart.",
+        _ => "Check the files and restart.",
+    };
+    format!("Cannot inspect {provider} launch files: {}. {next}", plain(&e.to_string(), 120))
 }
 
 fn title(review: &Review) -> &'static str {

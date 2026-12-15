@@ -521,7 +521,13 @@ and `.agents/plugins/`. It also checks Claude Code skills
 each one as "May run hooks". A repository that has such files asks for
 trust once more after this check was added. More than 8 directory levels
 or 256 entries under one of these directories, or a link out of the
-repository, means Collab cannot offer trust. The screen counts the hooks,
+repository, means Collab cannot offer trust. Skills nested deeper
+(`apps/web/.claude/skills/`) load once Claude works on files beside them,
+so Collab checks those too. It finds them with `git ls-files`, so it does
+not check a skill in a directory Git ignores, in a Git submodule, or
+reached through a link; `collab doctor` warns when the repository has
+submodules. A skill added while members run is checked at their next
+start. The screen counts the hooks,
 MCP servers and settings for each platform. Details (D) lists each source with its full
 commands. Review the commands and the scripts they call before you trust
 them. The list does not show those scripts.

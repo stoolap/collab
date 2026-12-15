@@ -64,6 +64,7 @@ pub fn run(dir: &Path) -> std::io::Result<Result<String, String>> {
     let mut lines = provider_checks(claude, openai, agy_checks(agy.as_deref(), Duration::from_secs(5)));
     lines.push(session_env(&claude::session_env::configs(&paths)));
     lines.push(repository_trust(&paths));
+    lines.extend(submodule_skills(root));
     lines.extend(mcp_checks(mcp_config::directory().as_deref(), &AtomicBool::new(false), Duration::from_secs(5)));
     lines.extend(git(output("git", &["--version"], None), output("git", &["rev-parse", "--verify", "HEAD"], Some(root)).is_some_and(|o| o.0), root));
     lines.extend(gh(output("gh", &["--version"], None), output("gh", &["auth", "status"], None).is_some_and(|o| o.0)));
@@ -153,6 +154,14 @@ fn repository_trust(paths: &Paths) -> Line {
         Err(trust::Blocked::Unreadable) => line(Mark::Warn, "Repository trust: unreadable", "check the trust record and launch files"),
         Err(_) => line(Mark::Warn, "Repository trust: not trusted", "review at startup"),
     }
+}
+
+/// The trust check lists files with `git ls-files`, which does not enter
+/// submodules: their nested skills are not checked.
+fn submodule_skills(root: &Path) -> Option<Line> {
+    root.join(".gitmodules").symlink_metadata().is_ok().then(|| {
+        line(Mark::Warn, "Repository trust: skills inside Git submodules are not checked", "review their .claude/skills before you trust the repository")
+    })
 }
 
 fn mcp_checks(dir: Result<&Path, &io::Error>, stop: &AtomicBool, limit: Duration) -> Vec<Line> {
@@ -654,6 +663,14 @@ mod tests {
         let mut paths = Paths::new(crate::platform::paths::canonical(&root).unwrap(), tmp.path().join("sock"));
         paths.data = tmp.path().join("data");
         assert_eq!(shown(&repository_trust(&paths)), "✓ Repository trust: no launch files");
+        assert_eq!(submodule_skills(&root), None);
+        fs::write(root.join(".gitmodules"), "").unwrap();
+        let submodules = submodule_skills(&root).unwrap();
+        assert_eq!(
+            shown(&submodules),
+            "! Repository trust: skills inside Git submodules are not checked → review their .claude/skills before you trust the repository"
+        );
+        fs::remove_file(root.join(".gitmodules")).unwrap();
 
         let tree = paths.data.join("worktrees/member");
         fs::create_dir_all(tree.join(".agents")).unwrap();

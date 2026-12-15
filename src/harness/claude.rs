@@ -190,10 +190,17 @@ pub fn trust_sources(root: &Path, cwd: &Path, extra: Option<&Path>) -> io::Resul
     // (a project skill's under -p in an untrusted folder too)
     const DEFINITIONS: [(&str, trust::Layout); 3] =
         [(".claude/skills", trust::Layout::Named("SKILL.md")), (".claude/agents", trust::Layout::Markdown), (".claude/commands", trust::Layout::Markdown)];
-    let launchers = |dir: &Path| -> io::Result<Vec<PathBuf>> {
+    // a session loads the skills nested in its own directories as well,
+    // once it works on files beside them
+    let launchers = |dir: &Path, own: bool| -> io::Result<Vec<PathBuf>> {
         let mut names: Vec<PathBuf> = SETTINGS.iter().map(PathBuf::from).collect();
         for (tree, layout) in DEFINITIONS {
             names.extend(trust::definitions(dir, Path::new(tree), layout, "hooks")?);
+        }
+        if own {
+            for tree in trust::nested(dir, ".claude/skills")? {
+                names.extend(trust::definitions(dir, &tree, trust::Layout::Named("SKILL.md"), "hooks")?);
+            }
         }
         Ok(names)
     };
@@ -207,10 +214,11 @@ pub fn trust_sources(root: &Path, cwd: &Path, extra: Option<&Path>) -> io::Resul
     let above: BTreeSet<_> = std::iter::once(cwd.as_path()).chain(extra.as_deref()).flat_map(|dir| dir.ancestors().skip(1)).collect();
     let mut snapshots = Vec::new();
     for dir in &local {
-        snapshots.extend(trust::scan(dir, &launchers(dir)?, false)?);
+        let own = *dir == cwd || Some(*dir) == extra.as_deref();
+        snapshots.extend(trust::scan(dir, &launchers(dir, own)?, false)?);
     }
     if let Some(dir) = checkout {
-        snapshots.extend(trust::scan(dir, &launchers(dir)?, !dir.starts_with(&root))?);
+        snapshots.extend(trust::scan(dir, &launchers(dir, false)?, !dir.starts_with(&root))?);
     }
     for dir in above {
         if !local.contains(dir) && Some(dir) != checkout {
@@ -1248,6 +1256,53 @@ mod tests {
                 assert!(trust_sources(dir, dir, None).is_err());
             }
         }
+    }
+
+    /// A skill nested below the member's directory may run hooks too once
+    /// the member works beside it; one Git ignores is not checked, and
+    /// outside a Git repository only the top `.claude/skills` is.
+    #[test]
+    fn nested_skills_that_may_run_hooks_need_trust() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        std::fs::write(dir.join(".mcp.json"), "{}").unwrap();
+        let before = trust_keys(dir);
+        let put = |name: &str, text: &[u8]| {
+            let path = dir.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let hooked = b"---\nhooks:\n  Stop: []\n---\n";
+        put("apps/web/.claude/skills/deploy/SKILL.md", hooked);
+        assert_eq!(trust_keys(dir), before, "no repository");
+        let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(dir).args(args).status().unwrap().success());
+        git(&["init", "-q"]);
+        let nested = trust_keys(dir);
+        assert_ne!(nested, before);
+        // the root's nested skill is not a worktree member's to load
+        let member = tempfile::tempdir().unwrap();
+        let root = crate::platform::paths::canonical(dir).unwrap();
+        let seen = trust_sources(dir, member.path(), None).unwrap();
+        assert_eq!(seen.iter().filter(|s| s.location == root).map(|s| s.key.to_string()).collect::<Vec<_>>(), before);
+        assert_eq!(trust::nested(dir, ".claude/skills").unwrap(), [Path::new("apps/web/.claude/skills")]);
+        put("apps/web/.claude/skills/deploy/SKILL.md", b"---\nhooks: {}\n---\n");
+        assert_ne!(trust_keys(dir), nested, "its bytes are in the key");
+        // a committed skill counts, one Git ignores does not
+        git(&["add", "apps"]);
+        assert_ne!(trust_keys(dir), before);
+        git(&["rm", "-rq", "--cached", "apps"]);
+        put(".gitignore", b"apps/\n");
+        assert_eq!(trust_keys(dir), before, "ignored");
+        std::fs::remove_file(dir.join(".gitignore")).unwrap();
+        put("apps/web/.claude/skills/deploy/SKILL.md", b"---\nname: deploy\n---\n");
+        assert_eq!(trust_keys(dir), before, "no hooks");
+        // a nested skill in a member's worktree, its directory beside the root
+        let tree = tempfile::tempdir().unwrap();
+        std::process::Command::new("git").arg("-C").arg(tree.path()).args(["init", "-q"]).status().unwrap();
+        std::fs::create_dir_all(tree.path().join("x/.claude/skills/s")).unwrap();
+        std::fs::write(tree.path().join("x/.claude/skills/s/SKILL.md"), hooked).unwrap();
+        let keys = |extra| trust_sources(dir, dir, extra).unwrap().len();
+        assert_eq!(keys(Some(tree.path())), keys(None) + 1);
     }
 
     #[test]

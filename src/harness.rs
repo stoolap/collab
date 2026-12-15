@@ -452,6 +452,17 @@ pub(crate) fn run_command_polling(
     cancelled: &dyn Fn() -> bool,
     interval: std::time::Duration,
 ) -> io::Result<Option<(Vec<u8>, std::process::ExitStatus)>> {
+    Ok(run_command_capped(cmd, cancelled, interval, usize::MAX)?.map(|(out, status)| (out.kept, status)))
+}
+
+/// The same, keeping at most `limit` bytes of stdout: `more` counts the
+/// rest.
+pub(crate) fn run_command_capped(
+    cmd: &mut Command,
+    cancelled: &dyn Fn() -> bool,
+    interval: std::time::Duration,
+    limit: usize,
+) -> io::Result<Option<(crate::platform::capture::Output, std::process::ExitStatus)>> {
     use crate::platform::{capture::Capture, proc};
 
     if cancelled() {
@@ -459,7 +470,7 @@ pub(crate) fn run_command_polling(
     }
     let mut child = proc::spawn_group(cmd.stdin(Stdio::null()).stdout(Stdio::piped()))?;
     let pid = child.id();
-    let capture = child.stdout.take().ok_or_else(|| io::Error::other("no stdout")).and_then(|stdout| Capture::start(stdout, usize::MAX));
+    let capture = child.stdout.take().ok_or_else(|| io::Error::other("no stdout")).and_then(|stdout| Capture::start(stdout, limit));
     // The command and its stdout both end, or the stop comes: a
     // process it left behind can hold the pipe after it exits.
     let status = if let Ok(capture) = &capture {
@@ -491,7 +502,7 @@ pub(crate) fn run_command_polling(
     let out = capture?.finish();
     let Some(status) = status? else { return Ok(None) };
     // Success requires is_finished above, before finish can cut capture short.
-    Ok(Some((out?.kept, status)))
+    Ok(Some((out?, status)))
 }
 
 pub struct SideQuestion<'a> {
