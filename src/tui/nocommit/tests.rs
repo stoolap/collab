@@ -162,15 +162,45 @@ fn esc_stops_a_commit_that_waits_on_its_signature() {
 }
 
 #[test]
+fn slash_input_cannot_choose_work_in_the_shared_directory_or_create_a_commit() {
+    for command in ["/stop", "/help", "/s"] {
+        let (_env, _tmp, paths) = root(NAMED);
+        git_out(&paths.root, &["init", "-q"]);
+        let mut stop = StopCommand::default();
+        let mut keys = command.chars().map(KeyCode::Char).chain([KeyCode::Enter, KeyCode::Esc]);
+        let go = choose(
+            &paths,
+            Missing::Commit,
+            |_| Ok(()),
+            || {
+                let code = keys.next().expect("the screen must exit by /stop or Esc");
+                Ok(key_action(&mut stop, event::KeyEvent::new(code, KeyModifiers::NONE)))
+            },
+        )
+        .unwrap();
+        assert!(!go, "{command} selected an action");
+        assert!(!paths.data.join(SHARED).exists(), "{command} enabled the shared directory");
+        assert_eq!(needed(&paths), Some(Missing::Commit), "{command} changed the repository");
+        assert_eq!(keys.next(), (command == "/stop").then_some(KeyCode::Esc));
+    }
+}
+
+#[test]
+fn after_pasting_an_unrecognized_command_the_first_enter_does_not_commit() {
+    let mut command = StopCommand::default();
+    assert!(!command.paste("/help"));
+    assert_eq!(key_action(&mut command, CREATE_KEY), None);
+    assert_eq!(key_action(&mut command, CREATE_KEY), Some(Action::Create));
+    assert!(command.paste("/stop"));
+}
+
+#[test]
 fn the_keys_and_both_front_ends_say_the_choice() {
-    let key = |code| event::KeyEvent::new(code, KeyModifiers::NONE);
-    assert_eq!(key_action(key(KeyCode::Enter)), Some(Action::Create));
-    assert_eq!(key_action(key(KeyCode::Char('s'))), Some(Action::Shared));
-    assert_eq!(key_action(key(KeyCode::Esc)), Some(Action::Cancel));
-    assert_eq!(key_action(event::KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)), Some(Action::Exit));
+    let mut command = StopCommand::default();
+    assert_eq!(key_action(&mut command, event::KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)), Some(Action::Exit));
     // each key drawn on a Tern button does what the button does
     for (key, action) in [(CREATE_KEY, Action::Create), (SHARE_KEY, Action::Shared), (ESC, Action::Cancel)] {
-        assert_eq!(key_action(key), Some(action));
+        assert_eq!(key_action(&mut command, key), Some(action));
     }
     let root = Path::new("/w/p");
     let shown = Shown { root, missing: Missing::Repository, untracked: true, making: false, error: None };

@@ -30,6 +30,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
 use tern_sdk::{Input, Session, SurfaceOptions, ui};
 
+use super::trust::StopCommand;
 use super::tsp::Msg;
 use crate::platform::paths::Paths;
 use crate::platform::proc;
@@ -292,10 +293,21 @@ const CREATE_KEY: event::KeyEvent = event::KeyEvent::new(KeyCode::Enter, KeyModi
 const SHARE_KEY: event::KeyEvent = event::KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE);
 const ESC: event::KeyEvent = event::KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
 
-fn key_action(key: event::KeyEvent) -> Option<Action> {
+fn key_action(command: &mut StopCommand, key: event::KeyEvent) -> Option<Action> {
+    if key.kind == KeyEventKind::Release {
+        return None;
+    }
+    if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
+        return Some(Action::Exit);
+    }
+    if key.code == KeyCode::Esc {
+        *command = StopCommand::default();
+        return Some(Action::Cancel);
+    }
+    if let Some(stop) = command.feed(key) {
+        return stop.then_some(Action::Exit);
+    }
     match key.code {
-        KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => Some(Action::Exit),
-        KeyCode::Esc => Some(Action::Cancel),
         KeyCode::Enter => Some(Action::Create),
         KeyCode::Char('s' | 'S') => Some(Action::Shared),
         _ => None,
@@ -329,28 +341,34 @@ pub(super) fn ask(paths: &Paths, missing: Missing, session: Option<&mut Session<
         return tern(paths, missing, session);
     }
     let mut term = ratatui::try_init()?;
-    let result = choose(
-        paths,
-        missing,
-        |shown| {
-            term.draw(|f| {
-                f.render_widget(super::setup::branded(terminal_lines(shown)), f.area());
-            })?;
-            Ok(())
-        },
-        || {
-            if !event::poll(TICK)? {
-                return Ok(None);
-            }
-            match event::read()? {
-                Event::Key(key) if key.kind != KeyEventKind::Release => Ok(key_action(key)),
-                Event::Resize(..) => Ok(Some(Action::Redraw)),
-                _ => Ok(None),
-            }
-        },
-    );
+    let mut out = io::stdout();
+    let mut command = StopCommand::default();
+    let result = crossterm::execute!(out, event::EnableBracketedPaste).and_then(|()| {
+        choose(
+            paths,
+            missing,
+            |shown| {
+                term.draw(|f| {
+                    f.render_widget(super::setup::branded(terminal_lines(shown)), f.area());
+                })?;
+                Ok(())
+            },
+            || {
+                if !event::poll(TICK)? {
+                    return Ok(None);
+                }
+                match event::read()? {
+                    Event::Key(key) => Ok(key_action(&mut command, key)),
+                    Event::Paste(text) => Ok(command.paste(&text).then_some(Action::Exit)),
+                    Event::Resize(..) => Ok(Some(Action::Redraw)),
+                    _ => Ok(None),
+                }
+            },
+        )
+    });
+    let paste = crossterm::execute!(out, event::DisableBracketedPaste);
     let restored = ratatui::try_restore();
-    result.and_then(|go| restored.map(|()| go))
+    result.and_then(|go| paste.and(restored).map(|()| go))
 }
 
 fn tern(paths: &Paths, missing: Missing, session: &mut Session<Msg>) -> io::Result<bool> {
@@ -358,6 +376,7 @@ fn tern(paths: &Paths, missing: Missing, session: &mut Session<Msg>) -> io::Resu
     let logo = logo_blob(session);
     let session = std::cell::RefCell::new(session);
     let surface = std::cell::Cell::new(None);
+    let mut command = StopCommand::default();
     let result = choose(
         paths,
         missing,
@@ -406,7 +425,9 @@ fn tern(paths: &Paths, missing: Missing, session: &mut Session<Msg>) -> io::Resu
         },
         || match session.borrow_mut().next(Some(TICK)) {
             Ok(Some(Input::Msg(Msg::NoCommit(action), _))) => Ok(Some(action)),
-            Ok(Some(Input::Key(key))) => Ok(super::tsp::key_event(&key).and_then(key_action)),
+            Ok(Some(Input::Msg(Msg::Send(text), _))) => Ok(command.paste(&text).then_some(Action::Exit)),
+            Ok(Some(Input::Key(key))) if key.name == "paste" => Ok(key.text.is_some_and(|text| command.paste(&text)).then_some(Action::Exit)),
+            Ok(Some(Input::Key(key))) => Ok(super::tsp::key_event(&key).and_then(|key| key_action(&mut command, key))),
             Ok(_) => Ok(None),
             Err(tern_sdk::Error::InputClosed) => Ok(Some(Action::Exit)),
             Err(e) => Err(io::Error::other(e)),

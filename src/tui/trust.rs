@@ -61,27 +61,51 @@ pub(super) enum Action {
 }
 
 #[derive(Default)]
-struct Keys {
-    command: Option<usize>,
+pub(super) struct StopCommand(Option<usize>);
+
+impl StopCommand {
+    pub(super) fn paste(&mut self, text: &str) -> bool {
+        let text = text.trim();
+        if self.0.is_some() || text.starts_with('/') {
+            // An Enter after a different pasted command is not a screen shortcut.
+            self.0 = Some(usize::MAX);
+        }
+        text == "/stop"
+    }
+
+    /// None leaves the key to the screen. Some consumes it; true means /stop.
+    pub(super) fn feed(&mut self, key: KeyEvent) -> Option<bool> {
+        const STOP: &[char] = &['s', 't', 'o', 'p'];
+        if let Some(offset) = self.0.as_mut() {
+            match key.code {
+                KeyCode::Enter => return Some(self.0.take() == Some(STOP.len())),
+                KeyCode::Backspace if *offset != 0 && *offset <= STOP.len() => *offset -= 1,
+                KeyCode::Char(c) if STOP.get(*offset) == Some(&c) => *offset += 1,
+                _ => *offset = usize::MAX,
+            }
+            Some(false)
+        } else if key.code == KeyCode::Char('/') && !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER) {
+            self.0 = Some(0);
+            Some(false)
+        } else {
+            None
+        }
+    }
 }
+
+#[derive(Default)]
+struct Keys(StopCommand);
 
 impl Keys {
     fn action(&mut self, key: KeyEvent) -> Option<Action> {
-        const STOP: &[char] = &['s', 't', 'o', 'p'];
         if key.kind == KeyEventKind::Release {
             return None;
         }
         if key.code == KeyCode::Esc || key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
             return Some(Action::Exit);
         }
-        if let Some(offset) = self.command.as_mut() {
-            match key.code {
-                KeyCode::Enter => return (self.command.take() == Some(STOP.len())).then_some(Action::Exit),
-                KeyCode::Backspace if *offset != 0 && *offset <= STOP.len() => *offset -= 1,
-                KeyCode::Char(c) if STOP.get(*offset) == Some(&c) => *offset += 1,
-                _ => *offset = usize::MAX,
-            }
-            return None;
+        if let Some(stop) = self.0.feed(key) {
+            return stop.then_some(Action::Exit);
         }
         if key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT | KeyModifiers::SUPER) {
             return None;
@@ -90,10 +114,6 @@ impl Keys {
             KeyCode::Char('t' | 'T') => Some(Action::Trust),
             KeyCode::Char('s' | 'S') => Some(Action::Skip),
             KeyCode::Char('d' | 'D') => Some(Action::Details),
-            KeyCode::Char('/') => {
-                self.command = Some(0);
-                None
-            }
             _ => None,
         }
     }
