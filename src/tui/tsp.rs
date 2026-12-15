@@ -89,8 +89,6 @@ pub(super) struct State {
     recall: Option<(usize, String)>,
     /// The composer's draft while a post is open for a reply.
     draft: Option<String>,
-    /// A wide My messages sheet fits without shrinking its normal size.
-    inbox_can_expand: bool,
     /// The person expanded My messages during this session.
     inbox_wide: bool,
     /// The last copy and its sequence number, for the toast.

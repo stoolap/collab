@@ -298,7 +298,7 @@ impl App {
                 self.read(i);
                 focus_editor = true;
             }
-            Msg::InboxWidth if self.surface.inbox_can_expand => self.surface.inbox_wide = !self.surface.inbox_wide,
+            Msg::InboxWidth if inbox::can_expand(self.surface.cols) => self.surface.inbox_wide = !self.surface.inbox_wide,
             Msg::InboxWidth => {}
             // with a vote's why in its card, the composer shows none
             // and sending is Vote, not the TUI's /vote
@@ -705,9 +705,7 @@ impl App {
                 self.stop_branch_read();
             }
             // the pane's width in columns, kept up by tern's resize events
-            let caps = s.caps();
-            self.surface.cols = caps.cols;
-            self.surface.inbox_can_expand = caps.cell.as_ref().is_some_and(|cell| inbox::can_expand(f64::from(caps.cols) * cell.w));
+            self.surface.cols = s.caps().cols;
             // My messages opens on its list again
             if !matches!(self.panel, Some((Panel::Inbox, _))) && self.reading.take().is_some() {
                 self.left_post();

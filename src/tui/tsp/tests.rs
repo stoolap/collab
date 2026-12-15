@@ -3092,6 +3092,30 @@ fn only_completed_member_pipe_tables_use_the_stream_width() {
 }
 
 #[test]
+fn member_messages_use_the_stream_width_only_when_the_pane_is_narrow() {
+    let mut app = app();
+    let body = "Plain text.\n\n- A list item.\n\n```rust\nlet c = next_char();\n```";
+    let post = app.entry("alice", Some(0), Kind::Post { to_me: false }, body.into(), String::new());
+    let quoted = "> A note from Alice.\n\nHere is my reply.";
+    let reply = app.entry("bob", Some(1), Kind::Text, quoted.into(), String::new());
+    let mine = app.entry("robin", None, Kind::Mine, "Keep both tests.".into(), String::new());
+    for (cols, variant) in [(0, "bubble"), (47, "auto"), (150, "bubble")] {
+        app.surface.cols = cols;
+        let view = app.view();
+        let main = view.regions()[0].unwrap();
+        let message = |i: usize| main.child_nodes().iter().find(|n| n.kind() == "message" && n.props()["key"] == app.entries[i].serial).unwrap();
+        for (i, who) in [(post, "@alice"), (reply, "@bob")] {
+            assert_eq!(message(i).props()["variant"], variant);
+            assert_eq!(message(i).props()["author"], who);
+            assert_eq!(message(i).props()["continued"], false);
+        }
+        assert!(message(reply).child_nodes().iter().any(|n| n.kind() == "md" && n.props()["text"] == quoted));
+        assert_eq!(message(mine).props()["side"], "end");
+        assert_ne!(message(mine).props().get("variant").and_then(|v| v.as_str()), Some("auto"));
+    }
+}
+
+#[test]
 fn a_message_for_the_person_stands_out() {
     let mut app = app();
     let post = |id: i64, to: &str, body: &str| crate::runtime::hub::Posted {
@@ -3514,8 +3538,8 @@ fn tern_group_and_reply_editors_keep_their_own_targets() {
 
 #[test]
 fn tern_inbox_width_is_session_local_and_keeps_the_thread_and_drafts() {
-    assert!(!inbox::can_expand(444.0));
-    assert!(inbox::can_expand(445.0));
+    assert!(!inbox::can_expand(55));
+    assert!(inbox::can_expand(56));
     let mut app = app();
     app.tern = true;
     let table = "| Module | Provider |\n| --- | --- |\n| Terminal | Tern |";
@@ -3530,7 +3554,7 @@ fn tern_inbox_width_is_session_local_and_keeps_the_thread_and_drafts() {
         });
     }
     app.input.set("Group draft".into());
-    app.surface.inbox_can_expand = inbox::can_expand(1200.0);
+    app.surface.cols = 150;
     app.on_msg(Msg::Inbox);
     let inbox = |app: &App| app.view().regions()[2].unwrap().child_nodes()[0].to_json();
     assert_eq!(inbox(&app)["p"]["size"], "md");
@@ -3545,12 +3569,12 @@ fn tern_inbox_width_is_session_local_and_keeps_the_thread_and_drafts() {
     app.on_msg(Msg::InboxWidth);
     assert_eq!(inbox(&app)["p"]["size"], 0.9);
     assert!(inbox(&app)["p"]["modal"].is_null());
-    app.surface.inbox_can_expand = inbox::can_expand(390.0);
+    app.surface.cols = 47;
     let narrow = inbox(&app);
     assert_eq!(narrow["p"]["size"], "md");
     assert_eq!(keyed(keyed(&narrow, "end"), "width")["p"]["disabled"], true);
     app.on_msg(Msg::InboxWidth);
-    app.surface.inbox_can_expand = inbox::can_expand(760.0);
+    app.surface.cols = 95;
     assert_eq!(inbox(&app)["p"]["size"], 0.9);
     app.on_msg(Msg::ClosePanel);
     app.on_msg(Msg::Inbox);
@@ -3577,7 +3601,7 @@ fn tern_inbox_width_is_session_local_and_keeps_the_thread_and_drafts() {
     assert_eq!((&posts[0]["p"]["variant"], &posts[1]["p"]["variant"]), (&"auto".into(), &"auto".into()));
     // a phone's pane cannot expand: narrow too
     app.surface.inbox_wide = true;
-    app.surface.inbox_can_expand = inbox::can_expand(390.0);
+    app.surface.cols = 47;
     assert_eq!(keyed(&inbox(&app), "thread")["c"][0]["p"]["variant"], "auto");
     app.surface.inbox_wide = false;
     app.tern_key(KeyEvent::from(KeyCode::Esc));
@@ -3601,7 +3625,7 @@ fn image_pastes_keep_their_paths_through_inbox_expand_and_recall() {
         full.push(format!("[image: {} (open it with Read)]", image.display()));
     }
     let full = full.join("");
-    app.surface.inbox_can_expand = true;
+    app.surface.cols = 150;
     app.on_msg(Msg::Inbox);
     app.on_msg(Msg::InboxWidth);
     assert!(app.surface.inbox_wide);

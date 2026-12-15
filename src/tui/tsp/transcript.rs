@@ -235,6 +235,7 @@ impl App {
             if continued || e.kind == Kind::Mine { m } else { m.avatar(ui::avatar(e.who.clone()).seed(e.who.clone()).size(ui::AvatarSize::Sm)) }
         };
         let reply = |variant| head(ui::message(), "reply").prop("side", "start").variant(variant);
+        let narrow = self.surface.cols != 0 && !inbox::can_expand(self.surface.cols);
         let recap_row = |title: &str, icon: &str| {
             ui::row()
                 .key(e.serial)
@@ -253,7 +254,7 @@ impl App {
                 // the post's kind goes by the time, quiet: "21:25 · finding"
                 let tagged = e.text.strip_prefix('[').and_then(|t| t.split_once("] "));
                 let body = tagged.map_or(e.text.as_str(), |(_, body)| body);
-                let mut m = reply(member_variant(e, false, || text::unheaded(body)));
+                let mut m = reply(member_variant(e, narrow, || text::unheaded(body)));
                 let mut text = ui::md(body.to_owned()).key("t");
                 if to_me {
                     text = text.role(FOR_ME);
@@ -293,7 +294,7 @@ impl App {
             Kind::Text => {
                 let body = ui::md(e.text.clone()).key("t");
                 let body = if self.surface.pace && self.live.contains(&Some(i)) { body.stream(true) } else { body };
-                reply(member_variant(e, false, || &e.text)).child(body).into()
+                reply(member_variant(e, narrow, || &e.text)).child(body).into()
             }
             Kind::Tool(state) => {
                 let status = tool_status(state);

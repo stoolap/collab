@@ -19,11 +19,11 @@ use super::*;
 
 pub(super) const WIDE_FRACTION: f64 = 0.9;
 
-pub(super) fn can_expand(pane_px: f64) -> bool {
-    // Tern 0.9.56: a docked md sheet measured 400 px when the pane had room.
-    // Below that, Tern clamps it to the pane.
-    const MD_PX: f64 = 400.0;
-    pane_px * WIDE_FRACTION > MD_PX
+pub(super) fn can_expand(cols: u32) -> bool {
+    // At Tern's default cell width (8 logical px), 56 columns is the first
+    // width where 90% exceeds the 400 px Md panel. Columns do not scale with
+    // pixel density, unlike the cell width in Tern's capabilities.
+    cols >= 56
 }
 
 impl App {
