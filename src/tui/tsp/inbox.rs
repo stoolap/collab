@@ -20,10 +20,10 @@ use super::*;
 pub(super) const WIDE_FRACTION: f64 = 0.9;
 
 pub(super) fn can_expand(pane_px: f64) -> bool {
-    // Tern 0.9.56: a docked lg sheet measured 560 px when the pane had room.
+    // Tern 0.9.56: a docked md sheet measured 400 px when the pane had room.
     // Below that, Tern clamps it to the pane.
-    const LG_PX: f64 = 560.0;
-    pane_px * WIDE_FRACTION > LG_PX
+    const MD_PX: f64 = 400.0;
+    pane_px * WIDE_FRACTION > MD_PX
 }
 
 impl App {

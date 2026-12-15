@@ -3147,7 +3147,7 @@ fn a_message_for_the_person_stands_out() {
     let sheet = view.regions()[2].expect("the layer").child_nodes()[0].to_json();
     assert_eq!(sheet["p"]["head"], "My messages");
     assert_eq!(sheet["p"]["side"], "right");
-    assert_eq!(sheet["p"]["size"], "lg");
+    assert_eq!(sheet["p"]["size"], "md");
     // not modal, as the Tasks sheet: a modal one pauses the stream's animations
     assert_eq!(sheet["p"]["modal"], serde_json::Value::Null);
     assert_eq!(sheet["p"]["actions"]["outside"], "close");
@@ -3514,6 +3514,8 @@ fn tern_group_and_reply_editors_keep_their_own_targets() {
 
 #[test]
 fn tern_inbox_width_is_session_local_and_keeps_the_thread_and_drafts() {
+    assert!(!inbox::can_expand(444.0));
+    assert!(inbox::can_expand(445.0));
     let mut app = app();
     app.tern = true;
     let table = "| Module | Provider |\n| --- | --- |\n| Terminal | Tern |";
@@ -3531,7 +3533,8 @@ fn tern_inbox_width_is_session_local_and_keeps_the_thread_and_drafts() {
     app.surface.inbox_can_expand = inbox::can_expand(1200.0);
     app.on_msg(Msg::Inbox);
     let inbox = |app: &App| app.view().regions()[2].unwrap().child_nodes()[0].to_json();
-    assert_eq!(inbox(&app)["p"]["size"], "lg");
+    assert_eq!(inbox(&app)["p"]["size"], "md");
+    assert_eq!(inbox(&app)["p"]["head"], "My messages");
     assert_eq!(keyed(keyed(&inbox(&app), "end"), "width")["p"]["text"], "Expand");
     let event = concat!("\x1b_tsp;e;", r#"{"ev":"action","sf":"s1","id":"layer.inbox.end.width","act":"click"}"#, "\x1b\\");
     let fake = Fake(Default::default(), vec![event.as_bytes().to_vec(); 2]);
@@ -3542,9 +3545,9 @@ fn tern_inbox_width_is_session_local_and_keeps_the_thread_and_drafts() {
     app.on_msg(Msg::InboxWidth);
     assert_eq!(inbox(&app)["p"]["size"], 0.9);
     assert!(inbox(&app)["p"]["modal"].is_null());
-    app.surface.inbox_can_expand = inbox::can_expand(520.0);
+    app.surface.inbox_can_expand = inbox::can_expand(390.0);
     let narrow = inbox(&app);
-    assert_eq!(narrow["p"]["size"], "lg");
+    assert_eq!(narrow["p"]["size"], "md");
     assert_eq!(keyed(keyed(&narrow, "end"), "width")["p"]["disabled"], true);
     app.on_msg(Msg::InboxWidth);
     app.surface.inbox_can_expand = inbox::can_expand(760.0);
@@ -3555,6 +3558,7 @@ fn tern_inbox_width_is_session_local_and_keeps_the_thread_and_drafts() {
     app.tern_key(KeyEvent::from(KeyCode::Enter));
     assert!(app.reading.is_some());
     let thread = inbox(&app);
+    assert_eq!(thread["p"]["head"], "@bob");
     let posts = &keyed(&thread, "thread")["c"];
     assert_eq!(posts[0]["p"]["variant"], "bubble");
     assert_eq!(posts[1]["p"]["variant"], "auto");
@@ -3566,7 +3570,7 @@ fn tern_inbox_width_is_session_local_and_keeps_the_thread_and_drafts() {
     let Some(Input::Msg(Msg::InboxWidth, _)) = session.next(Some(Duration::from_millis(20))).unwrap() else { panic!("no Restore action") };
     app.on_msg(Msg::InboxWidth);
     assert_eq!(app.input.text(), "Thread draft");
-    assert_eq!(inbox(&app)["p"]["size"], "lg");
+    assert_eq!(inbox(&app)["p"]["size"], "md");
     app.tern_key(KeyEvent::from(KeyCode::Esc));
     assert!(app.reading.is_none() && app.panel.is_some());
     assert_eq!(app.input.text(), "Group draft");

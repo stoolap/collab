@@ -275,17 +275,17 @@ impl App {
         // scrolling thread and the controls in the head. Not modal, as the
         // Tasks sheet: a modal one pauses every animation in the stream
         // beside it (Tern's .sf-covered), so new posts stay hidden.
-        let inbox = |body: Node<Msg>, nav: ui::Row<Msg>, close: ui::Button<Msg>| {
+        let inbox = |head: String, body: Node<Msg>, nav: ui::Row<Msg>, close: ui::Button<Msg>| {
             let panel = ui::overlay()
                 .key("inbox")
-                .head("My messages")
+                .head(head)
                 .role("collab.inbox")
                 .side(ui::OverlaySide::Right)
                 .prop("actions", serde_json::json!({"outside": "close"}))
                 .on_action("close", Msg::ClosePanel)
                 .child(body);
             let wide = self.surface.inbox_wide && self.surface.inbox_can_expand;
-            let panel = if wide { panel.prop("size", inbox::WIDE_FRACTION) } else { panel.size(ui::OverlaySize::Lg) };
+            let panel = if wide { panel.prop("size", inbox::WIDE_FRACTION) } else { panel.size(ui::OverlaySize::Md) };
             let toggle = ui::button(if wide { "Restore" } else { "Expand" })
                 .key("width")
                 .size(ui::ButtonSize::Sm)
@@ -339,7 +339,7 @@ impl App {
             // if it has scrolled out of the transcript's rendered window.
             Some((Panel::Inbox, _)) if let Some(i) = self.reply_index().filter(|&i| self.inbox_failure(i)) => {
                 let nav = buttons_row("nav").child(ui::button("← Back").key("back").size(ui::ButtonSize::Sm).keys(["esc"]).on_click(Msg::Read(None)));
-                layer.push(inbox(self.node(i, false, false), nav, close_x(false)).into());
+                layer.push(inbox("My messages".into(), self.node(i, false, false), nav, close_x(false)).into());
             }
             // a post read whole in the sheet: back to the list,
             // or to where it is in the stream
@@ -396,7 +396,7 @@ impl App {
                     .sendable(true)
                     .on_send(|t| Msg::Send(t.to_owned()))
                     .on_edit(|e| Msg::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len));
-                layer.push(inbox(posts.into(), nav, close_x(false)).foot(reply).into());
+                layer.push(inbox(format!("@{}", e.who), posts.into(), nav, close_x(false)).foot(reply).into());
             }
             Some((Panel::Inbox, row)) => {
                 // the posts to the person as a mail list: a row a post, newest first, who
@@ -426,7 +426,7 @@ impl App {
                 } else {
                     ui::list().key("posts").selected(picked).children(mine).on_select(|id| Msg::Read(id.rsplit('.').next().and_then(|n| n.parse().ok()))).into()
                 };
-                layer.push(inbox(body, buttons_row("nav"), close_x(true)).into());
+                layer.push(inbox("My messages".into(), body, buttons_row("nav"), close_x(true)).into());
             }
             Some((Panel::Keys, _)) => layer.push(keys_panel(
                 self.paths.data.join(crate::rules::FILE).display().to_string(),
