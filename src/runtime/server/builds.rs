@@ -42,6 +42,30 @@ fn drop_if_idle(hub: &Hub, who: &str, dir: &Path, stop: &dyn Fn() -> bool) {
     }
 }
 
+/// The benchmark runner can outlast the age cutoff without writing. Keep
+/// its flock for the removal, and leave the lock file in place afterward.
+#[cfg(unix)]
+fn drop_bench_if_idle(root: &Path, stop: &dyn Fn() -> bool) {
+    use crate::platform::scratch::bench_build;
+    use std::fs::OpenOptions;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let Some(dir) = bench_build(root) else { return };
+    let Some(cache) = dir.parent() else { return };
+    let Ok(lock) = OpenOptions::new().read(true).write(true).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(cache.join("lock")) else { return };
+    if !lock.metadata().is_ok_and(|m| m.is_file()) || lock.try_lock().is_err() {
+        return;
+    }
+    let old = lock.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|age| age >= IN_USE));
+    if !old || !idle_for(&dir, IN_USE) || stop() {
+        return;
+    }
+    let size = build_size(&dir, stop);
+    if !stop() && bench_build(root).as_deref() == Some(dir.as_path()) {
+        remove_build(&dir, size);
+    }
+}
+
 /// The idle members' builds under `root`, each with its member, least
 /// recently built first.
 fn idle_builds(hub: &Hub, root: &Path) -> Result<Vec<(String, PathBuf)>, String> {
@@ -103,6 +127,10 @@ pub(super) fn room_with(hub: &Hub, data: &Path, target: &Path, low: u64, free: &
             break;
         }
         drop_if_idle(hub, &who, &dir, stop);
+    }
+    #[cfg(unix)]
+    if !enough() && !stop() {
+        drop_bench_if_idle(&root, stop);
     }
     match free() {
         Some(n) if n < need => Err(format!("The check did not start. {}", super::checks::space_line(target, n))),

@@ -180,6 +180,16 @@ pub fn member_build(data: &Path, name: &str) -> Option<PathBuf> {
     member_dir(&root, name).inspect_err(|e| crate::log!("collab: @{name}'s build directory: {e}")).ok().map(|dir| dir.join("target"))
 }
 
+const BENCH_CACHE: &str = ".bench";
+
+/// The benchmark runner's target under build-dir, if neither level is a link.
+pub fn bench_build(root: &Path) -> Option<PathBuf> {
+    let cache = root.join(BENCH_CACHE);
+    let target = cache.join("target");
+    let real_dir = |p: &Path| fs::symlink_metadata(p).is_ok_and(|m| m.is_dir());
+    (real_dir(&cache) && real_dir(&target)).then_some(target)
+}
+
 /// The members' builds under build root `root`, each with its member's
 /// name: its own target and its main-target, for collab's main copy.
 /// Each level is a real directory: a link, which could name a directory
@@ -188,7 +198,7 @@ pub fn member_builds(root: &Path) -> Vec<(String, PathBuf)> {
     let mut out = Vec::new();
     for entry in fs::read_dir(root).into_iter().flatten().flatten() {
         let Ok(name) = entry.file_name().into_string() else { continue };
-        if name == ".bench" || !entry.file_type().is_ok_and(|t| t.is_dir()) {
+        if name == BENCH_CACHE || !entry.file_type().is_ok_and(|t| t.is_dir()) {
             continue;
         }
         for build in ["target", "main-target"] {

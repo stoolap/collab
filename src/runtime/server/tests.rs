@@ -1921,6 +1921,70 @@ fn a_check_makes_room_from_idle_members_builds_oldest_first_or_does_not_start() 
     assert!(cid.is_dir());
 }
 
+#[cfg(unix)]
+#[test]
+fn a_check_reclaims_only_an_idle_unlocked_bench_build() {
+    use super::builds::{CLEAN_BUILD, room_with};
+    use std::cell::Cell;
+    use std::fs::{self, File, OpenOptions, TryLockError};
+    use std::os::unix::fs::symlink;
+    use std::time::SystemTime;
+
+    let data = tempfile::tempdir().unwrap();
+    let base = tempfile::tempdir().unwrap();
+    fs::write(data.path().join(crate::platform::scratch::BUILD_FILE), base.path().as_os_str().as_encoded_bytes()).unwrap();
+    let root = crate::platform::scratch::build_root(data.path()).unwrap().unwrap();
+    let target = root.join("check-target");
+    let bench = root.join(".bench/target");
+    fs::create_dir_all(&bench).unwrap();
+    fs::write(bench.join("artifact"), "build").unwrap();
+    let lock_path = root.join(".bench/lock");
+    let lock = File::create(&lock_path).unwrap();
+    let db = Database::open_in_memory().unwrap();
+    store::init_schema(&db).unwrap();
+    let hub = Hub::new(Session::new(db).unwrap()).unwrap();
+    let room = |free: &dyn Fn() -> Option<u64>, stop: &dyn Fn() -> bool| room_with(&hub, data.path(), &target, 1 << 30, free, stop);
+    let enough = || Some(CLEAN_BUILD);
+    let free = || Some(if bench.exists() { 500 << 20 } else { CLEAN_BUILD });
+
+    assert!(room(&free, &|| false).is_err()); // new
+    let old = SystemTime::now() - Duration::from_secs(7200);
+    File::open(&bench).unwrap().set_modified(old).unwrap();
+    File::open(bench.join("artifact")).unwrap().set_modified(old).unwrap();
+    lock.set_modified(old).unwrap();
+    assert_eq!(room(&enough, &|| false), Ok(()));
+    assert!(room(&free, &|| true).is_err());
+    lock.try_lock().unwrap();
+    assert!(room(&free, &|| false).is_err());
+    assert!(bench.is_dir());
+    drop(lock);
+
+    let watch = OpenOptions::new().read(true).write(true).open(&lock_path).unwrap();
+    let during = Cell::new(0);
+    let stop_in_scan = || match watch.try_lock() {
+        Ok(()) => {
+            watch.unlock().unwrap();
+            false
+        }
+        Err(TryLockError::WouldBlock) => {
+            during.set(during.get() + 1);
+            during.get() >= 2
+        }
+        Err(e) => panic!("{e}"),
+    };
+    assert!(room(&free, &stop_in_scan).is_err());
+    assert!(during.get() >= 2 && bench.is_dir(), "stop checks under the lock: {}", during.get());
+
+    assert_eq!(room(&free, &|| false), Ok(()));
+    assert!(!bench.exists());
+    assert!(lock_path.is_file());
+
+    let outside = tempfile::tempdir().unwrap();
+    symlink(outside.path(), &bench).unwrap();
+    assert!(room(&free, &|| false).is_err());
+    assert!(bench.is_symlink() && outside.path().is_dir());
+}
+
 #[test]
 fn task_accept_does_not_save_or_wake_when_its_notice_fails() {
     let db = Database::open_in_memory().unwrap();

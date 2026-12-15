@@ -75,10 +75,8 @@ pub fn run(dir: &Path) -> std::io::Result<Result<String, String>> {
         let size = |d: &Path| crate::platform::scratch::size(d, false, until, || false);
         let old = disk_builds(&paths.data).into_iter().filter_map(|d| Some((size(&d)?, d))).filter(|(n, _)| *n > 0);
         let room = setting.as_ref().ok().map(|root| {
-            let mut dirs = vec![root.join("check-target")];
-            dirs.extend(crate::platform::scratch::member_builds(root).into_iter().map(|(_, d)| d));
             let quota = crate::platform::scratch::quota_left(root).is_some();
-            (dirs.iter().filter_map(|d| size(d)).sum(), crate::platform::scratch::free_bytes(root), quota)
+            (build_bytes(root, until), crate::platform::scratch::free_bytes(root), quota)
         });
         lines.extend(builds(setting, room.unwrap_or_default(), &paths.data, old.collect()));
     }
@@ -92,6 +90,16 @@ pub fn run(dir: &Path) -> std::io::Result<Result<String, String>> {
         println!("{}", shown(l));
     }
     Ok(summary(&lines))
+}
+
+fn build_bytes(root: &Path, until: std::time::Instant) -> u64 {
+    use crate::platform::scratch::{bench_build, member_builds, size};
+
+    std::iter::once(root.join("check-target"))
+        .chain(member_builds(root).into_iter().map(|(_, dir)| dir))
+        .chain(bench_build(root))
+        .filter_map(|dir| size(&dir, false, until, || false))
+        .sum()
 }
 
 /// The line under the checks. Only the provider checks give ✗: no provider
@@ -583,6 +591,18 @@ fn running(sock: &Path, answers: bool) -> Line {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn doctor_counts_the_benchmark_target_once() {
+        let root = tempfile::tempdir().unwrap();
+        for (path, bytes) in [("check-target/bin", 1), ("ann/target/bin", 2), (".bench/target/bin", 4), (".bench/src/lib.rs", 8)] {
+            let path = root.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, vec![b'x'; bytes]).unwrap();
+        }
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        assert_eq!(build_bytes(root.path(), until), 7);
+    }
 
     #[test]
     fn doctor_says_where_builds_go_and_what_old_ones_hold() {
