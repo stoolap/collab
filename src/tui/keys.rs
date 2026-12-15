@@ -611,21 +611,7 @@ impl App {
             KeyCode::Char(c) if !ctrl => self.input.insert(c),
             // a pick in the composer votes, the why after it if any
             KeyCode::Enter if !self.tern && self.voting().is_some() && self.cast() => {}
-            KeyCode::Enter if !self.input.is_empty() => {
-                // an emoticon last, with no space after it, is an emoji too
-                self.input.emoji_word();
-                // before the pasted ones are put in, which it would wrap again
-                let mut text = attachments(&self.input.take());
-                text = refs::written(&self.unmarked(text));
-                self.pasted.clear();
-                self.submit(text.trim());
-                self.sel = None;
-                // answering is reading; in tern My messages keeps each
-                // unread until it is opened there
-                if !self.tern {
-                    self.unread.clear();
-                }
-            }
+            KeyCode::Enter if !self.input.is_empty() => self.submit_input(true),
             KeyCode::Enter => {
                 // a done notice waiting on a review opens its change
                 // and a plan post, its rows to note
@@ -668,6 +654,25 @@ impl App {
             // to see what a terminal sends for a key collab does not know
             _ => crate::log!("key not handled: {k:?}"),
         }
+    }
+
+    pub(super) fn submit_input(&mut self, reply_in_inbox: bool) {
+        // An emoticon last, with no space after it, is an emoji too.
+        self.input.emoji_word();
+        let draft = self.input.take();
+        let text = self.prepare_input(&draft);
+        self.pasted.clear();
+        self.submit_text(text.trim(), reply_in_inbox);
+        self.sel = None;
+        // Tern My messages keeps each message unread until it is opened there.
+        if !self.tern {
+            self.unread.clear();
+        }
+    }
+
+    pub(super) fn prepare_input(&self, text: &str) -> String {
+        // Wrap attachments before putting back any previously marked paste.
+        refs::written(&self.unmarked(attachments(text)))
     }
 
     /// The post what is written answers: in the conversation read in My

@@ -32,6 +32,10 @@ pub(super) struct State {
 
 impl App {
     pub(super) fn submit(&mut self, text: &str) {
+        self.submit_text(text, true);
+    }
+
+    pub(super) fn submit_text(&mut self, text: &str, reply_in_inbox: bool) {
         if text.is_empty() {
             return;
         }
@@ -334,7 +338,9 @@ impl App {
                 };
                 // An explicit plan verdict already names its target. Other
                 // replies in My messages quote the post they answer.
-                let reply = self.approve_written_plan(body).or_else(|| self.replying().map(|e| hub::reply(&e.who, e.post, &e.detail, &human, body)));
+                let reply = self
+                    .approve_written_plan(body)
+                    .or_else(|| reply_in_inbox.then(|| self.replying()).flatten().map(|e| hub::reply(&e.who, e.post, &e.detail, &human, body)));
                 if let Err(e) = self.hub.post(&human, "say", reply.as_deref().unwrap_or(body)) {
                     self.error(format!("database error: {e}"));
                 }

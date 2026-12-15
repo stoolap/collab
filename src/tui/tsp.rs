@@ -225,7 +225,9 @@ pub(super) enum Msg {
     SignIn(crate::harness::sign_in::Provider),
     SignInAction(super::signin::Action),
     EndpointAction(super::other_endpoints::Action),
-    /// tern submits text into the composer.
+    /// Tern submits text from the main composer, not a panel's editor.
+    ComposerSend(String),
+    /// Tern submits text from a panel's editor.
     Send(String),
     /// Native editing: UTF-16 `[from, to)` becomes the text, the caret goes
     /// to the cursor; the last is the text's length tern saw.
@@ -399,7 +401,8 @@ pub(super) fn button(m: &Msg) -> Option<String> {
     }
     if matches!(
         m,
-        Msg::Send(_)
+        Msg::ComposerSend(_)
+            | Msg::Send(_)
             | Msg::Edit(..)
             | Msg::WhyEdit(..)
             | Msg::Submit

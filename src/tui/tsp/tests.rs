@@ -3325,6 +3325,165 @@ fn native_styles_scene_cost() {
 }
 
 #[test]
+fn tern_composer_sends_to_the_group_with_the_inbox_list_open() {
+    for stale_frame in [true, false] {
+        let mut app = app();
+        app.tern = true;
+        app.posted(crate::runtime::hub::Posted {
+            id: 1,
+            author: "alice".into(),
+            kind: "finding".into(),
+            body: "Reading the example".into(),
+            mentions: vec![app.opts.human.clone()],
+            about: Default::default(),
+        });
+        assert!(!app.inbox().is_empty());
+        let (tx, rx) = mpsc::channel();
+        app.hub.set_listener(tx);
+        if !stale_frame {
+            app.on_msg(Msg::Inbox);
+        }
+        let event = serde_json::json!({"ev":"send", "sf":"s1", "id":EDITOR, "text":"A message for the group"});
+        let fake = Fake(Default::default(), vec![format!("\x1b_tsp;e;{event}\x1b\\").into_bytes()]);
+        let mut session = Session::with_terminal(fake, Options::new().app("collab").record(None)).unwrap().unwrap();
+        let sf = session.open(SurfaceOptions::inline()).unwrap();
+        session.render(sf, app.view()).unwrap();
+        if stale_frame {
+            app.on_msg(Msg::Inbox);
+        }
+
+        let Some(Input::Msg(msg, _)) = session.next(Some(Duration::from_millis(20))).unwrap() else { panic!("no composer submit") };
+        app.on_msg(msg);
+
+        assert_eq!(rx.try_iter().map(|p| p.body).collect::<Vec<_>>(), ["A message for the group"], "stale frame: {stale_frame}");
+        assert!(app.panel == Some((Panel::Inbox, 0)) && app.reading.is_none());
+        assert!(app.input.is_empty() && app.surface.draft.is_none());
+    }
+}
+
+#[test]
+fn tern_composer_submit_does_not_act_on_a_panel() {
+    for (name, panel) in
+        [("tasks", Panel::Tasks), ("members", Panel::Members), ("diff", Panel::Diff), ("plan", Panel::Plan), ("branch", Panel::Branch), ("spend", Panel::Spend)]
+    {
+        let mut app = app();
+        app.tern = true;
+        app.panel = Some((panel, 2));
+        if matches!(panel, Panel::Diff | Panel::Plan | Panel::Branch) {
+            app.noting = Some((3, "Saved group draft".into()));
+            app.input.set("Unsent review note".into());
+        }
+        let (tx, rx) = mpsc::channel();
+        app.hub.set_listener(tx);
+
+        app.on_msg(Msg::ComposerSend("Group message".into()));
+
+        assert_eq!(rx.try_iter().map(|p| p.body).collect::<Vec<_>>(), ["Group message"], "{name}");
+        assert!(app.panel == Some((panel, 2)), "{name}");
+        if matches!(panel, Panel::Diff | Panel::Plan | Panel::Branch) {
+            assert_eq!(app.noting, Some((3, "Saved group draft".into())), "{name}");
+            assert_eq!(app.input.text(), "Unsent review note", "{name}");
+        } else {
+            assert!(app.input.is_empty(), "{name}");
+        }
+    }
+
+    let mut app = app();
+    app.tern = true;
+    app.panel = Some((Panel::Tasks, 0));
+    app.input.set("From the Send button".into());
+    let (tx, rx) = mpsc::channel();
+    app.hub.set_listener(tx);
+    app.on_msg(Msg::Submit);
+    assert_eq!(rx.try_recv().unwrap().body, "From the Send button");
+    assert!(app.panel == Some((Panel::Tasks, 0)));
+}
+
+#[test]
+fn tern_composer_sends_to_the_group_with_an_inbox_failure_open() {
+    for button in [true, false] {
+        let mut app = app();
+        app.tern = true;
+        app.entry("alice", Some(0), Kind::Error, "A failed turn".into(), String::new());
+        let failure = app.entries.len() - 1;
+        app.input.set("Saved group draft".into());
+        app.on_msg(Msg::Inbox);
+        app.on_msg(Msg::Read(Some(failure)));
+        let (tx, rx) = mpsc::channel();
+        app.hub.set_listener(tx);
+        app.input.set("Group message".into());
+
+        app.on_msg(if button { Msg::Submit } else { Msg::ComposerSend("Group message".into()) });
+
+        assert_eq!(rx.try_iter().map(|p| p.body).collect::<Vec<_>>(), ["Group message"], "button: {button}");
+        assert!(app.input.is_empty(), "button: {button}");
+        assert_eq!(app.reading, Some(failure));
+        app.on_msg(Msg::Read(None));
+        assert_eq!(app.input.text(), "Saved group draft");
+    }
+}
+
+#[test]
+fn tern_send_without_an_editor_id_keeps_the_draft() {
+    let mut app = app();
+    app.tern = true;
+    app.on_msg(Msg::Inbox);
+    app.input.set("Keep the group draft".into());
+    let event = concat!("\x1b_tsp;e;", r#"{"ev":"send","sf":"s1","text":"Keep the group draft"}"#, "\x1b\\");
+    let fake = Fake(Default::default(), vec![event.as_bytes().to_vec()]);
+    let mut session = Session::<Msg>::with_terminal(fake, Options::new().app("collab").record(None)).unwrap().unwrap();
+    let sf = session.open(SurfaceOptions::inline()).unwrap();
+    session.render(sf, app.view()).unwrap();
+    assert!(!matches!(session.next(Some(Duration::from_millis(20))).unwrap(), Some(Input::Msg(..) | Input::Key(_))));
+    assert_eq!(app.input.text(), "Keep the group draft");
+    assert!(app.panel == Some((Panel::Inbox, 0)) && app.reading.is_none());
+}
+
+#[test]
+fn tern_group_and_reply_editors_keep_their_own_targets() {
+    let mut app = app();
+    app.tern = true;
+    app.posted(crate::runtime::hub::Posted {
+        id: 1,
+        author: "alice".into(),
+        kind: "finding".into(),
+        body: "Needs a reply".into(),
+        mentions: vec![app.opts.human.clone()],
+        about: Default::default(),
+    });
+    app.input.set("Group draft".into());
+    app.on_msg(Msg::Inbox);
+    app.tern_key(KeyEvent::from(KeyCode::Enter));
+    assert!(app.reading.is_some());
+    app.input.set("Unsent reply draft".into());
+    let (tx, rx) = mpsc::channel();
+    app.hub.set_listener(tx);
+
+    let events: Vec<_> = [(EDITOR, "Group message"), (REPLY, "Thread reply")]
+        .into_iter()
+        .map(|(id, text)| {
+            let event = serde_json::json!({"ev":"send", "sf":"s1", "id":id, "text":text});
+            format!("\x1b_tsp;e;{event}\x1b\\").into_bytes()
+        })
+        .collect();
+    let fake = Fake(Default::default(), events);
+    let mut session = Session::with_terminal(fake, Options::new().app("collab").record(None)).unwrap().unwrap();
+    let sf = session.open(SurfaceOptions::inline()).unwrap();
+    session.render(sf, app.view()).unwrap();
+    let Some(Input::Msg(msg, _)) = session.next(Some(Duration::from_millis(20))).unwrap() else { panic!("no composer submit") };
+    app.on_msg(msg);
+    assert_eq!(rx.try_recv().unwrap().body, "Group message");
+    assert_eq!(app.input.text(), "Unsent reply draft");
+    assert!(app.reading.is_some());
+    let Some(Input::Msg(msg, _)) = session.next(Some(Duration::from_millis(20))).unwrap() else { panic!("no reply submit") };
+    app.on_msg(msg);
+    assert_eq!(rx.try_recv().unwrap().body, "@alice re #1 (\"Needs a reply\"): Thread reply");
+    assert!(rx.try_recv().is_err());
+    app.on_msg(Msg::Read(None));
+    assert_eq!(app.input.text(), "Group draft");
+}
+
+#[test]
 fn tern_inbox_keeps_the_caret_on_its_reply() {
     use tern_sdk::{reconcile::Doc, wire::Op};
     let mut app = app();
@@ -5829,7 +5988,7 @@ fn tern_address_chip_does_not_change_the_saved_message_or_the_member_wake() {
         app.input.set(draft.into());
         if tern {
             assert!(app.view().regions()[1].unwrap().to_json().to_string().contains("omp.composer.to.name"));
-            app.on_msg(Msg::Send(draft.into()));
+            app.on_msg(Msg::ComposerSend(draft.into()));
         } else {
             app.key(KeyEvent::from(KeyCode::Enter));
         }

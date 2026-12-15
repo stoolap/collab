@@ -634,7 +634,7 @@ impl App {
             .text(text.to_owned())
             .cursor(cursor)
             .sendable(true)
-            .on_send(|t| Msg::Send(t.to_owned()))
+            .on_send(|t| Msg::ComposerSend(t.to_owned()))
             .on_edit(|e| Msg::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len))
             .on_focus(Msg::Focus);
         let mut ed = if suggest && let Some(g) = self.ghosts.last() {
