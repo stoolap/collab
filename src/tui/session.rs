@@ -170,6 +170,8 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool, res
         rewind_ask: None,
         steps: String::new(),
         watched: HashMap::new(),
+        job_reader: None,
+        job_readouts: HashMap::new(),
         reading: None,
         ghosts: Vec::new(),
         titles: HashMap::new(),

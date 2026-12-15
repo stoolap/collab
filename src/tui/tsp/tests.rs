@@ -7998,6 +7998,35 @@ fn a_command_of_several_lines_shows_whole_in_its_card() {
 }
 
 #[test]
+fn a_background_ci_watch_reads_the_redirected_log_without_a_literal_run_id() {
+    use crate::runtime::agents::AgentEvent;
+
+    let mut app = app();
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.tx = Some(tx);
+    app.entry("robin", None, Kind::Mine, "hi".into(), String::new());
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("ci.log");
+    let command = format!(
+        r#"id=$(gh run list --limit 1 --json databaseId -q '.[0].databaseId'); gh run watch "$id" --exit-status --interval 30 > '{}' 2>&1"#,
+        log.display()
+    );
+    app.agent_event(0, AgentEvent::ToolUse { id: "x".into(), name: "Bash".into(), input: serde_json::json!({"command": command, "run_in_background": true}) });
+    app.agent_event(0, AgentEvent::Jobs(vec![("b1".into(), "Watch CI".into())]));
+    std::fs::write(&log, "Refreshing run status every 30 seconds. Press Ctrl+C to quit.\n\n* main CI · 123\n\nJOBS\n✓ Build in 21s (ID 1)\nX Lint in 9s (ID 2)\n* Test (ID 3)\n\n").unwrap();
+    std::fs::File::options().write(true).open(&log).unwrap().set_modified(std::time::SystemTime::now() + Duration::from_secs(1)).unwrap();
+    let started = format!("Command running in background with ID: b1. Output is being written to: {}.", dir.path().join("shell.output").display());
+    app.agent_event(0, AgentEvent::ToolResult { id: "x".into(), is_error: false, text: started });
+    assert!(app.job_reader.is_some());
+    let read = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert!(app.handle_drawn(read));
+
+    let view = app.view();
+    let dock = view.regions()[1].unwrap().to_json().to_string();
+    assert!(dock.contains("1 failed · 1 running · 1 passed"), "the background card has no CI counts from the redirected log");
+}
+
+#[test]
 fn a_shell_waiting_on_a_ci_run_shows_its_jobs() {
     use crate::runtime::agents::AgentEvent;
     use crate::tui::ci::{Job as CiJob, State};

@@ -5,12 +5,12 @@ use super::{command_at, program, texts};
 /// digit before `>` (2>) is part of the operator, and `>&` takes its fd (a
 /// `>&` with no fd after it is a file's redirect, as `&>` is). A
 /// word says whether any of it was quoted.
-pub(super) enum Word {
+pub(crate) enum Word {
     Text(String, bool),
     Op(String),
 }
 
-pub(super) fn shell_words(command: &str) -> Vec<Word> {
+pub(crate) fn shell_words(command: &str) -> Vec<Word> {
     shell_words_with_patches(command, |_| {})
 }
 

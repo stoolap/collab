@@ -27,7 +27,7 @@ pub(super) enum State {
 }
 
 /// A job of the run, as gh lists it.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Job {
     pub(super) name: String,
     pub(super) state: State,
@@ -42,6 +42,19 @@ pub(super) struct Job {
 /// The jobs in `out`, if it is the output of one of gh's CI commands.
 pub(super) fn read(out: &str) -> Option<Vec<Job>> {
     checks(out).or_else(|| run(out)).or_else(|| json(out))
+}
+
+/// A file can end inside a refresh. Use a block only after gh wrote its
+/// next refresh marker or a blank line after the jobs.
+pub(super) fn read_watch_tail(out: &str) -> Option<Vec<Job>> {
+    let mut blocks = out.rsplit("\nJOBS\n").peekable();
+    while let Some(block) = blocks.next().filter(|_| blocks.peek().is_some()) {
+        let end = ["\n\n", "\nRefreshing run status every "].into_iter().filter_map(|mark| block.find(mark)).min();
+        if let Some(jobs) = end.and_then(|end| run_jobs(&block[..end])) {
+            return Some(jobs);
+        }
+    }
+    None
 }
 
 /// How many jobs are in each state, failures first; no zeros.
@@ -91,6 +104,10 @@ fn checks(out: &str) -> Option<Vec<Job>> {
 /// run again on each refresh: the last block is its state.
 fn run(out: &str) -> Option<Vec<Job>> {
     let (_, block) = out.rsplit_once("\nJOBS\n")?;
+    run_jobs(block)
+}
+
+fn run_jobs(block: &str) -> Option<Vec<Job>> {
     let mut jobs: Vec<Job> = Vec::new();
     for l in block.lines().take_while(|l| !l.trim().is_empty()) {
         let step = l.starts_with(' ');
@@ -250,6 +267,15 @@ mod tests {
         assert_eq!(read("JOBS\nthe word, then prose\n"), None);
         // a tab-separated table that is not checks
         assert_eq!(read("a\tpass\t1\tnot-a-link\n"), None);
+    }
+
+    #[test]
+    fn a_watch_tail_ignores_the_incomplete_refresh() {
+        let first = "\nJOBS\n✓ Build in 21s (ID 1)\nX Lint in 9s (ID 2)\n* Test (ID 3)\n";
+        let next = "Refreshing run status every 30 seconds. Press Ctrl+C to quit.\n\n* main CI · 123\n\nJOBS\n✓ Build in 21s (ID 1)\n";
+        assert_eq!(read_watch_tail(first), None);
+        let jobs = read_watch_tail(&format!("{first}{next}")).unwrap();
+        assert_eq!(states(&jobs), [("Build", State::Pass, "21s", ""), ("Lint", State::Fail, "9s", ""), ("Test", State::Running, "", "")]);
     }
 
     #[test]

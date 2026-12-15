@@ -55,6 +55,7 @@ mod diags;
 mod events;
 mod gitdiff;
 mod history;
+mod job_output;
 mod keys;
 mod layout;
 mod matches;
@@ -166,6 +167,7 @@ enum Ev {
     /// What gh read of the CI run a background shell waits on: the shell's
     /// ref, its gh arguments and the jobs, None when gh failed.
     Run(String, Vec<String>, Option<Vec<ci::Job>>),
+    JobOutput(String, Instant, Option<job_output::Readout>),
     /// A side question's (/btw) answer came: the member asked, and Claude
     /// Code's json result, or why there is none.
     Btw(String, String, Result<harness::SideAnswer, String>),
@@ -759,6 +761,8 @@ struct App {
     /// The CI runs members' background shells wait on, by the shell's ref
     /// ("alice/b1"): each job's state as gh last read it, None until read.
     watched: HashMap<String, Option<Vec<ci::Job>>>,
+    job_reader: Option<mpsc::Sender<job_output::Request>>,
+    job_readouts: HashMap<String, Option<job_output::Readout>>,
     /// The post My messages shows whole (tern only), else its list.
     reading: Option<usize>,
     /// One next-message suggestion per member, in receipt order. The

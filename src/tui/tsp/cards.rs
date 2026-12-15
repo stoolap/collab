@@ -428,8 +428,7 @@ pub(in crate::tui) fn tail(path: &std::path::Path, n: usize) -> Vec<String> {
 /// A shell a member runs in the background as tern's `job` card: what it
 /// does, whose it is, how long it has run, and the last line it wrote, or
 /// the counts of the CI run it waits on.
-pub(super) fn job_card(a: &Agent, j: &Job, run: Option<&[ci::Job]>) -> Node<Msg> {
-    let r = job_ref(a, j);
+pub(super) fn job_card(a: &Agent, j: &Job, r: String, run: Option<&[ci::Job]>, tests: Option<crate::nextest::Progress>) -> Node<Msg> {
     let head = ui::row()
         .key("head")
         .role("omp.tray.head")
@@ -439,6 +438,7 @@ pub(super) fn job_card(a: &Agent, j: &Job, run: Option<&[ci::Job]>) -> Node<Msg>
         .child(ui::node("elapsed").key("time").role("omp.tray.time").prop("age", j.since.elapsed().as_millis() as u64));
     let last = match run {
         Some(jobs) => ci::summary(jobs),
+        None if let Some(tests) = tests => format!("{}/{}", tests.done, tests.total),
         None => j.out.as_deref().and_then(|p| tail(p, 1).pop()).unwrap_or_default(),
     };
     ui::col()

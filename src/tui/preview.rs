@@ -106,6 +106,8 @@ impl App {
             rewind_ask: None,
             steps: String::new(),
             watched: HashMap::new(),
+            job_reader: None,
+            job_readouts: HashMap::new(),
             reading: None,
             ghosts: Vec::new(),
             titles: HashMap::new(),

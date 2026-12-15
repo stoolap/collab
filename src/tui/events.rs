@@ -46,6 +46,11 @@ impl App {
     /// state changes only its wait label: false when that label stays the
     /// same, as on each piece of a reasoning summary.
     pub(super) fn handle_drawn(&mut self, ev: Ev) -> bool {
+        if let Ev::JobOutput(ref r, begun, ref got) = ev
+            && (!self.job_output_is_live(r, begun) || self.job_readouts.get(r) == Some(got))
+        {
+            return false;
+        }
         let Ev::Agent(i, AgentEvent::RequestState(_)) = ev else {
             self.handle(ev);
             return true;
@@ -235,6 +240,11 @@ impl App {
                 }
                 self.read_run(r, args, RUN_EVERY);
             }
+            Ev::JobOutput(r, begun, got) => {
+                if self.job_output_is_live(&r, begun) {
+                    self.job_readouts.insert(r, got);
+                }
+            }
             Ev::Btw(name, question, answer) => self.btw_answer(&name, question, answer),
             Ev::Recap(stop, answer, line) => self.recap_answer(&stop, answer, line),
             Ev::CodexLimits(limits) => self.take_limits(limits),
@@ -297,6 +307,13 @@ impl App {
                 }
             }
         }
+    }
+
+    fn job_output_is_live(&self, key: &str, begun: Instant) -> bool {
+        self.job_readouts.contains_key(key)
+            && key
+                .split_once('/')
+                .is_some_and(|(name, id)| self.agents.iter().any(|a| !a.removed && a.name == name && a.jobs.iter().any(|j| j.id == id && j.since == begun)))
     }
 
     pub(super) fn tick_api_waits(&mut self) {
@@ -397,6 +414,9 @@ impl App {
         }
         if matches!(e, AgentEvent::Exited | AgentEvent::TurnEnd { .. }) && (self.agents[i].api_attempt.is_some() || self.agents[i].api_wait.is_some()) {
             self.api_attempt(i, agents::ApiAttempt::Discard(None));
+        }
+        if matches!(e, AgentEvent::Exited | AgentEvent::LaunchFailed(_)) {
+            self.finish_member_job_outputs(i);
         }
         let name = self.agents[i].name.clone();
         // a turn collab did not start, as Claude Code's own on a background
@@ -597,13 +617,25 @@ impl App {
                     && let Some(j) = self.agents[i].jobs.iter_mut().find(|j| j.id == job)
                 {
                     j.out = Some(out.split(". ").next().unwrap_or(out).trim_end_matches('.').into());
-                    // one waiting on a CI run: collab reads the run's jobs itself
                     let r = format!("{name}/{job}");
-                    if let Some(args) = self.tools.get(&id).and_then(|&ix| self.entries[ix].text.strip_prefix("Bash ")).and_then(ci::watched)
-                        && !self.watched.contains_key(&r)
+                    if let Some(entry) = self.tools.get(&id).map(|&ix| &self.entries[ix])
+                        && let Some(heading) = entry.text.strip_prefix("Bash ")
                     {
-                        self.watched.insert(r.clone(), None);
-                        self.read_run(r, args, Duration::ZERO);
+                        let input = serde_json::from_str::<Value>(&entry.detail).ok();
+                        let command = input.as_ref().and_then(|v| v["command"].as_str()).unwrap_or(heading);
+                        // Preserve the established read-only poll for a literal CI run.
+                        let gh = ci::watched(command);
+                        let source = j.out.as_deref().and_then(|out| job_output::source(command, out));
+                        let begun = j.since;
+                        let now = std::time::SystemTime::now();
+                        let since = now.checked_sub(entry.since.elapsed()).unwrap_or(now);
+                        if let Some(source) = source {
+                            self.watch_job_output(r.clone(), begun, since, source);
+                        }
+                        if let Some(args) = gh.filter(|_| !self.watched.contains_key(&r)) {
+                            self.watched.insert(r.clone(), None);
+                            self.read_run(r, args, Duration::ZERO);
+                        }
                     }
                 }
                 // a subagent sent to the background: its call runs on until
@@ -1136,6 +1168,9 @@ impl App {
                         None => agents::Job { id, what, since: std::time::Instant::now(), out: None },
                     })
                     .collect();
+                for j in before {
+                    self.finish_job_output(format!("{name}/{}", j.id));
+                }
             }
             // a subagent's step: under its Agent call, for that call's sheet;
             // none of it is the member's own (its doing, runs or turn)

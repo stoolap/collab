@@ -568,6 +568,7 @@ impl App {
         self.hub.stop_question_calls(std::slice::from_ref(&self.agents[i].name));
         self.cancel_model_choice(Some(i));
         self.withdraw_asks(i);
+        self.finish_member_job_outputs(i);
         self.agents[i].remove();
         self.held.retain(|(member, id, text)| member != name || !agents::is_question_reply(*id, text));
         if let Err(e) = self.hub.close_member_question(name, &self.opts.human) {
@@ -664,6 +665,7 @@ impl App {
                     let name = self.agents[i].name.clone();
                     self.error(format!("could not interrupt @{name}: {e}"));
                 } else if self.agents[i].stopped {
+                    self.finish_member_job_outputs(i);
                     self.interrupt_tools(i, false);
                 }
                 self.remove_sign_in_waiter(i);

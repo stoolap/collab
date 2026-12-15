@@ -47,7 +47,8 @@ use paths::{
     ASK_HINT, CREDENTIAL_NAMES, CREDENTIALS, HOLDS_CREDENTIALS, closed, collab_name, credential, credential_glob, credentials, lexical, mcp_settings_message,
     own_tree, patched, person_file, private_settings, resolve, shut, under,
 };
-use shell::{Word, read_group, shell_words, shell_words_with_patches, simple_group_source, starts};
+pub(crate) use shell::{Word, shell_words};
+use shell::{read_group, shell_words_with_patches, simple_group_source, starts};
 
 pub const FILE: &str = "rules";
 

@@ -1,0 +1,394 @@
+//! Progress read from a background shell's own output, not from its command.
+
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::{Duration, Instant, SystemTime};
+
+use super::{App, Ev, ci};
+use crate::nextest::{Nextest, Progress};
+use crate::rules::{Word, shell_words};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Runner {
+    Watch,
+    Nextest,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct Source {
+    pub(super) runner: Runner,
+    pub(super) path: PathBuf,
+}
+
+/// A watch refresh can include all steps of several jobs. Read at most 64
+/// KiB, even if the shell keeps writing while this read is in progress.
+const TAIL: u64 = 64 << 10;
+
+fn read_log(path: &Path, since: SystemTime, cursor: Option<u64>) -> Option<(u64, u64, Vec<u8>)> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut opts, libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    // Refuse devices and pipes before opening. Check the open handle too:
+    // the path may have changed since the first check.
+    if !path.symlink_metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut f = opts.open(path).ok()?;
+    let meta = f.metadata().ok()?;
+    if !meta.is_file() || meta.modified().ok()? < since {
+        return None;
+    }
+    let len = meta.len();
+    let start = len.saturating_sub(TAIL);
+    let skip = cursor.filter(|&at| at <= len).map_or(start, |at| at.max(start));
+    f.seek(SeekFrom::Start(skip)).ok()?;
+    let mut bytes = Vec::new();
+    f.take(len - skip).read_to_end(&mut bytes).ok()?;
+    let end = skip + bytes.len() as u64;
+    if skip > 0 && cursor != Some(skip) {
+        let end = bytes.iter().position(|b| *b == b'\n')?;
+        bytes.drain(..=end);
+    }
+    Some((skip, end, bytes))
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Readout {
+    Ci(Vec<ci::Job>),
+    Tests(Progress),
+}
+
+struct Scan {
+    source: Source,
+    begun: Instant,
+    since: SystemTime,
+    shown: Option<Readout>,
+    cursor: u64,
+    nextest: Nextest,
+    lost_prefix: bool,
+    ambiguous: bool,
+}
+
+impl Scan {
+    fn read(&mut self) -> Option<Readout> {
+        let path = &self.source.path;
+        match self.source.runner {
+            Runner::Watch => {
+                let (_, _, bytes) = read_log(path, self.since, None)?;
+                let text = String::from_utf8_lossy(&bytes);
+                let text = text.replace("\r\n", "\n");
+                ci::read_watch_tail(&text).map(Readout::Ci)
+            }
+            Runner::Nextest => {
+                let (start, end, bytes) = read_log(path, self.since, Some(self.cursor))?;
+                if start != self.cursor {
+                    self.nextest = Nextest::default();
+                    self.lost_prefix = start != 0;
+                }
+                self.cursor = end;
+                self.nextest.feed(&bytes);
+                if self.lost_prefix { None } else { self.nextest.progress().map(Readout::Tests) }
+            }
+        }
+    }
+}
+
+pub(super) enum Request {
+    Watch(String, Instant, SystemTime, Source),
+    End(String),
+}
+
+/// One disposable reader for the UI. Closing its inbox cancels the wait;
+/// a job's completion removes its source before the next scan.
+pub(super) fn start(events: mpsc::Sender<Ev>) -> Option<mpsc::Sender<Request>> {
+    use std::collections::HashMap;
+    let (tx, rx) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("job-output".into())
+        .spawn(move || {
+            let mut scans = HashMap::<String, Scan>::new();
+            loop {
+                let poll = Duration::from_millis(500);
+                let request = if scans.is_empty() { rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected) } else { rx.recv_timeout(poll) };
+                let mut apply = |request| match request {
+                    Request::Watch(key, begun, since, source) => {
+                        scans.insert(
+                            key,
+                            Scan { source, begun, since, shown: None, cursor: 0, nextest: Nextest::default(), lost_prefix: false, ambiguous: false },
+                        );
+                    }
+                    Request::End(key) => {
+                        scans.remove(&key);
+                    }
+                };
+                match request {
+                    Ok(request) => apply(request),
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+                loop {
+                    match rx.try_recv() {
+                        Ok(request) => apply(request),
+                        Err(mpsc::TryRecvError::Empty) => break,
+                        Err(mpsc::TryRecvError::Disconnected) => return,
+                    }
+                }
+                let mut counts = HashMap::new();
+                let keys: Vec<_> = scans
+                    .iter_mut()
+                    .map(|(key, scan)| {
+                        let id = log_id(&scan.source.path);
+                        *counts.entry(id.clone()).or_insert(0) += 1;
+                        (key, scan, id)
+                    })
+                    .collect();
+                for (key, scan, id) in keys {
+                    scan.ambiguous |= counts[&id] > 1;
+                    let got = if scan.ambiguous { None } else { scan.read() };
+                    if got != scan.shown {
+                        scan.shown.clone_from(&got);
+                        if events.send(Ev::JobOutput(key.clone(), scan.begun, got)).is_err() {
+                            return;
+                        }
+                    }
+                }
+            }
+        })
+        .ok()?;
+    Some(tx)
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum LogId {
+    Path(PathBuf),
+    #[cfg(unix)]
+    File(u64, u64),
+}
+
+fn log_id(path: &Path) -> LogId {
+    #[cfg(unix)]
+    if let Ok(meta) = path.metadata()
+        && meta.is_file()
+    {
+        use std::os::unix::fs::MetadataExt;
+        return LogId::File(meta.dev(), meta.ino());
+    }
+    LogId::Path(path.canonicalize().unwrap_or_else(|_| path.to_owned()))
+}
+
+impl App {
+    pub(super) fn watch_job_output(&mut self, key: String, begun: Instant, since: SystemTime, source: Source) {
+        if self.job_reader.is_none() {
+            self.job_reader = self.tx.clone().and_then(start);
+        }
+        if let Some(tx) = &self.job_reader
+            && tx.send(Request::Watch(key.clone(), begun, since, source)).is_ok()
+        {
+            self.job_readouts.insert(key, None);
+        }
+    }
+
+    pub(super) fn finish_job_output(&mut self, key: String) {
+        if self.job_readouts.remove(&key).is_some()
+            && let Some(tx) = &self.job_reader
+        {
+            let _ = tx.send(Request::End(key));
+        }
+    }
+
+    pub(super) fn finish_member_job_outputs(&mut self, i: usize) {
+        let a = &self.agents[i];
+        let keys: Vec<_> = a.jobs.iter().map(|j| super::tsp::job_ref(a, j)).collect();
+        for key in keys {
+            self.finish_job_output(key);
+        }
+    }
+
+    pub(super) fn job_ci(&self, key: &str) -> Option<&[ci::Job]> {
+        self.watched.get(key).and_then(|jobs| jobs.as_deref()).or_else(|| match self.job_readouts.get(key)?.as_ref()? {
+            Readout::Ci(jobs) => Some(jobs.as_slice()),
+            Readout::Tests(_) => None,
+        })
+    }
+
+    pub(super) fn job_tests(&self, key: &str) -> Option<Progress> {
+        match self.job_readouts.get(key)?.as_ref()? {
+            Readout::Tests(tests) => Some(*tests),
+            Readout::Ci(_) => None,
+        }
+    }
+}
+
+/// Find one plain runner call and one unambiguous output file. Never expand
+/// a word, execute shell code, or read a pipe's input as the runner's output.
+/// Claude can keep its shell's cwd between calls and does not report it here.
+pub(super) fn source(command: &str, output: &Path) -> Option<Source> {
+    if command.contains('`') {
+        return None;
+    }
+    let words = shell_words(command);
+    let mut calls = Vec::new();
+    let mut depth = 0usize;
+    let mut from = 0;
+    for (i, word) in words.iter().enumerate() {
+        if let Word::Op(op) = word {
+            match op.as_str() {
+                "(" => depth += 1,
+                ")" => depth = depth.checked_sub(1)?,
+                "|" | "&" | "||" => return None,
+                ";" | "\n" | "&&" if depth == 0 => {
+                    calls.push(&words[from..i]);
+                    from = i + 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    if depth != 0 {
+        return None;
+    }
+    calls.push(&words[from..]);
+
+    let mut matched = None;
+    let mut redirects = 0;
+    for call in calls {
+        let runner = match call {
+            [Word::Text(a, _), Word::Text(b, _), Word::Text(c, _), ..] => match (a.as_str(), b.as_str(), c.as_str()) {
+                ("gh", "run", "watch") => Some(Runner::Watch),
+                ("cargo", "nextest", "run") => Some(Runner::Nextest),
+                _ => None,
+            },
+            _ => None,
+        };
+        if runner.is_some() && call.iter().any(|word| matches!(word, Word::Op(op) if matches!(op.as_str(), "(" | ")"))) {
+            return None;
+        }
+        let mut target = None;
+        for (i, word) in call.iter().enumerate() {
+            if let Word::Op(op) = word
+                && let Some(Word::Text(path, _)) = call.get(i + 1)
+                && matches!(op.as_str(), ">" | "&>" | ">>" | "&>>" | ">&" | ">|")
+            {
+                redirects += 1;
+                // An old complete block can survive in an append log.
+                if !matches!(op.as_str(), ">" | "&>" | ">|") || path.starts_with("/dev/") || path.contains(['$', '`', '*', '?', '[', '{', '}', '~']) {
+                    return None;
+                }
+                target = Some(PathBuf::from(path));
+            }
+        }
+        if let Some(runner) = runner {
+            if matched.is_some() {
+                return None;
+            }
+            matched = Some((runner, target));
+        }
+    }
+    let (runner, target) = matched?;
+    if redirects != usize::from(target.is_some()) {
+        return None;
+    }
+    let path = target.unwrap_or_else(|| output.to_owned());
+    if !path.is_absolute() || path.starts_with("/dev") {
+        return None;
+    }
+    Some(Source { runner, path })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read_tail(path: &Path, since: SystemTime) -> Option<Vec<u8>> {
+        read_log(path, since, None).map(|(_, _, bytes)| bytes)
+    }
+
+    #[test]
+    fn reads_only_fresh_regular_file_bytes_from_the_end() {
+        use std::time::Duration;
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("log");
+        let mut body = vec![b'x'; TAIL as usize];
+        body.extend(b"\nlast complete line\n");
+        std::fs::write(&log, body).unwrap();
+        let modified = log.metadata().unwrap().modified().unwrap();
+        assert_eq!(read_tail(&log, modified).unwrap(), b"last complete line\n");
+        assert_eq!(read_tail(&log, modified + Duration::from_millis(1)), None);
+        assert_eq!(read_tail(dir.path(), modified), None);
+        assert_eq!(read_tail(&dir.path().join("missing"), modified), None);
+    }
+
+    #[test]
+    fn concurrent_watches_do_not_share_reads_and_stop_when_their_job_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("ci");
+        let second = dir.path().join("tests");
+        std::fs::write(&first, "\nJOBS\n✓ Build in 21s (ID 1)\n* Test (ID 2)\n\n").unwrap();
+        std::fs::write(&second, "PASS [ 0.1s] (1/3) c test\n").unwrap();
+        let (events, rx) = mpsc::channel();
+        let tx = start(events).unwrap();
+        let begun = Instant::now();
+        let watch = |key: &str, runner, path: &Path| {
+            tx.send(Request::Watch(key.into(), begun, SystemTime::UNIX_EPOCH, Source { runner, path: path.to_owned() })).unwrap();
+        };
+        watch("alice/ci", Runner::Watch, &first);
+        watch("alice/test", Runner::Nextest, &second);
+        let recv = || rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        let mut seen = std::collections::HashMap::new();
+        for _ in 0..2 {
+            let Ev::JobOutput(key, started, Some(got)) = recv() else { panic!("expected a job's readout") };
+            assert_eq!(started, begun);
+            seen.insert(key, got);
+        }
+        assert!(matches!(&seen["alice/ci"], Readout::Ci(jobs) if jobs.len() == 2 && jobs[0].name == "Build"));
+        assert_eq!(seen["alice/test"], Readout::Tests(Progress { done: 1, total: 3, failed: 0 }));
+
+        watch("bob/ci", Runner::Watch, &first);
+        assert!(matches!(recv(), Ev::JobOutput(key, _, None) if key == "alice/ci"));
+        tx.send(Request::End("alice/test".into())).unwrap();
+        tx.send(Request::End("bob/ci".into())).unwrap();
+        std::fs::write(&second, "PASS [ 0.1s] (2/3) c second\n").unwrap();
+        assert!(matches!(rx.recv_timeout(Duration::from_millis(650)), Err(mpsc::RecvTimeoutError::Timeout)));
+        drop(tx);
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(3)), Err(mpsc::RecvTimeoutError::Disconnected)));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn refuses_a_fifo_or_device() {
+        let dir = tempfile::tempdir().unwrap();
+        let pipe = dir.path().join("pipe");
+        let name = std::ffi::CString::new(std::os::unix::ffi::OsStrExt::as_bytes(pipe.as_os_str())).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        assert_eq!(read_tail(&pipe, SystemTime::UNIX_EPOCH), None);
+        assert_eq!(read_tail(Path::new("/dev/null"), SystemTime::UNIX_EPOCH), None);
+    }
+
+    #[test]
+    fn finds_only_the_runners_own_literal_output() {
+        let work = std::env::temp_dir().join("worktree");
+        let own = work.join("shell-output");
+        let found = |c| source(c, &own);
+        let watch = |path| Some(Source { runner: Runner::Watch, path });
+        let named = work.join("two words");
+        let command = format!(r#"id=$(gh run list -q '.[0].databaseId'); gh run watch "$id" --exit-status > '{}' 2>&1"#, named.display());
+        assert_eq!(found(&command), watch(named));
+        assert_eq!(found("gh run watch 5"), watch(own.clone()));
+        assert_eq!(found("cargo nextest run"), Some(Source { runner: Runner::Nextest, path: own.clone() }));
+        for command in [
+            "gh run watch $id > $LOG",
+            "gh run watch $id >> old-log",
+            "gh run watch $id | tail -10",
+            "gh run watch $id > /dev/null",
+            "gh run watch $id > relative-log",
+            "gh run watch $id > one; gh run watch $id > two",
+            "gh run watch $id > one; cat other > one",
+            "cd other && gh run watch $id > relative-log",
+            "echo $(gh run watch $id > not-its-output)",
+        ] {
+            assert_eq!(found(command), None, "{command}");
+        }
+    }
+}
