@@ -868,7 +868,7 @@ impl Conn {
                                     self.hub.set_change(a.id, r, diff, format!("git {}", args.join(" ")), !checked);
                                 }
                             }
-                            if reviewer.is_none() && !carry && pending.is_none() {
+                            if pr.is_none() && reviewer.is_none() && !carry && pending.is_none() {
                                 self.hub.set_approved(&self.name, &c).map_err(db)?;
                             }
                         } else if none {

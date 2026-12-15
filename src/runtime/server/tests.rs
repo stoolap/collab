@@ -3043,6 +3043,47 @@ mod check_queue {
     }
 
     #[test]
+    fn a_pr_done_without_a_check_does_not_approve_the_local_branch() {
+        for with_approval in [false, true] {
+            let f = Fixture::with_person(None);
+            let root = &f.paths.root;
+            let branch = f.commit();
+            assert!(git(root, &["branch", "collab/ann", &branch]).is_some());
+            if with_approval {
+                f.hub.set_approved("ann", &branch).unwrap();
+            }
+            let head = f.commit();
+            assert_ne!(head, branch);
+            assert!(git(root, &["remote", "add", "origin", root.to_str().unwrap()]).is_some());
+            assert!(git(root, &["update-ref", "refs/pull/7/head", &head]).is_some());
+
+            let mut ann = Local::join(f.hub.clone(), &f.paths, "ann").unwrap();
+            let go = AtomicBool::new(false);
+            let task = RawValue::from_string(r#"{"title":"finish the task","claim":true}"#.into()).unwrap();
+            let (out, err) = ann.call("task", Some(&task), "1", &go);
+            assert!(!err, "{out}");
+            let done = RawValue::from_string(r#"{"id":1,"pr":7,"note":"finished"}"#.into()).unwrap();
+            let (out, err) = ann.call("done", Some(&done), "2", &go);
+            assert!(!err, "{out}");
+            assert_eq!(f.status(1), "done");
+            assert_eq!(f.hub.done_at(1).as_deref(), Some(head.as_str()));
+            assert_eq!(f.hub.write(|s| s.pr(1)).unwrap(), Some(7));
+            let prior = with_approval.then_some(branch.as_str());
+            assert_eq!(f.hub.approved_at("ann").as_deref(), prior);
+            let (hub, _) = restart_checks(&f);
+            assert_eq!(hub.approved_at("ann").as_deref(), prior);
+
+            let (out, err) = ann.call("task", Some(&task), "3", &go);
+            assert!(!err, "{out}");
+            let done = RawValue::from_string(r#"{"id":2,"note":"finished"}"#.into()).unwrap();
+            let (out, err) = ann.call("done", Some(&done), "4", &go);
+            assert!(!err, "{out}");
+            assert_eq!(f.status(2), "done");
+            assert_eq!(f.hub.approved_at("ann").as_deref(), Some(branch.as_str()));
+        }
+    }
+
+    #[test]
     fn a_pr_check_recovers_its_pr_target_even_without_a_done_notice() {
         for person in [None, Some("person")] {
             let f = Fixture::with_person(person);
