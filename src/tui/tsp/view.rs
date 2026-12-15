@@ -115,6 +115,47 @@ impl App {
             self.record_decisions([None; 3], frame);
             return self.close_prompt();
         }
+        let mut main = self.transcript();
+        let mut dock: Vec<Node<Msg>> = Vec::new();
+        self.dock_toasts(&mut dock);
+        let (why_shown, shown_poll) = self.decision_cards(&mut dock);
+        let mut layer = Vec::new();
+        self.panel_overlays(&mut layer, suggestion_width);
+        self.autocomplete_overlay(&mut layer);
+        let mut board = String::new();
+        let _ = self.hub.board(&mut board);
+        self.dock_status(&mut dock, &board);
+        let fresh = self.dock_composer(&mut dock, &board, why_shown, suggestion_width);
+        if self.tape {
+            layer.push(self.tape());
+        }
+        if let Some(group) = &self.sign_in {
+            layer.push(group.window.tern(&self.sign_in_waiting(), Msg::SignInAction));
+        }
+        if let Some(window) = &self.other_endpoints {
+            layer.push(window.tern());
+        }
+        if fresh {
+            // a release's notes stay, under it, centred with it as one block
+            let mut news = (0..self.entries.len()).filter(|&i| super::super::is_update(&self.entries[i])).map(|i| self.node(i, false, false)).peekable();
+            let mut welcome = self.welcome();
+            if news.peek().is_some() {
+                welcome = welcome.child(ui::col().key("news").role("collab.news").gap(ui::Gap::Sm).children(news));
+            }
+            main = vec![welcome.into()];
+        }
+        let shown = if self.secret_window() || self.tape || self.tern_question_editing() {
+            [None; 3]
+        } else {
+            let plan = self.panel.filter(|(panel, _)| *panel == Panel::Plan).and_then(|_| self.plan_decision());
+            [self.ask_serial().map(Decision::Ask), shown_poll, plan]
+        };
+        self.record_decisions(shown, frame);
+        let view = View::new().main(ui::col().children(main)).dock(dock);
+        if layer.is_empty() { view } else { view.layer(ui::col().children(layer)) }
+    }
+
+    fn transcript(&self) -> Vec<Node<Msg>> {
         let mut shown: Vec<usize> = self.tern_drawn(false).collect();
         // a message right after another of the same author's continues it
         let said = |i: usize| matches!(self.entries[i].kind, Kind::Mine | Kind::Post { .. } | Kind::Text);
@@ -188,7 +229,10 @@ impl App {
         if let Some(groups) = reads {
             groups.finish(self, &mut main);
         }
-        let mut dock: Vec<Node<Msg>> = Vec::new();
+        main
+    }
+
+    fn dock_toasts(&self, dock: &mut Vec<Node<Msg>>) {
         if let Some((i, head, sub, tone, message)) = self.toast() {
             // keyed by the entry's serial: a cut of the stream is no new toast
             let serial = self.entries[i].serial;
@@ -207,6 +251,9 @@ impl App {
         if let Some((n, text, _)) = &self.surface.tray_notice {
             dock.push(ui::node("toast").key(format!("tray.notice{n}")).prop("text", "Tray action unavailable").prop("sub", text.clone()).prop("tone", "info"));
         }
+    }
+
+    fn decision_cards(&self, dock: &mut Vec<Node<Msg>>) -> (bool, Option<Decision>) {
         if let Some(&i) = self.asks.front() {
             let e = &self.entries[i];
             // the asks behind it are counted, as the ratatui bar does
@@ -315,10 +362,13 @@ impl App {
             let foot = choice_footer().child(later).child(vote);
             dock.push(choice_card("ballot", "Poll").child(card).child(field).child(foot).into());
         }
+        (why_shown, shown_poll)
+    }
+
+    fn panel_overlays(&self, layer: &mut Vec<Node<Msg>>, suggestion_width: usize) {
         // the Ctrl+T or Ctrl+O panel: a sheet at the right of the stream,
         // which stays in sight; a click outside it closes it, as Esc does.
         // The person's messages at the left, by their seg.
-        let mut layer: Vec<Node<Msg>> = Vec::new();
         let sheet = |key: &str, head: &str, rows: Vec<Node<Msg>>| -> Node<Msg> {
             ui::overlay()
                 .key(key.to_owned())
@@ -540,10 +590,12 @@ impl App {
             Some((Panel::Context, _)) => layer.push(self.context_picker()),
             None => {}
         }
+    }
+
+    fn autocomplete_overlay(&self, layer: &mut Vec<Node<Msg>>) {
         // tern's composer, as omp builds it: the box is the col's role, the
         // / or @ list rises from the caret in it, the picked item selected
         // as ↑↓ move it
-        let mut composer = ui::col().key("line").role("omp.editor");
         let list = self.list();
         if !list.is_empty() {
             let picked = format!("{LIST}.{}", self.pick.min(list.len() - 1));
@@ -567,8 +619,9 @@ impl App {
                     .into(),
             );
         }
-        let mut board = String::new();
-        let _ = self.hub.board(&mut board);
+    }
+
+    fn dock_status(&self, dock: &mut Vec<Node<Msg>>, board: &str) {
         // omp's activity row over the tray: while members work, a spinner,
         // the time since the first of them started, how many work and who
         // waits for the person, by name, as a card can be out of view (what
@@ -611,7 +664,7 @@ impl App {
         // only while a task waits on the board (open, held, in review or
         // scheduled): with all done, it would say "All done" for good
         let waits = || board.lines().any(|l| board_item(l).is_some());
-        if let Some(hud) = self.checklist(&board, "hud").filter(|_| self.panel.is_none() && waits()) {
+        if let Some(hud) = self.checklist(board, "hud").filter(|_| self.panel.is_none() && waits()) {
             activity = activity.child(hud.role("omp.hud.todo"));
         }
         // omp's progress rows over the activity: each check collab runs, and
@@ -642,7 +695,7 @@ impl App {
             });
             dock.push(ui::col().key("checks").role("collab.checks").children(rows).into());
         }
-        if let Some(reviews) = self.review_row(&board) {
+        if let Some(reviews) = self.review_row(board) {
             dock.push(reviews);
         }
         // the members as tern's tray joined to the composer, under its
@@ -701,6 +754,10 @@ impl App {
             });
             dock.push(ui::col().key("queue").role("omp.queue").children(items).into());
         }
+    }
+
+    fn dock_composer(&self, dock: &mut Vec<Node<Msg>>, board: &str, why_shown: bool, suggestion_width: usize) -> bool {
+        let mut composer = ui::col().key("line").role("omp.editor");
         // nothing said yet: collab's welcome in place of its intro; any
         // other line, as /help's answer, ends it. It names the members, so
         // their tray waits.
@@ -708,7 +765,7 @@ impl App {
         let secret_window = self.secret_window();
         let suggest = !secret_window && self.input.is_empty() && self.replying().is_none() && !why_shown && self.searching.is_none();
         if !fresh && !self.surface.no_tray {
-            dock.push(self.tray(&board));
+            dock.push(self.tray(board));
         }
         // a reply being written shows in its box only, not here too
         // and a vote's why in its card's field
@@ -792,6 +849,30 @@ impl App {
         if !secret_window {
             composer = composer.child(ed);
         }
+        composer = composer.child(self.composer_bar(address.is_none(), self.composer_facts(board, fresh)));
+        // Tab takes the placeholder; the older suggestions share one native row.
+        if suggest && self.ghosts.len() > 1 {
+            let items: Vec<_> = self
+                .ghosts
+                .iter()
+                .rev()
+                .take(VISIBLE_SUGGESTIONS)
+                .skip(1)
+                .map(|g| ui::Suggestion::new(suggestion_label(&g.text, suggestion_width)).id(g.text.clone()).icon("sparkles"))
+                .collect();
+            dock.push(
+                ui::col()
+                    .key("next")
+                    .prop("align", "center")
+                    .child(ui::suggestions().key("chips").items(items).on_activate(|g| Msg::Suggest(g.to_owned())))
+                    .into(),
+            );
+        }
+        dock.push(composer.into());
+        fresh
+    }
+
+    fn composer_facts(&self, board: &str, fresh: bool) -> Vec<Node<Msg>> {
         // the group's own facts go in the composer's bar after its own, as
         // omp puts its status line there: no row of their own, and tern
         // drops the lowest priority first when the bar runs out of room
@@ -856,53 +937,7 @@ impl App {
             // the keys and commands, a click away, so none has to be known first
             facts.push(ui::seg("Help").key("keys").side(Side::Right).prop("icon", "keyboard").on_click(Msg::Keys).into());
         }
-        composer = composer.child(self.composer_bar(address.is_none(), facts));
-        // Tab takes the placeholder; the older suggestions share one native row.
-        if suggest && self.ghosts.len() > 1 {
-            let items: Vec<_> = self
-                .ghosts
-                .iter()
-                .rev()
-                .take(VISIBLE_SUGGESTIONS)
-                .skip(1)
-                .map(|g| ui::Suggestion::new(suggestion_label(&g.text, suggestion_width)).id(g.text.clone()).icon("sparkles"))
-                .collect();
-            dock.push(
-                ui::col()
-                    .key("next")
-                    .prop("align", "center")
-                    .child(ui::suggestions().key("chips").items(items).on_activate(|g| Msg::Suggest(g.to_owned())))
-                    .into(),
-            );
-        }
-        dock.push(composer.into());
-        if self.tape {
-            layer.push(self.tape());
-        }
-        if let Some(group) = &self.sign_in {
-            layer.push(group.window.tern(&self.sign_in_waiting(), Msg::SignInAction));
-        }
-        if let Some(window) = &self.other_endpoints {
-            layer.push(window.tern());
-        }
-        if fresh {
-            // a release's notes stay, under it, centred with it as one block
-            let mut news = (0..self.entries.len()).filter(|&i| super::super::is_update(&self.entries[i])).map(|i| self.node(i, false, false)).peekable();
-            let mut welcome = self.welcome();
-            if news.peek().is_some() {
-                welcome = welcome.child(ui::col().key("news").role("collab.news").gap(ui::Gap::Sm).children(news));
-            }
-            main = vec![welcome.into()];
-        }
-        let shown = if self.secret_window() || self.tape || self.tern_question_editing() {
-            [None; 3]
-        } else {
-            let plan = self.panel.filter(|(panel, _)| *panel == Panel::Plan).and_then(|_| self.plan_decision());
-            [self.ask_serial().map(Decision::Ask), shown_poll, plan]
-        };
-        self.record_decisions(shown, frame);
-        let view = View::new().main(ui::col().children(main)).dock(dock);
-        if layer.is_empty() { view } else { view.layer(ui::col().children(layer)) }
+        facts
     }
 
     /// The person's posts that wait for a member: queued for its turn's end
