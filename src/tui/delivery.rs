@@ -87,12 +87,14 @@ impl App {
         let n = waiting_plan_post(body)?;
         let ix = self.entries.iter().rposition(|e| e.post == n && is_plan(e))?;
         self.entries[ix].kind = Kind::Post { to_me: true };
+        self.review_target_changed(n);
         // A verdict can arrive before its earlier notice is drawn.
         self.review.formal_plans.entry(n).or_insert(true).then_some(ix)
     }
 
     pub(super) fn read_plan_verdict(&mut self, post: i64) {
         self.review.formal_plans.insert(post, false);
+        self.review_target_changed(post);
         // the verdict answers the plan Tern's window holds, even from the
         // Plan panel over it: the window may go back
         if self.surface.held.and_then(|s| self.entry_index(s)).is_some_and(|h| self.thread(h).iter().any(|&j| self.entries[j].post == post)) {
@@ -222,6 +224,9 @@ impl App {
         // a task went into review or out of it: the review cards follow now
         if p.kind == "done" || p.kind == "review" {
             self.checked = None;
+            if let Some(task) = p.about.task {
+                self.review_target_changed(task);
+            }
             if p.author == SYSTEM
                 && matches!(p.about.step.as_deref(), Some("review.approve" | "review.back"))
                 && let Some(task) = p.about.task
@@ -1183,12 +1188,17 @@ impl App {
     /// The person's verdict `text` on plan `post`, as sent to its author:
     /// a plan from plan mode is settled, and its author told what follows.
     pub(super) fn plan_answer(&mut self, post: i64, ok: bool, mut text: String) -> String {
+        self.plan_followup(post, ok, &mut text);
+        text
+    }
+
+    pub(super) fn plan_followup(&mut self, post: i64, ok: bool, text: &mut String) -> bool {
         match self.plan_settled(post, ok) {
             Some(true) => text.push_str("\n\ncollab took you out of plan mode: go on with it."),
             Some(false) => text.push_str("\n\nYou stay in plan mode. Submit the revised plan."),
-            None => {}
+            None => return false,
         }
-        text
+        true
     }
 
     /// The plan a "plan #N waits for your approval" notice names: its

@@ -1256,16 +1256,9 @@ impl App {
         if label.is_empty()
             && !self.tern
             && self.noting.is_none()
-            && let Some(review) = self.input.text().strip_prefix("/review ")
+            && let Some(hint) = self.review_hint()
         {
-            let mut fields = review.splitn(3, ' ');
-            if let (Some(id), Some(verdict)) = (fields.next().and_then(|id| id.trim_start_matches('#').parse::<i64>().ok()), fields.next()) {
-                label = match verdict {
-                    "ok" => format!(" Task {id} is not approved yet. Add a note, then press Enter. "),
-                    "back" => format!(" Task {id} is not sent back yet. Write what to fix, then press Enter. "),
-                    _ => label,
-                };
-            }
+            label = format!(" {hint} ");
         }
         let dash = "─".repeat((rule.width as usize).saturating_sub(label.chars().count() + 1));
         let dim = Style::default().fg(Color::DarkGray);

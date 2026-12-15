@@ -16,6 +16,7 @@
 //! review's buttons.
 
 use super::*;
+use crate::tui::commands::ReviewDraft;
 use crate::tui::{BranchLog, Pr, Prompt};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -28,7 +29,7 @@ struct InboxReturn {
     scroll: u16,
     panel: Option<Panel>,
     draft: Prompt,
-    // A task verdict uses the group editor for its required note.
+    // A task verdict uses the group editor without losing the inbox draft.
     command: Option<String>,
 }
 
@@ -151,26 +152,29 @@ impl App {
             return;
         }
         self.drop_note();
-        let command = format!("/review {id} {verdict} ");
+        let command = format!("/review task:{id} {verdict} ");
         self.remember_review_panel(None);
         if let Some(back) = &mut self.review.inbox_return {
             back.command = Some(command.clone());
         }
         self.panel = None;
         self.input.set(command);
+        self.bind_review_draft();
     }
 
     pub(in crate::tui) fn task_verdict_open(&self) -> bool {
         self.review.inbox_return.as_ref().is_some_and(|back| back.command.is_some())
     }
 
-    /// Only a note for the selected verdict completes this composer step.
+    /// Only the selected verdict completes this composer step.
     pub(in crate::tui) fn finish_task_verdict(&mut self) {
-        let Some(prefix) = self.review.inbox_return.as_ref().and_then(|back| back.command.as_deref()) else { return };
-        let Some(note) = self.input.text().strip_prefix(prefix).map(str::trim).filter(|note| !note.is_empty()) else { return };
-        let text = self.prepare_input(&format!("{prefix}{note}"));
-        self.close_review_panel();
-        self.submit_text(&text, false);
+        let original = self.review.inbox_return.as_ref().and_then(|back| back.command.as_deref()).and_then(ReviewDraft::parse);
+        let draft = ReviewDraft::parse(self.input.text());
+        if !original.zip(draft).is_some_and(|(original, draft)| original.same_verdict(&draft)) {
+            self.info("Keep the review command, or press Esc to leave this review draft.".into());
+            return;
+        }
+        self.submit_review_draft();
     }
 
     /// Every 15 s, on either screen: whether a newer collab waits, the main
@@ -1074,16 +1078,10 @@ impl App {
 
     /// Diff, Approve and Send back for task `id` in review.
     pub(super) fn review_buttons(&self, id: i64) -> ui::Row<Msg> {
-        let picked = self
-            .input
-            .text()
-            .strip_prefix("/review ")
-            .and_then(|r| r.split_once(' '))
-            .filter(|(n, _)| n.parse() == Ok(id))
-            .map(|(_, r)| r.split(' ').next().unwrap_or_default());
+        let picked = self.picked_task_verdict(id);
         let button = |label: &str, verdict: &str| {
             let b = ui::button(label.to_owned()).key(verdict.to_owned()).on_click(Msg::Review(id, verdict.to_owned()));
-            b.size(ui::ButtonSize::Sm).on(picked == Some(verdict))
+            b.size(ui::ButtonSize::Sm).on(picked == Some(verdict == "ok"))
         };
         // the change itself, file by file, before a verdict
         let diff = ui::button("Diff").key("diff").size(ui::ButtonSize::Sm).on_click(Msg::Diff(id));

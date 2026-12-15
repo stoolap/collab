@@ -840,6 +840,12 @@ impl App {
             );
         }
         let address = self.draft_address();
+        if !secret_window
+            && !text.is_empty()
+            && let Some(hint) = self.review_hint()
+        {
+            composer = composer.child(ui::text(ui::span(hint).style(ui::Token::Muted)).key("review-hint"));
+        }
         if let Some((name, member, _)) = address {
             composer = composer.child(Self::address_chip(name, member));
         } else if !secret_window {

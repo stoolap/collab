@@ -100,7 +100,7 @@ pub(super) fn pick_reviewer(s: &Session, crew: &Crew, job: Role, owner: &str, no
 pub(super) fn reviews(hub: &Hub, reviewer: &str, id: i64) -> String {
     match hub.person().as_deref() == Some(reviewer) {
         true => format!(
-            "@{reviewer} reviews it, as no other member can: Diff on its done notice shows the change; Approve or Send back there, or /review {id} ok|back with a note"
+            "@{reviewer} reviews it, as no other member can: Diff shows the change. Approve, then press Enter; a note is optional. Send back needs a reason."
         ),
         false => format!("@{reviewer} reviews it: look at the change, then call review with task {id} to approve it or send it back"),
     }
@@ -204,6 +204,43 @@ pub fn review(
     stop: Option<&AtomicBool>,
     out: &mut String,
 ) -> stoolap::Result<bool> {
+    review_delivery(hub, root, data, reviewer, id, approve, note, findings, checked, nits, stop, None, out)
+}
+
+/// The person's draft may have stayed open while a different commit arrived.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn review_user(
+    hub: &Arc<Hub>,
+    root: &Path,
+    data: &Path,
+    reviewer: &str,
+    id: i64,
+    approve: bool,
+    note: &str,
+    findings: &[&str],
+    nits: &[&str],
+    expected: Option<&str>,
+    out: &mut String,
+) -> stoolap::Result<bool> {
+    review_delivery(hub, root, data, reviewer, id, approve, note, findings, &[], nits, None, Some(expected), out)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn review_delivery(
+    hub: &Arc<Hub>,
+    root: &Path,
+    data: &Path,
+    reviewer: &str,
+    id: i64,
+    approve: bool,
+    note: &str,
+    findings: &[&str],
+    checked: &[&str],
+    nits: &[&str],
+    stop: Option<&AtomicBool>,
+    expected: Option<Option<&str>>,
+    out: &mut String,
+) -> stoolap::Result<bool> {
     // a check that has ended gives its result under check_result: an
     // user decision waits for it, or for `stop`, the member's /stop. A
     // check's own send-back already holds it.
@@ -225,6 +262,10 @@ pub fn review(
         return Ok(false);
     }
     let delivered = hub.done_at(id);
+    if expected.is_some_and(|expected| expected != delivered.as_deref()) {
+        let _ = write!(out, "Task {id}'s delivery changed. Open the review again before sending a verdict.");
+        return Ok(false);
+    }
     let task = hub.write(|s| -> stoolap::Result<_> {
         let Some((status, owner, title, _)) = s.task(id)? else { return Ok(Err(format!("there is no task {id}"))) };
         let owner = owner.unwrap_or_default();
@@ -319,7 +360,9 @@ pub fn review(
     if let Some(c) = done.as_deref().filter(|_| approve) {
         let _ = write!(text, " at {}", &c[..c.len().min(7)]);
     }
-    let _ = write!(text, ": {note}");
+    if !note.is_empty() {
+        let _ = write!(text, ": {note}");
+    }
     for f in findings {
         let _ = write!(text, "\n- {f}");
         if !approve && reviewer != SYSTEM && f.starts_with("$ ") {

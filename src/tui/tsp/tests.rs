@@ -5607,6 +5607,7 @@ fn a_task_in_review_is_a_card_the_person_approves_or_sends_back() {
     app.agents[0].dir = root;
     assert!(app.boxed(&app.entries[ix]));
     app.input.set("/review 1 back ".into());
+    app.refresh_review_draft();
     assert!(card(&app).contains(r#""on":true"#));
     // done again after it was sent back: the buttons move to the new notice
     app.posted(super::super::Posted {
@@ -5621,7 +5622,7 @@ fn a_task_in_review_is_a_card_the_person_approves_or_sends_back() {
     assert!(app.node(app.entries.len() - 1, false, false).to_json().to_string().contains("Approve"));
     // a note is needed, as from a member
     app.submit("/review 1 back");
-    assert!(app.entries.last().is_some_and(|e| e.text.contains("the note too")));
+    assert!(app.entries.last().is_some_and(|e| e.text.contains("Write what to fix")));
     app.submit("/review 1 back the EOF case fails");
     assert_eq!(app.entries.last().map(|e| e.text.as_str()), Some("sent back task 1"));
     app.reviews = in_review(&app.hub, &app.paths.root);
@@ -5694,7 +5695,7 @@ fn task_verdicts_read_only_the_delivery_they_answer() {
         let other = announce(&mut app, "alice", "say", "The parser also needs a test.", About::default());
         assert_eq!(app.unread, [done, other]);
         app.unread.push(check); // If its linked check notice is also unread, read it with the delivery.
-        app.submit("/review 1 ok");
+        app.submit("/review 1 back");
         assert_eq!(app.unread, [done, other, check]);
         if tern {
             app.on_msg(Msg::Review(1, verdict.into()));
@@ -5714,6 +5715,72 @@ fn task_verdicts_read_only_the_delivery_they_answer() {
         resumed.hub = app.hub.clone();
         assert!(resumed.replay());
         assert_eq!(resumed.unread.iter().map(|&i| resumed.entries[i].post).collect::<Vec<_>>(), [post]);
+    }
+}
+
+#[test]
+fn review_drafts_keep_the_shown_target_and_do_not_send_on_click() {
+    let mut app = App::offline(&["alice"]);
+    app.tern = true;
+    crate::runtime::server::plan(&app.hub, "alice", "Test the lexer").unwrap();
+    let last = app.hub.read(|s| s.last_ids()).unwrap().0;
+    let id = (1..=last).find(|&id| app.hub.read(|s| s.plan(id)).unwrap().is_some()).unwrap();
+    for _ in 0..id {
+        app.submit("/task Lexer");
+    }
+    let human = app.opts.human.clone();
+    app.hub
+        .write(|s| {
+            s.claim(id, "alice", &mut String::new())?;
+            s.done_as(id, "alice", Some("Measured"), Some(&human), true, None, &mut String::new())?;
+            Ok::<_, stoolap::Error>(())
+        })
+        .unwrap();
+    app.reviews = in_review(&app.hub, &app.paths.root);
+    let dock = |app: &App| app.view().regions()[1].unwrap().to_json().to_string();
+    let waits = |app: &App| app.hub.read(|s| s.plan(id)).unwrap().unwrap().1;
+    let status = |app: &App| app.hub.read(|s| s.task(id)).unwrap().unwrap().0;
+
+    app.hub.write(|s| s.set_plan(id, "plan.review")).unwrap();
+    app.on_msg(Msg::Edit(0, 0, format!("/review {id} ok"), 0, 0));
+    assert!(dock(&app).contains(&format!("Press Enter to approve task {id}.")));
+    app.hub.write(|s| s.set_plan(id, "plan.user")).unwrap();
+    app.on_msg(Msg::Submit(None));
+    assert_eq!(app.input.text(), format!("/review {id} ok"));
+    assert_eq!(status(&app), "review");
+    assert_eq!(waits(&app), "plan.user");
+    assert!(!dock(&app).contains("Press Enter to approve"));
+
+    app.on_msg(Msg::Review(id, "ok".into()));
+    assert_eq!(app.input.text(), format!("/review task:{id} ok "));
+    assert!(dock(&app).contains(&format!("Press Enter to approve task {id}.")));
+    assert_eq!(status(&app), "review");
+    app.hub.check_start(id, "fixture");
+    app.on_msg(Msg::Submit(None));
+    assert!(app.entries.last().is_some_and(|e| e.text.contains("check is still running")));
+    assert_eq!(app.input.text(), format!("/review task:{id} ok "));
+    app.hub.forget_check(id);
+    app.on_msg(Msg::Submit(None));
+    assert_eq!(status(&app), "done");
+    assert_eq!(waits(&app), "plan.user");
+    assert!(app.input.is_empty() && !dock(&app).contains("Press Enter to approve"));
+    let mut recent = Vec::new();
+    app.hub.read(|s| s.recent(1, &mut recent)).unwrap();
+    assert!(recent[0].body.contains("(Lexer)\n"), "{}", recent[0].body);
+
+    app.on_msg(Msg::Edit(0, 0, format!("/review {id} ok"), 0, 0));
+    assert!(dock(&app).contains(&format!("Press Enter to approve plan {id}.")));
+    app.on_msg(Msg::ComposerSend(app.input.text().to_owned(), None));
+    assert_eq!(waits(&app), "plan.approved");
+    app.hub.read(|s| s.recent(1, &mut recent)).unwrap();
+    assert!(recent[0].body.starts_with(&format!("@alice re://{id} approved.\n\n")), "{}", recent[0].body);
+
+    for text in ["/review ok", "/review 999 ok"] {
+        let len = app.input.text().len();
+        app.on_msg(Msg::Edit(0, len, text.into(), 0, len));
+        assert!(!dock(&app).contains("Press Enter to approve"));
+        app.on_msg(Msg::Submit(None));
+        assert_eq!(app.input.text(), text);
     }
 }
 
@@ -5748,16 +5815,20 @@ fn task_review_keeps_the_inbox_and_its_reply_after_the_verdict_note() {
         };
         choose(&mut app);
         assert!(app.panel.is_none() && app.keeps_inbox_open());
+        assert_eq!(app.hub.read(|s| s.task(1)).unwrap().unwrap().0, "review");
         app.key(KeyEvent::from(KeyCode::Esc));
         assert!(matches!(app.panel, Some((Panel::Inbox, _))) && app.input.text() == "conversation draft");
         choose(&mut app);
-        app.submit_input(false); // No verdict without a note.
-        assert!(app.panel.is_none() && app.task_verdict_open());
-        let command = format!("{}Reviewed the delivery.", app.input.text());
+        if verdict == "back" {
+            let draft = app.input.text().to_owned();
+            app.submit_input(false);
+            assert!(app.panel.is_none() && app.task_verdict_open());
+            assert_eq!(app.input.text(), draft);
+            app.input.insert_str("Reviewed the delivery.");
+        }
         if tern {
-            app.on_msg(Msg::ComposerSend(command, None));
+            app.on_msg(Msg::ComposerSend(app.input.text().to_owned(), None));
         } else {
-            app.input.set(command);
             app.key(KeyEvent::from(KeyCode::Enter));
         }
         assert_eq!(app.hub.write(|s| s.task(1)).unwrap().unwrap().0, status);
@@ -5795,7 +5866,7 @@ fn a_task_in_the_persons_review_keeps_a_button_to_its_diff_over_the_composer() {
     // Approve there: the composer holds the verdict, the person writes
     // only the note
     app.on_msg(Msg::Review(1, "ok".into()));
-    assert!(app.panel.is_none() && app.input.text() == "/review 1 ok ");
+    assert!(app.panel.is_none() && app.input.text() == "/review task:1 ok ");
     let sent = format!("{}good", app.input.text());
     app.submit(&sent);
     assert_eq!(app.hub.write(|s| s.task(1)).unwrap().map(|t| t.0), Some("done".into()));

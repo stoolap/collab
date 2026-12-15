@@ -654,6 +654,7 @@ impl App {
             }
         }
         self.settle_review_navigation();
+        self.refresh_review_draft();
         if self.tern && fx.caret.is_none() && (focus_editor || had_reply != self.reply_index().is_some()) {
             fx.caret = Some(self.editor_focus());
         }

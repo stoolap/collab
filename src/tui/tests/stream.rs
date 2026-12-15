@@ -1050,8 +1050,8 @@ fn a_scene_draws_the_screen_without_running_anyone() {
     app.pick = 5;
     narrow.draw(|f| app.draw(f)).unwrap();
     let text = buffer_text(narrow.backend().buffer(), false);
-    let row = text.lines().find(|l| l.contains("/review 3 ok note")).unwrap_or_else(|| panic!("{text}"));
-    let description = row.split_once("/review 3 ok note  ").map(|(_, s)| s.trim_start());
+    let row = text.lines().find(|l| l.contains("/review 3 ok [note]")).unwrap_or_else(|| panic!("{text}"));
+    let description = row.split_once("/review 3 ok [note]  ").map(|(_, s)| s.trim_start());
     assert!(description.is_some_and(|s| s.starts_with("approve")) && row.ends_with('…') && row.chars().count() <= 70, "{text}");
     app.pick = 9;
     app.handle(Ev::Click(4, top as u16));

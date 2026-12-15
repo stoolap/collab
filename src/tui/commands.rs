@@ -15,6 +15,8 @@
 //! What the person sends: a message, the slash commands, /btw and restart.
 
 use super::*;
+mod review;
+pub(super) use review::ReviewDraft;
 
 /// Why a group of one cannot delegate plan approval: the command's answer,
 /// and the Tasks sheet's line where its button would be.
@@ -28,6 +30,7 @@ pub(super) struct State {
     pub(super) stopped: HashSet<String>,
     /// When a requested restart began waiting for members to finish.
     pub(super) waited: Option<Instant>,
+    review_draft: Option<review::Selection>,
 }
 
 impl App {
@@ -43,26 +46,9 @@ impl App {
             self.error(harness::sign_in::CLOSED_ADDRESS.into());
             return;
         }
-        self.surface.reset_recall();
-        // the person is here: no recap comes for what they see now
-        self.recap.disarm();
-        // what Esc was put off for is written: the polls put off come back,
-        // as Claude Code's question stays till it is answered
-        if !self.tern {
-            self.put_off.clear();
-        }
-        if self.sent.last().is_none_or(|l| l != text) {
-            if self.sent.len() == SENT {
-                self.sent.remove(0);
-            }
-            self.sent.push(text.to_owned());
-        }
+        self.record_submission(text);
         let human = self.opts.human.clone();
         let (cmd, rest) = text.split_once(' ').map_or((text, ""), |(c, r)| (c, r.trim()));
-        if cmd == "$" || COMMANDS.iter().any(|(c, _)| c.split(' ').next() == Some(cmd)) {
-            self.used(cmd);
-        }
-        self.command_ran(cmd);
         match cmd {
             "/quit" | "/exit" => {
                 self.logout_stop.store(true, Ordering::Relaxed);
@@ -196,53 +182,7 @@ impl App {
                 }
             }
             "/review" => {
-                let mut it = rest.splitn(3, ' ');
-                let (Some(Ok(id)), Some(verdict @ ("ok" | "back")), Some(note)) =
-                    (it.next().map(|n| n.trim_start_matches('#').parse::<i64>()), it.next(), it.next().map(str::trim).filter(|n| !n.is_empty()))
-                else {
-                    return self.info("/review 3 ok note, or /review 3 back what to fix: the note too, as members give".into());
-                };
-                // a plan waiting for the person: their verdict, as the Plan
-                // panel's, with no need to find the plan
-                // only one waiting for them, so a task with its number is not
-                // taken for an older plan
-                if let Ok(Some((author, ..))) = self.hub.write(|s| s.plan(id)).map(|p| p.filter(|p| p.1 == "plan.user")) {
-                    let ok = verdict == "ok";
-                    let text = format!("@{author} re://{id} {} {note}", if ok { "approved:" } else { "sent back:" });
-                    let text = self.plan_answer(id, ok, text);
-                    return self.submit(&text);
-                }
-                // the notes on the task's lines: what to fix, or nits with an
-                // approval; not those on an earlier done of it
-                let done = self.hub.done_at(id);
-                self.notes.retain(|x| x.task != id || done.as_ref().is_none_or(|d| *d == x.commit));
-                let noted: Vec<String> = self.notes.iter().filter(|x| x.task == id).map(|x| format!("{} {}", x.at, x.text)).collect();
-                let noted: Vec<&str> = noted.iter().map(String::as_str).collect();
-                let (findings, nits) = if verdict == "ok" { (&[][..], &noted[..]) } else { (&noted[..], &[][..]) };
-                let mut out = String::new();
-                match crate::runtime::server::review(
-                    &self.hub,
-                    &self.paths.root,
-                    &self.paths.data,
-                    &human,
-                    id,
-                    verdict == "ok",
-                    note,
-                    findings,
-                    &[],
-                    nits,
-                    None,
-                    &mut out,
-                ) {
-                    Ok(sent) => {
-                        if sent {
-                            self.notes.retain(|x| x.task != id);
-                            self.read_task_verdict(id, i64::MAX);
-                        }
-                        self.info(out);
-                    }
-                    Err(e) => self.error(format!("database error: {e}")),
-                }
+                self.send_review(text);
             }
             "/keep" => {
                 let Ok(id) = rest.trim().trim_start_matches('#').parse::<i64>() else {
@@ -349,6 +289,28 @@ impl App {
                 }
             }
         }
+    }
+
+    fn record_submission(&mut self, text: &str) {
+        self.surface.reset_recall();
+        // the person is here: no recap comes for what they see now
+        self.recap.disarm();
+        // what Esc was put off for is written: the polls put off come back,
+        // as Claude Code's question stays till it is answered
+        if !self.tern {
+            self.put_off.clear();
+        }
+        if self.sent.last().is_none_or(|l| l != text) {
+            if self.sent.len() == SENT {
+                self.sent.remove(0);
+            }
+            self.sent.push(text.to_owned());
+        }
+        let cmd = text.split_once(' ').map_or(text, |(c, _)| c);
+        if cmd == "$" || COMMANDS.iter().any(|(c, _)| c.split(' ').next() == Some(cmd)) {
+            self.used(cmd);
+        }
+        self.command_ran(cmd);
     }
 
     /// No other member runs to review a plan.

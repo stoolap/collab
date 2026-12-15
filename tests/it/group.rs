@@ -736,10 +736,7 @@ fn alone_with_a_person_a_finished_task_waits_for_their_review() {
     let (t, _) = a.call("query", json!({"sql": "SELECT status, reviewer FROM tasks WHERE id = 1"}));
     assert!(t.contains("review | robin"), "{t}");
     let (t, _) = a.call("query", json!({"sql": "SELECT body FROM messages WHERE kind = 'done'"}));
-    assert!(
-        t.contains("@robin reviews it, as no other member can: Diff on its done notice shows the change; Approve or Send back there, or /review 1 ok|back"),
-        "{t}"
-    );
+    assert!(t.contains("@robin reviews it, as no other member can") && t.contains("Approve, then press Enter; a note is optional."), "{t}");
     // their /review approves it, as a member's review does
     let mut out = String::new();
     assert!(collab::runtime::server::review(&g.hub, &g.paths.root, &g.paths.data, "robin", 1, true, "good", &[], &[], &[], None, &mut out).unwrap(), "{out}");

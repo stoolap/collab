@@ -171,9 +171,10 @@ Use `!@name` to interrupt one member before writing to it. Enter
 5. **Review.** After the check passes, collab wakes another member to
    review. The reviewer approves the task or sends it back with
    findings. Without another member, you review it in My messages
-   (Ctrl+P) or with `/review 3 ok note`. In the terminal, a `/review`
-   draft with no note yet says on the composer's border that the verdict
-   is not sent until you add one.
+   (Ctrl+P) or with `/review 3 ok`. Approve opens a draft; press Enter
+   or Send to approve. A note is optional. To send work back, say what
+   to fix. If a task and a waiting plan share a number, `/review task:3 ok`
+   selects the task.
 6. **Merge.** collab fast-forwards the main branch to the approved commit.
    If the main branch moved, collab rebases the branch when there is no
    conflict, runs the check again and merges. Otherwise the owner
@@ -201,7 +202,7 @@ compact between turns to limit context growth.
 | --- | --- |
 | `/task title` | add a task; `/task at 18:00 @bob title` schedules it |
 | `/assign 4 @bob` | give task 4 to bob and wake him |
-| `/review 3 ok note` | approve task 3 in review; `back` sends it back |
+| `/review 3 ok [note]` | approve task 3 or a pending plan with that number; `back` needs a reason |
 | `/poll q \| a \| b`, `/vote 3 a why` | open a poll; vote on poll 3 |
 | `/keep 12` | keep message 12 as a standing decision |
 | `/merge @name` | fast-forward the main checkout to a member's ready commit |

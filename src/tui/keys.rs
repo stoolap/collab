@@ -36,6 +36,7 @@ impl App {
     pub(super) fn key_at(&mut self, k: KeyEvent, now: Instant) {
         self.handle_key(k, now);
         self.settle_review_navigation();
+        self.refresh_review_draft();
     }
 
     fn handle_key(&mut self, k: KeyEvent, now: Instant) {
@@ -719,6 +720,10 @@ impl App {
     pub(super) fn submit_input_to(&mut self, reply_in_inbox: bool, watched: Option<String>) {
         if self.task_verdict_open() {
             return self.finish_task_verdict();
+        }
+        let input = self.input.text().trim();
+        if input == "/review" || input.starts_with("/review ") {
+            return self.submit_review_draft();
         }
         // An emoticon last, with no space after it, is an emoji too.
         self.input.emoji_word();

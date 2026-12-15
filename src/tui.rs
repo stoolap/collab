@@ -1177,7 +1177,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/assign 4 @bob", "give task 4 to bob and wake him"),
     ("/poll q | a | b", "ask everyone to vote; votes stay hidden until all members voted (/poll close 3 ends it)"),
     ("/vote 3 a why", "vote on poll 3: an option's number or its text, then why; /vote alone brings back the polls put off"),
-    ("/review 3 ok note", "approve task 3 in review (back: send it back), as a member's review does; plan #3 waiting for you too"),
+    ("/review 3 ok [note]", "approve task 3 or its numbered plan. Back needs a reason. Use task:3 to select a task over a plan."),
     ("/plan-delegate 3 [revoke]", "let a member approve plans for task 3 and its parts; revoke to take back approval"),
     ("/keep 12", "keep message 12 as a standing decision: every member's brief carries it from its next start (again: no longer)"),
     ("/export 12", "write task 12's thread (its notices and the posts that name it) to a markdown file in the data dir; /export alone, every message"),
