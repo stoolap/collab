@@ -2505,6 +2505,9 @@ mod check_queue {
         let root = &f.paths.root;
         let at = |dir: &Path, args: &[&str]| git(dir, &[&["-c", "user.name=t", "-c", "user.email=t@t"][..], args].concat()).unwrap();
         let w = tmp.join("bob");
+        // collab's own rebase commits: an identity where none is set (CI)
+        at(root, &["config", "user.name", "t"]);
+        at(root, &["config", "user.email", "t@t"]);
         at(root, &["worktree", "add", "-q", "-b", "collab/bob", &w.to_string_lossy()]);
         std::fs::write(w.join("parser"), "bob's").unwrap();
         at(&w, &["add", "parser"]);
