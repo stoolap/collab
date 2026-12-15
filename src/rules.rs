@@ -1595,40 +1595,40 @@ fn ps_written<'a>(rest: &[&'a str]) -> Option<&'a str> {
     after.copied().or_else(|| (0..rest.len()).find(free).map(|i| rest[i])).or_else(|| rest.iter().copied().find(|a| !a.starts_with('-')))
 }
 
-/// Why Claude Code's PreToolUse event for a Move Lines call is refused
-/// before any rule: it is not a main turn's call, or its mode is plan or
+/// The refusals of a Move Lines call, in `main_turn_refusal`'s order.
+const MOVE_REFUSALS: [&str; 4] = [
+    "Move Lines requires a verified main turn.",
+    "Use Move Lines in the main turn, not in a subagent.",
+    "Move Lines cannot edit files in plan mode.",
+    "Move Lines cannot verify the edit permission mode.",
+];
+
+/// The refusals of a call of a person's MCP tool that collab's server
+/// lists, in `main_turn_refusal`'s order.
+const MCP_REFUSALS: [&str; 4] = [
+    "MCP tools require a verified main turn.",
+    "Use MCP tools in the main turn, not in a subagent.",
+    "MCP tools do not run in plan mode.",
+    "MCP tools cannot verify the permission mode.",
+];
+
+/// Why Claude Code's PreToolUse event for a Move Lines call or a person's
+/// MCP tool is refused before any rule, from `said`: it is not a main
+/// turn's call, it is a subagent's, its mode is plan, or its mode is
 /// unknown (Claude Code 2.1.340 sends `permission_mode` and `tool_use_id`
 /// with each event, and `agent_id` in a subagent's).
-fn move_refusal(event: &serde_json::Value) -> Option<&'static str> {
+fn main_turn_refusal(event: &serde_json::Value, said: [&'static str; 4]) -> Option<&'static str> {
     let present = |key: &str| event[key].as_str().is_some_and(|v| !v.is_empty());
     if event["hook_event_name"] != "PreToolUse" || !present("session_id") || !present("tool_use_id") {
-        return Some("Move Lines requires a verified main turn.");
+        return Some(said[0]);
     }
     if !event["agent_id"].is_null() || !event["agent_type"].is_null() {
-        return Some("Use Move Lines in the main turn, not in a subagent.");
+        return Some(said[1]);
     }
     match event["permission_mode"].as_str() {
         Some("default" | "acceptEdits" | "auto") => None,
-        Some("plan") => Some("Move Lines cannot edit files in plan mode."),
-        _ => Some("Move Lines cannot verify the edit permission mode."),
-    }
-}
-
-/// Why Claude Code's PreToolUse event for a person's MCP tool that
-/// collab's server lists is refused before any rule: as `move_refusal`,
-/// it runs only in a verified main turn out of plan mode.
-fn forward_refusal(event: &serde_json::Value) -> Option<&'static str> {
-    let present = |key: &str| event[key].as_str().is_some_and(|v| !v.is_empty());
-    if event["hook_event_name"] != "PreToolUse" || !present("session_id") || !present("tool_use_id") {
-        return Some("MCP tools require a verified main turn.");
-    }
-    if !event["agent_id"].is_null() || !event["agent_type"].is_null() {
-        return Some("Use MCP tools in the main turn, not in a subagent.");
-    }
-    match event["permission_mode"].as_str() {
-        Some("default" | "acceptEdits" | "auto") => None,
-        Some("plan") => Some("MCP tools do not run in plan mode."),
-        _ => Some("MCP tools cannot verify the permission mode."),
+        Some("plan") => Some(said[2]),
+        _ => Some(said[3]),
     }
 }
 
@@ -1673,8 +1673,8 @@ pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
     let moving = tool == "mcp__collab__move_lines";
     let forwarded = crate::runtime::forward::is_forwarded(tool);
     let refused = match (moving, forwarded) {
-        (true, _) => move_refusal(&e),
-        (_, true) => forward_refusal(&e),
+        (true, _) => main_turn_refusal(&e, MOVE_REFUSALS),
+        (_, true) => main_turn_refusal(&e, MCP_REFUSALS),
         _ => None,
     };
     let refused = refused.map(|m| Verdict::Deny(m.to_owned()));

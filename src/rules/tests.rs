@@ -395,9 +395,14 @@ fn a_forwarded_mcp_call_is_asked_in_a_main_turn_and_refused_elsewhere() {
     }
     event["permission_mode"] = "plan".into();
     assert_eq!(decide(&event), ("deny".into(), "collab's rule: MCP tools do not run in plan mode.".into()));
+    event["permission_mode"] = serde_json::Value::Null;
+    assert_eq!(decide(&event), ("deny".into(), "collab's rule: MCP tools cannot verify the permission mode.".into()));
     event["permission_mode"] = "auto".into();
     event["agent_id"] = "a64d6358".into();
     assert_eq!(decide(&event), ("deny".into(), "collab's rule: Use MCP tools in the main turn, not in a subagent.".into()));
+    event["session_id"] = serde_json::Value::Null;
+    assert_eq!(decide(&event), ("deny".into(), "collab's rule: MCP tools require a verified main turn.".into()));
+    event["session_id"] = "e9006f37".into();
     event["tool_name"] = "mcp__collab__post".into();
     assert_eq!(hook(data.path(), Some("alice"), &event.to_string()), None);
 }

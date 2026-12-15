@@ -37,9 +37,10 @@ impl App {
         let root = dir.path().to_owned();
         let paths = Paths::new(root.clone(), root.join("unused.sock"));
         paths.make_data()?;
-        let db = stoolap::Database::open_in_memory().expect("an in-memory database");
-        crate::store::init_schema(&db).expect("the schema");
-        let hub = Arc::new(Hub::new(crate::store::Session::new(db).expect("a session")).expect("a hub"));
+        let db = stoolap::Database::open_in_memory().map_err(io::Error::other)?;
+        crate::store::init_schema(&db).map_err(io::Error::other)?;
+        let session = crate::store::Session::new(db).map_err(io::Error::other)?;
+        let hub = Arc::new(Hub::new(session).map_err(io::Error::other)?);
         Ok(App {
             hub,
             paths,
