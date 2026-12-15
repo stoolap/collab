@@ -1191,7 +1191,6 @@ mod tests {
         ] {
             assert!(changes(name, hooked), "{name}");
         }
-        // a BOM and CRLF, front matter that never ends, bytes that are no UTF-8
         // a quoted key; a BOM and CRLF, front matter that never ends, bytes
         // that are no UTF-8
         for text in [&b"---\n\"hooks\" : {}\n---\n"[..], b"\xef\xbb\xbf---\r\nhooks:\r\n---\r\n", b"---\nname: x\n", b"---\n\xff\n---\n"] {

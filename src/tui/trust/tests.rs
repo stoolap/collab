@@ -114,7 +114,8 @@ fn a_definition_that_may_run_hooks_is_its_own_row() {
     put(&paths.root, ".claude/agents/ops\u{202e}x.md", "---\nhooks: {}\n---\n");
     put(&paths.root, ".claude/skills/plain/SKILL.md", "---\nname: plain\n---\n");
     let review = Review::needed(&paths).unwrap();
-    let details: Vec<_> = review.rows.iter().map(|r| r.detail.as_str()).collect();
+    // Windows joins the path's last parts with `\`.
+    let details: Vec<_> = review.rows.iter().map(|r| r.detail.replace('\\', "/")).collect();
     assert_eq!(details, ["Stop hook: a", "May run hooks: .claude/skills/deploy/SKILL.md", "May run hooks: .claude/agents/ops x.md"]);
     assert_eq!(review.summary(), ["Claude Code: 3 hooks"]);
 }
