@@ -16,12 +16,13 @@
 //! lines, and wrapping to the screen's width.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use unicode_width::UnicodeWidthChar;
+use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
+use unicode_width::UnicodeWidthStr;
 
 #[derive(Default)]
 pub struct Prompt {
     text: String,
-    /// The cursor, a byte offset into `text` at a char boundary.
+    /// The cursor, a byte offset into `text` at a grapheme boundary.
     cur: usize,
     /// All the text is selected (tern's Cmd+A).
     all: bool,
@@ -87,8 +88,23 @@ impl Prompt {
     pub fn edit(&mut self, from: usize, to: usize, s: &str, cursor: usize) {
         self.all = false;
         let (from, to) = (self.byte(from), self.byte(to));
+        if s.is_empty() && from < to {
+            // A native delete can describe only part of a grapheme. Preserve
+            // replacement offsets for input methods that are composing text.
+            let mut start = self.grapheme_cursor(from);
+            let mut end = self.grapheme_cursor(to);
+            let first = if start.is_boundary(&self.text, 0) == Ok(false) { start.prev_boundary(&self.text, 0).ok().flatten().unwrap_or(0) } else { from };
+            let last =
+                if end.is_boundary(&self.text, 0) == Ok(false) { end.next_boundary(&self.text, 0).ok().flatten().unwrap_or(self.text.len()) } else { to };
+            if (first, last) != (from, to) {
+                self.text.replace_range(first..last, "");
+                self.cur = first;
+                return self.finish_grapheme();
+            }
+        }
         self.text.replace_range(from..to.max(from), s);
         self.cur = self.byte(cursor);
+        self.finish_grapheme();
     }
 
     /// The byte offset of UTF-16 offset `u`, at a char boundary.
@@ -120,6 +136,7 @@ impl Prompt {
         }
         self.text.insert(self.cur, c);
         self.cur += c.len_utf8();
+        self.finish_grapheme();
     }
 
     pub fn insert_str(&mut self, s: &str) {
@@ -127,14 +144,27 @@ impl Prompt {
         let s = s.replace("\r\n", "\n").replace('\r', "\n");
         self.text.insert_str(self.cur, &s);
         self.cur += s.len();
+        self.finish_grapheme();
+    }
+
+    /// An edit can join characters on either side of the cursor.
+    fn finish_grapheme(&mut self) {
+        let mut pos = self.grapheme_cursor(self.cur);
+        if pos.is_boundary(&self.text, 0) == Ok(false) {
+            self.cur = self.next().unwrap_or(self.text.len());
+        }
+    }
+
+    fn grapheme_cursor(&self, offset: usize) -> GraphemeCursor {
+        GraphemeCursor::new(offset, self.text.len(), true)
     }
 
     fn prev(&self) -> Option<usize> {
-        self.text[..self.cur].char_indices().next_back().map(|(i, _)| i)
+        self.grapheme_cursor(self.cur).prev_boundary(&self.text, 0).ok().flatten()
     }
 
     fn next(&self) -> Option<usize> {
-        self.text[self.cur..].chars().next().map(|c| self.cur + c.len_utf8())
+        self.grapheme_cursor(self.cur).next_boundary(&self.text, 0).ok().flatten()
     }
 
     pub fn left(&mut self) {
@@ -156,7 +186,11 @@ impl Prompt {
 
     /// To the end of the cursor's line.
     pub fn end(&mut self) {
-        self.cur = self.text[self.cur..].find('\n').map_or(self.text.len(), |i| self.cur + i);
+        self.cur = self.text[self.cur..].find('\n').map_or(self.text.len(), |i| self.before_line_end(self.cur + i));
+    }
+
+    fn before_line_end(&self, newline: usize) -> usize {
+        newline - usize::from(self.text[..newline].ends_with('\r'))
     }
 
     /// To the line above, at the same column or its end; false on the
@@ -166,9 +200,10 @@ impl Prompt {
         if start == 0 {
             return false;
         }
-        let col = self.text[start..self.cur].chars().count();
+        let col = self.text[start..self.cur].graphemes(true).count();
         let above = self.text[..start - 1].rfind('\n').map_or(0, |i| i + 1);
-        self.cur = self.text[above..start - 1].char_indices().nth(col).map_or(start - 1, |(i, _)| above + i);
+        let stop = self.before_line_end(start - 1);
+        self.cur = self.text[above..stop].grapheme_indices(true).nth(col).map_or(stop, |(i, _)| above + i);
         true
     }
 
@@ -177,10 +212,10 @@ impl Prompt {
     pub fn down(&mut self) -> bool {
         let Some(end) = self.text[self.cur..].find('\n').map(|i| self.cur + i) else { return false };
         let start = self.text[..self.cur].rfind('\n').map_or(0, |i| i + 1);
-        let col = self.text[start..self.cur].chars().count();
+        let col = self.text[start..self.cur].graphemes(true).count();
         let below = end + 1;
-        let stop = self.text[below..].find('\n').map_or(self.text.len(), |i| below + i);
-        self.cur = self.text[below..stop].char_indices().nth(col).map_or(stop, |(i, _)| below + i);
+        let stop = self.text[below..].find('\n').map_or(self.text.len(), |i| self.before_line_end(below + i));
+        self.cur = self.text[below..stop].grapheme_indices(true).nth(col).map_or(stop, |(i, _)| below + i);
         true
     }
 
@@ -188,12 +223,14 @@ impl Prompt {
         if let Some(i) = self.prev() {
             self.text.replace_range(i..self.cur, "");
             self.cur = i;
+            self.finish_grapheme();
         }
     }
 
     pub fn delete(&mut self) {
         if let Some(i) = self.next() {
             self.text.replace_range(self.cur..i, "");
+            self.finish_grapheme();
         }
     }
 
@@ -207,6 +244,7 @@ impl Prompt {
         let start = trimmed.rfind([' ', '\t', '\n']).map_or(0, |i| i + 1);
         self.text.replace_range(start..self.cur, "");
         self.cur = start;
+        self.finish_grapheme();
     }
 
     /// The word the cursor ends: what is written since the last space or
@@ -221,6 +259,7 @@ impl Prompt {
         let start = self.cur - self.word().len();
         self.text.replace_range(start..self.cur, s);
         self.cur = start + s.len();
+        self.finish_grapheme();
     }
 
     /// Turns the word the cursor ends into its emoji when it is an emoticon
@@ -255,6 +294,7 @@ impl Prompt {
         let end = self.cur;
         self.home();
         self.text.replace_range(self.cur..end, "");
+        self.finish_grapheme();
     }
 
     /// The text cut into rows at most `width` columns wide, and the cursor's
@@ -264,24 +304,24 @@ impl Prompt {
         let mut rows = vec![String::new()];
         let mut col = 0;
         let mut cursor = (0, 0);
-        for (i, c) in self.text.char_indices() {
+        for (i, grapheme) in self.text.grapheme_indices(true) {
             if i == self.cur {
                 cursor = (col, rows.len() - 1);
             }
-            if c == '\n' {
+            if matches!(grapheme, "\n" | "\r\n") {
                 rows.push(String::new());
                 col = 0;
                 continue;
             }
-            let w = c.width().unwrap_or(0);
-            if col + w > width {
+            let w = grapheme.width();
+            if col != 0 && col + w > width {
                 rows.push(String::new());
                 col = 0;
                 if i == self.cur {
                     cursor = (0, rows.len() - 1);
                 }
             }
-            rows.last_mut().expect("one row").push(c);
+            rows.last_mut().expect("one row").push_str(grapheme);
             col += w;
         }
         if self.cur == self.text.len() {
@@ -304,6 +344,42 @@ mod tests {
         let mut p = Prompt::default();
         p.insert_str(s);
         p
+    }
+
+    #[test]
+    fn moves_and_deletes_whole_graphemes() {
+        let mut x = p("👩‍💻e\u{301}!");
+        x.home();
+        x.right();
+        assert_eq!(x.cursor(), "👩‍💻".len());
+        x.delete();
+        assert_eq!(x.text(), "👩‍💻!");
+        x.backspace();
+        assert_eq!((x.text(), x.cursor()), ("!", 0));
+
+        let mut x = p("👩‍💻\nxy");
+        x.left();
+        assert!(x.up());
+        assert_eq!(x.cursor(), "👩‍💻".len());
+        assert!(x.down());
+        assert_eq!(x.cursor(), "👩‍💻\nx".len());
+    }
+
+    #[test]
+    fn grapheme_layout_and_native_caret() {
+        let mut x = p("a👩‍💻b");
+        assert_eq!(x.layout(2), (vec!["a".into(), "👩‍💻".into(), "b".into()], (1, 2)));
+        // Tern supplies UTF-16 offsets. A caret inside the emoji goes to its end.
+        x.edit(3, 3, "", 3);
+        assert_eq!(x.cursor(), "a👩‍💻".len());
+        x.left();
+        assert_eq!(x.cursor(), 1);
+        // A native Backspace may name only the last scalar of the emoji.
+        x.edit(4, 6, "", 4);
+        assert_eq!((x.text(), x.cursor()), ("ab", 1));
+        let mut x = p("e\u{301}x");
+        x.edit(1, 2, "\u{300}", 2);
+        assert_eq!((x.text(), x.cursor()), ("e\u{300}x", "e\u{300}".len()));
     }
 
     #[test]

@@ -19,6 +19,8 @@
 
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
+use std::borrow::Cow;
+use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// One rendered line: its styled pieces.
@@ -410,7 +412,13 @@ fn wrap_into(out: &mut Vec<MdLine>, runs: &[(String, Style)], width: usize, firs
     };
     new_line(&mut line, &mut w, first);
     for (word, spaced) in words(runs) {
-        let ww: usize = word.iter().flat_map(|(t, _)| t.chars()).map(|c| c.width().unwrap_or(0)).sum();
+        // A style change can be inside a grapheme. Join those pieces before
+        // finding the boundary, and use the style where the grapheme starts.
+        let unicode = word.iter().any(|(t, _)| !t.is_ascii()).then(|| match word.as_slice() {
+            [(t, _)] => Cow::Borrowed(t.as_str()),
+            _ => Cow::Owned(word.iter().map(|(t, _)| t.as_str()).collect::<String>()),
+        });
+        let ww = unicode.as_ref().map_or_else(|| word.iter().flat_map(|(t, _)| t.chars()).map(|c| c.width().unwrap_or(0)).sum(), |t| t.width());
         if !empty && w + usize::from(spaced) + ww > width {
             out.push(std::mem::take(&mut line));
             new_line(&mut line, &mut w, hang);
@@ -420,18 +428,32 @@ fn wrap_into(out: &mut Vec<MdLine>, runs: &[(String, Style)], width: usize, firs
             push(&mut line, " ", word[0].1);
             w += 1;
         }
-        for (t, st) in word {
-            for c in t.chars() {
-                // a word wider than the line is cut
-                let cw = c.width().unwrap_or(0);
-                if !empty && w + cw > width {
-                    out.push(std::mem::take(&mut line));
-                    new_line(&mut line, &mut w, hang);
+        let mut put = |text: &str, st, cw| {
+            // A word wider than the line is cut between graphemes.
+            if !empty && w + cw > width {
+                out.push(std::mem::take(&mut line));
+                new_line(&mut line, &mut w, hang);
+            }
+            push(&mut line, text, st);
+            w += cw;
+            empty = false;
+        };
+        if let Some(text) = unicode {
+            let mut end = word[0].0.len();
+            let mut run = 0;
+            for (i, grapheme) in text.grapheme_indices(true) {
+                while i >= end {
+                    run += 1;
+                    end += word[run].0.len();
                 }
-                let mut b = [0; 4];
-                push(&mut line, c.encode_utf8(&mut b), st);
-                w += cw;
-                empty = false;
+                put(grapheme, word[run].1, grapheme.width());
+            }
+        } else {
+            for (t, st) in word {
+                for c in t.chars() {
+                    let mut buf = [0; 4];
+                    put(c.encode_utf8(&mut buf), st, c.width().unwrap_or(0));
+                }
             }
         }
     }
@@ -479,13 +501,13 @@ fn words(runs: &[(String, Style)]) -> Vec<(Vec<(String, Style)>, bool)> {
 fn split_width(s: &str, width: usize) -> Vec<String> {
     let mut out = vec![String::new()];
     let mut w = 0;
-    for c in s.chars() {
-        let cw = c.width().unwrap_or(0);
-        if w + cw > width.max(1) {
+    for grapheme in s.graphemes(true) {
+        let cw = grapheme.width();
+        if w != 0 && w + cw > width.max(1) {
             out.push(String::new());
             w = 0;
         }
-        out.last_mut().expect("one").push(c);
+        out.last_mut().expect("one").push_str(grapheme);
         w += cw;
     }
     out
@@ -494,6 +516,22 @@ fn split_width(s: &str, width: usize) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wrapping_does_not_split_a_grapheme() {
+        let text = |runs: &[(String, Style)]| {
+            let mut out = Vec::new();
+            wrap_into(&mut out, runs, 2, "", "");
+            out.into_iter().map(|line| line.into_iter().map(|s| s.content.into_owned()).collect::<String>()).collect::<Vec<_>>()
+        };
+        let plain = Style::default();
+        assert_eq!(text(&[("a👩‍💻b".into(), plain)]), ["a", "👩‍💻", "b"]);
+        assert_eq!(text(&[("a🇹🇷b".into(), plain)]), ["a", "🇹🇷", "b"]);
+        assert_eq!(text(&[("👩".into(), plain.add_modifier(Modifier::BOLD)), ("‍💻a".into(), plain)]), ["👩‍💻", "a"]);
+        assert_eq!(text(&[("abe\u{301}d".into(), plain)]), ["ab", "e\u{301}d"]);
+        assert_eq!(text(&[("abc def".into(), plain)]), ["ab", "c", "de", "f"]);
+        assert_eq!(split_width("a👩‍💻b", 1), ["a", "👩‍💻", "b"]);
+    }
 
     #[test]
     fn broken_links_do_not_hide_later_link_labels() {

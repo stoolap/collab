@@ -27,6 +27,7 @@ stoolap = { version = "0.5.2", default-features = false }
 stoolap-jemalloc = "0.1"
 tempfile = "3.27.0"
 tern-sdk = "0.2.0"
+unicode-segmentation = "1.13.3"
 unicode-width = { version = "0.2.3", default-features = false }
 # an OpenAI member's HTTPS: collab's own
 # client on its own thread, over rustls on ring, Mozilla's roots built in

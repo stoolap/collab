@@ -196,6 +196,7 @@ dependencies = [
  "stoolap-jemalloc",
  "tempfile",
  "tern-sdk",
+ "unicode-segmentation",
  "unicode-width",
  "webpki-roots",
  "windows-sys 0.61.2",
