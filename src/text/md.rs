@@ -181,6 +181,13 @@ fn inline(s: &str, base: Style) -> Vec<(String, Style)> {
             runs.push((std::mem::take(cur), st));
         }
     };
+    // inside a word (snake_case, 2*3) or before a space it is no mark
+    let word = |ch: Option<char>| ch.is_some_and(char::is_alphanumeric);
+    // Where the last * and the last _ that can close stand. An opener needs
+    // one after it: found once here, not by a scan of the rest per opener.
+    let last_closer =
+        |c: char| s.match_indices(c).rev().find(|&(q, _)| !s[..q].ends_with(char::is_whitespace) && !word(s[q + 1..].chars().next())).map(|(q, _)| q);
+    let closers = [last_closer('*'), last_closer('_')];
     while let Some(c) = rest.chars().next() {
         let now = style(bold, italic.is_some(), strike);
         let next = rest[c.len_utf8()..].chars().next();
@@ -222,13 +229,10 @@ fn inline(s: &str, base: Style) -> Vec<(String, Style)> {
             may_end_link = false;
         }
         if c == '*' || c == '_' {
-            // inside a word (snake_case, 2*3) or before a space it is no mark
-            let word = |ch: Option<char>| ch.is_some_and(char::is_alphanumeric);
             let closes = italic == Some(c) && prev.is_some_and(|p| !p.is_whitespace()) && !word(next);
-            let opens = italic.is_none()
-                && !word(prev)
-                && next.is_some_and(|n| !n.is_whitespace() && n != c)
-                && rest[1..].match_indices(c).any(|(k, _)| !rest[..k + 1].ends_with(char::is_whitespace) && !word(rest[k + 2..].chars().next()));
+            let at = s.len() - rest.len();
+            let opens =
+                italic.is_none() && !word(prev) && next.is_some_and(|n| !n.is_whitespace() && n != c) && closers[usize::from(c == '_')].is_some_and(|q| q > at);
             if opens || closes {
                 flush(&mut runs, &mut cur, now);
                 italic = if opens { Some(c) } else { None };
@@ -323,6 +327,15 @@ pub(crate) fn has_pipe_table(text: &str) -> bool {
 fn table(out: &mut Vec<MdLine>, rows: &[Vec<String>], width: usize, base: Style) {
     let quiet = Style::default().fg(Color::DarkGray);
     let n = rows.iter().map(Vec::len).max().unwrap_or(0).max(1);
+    let avail = width.saturating_sub(3 * (n - 1));
+    if avail < 3 * n {
+        // too narrow for columns: each row a line, its cells apart; no
+        // rows × columns grid of runs, which one long row makes huge
+        for row in rows {
+            wrap_into(out, &inline(&row.join(" │ "), base), width, "", "");
+        }
+        return;
+    }
     let runs: Vec<Vec<Vec<(String, Style)>>> = rows
         .iter()
         .enumerate()
@@ -331,14 +344,6 @@ fn table(out: &mut Vec<MdLine>, rows: &[Vec<String>], width: usize, base: Style)
     let natural: Vec<usize> = (0..n)
         .map(|k| runs.iter().map(|row| row[k].iter().flat_map(|(t, _)| t.chars()).map(|c| c.width().unwrap_or(0)).sum::<usize>()).max().unwrap_or(0).max(1))
         .collect();
-    let avail = width.saturating_sub(3 * (n - 1));
-    if avail < 3 * n {
-        // too narrow for columns: each row a line, its cells apart
-        for row in rows {
-            wrap_into(out, &inline(&row.join(" │ "), base), width, "", "");
-        }
-        return;
-    }
     // the narrow columns whole, the rest sharing the room left
     let mut widths = natural.clone();
     let mut left: Vec<usize> = (0..n).collect();
