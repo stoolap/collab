@@ -17,10 +17,16 @@ use super::*;
 #[test]
 fn harness_record_claude_ignores_invalid_preamble() {
     let (tx, rx) = std::sync::mpsc::channel();
-    read(&b"preamble \xff\n{\"valid\":true}\n"[..], 0, tx, |value| {
-        assert_eq!(value["valid"], true);
-        vec![AgentEvent::Session("after-preamble".into())]
-    })
+    read(
+        &b"preamble \xff\n{\"valid\":true}\n"[..],
+        0,
+        tx,
+        |value| {
+            assert_eq!(value["valid"], true);
+            vec![AgentEvent::Session("after-preamble".into())]
+        },
+        || {},
+    )
     .unwrap();
     assert!(matches!(rx.try_recv(), Ok((0, AgentEvent::Session(id))) if id == "after-preamble"));
 }

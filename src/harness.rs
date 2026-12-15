@@ -787,7 +787,7 @@ pub trait Harness: Send {
 const OUTPUT_RECORD_LIMIT: u64 = 64 << 20;
 const OUTPUT_RECORD_RETAIN: usize = 1 << 20;
 
-fn output_error(error: io::Error) -> String {
+fn output_error(error: impl std::fmt::Display) -> String {
     format!("{error} collab stopped the process. The last tool may have run. Check its result before you retry.")
 }
 
@@ -840,10 +840,19 @@ impl<R: io::Read> OutputRecords<R> {
 
 /// Turns one process's stdout into events. The owner reports its exit only
 /// after it collects the child.
-pub(crate) fn read(stdout: impl io::Read, ix: usize, tx: Sender<(usize, AgentEvent)>, mut parse: impl FnMut(Value) -> Vec<AgentEvent>) -> io::Result<()> {
+pub(crate) fn read(
+    stdout: impl io::Read,
+    ix: usize,
+    tx: Sender<(usize, AgentEvent)>,
+    mut parse: impl FnMut(Value) -> Vec<AgentEvent>,
+    mut turn_ended: impl FnMut(),
+) -> io::Result<()> {
     let mut records = OutputRecords::new(stdout, 256 << 10, "Claude Code");
     while let Some(m) = records.next()? {
         for e in parse(m) {
+            if matches!(e, AgentEvent::TurnEnd { .. }) {
+                turn_ended();
+            }
             if tx.send((ix, e)).is_err() {
                 return Ok(());
             }

@@ -582,15 +582,54 @@ pub struct Claude {
     ended: Arc<AtomicBool>,
     /// Set as it is killed or dropped: a /stop's late kill leaves its pid.
     gone: Arc<AtomicBool>,
-    /// How long a /stop waits for its interrupt to be written.
+    stop: Arc<Mutex<StopTurn>>,
+    /// How long a /stop waits for the turn to finish.
     grace: Duration,
     /// Local approval notices, never provider permissions.
     mcp: Option<McpNotice>,
 }
 
-/// How long a process that reads no more input keeps a /stop waiting:
-/// then it is killed, as a /kill does.
 const STOP_GRACE: Duration = Duration::from_secs(10);
+
+#[derive(Default)]
+struct StopTurn {
+    generation: u64,
+    active: bool,
+    waiter: Option<Sender<StopSignal>>,
+    forced: Option<String>,
+}
+
+enum StopSignal {
+    Ended,
+    WriteFailed,
+}
+
+impl StopTurn {
+    fn end(&mut self) {
+        self.active = false;
+        if let Some(waiter) = self.waiter.take() {
+            let _ = waiter.send(StopSignal::Ended);
+        }
+    }
+
+    fn waits_for(&self, generation: u64) -> bool {
+        self.generation == generation && self.waiter.is_some()
+    }
+}
+
+fn force_stop(child: &Mutex<Child>, gone: &AtomicBool, stop: &Mutex<StopTurn>, generation: u64, reason: &str) {
+    let mut child = child.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut stop = stop.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !stop.waits_for(generation) || gone.load(Ordering::Relaxed) || matches!(child.try_wait(), Ok(Some(_))) {
+        return;
+    }
+    stop.forced = Some(super::output_error(reason));
+    stop.end();
+    drop(stop);
+    // The stdout reader reaps the child and reports the notice before Exited.
+    crate::platform::proc::kill_tree_of(child.id());
+    let _ = child.kill();
+}
 
 /// What follows a line's write, told whether it was written.
 type After = Box<dyn FnOnce(bool) + Send>;
@@ -609,7 +648,7 @@ impl Writer {
         let (lines, queued) = std::sync::mpsc::channel::<Line>();
         let broken = Arc::new(AtomicBool::new(false));
         let failed = broken.clone();
-        thread::Builder::new().name("claude stdin".into()).spawn(move || {
+        spawn_io("claude stdin".into(), move || {
             for (line, after, wake) in queued {
                 let wrote = !failed.load(Ordering::Relaxed) && {
                     let mut write = || stdin.write_all(&line).and_then(|()| stdin.flush());
@@ -635,51 +674,84 @@ impl Writer {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static FAIL_IO_SPAWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn spawn_io(name: String, work: impl FnOnce() + Send + 'static) -> io::Result<()> {
+    #[cfg(test)]
+    if FAIL_IO_SPAWN.take() {
+        return Err(io::Error::other("fake thread creation error"));
+    }
+    thread::Builder::new().name(name).spawn(work).map(drop)
+}
+
 impl Claude {
-    pub fn new(child: Child, stdin: ChildStdin, name: &str) -> io::Result<Claude> {
+    pub fn new(mut child: Child, stdin: ChildStdin, name: &str) -> io::Result<Claude> {
+        let writer = Writer::new(stdin).inspect_err(|_| crate::platform::proc::kill_tree(&mut child))?;
         Ok(Claude {
             child: Arc::new(Mutex::new(child)),
-            stdin: Some(Writer::new(stdin)?),
+            stdin: Some(writer),
             name: name.to_owned(),
             ended: Arc::default(),
             gone: Arc::default(),
+            stop: Arc::default(),
             grace: STOP_GRACE,
             mcp: None,
         })
     }
 
     fn listen(
-        &self,
+        &mut self,
         stdout: impl io::Read + Send + 'static,
         ix: usize,
         tx: Sender<(usize, AgentEvent)>,
         parse: impl FnMut(Value) -> Vec<AgentEvent> + Send + 'static,
     ) -> io::Result<()> {
-        let (child, ended, gone) = (self.child.clone(), self.ended.clone(), self.gone.clone());
-        thread::Builder::new().name(format!("read-{}", self.name)).spawn(move || {
-            let result = read(stdout, ix, tx.clone(), parse);
+        let (child, ended, gone, stop) = (self.child.clone(), self.ended.clone(), self.gone.clone(), self.stop.clone());
+        spawn_io(format!("read-{}", self.name), move || {
+            // Cancel before the UI can send the next turn.
+            let turn_ended = || stop.lock().unwrap_or_else(std::sync::PoisonError::into_inner).end();
+            let result = read(stdout, ix, tx.clone(), parse, turn_ended);
+            turn_ended();
             ended.store(true, Ordering::Relaxed);
             let forced = finish_output(&child, &gone, if result.is_ok() { EXIT_GRACE } else { Duration::ZERO });
-            let error = result.err().or_else(|| forced.then(|| io::Error::other("Claude Code closed its output without exiting.")));
-            if let Some(error) = error {
-                let _ = tx.send((ix, AgentEvent::Notice(super::output_error(error))));
+            let failure = stop.lock().unwrap_or_else(std::sync::PoisonError::into_inner).forced.take();
+            let notice = failure
+                .or_else(|| result.err().map(super::output_error))
+                .or_else(|| forced.then(|| super::output_error("Claude Code closed its output without exiting.")));
+            if let Some(notice) = notice {
+                let _ = tx.send((ix, AgentEvent::Notice(notice)));
             }
             let _ = tx.send((ix, AgentEvent::Exited));
-        })?;
-        Ok(())
+        })
+        .inspect_err(|_| self.kill())
     }
 
     fn write(&mut self, msg: &Value) -> io::Result<()> {
         self.queue(msg, None)
     }
 
+    fn send_user(&mut self, text: &str, wake: Option<crate::runtime::hub::QuestionWake>) -> io::Result<()> {
+        let mut stop = self.stop.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if stop.forced.is_some() || self.gone.load(Ordering::Relaxed) {
+            return Err(io::Error::other("not running"));
+        }
+        self.queue_line(&user(text), None, wake)?;
+        stop.end();
+        stop.generation += 1;
+        stop.active = true;
+        Ok(())
+    }
+
     /// Queues `msg`; `after` runs once its write ends. Err when the process
     /// is killed or a write before failed.
-    fn queue(&mut self, msg: &Value, after: Option<After>) -> io::Result<()> {
+    fn queue(&self, msg: &Value, after: Option<After>) -> io::Result<()> {
         self.queue_line(msg, after, None)
     }
 
-    fn queue_line(&mut self, msg: &Value, after: Option<After>, wake: Option<crate::runtime::hub::QuestionWake>) -> io::Result<()> {
+    fn queue_line(&self, msg: &Value, after: Option<After>, wake: Option<crate::runtime::hub::QuestionWake>) -> io::Result<()> {
         let Some(stdin) = &self.stdin else { return Err(io::Error::other("not running")) };
         if stdin.broken.load(Ordering::Relaxed) {
             return Err(io::Error::new(io::ErrorKind::BrokenPipe, "Claude Code reads no more input"));
@@ -695,6 +767,7 @@ impl Drop for Claude {
     fn drop(&mut self) {
         self.ended.store(true, Ordering::Relaxed);
         self.gone.store(true, Ordering::Relaxed);
+        self.stop.lock().unwrap_or_else(std::sync::PoisonError::into_inner).end();
     }
 }
 
@@ -998,46 +1071,60 @@ fn result_text(c: &Value) -> String {
 impl Harness for Claude {
     /// Its model and effort are its process's, set apart from turns.
     fn send(&mut self, text: &str, _: &Turn) -> io::Result<()> {
-        self.write(&user(text))
+        self.send_user(text, None)
     }
 
     fn send_question(&mut self, text: &str, _: &Turn, wake: crate::runtime::hub::QuestionWake) -> io::Result<()> {
-        self.queue_line(&user(text), None, Some(wake))
+        self.send_user(text, Some(wake))
     }
 
     /// Claude Code's command, alone in its message: the brief waits.
     fn compact(&mut self) -> io::Result<()> {
-        self.write(&user(COMPACT))
+        self.send_user(COMPACT, None)
     }
 
-    /// /stop ends its login check too: its route stays Unknown. A process
-    /// that has not read its interrupt after `grace` is killed; one whose
-    /// stdin is closed cannot read it, and is killed now.
+    /// A write is not a turn result. Wait for the result even after the
+    /// interrupt was written. A failed write ends the wait immediately.
     fn interrupt(&mut self) -> io::Result<()> {
+        let deadline = Instant::now() + self.grace;
         self.ended.store(true, Ordering::Relaxed);
         crate::runtime::grant::revoke(&self.name);
         if self.stdin.is_none() {
             return Err(io::Error::other("not running"));
         }
-        let (written, read) = std::sync::mpsc::channel();
-        // a failed write, or a queue refused, drops `written` unsent
-        let _ = self.queue(
-            &interrupt(),
-            Some(Box::new(move |wrote| {
-                if wrote {
-                    let _ = written.send(());
-                }
-            })),
-        );
-        let (child, gone, grace) = (self.child.clone(), self.gone.clone(), self.grace);
+        let mut stop = self.stop.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !stop.active || stop.waiter.is_some() {
+            return Ok(());
+        }
+        let generation = stop.generation;
+        let (signal, wait) = std::sync::mpsc::channel();
+        let (child, gone, state) = (self.child.clone(), self.gone.clone(), self.stop.clone());
         thread::Builder::new().name("claude stop".into()).spawn(move || {
-            if read.recv_timeout(grace).is_err() {
-                let mut child = child.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                if !gone.load(Ordering::Relaxed) && matches!(child.try_wait(), Ok(None)) {
-                    crate::platform::proc::kill_tree_of(child.id());
+            use std::sync::mpsc::RecvTimeoutError;
+            match wait.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(StopSignal::Ended) | Err(RecvTimeoutError::Disconnected) => {}
+                Ok(StopSignal::WriteFailed) => force_stop(&child, &gone, &state, generation, "Claude Code could not receive /stop."),
+                Err(RecvTimeoutError::Timeout) => {
+                    let reason = format!("Claude Code did not stop within {} s of /stop.", STOP_GRACE.as_secs());
+                    force_stop(&child, &gone, &state, generation, &reason);
                 }
             }
         })?;
+        stop.waiter = Some(signal.clone());
+        let failed = signal.clone();
+        if self
+            .queue(
+                &interrupt(),
+                Some(Box::new(move |wrote| {
+                    if !wrote {
+                        let _ = failed.send(StopSignal::WriteFailed);
+                    }
+                })),
+            )
+            .is_err()
+        {
+            let _ = signal.send(StopSignal::WriteFailed);
+        }
         Ok(())
     }
 
@@ -1102,7 +1189,7 @@ impl Harness for Claude {
 
     /// A local command: no model call, its table is the reply.
     fn ask_context(&mut self) -> io::Result<()> {
-        self.write(&user("/context"))
+        self.send_user("/context", None)
     }
 
     /// An empty line after the rest: the stdin thread runs `then` in order.
@@ -1120,6 +1207,7 @@ impl Harness for Claude {
     fn kill(&mut self) {
         self.ended.store(true, Ordering::Relaxed);
         crate::runtime::grant::revoke(&self.name);
+        self.stop.lock().unwrap_or_else(std::sync::PoisonError::into_inner).end();
         self.stdin = None;
         let mut child = self.child.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if !self.gone.swap(true, Ordering::Relaxed) && !matches!(child.try_wait(), Ok(Some(_))) {
@@ -1726,12 +1814,86 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn claude_stop_lifecycle_thread_start_failure_reaps_the_child() {
+        for fail_writer in [true, false] {
+            let mut child = Command::new("sleep").arg("30").stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+            let pid = child.id() as libc::pid_t;
+            let stdin = child.stdin.take().unwrap();
+            let stdout = child.stdout.take().unwrap();
+            let error = if fail_writer {
+                FAIL_IO_SPAWN.set(true);
+                Claude::new(child, stdin, "claude-writer-fails").err().unwrap()
+            } else {
+                let mut claude = Claude::new(child, stdin, "claude-reader-fails").unwrap();
+                FAIL_IO_SPAWN.set(true);
+                claude.listen(stdout, 0, std::sync::mpsc::channel().0, events).unwrap_err()
+            };
+            // SAFETY: this is our own child's PID; a null status is allowed.
+            let waited = unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) };
+            let wait_error = io::Error::last_os_error();
+            if waited == 0 {
+                crate::platform::proc::kill_tree_of(pid as u32);
+                // SAFETY: collect the fake child just stopped above.
+                unsafe { libc::waitpid(pid, std::ptr::null_mut(), 0) };
+            }
+            assert_eq!(error.to_string(), "fake thread creation error");
+            assert_eq!((waited, wait_error.raw_os_error()), (-1, Some(libc::ECHILD)), "writer failure: {fail_writer}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn claude_stop_lifecycle_written_interrupt_still_times_out() {
+        use crate::runtime::forward;
+        use crate::store::{Call, Session, mcp_calls};
+        const NAME: &str = "claude-reads-stop";
+        const TOOL: &str = "mcp__collab__fixture__update";
+        let db = stoolap::Database::open("memory://").unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let store = Session::new(db).unwrap();
+        let session = mcp_calls(NAME);
+        store.call_started(&session, "call", TOOL).unwrap();
+
+        // The descendant inherits stdout. Killing only the parent cannot
+        // close the pipe and deliver Exited before the test's deadline.
+        let script = "IFS= read -r turn; sleep 30 & IFS= read -r stop; printf '{}\\n'; wait";
+        let mut child = Command::new("sh").args(["-c", script]).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut claude = Claude::new(child, stdin, NAME).unwrap();
+        claude.grace = Duration::from_millis(200);
+        claude.listen(stdout, 0, tx, |_| vec![AgentEvent::Session("read stop".into())]).unwrap();
+        claude.send_user("start", None).unwrap();
+        let started = Instant::now();
+        claude.interrupt().unwrap();
+        let read = rx.recv_timeout(Duration::from_secs(3));
+        let notice = rx.recv_timeout(Duration::from_secs(3));
+        let elapsed = started.elapsed();
+        claude.kill();
+        assert!(matches!(read, Ok((0, AgentEvent::Session(id))) if id == "read stop"));
+        assert!(matches!(notice, Ok((0, AgentEvent::Notice(text))) if text ==
+            "Claude Code did not stop within 10 s of /stop. collab stopped the process. The last tool may have run. Check its result before you retry."));
+        assert!(elapsed >= claude.grace);
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(3)), Ok((0, AgentEvent::Exited))));
+
+        // Recovery keeps an uncertain result, not a request to run again.
+        // The saved result is what the forwarder returns for this call ID.
+        let open = forward::cut(&store, NAME).unwrap();
+        assert_eq!(open, [("call".into(), TOOL.into())]);
+        forward::told(&store, NAME, &open).unwrap();
+        assert_eq!(store.call_of(&session, "call").unwrap(), Some(Call::Done { text: forward::unknown(TOOL), is_error: true }));
+        assert!(forward::cut(&store, NAME).unwrap().is_empty());
+    }
+
     /// A process that reads no input: lines queue without a wait, a /stop
     /// returns at once and kills it after the grace, and an answer that
     /// never reached it allows nothing.
     #[cfg(unix)]
     #[test]
-    fn a_process_that_reads_nothing_holds_no_stop_and_its_answer_allows_nothing() {
+    fn claude_stop_lifecycle_unread_turn_holds_no_stop_and_allows_nothing() {
         let mut child = Command::new("sleep").arg("30").stdin(std::process::Stdio::piped()).spawn().unwrap();
         let stdin = child.stdin.take().unwrap();
         let mut claude = Claude::new(child, stdin, "claude-unread").unwrap();
@@ -1739,7 +1901,8 @@ mod tests {
         // more than a pipe holds: a direct write would wait here
         let big = "x".repeat(256 << 10);
         let started = std::time::Instant::now();
-        for _ in 0..4 {
+        claude.send_user(&big, None).unwrap();
+        for _ in 0..3 {
             claude.write(&user(&big)).unwrap();
         }
         crate::runtime::move_lines::asked("claude-unread", "rq_m", "toolu_m", Some("auto"));
@@ -1758,31 +1921,54 @@ mod tests {
         assert!(!crate::runtime::move_lines::allowed("claude-unread", "toolu_m"));
     }
 
-    /// A process that reads: its lines come in the order they were sent,
-    /// its /stop kills nothing, and one stopped before its first line
-    /// (killed) refuses the line at once.
+    /// The reader ends a stop before the UI takes its result. A later
+    /// timeout for that generation cannot kill a different turn.
     #[cfg(unix)]
     #[test]
-    fn lines_come_in_order_and_a_read_interrupt_kills_nothing() {
+    fn claude_stop_lifecycle_result_cancels_only_its_turn() {
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("in");
-        let mut child = Command::new("sh").args(["-c", "cat > \"$1\"", "sh"]).arg(&out).stdin(std::process::Stdio::piped()).spawn().unwrap();
+        let script = r#"while IFS= read -r line; do
+            printf '%s\n' "$line" >> "$1"
+            case "$line" in *'"subtype":"interrupt"'*) printf '{"type":"result"}\n';; esac
+        done"#;
+        let mut child =
+            Command::new("sh").args(["-c", script, "sh"]).arg(&out).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).spawn().unwrap();
         let stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
         let mut claude = Claude::new(child, stdin, "claude-order").unwrap();
-        claude.grace = Duration::from_millis(100);
-        for text in ["one", "two", "three"] {
+        let (tx, rx) = std::sync::mpsc::channel();
+        claude.listen(stdout, 0, tx, events).unwrap();
+        claude.send_user("one", None).unwrap();
+        for text in ["two", "three"] {
             claude.write(&user(text)).unwrap();
         }
+        let first = claude.stop.lock().unwrap().generation;
         claude.interrupt().unwrap();
-        std::thread::sleep(Duration::from_millis(400));
-        assert!(claude.child.lock().unwrap().try_wait().unwrap().is_none(), "a process that read its /stop was killed");
+        claude.interrupt().unwrap();
+        assert!(matches!(rx.recv_timeout(Duration::from_secs(3)), Ok((0, AgentEvent::TurnEnd { .. }))));
+        // The UI can still think turn one is running when this arrives.
+        claude.interrupt().unwrap();
+        assert!(!claude.stop.lock().unwrap().waits_for(first));
+        claude.send_user("four", None).unwrap();
+        let (tx, _waiter) = std::sync::mpsc::channel();
+        {
+            let mut stop = claude.stop.lock().unwrap();
+            assert_ne!(first, stop.generation);
+            stop.waiter = Some(tx);
+        }
+        force_stop(&claude.child, &claude.gone, &claude.stop, first, "stale timeout");
+        assert!(claude.stop.lock().unwrap().forced.is_none());
+        assert!(claude.child.lock().unwrap().try_wait().unwrap().is_none());
+        let (wrote, written) = std::sync::mpsc::channel();
+        claude.written(Box::new(move |ok| wrote.send(ok).unwrap()));
+        assert!(written.recv_timeout(Duration::from_secs(3)).unwrap());
         claude.kill();
         let lines: Vec<Value> = std::fs::read_to_string(&out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
-        let texts: Vec<&str> = lines.iter().filter_map(|l| l["message"]["content"].as_str()).collect();
-        assert_eq!(texts, ["one", "two", "three"]);
-        assert_eq!(lines.last().unwrap()["request"]["subtype"], "interrupt");
+        assert_eq!(lines[..4], [user("one"), user("two"), user("three"), interrupt()]);
+        assert!(lines.get(4).is_none_or(|line| *line == user("four")));
         assert!(claude.interrupt().is_err());
-        assert!(claude.write(&user("four")).is_err());
+        assert!(claude.send_user("five", None).is_err());
     }
 
     /// A process that closed its stdin and runs on cannot read a /stop: it
@@ -1790,14 +1976,15 @@ mod tests {
     /// write fails and when a write before it failed.
     #[cfg(unix)]
     #[test]
-    fn a_process_that_closed_its_stdin_is_killed_by_a_stop() {
+    fn claude_stop_lifecycle_closed_stdin_does_not_wait_for_the_deadline() {
         let dir = tempfile::tempdir().unwrap();
         for (i, write_first) in [false, true].into_iter().enumerate() {
             let closed = dir.path().join(format!("closed{i}"));
-            let script = "exec 0<&-; touch \"$1\"; exec sleep 30";
+            let script = "IFS= read -r turn; exec 0<&-; touch \"$1\"; exec sleep 30";
             let mut child = Command::new("sh").args(["-c", script, "sh"]).arg(&closed).stdin(std::process::Stdio::piped()).spawn().unwrap();
             let stdin = child.stdin.take().unwrap();
             let mut claude = Claude::new(child, stdin, "claude-closed").unwrap();
+            claude.send_user("start", None).unwrap();
             claude.grace = Duration::from_secs(60);
             let deadline = std::time::Instant::now() + Duration::from_secs(5);
             while !closed.exists() {
