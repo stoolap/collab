@@ -33,7 +33,8 @@ jobs:
       # One process per test, as in the project check: collab keeps its
       # MCP processes and call grants per process.
       - run: cargo nextest run
-      - run: cargo clippy --all-targets -q -- -D warnings
+      # The examples build only with their feature: lint them here
+      - run: cargo clippy --all-targets --features examples -q -- -D warnings
 
   windows:
     runs-on: windows-latest
@@ -48,4 +49,4 @@ jobs:
         with:
           tool: nextest
       - run: cargo nextest run
-      - run: cargo clippy --all-targets -q -- -D warnings
+      - run: cargo clippy --all-targets --features examples -q -- -D warnings

@@ -16,7 +16,7 @@
 //! turn with one shell call, then a second turn for the prompt cache. It
 //! uses the Sign in with ChatGPT login (`collab login codex`) and the
 //! plan's quota on api.openai.com, so it runs only when asked:
-//! `cargo test --test real_openai -- --ignored`. The record here is still
+//! `cargo nextest run --test it real_openai:: --run-ignored only`. The record here is still
 //! the one from the ChatGPT backend; the next pilot run on
 //! api.openai.com records it again. The
 //! pilot's requests are counted over all its runs: each run needs
@@ -460,7 +460,7 @@ mod live {
     }
 
     #[test]
-    #[ignore = "a live request on the ChatGPT login: cargo test --test real_openai -- --ignored"]
+    #[ignore = "a live request on the ChatGPT login: cargo nextest run --test it real_openai:: --run-ignored only"]
     fn an_openai_member_takes_a_live_turn_with_a_shell_call() {
         run(BUDGET, auth::SERVICE);
     }

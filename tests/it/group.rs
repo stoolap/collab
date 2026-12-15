@@ -1182,7 +1182,7 @@ fn a_claude_side_question_lists_the_same_tools_but_cannot_open_a_card() {
         assert_eq!(listed.contains(r#""name":"ask""#), questions);
         assert_eq!(read_list(&mut side), listed);
         let before = g.hub.next_msg();
-        let questions: Value = serde_json::from_str(include_str!("../src/tui/question-example.json")).unwrap();
+        let questions: Value = serde_json::from_str(include_str!("../../src/tui/question-example.json")).unwrap();
         assert_eq!(side.call("ask", json!({"questions":questions})), ("a side question runs no tool".into(), true));
         assert_eq!(g.hub.next_msg(), before);
     }
@@ -3114,7 +3114,7 @@ fn a_process_collab_started_cannot_say_as_the_person() {
     let g = group();
     g.hub.set_person("robin");
     let child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["say_from_a_child", "--exact", "--nocapture", "--test-threads=1"])
+        .args(["group::say_from_a_child", "--exact", "--nocapture", "--test-threads=1"])
         .env("COLLAB_TEST_SAY", &g.paths.sock)
         .env_remove("COLLAB_MEMBER")
         .output()

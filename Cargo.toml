@@ -63,3 +63,16 @@ harness = false
 [[test]]
 name = "ask_providers"
 harness = false
+
+# The examples link a ~100 MB binary each: built only when asked,
+# `--features examples`, not by every `cargo nextest run`
+[features]
+examples = []
+
+[[example]]
+name = "bench"
+required-features = ["examples"]
+
+[[example]]
+name = "sql"
+required-features = ["examples"]

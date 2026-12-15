@@ -17,8 +17,11 @@
 set -e
 root=$(cd "$(dirname "$0")/.." && pwd)
 SHOTS=$root/tests/shots
-(cd "$root" && cargo build -q)
-COLLAB=$root/target/debug/collab
+target=${CARGO_TARGET_DIR:-target}
+case $target in /*) ;; *) target=$root/$target ;; esac
+# The tests' feature set, as in tests/shots/run.sh: no second build.
+(cd "$root" && cargo build -q --bin collab --features stoolap/test-failpoints --target-dir "$target")
+COLLAB=$target/debug/collab
 steps=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 out=${OUT:-$root/tui-shots}
 mkdir -p "$out"

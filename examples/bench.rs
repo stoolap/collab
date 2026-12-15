@@ -14,7 +14,7 @@
 
 //! Allocations and round-trip time per request, through the real socket.
 //!
-//!     cargo run --release --example bench
+//!     cargo run --release --features examples --example bench
 //!
 //! Allocations are counted for the whole process (server and client); the
 //! client sends prebuilt lines and reads into a reused buffer, so what is

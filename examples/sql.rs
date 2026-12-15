@@ -16,7 +16,7 @@
 //! user-space instructions (this thread, P-core PMU) and time per call, on a
 //! file database as `collab up` uses.
 //!
-//!     cargo build --release --example sql && taskset -c 2 target/release/examples/sql
+//!     cargo build --release --features examples --example sql && taskset -c 2 target/release/examples/sql
 
 use std::alloc::{GlobalAlloc, Layout};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};

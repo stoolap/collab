@@ -724,7 +724,7 @@ cargo fmt --check && cargo nextest run && cargo clippy --all-targets -- -D warni
 
 - `collab screen [SCENE]` draws the screen with made-up data.
 - `tests/tui.sh STEPS` drives the terminal UI in tmux.
-- `cargo run --release --example bench` measures runtime cost.
+- `cargo run --release --features examples --example bench` measures runtime cost.
 - `cargo nextest run --test real --run-ignored only` makes live Claude
   Code calls. Run it only with approval from the account owner.
 

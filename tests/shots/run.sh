@@ -63,7 +63,10 @@ command -v tern >/dev/null || { echo 'run.sh: tern is required' >&2; exit 1; }
 if [ -z "$COLLAB" ]; then
   target=${CARGO_TARGET_DIR:-target}
   case $target in /*) ;; *) target=$root/$target ;; esac
-  (cd "$root" && cargo build -q --bin collab --target-dir "$target")
+  # The tests' feature set: cargo reuses the binary `cargo nextest run`
+  # built, not a second stoolap, libcollab and collab (~400 MB). The
+  # failpoints do nothing unless a test sets them.
+  (cd "$root" && cargo build -q --bin collab --features stoolap/test-failpoints --target-dir "$target")
   COLLAB=$target/debug/collab
 else
   case $COLLAB in /*) ;; *) COLLAB=$PWD/$COLLAB ;; esac
