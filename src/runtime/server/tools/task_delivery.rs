@@ -36,6 +36,40 @@ fn open_parts(s: &Session, id: i64) -> stoolap::Result<Option<String>> {
 }
 
 impl Conn {
+    fn copy_delivery_shot(&self, id: i64, label: &str, from: &Path) -> Result<PathBuf, String> {
+        // a copy, as the branch's file may change before the review
+        let dir = self.data.join("shots");
+        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let to = dir.join(format!("task-{id}-{secs}.png"));
+        std::fs::create_dir_all(&dir).and_then(|()| std::fs::copy(from, &to)).map_err(|e| format!("shot {label}: {e}"))?;
+        Ok(to)
+    }
+
+    fn delivery_branch(&self, pr: Option<i64>, stop: Option<&AtomicBool>, out: &mut String) -> Option<String> {
+        match pr {
+            Some(n) => {
+                let r = format!("refs/collab/pr/{n}");
+                let fetch = format!("PR #{n}: git fetch origin pull/{n}/head");
+                let ran = git_within(&self.root, &["fetch", "--quiet", "origin", &format!("+pull/{n}/head:{r}")], FETCH_TIME, stop);
+                if ran != Ran::Ok {
+                    let _ = match ran {
+                        Ran::Late => write!(out, "{fetch} took more than {} s and was stopped. Call done again.", FETCH_TIME.as_secs()),
+                        Ran::Stopped => write!(out, "{fetch} was stopped by /stop. Call done again."),
+                        Ran::Left(g) => write!(
+                            out,
+                            "{fetch} did not end, and collab could not stop all of it: process group {g} can still run. \
+                                     Stop that group before you call done again."
+                        ),
+                        Ran::Ok | Ran::Failed => write!(out, "{fetch} failed"),
+                    };
+                    return None;
+                }
+                Some(r)
+            }
+            None => Some(format!("collab/{}", self.name)),
+        }
+    }
+
     pub(super) fn claim_or_done(&self, call: Call, stop: Option<&AtomicBool>, b: &mut Bufs) -> Result<Option<bool>, String> {
         let bad = |e: serde_json::Error| format!("bad arguments for {}: {e}", call.name);
         let db = |e: stoolap::Error| format!("database error: {e}");
@@ -69,17 +103,7 @@ impl Conn {
                 return Ok(Some(false));
             }
         };
-        let shot = match shot {
-            Some((s, from)) => {
-                // a copy, as the branch's file may change before the review
-                let dir = self.data.join("shots");
-                let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-                let to = dir.join(format!("task-{}-{secs}.png", a.id));
-                std::fs::create_dir_all(&dir).and_then(|()| std::fs::copy(&from, &to)).map_err(|e| format!("shot {s}: {e}"))?;
-                Some(to)
-            }
-            None => None,
-        };
+        let shot = shot.map(|(label, from)| self.copy_delivery_shot(a.id, label, &from)).transpose()?;
         // a task is finished once its subtasks are: refused here
         // before a fetch or a check spends anything on it
         if !claim && let Some(why) = self.hub.write(|s| open_parts(s, a.id)).map_err(db)? {
@@ -100,28 +124,7 @@ impl Conn {
             (false, Some(n)) => Some(n),
             (false, None) => self.hub.write(|s| s.pr(a.id)).map_err(db)?,
         };
-        let branch = match pr {
-            Some(n) => {
-                let r = format!("refs/collab/pr/{n}");
-                let fetch = format!("PR #{n}: git fetch origin pull/{n}/head");
-                let ran = git_within(&self.root, &["fetch", "--quiet", "origin", &format!("+pull/{n}/head:{r}")], FETCH_TIME, stop);
-                if ran != Ran::Ok {
-                    let _ = match ran {
-                        Ran::Late => write!(b.text, "{fetch} took more than {} s and was stopped. Call done again.", FETCH_TIME.as_secs()),
-                        Ran::Stopped => write!(b.text, "{fetch} was stopped by /stop. Call done again."),
-                        Ran::Left(g) => write!(
-                            b.text,
-                            "{fetch} did not end, and collab could not stop all of it: process group {g} can still run. \
-                                     Stop that group before you call done again."
-                        ),
-                        Ran::Ok | Ran::Failed => write!(b.text, "{fetch} failed"),
-                    };
-                    return Ok(Some(false));
-                }
-                r
-            }
-            None => format!("collab/{}", self.name),
-        };
+        let Some(branch) = self.delivery_branch(pr, stop, &mut b.text) else { return Ok(Some(false)) };
         // done again on a done task: the branch changed after its
         // approval, and the reviewer sees only what changed since
         let mut since = None;
