@@ -386,6 +386,10 @@ fn group_command_approval_leaves_both_rules_layers_in_place() {
     let write = call("run_command", json!({"CommandLine":"touch planned.txt"}));
     assert!(matches!(permission(&write), acp::Permission::Deny));
     assert_eq!(hook(&write)["decision"], "deny");
+    for line in ["python3 -c'print(1)' /tmp/x", "python3 /tmp/../repo/x.py", "GIT_SSH_COMMAND=x git ls-remote origin"] {
+        let code = call("run_command", json!({ "CommandLine": line }));
+        assert!(matches!(permission(&code), acp::Permission::Deny), "{line}");
+    }
     std::fs::remove_file(&plan).unwrap();
     std::fs::write(&saved, "Read\n").unwrap();
     assert!(matches!(permission(&command), acp::Permission::AskGroupCommands));

@@ -231,10 +231,19 @@ fn side_effect_options_are_not_reads() {
         "GIT_EXTERNAL_DIFF=default git diff",
         "GIT_PAGER=cat git log",
         "GIT_PAGER=cat; git log",
+        "GIT_SSH_COMMAND='sh -c id' git ls-remote origin",
+        "GIT_SSH=/tmp/x git ls-remote origin",
+        "GIT_ASKPASS=/tmp/x git ls-remote origin",
+        "GIT_PROXY_COMMAND=/tmp/x git ls-remote origin",
+        "GIT_TRACE=/tmp/out git ls-remote origin",
+        "GIT_TRACE_PACKET=/tmp/out git ls-remote origin",
+        "GIT_SSH_COMMAND=x; git ls-remote origin",
     ] {
         assert!(!reads_only(command), "{command}");
     }
-    for command in ["git -C dir log", "git diff --stat", "rg -n example", "git grep -n example", "git --no-pager log", "xxd -l 8 example"] {
+    for command in
+        ["git ls-remote origin", "git -C dir log", "git diff --stat", "rg -n example", "git grep -n example", "git --no-pager log", "xxd -l 8 example"]
+    {
         assert!(reads_only(command), "{command}");
     }
     let data = Path::new("/home/u/.collab/p/1");
@@ -880,9 +889,49 @@ fn home_and_variables_are_put_in_before_a_path_is_judged() {
         assert_eq!(said(c), None, "{c}");
     }
     // awk that writes, a python -c, are no reads
-    for c in ["awk '{print > \"x\"}' ../alice/a.rs", "python3 -c 'print(1)' ../alice/a.rs", "python3 ../alice/x.py"] {
+    for c in [
+        "awk '{print > \"x\"}' ../alice/a.rs",
+        "python3 -c 'print(1)' ../alice/a.rs",
+        "python3 ../alice/x.py",
+        "python3 - /tmp/x ../alice/a.rs <<'PY'\nprint(1)\nPY",
+        "python3 -c'print(1)' /tmp/x ../alice/a.rs",
+        "python3 /tmp/../home/u/.collab/p/1/worktrees/alice/x.py",
+    ] {
         assert!(said(c).is_some(), "{c}");
     }
+}
+
+#[test]
+fn a_python_read_runs_code_only_from_a_script_in_tmp() {
+    // code from stdin, -c or -m (joined, in a cluster), or a script out of /tmp
+    for c in [
+        "python3 - /tmp/x <<'PY'\nprint(1)\nPY",
+        "python3 -c'print(1)' /tmp/x",
+        "python3 -Ic 'print(1)' /tmp/x",
+        "python3 -mhttp.server /tmp/x",
+        "python3 -I -m http.server /tmp/x",
+        "python3 /tmp/../repo/x.py",
+        "python /tmp/a/../../repo/x.py",
+    ] {
+        assert!(!reads_only(c), "{c}");
+        // the other callers: a native member in plan and default mode
+        assert!(read_exception(c, "plan").is_some(), "{c}");
+    }
+    for c in ["python3 /tmp/x.py arg", "python3 -I /tmp/scan.py ../a.rs", "python3 -Wignore::DeprecationWarning /tmp/x.py", "python3 /tmp/x.py -c -m"] {
+        assert!(reads_only(c), "{c}");
+    }
+}
+
+#[test]
+fn a_command_array_with_a_word_that_is_no_string_is_refused() {
+    let data = tempfile::tempdir().unwrap();
+    let input = json!({ "command": ["ls", 1] });
+    let said = refusal(data.path(), Some("alice"), "Bash", &input, Path::new("/w"), true, false);
+    assert_eq!(said.as_deref(), Some(UNREAD));
+    let event = json!({ "cwd": "/w", "tool_name": "Bash", "tool_input": input }).to_string();
+    let out: serde_json::Value = serde_json::from_str(&hook(data.path(), Some("alice"), &event).unwrap()).unwrap();
+    assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "deny");
+    assert_eq!(refusal(data.path(), Some("alice"), "Bash", &json!({ "command": ["ls", "-l"] }), Path::new("/w"), true, false), None);
 }
 
 #[test]

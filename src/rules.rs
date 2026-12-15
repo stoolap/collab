@@ -1242,9 +1242,15 @@ fn reads(name: &str, rest: &[&str]) -> bool {
         "uniq" => rest.iter().filter(|a| !a.starts_with('-')).count() <= 1,
         // a program that prints: none that writes (>), pipes or runs
         "awk" | "gawk" | "mawk" => !rest.iter().any(|a| a.starts_with("-f") || a.starts_with("-i") || a.contains(['>', '|']) || a.contains("system")),
-        // a script of one's own in /tmp, reading what it is given
+        // a script of one's own in /tmp, reading what it is given: no code
+        // from stdin (-), -c or -m, also joined (-c'…') or in a cluster
+        // (-Ic), and no .. out of /tmp. -W and -X take the rest as a value.
         "python" | "python3" => {
-            rest.iter().find(|a| !a.starts_with('-')).is_some_and(|s| s.starts_with("/tmp/")) && !rest.contains(&"-c") && !rest.contains(&"-m")
+            let code = |a: &&str| *a == "-" || (!a.starts_with("--") && a[1..].chars().take_while(|f| !matches!(f, 'W' | 'X')).any(|f| matches!(f, 'c' | 'm')));
+            rest.iter().position(|a| !a.starts_with('-')).is_some_and(|at| {
+                let script = rest[at];
+                script.starts_with("/tmp/") && !script.split('/').any(|part| part == "..") && !rest[..at].iter().any(code)
+            })
         }
         "find" => !rest.iter().any(|a| a.starts_with("-exec") || a.starts_with("-ok") || a.starts_with("-fprint") || matches!(*a, "-delete" | "-fls")),
         "cargo" => {
@@ -1295,7 +1301,22 @@ pub(crate) fn main_build_text(target: &Path) -> String {
 fn read_override(name: &str, key: &str) -> bool {
     match name {
         "git" => {
-            key.starts_with("GIT_CONFIG") || matches!(key, "GIT_EXTERNAL_DIFF" | "GIT_PAGER" | "GIT_EXEC_PATH" | "GIT_DIR" | "GIT_WORK_TREE" | "GIT_INDEX_FILE")
+            // GIT_TRACE* writes its file; the others run a program
+            key.starts_with("GIT_CONFIG")
+                || key.starts_with("GIT_TRACE")
+                || matches!(
+                    key,
+                    "GIT_EXTERNAL_DIFF"
+                        | "GIT_PAGER"
+                        | "GIT_EXEC_PATH"
+                        | "GIT_DIR"
+                        | "GIT_WORK_TREE"
+                        | "GIT_INDEX_FILE"
+                        | "GIT_SSH_COMMAND"
+                        | "GIT_SSH"
+                        | "GIT_ASKPASS"
+                        | "GIT_PROXY_COMMAND"
+                )
         }
         "cargo" => key == "CARGO_TARGET_DIR",
         _ => false,
@@ -1686,8 +1707,10 @@ fn unread_rules(data: &Path) -> String {
 /// for the person: the member is told to tell them.
 pub fn unread(why: &str) -> String {
     crate::log!("collab hook: a tool call was refused: {why}");
-    decided("deny", "collab's rule: collab could not read this tool call. Tell the person.")
+    decided("deny", &format!("collab's rule: {UNREAD}"))
 }
+
+const UNREAD: &str = "collab could not read this tool call. Tell the person.";
 
 fn decided(decision: &str, reason: &str) -> String {
     serde_json::json!({"hookSpecificOutput": {
@@ -1752,7 +1775,10 @@ pub(crate) fn verdict_at(
     let input = if tool == "Bash"
         && let Some(array) = input["command"].as_array()
     {
-        let args = array.iter().map(|v| v.as_str()).collect::<Option<Vec<_>>>()?;
+        // a word that is no string: collab cannot say what runs
+        let Some(args) = array.iter().map(|v| v.as_str()).collect::<Option<Vec<_>>>() else {
+            return Some(Verdict::Deny(UNREAD.into()));
+        };
         let program_at = command_at(&args);
         let tail = args.get(program_at..).unwrap_or_default();
         let command = if let [shell, option, script, ..] = tail
