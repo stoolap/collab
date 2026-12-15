@@ -111,6 +111,64 @@ impl App {
         true
     }
 
+    fn entry_index(&self, serial: u64) -> Option<usize> {
+        self.entries.binary_search_by_key(&serial, |e| e.serial).ok()
+    }
+
+    fn entry_action_index(&mut self, serial: u64, action: EntryAction) -> Option<usize> {
+        let index = self.entry_index(serial);
+        let target = index.filter(|&i| {
+            let e = &self.entries[i];
+            match action {
+                EntryAction::Goto => true,
+                EntryAction::Read => {
+                    matches!(self.panel, Some((Panel::Inbox, _)))
+                        && (e.kind == (Kind::Post { to_me: true })
+                            || (e.kind == Kind::Notice && e.topic == "done" && e.about.whom.as_deref() == Some(self.opts.human.as_str()))
+                            || e.agent.is_some_and(|a| self.surface.unseen_failures.get(&a).is_some_and(|&(j, _)| j == i)))
+                }
+                EntryAction::Retry => e.can_retry(),
+                EntryAction::Unfold(_) => matches!(e.kind, Kind::Tool(_)),
+            }
+        });
+        if target.is_none() {
+            let label = match action {
+                EntryAction::Goto => "goto",
+                EntryAction::Read => "read",
+                EntryAction::Retry => "retry",
+                EntryAction::Unfold(_) => "unfold",
+            };
+            self.log_discarded_entry(label, serial, if index.is_some() { "not available" } else { "trimmed" });
+        }
+        target
+    }
+
+    fn log_discarded_entry(&mut self, label: &'static str, serial: u64, why: &str) {
+        if serial < self.next_entry_serial && self.surface.discarded_entry_actions.insert((label, serial)) {
+            crate::log!("Tern discarded stream action: {label} serial={serial} ({why})");
+        }
+    }
+
+    /// The SDK found no current route. Identify the old action for the log only.
+    pub(super) fn discarded_entry_event(&mut self, event: &Event) {
+        let (label, serial) = match event {
+            Event::Select(s) if s.id == "layer.inbox.posts" => ("read", s.item.strip_prefix("layer.inbox.posts.")),
+            Event::Action(a) if a.act == "click" => match a.id.strip_prefix("layer.inbox.end.goto-") {
+                Some(serial) => ("goto", Some(serial)),
+                None => ("retry", a.id.strip_prefix("main.").or_else(|| a.id.strip_prefix("layer.inbox.")).and_then(|id| id.strip_suffix(".retry"))),
+            },
+            Event::Toggle(t) => ("unfold", t.id.strip_prefix("main.")),
+            _ => return,
+        };
+        let Some(serial) = serial.and_then(|s| s.parse().ok()) else { return };
+        let index = self.entry_index(serial);
+        // Notices also toggle, but they never send the tool's unfold action.
+        if label == "unfold" && index.is_some_and(|i| !matches!(self.entries[i].kind, Kind::Tool(_))) {
+            return;
+        }
+        self.log_discarded_entry(label, serial, if index.is_some() { "not drawn" } else { "trimmed" });
+    }
+
     /// A button's message, from a tern click or a terminal one: the app's
     /// state changes, and what the screen must do comes back.
     pub(in crate::tui) fn on_msg(&mut self, m: Msg) -> Effect {
@@ -187,10 +245,21 @@ impl App {
                 self.goto(i);
                 fx.reveal = Some(i);
             }
-            Msg::GotoEntry(serial) => {
-                if let Ok(i) = self.entries.binary_search_by_key(&serial, |e| e.serial) {
-                    self.goto(i);
-                    fx.reveal = Some(i);
+            Msg::Entry(serial, action) => {
+                if let Some(i) = self.entry_action_index(serial, action) {
+                    match action {
+                        EntryAction::Goto => {
+                            self.goto(i);
+                            fx.reveal = Some(i);
+                        }
+                        EntryAction::Read => {
+                            self.read(Some(i));
+                            focus_editor = true;
+                        }
+                        EntryAction::Retry => self.retry(i),
+                        EntryAction::Unfold(open) if open && !self.opened.contains(&i) => self.opened.push(i),
+                        EntryAction::Unfold(_) => {}
+                    }
                 }
             }
             // kept once opened: a run's toggle does not say which of its
@@ -676,8 +745,8 @@ impl App {
                     self.surface.frames += 1;
                 }
                 if !self.close_screen.confirming {
-                    if let Some(i) = reveal.take() {
-                        s.reveal(sf, &format!("main.{i}"), RevealAt::Start).map_err(io::Error::other)?;
+                    if let Some(e) = reveal.take().and_then(|i| self.entries.get(i)) {
+                        s.reveal(sf, &format!("main.{}", e.serial), RevealAt::Start).map_err(io::Error::other)?;
                     }
                     if let Some(id) = caret.take() {
                         let at = match id {
@@ -862,6 +931,9 @@ impl App {
                 }
             }
             Event::Error(error) => log_terminal_error(&error),
+            event @ (Event::Select(_) | Event::Action(_) | Event::Toggle(_)) if event.sf().is_none_or(|sf| sf == surface) => {
+                self.discarded_entry_event(&event);
+            }
             _ => {}
         }
         if !*visible {

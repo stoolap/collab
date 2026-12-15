@@ -1077,7 +1077,7 @@ impl App {
     /// Retry on a member's failed turn: it is told to go on where it
     /// stopped, once.
     pub(super) fn retry(&mut self, ix: usize) {
-        let Some(e) = self.entries.get_mut(ix).filter(|e| matches!(e.topic.as_str(), "failed" | "btw failed" | "report failed")) else { return };
+        let Some(e) = self.entries.get_mut(ix).filter(|e| e.can_retry()) else { return };
         let Some(i) = e.agent.filter(|&i| !self.agents[i].removed) else { return };
         // a side question's: it is asked again aside, and the member's
         // conversation is told nothing

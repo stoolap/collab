@@ -116,7 +116,7 @@ impl App {
     /// step, "@a, @b left; @a, @b joined": a restart is not six steps.
     pub(super) fn notice_steps(&self, run: &[usize]) -> Vec<Node<Msg>> {
         let step = |i: usize, title: String, body: &str| -> Node<Msg> {
-            let t = ui::node("tool").key(i).prop("name", "collab").prop("title", title).prop("status", "done");
+            let t = ui::node("tool").key(self.entries[i].serial).prop("name", "collab").prop("title", title).prop("status", "done");
             if body.is_empty() { t } else { t.prop("collapsible", true).prop("collapsed", true).child(ui::md(body.to_owned()).key("t")) }
         };
         // "@ann added task 7: Lexer" as "@ann · added task 7: Lexer"
@@ -170,7 +170,7 @@ impl App {
     }
 
     /// A reply with only a thought is an ordinary step in Tern's work fold.
-    fn thought(&self, i: usize, e: &super::super::Entry, named: bool) -> Node<Msg> {
+    fn thought(&self, e: &super::super::Entry, named: bool) -> Node<Msg> {
         let text = e.text.trim();
         let title = thought_head(text);
         let mut thought = ui::section()
@@ -185,7 +185,7 @@ impl App {
         if let Some(took) = e.took {
             thought = thought.prop("took", took.as_millis() as u64);
         }
-        ui::col().key(i).prop("chatPart", "reply").prop("at", work_at(e.since)).child(thought).into()
+        ui::col().key(e.serial).prop("chatPart", "reply").prop("at", work_at(e.since)).child(thought).into()
     }
 
     /// A done notice's card with a line chart of each measurement its task
@@ -222,7 +222,12 @@ impl App {
         let e = &self.entries[i];
         // each member's own colors, from its name: the same on every message
         let head = |m: ui::Message<Msg>, part: &str| {
-            let m = m.key(i).prop("author", format!("@{}", e.who)).prop("time", self.surface.clock(&e.at)).prop("chatPart", part).prop("continued", continued);
+            let m = m
+                .key(e.serial)
+                .prop("author", format!("@{}", e.who))
+                .prop("time", self.surface.clock(&e.at))
+                .prop("chatPart", part)
+                .prop("continued", continued);
             // Copy on hover; on the latest reply always
             let m = with_copy(m);
             let m = if latest { m.prop("reveal", "always") } else { m };
@@ -232,7 +237,7 @@ impl App {
         let reply = |variant| head(ui::message(), "reply").prop("side", "start").variant(variant);
         let recap_row = |title: &str, icon: &str| {
             ui::row()
-                .key(i)
+                .key(e.serial)
                 .role("omp.recap")
                 .prop("title", title)
                 .gap(ui::Gap::Sm)
@@ -243,7 +248,7 @@ impl App {
         match e.kind {
             // its references set off as code, as they stood out in the composer
             Kind::Mine => head(ui::message(), "prompt").prop("side", "end").child(ui::md(super::super::refs::marked(&e.text)).key("t")).into(),
-            Kind::Thinking => self.thought(i, e, named),
+            Kind::Thinking => self.thought(e, named),
             Kind::Post { to_me } => {
                 // the post's kind goes by the time, quiet: "21:25 · finding"
                 let tagged = e.text.strip_prefix('[').and_then(|t| t.split_once("] "));
@@ -297,8 +302,9 @@ impl App {
                 let out = if self.carries(i) { output(&e.detail) } else { "" };
                 let tail = state == ToolState::Failed && e.diff.is_empty() && !out.is_empty();
                 let run = if self.filter == Filter::All { 0 } else { e.run };
-                let mut t = timed(tool_card(&e.who, &e.text, status, run, !tail, named).key(i), e.remote_start.unwrap_or(e.since), e.took, state)
-                    .on_toggle(move |c| Msg::Unfold(i, !c));
+                let serial = e.serial;
+                let mut t = timed(tool_card(&e.who, &e.text, status, run, !tail, named).key(serial), e.remote_start.unwrap_or(e.since), e.took, state)
+                    .on_toggle(move |c| Msg::Entry(serial, EntryAction::Unfold(!c)));
                 // a search's head says what it found: "5 matches in 4 files"
                 if let Some(m) = &e.matches {
                     t = t.prop("note", m.summary());
@@ -375,7 +381,7 @@ impl App {
                     AskState::Denied => "error",
                     AskState::Withdrawn => "cancelled",
                 };
-                let mut card = approval_card(&e.who, &e.text, status).key(i);
+                let mut card = approval_card(&e.who, &e.text, status).key(e.serial);
                 if let Some(body) = e.detail.strip_prefix(&format!("{}\n\n", e.text)) {
                     card = card.child(ui::md(body.to_owned()).key("body"));
                 }
@@ -384,15 +390,15 @@ impl App {
             Kind::Notice => match loud(e) {
                 Some(tone) => {
                     let shot = shot_of(e).and_then(|p| Some((p, self.surface.shots.get(p)?.as_ref()?)));
-                    self.with_review(e, self.with_metrics(e, loud_card(e, tone, shot))).key(i).into()
+                    self.with_review(e, self.with_metrics(e, loud_card(e, tone, shot))).key(e.serial).into()
                 }
-                None => ui::text(ui::span(e.text.clone()).style(ui::Token::Dim)).key(i).prop("chatPart", "notice").into(),
+                None => ui::text(ui::span(e.text.clone()).style(ui::Token::Dim)).key(e.serial).prop("chatPart", "notice").into(),
             },
             // a member's context compacted, or collab started again after the
             // posts from before: a labeled rule across the stream, where what
             // came before ends
             Kind::Info if e.topic == "compacted" || e.topic == "restarted" => {
-                ui::rule().key(i).label(e.text.clone()).time(self.surface.clock(&e.at)).prop("chatPart", "notice").into()
+                ui::rule().key(e.serial).label(e.text.clone()).time(self.surface.clock(&e.at)).prop("chatPart", "notice").into()
             }
             // a turn's receipt, as omp's for a finished agent: its name and
             // verb, the numbers, the files it changed; Show opens its closer look
@@ -419,7 +425,7 @@ impl App {
                     .child(ui::row().key("acts").role("omp.fleet.receipt.acts").child(ui::button("Show").key("show").on_click(Msg::Peek(e.who.clone()))));
                 // Tern folds a top-level omp receipt into the previous
                 // work, even without chatPart. Keep the full receipt out.
-                ui::col().key(i).child(receipt).into()
+                ui::col().key(e.serial).child(receipt).into()
             }
             // omp's idle recap row: its history icon and the recap, dim and italic
             Kind::Info if e.topic == "recap" => recap_row("Recap while you were away", "history")
@@ -439,7 +445,7 @@ impl App {
                 }
                 let icon = if e.topic == "update" { "download" } else { "sparkle" };
                 ui::row()
-                    .key(i)
+                    .key(e.serial)
                     .role("omp.notice.info")
                     .prop("tone", "info")
                     .gap(ui::Gap::Sm)
@@ -467,7 +473,7 @@ impl App {
                     .prop("max", serde_json::json!({"w": "48ch"}));
                 let body = ui::col().key("body").prop("grow", 1).gap(ui::Gap::Sm).child(ui::text(line).key("head")).child(bar);
                 ui::row()
-                    .key(i)
+                    .key(e.serial)
                     .role("collab.warning")
                     .prop("tone", if status == "rejected" { "error" } else { "warning" })
                     .gap(ui::Gap::Sm)
@@ -478,7 +484,7 @@ impl App {
             }
             // a member's turn that failed on its own: why, in red, and Retry,
             // which tells it to go on; once retried, the button is gone
-            Kind::Info if matches!(e.topic.as_str(), "failed" | "retried" | "btw failed" | "btw retried" | "report failed") => {
+            Kind::Info if e.is_retry_notice() => {
                 // a side question's Retry asks it again aside
                 let said = if e.topic.starts_with("btw") { "side answer" } else { "turn" };
                 let mut head =
@@ -488,18 +494,19 @@ impl App {
                     head.push(ui::span(format!(" · retries at {at}")).style(ui::Token::Accent));
                 }
                 let mut row = ui::row()
-                    .key(i)
+                    .key(e.serial)
                     .role("collab.warning")
                     .prop("tone", "error")
                     .gap(ui::Gap::Sm)
                     .prop("align", "start")
                     .child(ui::icon("x-circle").key("icon"))
                     .child(ui::text(head).key("head").prop("grow", 1));
+                let retry = || ui::button("Retry").key("retry").on_click(Msg::Entry(e.serial, EntryAction::Retry));
                 row = match e.topic.as_str() {
-                    "failed" if let Some(provider) = crate::harness::sign_in::Provider::in_error(&e.detail) => row
-                        .child(ui::button(provider.button()).key("sign-in").on_click(Msg::SignIn(provider)))
-                        .child(ui::button("Retry").key("retry").on_click(Msg::Retry(i))),
-                    "failed" | "btw failed" | "report failed" => row.child(ui::button("Retry").key("retry").on_click(Msg::Retry(i))),
+                    "failed" if let Some(provider) = crate::harness::sign_in::Provider::in_error(&e.detail) => {
+                        row.child(ui::button(provider.button()).key("sign-in").on_click(Msg::SignIn(provider))).child(retry())
+                    }
+                    "failed" | "btw failed" | "report failed" => row.child(retry()),
                     _ => row.child(ui::text(ui::span("retried").style(ui::Token::Dim)).key("retried").prop("wrap", "none").prop("shrink", 0)),
                 };
                 row.into()
@@ -510,10 +517,10 @@ impl App {
             }
             // Keep the dim line, but do not let Tern fold it into a step.
             Kind::Info if e.topic == "member notice" => {
-                ui::col().key(i).prop("chatPart", "reply").child(ui::text(ui::span(e.text.clone()).style(ui::Token::Dim)).key("t")).into()
+                ui::col().key(e.serial).prop("chatPart", "reply").child(ui::text(ui::span(e.text.clone()).style(ui::Token::Dim)).key("t")).into()
             }
             Kind::Info if e.topic == "spawn models" => ui::col()
-                .key(i)
+                .key(e.serial)
                 .child(ui::text(e.text.clone()).key("usage"))
                 .children(
                     e.detail
@@ -524,8 +531,8 @@ impl App {
                 .into(),
             // the color is the span's: tern draws no text's tone in the stream;
             // collab's word dim as its quiet notices, its errors red
-            Kind::Info => ui::text(ui::span(e.text.clone()).style(ui::Token::Dim)).key(i).prop("chatPart", "notice").into(),
-            Kind::Error => ui::text(ui::span(e.text.clone()).style(ui::Token::Error)).key(i).into(),
+            Kind::Info => ui::text(ui::span(e.text.clone()).style(ui::Token::Dim)).key(e.serial).prop("chatPart", "notice").into(),
+            Kind::Error => ui::text(ui::span(e.text.clone()).style(ui::Token::Error)).key(e.serial).into(),
         }
     }
 }

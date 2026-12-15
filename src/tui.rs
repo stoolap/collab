@@ -363,6 +363,14 @@ impl Entry {
     fn is_tool_step(&self) -> bool {
         matches!(self.kind, Kind::Tool(_)) && (!self.hidden || !self.text.starts_with("TodoWrite"))
     }
+
+    fn can_retry(&self) -> bool {
+        self.kind == Kind::Info && matches!(self.topic.as_str(), "failed" | "btw failed" | "report failed")
+    }
+
+    fn is_retry_notice(&self) -> bool {
+        self.can_retry() || (self.kind == Kind::Info && matches!(self.topic.as_str(), "retried" | "btw retried"))
+    }
 }
 
 struct AskReq {

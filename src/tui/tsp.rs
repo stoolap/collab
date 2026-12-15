@@ -83,6 +83,8 @@ pub(super) struct State {
     pub(super) member_failures: std::collections::HashMap<usize, MemberFailure>,
     /// The transcript entry and local notification reason of each unseen failure.
     pub(super) unseen_failures: std::collections::HashMap<usize, (usize, &'static str)>,
+    /// Log each discarded Tern action once per target in this session.
+    discarded_entry_actions: std::collections::HashSet<(&'static str, u64)>,
     /// The position in sent messages and the draft to restore after recall.
     recall: Option<(usize, String)>,
     /// The composer's draft while a post is open for a reply.
@@ -221,6 +223,14 @@ const TAPE_FLOW: i64 = 400;
 /// How many tasks the Tape shows a lane for, the latest.
 const TAPE_TASKS: usize = 12;
 
+#[derive(Clone, Copy, Debug)]
+pub(super) enum EntryAction {
+    Goto,
+    Read,
+    Retry,
+    Unfold(bool),
+}
+
 // Debug: a button's use is counted by its variant's name
 #[derive(Clone, Debug)]
 pub(super) enum Msg {
@@ -301,8 +311,8 @@ pub(super) enum Msg {
     SpendMembers(bool),
     /// A terminal hit in the current frame.
     Goto(usize),
-    /// Show a post from a Tern frame, even if history moved since that frame.
-    GotoEntry(u64),
+    /// A Tern action targets the serial drawn in its frame, not a stream index.
+    Entry(u64, EntryAction),
     /// A tool card opened (true) or closed: an old one carries its
     /// output from its first opening.
     Unfold(usize, bool),
@@ -406,6 +416,10 @@ pub(super) fn button(m: &Msg) -> Option<String> {
         Msg::Cast(_) => "/vote",
         Msg::BranchMerge => "/merge",
         Msg::PlanDelegation(..) => "/plan-delegate",
+        Msg::Entry(_, EntryAction::Goto) => "GotoEntry",
+        Msg::Entry(_, EntryAction::Read) => "Read",
+        Msg::Entry(_, EntryAction::Retry) => "Retry",
+        Msg::Entry(_, EntryAction::Unfold(_)) => "Unfold",
         _ => "",
     };
     if !command.is_empty() {

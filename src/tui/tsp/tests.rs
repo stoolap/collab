@@ -3677,7 +3677,7 @@ fn my_messages_in_tern_opens_on_its_first_row_and_keys_walk_the_list() {
         });
     }
     let picked = |app: &App| app.view().regions()[2].unwrap().child_nodes()[0].to_json()["c"][0]["p"]["selected"].clone();
-    let row = |app: &App, n: usize| serde_json::json!(format!("layer.inbox.posts.{}", app.inbox()[n].0));
+    let row = |app: &App, n: usize| serde_json::json!(format!("layer.inbox.posts.{}", app.entries[app.inbox()[n].0].serial));
     let key = |app: &mut App, code: KeyCode| app.tern_key(KeyEvent::from(code));
     app.tern_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
     assert_eq!(picked(&app), row(&app, 0));
@@ -3869,8 +3869,9 @@ fn an_inbox_stream_link_uses_its_drawn_entry_after_a_trim() {
         let target = app.entries.iter().position(|e| e.post == 3).unwrap();
         app.panel = Some((Panel::Inbox, 0));
         app.read(Some(target));
-        let event = concat!("\x1b_tsp;e;", r#"{"ev":"action","sf":"s1","id":"layer.inbox.end.goto","act":"click"}"#, "\x1b\\");
-        let fake = Fake(Default::default(), [event.as_bytes().to_vec()].into());
+        let id = format!("layer.inbox.end.goto-{}", app.entries[target].serial);
+        let ev = serde_json::json!({"ev":"action","sf":"s1","id":id,"act":"click"});
+        let fake = Fake(Default::default(), vec![format!("\x1b_tsp;e;{ev}\x1b\\").into_bytes()]);
         let mut session = Session::with_terminal(fake, Options::new().app("collab").record(None)).unwrap().unwrap();
         let sf = session.open(SurfaceOptions::inline()).unwrap();
         session.render(sf, app.view()).unwrap();
@@ -3891,6 +3892,192 @@ fn an_inbox_stream_link_uses_its_drawn_entry_after_a_trim() {
             assert!(app.panel == panel);
         }
     }
+}
+
+#[test]
+fn an_inbox_row_reads_its_drawn_entry_after_a_trim() {
+    for survives in [false, true] {
+        for redraw in [false, true] {
+            stale_stream_action("read", survives, redraw);
+        }
+    }
+}
+
+#[test]
+fn a_retry_button_retries_only_its_drawn_entry_after_a_trim() {
+    for survives in [false, true] {
+        for redraw in [false, true] {
+            stale_stream_action("retry", survives, redraw);
+        }
+    }
+}
+
+#[test]
+fn a_tool_toggle_opens_only_its_drawn_entry_after_a_trim() {
+    for survives in [false, true] {
+        for redraw in [false, true] {
+            stale_stream_action("unfold", survives, redraw);
+        }
+    }
+}
+
+fn stale_stream_action(action: &str, survives: bool, redraw: bool) {
+    use crate::tui::MAX_ENTRIES;
+    let mut app = App::offline(&["alice", "bob"]);
+    app.tern = true;
+    for agent in &mut app.agents {
+        agent.status = Status::Working;
+    }
+    let pad = |app: &mut App, n| {
+        while app.entries.len() < n {
+            app.info("ordinary entry".into());
+            app.entries.last_mut().unwrap().hidden = true;
+        }
+    };
+    let entry = |app: &mut App, member: usize| {
+        let who = app.agents[member].name.clone();
+        let kind = match action {
+            "read" => Kind::Post { to_me: true },
+            "retry" => Kind::Info,
+            _ => Kind::Tool(ToolState::Ok),
+        };
+        let i = app.entry(&who, Some(member), kind, format!("entry from {who}"), format!("detail from {who}"));
+        if action == "retry" {
+            app.entries[i].topic = "failed".into();
+        }
+        i
+    };
+    let half = MAX_ENTRIES / 2;
+    if survives {
+        pad(&mut app, half);
+    }
+    let target = entry(&mut app, 0);
+    let serial = app.entries[target].serial;
+    if action == "read" {
+        app.panel = Some((Panel::Inbox, 0));
+        app.input.set("unsent draft".into());
+    }
+    let ev = match action {
+        "read" => serde_json::json!({"ev":"select","sf":"s1","id":"layer.inbox.posts","item":format!("layer.inbox.posts.{serial}")}),
+        "retry" => serde_json::json!({"ev":"action","sf":"s1","id":format!("main.{serial}.retry"),"act":"click"}),
+        _ => serde_json::json!({"ev":"toggle","sf":"s1","id":format!("main.{serial}"),"collapsed":false}),
+    };
+    let fake = Fake(Default::default(), vec![format!("\x1b_tsp;e;{ev}\x1b\\").into_bytes()]);
+    let mut session = Session::with_terminal(fake, Options::new().app("collab").record(None)).unwrap().unwrap();
+    let sf = session.open(SurfaceOptions::inline()).unwrap();
+    session.render(sf, app.view()).unwrap();
+    if !survives {
+        pad(&mut app, half + target);
+        entry(&mut app, 1);
+    }
+    pad(&mut app, MAX_ENTRIES);
+    let last_before_trim = app.entries.last().unwrap().serial;
+    // If the target is the first survivor, the new append gets its old index.
+    if survives {
+        entry(&mut app, 1);
+    } else {
+        app.info("newest".into());
+    }
+    assert_eq!(app.entries.last().unwrap().serial, last_before_trim + 1);
+    assert_eq!(app.entries.iter().filter(|e| e.serial == serial).count(), usize::from(survives));
+    assert_eq!(app.entries[target].who, "bob", "the old index must name another live entry");
+    if redraw {
+        session.render(sf, app.view()).unwrap();
+    }
+    let msg = session.next(Some(Duration::from_millis(20))).unwrap();
+    let route = !redraw || survives;
+    match msg {
+        Some(Input::Msg(msg, _)) if route => {
+            app.on_msg(msg);
+        }
+        Some(Input::Event(ref event)) if !route => {
+            app.discarded_entry_event(event);
+            app.discarded_entry_event(event);
+        }
+        _ => panic!("unexpected route for {ev}: redraw={redraw}, survives={survives}"),
+    }
+    assert_eq!(app.surface.discarded_entry_actions.len(), usize::from(!survives));
+    let expected = (survives && route).then(|| target - half);
+    match action {
+        "read" => {
+            assert_eq!(app.reading, expected, "the old row must not open Bob's conversation");
+            assert_eq!(app.input.text(), if expected.is_some() { "" } else { "unsent draft" });
+            assert!(matches!(app.panel, Some((Panel::Inbox, _))));
+        }
+        "retry" => {
+            assert!(app.agents[1].queue.is_empty(), "the old button retried Bob");
+            assert_eq!(app.agents[0].queue.len(), usize::from(expected.is_some()));
+            assert_eq!(app.entries[target].topic, "failed");
+        }
+        _ => assert_eq!(app.opened, expected.into_iter().collect::<Vec<_>>(), "the old toggle opened the wrong tool"),
+    }
+}
+
+#[test]
+fn a_tern_stream_action_rejects_the_wrong_entry_kind_once() {
+    let mut app = App::offline(&["alice"]);
+    app.tern = true;
+    app.agents[0].status = Status::Working;
+    app.panel = Some((Panel::Inbox, 0));
+    let post = app.entry("alice", Some(0), Kind::Post { to_me: true }, "post".into(), String::new());
+    let serial = app.entries[post].serial;
+    for _ in 0..2 {
+        app.on_msg(Msg::Entry(serial, EntryAction::Retry));
+        app.on_msg(Msg::Entry(serial, EntryAction::Unfold(true)));
+    }
+    assert!(app.opened.is_empty() && app.agents[0].queue.is_empty());
+    assert_eq!(app.surface.discarded_entry_actions, [("retry", serial), ("unfold", serial)].into());
+    app.on_msg(Msg::Entry(serial, EntryAction::Read));
+    assert_eq!(app.reading, Some(post));
+}
+
+#[test]
+fn a_retry_for_a_live_but_undrawn_entry_is_discarded_once() {
+    let mut app = App::offline(&["alice"]);
+    app.tern = true;
+    app.agents[0].status = Status::Working;
+    let i = app.entry("alice", Some(0), Kind::Info, "failed".into(), "example error".into());
+    app.entries[i].topic = "failed".into();
+    let serial = app.entries[i].serial;
+    let event = serde_json::json!({"ev":"action","sf":"s1","id":format!("main.{serial}.retry"),"act":"click"});
+    let wire = format!("\x1b_tsp;e;{event}\x1b\\").into_bytes();
+    let fake = Fake(Default::default(), vec![wire.clone(), wire]);
+    let mut session = Session::with_terminal(fake, Options::new().app("collab").record(None)).unwrap().unwrap();
+    let sf = session.open(SurfaceOptions::inline()).unwrap();
+    session.render(sf, app.view()).unwrap();
+    app.entries[i].hidden = true;
+    session.render(sf, app.view()).unwrap();
+    for _ in 0..2 {
+        let Some(Input::Event(event)) = session.next(Some(Duration::from_millis(20))).unwrap() else { panic!("the hidden Retry still has a route") };
+        app.discarded_entry_event(&event);
+    }
+    assert!(app.agents[0].queue.is_empty());
+    assert_eq!(app.entries[i].topic, "failed");
+    assert_eq!(app.surface.discarded_entry_actions, [("retry", serial)].into());
+}
+
+#[test]
+fn an_open_tool_keeps_its_identity_and_detail_across_tern_frames() {
+    use tern_sdk::{reconcile::Doc, wire::Op};
+
+    let mut app = App::offline(&["alice"]);
+    app.tern = true;
+    let i = app.entry("alice", Some(0), Kind::Tool(ToolState::Ok), "Bash ls".into(), "{}\n\n── result ──\nnotes.md".into());
+    let serial = app.entries[i].serial;
+    for _ in 0..=super::cards::WITH_OUTPUT {
+        app.info("another entry".into());
+        app.entries.last_mut().unwrap().hidden = true;
+    }
+    assert!(!app.carries(i));
+    app.on_msg(Msg::Entry(serial, EntryAction::Unfold(true)));
+    let before = Doc::from_view(app.view()).unwrap();
+    app.info("another entry".into());
+    let after = Doc::from_view(app.view()).unwrap();
+    let id = format!("main.{serial}");
+    assert!(app.carries(i));
+    assert!(app.node(i, false, false).to_json().to_string().contains("notes.md"));
+    assert!(after.regions()[0].as_ref().unwrap().children().iter().any(|node| node.id() == id));
+    assert!(!before.ops(&after, "s").iter().any(|op| matches!(op, Op::Del { id: gone } if gone == &id)));
 }
 
 #[test]
@@ -4070,6 +4257,8 @@ fn rewind_goes_back_to_before_a_message_with_a_note_and_the_read_then() {
 #[test]
 fn a_button_is_counted_by_its_name_and_typing_is_not() {
     assert_eq!(button(&Msg::Peek("alice".into())).as_deref(), Some("Peek"));
+    assert_eq!(button(&Msg::Entry(7, EntryAction::Retry)).as_deref(), Some("Retry"));
+    assert_eq!(button(&Msg::Entry(8, EntryAction::Read)).as_deref(), Some("Read"));
     // a button that does a command is counted as that command
     assert_eq!(button(&Msg::Spend).as_deref(), Some("$"));
     assert_eq!(button(&Msg::Resume).as_deref(), Some("/resume"));

@@ -374,7 +374,7 @@ impl App {
                 // the answers to it, the person's own at the other side
                 let posts = self.conversation(i).into_iter().map(|(j, time, body)| {
                     let e = &self.entries[j];
-                    let m = ui::message().key(j).prop("time", time).prop("chatPart", "reply");
+                    let m = ui::message().key(e.serial).prop("time", time).prop("chatPart", "reply");
                     let m = match e.kind {
                         Kind::Mine => m.prop("author", "you").prop("side", "end"),
                         _ => super::transcript::with_copy(m)
@@ -400,7 +400,12 @@ impl App {
                 let nav = buttons_row("nav")
                     // Esc goes back here, so the × draws no keycap
                     .child(ui::button("← Back").key("back").size(ui::ButtonSize::Sm).keys(["esc"]).on_click(Msg::Read(None)))
-                    .child(ui::button("Show in stream").key("goto").size(ui::ButtonSize::Sm).on_click(Msg::GotoEntry(self.entries[i].serial)));
+                    .child(
+                        ui::button("Show in stream")
+                            .key(format!("goto-{}", self.entries[i].serial))
+                            .size(ui::ButtonSize::Sm)
+                            .on_click(Msg::Entry(self.entries[i].serial, EntryAction::Goto)),
+                    );
                 // under it the reply, written in the composer's text: tern
                 // sends the keys, not which field has them
                 let text = self.input.text();
@@ -430,7 +435,7 @@ impl App {
                 // unread; a click shows it whole here, as Enter on the row
                 // ↑↓ pick
                 let rows = self.inbox();
-                let picked = rows.get(row as usize).or(rows.last()).map(|r| format!("layer.inbox.posts.{}", r.0)).unwrap_or_default();
+                let picked = rows.get(row as usize).or(rows.last()).map(|r| format!("layer.inbox.posts.{}", self.entries[r.0].serial)).unwrap_or_default();
                 let mine: Vec<Node<Msg>> = rows
                     .into_iter()
                     .map(|(i, who, first, unread)| {
@@ -444,13 +449,14 @@ impl App {
                             ),
                             false => (vec![ui::span(who).style(ui::Token::Muted)], vec![ui::span(self.surface.clock(&e.at))]),
                         };
-                        ui::item(who).key(i).detail(first).value(when).into()
+                        let serial = e.serial;
+                        ui::item(who).key(serial).detail(first).value(when).on_select(move |_| Msg::Entry(serial, EntryAction::Read)).into()
                     })
                     .collect();
                 let body: Node<Msg> = if mine.is_empty() {
                     ui::empty("Nothing for you yet").key("none").prop("icon", "inbox").text("Posts that mention you show here.").into()
                 } else {
-                    ui::list().key("posts").selected(picked).children(mine).on_select(|id| Msg::Read(id.rsplit('.').next().and_then(|n| n.parse().ok()))).into()
+                    ui::list().key("posts").selected(picked).children(mine).into()
                 };
                 layer.push(inbox("My messages".into(), body, buttons_row("nav"), close_x(true)).into());
             }
