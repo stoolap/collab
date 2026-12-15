@@ -16,6 +16,7 @@
 //! and the composer.
 
 use super::*;
+use crate::tui::layout::{Decision, DecisionFrame};
 use crate::tui::{AGY_COMMAND_ANSWERS, AGY_COMMAND_WARNING, MCP_ANSWERS, RULE_ANSWERS, VISIBLE_SUGGESTIONS, suggestion_label, suggestion_placeholder};
 
 impl App {
@@ -75,18 +76,28 @@ impl App {
 
     /// The transcript in `main`; the permission ask, the composer and the
     /// members' state in `dock`.
+    #[cfg(test)]
     pub(super) fn view(&self) -> View<Msg> {
         self.view_at(Instant::now())
     }
 
+    #[cfg(test)]
     pub(super) fn view_at(&self, now: Instant) -> View<Msg> {
-        use crate::tui::layout::Decision;
+        self.view_for_tern(None, now)
+    }
 
+    pub(super) fn view_for_tern(&self, written: Option<u64>, now: Instant) -> View<Msg> {
+        // The SDK puts the pending view into the next frame, even if it
+        // cannot send that frame until an ack releases credit.
+        self.view_for_frame(written.map_or(DecisionFrame::Drawn(now), |s| DecisionFrame::AwaitingAck(s + 1)))
+    }
+
+    pub(super) fn view_for_frame(&self, frame: DecisionFrame) -> View<Msg> {
         // Leave room for the icon and Tab hint. The composer stops growing
         // before a wide pane does.
         let suggestion_width = if self.surface.cols == 0 { 64 } else { self.surface.cols.saturating_sub(12).min(72) as usize };
         if self.close_screen.confirming {
-            self.show_decisions([None; 3], now);
+            self.record_decisions([None; 3], frame);
             return self.close_prompt();
         }
         let mut shown: Vec<usize> = self.tern_drawn(false).collect();
@@ -804,7 +815,7 @@ impl App {
             let plan = self.panel.filter(|(panel, _)| *panel == Panel::Plan).and_then(|_| self.plan_decision());
             [self.ask_serial().map(Decision::Ask), shown_poll, plan]
         };
-        self.show_decisions(shown, now);
+        self.record_decisions(shown, frame);
         let view = View::new().main(ui::col().children(main)).dock(dock);
         if layer.is_empty() { view } else { view.layer(ui::col().children(layer)) }
     }

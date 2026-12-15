@@ -6444,6 +6444,9 @@ fn a_replaced_poll_or_plan_does_not_take_the_previous_cards_keys() {
     term.draw(|f| app.draw_at(f, second)).unwrap();
     app.key_at(enter, second + Duration::from_millis(299));
     assert!(has_poll(&app));
+    app.key_at(KeyEvent::from(KeyCode::Down), second + Duration::from_millis(299));
+    assert_eq!(app.poll_at, (2, 1));
+    assert!(has_poll(&app));
     app.key_at(enter, second + Duration::from_millis(300));
     assert!(!has_poll(&app));
 

@@ -21,9 +21,9 @@ impl Terminal for Fake {
         Ok(())
     }
 
-    fn read(&mut self, buf: &mut [u8], _: Option<Duration>) -> io::Result<Option<usize>> {
+    fn read(&mut self, buf: &mut [u8], timeout: Option<Duration>) -> io::Result<Option<usize>> {
         let mut peer = self.0.borrow_mut();
-        let Some(next) = peer.input.pop_front() else { return Ok(Some(0)) };
+        let Some(next) = peer.input.pop_front() else { return Ok((timeout != Some(Duration::ZERO)).then_some(0)) };
         let writes = std::mem::take(&mut peer.writes);
         peer.output.push(writes);
         if self.2.as_ref().is_some_and(|(at, _)| *at + 1 == peer.output.len()) {
@@ -66,6 +66,61 @@ fn conversation() -> App {
     let mut app = app();
     app.entry("alice", None, Kind::Text, "Before hiding the pane".into(), String::new());
     app
+}
+
+#[test]
+fn tern_raw_key_cannot_answer_a_card_held_for_credit() {
+    use super::frames::Counted;
+    use crate::mcp_tools::Approval;
+    use crate::runtime::forward::Card;
+    use crate::tui::tsp::tests::decision_ask;
+
+    let hello = b"\x1b_tsp;r;{\"r\":\"hello\",\"v\":1,\"term\":\"tern\",\"apc\":65536,\"credits\":1,\"cols\":100}\x1b\\";
+    let peer = Rc::new(RefCell::new(Peer { input: [hello.to_vec()].into(), ..Peer::default() }));
+    let mut app = app();
+    app.tern = true;
+    let frames = app.surface.wire.clone();
+    let (tx, _rx) = mpsc::sync_channel(0);
+    let mut s = Session::with_terminal(Counted::new(Fake(peer.clone(), tx, None), frames.clone()), options().record(None)).unwrap().unwrap();
+    let sf = s.open(SurfaceOptions::screen()).unwrap();
+    let surface = s.surface_id(sf).to_owned();
+    let first = decision_ask(&mut app, "first");
+    let second = decision_ask(&mut app, "second");
+    let draw = |app: &App, s: &mut Session<Msg>| {
+        s.render(sf, app.view_for_tern(frames.seen(&surface).map(|f| f.written), Instant::now())).unwrap();
+    };
+    draw(&app, &mut s);
+    assert_eq!(frames.seen(&surface).unwrap().written, 1);
+    app.handle(Ev::Forwarded("alice".into(), Card::Closed { request_id: "first".into(), expired: false }));
+    assert_eq!(first.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+    draw(&app, &mut s);
+    assert_eq!(frames.seen(&surface).unwrap().written, 1, "B is still in the SDK");
+
+    // Read a raw Ctrl+Y, with an optional ack in the same read as the key.
+    let mut read = |app: &App, ack: Option<u64>| {
+        let mut bytes = ack.map_or_else(Vec::new, |seq| format!("\x1b_tsp;e;{{\"ev\":\"ack\",\"sf\":\"{surface}\",\"s\":{seq}}}\x1b\\").into_bytes());
+        bytes.push(0x19);
+        peer.borrow_mut().input.push_back(bytes);
+        let Some(Input::Key(key)) = s.next(Some(Duration::ZERO)).unwrap() else { panic!("expected raw key") };
+        let seen = frames.seen(&surface).unwrap();
+        if let Some(at) = seen.acked_at {
+            app.ack_decisions(seen.acked, at);
+        }
+        (key_event(&key).unwrap(), seen)
+    };
+    let (key, _) = read(&app, None);
+    app.tern_key_at(key, Instant::now() + Duration::from_secs(1));
+    assert_eq!(second.try_recv(), Err(mpsc::TryRecvError::Empty));
+    let (key, seen) = read(&app, Some(1));
+    assert_eq!((seen.written, seen.acked), (2, 1));
+    app.tern_key_at(key, Instant::now() + Duration::from_secs(1));
+    assert_eq!(second.try_recv(), Err(mpsc::TryRecvError::Empty));
+    let (key, seen) = read(&app, Some(2));
+    let ack = seen.acked_at.unwrap();
+    app.tern_key_at(key, ack + Duration::from_millis(299));
+    assert_eq!(second.try_recv(), Err(mpsc::TryRecvError::Empty));
+    app.tern_key_at(key, ack + Duration::from_millis(300));
+    assert_eq!(second.try_recv(), Ok(Approval::Once));
 }
 
 #[test]

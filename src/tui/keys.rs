@@ -476,9 +476,12 @@ impl App {
             let at = if self.layout.ask_at.0 == serial { self.layout.ask_at.1 } else { 0 };
             let answers = self.answers();
             let n = answers.len();
-            if matches!(k.code, KeyCode::Up | KeyCode::Down | KeyCode::Char('1'..='3') | KeyCode::Enter | KeyCode::Esc)
-                && !self.decision_is_ready(Decision::Ask(serial), now)
-            {
+            let decision = Decision::Ask(serial);
+            if match k.code {
+                KeyCode::Up | KeyCode::Down | KeyCode::Char('1'..='3') => !self.decision_is_shown(decision),
+                KeyCode::Enter | KeyCode::Esc => !self.decision_is_ready(decision, now),
+                _ => false,
+            } {
                 return;
             }
             match k.code {
@@ -506,9 +509,12 @@ impl App {
         {
             let n = options.len();
             let at = if self.poll_at.0 == id { self.poll_at.1.min(n - 1) } else { 0 };
-            if matches!(k.code, KeyCode::Enter | KeyCode::Esc | KeyCode::Up | KeyCode::Down | KeyCode::Left | KeyCode::Right | KeyCode::Char('0'..='9'))
-                && !self.decision_is_ready(Decision::Poll(id), now)
-            {
+            let decision = Decision::Poll(id);
+            if match k.code {
+                KeyCode::Up | KeyCode::Down | KeyCode::Left | KeyCode::Right => !self.decision_is_shown(decision),
+                KeyCode::Enter | KeyCode::Esc | KeyCode::Char('0'..='9') => !self.decision_is_ready(decision, now),
+                _ => false,
+            } {
                 return;
             }
             if let Some((w, mut why)) = self.layout.poll_why.take()

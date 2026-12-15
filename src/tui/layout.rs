@@ -36,6 +36,12 @@ impl Decision {
     }
 }
 
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum DecisionFrame {
+    Drawn(Instant),
+    AwaitingAck(u64),
+}
+
 /// What the terminal's frame keeps of its last draw.
 #[derive(Default)]
 pub(super) struct State {
@@ -56,21 +62,42 @@ pub(super) struct State {
     pub(super) poll_why: Option<(i64, String)>,
     /// The permission ask's serial and the answer marked with ❯.
     pub(super) ask_at: (u64, usize),
-    shown_decisions: std::cell::Cell<[Option<(Decision, Instant)>; 3]>,
+    shown_decisions: std::cell::Cell<[Option<(Decision, DecisionFrame)>; 3]>,
 }
 
 impl App {
     pub(super) fn show_decisions(&self, shown: [Option<Decision>; 3], now: Instant) {
+        self.record_decisions(shown, DecisionFrame::Drawn(now));
+    }
+
+    pub(super) fn record_decisions(&self, shown: [Option<Decision>; 3], frame: DecisionFrame) {
         let old = self.layout.shown_decisions.get();
-        let next = std::array::from_fn(|i| shown[i].map(|id| old[i].filter(|(before, _)| *before == id).unwrap_or((id, now))));
+        let next = std::array::from_fn(|i| {
+            shown[i].map(|id| {
+                old[i]
+                    .filter(|(before, held)| *before == id && !matches!((*held, frame), (DecisionFrame::AwaitingAck(_), DecisionFrame::Drawn(_))))
+                    .unwrap_or((id, frame))
+            })
+        });
+        if next != old {
+            self.layout.shown_decisions.set(next);
+        }
+    }
+
+    pub(super) fn ack_decisions(&self, seq: u64, at: Instant) {
+        let old = self.layout.shown_decisions.get();
+        let next = old.map(|entry| match entry {
+            Some((id, DecisionFrame::AwaitingAck(frame))) if seq >= frame => Some((id, DecisionFrame::Drawn(at))),
+            _ => entry,
+        });
         if next != old {
             self.layout.shown_decisions.set(next);
         }
     }
 
     pub(super) fn decision_is_ready(&self, decision: Decision, now: Instant) -> bool {
-        self.layout.shown_decisions.get()[decision.slot()]
-            .is_some_and(|(shown, since)| shown == decision && now.duration_since(since) >= Duration::from_millis(300))
+        matches!(self.layout.shown_decisions.get()[decision.slot()],
+            Some((shown, DecisionFrame::Drawn(since))) if shown == decision && now.duration_since(since) >= Duration::from_millis(300))
     }
 
     pub(super) fn decision_is_shown(&self, decision: Decision) -> bool {

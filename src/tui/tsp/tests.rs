@@ -9184,7 +9184,66 @@ fn keys_for_a_withdrawn_approval_do_not_answer_the_next_card() {
     }
 }
 
-fn decision_ask(app: &mut App, id: &str) -> Receiver<crate::mcp_tools::Approval> {
+#[test]
+fn choosing_deny_on_a_new_terminal_card_is_not_lost_before_enter() {
+    let mut app = app();
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    let answer = decision_ask(&mut app, "first");
+    let now = Instant::now();
+    term.draw(|f| app.draw_at(f, now)).unwrap();
+    app.key_at(KeyEvent::from(KeyCode::Char('3')), now + Duration::from_millis(299));
+    assert_eq!(answer.try_recv(), Err(mpsc::TryRecvError::Empty));
+    app.key_at(KeyEvent::from(KeyCode::Enter), now + Duration::from_millis(300));
+    assert_eq!(answer.try_recv(), Ok(crate::mcp_tools::Approval::Deny));
+}
+
+#[test]
+fn tern_shortcut_waits_for_the_cards_own_frame_ack() {
+    use crate::mcp_tools::Approval;
+    use crate::runtime::forward::Card;
+    use crate::tui::layout::DecisionFrame;
+
+    let mut app = app();
+    app.tern = true;
+    let first = decision_ask(&mut app, "first");
+    let second = decision_ask(&mut app, "second");
+    drop(app.view_for_frame(DecisionFrame::AwaitingAck(1)));
+    app.handle(Ev::Forwarded("alice".into(), Card::Closed { request_id: "first".into(), expired: false }));
+    assert_eq!(first.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+    drop(app.view_for_frame(DecisionFrame::AwaitingAck(2)));
+
+    let ack = Instant::now();
+    let key = KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL);
+    app.ack_decisions(1, ack - Duration::from_secs(1));
+    app.tern_key_at(key, ack);
+    assert_eq!(second.try_recv(), Err(mpsc::TryRecvError::Empty));
+    // A redraw while the original frame is in flight does not change which ack we need.
+    drop(app.view_for_frame(DecisionFrame::AwaitingAck(3)));
+    app.ack_decisions(2, ack);
+    app.tern_key_at(key, ack + Duration::from_millis(299));
+    assert_eq!(second.try_recv(), Err(mpsc::TryRecvError::Empty));
+    app.tern_key_at(key, ack + Duration::from_millis(300));
+    assert_eq!(second.try_recv(), Ok(Approval::Deny));
+}
+
+#[test]
+fn tern_without_frame_tracking_uses_the_draw_time() {
+    use crate::tui::layout::DecisionFrame;
+
+    let mut app = app();
+    app.tern = true;
+    let answer = decision_ask(&mut app, "first");
+    drop(app.view_for_frame(DecisionFrame::AwaitingAck(1)));
+    let now = Instant::now();
+    drop(app.view_at(now));
+    let key = KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL);
+    app.tern_key_at(key, now + Duration::from_millis(299));
+    assert_eq!(answer.try_recv(), Err(mpsc::TryRecvError::Empty));
+    app.tern_key_at(key, now + Duration::from_millis(300));
+    assert_eq!(answer.try_recv(), Ok(crate::mcp_tools::Approval::Once));
+}
+
+pub(super) fn decision_ask(app: &mut App, id: &str) -> Receiver<crate::mcp_tools::Approval> {
     use crate::runtime::forward::Card;
     if app.asks.is_empty() {
         app.agents[0].status = Status::Working;

@@ -592,6 +592,7 @@ impl App {
         let mut scanned = 0;
         let mut gone = false;
         let mut visible = true;
+        let mut last_ack = 0;
         // a line in collab's log when Tern stops acking the frames
         let (mut watch, surface) = (super::frames::Watch::default(), s.surface_id(sf).to_owned());
         // the last wake brought nothing the screen shows: wait on to the
@@ -666,8 +667,9 @@ impl App {
                         self.surface.shots.insert(path.to_owned(), blob);
                     }
                 }
-                watch.rendering(self.surface.wire.seen(&surface));
-                s.render(sf, self.view()).map_err(io::Error::other)?;
+                let before = self.surface.wire.seen(&surface);
+                watch.rendering(before);
+                s.render(sf, self.view_for_tern(before.map(|seen| seen.written), drawn_at)).map_err(io::Error::other)?;
                 watch.rendered(self.surface.wire.seen(&surface));
                 #[cfg(test)]
                 {
@@ -704,7 +706,15 @@ impl App {
             // only a wake before the deadline, with events that change nothing drawn, skips the frame
             let mut drawn = !matches!(input, Ok(None)) || self.sign_in.is_some() || self.checking_endpoint() || wake.is_some_and(|d| Instant::now() >= d);
             // an ack the wait took ends a stall before this input counts
-            watch.check(self.surface.wire.seen(&surface), Instant::now(), visible);
+            let seen = self.surface.wire.seen(&surface);
+            if let Some(seen) = seen
+                && seen.acked > last_ack
+                && let Some(at) = seen.acked_at
+            {
+                last_ack = seen.acked;
+                self.ack_decisions(seen.acked, at);
+            }
+            watch.check(seen, Instant::now(), visible);
             // a button of the person's, counted; typing and sending are not
             if let Ok(Some(Input::Msg(m, _))) = &input
                 && let Some(name) = button(m)
