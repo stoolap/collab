@@ -693,7 +693,6 @@ impl App {
         // the status strip is part of the screen: no band of its own, the
         // body's text size rather than the kit's 11.5 px
         s.stylesheet(sf, "collab", Some(SHEET)).map_err(io::Error::other)?;
-        s.focus(sf, Some(EDITOR)).map_err(io::Error::other)?;
         let resume = resume
             .filter(|_| s.caps().term == "tern")
             // A failed roster write can leave a different group on disk.
@@ -714,8 +713,10 @@ impl App {
         let (mut reported, mut status, mut scratch) = (String::new(), String::new(), crate::tui::startup::StatusMsg::default());
         // a message for the person to scroll to, once the frame holds it
         let mut reveal = None;
-        // a field to have the keys once tern has it: after the render
-        let mut caret: Option<&str> = None;
+        // a field to have the keys once tern has it: after the render. The
+        // editor's first one too, as Tern refuses a focus on a node it has
+        // not drawn.
+        let mut caret: Option<&str> = Some(self.editor_focus());
         // how many entries were looked at for a done's png
         let mut scanned = 0;
         let mut gone = false;

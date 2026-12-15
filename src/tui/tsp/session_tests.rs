@@ -203,6 +203,15 @@ fn hidden_tern_session_skips_rendering_and_catches_up_when_shown() {
     assert!(!output[8].contains(&focus) && !output[8].contains(r#"["reveal","main."#));
 }
 
+#[test]
+fn tern_focuses_the_editor_only_after_drawing_it() {
+    // Tern refuses a focus on a node it has not drawn (`frame=1 op=0`).
+    let output = run_with_member_event(&mut conversation(), false, vec![], None).concat();
+    let editor = output.find(&format!(r#""id":"{EDITOR}","k":"editor""#)).expect("the first frame draws the editor");
+    let focus = output.find(&format!(r#"["focus","{EDITOR}"]"#)).expect("the editor gets the keys");
+    assert!(editor < focus, "{output}");
+}
+
 fn hidden_question(id: i64, author: &str, body: &str) -> Ev {
     Ev::Post(crate::runtime::hub::Posted {
         id,
