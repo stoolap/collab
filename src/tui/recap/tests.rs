@@ -353,6 +353,16 @@ fn recap_records_keep_the_request_behind_short_replies() {
 }
 
 #[test]
+fn recap_records_keep_an_instruction_below_a_plan_approval() {
+    let mut app = super::super::tests::app();
+    say(&mut app, "robin", "@alice re://17 approved.\nÖnce Windows testlerini çalıştır.");
+    say(&mut app, "robin", "@alice re://18 approved.");
+    let r = app.recap_records(&app.recap_facts(0), 0);
+    assert!(r.contains("Önce Windows testlerini çalıştır."), "{r}");
+    assert!(!r.contains("re://18 approved."), "{r}");
+}
+
+#[test]
 fn recap_does_not_make_unpushed_commits_the_persons_next_step() {
     let mut app = super::super::tests::app();
     merged(&mut app, 5);

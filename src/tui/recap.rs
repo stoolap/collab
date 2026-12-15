@@ -352,7 +352,7 @@ fn commits_ahead(text: &str) -> Option<u64> {
 /// Do not infer the person's language from the text of an Approve button.
 /// Keep verdicts with notes because the notes are the person's words.
 fn bare_plan_approval(text: &str) -> bool {
-    let mut words = text.lines().next().unwrap_or_default().split_whitespace();
+    let mut words = text.split_whitespace();
     matches!((words.next(), words.next(), words.next(), words.next()),
         (Some(who), Some(reply), Some("approved" | "approved."), None)
             if who.starts_with('@') && reply.strip_prefix("re://").is_some_and(|id| id.parse::<i64>().is_ok()))
