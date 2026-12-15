@@ -15,7 +15,7 @@ import time
 SHOTS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(SHOTS))
 SCENES = ["trust", "members", "inbox", "branch", "collabask", "spend"]
-# Desktop runs SCENE.txt; the phone runs tern-check/SCENE.txt.
+# Most desktop scenes use SCENE.txt; the phone uses tern-check/SCENE.txt.
 SIZES = {"desktop": "1200x700", "phone": "390x844"}
 # A pixel differs when one of its channels moves by more than this.
 TOLERANCE = 24
@@ -113,33 +113,44 @@ def shoot(commit, work, rounds):
     print(f"built in {time.monotonic() - start:.0f} s", flush=True)
     collab = os.path.join(target, "debug", "collab")
     scenes = os.path.join(src, "tests", "shots")
-    # a phone scene, tern-check/NAME.txt, beside NAME's other files (NAME.sh,
-    # NAME/): run.sh looks for them next to the scene
-    phone = os.path.join(work, "phone")
-    os.makedirs(phone)
-    for name in os.listdir(scenes):
-        if not name.endswith(".txt"):
-            os.symlink(os.path.join(scenes, name), os.path.join(phone, name))
-    for scene in SCENES:
-        shutil.copyfile(os.path.join(scenes, "tern-check", scene + ".txt"), os.path.join(phone, scene + ".txt"))
-    places = {"desktop": scenes, "phone": phone}
+    desktop_inbox = "desktop", "inbox"
+    overrides = {("phone", scene): scene for scene in SCENES} | {desktop_inbox: "inbox-desktop"}
+    # run.sh looks for NAME.sh and NAME/ next to NAME.txt. Keep the same
+    # fixture files beside the separate check scripts.
+    paths = {}
+    for (size, scene), script in overrides.items():
+        folder = os.path.join(work, size, scene)
+        os.makedirs(folder)
+        for name in (scene, scene + ".sh", scene + ".py"):
+            if os.path.exists(os.path.join(scenes, name)):
+                os.symlink(os.path.join(scenes, name), os.path.join(folder, name))
+        path = os.path.join(folder, scene + ".txt")
+        shutil.copyfile(os.path.join(scenes, "tern-check", script + ".txt"), path)
+        paths[size, scene] = path
     dirs, retried = [], []
     for r in range(rounds):
         out = os.path.join(work, f"shots{r}")
         dirs.append(out)
         for size, pixels in SIZES.items():
             for scene in SCENES:
-                path = os.path.join(places[size], scene + ".txt")
-                env = dict(os.environ, COLLAB=collab, OUT=os.path.join(out, size), THEME="both",
+                path = paths.get((size, scene), os.path.join(scenes, scene + ".txt"))
+                # Both themes in one run share the same repo and Collab home.
+                # The inbox fixture appends a conversation on each launch.
+                themes = ("light", "dark") if (size, scene) == desktop_inbox else ("both",)
+                env = dict(os.environ, COLLAB=collab, OUT=os.path.join(out, size),
                            # the shots show the repo's path: a name that changes per
                            # run would differ from the baseline's in every check
                            SIZE=pixels, REPO="tern-check-repo")
                 for attempt in (1, 2):
                     print(f"round {r + 1} of {rounds}: shooting {size}/{scene}", flush=True)
-                    p = run(["sh", os.path.join(scenes, "run.sh"), path], env=env)
                     made = os.path.join(out, size, scene)
-                    # run.sh can end well with no shot made
-                    if p.returncode == 0 and os.path.isdir(made) and pngs(made):
+                    for theme in themes:
+                        p = run(["sh", os.path.join(scenes, "run.sh"), path], env=dict(env, THEME=theme))
+                        # A script can stop without making a shot, even on exit 0.
+                        suffix = "-dark.png" if theme == "dark" else ".png"
+                        if p.returncode != 0 or not any(name.endswith(suffix) for name in pngs(made)):
+                            break
+                    else:
                         break
                     tail = "\n".join((p.stderr.strip() or "no shot made").splitlines()[-3:])
                     if attempt == 2:

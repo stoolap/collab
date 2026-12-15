@@ -26,12 +26,20 @@ over a file that the old manifest does not name.
 ## What it shoots
 
 Trust, Members, My messages (`inbox`), Branch, Ask (`collabask`) and Spend,
-each in the light and the dark theme, at 1200×700 (the scenes as they are)
-and on the phone, 390×844 with `phone on`. The phone shoots
+each in the light and the dark theme, at 1200×700 and on the phone,
+390×844 with `phone on`. The phone shoots
 `tern-check/NAME.txt`: the desktop scenes click places and press keys
 that the phone does not have, so each phone scene clicks by selector.
-62 shots in all.
+60 shots in all.
 
+- **Desktop My messages uses `tern-check/inbox-desktop.txt`.** It starts
+  each theme in a fresh repository and Collab home so the dark run does
+  not append another conversation to the light run's data. It waits for
+  the last fixture reply before clearing Tern's attention inbox. A long
+  virtual wait sometimes left the banner visible with a longer elapsed
+  time; the cause of the intermittent visibility is not known. The scene
+  opens the list and conversation by accessibility action, and requires
+  the thread to be visible before it shoots `read`.
 - **The phone cannot open the Members window.** Its composer bar has no
   members seg, it has no tray cards, and `Control+o` did not open it. The
   phone scene shoots `/effort @ann`'s picker instead.
@@ -48,6 +56,9 @@ differently on another machine, so a PNG from here would not match there.
 A baseline is about 4 MB. `manifest.json` holds the Tern version, the
 collab commit, the time, each PNG's sha256 and each shot's noise cells. A
 PNG that does not match its sha256 is a corrupt baseline, an error.
+An older 62-shot baseline still checks its old commit and scenes. Before
+updating Tern, record the new 60-shot set explicitly with `record
+--replace`, or choose a new `TERN_CHECK_BASELINE` to keep the old set.
 
 ## The measure
 
@@ -121,16 +132,21 @@ change caught is 431 px. A 2 px move is caught, a 1 px move is not.
   repository, a tool (`tern`, `ffmpeg`, `ffprobe`) is missing, or a scene
   fails twice.
 - A scene that fails is shot once more, and the summary names it.
-  Desktop `inbox` is not stable: it failed in 5 of 16 runs (its hover on
+  The old desktop `inbox` failed in 5 of 16 runs (its hover on
   `.tn-nd-card` or `.sf-overlay .sf-item` found nothing), once twice in a
   row, which stops the command. In the 5 measured rounds it failed once
   in 3 of them, and passed on its second try each time; in 6 real checks
-  it failed once, and passed on its second try.
+  it failed once, and passed on its second try. The check's dedicated
+  desktop script no longer clicks the optional banner.
 
 Exit status: 0 all match, 1 a shot differs, 2 an error.
 
 ## Known limits
 
+- **Desktop My messages does not test opening by keyboard.** `Enter`
+  sometimes left the list open in the headless scene. The standalone
+  `tests/shots/inbox.txt` still exercises it; this version check omits
+  `reply-keyboard-open` in both themes. Keyboard focus is a separate check.
 - **A changed word or a 1 px move is not caught.** One letter changed
   14 px, a 1 px move 138 px: less than a clock's patch. The check is for
   layout, colour and what is shown, which is what a Tern update changes.

@@ -1,0 +1,49 @@
+# Wait for the last post, not for a fixed number of seconds after startup.
+settle 2
+plugins expect "The lexer stops"
+plugins expect "the last byte, not one before it"
+# Clear Tern's attention inbox after the last post, not Collab's messages.
+inbox clear
+wait 1200
+shot stream
+a11y click [data-id="dock.line.bar.extras.unread"]
+wait 3000
+hover .sf-overlay .sf-item
+wait 800
+shot list
+a11y click ".sf-overlay .sf-item"
+wait 1500
+# Require the conversation, not the list, before the read shot.
+hover [data-id="layer.inbox.thread"]
+move 600 300
+wait 800
+shot read
+click .sf-overlay .sf-editor
+wait 150
+shot reply-after-field-click
+type "Yes: next_char, and a test for each of the three"
+wait 500
+shot reply
+click .sf-overlay .sf-scroll
+wait 150
+shot reply-after-thread-click
+key Return
+# Give the fake member real time after the person's reply.
+split down
+run "sleep 11" done
+close
+wait 800
+shot replied
+a11y click ".sf-overlay .sf-ov-end .sf-button:first-child"
+split down
+run "sleep 1" done
+close
+hover .sf-overlay .sf-item
+wait 800
+shot back
+a11y click ".sf-overlay .sf-ov-end > .sf-button"
+wait 800
+split down
+run "sleep 1" done
+close
+shot closed
