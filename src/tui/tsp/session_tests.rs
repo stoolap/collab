@@ -295,13 +295,10 @@ fn an_edit_of_the_main_draft_withdraws_the_hidden_conversation_frame() {
     assert_eq!(app.unread.len(), 1);
 }
 
-#[test]
-fn a_permission_ask_withdraws_the_hidden_conversation_frame() {
+fn hidden_permission() -> Ev {
     use crate::runtime::agents::AgentEvent;
-    use crate::tui::layout::Decision;
     use serde_json::json;
-    let mut app = working();
-    let ask = Ev::Agent(
+    Ev::Agent(
         0,
         AgentEvent::Ask {
             request_id: "1".into(),
@@ -310,12 +307,19 @@ fn a_permission_ask_withdraws_the_hidden_conversation_frame() {
             suggestions: json!(null),
             why: String::new(),
         },
-    );
+    )
+}
+
+#[test]
+fn a_permission_ask_withdraws_the_hidden_conversation_frame() {
+    use crate::tui::layout::Decision;
+    use serde_json::json;
+    let mut app = working();
     let output = run_reads(
         &mut app,
         vec![
             (json!({"ev":"visible","sf":"s1","visible":false}), vec![hidden_question(1, "bob", "which way?"), Ev::Redraw]),
-            (json!({"ev":"focus","sf":"s1","id":EDITOR}), vec![ask, Ev::Redraw]),
+            (json!({"ev":"focus","sf":"s1","id":EDITOR}), vec![hidden_permission(), Ev::Redraw]),
         ],
     );
     let prepared = output.find("Reply to @bob").unwrap();
@@ -324,6 +328,57 @@ fn a_permission_ask_withdraws_the_hidden_conversation_frame() {
     assert!(app.reading.is_none());
     assert_eq!(app.unread.len(), 1);
     assert!(app.ask_serial().is_some_and(|serial| !app.decision_is_shown(Decision::Ask(serial))));
+}
+
+#[test]
+fn withdrawing_a_permission_restores_the_same_hidden_conversation() {
+    use crate::runtime::agents::AgentEvent;
+    use serde_json::json;
+    let mut app = working();
+    let focus = || json!({"ev":"focus","sf":"s1","id":EDITOR});
+    let output = run_reads(
+        &mut app,
+        vec![
+            (json!({"ev":"visible","sf":"s1","visible":false}), vec![hidden_question(1, "bob", "which way?"), Ev::Redraw]),
+            (focus(), vec![hidden_permission(), Ev::Redraw]),
+            (focus(), vec![Ev::Agent(0, AgentEvent::AskWithdrawn { request_id: "1".into() }), Ev::Redraw]),
+            (json!({"ev":"ack","sf":"s1","s":5}), Vec::new()),
+            (json!({"ev":"edit","sf":"s1","id":REPLY,"from":0,"to":0,"text":"reply draft","cursor":11,"len":0}), Vec::new()),
+        ],
+    );
+    let (_, permission) = output.split_once("7501;state=blocked:kind=permission").unwrap();
+    let (restored, _) = permission.split_once("7501;state=blocked:kind=question").unwrap();
+    assert!(restored.contains("Reply to @bob"), "the conversation must return before its notice");
+    let reading = app.reading.expect("open the acknowledged preview on the first input");
+    assert_eq!(app.entries[reading].post, 1);
+    assert_eq!(app.surface.held, Some(app.entries[reading].serial));
+    assert!(app.unread.is_empty());
+    assert_eq!(app.input.text(), "reply draft");
+}
+
+#[test]
+fn a_recap_can_trim_the_stream_before_the_hidden_conversation_is_drawn() {
+    use crate::runtime::agents::{AgentEvent, TurnRetry};
+    use crate::tui::MAX_ENTRIES;
+    use serde_json::json;
+    let mut app = working();
+    app.paused = true;
+    app.agents[0].since = None;
+    while app.entries.len() < MAX_ENTRIES - 1 {
+        app.entry("collab", None, Kind::Info, "Older entry".into(), String::new());
+    }
+    app.recap.armed = true;
+    app.recap.idle = Duration::ZERO;
+    let end_turn = AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: TurnRetry::Never };
+    let output = run_reads(
+        &mut app,
+        vec![(json!({"ev":"visible","sf":"s1","visible":false}), vec![hidden_question(1, "bob", "which way?"), Ev::Agent(0, end_turn), Ev::Redraw])],
+    );
+    assert_eq!(app.entries.len(), MAX_ENTRIES / 2 + 1);
+    assert_eq!(app.entries.last().unwrap().topic, "recap");
+    let (frame, _) = output.split_once("7501;state=blocked:kind=question").unwrap();
+    assert!(frame.contains("Reply to @bob"));
+    assert_eq!(app.unread.iter().map(|&i| app.entries[i].post).collect::<Vec<_>>(), [1]);
 }
 
 /// Semih's freeze at 18:00:39 (#22748): Tern had said the surface was
@@ -726,7 +781,9 @@ fn run_reads(app: &mut App, reads: Vec<(serde_json::Value, Vec<Ev>)>) -> String 
     let peer = Rc::new(RefCell::new(Peer { input, ..Peer::default() }));
     let (tx, rx) = mpsc::sync_channel(0);
     let reads = std::iter::once(Vec::new()).chain(reads.into_iter().map(|(_, events)| events)).collect();
-    let session = Session::with_terminal(Ticks(peer.clone(), tx, reads, tern_sdk::term::Waker::new().unwrap()), options().record(None)).unwrap().unwrap();
+    let terminal = Ticks(peer.clone(), tx, reads, tern_sdk::term::Waker::new().unwrap());
+    let wire = app.surface.wire.clone();
+    let session = Session::with_terminal(super::frames::Counted::new(terminal, wire), options().record(None)).unwrap().unwrap();
     app.run_tsp(session, rx, &mut Some(server), &mut false, None).unwrap();
     String::from_utf8_lossy(&peer.borrow().writes).into_owned()
 }

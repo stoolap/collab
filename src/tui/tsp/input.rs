@@ -690,7 +690,6 @@ impl App {
         let mut visible = true;
         // Last preview submitted to the SDK, and the frame that carries it.
         let mut preview: Option<(u64, u64)> = None;
-        let mut prepared_through = None;
         let mut last_ack = 0;
         // a line in collab's log when Tern stops acking the frames
         let (mut watch, surface) = (super::frames::Watch::default(), s.surface_id(sf).to_owned());
@@ -712,7 +711,6 @@ impl App {
                 let _ = s.write_raw(status.as_bytes());
                 reported.clear();
             }
-            self.program_status(&mut status, &mut scratch);
             // the Diff sheet closed, however: its change is not kept;
             // the Branch picker's preview keeps its picked row's
             if !matches!(self.panel, Some((Panel::Diff | Panel::Branch, _))) {
@@ -739,21 +737,15 @@ impl App {
             let recap = self.recap_tick(now);
             let (expired, suggestion) = self.suggestion_tick(now);
             skip &= !expired;
-            let hidden_question = if visible {
-                None
-            } else {
-                self.hidden_question(scratch.question_entry()).filter(|&i| {
-                    let serial = self.entries[i].serial;
-                    preview.is_some_and(|(current, _)| current == serial) || prepared_through.is_none_or(|last| serial > last)
-                })
-            };
+            // A recap can trim the stream and move the question's entry.
+            self.program_status(&mut status, &mut scratch);
+            let hidden_question = if visible { None } else { self.hidden_question(scratch.question_entry()) };
             let hidden_serial = hidden_question.map(|i| self.entries[i].serial);
             let hidden_changed = !visible && hidden_serial != preview.map(|(serial, _)| serial);
             if (visible && !skip) || hidden_changed {
                 if visible {
                     drawn_at = now;
                     preview = None;
-                    prepared_through = None;
                     self.open_returned(None);
                 }
                 // a done's png goes to tern once, as the blob its card shows;
@@ -789,7 +781,6 @@ impl App {
                     // Even if all credits are in use, the SDK puts this
                     // view in the next frame unless another view replaces it.
                     preview = hidden_serial.map(|serial| (serial, before.map_or(1, |s| s.written + 1)));
-                    prepared_through = hidden_serial.or(prepared_through);
                     scanned = 0;
                 }
                 if visible && !self.close_screen.confirming {
