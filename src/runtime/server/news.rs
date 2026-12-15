@@ -15,7 +15,7 @@
 //! What a member reads: its news, a catch-up, older pages and its waits.
 
 use super::*;
-use crate::runtime::hub::ReadMark;
+use crate::runtime::hub::{Change, ReadMark};
 use std::collections::HashSet;
 
 #[cfg(test)]
@@ -62,7 +62,8 @@ fn news_inner(session: &Session, name: &str, members: &[String], since: i64, aut
 /// is posted, so a leave read here never stands beside that member online.
 /// The board only when it changed since the reader in `slot` last read it.
 /// A Codex reader (`codex`) is given a change's git command, not its diff.
-pub(super) fn digest(hub: &Hub, slot: usize, codex: bool, news: &str, out: &mut String) -> stoolap::Result<()> {
+/// The changes it took: a read not written gives them back.
+pub(super) fn digest(hub: &Hub, slot: usize, codex: bool, news: &str, out: &mut String) -> stoolap::Result<Vec<Change>> {
     out.push_str("Online: ");
     let start = out.len();
     hub.online(out);
@@ -77,7 +78,8 @@ pub(super) fn digest(hub: &Hub, slot: usize, codex: bool, news: &str, out: &mut 
     // the change collab asked this member to review, so it need not dig
     // it out of git; a Codex member gets the command that shows it, as
     // its compaction keeps a wake's text whole but drops a tool's output
-    for (id, diff, cmd) in hub.take_changes(slot) {
+    let changes = hub.take_changes(slot);
+    for (id, _, diff, cmd, _) in &changes {
         if codex {
             let _ = writeln!(out, "\nThe change of task {id} to review: run `{cmd}` in your worktree");
         } else {
@@ -85,7 +87,8 @@ pub(super) fn digest(hub: &Hub, slot: usize, codex: bool, news: &str, out: &mut 
         }
     }
     out.push_str("\nTasks:\n");
-    hub.board_for(slot, out)
+    hub.board_for(slot, out)?;
+    Ok(changes)
 }
 
 /// What `read` gives member `name` now, marked read: a wake carries it,
@@ -98,8 +101,8 @@ pub fn read_for(hub: &Arc<Hub>, name: &str, codex: bool) -> Option<(String, Read
     let members = hub.members();
     let last = hub.read(|s| news_inner(s, name, &members, since, true, &mut news)).ok()?;
     let mut out = String::new();
-    digest(hub, slot, codex, &news, &mut out).ok()?;
-    Some((out, hub.mark_seen(slot, since, last)))
+    let changes = digest(hub, slot, codex, &news, &mut out).ok()?;
+    Some((out, hub.mark_seen(slot, since, last).carrying(changes)))
 }
 
 const TASK_RESULTS_BYTES: usize = 8 * 1024;

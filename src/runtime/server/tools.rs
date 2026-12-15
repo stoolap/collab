@@ -1243,7 +1243,7 @@ impl Conn {
     pub(super) fn digest(&self, out: &mut String, read: &mut Option<hub::ReadMark>) -> stoolap::Result<()> {
         let mut news = String::new();
         self.news(&mut news, read)?;
-        digest(&self.hub, self.slot, self.codex, &news, out)
+        digest(&self.hub, self.slot, self.codex, &news, out).map(drop)
     }
 
     /// Appends the others' messages since this member's last read. `read`

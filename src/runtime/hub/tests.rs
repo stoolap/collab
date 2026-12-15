@@ -553,7 +553,7 @@ fn a_change_is_read_once_due_and_never_once_reviewed() {
     // not due till its reviewer is woken
     assert!(hub.take_changes(bob).is_empty());
     hub.change_due(1);
-    assert_eq!(hub.take_changes(bob), [(1, "d1".to_owned(), "c1".to_owned())]);
+    assert_eq!(hub.take_changes(bob), [(1, "bob".to_owned(), "d1".to_owned(), "c1".to_owned(), true)]);
     assert!(hub.take_changes(bob).is_empty());
     // reviewed (or dropped) before its wake: gone
     hub.forget_change(2);
@@ -709,6 +709,37 @@ fn a_wake_write_stores_only_what_its_read_had() {
     assert_eq!(stored(&hub), first);
     let (text, _) = crate::runtime::server::read_for(&hub, "ann", false).unwrap();
     assert!(text.contains("@ann later") && !text.contains("@ann first"), "{text}");
+}
+
+/// A wake not written gives back what its read took: the change to review,
+/// in front of one that came since and once, and the board whole. A change
+/// whose task is no longer in review is not given back.
+#[test]
+fn a_wake_not_written_gives_back_its_change_and_board() {
+    let (hub, _, _) = read_hub();
+    hub.write(|s| {
+        let mut title = String::new();
+        for id in 1..=3 {
+            s.add_task(id, &format!("t{id}"), "bob", None, None)?;
+            s.claim(id, "bob", &mut title)?;
+            // task 3 is done with no review
+            s.done_as(id, "bob", None, (id < 3).then_some("ann"), false, Some("c"), &mut title)?;
+        }
+        stoolap::Result::Ok(())
+    })
+    .unwrap();
+    hub.set_change(1, "ann", "diff one".into(), "c1".into(), true);
+    hub.set_change(3, "ann", "diff three".into(), "c3".into(), true);
+    hub.post("bob", "say", "@ann first").unwrap();
+    let (text, mark) = crate::runtime::server::read_for(&hub, "ann", false).unwrap();
+    assert!(text.contains("diff one") && text.contains("diff three") && text.contains("t1"), "{text}");
+    drop(mark);
+    hub.set_change(2, "ann", "diff two".into(), "c2".into(), true);
+    let (text, mark) = crate::runtime::server::read_for(&hub, "ann", false).unwrap();
+    mark.written(true);
+    let (one, two) = (text.find("diff one").unwrap(), text.find("diff two").unwrap());
+    assert!(one < two && text.matches("diff one").count() == 1 && !text.contains("diff three"), "{text}");
+    assert!(text.contains("@ann first") && !text.contains(BOARD_UNCHANGED), "{text}");
 }
 
 /// A member's own read and a wake's read that overlap: whichever is written

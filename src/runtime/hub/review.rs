@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, MutexGuard};
 use std::time::Instant;
 
-use super::{Hub, State};
+use super::{Change, Hub, State};
 
 pub(crate) struct Check {
     pub(crate) id: i64,
@@ -91,13 +91,13 @@ impl Hub {
         self.lock().changes.retain(|c| c.0 != id);
     }
 
-    /// The changes due for the member in `slot`, taken: (task, diff, cmd).
-    pub fn take_changes(&self, slot: usize) -> Vec<(i64, String, String)> {
+    /// The changes due for the member in `slot`, taken.
+    pub fn take_changes(&self, slot: usize) -> Vec<Change> {
         let mut st = self.lock();
         let name = st.agents[slot].name.clone();
         let (due, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut st.changes).into_iter().partition(|c| c.4 && c.1 == name);
         st.changes = rest;
-        due.into_iter().map(|(id, _, diff, cmd, _)| (id, diff, cmd)).collect()
+        due
     }
 
     /// The commit of its owner's branch when task `id` was last done.

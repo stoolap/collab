@@ -73,9 +73,10 @@ pub struct Hub {
     /// these even while a call waits for `state`.
     question_calls: Mutex<Vec<(String, Arc<AtomicBool>)>>,
     /// Read marks dropped unwritten while another held `state`: slot,
-    /// position before, epoch. The next lock that reads a position sets
-    /// them back (`undo_dropped`), so a drop never waits for `state`.
-    undone: Mutex<Vec<(usize, i64, u64)>>,
+    /// position before, epoch, the changes the read carried. The next lock
+    /// that reads a position sets them back (`undo_dropped`), so a drop
+    /// never waits for `state`.
+    undone: Mutex<Vec<(usize, i64, u64, Vec<Change>)>>,
 }
 
 #[derive(Default)]
@@ -138,7 +139,7 @@ struct State {
     /// the diff, the git command that shows it, due): due once collab wakes
     /// the reviewer, then its next read carries it, once. Not stored, as
     /// `checking`.
-    changes: Vec<(i64, String, String, String, bool)>,
+    changes: Vec<Change>,
     /// The members collab runs, started or not; none when members join on
     /// their own (`collab serve`).
     roster: Option<Vec<String>>,
@@ -168,6 +169,10 @@ struct State {
     measured: Option<Vec<Measured>>,
 }
 
+/// A change a task in review shows its reviewer: task, reviewer, the diff,
+/// the git command that shows it, due.
+pub type Change = (i64, String, String, String, bool);
+
 /// The read position a wake took (`Hub::mark_seen`), stored only once the
 /// member's program wrote the wake: a collab that stops before the write
 /// leaves the messages unread. A rewind or a new connection after the read
@@ -185,9 +190,18 @@ pub struct ReadMark {
     /// position only once written.
     own: bool,
     done: bool,
+    /// The changes to review its read carries: they are due again when
+    /// the read is not written.
+    changes: Vec<Change>,
 }
 
 impl ReadMark {
+    /// The mark of a read that carries `changes` (`Hub::take_changes`).
+    pub fn carrying(mut self, changes: Vec<Change>) -> Self {
+        self.changes = changes;
+        self
+    }
+
     /// The program wrote the wake (true): store the position. Its write
     /// failed (false): the messages are unread again.
     pub fn written(mut self, wrote: bool) {
@@ -263,7 +277,8 @@ impl Drop for ReadMark {
             self.done = true;
             // never waits for `state`: a /stop that ended a wait for it
             // drops the mark while another may still hold it
-            self.hub.undone.lock().unwrap_or_else(|e| e.into_inner()).push((self.slot, self.from, self.epoch));
+            let changes = std::mem::take(&mut self.changes);
+            self.hub.undone.lock().unwrap_or_else(|e| e.into_inner()).push((self.slot, self.from, self.epoch, changes));
             if let Ok(mut st) = self.hub.state.try_lock() {
                 self.hub.undo_dropped(&mut st);
             }
@@ -486,15 +501,24 @@ impl Hub {
         Some(st)
     }
 
-    /// Sets back the read positions of the marks dropped unwritten.
+    /// Sets back the read positions of the marks dropped unwritten. The
+    /// changes they carried are due again, in front and in their order, so
+    /// one that came since stays after them; one replaced or reviewed since
+    /// is not. The board their reads gave is not read: the next read has it
+    /// whole.
     fn undo_dropped(&self, st: &mut State) {
-        for (slot, before, epoch) in self.undone.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
+        let mut again: Vec<Change> = Vec::new();
+        for (slot, before, epoch, changes) in self.undone.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
             let s = &mut st.agents[slot];
             if s.epoch == epoch {
                 // a read of the member's own kept what it read
                 s.seen = s.seen.min(before).max(s.kept);
             }
+            s.board.clear();
+            again.extend(changes);
         }
+        again.retain(|c| !st.changes.iter().any(|n| n.0 == c.0) && st.session.task(c.0).is_ok_and(|t| t.is_some_and(|t| t.0 == "review")));
+        st.changes.splice(0..0, again);
     }
 
     /// Marks `name` online and returns its slot, or None if it already is.
@@ -1124,7 +1148,7 @@ impl Hub {
         if !own {
             s.seen = s.seen.max(id);
         }
-        ReadMark { hub: self.clone(), slot, from, to: id, epoch: s.epoch, own, done: false }
+        ReadMark { hub: self.clone(), slot, from, to: id, epoch: s.epoch, own, done: false, changes: Vec::new() }
     }
 
     /// Why member `name` cannot be renamed now, if it cannot: what waits
