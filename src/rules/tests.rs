@@ -674,6 +674,9 @@ fn a_build_of_the_main_copy_goes_to_the_member_s_main_target_once_build_dir_is_s
         "cd ../../main && CARGO_TARGET_DIR=/tmp/t cargo build",
         // a shell variable is not cargo's: it is not exported
         "CARGO_TARGET_DIR=X; cd ../../main && cargo build",
+        // --target-dir wins over the variable
+        "cd ../../main && CARGO_TARGET_DIR=X cargo build --target-dir /tmp/t",
+        "cd ../../main && CARGO_TARGET_DIR=X cargo test --target-dir=/tmp/t",
     ] {
         let c = c.replace('X', want.to_str().unwrap());
         assert_eq!(said(&c), Some(refusal.clone()), "{c}");
@@ -683,6 +686,8 @@ fn a_build_of_the_main_copy_goes_to_the_member_s_main_target_once_build_dir_is_s
         "cd ../../main && CARGO_TARGET_DIR=X cargo build",
         "cd ../../main && env CARGO_TARGET_DIR=X cargo test",
         "CARGO_TARGET_DIR=X cargo build --manifest-path=../../main/Cargo.toml",
+        "cd ../../main && cargo build --target-dir X",
+        "cd ../../main && cargo test --target-dir=X -- --target-dir /tmp/t",
         // the member's own tree builds in its own target
         "cargo build",
     ] {

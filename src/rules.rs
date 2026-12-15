@@ -868,13 +868,15 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
         let in_main = |p: &Path| under(&lexical(p), &data.join("main"));
         let main_build = name == "cargo"
             && read_only
-            && (here.as_deref().is_some_and(in_main) || manifest_path(rest).and_then(|m| at(&here, m, &vars)).is_some_and(|p| in_main(&p)));
+            && (here.as_deref().is_some_and(in_main) || option_value(rest, "--manifest-path").and_then(|m| at(&here, m, &vars)).is_some_and(|p| in_main(&p)));
         let effect = match main_build.then(|| main_target(data, own)).flatten() {
             None => effect,
             Some(want) => {
-                // only one set for cargo itself: a shell variable set before is not exported
-                let set = prefix.iter().rev().filter_map(|a| a.split_once('=')).find(|(key, _)| *key == "CARGO_TARGET_DIR");
-                if set.and_then(|(_, t)| at(&here, t, &vars)).map(|p| lexical(&p)) != Some(want.clone()) {
+                // --target-dir wins over the variable; only one set for cargo
+                // itself counts, as a shell variable set before is not exported
+                let flag = option_value(rest, "--target-dir");
+                let set = flag.or_else(|| prefix.iter().rev().filter_map(|a| a.split_once('=')).find(|(key, _)| *key == "CARGO_TARGET_DIR").map(|(_, t)| t));
+                if set.and_then(|t| at(&here, t, &vars)).map(|p| lexical(&p)) != Some(want.clone()) {
                     return Some(format!("Command {step} (cargo) builds collab's main copy. {}", main_build_text(&want)));
                 }
                 None
@@ -1261,10 +1263,19 @@ fn cargo_sub<'a>(rest: &[&'a str]) -> Option<&'a str> {
     rest.iter().copied().find(|a| !a.starts_with(['-', '+']))
 }
 
-/// The manifest cargo's `--manifest-path` names in `rest`, if any.
-fn manifest_path<'a>(rest: &[&'a str]) -> Option<&'a str> {
-    let at = rest.iter().position(|a| *a == "--manifest-path");
-    at.and_then(|i| rest.get(i + 1).copied()).or_else(|| rest.iter().find_map(|a| a.strip_prefix("--manifest-path=")))
+/// The value cargo's `option` (`--manifest-path`, `--target-dir`) has in
+/// `rest` before `--`, as `option x` or `option=x`; the last one wins.
+fn option_value<'a>(rest: &[&'a str], option: &str) -> Option<&'a str> {
+    let args: Vec<&str> = rest.iter().copied().take_while(|a| *a != "--").collect();
+    let mut value = None;
+    for (i, a) in args.iter().enumerate() {
+        if *a == option {
+            value = args.get(i + 1).copied().or(value);
+        } else if let Some(v) = a.strip_prefix(option).and_then(|v| v.strip_prefix('=')) {
+            value = Some(v);
+        }
+    }
+    value
 }
 
 /// Where member tree `own`'s builds of collab's main copy go with the

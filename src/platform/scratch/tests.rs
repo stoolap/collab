@@ -134,8 +134,18 @@ fn builds_go_under_the_base_the_person_set_and_stay_in_the_data_without_a_usable
     assert!(build_root(data).is_none());
     // a file that cannot be read (not UTF-8), or no file: the reason, and the data
     fs::write(data.join(BUILD_FILE), b"/tmp\xff\n").unwrap();
-    assert!(build_root(data).unwrap().unwrap_err().starts_with("cannot read build-dir: "));
+    assert_eq!(build_root(data).unwrap().unwrap_err(), "cannot read build-dir: it is no UTF-8 file");
     assert_eq!(check_build(data), fallback);
+    // a file that cannot be opened: the system's reason
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(data.join(BUILD_FILE), fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::File::open(data.join(BUILD_FILE)).is_err() {
+            let why = build_root(data).unwrap().unwrap_err();
+            assert!(why.starts_with("cannot read build-dir: Permission denied"), "{why}");
+        }
+    }
     fs::remove_file(data.join(BUILD_FILE)).unwrap();
     fs::create_dir(data.join(BUILD_FILE)).unwrap();
     assert_eq!(build_root(data).unwrap().unwrap_err(), "build-dir is not a file");
