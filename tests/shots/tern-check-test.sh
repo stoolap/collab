@@ -58,13 +58,30 @@ check() {
 
 expect 2 'no baseline at' check
 shoot
+png "$tmp/shots/desktop/old/c.png"
 ok record
 grep -q '"tern": "1.0"' "$tmp/base/manifest.json"
 expect 2 'a baseline is at' record
+# --replace changes only the shots its manifest names; other files stay
+echo keep > "$tmp/base/notes.txt"
+mkdir "$tmp/base.new"
+echo keep > "$tmp/base.new/keep"
+shoot
 ok record --replace
+[ ! -e "$tmp/base/desktop/old" ] || { echo "record left a shot it no longer makes" >&2; exit 1; }
+[ -f "$tmp/base/notes.txt" ] && [ -f "$tmp/base.new/keep" ] || { echo "record deleted a file it does not own" >&2; exit 1; }
+# a full directory without a manifest is not a baseline: never replaced
+mkdir "$tmp/other"
+echo keep > "$tmp/other/keep"
+export TERN_CHECK_BASELINE="$tmp/other"
+expect 2 'no readable manifest.json' record --replace
+export TERN_CHECK_BASELINE="$tmp/base"
+[ "$(ls "$tmp/other")" = keep ] || { echo "record wrote into a directory it does not own" >&2; exit 1; }
 echo change >> "$repo/a.txt"
 expect 2 'uncommitted changes' record --replace
 git -C "$repo" checkout -q -- a.txt
+mkdir "$tmp/report"
+echo keep > "$tmp/report/keep"
 
 # the same shots pass, and say the version did not change
 check 0 'all 2 shots match'
@@ -76,7 +93,19 @@ check 0 'all 2 shots match'
 shoot "x=150:y=60:w=30:h=30"
 check 1 'DIFF  desktop/s/a.png: 1 patch(es) over'
 grep -qF 'x 144-184, y 56-96' "$tmp/out"
-[ -s "$tmp/report/diff/desktop/s/a.png" ] && [ -s "$tmp/report/new/desktop/s/a.png" ]
+set -- "$tmp"/report/*/
+[ $# -eq 1 ] && [ -s "$1/diff/desktop/s/a.png" ] && [ -s "$1/new/desktop/s/a.png" ]
+# a second report goes in a new directory; the first and other files stay
+check 1 'DIFF  desktop/s/a.png'
+set -- "$tmp"/report/*/
+[ $# -eq 2 ] && [ -f "$tmp/report/keep" ] || { echo "check deleted an earlier report" >&2; exit 1; }
+# --out never names the baseline, a directory in it, one around it, or a link to it
+ln -s "$tmp/base" "$tmp/link"
+for out in "$tmp/base" "$tmp/base/desktop" "$tmp" "$tmp/link"; do
+  before=$(digest)
+  expect 2 'overlap' check --out "$out"
+  [ "$(digest)" = "$before" ] || { echo "check --out $out changed the baseline" >&2; exit 1; }
+done
 # a new Tern version that matches says to record it
 shoot
 export TERN_CHECK_TERN=2.0

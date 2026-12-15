@@ -17,7 +17,9 @@ changes on collab's screens before the person sees it.
 
 `record` needs a clean, committed work tree: `check` builds the baseline's
 commit again, so the shots differ only by Tern, not by collab. `record`
-writes only an empty baseline directory; `--replace` writes over a full one.
+writes only an empty baseline directory. `--replace` changes only the
+shots that the old `manifest.json` names. It keeps the other files in the
+directory, and it refuses a full directory that has no readable manifest.
 
 ## What it shoots
 
@@ -86,7 +88,10 @@ or button change tried.
 
 - `DIFF` lines name the shot, each patch's size and place, and a diff
   image: the baseline faded, the differing pixels red. The new shot is
-  beside it. Both are in `target/tern-check/` (`--out DIR` moves them).
+  beside it. Each failing check puts them in a new directory under
+  `target/tern-check/` (`--out DIR` names another parent). `check` never
+  deletes a file, and it refuses an `--out` inside, around or linked to the
+  baseline.
   Look at each one: a Tern change that collab must answer, or one to keep?
   Record the new baseline only after that.
 - `ERROR` lines mean the check has no result: a shot missing, unreadable,

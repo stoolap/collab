@@ -31,7 +31,8 @@ USAGE = """Usage: tests/shots/tern-check.sh record [--replace]
        tests/shots/tern-check.sh check [--out DIR]
 
 record  shoot the main scenes at HEAD and write them as the baseline
-check   shoot them at the baseline's commit and compare; never writes it
+check   shoot them at the baseline's commit and compare; never writes it.
+        Diff images go in a new directory under DIR (target/tern-check).
 
 Environment:
   TERN_CHECK_BASELINE  baseline directory
@@ -247,6 +248,47 @@ def manifest(top):
     return m
 
 
+def old_shots(top):
+    """The shots the baseline at top names: the only files record replaces."""
+    path = os.path.join(top, "manifest.json")
+    try:
+        with open(path) as f:
+            shots = list(json.load(f)["shots"])
+    except (OSError, ValueError, KeyError, TypeError):
+        raise Fail(f"{top} has files but no readable manifest.json: it is not a baseline "
+                   "that record wrote, so record leaves it alone. Name another directory "
+                   "with TERN_CHECK_BASELINE")
+    for rel in shots:
+        if os.path.isabs(rel) or os.path.normpath(rel).split(os.sep)[0] == "..":
+            raise Fail(f"baseline is corrupt: manifest.json names {rel}, outside {top}")
+    return shots
+
+
+def overlaps(a, b):
+    a, b = os.path.realpath(a), os.path.realpath(b)
+    return a == b or a.startswith(b + os.sep) or b.startswith(a + os.sep)
+
+
+def install(new, top, old, found):
+    """Move the shots in new into top. Other files in top stay."""
+    os.makedirs(top, exist_ok=True)
+    # Without a manifest, a stop part way leaves no baseline, never a mixed one.
+    if os.path.exists(os.path.join(top, "manifest.json")):
+        os.remove(os.path.join(top, "manifest.json"))
+    for rel in set(old) - set(found):
+        if os.path.isfile(os.path.join(top, rel)):
+            os.remove(os.path.join(top, rel))
+    for rel in found:
+        os.makedirs(os.path.dirname(os.path.join(top, rel)), exist_ok=True)
+        os.replace(os.path.join(new, rel), os.path.join(top, rel))
+    os.replace(os.path.join(new, "manifest.json"), os.path.join(top, "manifest.json"))
+    for rel in set(old) - set(found):
+        d = os.path.dirname(os.path.join(top, rel))
+        while d != top and os.path.isdir(d) and not os.listdir(d):
+            os.rmdir(d)
+            d = os.path.dirname(d)
+
+
 def record(args):
     replace = args == ["--replace"]
     if args and not replace:
@@ -259,16 +301,19 @@ def record(args):
                    "so that check can build the baseline's commit again")
     commit = git("rev-parse", "HEAD")
     top = baseline_dir()
-    if os.path.exists(top) and os.listdir(top) and not replace:
-        raise Fail(f"a baseline is at {top} already: record --replace writes over it")
+    old = []
+    if os.path.isdir(top) and os.listdir(top):
+        if not replace:
+            raise Fail(f"a baseline is at {top} already: record --replace writes over it")
+        old = old_shots(top)
     version = tern_version()
-    with tempfile.TemporaryDirectory(prefix="tern-check-") as work:
+    os.makedirs(os.path.dirname(top), exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="tern-check-") as work, \
+            tempfile.TemporaryDirectory(prefix=".tern-check-new-", dir=os.path.dirname(top)) as new:
         rounds, retried = shoot(commit, work, ROUNDS)
         found = pngs(rounds[0])
         if not found:
             raise Fail(f"no shots were made in {rounds[0]}")
-        new = top + ".new"
-        shutil.rmtree(new, ignore_errors=True)
         masks = {}
         for rel in found:
             w, h, base = pixels(os.path.join(rounds[0], rel))
@@ -289,9 +334,7 @@ def record(args):
              "shots": {rel: sha256(os.path.join(new, rel)) for rel in found}, "noise": masks}
         with open(os.path.join(new, "manifest.json"), "w") as f:
             json.dump(m, f)
-        if os.path.exists(top):
-            shutil.rmtree(top)
-        os.rename(new, top)
+        install(new, top, old, found)
     print(f"recorded {len(found)} shots of Tern {version} at {commit[:12]} in {top}, "
           f"each shot {len(rounds)} times")
     for rel, mask in sorted(masks.items(), key=lambda kv: -len(kv[1])):
@@ -312,6 +355,8 @@ def check(args):
     if not os.environ.get("TERN_CHECK_SHOTS"):
         need("tern")
     top = baseline_dir()
+    if overlaps(out, top):
+        raise Fail(f"--out {out} and the baseline {top} overlap: name a directory outside the baseline")
     m = manifest(top)
     if run(["git", "-C", ROOT, "cat-file", "-e", m["commit"] + "^{commit}"]).returncode != 0:
         raise Fail(f"the baseline's commit {m['commit']} is not in this repository")
@@ -320,7 +365,7 @@ def check(args):
     print(f"now:      Tern {version}")
     if version == m["tern"]:
         print("the same Tern version: this check measures only how stable the shots are")
-    shutil.rmtree(out, ignore_errors=True)
+    report = None
     failed, errors = [], []
     masks = m.get("noise", {})
     with tempfile.TemporaryDirectory(prefix="tern-check-") as work:
@@ -343,10 +388,14 @@ def check(args):
                 continue
             found, changed = patches(w, h, a, b, frozenset(map(tuple, masks.get(rel, []))))
             if found and found[0][0] > THRESHOLD:
-                img = os.path.join(out, "diff", rel)
+                if report is None:
+                    # A new directory each run: check never deletes or writes over a file.
+                    os.makedirs(out, exist_ok=True)
+                    report = tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"), dir=out)
+                img = os.path.join(report, "diff", rel)
                 diff_image(w, h, a, changed, img)
-                os.makedirs(os.path.dirname(os.path.join(out, "new", rel)), exist_ok=True)
-                shutil.copyfile(new, os.path.join(out, "new", rel))
+                os.makedirs(os.path.dirname(os.path.join(report, "new", rel)), exist_ok=True)
+                shutil.copyfile(new, os.path.join(report, "new", rel))
                 big = [p for p in found if p[0] > THRESHOLD]
                 where = "; ".join(f"{n} px at x {b[0]}-{b[2]}, y {b[1]}-{b[3]}" for n, b in big[:3])
                 failed.append(f"{rel}: {len(big)} patch(es) over {THRESHOLD} px: {where}\n  diff: {img}")
@@ -366,7 +415,7 @@ def check(args):
         print(f"{len(errors)} error(s): the check has no result")
         return 2
     if failed:
-        print(f"{len(failed)} of {total} shots differ. Look at each diff image: a Tern change "
+        print(f"{len(failed)} of {total} shots differ (diff images and new shots in {report}). Look at each diff image: a Tern change "
               f"to fix, or one to keep? Record the new baseline only after that.")
         return 1
     print(f"all {total} shots match (no patch over {THRESHOLD} px)")
