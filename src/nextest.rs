@@ -50,6 +50,8 @@ impl Nextest {
             rest = &after[1..];
             if self.skipping {
                 self.skipping = false;
+            } else if self.partial.len() + line.len() > LINE_MAX {
+                self.partial.clear();
             } else if self.partial.is_empty() {
                 self.line(line);
             } else {
@@ -94,9 +96,23 @@ impl Nextest {
         let Some((_, after)) = after.split_once("] (") else { return };
         let Some((place, _)) = after.split_once(')') else { return };
         let Some((done, total)) = place.split_once('/') else { return };
-        let (Ok(done), Ok(total)) = (done.trim().parse(), total.trim().parse()) else { return };
-        let word = status.rsplit(' ').next().unwrap_or_default();
-        let failed = matches!(word, "FAIL" | "TIMEOUT" | "ABORT") || word.starts_with("SIG");
+        let (Ok(done), Ok(total)) = (done.trim().parse::<u32>(), total.trim().parse::<u32>()) else { return };
+        if done == 0 || done > total {
+            return;
+        }
+        // a final try is `TRY 2 PASS`; other words are not nextest's
+        let word = match status.strip_prefix("TRY ").and_then(|t| t.split_once(' ')) {
+            Some((n, word)) if n.parse::<u32>().is_ok() => word,
+            Some(_) => return,
+            None => status,
+        };
+        let signal = word.strip_prefix("SIG").is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_uppercase()));
+        let failed = match word {
+            "PASS" | "LEAK" => false,
+            "FAIL" | "LEAK-FAIL" | "TIMEOUT" | "ABORT" => true,
+            _ if signal => true,
+            _ => return,
+        };
         let was = self.now.map_or(0, |p| p.failed);
         self.now = Some(Progress { done, total, failed: was + u32::from(failed) });
     }
@@ -157,5 +173,42 @@ mod tests {
         // the over-long line is skipped to its end, the next one counts
         assert!(!n.feed(b" (1/2)\n"));
         assert!(n.feed(b"    PASS [ 0.1s] (1/2) c a\n"));
+    }
+
+    #[test]
+    fn only_a_nextest_status_with_a_place_in_its_run_counts() {
+        let mut n = Nextest::default();
+        assert!(n.feed(b"    PASS [ 0.1s] (1/4) c a\n"));
+        let one = n.progress();
+        for other in [
+            "    Building [=======>    ] (3/5) crate\n",
+            "    PASS [ 0.1s] (8/0) c a\n",
+            "    PASS [ 0.1s] (5/4) c a\n",
+            "    PASS [ 0.1s] (0/4) c a\n",
+            "    TRY x PASS [ 0.1s] (2/4) c a\n",
+            "    SIG [ 0.1s] (2/4) c a\n",
+        ] {
+            assert!(!n.feed(other.as_bytes()), "{other}");
+            assert_eq!(n.progress(), one, "{other}");
+        }
+        assert!(n.feed(b"  TRY 2 PASS [ 0.1s] (2/4) c b\n"));
+        assert!(n.feed(b"    SIGSEGV [ 0.1s] (3/4) c c\n"));
+        assert!(n.feed(b"    LEAK-FAIL [ 0.1s] (4/4) c d\n"));
+        assert_eq!(n.progress(), Some(Progress { done: 4, total: 4, failed: 2 }));
+    }
+
+    #[test]
+    fn an_over_long_line_is_dropped_whole_or_in_parts_alike() {
+        let line = [vec![b' '; LINE_MAX], b"PASS [ 0.1s] (1/2) c a\n".to_vec()].concat();
+        let next = b"    PASS [ 0.1s] (2/2) c b\n";
+        let mut whole = Nextest::default();
+        assert!(!whole.feed(&line));
+        let mut parts = Nextest::default();
+        assert!(!parts.feed(&line[..LINE_MAX + 1]));
+        assert!(!parts.feed(&line[LINE_MAX + 1..]));
+        for n in [&mut whole, &mut parts] {
+            assert!(n.feed(next));
+            assert_eq!(n.progress(), Some(Progress { done: 2, total: 2, failed: 0 }));
+        }
     }
 }

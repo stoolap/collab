@@ -2261,7 +2261,7 @@ mod check_queue {
         f.queue(7, "ann", &head, &cmd);
         let place = || f.hub.checks().into_iter().find(|c| c.0 == 7).map(|c| c.2);
         wait_until(|| place() == Some(Some(crate::nextest::Progress { done: 2, total: 3, failed: 1 })));
-        assert!(redraws.try_recv().is_ok(), "a new place asks for a frame");
+        assert!(redraws.recv_timeout(Duration::from_secs(5)).is_ok(), "a new place asks for a frame");
         std::fs::write(&go, "").unwrap();
         // the check still runs, with no place: its bar sweeps again
         wait_until(|| place() == Some(None));
