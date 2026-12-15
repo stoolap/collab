@@ -3043,6 +3043,61 @@ mod check_queue {
     }
 
     #[test]
+    fn a_mode_change_after_restart_needs_new_review() {
+        let f = Fixture::with_person(None);
+        let root = &f.paths.root;
+        let run = |args: &[&str]| git(root, &[&["-c", "user.name=t", "-c", "user.email=t@t"][..], args].concat()).unwrap_or_else(|| panic!("git {args:?}"));
+        std::fs::write(root.join("f"), "before\n").unwrap();
+        run(&["add", "f"]);
+        run(&["commit", "--no-gpg-sign", "-qm", "base file"]);
+        let base = run(&["rev-parse", "HEAD"]);
+        run(&["switch", "-qc", "collab/ann"]);
+        std::fs::write(root.join("f"), "after\n").unwrap();
+        run(&["commit", "--no-gpg-sign", "-qam", "edit"]);
+        let approved = run(&["rev-parse", "HEAD"]);
+        run(&["switch", "-q", "main"]);
+
+        let mut ann = Local::join(f.hub.clone(), &f.paths, "ann").unwrap();
+        let go = AtomicBool::new(false);
+        let task = RawValue::from_string(r#"{"title":"edit the file","claim":true}"#.into()).unwrap();
+        let (out, err) = ann.call("task", Some(&task), "1", &go);
+        assert!(!err, "{out}");
+        let done = RawValue::from_string(r#"{"id":1,"note":"edit ready"}"#.into()).unwrap();
+        let (out, err) = ann.call("done", Some(&done), "2", &go);
+        assert!(!err, "{out}");
+        assert_eq!(f.status(1), "done");
+        drop(ann);
+
+        let (hub, posts) = restart_checks(&f);
+        assert_eq!(hub.approved_at("ann").as_deref(), Some(approved.as_str()));
+        hub.set_person("person");
+        std::fs::write(f.paths.data.join("check"), "true\n").unwrap();
+        run(&["switch", "-q", "collab/ann"]);
+        run(&["update-index", "--chmod=+x", "f"]);
+        run(&["commit", "--no-gpg-sign", "-qm", "make the edited file executable"]);
+        let changed = run(&["rev-parse", "HEAD"]);
+        run(&["switch", "-qf", "main"]);
+        assert_eq!(run(&["rev-parse", "HEAD"]), base);
+        assert_eq!(run(&["rev-parse", &format!("{approved}:f")]), run(&["rev-parse", &format!("{changed}:f")]));
+
+        let mut ann = Local::join(hub.clone(), &f.paths, "ann").unwrap();
+        let done = RawValue::from_string(r#"{"id":1,"note":"mode changed"}"#.into()).unwrap();
+        let (out, err) = ann.call("done", Some(&done), "3", &go);
+        assert!(!err && out.contains("@person reviews it"), "{out}");
+        let until = Instant::now() + Duration::from_secs(8);
+        let pass = loop {
+            let post = posts.recv_timeout(until.saturating_duration_since(Instant::now())).expect("missing check result");
+            if post.kind == "check" {
+                break post;
+            }
+        };
+        assert_eq!(pass.about.step.as_deref(), Some("check.pass"), "{}", pass.body);
+        assert_eq!(hub.write(|s| s.task(1)).unwrap().unwrap().0, "review");
+        assert_eq!(hub.done_at(1).as_deref(), Some(changed.as_str()));
+        assert_eq!(hub.approved_at("ann").as_deref(), Some(approved.as_str()));
+    }
+
+    #[test]
     fn a_pr_done_without_a_check_does_not_approve_the_local_branch() {
         for with_approval in [false, true] {
             let f = Fixture::with_person(None);
@@ -3224,6 +3279,14 @@ mod check_queue {
         call(&mut ann, "task", r#"{"title":"report a result","claim":true}"#);
         let accepted = call(&mut ann, "done", r#"{"id":2,"no_commit":true,"note":"finished"}"#);
         assert_eq!(f.status(2), "done", "{accepted}");
+
+        drop(ann);
+        let (hub, posts) = restart_checks(&f);
+        assert!(!hub.checking(1));
+        hub.drain_work();
+        assert!(posts.try_recv().is_err());
+        assert_eq!(hub.write(|s| s.task(1)).unwrap().unwrap().0, "claimed");
+        assert_eq!(hub.write(|s| s.task(2)).unwrap().unwrap().0, "done");
     }
 
     #[test]
