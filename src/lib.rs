@@ -17,6 +17,7 @@ pub mod harness;
 pub mod mcp;
 pub mod mcp_config;
 pub mod mcp_tools;
+pub mod nextest;
 pub mod platform;
 pub mod rules;
 pub mod runtime;

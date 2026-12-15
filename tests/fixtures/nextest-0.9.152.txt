@@ -1,0 +1,188 @@
+   Compiling s v0.1.0 (/tmp/collab-1000/collab-fabbb157/opus/1851/sample2)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.11s
+────────────
+ Nextest run ID 56197f34-69a2-4469-ba9c-0087d799f119 with nextest profile: default
+    Starting 121 tests across 1 binary
+        PASS [   0.002s] (  1/121) s t1
+        PASS [   0.002s] (  2/121) s t100
+        PASS [   0.003s] (  3/121) s t102
+  TRY 1 FAIL [   0.004s] (───────) s flaky
+  stdout ───
+
+    running 1 test
+    test flaky ... FAILED
+
+    failures:
+
+    failures:
+        flaky
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 120 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'flaky' (2127214) panicked at src/lib.rs:120:126:
+    first
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   0.002s] (  4/121) s t110
+        PASS [   0.002s] (  5/121) s t111
+        PASS [   0.002s] (  6/121) s t112
+  TRY 2 PASS [   0.002s] (  7/121) s flaky
+        PASS [   0.002s] (  8/121) s t113
+        PASS [   0.002s] (  9/121) s t114
+        PASS [   0.002s] ( 10/121) s t115
+        PASS [   0.002s] ( 11/121) s t117
+        PASS [   0.002s] ( 12/121) s t116
+        PASS [   0.002s] ( 13/121) s t118
+        PASS [   0.009s] ( 14/121) s t101
+        PASS [   0.002s] ( 15/121) s t12
+        PASS [   0.010s] ( 16/121) s t108
+        PASS [   0.010s] ( 17/121) s t103
+  TRY 1 FAIL [   0.010s] (───────) s bad
+  stdout ───
+
+    running 1 test
+    test bad ... FAILED
+
+    failures:
+
+    failures:
+        bad
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 120 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'bad' (2127249) panicked at src/lib.rs:121:20:
+    boom
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   0.010s] ( 18/121) s t10
+        PASS [   0.010s] ( 19/121) s t109
+        PASS [   0.010s] ( 20/121) s t104
+        PASS [   0.010s] ( 21/121) s t105
+        PASS [   0.010s] ( 22/121) s t106
+        PASS [   0.010s] ( 23/121) s t11
+        PASS [   0.010s] ( 24/121) s t107
+        PASS [   0.002s] ( 25/121) s t14
+        PASS [   0.002s] ( 26/121) s t13
+        PASS [   0.002s] ( 27/121) s t15
+        PASS [   0.002s] ( 28/121) s t16
+        PASS [   0.002s] ( 29/121) s t17
+        PASS [   0.002s] ( 30/121) s t18
+        PASS [   0.002s] ( 31/121) s t20
+        PASS [   0.002s] ( 32/121) s t22
+        PASS [   0.002s] ( 33/121) s t19
+        PASS [   0.002s] ( 34/121) s t21
+        PASS [   0.003s] ( 35/121) s t23
+  TRY 2 FAIL [   0.002s] ( 36/121) s bad
+  stdout ───
+
+    running 1 test
+    test bad ... FAILED
+
+    failures:
+
+    failures:
+        bad
+
+    test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 120 filtered out; finished in 0.00s
+
+  stderr ───
+
+    thread 'bad' (2127293) panicked at src/lib.rs:121:20:
+    boom
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+        PASS [   0.002s] ( 37/121) s t25
+        PASS [   0.003s] ( 38/121) s t24
+        PASS [   0.003s] ( 39/121) s t2
+        PASS [   0.002s] ( 40/121) s t26
+        PASS [   0.002s] ( 41/121) s t27
+        PASS [   0.002s] ( 42/121) s t28
+        PASS [   0.002s] ( 43/121) s t29
+        PASS [   0.002s] ( 44/121) s t3
+        PASS [   0.002s] ( 45/121) s t34
+        PASS [   0.003s] ( 46/121) s t30
+        PASS [   0.002s] ( 47/121) s t32
+        PASS [   0.002s] ( 48/121) s t31
+        PASS [   0.002s] ( 49/121) s t33
+        PASS [   0.002s] ( 50/121) s t35
+        PASS [   0.002s] ( 51/121) s t36
+        PASS [   0.002s] ( 52/121) s t37
+        PASS [   0.002s] ( 53/121) s t38
+        PASS [   0.002s] ( 54/121) s t39
+        PASS [   0.002s] ( 55/121) s t40
+        PASS [   0.002s] ( 56/121) s t4
+        PASS [   0.002s] ( 57/121) s t41
+        PASS [   0.002s] ( 58/121) s t43
+        PASS [   0.002s] ( 59/121) s t42
+        PASS [   0.002s] ( 60/121) s t49
+        PASS [   0.003s] ( 61/121) s t46
+        PASS [   0.002s] ( 62/121) s t51
+        PASS [   0.003s] ( 63/121) s t45
+        PASS [   0.003s] ( 64/121) s t5
+        PASS [   0.003s] ( 65/121) s t50
+        PASS [   0.003s] ( 66/121) s t48
+        PASS [   0.003s] ( 67/121) s t47
+        PASS [   0.003s] ( 68/121) s t44
+        PASS [   0.002s] ( 69/121) s t52
+        PASS [   0.002s] ( 70/121) s t53
+        PASS [   0.003s] ( 71/121) s t55
+        PASS [   0.003s] ( 72/121) s t54
+        PASS [   0.002s] ( 73/121) s t57
+        PASS [   0.002s] ( 74/121) s t58
+        PASS [   0.002s] ( 75/121) s t59
+        PASS [   0.004s] ( 76/121) s t56
+        PASS [   0.003s] ( 77/121) s t6
+        PASS [   0.003s] ( 78/121) s t66
+        PASS [   0.003s] ( 79/121) s t61
+        PASS [   0.003s] ( 80/121) s t60
+        PASS [   0.003s] ( 81/121) s t64
+        PASS [   0.003s] ( 82/121) s t62
+        PASS [   0.003s] ( 83/121) s t65
+        PASS [   0.003s] ( 84/121) s t63
+        PASS [   0.003s] ( 85/121) s t67
+        PASS [   0.002s] ( 86/121) s t68
+        PASS [   0.002s] ( 87/121) s t7
+        PASS [   0.003s] ( 88/121) s t69
+        PASS [   0.002s] ( 89/121) s t70
+        PASS [   0.002s] ( 90/121) s t71
+        PASS [   0.002s] ( 91/121) s t72
+        PASS [   0.002s] ( 92/121) s t73
+        PASS [   0.002s] ( 93/121) s t76
+        PASS [   0.002s] ( 94/121) s t74
+        PASS [   0.002s] ( 95/121) s t75
+        PASS [   0.002s] ( 96/121) s t77
+        PASS [   0.004s] ( 97/121) s t79
+        PASS [   0.004s] ( 98/121) s t8
+        PASS [   0.004s] ( 99/121) s t83
+        PASS [   0.004s] (100/121) s t78
+        PASS [   0.004s] (101/121) s t80
+        PASS [   0.004s] (102/121) s t82
+        PASS [   0.004s] (103/121) s t81
+        PASS [   0.003s] (104/121) s t84
+        PASS [   0.003s] (105/121) s t86
+        PASS [   0.002s] (106/121) s t88
+        PASS [   0.002s] (107/121) s t87
+        PASS [   0.003s] (108/121) s t85
+        PASS [   0.002s] (109/121) s t89
+        PASS [   0.002s] (110/121) s t9
+        PASS [   0.002s] (111/121) s t90
+        PASS [   0.003s] (112/121) s t98
+        PASS [   0.003s] (113/121) s t93
+        PASS [   0.003s] (114/121) s t97
+        PASS [   0.003s] (115/121) s t96
+        PASS [   0.003s] (116/121) s t94
+        PASS [   0.003s] (117/121) s t95
+        PASS [   0.003s] (118/121) s t91
+        PASS [   0.003s] (119/121) s t99
+        PASS [   0.003s] (120/121) s t92
+        SLOW [>  1.000s] (───────) s slow
+        PASS [   1.504s] (121/121) s slow
+────────────
+     Summary [   1.504s] 121 tests run: 120 passed (1 slow, 1 flaky), 1 failed, 0 skipped
+   FLAKY 2/2 [   0.002s] (  7/121) s flaky
+  TRY 2 FAIL [   0.002s] ( 36/121) s bad
+error: test run failed
