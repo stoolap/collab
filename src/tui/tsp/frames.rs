@@ -193,6 +193,38 @@ impl Watch {
     }
 }
 
+/// Tern shows the surface or not, said `via` a `visible` or `resize` event
+/// or the person's input: a line in collab's log when it changes.
+pub(in crate::tui) fn show(visible: &mut bool, shown: bool, via: &str) {
+    if *visible != shown {
+        *visible = shown;
+        crate::log!("{} Tern visible={shown} via={via}", clock());
+    }
+}
+
+/// Only a window that shows the surface takes the person's key, paste or
+/// click: Tern's own events (resize, focus, edit, ack) say nothing of it.
+pub(in crate::tui) fn shown_by<M>(input: &tern_sdk::Input<M>) -> bool {
+    use tern_sdk::{Event, Input};
+    let pressed = |e: &Event| {
+        matches!(e, Event::Action(_) | Event::Activate(_) | Event::Select(_) | Event::Toggle(_) | Event::Change(_) | Event::Send(_) | Event::Undo(_))
+    };
+    match input {
+        Input::Key(_) => true,
+        Input::Msg(_, e) | Input::Event(e) => pressed(e),
+        Input::Clipboard(_) => false,
+    }
+}
+
+/// A line in collab's log when the status Tern may notify of turns to
+/// an ask, a question or an error: its state, not its message.
+pub(in crate::tui) fn notice(status: &str) {
+    let state = status.strip_prefix("\x1b]7501;state=").and_then(|s| s.split(":app=").next()).unwrap_or("");
+    if state.starts_with("blocked") || state == "error" {
+        crate::log!("{} Tern notice state={state}", clock());
+    }
+}
+
 /// The wall clock for a log line.
 fn clock() -> String {
     chrono::Local::now().format("%H:%M:%S").to_string()

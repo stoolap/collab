@@ -697,6 +697,7 @@ impl App {
             }
             self.program_status(&mut status, &mut scratch);
             if status != reported {
+                super::frames::notice(&status);
                 let _ = s.write_raw(status.as_bytes());
                 std::mem::swap(&mut status, &mut reported);
             }
@@ -813,6 +814,12 @@ impl App {
             if let Some(kind) = kind {
                 watch.input(kind, Instant::now(), visible);
             }
+            // Tern said hidden and not shown again, yet the person pressed (#22748)
+            if let Ok(Some(input)) = &input
+                && super::frames::shown_by(input)
+            {
+                super::frames::show(&mut visible, true, "input");
+            }
             match input {
                 Ok(Some(Input::Event(Event::Gone(_)))) if !s.is_open(sf) => {
                     gone = true;
@@ -924,10 +931,10 @@ impl App {
 
     pub(super) fn terminal_event(&mut self, event: Event, surface: &str, visible: &mut bool) {
         match event {
-            Event::Visible(v) if v.sf.as_deref().is_none_or(|sf| sf == surface) => *visible = v.visible,
+            Event::Visible(v) if v.sf.as_deref().is_none_or(|sf| sf == surface) => super::frames::show(visible, v.visible, "visible"),
             Event::Resize(r) if r.sf.as_deref().is_none_or(|sf| sf == surface) => {
                 if let Some(shown) = r.visible {
-                    *visible = shown;
+                    super::frames::show(visible, shown, "resize");
                 }
             }
             Event::Unknown(raw) if raw.get("ev").and_then(serde_json::Value::as_str) == Some("features") => {

@@ -190,13 +190,68 @@ fn hidden_tern_session_skips_rendering_and_catches_up_when_shown() {
     );
     assert!(output[1].contains("omp.tray.card"));
     assert!(output[1].contains(&format!(r#""id":"{EDITOR}","k":"editor""#)));
-    assert!(output[2..8].iter().all(|writes| !writes.contains("\x1b_tsp;f;")));
-    assert!(output[7].contains("7501;state=blocked:kind=permission"));
-    assert!(output[8].contains("draft while hidden") && output[8].contains("fixture command"));
+    // Ctrl+G is the person's key: only a shown window takes it, so it draws
+    // what came while hidden (#22748); the next `visible:false` hides again
+    let frames: Vec<_> = output.iter().map(|writes| writes.contains("\x1b_tsp;f;")).collect();
+    assert_eq!(frames[2..], [false, false, false, false, true, false, true, false]);
+    assert!(output[6].contains("draft while hidden"));
     let focus = format!(r#"["focus","{EDITOR}"]"#);
-    assert_eq!(output[8].matches(&focus).count(), 1);
-    assert_eq!(output[8].matches(r#"["reveal","main."#).count(), 1);
-    assert!(!output[9].contains(&focus) && !output[9].contains(r#"["reveal","main."#));
+    assert_eq!(output[6].matches(&focus).count(), 1);
+    assert_eq!(output[6].matches(r#"["reveal","main."#).count(), 1);
+    assert!(output[7].contains("7501;state=blocked:kind=permission"));
+    assert!(output[8].contains("fixture command"));
+    assert!(!output[8].contains(&focus) && !output[8].contains(r#"["reveal","main."#));
+}
+
+/// Semih's freeze at 18:00:39 (#22748): Tern had said the surface was
+/// hidden and sent no `visible:true`, then a click came. Only a shown
+/// window takes a key or a click, so it is drawn, with what came while
+/// hidden; a later `visible:false` hides it again.
+#[test]
+fn a_key_after_a_hidden_report_draws_the_frame() {
+    let mut app = conversation();
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("collab.log");
+    crate::platform::log::to_file(&log).unwrap();
+    let ask = crate::runtime::agents::AgentEvent::Ask {
+        request_id: "1".into(),
+        tool: "Bash".into(),
+        input: serde_json::json!({"command":"fixture command"}),
+        suggestions: serde_json::Value::Null,
+        why: String::new(),
+    };
+    let output = run_with_member_event(
+        &mut app,
+        true,
+        vec![
+            serde_json::json!({"ev":"visible","sf":"s1","visible":false}),
+            serde_json::json!({"ev":"edit","sf":"s1","id":EDITOR,"from":0,"to":0,"text":"a","cursor":1,"len":0}),
+            serde_json::json!("\u{7}"), // Ctrl+G
+            serde_json::json!({"ev":"visible","sf":"s1","visible":false}),
+            serde_json::json!({"ev":"edit","sf":"s1","id":EDITOR,"from":1,"to":1,"text":"b","cursor":2,"len":1}),
+        ],
+        Some((2, Ev::Agent(0, ask))),
+    );
+    // output[n]: what was written before the n-th read
+    let frames: Vec<_> = output.iter().map(|chunk| chunk.contains("\x1b_tsp;f;")).collect();
+    assert_eq!(frames, [false, true, false, false, true, false, false], "a frame before each read");
+    assert!(output[4].contains("fixture command"));
+    // each change once, by its cause, and the notice by its state alone
+    let text = std::fs::read_to_string(&log).unwrap();
+    let lines: Vec<_> = text.lines().filter_map(|line| line.split_once(" Tern ").map(|(_, said)| said)).collect();
+    assert_eq!(
+        lines,
+        [
+            "visible=false via=visible",
+            // the edit, routed to its handler: typing says nothing of the window
+            "input while hidden: msg",
+            "notice state=blocked:kind=permission",
+            "visible=true via=input",
+            "visible=false via=visible",
+            "input while hidden: msg"
+        ],
+        "{text}"
+    );
 }
 
 #[test]
