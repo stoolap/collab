@@ -114,12 +114,12 @@ mod tests {
         assert_eq!(shell("acceptEdits", "cargo nextest run"), Decision::Ask);
         assert!(matches!(shell("plan", "git grep -O example"), Decision::Deny(why) if why.contains("-O")));
         assert_eq!(shell("default", "git grep -O example"), Decision::Ask);
-        // code that only looks like a read: refused in plan, not let through in default
+        // code that only looks like a read: refused in plan, a card in default
         for command in
             ["python3 - /tmp/x <<'PY'\nprint(1)\nPY", "python3 -c'print(1)' /tmp/x", "python3 /tmp/../repo/x.py", "GIT_SSH_COMMAND=x git ls-remote origin"]
         {
             assert!(matches!(shell("plan", command), Decision::Deny(_)), "{command}");
-            assert_ne!(shell("default", command), Decision::Allow, "{command}");
+            assert_eq!(shell("default", command), Decision::Ask, "{command}");
         }
         assert_eq!(shell("default", "python3 /tmp/x.py arg"), Decision::Allow);
         let routine = ["git status --short", "rg -n example", "cargo check", "cargo nextest run", "cargo clippy", "git commit -m example"];

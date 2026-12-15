@@ -438,6 +438,7 @@ fn a_codex_member_leaves_no_shell_open_to_type_into() {
         "sh || :",
         "exec sh",
         "python3 -i x.py",
+        "python3 -Ii x.py",
         "node -i x.js",
         "bash --rcfile x -i",
         "echo a | cat; python3",
@@ -465,6 +466,10 @@ fn a_codex_member_leaves_no_shell_open_to_type_into() {
         "python3 -VV",
         "python -VV",
         "python3 -Wignore x.py -i",
+        // an i in -c's or -m's joined value is no -i
+        "python3 -c'import sys'",
+        "python3 -Ic'print(1)'",
+        "python3 -mpip list",
         "ls; sh build.sh && echo ok | sh",
         "cargo test",
     ] {

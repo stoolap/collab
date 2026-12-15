@@ -249,22 +249,34 @@ fn waits(command: &str) -> Option<String> {
         let typed = shell || matches!(name, "python" | "python3" | "node" | "perl" | "ruby" | "ed" | "ex");
         let flags = rest.iter().take_while(|a| a.starts_with('-')).count();
         // -i keeps it open after its script: a shell's anywhere, python's
-        // and node's before the script (-Wignore and -X's value are no -i)
+        // and node's before the script
         let kept = match name {
             _ if shell => rest.contains(&"-i"),
-            "python" | "python3" | "node" => {
-                rest[..flags].iter().any(|a| !a.starts_with("--") && !a.starts_with("-W") && !a.starts_with("-X") && a.contains('i'))
-            }
+            "python" | "python3" | "node" => rest[..flags].iter().any(|a| short_flags(a).any(|f| f == 'i')),
             // a line editor reads its commands of its input, file or not
             "ed" | "ex" => true,
             _ => false,
         };
         // python's -VV is its version with the build: no other program's flag
         let python = matches!(name, "python" | "python3");
-        let bare = flags == rest.len() && !rest.iter().any(|a| matches!(*a, "--version" | "--help" | "-V" | "-v") || (python && *a == "-VV"));
+        // python's -c'…' and -mpip bring their code joined to the flag
+        let code = python && rest[..flags].iter().any(|a| short_flags(a).any(|f| matches!(f, 'c' | 'm')));
+        let bare = flags == rest.len() && !code && !rest.iter().any(|a| matches!(*a, "--version" | "--help" | "-V" | "-v") || (python && *a == "-VV"));
         (typed && !fed && (bare || kept)).then(|| {
             format!("Do not leave {name} open to type into: no rule sees what is typed into a running command. Run each command as a call of its own.")
         })
+    })
+}
+
+/// The short flags of a cluster such as python's `-Ic'print(1)'`, to the
+/// first that takes the rest as its value (-c, -m, -W, -X) and with it:
+/// `I`, `c`. None for a long option or a word that is no flag.
+fn short_flags(word: &str) -> impl Iterator<Item = char> + '_ {
+    let mut valued = false;
+    word.strip_prefix('-').filter(|r| !r.starts_with('-')).unwrap_or_default().chars().take_while(move |f| {
+        let more = !valued;
+        valued = matches!(f, 'c' | 'm' | 'W' | 'X');
+        more
     })
 }
 
@@ -1244,9 +1256,9 @@ fn reads(name: &str, rest: &[&str]) -> bool {
         "awk" | "gawk" | "mawk" => !rest.iter().any(|a| a.starts_with("-f") || a.starts_with("-i") || a.contains(['>', '|']) || a.contains("system")),
         // a script of one's own in /tmp, reading what it is given: no code
         // from stdin (-), -c or -m, also joined (-c'…') or in a cluster
-        // (-Ic), and no .. out of /tmp. -W and -X take the rest as a value.
+        // (-Ic), and no .. out of /tmp
         "python" | "python3" => {
-            let code = |a: &&str| *a == "-" || (!a.starts_with("--") && a[1..].chars().take_while(|f| !matches!(f, 'W' | 'X')).any(|f| matches!(f, 'c' | 'm')));
+            let code = |a: &&str| *a == "-" || short_flags(a).any(|f| matches!(f, 'c' | 'm'));
             rest.iter().position(|a| !a.starts_with('-')).is_some_and(|at| {
                 let script = rest[at];
                 script.starts_with("/tmp/") && !script.split('/').any(|part| part == "..") && !rest[..at].iter().any(code)
