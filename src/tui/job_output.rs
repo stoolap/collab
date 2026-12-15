@@ -375,6 +375,8 @@ mod tests {
 
     #[test]
     fn concurrent_watches_do_not_share_reads_and_stop_when_their_job_ends() {
+        use std::io::Write;
+
         let dir = tempfile::tempdir().unwrap();
         let first = dir.path().join("ci");
         let second = dir.path().join("tests");
@@ -402,8 +404,16 @@ mod tests {
         assert!(matches!(recv(), Ev::JobOutput(key, _, None) if key == "alice/ci"));
         tx.send(Request::End("alice/test".into())).unwrap();
         tx.send(Request::End("bob/ci".into())).unwrap();
-        std::fs::write(&second, "PASS [ 0.1s] (2/3) c second\n").unwrap();
-        assert!(matches!(rx.recv_timeout(Duration::from_millis(650)), Err(mpsc::RecvTimeoutError::Timeout)));
+        // This watch is queued after both End requests. Its first readout
+        // shows that the worker has applied both before the next write.
+        let probe = dir.path().join("probe");
+        std::fs::write(&probe, "PASS [ 0.1s] (1/2) c first\n").unwrap();
+        watch("bob/test", Runner::Nextest, &probe);
+        assert!(matches!(recv(), Ev::JobOutput(key, _, Some(Readout::Tests(Progress { done: 1, total: 2, .. }, _))) if key == "bob/test"));
+        for (path, line) in [(&second, "PASS [ 0.1s] (2/3) c second\n"), (&probe, "PASS [ 0.1s] (2/2) c second\n")] {
+            std::fs::OpenOptions::new().append(true).open(path).unwrap().write_all(line.as_bytes()).unwrap();
+        }
+        assert!(matches!(recv(), Ev::JobOutput(key, _, Some(Readout::Tests(Progress { done: 2, total: 2, .. }, _))) if key == "bob/test"));
         drop(tx);
         assert!(matches!(rx.recv_timeout(Duration::from_secs(3)), Err(mpsc::RecvTimeoutError::Disconnected)));
     }
