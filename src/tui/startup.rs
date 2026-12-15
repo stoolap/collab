@@ -635,6 +635,11 @@ impl App {
             }
             msg.unread = Some(key);
             "blocked:kind=question"
+        } else if kept.is_some() && self.holding() {
+            // read, but still open where Tern brought it: the same wait,
+            // the same text, so no second notification (#22912)
+            msg.unread = kept;
+            "blocked:kind=question"
         } else if self.agents.iter().any(|a| a.since.is_some()) {
             msg.text.clear();
             for a in self.agents.iter().filter(|a| a.since.is_some()) {

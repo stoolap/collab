@@ -982,6 +982,8 @@ impl App {
         // pane again; a hide that ends before a frame keeps the first mark
         if was && !*visible {
             self.surface.hidden_from.get_or_insert(self.next_entry_serial);
+            // left: the conversation no longer holds Tern's middle window
+            self.surface.held = None;
         }
         if !*visible {
             self.show_decisions([None; 3], Instant::now());

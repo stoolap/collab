@@ -3648,6 +3648,97 @@ fn a_message_while_hidden_opens_when_the_pane_shows_again() {
     }
 }
 
+/// Tern brings a waiting program to the middle of the tab the person is in
+/// and takes it back once it no longer waits (#22912). A message read
+/// there keeps collab's wait, with the same text, while its conversation
+/// shows: typing, scrolling or a click keep it; a reply, Back, ×, Esc,
+/// Show in stream, another panel or the pane hidden end it.
+#[test]
+fn a_message_read_in_tern_waits_until_it_is_answered_or_left() {
+    let status = |app: &App, msg: &mut crate::tui::startup::StatusMsg| {
+        let mut out = String::new();
+        app.program_status(&mut out, msg);
+        out
+    };
+    let opened = |tern: bool| {
+        let mut app = app();
+        app.tern = tern;
+        let mut msg = crate::tui::startup::StatusMsg::default();
+        let i = question_for_me(&mut app, 1, "which lexer?");
+        let waiting = status(&app, &mut msg);
+        assert!(waiting.starts_with("\x1b]7501;state=blocked:kind=question:"), "{waiting:?}");
+        app.open_message(i);
+        // read as before: off the list and the count
+        assert!(app.unread.is_empty() && app.inbox().iter().all(|row| !row.3));
+        (app, msg, waiting, i)
+    };
+    let (mut app, mut msg, waiting, _) = opened(true);
+    assert_eq!(status(&app, &mut msg), waiting);
+    for c in "half a reply".chars() {
+        app.key(KeyEvent::from(KeyCode::Char(c)));
+    }
+    app.panel = Some((Panel::Inbox, 3));
+    app.on_msg(Msg::Focus);
+    assert_eq!(status(&app, &mut msg), waiting);
+    // a new message comes as today, and outranks the one read
+    let newer = question_for_me(&mut app, 2, "and the parser?");
+    let told = status(&app, &mut msg);
+    assert!(told.starts_with("\x1b]7501;state=blocked:kind=question:") && told != waiting && msg.text.contains("parser"), "{told:?}");
+    app.read(Some(newer));
+    assert_eq!(status(&app, &mut msg), told);
+    // the reply sent: Tern may take the window back
+    app.key(KeyEvent::from(KeyCode::Enter));
+    assert!(app.reading.is_some());
+    assert!(status(&app, &mut msg).starts_with("\x1b]7501;state=idle:"));
+
+    let mut visible = true;
+    for leave in ["back", "close", "esc", "stream", "panel", "hidden"] {
+        let (mut app, mut msg, waiting, i) = opened(true);
+        assert_eq!(status(&app, &mut msg), waiting, "{leave}");
+        match leave {
+            "back" => drop(app.on_msg(Msg::Read(None))),
+            "close" => drop(app.on_msg(Msg::Inbox)),
+            "esc" => drop(app.tern_key(KeyEvent::from(KeyCode::Esc))),
+            "stream" => app.goto(i),
+            "panel" => drop(app.on_msg(Msg::Keys)),
+            _ => tern_shows(&mut app, false, &mut visible),
+        }
+        let out = status(&app, &mut msg);
+        assert!(out.starts_with("\x1b]7501;state=idle:"), "{leave}: {out:?}");
+        // and opened again, read: no wait comes back
+        app.panel = Some((Panel::Inbox, 0));
+        app.read(Some(i));
+        assert!(status(&app, &mut msg).starts_with("\x1b]7501;state=idle:"), "{leave}");
+        visible = true;
+    }
+
+    // the terminal front end: read is no longer waited for
+    let (app, mut msg, _, _) = opened(false);
+    assert!(status(&app, &mut msg).starts_with("\x1b]7501;state=idle:"));
+
+    // a plan for the person (#22919): it waits while open, as before;
+    // its verdict is the answer and lets the window go, unless another
+    // message still waits
+    for other in [false, true] {
+        let mut app = self::app();
+        app.tern = true;
+        let mut msg = crate::tui::startup::StatusMsg::default();
+        let plan = app.entry("bob", None, Kind::Post { to_me: true }, "[plan] 1. the lexer".into(), "1. the lexer".into());
+        app.entries[plan].post = 7;
+        app.review.formal_plans.insert(7, true);
+        app.unread.push(plan);
+        assert!(status(&app, &mut msg).starts_with("\x1b]7501;state=blocked:kind=permission:"));
+        app.open_message(plan);
+        assert!(app.unread.is_empty());
+        assert!(status(&app, &mut msg).starts_with("\x1b]7501;state=blocked:kind=permission:"));
+        let waits = other.then(|| question_for_me(&mut app, 2, "and the parser?"));
+        app.review.formal_plans.insert(7, false);
+        let out = status(&app, &mut msg);
+        let want = if waits.is_some() { "\x1b]7501;state=blocked:kind=question:" } else { "\x1b]7501;state=idle:" };
+        assert!(out.starts_with(want), "{other}: {out:?}");
+    }
+}
+
 /// Shared input for the three Tern style scenes and their frame measurements.
 #[test]
 #[ignore = "run in a Tern pane, or measure on a quiet core"]

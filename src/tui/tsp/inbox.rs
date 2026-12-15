@@ -123,7 +123,12 @@ impl App {
             }
             // the whole conversation shows, so all of it is read
             let thread = self.thread(i);
+            let had = self.unread.len();
             self.unread.retain(|u| !thread.contains(u));
+            // Tern's middle window waits for the reply, not the first look;
+            // another conversation opened lets it go
+            let kept = self.surface.held.is_some_and(|s| thread.iter().any(|&j| self.entries[j].serial == s));
+            self.surface.held = (self.tern && (kept || self.unread.len() < had)).then(|| self.entries[i].serial);
         }
         // a draft in the composer waits aside while a post is answered
         match (self.reading, i) {
@@ -156,6 +161,12 @@ impl App {
                 Some((_, draft)) => self.input.is_empty() && (self.reading.is_none() || draft.is_empty()),
                 None => self.reading.is_none() || self.input.is_empty(),
             }
+    }
+
+    /// Whether the conversation opened on an unread message still shows.
+    /// Back, ×, Esc, Show in stream or another panel ends it (#22912).
+    pub(in crate::tui) fn holding(&self) -> bool {
+        self.surface.held.is_some_and(|s| self.reply_index().is_some_and(|r| self.entries[r].serial == s))
     }
 
     /// The toast's Open, or the pane shown again: My messages opens on

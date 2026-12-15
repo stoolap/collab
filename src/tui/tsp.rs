@@ -93,6 +93,11 @@ pub(super) struct State {
     /// message from then on opens when Tern shows the pane again. None
     /// once the person's own input showed it.
     hidden_from: Option<u64>,
+    /// The serial of the conversation opened on an unread message. While it
+    /// stays open, Tern is told collab still waits, so the window Tern
+    /// brought to the middle stays (#22912). None once the person replies
+    /// or Tern hides the pane.
+    pub(super) held: Option<u64>,
     /// The person expanded My messages during this session.
     inbox_wide: bool,
     /// The last copy and its sequence number, for the toast.

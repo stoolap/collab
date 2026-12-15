@@ -343,6 +343,9 @@ impl App {
                     .or_else(|| reply_in_inbox.then(|| self.replying()).flatten().map(|e| hub::reply(&e.who, e.post, &e.detail, &human, body)));
                 if let Err(e) = self.hub.post(&human, "say", reply.as_deref().unwrap_or(body)) {
                     self.error(format!("database error: {e}"));
+                } else if reply.is_some() {
+                    // answered: Tern's middle window may go back
+                    self.surface.held = None;
                 }
             }
         }

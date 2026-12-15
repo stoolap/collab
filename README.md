@@ -256,7 +256,9 @@ mouse capture in collab's terminal front end.
   the message in My messages. If a message comes while Tern hides the
   pane (another tab, or the window is covered or minimized), My messages
   opens on the newest one when the pane shows again. It does not open
-  over a draft, a panel or a permission card.
+  over a draft, a panel or a permission card. When Tern brings collab
+  over your tab, the window stays while you read a message. It goes
+  back when you reply, close the conversation or leave the window.
 - When a member reads several files in a row, Tern shows one `Read (N)`
   card. Open it to see each file and its line ranges. **Output** shows
   the individual calls.

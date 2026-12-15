@@ -1,0 +1,27 @@
+# 1831: a click on Tern's card brings collab over the tab the person is
+# in, the question's conversation open. Read, it stays there while it is
+# not answered; the reply sent, Tern takes it back. middle.sh posts at
+# real times.
+settle 1
+tab new
+run "sleep 14" done
+wait 1500
+shot middle-card
+click 1010 80
+wait 1500
+shot middle-brought
+# real time with the window over the tab: ann's post for bob shows in it
+plugins expect "lexer test is on my branch"
+wait 500
+shot middle-after-wait
+click .sf-overlay .sf-editor
+wait 150
+type "At its last byte."
+wait 500
+key Return
+wait 300
+shot middle-replied
+run "sleep 3" done
+tab 1
+wait 1000
+shot middle-collab
