@@ -430,7 +430,13 @@ impl App {
                 }
             }
             Msg::StopAll => self.stop_named(&["all".to_owned()]),
-            Msg::Submit(_) => self.key(KeyEvent::from(KeyCode::Enter)),
+            // the terminal reads its queued clicks before it draws again: one
+            // from a frame that watched another view sends nothing
+            Msg::Submit(watched) => {
+                if watched.as_deref() == self.watched() {
+                    self.key(KeyEvent::from(KeyCode::Enter));
+                }
+            }
             Msg::ClearAddress(name) => focus_editor = self.clear_address(Some(&name)),
             Msg::ShowAll => self.filter = Filter::All,
             // a click takes the item, as Tab takes the picked one

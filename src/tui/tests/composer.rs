@@ -81,6 +81,24 @@ fn a_quoted_all_in_a_watched_cut_in_stops_only_the_watched_member() {
     assert!(app.agents[1].stopped && !app.agents[0].stopped);
 }
 
+/// The terminal reads its queued events before it draws again: a click on
+/// ⏎ Send from a frame that showed bob's stream, read after Ctrl+F moved
+/// the view, sends nothing and keeps the draft.
+#[test]
+fn a_terminal_send_click_from_another_view_keeps_the_draft() {
+    let mut app = App::offline(&["alice", "bob"]);
+    app.filter = Filter::Agent(1);
+    app.input.set("check this".into());
+    let click = tsp::Msg::Submit(app.watched().map(str::to_owned));
+    app.filter = Filter::Agent(0);
+    app.on_msg(click.clone());
+    assert_eq!(app.input.text(), "check this");
+    assert!(app.sent.is_empty());
+    app.filter = Filter::Agent(1);
+    app.on_msg(click);
+    assert_eq!(app.sent.last().map(String::as_str), Some("@bob check this"));
+}
+
 #[test]
 fn a_message_sent_while_watching_keeps_its_member_after_the_view_moves() {
     let mut app = App::offline(&["alice", "bob"]);
