@@ -225,8 +225,10 @@ fn free_of(disk: Option<u64>, quota: Option<u64>) -> Option<u64> {
 #[cfg(target_os = "linux")]
 pub fn quota_left(path: &Path) -> Option<u64> {
     use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
     let at = path.ancestors().find(|p| p.exists())?;
-    let dir = fs::File::open(at).ok()?;
+    // a FIFO there would hold an open without O_DIRECTORY until a writer came
+    let dir = fs::OpenOptions::new().read(true).custom_flags(libc::O_DIRECTORY | libc::O_NONBLOCK).open(at).ok()?;
     let mut q = std::mem::MaybeUninit::<libc::dqblk>::zeroed();
     let cmd = libc::QCMD(libc::Q_GETQUOTA, libc::USRQUOTA);
     // SAFETY: dir is an open descriptor and q a dqblk the kernel writes

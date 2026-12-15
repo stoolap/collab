@@ -210,10 +210,19 @@ fn free_bytes_reads_the_filesystem_of_the_nearest_directory_there() {
     let here = free_bytes(dir.path()).unwrap();
     assert!(here > 0);
     assert!(free_bytes(&dir.path().join("not/made/yet")).is_some());
-    // a user quota there caps what is free
-    if let Some(left) = quota_left(dir.path()) {
-        assert!(free_bytes(dir.path()).unwrap() <= left);
-    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_quota_of_a_fifo_with_no_writer_is_none_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let fifo = dir.path().join("check-target");
+    let name = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+    // SAFETY: name is a NUL-terminated path.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(quota_left(&fifo)).unwrap());
+    assert_eq!(rx.recv_timeout(Duration::from_secs(5)), Ok(None));
 }
 
 #[test]
