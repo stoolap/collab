@@ -74,7 +74,7 @@ impl App {
             tray = tray.prop("peek", self.peek.clone()).child(peek);
         }
         tray.on_action_with("tray.peek", move |a| Msg::Peek(value(a)))
-            .on_action_with("tray.open", move |a| Msg::Open(value(a)))
+            .on_action_with("tray.open", move |a| Msg::Watch(value(a)))
             .on_action_with("tray.stop", move |a| Msg::Stop(value(a)))
             .on_action_with("tray.kill", move |a| Msg::TrayAction(TrayAction::Kill, value(a)))
             .on_action_with("tray.dismiss", move |a| Msg::TrayAction(TrayAction::Dismiss, value(a)))

@@ -725,6 +725,8 @@ impl App {
             ed.placeholder(suggestion_placeholder(&g.text, suggestion_width))
         } else if self.searching.is_some() {
             ed.placeholder("Search what you sent (Esc: your draft back)")
+        } else if let Filter::Agent(i) = self.filter {
+            ed.placeholder(format!("Message @{} (@name for another member; / for commands)", self.agents[i].name))
         } else {
             ed.placeholder("Message the group (@name for one member; / for commands)")
         };
@@ -749,6 +751,32 @@ impl App {
         if !decor.is_empty() {
             ed = ed.decor(decor);
         }
+        // a watched member, as omp's viewing header: tern marks its card
+        // and lights the tray's MAIN bar, which runs the exit's click
+        if let Filter::Agent(i) = self.filter {
+            let name = &self.agents[i].name;
+            composer = composer.child(
+                ui::row()
+                    .key("focus")
+                    .role("omp.composer.focus")
+                    .prop("align", "center")
+                    .prop("gap", "xs")
+                    .prop("title", format!("Viewing @{name}: what you send goes to it"))
+                    .child(ui::icon("eye").key("icon"))
+                    .child(ui::text("Viewing").key("label").prop("wrap", "none"))
+                    .child(ui::text(name.clone()).key("agent").role("omp.composer.agent").prop("wrap", "none"))
+                    .child(
+                        ui::row()
+                            .key("exit")
+                            .role("omp.composer.exit")
+                            .prop("align", "center")
+                            .prop("gap", "xs")
+                            .prop("title", "Back to the group")
+                            .child(ui::text("Group").key("label").prop("wrap", "none"))
+                            .on_click(Msg::ShowAll),
+                    ),
+            );
+        }
         let address = self.draft_address();
         if let Some((name, member, _)) = address {
             composer = composer.child(Self::address_chip(name, member));
@@ -767,7 +795,8 @@ impl App {
         let only = match self.filter {
             Filter::All => None,
             Filter::Group => Some("group only".to_owned()),
-            Filter::Agent(i) => Some(format!("@{} only", self.agents[i].name)),
+            // the viewing header and the tray's MAIN bar say it
+            Filter::Agent(_) => None,
         };
         if let Some(only) = only {
             facts.push(

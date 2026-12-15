@@ -710,7 +710,10 @@ impl App {
         // An emoticon last, with no space after it, is an emoji too.
         self.input.emoji_word();
         let draft = self.input.take();
-        let text = self.prepare_input(&draft);
+        let mut text = self.prepare_input(&draft);
+        if let Some(watched) = self.addressed_draft(text.trim()) {
+            text = watched;
+        }
         self.pasted.clear();
         self.submit_text(text.trim(), reply_in_inbox);
         self.sel = None;
@@ -746,8 +749,37 @@ impl App {
         match self.filter {
             Filter::All => !e.hidden,
             Filter::Group => matches!(e.kind, Kind::Mine | Kind::Post { .. } | Kind::Notice),
-            Filter::Agent(i) => e.agent == Some(i) || e.who == self.agents[i].name,
+            Filter::Agent(i) => e.agent == Some(i) || e.who == self.agents[i].name || e.to.contains(&i),
         }
+    }
+
+    /// The members a message of the person's goes to: those it names, or
+    /// every one when it names none or @all.
+    pub(super) fn addressed(&self, body: &str) -> Vec<usize> {
+        let mut named = Vec::new();
+        for_each_mention(body, |n| named.push(n.to_owned()));
+        let all = named.is_empty() || named.iter().any(|n| n == "all");
+        self.agents.iter().enumerate().filter(|(_, a)| !a.removed && (all || named.contains(&a.name))).map(|(i, _)| i).collect()
+    }
+
+    /// The draft as it is sent: while one member's stream shows, a message
+    /// that names no one goes to that member, `!` cutting in on it. A
+    /// command, a shell line and a reply go as written.
+    pub(super) fn addressed_draft(&self, text: &str) -> Option<String> {
+        let Filter::Agent(i) = self.filter else { return None };
+        if text.trim().is_empty() || text.starts_with('/') || text.starts_with('$') || self.replying().is_some() {
+            return None;
+        }
+        let mut named = false;
+        for_each_mention(text, |_| named = true);
+        if named {
+            return None;
+        }
+        let name = &self.agents[i].name;
+        Some(match text.strip_prefix('!') {
+            Some(rest) => format!("!@{name} {}", rest.trim_start()),
+            None => format!("@{name} {text}"),
+        })
     }
 
     pub(super) fn select(&mut self, by: isize) {
@@ -871,7 +903,8 @@ impl App {
     /// Who the message being written goes to, as the rule above it says:
     /// none for a command.
     pub(super) fn recipients(&self) -> Option<String> {
-        let text = self.input.text();
+        let watched = self.addressed_draft(self.input.text());
+        let text = watched.as_deref().unwrap_or(self.input.text());
         if text.starts_with('/') {
             return None;
         }

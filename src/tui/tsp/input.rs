@@ -381,6 +381,13 @@ impl App {
                 }
             }
             Msg::Open(name) => self.open(&name),
+            Msg::Watch(name) => match crate::runtime::agents::find(&self.agents, &name) {
+                Some(i) if !name.contains('/') && !self.agents[i].removed => {
+                    self.filter = Filter::Agent(i);
+                    self.peek = None;
+                }
+                _ => self.open(&name),
+            },
             Msg::Stop(r) => self.stop(r),
             Msg::TrayAction(action, r) => self.tray_action(action, &r),
             Msg::SteerQueued(names) => self.interrupt(&names),

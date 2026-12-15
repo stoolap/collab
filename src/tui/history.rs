@@ -135,6 +135,7 @@ impl App {
             bg: None,
             call: String::new(),
             under: String::new(),
+            to: Vec::new(),
         })
     }
 
@@ -460,7 +461,11 @@ impl App {
                 bg: None,
                 call: String::new(),
                 under: String::new(),
+                to: Vec::new(),
             });
+            if self.entries[ix].kind == Kind::Mine {
+                self.entries[ix].to = self.addressed(&self.entries[ix].text);
+            }
             if k.unread {
                 self.unread.push(ix);
             }
@@ -493,6 +498,9 @@ impl App {
             _ => p.body.clone(),
         };
         let ix = self.entry(&p.author, None, kind, text, p.body);
+        if kind == Kind::Mine {
+            self.entries[ix].to = self.addressed(&self.entries[ix].detail);
+        }
         let e = &mut self.entries[ix];
         e.post = p.id;
         if let Some(at) = p.at {

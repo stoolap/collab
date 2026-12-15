@@ -8470,8 +8470,9 @@ fn a_narrowed_stream_says_so_in_the_status_bar() {
         })
     };
     assert_eq!(seg(&app), None);
+    // one member's stream: the viewing header and tern's MAIN say it
     app.filter = Filter::Agent(0);
-    assert_eq!(seg(&app), Some(serde_json::json!("@alice only · click for all")));
+    assert_eq!(seg(&app), None);
     app.filter = Filter::Group;
     assert_eq!(seg(&app), Some(serde_json::json!("group only · click for all")));
 }
@@ -10247,4 +10248,90 @@ fn a_stale_tern_approval_action_is_not_rebound_to_the_new_card() {
     let Some(Input::Msg(msg, _)) = s.next(Some(Duration::from_millis(20))).unwrap() else { panic!("new action should route to the new card") };
     app.on_msg(msg);
     assert_eq!(second.try_recv(), Ok(Approval::Once));
+}
+
+#[test]
+fn opening_a_member_card_watches_it_and_main_brings_the_group_back() {
+    let mut app = App::offline(&["alice", "bob"]);
+    app.tern = true;
+    app.info("collab is up".into());
+    let dock = |app: &App| app.view().regions()[1].unwrap().to_json().to_string();
+    let group = dock(&app);
+    assert!(!group.contains("omp.composer.focus") && group.contains("Message the group"), "{group}");
+    // a double click or ⏎ on bob's card: his stream, the header tern
+    // marks his card by and lights MAIN for
+    app.peek = Some("bob".into());
+    app.on_msg(Msg::Watch("bob".into()));
+    assert!(app.filter == Filter::Agent(1));
+    assert!(app.peek.is_none());
+    let watched = dock(&app);
+    assert!(watched.contains("omp.composer.focus") && watched.contains("omp.composer.exit"), "{watched}");
+    assert!(watched.contains(r#""text":"bob","key":"agent","role":"omp.composer.agent""#), "{watched}");
+    assert!(watched.contains("Message @bob") && !watched.contains("@bob only"), "{watched}");
+    // MAIN runs the exit's click: the whole stream, the group's composer
+    app.on_msg(Msg::ShowAll);
+    assert!(app.filter == Filter::All);
+    assert_eq!(dock(&app), group);
+    // the closer look's Open still opens the member's window
+    app.on_msg(Msg::Open("bob".into()));
+    assert!(matches!(app.panel, Some((Panel::Member(1), 0))));
+    app.panel = None;
+    // a background card's ref opens as before, never a watch
+    app.on_msg(Msg::Watch("bob/shell1".into()));
+    assert!(app.filter == Filter::All);
+    // a late click on a member gone since changes nothing
+    app.agents[0].removed = true;
+    app.on_msg(Msg::Watch("alice".into()));
+    assert!(app.filter == Filter::All);
+    app.on_msg(Msg::Watch("nobody".into()));
+    assert!(app.filter == Filter::All);
+}
+
+#[test]
+fn a_removed_watched_member_takes_the_header_and_its_address_with_it() {
+    let mut app = App::offline(&["alice", "bob"]);
+    app.tern = true;
+    app.on_msg(Msg::Watch("bob".into()));
+    app.input.set("run the tests".into());
+    assert_eq!(app.recipients().as_deref(), Some("→ @bob"));
+    app.submit("/kill @bob");
+    assert!(app.filter == Filter::All);
+    assert_eq!(app.recipients().as_deref(), Some("→ everyone"));
+    assert!(!app.view().regions()[1].unwrap().to_json().to_string().contains("omp.composer.focus"));
+}
+
+#[test]
+fn watching_one_member_keeps_another_members_ask_and_a_mention_of_the_person() {
+    let mut app = App::offline(&["alice", "bob"]);
+    app.tern = true;
+    app.on_msg(Msg::Watch("bob".into()));
+    app.agent_event(
+        0,
+        AgentEvent::Ask {
+            request_id: "r".into(),
+            tool: "Bash".into(),
+            input: serde_json::json!({"command": "ls"}),
+            suggestions: Value::Null,
+            why: String::new(),
+        },
+    );
+    let asks: Vec<_> = app.view().regions()[1]
+        .unwrap()
+        .child_nodes()
+        .iter()
+        .filter(|n| n.props().get("key").and_then(|k| k.as_str()).is_some_and(|k| k.starts_with("ask")))
+        .map(|_| ())
+        .collect();
+    assert_eq!(asks.len(), 1, "alice's ask shows while bob is watched");
+    let human = app.opts.human.clone();
+    app.posted(crate::runtime::hub::Posted {
+        id: 9,
+        author: "alice".into(),
+        kind: "say".into(),
+        body: format!("@{human} which branch?"),
+        mentions: vec![human],
+        about: Default::default(),
+    });
+    let post = app.entries.iter().rposition(|e| e.post == 9).unwrap();
+    assert!(app.unread.contains(&post), "alice's mention waits in My messages");
 }

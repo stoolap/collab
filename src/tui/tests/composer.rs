@@ -1,5 +1,71 @@
 use super::*;
 
+/// The person's last message in the group, as stored.
+fn last_body(app: &App) -> String {
+    let mut last = Vec::new();
+    app.hub.read(|s| s.messages_before(i64::MAX, 1, &mut last)).unwrap();
+    last.pop().map(|m| m.body).unwrap_or_default()
+}
+
+#[test]
+fn a_watched_member_gets_what_names_no_one_and_the_rest_goes_as_written() {
+    let mut app = App::offline(&["alice", "bob"]);
+    app.filter = Filter::Agent(1);
+    // the line under the composer and what is sent come from one rule
+    for (draft, sent, to) in [
+        ("run the tests", "@bob run the tests", Some("→ @bob")),
+        ("!stop now", "!@bob stop now", Some("interrupts @bob")),
+        ("@alice look", "@alice look", Some("→ @alice")),
+        ("@all look", "@all look", Some("→ everyone")),
+    ] {
+        app.input.set(draft.into());
+        assert_eq!(app.recipients().as_deref(), to, "{draft}");
+        app.submit_input(true);
+        assert_eq!(app.sent.last().map(String::as_str), Some(sent), "{draft}");
+    }
+    assert_eq!(last_body(&app), "@all look");
+    // a command and a shell line go as written, an empty draft nowhere
+    assert_eq!(app.addressed_draft("/help"), None);
+    assert_eq!(app.addressed_draft("$ ls"), None);
+    assert_eq!(app.addressed_draft("  "), None);
+    // the whole stream: a message goes as written
+    app.filter = Filter::All;
+    assert_eq!(app.addressed_draft("run the tests"), None);
+}
+
+#[test]
+fn a_message_sent_while_watching_keeps_its_member_after_the_view_moves() {
+    let mut app = App::offline(&["alice", "bob"]);
+    app.agents[1].status = Status::Working;
+    app.filter = Filter::Agent(1);
+    app.input.set("run the tests".into());
+    app.submit_input(true);
+    let body = last_body(&app);
+    // the person moves to alice before the post reaches bob's queue
+    app.filter = Filter::Agent(0);
+    let human = app.opts.human.clone();
+    app.posted(Posted { id: 1, author: human, kind: "say".into(), body, mentions: vec!["bob".into()], about: Default::default() });
+    assert!(app.agents[0].queue.is_empty());
+    assert_eq!(app.agents[1].queue.len(), 1);
+    // the person's message stays in the stream of the member it went to
+    let mine = app.entries.iter().rposition(|e| e.kind == Kind::Mine).unwrap();
+    assert!(!app.visible(&app.entries[mine]));
+    app.filter = Filter::Agent(1);
+    assert!(app.visible(&app.entries[mine]));
+}
+
+#[test]
+fn a_reply_in_my_messages_keeps_its_own_recipient_while_watching() {
+    let mut app = App::offline(&["alice", "bob"]);
+    let ix = app.entry("bob", None, Kind::Post { to_me: true }, "[say] which branch?".into(), "which branch?".into());
+    app.entries[ix].post = 7;
+    app.panel = Some((Panel::Inbox, 0));
+    app.reading = Some(ix);
+    app.filter = Filter::Agent(0);
+    assert!(app.replying().is_some());
+    assert_eq!(app.addressed_draft("main"), None);
+}
+
 #[test]
 fn uses_lists_the_commands_used_most_first_then_those_never_used() {
     let mut app = app();

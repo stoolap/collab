@@ -164,6 +164,9 @@ impl App {
         };
         let ix = self.entry(&p.author, None, kind, text, p.body.clone());
         self.entries[ix].post = p.id;
+        if kind == Kind::Mine {
+            self.entries[ix].to = self.addressed(&p.body);
+        }
         if p.author == SYSTEM {
             self.entries[ix].topic.clone_from(&p.kind);
             self.entries[ix].about = p.about.clone();

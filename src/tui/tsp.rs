@@ -270,6 +270,9 @@ pub(super) enum Msg {
     Answer(u64, bool, bool),
     /// A member's card in the tray: its stream, or everything again.
     Open(String),
+    /// A tray card's open (double click, ⏎): a member's narrows the stream
+    /// to it; a background card's opens as `Open`.
+    Watch(String),
     /// Stop turn in a member card's menu, or Stop on a background shell's
     /// (its ref, name/id).
     Stop(String),

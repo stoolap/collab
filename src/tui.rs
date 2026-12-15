@@ -357,6 +357,9 @@ struct Entry {
     /// A subagent's step: the id of the Agent call that runs it. Its sheet
     /// shows it, never the stream.
     under: String,
+    /// The members a message of the person's went to, read once from its
+    /// mentions: one member's stream shows it.
+    to: Vec<usize>,
 }
 
 const TURN_ENDED: &str = "· turn ended";
