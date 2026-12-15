@@ -366,9 +366,11 @@ mod tests {
         // grid, a 700 px window 86 columns and a 616 px grid
         assert_eq!([tern_weeks(47), tern_weeks(86)], [21, 43]);
         assert!(drawn(21) <= 306 && drawn(43) <= 616);
-        // the grid is at least 77 px narrower than the columns: never wider
+        // the grid is at least 77 px narrower than the columns: never wider;
+        // a wider pane never shows fewer weeks
         for cols in 12..=200 {
             assert!(drawn(tern_weeks(cols)) <= (cols * 8 - 77).min(FULL_GRID), "{cols}");
+            assert!(tern_weeks(cols) >= tern_weeks(cols - 1), "{cols}");
         }
         assert_eq!(tern_weeks(5), 1);
         let today = date(16);
