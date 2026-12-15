@@ -14,8 +14,8 @@
 
 //! The recap, as omp's idle recap: when a member's turn ends with news for
 //! the person and the group then stays settled for a while, one line at the
-//! stream's end says what was merged, what runs and what waits for the
-//! person. `/recap` writes one at once. The line is the person's alone: no
+//! stream's end helps the person resume the work. `/recap` writes one at
+//! once. The line is the person's alone: no
 //! member reads it and the group's messages do not keep it.
 
 use std::time::{Duration, Instant};
@@ -86,16 +86,19 @@ impl State {
 /// What a recap says.
 #[derive(Default, Debug, PartialEq)]
 pub(super) struct Facts {
+    /// Open parent tasks of current work.
+    goals: Vec<(i64, String)>,
     /// Tasks merged since, each with its title.
     pub(super) merged: Vec<(i64, String)>,
     /// Claimed tasks: id, owner, title.
     pub(super) running: Vec<(i64, String, String)>,
-    /// What waits for the person: "plan #12", "poll 3", "2 questions",
-    /// "74 commits to push".
+    /// What waits for the person: "plan #12", "poll 3", "2 questions".
     pub(super) waiting: Vec<String>,
     /// The first line of each question to the person they wrote nothing
     /// after.
     pub(super) questions: Vec<String>,
+    /// Information from the last merge, not a request to push.
+    unpushed: Option<u64>,
 }
 
 impl App {
@@ -106,9 +109,9 @@ impl App {
 
     /// The newest group message the person has seen for sure: their own
     /// last message, or the last recap's.
-    fn recap_since(&self) -> (i64, bool) {
+    fn recap_since(&self) -> i64 {
         let mine = self.entries.iter().rev().find(|e| e.kind == Kind::Mine && e.post > 0).map_or(0, |e| e.post);
-        if self.recap.seen > mine { (self.recap.seen, true) } else { (mine, false) }
+        self.recap.seen.max(mine)
     }
 
     /// What was merged after group message `since`, what runs and what
@@ -136,10 +139,18 @@ impl App {
         f.merged.reverse();
         let mut board = String::new();
         let _ = self.hub.board(&mut board);
-        for (id, state, title) in refs::board_tasks(&board) {
+        let mut parents = HashSet::new();
+        for (id, state, parent, title) in refs::board_task_rows(&board) {
             if let Some(owner) = state.strip_prefix('@').and_then(|s| s.split([',', ' ']).next()) {
-                f.running.push((id, owner.to_owned(), cut(&secrets::mask(&title), TITLE)));
+                f.running.push((id, owner.to_owned(), record_text(title, QUESTION)));
+                parents.extend(parent.and_then(|p| p.parse::<i64>().ok()));
             }
+        }
+        if !parents.is_empty() {
+            f.goals = refs::board_task_rows(&board)
+                .filter(|(id, state, _, _)| parents.contains(id) && !state.starts_with("scheduled"))
+                .map(|(id, _, _, title)| (id, record_text(title, QUESTION)))
+                .collect();
         }
         let mut plans: Vec<i64> = self.review.formal_plans.iter().filter(|(_, waits)| **waits).map(|(id, _)| *id).collect();
         plans.sort_unstable();
@@ -167,11 +178,7 @@ impl App {
             1 => f.waiting.push("1 question".into()),
             n => f.waiting.push(format!("{n} questions")),
         }
-        match ahead.flatten() {
-            Some(1) => f.waiting.push("1 commit to push".into()),
-            Some(n) if n > 1 => f.waiting.push(format!("{n} commits to push")),
-            _ => {}
-        }
+        f.unpushed = ahead.flatten().filter(|&n| n > 0);
         f
     }
 
@@ -181,15 +188,11 @@ impl App {
     /// the model's.
     pub(super) fn recap(&mut self) {
         let newest = self.newest_post();
-        let (since, recapped) = self.recap_since();
+        let since = self.recap_since();
         let f = self.recap_facts(since);
         self.recap.disarm();
-        if newest <= since {
-            let head = if recapped { "No change since the last recap" } else { "No change since your last message" };
-            return self.write_recap(recap_line(&Facts { merged: Vec::new(), running: Vec::new(), ..f }, Some(head)), newest);
-        }
-        let line = recap_line(&f, None);
-        if self.group_busy() {
+        let line = recap_line(&f);
+        if newest <= since || self.group_busy() {
             return self.write_recap(line, newest);
         }
         let records = self.recap_records(&f, since);
@@ -274,25 +277,21 @@ impl App {
     /// `<records>`, at most `RECORDS` characters inside.
     fn recap_records(&self, f: &Facts, since: i64) -> String {
         use std::fmt::Write as _;
-        let list = |items: Vec<String>| if items.is_empty() { "none".to_owned() } else { items.join("; ") };
         let mut r = String::new();
-        let _ = writeln!(r, "Merged: {}", list(f.merged.iter().map(|(id, t)| format!("#{id} {t}")).collect()));
-        let _ = writeln!(r, "Running: {}", list(f.running.iter().map(|(id, who, t)| format!("#{id} @{who} {t}")).collect()));
-        let _ = writeln!(r, "Waiting for the person: {}", list(f.waiting.clone()));
-        for q in &f.questions {
-            let _ = writeln!(r, "Question to the person: {q}");
+        let mine = self.entries.iter().rev().filter(|e| e.kind == Kind::Mine && e.post > 0 && !bare_plan_approval(&e.text));
+        record_section(&mut r, "Person's recent messages", 600, true, mine.map(|e| record_text(&e.text, 220)));
+        record_section(&mut r, "Open work goals", 240, false, f.goals.iter().map(|(id, t)| format!("#{id} {t}")));
+        record_section(&mut r, "Current tasks", 240, false, f.running.iter().map(|(id, who, t)| format!("#{id} @{who} {t}")));
+        record_section(&mut r, "Progress", 240, true, f.merged.iter().rev().map(|(id, t)| format!("Merged #{id} {}", record_text(t, TITLE))));
+        let waiting = f.waiting.iter().cloned().chain(f.questions.iter().map(|q| format!("Question: {}", record_text(q, QUESTION))));
+        record_section(&mut r, "Waiting for the person", 440, false, waiting);
+        if let Some(n) = f.unpushed {
+            let _ = writeln!(r, "Info: {n} unpushed commits");
         }
-        if let Some(mine) = self.entries.iter().rev().find(|e| e.kind == Kind::Mine) {
-            let _ = writeln!(r, "Person's last message: {}", cut(mine.text.lines().next().unwrap_or_default(), 200));
-        }
-        let _ = writeln!(r, "Recent posts:");
-        let posts: Vec<&Entry> = self.entries.iter().rev().filter(|e| matches!(e.kind, Kind::Post { .. }) && e.post > since).take(10).collect();
-        for e in posts.into_iter().rev() {
-            let _ = writeln!(r, "- @{}: {}", e.who, cut(e.text.lines().next().unwrap_or_default(), 120));
-        }
-        // the data cannot close its own tag
-        let body = secrets::mask(&r).replace("<records>", "(records)").replace("</records>", "(/records)");
-        format!("<records>\n{}\n</records>", cut(body.trim_end(), RECORDS))
+        let left = RECORDS.saturating_sub(r.chars().count());
+        let posts = self.entries.iter().rev().filter(|e| matches!(e.kind, Kind::Post { .. }) && e.post > since).take(10);
+        record_section(&mut r, "Recent posts", left, true, posts.map(|e| format!("@{}: {}", e.who, record_text(&e.text, 220))));
+        if r.is_empty() { "<records>\n</records>".into() } else { format!("<records>\n{r}</records>") }
     }
 
     /// A member's turn ended: news arms the recap. The advisor's closing
@@ -302,7 +301,7 @@ impl App {
         if report {
             self.recap.seen = newest;
             self.recap.disarm();
-        } else if newest > self.recap_since().0.max(self.recap.replayed) {
+        } else if newest > self.recap_since().max(self.recap.replayed) {
             self.recap.armed = true;
         }
     }
@@ -350,21 +349,73 @@ fn commits_ahead(text: &str) -> Option<u64> {
     rest.starts_with("commit").then(|| n.parse().ok()).flatten()
 }
 
+/// Do not infer the person's language from the text of an Approve button.
+/// Keep verdicts with notes because the notes are the person's words.
+fn bare_plan_approval(text: &str) -> bool {
+    let mut words = text.lines().next().unwrap_or_default().split_whitespace();
+    matches!((words.next(), words.next(), words.next(), words.next()),
+        (Some(who), Some(reply), Some("approved" | "approved."), None)
+            if who.starts_with('@') && reply.strip_prefix("re://").is_some_and(|id| id.parse::<i64>().is_ok()))
+}
+
+/// Mask before cutting. No record can add a heading or close the data tag.
+fn record_text(text: &str, limit: usize) -> String {
+    let safe = secrets::mask(text).replace("<records>", "(records)").replace("</records>", "(/records)");
+    let mut line = safe.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = line.char_indices().skip(limit - 1);
+    if let Some((end, _)) = chars.next()
+        && chars.next().is_some()
+    {
+        line.truncate(end);
+        line.push('…');
+    }
+    line
+}
+
+/// Admit whole lines within this section's character budget. When the
+/// input is newest first, put the retained lines back in time order.
+fn record_section(out: &mut String, title: &str, budget: usize, reverse: bool, lines: impl Iterator<Item = String>) {
+    use std::fmt::Write as _;
+    let mut left = budget.saturating_sub(title.len() + 2);
+    let mut kept = Vec::new();
+    for line in lines.filter(|line| !line.is_empty()) {
+        let cost = 3 + line.chars().count();
+        if cost > left {
+            break;
+        }
+        left -= cost;
+        kept.push(line);
+    }
+    if kept.is_empty() {
+        return;
+    }
+    if reverse {
+        kept.reverse();
+    }
+    let _ = writeln!(out, "{title}:");
+    for line in kept {
+        let _ = writeln!(out, "- {line}");
+    }
+}
+
 /// The recap's text, at most `LIMIT` characters: what does not fit is
-/// counted as "+N". `head` leads it in place of what was merged and runs.
-pub(super) fn recap_line(f: &Facts, head: Option<&str>) -> String {
+/// counted as "+N". Include only current work, progress and real waits.
+pub(super) fn recap_line(f: &Facts) -> String {
     let titled = |id: i64, title: &str| if title.is_empty() { format!("#{id}") } else { format!("#{id} {title}") };
     let mut parts: Vec<(String, Vec<String>)> = Vec::new();
+    if !f.running.is_empty() {
+        parts.push(("in progress: ".into(), f.running.iter().map(|(id, who, t)| format!("{} @{who}", titled(*id, &cut(t, TITLE)))).collect()));
+    }
     if !f.merged.is_empty() {
         parts.push(("Merged ".into(), f.merged.iter().map(|(id, t)| titled(*id, t)).collect()));
     }
-    if !f.running.is_empty() {
-        parts.push(("running ".into(), f.running.iter().map(|(id, who, t)| format!("{} @{who}", titled(*id, t))).collect()));
-    }
-    let waiting = if f.waiting.is_empty() { ("nothing waits for you".into(), Vec::new()) } else { ("waiting for you: ".into(), f.waiting.clone()) };
-    let render = |parts: &[(String, Vec<String>)], waiting: &(String, Vec<String>), more: usize| {
-        let mut text = head.map(str::to_owned).into_iter().chain(parts.iter().map(|(h, items)| format!("{h}{}", items.join(", ")))).collect::<Vec<_>>();
-        text.push(format!("{}{}", waiting.0, waiting.1.join(", ")));
+    let render = |parts: &[(String, Vec<String>)], waiting: &[String], more: usize| {
+        let mut text = parts.iter().map(|(h, items)| format!("{h}{}", items.join(", "))).collect::<Vec<_>>();
+        if !waiting.is_empty() {
+            text.push(format!("waiting for you: {}", waiting.join(", ")));
+        } else if text.is_empty() {
+            text.push("nothing waits for you".into());
+        }
         let mut s = text.join(" · ");
         // the first part is a sentence's start
         if let Some(c) = s.chars().next() {
@@ -375,7 +426,7 @@ pub(super) fn recap_line(f: &Facts, head: Option<&str>) -> String {
         }
         s
     };
-    let mut waiting = waiting;
+    let mut waiting = f.waiting.clone();
     let mut more = 0;
     loop {
         let s = render(&parts, &waiting, more);
@@ -389,8 +440,8 @@ pub(super) fn recap_line(f: &Facts, head: Option<&str>) -> String {
             Some(items) => {
                 items.pop();
             }
-            None if !waiting.1.is_empty() => {
-                waiting.1.pop();
+            None if !waiting.is_empty() => {
+                waiting.pop();
             }
             None => return cut(&s, LIMIT),
         }

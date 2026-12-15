@@ -316,15 +316,16 @@ pub(super) fn items(
 /// The board's tasks as (id, state, title), from its text: "task 12
 /// (@ann, in review by @bob) [part of 3] Title".
 pub(super) fn board_tasks(board: &str) -> Vec<(i64, String, String)> {
-    board
-        .lines()
-        .filter_map(|l| {
-            let (id, rest) = l.strip_prefix("task ")?.split_once(' ')?;
-            let (state, rest) = rest.strip_prefix('(')?.split_once(") ")?;
-            let rest = rest.strip_prefix("[part of ").and_then(|r| r.split_once("] ")).map_or(rest, |(_, t)| t);
-            Some((id.parse().ok()?, state.to_owned(), rest.to_owned()))
-        })
-        .collect()
+    board_task_rows(board).map(|(id, state, _, title)| (id, state.to_owned(), title.to_owned())).collect()
+}
+
+pub(super) fn board_task_rows(board: &str) -> impl Iterator<Item = (i64, &str, Option<&str>, &str)> {
+    board.lines().filter_map(|l| {
+        let (id, rest) = l.strip_prefix("task ")?.split_once(' ')?;
+        let (state, rest) = rest.strip_prefix('(')?.split_once(") ")?;
+        let (parent, title) = rest.strip_prefix("[part of ").and_then(|r| r.split_once("] ")).map_or((None, rest), |(p, t)| (Some(p), t));
+        Some((id.parse().ok()?, state, parent, title))
+    })
 }
 
 #[cfg(test)]

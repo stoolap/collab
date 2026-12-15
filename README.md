@@ -222,7 +222,7 @@ compact between turns to limit context growth.
 | `/spend`, `/tape` | open Spend; open the Work Tape of calls and task stages |
 | `/export 12`, `/export` | write task 12's thread or all messages to Markdown |
 | `/copy`, `/uses` | copy from a message or show command use |
-| `/recap` | write one line on what was merged, what runs and what waits for you |
+| `/recap` | write one line on the current work, its progress and the next step |
 | `/help` | open this command and key reference |
 | `/quit` | stop all members and leave, without asking |
 
@@ -267,8 +267,8 @@ mouse capture in collab's terminal front end.
 
 When a member's turn ends with news for you and the group then stays
 idle for 240 seconds, collab writes one recap line at the end of the
-stream (`※ recap: …`). It says what was merged, what runs and what
-waits for you, and comes once until there is news again. The advisor's
+stream (`※ recap: …`). It reminds you of the goal and where the work
+stands, and gives one next step if known. It comes once until there is news again. The advisor's
 model writes it (else the first member whose model can) from a short,
 masked list of the group's records, in one request of a few hundred
 tokens with no tools and no member's conversation; the request counts
