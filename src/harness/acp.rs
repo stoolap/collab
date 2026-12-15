@@ -499,26 +499,31 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
                 Input::Setting(setting) => settings.push_back(setting),
             }
             if self.session.is_some() && self.requests.is_empty() {
-                if let Some(setting) = settings.pop_front() {
+                // A reset with no initial value sends no request. Drain it before
+                // waiting for input that the agent has no reason to send.
+                while let Some(setting) = settings.pop_front() {
                     self.setting(setting)?;
-                } else if let Some(prompt) = self.prompt.take() {
-                    let (kind, text, wake) = match prompt {
-                        Prompt::Text(mut text, wake) => {
-                            if !self.denials.is_empty() {
-                                let reasons = std::mem::take(&mut self.denials).join("\n");
-                                text = format!("[collab] Permission denied in the last turn:\n{reasons}\n\n{text}");
-                            }
-                            (Request::Prompt, text, wake)
-                        }
-                        Prompt::Compact if self.can_compact => (Request::Compact, "/compact".into(), Carried::default()),
-                        Prompt::Compact => {
-                            (self.emit)(AgentEvent::CompactUnavailable);
-                            continue;
-                        }
-                    };
-                    self.turn = true;
-                    self.prompt(kind, text, wake)?;
+                    if !self.requests.is_empty() {
+                        break;
+                    }
                 }
+                let Some(prompt) = self.prompt.take_if(|_| self.requests.is_empty()) else { continue };
+                let (kind, text, wake) = match prompt {
+                    Prompt::Text(mut text, wake) => {
+                        if !self.denials.is_empty() {
+                            let reasons = std::mem::take(&mut self.denials).join("\n");
+                            text = format!("[collab] Permission denied in the last turn:\n{reasons}\n\n{text}");
+                        }
+                        (Request::Prompt, text, wake)
+                    }
+                    Prompt::Compact if self.can_compact => (Request::Compact, "/compact".into(), Carried::default()),
+                    Prompt::Compact => {
+                        (self.emit)(AgentEvent::CompactUnavailable);
+                        continue;
+                    }
+                };
+                self.turn = true;
+                self.prompt(kind, text, wake)?;
             }
         }
     }

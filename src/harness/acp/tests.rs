@@ -522,6 +522,47 @@ fn acp_stops_setup_without_writing_a_prompt_after_a_late_reply() {
 }
 
 #[test]
+fn acp_queued_settings_release_prompt_after_no_ops() {
+    for case in ["no-ops", "real-setting", "stop"] {
+        let samples = frames();
+        let opts = Options {
+            session: json!({"cwd": "/fake/work", "mcpServers": []}),
+            model_config: None,
+            effort_config: None,
+            permission: Box::new(|_| Permission::Deny),
+            usage: None,
+            shown: None,
+        };
+        let (incoming, input) = mpsc::channel();
+        let (output, wire) = mpsc::channel();
+        let mut expected = vec!["initialize", "session/new"];
+        incoming.send(Input::Frame(samples[0].clone())).unwrap();
+        for id in ["unknown-model", "unknown-effort"] {
+            incoming.send(Input::Setting(Setting::Config(id.into(), None))).unwrap();
+        }
+        if case != "no-ops" {
+            incoming.send(Input::Setting(Setting::Mode("manual".into()))).unwrap();
+            expected.push("session/set_mode");
+        }
+        incoming.send(Input::Prompt(Prompt::Text("queued".into(), Carried::default()))).unwrap();
+        incoming.send(Input::Frame(samples[1].clone())).unwrap();
+        if case == "stop" {
+            incoming.send(Input::Stop).unwrap();
+        }
+        if case != "no-ops" {
+            incoming.send(Input::Frame(json!({"jsonrpc": "2.0", "id": 3, "result": {}}))).unwrap();
+        }
+        if case != "stop" {
+            expected.push("session/prompt");
+        }
+        drop(incoming);
+        Protocol::new(opts, output, &mut |_| true).run(input, None).unwrap();
+        let messages: Vec<_> = wire.into_iter().collect();
+        assert_eq!(messages.iter().map(|msg| msg.value["method"].as_str().unwrap()).collect::<Vec<_>>(), expected, "{case}");
+    }
+}
+
+#[test]
 fn acp_probe_timeout_does_not_send_a_waiting_turn() {
     let (_incoming, input) = mpsc::channel();
     let (output, wire) = mpsc::channel();
