@@ -16,6 +16,9 @@
 
 use super::*;
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Default)]
 pub(super) struct State {
     pub(super) key_error: Option<io::Error>,
