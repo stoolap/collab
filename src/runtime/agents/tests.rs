@@ -232,7 +232,7 @@ fn a_new_session_is_told_where_to_build_main_once_build_dir_is_set() {
     assert!(!a.place(&paths, "robin").contains(MAIN_BUILD));
     let base = tempfile::tempdir().unwrap();
     std::fs::write(paths.data.join(crate::platform::scratch::BUILD_FILE), base.path().to_str().unwrap()).unwrap();
-    let target = crate::platform::scratch::build_root(&paths.data).unwrap().unwrap().join("ann/main-target");
+    let target = crate::platform::scratch::build_root(&paths.data).unwrap().unwrap().join("ann").join("main-target");
     let place = a.place(&paths, "robin");
     assert!(place.contains(&format!("never change it. {} Each merge", crate::rules::main_build_text(&target))), "{place}");
     // one that continues a session begun without it keeps its prompt
