@@ -3,8 +3,8 @@
 set -euo pipefail
 runner=$(realpath "$(dirname "$0")/bench-compare.sh")
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-export TMPDIR="$tmp" PATH="$tmp/bin:$PATH"
+trap 'if [[ -s $tmp/child.pid ]]; then kill "$(cat "$tmp/child.pid")" 2>/dev/null || true; fi; rm -rf "$tmp"' EXIT
+export TMPDIR="$tmp" PATH="$tmp/bin:$PATH" RUSTC_WRAPPER= RUSTC_WORKSPACE_WRAPPER=
 mkdir "$tmp/bin" "$tmp/repo"
 cat > "$tmp/bin/perf" <<'EOF'
 #!/bin/sh
@@ -115,6 +115,28 @@ test ! -e "$tmp/elsewhere"
     flock -n 9
     CARGO_TARGET_DIR="$member" expect_fail 'another comparison is using' probe
 ) 9<>"$root/.bench/lock"
+
+# A process started by Cargo can outlive the runner, but not hold its lock.
+REAL_CARGO=$(command -v cargo)
+export REAL_CARGO LOCK="$root/.bench/lock" CHILD_PID="$tmp/child.pid"
+cat > "$tmp/bin/cargo" <<'EOF'
+#!/usr/bin/env bash
+if flock -n "$LOCK" true; then
+    echo 'runner did not hold the lock during Cargo' >&2
+    exit 1
+fi
+if [[ ! -e $CHILD_PID ]]; then
+    sleep 30 </dev/null >/dev/null 2>&1 &
+    echo "$!" > "$CHILD_PID"
+fi
+exec "$REAL_CARGO" "$@"
+EOF
+chmod +x "$tmp/bin/cargo"
+CARGO_TARGET_DIR="$member" run probe > "$tmp/managed"
+kill -0 "$(cat "$CHILD_PID")"
+CARGO_TARGET_DIR="$member" run probe > "$tmp/managed"
+cmp "$tmp/table" "$tmp/managed"
+rm "$tmp/bin/cargo"
 
 # A link or a target path that only resembles a managed one must not redirect the build.
 mv "$root/.bench" "$tmp/original"

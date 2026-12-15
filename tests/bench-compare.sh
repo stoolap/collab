@@ -121,8 +121,9 @@ measure() {
     printf '%s: probes %.3f s\n' "$name" "$(awk -v ns="$duration" 'BEGIN { print ns / 1e9 }')" >&2
 }
 
-measure "$base" before
-measure "$head" after
+# Keep the lock in this shell, not in processes started by Cargo or a probe.
+measure "$base" before 9>&-
+measure "$head" after 9>&-
 printf 'Test: %s | CPU: %s | Loops: %s × 3\nBefore: %s\nAfter:  %s\n' "$test_name" "$cpu" "$loops" "$base" "$head"
 awk '
     function order(samples, i, j, t) {
