@@ -210,6 +210,10 @@ fn free_bytes_reads_the_filesystem_of_the_nearest_directory_there() {
     let here = free_bytes(dir.path()).unwrap();
     assert!(here > 0);
     assert!(free_bytes(&dir.path().join("not/made/yet")).is_some());
+    // a user quota there caps what is free
+    if let Some(left) = quota_left(dir.path()) {
+        assert!(free_bytes(dir.path()).unwrap() <= left);
+    }
 }
 
 #[test]

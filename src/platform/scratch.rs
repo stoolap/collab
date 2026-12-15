@@ -202,10 +202,48 @@ pub fn member_builds(root: &Path) -> Vec<(String, PathBuf)> {
 }
 
 /// The bytes free to this user on the filesystem that holds `path`, or
-/// the nearest directory above it that is there; None where it cannot
-/// be read.
-#[cfg(unix)]
+/// the nearest directory above it that is there: the disk's free bytes,
+/// or what is left of the user's quota there when that is less. None
+/// where neither can be read.
 pub fn free_bytes(path: &Path) -> Option<u64> {
+    match (disk_free(path), quota_left(path)) {
+        (Some(disk), Some(quota)) => Some(disk.min(quota)),
+        (disk, quota) => disk.or(quota),
+    }
+}
+
+/// What is left of this user's block quota on the filesystem that holds
+/// `path`; None with no limit, or where it cannot be read. A tmpfs
+/// mounted with usrquota (systemd gives a user about 80% of /tmp) has
+/// no device, so it is asked through a descriptor (quotactl_fd, Linux 5.14).
+#[cfg(target_os = "linux")]
+pub fn quota_left(path: &Path) -> Option<u64> {
+    use std::os::fd::AsRawFd;
+    let at = path.ancestors().find(|p| p.exists())?;
+    let dir = fs::File::open(at).ok()?;
+    let mut q = std::mem::MaybeUninit::<libc::dqblk>::zeroed();
+    let cmd = libc::QCMD(libc::Q_GETQUOTA, libc::USRQUOTA);
+    // SAFETY: dir is an open descriptor and q a dqblk the kernel writes
+    // to, only on success.
+    let r = unsafe { libc::syscall(libc::SYS_quotactl_fd, dir.as_raw_fd(), cmd, libc::getuid(), q.as_mut_ptr()) };
+    if r != 0 {
+        return None;
+    }
+    // SAFETY: the call returned 0, so it filled q.
+    let q = unsafe { q.assume_init() };
+    // the hard limit counts 1 KiB blocks; the space used counts bytes
+    let limit = q.dqb_bhardlimit.checked_mul(1024).filter(|n| q.dqb_valid & libc::QIF_BLIMITS != 0 && *n > 0)?;
+    Some(limit.saturating_sub(q.dqb_curspace))
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn quota_left(_: &Path) -> Option<u64> {
+    None
+}
+
+/// The disk's free bytes for this user where `path` is.
+#[cfg(unix)]
+fn disk_free(path: &Path) -> Option<u64> {
     use std::os::unix::ffi::OsStrExt;
     let at = path.ancestors().find(|p| p.exists())?;
     let name = std::ffi::CString::new(at.as_os_str().as_bytes()).ok()?;
@@ -223,7 +261,7 @@ pub fn free_bytes(path: &Path) -> Option<u64> {
 }
 
 #[cfg(not(unix))]
-pub fn free_bytes(_: &Path) -> Option<u64> {
+fn disk_free(_: &Path) -> Option<u64> {
     None
 }
 

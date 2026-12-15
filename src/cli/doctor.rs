@@ -77,7 +77,8 @@ pub fn run(dir: &Path) -> std::io::Result<Result<String, String>> {
         let room = setting.as_ref().ok().map(|root| {
             let mut dirs = vec![root.join("check-target")];
             dirs.extend(crate::platform::scratch::member_builds(root).into_iter().map(|(_, d)| d));
-            (dirs.iter().filter_map(|d| size(d)).sum(), crate::platform::scratch::free_bytes(root))
+            let quota = crate::platform::scratch::quota_left(root).is_some();
+            (dirs.iter().filter_map(|d| size(d)).sum(), crate::platform::scratch::free_bytes(root), quota)
         });
         lines.extend(builds(setting, room.unwrap_or_default(), &paths.data, old.collect()));
     }
@@ -534,10 +535,10 @@ fn disk_builds(data: &Path) -> Vec<PathBuf> {
 }
 
 /// Where builds go with a build-dir file: there, or the reason they stay
-/// in the data. There, `room` is the bytes its builds hold and its free
-/// bytes. Then the old builds (bytes, path) left in the data, which
+/// in the data. There, `room` is the bytes its builds hold, its free
+/// bytes and whether a user quota was read into them. Then the old builds (bytes, path) left in the data, which
 /// collab does not delete on its own.
-fn builds(setting: Result<PathBuf, String>, room: (u64, Option<u64>), data: &Path, old: Vec<(u64, PathBuf)>) -> Vec<Line> {
+fn builds(setting: Result<PathBuf, String>, room: (u64, Option<u64>, bool), data: &Path, old: Vec<(u64, PathBuf)>) -> Vec<Line> {
     use crate::platform::scratch::bytes;
     let root = match setting {
         Ok(root) => root,
@@ -550,7 +551,8 @@ fn builds(setting: Result<PathBuf, String>, room: (u64, Option<u64>), data: &Pat
             )];
         }
     };
-    let free = room.1.map_or_else(String::new, |n| format!(", {} free", bytes(n)));
+    let quota = if room.2 { "" } else { " (no user quota read)" };
+    let free = room.1.map_or_else(String::new, |n| format!(", {} free{quota}", bytes(n)));
     let what = format!("builds: in {}, {} there{free}; a member uses build-dir from its next start", root.display(), bytes(room.0));
     let mut lines = vec![line(Mark::Ok, what, "")];
     if !old.is_empty() {
@@ -585,22 +587,25 @@ mod tests {
     #[test]
     fn doctor_says_where_builds_go_and_what_old_ones_hold() {
         let data = Path::new("/d");
-        let l = builds(Err("build-dir names tmp, not an absolute path".into()), (0, None), data, Vec::new());
+        let l = builds(Err("build-dir names tmp, not an absolute path".into()), (0, None, false), data, Vec::new());
         assert_eq!(l.len(), 1);
         assert!(matches!(l[0].mark, Mark::Warn));
         assert_eq!(l[0].what, "builds: in /d, as build-dir cannot be used (build-dir names tmp, not an absolute path)");
         assert_eq!(l[0].fix, "fix or remove /d/build-dir");
-        let l = builds(Ok("/tmp/collab-1/g-1".into()), (4_200_000_000, Some(11_000_000_000)), data, Vec::new());
+        let l = builds(Ok("/tmp/collab-1/g-1".into()), (4_200_000_000, Some(11_000_000_000), true), data, Vec::new());
         assert_eq!(l.len(), 1);
         assert_eq!(l[0].what, "builds: in /tmp/collab-1/g-1, 4.2 GB there, 11 GB free; a member uses build-dir from its next start");
-        let l = builds(Ok("/tmp/collab-1/g-1".into()), (0, None), data, Vec::new());
+        // with no quota read, the free bytes are the disk's
+        let l = builds(Ok("/tmp/collab-1/g-1".into()), (0, Some(11_000_000_000), false), data, Vec::new());
+        assert_eq!(l[0].what, "builds: in /tmp/collab-1/g-1, 0 B there, 11 GB free (no user quota read); a member uses build-dir from its next start");
+        let l = builds(Ok("/tmp/collab-1/g-1".into()), (0, None, false), data, Vec::new());
         assert_eq!(l[0].what, "builds: in /tmp/collab-1/g-1, 0 B there; a member uses build-dir from its next start");
         let old = vec![(2_000_000_000, "/d/check-target".into()), (1_500_000_000, "/d/worktrees/ann/target".into())];
-        let l = builds(Ok("/tmp/collab-1/g-1".into()), (0, None), data, old);
+        let l = builds(Ok("/tmp/collab-1/g-1".into()), (0, None, false), data, old);
         assert_eq!((l[1].what.as_str(), l[1].fix.as_str()), ("old builds in the data: 3.5 GB", "rm -rf /d/check-target /d/worktrees/ann/target"));
         // a path with a space or a quote stays one word
         let old = vec![(1, "/my data/check-target".into()), (1, "/d/it's/target".into())];
-        let l = builds(Ok("/tmp/collab-1/g-1".into()), (0, None), data, old);
+        let l = builds(Ok("/tmp/collab-1/g-1".into()), (0, None, false), data, old);
         assert_eq!(l[1].fix, r"rm -rf '/my data/check-target' '/d/it'\''s/target'");
     }
 
