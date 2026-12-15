@@ -93,9 +93,11 @@ def pngs(top):
 def scene_overrides(scenes):
     overrides = {("phone", scene): (scene, ("both",)) for scene in SCENES}
     # check builds the baseline's commit, which can predate this script.
-    if os.path.isfile(os.path.join(scenes, "tern-check", "inbox-desktop.txt")):
-        # run.sh shares the repo and Collab home when both themes run together.
-        overrides["desktop", "inbox"] = "inbox-desktop", ("light", "dark")
+    for size in SIZES:
+        script = f"inbox-{size}"
+        if os.path.isfile(os.path.join(scenes, "tern-check", script + ".txt")):
+            # run.sh shares the repo and Collab home when both themes run together.
+            overrides[size, "inbox"] = script, ("light", "dark")
     return overrides
 
 

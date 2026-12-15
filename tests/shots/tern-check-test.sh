@@ -25,7 +25,10 @@ key = ("desktop", "inbox")
 assert key not in overrides(scenes)
 variant.touch()
 assert overrides(scenes)[key] == ("inbox-desktop", ("light", "dark"))
-assert overrides(scenes)["phone", "inbox"] == ("inbox", ("both",))
+phone = ("phone", "inbox")
+assert overrides(scenes)[phone] == ("inbox", ("both",))
+(variant.parent / "inbox-phone.txt").touch()
+assert overrides(scenes)[phone] == ("inbox-phone", ("light", "dark"))
 PY
 
 repo=$tmp/repo

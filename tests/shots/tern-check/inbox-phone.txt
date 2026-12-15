@@ -1,0 +1,22 @@
+# Each theme starts with one copy of the inbox fixture.
+size 390 844
+phone on
+settle 2
+plugins expect "The lexer stops"
+plugins expect "the last byte, not one before it"
+inbox clear
+wait 1200
+shot stream
+# Open the folded composer to reach the messages segment.
+click .sf-editor
+wait 800
+a11y click [data-id="dock.line.bar.extras.unread"]
+wait 800
+shot list
+a11y click ".sf-overlay .sf-item"
+wait 1500
+# A thread with an empty body must not become the read shot.
+hover [data-id="layer.inbox.thread"] .sf-message:last-child
+move 3 740
+wait 500
+shot read

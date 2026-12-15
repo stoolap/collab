@@ -40,6 +40,11 @@ that the phone does not have, so each phone scene clicks by selector.
   time; the cause of the intermittent visibility is not known. The scene
   opens the list and conversation by accessibility action, and requires
   the thread to be visible before it shoots `read`.
+- **Phone My messages uses `tern-check/inbox-phone.txt`.** Each theme
+  gets its own repository and Collab home. The scene waits for the last
+  fixture reply, clears Tern's attention inbox, and requires a message
+  inside the thread before the `read` shot. A panel and reply field alone
+  do not pass this step. Older baselines still use their original scene.
 - **The phone cannot open the Members window.** Its composer bar has no
   members seg, it has no tray cards, and `Control+o` did not open it. The
   phone scene shoots `/effort @ann`'s picker instead.
@@ -125,6 +130,12 @@ field, but the conversation body was empty (largest patch: 8060 px).
 The largest patches among the matching shots were 94, 52 and 60 px.
 The phone scene, the noise mask algorithm and the 400 px threshold did
 not change.
+
+**After the phone Inbox change**, Tern 0.9.56 at commit `ea8b7f75`
+recorded all 60 shots. Phone Inbox matched in all three checks (18 of
+18 shots, no retries). The checks exited 1, 0 and 0. The only diff was
+the desktop dark Ask scene: a restart line replaced the welcome text
+(largest patch: 3284 px); the approval card was still present.
 
 ## When it fails
 
