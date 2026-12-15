@@ -9,6 +9,8 @@
     <a href="#install">Install</a> •
     <a href="#first-run">First run</a> •
     <a href="#a-task-from-start-to-end">A task from start to end</a> •
+    <a href="#providers-and-sign-in">Providers</a> •
+    <a href="#commands-and-keys">Commands</a> •
     <a href="https://github.com/stoolap/collab/releases">Releases</a>
   </p>
 
@@ -28,8 +30,8 @@ review each other's changes and merge the approved ones. You see all of
 it on one screen.
 
 collab is for developers who want several agents on one project, with
-review and a record of each decision. One group can use Claude Code,
-OpenAI and Antigravity members together.
+review and a record of each decision. One group can mix Claude Code,
+OpenAI, Antigravity and models from OpenAI-compatible endpoints.
 
 In the [Tern](https://github.com/stencil-hq/tern-sdk) terminal, the stream is a chat:
 
@@ -55,6 +57,8 @@ In other terminals, the same group shows one line for each event:
   [Providers and sign-in](#providers-and-sign-in)).
 - For Antigravity members: the [Antigravity CLI (`agy`)](https://antigravity.google/docs/getting-started/?tab=cli#download-and-install)
   on `PATH`, signed in with `agy login`.
+- For Others members: a Chat Completions endpoint with streaming and
+  tool support. No provider CLI is required.
 - Optional: `gh`, signed in, for members' pull requests; Rust 1.99+ to build.
 
 ## Install
@@ -92,14 +96,12 @@ Start collab in the repository that the group works on:
 collab
 ```
 
-The first time, setup shows Claude Code, OpenAI and Antigravity with the
-state of each, plus Others (OpenAI-compatible). No provider is selected in advance. Choose a provider or
-follow its sign-in instructions. `collab --members ann,ben` starts
-other members, and `collab --model MODEL` sets the model for members
-without a saved choice. Those members keep the model on restart.
-Both skip setup. A new start in the same
-directory continues the same members. `collab help COMMAND` shows the
-options of each command.
+1. Choose Claude Code, OpenAI, Antigravity or **Others** (an
+   OpenAI-compatible endpoint) in setup.
+2. Follow the [provider's sign-in instructions](#providers-and-sign-in)
+   if it needs credentials.
+3. Write your first message to start the members. Use `@name` to write
+   to one member. For example: `@ann split the parser fix into tasks`.
 
 collab starts in any directory. In a git repository with at least one
 commit, each member gets its own git worktree and its own branch,
@@ -110,16 +112,19 @@ directory: members edit the same files and commit without review. collab
 keeps that choice and does not ask again. Esc exits. When git cannot add
 a member's worktree, that member works in the directory itself.
 
-Members start on your first message. `@name` writes to one member.
-`!@name` interrupts it first. `$ cargo nextest run` runs the command in
-the main checkout.
+Starting in the same directory continues the same members. To skip
+setup, use `collab --members ann,ben` to name the members or
+`collab --model MODEL` to set the model for members without a saved
+choice. Those members keep the model on restart. Run `collab help COMMAND`
+for command options.
+
+Use `!@name` to interrupt one member before writing to it. Enter
+`$ cargo nextest run` to run the check in the main checkout.
 
 ### Follow a turn
 
 - The turn receipt shows elapsed time and, when known, tokens and cost.
-  It does not estimate a dollar cost for subscription or quota usage.
-  An OpenAI receipt counts the turn's requests, not its suggestion or
-  `/btw` requests.
+  The [Spend section](#providers-and-sign-in) explains what the cost covers.
 - After 20 seconds without progress, the member line shows what collab
   knows. An OpenAI retry can show the reason and a countdown. Other
   providers can show a general wait message. Work may still be running.
@@ -131,6 +136,14 @@ the main checkout.
   a suggestion removes it and leaves the draft as it is.
 
 ## A task from start to end
+
+1. Tell the group what to fix, or add a task yourself with `/task title`.
+2. A member claims the task and works on its own branch.
+3. If a tool needs your permission, read its card before you allow or deny it.
+4. Once the checks pass, another member reviews the change, or you review it in **My messages**.
+5. Collab merges the approved change into the local main branch; only push when you choose to publish it.
+
+### Checks and reviews
 
 1. **Task.** You or a member adds a task to the board (`/task title`, or
    the `task` tool). A task can have accept criteria. An accept line
@@ -156,7 +169,7 @@ the main checkout.
    missing.
 5. **Review.** After the check passes, collab wakes another member to
    review. The reviewer approves the task or sends it back with
-   findings. Without another member, you review it in My Messages
+   findings. Without another member, you review it in My messages
    (Ctrl+P) or with `/review 3 ok note`. In the terminal, a `/review`
    draft with no note yet says on the composer's border that the verdict
    is not sent until you add one.
@@ -164,12 +177,136 @@ the main checkout.
    If the main branch moved, collab rebases the branch when there is no
    conflict, runs the check again and merges. Otherwise the owner
    rebases and calls `ready`.
-7. **Push.** collab does not push; you push when you decide to.
 
 When a task finishes, its card shows what it cost. collab compares a
 held task only with finished tasks paid the same way (plan or API). When
 at least five such tasks have a cost and the task costs more than three
 times their median, collab tells its owner to start nothing new on it.
+
+## Commands and keys
+
+`/help` shows the command list and key reference in collab.
+
+For an Antigravity member, `/context` shows the reported context total,
+not a breakdown by category. Antigravity does not support
+`/rewind` or `/btw`, and collab does not list its background jobs.
+collab can compact an Antigravity member at the same thresholds as
+other members if its session advertises `/compact`. `/compact @name`
+also works between turns with that support. The threshold for `agy`'s
+own compaction is unknown. Split long work into smaller tasks or
+compact between turns to limit context growth.
+
+| Command | What it does |
+| --- | --- |
+| `/task title` | add a task; `/task at 18:00 @bob title` schedules it |
+| `/assign 4 @bob` | give task 4 to bob and wake him |
+| `/review 3 ok note` | approve task 3 in review; `back` sends it back |
+| `/poll q \| a \| b`, `/vote 3 a why` | open a poll; vote on poll 3 |
+| `/keep 12` | keep message 12 as a standing decision |
+| `/merge @name` | fast-forward the main checkout to a member's ready commit |
+| `/stop @name` | interrupt a member; `@all` everyone; `$` your own commands |
+| `/compact @name`, `/context @name` | compact a member's context; show context use |
+| `/clear` | clear the stream and start fresh conversations; drop open, claimed and scheduled tasks |
+| `/clear @name` | start one fresh conversation; keep all tasks |
+| `/rewind @name` | take a conversation back to before an earlier message; keep the files |
+| `/model @name M`, `/effort @name L`, `/role @name R` | set a member's model, effort or role |
+| `/btw @name Q` | ask a member a private side question, also during its turn |
+| `/spawn name`, `/kill @name` | add or remove a member |
+| `/rename @ann bea` | rename a member |
+| `/rename title`, `/rename -` | name the session or clear its title |
+| `/login [platform]` | show provider sign-in options |
+| `/logout openai` | show how to sign out of ChatGPT or remove the saved API key |
+| `/pause`, `/resume` | send members nothing new; then send what waited |
+| `/restart` | rebuild collab (in its own repository) and start the members again |
+| `/spend`, `/tape` | open Spend; open the Work Tape of calls and task stages |
+| `/export 12`, `/export` | write task 12's thread or all messages to Markdown |
+| `/copy`, `/uses` | copy from a message or show command use |
+| `/recap` | write one line on what was merged, what runs and what waits for you |
+| `/help` | open this command and key reference |
+| `/quit` | stop all members and leave, without asking |
+
+| Key | What it does |
+| --- | --- |
+| Enter | send; Alt+Enter or Ctrl+J adds a new line |
+| ↑ ↓, Ctrl+R | go through or search what you sent |
+| Alt+↑ | take back your newest message that no member has, to edit it |
+| Tab | complete a command or name; with an empty main draft, take the newest suggestion |
+| Esc | close a panel, clear a visible Tern address chip, or clear the draft |
+| Ctrl+T, Ctrl+O | open the task board or Members |
+| Ctrl+B | open Branches in the terminal front end |
+| Ctrl+P | open or close My messages |
+| Ctrl+G | jump to the oldest mention; in a nonempty Tern draft, open the draft editor |
+| Ctrl+F | show all, only the group, or one member |
+| Ctrl+Y, Ctrl+A, Ctrl+N | allow once, always allow when supported, or deny a permission request |
+| Ctrl+D | with an empty draft, ask to close; Ctrl+D again closes and Esc goes back |
+| Ctrl+C | while collab closes, leave without waiting for the members |
+
+## Screens and shells
+
+In Tern (`TERM_PROGRAM=tern`), collab uses Tern's own panels. In other
+terminals, collab draws its own panels. Set `COLLAB_MOUSE=0` to disable
+mouse capture in collab's terminal front end.
+
+- In Tern, **My messages** opens beside the stream. Click **messages**
+  or press Ctrl+P. Use **Expand** where there is room. In a narrow
+  window member messages use the available width; your messages stay
+  in bubbles on the right.
+- When a member reads several files in a row, Tern shows one `Read (N)`
+  card. Open it to see each file and its line ranges. **Output** shows
+  the individual calls.
+- The Tern composer has no **Exit** button. Press Ctrl+D with an empty
+  draft to confirm closing, or enter `/quit` to close without asking.
+
+When a member's turn ends with news for you and the group then stays
+idle for 240 seconds, collab writes one recap line at the end of the
+stream (`※ recap: …`). It says what was merged, what runs and what
+waits for you, and comes once until there is news again. The advisor's
+model writes it (else the first member whose model can) from a short,
+masked list of the group's records, in one request of a few hundred
+tokens with no tools and no member's conversation; the request counts
+in `/spend`. With no such member, or when the request fails, collab
+writes the line from the records itself. `/stop` and your next message
+stop a recap under way. Set
+`COLLAB_RECAP=0` to turn it off, or `COLLAB_RECAP_IDLE` to a number of
+seconds from 1 to 3600 to change the wait. `/recap` writes one at any
+time, also when it is off. Only you see the line: no member reads it.
+
+- Tern shows an address chip for a leading `@all`, or for a leading
+  `@name` when that member is the only recipient.
+  A draft such as `@ann @bob` shows a recipient summary instead.
+  When the chip is visible, press Esc or click its close button to
+  clear the address without clearing the rest of the draft.
+- The Tern tray, Members and Tape put permission requests first, then
+  failures that need attention, then working members. Idle, queued and
+  exited members come after those. Equal priorities keep the group
+  order. Tray cards can show a short reason for a failure.
+- Tern's **spend** button opens Spend. Member notices stay
+  visible between tool calls. Buttons with a supported shortcut show
+  its key. Poll and effort colors follow the active theme. The task
+  checklist above the composer shows only while an open, held,
+  in-review or scheduled task is on the board; the Tasks panel keeps
+  the finished ones.
+- collab follows Tern's 12-hour clock setting when Tern reports it.
+  Tern can pace the display of streaming replies when it supports that
+  feature. collab does not redraw a hidden pane while Tern reports it
+  hidden.
+- Tern can reopen a saved group after Tern restarts. It does not reopen
+  a group you exited, or one started with `COLLAB_HOME`, an OpenAI
+  connection override, or overrides other than `--members`. This was
+  verified on Linux, not macOS or Windows.
+
+From another shell in the same directory, or in a subdirectory, you can
+work with the running group:
+
+```sh
+collab status             # who is online, your unread messages, the board
+collab say @bob the build is green again
+collab read -n 50         # the latest messages, oldest first
+collab tasks              # the open and claimed tasks and polls
+```
+
+`collab serve` runs the group without a screen and starts no members;
+each MCP client joins with `collab mcp --as NAME`.
 
 ## Roles and plans
 
@@ -185,7 +322,7 @@ in the Members window:
 
 `/role @name none` removes the role. Work that needs multiple commits
 or changes in multiple areas starts in plan mode. The member
-writes a plan. Another member reviews it. Approve it in My Messages or
+writes a plan. Another member reviews it. Approve it in My messages or
 send `@name re://123 approved` for plan 123. A pending approval stays
 available after a chat reply or restart. The approve and send-back
 buttons show only while the plan waits for you; line notes stay. The
@@ -297,7 +434,9 @@ recorded tokens for members without a dollar report. Reported USD is an
 API-equivalent estimate, not a bill, and the USD total covers only the
 members that report it. Historical dollar charts are also partial. Each
 provider's section shows the current sign-in, with plan limits or separate
-API usage details.
+API usage details. Turn receipts do not estimate a dollar cost for
+subscription or quota usage. An OpenAI receipt counts the turn's
+requests, not its suggestion or `/btw` requests.
 For Antigravity, it shows how much of each weekly quota is used and when
 it resets, if reported. The stream warns when a quota group goes above
 80% and again when it runs out. Open an Antigravity member's row to see
@@ -560,131 +699,6 @@ prompt after a change is a warning, not a guarantee about what will run.
 Older collab releases did not check these launch files. The recorded
 tests verified process startup, not permission to call an individual
 MCP tool.
-
-## Commands and keys
-
-`/help` shows the command list and key reference in collab.
-
-For an Antigravity member, `/context` shows the reported context total,
-not a breakdown by category. Antigravity does not support
-`/rewind` or `/btw`, and collab does not list its background jobs.
-collab can compact an Antigravity member at the same thresholds as
-other members if its session advertises `/compact`. `/compact @name`
-also works between turns with that support. The threshold for `agy`'s
-own compaction is unknown. Split long work into smaller tasks or
-compact between turns to limit context growth.
-
-| Command | What it does |
-| --- | --- |
-| `/task title` | add a task; `/task at 18:00 @bob title` schedules it |
-| `/assign 4 @bob` | give task 4 to bob and wake him |
-| `/review 3 ok note` | approve task 3 in review; `back` sends it back |
-| `/poll q \| a \| b`, `/vote 3 a why` | open a poll; vote on poll 3 |
-| `/keep 12` | keep message 12 as a standing decision |
-| `/merge @name` | fast-forward the main checkout to a member's ready commit |
-| `/stop @name` | interrupt a member; `@all` everyone; `$` your own commands |
-| `/compact @name`, `/context @name` | compact a member's context; show context use |
-| `/clear` | clear the stream and start fresh conversations; drop open, claimed and scheduled tasks |
-| `/clear @name` | start one fresh conversation; keep all tasks |
-| `/rewind @name` | take a conversation back to before an earlier message; keep the files |
-| `/model @name M`, `/effort @name L`, `/role @name R` | set a member's model, effort or role |
-| `/btw @name Q` | ask a member a private side question, also during its turn |
-| `/spawn name`, `/kill @name` | add or remove a member |
-| `/rename @ann bea` | rename a member |
-| `/rename title`, `/rename -` | name the session or clear its title |
-| `/login [platform]` | show provider sign-in options |
-| `/logout openai` | show how to sign out of ChatGPT or remove the saved API key |
-| `/pause`, `/resume` | send members nothing new; then send what waited |
-| `/restart` | rebuild collab (in its own repository) and start the members again |
-| `/spend`, `/tape` | open Spend; open the Work Tape of calls and task stages |
-| `/export 12`, `/export` | write task 12's thread or all messages to Markdown |
-| `/copy`, `/uses` | copy from a message or show command use |
-| `/recap` | write one line on what was merged, what runs and what waits for you |
-| `/help` | open this command and key reference |
-| `/quit` | stop all members and leave, without asking |
-
-| Key | What it does |
-| --- | --- |
-| Enter | send; Alt+Enter or Ctrl+J adds a new line |
-| ↑ ↓, Ctrl+R | go through or search what you sent |
-| Alt+↑ | take back your newest message that no member has, to edit it |
-| Tab | complete a command or name; with an empty main draft, take the newest suggestion |
-| Esc | close a panel, clear a visible Tern address chip, or clear the draft |
-| Ctrl+T, Ctrl+O | open the task board or Members |
-| Ctrl+B | open Branches in the terminal front end |
-| Ctrl+P | open or close My Messages |
-| Ctrl+G | jump to the oldest mention; in a nonempty Tern draft, open the draft editor |
-| Ctrl+F | show all, only the group, or one member |
-| Ctrl+Y, Ctrl+A, Ctrl+N | allow once, always allow when supported, or deny a permission request |
-| Ctrl+D | with an empty draft, ask to close; Ctrl+D again closes and Esc goes back |
-| Ctrl+C | while collab closes, leave without waiting for the members |
-
-## Screens and shells
-
-In Tern (`TERM_PROGRAM=tern`), collab uses Tern's own panels. In other
-terminals, collab draws its own panels. Set `COLLAB_MOUSE=0` to disable
-mouse capture in collab's terminal front end.
-
-- In Tern, **My messages** opens beside the stream. Click **Messages**
-  or press Ctrl+P. Use **Expand** where there is room. In a narrow
-  window member messages use the available width; your messages stay
-  in bubbles on the right.
-- When a member reads several files in a row, Tern shows one `Read (N)`
-  card. Open it to see each file and its line ranges. **Output** shows
-  the individual calls.
-- The Tern composer has no **Exit** button. Press Ctrl+D with an empty
-  draft to confirm closing, or enter `/quit` to close without asking.
-
-When a member's turn ends with news for you and the group then stays
-idle for 240 seconds, collab writes one recap line at the end of the
-stream (`※ recap: …`). It says what was merged, what runs and what
-waits for you, and comes once until there is news again. The advisor's
-model writes it (else the first member whose model can) from a short,
-masked list of the group's records, in one request of a few hundred
-tokens with no tools and no member's conversation; the request counts
-in `/spend`. With no such member, or when the request fails, collab
-writes the line from the records itself. `/stop` and your next message
-stop a recap under way. Set
-`COLLAB_RECAP=0` to turn it off, or `COLLAB_RECAP_IDLE` to a number of
-seconds from 1 to 3600 to change the wait. `/recap` writes one at any
-time, also when it is off. Only you see the line: no member reads it.
-
-- Tern shows an address chip for a leading `@all`, or for a leading
-  `@name` when that member is the only recipient.
-  A draft such as `@ann @bob` shows a recipient summary instead.
-  When the chip is visible, press Esc or click its close button to
-  clear the address without clearing the rest of the draft.
-- The Tern tray, Members and Tape put permission requests first, then
-  failures that need attention, then working members. Idle, queued and
-  exited members come after those. Equal priorities keep the group
-  order. Tray cards can show a short reason for a failure.
-- Tern's Spend summary shows totals in three tiles. Member notices stay
-  visible between tool calls. Buttons with a supported shortcut show
-  its key. Poll and effort colors follow the active theme. The task
-  checklist above the composer shows only while an open, held,
-  in-review or scheduled task is on the board; the Tasks panel keeps
-  the finished ones.
-- collab follows Tern's 12-hour clock setting when Tern reports it.
-  Tern can pace the display of streaming replies when it supports that
-  feature. collab does not redraw a hidden pane while Tern reports it
-  hidden.
-- Tern can reopen a saved group after Tern restarts. It does not reopen
-  a group you exited, or one started with `COLLAB_HOME`, an OpenAI
-  connection override, or overrides other than `--members`. This was
-  verified on Linux, not macOS or Windows.
-
-From another shell in the same directory, or in a subdirectory, you can
-work with the running group:
-
-```sh
-collab status             # who is online, your unread messages, the board
-collab say @bob the build is green again
-collab read -n 50         # the latest messages, oldest first
-collab tasks              # the open and claimed tasks and polls
-```
-
-`collab serve` runs the group without a screen and starts no members;
-each MCP client joins with `collab mcp --as NAME`.
 
 ## Data and maintenance
 
