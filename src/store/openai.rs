@@ -16,6 +16,7 @@
 //! items, instructions, web_search state and requests.
 
 use super::*;
+use crate::openai_accounting::{Route, pricing::Total};
 
 impl Session {
     /// OpenAI call `call` of `session` as it was kept, if it was.
@@ -166,7 +167,7 @@ impl Session {
         items: &[Box<RawValue>],
         prefix: Option<(&str, &str)>,
         from: Option<i64>,
-        route: Option<crate::harness::openai::auth::Route>,
+        route: Option<Route>,
     ) -> Result<()> {
         self.db.execute("BEGIN", ())?;
         let set = self
@@ -200,7 +201,7 @@ impl Session {
         items: &[Box<RawValue>],
         prefix: (&str, &str),
         row: i64,
-        route: crate::harness::openai::auth::Route,
+        route: Route,
         stop: &std::sync::atomic::AtomicBool,
     ) -> Result<()> {
         self.db.execute("BEGIN", ())?;
@@ -295,8 +296,8 @@ impl Session {
         self.prompt_update.execute((session, text, tools)).map(drop)
     }
 
-    pub(crate) fn set_prompt_route(&self, session: &str, route: crate::harness::openai::auth::Route) -> Result<()> {
-        if self.prompt_route.execute((session, route == crate::harness::openai::auth::Route::Api))? != 1 {
+    pub(crate) fn set_prompt_route(&self, session: &str, route: Route) -> Result<()> {
+        if self.prompt_route.execute((session, route == Route::Api))? != 1 {
             return Err(stoolap::Error::internal("the session's prompt was not saved"));
         }
         Ok(())
@@ -305,16 +306,16 @@ impl Session {
     /// Keeps an OpenAI member's request as it ended, a row of
     /// openai_requests: its id.
     pub fn request_add(&self, r: &Request, e: &Ended) -> Result<i64> {
-        self.request_add_on(r, e, crate::harness::openai::auth::Route::Plan)
+        self.request_add_on(r, e, Route::Plan)
     }
 
-    pub fn request_add_on(&self, r: &Request, e: &Ended, route: crate::harness::openai::auth::Route) -> Result<i64> {
+    pub fn request_add_on(&self, r: &Request, e: &Ended, route: Route) -> Result<i64> {
         let id = self.insert_request(r, e, route)?;
         self.record_openai_usage(r, e, route);
         Ok(id)
     }
 
-    fn insert_request(&self, r: &Request, e: &Ended, route: crate::harness::openai::auth::Route) -> Result<i64> {
+    fn insert_request(&self, r: &Request, e: &Ended, route: Route) -> Result<i64> {
         let n = |v: u64| Value::Integer(i64::try_from(v).unwrap_or(i64::MAX));
         let text = |s: Option<&str>| s.map_or_else(Value::null_unknown, Value::text);
         let row = [
@@ -333,7 +334,7 @@ impl Session {
             text(e.error),
             Value::Integer(e.tries.into()),
             n(e.ms),
-            Value::Boolean(route == crate::harness::openai::auth::Route::Api),
+            Value::Boolean(route == Route::Api),
         ];
         let mut rows = self.request_add.query(row)?;
         if rows.advance() {
@@ -345,8 +346,8 @@ impl Session {
     pub(crate) fn request_add_attempts<'a>(
         &self,
         r: &Request,
-        attempts: impl Iterator<Item = (Ended<'a>, crate::harness::openai::auth::Route)> + Clone,
-        change_route: Option<crate::harness::openai::auth::Route>,
+        attempts: impl Iterator<Item = (Ended<'a>, Route)> + Clone,
+        change_route: Option<Route>,
     ) -> Result<i64> {
         self.db.execute("BEGIN", ())?;
         let write = (|| {
@@ -371,17 +372,16 @@ impl Session {
         write
     }
 
-    pub(crate) fn with_api_spend(mut self, ledger: Option<&std::sync::Arc<crate::harness::openai::pricing::Ledger>>) -> Self {
+    pub(crate) fn with_api_spend(mut self, ledger: Option<&std::sync::Arc<Ledger>>) -> Self {
         self.api_spend = ledger.cloned();
         self
     }
 
-    pub(crate) fn api_ledger(&self) -> Option<&crate::harness::openai::pricing::Ledger> {
+    pub(crate) fn api_ledger(&self) -> Option<&Ledger> {
         self.api_spend.as_deref()
     }
 
-    fn record_openai_usage(&self, r: &Request, e: &Ended, route: crate::harness::openai::auth::Route) {
-        use crate::harness::openai::{auth::Route, pricing::Total};
+    fn record_openai_usage(&self, r: &Request, e: &Ended, route: Route) {
         let Some(ledger) = &self.api_spend else { return };
         let usage = e.usage;
         let total = Total::count(r.model, route == Route::Api, 1, [usage.input, usage.cached, usage.output], usage.input);
@@ -391,14 +391,13 @@ impl Session {
     /// Startup totals for the paid API. `api IS NULL` is legacy
     /// plan usage. Prices depend on each request's model, not the member's
     /// current model. A summary moved to another session is still one row.
-    pub(crate) fn api_spend(&self) -> Result<std::collections::BTreeMap<String, crate::harness::openai::pricing::Total>> {
+    pub(crate) fn api_spend(&self) -> Result<std::collections::BTreeMap<String, Total>> {
         let mut totals = self.api_spend_detail()?;
         openai_retention::add_spend(&self.db, &mut totals)?;
         Ok(totals)
     }
 
-    pub(super) fn api_spend_detail(&self) -> Result<std::collections::BTreeMap<String, crate::harness::openai::pricing::Total>> {
-        use crate::harness::openai::pricing::Total;
+    pub(super) fn api_spend_detail(&self) -> Result<std::collections::BTreeMap<String, Total>> {
         let mut rows = self.db.query(API_SPEND, ())?;
         let mut totals = std::collections::BTreeMap::<String, Total>::new();
         while rows.advance() {
@@ -412,8 +411,7 @@ impl Session {
 
     /// The latest successful main-conversation request, not a side question,
     /// refusal, or compaction whose summary was never installed.
-    pub fn request_route(&self, session: &str) -> Result<Option<crate::harness::openai::auth::Route>> {
-        use crate::harness::openai::auth::Route;
+    pub fn request_route(&self, session: &str) -> Result<Option<Route>> {
         let mut rows = self.request_route.query((session,))?;
         if !rows.advance() {
             return rows.error().map_or(Ok(None), Err);

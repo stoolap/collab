@@ -17,9 +17,9 @@
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
-use std::io::{self, Write};
+use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
@@ -35,6 +35,44 @@ use crate::store::Paid;
 use crate::trust::{self, Blocked, Snapshot};
 
 pub(crate) mod session_env;
+
+/// What `claude auth status` says, run as `cmd` (Claude Code's program, its
+/// directory and environment set), at most 8 KB of it; None when the
+/// program is not there. Past `deadline` or on `stop` it is ended.
+pub(crate) fn auth_status(mut cmd: Command, deadline: Instant, stop: &AtomicBool) -> io::Result<Option<String>> {
+    // stopped before it starts: no command runs
+    if stop.load(Ordering::Relaxed) {
+        return Err(io::Error::new(io::ErrorKind::Interrupted, "Claude status check stopped"));
+    }
+    // A file cannot block waiting for an inherited stdout pipe to close.
+    let mut stdout = tempfile::tempfile()?;
+    cmd.args(["auth", "status"]).stdin(Stdio::null()).stderr(Stdio::null()).stdout(stdout.try_clone()?);
+    let mut child = match crate::platform::proc::spawn_tied(&mut cmd) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        result => result?,
+    };
+    let pid = child.id();
+    let result = loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if stop.load(Ordering::Relaxed) || left.is_zero() {
+            break Err(io::Error::new(io::ErrorKind::Interrupted, "Claude status check stopped"));
+        }
+        match child.try_wait() {
+            // Signed-out status can have a nonzero exit code and valid JSON.
+            Ok(Some(_)) => break Ok(()),
+            Ok(None) => std::thread::sleep(left.min(Duration::from_millis(10))),
+            Err(e) => break Err(e),
+        }
+    };
+    let _ = crate::platform::proc::kill_group(pid);
+    let _ = child.wait();
+    crate::platform::proc::ended(pid);
+    result?;
+    stdout.rewind()?;
+    let mut text = String::new();
+    stdout.take(8192).read_to_string(&mut text)?;
+    Ok(Some(text))
+}
 
 /// Claude Code's switch for the claude.ai connectors (Claude Docs, Gmail...),
 /// off in a member unless the person set it: the MCP servers of the project
@@ -273,7 +311,7 @@ fn ask_login(cmd: Command, name: &str, ix: usize, tx: &Sender<(usize, AgentEvent
     let tx = tx.clone();
     thread::Builder::new().name(format!("login-{name}")).spawn(move || {
         let deadline = std::time::Instant::now() + LOGIN_WAIT;
-        let out = crate::cli::doctor::auth_status(cmd, deadline, &ended);
+        let out = auth_status(cmd, deadline, &ended);
         if ended.load(Ordering::Relaxed) {
             return;
         }

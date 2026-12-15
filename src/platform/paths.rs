@@ -109,7 +109,7 @@ impl Paths {
         let own = |w: Option<&str>| w.filter(|&w| w != "-").map(str::to_owned);
         let (model, effort) =
             text.lines().map(|l| l.split_whitespace()).find_map(|mut w| (w.next() == Some(name)).then(|| (own(w.next()), own(w.next())))).unwrap_or_default();
-        (if old { model.map(|m| crate::harness::of_old_picks(&m)) } else { model }, effort)
+        (if old { model.map(|m| crate::model_names::of_old_picks(&m)) } else { model }, effort)
     }
 
     /// Keeps each member's picked model and effort, a line each; then the

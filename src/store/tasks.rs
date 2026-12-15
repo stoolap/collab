@@ -16,6 +16,7 @@
 //! reviews and the commits and checks kept for them.
 
 use super::*;
+use crate::text::local_time;
 
 pub(crate) struct TaskNotice<'a> {
     pub task: i64,
@@ -253,7 +254,7 @@ impl Session {
             n += 1;
             let _ = write!(out, "task {} ", int(r, 0));
             if text(r, 1) == "scheduled" {
-                let at = r.get(7).and_then(Value::as_int64).map(crate::runtime::hub::local_time).unwrap_or_default();
+                let at = r.get(7).and_then(Value::as_int64).map(local_time).unwrap_or_default();
                 let _ = write!(out, "(scheduled for {at}");
                 if let Some(owner) = r.get(2).and_then(Value::as_str) {
                     let _ = write!(out, ", @{owner}");
@@ -379,10 +380,7 @@ impl Session {
     pub(crate) fn post_task_accept(&self, id: i64, accept: &str, required: &str, msg: i64, body: &str, about: &About) -> Result<()> {
         let mut tx = self.db.begin()?;
         tx.execute(SET_TASK_ACCEPT, (id, accept, required))?;
-        tx.execute(
-            INSERT_MESSAGE,
-            (msg, crate::runtime::hub::SYSTEM, "task", body, about.actor.as_deref(), Some(id), None::<&str>, about.step.as_deref(), about.whom.as_deref()),
-        )?;
+        tx.execute(INSERT_MESSAGE, (msg, SYSTEM, "task", body, about.actor.as_deref(), Some(id), None::<&str>, about.step.as_deref(), about.whom.as_deref()))?;
         tx.commit()
     }
 
@@ -667,7 +665,7 @@ impl Session {
     /// reviewer read its change, so a fix shows it only what changed since.
     /// With the commit it sent back and the review's message.
     pub fn sent_back_by(&self, id: i64) -> Result<Option<SentBack>> {
-        let mut rows = self.last_review.query((id, crate::runtime::hub::SYSTEM))?;
+        let mut rows = self.last_review.query((id, SYSTEM))?;
         if !rows.advance() {
             return rows.error().map_or(Ok(None), Err);
         }

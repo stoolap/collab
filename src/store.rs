@@ -29,6 +29,8 @@ use std::fmt::Write;
 use serde_json::value::RawValue;
 use stoolap::{Database, Result, Row, Rows, Statement, Value};
 
+use crate::openai_accounting::{Usage, pricing::Ledger};
+
 mod asks;
 mod mcp_offers;
 pub(crate) use mcp_offers::{ACP_CALL, acp_scope};
@@ -52,6 +54,9 @@ pub use report::{ReportBatch, ReportTask};
 use schema::SCHEMA;
 pub use schema::{MESSAGES_WARN, init_schema, table_rows};
 pub use tasks::{TaskState, task_states};
+
+/// The author of the messages collab writes itself.
+pub const SYSTEM: &str = "collab";
 
 /// The name the recaps' usage is kept under in `turns`: no member's, as a
 /// member's name has no parenthesis (`hub::valid_name`).
@@ -241,7 +246,7 @@ impl Paid {
 /// none for a member's row, which changes nothing; Some(None) for one of
 /// collab's with no route known, which takes the task out of each median.
 pub fn paid_of(name: &str, author: &str, note: &str, value: f64) -> Option<Option<(Paid, f64)>> {
-    if name != "cost" || author != crate::runtime::hub::SYSTEM {
+    if name != "cost" || author != SYSTEM {
         return None;
     }
     let paid = Paid::of(note);
@@ -258,7 +263,7 @@ pub fn measured_of(all: &[Measured], task: i64) -> &[Measured] {
 pub struct Session {
     // Statements hold a weak reference to their handle, so it lives here.
     db: Database,
-    api_spend: Option<std::sync::Arc<crate::harness::openai::pricing::Ledger>>,
+    api_spend: Option<std::sync::Arc<Ledger>>,
     retained: (i64, Option<At>),
     folded: Vec<(String, Option<At>)>,
     insert_msg: Statement,
@@ -449,7 +454,7 @@ pub struct LastRequest {
 /// How an OpenAI member's request ended.
 #[derive(Clone, Copy)]
 pub struct Ended<'a> {
-    pub usage: &'a crate::harness::openai::responses::Usage,
+    pub usage: &'a Usage,
     /// The last try's HTTP status; none when no answer came.
     pub status: Option<u16>,
     /// The error's code, as the service named it, else collab's word
@@ -1332,10 +1337,8 @@ impl Session {
             let n = mine.partition_point(|t| t.1 <= at);
             (h.before, h.after) = (n.checked_sub(1).map(|n| mine[n]), mine.get(n).copied());
         }
-        let mut rows = self.db.query(
-            &format!("SELECT task, value, note FROM metrics WHERE name = '{COST_PART}' AND author = '{}' AND task IN ({HELD})", crate::runtime::hub::SYSTEM),
-            (),
-        )?;
+        let mut rows =
+            self.db.query(&format!("SELECT task, value, note FROM metrics WHERE name = '{COST_PART}' AND author = '{SYSTEM}' AND task IN ({HELD})"), ())?;
         let mut parts = Vec::new();
         while rows.advance() {
             let r = rows.current_row();

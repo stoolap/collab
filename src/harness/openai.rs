@@ -25,7 +25,7 @@ pub mod limits;
 pub mod member;
 pub mod models;
 pub mod oauth;
-pub mod pricing;
+pub use crate::openai_accounting::pricing;
 pub mod responses;
 pub mod rollout;
 pub mod turn;

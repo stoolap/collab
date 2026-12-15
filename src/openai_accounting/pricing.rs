@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
-use super::responses::ApiLimits;
+use super::ApiLimits;
 
 /// Paid requests that have been recorded for the group. The app loads the
 /// historical totals before starting its members; writers add only new rows.

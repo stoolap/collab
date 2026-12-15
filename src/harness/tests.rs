@@ -48,7 +48,7 @@ fn account_selection_accepts_native_and_legacy_models_without_changing_their_kin
     let account = Some(Provider::group_account());
     assert_eq!(Provider::for_model("openai/gpt-test"), account);
     assert_eq!(Provider::for_model("codex/gpt-test"), account);
-    assert_eq!(Provider::for_model(&format!("{}gpt-test", crate::store::openai_migration::OLD_MODEL)), account);
+    assert_eq!(Provider::for_model(&format!("{}gpt-test", crate::model_names::OLD_MODEL)), account);
     assert_eq!(Provider::for_kind(Kind::Wrapper), None);
     assert_eq!(Provider::for_model("opus"), None);
     assert_eq!(Provider::for_model("google/gemini-test"), None);

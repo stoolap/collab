@@ -37,6 +37,8 @@ use std::sync::mpsc::Sender;
 
 use serde_json::Value;
 
+pub use crate::model_names::{of_old_picks, openai_of};
+
 use crate::platform::paths::Paths;
 use crate::runtime::agents::AgentEvent;
 use crate::runtime::hub::Hub;
@@ -99,7 +101,7 @@ pub enum Kind {
 /// is collab's own, never shown nor typed: the old picks file's "openai/X"
 /// is read as "codex/X".
 const WRAPPER: Features = Features {
-    prefix: "codex/",
+    prefix: crate::model_names::WRAPPER_MODEL,
     icon: "provider:openai",
     models: &[],
     listed: None,
@@ -186,7 +188,7 @@ impl Kind {
     /// other, "anthropic/…" or a bare "opus", Claude Code.
     pub fn of(model: Option<&str>) -> Kind {
         match model {
-            Some(m) if m.starts_with(crate::store::openai_migration::OLD_MODEL) => Kind::OpenAi,
+            Some(m) if m.starts_with(crate::model_names::OLD_MODEL) => Kind::OpenAi,
             Some(m) => Self::ALL.into_iter().find(|k| m.starts_with(k.features().prefix)).unwrap_or_default(),
             None => Kind::Claude,
         }
@@ -194,7 +196,7 @@ impl Kind {
 
     /// Whether the replacement can import a session from this program.
     pub(crate) fn keeps_session_on(self, to: Self, session: Option<&str>) -> bool {
-        matches!((self, to), (Self::Wrapper, Self::OpenAi)) && session.is_some_and(|s| !crate::store::openai_migration::is_openai_session(s))
+        matches!((self, to), (Self::Wrapper, Self::OpenAi)) && session.is_some_and(|s| !crate::model_names::is_openai_session(s))
     }
 
     /// The first wake after this program keeps a plan marker.
@@ -221,24 +223,6 @@ pub fn new_conversation(from: Option<&str>, to: Option<&str>) -> bool {
 /// A heading for a tool named by a provider, rather than by collab.
 pub(crate) fn external_tool_summary(name: &str, input: &Value, dir: &Path) -> Option<String> {
     antigravity::tool_summary(name, input, dir)
-}
-
-/// A model as collab runs it for OpenAI: the wrapper's "codex/X" and
-/// the old OpenAI alias are "openai/X"; any other is itself.
-pub fn openai_of(model: &str) -> std::borrow::Cow<'_, str> {
-    match model.strip_prefix(WRAPPER.prefix).or_else(|| model.strip_prefix(crate::store::openai_migration::OLD_MODEL)) {
-        Some(name) => format!("{}{name}", openai::member::FEATURES.prefix).into(),
-        None => model.into(),
-    }
-}
-
-/// A model as the old picks file kept it: its old alias is
-/// "openai/X", and its "openai/X" the wrapper's, "codex/X".
-pub fn of_old_picks(model: &str) -> String {
-    match model.strip_prefix(openai::member::FEATURES.prefix) {
-        Some(name) => format!("{}{name}", WRAPPER.prefix),
-        None => openai_of(model).into_owned(),
-    }
 }
 
 /// A model a service lists: its name as typed after the prefix, and the

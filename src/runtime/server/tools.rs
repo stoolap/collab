@@ -421,7 +421,7 @@ impl Conn {
                 };
                 let _ = write!(b.text, "added task {n}");
                 if let Some((at, _)) = due {
-                    let _ = write!(b.text, ", scheduled for {}: collab wakes you then", hub::local_time(at));
+                    let _ = write!(b.text, ", scheduled for {}: collab wakes you then", crate::text::local_time(at));
                 }
                 // claimed as a claim call claims it, its answer after this one
                 let done = if a.claim && due.is_none() {

@@ -18,14 +18,12 @@ use std::path::{Path, PathBuf};
 
 use stoolap::Database;
 
+use crate::model_names::{OLD_MODEL, of_old_picks, openai_of};
 use crate::platform::paths::{OLD_PICKS, OPENAI_FIT, PICKS, sync_dir, whole};
 
 pub(super) mod backup;
 
 use backup::{BackupRecord, backup_openai_rename};
-
-pub(crate) const OLD_MODEL: &str = "native/";
-const OLD_SESSION: &str = "native-";
 const OLD_FIT: &str = "native-fit";
 const PENDING: &str = "openai-rename-pending";
 const TABLES: [(&str, &str, &[&str]); 4] = [
@@ -34,10 +32,6 @@ const TABLES: [(&str, &str, &[&str]); 4] = [
     ("native_requests", "openai_requests", &["native_requests_name", "native_requests_session"]),
     ("native_web", "openai_web", &["native_web_sign_in"]),
 ];
-
-pub(crate) fn is_openai_session(session: &str) -> bool {
-    session.starts_with(crate::harness::openai::member::SESSION) || session.starts_with(OLD_SESSION)
-}
 
 /// Call with the database lock and before any serving session is prepared.
 /// DDL is durable one statement at a time. The catalog tells a restart what
@@ -173,9 +167,9 @@ impl Settings {
                         if let (Some(name), Some(model)) = (words.next(), words.next()) {
                             let effort = words.next().unwrap_or("-");
                             if legacy_format {
-                                return format!("{name} {} {effort}\n", crate::harness::of_old_picks(model));
+                                return format!("{name} {} {effort}\n", of_old_picks(model));
                             } else if model.starts_with(OLD_MODEL) {
-                                return format!("{name} {} {effort}\n", crate::harness::openai_of(model));
+                                return format!("{name} {} {effort}\n", openai_of(model));
                             }
                         }
                         format!("{line}\n")

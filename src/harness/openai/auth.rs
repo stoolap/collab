@@ -20,6 +20,7 @@ use std::ffi::OsString;
 use std::sync::atomic::AtomicBool;
 
 use crate::harness::http;
+pub use crate::openai_accounting::Route;
 
 /// The service an OpenAI member's requests go to.
 pub const SERVICE: &str = "https://api.openai.com/v1";
@@ -99,14 +100,6 @@ pub trait Login: Send {
     fn sign_in(&self) -> Option<String> {
         Some(String::new())
     }
-}
-
-/// The authentication and response policy for one request.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Route {
-    #[default]
-    Plan,
-    Api,
 }
 
 /// A token given whole, which no refresh changes.

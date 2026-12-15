@@ -269,7 +269,7 @@ fn turn_requests_cost() {
     let db = Database::open_in_memory().unwrap();
     init_schema(&db).unwrap();
     let s = Session::new(db.clone()).unwrap();
-    let usage = crate::harness::openai::responses::Usage::default();
+    let usage = Usage::default();
     let ended = Ended { usage: &usage, status: Some(200), error: None, tries: 1, ms: 1 };
     db.execute("BEGIN", ()).unwrap();
     for i in 0..50_000_u32 {
@@ -381,7 +381,7 @@ fn an_openai_session_moves_all_or_none() {
             .collect()
     };
     let raw = |j: &str| RawValue::from_string(j.to_owned()).unwrap();
-    let usage = crate::harness::openai::responses::Usage::default();
+    let usage = Usage::default();
     let spent = |s: &Session| s.db.query_one::<i64, _>("SELECT COUNT(*) FROM openai_requests WHERE name = 'ann'", ()).unwrap();
     {
         let s = open();
@@ -461,7 +461,7 @@ fn an_openai_conversation_is_kept_in_order_and_resumed() {
     // a compaction's list takes the place of the conversation, in its order
     // with no row of its request (its insert failed), no unkept row is
     // marked kept
-    let usage = crate::harness::openai::responses::Usage::default();
+    let usage = Usage::default();
     let r = Request { name: "ann", session: "s2", turn: 1, seq: 0, kind: "compact", model: "m", effort: None };
     s.request_add(&r, &Ended { usage: &usage, status: Some(200), error: Some("unkept"), tries: 1, ms: 1 }).unwrap();
     s.items_set("s2", &[raw(r#"{"n":"a"}"#), raw(r#"{"n":"b"}"#)], None, None).unwrap();
@@ -484,7 +484,7 @@ fn an_openai_conversation_is_kept_in_order_and_resumed() {
 /// come with none: it goes on with the tools of then.
 #[test]
 fn paid_totals_from_the_request_rows_match_incremental_totals_after_reopen() {
-    use crate::harness::openai::{auth::Route, pricing::Ledger, responses::Usage};
+    use crate::openai_accounting::Route;
     let dir = tempfile::tempdir().unwrap();
     let dsn = format!("file://{}", dir.path().join("db").display());
     let ledger = std::sync::Arc::new(Ledger::default());
@@ -540,7 +540,7 @@ fn paid_totals_from_the_request_rows_match_incremental_totals_after_reopen() {
 
 #[test]
 fn cancelling_a_credential_rotation_leaves_the_old_requests_and_session() {
-    use crate::harness::openai::auth::Route;
+    use crate::openai_accounting::Route;
     use std::sync::atomic::{AtomicBool, Ordering};
     let db = Database::open_in_memory().unwrap();
     init_schema(&db).unwrap();
@@ -548,7 +548,7 @@ fn cancelling_a_credential_rotation_leaves_the_old_requests_and_session() {
     s.save_session("ann", "old", Some("origin")).unwrap();
     s.prompt_set("old", "Work.", Some("[]")).unwrap();
     s.items_add("old", &[serde_json::value::to_raw_value("old item").unwrap()]).unwrap();
-    let usage = crate::harness::openai::responses::Usage::default();
+    let usage = Usage::default();
     let row = Request { name: "ann", session: "old", turn: 1, seq: 0, kind: "transition", model: "m", effort: None };
     let ended = Ended { usage: &usage, status: Some(200), error: Some("unkept"), tries: 1, ms: 1 };
     let id = s.request_add_on(&row, &ended, Route::Api).unwrap();

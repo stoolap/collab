@@ -27,7 +27,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 pub use crate::store::About;
+pub use crate::store::SYSTEM;
 use crate::store::{Measured, OpenPoll, Session};
+pub use crate::text::local_time;
 
 mod plan_delegation;
 mod polls;
@@ -48,7 +50,7 @@ pub(crate) use review::Check;
 
 pub struct Hub {
     state: Mutex<State>,
-    pub(crate) api_spend: std::sync::Arc<crate::harness::openai::pricing::Ledger>,
+    pub(crate) api_spend: std::sync::Arc<crate::openai_accounting::pricing::Ledger>,
     pub(crate) openai_selection: Mutex<crate::harness::openai::auth::Selection>,
     wake: Condvar,
     /// Gets every message posted (the TUI and the agent manager).
@@ -404,9 +406,6 @@ pub enum Woke {
 
 /// How long a wait called while a restart waits takes to answer it.
 const RESTART_PAUSE: Duration = Duration::from_secs(5);
-
-/// The author of the messages collab writes itself.
-pub const SYSTEM: &str = "collab";
 
 /// Every poll's last option; a vote for it says why.
 pub const NONE: &str = "None of these";
@@ -1556,11 +1555,6 @@ impl Role {
 /// `name`'s role in `roles`.
 pub fn role_of(roles: &[(String, Role)], name: &str) -> Option<Role> {
     roles.iter().find(|(n, _)| n == name).map(|&(_, r)| r)
-}
-
-/// Unix seconds `at` as local "YYYY-MM-DD HH:MM".
-pub fn local_time(at: i64) -> String {
-    chrono::DateTime::from_timestamp(at, 0).map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default()
 }
 
 /// A time to schedule a task for, in unix seconds, from `now`: "+30m",

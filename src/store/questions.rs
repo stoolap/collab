@@ -16,7 +16,7 @@ use std::fmt::Write;
 
 use serde::{Deserialize, Serialize};
 
-use super::{About, INSERT_MESSAGE, Session};
+use super::{About, INSERT_MESSAGE, SYSTEM, Session};
 
 pub(crate) const OPEN: &str = "ask.open";
 pub(crate) const ANSWER: &str = "ask.answer";
@@ -191,7 +191,7 @@ impl Session {
         if tx.execute(COMPLETE_WRITE, (answer,))? != 1 {
             return Ok(false);
         }
-        tx.execute(INSERT_MESSAGE, (id, crate::runtime::hub::SYSTEM, "ask", body, None::<&str>, None::<i64>, None::<&str>, Some(UNCERTAIN), None::<&str>))?;
+        tx.execute(INSERT_MESSAGE, (id, SYSTEM, "ask", body, None::<&str>, None::<i64>, None::<&str>, Some(UNCERTAIN), None::<&str>))?;
         tx.commit()?;
         Ok(true)
     }

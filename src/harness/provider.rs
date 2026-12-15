@@ -26,14 +26,14 @@ use std::time::{Duration, Instant};
 
 use super::openai;
 pub use super::sign_in::Provider;
+pub use crate::openai_accounting::ApiLimits;
+pub use crate::openai_accounting::Route;
+pub use crate::openai_accounting::pricing::Estimate;
+#[cfg(test)]
+pub(crate) use crate::openai_accounting::pricing::Total;
 use crate::runtime::agents::Limit;
 use crate::runtime::hub::Hub;
-pub use openai::auth::Route;
 pub use openai::models::ApiModel;
-pub use openai::pricing::Estimate;
-#[cfg(test)]
-pub(crate) use openai::pricing::Total;
-pub use openai::responses::ApiLimits;
 
 mod quota;
 pub(crate) use quota::{WeeklyQuota, read_weekly_quota};
@@ -370,7 +370,7 @@ impl Provider {
     pub fn aside_session(self, from: &str) -> String {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         match self {
-            Self::Codex => format!("{from}~{}{nanos:x}", openai::member::SESSION),
+            Self::Codex => format!("{from}~{}{nanos:x}", crate::model_names::OPENAI_SESSION),
         }
     }
 

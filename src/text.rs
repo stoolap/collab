@@ -31,3 +31,8 @@ pub(crate) fn base64(s: impl AsRef<[u8]>, out: &mut String) {
         }
     }
 }
+
+/// Unix seconds `at` as local "YYYY-MM-DD HH:MM".
+pub fn local_time(at: i64) -> String {
+    chrono::DateTime::from_timestamp(at, 0).map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default()
+}

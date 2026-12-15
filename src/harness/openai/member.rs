@@ -43,7 +43,7 @@ use crate::store::{self, Session};
 /// Its models are the ones the signed-in plan lists: with no
 /// sign-in, the pickers show none and `accepts` takes none.
 pub(crate) const FEATURES: Features = Features {
-    prefix: "openai/",
+    prefix: crate::model_names::OPENAI_MODEL,
     icon: "provider:openai",
     models: &[],
     listed: Some(super::models::listed),
@@ -85,17 +85,12 @@ pub(crate) const FEATURES: Features = Features {
 /// "openai/", or its old alias: a session begun on either goes on
 /// with the same bytes.
 fn slug(model: &str) -> &str {
-    model.strip_prefix(FEATURES.prefix).or_else(|| model.strip_prefix(crate::store::openai_migration::OLD_MODEL)).unwrap_or(model)
+    model.strip_prefix(FEATURES.prefix).or_else(|| model.strip_prefix(crate::model_names::OLD_MODEL)).unwrap_or(model)
 }
-
-/// How a session begun here is named. It keeps the old name: OpenAI gets
-/// it as the session id and the prompt cache key, and Stoolap keeps it,
-/// so a new name would start every session's cache cold.
-pub(crate) const SESSION: &str = "openai-";
 
 pub(super) fn new_session() -> String {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    format!("{SESSION}{nanos:x}-{:x}", std::process::id())
+    format!("{}{nanos:x}-{:x}", crate::model_names::OPENAI_SESSION, std::process::id())
 }
 
 /// Model `model`'s context window ("openai/gpt-6-sol") on `route`: the API

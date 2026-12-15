@@ -452,7 +452,7 @@ impl App {
     /// left to put aside.
     pub(super) fn move_to_openai(&mut self) {
         let old = self.opts.model.clone();
-        let new = old.as_deref().map(|m| harness::openai_of(m).into_owned());
+        let new = old.as_deref().map(|m| crate::model_names::openai_of(m).into_owned());
         self.opts.model = new.clone();
         // (member, its model before, the line that says the move)
         let mut moved: Vec<(usize, Option<String>, String)> = Vec::new();
@@ -460,7 +460,7 @@ impl App {
         for i in 0..self.agents.len() {
             let a = &self.agents[i];
             let Some(from) = a.model.clone().or(old.clone()).filter(|m| harness::Kind::of(Some(m)) == harness::Kind::Wrapper) else { continue };
-            let to = harness::openai_of(&from).into_owned();
+            let to = crate::model_names::openai_of(&from).into_owned();
             let (name, thread) = (a.name.clone(), a.thread_moves(harness::Kind::of(Some(&to))));
             // never on the wrapper: it follows the group's model as it is
             if a.model.is_none() && !thread {
@@ -653,7 +653,7 @@ impl App {
     }
 
     pub(super) fn knows_model(&self, model: &str) -> bool {
-        let model = harness::openai_of(model);
+        let model = crate::model_names::openai_of(model);
         let kind = harness::Kind::of(Some(&model));
         let f = kind.features();
         if f.catalog_ids
@@ -670,7 +670,7 @@ impl App {
 
     pub(super) fn warn_api_window(&mut self, model: Option<&str>) {
         if self.picker.api_catalog.is_some()
-            && let Some(model) = model.map(harness::openai_of)
+            && let Some(model) = model.map(crate::model_names::openai_of)
             && harness::provider::Provider::for_model(&model).is_some_and(|p| p.api_window_unknown(&model))
         {
             self.info(format!("Collab does not know the context window for {model}."));

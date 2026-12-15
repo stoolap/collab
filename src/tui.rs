@@ -1087,7 +1087,7 @@ fn unlisted() -> Option<&'static str> {
 
 /// Whether /model and /spawn accept this choice.
 fn known_model(m: &str) -> bool {
-    let m = harness::openai_of(m);
+    let m = crate::model_names::openai_of(m);
     m == "default" || harness::Kind::of(Some(&m)).features().accepts(&m)
 }
 
@@ -1100,7 +1100,7 @@ fn shown(m: &str) -> String {
 /// A typed model as it is kept: anthropic/opus is Claude Code's opus, and
 /// the old OpenAI alias and the wrapper's codex/X are openai/X.
 fn typed(m: &str) -> String {
-    let m = harness::openai_of(m);
+    let m = crate::model_names::openai_of(m);
     harness::Kind::of(Some(&m)).features().typed(&m).to_owned()
 }
 

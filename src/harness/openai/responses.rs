@@ -23,8 +23,9 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
-use super::auth::Route;
 use crate::harness::http::{self, Error};
+use crate::openai_accounting::Route;
+pub use crate::openai_accounting::{ApiLimit, ApiLimits, Usage};
 use crate::runtime::agents::{Limit, RequestState};
 
 /// What the stream tells as it comes.
@@ -273,20 +274,6 @@ const KNOWN: [&str; 12] = [
     "content_filter",
 ];
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ApiLimits {
-    pub requests: ApiLimit,
-    pub tokens: ApiLimit,
-    pub project_tokens: ApiLimit,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ApiLimit {
-    pub limit: Option<u64>,
-    pub remaining: Option<u64>,
-    pub reset: Option<Duration>,
-}
-
 // OpenAI API guide, Rate limits in headers. Keep only these fields and
 // parse values before they can reach logs, storage, or the front ends.
 // The last two fields are read only on failure.
@@ -528,37 +515,6 @@ fn refusal(status: u16, error: Option<Failure>, headers: &[(&str, &str)], reques
             None => why.to_owned(),
         }
     })
-}
-
-/// The tokens a response took.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
-pub struct Usage {
-    #[serde(rename = "input_tokens")]
-    pub input: u64,
-    #[serde(rename = "output_tokens")]
-    pub output: u64,
-    #[serde(rename = "input_tokens_details", default, deserialize_with = "cached")]
-    pub cached: u64,
-    #[serde(rename = "output_tokens_details", default, deserialize_with = "reasoning")]
-    pub reasoning: u64,
-}
-
-fn cached<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
-    #[derive(Deserialize)]
-    struct Details {
-        #[serde(default)]
-        cached_tokens: u64,
-    }
-    Ok(Option::<Details>::deserialize(d)?.map_or(0, |x| x.cached_tokens))
-}
-
-fn reasoning<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
-    #[derive(Deserialize)]
-    struct Details {
-        #[serde(default)]
-        reasoning_tokens: u64,
-    }
-    Ok(Option::<Details>::deserialize(d)?.map_or(0, |x| x.reasoning_tokens))
 }
 
 /// An event's data, only what is read of it.
