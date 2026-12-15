@@ -4596,6 +4596,16 @@ fn a_failed_turn_shows_its_status_and_copy_error_copies_the_row() {
     app.agent_event(0, AgentEvent::FailStatus(503));
     app.agent_event(0, AgentEvent::Exited);
     assert_eq!(app.agents[0].fail_status, None);
+    // nor one left over with no end when a new turn begins
+    app.agent_event(0, AgentEvent::FailStatus(503));
+    app.agents[0].since = None;
+    let later = fail(&mut app, None, "connection reset");
+    assert!(badges(&row(&app, later)).is_empty());
+    // a turn under way keeps the status its request just gave
+    app.agents[0].begin_turn();
+    app.agent_event(0, AgentEvent::FailStatus(503));
+    app.agents[0].begin_turn();
+    assert_eq!(app.agents[0].fail_status, Some(503));
 
     // a side answer's failure says so
     let side = app.entry("alice", Some(0), Kind::Info, "What changed?".into(), "usage limit".into());

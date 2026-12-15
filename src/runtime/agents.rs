@@ -1006,9 +1006,10 @@ impl Agent {
     }
 
     /// Its turn begins, unless one is under way: when, and its spend and
-    /// last request counted then.
+    /// last request counted then. A status an earlier turn left unread goes.
     pub fn begin_turn(&mut self) {
         if self.since.is_none() {
+            self.fail_status = None;
             self.since = Some(Instant::now());
             self.turn_from = (self.cost(), self.tokens_to.as_ref().map_or(0, |t| t.1));
         }
