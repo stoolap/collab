@@ -82,9 +82,22 @@ have noise cells, 1024 to 12736 px each (`record` lists them).
 | Deny 1 px down | 138 | no |
 | One letter of Allow gone | 14 | no |
 
-400 is above the clock's patches, which a 3-round record can miss when
-all three fall in the same minute, and below the smallest pane, colour
-or button change tried.
+**What is left after the masks**, measured against the 0.9.56 baseline
+(commit ddf32d7e) with 5 more independent rounds of the same commit and
+Tern, 5 samples of each of the 62 shots:
+
+- 61 shots: largest patch 206 px (`phone/branch/stream`, once); most stay
+  at 134–179 px, the clock, which was in another minute than the record.
+  Without the masks the largest is 13505 px
+  (`desktop/inbox/reply-keyboard-open-dark`).
+- `phone/inbox/list-dark` is not stable: 676 px in 4 of 5 rounds. The
+  rows' text is dimmer than in the baseline, as if shot during a fade.
+  All 3 record rounds had the brighter text, so no mask covers it, and a
+  check on the same Tern fails there. It is the one shot over 400.
+
+So 400 lies between the noise left (206) and the smallest change caught
+(431). The margin above is small: a 2 px move is caught, a 1 px move is
+not.
 
 ## When it fails
 
@@ -104,7 +117,8 @@ or button change tried.
 - A scene that fails is shot once more, and the summary names it.
   Desktop `inbox` is not stable: it failed in 5 of 16 runs (its hover on
   `.tn-nd-card` or `.sf-overlay .sf-item` found nothing), once twice in a
-  row, which stops the command.
+  row, which stops the command. In the 5 measured rounds it failed once
+  in 3 of them, and passed on its second try each time.
 
 Exit status: 0 all match, 1 a shot differs, 2 an error.
 
@@ -119,8 +133,9 @@ Exit status: 0 all match, 1 a shot differs, 2 an error.
 - **A change inside a noise cell is not seen.** Notifications and scroll
   cover large parts of the My messages shots.
 - **Cost.** `record` took 1055 s (debug build, then 3 rounds); its
-  temporary directory peaked at 2.7 GB and is removed at the end. `check`
-  shoots one round: about a third of that, plus the build.
+  temporary directory peaked at 2.7 GB and is removed at the end. The 5
+  measured rounds took 1851 s with a 43 s build, so one round is about
+  360 s: a `check` is about 400 s, with the same 2.7 GB peak.
 - With the same Tern version, the check measures only how stable the shots
   are; it says so.
 
