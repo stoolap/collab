@@ -50,6 +50,7 @@ fn ask(endpoint: &Endpoint, taken: &dyn Fn(&str) -> bool) -> (Result<Answer, Fai
         Event::Text(t) => heard.push(format!("text:{t}")),
         Event::Thinking(t) => heard.push(format!("thinking:{t}")),
         Event::Progress => {}
+        Event::Status(s) => heard.push(format!("status:{s}")),
     });
     (got, heard)
 }

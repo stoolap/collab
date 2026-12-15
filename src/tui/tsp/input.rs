@@ -141,6 +141,7 @@ impl App {
                 EntryAction::Read => matches!(self.panel, Some((Panel::Inbox, _))) && listed(),
                 EntryAction::Open => self.can_open() && listed(),
                 EntryAction::Retry => e.can_retry(),
+                EntryAction::CopyError => e.is_retry_notice(),
                 EntryAction::Unfold(_) => matches!(e.kind, Kind::Tool(_)),
             }
         });
@@ -150,11 +151,20 @@ impl App {
                 EntryAction::Read => "read",
                 EntryAction::Open => "open",
                 EntryAction::Retry => "retry",
+                EntryAction::CopyError => "copy error",
                 EntryAction::Unfold(_) => "unfold",
             };
             self.log_discarded_entry(label, serial, if index.is_some() { "not available" } else { "trimmed" });
         }
         target
+    }
+
+    /// Copies `text` to the clipboard: its OSC 52 sequence, and the Copied
+    /// toast that shows it.
+    fn copy(&mut self, text: String) -> String {
+        let osc = osc52(&text);
+        self.surface.copied = Some((self.surface.copied.as_ref().map_or(1, |c| c.0 + 1), text));
+        osc
     }
 
     fn log_discarded_entry(&mut self, label: &'static str, serial: u64, why: &str) {
@@ -287,6 +297,7 @@ impl App {
                             focus_editor = true;
                         }
                         EntryAction::Retry => self.retry(i),
+                        EntryAction::CopyError => fx.copy = Some(self.copy(self.entries[i].failure_text())),
                         EntryAction::Unfold(open) if open && !self.opened.contains(&i) => self.opened.push(i),
                         EntryAction::Unfold(_) => {}
                     }
@@ -626,8 +637,7 @@ impl App {
             }
             Msg::Copy(id) => {
                 if let Some(text) = self.copy_rows().into_iter().find(|r| r.0 == id).map(|r| r.3) {
-                    fx.copy = Some(osc52(&text));
-                    self.surface.copied = Some((self.surface.copied.as_ref().map_or(1, |c| c.0 + 1), text));
+                    fx.copy = Some(self.copy(text));
                     self.panel = None;
                 }
             }

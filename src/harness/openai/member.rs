@@ -912,6 +912,7 @@ fn turn(
         seq: 0,
         unrecorded: (0, String::new()),
         retry: TurnRetry::Never,
+        status: None,
     };
     // the turn's end waits for its reply's id: collab takes a turn's
     // rewind point at its end; it gives the screen the model's window
@@ -948,7 +949,7 @@ fn turn(
         (Some(text), Ok(())) => synced = m.turn_with_wake(text, wake, read, set, items, &mut hold),
         (None, _) => {
             let error = m.compact(set, items, false, &mut hold).err().unwrap_or_default();
-            hold(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: None, window: 0, error, retry: m.retry });
+            m.ended(error, &mut hold);
         }
     }
     (own.context, own.estimate) = (m.context, m.estimate);

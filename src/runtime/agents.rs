@@ -205,6 +205,9 @@ pub enum AgentEvent {
     Notice(String),
     /// An OpenAI request will be retried after an interrupted stream.
     RequestRetry(String),
+    /// The HTTP status the provider answered the turn's last request
+    /// with. It comes just before the failed `TurnEnd`.
+    FailStatus(u16),
     /// A piece of text as it is written; the whole of it comes as `Text`.
     Delta(String),
     ApiAttempt(ApiAttempt),
@@ -579,6 +582,9 @@ pub struct Agent {
     /// The ChatGPT plan's usage limit stopped its last turn: what comes
     /// waits in `queue` until the person chooses Retry.
     pub limited: bool,
+    /// The status of `AgentEvent::FailStatus`, until its turn's end
+    /// takes it.
+    pub fail_status: Option<u16>,
     /// The person's posts told to it and not yet sent, each with the
     /// person: the turn that carries one may end with a guess at their
     /// next message.
@@ -653,6 +659,7 @@ impl Agent {
             first: None,
             joining: None,
             limited: false,
+            fail_status: None,
             asked: Vec::new(),
             read_due: false,
             brief_due: false,

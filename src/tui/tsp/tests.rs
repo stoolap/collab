@@ -4530,6 +4530,80 @@ fn a_tern_stream_action_rejects_the_wrong_entry_kind_once() {
     assert_eq!(app.reading, Some(post));
 }
 
+/// A failed turn's provider status is a badge between whose turn failed
+/// and why, and Copy error copies the row as it shows, masked. A status
+/// never passes to a later failure, and a number in the text is none.
+#[test]
+fn a_failed_turn_shows_its_status_and_copy_error_copies_the_row() {
+    let mut app = App::offline(&["alice"]);
+    app.tern = true;
+    app.paused = true;
+    let fail = |app: &mut App, status: Option<u16>, error: &str| {
+        app.agents[0].works();
+        app.agents[0].begin_turn();
+        if let Some(s) = status {
+            app.agent_event(0, AgentEvent::FailStatus(s));
+        }
+        app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: None, window: 0, error: error.into(), retry: Never });
+        app.entries.iter().rposition(|e| e.topic == "failed").unwrap()
+    };
+    let row = |app: &App, i: usize| app.node(i, false, false).to_json();
+    let badges = |row: &Value| row["c"].as_array().unwrap().iter().filter(|c| c["k"] == "badge").map(|c| c["p"]["text"].clone()).collect::<Vec<_>>();
+    let copy = |app: &mut App, i: usize| {
+        let fx = app.on_msg(Msg::Entry(app.entries[i].serial, EntryAction::CopyError));
+        let text = app.surface.copied.as_ref().unwrap().1.clone();
+        assert_eq!(fx.copy, Some(osc52(&text)));
+        text
+    };
+    let key = "sk-ant-api03-AbCdEf0123456789xyz";
+    let first = fail(&mut app, Some(429), &format!("API Error: 429 Rate limited for {key}"));
+    let r = row(&app, first);
+    assert_eq!(badges(&r), ["429"], "{r}");
+    assert!(!r.to_string().contains(key), "{r}");
+    let order: Vec<&str> = r["c"].as_array().unwrap().iter().map(|c| c["p"]["key"].as_str().unwrap_or_default()).collect();
+    assert_eq!(order, ["icon", "who", "code", "head", "retry", "copy-error"], "{r}");
+    // the badge parts who and why: no dot after it
+    assert_eq!(r["c"][3]["p"]["spans"][0]["t"], "API Error: 429 Rate limited for sk-ant-…[secret]");
+    let copied = copy(&mut app, first);
+    assert_eq!(copied, format!("@alice's turn failed [429]: {}", app.entries[first].detail));
+    assert_eq!(copied, "@alice's turn failed [429]: API Error: 429 Rate limited for sk-ant-…[secret]");
+
+    // a later failure with no status: no badge, whatever its text says
+    let second = fail(&mut app, None, "API Error: 529 Overloaded");
+    assert!(badges(&row(&app, second)).is_empty());
+    assert_eq!(copy(&mut app, second), "@alice's turn failed: API Error: 529 Overloaded");
+    // the first is retried now: its badge and Copy error stay
+    assert_eq!(app.entries[first].topic, "retried");
+    let r = row(&app, first);
+    assert_eq!(badges(&r), ["429"]);
+    assert!(r.to_string().contains(r#""t":"retried""#) && r.to_string().contains("Copy error"), "{r}");
+    assert!(copy(&mut app, first).starts_with("@alice's turn failed [429]: "));
+
+    // a phone: why takes the whole width under the badge, the buttons a
+    // line of their own; a row with no badge keeps why beside who
+    app.surface.cols = 48;
+    let keys = |v: &Value| v["c"].as_array().unwrap().iter().map(|c| c["p"]["key"].as_str().unwrap_or_default().to_owned()).collect::<Vec<_>>();
+    let owned = |k: &[&str]| k.iter().map(|k| k.to_string()).collect::<Vec<_>>();
+    let r = row(&app, first);
+    assert_eq!((r["k"].as_str(), keys(&r)), (Some("col"), owned(&["line", "head", "acts"])), "{r}");
+    assert_eq!((keys(&r["c"][0]), keys(&r["c"][2])), (owned(&["icon", "who", "code"]), owned(&["retried", "copy-error"])));
+    let r = row(&app, second);
+    assert_eq!(keys(&r), owned(&["line", "acts"]), "{r}");
+    assert_eq!((keys(&r["c"][0]), keys(&r["c"][1])), (owned(&["icon", "head"]), owned(&["retry", "copy-error"])));
+    app.surface.cols = 0;
+
+    // a status the process's end took does not reach the next turn's failure
+    app.agent_event(0, AgentEvent::FailStatus(503));
+    app.agent_event(0, AgentEvent::Exited);
+    assert_eq!(app.agents[0].fail_status, None);
+
+    // a side answer's failure says so
+    let side = app.entry("alice", Some(0), Kind::Info, "What changed?".into(), "usage limit".into());
+    app.entries[side].topic = "btw failed".into();
+    assert!(badges(&row(&app, side)).is_empty());
+    assert_eq!(copy(&mut app, side), "@alice's side answer failed: usage limit");
+}
+
 #[test]
 fn a_retry_for_a_live_but_undrawn_entry_is_discarded_once() {
     let mut app = App::offline(&["alice"]);

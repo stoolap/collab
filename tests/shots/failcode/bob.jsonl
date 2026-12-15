@@ -1,0 +1,2 @@
+{"type":"system","subtype":"init","session_id":"shot-bob"}
+{"type":"result","subtype":"success","is_error":true,"result":"API Error: Connection lost mid-response. The proxy at the edge closed the stream after 45 seconds without a byte, so nothing was kept from this answer.","api_error_status":null}

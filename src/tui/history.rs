@@ -136,6 +136,7 @@ impl App {
             call: String::new(),
             under: String::new(),
             to: Vec::new(),
+            code: None,
         })
     }
 
@@ -379,6 +380,7 @@ impl App {
                 post: e.post,
                 about: e.about.clone(),
                 unread: self.unread.contains(&i),
+                code: e.code,
             };
             out.push_str(&serde_json::to_string(&kept)?);
             out.push('\n');
@@ -462,6 +464,7 @@ impl App {
                 call: String::new(),
                 under: String::new(),
                 to: Vec::new(),
+                code: k.code,
             });
             if self.entries[ix].kind == Kind::Mine {
                 self.entries[ix].to = self.addressed(&self.entries[ix].text);

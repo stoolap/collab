@@ -483,34 +483,56 @@ impl App {
                     .child(body)
                     .into()
             }
-            // a member's turn that failed on its own: why, in red, and Retry,
-            // which tells it to go on; once retried, the button is gone
+            // a member's turn that failed on its own: why, in red, the
+            // provider's status as a badge, Retry, which tells it to go on,
+            // and Copy error; once retried, Retry is gone
             Kind::Info if e.is_retry_notice() => {
-                // a side question's Retry asks it again aside
-                let said = if e.topic.starts_with("btw") { "side answer" } else { "turn" };
-                let mut head =
-                    vec![ui::span(format!("@{}'s {said} failed", e.who)).style(ui::Token::Error), ui::span(format!(" · {}", e.detail)).style(ui::Token::Dim)];
+                let who = ui::span(e.failure_head()).style(ui::Token::Error);
+                // the badge stands between whose turn failed and why, and
+                // parts them itself
+                let why = if e.code.is_some() { e.detail.clone() } else { format!(" · {}", e.detail) };
+                let mut head = vec![ui::span(why).style(ui::Token::Dim)];
                 // when collab tries again on its own
                 if let Some((_, at)) = e.text.split_once("; collab retries at ").filter(|_| e.topic == "failed") {
                     head.push(ui::span(format!(" · retries at {at}")).style(ui::Token::Accent));
                 }
-                let mut row = ui::row()
-                    .key(e.serial)
-                    .role("collab.warning")
-                    .prop("tone", "error")
-                    .gap(ui::Gap::Sm)
-                    .prop("align", "start")
-                    .child(ui::icon("x-circle").key("icon"))
-                    .child(ui::text(head).key("head").prop("grow", 1));
-                let retry = || ui::button("Retry").key("retry").on_click(Msg::Entry(e.serial, EntryAction::Retry));
-                row = match e.topic.as_str() {
-                    "failed" if let Some(provider) = crate::harness::sign_in::Provider::in_error(&e.detail) => {
-                        row.child(ui::button(provider.button()).key("sign-in").on_click(Msg::SignIn(provider))).child(retry())
+                let mut line = ui::row().gap(ui::Gap::Sm).prop("align", "start").child(ui::icon("x-circle").key("icon"));
+                let mut why = None;
+                if let Some(code) = e.code {
+                    line = line
+                        .child(ui::text(who).key("who").prop("wrap", "none").prop("shrink", 0))
+                        .child(ui::badge(code.to_string()).key("code").tone(ui::Tone::Error).prop("shrink", 0));
+                    let text = ui::text(head).key("head").prop("grow", 1);
+                    // a phone gives why the whole width under the badge
+                    if narrow {
+                        why = Some(text);
+                    } else {
+                        line = line.child(text);
                     }
-                    "failed" | "btw failed" | "report failed" => row.child(retry()),
-                    _ => row.child(ui::text(ui::span("retried").style(ui::Token::Dim)).key("retried").prop("wrap", "none").prop("shrink", 0)),
+                } else {
+                    head.insert(0, who);
+                    line = line.child(ui::text(head).key("head").prop("grow", 1));
+                }
+                let retry = || ui::button("Retry").key("retry").on_click(Msg::Entry(e.serial, EntryAction::Retry));
+                let mut acts: Vec<Node<Msg>> = match e.topic.as_str() {
+                    "failed" if let Some(provider) = crate::harness::sign_in::Provider::in_error(&e.detail) => {
+                        vec![ui::button(provider.button()).key("sign-in").on_click(Msg::SignIn(provider)).into(), retry().into()]
+                    }
+                    "failed" | "btw failed" | "report failed" => vec![retry().into()],
+                    _ => vec![ui::text(ui::span("retried").style(ui::Token::Dim)).key("retried").prop("wrap", "none").prop("shrink", 0).into()],
                 };
-                row.into()
+                acts.push(ui::button("Copy error").key("copy-error").on_click(Msg::Entry(e.serial, EntryAction::CopyError)).into());
+                // a phone has no room beside why: the buttons take a line of their own
+                if narrow {
+                    let acts = ui::row().key("acts").gap(ui::Gap::Sm).prop("wrap", true).children(acts);
+                    let col = ui::col().key(e.serial).role("collab.warning").prop("tone", "error").gap(ui::Gap::Xs).child(line.key("line"));
+                    match why {
+                        Some(why) => col.child(why).child(acts).into(),
+                        None => col.child(acts).into(),
+                    }
+                } else {
+                    line.children(acts).key(e.serial).role("collab.warning").prop("tone", "error").into()
+                }
             }
             // A member's warning is collab's reply in amber.
             Kind::Info if e.topic == "warned" => {

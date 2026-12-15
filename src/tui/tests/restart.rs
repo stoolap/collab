@@ -535,6 +535,33 @@ fn a_restart_keeps_what_is_unread_unread() {
     assert_eq!(shown, ["[answer] @robin not yet"]);
 }
 
+/// A failed turn's status is kept over a restart. An entry with none
+/// keeps the bytes it had before collab kept a status, and such an old
+/// line reads back with no status.
+#[test]
+fn a_restart_keeps_a_failed_turns_status_and_old_lines_read_without() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::offline(&["alice"]);
+    app.paths.data = dir.path().to_path_buf();
+    let failed = app.entry("alice", Some(0), Kind::Info, "@alice's turn failed: slow down".into(), "slow down".into());
+    app.entries[failed].topic = "failed".into();
+    app.entries[failed].code = Some(429);
+    app.entry("alice", Some(0), Kind::Info, "@alice's turn failed: lost".into(), "lost".into());
+    app.keep().unwrap();
+    let kept = std::fs::read_to_string(dir.path().join(STREAM_FILE)).unwrap();
+    let lines: Vec<&str> = kept.lines().collect();
+    assert!(lines[0].ends_with(r#","unread":false,"code":429}"#), "{}", lines[0]);
+    assert!(lines[1].ends_with(r#","unread":false}"#), "{}", lines[1]);
+    // a line from before: no code key at all
+    let old = lines[0].replace(r#","code":429"#, "");
+    std::fs::write(dir.path().join(STREAM_FILE), format!("{}\n{old}\n", lines[0])).unwrap();
+    let mut next = App::offline(&["alice"]);
+    next.paths.data = dir.path().to_path_buf();
+    next.replay();
+    let codes: Vec<Option<u16>> = next.entries.iter().filter(|e| e.text.contains("slow down")).map(|e| e.code).collect();
+    assert_eq!(codes, [Some(429), None]);
+}
+
 #[test]
 fn which_failures_collab_retries_and_when() {
     let min = |m: u64| Some(Duration::from_secs(m * 60));

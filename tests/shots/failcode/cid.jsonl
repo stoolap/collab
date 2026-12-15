@@ -1,0 +1,2 @@
+{"type":"system","subtype":"init","session_id":"shot-cid"}
+{"type":"result","subtype":"success","is_error":true,"result":"API Error: 529 {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}","api_error_status":529}

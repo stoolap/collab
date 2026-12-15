@@ -396,6 +396,29 @@ fn a_429_or_5xx_is_tried_again_after_a_wait_that_stop_ends() {
     assert_eq!(took.iter().count(), 1);
 }
 
+/// A turn's failure says the status of its last try only: a 429 that a
+/// lost connection follows gives none.
+#[test]
+fn a_failed_turn_says_the_status_of_its_last_try() {
+    let status = |replies: Vec<Reply>| {
+        let (url, _took, server) = serve(replies);
+        let mut r = member(Some(&url), None, 0, QUICK);
+        r.member.send("hi", &NO_MODEL).unwrap();
+        let (seen, error) = turn_end(&r.events);
+        server.join().unwrap();
+        assert!(error.is_some());
+        let statuses: Vec<u16> = seen.iter().filter_map(|e| if let AgentEvent::FailStatus(s) = e { Some(*s) } else { None }).collect();
+        // it comes last, just before the turn's end
+        assert!(statuses.is_empty() || matches!(seen.last(), Some(AgentEvent::FailStatus(_))));
+        statuses
+    };
+    let slow = || json_reply(429, r#"{"error":{"message":"slow down"}}"#);
+    assert_eq!(status(vec![slow(), slow(), slow(), slow()]), [429]);
+    // the listener is gone after the first reply: the next tries cannot connect
+    assert_eq!(status(vec![slow()]), [] as [u16; 0]);
+    assert_eq!(status(vec![json_reply(400, r#"{"error":{"message":"bad model"}}"#)]), [400]);
+}
+
 /// A loopback endpoint that starts its answer and holds it until the
 /// sender is dropped.
 fn hold() -> (String, mpsc::Sender<()>, std::thread::JoinHandle<()>) {

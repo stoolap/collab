@@ -423,6 +423,10 @@ impl App {
         if matches!(e, AgentEvent::Exited | AgentEvent::LaunchFailed(_)) {
             self.finish_member_job_outputs(i);
         }
+        // a status is its turn's alone: an end that shows none drops it
+        if matches!(e, AgentEvent::Exited | AgentEvent::LaunchFailed(_)) || (matches!(e, AgentEvent::TurnEnd { .. }) && self.agents[i].resuming) {
+            self.agents[i].fail_status = None;
+        }
         let name = self.agents[i].name.clone();
         // a turn collab did not start, as Claude Code's own on a background
         // shell's end: it works, and what comes for it waits for the turn's end
@@ -665,6 +669,7 @@ impl App {
                 self.tokens(i);
             }
             AgentEvent::Window(window) => self.agents[i].window = window,
+            AgentEvent::FailStatus(status) => self.agents[i].fail_status = Some(status),
             AgentEvent::TurnEnd { is_error, cost, window, error, retry } => self.member_turn_end(i, name, is_error, cost, window, (error, retry)),
             // silent in Claude Code's output otherwise: the person sees why
             // a member may have forgotten something

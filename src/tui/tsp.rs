@@ -234,6 +234,8 @@ pub(super) enum EntryAction {
     /// The toast's Open: My messages opens on the message.
     Open,
     Retry,
+    /// A failure row's Copy error.
+    CopyError,
     Unfold(bool),
 }
 
@@ -431,6 +433,7 @@ pub(super) fn button(m: &Msg) -> Option<String> {
         Msg::Entry(_, EntryAction::Read) => "Read",
         Msg::Entry(_, EntryAction::Open) => "OpenMessage",
         Msg::Entry(_, EntryAction::Retry) => "Retry",
+        Msg::Entry(_, EntryAction::CopyError) => "CopyError",
         Msg::Entry(_, EntryAction::Unfold(_)) => "Unfold",
         _ => "",
     };

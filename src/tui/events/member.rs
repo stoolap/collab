@@ -253,6 +253,8 @@ impl App {
         let safe = self.live_masks[i].finish();
         self.append_delta(i, &name, safe);
         self.surface.member_failures.remove(&i);
+        // the status the provider gave the turn's last request, if any
+        let code = self.agents[i].fail_status.take();
         let a = &mut self.agents[i];
         let read_quota = a.harness.features().billing == harness::Billing::Quota && !a.stopped && !self.waiting && !self.paused;
         let reported = std::mem::take(&mut a.compaction_usage_reported);
@@ -418,6 +420,7 @@ impl App {
                 self.surface.member_failures.insert(i, tsp::MemberFailure::Turn);
             }
             let ix = self.entry(&name, Some(i), Kind::Info, text, error);
+            self.entries[ix].code = code;
             if report && self.agents[i].limited {
                 self.entries[ix].topic = "report failed".into();
             } else if !report {

@@ -1,0 +1,2 @@
+{"type":"assistant","message":{"content":[{"type":"text","text":"The tests pass now."}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"The tests pass now.","total_cost_usd":0.01}

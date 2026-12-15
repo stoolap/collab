@@ -360,6 +360,8 @@ struct Entry {
     /// The members a message of the person's went to, read once from its
     /// mentions: one member's stream shows it.
     to: Vec<usize>,
+    /// The HTTP status a failed turn's provider gave, for its badge.
+    code: Option<u16>,
 }
 
 const TURN_ENDED: &str = "· turn ended";
@@ -376,6 +378,22 @@ impl Entry {
 
     fn is_retry_notice(&self) -> bool {
         self.can_retry() || (self.kind == Kind::Info && matches!(self.topic.as_str(), "retried" | "btw retried"))
+    }
+
+    /// A failure row's head: whose turn, or side answer, failed.
+    fn failure_head(&self) -> String {
+        // a side question's Retry asks it again aside
+        let said = if self.topic.starts_with("btw") { "side answer" } else { "turn" };
+        format!("@{}'s {said} failed", self.who)
+    }
+
+    /// What a failure row's Copy error copies: its head, its status and
+    /// why, as the row shows them.
+    fn failure_text(&self) -> String {
+        match self.code {
+            Some(code) => format!("{} [{code}]: {}", self.failure_head(), self.detail),
+            None => format!("{}: {}", self.failure_head(), self.detail),
+        }
     }
 }
 
@@ -421,6 +439,9 @@ struct Kept {
     /// Unread in My messages: a restart keeps it so.
     #[serde(default)]
     unread: bool,
+    /// A failed turn's HTTP status. The rest keep their bytes without it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    code: Option<u16>,
 }
 
 #[derive(Clone, Copy, PartialEq)]

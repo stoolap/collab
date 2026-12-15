@@ -1070,6 +1070,9 @@ pub(crate) fn events(m: Value) -> Vec<AgentEvent> {
             if used != [0; 4] {
                 out.push(AgentEvent::Used(used));
             }
+            if let Some(status) = m["api_error_status"].as_u64().and_then(|s| u16::try_from(s).ok()).filter(|_| m["is_error"] == true) {
+                out.push(AgentEvent::FailStatus(status));
+            }
             out.push(AgentEvent::TurnEnd {
                 is_error: m["is_error"] == true,
                 cost: m["total_cost_usd"].as_f64(),
@@ -1609,6 +1612,24 @@ mod tests {
         assert!(!events(result("stale")).iter().any(|e| matches!(e, AgentEvent::Notice(_))));
         events(call("current"));
         assert!(events(result("current")).iter().any(|e| matches!(e, AgentEvent::Notice(_))));
+    }
+
+    /// A failed result's `api_error_status`, as Claude Code ends a turn,
+    /// comes just before the turn's end; the number in its text does not.
+    #[test]
+    fn a_failed_claude_turn_says_its_api_status() {
+        let mut events = process_events("ann".into(), None, None);
+        let ends = |events: &mut dyn FnMut(Value) -> Vec<AgentEvent>, result: &str| {
+            let out = events(serde_json::from_str(result).unwrap());
+            let at = out.iter().position(|e| matches!(e, AgentEvent::TurnEnd { .. })).unwrap();
+            out[..at].iter().filter_map(|e| if let AgentEvent::FailStatus(s) = e { Some(*s) } else { None }).collect::<Vec<_>>()
+        };
+        let failed = r#"{"type":"result","subtype":"success","is_error":true,"result":"API Error: 529 Overloaded","api_error_status":529}"#;
+        assert_eq!(ends(&mut events, failed), [529]);
+        let no_status = r#"{"type":"result","subtype":"success","is_error":true,"result":"API Error: 529 Overloaded","api_error_status":null}"#;
+        assert_eq!(ends(&mut events, no_status), [] as [u16; 0]);
+        let ok = r#"{"type":"result","subtype":"success","is_error":false,"result":"Done.","api_error_status":529}"#;
+        assert_eq!(ends(&mut events, ok), [] as [u16; 0]);
     }
 
     #[test]

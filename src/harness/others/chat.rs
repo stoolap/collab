@@ -45,6 +45,8 @@ pub enum Event<'a> {
     Thinking(&'a str),
     /// Something came: no text to show.
     Progress,
+    /// The endpoint refused the request with this HTTP status.
+    Status(u16),
 }
 
 /// A tool call of the model.
@@ -132,6 +134,7 @@ pub fn stream(
             Some(text) => text,
             None => res.text(ERROR_MAX).map_err(failed)?,
         };
+        on(Event::Status(res.status));
         return Err(refusal(endpoint, res.status, &text, tools));
     }
     let json = res.header("content-type").is_some_and(|ct| {

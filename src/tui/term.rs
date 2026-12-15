@@ -368,8 +368,7 @@ impl App {
             Kind::Info if matches!(e.topic.as_str(), "failed" | "retried" | "btw failed" | "btw retried" | "report failed") => {
                 // why, in red, and Retry, which tells it to go on; once retried, said so
                 let mut first = head("✗", Style::default().fg(Color::Red));
-                let side = e.topic.starts_with("btw");
-                let said = if side { format!("@{}'s side answer failed", e.who) } else { format!("@{}'s turn failed", e.who) };
+                let said = e.failure_head();
                 let at = e.text.split_once("; collab retries at ").filter(|_| e.topic == "failed").map(|(_, at)| format!(" · retries at {at}"));
                 // why gives way, so Retry stays on the line
                 let sign_in = (e.topic == "failed").then(|| crate::harness::sign_in::Provider::in_error(&e.detail)).flatten();

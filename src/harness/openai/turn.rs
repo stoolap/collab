@@ -132,6 +132,9 @@ pub struct Member<'a> {
     /// many, and why the last could not.
     pub unrecorded: (u32, String),
     pub retry: TurnRetry,
+    /// The HTTP status the last request failed with; none once one
+    /// succeeds or fails without one.
+    pub status: Option<u16>,
 }
 
 /// What one turn runs with.
@@ -450,6 +453,7 @@ impl Member<'_> {
             (self.login.route() == Route::Api).then(|| ApiRetry { name: self.name, deadline: None, ledger: store.api_ledger(), epoch: self.login.api_epoch() });
         let mut got = send_on(self.url, self.login, session, body, self.stop, &held, kind != "transition", &mut tried, api, on);
         self.retry = tried.retry(&got);
+        self.status = if let Err(Error::Status(status, _)) = &got { Some(*status) } else { None };
         if let (Some((ledger, attempt)), Some(limits), Some(at)) = (scope, tried.api_limits, tried.api_observed) {
             ledger.report_at(attempt, self.name, set.model, limits, at);
         }
@@ -529,7 +533,7 @@ impl Member<'_> {
         if self.auto && self.history_route == self.login.route() && self.context.max(self.estimate) >= compact_at(set.window, self.login.route()) {
             if let Err(error) = self.compact_before(set, items, true, Some(&user), emit) {
                 items.push(user);
-                emit(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: None, window: 0, error, retry: self.retry });
+                self.ended(error, emit);
                 return true;
             }
         } else {
@@ -813,7 +817,7 @@ impl Member<'_> {
                 && self.context >= compact_at(set.window, self.login.route())
                 && let Err(error) = self.compact(set, items, true, emit)
             {
-                emit(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: None, window: 0, error, retry: self.retry });
+                self.ended(error, emit);
                 return true;
             }
             kept = items.len();
@@ -831,8 +835,17 @@ impl Member<'_> {
             }
             error.push_str(&format!("collab cannot keep the conversation: {e}"));
         }
-        emit(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: None, window: 0, error, retry: self.retry });
+        self.ended(error, emit);
         kept.is_ok()
+    }
+
+    /// Ends the turn with `error` (none: it went well or was stopped): a
+    /// failure first says the status its last request failed with.
+    pub fn ended(&self, error: String, emit: &mut dyn FnMut(AgentEvent)) {
+        if let Some(status) = self.status.filter(|_| !error.is_empty()) {
+            emit(AgentEvent::FailStatus(status));
+        }
+        emit(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: None, window: 0, error, retry: self.retry });
     }
 }
 

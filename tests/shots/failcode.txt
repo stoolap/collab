@@ -1,0 +1,31 @@
+# MEMBERS=ann,bob,cid. Three failed turns: ann's 429 with its badge, then
+# retried by a new message; bob's long error with no status, so no badge;
+# cid's 529 still failing. Each row has Copy error.
+type "@ann run the tests"
+key Return
+settle 1
+type "@bob check the proxy"
+key Return
+settle 1
+type "@cid update the docs"
+key Return
+settle 1
+# real time for the plays: settle's waits are app time
+split down
+run "sleep 3" done
+close
+settle 1
+type "@ann go on"
+key Return
+split down
+run "sleep 3" done
+close
+settle 2
+shot failcode
+# Copy error on cid's row: the Copied toast, which stays 2.2 s, says
+# what it copied (a short real wait for the click to reach collab)
+click 998 115
+split down
+run "sleep 0.5" done
+close
+shot copied

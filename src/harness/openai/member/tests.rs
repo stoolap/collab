@@ -870,6 +870,35 @@ fn a_request_not_recorded_is_told_once_and_the_turn_goes_on() {
     }
 }
 
+/// A turn a request's HTTP status refused says that status just before
+/// its end; a failure the stream gives with no status says none.
+#[test]
+fn a_failed_turn_says_its_requests_status() {
+    use super::super::turn::tests::server;
+    let body = r#"{"error":{"message":"The model does not exist."}}"#;
+    let refused = format!("HTTP/1.1 400 No\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+    let stream = "data: {\"type\":\"error\",\"message\":\"boom\"}\n\n";
+    let failed = format!("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{stream}", stream.len());
+    for (reply, want) in [(refused, vec![400]), (failed, vec![])] {
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let (url, _) = server(vec![Some(reply)]);
+        let (mut n, events, _dir, go) = member_at(&url, Some("openai/gpt-test"), db);
+        drop(go);
+        n.send("hi", &NO_MODEL).unwrap();
+        let mut statuses = Vec::new();
+        let end = loop {
+            match events.recv_timeout(Duration::from_secs(5)).unwrap().1 {
+                AgentEvent::FailStatus(s) => statuses.push(s),
+                AgentEvent::TurnEnd { is_error, .. } => break is_error,
+                _ => {}
+            }
+        };
+        assert!(end);
+        assert_eq!(statuses, want);
+    }
+}
+
 #[test]
 fn kill_with_sends_queued_runs_none_and_ends() {
     let (mut n, events, _dir, go) = member();

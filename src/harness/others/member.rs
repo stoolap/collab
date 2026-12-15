@@ -423,6 +423,8 @@ struct Turn<'a> {
     window: u64,
     answers: &'a Receiver<Answered>,
     stop: &'a AtomicBool,
+    /// The HTTP status the last try was refused with, if any.
+    status: std::cell::Cell<Option<u16>>,
 }
 
 /// Runs a turn on `text`, or a /compact with none.
@@ -455,12 +457,12 @@ fn turn(
     };
     let (window, _) = endpoint.window(id);
     emit(AgentEvent::Window(window));
-    let mut t = Turn { own, endpoint, id, window, answers, stop };
+    let mut t = Turn { own, endpoint, id, window, answers, stop, status: Default::default() };
     let synced = match text {
         Some(text) => t.send(text, wake, read, items, emit),
         None => {
             let error = t.compact(items, false, None, emit).err().unwrap_or_default();
-            emit(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: None, window, error, retry: TurnRetry::Never });
+            t.ended(error, emit);
             true
         }
     };
@@ -524,7 +526,12 @@ impl Turn<'_> {
         let taken = |id: &str| store.call_of(session, id).ok().flatten().is_some();
         let mut waits = self.own.retries.iter();
         loop {
-            match chat::stream(&self.endpoint, body, true, &taken, self.stop, IDLE, |e| on(Heard::Event(e))) {
+            self.status.set(None);
+            let heard = |e: chat::Event<'_>| match e {
+                chat::Event::Status(status) => self.status.set(Some(status)),
+                e => on(Heard::Event(e)),
+            };
+            match chat::stream(&self.endpoint, body, true, &taken, self.stop, IDLE, heard) {
                 Err(Failure::Again(why)) => {
                     let Some(&wait) = waits.next() else { return Err(Failure::Other(why)) };
                     on(Heard::Retry(format!("{why} Collab tries again in {} s.", wait.as_secs())));
@@ -732,8 +739,17 @@ impl Turn<'_> {
             }
             error.push_str(&format!("collab cannot keep the conversation: {e}"));
         }
-        emit(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: None, window: self.window, error, retry: TurnRetry::Never });
+        self.ended(error, emit);
         kept.is_ok()
+    }
+
+    /// Ends the turn with `error` (none: it went well or was stopped): a
+    /// failure first says the status its last try was refused with.
+    fn ended(&self, error: String, emit: &mut dyn FnMut(AgentEvent)) {
+        if let Some(status) = self.status.get().filter(|_| !error.is_empty()) {
+            emit(AgentEvent::FailStatus(status));
+        }
+        emit(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: None, window: self.window, error, retry: TurnRetry::Never });
     }
 
     /// Puts a summary in place of `items`, then `next`, the user's message
