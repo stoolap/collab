@@ -2964,6 +2964,16 @@ fn a_running_check_has_its_row_over_the_composer() {
     app.hub.check_start(4, "1a2b3c4");
     let s = checks(&app).unwrap().to_string();
     assert!(s.contains("omp.hud.progress") && s.contains("check · task 4") && s.contains("\"elapsed\""), "{s}");
+    assert!(!s.contains("\"value\"") && !s.contains("/1710"), "{s}");
+    // its nextest run's place fills the bar, a failure in red
+    let progress = |done, failed| Some(crate::nextest::Progress { done, total: 1710, failed });
+    app.hub.check_progress(4, "1a2b3c4", progress(812, 1));
+    let s = checks(&app).unwrap().to_string();
+    assert!(s.contains(" · 812/1710") && s.contains(" · 1 failed") && s.contains("\"error\""), "{s}");
+    assert!(s.contains(&format!("\"value\":{}", 812.0 / 1710.0)), "{s}");
+    // at the summary it sweeps again
+    app.hub.check_progress(4, "1a2b3c4", None);
+    assert!(!checks(&app).unwrap().to_string().contains("\"value\""));
     // gone once it ends
     assert!(app.hub.check_end(4, "1a2b3c4"));
     assert!(checks(&app).is_none());

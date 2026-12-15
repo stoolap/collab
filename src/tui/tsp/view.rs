@@ -614,18 +614,28 @@ impl App {
             activity = activity.child(hud.role("omp.hud.todo"));
         }
         // omp's progress rows over the activity: each check collab runs, and
-        // for how long, where it was silent until it passed or failed
+        // for how long, where it was silent until it passed or failed; its
+        // nextest run's place fills the bar
         let checks = self.hub.checks();
         if !checks.is_empty() {
-            let rows = checks.into_iter().map(|(id, at)| -> Node<Msg> {
+            let rows = checks.into_iter().map(|(id, at, progress)| -> Node<Msg> {
+                let mut label = vec![ui::span(format!("check · task {id}")).style(ui::Token::Dim)];
+                let mut value = serde_json::Value::Null;
+                if let Some(p) = progress {
+                    label.push(ui::span(format!(" · {}/{}", p.done, p.total)).style(ui::Token::Dim));
+                    if p.failed > 0 {
+                        label.push(ui::span(format!(" · {} failed", p.failed)).style(ui::Token::Error));
+                    }
+                    value = serde_json::json!(f64::from(p.done) / f64::from(p.total.max(1)));
+                }
                 ui::row()
                     .key(format!("c{id}"))
                     .role("omp.hud.progress")
                     .prop("justify", "end")
                     .prop("gap", "sm")
                     .prop("align", "center")
-                    .child(ui::text(ui::span(format!("check · task {id}")).style(ui::Token::Dim)).key("label").prop("wrap", "none"))
-                    .child(ui::progress().key("bar").prop("value", serde_json::Value::Null).prop("max", serde_json::json!({"w": "18ch"})))
+                    .child(ui::text(label).key("label").prop("wrap", "none"))
+                    .child(ui::progress().key("bar").prop("value", value).prop("max", serde_json::json!({"w": "18ch"})))
                     .child(ui::node("elapsed").key("time").prop("age", at.elapsed().as_millis() as u64).prop("format", "short"))
                     .into()
             });

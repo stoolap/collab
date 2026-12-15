@@ -35,6 +35,30 @@ fn measure_terminal_frame(app: &App) {
 }
 
 #[test]
+fn a_checks_nextest_place_fills_its_bar_in_the_terminal() {
+    let app = app();
+    let line = |app: &App| {
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        let s = preview::buffer_text(term.backend().buffer(), false);
+        s.lines().find(|l| l.contains("check · task 4")).map(str::trim).map(str::to_owned)
+    };
+    app.hub.check_start(4, "1a2b3c4");
+    // no place yet: the bar sweeps, four cells lit
+    let sweep = line(&app).unwrap();
+    assert_eq!(sweep.matches('━').count(), 4, "{sweep}");
+    let progress = |done, failed| Some(crate::nextest::Progress { done, total: 1710, failed });
+    app.hub.check_progress(4, "1a2b3c4", progress(855, 0));
+    let half = line(&app).unwrap();
+    assert!(half.starts_with("check · task 4 · 855/1710 ━━━━━━━━━─────────"), "{half}");
+    app.hub.check_progress(4, "1a2b3c4", progress(1710, 2));
+    let full = line(&app).unwrap();
+    assert!(full.starts_with("check · task 4 · 1710/1710 · 2 failed ━━━━━━━━━━━━━━━━━━"), "{full}");
+    app.hub.check_progress(4, "1a2b3c4", None);
+    assert_eq!(line(&app).unwrap().matches('━').count(), 4);
+}
+
+#[test]
 #[ignore = "measure on a quiet core"]
 fn brackets_frame_cost() {
     let mut app = app();

@@ -53,6 +53,9 @@ pub struct Hub {
     wake: Condvar,
     /// Gets every message posted (the TUI and the agent manager).
     listener: Mutex<Option<Sender<Posted>>>,
+    /// Asks the TUI for a frame when what it shows changed with no post:
+    /// a check's progress.
+    redraw: Mutex<Option<Sender<()>>>,
     /// Personal MCP calls from Antigravity wait for their card in the TUI.
     forwarded: std::sync::OnceLock<(Sender<(String, super::forward::Card)>, bool)>,
     /// The person's MCP server settings, whose tools members are offered:
@@ -452,6 +455,7 @@ impl Hub {
             }),
             wake: Condvar::new(),
             listener: Mutex::new(None),
+            redraw: Mutex::new(None),
             forwarded: std::sync::OnceLock::new(),
             mcp: std::sync::OnceLock::new(),
             stopping: AtomicBool::new(false),
@@ -467,6 +471,16 @@ impl Hub {
 
     pub fn set_listener(&self, tx: Sender<Posted>) {
         *self.listener.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
+    }
+
+    pub fn set_redraw(&self, tx: Sender<()>) {
+        *self.redraw.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
+    }
+
+    pub(crate) fn redraw(&self) {
+        if let Some(tx) = &*self.redraw.lock().unwrap_or_else(|e| e.into_inner()) {
+            let _ = tx.send(());
+        }
     }
 
     pub(crate) fn set_forwarded(&self, tx: Sender<(String, super::forward::Card)>, fixed_plan: bool) {

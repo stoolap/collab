@@ -817,10 +817,11 @@ fn check_work(hub: &Hub, root: &Path, data: &Path, id: i64, commit: &str, checks
     };
     let commands = |budget: Duration, start: Instant| {
         for cmd in project.as_deref().into_iter().chain(accept.lines().filter_map(|l| l.strip_prefix("$ "))) {
-            let (end, tail) = run_limited(
+            let (end, tail) = run_counted(
                 crate::platform::command_shell::command(cmd).current_dir(&dir).env("CARGO_TARGET_DIR", &target),
                 budget.saturating_sub(start.elapsed()),
                 stop,
+                &|progress| hub.check_progress(id, commit, progress),
             )
             .map_err(|e| format!("could not run `{cmd}`: {e}"))?;
             let details = |why| format!("{why}{}\n```\n{tail}\n```", space_note(&target, crate::platform::scratch::free_bytes(&target)));
@@ -905,7 +906,33 @@ pub(super) fn run_limited_with_clock(
     cmd: &mut Command,
     limit: Duration,
     stop: &dyn Fn() -> bool,
+    elapsed: impl FnMut(&Instant) -> Duration,
+) -> io::Result<(End, String)> {
+    run_watched(cmd, limit, stop, elapsed, None)
+}
+
+/// As `run_limited`, and `seen` gets each change of a nextest run's
+/// progress in the output while it runs, then None once it ends.
+pub(super) fn run_counted(
+    cmd: &mut Command,
+    limit: Duration,
+    stop: &dyn Fn() -> bool,
+    seen: &dyn Fn(Option<crate::nextest::Progress>),
+) -> io::Result<(End, String)> {
+    run_watched(cmd, limit, stop, Instant::elapsed, Some(seen))
+}
+
+/// How often a counted command's new output is read.
+const COUNT_EVERY: Duration = Duration::from_millis(250);
+/// The most output one read takes, so /stop and the limit wait no longer.
+const COUNT_BYTES: u64 = 256 * 1024;
+
+fn run_watched(
+    cmd: &mut Command,
+    limit: Duration,
+    stop: &dyn Fn() -> bool,
     mut elapsed: impl FnMut(&Instant) -> Duration,
+    seen: Option<&dyn Fn(Option<crate::nextest::Progress>)>,
 ) -> io::Result<(End, String)> {
     use crate::platform::proc;
 
@@ -915,7 +942,25 @@ pub(super) fn run_limited_with_clock(
     if limit.is_zero() {
         return Ok((End::Late, String::new()));
     }
-    let mut out = tempfile::tempfile()?;
+    // A second handle has its own offset: reading it does not move where
+    // the command writes. Its path goes at once, so a crash leaves no file;
+    // where an open file cannot lose its path, it goes at the end.
+    let (mut out, mut count) = match seen {
+        Some(seen) => {
+            let named = tempfile::NamedTempFile::new()?;
+            let reader = named.reopen()?;
+            let (file, path) = named.into_parts();
+            let path = match std::fs::remove_file(&path) {
+                Ok(()) => {
+                    let _ = path.keep();
+                    None
+                }
+                Err(_) => Some(path),
+            };
+            (file, Some((seen, reader, path, crate::nextest::Nextest::default(), Vec::new(), Instant::now())))
+        }
+        None => (tempfile::tempfile()?, None),
+    };
     cmd.stdin(Stdio::null()).stdout(out.try_clone()?).stderr(out.try_clone()?);
     let start = Instant::now();
     let mut child = proc::spawn_tied(cmd)?;
@@ -923,6 +968,15 @@ pub(super) fn run_limited_with_clock(
     let end = loop {
         if stop() {
             break Ok(End::Stopped);
+        }
+        if let Some((seen, reader, _, run, buf, at)) = &mut count
+            && at.elapsed() >= COUNT_EVERY
+        {
+            *at = Instant::now();
+            buf.clear();
+            if Read::take(&*reader, COUNT_BYTES).read_to_end(buf).is_ok() && run.feed(buf) {
+                seen(run.progress());
+            }
         }
         match child.try_wait() {
             Ok(Some(s)) => break Ok(End::Exit(s)),
@@ -951,6 +1005,11 @@ pub(super) fn run_limited_with_clock(
         }
     }
     proc::ended(pid);
+    if let Some((seen, _, _, run, ..)) = &count
+        && run.progress().is_some()
+    {
+        seen(None);
+    }
     const TAIL_BYTES: u64 = 64 * 1024;
     let mut bytes = Vec::new();
     out.seek(SeekFrom::Start(out.metadata()?.len().saturating_sub(TAIL_BYTES)))?;

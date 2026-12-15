@@ -3,6 +3,7 @@ use std::sync::{Arc, MutexGuard};
 use std::time::Instant;
 
 use super::{Change, Hub, State};
+use crate::nextest::Progress;
 
 pub(crate) struct Check {
     pub(crate) id: i64,
@@ -11,6 +12,8 @@ pub(crate) struct Check {
     at: Instant,
     pub(crate) ready: AtomicBool,
     pub(crate) cancelled: AtomicBool,
+    /// How far its nextest run has got, while one runs.
+    progress: std::sync::Mutex<Option<Progress>>,
 }
 
 impl Hub {
@@ -124,7 +127,15 @@ impl Hub {
     pub(crate) fn queue_check(&self, id: i64, commit: String, owner: String) -> Arc<Check> {
         let mut st = self.lock();
         st.forget_check(id);
-        let check = Arc::new(Check { id, commit, owner, at: Instant::now(), ready: AtomicBool::new(false), cancelled: AtomicBool::new(false) });
+        let check = Arc::new(Check {
+            id,
+            commit,
+            owner,
+            at: Instant::now(),
+            ready: AtomicBool::new(false),
+            cancelled: AtomicBool::new(false),
+            progress: Default::default(),
+        });
         st.checking.push(check.clone());
         check
     }
@@ -181,9 +192,18 @@ impl Hub {
         self.lock().checking.iter().find(|c| c.commit == commit).map(|c| c.id)
     }
 
-    /// The checks running now: each task and since when.
-    pub fn checks(&self) -> Vec<(i64, std::time::Instant)> {
-        self.lock().checking.iter().map(|c| (c.id, c.at)).collect()
+    /// The checks running now: each task, since when and how far its
+    /// nextest run has got.
+    pub fn checks(&self) -> Vec<(i64, std::time::Instant, Option<Progress>)> {
+        self.lock().checking.iter().map(|c| (c.id, c.at, *c.progress.lock().unwrap_or_else(|e| e.into_inner()))).collect()
+    }
+
+    /// Task `id`'s check of `commit` got this far; the screen is drawn again.
+    pub(crate) fn check_progress(&self, id: i64, commit: &str, progress: Option<Progress>) {
+        if let Some(c) = self.lock().checking.iter().find(|c| c.id == id && c.commit == commit) {
+            *c.progress.lock().unwrap_or_else(|e| e.into_inner()) = progress;
+        }
+        self.redraw();
     }
 
     /// The commit of member `name`'s branch last approved, if any.

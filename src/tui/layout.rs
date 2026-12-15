@@ -999,18 +999,31 @@ impl App {
             .hub
             .checks()
             .into_iter()
-            .map(|(id, at)| {
-                // no end is known: a block sweeps across, as tern's bar
+            .map(|(id, at, progress)| {
                 let t = at.elapsed();
-                let lit = (t.as_millis() / 150) as usize % (BAR * 2 - 8);
-                let lit = if lit < BAR - 4 { lit } else { BAR * 2 - 8 - lit };
-                let bar: String = (0..BAR).map(|n| if (lit..lit + 4).contains(&n) { '━' } else { '─' }).collect();
-                let label = format!("check · task {id} ");
+                let (lit, place, failed) = match progress {
+                    // a nextest run's place fills the bar from the left
+                    Some(p) => {
+                        let fill = (p.done as usize * BAR).checked_div(p.total as usize).unwrap_or(0).min(BAR);
+                        let failed = (p.failed > 0).then(|| format!("· {} failed ", p.failed));
+                        (0..fill, format!("· {}/{} ", p.done, p.total), failed)
+                    }
+                    // no end is known: a block sweeps across, as tern's bar
+                    None => {
+                        let lit = (t.as_millis() / 150) as usize % (BAR * 2 - 8);
+                        let lit = if lit < BAR - 4 { lit } else { BAR * 2 - 8 - lit };
+                        (lit..lit + 4, String::new(), None)
+                    }
+                };
+                let bar: String = (0..BAR).map(|n| if lit.contains(&n) { '━' } else { '─' }).collect();
+                let label = format!("check · task {id} {place}");
+                let failed = failed.unwrap_or_default();
                 let time = format!(" {}", elapsed(t));
-                let pad = width.saturating_sub(label.chars().count() + BAR + time.chars().count());
+                let pad = width.saturating_sub(label.chars().count() + failed.chars().count() + BAR + time.chars().count());
                 Line::from(vec![
                     Span::raw(" ".repeat(pad)),
                     Span::styled(label, dim),
+                    Span::styled(failed, Style::default().fg(Color::Red)),
                     Span::styled(bar, Style::default().fg(Color::Cyan)),
                     Span::styled(time, dim),
                 ])

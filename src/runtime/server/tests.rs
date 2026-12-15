@@ -2244,6 +2244,51 @@ mod check_queue {
     }
 
     #[test]
+    fn a_check_shows_its_nextest_place_while_it_runs_and_drops_it_at_the_summary() {
+        let f = Fixture::new();
+        let (tx, redraws) = mpsc::channel();
+        f.hub.set_redraw(tx);
+        f.prepare(7, "ann");
+        let head = f.commit();
+        let (go, ends) = (f.paths.data.join("go"), f.paths.data.join("ends"));
+        let wait = |p: &std::path::Path| format!("while [ ! -e '{}' ]; do sleep 0.02; done", p.display());
+        // as the project's check: nextest, then more work after its summary
+        let cmd = format!(
+            "printf '    Starting 3 tests across 1 binary\\n        PASS [   0.002s] (  1/3) c a\\n        FAIL [   0.003s] (  2/3) c b\\n'; {}; printf '     Summary [   1.0s] 3 tests run\\n'; {}",
+            wait(&go),
+            wait(&ends)
+        );
+        f.queue(7, "ann", &head, &cmd);
+        let place = || f.hub.checks().into_iter().find(|c| c.0 == 7).map(|c| c.2);
+        wait_until(|| place() == Some(Some(crate::nextest::Progress { done: 2, total: 3, failed: 1 })));
+        assert!(redraws.try_recv().is_ok(), "a new place asks for a frame");
+        std::fs::write(&go, "").unwrap();
+        // the check still runs, with no place: its bar sweeps again
+        wait_until(|| place() == Some(None));
+        std::fs::write(&ends, "").unwrap();
+        assert_eq!(f.result().about.step.as_deref(), Some("check.pass"));
+        assert!(f.hub.checks().is_empty());
+    }
+
+    #[test]
+    fn a_counted_command_stops_before_it_starts_and_while_it_runs() {
+        use super::super::checks::{End, run_counted};
+        let seen = std::sync::Mutex::new(Vec::new());
+        let note = |p| seen.lock().unwrap().push(p);
+        let mut cmd = std::process::Command::new("sh");
+        cmd.args(["-c", "printf '  PASS [ 0.1s] (1/9) c a\\n'; sleep 30"]);
+        let (end, _) = run_counted(&mut cmd, Duration::from_secs(60), &|| true, &note).unwrap();
+        assert!(matches!(end, End::Stopped));
+        assert!(seen.lock().unwrap().is_empty());
+        let start = Instant::now();
+        let (end, _) = run_counted(&mut cmd, Duration::from_secs(60), &|| !seen.lock().unwrap().is_empty(), &note).unwrap();
+        assert!(matches!(end, End::Stopped));
+        assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+        let p = crate::nextest::Progress { done: 1, total: 9, failed: 0 };
+        assert_eq!(*seen.lock().unwrap(), [Some(p), None]);
+    }
+
+    #[test]
     fn task_accept_checks_only_new_author_criteria_and_keeps_the_review_command() {
         let f = Fixture::new();
         let mut ann = Local::join(f.hub.clone(), &f.paths, "ann").unwrap();

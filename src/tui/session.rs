@@ -52,6 +52,9 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool, res
         hub.set_mcp(dir);
     }
     forward(post_rx, tx.clone(), Ev::Post);
+    let (redraw_tx, redraw_rx) = mpsc::channel::<()>();
+    hub.set_redraw(redraw_tx);
+    forward(redraw_rx, tx.clone(), |()| Ev::Redraw);
     let (agent_tx, agent_rx) = mpsc::channel::<(usize, AgentEvent)>();
     forward(agent_rx, tx.clone(), |(i, e)| Ev::Agent(i, e));
     let (mcp_tx, mcp_rx) = mpsc::channel();
