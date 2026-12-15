@@ -260,8 +260,17 @@ fn ack(body: &[u8]) -> Option<(&str, u64)> {
     (ack.ev == "ack").then_some((ack.sf, ack.s))
 }
 
+/// Where `needle` starts in `hay`: compared only where its first byte is.
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    hay.windows(needle.len()).position(|w| w == needle)
+    let first = *needle.first()?;
+    let mut from = 0;
+    while let Some(i) = hay[from..].iter().position(|&b| b == first) {
+        if hay[from + i..].starts_with(needle) {
+            return Some(from + i);
+        }
+        from += i + 1;
+    }
+    None
 }
 
 #[cfg(test)]
