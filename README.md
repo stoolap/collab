@@ -37,7 +37,7 @@ In the [Tern](https://github.com/stencil-hq/tern-sdk) terminal, the stream is a 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screens/tern-dark.png">
-  <img alt="Two members working in Tern" src="assets/screens/tern-light.png">
+  <img alt="Tern shows a file-read group, a permission card and the My messages panel" src="assets/screens/tern-light.png">
 </picture>
 
 In other terminals, the same group shows one line for each event:
@@ -289,7 +289,8 @@ time, also when it is off. Only you see the line: no member reads it.
 - collab follows Tern's 12-hour clock setting when Tern reports it.
   Tern can pace the display of streaming replies when it supports that
   feature. collab does not redraw a hidden pane while Tern reports it
-  hidden.
+  hidden. If a user action arrives while Tern still reports the pane as
+  hidden, collab draws again without waiting for a visibility update.
 - Tern can reopen a saved group after Tern restarts. It does not reopen
   a group you exited, or one started with `COLLAB_HOME`, an OpenAI
   connection override, or overrides other than `--members`. This was
@@ -777,10 +778,10 @@ to select a prebuilt binary and `OUT` to change the output directory.
 To reproduce the screenshots above:
 
 ```sh
-PERSON=you REPO=acme/parser SCALE=2 THEME=dark tests/shots/run.sh readme
+PERSON=you REPO=example/parser SIZE=1200x820 SCALE=2 THEME=both tests/shots/run.sh readme-tern
+PERSON=you REPO=acme/parser SCALE=2 THEME=both UI=terminal tests/shots/run.sh readme
 ```
 
-Use `THEME=light` for the light theme. Set `UI=terminal` for the terminal UI.
 To combine labeled PNGs for one review attachment, use FFmpeg with the
 `drawtext` filter and `ffprobe`:
 

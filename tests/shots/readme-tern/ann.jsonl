@@ -1,0 +1,8 @@
+{"type":"system","subtype":"init","session_id":"shot-ann","permissionMode":"auto"}
+{"type":"assistant","message":{"content":[{"type":"text","text":"I’ll read the lexer and parser first, then run the parser tests."}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"r1","name":"Read","input":{"file_path":"src/lexer.rs","offset":1,"limit":32}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"r1","content":"The lexer returns the token and its source span."}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"r2","name":"Read","input":{"file_path":"src/parser.rs","offset":40,"limit":28}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"r2","content":"The parser preserves lexer errors."}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"cargo nextest run -E 'test(parser)'"}}]}}
+{"type":"control_request","request_id":"a1","request":{"subtype":"can_use_tool","tool_name":"Bash","display_name":"Bash","input":{"command":"cargo nextest run -E 'test(parser)'"},"description":"Run the parser tests","decision_reason":"collab asks the person: collab's rule: run the parser tests only after approval","decision_reason_type":"hook","decision_reason_hook_event":"PreToolUse","decision_reason_hook_source":"settings","tool_use_id":"b1"}}
