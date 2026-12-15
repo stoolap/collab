@@ -151,6 +151,7 @@ impl App {
     /// conversation or be lost (#22821). Without it the toast has no Open.
     pub(super) fn can_open(&self) -> bool {
         !self.task_verdict_open()
+            && !self.parked_reply()
             && match &self.noting {
                 Some((_, draft)) => self.input.is_empty() && (self.reading.is_none() || draft.is_empty()),
                 None => self.reading.is_none() || self.input.is_empty(),

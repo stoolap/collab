@@ -27,8 +27,9 @@ use std::sync::{
 struct InboxReturn {
     scroll: u16,
     panel: Option<Panel>,
+    draft: Prompt,
     // A task verdict uses the group editor for its required note.
-    command: Option<(String, Prompt)>,
+    command: Option<String>,
 }
 
 /// The Branch panel's pull requests and commits, the git read, and the
@@ -92,7 +93,7 @@ pub(super) fn in_review(hub: &crate::runtime::hub::Hub, root: &std::path::Path) 
 impl App {
     fn remember_review_panel(&mut self, panel: Option<Panel>) {
         if let Some((Panel::Inbox, scroll)) = self.panel {
-            self.review.inbox_return = Some(InboxReturn { scroll, panel, command: None });
+            self.review.inbox_return = Some(InboxReturn { scroll, panel, draft: std::mem::take(&mut self.input), command: None });
         } else if panel.is_none()
             && let Some(back) = &mut self.review.inbox_return
         {
@@ -112,9 +113,7 @@ impl App {
 
     fn take_review_return(&mut self) -> Option<u16> {
         let back = self.review.inbox_return.take()?;
-        if let Some((_, draft)) = back.command {
-            self.input = draft;
-        }
+        self.input = back.draft;
         Some(back.scroll)
     }
 
@@ -126,15 +125,25 @@ impl App {
     }
 
     fn abandon_review_return(&mut self) {
-        if self.take_review_return().is_some() {
-            self.drop_note();
-            self.reading = None;
-            self.left_post();
+        if self.review.inbox_return.is_none() {
+            return;
         }
+        self.drop_note();
+        self.take_review_return();
+        self.reading = None;
+        self.left_post();
     }
 
     pub(in crate::tui) fn keeps_inbox_open(&self) -> bool {
         matches!(self.panel, Some((Panel::Inbox, _))) || self.review.inbox_return.is_some()
+    }
+
+    pub(super) fn inbox_review_open(&self) -> bool {
+        self.review.inbox_return.as_ref().is_some_and(|back| back.panel.is_some())
+    }
+
+    pub(super) fn parked_reply(&self) -> bool {
+        self.reading.is_some() && self.review.inbox_return.as_ref().is_some_and(|back| !back.draft.is_empty())
     }
 
     pub(in crate::tui) fn start_task_verdict(&mut self, id: i64, verdict: &str) {
@@ -145,7 +154,7 @@ impl App {
         let command = format!("/review {id} {verdict} ");
         self.remember_review_panel(None);
         if let Some(back) = &mut self.review.inbox_return {
-            back.command = Some((command.clone(), std::mem::take(&mut self.input)));
+            back.command = Some(command.clone());
         }
         self.panel = None;
         self.input.set(command);
@@ -157,7 +166,7 @@ impl App {
 
     /// Only a note for the selected verdict completes this composer step.
     pub(in crate::tui) fn finish_task_verdict(&mut self) {
-        let Some((prefix, _)) = self.review.inbox_return.as_ref().and_then(|back| back.command.as_ref()) else { return };
+        let Some(prefix) = self.review.inbox_return.as_ref().and_then(|back| back.command.as_deref()) else { return };
         let Some(note) = self.input.text().strip_prefix(prefix).map(str::trim).filter(|note| !note.is_empty()) else { return };
         let text = self.prepare_input(&format!("{prefix}{note}"));
         self.close_review_panel();

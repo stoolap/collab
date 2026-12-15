@@ -143,6 +143,9 @@ impl App {
                 _ => {}
             }
         }
+        if k.code == KeyCode::Esc && matches!(self.panel, Some((Panel::Plan | Panel::Diff, _))) {
+            return self.close_review_panel();
+        }
         // the Diff panel's keys, as tern's clicks: ←→ a file, ↑↓ a line,
         // Enter a note on it, a or b the verdict, written in the composer
         if !self.tern
@@ -179,7 +182,7 @@ impl App {
                         self.start_task_verdict(id, if c == 'a' { "ok" } else { "back" });
                     }
                 }
-                KeyCode::Esc | KeyCode::Char('q') => self.close_review_panel(),
+                KeyCode::Char('q') => self.close_review_panel(),
                 _ => {}
             }
             return;
@@ -199,7 +202,7 @@ impl App {
                 KeyCode::Enter => self.note_at(row as usize),
                 KeyCode::Char(c @ ('a' | 'b')) if !ctrl => self.plan_key(c == 'a', now),
                 KeyCode::Char('s') if !ctrl => self.send_plan_notes(),
-                KeyCode::Esc | KeyCode::Char('q') => self.close_review_panel(),
+                KeyCode::Char('q') => self.close_review_panel(),
                 _ => {}
             }
             return;

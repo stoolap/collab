@@ -6380,6 +6380,39 @@ fn plan_review_returns_to_the_inbox_after_a_verdict_notes_or_close() {
 }
 
 #[test]
+fn tern_review_keeps_the_reply_out_of_the_dock_and_esc_returns_to_it() {
+    for panel in [Panel::Plan, Panel::Diff] {
+        let mut app = app();
+        app.tern = true;
+        let message = app.entry("bob", None, Kind::Post { to_me: true }, "[plan] Read empty input".into(), "Read empty input".into());
+        app.reviews.push((1, "HEAD".into(), String::new()));
+        app.input.set("group draft".into());
+        app.on_msg(Msg::Inbox);
+        app.read(Some(message));
+        app.input.set("conversation draft".into());
+        app.input.select_all();
+        app.on_msg(if panel == Panel::Plan { Msg::Plan(message) } else { Msg::Diff(1) });
+        assert!(app.panel == Some((panel, 0)));
+
+        let dock = app.view().regions()[1].unwrap().to_json().to_string();
+        let leaked = dock.contains("conversation draft") || dock.contains("group draft");
+        let before = app.hub.write(|s| s.last_ids()).unwrap().0;
+        app.on_msg(Msg::Submit);
+        app.on_msg(Msg::ComposerSend("stale group editor".into()));
+        assert_eq!(app.hub.write(|s| s.last_ids()).unwrap().0, before);
+        assert!(!leaked);
+
+        app.tern_key(KeyEvent::from(KeyCode::Esc));
+        assert!(app.panel == Some((Panel::Inbox, 0)));
+        assert_eq!(app.reading, Some(message));
+        assert_eq!(app.input.text(), "conversation draft");
+        assert!(app.input.all());
+        app.on_msg(Msg::Read(None));
+        assert_eq!(app.input.text(), "group draft");
+    }
+}
+
+#[test]
 fn a_trimmed_plan_returns_to_the_inbox_list_instead_of_another_post() {
     let mut app = app();
     app.tern = true;

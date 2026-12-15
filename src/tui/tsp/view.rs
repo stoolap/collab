@@ -686,7 +686,8 @@ impl App {
         }
         // a reply being written shows in its box only, not here too
         // and a vote's why in its card's field
-        let (text, cursor) = if self.replying().is_some() || why_shown { ("", 0) } else { (self.input.text(), self.input.cursor()) };
+        let reviewing = self.inbox_review_open();
+        let (text, cursor) = if reviewing || self.replying().is_some() || why_shown { ("", 0) } else { (self.input.text(), self.input.cursor()) };
         let cursor: usize = text[..cursor].chars().map(char::len_utf16).sum();
         let ed = ui::editor()
             .key("ed")
@@ -703,7 +704,7 @@ impl App {
         } else {
             ed.placeholder("Message the group (@name for one member; / for commands)")
         };
-        if self.tern_question_editing() {
+        if reviewing || self.tern_question_editing() {
             ed = ed.readonly(true);
         }
         if self.input.all() && !text.is_empty() {

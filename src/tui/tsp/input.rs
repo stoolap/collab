@@ -44,6 +44,9 @@ impl App {
 
     /// Send from Tern's main editor, without giving Enter to the active panel.
     fn send_composer(&mut self, text: Option<String>) {
+        if self.inbox_review_open() {
+            return;
+        }
         if text.as_deref().is_some_and(crate::harness::sign_in::Provider::is_return_address) {
             self.error(crate::harness::sign_in::CLOSED_ADDRESS.into());
             return;
