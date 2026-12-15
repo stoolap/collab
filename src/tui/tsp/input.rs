@@ -43,35 +43,43 @@ impl App {
     }
 
     /// Send from Tern's main editor, without giving Enter to the active panel.
-    fn send_composer(&mut self, text: Option<String>) {
+    /// `sent` is the text and the member watched in the frame it was sent
+    /// from: a draft that names no one goes to that member, wherever the
+    /// view has moved since.
+    fn send_composer(&mut self, sent: Option<(String, Option<String>)>) {
         if self.inbox_review_open() {
             return;
         }
-        if text.as_deref().is_some_and(crate::harness::sign_in::Provider::is_return_address) {
+        if sent.as_ref().is_some_and(|(text, _)| crate::harness::sign_in::Provider::is_return_address(text)) {
             self.error(crate::harness::sign_in::CLOSED_ADDRESS.into());
             return;
         }
         if self.reply_editor_open() || self.noting.is_some() || self.why_open() {
             // An editor in the panel owns `input`. A send from a previous
             // frame includes its group text; it must not replace that draft.
-            if let Some(text) = text {
+            if let Some((text, watched)) = sent {
                 let mut draft = super::super::Prompt::default();
                 draft.set(text);
                 draft.emoji_word();
                 let text = self.prepare_input(draft.text());
+                let text = watched.and_then(|name| self.address_to(&name, &text)).unwrap_or(text);
                 self.submit_text(text.trim(), false);
             }
             return;
         }
-        if let Some(text) = text {
-            self.input.set(text);
-        }
+        let watched = match sent {
+            Some((text, watched)) => {
+                self.input.set(text);
+                watched
+            }
+            None => self.watched().map(str::to_owned),
+        };
         if self.complete(true) || self.searching.is_some() {
             return;
         }
         self.pick = 0;
         if !self.input.is_empty() {
-            self.submit_input(false);
+            self.submit_input_to(false, watched);
         }
     }
 
@@ -209,8 +217,8 @@ impl App {
             }
             return fx;
         }
-        if self.secret_window() && matches!(&m, Msg::Edit(..) | Msg::WhyEdit(..) | Msg::ComposerSend(_) | Msg::Send(_) | Msg::Focus | Msg::Submit) {
-            if let Msg::ComposerSend(text) | Msg::Send(text) = &m
+        if self.secret_window() && matches!(&m, Msg::Edit(..) | Msg::WhyEdit(..) | Msg::ComposerSend(..) | Msg::Send(_) | Msg::Focus | Msg::Submit) {
+            if let Msg::ComposerSend(text, _) | Msg::Send(text) = &m
                 && (text == "/stop" || text.starts_with("/stop "))
             {
                 let mut names = Vec::new();
@@ -324,7 +332,7 @@ impl App {
             Msg::InboxWidth => {}
             // with a vote's why in its card, the composer shows none
             // and sending is Vote, not the TUI's /vote
-            Msg::ComposerSend(_) | Msg::Send(_) | Msg::Submit | Msg::Edit(..) if self.tern_question_editing() => {}
+            Msg::ComposerSend(..) | Msg::Send(_) | Msg::Submit | Msg::Edit(..) if self.tern_question_editing() => {}
             Msg::Submit if self.tern => self.send_composer(None),
             Msg::Send(_) | Msg::Submit if self.why_open() => {
                 if self.voting().is_some_and(|(id, _)| self.decision_is_ready(Decision::Poll(id), now)) {
@@ -332,7 +340,7 @@ impl App {
                     focus_editor = true;
                 }
             }
-            Msg::ComposerSend(text) => self.send_composer(Some(text)),
+            Msg::ComposerSend(text, watched) => self.send_composer(Some((text, watched))),
             Msg::Send(text) => {
                 if self.noting.as_ref().is_some_and(|n| n.0 == Self::PLAN_BACK)
                     && !self.plan_decision().is_some_and(|decision| self.decision_is_ready(decision, now))

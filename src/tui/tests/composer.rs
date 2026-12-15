@@ -33,6 +33,37 @@ fn a_watched_member_gets_what_names_no_one_and_the_rest_goes_as_written() {
     assert_eq!(app.addressed_draft("run the tests"), None);
 }
 
+/// The hub reads no name in a quote or code, nor one no member has: a
+/// draft naming only such goes to the watched member, as the line under
+/// the composer says. What is shown is read from what is sent: the pastes
+/// put back and the draft trimmed.
+#[test]
+fn a_watched_draft_is_addressed_as_the_hub_reads_it_and_shown_as_sent() {
+    let mut app = App::offline(&["alice", "bob"]);
+    app.filter = Filter::Agent(1);
+    app.pasted.push(("[Pasted text #1 +2 lines]".into(), "first\n@alice look here".into()));
+    for (draft, sent, to) in [
+        (r#"example: "@alice""#, r#"@bob example: "@alice""#, "→ @bob"),
+        ("in `@alice` code", "@bob in `@alice` code", "→ @bob"),
+        ("fix @types/node", "@bob fix @types/node", "→ @bob"),
+        ("  !stop now", "!@bob stop now", "interrupts @bob"),
+        ("see [Pasted text #1 +2 lines]", "see first\n@alice look here", "→ @alice"),
+    ] {
+        app.input.set(draft.into());
+        assert_eq!(app.recipients().as_deref(), Some(to), "{draft}");
+        app.submit_input(true);
+        assert_eq!(app.sent.last().map(String::as_str), Some(sent), "{draft}");
+        // the stream shows it under the member it went to
+        assert_eq!(app.addressed(sent), [if draft.contains("Pasted") { 0 } else { 1 }], "{draft}");
+        app.pasted.push(("[Pasted text #1 +2 lines]".into(), "first\n@alice look here".into()));
+    }
+    // a quoted name in the group's stream is no one's: the message is everyone's
+    app.filter = Filter::All;
+    app.input.set(r#"example: "@alice""#.into());
+    assert_eq!(app.recipients().as_deref(), Some("→ everyone"));
+    assert_eq!(app.addressed(r#"example: "@alice""#), [0, 1]);
+}
+
 #[test]
 fn a_message_sent_while_watching_keeps_its_member_after_the_view_moves() {
     let mut app = App::offline(&["alice", "bob"]);

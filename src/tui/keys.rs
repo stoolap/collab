@@ -704,6 +704,19 @@ impl App {
     }
 
     pub(super) fn submit_input(&mut self, reply_in_inbox: bool) {
+        self.submit_input_to(reply_in_inbox, self.watched().map(str::to_owned));
+    }
+
+    /// The member a draft that names no one goes to: the one whose stream
+    /// shows, unless a reply is written.
+    pub(super) fn watched(&self) -> Option<&str> {
+        let Filter::Agent(i) = self.filter else { return None };
+        self.replying().is_none().then_some(self.agents[i].name.as_str())
+    }
+
+    /// Sends the draft; one that names no one goes to `watched`, the member
+    /// watched when it was sent.
+    pub(super) fn submit_input_to(&mut self, reply_in_inbox: bool, watched: Option<String>) {
         if self.task_verdict_open() {
             return self.finish_task_verdict();
         }
@@ -711,8 +724,8 @@ impl App {
         self.input.emoji_word();
         let draft = self.input.take();
         let mut text = self.prepare_input(&draft);
-        if let Some(watched) = self.addressed_draft(text.trim()) {
-            text = watched;
+        if let Some(addressed) = watched.and_then(|name| self.address_to(&name, &text)) {
+            text = addressed;
         }
         self.pasted.clear();
         self.submit_text(text.trim(), reply_in_inbox);
@@ -753,29 +766,36 @@ impl App {
         }
     }
 
-    /// The members a message of the person's goes to: those it names, or
-    /// every one when it names none or @all.
+    /// The members a message of the person's goes to, as the hub reads it:
+    /// the members it names outside quotes and code, or every one when it
+    /// names none of them or @all.
     pub(super) fn addressed(&self, body: &str) -> Vec<usize> {
         let mut named = Vec::new();
-        for_each_mention(body, |n| named.push(n.to_owned()));
-        let all = named.is_empty() || named.iter().any(|n| n == "all");
+        crate::runtime::hub::for_each_addressed(body, |n| named.push(n.to_owned()));
+        let member = |n: &String| n == "all" || self.agents.iter().any(|a| !a.removed && a.name == *n);
+        let all = !named.iter().any(member) || named.iter().any(|n| n == "all");
         self.agents.iter().enumerate().filter(|(_, a)| !a.removed && (all || named.contains(&a.name))).map(|(i, _)| i).collect()
     }
 
     /// The draft as it is sent: while one member's stream shows, a message
-    /// that names no one goes to that member, `!` cutting in on it. A
-    /// command, a shell line and a reply go as written.
+    /// that names no one goes to that member. A reply goes as written.
     pub(super) fn addressed_draft(&self, text: &str) -> Option<String> {
-        let Filter::Agent(i) = self.filter else { return None };
-        if text.trim().is_empty() || text.starts_with('/') || text.starts_with('$') || self.replying().is_some() {
+        self.address_to(self.watched()?, text)
+    }
+
+    /// `text` addressed to `name` when it names no member nor @all outside
+    /// quotes and code, `!` cutting in on it. A command and a shell line go
+    /// as written.
+    pub(super) fn address_to(&self, name: &str, text: &str) -> Option<String> {
+        let text = text.trim();
+        if text.is_empty() || text.starts_with('/') || text.starts_with('$') {
             return None;
         }
         let mut named = false;
-        for_each_mention(text, |_| named = true);
+        crate::runtime::hub::for_each_addressed(text, |n| named |= n == "all" || self.agents.iter().any(|a| !a.removed && a.name == n));
         if named {
             return None;
         }
-        let name = &self.agents[i].name;
         Some(match text.strip_prefix('!') {
             Some(rest) => format!("!@{name} {}", rest.trim_start()),
             None => format!("@{name} {text}"),
@@ -903,8 +923,12 @@ impl App {
     /// Who the message being written goes to, as the rule above it says:
     /// none for a command.
     pub(super) fn recipients(&self) -> Option<String> {
-        let watched = self.addressed_draft(self.input.text());
-        let text = watched.as_deref().unwrap_or(self.input.text());
+        // what is sent: the pastes put back, then the watched member's address
+        let draft = self.input.text().trim();
+        let prepared = (!self.pasted.is_empty() || self.watched().is_some()).then(|| self.prepare_input(draft));
+        let prepared = prepared.as_deref().map_or(draft, str::trim);
+        let watched = self.addressed_draft(prepared);
+        let text = watched.as_deref().unwrap_or(prepared);
         if text.starts_with('/') {
             return None;
         }
@@ -913,7 +937,7 @@ impl App {
             None => (false, text),
         };
         let mut named = Vec::new();
-        for_each_mention(body, |n| named.push(n.to_owned()));
+        crate::runtime::hub::for_each_addressed(body, |n| named.push(n.to_owned()));
         let verb = if urgent && !named.is_empty() { "interrupts" } else { "→" };
         if named.is_empty() || named.iter().any(|n| n == "all") {
             return Some(format!("{verb} everyone"));

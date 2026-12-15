@@ -3881,7 +3881,7 @@ fn tern_composer_submit_does_not_act_on_a_panel() {
         let (tx, rx) = mpsc::channel();
         app.hub.set_listener(tx);
 
-        app.on_msg(Msg::ComposerSend("Group message".into()));
+        app.on_msg(Msg::ComposerSend("Group message".into(), None));
 
         assert_eq!(rx.try_iter().map(|p| p.body).collect::<Vec<_>>(), ["Group message"], "{name}");
         assert!(app.panel == Some((panel, 2)), "{name}");
@@ -3918,7 +3918,7 @@ fn tern_composer_sends_to_the_group_with_an_inbox_failure_open() {
         app.hub.set_listener(tx);
         app.input.set("Group message".into());
 
-        app.on_msg(if button { Msg::Submit } else { Msg::ComposerSend("Group message".into()) });
+        app.on_msg(if button { Msg::Submit } else { Msg::ComposerSend("Group message".into(), None) });
 
         assert_eq!(rx.try_iter().map(|p| p.body).collect::<Vec<_>>(), ["Group message"], "button: {button}");
         assert!(app.input.is_empty(), "button: {button}");
@@ -4084,7 +4084,7 @@ fn image_pastes_keep_their_paths_through_inbox_expand_and_recall() {
     app.on_msg(Msg::ClosePanel);
     let draft = app.input.text().to_owned();
     assert_eq!(app.prepare_input(&draft), full);
-    app.on_msg(Msg::ComposerSend(draft));
+    app.on_msg(Msg::ComposerSend(draft, None));
     let post = rx.try_recv().unwrap();
     assert_eq!(post.body, full);
     let id = post.id;
@@ -5671,7 +5671,7 @@ fn task_review_keeps_the_inbox_and_its_reply_after_the_verdict_note() {
         assert!(app.panel.is_none() && app.task_verdict_open());
         let command = format!("{}Reviewed the delivery.", app.input.text());
         if tern {
-            app.on_msg(Msg::ComposerSend(command));
+            app.on_msg(Msg::ComposerSend(command, None));
         } else {
             app.input.set(command);
             app.key(KeyEvent::from(KeyCode::Enter));
@@ -6509,7 +6509,7 @@ fn tern_review_keeps_the_reply_out_of_the_dock_and_esc_returns_to_it() {
         let leaked = dock.contains("conversation draft") || dock.contains("group draft");
         let before = app.hub.write(|s| s.last_ids()).unwrap().0;
         app.on_msg(Msg::Submit);
-        app.on_msg(Msg::ComposerSend("stale group editor".into()));
+        app.on_msg(Msg::ComposerSend("stale group editor".into(), None));
         assert_eq!(app.hub.write(|s| s.last_ids()).unwrap().0, before);
         assert!(!leaked);
 
@@ -7038,7 +7038,7 @@ fn tern_address_chip_does_not_change_the_saved_message_or_the_member_wake() {
         app.input.set(draft.into());
         if tern {
             assert!(app.view().regions()[1].unwrap().to_json().to_string().contains("omp.composer.to.name"));
-            app.on_msg(Msg::ComposerSend(draft.into()));
+            app.on_msg(Msg::ComposerSend(draft.into(), None));
         } else {
             app.key(KeyEvent::from(KeyCode::Enter));
         }
@@ -10334,4 +10334,45 @@ fn watching_one_member_keeps_another_members_ask_and_a_mention_of_the_person() {
     });
     let post = app.entries.iter().rposition(|e| e.post == 9).unwrap();
     assert!(app.unread.contains(&post), "alice's mention waits in My messages");
+}
+
+/// Tern's send comes after the frame it was made in: the view may have
+/// moved to another member, or a panel's editor opened, before collab
+/// reads it. It goes to the member its frame watched.
+#[test]
+fn a_send_from_a_watched_frame_keeps_its_member_after_the_view_moves() {
+    for (watch, then, sent) in [
+        (Some("bob"), "watch alice", "@bob check this"),
+        (Some("bob"), "panel editor", "@bob check this"),
+        (Some("bob"), "group", "@bob check this"),
+        (None, "watch alice", "check this"),
+    ] {
+        let mut app = App::offline(&["alice", "bob"]);
+        app.tern = true;
+        if let Some(name) = watch {
+            app.on_msg(Msg::Watch(name.into()));
+        }
+        let (tx, rx) = mpsc::channel();
+        app.hub.set_listener(tx);
+        let event = serde_json::json!({"ev":"send", "sf":"s1", "id":EDITOR, "text":"check this"});
+        let fake = Fake(Default::default(), vec![format!("\x1b_tsp;e;{event}\x1b\\").into_bytes()]);
+        let mut session = Session::with_terminal(fake, Options::new().app("collab").record(None)).unwrap().unwrap();
+        let sf = session.open(SurfaceOptions::inline()).unwrap();
+        session.render(sf, app.view()).unwrap();
+        match then {
+            "watch alice" => {
+                app.on_msg(Msg::Watch("alice".into()));
+            }
+            "panel editor" => {
+                app.panel = Some((Panel::Plan, 0));
+                app.noting = Some((3, "Saved note".into()));
+            }
+            _ => {
+                app.on_msg(Msg::ShowAll);
+            }
+        }
+        let Some(Input::Msg(msg, _)) = session.next(Some(Duration::from_millis(20))).unwrap() else { panic!("no composer send") };
+        app.on_msg(msg);
+        assert_eq!(rx.try_iter().map(|p| p.body).collect::<Vec<_>>(), [sent], "{watch:?} then {then}");
+    }
 }
