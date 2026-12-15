@@ -1146,7 +1146,7 @@ impl App {
         right.push(if working {
             (Span::styled("■ Stop all", Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)), Some(tsp::Msg::StopAll))
         } else {
-            (Span::styled("⏎ Send", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)), Some(tsp::Msg::Submit))
+            (Span::styled("⏎ Send", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)), Some(tsp::Msg::Submit(self.watched().map(str::to_owned))))
         });
         bar(left, "─", right, width)
     }

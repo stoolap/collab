@@ -261,8 +261,9 @@ pub(super) enum Msg {
     WhyEdit(usize, usize, String, usize, usize),
     /// The composer's Stop: every member at work stops.
     StopAll,
-    /// The composer's send key: what is written goes.
-    Submit,
+    /// The composer's send key: what is written goes, to the member watched
+    /// in the frame it was clicked in when it names no one.
+    Submit(Option<String>),
     /// A click clears only the address that was drawn.
     ClearAddress(String),
     /// A click asked for the keys.
@@ -442,7 +443,7 @@ pub(super) fn button(m: &Msg) -> Option<String> {
             | Msg::Send(_)
             | Msg::Edit(..)
             | Msg::WhyEdit(..)
-            | Msg::Submit
+            | Msg::Submit(_)
             | Msg::Focus
             | Msg::Review(..)
             | Msg::Model(_)

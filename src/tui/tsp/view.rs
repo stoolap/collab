@@ -1074,7 +1074,12 @@ impl App {
         let end: Node<Msg> = if working {
             ui::text("").key("stop").role("omp.composer.stop").prop("title", "Stop every member at work").on_click(Msg::StopAll).into()
         } else {
-            ui::node("kbd").key("send").role("omp.composer.send").prop("keys", serde_json::json!(["enter"])).prop("title", "Send  ⏎").on_click(Msg::Submit)
+            ui::node("kbd")
+                .key("send")
+                .role("omp.composer.send")
+                .prop("keys", serde_json::json!(["enter"]))
+                .prop("title", "Send  ⏎")
+                .on_click(Msg::Submit(self.watched().map(str::to_owned)))
         };
         ui::row().key("bar").role("omp.composer.bar").prop("align", "center").prop("gap", "sm").child(place).child(end).into()
     }

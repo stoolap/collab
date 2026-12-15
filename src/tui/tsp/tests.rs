@@ -3899,7 +3899,7 @@ fn tern_composer_submit_does_not_act_on_a_panel() {
     app.input.set("From the Send button".into());
     let (tx, rx) = mpsc::channel();
     app.hub.set_listener(tx);
-    app.on_msg(Msg::Submit);
+    app.on_msg(Msg::Submit(None));
     assert_eq!(rx.try_recv().unwrap().body, "From the Send button");
     assert!(app.panel == Some((Panel::Tasks, 0)));
 }
@@ -3918,7 +3918,7 @@ fn tern_composer_sends_to_the_group_with_an_inbox_failure_open() {
         app.hub.set_listener(tx);
         app.input.set("Group message".into());
 
-        app.on_msg(if button { Msg::Submit } else { Msg::ComposerSend("Group message".into(), None) });
+        app.on_msg(if button { Msg::Submit(None) } else { Msg::ComposerSend("Group message".into(), None) });
 
         assert_eq!(rx.try_iter().map(|p| p.body).collect::<Vec<_>>(), ["Group message"], "button: {button}");
         assert!(app.input.is_empty(), "button: {button}");
@@ -4763,7 +4763,7 @@ fn a_button_is_counted_by_its_name_and_typing_is_not() {
     assert_eq!(button(&Msg::Resume).as_deref(), Some("/resume"));
     // Approve writes /review into the composer: counted as it is sent
     assert_eq!(button(&Msg::Review(3, "ok".into())), None);
-    for typing in [Msg::Send("hi".into()), Msg::Edit(0, 0, "h".into(), 1, 0), Msg::Submit, Msg::Focus] {
+    for typing in [Msg::Send("hi".into()), Msg::Edit(0, 0, "h".into(), 1, 0), Msg::Submit(None), Msg::Focus] {
         assert_eq!(button(&typing), None);
     }
 }
@@ -6508,7 +6508,7 @@ fn tern_review_keeps_the_reply_out_of_the_dock_and_esc_returns_to_it() {
         let dock = app.view().regions()[1].unwrap().to_json().to_string();
         let leaked = dock.contains("conversation draft") || dock.contains("group draft");
         let before = app.hub.write(|s| s.last_ids()).unwrap().0;
-        app.on_msg(Msg::Submit);
+        app.on_msg(Msg::Submit(None));
         app.on_msg(Msg::ComposerSend("stale group editor".into(), None));
         assert_eq!(app.hub.write(|s| s.last_ids()).unwrap().0, before);
         assert!(!leaked);
@@ -10341,11 +10341,15 @@ fn watching_one_member_keeps_another_members_ask_and_a_mention_of_the_person() {
 /// reads it. It goes to the member its frame watched.
 #[test]
 fn a_send_from_a_watched_frame_keeps_its_member_after_the_view_moves() {
-    for (watch, then, sent) in [
-        (Some("bob"), "watch alice", "@bob check this"),
-        (Some("bob"), "panel editor", "@bob check this"),
-        (Some("bob"), "group", "@bob check this"),
-        (None, "watch alice", "check this"),
+    // the editor's send carries its text; the Send button's click sends the draft
+    for (button, watch, then, sent) in [
+        (false, Some("bob"), "watch alice", "@bob check this"),
+        (false, Some("bob"), "panel editor", "@bob check this"),
+        (false, Some("bob"), "group", "@bob check this"),
+        (false, None, "watch alice", "check this"),
+        (true, Some("bob"), "watch alice", "@bob check this"),
+        (true, Some("bob"), "group", "@bob check this"),
+        (true, None, "watch alice", "check this"),
     ] {
         let mut app = App::offline(&["alice", "bob"]);
         app.tern = true;
@@ -10354,7 +10358,12 @@ fn a_send_from_a_watched_frame_keeps_its_member_after_the_view_moves() {
         }
         let (tx, rx) = mpsc::channel();
         app.hub.set_listener(tx);
-        let event = serde_json::json!({"ev":"send", "sf":"s1", "id":EDITOR, "text":"check this"});
+        let event = if button {
+            app.input.set("check this".into());
+            serde_json::json!({"ev":"action", "sf":"s1", "id":"dock.line.bar.send", "act":"click"})
+        } else {
+            serde_json::json!({"ev":"send", "sf":"s1", "id":EDITOR, "text":"check this"})
+        };
         let fake = Fake(Default::default(), vec![format!("\x1b_tsp;e;{event}\x1b\\").into_bytes()]);
         let mut session = Session::with_terminal(fake, Options::new().app("collab").record(None)).unwrap().unwrap();
         let sf = session.open(SurfaceOptions::inline()).unwrap();
@@ -10373,6 +10382,6 @@ fn a_send_from_a_watched_frame_keeps_its_member_after_the_view_moves() {
         }
         let Some(Input::Msg(msg, _)) = session.next(Some(Duration::from_millis(20))).unwrap() else { panic!("no composer send") };
         app.on_msg(msg);
-        assert_eq!(rx.try_iter().map(|p| p.body).collect::<Vec<_>>(), [sent], "{watch:?} then {then}");
+        assert_eq!(rx.try_iter().map(|p| p.body).collect::<Vec<_>>(), [sent], "button {button}: {watch:?} then {then}");
     }
 }

@@ -330,7 +330,7 @@ impl App {
                 let body = match text.strip_prefix('!') {
                     Some(urgent) => {
                         let mut named = Vec::new();
-                        for_each_mention(urgent, |n| named.push(n.to_owned()));
+                        hub::for_each_addressed(urgent, |n| named.push(n.to_owned()));
                         self.interrupt(&named);
                         urgent
                     }

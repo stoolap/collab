@@ -64,6 +64,23 @@ fn a_watched_draft_is_addressed_as_the_hub_reads_it_and_shown_as_sent() {
     assert_eq!(app.addressed(r#"example: "@alice""#), [0, 1]);
 }
 
+/// A cut-in stops whom the line under the composer names: an @all in a
+/// quote stops no one else.
+#[test]
+fn a_quoted_all_in_a_watched_cut_in_stops_only_the_watched_member() {
+    let mut app = App::offline(&["alice", "bob"]);
+    for a in &mut app.agents {
+        a.run_on(Box::new(Suggests(Default::default())));
+        a.status = Status::Working;
+    }
+    app.filter = Filter::Agent(1);
+    app.input.set(r#"!example: "@all""#.into());
+    assert_eq!(app.recipients().as_deref(), Some("interrupts @bob"));
+    app.submit_input(true);
+    assert_eq!(app.sent.last().map(String::as_str), Some(r#"!@bob example: "@all""#));
+    assert!(app.agents[1].stopped && !app.agents[0].stopped);
+}
+
 #[test]
 fn a_message_sent_while_watching_keeps_its_member_after_the_view_moves() {
     let mut app = App::offline(&["alice", "bob"]);

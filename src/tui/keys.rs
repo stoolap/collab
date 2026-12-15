@@ -923,10 +923,12 @@ impl App {
     /// Who the message being written goes to, as the rule above it says:
     /// none for a command.
     pub(super) fn recipients(&self) -> Option<String> {
-        // what is sent: the pastes put back, then the watched member's address
+        // what is sent: the pastes in the draft put back, then the watched
+        // member's address. It runs each frame: the attachments' wrapping,
+        // which reads the disk and names no one, is left to the send.
         let draft = self.input.text().trim();
-        let prepared = (!self.pasted.is_empty() || self.watched().is_some()).then(|| self.prepare_input(draft));
-        let prepared = prepared.as_deref().map_or(draft, str::trim);
+        let pasted = self.pasted.iter().any(|(mark, _)| draft.contains(mark.as_str())).then(|| self.unmarked(draft.to_owned()));
+        let prepared = pasted.as_deref().map_or(draft, str::trim);
         let watched = self.addressed_draft(prepared);
         let text = watched.as_deref().unwrap_or(prepared);
         if text.starts_with('/') {

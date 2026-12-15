@@ -43,21 +43,21 @@ impl App {
     }
 
     /// Send from Tern's main editor, without giving Enter to the active panel.
-    /// `sent` is the text and the member watched in the frame it was sent
-    /// from: a draft that names no one goes to that member, wherever the
-    /// view has moved since.
-    fn send_composer(&mut self, sent: Option<(String, Option<String>)>) {
+    /// `watched` is the member watched in the frame it was sent from: a
+    /// draft that names no one goes to that member, wherever the view has
+    /// moved since.
+    fn send_composer(&mut self, text: Option<String>, watched: Option<String>) {
         if self.inbox_review_open() {
             return;
         }
-        if sent.as_ref().is_some_and(|(text, _)| crate::harness::sign_in::Provider::is_return_address(text)) {
+        if text.as_deref().is_some_and(crate::harness::sign_in::Provider::is_return_address) {
             self.error(crate::harness::sign_in::CLOSED_ADDRESS.into());
             return;
         }
         if self.reply_editor_open() || self.noting.is_some() || self.why_open() {
             // An editor in the panel owns `input`. A send from a previous
             // frame includes its group text; it must not replace that draft.
-            if let Some((text, watched)) = sent {
+            if let Some(text) = text {
                 let mut draft = super::super::Prompt::default();
                 draft.set(text);
                 draft.emoji_word();
@@ -67,13 +67,9 @@ impl App {
             }
             return;
         }
-        let watched = match sent {
-            Some((text, watched)) => {
-                self.input.set(text);
-                watched
-            }
-            None => self.watched().map(str::to_owned),
-        };
+        if let Some(text) = text {
+            self.input.set(text);
+        }
         if self.complete(true) || self.searching.is_some() {
             return;
         }
@@ -217,7 +213,7 @@ impl App {
             }
             return fx;
         }
-        if self.secret_window() && matches!(&m, Msg::Edit(..) | Msg::WhyEdit(..) | Msg::ComposerSend(..) | Msg::Send(_) | Msg::Focus | Msg::Submit) {
+        if self.secret_window() && matches!(&m, Msg::Edit(..) | Msg::WhyEdit(..) | Msg::ComposerSend(..) | Msg::Send(_) | Msg::Focus | Msg::Submit(_)) {
             if let Msg::ComposerSend(text, _) | Msg::Send(text) = &m
                 && (text == "/stop" || text.starts_with("/stop "))
             {
@@ -332,15 +328,15 @@ impl App {
             Msg::InboxWidth => {}
             // with a vote's why in its card, the composer shows none
             // and sending is Vote, not the TUI's /vote
-            Msg::ComposerSend(..) | Msg::Send(_) | Msg::Submit | Msg::Edit(..) if self.tern_question_editing() => {}
-            Msg::Submit if self.tern => self.send_composer(None),
-            Msg::Send(_) | Msg::Submit if self.why_open() => {
+            Msg::ComposerSend(..) | Msg::Send(_) | Msg::Submit(_) | Msg::Edit(..) if self.tern_question_editing() => {}
+            Msg::Submit(watched) if self.tern => self.send_composer(None, watched),
+            Msg::Send(_) | Msg::Submit(_) if self.why_open() => {
                 if self.voting().is_some_and(|(id, _)| self.decision_is_ready(Decision::Poll(id), now)) {
                     self.cast();
                     focus_editor = true;
                 }
             }
-            Msg::ComposerSend(text, watched) => self.send_composer(Some((text, watched))),
+            Msg::ComposerSend(text, watched) => self.send_composer(Some(text), watched),
             Msg::Send(text) => {
                 if self.noting.as_ref().is_some_and(|n| n.0 == Self::PLAN_BACK)
                     && !self.plan_decision().is_some_and(|decision| self.decision_is_ready(decision, now))
@@ -434,7 +430,7 @@ impl App {
                 }
             }
             Msg::StopAll => self.stop_named(&["all".to_owned()]),
-            Msg::Submit => self.key(KeyEvent::from(KeyCode::Enter)),
+            Msg::Submit(_) => self.key(KeyEvent::from(KeyCode::Enter)),
             Msg::ClearAddress(name) => focus_editor = self.clear_address(Some(&name)),
             Msg::ShowAll => self.filter = Filter::All,
             // a click takes the item, as Tab takes the picked one
