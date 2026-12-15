@@ -172,6 +172,10 @@ fn remove(db: &Database, protected: &Protected, p: &Candidate, before_commit: im
             return Err(stoolap::Error::internal(format!("{table} changed since preview for session {id:?}")));
         }
     }
+    match tx.execute("DELETE FROM openai_rejected_images WHERE session = $1", (id,)) {
+        Ok(_) | Err(stoolap::Error::TableNotFound(_) | stoolap::Error::TableOrViewNotFound(_)) => {}
+        Err(e) => return Err(e),
+    }
     before_commit(&mut tx)?;
     tx.commit()
 }

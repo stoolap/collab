@@ -427,7 +427,7 @@ fn a_400_for_an_image_names_it_the_input_or_no_part() {
     let unsupported = |param| meaning("subscription_sharing_unsupported_capability", param).unwrap();
     assert!(for_images(&unsupported(None)));
     assert!(for_images(&unsupported(Some("input[3].output[0].image_url"))));
-    assert!(for_images("The image data you provided does not represent a valid image."));
+    assert!(!for_images(BAD_IMAGE));
     assert!(!for_images(&unsupported(Some("tools[2]"))));
     assert!(!for_images(&unsupported(Some("input[0].encrypted_content"))));
     assert!(!for_images("Unknown parameter: 'reasoning.foo'."));

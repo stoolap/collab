@@ -158,6 +158,7 @@ struct Own {
     questions: bool,
     /// Why view_image refuses in this run: the service refused an image.
     no_images: Option<String>,
+    rejected_images: super::turn::RejectedImages,
     /// turn::Member's `mcp`.
     mcp: Option<PathBuf>,
     /// A new session that has sent nothing: its first turn adds the MCP
@@ -384,6 +385,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         data: l.paths.data.clone(),
         url: format!("{url}/responses"),
         history_route: store.request_route(&session).map_err(io::Error::other)?.unwrap_or_default(),
+        rejected_images: super::turn::RejectedImages::load(&store, &session)?,
         session,
         instructions,
         specs,
@@ -903,6 +905,7 @@ fn turn(
         fresh: &|web, mcp| (instructions(&own.name, &own.place, &own.dir, &own.root, web), tools_with(true, web, mcp, own.questions)),
         web_ok: &mut own.web_ok,
         no_images: &mut own.no_images,
+        rejected_images: &mut own.rejected_images,
         mcp: own.mcp.as_deref(),
         answers,
         stop,
@@ -1062,6 +1065,9 @@ fn fork(store: &Session, from: &str, at: &str, new: impl FnOnce() -> String) -> 
     };
     items.truncate(n);
     store.items_add(&session, &items).map_err(io::Error::other)?;
+    if let Some(images) = store.rejected_images(from).map_err(io::Error::other)? {
+        store.keep_rejected_images(&session, &images).map_err(io::Error::other)?;
+    }
     // its copy goes on with `from`'s instructions, as its prefix holds them
     if let Some((kept, tools)) = store.prompt_of(from).map_err(io::Error::other)? {
         store.prompt_set(&session, &kept, tools.as_deref()).map_err(io::Error::other)?;

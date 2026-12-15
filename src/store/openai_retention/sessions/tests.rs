@@ -214,6 +214,8 @@ fn preview_and_backup_precede_delete_and_accounting_does_not_change() {
     }
     let store = Session::new(db.clone()).unwrap();
     store.save_session("ann", OLD2, None).unwrap();
+    store.keep_rejected_images(OLD, "{}").unwrap();
+    store.keep_rejected_images(OLD2, "{}").unwrap();
     assert!(store.web_offer("known-login", OLD).unwrap());
     store.web_took("known-login").unwrap();
     for sql in [
@@ -257,6 +259,8 @@ fn preview_and_backup_precede_delete_and_accounting_does_not_change() {
     .unwrap();
     assert_eq!(counts(&db, OLD), [0; 3]);
     assert_eq!(counts(&db, OLD2), [1; 3]);
+    assert!(store.rejected_images(OLD).unwrap().is_none());
+    assert!(store.rejected_images(OLD2).unwrap().is_some());
     for id in NONCANONICAL {
         assert_eq!(counts(&db, id), [1; 3], "{id}");
     }

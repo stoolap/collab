@@ -127,6 +127,7 @@ fn own_of(
         specs,
         questions,
         no_images: None,
+        rejected_images: super::super::turn::RejectedImages::default(),
         mcp: None,
         mcp_due: false,
         web_ok: false,
@@ -1572,6 +1573,28 @@ fn a_rewind_forks_the_conversation_at_a_reply_and_keeps_the_old_one() {
     assert!(gone.is_some_and(|w| w.contains("compaction")));
     // an id that is not one goes the same way
     assert!(fork(&store, "s1", "x", || "s4".into()).unwrap().2.is_some());
+}
+
+#[test]
+fn clear_leaves_rejected_images_with_the_old_conversation_and_rewind_copies_them() {
+    let db = stoolap::Database::open_in_memory().unwrap();
+    crate::store::init_schema(&db).unwrap();
+    let store = Session::new(db).unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let items = [item(&serde_json::json!({"type": "message", "role": "assistant", "content": "done"}))];
+    store.items_add("s1", &items).unwrap();
+    store.save_session("ann", "s1", None).unwrap();
+    let record = r#"{"sample-digest":false}"#;
+    store.keep_rejected_images("s1", record).unwrap();
+    store.forget_session("ann").unwrap();
+    let saved = store.saved_session("ann").unwrap();
+    let (fresh, empty, _) = resume(&store, home.path(), saved.as_ref().map(|(s, _)| s.as_str()), || "fresh".to_owned()).unwrap();
+    assert!(empty.is_empty() && store.rejected_images(&fresh).unwrap().is_none());
+    let (old, kept, _) = resume(&store, home.path(), Some("s1"), || panic!("old session disappeared")).unwrap();
+    assert_eq!(store.rejected_images(&old).unwrap().as_deref(), Some(record));
+    let (copy, forked, gone) = fork(&store, &old, &reply_id(&kept).unwrap(), || "copy".to_owned()).unwrap();
+    assert!(gone.is_none() && kept[0].get() == forked[0].get());
+    assert_eq!(store.rejected_images(&copy).unwrap().as_deref(), Some(record));
 }
 
 #[test]

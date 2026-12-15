@@ -37,6 +37,7 @@ use crate::runtime::agents::{AgentEvent, ApiAttempt, TurnRetry};
 use crate::store::{self, Session};
 
 mod compact;
+mod images;
 mod request;
 mod tools;
 
@@ -50,7 +51,7 @@ pub use crate::harness::now_ms;
 #[cfg(all(test, unix))]
 pub(super) use compact::WINDOW;
 pub use compact::compact_at;
-use compact::unseen;
+pub(super) use images::RejectedImages;
 use request::{ApiRetry, keep_on, send_on};
 pub use request::{Tried, keep};
 pub(super) use tools::{WEB, WEB_AT, has_web, mcp_refused};
@@ -99,9 +100,10 @@ pub struct Member<'a> {
     /// This run knows the service took the web search: no need to say so
     /// to the store again.
     pub web_ok: &'a mut bool,
-    /// The service refused an image in this session: view_image refuses
+    /// The service refused image support: view_image refuses
     /// with this reason after it.
     pub no_images: &'a mut Option<String>,
+    pub(super) rejected_images: &'a mut RejectedImages,
     /// The person's MCP server settings (mcp_config::directory): none,
     /// no MCP tool is called.
     pub mcp: Option<&'a Path>,
@@ -197,9 +199,14 @@ pub fn aside_capped(
     {
         return Err(Error::Bad("The OpenAI credential changed. Send a message to the member before you ask a side question."));
     }
+    let rejected_images = if matches!(kind, "btw" | "suggest") {
+        RejectedImages::load(store, session).map_err(|_| Error::Bad("Collab cannot read the conversation's rejected images."))?
+    } else {
+        RejectedImages::default()
+    };
     let req = Request {
         model,
-        input: Input { instructions, items: input },
+        input: Input { instructions, items: input, rejected_images: &rejected_images },
         tools,
         tool_choice: "none",
         parallel_tool_calls: false,
@@ -286,6 +293,7 @@ struct Request<'a> {
 struct Input<'a> {
     instructions: &'a str,
     items: &'a [Box<RawValue>],
+    rejected_images: &'a RejectedImages,
 }
 
 impl Serialize for Input<'_> {
@@ -306,8 +314,17 @@ impl Serialize for Input<'_> {
         }
         let mut seq = s.serialize_seq(Some(self.items.len() + 1))?;
         seq.serialize_element(&Developer { kind: "message", role: "developer", content: [Text { kind: "input_text", text: self.instructions }] })?;
-        for item in self.items {
-            seq.serialize_element(item)?;
+        if self.rejected_images.is_empty() {
+            for item in self.items {
+                seq.serialize_element(item)?;
+            }
+        } else {
+            for item in self.items {
+                match self.rejected_images.replacement(item) {
+                    Some(projected) => seq.serialize_element(&projected)?,
+                    None => seq.serialize_element(item)?,
+                }
+            }
         }
         seq.end()
     }
@@ -524,8 +541,7 @@ impl Member<'_> {
         let mut last = String::new();
         let mut resent = false;
         let mut transitioned = false;
-        // the items before a resend without the new images, and why
-        let mut tried: Option<(Vec<Box<RawValue>>, String)> = None;
+        let mut image_retry = false;
         loop {
             last.clear();
             // in plan mode, the bytes of `said` read line by line for the
@@ -536,7 +552,7 @@ impl Member<'_> {
             let planning = self.mode(set.mode) == "plan";
             let req = Request {
                 model: set.model,
-                input: Input { instructions: self.instructions, items },
+                input: Input { instructions: self.instructions, items, rejected_images: self.rejected_images },
                 tools: self.specs,
                 tool_choice: "auto",
                 parallel_tool_calls: false,
@@ -552,7 +568,7 @@ impl Member<'_> {
                 Err(e) => return self.end(format!("the request: {e}"), &items[kept..], emit),
             };
             let before = items.len();
-            let (got, _, limits) = self.request("turn", set, &body, |e| match e {
+            let (mut got, _, limits) = self.request("turn", set, &body, |e| match e {
                 Event::ApiAttempt(attempt) => {
                     if matches!(attempt, ApiAttempt::Discard(_)) {
                         items.truncate(before);
@@ -659,11 +675,6 @@ impl Member<'_> {
                 && responses::for_web(why)
             {
                 let why = format!("HTTP 400: {why}");
-                if let Some((before, _)) = tried.take() {
-                    let round = items.split_off(before.len());
-                    *items = before;
-                    items.extend(round);
-                }
                 let said = self.web_refused(&why);
                 return self.end(format!("web_search refused: {why}. {said}"), &items[kept..], emit);
             }
@@ -673,44 +684,19 @@ impl Member<'_> {
                 && let Some(tool) = mcp_refused(why, self.specs)
             {
                 let why = format!("HTTP 400: {why}");
-                if let Some((before, _)) = tried.take() {
-                    let round = items.split_off(before.len());
-                    *items = before;
-                    items.extend(round);
-                }
                 let said = self.mcp_drop();
                 return self.end(format!("The model's service refused MCP tool {tool}: {why}. {said}"), &items[kept..], emit);
             }
-            // the request sent once more without the new images: through,
-            // it was they; it is kept so, and view_image refuses for the
-            // rest of the run. Else the 400 was not theirs: the items are
-            // as before
-            if let Some((before, why)) = tried.take() {
-                if got.is_ok() {
-                    *self.no_images = Some(format!("the model's service refused an image in this session ({why})"));
-                    if let Err(e) = self.store.items_set(&self.session, &items[..kept], None, None) {
-                        self.end(format!("collab cannot keep the conversation: {e}"), &[], emit);
-                        return false;
-                    }
-                } else {
-                    // unseen kept the length: what follows is the retry's
-                    let round = items.split_off(before.len());
-                    *items = before;
-                    items.extend(round);
+            match self.reject_images(&got, &items[..before]) {
+                Ok(true) if !image_retry => {
+                    image_retry = true;
+                    pending.clear();
+                    said.clear();
+                    thought.clear();
+                    continue;
                 }
-            } else if let Err(Error::Status(400, body)) = &got
-                && self.no_images.is_none()
-                && responses::for_images(body)
-                && let Some(new) = unseen(items, &format!("HTTP 400: {body}"))
-            {
-                // an image the service refuses would refuse each request
-                // after it: the request goes once more with why in its
-                // place
-                tried = Some((std::mem::replace(items, new), format!("HTTP 400: {body}")));
-                pending.clear();
-                said.clear();
-                thought.clear();
-                continue;
+                Ok(_) => {}
+                Err(e) => got = Err(Error::Failed(format!("collab cannot keep the rejected image: {e}"))),
             }
             // full before COMPACT_AT showed it (after a resume, context is
             // 0): compacted, the request goes once more
@@ -759,6 +745,7 @@ impl Member<'_> {
                 }
             };
             let called = !pending.is_empty();
+            image_retry = false;
             // every call the model made gets its output, run or not, or
             // the next request is refused for a call with none
             for p in pending.drain(..) {

@@ -355,15 +355,11 @@ const REQUEST_ID: &str = "x-request-id";
 /// when the service named none.
 const UNSUPPORTED: &str = "the ChatGPT plan does not support ";
 const NO_PART: &str = "a part of the request";
+const BAD_IMAGE: &str = "The image data you provided does not represent a valid image.";
 
-/// Whether a 400 that says `why` (its meaning) can be for an image in the
-/// input: it names an image, or the plan's refusal names no part. One that
-/// names another part (tools[2], input[0].encrypted_content) is not.
+/// Whether the plan refused image support or did not name a part.
 pub(super) fn for_images(why: &str) -> bool {
-    match why.strip_prefix(UNSUPPORTED) {
-        Some(part) => part.starts_with(NO_PART) || part.split(':').next().is_some_and(|p| p.to_ascii_lowercase().contains("image")),
-        None => why.to_ascii_lowercase().contains("image"),
-    }
+    why.strip_prefix(UNSUPPORTED).is_some_and(|part| part.starts_with(NO_PART) || part.split(':').next().is_some_and(|p| p.ends_with(".image_url")))
 }
 
 /// Whether a 400 that says `why` (its meaning) is for the web search
@@ -486,7 +482,6 @@ fn refusal_part(param: &str) -> Option<&str> {
 /// A local description of a plan refusal. Reuse the API diagnostic
 /// filter for its code or type; never forward the service's prose.
 fn refusal(status: u16, error: Option<Failure>, headers: &[(&str, &str)], request: &[u8], on: &mut impl FnMut(Event<'_>)) -> String {
-    const BAD_IMAGE: &str = "The image data you provided does not represent a valid image.";
     const BAD_WEB: &str = "Tool 'web_search' is not supported with this model.";
     let error = error.unwrap_or_default();
     let known = plan_refusal(&error.code);
@@ -607,6 +602,27 @@ struct Failure {
     param: Option<String>,
 }
 
+/// The Responses SDK documents these codes. An HTTP 400 carrying one
+/// in `error.code` is an assumption checked by the local fixture.
+fn invalid_image(status: u16, error: Option<&Failure>) -> Option<Error> {
+    let error = error.filter(|_| status == 400)?;
+    let known = matches!(error.code.as_str(), "invalid_image" | "invalid_image_format" | "invalid_base64_image" | "image_parse_error");
+    if !known && !(matches!(error.code.as_str(), "" | "invalid_request" | "invalid_request_error") && error.message == BAD_IMAGE) {
+        return None;
+    }
+    let index = match error.param.as_deref().filter(|p| !p.is_empty()) {
+        None => None,
+        Some(param) => {
+            let (n, rest) = param.strip_prefix("input[")?.split_once(']')?;
+            if !n.bytes().all(|b| b.is_ascii_digit()) || !(rest.is_empty() || (rest.ends_with(".image_url") && refusal_part(param).is_some())) {
+                return None;
+            }
+            Some(n.parse().ok()?)
+        }
+    };
+    Some(Error::InvalidImage(index))
+}
+
 /// A text field the service may send as null: the API's errors have
 /// `"code": null`.
 fn text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
@@ -682,12 +698,13 @@ fn stream_upto(
         if route == Route::Api {
             // a body not JSON says nothing kept: it may quote the request
             let r: Refusal = serde_json::from_str(&text).unwrap_or_default();
+            let image = invalid_image(res.status, r.error.as_ref());
             let said = r.error.as_ref().map_or(text.len(), |e| e.message.len());
             let failure = ApiFailure::new("http", r.error, None, said).with_head(&res, api);
             // only a 400's code changes the error
             let error = match (res.status, failure.code.as_deref()) {
                 (400, Some(ENCRYPTED)) => Error::EncryptedReasoning,
-                (400, code) => api_error(code).unwrap_or_else(|| api_status(res.status)),
+                (400, code) => image.or_else(|| api_error(code)).unwrap_or_else(|| api_status(res.status)),
                 _ => api_status(res.status),
             };
             on(Event::ApiFailure(Box::new(failure)));
@@ -700,6 +717,9 @@ fn stream_upto(
         if res.status == 400 && text.contains(FULL) {
             on(Event::Code(FULL));
             return Err(Error::Full);
+        }
+        if let Some(error) = invalid_image(res.status, r.error.as_ref()) {
+            return Err(error);
         }
         return Err(Error::Status(res.status, refusal(res.status, r.error, headers, body, &mut on)));
     }

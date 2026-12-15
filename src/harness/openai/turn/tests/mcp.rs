@@ -87,6 +87,7 @@ fn mcp_turn_answer(
         fresh: &|_, mcp| ("Work.".to_owned(), specs(mcp, true, false)),
         web_ok: &mut false,
         no_images: &mut None,
+        rejected_images: &mut RejectedImages::default(),
         mcp: Some(mcp),
         answers: &rx,
         stop,

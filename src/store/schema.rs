@@ -62,6 +62,9 @@ pub(super) const SCHEMA: &[&str] = &[
     // here, as the request's input
     "CREATE TABLE IF NOT EXISTS openai_items (id INTEGER PRIMARY KEY AUTO_INCREMENT, session TEXT NOT NULL, item TEXT NOT NULL)",
     "CREATE INDEX IF NOT EXISTS openai_items_session ON openai_items (session)",
+    // Rejected image outputs, projected only on the wire. No image bytes.
+    "CREATE TABLE IF NOT EXISTS openai_rejected_images (id INTEGER PRIMARY KEY AUTO_INCREMENT, session TEXT NOT NULL, images TEXT NOT NULL)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS openai_rejected_images_session ON openai_rejected_images (session)",
     // an OpenAI session's instructions, kept as its first request sent
     // them: each request after sends the same bytes, over a /rename or a
     // restart, until a compaction moves it to new ones

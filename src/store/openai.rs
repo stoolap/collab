@@ -121,6 +121,16 @@ impl Session {
         rows.error().map_or(Ok(()), Err)
     }
 
+    pub(crate) fn rejected_images(&self, session: &str) -> Result<Option<String>> {
+        let mut rows = self.rejected_images_get.query((session,))?;
+        let images = rows.advance().then(|| text(rows.current_row(), 0).to_owned());
+        rows.error().map_or(Ok(images), Err)
+    }
+
+    pub(crate) fn keep_rejected_images(&self, session: &str, images: &str) -> Result<()> {
+        self.rejected_images_set.execute((session, images)).map(drop)
+    }
+
     /// Moves OpenAI session `from`'s rows, in each table that keeps them,
     /// to session `to`, all or none: a codex thread's own name is then free
     /// for its next import. Nothing is removed.

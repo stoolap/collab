@@ -56,7 +56,8 @@ pub use tasks::{TaskState, task_states};
 /// The name the recaps' usage is kept under in `turns`: no member's, as a
 /// member's name has no parenthesis (`hub::valid_name`).
 pub const RECAP: &str = "(recap)";
-const MOVED_OPENAI_TABLES: [&str; 6] = ["openai_items", "openai_prompts", "openai_requests", "openai_web", "calls", "openai_session_summary"];
+const MOVED_OPENAI_TABLES: [&str; 7] =
+    ["openai_items", "openai_prompts", "openai_requests", "openai_web", "calls", "openai_session_summary", "openai_rejected_images"];
 const WEB_OFFER: &str = "INSERT INTO openai_web (sign_in, state, session) VALUES ($1, 'trying', $2)";
 const WEB_STATE: &str = "SELECT state, session FROM openai_web WHERE sign_in = $1";
 const WEB_TOOK: &str = "UPDATE openai_web SET state = 'ok' WHERE sign_in = $1 AND state = 'trying'";
@@ -318,6 +319,8 @@ pub struct Session {
     calls_open: Statement,
     item_add: Statement,
     items_get: Statement,
+    rejected_images_get: Statement,
+    rejected_images_set: Statement,
     items_drop: Statement,
     prompt_get: Statement,
     prompt_add: Statement,
@@ -631,6 +634,10 @@ impl Session {
             calls_open: db.prepare("SELECT session, call, pgid, started FROM calls WHERE status = 'started' AND tool = $1")?,
             item_add: db.prepare("INSERT INTO openai_items (session, item) VALUES ($1, $2)")?,
             items_get: db.prepare("SELECT item FROM openai_items WHERE session = $1 ORDER BY id")?,
+            rejected_images_get: db.prepare("SELECT images FROM openai_rejected_images WHERE session = $1")?,
+            rejected_images_set: db.prepare(
+                "INSERT INTO openai_rejected_images (session, images) VALUES ($1, $2) ON CONFLICT (session) DO UPDATE SET images = EXCLUDED.images",
+            )?,
             items_drop: db.prepare("DELETE FROM openai_items WHERE session = $1")?,
             prompt_get: db.prepare("SELECT instructions, tools FROM openai_prompts WHERE session = $1")?,
             prompt_add: db.prepare("INSERT INTO openai_prompts (session, instructions, tools) VALUES ($1, $2, $3)")?,

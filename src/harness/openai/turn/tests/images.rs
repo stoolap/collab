@@ -1,0 +1,121 @@
+use super::*;
+
+fn refusal(body: &str) -> String {
+    format!("HTTP/1.1 400 No\r\ncontent-length: {}\r\n\r\n{body}", body.len())
+}
+
+fn raw_input(request: &Value) -> Vec<String> {
+    #[derive(Deserialize)]
+    struct RawInput {
+        input: Vec<Box<RawValue>>,
+    }
+    texts(&serde_json::from_str::<RawInput>(request["_raw"].as_str().unwrap()).unwrap().input)
+}
+
+#[test]
+fn a_billed_bad_image_is_not_sent_again() {
+    let (_data, dir) = worktree();
+    std::fs::write(dir.join("s.png"), b"\x89PNG\r\n\x1a\none").unwrap();
+    std::fs::write(dir.join("ok.png"), b"\x89PNG\r\n\x1a\ntwo").unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let dsn = format!("file://{}", temp.path().join("db").display());
+    let db = stoolap::Database::open(&dsn).unwrap();
+    store::init_schema(&db).unwrap();
+    let store = Session::new(db.clone()).unwrap();
+    store.prompt_set("s1", "Work.", Some(specs(&[], true, false).get())).unwrap();
+    // The Responses SDK lists invalid_image_format. Its use in an HTTP
+    // 400 body is synthetic, not a recording of the billed API.
+    let refused = refusal(r#"{"error":{"code":"invalid_image_format","param":"input[3].output[0].image_url"}}"#);
+    let view = calls("c1", "view_image", serde_json::json!({"path": "s.png"}));
+    let healthy = calls("c2", "view_image", serde_json::json!({"path": "ok.png"}));
+    let (url, got) = server_on(vec![Some(view), Some(refused), Some(healthy), Some(answer("ok"))], true);
+    let stop = AtomicBool::new(false);
+    let live = Live::default();
+    let mut login = super::super::super::api_key::ApiKey::parse("sk-test".into()).unwrap();
+    let r = turn_with_login("s1", Vec::new(), false, &url, &dir, &store, "auto", &stop, &live, &mut login, |_| {});
+    assert_eq!(end(&r.events), (false, ""));
+    let got = got.lock().unwrap();
+    assert_eq!(got.len(), 4);
+    let first = raw_input(&got[1]);
+    let projected = raw_input(&got[2]);
+    assert!(first[3].contains("input_image") && projected[3].contains("OpenAI rejected this image."));
+    assert_eq!(first[..3], projected[..3]);
+    assert_eq!(raw_input(&got[3])[..projected.len()], projected);
+    let healthy = raw_input(&got[3]);
+    assert!(healthy[5].contains("input_image"));
+    let saved = texts(&r.items);
+    assert_eq!(saved[2], first[3]);
+    assert_eq!(saved, kept(&store));
+    drop(store);
+    db.close().unwrap();
+
+    let store = Session::new(stoolap::Database::open(&dsn).unwrap()).unwrap();
+    let mut reopened = Vec::new();
+    store.items_of("s1", &mut reopened).unwrap();
+    assert_eq!(texts(&reopened), saved);
+    let full = sse(&[serde_json::json!({"type": "response.failed", "response": {"error": {"code": "context_length_exceeded"}}})]);
+    let (url, again) = server_on(vec![Some(answer("ok")), Some(answer("side")), Some(full), Some(summed(&[], "summary")), Some(answer("ok"))], true);
+    let r = turn_with_login("s1", reopened, false, &url, &dir, &store, "auto", &stop, &live, &mut login, |_| {});
+    assert_eq!(end(&r.events), (false, ""));
+    assert_eq!(kept(&store)[..saved.len()], saved);
+    aside(&url, &mut login, &store, "ann", "btw", "gpt-test", None, "Work.", &r.items, &specs(&[], true, false), "s1", &|| false, Duration::from_secs(1))
+        .unwrap();
+    let r = turn_with_login("s1", r.items, true, &url, &dir, &store, "auto", &stop, &live, &mut login, |_| {});
+    assert_eq!(end(&r.events), (false, ""));
+    let again = again.lock().unwrap();
+    assert_eq!(again.len(), 5);
+    for req in &again[..4] {
+        assert_eq!(raw_input(req)[..healthy.len()], healthy);
+        assert_eq!(req["prompt_cache_key"], got[2]["prompt_cache_key"]);
+    }
+    assert!(raw_input(&again[3]).last().unwrap().contains(SUMMARIZE.lines().next().unwrap()));
+}
+
+fn image_pair(id: &str) -> [Box<RawValue>; 2] {
+    [
+        item(&serde_json::json!({"type": "function_call", "call_id": id, "name": "view_image", "arguments": "{}"})),
+        item(
+            &serde_json::json!({"type": "function_call_output", "call_id": id, "output": [{"type": "input_image", "image_url": "data:image/png;base64,AAAA"}]}),
+        ),
+    ]
+}
+
+#[test]
+fn an_unlocated_refusal_withholds_only_unaccepted_images() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = db();
+    let [call1, accepted] = image_pair("accepted");
+    let [call2, uncertain1] = image_pair("uncertain1");
+    let [call3, uncertain2] = image_pair("uncertain2");
+    let seen = item(&serde_json::json!({"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "seen"}]}));
+    let items = vec![call1, accepted, seen, call2, call3, uncertain1, uncertain2];
+    let saved = texts(&items);
+    store.items_add("s1", &items).unwrap();
+    let (url, got) = server_on(vec![Some(refusal(r#"{"error":{"code":"image_parse_error"}}"#)), Some(answer("ok"))], true);
+    let stop = AtomicBool::new(false);
+    let mut login = super::super::super::api_key::ApiKey::parse("sk-test".into()).unwrap();
+    let r = turn_with_login("s1", items, false, &url, dir.path(), &store, "auto", &stop, &Live::default(), &mut login, |_| {});
+    assert_eq!(end(&r.events), (false, ""));
+    let got = got.lock().unwrap();
+    let (first, retry) = (raw_input(&got[0]), raw_input(&got[1]));
+    assert_eq!(first[..6], retry[..6]);
+    for id in ["uncertain1", "uncertain2"] {
+        assert_eq!(output(&got[1], id), "view_image withheld: OpenAI rejected an image in this request. Read this image again alone.");
+    }
+    assert_eq!(kept(&store)[..saved.len()], saved);
+}
+
+#[test]
+fn an_unrelated_billed_400_does_not_replace_an_image() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = db();
+    let items = Vec::from(image_pair("c1"));
+    store.items_add("s1", &items).unwrap();
+    let (url, got) =
+        server(vec![Some(refusal(r#"{"error":{"code":"unknown_image_option","message":"The image data you provided does not represent a valid image."}}"#))]);
+    let mut login = super::super::super::api_key::ApiKey::parse("sk-test".into()).unwrap();
+    let r = turn_with_login("s1", items, false, &url, dir.path(), &store, "auto", &AtomicBool::new(false), &Live::default(), &mut login, |_| {});
+    assert!(end(&r.events).1.contains("unknown_image_option"));
+    assert_eq!(got.lock().unwrap().len(), 1);
+    assert!(store.rejected_images("s1").unwrap().is_none());
+}

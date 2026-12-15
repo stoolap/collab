@@ -11,6 +11,7 @@ use std::time::Instant;
 
 use crate::harness::native::Call;
 
+mod images;
 mod mcp;
 
 /// A Responses server that answers each request with the next of
@@ -201,6 +202,7 @@ fn turn_with_login(
         fresh: &|_, mcp| ("Work.".to_owned(), specs(mcp, true, false)),
         web_ok: &mut false,
         no_images: &mut None,
+        rejected_images: &mut RejectedImages::load(store, session).unwrap(),
         mcp: None,
         answers: &rx,
         stop,
@@ -621,6 +623,7 @@ fn a_compaction_moves_to_the_instructions_as_they_are_now_kept_with_its_items_or
         fresh: &|_, mcp| ("You are @ann.".to_owned(), specs(mcp, true, false)),
         web_ok: &mut false,
         no_images: &mut None,
+        rejected_images: &mut RejectedImages::default(),
         mcp: None,
         answers: &channel().1,
         stop: &AtomicBool::new(false),
@@ -1409,11 +1412,11 @@ fn a_refused_image_is_replaced_by_why_and_the_request_goes_once_more() {
     };
     assert!(output(&got[1], "c1").is_array(), "the first try sends the image");
     let why = output(&got[2], "c1");
-    assert!(why.as_str().unwrap().starts_with("view_image refused: the model's service refused the image (HTTP 400: the ChatGPT plan"), "{why}");
+    assert_eq!(why, "view_image refused: OpenAI rejected this image. Read a different image.");
     let again = output(&got[3], "c2");
     assert!(again.as_str().unwrap().starts_with("view_image refused: the model's service refused an image in this session (HTTP 400: "), "{again}");
     assert!(got[2..].iter().all(|r| !r.to_string().contains("input_image")));
-    assert!(kept(&store).iter().all(|i| !i.contains("input_image")), "the store keeps the image");
+    assert!(kept(&store).iter().any(|i| i.contains("input_image")), "the store keeps the image");
 }
 
 /// A 400 for another cause changes no image: one the
@@ -1489,6 +1492,7 @@ fn web_turn(url: &str, store: &Session, session: &str, context: u64) -> (Vec<Age
         fresh: &|web, mcp| (if web { format!("Now.{WEB}") } else { "Now.".to_owned() }, specs(mcp, true, web)),
         web_ok: &mut false,
         no_images: &mut None,
+        rejected_images: &mut RejectedImages::default(),
         mcp: None,
         answers: &rx,
         stop: &AtomicBool::new(false),
@@ -1655,6 +1659,7 @@ fn an_open_member_and_a_compact_see_the_kept_web_search_state() {
         fresh: &|web, mcp| (if web { format!("Now.{WEB}") } else { "Now.".to_owned() }, specs(mcp, true, web)),
         web_ok: &mut ok,
         no_images: &mut None,
+        rejected_images: &mut RejectedImages::default(),
         mcp: None,
         answers: &rx,
         stop: &AtomicBool::new(false),
@@ -2269,6 +2274,7 @@ fn a_refusal_and_its_retry_are_kept_in_order() {
         fresh: &|_, mcp| ("Work.".to_owned(), specs(mcp, true, false)),
         web_ok: &mut false,
         no_images: &mut None,
+        rejected_images: &mut RejectedImages::default(),
         mcp: None,
         answers: &channel().1,
         stop: &AtomicBool::new(false),
@@ -3162,6 +3168,7 @@ fn a_stop_after_a_post_is_kept_but_a_failed_sign_in_before_a_post_is_not() {
         fresh: &|_, mcp| ("Work.".to_owned(), specs(mcp, true, false)),
         web_ok: &mut false,
         no_images: &mut None,
+        rejected_images: &mut RejectedImages::default(),
         mcp: None,
         answers: &channel().1,
         stop: &stop,

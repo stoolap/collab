@@ -48,6 +48,7 @@ fn openai_store_plans_keep_their_indexes_on_disk() {
     indexed!(call_finish, ("s1", "c1", "ok", false), "CompositeIndex calls_key");
     indexed!(item_add, ("s1", "{}"), "Values: 1 row(s)");
     indexed!(items_get, ("s1",), "Index openai_items_session");
+    indexed!(rejected_images_get, ("s1",), "Index openai_rejected_images_session");
     indexed!(items_drop, ("s1",), "Index openai_items_session");
     indexed!(prompt_get, ("s1",), "Index openai_prompts_session");
     indexed!(prompt_add, ("s1", "test", "[]"), "Values: 1 row(s)");

@@ -66,38 +66,6 @@ pub(super) fn retained(store: &Session, items: &[Box<RawValue>], summary: Box<Ra
 /// What a function call's output says once cut to fit the window.
 pub(super) const CUT: &str = "The output was removed because it did not fit in the context window.";
 
-/// A copy of `items` with each image output (view_image) the service has
-/// not taken yet in place of a text that says the service refused it for
-/// `why`; none if they hold no such image. An item of the model shows the
-/// service took each item before it.
-pub(super) fn unseen(items: &[Box<RawValue>], why: &str) -> Option<Vec<Box<RawValue>>> {
-    #[derive(Deserialize)]
-    struct Out<'a> {
-        #[serde(rename = "type")]
-        kind: Cow<'a, str>,
-        #[serde(default, borrow)]
-        role: Option<Cow<'a, str>>,
-        #[serde(default, borrow)]
-        call_id: Option<Cow<'a, str>>,
-        #[serde(default)]
-        output: Option<Vec<serde::de::IgnoredAny>>,
-    }
-    let mut new = None;
-    for (i, raw) in items.iter().enumerate().rev() {
-        let Ok(o) = serde_json::from_str::<Out>(raw.get()) else { continue };
-        if o.kind == "reasoning" || o.kind == "function_call" || o.role.as_deref() == Some("assistant") {
-            break;
-        }
-        if o.kind != "function_call_output" || o.output.is_none() {
-            continue;
-        }
-        let text = format!("view_image refused: the model's service refused the image ({why}).");
-        let out = new.get_or_insert_with(|| items.to_vec());
-        out[i] = item(&serde_json::json!({"type": "function_call_output", "call_id": o.call_id, "output": text}));
-    }
-    new
-}
-
 /// A copy of `items` with their largest outputs cut, largest first, until
 /// they come to `limit` tokens at 4 bytes a token, and the `least`
 /// largest always; with how many it cut. None when they hold fewer
@@ -151,7 +119,7 @@ impl Member<'_> {
         input.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": SUMMARIZE}]})));
         let req = Request {
             model: set.model,
-            input: Input { instructions: self.instructions, items: &input },
+            input: Input { instructions: self.instructions, items: &input, rejected_images: self.rejected_images },
             tools: self.specs,
             tool_choice: "none",
             parallel_tool_calls: false,
@@ -195,6 +163,7 @@ impl Member<'_> {
             return Err(if self.stop.load(Ordering::Relaxed) { String::new() } else { format!("Collab could not keep the conversation summary: {e}") });
         }
         self.session = Cow::Owned(session);
+        *self.rejected_images = RejectedImages::default();
         self.history_route = route;
         *items = new;
         self.estimate = 0;
@@ -271,8 +240,7 @@ impl Member<'_> {
         }
         // an answer with no summary is asked once more
         let mut again = true;
-        // why a copy without the new images is sent
-        let mut refused: Option<String> = None;
+        let mut image_retry = false;
         // the summary, and its request's row: the one items_set marks kept,
         // none when that row was lost (no other row is marked)
         let (summary, row) = loop {
@@ -283,7 +251,7 @@ impl Member<'_> {
             list.push(ask.clone());
             let req = Request {
                 model: set.model,
-                input: Input { instructions: self.instructions, items: &list[at..] },
+                input: Input { instructions: self.instructions, items: &list[at..], rejected_images: self.rejected_images },
                 tools: self.specs,
                 tool_choice: "auto",
                 parallel_tool_calls: false,
@@ -318,7 +286,7 @@ impl Member<'_> {
             if !limits.is_empty() {
                 emit(AgentEvent::Limits(limits));
             }
-            match got {
+            match &got {
                 Ok(_) => {}
                 Err(Error::Stopped) => return Err(String::new()),
                 Err(Error::Full) => {
@@ -341,29 +309,18 @@ impl Member<'_> {
                     continue;
                 }
                 // as the turn does: nothing is sent again
-                Err(Error::Status(400, body)) if has_web(self.specs) && responses::for_web(&body) => {
+                Err(Error::Status(400, body)) if has_web(self.specs) && responses::for_web(body) => {
                     let why = format!("HTTP 400: {body}");
                     return Err(format!("the compaction: web_search refused: {why}. {}", self.web_refused(&why)));
                 }
-                // as the turn does: a copy without the new images goes once;
-                // the summary keeps no output, so nothing else changes
-                Err(Error::Status(400, body)) if refused.is_none() && self.no_images.is_none() && responses::for_images(&body) => {
-                    let why = format!("HTTP 400: {body}");
-                    let sent = match &short {
-                        Some((s, _)) => &s[..],
-                        None => &items[from..],
-                    };
-                    let Some(copy) = unseen(sent, &why) else {
-                        return Err(format!("the compaction: {why}"));
-                    };
-                    short = Some((copy, short.as_ref().map_or(0, |(_, cut)| *cut)));
-                    refused = Some(why);
-                    continue;
+                Err(e) => {
+                    let sent = short.as_ref().map_or(&items[from..], |(s, _)| &s[..]);
+                    if self.reject_images(&got, sent).map_err(|e| format!("collab cannot keep the rejected image: {e}"))? && !image_retry {
+                        image_retry = true;
+                        continue;
+                    }
+                    return Err(format!("the compaction: {e}"));
                 }
-                Err(e) => return Err(format!("the compaction: {e}")),
-            }
-            if let Some(why) = refused.take() {
-                *self.no_images = Some(format!("the model's service refused an image in this session ({why})"));
             }
             // an answer that calls a tool is no summary, its text too
             match summary.filter(|s| !called && !s.trim().is_empty()) {
