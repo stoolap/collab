@@ -343,7 +343,9 @@ impl Terminal for Waits {
     }
 }
 
-fn run_to_timeout(app: &mut App) -> String {
+/// `ready` runs after the group server and the session start, so a test's
+/// deadline does not include their time (seconds on a slow Windows runner).
+fn run_to_timeout(app: &mut App, ready: impl FnOnce(&mut App)) -> String {
     let (hub, server) = crate::runtime::server::start(&app.paths).unwrap();
     app.hub = hub;
     let hello = serde_json::json!({"r":"hello","v":1,"term":"tern","apc":65536,"credits":1000000,"cols":100,"features":[]});
@@ -356,6 +358,7 @@ fn run_to_timeout(app: &mut App) -> String {
     let peer = Rc::new(RefCell::new(Peer { input, ..Peer::default() }));
     let (_tx, rx) = mpsc::sync_channel(0);
     let session = Session::with_terminal(Waits(peer.clone(), tern_sdk::term::Waker::new().unwrap()), options().record(None)).unwrap().unwrap();
+    ready(app);
     app.run_tsp(session, rx, &mut Some(server), &mut false, None).unwrap();
     String::from_utf8_lossy(&peer.borrow().writes).into_owned()
 }
@@ -365,7 +368,7 @@ fn the_tern_loop_draws_the_recap_when_its_wait_ends() {
     let mut app = conversation();
     app.recap.armed = true;
     app.recap.idle = Duration::from_millis(50);
-    let output = run_to_timeout(&mut app);
+    let output = run_to_timeout(&mut app, |_| {});
     assert_eq!(app.entries.iter().filter(|e| e.topic == "recap").count(), 1);
     assert!(output.contains("Recap while you were away"), "the recap row was not drawn");
 }
@@ -374,11 +377,11 @@ fn the_tern_loop_draws_the_recap_when_its_wait_ends() {
 fn the_tern_loop_redraws_when_suggestions_expire_without_input() {
     use crate::tui::SUGGESTION_TTL;
     let mut app = conversation();
-    let now = Instant::now();
-    let old = now - (SUGGESTION_TTL - Duration::from_millis(500));
-    app.remember_suggestion("alice", "first suggestion", old);
-    app.remember_suggestion("bob", "newest suggestion", old);
-    let output = run_to_timeout(&mut app);
+    let output = run_to_timeout(&mut app, |app| {
+        let old = Instant::now() - (SUGGESTION_TTL - Duration::from_millis(500));
+        app.remember_suggestion("alice", "first suggestion", old);
+        app.remember_suggestion("bob", "newest suggestion", old);
+    });
     let (_, expired) = output.split_once("@bob newest suggestion").expect("show the suggestion first");
     assert!(expired.contains("Message the group (@name for one member; / for commands)"), "normal hint was not restored");
     assert!(expired.contains(r#"["del","dock.next"]"#), "the older suggestion was not removed");
