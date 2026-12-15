@@ -582,9 +582,14 @@ const LOW_SPACE: u64 = 1 << 30;
 /// room left: a memory disk fills sooner than a drive.
 pub(super) fn space_note(target: &Path, free: Option<u64>) -> String {
     match free {
-        Some(n) if n < LOW_SPACE => format!("\nThe build directory {} has {} MB free. Free space there or change build-dir.", target.display(), n >> 20),
+        Some(n) if n < LOW_SPACE => format!("\n{}", space_line(target, n)),
         _ => String::new(),
     }
+}
+
+/// How much room the build directory `target` has, `free` bytes, and what to do.
+pub(super) fn space_line(target: &Path, free: u64) -> String {
+    format!("The build directory {} has {} MB free. Free space there or change build-dir.", target.display(), free >> 20)
 }
 
 enum Outcome {
@@ -653,6 +658,10 @@ fn check_work(hub: &Hub, root: &Path, data: &Path, id: i64, commit: &str, checks
         }
         Ok(Outcome::Pass)
     };
+    // a memory disk that fills mid-build would fail it for no fault of its own
+    if let Err(why) = super::builds::make_room(hub, data, &target, LOW_SPACE, stop) {
+        return Ok(Outcome::Failed(why));
+    }
     let mut budget = limit;
     let mut retried = false;
     loop {

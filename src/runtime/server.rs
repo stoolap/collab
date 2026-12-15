@@ -38,6 +38,7 @@ use crate::store::{self, Msg, Refusal, Session};
 #[cfg(windows)]
 use interprocess::{TryClone, local_socket::prelude::*};
 
+mod builds;
 mod checks;
 mod merge;
 mod news;

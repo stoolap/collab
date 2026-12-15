@@ -1293,6 +1293,11 @@ impl Hub {
         }
     }
 
+    /// Whether member `name`'s turn runs, as the screen saw it last.
+    pub fn working(&self, name: &str) -> bool {
+        self.lock().agents.iter().any(|s| s.name == name && s.since.is_some())
+    }
+
     /// Records until when member `name`'s prompt cache stays warm: a
     /// review goes to a warm member rather than an as free cold one.
     pub fn set_warm(&self, name: &str, until: Option<Instant>) {

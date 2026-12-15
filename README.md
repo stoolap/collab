@@ -701,10 +701,14 @@ Builds write gigabytes each time, so on a machine where `/tmp` is a
 memory disk you can keep them off the drive: put `/tmp` in `build-dir`.
 Collab then gives each member `CARGO_TARGET_DIR` in
 `/tmp/collab-<uid>/<project>-<id>/<member>/target` from its next start,
-and the check builds in `…/check-target` there. A `CARGO_TARGET_DIR` in
+and the check builds in `…/check-target` there. A member builds collab's
+main copy in `…/<member>/main-target`. A `CARGO_TARGET_DIR` in
 your environment or in `env/<name>` still wins. Each directory takes
-about 2 GB, so make sure the disk holds one for every member and the
-check. A restart removes a build there that has not changed for a day,
+about 2 GB. Once a member's work merges and it holds no other task, its
+builds there go. Before a check, if the disk has too little room for it,
+the builds of members with no task and no running turn go, the oldest
+first; if that is still not enough, the check does not start and says
+so. A restart removes a build there that has not changed for a day,
 or one over 10 GB. If `build-dir` cannot be used, builds stay in the
 data directory and `collab doctor` says why; it also lists the old
 builds in the data directory, which collab does not delete for you.

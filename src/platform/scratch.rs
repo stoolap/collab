@@ -180,6 +180,22 @@ pub fn member_build(data: &Path, name: &str) -> Option<PathBuf> {
     member_dir(&root, name).inspect_err(|e| crate::log!("collab: @{name}'s build directory: {e}")).ok().map(|dir| dir.join("target"))
 }
 
+/// The members' builds under build root `root`, each with its member's
+/// name: its own target and its main-target, for collab's main copy.
+pub fn member_builds(root: &Path) -> Vec<(String, PathBuf)> {
+    let mut out = Vec::new();
+    for entry in fs::read_dir(root).into_iter().flatten().flatten() {
+        let Ok(name) = entry.file_name().into_string() else { continue };
+        for build in ["target", "main-target"] {
+            let dir = entry.path().join(build);
+            if dir.is_dir() {
+                out.push((name.clone(), dir));
+            }
+        }
+    }
+    out
+}
+
 /// The bytes free to this user on the filesystem that holds `path`, or
 /// the nearest directory above it that is there; None where it cannot
 /// be read.

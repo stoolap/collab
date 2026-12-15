@@ -193,15 +193,10 @@ pub fn clean_builds(paths: &Paths, limit: u64) {
         }
     }
     let Some(Ok(root)) = crate::platform::scratch::build_root(&paths.data) else { return };
-    let mut builds = vec![root.join("check-target")];
-    if let Ok(dirs) = std::fs::read_dir(&root) {
-        builds.extend(dirs.flatten().map(|d| d.path().join("target")));
-    }
-    let now = std::time::SystemTime::now();
-    for dir in builds.into_iter().filter(|d| d.is_dir()) {
-        let idle = built_at(&dir).is_some_and(|at| now.duration_since(at).is_ok_and(|d| d >= IDLE_BUILD));
+    let builds = std::iter::once(root.join("check-target")).filter(|d| d.is_dir());
+    for dir in builds.chain(crate::platform::scratch::member_builds(&root).into_iter().map(|(_, d)| d)) {
         let size = size(&dir);
-        if idle || size > limit {
+        if idle_for(&dir, IDLE_BUILD) || size > limit {
             remove_build(&dir, size);
         }
     }
@@ -211,16 +206,26 @@ pub fn clean_builds(paths: &Paths, limit: u64) {
 /// removes it.
 pub const IDLE_BUILD: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
+/// Whether the build at `dir` has not written for `time`.
+pub fn idle_for(dir: &Path, time: std::time::Duration) -> bool {
+    built_at(dir).is_some_and(|at| at.elapsed().is_ok_and(|d| d >= time))
+}
+
+/// Removes the build at `dir`, with a line in the log that says how big it was.
+pub fn drop_build(dir: &Path) {
+    remove_build(dir, size(dir));
+}
+
 fn remove_build(dir: &Path, size: u64) {
     match std::fs::remove_dir_all(dir) {
-        Ok(()) => crate::log!("collab: removed {} ({} GB)", dir.display(), size >> 30),
+        Ok(()) => crate::log!("collab: removed {} ({} MB)", dir.display(), size >> 20),
         Err(e) => crate::log!("collab: could not remove {}: {e}", dir.display()),
     }
 }
 
 /// When a build last wrote: each build links its binaries anew into a
 /// profile's `deps`, which moves that directory's time.
-fn built_at(target: &Path) -> Option<std::time::SystemTime> {
+pub fn built_at(target: &Path) -> Option<std::time::SystemTime> {
     let mut dirs = vec![target.to_owned()];
     for profile in std::fs::read_dir(target).ok()?.flatten() {
         dirs.push(profile.path());

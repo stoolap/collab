@@ -278,6 +278,11 @@ impl Merges {
                     let stopped = move || h.is_stopping() || q.0.lock().unwrap_or_else(PoisonError::into_inner).era != era;
                     scratch_notice(hub.clone(), &paths.data, &job.who, *task, stopped);
                 }
+                if matches!(merged, Merged::Done { .. }) {
+                    let (h, q, era) = (hub.clone(), q.clone(), job.era);
+                    let stopped = move || h.is_stopping() || q.0.lock().unwrap_or_else(PoisonError::into_inner).era != era;
+                    super::builds::after_merge(hub.clone(), &paths.data, &job.who, stopped);
+                }
                 news(MergeNews::Ended { who: job.who, merged });
             }
         })?;

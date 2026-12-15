@@ -1825,6 +1825,80 @@ fn a_failed_check_says_when_its_build_directory_is_nearly_full() {
 }
 
 #[test]
+fn a_check_makes_room_from_idle_members_builds_oldest_first_or_does_not_start() {
+    use super::builds::{CLEAN_BUILD, after_merge, room_with};
+    use std::time::SystemTime;
+    let data = tempfile::tempdir().unwrap();
+    let data = data.path();
+    let db = Database::open_in_memory().unwrap();
+    store::init_schema(&db).unwrap();
+    let session = Session::new(db).unwrap();
+    session.add_task(1, "parser", "ann", None, None).unwrap();
+    session.claim(1, "cid", &mut String::new()).unwrap();
+    let hub = Arc::new(Hub::new(session).unwrap());
+    let never = || false;
+    // no build-dir: nothing to make room in
+    let target = data.join("check-target");
+    assert_eq!(room_with(&hub, data, &target, 1 << 30, &|| Some(0), &never), Ok(()));
+    let base = tempfile::tempdir().unwrap();
+    std::fs::write(data.join(crate::platform::scratch::BUILD_FILE), base.path().to_str().unwrap()).unwrap();
+    let root = crate::platform::scratch::build_root(data).unwrap().unwrap();
+    let target = root.join("check-target");
+    // a build `ago` seconds old, for member `who`
+    let build = |who: &str, dir: &str, ago: u64| {
+        let t = root.join(who).join(dir);
+        std::fs::create_dir_all(t.join("debug/deps")).unwrap();
+        std::fs::write(t.join("debug/deps/bin"), "x").unwrap();
+        let at = SystemTime::now() - Duration::from_secs(ago);
+        for d in [t.join("debug/deps"), t.join("debug"), t.clone()] {
+            std::fs::File::open(&d).unwrap().set_modified(at).unwrap();
+        }
+        t
+    };
+    let ann = build("ann", "target", 7200);
+    let bob = build("bob", "main-target", 3600);
+    let cid = build("cid", "target", 9000);
+    let dan = build("dan", "target", 9000);
+    let eve = build("eve", "target", 0);
+    for who in ["ann", "bob", "cid", "dan", "eve"] {
+        hub.join(who);
+    }
+    hub.set_doing("dan", "Bash cargo build", Some(std::time::Instant::now()));
+    // room enough: nothing goes
+    assert_eq!(room_with(&hub, data, &target, 1 << 30, &|| Some(CLEAN_BUILD), &never), Ok(()));
+    assert!(ann.is_dir());
+    // too little: the idle ones go, the oldest first, until there is
+    let free = || {
+        Some(if ann.exists() {
+            500 << 20
+        } else if bob.exists() {
+            1500 << 20
+        } else {
+            3 << 30
+        })
+    };
+    assert_eq!(room_with(&hub, data, &target, 1 << 30, &free, &never), Ok(()));
+    assert!(!ann.exists() && !bob.exists());
+    // a task in hand, a turn that runs or a build written now keeps its build
+    assert!(cid.is_dir() && dan.is_dir() && eve.is_dir());
+    // still too little with none idle left: the check does not start
+    let why = room_with(&hub, data, &target, 1 << 30, &|| Some(500 << 20), &never).unwrap_err();
+    assert_eq!(why, format!("The check did not start. The build directory {} has 500 MB free. Free space there or change build-dir.", target.display()));
+    // a merge: a member with a task in hand keeps its build; one whose turn runs loses it once the turn ends
+    after_merge(hub.clone(), data, "cid", never);
+    after_merge(hub.clone(), data, "dan", never);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(dan.is_dir());
+    hub.set_doing("dan", "idle", None);
+    let start = std::time::Instant::now();
+    while dan.exists() && start.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!dan.exists());
+    assert!(cid.is_dir());
+}
+
+#[test]
 fn task_accept_does_not_save_or_wake_when_its_notice_fails() {
     let db = Database::open_in_memory().unwrap();
     store::init_schema(&db).unwrap();
