@@ -170,8 +170,9 @@ impl Harness for Handle {
     }
 
     fn answer(&mut self, request_id: &str, answer: Answer) -> io::Result<()> {
-        // a plan's Ask is no request: its turn has ended
-        if request_id.starts_with(PLAN_ASK) {
+        // a plan's Ask is no request: its turn has ended, and no call waits
+        // on it; a provider's call id may start the same
+        if request_id.starts_with(PLAN_ASK) && !self.live.waits_on(request_id) {
             return Ok(());
         }
         let (refused, always) = match answer {
@@ -198,5 +199,41 @@ impl Harness for Handle {
 impl Drop for Handle {
     fn drop(&mut self) {
         self.kill();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A plan's Ask is answered by no call; a call whose provider id starts
+    /// the same is, while it waits on its card. An answer after the wait
+    /// (a /stop took the card) finds no call and goes nowhere.
+    #[test]
+    fn native_start_safety_an_answer_reaches_the_call_that_waits_on_it() {
+        let (cmds, _cmds_rx) = std::sync::mpsc::channel();
+        let (answers, rx) = std::sync::mpsc::channel();
+        let live = Arc::new(Live::default());
+        let new = || Arc::new(AtomicBool::new(false));
+        let mut h = Handle::new(cmds, answers, new(), new(), Arc::new(AtomicU64::new(0)), live.clone(), std::thread::spawn(|| {}));
+        let (input, suggestions) = (serde_json::Value::Null, serde_json::Value::Null);
+        let allow = Answer::Allow { input: &input, suggestions: &suggestions, always: false };
+        let got = || rx.try_recv().ok().map(|a| (a.id, a.refused));
+        // a plan's Ask: no call waits
+        h.answer("plan:3", Answer::Deny("the plan is posted")).unwrap();
+        assert_eq!(got(), None);
+        // a provider's call id like it, while its card waits
+        *live.card.lock().unwrap() = Some("plan:call_1".into());
+        h.answer("plan:call_1", allow).unwrap();
+        assert_eq!(got(), Some(("plan:call_1".into(), None)));
+        h.answer("plan:call_1", Answer::Deny("no")).unwrap();
+        assert_eq!(got(), Some(("plan:call_1".into(), Some("no".into()))));
+        // the wait ended: a late answer goes nowhere
+        *live.card.lock().unwrap() = None;
+        h.answer("plan:call_1", Answer::Deny("late")).unwrap();
+        assert_eq!(got(), None);
+        // another call's answer goes as before
+        h.answer("call_2", Answer::Deny("no")).unwrap();
+        assert_eq!(got(), Some(("call_2".into(), Some("no".into()))));
     }
 }

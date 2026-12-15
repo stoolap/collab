@@ -47,6 +47,22 @@ pub struct Answered {
 pub struct Live {
     pub planning: AtomicBool,
     pub mode: std::sync::Mutex<Option<String>>,
+    /// The id of the card a call waits on now (`Runner::card`): its answer
+    /// goes to the call even when the provider's id looks like a plan's
+    /// (`PLAN_ASK`). One at most: only the thread that owns the answers'
+    /// Receiver, which is not Sync, waits on it, one call after another.
+    pub card: std::sync::Mutex<Option<String>>,
+}
+
+impl Live {
+    /// True if a call waits on the card with `id` now.
+    pub fn waits_on(&self, id: &str) -> bool {
+        self.card.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_deref() == Some(id)
+    }
+
+    fn set_card(&self, id: Option<&str>) {
+        *self.card.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = id.map(str::to_owned);
+    }
 }
 
 impl Live {
@@ -359,6 +375,15 @@ impl Runner<'_> {
     /// Shows `card`, the person's card for `p`, and waits for the answer;
     /// an actual answer, distinct from a stop or a lost connection.
     fn card(&self, p: &Pending, card: AgentEvent, emit: &mut dyn FnMut(AgentEvent)) -> Result<Answered, String> {
+        // set before the card shows, so no answer comes before it; cleared
+        // once the wait ends, so a late answer finds no call
+        self.live.set_card(Some(&p.id));
+        let answered = self.wait_card(p, card, emit);
+        self.live.set_card(None);
+        answered
+    }
+
+    fn wait_card(&self, p: &Pending, card: AgentEvent, emit: &mut dyn FnMut(AgentEvent)) -> Result<Answered, String> {
         emit(card);
         loop {
             if self.stop.load(Ordering::Relaxed) {

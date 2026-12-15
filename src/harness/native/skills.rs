@@ -99,16 +99,8 @@ pub fn list(home: Option<&Path>, dir: &Path, root: &Path) -> Option<String> {
 /// A description it cannot read is None: the skill shows with no
 /// description.
 fn read(file: &Path, dir_name: &str) -> Option<(String, Option<String>)> {
-    // opened without a wait, as image::view: a FIFO with no writer would
-    // block the open; its handle then shows it is no file
-    let mut open = std::fs::OpenOptions::new();
-    open.read(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut open, libc::O_NONBLOCK);
-    let handle = open.open(file).ok()?;
-    if !handle.metadata().ok()?.is_file() {
-        return None;
-    }
+    // a FIFO with no writer would block the open
+    let handle = crate::harness::open_file(file).ok()?;
     let mut bytes = Vec::new();
     handle.take(HEAD_MAX).read_to_end(&mut bytes).ok()?;
     let valid = std::str::from_utf8(&bytes).map_or_else(|e| e.valid_up_to(), str::len);

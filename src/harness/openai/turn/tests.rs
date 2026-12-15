@@ -1823,6 +1823,27 @@ fn a_refused_call_never_runs() {
     }
 }
 
+/// A provider's call id that starts as a plan's Ask does (`PLAN_ASK`) is
+/// the card's id while the call waits on it, and no more after: the
+/// person's answer then reaches the call (thread::Handle::answer).
+#[test]
+fn native_start_safety_a_call_id_like_a_plan_s_waits_on_its_own_card() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = db();
+    let live = Live::default();
+    let id = format!("{PLAN_ASK}call_1");
+    let (url, got) = server(vec![Some(calls(&id, "shell", serde_json::json!({"command": "touch ran"}))), Some(answer("ok"))]);
+    let mut waited = false;
+    turn_on(Vec::new(), false, &url, dir.path(), &store, "default", &AtomicBool::new(false), &live, |e| {
+        if let AgentEvent::Ask { request_id, .. } = e {
+            waited = request_id == &id && live.waits_on(&id);
+        }
+    });
+    assert!(waited, "the card's id was not set before it showed");
+    assert!(!live.waits_on(&id), "the card's id outlived its wait");
+    assert!(output(&got.lock().unwrap()[1], &id).contains("not now"));
+}
+
 #[test]
 fn a_plan_block_in_plan_mode_is_asked_and_the_turn_ends_at_once() {
     let dir = tempfile::tempdir().unwrap();

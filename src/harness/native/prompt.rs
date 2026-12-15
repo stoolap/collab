@@ -30,7 +30,16 @@ fn users() -> Option<String> {
     if cfg!(test) {
         return None;
     }
-    std::fs::read_to_string(crate::platform::paths::account_home()?.join(".claude/CLAUDE.md")).ok()
+    user_doc(&crate::platform::paths::account_home()?)
+}
+
+/// The text of `home`'s .claude/CLAUDE.md; None for no file (a FIFO with
+/// no writer would block the open) or no text.
+fn user_doc(home: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut text = String::new();
+    crate::harness::open_file(&home.join(".claude/CLAUDE.md")).ok()?.read_to_string(&mut text).ok()?;
+    Some(text)
 }
 
 /// The member's brief, its place, and what the user tells every session,
@@ -108,7 +117,8 @@ pub fn project_doc(dir: &Path, root: &Path) -> Option<String> {
 fn doc_start(path: &Path) -> Option<String> {
     use std::io::Read;
     let mut bytes = Vec::new();
-    std::fs::File::open(path).ok()?.take(PROJECT_DOC_MAX as u64).read_to_end(&mut bytes).ok()?;
+    // a FIFO with no writer would block the open
+    crate::harness::open_file(path).ok()?.take(PROJECT_DOC_MAX as u64).read_to_end(&mut bytes).ok()?;
     let valid = match std::str::from_utf8(&bytes) {
         Ok(_) => bytes.len(),
         Err(e) => e.valid_up_to(),
@@ -182,3 +192,59 @@ pub const SUMMARIZE: &str = "Write a summary of this conversation for the model 
 /// What starts the user message that holds a compaction's summary: codex's
 /// SUMMARY_PREFIX, in STE.
 pub const SUMMARY: &str = "This is a summary of the earlier conversation. Another model wrote it. The earlier messages were removed.";
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An AGENTS.md or a CLAUDE.md that is a FIFO with no writer is no
+    /// file: the start reads past it at once, and the main checkout's
+    /// AGENTS.md holds.
+    #[cfg(unix)]
+    #[test]
+    fn native_start_safety_a_fifo_instruction_file_does_not_block_the_start() {
+        let (dir, root, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::fs::create_dir(home.path().join(".claude")).unwrap();
+        let fifo = |p: &Path| {
+            let c = std::ffi::CString::new(p.to_str().unwrap()).unwrap();
+            assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        };
+        fifo(&dir.path().join("AGENTS.md"));
+        fifo(&home.path().join(".claude/CLAUDE.md"));
+        std::fs::write(root.path().join("AGENTS.md"), "main rules").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (d, r, h) = (dir.path().to_owned(), root.path().to_owned(), home.path().to_owned());
+        std::thread::spawn(move || {
+            let _ = tx.send((project_doc(&d, &r), user_doc(&h)));
+        });
+        let said = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("the start blocked on a FIFO");
+        assert_eq!(said, (Some("main rules".into()), None));
+        // a file there is read as before
+        std::fs::remove_file(home.path().join(".claude/CLAUDE.md")).unwrap();
+        std::fs::write(home.path().join(".claude/CLAUDE.md"), "my rules").unwrap();
+        assert_eq!(user_doc(home.path()).as_deref(), Some("my rules"));
+    }
+
+    /// Only a file opens: a folder, a socket, a device and a link to a
+    /// FIFO are refused at once as no file; a file's bytes are read whole.
+    #[cfg(unix)]
+    #[test]
+    fn native_start_safety_only_a_file_opens() {
+        use std::io::Read;
+        let dir = tempfile::tempdir().unwrap();
+        let fifo = dir.path().join("fifo");
+        let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        std::os::unix::fs::symlink(&fifo, dir.path().join("link")).unwrap();
+        let _socket = std::os::unix::net::UnixListener::bind(dir.path().join("socket")).unwrap();
+        for p in [dir.path().to_owned(), dir.path().join("socket"), Path::new("/dev/null").to_owned(), dir.path().join("link"), fifo] {
+            let e = crate::harness::open_file(&p).unwrap_err();
+            assert_eq!(e.kind(), std::io::ErrorKind::InvalidInput, "{p:?}");
+        }
+        let bytes = "\u{feff}rules\r\n\0é".as_bytes();
+        std::fs::write(dir.path().join("AGENTS.md"), bytes).unwrap();
+        let mut read = Vec::new();
+        crate::harness::open_file(&dir.path().join("AGENTS.md")).unwrap().read_to_end(&mut read).unwrap();
+        assert_eq!(read, bytes);
+    }
+}

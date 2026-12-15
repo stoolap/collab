@@ -319,6 +319,24 @@ fn a_refused_or_stopped_card_sends_nothing() {
     assert!(log.lock().unwrap().is_empty(), "a request went after the card was refused or stopped");
 }
 
+/// /stop takes back a card whose call id starts as a plan's Ask does: the
+/// call no longer waits on it, so a late answer goes nowhere.
+#[test]
+fn native_start_safety_a_stopped_card_like_a_plan_s_is_withdrawn() {
+    let (_disk, dir, _, log) = approved();
+    let id = format!("{}c1", crate::harness::native::plan::PLAN_ASK);
+    let (url, _) = server(vec![Some(calls(&id, FULL, serde_json::json!({})))]);
+    let (stop, live) = (AtomicBool::new(false), Live::default());
+    let events = mcp_turn_answer(&url, &db(), "auto", &dir, &mut offered(), &stop, &live, false, |_| {
+        assert!(live.waits_on(&id));
+        stop.store(true, Ordering::SeqCst);
+        None
+    });
+    assert!(events.iter().any(|e| matches!(e, AgentEvent::AskWithdrawn { request_id } if *request_id == id)));
+    assert!(!live.waits_on(&id));
+    assert!(log.lock().unwrap().is_empty());
+}
+
 /// While the card for `/a` is open the person removes the server, or
 /// adds it again at `/b` of the same host; then approves. Neither path
 /// gets a request, and the model reads why. The session's next call of
