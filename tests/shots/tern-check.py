@@ -90,6 +90,15 @@ def pngs(top):
     return sorted(found)
 
 
+def scene_overrides(scenes):
+    overrides = {("phone", scene): (scene, ("both",)) for scene in SCENES}
+    # check builds the baseline's commit, which can predate this script.
+    if os.path.isfile(os.path.join(scenes, "tern-check", "inbox-desktop.txt")):
+        # run.sh shares the repo and Collab home when both themes run together.
+        overrides["desktop", "inbox"] = "inbox-desktop", ("light", "dark")
+    return overrides
+
+
 def shoot(commit, work, rounds):
     """Shoot every scene at commit rounds times: a directory of
     SIZE/SCENE/SHOT.png per round, and the scenes that needed a second try."""
@@ -113,12 +122,11 @@ def shoot(commit, work, rounds):
     print(f"built in {time.monotonic() - start:.0f} s", flush=True)
     collab = os.path.join(target, "debug", "collab")
     scenes = os.path.join(src, "tests", "shots")
-    desktop_inbox = "desktop", "inbox"
-    overrides = {("phone", scene): scene for scene in SCENES} | {desktop_inbox: "inbox-desktop"}
+    overrides = scene_overrides(scenes)
     # run.sh looks for NAME.sh and NAME/ next to NAME.txt. Keep the same
     # fixture files beside the separate check scripts.
     paths = {}
-    for (size, scene), script in overrides.items():
+    for (size, scene), (script, themes) in overrides.items():
         folder = os.path.join(work, size, scene)
         os.makedirs(folder)
         for name in (scene, scene + ".sh", scene + ".py"):
@@ -126,17 +134,14 @@ def shoot(commit, work, rounds):
                 os.symlink(os.path.join(scenes, name), os.path.join(folder, name))
         path = os.path.join(folder, scene + ".txt")
         shutil.copyfile(os.path.join(scenes, "tern-check", script + ".txt"), path)
-        paths[size, scene] = path
+        paths[size, scene] = path, themes
     dirs, retried = [], []
     for r in range(rounds):
         out = os.path.join(work, f"shots{r}")
         dirs.append(out)
         for size, pixels in SIZES.items():
             for scene in SCENES:
-                path = paths.get((size, scene), os.path.join(scenes, scene + ".txt"))
-                # Both themes in one run share the same repo and Collab home.
-                # The inbox fixture appends a conversation on each launch.
-                themes = ("light", "dark") if (size, scene) == desktop_inbox else ("both",)
+                path, themes = paths.get((size, scene), (os.path.join(scenes, scene + ".txt"), ("both",)))
                 env = dict(os.environ, COLLAB=collab, OUT=os.path.join(out, size),
                            # the shots show the repo's path: a name that changes per
                            # run would differ from the baseline's in every check

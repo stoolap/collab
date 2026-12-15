@@ -9,6 +9,25 @@ for tool in ffmpeg ffprobe git python3; do
   command -v "$tool" >/dev/null || { echo "tern-check-test: $tool is required" >&2; exit 1; }
 done
 
+# An old baseline archives the original inbox scene; only a new archive
+# selects the desktop override and starts each theme in a fresh home.
+python3 -I - "$shots/tern-check.py" "$tmp/archive-shots" <<'PY'
+import runpy
+import sys
+from pathlib import Path
+
+overrides = runpy.run_path(sys.argv[1])["scene_overrides"]
+scenes = Path(sys.argv[2])
+variant = scenes / "tern-check" / "inbox-desktop.txt"
+variant.parent.mkdir(parents=True)
+(scenes / "inbox.txt").touch()
+key = ("desktop", "inbox")
+assert key not in overrides(scenes)
+variant.touch()
+assert overrides(scenes)[key] == ("inbox-desktop", ("light", "dark"))
+assert overrides(scenes)["phone", "inbox"] == ("inbox", ("both",))
+PY
+
 repo=$tmp/repo
 mkdir -p "$repo/tests/shots"
 cp "$shots/tern-check.py" "$shots/tern-check.sh" "$repo/tests/shots/"
