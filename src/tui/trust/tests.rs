@@ -104,6 +104,21 @@ fn the_same_entry_in_worktrees_is_one_row_and_the_summary_counts_kinds() {
     assert_eq!(review.decline().as_deref(), Some(SKIPS));
 }
 
+/// A skill, subagent or command whose front matter may hold hooks is a
+/// row of its own beside the settings' entries, its path cleaned.
+#[test]
+fn a_definition_that_may_run_hooks_is_its_own_row() {
+    let (_tmp, paths) = paths();
+    put(&paths.root, ".claude/settings.json", r#"{"hooks":{"Stop":[{"hooks":[{"command":"a"}]}]}}"#);
+    put(&paths.root, ".claude/skills/deploy/SKILL.md", "---\nhooks:\n  PreToolUse: []\n---\n");
+    put(&paths.root, ".claude/agents/ops\u{202e}x.md", "---\nhooks: {}\n---\n");
+    put(&paths.root, ".claude/skills/plain/SKILL.md", "---\nname: plain\n---\n");
+    let review = Review::needed(&paths).unwrap();
+    let details: Vec<_> = review.rows.iter().map(|r| r.detail.as_str()).collect();
+    assert_eq!(details, ["Stop hook: a", "May run hooks: .claude/skills/deploy/SKILL.md", "May run hooks: .claude/agents/ops x.md"]);
+    assert_eq!(review.summary(), ["Claude Code: 3 hooks"]);
+}
+
 #[test]
 fn declining_says_what_each_platform_on_the_list_loses() {
     let row = |provider| Row { provider, what: What::Hook, detail: "Stop hook: a".to_owned(), places: vec!["This repository".to_owned()] };

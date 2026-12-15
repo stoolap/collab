@@ -515,8 +515,14 @@ At startup, Collab asks whether to trust unreviewed launch files it finds
 in the repository, existing member worktrees, or relevant directories
 outside the repository. It checks Claude Code's `.mcp.json` and project
 settings, and Antigravity's `.agents/mcp_config.json`, `.agents/hooks.json`,
-and `.agents/plugins/`. The screen counts the hooks, MCP servers and
-settings for each platform. Details (D) lists each source with its full
+and `.agents/plugins/`. It also checks Claude Code skills
+(`.claude/skills/*/SKILL.md`), subagents (`.claude/agents/`) and commands
+(`.claude/commands/`) whose front matter may set `hooks`; the screen lists
+each one as "May run hooks". A repository that has such files asks for
+trust once more after this check was added. More than 8 directory levels
+or 256 entries under one of these directories, or a link out of the
+repository, means Collab cannot offer trust. The screen counts the hooks,
+MCP servers and settings for each platform. Details (D) lists each source with its full
 commands. Review the commands and the scripts they call before you trust
 them. The list does not show those scripts.
 

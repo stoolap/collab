@@ -18,7 +18,7 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -186,6 +186,17 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<(Command, String, 
 pub fn trust_sources(root: &Path, cwd: &Path, extra: Option<&Path>) -> io::Result<Vec<Snapshot>> {
     use crate::platform::paths::canonical;
     const SETTINGS: &[&str] = &[".mcp.json", ".claude/settings.json", ".claude/settings.local.json"];
+    // skills, subagents and commands run the hooks of their front matter
+    // (a project skill's under -p in an untrusted folder too)
+    const DEFINITIONS: [(&str, trust::Layout); 3] =
+        [(".claude/skills", trust::Layout::Named("SKILL.md")), (".claude/agents", trust::Layout::Markdown), (".claude/commands", trust::Layout::Markdown)];
+    let launchers = |dir: &Path| -> io::Result<Vec<PathBuf>> {
+        let mut names: Vec<PathBuf> = SETTINGS.iter().map(PathBuf::from).collect();
+        for (tree, layout) in DEFINITIONS {
+            names.extend(trust::definitions(dir, Path::new(tree), layout, "hooks")?);
+        }
+        Ok(names)
+    };
     let root = canonical(root)?;
     let cwd = canonical(cwd)?;
     let extra = extra.map(canonical).transpose()?;
@@ -196,10 +207,10 @@ pub fn trust_sources(root: &Path, cwd: &Path, extra: Option<&Path>) -> io::Resul
     let above: BTreeSet<_> = std::iter::once(cwd.as_path()).chain(extra.as_deref()).flat_map(|dir| dir.ancestors().skip(1)).collect();
     let mut snapshots = Vec::new();
     for dir in &local {
-        snapshots.extend(trust::scan(dir, SETTINGS, false)?);
+        snapshots.extend(trust::scan(dir, &launchers(dir)?, false)?);
     }
     if let Some(dir) = checkout {
-        snapshots.extend(trust::scan(dir, SETTINGS, !dir.starts_with(&root))?);
+        snapshots.extend(trust::scan(dir, &launchers(dir)?, !dir.starts_with(&root))?);
     }
     for dir in above {
         if !local.contains(dir) && Some(dir) != checkout {
@@ -1127,6 +1138,117 @@ mod tests {
         assert_eq!(&mcp_args(&command(&l, "--btw").unwrap().0).as_array().unwrap()[3..5], ["--btw", "--ask"]);
         assert!(contains(&older, "--disallowedTools"));
         assert_eq!(same, before);
+    }
+
+    /// The keys of a tree's sources, one hex string each.
+    fn trust_keys(dir: &Path) -> Vec<String> {
+        trust_sources(dir, dir, None).unwrap().iter().map(|s| s.key.to_string()).collect()
+    }
+
+    /// A repository with no definition that may run hooks keeps the key it
+    /// had before definitions were scanned: no new trust is asked.
+    #[test]
+    fn a_tree_with_no_hooked_definition_keeps_its_trust_key() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        std::fs::create_dir_all(dir.join(".claude/skills/plain")).unwrap();
+        std::fs::write(dir.join(".claude/settings.json"), r#"{"env":{"A":"1"}}"#).unwrap();
+        std::fs::write(dir.join(".mcp.json"), "{}").unwrap();
+        std::fs::write(dir.join(".claude/skills/plain/SKILL.md"), "---\nname: plain\ndescription: no hooks\n---\nThe body says hooks.\n").unwrap();
+        // the key main gave this tree (a7adc934)
+        assert_eq!(trust_keys(dir), ["6f956f00ca55c09aa9ef9751a51d04f4a6d04dafc366a7cbbc4e5d00b71ae669"]);
+    }
+
+    /// Skills, subagents and commands whose front matter may hold hooks
+    /// join the trust key; past the walk's limits, or through a link out
+    /// of the tree, nothing can be trusted.
+    #[test]
+    fn definitions_that_may_run_hooks_need_trust() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        std::fs::write(dir.join(".mcp.json"), "{}").unwrap();
+        let before = trust_keys(dir);
+        let put = |name: &str, text: &[u8]| {
+            let path = dir.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let changes = |name: &str, text: &[u8]| {
+            let key = trust_keys(dir);
+            put(name, text);
+            let changed = trust_keys(dir) != key;
+            std::fs::remove_file(dir.join(name)).unwrap();
+            assert_eq!(trust_keys(dir), before, "{name}");
+            changed
+        };
+        let hooked = b"---\nname: deploy\nhooks:\n  PreToolUse:\n    - matcher: Bash\n---\nbody\n";
+        for name in [
+            ".claude/skills/deploy/SKILL.md",
+            ".claude/agents/deploy.md",
+            ".claude/agents/ops/deploy.md",
+            ".claude/commands/deploy.md",
+            ".claude/commands/a/b/deploy.md",
+        ] {
+            assert!(changes(name, hooked), "{name}");
+        }
+        // a BOM and CRLF, front matter that never ends, bytes that are no UTF-8
+        // a quoted key; a BOM and CRLF, front matter that never ends, bytes
+        // that are no UTF-8
+        for text in [&b"---\n\"hooks\" : {}\n---\n"[..], b"\xef\xbb\xbf---\r\nhooks:\r\n---\r\n", b"---\nname: x\n", b"---\n\xff\n---\n"] {
+            assert!(changes(".claude/skills/x/SKILL.md", text), "{text:?}");
+        }
+        // no front matter, hooks only in the body or in a value, a file that
+        // is no definition
+        for (name, text) in [
+            (".claude/skills/x/SKILL.md", &b"hooks: are named here\n"[..]),
+            (".claude/skills/x/SKILL.md", b"---\ndescription: adds no hooks\n---\n"),
+            (".claude/skills/x/SKILL.md", b"---\nname: x\n---\nhooks:\n"),
+            (".claude/skills/x/notes.md", hooked),
+            (".claude/agents/deploy.txt", hooked),
+        ] {
+            assert!(!changes(name, text), "{name}");
+        }
+        // the shown file changes the key as it changes
+        put(".claude/skills/deploy/SKILL.md", hooked);
+        let once = trust_keys(dir);
+        put(".claude/skills/deploy/SKILL.md", b"---\nhooks:\n  Stop: []\n---\n");
+        assert_ne!(trust_keys(dir), once);
+        std::fs::remove_dir_all(dir.join(".claude")).unwrap();
+
+        // past 256 entries or 8 levels nothing is trusted
+        for i in 0..257 {
+            put(&format!(".claude/commands/c{i}.md"), b"plain");
+        }
+        assert!(trust_sources(dir, dir, None).is_err());
+        std::fs::remove_dir_all(dir.join(".claude")).unwrap();
+        put(".claude/agents/1/2/3/4/5/6/7/8/9/deep.md", b"plain");
+        assert!(trust_sources(dir, dir, None).is_err());
+        std::fs::remove_dir_all(dir.join(".claude")).unwrap();
+
+        #[cfg(unix)]
+        {
+            // a link in the tree: its target's bytes are trusted; one out
+            // of the tree is refused, as a settings link is
+            let outside = tempfile::tempdir().unwrap();
+            std::fs::write(outside.path().join("SKILL.md"), hooked).unwrap();
+            put(".claude/kept/SKILL.md", hooked);
+            std::fs::create_dir_all(dir.join(".claude/skills")).unwrap();
+            std::os::unix::fs::symlink(dir.join(".claude/kept"), dir.join(".claude/skills/linked")).unwrap();
+            let linked = trust_keys(dir);
+            assert_ne!(linked, before);
+            put(".claude/kept/SKILL.md", b"---\nhooks: {}\n---\n");
+            assert_ne!(trust_keys(dir), linked);
+            std::os::unix::fs::symlink(outside.path(), dir.join(".claude/skills/away")).unwrap();
+            assert!(trust_sources(dir, dir, None).is_err());
+            std::fs::remove_dir_all(dir.join(".claude")).unwrap();
+            // a definition collab cannot read may hold hooks: nothing is trusted
+            use std::os::unix::fs::PermissionsExt;
+            put(".claude/agents/shut.md", b"plain");
+            std::fs::set_permissions(dir.join(".claude/agents/shut.md"), std::fs::Permissions::from_mode(0o000)).unwrap();
+            if std::fs::read(dir.join(".claude/agents/shut.md")).is_err() {
+                assert!(trust_sources(dir, dir, None).is_err());
+            }
+        }
     }
 
     #[test]

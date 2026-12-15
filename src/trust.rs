@@ -227,20 +227,102 @@ pub(crate) fn checkout(dir: &Path) -> io::Result<Option<PathBuf>> {
 
 /// `None` means no launcher files. An empty file is still a launcher.
 /// External snapshots bind their path as well as their content.
-pub fn scan(dir: &Path, names: &[&str], external: bool) -> io::Result<Option<Snapshot>> {
+pub fn scan<N: AsRef<Path>>(dir: &Path, names: &[N], external: bool) -> io::Result<Option<Snapshot>> {
     let base = canonical(dir)?;
     let mut digest = Sha256::new();
     let mut files = Vec::new();
     hash(&mut digest, b"collab repository trust v1");
-    for &name in names {
-        if let Some((path, bytes)) = read(&base, Path::new(name), external, true)? {
-            hash(&mut digest, name.as_bytes());
+    for name in names {
+        let name = name.as_ref();
+        if let Some((path, bytes)) = read(&base, name, external, true)? {
+            hash(&mut digest, name.as_os_str().as_encoded_bytes());
             hash(&mut digest, if external { path.as_os_str().as_encoded_bytes() } else { b"" });
             hash(&mut digest, &bytes);
             files.push(File { name: name.into(), path, bytes });
         }
     }
     Ok((!files.is_empty()).then(|| Snapshot { key: Key(digest.finalize().into()), location: base, external, files }))
+}
+
+/// Where a provider keeps its definitions under a tree.
+#[derive(Clone, Copy)]
+pub enum Layout {
+    /// One directory for each, with this file in it.
+    Named(&'static str),
+    /// Every `.md` file, in subdirectories too.
+    Markdown,
+}
+
+/// The definitions under `tree` in `dir` whose front matter may set `key`:
+/// such a key can run programs. A file that cannot be read, or whose front
+/// matter does not end, may set it. A link out of `dir`, or more than 8
+/// levels or 256 entries, fails: what was not seen cannot be trusted.
+pub fn definitions(dir: &Path, tree: &Path, layout: Layout, key: &str) -> io::Result<Vec<PathBuf>> {
+    let base = canonical(dir)?;
+    let mut found = Vec::new();
+    if resolve(&base, tree, true)?.is_some() {
+        definitions_in(&base, tree, layout, key, 0, &mut 0, &mut found)?;
+    }
+    found.sort();
+    Ok(found)
+}
+
+fn definitions_in(base: &Path, name: &Path, layout: Layout, key: &str, depth: u8, entries: &mut usize, found: &mut Vec<PathBuf>) -> io::Result<()> {
+    if depth > 8 {
+        return Err(invalid("a definitions tree exceeds 8 directory levels or contains a link cycle"));
+    }
+    let absent = || invalid("a definition disappeared during the trust check");
+    let dir = resolve(base, name, true)?.ok_or_else(absent)?;
+    if !dir.metadata()?.is_dir() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(dir)? {
+        *entries += 1;
+        if *entries > 256 {
+            return Err(invalid("a definitions tree exceeds 256 entries"));
+        }
+        let name = name.join(entry?.file_name());
+        let directory = resolve(base, &name, true)?.ok_or_else(absent)?.metadata()?.is_dir();
+        let file = match (layout, directory) {
+            (Layout::Named(file), true) => name.join(file),
+            (Layout::Markdown, true) => {
+                definitions_in(base, &name, layout, key, depth + 1, entries, found)?;
+                continue;
+            }
+            (Layout::Markdown, false) if name.extension().is_some_and(|e| e == "md") => name,
+            _ => continue,
+        };
+        let sets = match read(base, &file, false, true) {
+            Ok(Some((_, bytes))) => front_matter_has(&bytes, key),
+            Ok(None) => false,
+            Err(_) => true,
+        };
+        if sets {
+            found.push(file);
+        }
+    }
+    Ok(())
+}
+
+/// The front matter, between a first line `---` and the next, has `key`
+/// as a key: the word, quoted or not, then `:`, at any depth; text that is
+/// no UTF-8 or front matter with no end may have it. No front matter has
+/// nothing.
+fn front_matter_has(bytes: &[u8], key: &str) -> bool {
+    let Ok(text) = std::str::from_utf8(bytes) else { return true };
+    let mut lines = text.strip_prefix('\u{feff}').unwrap_or(text).lines().skip_while(|l| l.trim().is_empty());
+    if lines.next().map(str::trim_end) != Some("---") {
+        return false;
+    }
+    for line in lines {
+        if line.trim_end() == "---" {
+            return false;
+        }
+        if line.match_indices(key).any(|(at, _)| line[at + key.len()..].trim_start_matches(['"', '\'']).trim_start().starts_with(':')) {
+            return true;
+        }
+    }
+    true
 }
 
 /// A launcher tree can contain executable files as well as definitions. Hash

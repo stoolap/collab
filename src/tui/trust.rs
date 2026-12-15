@@ -328,6 +328,11 @@ fn plain(text: &str, limit: usize) -> String {
 
 /// The entries of a launch file, whole: the details view wraps them.
 fn entries(file: &File) -> Vec<(What, String)> {
+    // a skill, subagent or command whose front matter may hold hooks: no
+    // YAML is read, so the row claims no more than that
+    if file.name.extension().is_some_and(|e| e == "md") {
+        return vec![(What::Hook, format!("May run hooks: {}", plain(&file.name.to_string_lossy(), 120)))];
+    }
     let Ok(value) = serde_json::from_slice::<Value>(&file.bytes) else { return Vec::new() };
     let mut rows = Vec::new();
     if let Some(servers) = value["mcpServers"].as_object() {
