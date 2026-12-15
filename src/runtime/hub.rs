@@ -76,7 +76,7 @@ pub struct Hub {
     /// position before, epoch, the changes the read carried. The next lock
     /// that reads a position sets them back (`undo_dropped`), so a drop
     /// never waits for `state`.
-    undone: Mutex<Vec<(usize, i64, u64, Vec<Change>)>>,
+    undone: Mutex<Vec<Undone>>,
 }
 
 #[derive(Default)]
@@ -172,6 +172,10 @@ struct State {
 /// A change a task in review shows its reviewer: task, reviewer, the diff,
 /// the git command that shows it, due.
 pub type Change = (i64, String, String, String, bool);
+
+/// A read mark dropped unwritten: slot, position before, epoch, the
+/// changes its read carried.
+type Undone = (usize, i64, u64, Vec<Change>);
 
 /// The read position a wake took (`Hub::mark_seen`), stored only once the
 /// member's program wrote the wake: a collab that stops before the write
