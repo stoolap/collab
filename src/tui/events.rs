@@ -1478,6 +1478,10 @@ impl App {
         }
     }
 
+    pub(super) fn ask_serial(&self) -> Option<u64> {
+        self.asks.front().map(|&i| self.entries[i].serial)
+    }
+
     pub(super) fn answer(&mut self, allow: bool, always: bool) {
         // On a one-call card, Ctrl+A leaves it open.
         if always && self.answers().len() < ANSWERS.len() {

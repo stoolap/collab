@@ -211,14 +211,14 @@ impl App {
             // field for why
             let e = &self.entries[p];
             let ask = ui::node("tool")
-                .key("approve")
+                .key(format!("approve{}", e.serial))
                 .prop("name", "plan")
                 .prop("title", format!("@{}'s plan #{}", e.who, e.post))
                 .prop("status", "ask")
                 .prop("confirm", "card")
                 .prop("ask", serde_json::json!({ "allow": "Approve", "deny": "Send back", "always": false }))
-                .on_action("allow", Msg::PlanApprove(p))
-                .on_action("deny", Msg::PlanBack(p));
+                .on_action("allow", Msg::PlanApprove(e.serial))
+                .on_action("deny", Msg::PlanBack(e.serial));
             return ui::col().key("plan").child(ask).child(row.child(review)).into();
         }
         row.child(review).into()
@@ -376,19 +376,20 @@ impl App {
         }
         let mut body = ui::col().key("body").prop("grow", 1).gap(ui::Gap::Md).child(lines);
         if let Some((row, _)) = self.noting {
+            let post = e.post;
             let placeholder = match back {
                 true => "Why it goes back: Enter sends it back, Esc cancels".to_owned(),
                 false => format!("A note on line {}: Enter adds it, Esc drops it", row + 1),
             };
             let field = ui::editor()
-                .key("note")
+                .key(format!("note{post}"))
                 .text(self.input.text().to_owned())
                 .cursor(self.input.text()[..self.input.cursor()].encode_utf16().count())
                 .placeholder(placeholder)
                 .variant(ui::InputVariant::Field)
                 .max_lines(4u32)
                 .sendable(true)
-                .on_send(|t| Msg::Send(t.to_owned()))
+                .on_send(move |t| if back { Msg::PlanSendBack(post, t.to_owned()) } else { Msg::Send(t.to_owned()) })
                 .on_edit(|e| Msg::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len));
             body = body.child(field);
         }
@@ -408,14 +409,14 @@ impl App {
         let empty = back && self.input.text().trim().is_empty() && notes.is_empty();
         let acts = if waiting {
             buttons_row("acts")
-                .child(ui::button(format!("Approve{with}")).key("ok").on_click(Msg::PlanVerdict(true)))
+                .child(ui::button(format!("Approve{with}")).key(format!("ok{}", e.post)).on_click(Msg::PlanVerdict(e.post, true)))
                 // Enter in its field sends it back
                 .child(
                     ui::button(format!("Send back{with}"))
-                        .key("back")
+                        .key(format!("back{}", e.post))
                         .disabled(empty)
                         .keys(if back { vec!["enter"] } else { vec![] })
-                        .on_click(Msg::PlanVerdict(false)),
+                        .on_click(Msg::PlanVerdict(e.post, false)),
                 )
         } else {
             buttons_row("acts").child(ui::button(format!("Send notes{with}")).key("notes").disabled(notes.is_empty()).on_click(Msg::PlanNotes))

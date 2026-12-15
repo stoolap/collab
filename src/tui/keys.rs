@@ -14,10 +14,26 @@
 
 //! Keys, clicks and the wheel, the shortcuts, and the composer's completion.
 
+use super::layout::Decision;
 use super::*;
 
 impl App {
     pub(super) fn key(&mut self, k: KeyEvent) {
+        self.key_at(k, Instant::now());
+    }
+
+    pub(super) fn plan_decision(&self) -> Option<Decision> {
+        let (i, _) = self.plan.as_ref()?;
+        self.plan_waiting(*i).then(|| Decision::Plan(self.entries[*i].post))
+    }
+
+    fn plan_key(&mut self, ok: bool, now: Instant) {
+        if self.plan_decision().is_some_and(|decision| self.decision_is_ready(decision, now)) {
+            self.plan_verdict(ok);
+        }
+    }
+
+    pub(super) fn key_at(&mut self, k: KeyEvent, now: Instant) {
         if k.code == KeyCode::Esc && self.has_tool_check() {
             self.cancel_model_choice(None);
         }
@@ -111,7 +127,9 @@ impl App {
         // panel's Send back field sends the plan back
         if self.noting.is_some() {
             match k.code {
-                KeyCode::Enter if k.modifiers.is_empty() && self.noting.as_ref().is_some_and(|n| n.0 == Self::PLAN_BACK) => return self.plan_verdict(false),
+                KeyCode::Enter if k.modifiers.is_empty() && self.noting.as_ref().is_some_and(|n| n.0 == Self::PLAN_BACK) => {
+                    return self.plan_key(false, now);
+                }
                 KeyCode::Enter if k.modifiers.is_empty() => return self.add_note(),
                 KeyCode::Esc => return self.drop_note(),
                 _ => {}
@@ -172,7 +190,7 @@ impl App {
                 KeyCode::PageUp => self.panel = Some((Panel::Plan, row.saturating_sub(20))),
                 KeyCode::PageDown => self.panel = Some((Panel::Plan, row.saturating_add(20).min(last))),
                 KeyCode::Enter => self.note_at(row as usize),
-                KeyCode::Char(c @ ('a' | 'b')) if !ctrl => self.plan_verdict(c == 'a'),
+                KeyCode::Char(c @ ('a' | 'b')) if !ctrl => self.plan_key(c == 'a', now),
                 KeyCode::Char('s') if !ctrl => self.send_plan_notes(),
                 KeyCode::Esc | KeyCode::Char('q') => self.panel = None,
                 _ => {}
@@ -440,7 +458,7 @@ impl App {
         // with the stream lifted or an entry picked, Esc returns it to its
         // end, as its last row says, and denies or puts off nothing
         if k.code == KeyCode::Esc && (self.sel.is_some() || self.lift.get() != 0) {
-            return self.key_rest(k);
+            return self.key_rest(k, now);
         }
         // a member's permission ask takes them first, as Claude Code's,
         // with nothing written: ↑↓ or 1–3 move its ❯, Enter
@@ -454,13 +472,19 @@ impl App {
             && self.input.is_empty()
             && let Some(&ix) = self.asks.front()
         {
-            let at = if self.layout.ask_at.0 == ix { self.layout.ask_at.1 } else { 0 };
+            let serial = self.entries[ix].serial;
+            let at = if self.layout.ask_at.0 == serial { self.layout.ask_at.1 } else { 0 };
             let answers = self.answers();
             let n = answers.len();
+            if matches!(k.code, KeyCode::Up | KeyCode::Down | KeyCode::Char('1'..='3') | KeyCode::Enter | KeyCode::Esc)
+                && !self.decision_is_ready(Decision::Ask(serial), now)
+            {
+                return;
+            }
             match k.code {
-                KeyCode::Up => return self.layout.ask_at = (ix, (at + n - 1) % n),
-                KeyCode::Down => return self.layout.ask_at = (ix, (at + 1) % n),
-                KeyCode::Char(c @ '1'..='3') if ((c as u8 - b'1') as usize) < n => return self.layout.ask_at = (ix, (c as u8 - b'1') as usize),
+                KeyCode::Up => return self.layout.ask_at = (serial, (at + n - 1) % n),
+                KeyCode::Down => return self.layout.ask_at = (serial, (at + 1) % n),
+                KeyCode::Char(c @ '1'..='3') if ((c as u8 - b'1') as usize) < n => return self.layout.ask_at = (serial, (c as u8 - b'1') as usize),
                 KeyCode::Enter => return self.answer(answers[at].1, answers[at].2),
                 KeyCode::Esc => return self.answer(false, false),
                 _ => {}
@@ -482,6 +506,11 @@ impl App {
         {
             let n = options.len();
             let at = if self.poll_at.0 == id { self.poll_at.1.min(n - 1) } else { 0 };
+            if matches!(k.code, KeyCode::Enter | KeyCode::Esc | KeyCode::Up | KeyCode::Down | KeyCode::Left | KeyCode::Right | KeyCode::Char('0'..='9'))
+                && !self.decision_is_ready(Decision::Poll(id), now)
+            {
+                return;
+            }
             if let Some((w, mut why)) = self.layout.poll_why.take()
                 && w == id
             {
@@ -511,15 +540,15 @@ impl App {
                         self.poll_pick(id, d);
                     }
                 }
-                _ => return self.key_rest(k),
+                _ => return self.key_rest(k, now),
             }
             return;
         }
-        self.key_rest(k)
+        self.key_rest(k, now)
     }
 
     /// The keys past the poll's: the composer's and the screen's.
-    fn key_rest(&mut self, k: KeyEvent) {
+    fn key_rest(&mut self, k: KeyEvent, now: Instant) {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         let alt = k.modifiers.contains(KeyModifiers::ALT);
         // while Ctrl+R searches, the message line is its query: Esc gives
@@ -570,9 +599,11 @@ impl App {
         match k.code {
             // while something is written, permission requests take Ctrl keys
             // only, so typing never answers one
-            KeyCode::Char('y') if ctrl => self.answer(true, false),
-            KeyCode::Char('a') if ctrl => self.answer(true, true),
-            KeyCode::Char('n') if ctrl => self.answer(false, false),
+            KeyCode::Char(c @ ('y' | 'a' | 'n')) if ctrl => {
+                if self.ask_serial().is_some_and(|id| self.decision_is_ready(Decision::Ask(id), now)) {
+                    self.answer(c != 'n', c == 'a');
+                }
+            }
             // some terminals send Ctrl+H for Backspace
             // a reference ("pr://1364") goes whole
             KeyCode::Backspace | KeyCode::Char('h') if k.code == KeyCode::Backspace || ctrl => match refs::token_at(self.input.text(), self.input.cursor()) {

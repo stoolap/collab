@@ -15,6 +15,7 @@
 //! The terminal's panels: the ballot and the ask, Diff, Plan and Branch,
 //! the members, the pickers, Copy and the context.
 
+use super::layout::Decision;
 use super::*;
 
 impl App {
@@ -139,7 +140,7 @@ impl App {
         let e = &self.entries[ix];
         let more = if self.asks.len() > 1 { format!(" (+{} more)", self.asks.len() - 1) } else { String::new() };
         let head = Line::from(vec![Span::raw(" "), Span::styled(format!(" @{} asks{more} ", e.who), Style::default().fg(Color::Black).bg(Color::Magenta))]);
-        let at = if self.layout.ask_at.0 == ix { self.layout.ask_at.1 } else { 0 };
+        let at = if self.layout.ask_at.0 == e.serial { self.layout.ask_at.1 } else { 0 };
         let answers = self.answers();
         let once_only = answers.len() < ANSWERS.len();
         // a panel or a search over it has the keys till Esc closes it
@@ -187,8 +188,8 @@ impl App {
     /// The poll card (ballot_lines), each option's rows a click voting it
     /// (a Mac's Option is no Alt in most terminals), each tab
     /// a click going to its poll; the cursor after a why being written.
-    fn draw_ballot(&self, f: &mut Frame, area: Rect) {
-        let Some((id, ..)) = self.ballot() else { return };
+    fn draw_ballot(&self, f: &mut Frame, area: Rect) -> Option<Decision> {
+        let (id, ..) = self.ballot()?;
         let lines = fit(self.ballot_lines(area.width), area.height as usize);
         let mut x = area.x;
         // the head's row: the second, or the first once fit took the rule
@@ -201,9 +202,11 @@ impl App {
         }
         let why = self.layout.poll_why.as_ref().is_some_and(|(w, _)| *w == id);
         let mut rows = Vec::new();
+        let mut shown = None;
         for (y, (line, n)) in lines.into_iter().enumerate() {
             let y = y as u16;
             if let Some(n) = n.filter(|_| y < area.height) {
+                shown = Some(Decision::Poll(id));
                 self.hit(Rect { x: area.x, y: area.y + y, width: area.width, height: 1 }, tsp::Msg::Poll(id, n));
                 if why && n == self.poll_at.1 + 1 {
                     f.set_cursor_position(Position::new((area.x + line.width() as u16).min(area.right().saturating_sub(1)), area.y + y));
@@ -212,24 +215,29 @@ impl App {
             rows.push(line);
         }
         f.render_widget(Paragraph::new(rows), area);
+        shown
     }
 
     /// The oldest permission ask (ask_lines), each answer's rows a click
     /// answering with it; the poll under it (behind the ask it was never
     /// seen).
-    pub(super) fn draw_ask(&self, f: &mut Frame, area: Rect) {
+    pub(super) fn draw_ask(&self, f: &mut Frame, area: Rect) -> Option<Decision> {
         let Some(&ix) = self.asks.front() else { return self.draw_ballot(f, area) };
         let lines = fit(self.ask_lines(area.width), area.height as usize);
         let [area, poll] = Layout::vertical([Constraint::Length(lines.len() as u16), Constraint::Min(0)]).areas(area);
         self.draw_ballot(f, poll);
         let mut rows = Vec::new();
+        let mut shown = None;
+        let serial = self.entries[ix].serial;
         for (y, (line, n)) in lines.into_iter().enumerate() {
             if let Some((_, allow, always)) = n.filter(|_| (y as u16) < area.height).map(|n| self.answers()[n - 1]) {
-                self.hit(Rect { x: area.x, y: area.y + y as u16, width: area.width, height: 1 }, tsp::Msg::Answer(ix, allow, always));
+                shown = Some(Decision::Ask(serial));
+                self.hit(Rect { x: area.x, y: area.y + y as u16, width: area.width, height: 1 }, tsp::Msg::Answer(serial, allow, always));
             }
             rows.push(line);
         }
         f.render_widget(Paragraph::new(rows), area);
+        shown
     }
 
     /// The Diff panel, as tern's: the files at the left with their +/−

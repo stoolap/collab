@@ -4501,19 +4501,25 @@ fn antigravity_command_approval_only_persists_on_its_scoped_card() {
     app.agent_event(0, command());
     let card = app.ask_lines(80).iter().map(|(line, _)| line.to_string()).collect::<Vec<_>>().join("\n");
     assert!(card.contains(AGY_COMMAND_ANSWERS[1].0) && card.contains(AGY_COMMAND_WARNING), "{card}");
-    app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL));
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+    let now = Instant::now();
+    let press = |term: &mut ratatui::Terminal<_>, app: &mut App, key| {
+        term.draw(|f| app.draw_at(f, now)).unwrap();
+        app.key_at(key, now + Duration::from_millis(300));
+    };
+    press(&mut term, &mut app, KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL));
     assert!(app.asks.is_empty());
     assert!(!agents::antigravity_commands_allowed(&app.paths.data));
 
     app.agent_event(0, AgentEvent::Ask { request_id: "2".into(), tool: "read_file".into(), input: Value::Null, suggestions: Value::Null, why: String::new() });
     let always = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL);
-    app.key(always);
+    press(&mut term, &mut app, always);
     assert_eq!(app.asks.len(), 1);
     assert!(!agents::antigravity_commands_allowed(&app.paths.data));
     app.answer(false, false);
 
     app.agent_event(0, command());
-    app.key(always);
+    press(&mut term, &mut app, always);
     assert!(app.asks.is_empty());
     assert!(agents::antigravity_commands_allowed(&app.paths.data));
     assert!(agents::allowed(&app.paths).is_empty());
@@ -5670,8 +5676,9 @@ fn the_dock_says_who_works_and_no_toast_says_again_what_came() {
         about: About::default(),
     });
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 20)).unwrap();
+    let now = Instant::now();
     let mut draw = |app: &App| {
-        term.draw(|f| app.draw(f)).unwrap();
+        term.draw(|f| app.draw_at(f, now)).unwrap();
         buffer_text(term.backend().buffer(), false)
     };
     let text = draw(&app);
@@ -5697,7 +5704,8 @@ fn the_dock_says_who_works_and_no_toast_says_again_what_came() {
     assert_eq!(app.asks.len(), 1);
     assert!(app.entries.iter().any(|e| e.text == "Run a command\nls" && e.kind == Kind::Ask(AskState::Denied)));
     // ↓ and a number move the ❯ and do not answer; Enter answers with it
-    let press = |app: &mut App, code| app.key(KeyEvent::from(code));
+    let press = |app: &mut App, code| app.key_at(KeyEvent::from(code), now + Duration::from_millis(300));
+    draw(&app);
     press(&mut app, KeyCode::Down);
     assert!(draw(&app).contains(" ❯ 2. Always allow"));
     press(&mut app, KeyCode::Char('3'));
@@ -5709,6 +5717,7 @@ fn the_dock_says_who_works_and_no_toast_says_again_what_came() {
     // Esc denies; but with the stream lifted or an entry picked it
     // returns the stream to its end first
     ask(&mut app, "date");
+    draw(&app);
     app.lift.set(3);
     press(&mut app, KeyCode::Esc);
     app.sel = Some(0);
@@ -5725,7 +5734,7 @@ fn the_dock_says_who_works_and_no_toast_says_again_what_came() {
     let text = draw(&app);
     assert!(app.input.text() == "h1" && app.asks.len() == 1 && text.contains(" Ctrl+Y allows · Ctrl+A always · Ctrl+N denies"), "{text}");
     assert!(text.lines().any(|l| l.starts_with("> h1")), "{text}");
-    app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL));
+    app.key_at(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL), now + Duration::from_millis(300));
     assert!(app.asks.is_empty() && app.input.text() == "h1");
     // under a panel, which has the keys till Esc, only a click is named,
     // and it answers
@@ -6225,10 +6234,12 @@ fn a_plan_post_opens_to_note_its_rows_and_answer_in_one_post() {
     app.entries[plan].post = 7;
     app.review.formal_plans.insert(7, true);
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+    let now = Instant::now();
     let mut draw = |app: &mut App| {
-        term.draw(|f| app.draw(f)).unwrap();
+        term.draw(|f| app.draw_at(f, now)).unwrap();
         buffer_text(term.backend().buffer(), false)
     };
+    let press = |app: &mut App, code| app.key_at(KeyEvent::from(code), now + Duration::from_millis(300));
     assert!(draw(&mut app).contains(" Review   approve it, or send it back and say why"));
     app.sel = Some(plan);
     app.key(KeyEvent::from(KeyCode::Enter));
@@ -6241,10 +6252,10 @@ fn a_plan_post_opens_to_note_its_rows_and_answer_in_one_post() {
         "{s}"
     );
     // b opens the field for why; empty, Enter sends nothing; Esc gives up
-    app.key(KeyEvent::from(KeyCode::Char('b')));
+    press(&mut app, KeyCode::Char('b'));
     let s = draw(&mut app);
     assert!(s.contains("✎ why it goes back: ▏") && s.contains("Enter sends it back · Esc cancels"), "{s}");
-    app.key(KeyEvent::from(KeyCode::Enter));
+    press(&mut app, KeyCode::Enter);
     assert!(app.panel.is_some() && app.plan.is_some() && app.noting.is_some());
     app.key(KeyEvent::from(KeyCode::Esc));
     assert_eq!((app.input.text(), app.noting.is_none()), ("my draft", true));
@@ -6260,7 +6271,7 @@ fn a_plan_post_opens_to_note_its_rows_and_answer_in_one_post() {
     let s = draw(&mut app);
     assert!(s.contains("✎ tests first") && s.contains("b Send back · 1 note"), "{s}");
     // b, why typed, Enter: one post, the why before the lines' notes
-    app.key(KeyEvent::from(KeyCode::Char('b')));
+    press(&mut app, KeyCode::Char('b'));
     for c in "smaller".chars() {
         app.key(KeyEvent::from(KeyCode::Char(c)));
     }
@@ -6269,7 +6280,7 @@ fn a_plan_post_opens_to_note_its_rows_and_answer_in_one_post() {
     let s = draw(&mut app);
     assert_eq!(s.matches("smaller").count(), 1, "{s}");
     assert!(!s.contains("⏎ Send") && !s.contains("everyone") && !s.contains("Esc closes"), "{s}");
-    app.key(KeyEvent::from(KeyCode::Enter));
+    press(&mut app, KeyCode::Enter);
     let mut recent = Vec::new();
     app.hub.write(|s| s.recent(1, &mut recent)).unwrap();
     assert_eq!(recent[0].body, "@bob re://7\n\nsmaller\n\n> 2. the parser\ntests first");
@@ -6292,8 +6303,9 @@ fn a_poll_not_voted_on_stands_in_the_composers_place_and_votes_at_once() {
     app.submit("/poll Sub-agents? | yes | no");
     app.submit("/poll Tabs? | two | four");
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    let now = Instant::now();
     let mut draw = |app: &mut App| {
-        term.draw(|f| app.draw(f)).unwrap();
+        term.draw(|f| app.draw_at(f, now)).unwrap();
         buffer_text(term.backend().buffer(), false)
     };
     let open = |app: &App, id| {
@@ -6316,13 +6328,14 @@ fn a_poll_not_voted_on_stands_in_the_composers_place_and_votes_at_once() {
     assert!(app.panel.is_some() && s.contains(" a click on an option votes · the keys after Esc") && !s.contains("Enter or 1–3"), "{s}");
     app.key(KeyEvent::from(KeyCode::Esc));
     assert!(app.panel.is_none());
+    draw(&mut app);
     // ↓ moves the ❯; a letter goes nowhere; ↑ moves it back, not
     // recalling what was sent, as the terminal's keys go recall first
     app.sent.push("sent before".into());
     let press = |app: &mut App, code| {
         let k = KeyEvent::from(code);
         if !app.recall(&k) {
-            app.key(k)
+            app.key_at(k, now + Duration::from_millis(300))
         }
     };
     press(&mut app, KeyCode::Down);
@@ -6415,12 +6428,54 @@ fn a_poll_not_voted_on_stands_in_the_composers_place_and_votes_at_once() {
 }
 
 #[test]
+fn a_replaced_poll_or_plan_does_not_take_the_previous_cards_keys() {
+    let mut app = app();
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    let now = Instant::now();
+    app.submit("/poll First? | yes | no");
+    app.submit("/poll Second? | yes | no");
+    term.draw(|f| app.draw_at(f, now)).unwrap();
+    app.submit("/poll close 1");
+    let second = now + Duration::from_secs(1);
+    let enter = KeyEvent::from(KeyCode::Enter);
+    let has_poll = |app: &App| app.hub.ballot(2, &app.opts.human, &mut Vec::new()).unwrap();
+    app.key_at(enter, second);
+    assert!(has_poll(&app));
+    term.draw(|f| app.draw_at(f, second)).unwrap();
+    app.key_at(enter, second + Duration::from_millis(299));
+    assert!(has_poll(&app));
+    app.key_at(enter, second + Duration::from_millis(300));
+    assert!(!has_poll(&app));
+
+    let plan = |app: &mut App, id| {
+        let i = app.entry("bob", None, Kind::Post { to_me: true }, "[plan] @robin a change".into(), "a change".into());
+        app.entries[i].post = id;
+        app.review.formal_plans.insert(id, true);
+        i
+    };
+    let a = plan(&mut app, 7);
+    let b = plan(&mut app, 8);
+    app.open_plan(a);
+    term.draw(|f| app.draw_at(f, now)).unwrap();
+    app.open_plan(b);
+    let back = KeyEvent::from(KeyCode::Char('b'));
+    app.key_at(back, second);
+    assert!(app.noting.is_none());
+    term.draw(|f| app.draw_at(f, second)).unwrap();
+    app.key_at(back, second + Duration::from_millis(299));
+    assert!(app.noting.is_none());
+    app.key_at(back, second + Duration::from_millis(300));
+    assert!(app.noting.as_ref().is_some_and(|note| note.0 == App::PLAN_BACK));
+}
+
+#[test]
 fn a_poll_with_long_options_has_each_written_whole() {
     let mut app = app();
     let long = "the top line counts only the members, ".repeat(4);
     app.submit(&format!("/poll {long}? | {long}end | short"));
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 30)).unwrap();
-    term.draw(|f| app.draw(f)).unwrap();
+    let now = Instant::now();
+    term.draw(|f| app.draw_at(f, now)).unwrap();
     let s = buffer_text(term.backend().buffer(), false);
     // the option wrapped under its label, not cut
     assert!(s.contains(" ❯ 1. the top line") && s.contains("\n      members, the top") && s.contains("\n      the members, end\n   2. short"), "{s}");
@@ -6429,19 +6484,19 @@ fn a_poll_with_long_options_has_each_written_whole() {
     short.draw(|f| app.draw(f)).unwrap();
     let cut = buffer_text(short.backend().buffer(), false);
     assert!(cut.contains(" ❯ 1. the top line") && cut.contains("more rows below, ↑↓ to see them") && cut.contains("Enter or 1–3 votes"), "{cut}");
-    app.key(KeyEvent::from(KeyCode::Down));
+    app.key_at(KeyEvent::from(KeyCode::Down), now + Duration::from_millis(300));
     short.draw(|f| app.draw(f)).unwrap();
     let cut = buffer_text(short.backend().buffer(), false);
     assert!(cut.contains(" ❯ 2. short") && !cut.contains("1. the top line") && cut.contains("Enter or 1–3 votes"), "{cut}");
     assert!(cut.contains("3 more rows above, 1 below"), "{cut}");
     // on the last, the cut rows are all above the ❯, and the row says so
     // over it
-    app.key(KeyEvent::from(KeyCode::Down));
+    app.key_at(KeyEvent::from(KeyCode::Down), now + Duration::from_millis(300));
     short.draw(|f| app.draw(f)).unwrap();
     let cut = buffer_text(short.backend().buffer(), false);
     let above = cut.find("4 more rows above").unwrap_or_else(|| panic!("{cut}"));
     assert!(above < cut.find(" ❯ 3. None of these").unwrap(), "{cut}");
-    app.key(KeyEvent::from(KeyCode::Up));
+    app.key_at(KeyEvent::from(KeyCode::Up), now + Duration::from_millis(300));
     // at 10 rows the blank rows, the question's later row and the rule
     // go; its head, ❯, "… more" and keys stay
     let mut tiny = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 10)).unwrap();

@@ -76,10 +76,17 @@ impl App {
     /// The transcript in `main`; the permission ask, the composer and the
     /// members' state in `dock`.
     pub(super) fn view(&self) -> View<Msg> {
+        self.view_at(Instant::now())
+    }
+
+    pub(super) fn view_at(&self, now: Instant) -> View<Msg> {
+        use crate::tui::layout::Decision;
+
         // Leave room for the icon and Tab hint. The composer stops growing
         // before a wide pane does.
         let suggestion_width = if self.surface.cols == 0 { 64 } else { self.surface.cols.saturating_sub(12).min(72) as usize };
         if self.close_screen.confirming {
+            self.show_decisions([None; 3], now);
             return self.close_prompt();
         }
         let mut shown: Vec<usize> = self.tern_drawn(false).collect();
@@ -204,11 +211,11 @@ impl App {
                 ask = ask.prop("ask", panel);
             }
             dock.push(
-                ask.key("ask")
+                ask.key(format!("ask{}", e.serial))
                     .prop("note", format!("{more}{keys}"))
-                    .on_action("allow", Msg::Answer(i, true, false))
-                    .on_action("always", Msg::Answer(i, true, true))
-                    .on_action("deny", Msg::Answer(i, false, false)),
+                    .on_action("allow", Msg::Answer(e.serial, true, false))
+                    .on_action("always", Msg::Answer(e.serial, true, true))
+                    .on_action("deny", Msg::Answer(e.serial, false, false)),
             );
         } else if let Some(card) = self.question_card() {
             dock.push(card);
@@ -220,7 +227,9 @@ impl App {
         // raised box, its "Poll" tag, the options, the why, then Later and
         // Vote under a hairline
         let mut why_shown = false;
+        let mut shown_poll = None;
         if let Some((id, card, none)) = self.ballots().into_iter().find(|(id, ..)| !self.put_off.contains(id)) {
+            shown_poll = Some(Decision::Poll(id));
             let later = ui::button("Later").key("later").prop("title", "Put it off: its seg in the bar brings it back").on_click(Msg::Later(id));
             // under the options the why, in a field of its own, and Vote:
             // the composer's text after "/vote N n ", as the
@@ -233,7 +242,7 @@ impl App {
                 None => ("", 0),
             };
             let field = ui::editor()
-                .key("why")
+                .key(format!("why{id}"))
                 .role("collab.ballot.why")
                 .text(why.to_owned())
                 .cursor(cursor)
@@ -247,10 +256,15 @@ impl App {
                 .max_lines(4u32)
                 .readonly(picked.is_none())
                 .sendable(true)
-                .on_send(|_| Msg::Cast)
+                .on_send(move |_| Msg::Cast(id))
                 .on_edit(|e| Msg::WhyEdit(e.from, e.to, e.text.clone(), e.cursor, e.len));
             // Enter sends the composer's "/vote N n why", as Vote does
-            let vote = ui::button("Vote").key("vote").variant(ui::ButtonVariant::Primary).disabled(picked.is_none()).keys(["enter"]).on_click(Msg::Cast);
+            let vote = ui::button("Vote")
+                .key(format!("vote{id}"))
+                .variant(ui::ButtonVariant::Primary)
+                .disabled(picked.is_none())
+                .keys(["enter"])
+                .on_click(Msg::Cast(id));
             let foot = choice_footer().child(later).child(vote);
             dock.push(choice_card("ballot", "Poll").child(card).child(field).child(foot).into());
         }
@@ -784,6 +798,13 @@ impl App {
             }
             main = vec![welcome.into()];
         }
+        let shown = if self.secret_window() || self.tape || self.tern_question_editing() {
+            [None; 3]
+        } else {
+            let plan = self.panel.filter(|(panel, _)| *panel == Panel::Plan).and_then(|_| self.plan_decision());
+            [self.ask_serial().map(Decision::Ask), shown_poll, plan]
+        };
+        self.show_decisions(shown, now);
         let view = View::new().main(ui::col().children(main)).dock(dock);
         if layer.is_empty() { view } else { view.layer(ui::col().children(layer)) }
     }

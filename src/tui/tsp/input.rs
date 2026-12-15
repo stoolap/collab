@@ -17,6 +17,7 @@
 
 use super::*;
 use crate::tui::VISIBLE_SUGGESTIONS;
+use crate::tui::layout::Decision;
 
 impl App {
     pub(super) fn reply_index(&self) -> Option<usize> {
@@ -113,6 +114,10 @@ impl App {
     /// A button's message, from a tern click or a terminal one: the app's
     /// state changes, and what the screen must do comes back.
     pub(in crate::tui) fn on_msg(&mut self, m: Msg) -> Effect {
+        self.on_msg_at(m, Instant::now())
+    }
+
+    pub(super) fn on_msg_at(&mut self, m: Msg, now: Instant) -> Effect {
         let mut fx = Effect::default();
         if self.close_screen.confirming {
             if let Msg::ExitDecision(confirm) = m {
@@ -227,17 +232,24 @@ impl App {
             Msg::ComposerSend(_) | Msg::Send(_) | Msg::Submit | Msg::Edit(..) if self.tern_question_editing() => {}
             Msg::Submit if self.tern => self.send_composer(None),
             Msg::Send(_) | Msg::Submit if self.why_open() => {
-                self.cast();
-                focus_editor = true;
+                if self.voting().is_some_and(|(id, _)| self.decision_is_ready(Decision::Poll(id), now)) {
+                    self.cast();
+                    focus_editor = true;
+                }
             }
             Msg::ComposerSend(text) => self.send_composer(Some(text)),
             Msg::Send(text) => {
+                if self.noting.as_ref().is_some_and(|n| n.0 == Self::PLAN_BACK)
+                    && !self.plan_decision().is_some_and(|decision| self.decision_is_ready(decision, now))
+                {
+                    return fx;
+                }
                 if crate::harness::sign_in::Provider::is_return_address(&text) {
                     self.error(crate::harness::sign_in::CLOSED_ADDRESS.into());
                     return fx;
                 }
                 self.input.set(text);
-                self.key(KeyEvent::from(KeyCode::Enter));
+                self.key_at(KeyEvent::from(KeyCode::Enter), now);
             }
             // a click placing the caret, or a selection typed over; one
             // measured on text that has changed since is stale
@@ -268,8 +280,8 @@ impl App {
             }
             Msg::Focus => focus_editor = true,
             // a click answers the ask it was drawn for, not one that took its place
-            Msg::Answer(i, allow, always) => {
-                if self.asks.front() == Some(&i) {
+            Msg::Answer(serial, allow, always) => {
+                if self.ask_serial() == Some(serial) {
                     self.answer(allow, always);
                 }
             }
@@ -328,9 +340,11 @@ impl App {
                 focus_editor = true;
             }
             // A refused vote keeps its field; a cast vote gives the keys back.
-            Msg::Cast => {
-                self.cast();
-                focus_editor = true;
+            Msg::Cast(id) => {
+                if self.decision_is_shown(Decision::Poll(id)) && self.voting().is_some_and(|(picked, _)| picked == id) {
+                    self.cast();
+                    focus_editor = true;
+                }
             }
             // as a vote: the person writes the note in the composer
             Msg::Review(id, verdict) => {
@@ -420,25 +434,37 @@ impl App {
             }
             Msg::Plan(i) => self.open_plan(i),
             // with any notes already written on it
-            Msg::PlanApprove(i) if self.plan_waiting(i) => {
-                self.open_plan(i);
-                self.plan_verdict(true);
+            Msg::PlanApprove(serial) | Msg::PlanBack(serial) => {
+                if let Ok(i) = self.entries.binary_search_by_key(&serial, |e| e.serial)
+                    && self.plan_waiting(i)
+                {
+                    let ok = matches!(m, Msg::PlanApprove(_));
+                    self.open_plan(i);
+                    self.plan_verdict(ok);
+                    if !ok {
+                        fx.caret = Some(PLAN_NOTE);
+                    }
+                }
             }
             Msg::PlanLine(row) => {
                 self.note_at(row);
                 fx.caret = Some(PLAN_NOTE);
             }
-            Msg::PlanBack(i) if self.plan_waiting(i) => {
-                self.open_plan(i);
-                self.plan_verdict(false);
-                fx.caret = Some(PLAN_NOTE);
-            }
-            Msg::PlanApprove(_) | Msg::PlanBack(_) => {}
-            Msg::PlanVerdict(ok) => {
+            Msg::PlanVerdict(id, ok) if self.panel.is_some_and(|(p, _)| p == Panel::Plan) && self.plan_decision() == Some(Decision::Plan(id)) => {
                 self.plan_verdict(ok);
                 // Send back's field opened: the keys go to it
                 if self.noting.is_some() {
                     fx.caret = Some(PLAN_NOTE);
+                }
+            }
+            Msg::PlanVerdict(..) => {}
+            Msg::PlanSendBack(id, why) => {
+                if self.panel.is_some_and(|(p, _)| p == Panel::Plan)
+                    && self.plan_decision() == Some(Decision::Plan(id))
+                    && self.noting.as_ref().is_some_and(|n| n.0 == Self::PLAN_BACK)
+                {
+                    self.input.set(why);
+                    self.plan_verdict(false);
                 }
             }
             Msg::PlanNotes => self.send_plan_notes(),
@@ -652,7 +678,12 @@ impl App {
                         s.reveal(sf, &format!("main.{i}"), RevealAt::Start).map_err(io::Error::other)?;
                     }
                     if let Some(id) = caret.take() {
-                        s.focus(sf, Some(id)).map_err(io::Error::other)?;
+                        let at = match id {
+                            WHY => self.voting().map(|(poll, _)| format!("{WHY}{poll}")),
+                            PLAN_NOTE => self.plan.as_ref().map(|(i, _)| format!("{PLAN_NOTE}{}", self.entries[*i].post)),
+                            _ => None,
+                        };
+                        s.focus(sf, Some(at.as_deref().unwrap_or(id))).map_err(io::Error::other)?;
                     }
                 }
             } else if !visible {
@@ -823,6 +854,9 @@ impl App {
             Event::Error(error) => log_terminal_error(&error),
             _ => {}
         }
+        if !*visible {
+            self.show_decisions([None; 3], Instant::now());
+        }
     }
 
     /// Alt+↑ in an empty composer: the newest of the person's posts no
@@ -888,9 +922,13 @@ impl App {
 
     /// A key tern sent, past the history's ↑↓.
     pub(super) fn tern_key(&mut self, k: KeyEvent) -> Effect {
+        self.tern_key_at(k, Instant::now())
+    }
+
+    pub(super) fn tern_key_at(&mut self, k: KeyEvent, now: Instant) -> Effect {
         let had_reply = self.reply_index().is_some();
         if !self.input.consume_key_selection(k) {
-            self.key(k);
+            self.key_at(k, now);
         }
         let reveal = (k.code == KeyCode::Char('g') && k.modifiers.contains(KeyModifiers::CONTROL)).then_some(self.sel).flatten();
         // tern draws no picked entry nor its detail, so none is kept: an

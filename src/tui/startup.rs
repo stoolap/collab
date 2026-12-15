@@ -532,6 +532,7 @@ impl App {
             if !skip {
                 term.draw(|f| {
                     if self.close_screen.confirming {
+                        self.show_decisions([None; 3], std::time::Instant::now());
                         self.draw_close_prompt(f);
                     } else {
                         self.draw(f);

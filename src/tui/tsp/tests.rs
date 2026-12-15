@@ -415,7 +415,7 @@ fn a_tern_question_waits_behind_permission_and_can_be_dismissed() {
             .child_nodes()
             .iter()
             .filter_map(|n| match n.props().get("key")?.as_str()? {
-                "ask" => Some("ask"),
+                key if key.starts_with("ask") => Some("ask"),
                 "question" => Some("question"),
                 "ballot" => Some("ballot"),
                 _ => None,
@@ -4677,7 +4677,7 @@ fn an_open_poll_is_an_ask_box_until_the_person_votes() {
     assert!(!composer.contains("/vote 1 2"), "the composer shows no /vote");
     // a refused vote keeps the pick and the why to mend
     app.input.set("/vote 1 9 small".into());
-    assert_eq!(app.on_msg(Msg::Cast).caret, Some(WHY));
+    assert_eq!(app.on_msg(Msg::Cast(1)).caret, Some(WHY));
     assert_eq!(app.input.text(), "/vote 1 9 small");
     // Vote with no pick waits; with one it votes, no why needed in
     // tern, and the composer is empty again
@@ -4687,7 +4687,7 @@ fn an_open_poll_is_an_ask_box_until_the_person_votes() {
     // a long why pasted is a mark, the vote has it whole
     app.handle(Ev::Paste("one\ntwo\nthree\nfour\nfive\nsix".into()));
     assert_eq!(app.unmarked(app.input.text().to_owned()), "/vote 1 2 one\ntwo\nthree\nfour\nfive\nsix");
-    assert_eq!(app.on_msg(Msg::Cast).caret, Some(EDITOR));
+    assert_eq!(app.on_msg(Msg::Cast(1)).caret, Some(EDITOR));
     assert!(card(&app).is_none() && app.input.text().is_empty() && app.put_off.is_empty() && app.pasted.is_empty());
     // the only vote closed it: its seg is gone too
     assert!(seg(&app).is_none());
@@ -5563,7 +5563,7 @@ fn a_plan_is_noted_line_by_line_and_answered_in_one_post() {
         n["c"].as_array()?.iter().find_map(|c| find(c, key))
     }
     let panel = |app: &App| app.plan_panel().unwrap().to_json();
-    let back = |app: &App| find(&panel(app), "back").unwrap()["disabled"].clone();
+    let back = |app: &App| find(&panel(app), &format!("back{}", app.entries[plan].post)).unwrap()["disabled"].clone();
     assert!(panel(&app).to_string().contains("Approve to go on · Send back to say why not · a click on a line notes it (optional)"));
     assert_eq!(back(&app), serde_json::json!(false));
     // Send back: one field under the plan, no line picked; empty, its
@@ -5609,7 +5609,9 @@ fn a_plan_is_noted_line_by_line_and_answered_in_one_post() {
     assert_eq!(app.input.text(), "split it");
     // Enter sends one post to its author: the field's text, then each
     // noted row quoted above its note
-    app.key(KeyEvent::from(KeyCode::Enter));
+    let now = Instant::now();
+    drop(app.view_at(now));
+    app.key_at(KeyEvent::from(KeyCode::Enter), now + Duration::from_millis(300));
     let mut recent = Vec::new();
     app.hub.write(|s| s.recent(1, &mut recent)).unwrap();
     assert_eq!(recent[0].body, "@bob re://7\n\nsplit it\n\n> ```\n> fn lex()\n> \n> ```\nkeep it small\n\n> 2. the parser\nafter the lexer's tests");
@@ -5663,7 +5665,7 @@ fn a_plan_waiting_for_the_person_is_approved_from_its_notice_in_my_messages() {
     let sheet = app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
     assert!(sheet.contains("1. the lexer") && sheet.matches(r#""allow":"Approve""#).count() == 2, "{sheet}");
     // Approve answers it at once, and is gone once answered
-    app.on_msg(Msg::PlanApprove(plan));
+    app.on_msg(Msg::PlanApprove(app.entries[plan].serial));
     let mut recent = Vec::new();
     app.hub.write(|s| s.recent(1, &mut recent)).unwrap();
     assert_eq!(recent[0].body, "@bob re://7 approved.");
@@ -5768,8 +5770,8 @@ fn a_plan_not_waiting_for_the_person_accepts_notes_but_not_a_verdict() {
     let id = app.hub.post_about("alice", "plan", "Test the lexer.", &about).unwrap();
     let plan = app.entry("alice", None, Kind::Post { to_me: true }, "[plan] @robin Test the lexer.".into(), "Test the lexer.".into());
     app.entries[plan].post = id;
-    app.on_msg(Msg::PlanApprove(plan));
-    app.on_msg(Msg::PlanBack(plan));
+    app.on_msg(Msg::PlanApprove(app.entries[plan].serial));
+    app.on_msg(Msg::PlanBack(app.entries[plan].serial));
     assert!(app.panel.is_none());
 
     app.open_plan(plan);
@@ -5813,7 +5815,7 @@ fn a_plan_approved_already_is_not_approved_again() {
     let plan = app.entry("alice", None, Kind::Post { to_me: false }, "[plan] 1. the lexer".into(), "1. the lexer".into());
     app.entries[plan].post = id;
     app.review.formal_plans.insert(id, true);
-    app.on_msg(Msg::PlanApprove(plan));
+    app.on_msg(Msg::PlanApprove(app.entries[plan].serial));
     assert_eq!(app.hub.write(|s| s.last_ids()).unwrap().0, before, "approved again");
     assert!(app.panel.is_none());
     assert!(app.entries.iter().any(|e| e.text == format!("plan #{id} is approved already: @alice left plan mode with it")));
@@ -5836,7 +5838,7 @@ fn a_plan_waiting_for_the_person_is_tern_s_approval_card_and_status() {
     assert!(c.contains(r#""status":"ask""#) && c.contains(r#""allow":"Approve""#) && c.contains(r#""deny":"Send back""#), "{c}");
     assert!(c.contains(r#""text":"Review""#), "{c}");
     // its Send back opens the plan with the field for why, the keys in it
-    let fx = app.on_msg(Msg::PlanBack(plan));
+    let fx = app.on_msg(Msg::PlanBack(app.entries[plan].serial));
     assert!(app.panel == Some((Panel::Plan, 0)) && app.noting.as_ref().is_some_and(|n| n.0 == App::PLAN_BACK) && fx.caret == Some(PLAN_NOTE));
     app.on_msg(Msg::ClosePanel);
     // and tern is told an approval waits, not one more message
@@ -5883,7 +5885,7 @@ fn approving_a_plan_in_the_stream_reads_its_inbox_entry() {
     let (mut app, id) = reviewed_plan();
     let plan = app.entries.iter().position(|e| e.post == id).unwrap();
     assert_eq!(app.unread, [plan]);
-    app.on_msg(Msg::PlanApprove(plan));
+    app.on_msg(Msg::PlanApprove(app.entries[plan].serial));
     assert_eq!(app.hub.write(|s| s.plan(id)).unwrap().unwrap().1, "plan.approved");
     assert!(app.unread.is_empty(), "an approved plan is still unread in My messages");
     // The saved reply and a late copy of the waiting notice cannot mark it new again.
@@ -5927,7 +5929,7 @@ fn plan_verdicts_read_only_the_answered_plan_and_its_review_notice() {
         match path {
             "panel" => {
                 app.on_msg(Msg::Plan(plan));
-                app.on_msg(Msg::PlanVerdict(true));
+                app.on_msg(Msg::PlanVerdict(id, true));
             }
             "written" => app.submit(&format!("@alice re://{id} approved.")),
             "terminal" => {
@@ -5935,9 +5937,11 @@ fn plan_verdicts_read_only_the_answered_plan_and_its_review_notice() {
                 app.submit(&format!("/review {id} back Split the parser first."));
             }
             "back" => {
-                app.on_msg(Msg::PlanBack(plan));
+                app.on_msg(Msg::PlanBack(app.entries[plan].serial));
                 assert_eq!(app.unread, [plan, review, other]);
-                app.on_msg(Msg::Send("Split the parser first.".into()));
+                let now = Instant::now();
+                drop(app.view_at(now));
+                app.on_msg_at(Msg::Send("Split the parser first.".into()), now + Duration::from_millis(300));
             }
             "other window" => {
                 app.hub.write(|s| s.set_plan(id, step)).unwrap();
@@ -9125,4 +9129,120 @@ fn the_tasks_sheet_delegates_plan_approval_for_each_root_task() {
     let shown = rows(&app);
     assert!(has(&shown[2], "Revoke") && has(&shown[1], "Delegate"), "{shown:?}");
     assert_eq!(button(&Msg::PlanDelegation(1, false)).as_deref(), Some("/plan-delegate"));
+}
+
+#[test]
+fn keys_for_a_withdrawn_approval_do_not_answer_the_next_card() {
+    use crate::mcp_tools::Approval;
+    use crate::runtime::forward::Card;
+
+    for (tern, code, modifiers, expected) in [
+        (false, KeyCode::Enter, KeyModifiers::NONE, Approval::Once),
+        (false, KeyCode::Esc, KeyModifiers::NONE, Approval::Deny),
+        (false, KeyCode::Char('a'), KeyModifiers::CONTROL, Approval::Always),
+        (true, KeyCode::Char('y'), KeyModifiers::CONTROL, Approval::Once),
+        (true, KeyCode::Char('a'), KeyModifiers::CONTROL, Approval::Always),
+        (true, KeyCode::Char('n'), KeyModifiers::CONTROL, Approval::Deny),
+    ] {
+        let mut app = app();
+        app.tern = tern;
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+        let first = decision_ask(&mut app, "first");
+        let second = decision_ask(&mut app, "second");
+        let now = Instant::now();
+        let mut draw = |app: &App, now| {
+            if tern {
+                drop(app.view_at(now));
+            } else {
+                term.draw(|f| app.draw_at(f, now)).unwrap();
+            }
+        };
+        let press = |app: &mut App, now| {
+            let key = KeyEvent::new(code, modifiers);
+            if tern {
+                app.tern_key_at(key, now);
+            } else {
+                app.key_at(key, now);
+            }
+        };
+        draw(&app, now);
+        press(&mut app, now + Duration::from_millis(299));
+        assert_eq!(first.try_recv(), Err(mpsc::TryRecvError::Empty));
+        app.handle(Ev::Forwarded("alice".into(), Card::Closed { request_id: "first".into(), expired: false }));
+        assert_eq!(first.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+        let next = now + Duration::from_secs(1);
+        press(&mut app, next);
+        assert_eq!(second.try_recv(), Err(mpsc::TryRecvError::Empty));
+        draw(&app, next);
+        let early = next + Duration::from_millis(299);
+        draw(&app, early); // A redraw does not reset the age of the same card.
+        press(&mut app, early);
+        assert_eq!(second.try_recv(), Err(mpsc::TryRecvError::Empty));
+        assert_eq!(app.asks.len(), 1);
+        press(&mut app, next + Duration::from_millis(300));
+        assert_eq!(second.try_recv(), Ok(expected));
+    }
+}
+
+fn decision_ask(app: &mut App, id: &str) -> Receiver<crate::mcp_tools::Approval> {
+    use crate::runtime::forward::Card;
+    if app.asks.is_empty() {
+        app.agents[0].status = Status::Working;
+    }
+    let (answer, got) = mpsc::channel();
+    let event = AgentEvent::McpAsk {
+        request_id: id.into(),
+        tool: "mcp__collab__fixture__echo".into(),
+        input: Value::Null,
+        target: crate::mcp_tools::sent_at("fixture", "http://127.0.0.1:8000/mcp", "echo"),
+        server: "fixture".into(),
+        name: "echo".into(),
+        warning: false,
+    };
+    app.handle(Ev::Forwarded("alice".into(), Card::Ask { event: Box::new(event), answer, warning: false, stop: Default::default() }));
+    got
+}
+
+#[test]
+fn a_stale_tern_approval_action_is_not_rebound_to_the_new_card() {
+    use crate::mcp_tools::Approval;
+    use crate::runtime::forward::Card;
+
+    let mut app = app();
+    app.tern = true;
+    let first = decision_ask(&mut app, "first");
+    let second = decision_ask(&mut app, "second");
+    let ids: Vec<_> = app.asks.iter().map(|&i| app.entries[i].serial).collect();
+    let action = |serial| {
+        let ev = serde_json::json!({"ev":"action","sf":"s1","id":format!("dock.ask{serial}"),"act":"allow"});
+        format!("\x1b_tsp;e;{ev}\x1b\\").into_bytes()
+    };
+    let mut s =
+        Session::with_terminal(Fake(Default::default(), vec![action(ids[0]), action(ids[0]), action(ids[1])]), options().record(None)).unwrap().unwrap();
+    let sf = s.open(SurfaceOptions::screen()).unwrap();
+    let ask_key = |app: &App| {
+        app.view().regions()[1]
+            .unwrap()
+            .child_nodes()
+            .iter()
+            .find_map(|node| node.props()["key"].as_str().filter(|key| key.starts_with("ask")))
+            .unwrap()
+            .to_owned()
+    };
+    assert_eq!(ask_key(&app), ask_key(&app));
+    s.render(sf, app.view()).unwrap();
+    app.handle(Ev::Forwarded("alice".into(), Card::Closed { request_id: "first".into(), expired: false }));
+    assert_eq!(first.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+    let Some(Input::Msg(msg, _)) = s.next(Some(Duration::from_millis(20))).unwrap() else { panic!("old action should still have its own route") };
+    app.on_msg(msg);
+    assert_eq!(second.try_recv(), Err(mpsc::TryRecvError::Empty));
+
+    assert_eq!(ask_key(&app), format!("ask{}", ids[1]));
+    s.render(sf, app.view()).unwrap();
+    let old = s.next(Some(Duration::from_millis(20))).unwrap();
+    assert!(matches!(old, Some(Input::Event(Event::Action(_)))));
+    assert_eq!(second.try_recv(), Err(mpsc::TryRecvError::Empty));
+    let Some(Input::Msg(msg, _)) = s.next(Some(Duration::from_millis(20))).unwrap() else { panic!("new action should route to the new card") };
+    app.on_msg(msg);
+    assert_eq!(second.try_recv(), Ok(Approval::Once));
 }

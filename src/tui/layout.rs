@@ -18,6 +18,24 @@
 use super::*;
 use unicode_width::UnicodeWidthStr;
 
+/// The decision targeted by a raw key in the last frame.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum Decision {
+    Ask(u64),
+    Poll(i64),
+    Plan(i64),
+}
+
+impl Decision {
+    fn slot(self) -> usize {
+        match self {
+            Self::Ask(_) => 0,
+            Self::Poll(_) => 1,
+            Self::Plan(_) => 2,
+        }
+    }
+}
+
 /// What the terminal's frame keeps of its last draw.
 #[derive(Default)]
 pub(super) struct State {
@@ -36,14 +54,36 @@ pub(super) struct State {
     pub(super) view: std::cell::Cell<Option<usize>>,
     /// The poll and the reason being written for its None of these row.
     pub(super) poll_why: Option<(i64, String)>,
-    /// The permission ask (its entry) and the answer marked with ❯.
-    pub(super) ask_at: (usize, usize),
+    /// The permission ask's serial and the answer marked with ❯.
+    pub(super) ask_at: (u64, usize),
+    shown_decisions: std::cell::Cell<[Option<(Decision, Instant)>; 3]>,
 }
 
 impl App {
+    pub(super) fn show_decisions(&self, shown: [Option<Decision>; 3], now: Instant) {
+        let old = self.layout.shown_decisions.get();
+        let next = std::array::from_fn(|i| shown[i].map(|id| old[i].filter(|(before, _)| *before == id).unwrap_or((id, now))));
+        if next != old {
+            self.layout.shown_decisions.set(next);
+        }
+    }
+
+    pub(super) fn decision_is_ready(&self, decision: Decision, now: Instant) -> bool {
+        self.layout.shown_decisions.get()[decision.slot()]
+            .is_some_and(|(shown, since)| shown == decision && now.duration_since(since) >= Duration::from_millis(300))
+    }
+
+    pub(super) fn decision_is_shown(&self, decision: Decision) -> bool {
+        self.layout.shown_decisions.get()[decision.slot()].is_some_and(|(shown, _)| shown == decision)
+    }
+
     pub(super) fn draw(&self, f: &mut Frame) {
+        self.draw_at(f, Instant::now());
+    }
+
+    pub(super) fn draw_at(&self, f: &mut Frame, now: Instant) {
         self.layout.hits.borrow_mut().clear();
-        self.draw_main(f);
+        self.draw_main(f, now);
         self.draw_question(f);
         if let Some(group) = &self.sign_in {
             self.layout.hits.borrow_mut().retain(|(_, msg)| matches!(msg, tsp::Msg::StopAll));
@@ -55,7 +95,7 @@ impl App {
         }
     }
 
-    fn draw_main(&self, f: &mut Frame) {
+    fn draw_main(&self, f: &mut Frame, now: Instant) {
         let width = f.area().width.saturating_sub(2) as usize;
         let (rows, cursor) = self.input.layout(width);
         // a rule, then the rows written, from 1 up to 8
@@ -143,7 +183,7 @@ impl App {
             }
         }
         f.render_widget(Paragraph::new(queue.into_iter().map(|(l, _)| l).collect::<Vec<_>>()), queued);
-        self.draw_ask(f, ask);
+        let decision = self.draw_ask(f, ask);
         // the longest name sets the column, two spaces after it, so a
         // description never reads as part of a name
         let col = commands.iter().map(|(c, _)| c.chars().count()).max().unwrap_or(0) + 1;
@@ -198,6 +238,17 @@ impl App {
         let mut room = f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 });
         room.y += 1;
         room.height = room.height.saturating_sub(1).min(ask.y.saturating_sub(room.y));
+        let decision = match self.panel {
+            Some((Panel::Plan, _)) if room.height >= 3 && room.width >= 3 => self.plan_decision(),
+            None if self.detail.is_none() => decision,
+            _ => None,
+        };
+        let blocked = self.secret_window() || self.terminal_question().is_some() || self.tape;
+        let mut shown = [None; 3];
+        if let Some(decision) = decision.filter(|_| !blocked) {
+            shown[decision.slot()] = Some(decision);
+        }
+        self.show_decisions(shown, now);
         if let Some((ix, scroll)) = self.detail {
             let e = &self.entries[ix];
             let area = room;

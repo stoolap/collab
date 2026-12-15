@@ -251,7 +251,7 @@ pub(super) enum Msg {
     /// A click asked for the keys.
     Focus,
     /// A button of the permission ask: the ask's entry, allow, and whether always.
-    Answer(usize, bool, bool),
+    Answer(u64, bool, bool),
     /// A member's card in the tray: its stream, or everything again.
     Open(String),
     /// Stop turn in a member card's menu, or Stop on a background shell's
@@ -313,7 +313,7 @@ pub(super) enum Msg {
     /// An option of a poll card: the poll, the option's number.
     Vote(i64, String),
     /// A poll card's Vote: sends the composer's /vote once it has the why.
-    Cast,
+    Cast(i64),
     /// A poll card's ×: the card goes, its seg stays.
     Later(i64),
     /// An option clicked on the TUI's poll card: the poll, the option's
@@ -379,15 +379,16 @@ pub(super) enum Msg {
     /// Review on a plan post (its entry): the Plan panel opens on it.
     Plan(usize),
     /// Approve on a plan post (its entry): approved as it is, unopened.
-    PlanApprove(usize),
+    PlanApprove(u64),
     /// Send back on a plan post (its entry): the Plan panel opens with
     /// its Send back field.
-    PlanBack(usize),
+    PlanBack(u64),
     /// A row of the Plan panel clicked: a note is written on it.
     PlanLine(usize),
     /// The Plan panel's Approve (true) or Send back: its notes go to the
     /// plan's author as one post.
-    PlanVerdict(bool),
+    PlanVerdict(i64, bool),
+    PlanSendBack(i64, String),
     /// Send a plan's notes to its author without a verdict.
     PlanNotes,
 }
@@ -402,7 +403,7 @@ pub(super) fn button(m: &Msg) -> Option<String> {
         Msg::Restart => "/restart",
         Msg::Resume => "/resume",
         Msg::StopAll => "/stop",
-        Msg::Cast => "/vote",
+        Msg::Cast(_) => "/vote",
         Msg::BranchMerge => "/merge",
         Msg::PlanDelegation(..) => "/plan-delegate",
         _ => "",
