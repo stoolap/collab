@@ -850,7 +850,7 @@ impl App {
             let _ = out.write_all(osc.as_bytes());
             let _ = out.flush();
         }
-        if let Some(i) = fx.reveal {
+        if let Some(i) = fx.reveal.and_then(|serial| self.entry_index(serial)) {
             self.sel = Some(i);
         }
     }

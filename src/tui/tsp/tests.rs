@@ -3884,13 +3884,36 @@ fn an_inbox_stream_link_uses_its_drawn_entry_after_a_trim() {
         let fx = app.on_msg(msg);
         if survives {
             let new_target = target - crate::tui::MAX_ENTRIES / 2;
-            assert_eq!(fx.reveal, Some(new_target));
+            assert_eq!(fx.reveal, Some(app.entries[new_target].serial));
             assert_eq!(app.entries[new_target].post, 3);
             assert!(app.panel.is_none());
         } else {
             assert!(fx.reveal.is_none());
             assert!(app.panel == panel);
         }
+    }
+}
+
+#[test]
+fn a_pending_stream_reveal_keeps_its_target_through_a_trim() {
+    for survives in [true, false] {
+        let mut app = app();
+        if survives {
+            while app.entries.len() < crate::tui::MAX_ENTRIES / 2 {
+                app.info("ordinary entry".into());
+            }
+        }
+        let i = app.entry("bob", Some(1), Kind::Post { to_me: true }, "Which way?".into(), String::new());
+        let serial = app.entries[i].serial;
+        while app.entries.len() < crate::tui::MAX_ENTRIES {
+            app.info("ordinary entry".into());
+        }
+        let pending = app.on_msg(Msg::Entry(serial, EntryAction::Goto)).reveal.unwrap();
+        let id = format!("main.{serial}");
+        assert_eq!(app.reveal_target(pending).as_deref(), Some(id.as_str()));
+        // The event loop drains incoming entries after the click and before it draws.
+        app.info("newest".into());
+        assert_eq!(app.reveal_target(pending), survives.then_some(id), "survives={survives}");
     }
 }
 

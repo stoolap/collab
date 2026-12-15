@@ -503,7 +503,8 @@ pub(super) enum TrayAction {
 #[derive(Default)]
 pub(super) struct Effect {
     pub(super) caret: Option<&'static str>,
-    pub(super) reveal: Option<usize>,
+    /// The entry serial, since more entries may arrive before the next frame.
+    pub(super) reveal: Option<u64>,
     pub(super) copy: Option<String>,
 }
 

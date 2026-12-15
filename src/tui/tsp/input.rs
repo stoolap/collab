@@ -111,8 +111,12 @@ impl App {
         true
     }
 
-    fn entry_index(&self, serial: u64) -> Option<usize> {
+    pub(in crate::tui) fn entry_index(&self, serial: u64) -> Option<usize> {
         self.entries.binary_search_by_key(&serial, |e| e.serial).ok()
+    }
+
+    pub(super) fn reveal_target(&self, serial: u64) -> Option<String> {
+        self.entry_index(serial).map(|_| format!("main.{serial}"))
     }
 
     fn entry_action_index(&mut self, serial: u64, action: EntryAction) -> Option<usize> {
@@ -243,14 +247,14 @@ impl App {
             Msg::SpendMembers(open) => self.spend.context_menu = open,
             Msg::Goto(i) => {
                 self.goto(i);
-                fx.reveal = Some(i);
+                fx.reveal = Some(self.entries[i].serial);
             }
             Msg::Entry(serial, action) => {
                 if let Some(i) = self.entry_action_index(serial, action) {
                     match action {
                         EntryAction::Goto => {
                             self.goto(i);
-                            fx.reveal = Some(i);
+                            fx.reveal = Some(serial);
                         }
                         EntryAction::Read => {
                             self.read(Some(i));
@@ -288,7 +292,7 @@ impl App {
             Msg::Ballot(id) => {
                 let i = self.bring(id);
                 self.goto(i);
-                fx.reveal = Some(i);
+                fx.reveal = Some(self.entries[i].serial);
             }
             Msg::Read(i) => {
                 self.read(i);
@@ -654,7 +658,7 @@ impl App {
         self.surface.spin = s.blob(SPIN.as_bytes().to_vec(), Some("image/svg+xml")).ok();
         let (mut reported, mut status, mut scratch) = (String::new(), String::new(), crate::tui::startup::StatusMsg::default());
         // a message for the person to scroll to, once the frame holds it
-        let mut reveal: Option<usize> = None;
+        let mut reveal = None;
         // a field to have the keys once tern has it: after the render
         let mut caret: Option<&str> = None;
         // how many entries were looked at for a done's png
@@ -745,8 +749,8 @@ impl App {
                     self.surface.frames += 1;
                 }
                 if !self.close_screen.confirming {
-                    if let Some(e) = reveal.take().and_then(|i| self.entries.get(i)) {
-                        s.reveal(sf, &format!("main.{}", e.serial), RevealAt::Start).map_err(io::Error::other)?;
+                    if let Some(target) = reveal.take().and_then(|serial| self.reveal_target(serial)) {
+                        s.reveal(sf, &target, RevealAt::Start).map_err(io::Error::other)?;
                     }
                     if let Some(id) = caret.take() {
                         let at = match id {
@@ -1012,7 +1016,11 @@ impl App {
         if !self.input.consume_key_selection(k) {
             self.key_at(k, now);
         }
-        let reveal = (k.code == KeyCode::Char('g') && k.modifiers.contains(KeyModifiers::CONTROL)).then_some(self.sel).flatten();
+        let reveal = if k.code == KeyCode::Char('g') && k.modifiers.contains(KeyModifiers::CONTROL) {
+            self.sel.and_then(|i| self.entries.get(i)).map(|e| e.serial)
+        } else {
+            None
+        };
         // tern draws no picked entry nor its detail, so none is kept: an
         // empty Enter would open one unseen, and the next Send only close
         // it, unsent
