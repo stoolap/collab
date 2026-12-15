@@ -86,8 +86,8 @@ have noise cells, 1024 to 12736 px each (`record` lists them).
 (commit ddf32d7e) with 5 more independent rounds of the same commit and
 Tern, 5 samples of each of the 62 shots:
 
-- 61 shots: largest patch 206 px (`phone/branch/stream`, once); most stay
-  at 134–179 px, the clock, which was in another minute than the record.
+- 61 shots: largest patch 179 px (`desktop/members/bar`); most stay at
+  134–179 px, the clock, which was in another minute than the record.
   Without the masks the largest is 13505 px
   (`desktop/inbox/reply-keyboard-open-dark`).
 - `phone/inbox/list-dark` is not stable: 676 px in 4 of 5 rounds. The
@@ -95,7 +95,7 @@ Tern, 5 samples of each of the 62 shots:
   All 3 record rounds had the brighter text, so no mask covers it, and a
   check on the same Tern fails there. It is the one shot over 400.
 
-So 400 lies between the noise left (206) and the smallest change caught
+So 400 lies between the noise left (179) and the smallest change caught
 (431). The margin above is small: a 2 px move is caught, a 1 px move is
 not.
 
