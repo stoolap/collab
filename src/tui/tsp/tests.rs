@@ -166,7 +166,7 @@ fn collab_css_writes_no_new_rule_on_tern_s_inner_classes() {
 /// fill is documented in `elements/work`, and `--tc` under `styles` → Tones.
 fn undocumented_css_variables(sheet: &str) -> (Vec<String>, Vec<String>) {
     const READ: &[&str] =
-        &["accent", "card", "live", "ok", "page", "sf-c-accent", "sf-c-error", "sf-c-muted", "sf-c-success", "sf-c-warning", "t1", "t2", "tc", "warn"];
+        &["accent", "bg-2", "bg-4", "live", "ok", "sf-c-accent", "sf-c-error", "sf-c-muted", "sf-c-success", "sf-c-warning", "t1", "t2", "tc", "warn"];
     const WRITE: &[&str] = &["msg-bubble", "omp-syntaxFunction", "omp-syntaxKeyword", "omp-syntaxNumber", "omp-syntaxString", "omp-syntaxType"];
     let local = |name: &str| name.starts_with("collab-");
     let text = without_css_comments(sheet);
@@ -176,8 +176,16 @@ fn undocumented_css_variables(sheet: &str) -> (Vec<String>, Vec<String>) {
     for (i, _) in text.match_indices("--") {
         let suffix = &text[i + 2..];
         let name = suffix.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')).next().unwrap_or_default();
-        if text[..i].trim_end().ends_with("var(") {
-            reads.push(name);
+        if let Some(before) = text[..i].trim_end().strip_suffix("var(") {
+            // These two old tokens may only follow their 0.9.57 replacements.
+            let replacement = match name {
+                "card" => "var(--bg-4",
+                "page" => "var(--bg-2",
+                _ => "",
+            };
+            if replacement.is_empty() || !before.trim_end().strip_suffix(',').is_some_and(|first| first.trim_end().ends_with(replacement)) {
+                reads.push(name);
+            }
         } else if suffix[name.len()..].trim_start().starts_with(':') {
             defined.push(name);
             if !local(name) && !WRITE.contains(&name) {
@@ -192,6 +200,10 @@ fn undocumented_css_variables(sheet: &str) -> (Vec<String>, Vec<String>) {
 #[test]
 fn collab_css_uses_documented_tern_variables() {
     assert_eq!(undocumented_css_variables(SHEET), (vec![], vec![]), "undocumented variable reads and writes");
+    assert_eq!(
+        undocumented_css_variables("a { x: var(--bg-4, var(--card)); y: var(--bg-2, var(--page)); z: var(--card) var(--page); }"),
+        (vec!["card".into(), "page".into()], vec![]),
+    );
     assert_eq!(
         undocumented_css_variables(
             "/* var(--ignored); --ignored: 0 */ x { --collab-local: 0; --mystery: 1; color: var( --err, var(--t1)); x: var(--collab-local); }"
@@ -5258,8 +5270,8 @@ fn an_open_poll_is_an_ask_box_until_the_person_votes() {
     // popup
     assert!(SHEET.contains("[data-role='collab.choice'] { position: relative; width: 100%; max-width: 880px; margin: 0 auto 6px;"));
     // Use the theme's card background and shadow colors.
-    assert!(SHEET.contains("box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--page))"));
-    assert!(SHEET.contains("background: color-mix(in srgb, var(--sf-c-accent) 5%, var(--card))"));
+    assert!(SHEET.contains("box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--bg-2, var(--page)))"));
+    assert!(SHEET.contains("background: color-mix(in srgb, var(--sf-c-accent) 5%, var(--bg-4, var(--card)))"));
     app.put_off.insert(1);
     assert!(card(&app).is_none());
     app.bring(1);
