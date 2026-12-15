@@ -1077,9 +1077,16 @@ fn a_click_on_a_member_in_the_status_line_peeks_and_open_opens_its_sheet() {
 #[test]
 fn a_background_shell_and_subagent_are_in_the_status_line_to_peek_and_open() {
     let mut app = App::offline(&["alice", "bob"]);
-    let out = std::env::temp_dir().join(format!("collab-shell-{}.out", std::process::id()));
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.tx = Some(tx);
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("shell.out");
+    app.agent_event(0, AgentEvent::Jobs(vec![("b1".into(), "cargo build".into())]));
+    let text = format!("Command running in background with ID: b1. Output is being written to: {}.", out.display());
+    app.agent_event(0, AgentEvent::ToolResult { id: "x".into(), is_error: false, text });
     std::fs::write(&out, "building\nstep 2 of 3\n").unwrap();
-    app.agents[0].jobs.push(agents::Job { id: "b1".into(), what: "cargo build".into(), since: Instant::now(), out: Some(out.clone()) });
+    std::fs::File::options().write(true).open(&out).unwrap().set_modified(std::time::SystemTime::now()).unwrap();
+    app.handle(rx.recv_timeout(Duration::from_secs(3)).unwrap());
     // a subagent sent to the background, with a step under it
     let sub = app.entry("bob", Some(1), Kind::Tool(ToolState::Running), "Agent Find the parser".into(), String::new());
     app.entries[sub].call = "t1".into();
@@ -1109,7 +1116,6 @@ fn a_background_shell_and_subagent_are_in_the_status_line_to_peek_and_open() {
     assert!(app.panel == Some((Panel::Steps, 0)));
     let s = draw(&mut app);
     assert!(s.contains("@bob · Find the parser") && s.contains("It is in tui.rs."), "{s}");
-    let _ = std::fs::remove_file(out);
 }
 
 #[test]

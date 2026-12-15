@@ -614,28 +614,26 @@ impl App {
                 // a shell sent to the background says where its output goes
                 if let Some((job, out)) =
                     text.strip_prefix("Command running in background with ID: ").and_then(|t| t.split_once(". Output is being written to: "))
-                    && let Some(j) = self.agents[i].jobs.iter_mut().find(|j| j.id == job)
+                    && let Some(j) = self.agents[i].jobs.iter().find(|j| j.id == job)
                 {
-                    j.out = Some(out.split(". ").next().unwrap_or(out).trim_end_matches('.').into());
                     let r = format!("{name}/{job}");
-                    if let Some(entry) = self.tools.get(&id).map(|&ix| &self.entries[ix])
-                        && let Some(heading) = entry.text.strip_prefix("Bash ")
-                    {
-                        let input = serde_json::from_str::<Value>(&entry.detail).ok();
-                        let command = input.as_ref().and_then(|v| v["command"].as_str()).unwrap_or(heading);
-                        // Preserve the established read-only poll for a literal CI run.
-                        let gh = ci::watched(command);
-                        let source = j.out.as_deref().and_then(|out| job_output::source(command, out));
-                        let begun = j.since;
-                        let now = std::time::SystemTime::now();
-                        let since = now.checked_sub(entry.since.elapsed()).unwrap_or(now);
-                        if let Some(source) = source {
-                            self.watch_job_output(r.clone(), begun, since, source);
-                        }
-                        if let Some(args) = gh.filter(|_| !self.watched.contains_key(&r)) {
-                            self.watched.insert(r.clone(), None);
-                            self.read_run(r, args, Duration::ZERO);
-                        }
+                    let path = std::path::Path::new(out.split(". ").next().unwrap_or(out).trim_end_matches('.'));
+                    let begun = j.since;
+                    let entry = self.tools.get(&id).map(|&ix| &self.entries[ix]);
+                    let input = entry.and_then(|e| serde_json::from_str::<Value>(&e.detail).ok());
+                    let command =
+                        entry.and_then(|e| e.text.strip_prefix("Bash ")).map(|heading| input.as_ref().and_then(|v| v["command"].as_str()).unwrap_or(heading));
+                    let source = command.and_then(|command| job_output::source(command, path));
+                    let gh = command.and_then(ci::watched);
+                    let now = std::time::SystemTime::now();
+                    let since = now.checked_sub(entry.map_or(begun, |e| e.since).elapsed()).unwrap_or(now);
+                    if let Some(source) = source.or_else(|| path.is_absolute().then(|| job_output::Source::plain(path.to_owned()))) {
+                        self.watch_job_output(r.clone(), begun, since, source);
+                    }
+                    // Preserve the established read-only poll for a literal CI run.
+                    if let Some(args) = gh.filter(|_| !self.watched.contains_key(&r)) {
+                        self.watched.insert(r.clone(), None);
+                        self.read_run(r, args, Duration::ZERO);
                     }
                 }
                 // a subagent sent to the background: its call runs on until
@@ -1154,8 +1152,7 @@ impl App {
                     let _ = self.hub.add_metric(task, SYSTEM, "context after", after as f64, Some("tokens"), None, Some("compacted"));
                 }
             }
-            // the shells it runs in the background now: one already known
-            // keeps its start and output file
+            // The shells it runs in the background now. A known shell keeps its start.
             AgentEvent::Jobs(now) => {
                 if !self.agents[i].harness.features().jobs {
                     return;
@@ -1165,7 +1162,7 @@ impl App {
                     .into_iter()
                     .map(|(id, what)| match before.iter().position(|j| j.id == id) {
                         Some(k) => agents::Job { what, ..before.swap_remove(k) },
-                        None => agents::Job { id, what, since: std::time::Instant::now(), out: None },
+                        None => agents::Job { id, what, since: std::time::Instant::now() },
                     })
                     .collect();
                 for j in before {

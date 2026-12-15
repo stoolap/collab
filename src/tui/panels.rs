@@ -849,7 +849,7 @@ impl App {
             head.push(Span::styled(j.what.clone(), Style::default().add_modifier(Modifier::BOLD)));
             head.push(Span::styled(format!("  @{} · {}  {}", a.name, j.id, elapsed(j.since.elapsed())), Style::default().fg(Color::Gray)));
             buttons.push(("Stop", tsp::Msg::Stop(r.to_owned())));
-            match self.watched.get(r).and_then(|w| w.as_deref()) {
+            match self.job_ci(r) {
                 Some(jobs) => {
                     lines.push(Line::styled(ci::summary(jobs), dim));
                     for job in jobs {
@@ -869,11 +869,11 @@ impl App {
                     }
                 }
                 None => {
-                    let out = j.out.as_deref().map(|p| tsp::tail(p, SHELL_LINES)).unwrap_or_default();
+                    let out = self.job_tail(r);
                     if out.is_empty() {
                         lines.push(Line::styled("no output yet", dim));
                     }
-                    lines.extend(out.into_iter().map(|l| Line::styled(l, Style::default().fg(Color::Gray))));
+                    lines.extend(out[out.len().saturating_sub(SHELL_LINES)..].iter().map(|l| Line::styled(l.clone(), Style::default().fg(Color::Gray))));
                 }
             }
         } else {

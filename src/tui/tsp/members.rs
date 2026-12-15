@@ -52,10 +52,9 @@ impl App {
         let quiet = self.quiet();
         let value = |a: &tern_sdk::wire::Action| a.value.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned();
         let jobs: Vec<(&Agent, &Job)> = self.agents.iter().filter(|a| !a.removed).flat_map(|a| a.jobs.iter().map(move |j| (a, j))).collect();
-        let run = |a: &Agent, j: &Job| self.job_ci(&job_ref(a, j));
         let peek = self.peek.as_deref().and_then(|n| match members.iter().find(|(_, a, _)| a.name == n) {
             Some((_, a, failure)) => Some(self.peek_at(a, board, *failure)),
-            None => jobs.iter().find(|(a, j)| job_ref(a, j) == n).map(|&(a, j)| job_peek(a, j, run(a, j))),
+            None => jobs.iter().find(|(a, j)| job_ref(a, j) == n).map(|&(a, j)| job_peek(a, j, self.job_ci(n), self.job_tail(n))),
         });
         let mut tray = ui::col()
             .key("tray")
@@ -67,7 +66,8 @@ impl App {
                 let key = job_ref(a, j);
                 let run = self.job_ci(&key);
                 let tests = self.job_tests(&key);
-                job_card(a, j, key, run, tests)
+                let tail = self.job_tail(&key);
+                job_card(a, j, key, run, tests, tail)
             }))
             .children(self.subs().map(|(id, e)| sub_card(&self.agents[e.agent.unwrap_or_default()], id, e)));
         if let Some(peek) = peek {

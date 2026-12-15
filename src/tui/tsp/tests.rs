@@ -7887,17 +7887,22 @@ fn an_idle_openai_member_shows_its_measured_cache_read() {
 fn a_background_shell_is_a_job_card_in_the_tray() {
     use crate::runtime::agents::AgentEvent;
     let mut app = app();
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.tx = Some(tx);
     // past the welcome, which has no tray
     app.entry("robin", None, Kind::Mine, "hi".into(), String::new());
     let tray = |app: &App| {
         let view = app.view();
         view.regions()[1].unwrap().child_nodes().iter().find(|n| n.props().get("role") == Some(&serde_json::json!("omp.tray"))).unwrap().to_json()
     };
-    let out = std::env::temp_dir().join(format!("collab-job-{}.output", std::process::id()));
-    std::fs::write(&out, "Compiling collab\n   Running tests\n50%\r100%\n").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("shell.output");
     app.agent_event(0, AgentEvent::Jobs(vec![("b1".into(), "Watch the tests".into())]));
     let started = format!("Command running in background with ID: b1. Output is being written to: {}. You will be notified when it completes.", out.display());
     app.agent_event(0, AgentEvent::ToolResult { id: "x".into(), is_error: false, text: started });
+    std::fs::write(&out, "Compiling collab\n   Running tests\n50%\r100%\n").unwrap();
+    std::fs::File::options().write(true).open(&out).unwrap().set_modified(std::time::SystemTime::now()).unwrap();
+    assert!(app.handle_drawn(rx.recv_timeout(Duration::from_secs(3)).unwrap()));
     let t = tray(&app);
     // a running shell keeps the tray open, its card after the members'
     assert_eq!(t["p"]["quiet"], false);
@@ -7933,7 +7938,41 @@ fn a_background_shell_is_a_job_card_in_the_tray() {
     let t = tray(&app);
     assert!(!t.to_string().contains(r#""item":"job""#));
     assert_eq!(t["p"]["quiet"], true);
-    let _ = std::fs::remove_file(out);
+}
+
+#[cfg(unix)]
+#[test]
+fn background_fifo_does_not_block_cards_or_peeks() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("shell.output");
+    let name = std::ffi::CString::new(path.as_os_str().as_bytes()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    let (done, result) = std::sync::mpsc::channel();
+    let render = std::thread::spawn(move || {
+        let mut app = app();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        app.tx = Some(tx);
+        app.entry("robin", None, Kind::Mine, "hi".into(), String::new());
+        app.agent_event(
+            0,
+            AgentEvent::ToolUse { id: "x".into(), name: "Bash".into(), input: serde_json::json!({"command": "cargo nextest run", "run_in_background": true}) },
+        );
+        app.agent_event(0, AgentEvent::Jobs(vec![("b1".into(), "Watch tests".into())]));
+        let text = format!("Command running in background with ID: b1. Output is being written to: {}.", path.display());
+        app.agent_event(0, AgentEvent::ToolResult { id: "x".into(), is_error: false, text });
+        assert!(app.job_reader.is_some());
+        app.peek = Some("alice/b1".into());
+        let dock = app.view().regions()[1].unwrap().to_json().to_string();
+        assert!(dock.contains("Watch tests") && dock.contains("no output yet"), "{dock}");
+        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+        terminal.draw(|f| app.draw_peek(f, f.area())).unwrap();
+        let shown = super::super::buffer_text(terminal.backend().buffer(), false);
+        assert!(shown.contains("Watch tests") && shown.contains("no output yet"), "{shown}");
+        done.send(()).unwrap();
+    });
+    result.recv_timeout(Duration::from_secs(3)).expect("background output blocks a renderer");
+    render.join().unwrap();
 }
 
 #[test]

@@ -17,8 +17,14 @@ pub(super) enum Runner {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Source {
-    pub(super) runner: Runner,
+    pub(super) runner: Option<Runner>,
     pub(super) path: PathBuf,
+}
+
+impl Source {
+    pub(super) fn plain(path: PathBuf) -> Self {
+        Self { runner: None, path }
+    }
 }
 
 /// A watch refresh can include all steps of several jobs. Read at most 64
@@ -57,7 +63,23 @@ fn read_log(path: &Path, since: SystemTime, cursor: Option<u64>) -> Option<(u64,
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Readout {
     Ci(Vec<ci::Job>),
-    Tests(Progress),
+    Tests(Progress, Vec<String>),
+    Tail(Vec<String>),
+}
+
+const LINES: usize = 200;
+
+fn tail_lines(bytes: &[u8]) -> Vec<String> {
+    let text = String::from_utf8_lossy(bytes);
+    let mut lines: Vec<_> =
+        text.lines().rev().map(|line| line.rsplit('\r').next().unwrap_or(line)).filter(|line| !line.trim().is_empty()).take(LINES).map(str::to_owned).collect();
+    lines.reverse();
+    lines
+}
+
+fn plain_tail(bytes: &[u8]) -> Option<Readout> {
+    let lines = tail_lines(bytes);
+    (!lines.is_empty()).then_some(Readout::Tail(lines))
 }
 
 struct Scan {
@@ -75,13 +97,13 @@ impl Scan {
     fn read(&mut self) -> Option<Readout> {
         let path = &self.source.path;
         match self.source.runner {
-            Runner::Watch => {
+            Some(Runner::Watch) => {
                 let (_, _, bytes) = read_log(path, self.since, None)?;
                 let text = String::from_utf8_lossy(&bytes);
                 let text = text.replace("\r\n", "\n");
-                ci::read_watch_tail(&text).map(Readout::Ci)
+                ci::read_watch_tail(&text).map(Readout::Ci).or_else(|| plain_tail(&bytes))
             }
-            Runner::Nextest => {
+            Some(Runner::Nextest) => {
                 let (start, end, bytes) = read_log(path, self.since, Some(self.cursor))?;
                 if start != self.cursor {
                     self.nextest = Nextest::default();
@@ -89,8 +111,15 @@ impl Scan {
                 }
                 self.cursor = end;
                 self.nextest.feed(&bytes);
-                if self.lost_prefix { None } else { self.nextest.progress().map(Readout::Tests) }
+                let (_, _, bytes) = read_log(path, self.since, None)?;
+                if !self.lost_prefix
+                    && let Some(progress) = self.nextest.progress()
+                {
+                    return Some(Readout::Tests(progress, tail_lines(&bytes)));
+                }
+                plain_tail(&bytes)
             }
+            None => plain_tail(&read_log(path, self.since, None)?.2),
         }
     }
 }
@@ -209,14 +238,21 @@ impl App {
     pub(super) fn job_ci(&self, key: &str) -> Option<&[ci::Job]> {
         self.watched.get(key).and_then(|jobs| jobs.as_deref()).or_else(|| match self.job_readouts.get(key)?.as_ref()? {
             Readout::Ci(jobs) => Some(jobs.as_slice()),
-            Readout::Tests(_) => None,
+            _ => None,
         })
     }
 
     pub(super) fn job_tests(&self, key: &str) -> Option<Progress> {
         match self.job_readouts.get(key)?.as_ref()? {
-            Readout::Tests(tests) => Some(*tests),
-            Readout::Ci(_) => None,
+            Readout::Tests(tests, _) => Some(*tests),
+            _ => None,
+        }
+    }
+
+    pub(super) fn job_tail(&self, key: &str) -> &[String] {
+        match self.job_readouts.get(key).and_then(Option::as_ref) {
+            Some(Readout::Tail(lines) | Readout::Tests(_, lines)) => lines,
+            _ => &[],
         }
     }
 }
@@ -294,7 +330,7 @@ pub(super) fn source(command: &str, output: &Path) -> Option<Source> {
     if !path.is_absolute() || path.starts_with("/dev") {
         return None;
     }
-    Some(Source { runner, path })
+    Some(Source { runner: Some(runner), path })
 }
 
 #[cfg(test)]
@@ -331,7 +367,7 @@ mod tests {
         let tx = start(events).unwrap();
         let begun = Instant::now();
         let watch = |key: &str, runner, path: &Path| {
-            tx.send(Request::Watch(key.into(), begun, SystemTime::UNIX_EPOCH, Source { runner, path: path.to_owned() })).unwrap();
+            tx.send(Request::Watch(key.into(), begun, SystemTime::UNIX_EPOCH, Source { runner: Some(runner), path: path.to_owned() })).unwrap();
         };
         watch("alice/ci", Runner::Watch, &first);
         watch("alice/test", Runner::Nextest, &second);
@@ -343,7 +379,7 @@ mod tests {
             seen.insert(key, got);
         }
         assert!(matches!(&seen["alice/ci"], Readout::Ci(jobs) if jobs.len() == 2 && jobs[0].name == "Build"));
-        assert_eq!(seen["alice/test"], Readout::Tests(Progress { done: 1, total: 3, failed: 0 }));
+        assert_eq!(seen["alice/test"], Readout::Tests(Progress { done: 1, total: 3, failed: 0 }, vec!["PASS [ 0.1s] (1/3) c test".into()]));
 
         watch("bob/ci", Runner::Watch, &first);
         assert!(matches!(recv(), Ev::JobOutput(key, _, None) if key == "alice/ci"));
@@ -371,12 +407,12 @@ mod tests {
         let work = std::env::temp_dir().join("worktree");
         let own = work.join("shell-output");
         let found = |c| source(c, &own);
-        let watch = |path| Some(Source { runner: Runner::Watch, path });
+        let watch = |path| Some(Source { runner: Some(Runner::Watch), path });
         let named = work.join("two words");
         let command = format!(r#"id=$(gh run list -q '.[0].databaseId'); gh run watch "$id" --exit-status > '{}' 2>&1"#, named.display());
         assert_eq!(found(&command), watch(named));
         assert_eq!(found("gh run watch 5"), watch(own.clone()));
-        assert_eq!(found("cargo nextest run"), Some(Source { runner: Runner::Nextest, path: own.clone() }));
+        assert_eq!(found("cargo nextest run"), Some(Source { runner: Some(Runner::Nextest), path: own.clone() }));
         for command in [
             "gh run watch $id > $LOG",
             "gh run watch $id >> old-log",

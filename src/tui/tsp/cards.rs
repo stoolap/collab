@@ -410,25 +410,10 @@ pub(in crate::tui) fn job_ref(a: &Agent, j: &Job) -> String {
     format!("{}/{}", a.name, j.id)
 }
 
-/// The last `n` lines a background shell wrote, from the end of its output
-/// file (what a progress bar redraws with '\r' as its latest state).
-pub(in crate::tui) fn tail(path: &std::path::Path, n: usize) -> Vec<String> {
-    use std::io::{Read, Seek, SeekFrom};
-    let mut buf = Vec::new();
-    if let Ok(mut f) = std::fs::File::open(path) {
-        let len = f.metadata().map_or(0, |m| m.len());
-        let _ = f.seek(SeekFrom::Start(len.saturating_sub((n as u64 * 200).max(4096))));
-        let _ = f.read_to_end(&mut buf);
-    }
-    let text = String::from_utf8_lossy(&buf);
-    let lines: Vec<&str> = text.lines().map(|l| l.rsplit('\r').next().unwrap_or(l)).filter(|l| !l.trim().is_empty()).collect();
-    lines[lines.len().saturating_sub(n)..].iter().map(|l| (*l).to_owned()).collect()
-}
-
 /// A shell a member runs in the background as tern's `job` card: what it
 /// does, whose it is, how long it has run, and the last line it wrote, or
 /// the counts of the CI run it waits on.
-pub(super) fn job_card(a: &Agent, j: &Job, r: String, run: Option<&[ci::Job]>, tests: Option<crate::nextest::Progress>) -> Node<Msg> {
+pub(super) fn job_card(a: &Agent, j: &Job, r: String, run: Option<&[ci::Job]>, tests: Option<crate::nextest::Progress>, tail: &[String]) -> Node<Msg> {
     let head = ui::row()
         .key("head")
         .role("omp.tray.head")
@@ -439,7 +424,7 @@ pub(super) fn job_card(a: &Agent, j: &Job, r: String, run: Option<&[ci::Job]>, t
     let last = match run {
         Some(jobs) => ci::summary(jobs),
         None if let Some(tests) = tests => format!("{}/{}", tests.done, tests.total),
-        None => j.out.as_deref().and_then(|p| tail(p, 1).pop()).unwrap_or_default(),
+        None => tail.last().cloned().unwrap_or_default(),
     };
     ui::col()
         .key(r.clone())
@@ -454,9 +439,8 @@ pub(super) fn job_card(a: &Agent, j: &Job, r: String, run: Option<&[ci::Job]>, t
 }
 
 /// The closer look at a background shell: its head, then the CI run it
-/// waits on, each job and its state, or else the last lines it wrote, read
-/// from its file as the look is drawn; either scrolls.
-pub(super) fn job_peek(a: &Agent, j: &Job, run: Option<&[ci::Job]>) -> Node<Msg> {
+/// waits on, each job and its state, or else the last cached lines it wrote.
+pub(super) fn job_peek(a: &Agent, j: &Job, run: Option<&[ci::Job]>, tail: &[String]) -> Node<Msg> {
     let head = ui::row()
         .key("head")
         .role("omp.tray.peek.head")
@@ -477,8 +461,7 @@ pub(super) fn job_peek(a: &Agent, j: &Job, run: Option<&[ci::Job]>) -> Node<Msg>
     let body = match run {
         Some(jobs) => ci_view(jobs),
         None => {
-            let out = j.out.as_deref().map(|p| tail(p, JOB_LINES)).unwrap_or_default();
-            let out = if out.is_empty() { "no output yet".to_owned() } else { out.join("\n") };
+            let out = if tail.is_empty() { "no output yet".to_owned() } else { tail.join("\n") };
             ui::text(out).key("out").role("omp.tray.out").prop("wrap", "none").prop("truncate", "end").into()
         }
     };

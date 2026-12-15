@@ -445,8 +445,6 @@ pub struct Job {
     /// What it does, as the member described it.
     pub what: String,
     pub since: Instant,
-    /// The file its output goes to, once the call that started it says.
-    pub out: Option<PathBuf>,
 }
 
 /// How many side questions (/btw) a member's next one carries.

@@ -56,7 +56,7 @@ use text::*;
 // the terminal's Help panel lists tern's keys, its tool cards read calls as tern's
 pub(super) use cards::{EDIT_LINES, KEYS, ToolLine, diff_hunks, input, loud, notice_note, notice_parts, output, tool_line};
 // the TUI's tray reads a member's cache and a shell's output as tern's
-pub(super) use cards::{job_ref, tail, with_cache_state};
+pub(super) use cards::{job_ref, with_cache_state};
 pub(super) use text::{closing, done_task, measure, presence, shot_of, thought_head};
 // the TUI's Diff, Plan and Branch panels read their rows as tern's do
 pub(super) use text::{answers, subject, task_named};
@@ -220,9 +220,6 @@ pub(super) fn brand(body: ui::Col<Msg>, logo: Option<&String>) -> ui::Col<Msg> {
 const SPIN: &str = include_str!("spin.svg");
 /// How many of a member's last tool calls its closer look in the tray shows.
 pub(super) const PEEK_CALLS: usize = 8;
-/// How many of a background shell's last lines its closer look shows; it
-/// scrolls.
-const JOB_LINES: usize = 200;
 /// How many of a member's latest tool calls the Work Tape shows.
 const TAPE_SPANS: usize = 200;
 /// How many of collab's last task notices the Tape's task lanes read.
