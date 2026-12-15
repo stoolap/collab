@@ -361,6 +361,7 @@ pub struct Session {
     use_add: Statement,
     uses_all: Statement,
     last_done: Statement,
+    done_with: Statement,
     last_review: Statement,
     plan_get: Statement,
     plan_set: Statement,
@@ -735,6 +736,7 @@ impl Session {
             use_add: db.prepare("INSERT INTO uses (name, n) VALUES ($1, 1) ON CONFLICT (name) DO UPDATE SET n = n + 1")?,
             uses_all: db.prepare("SELECT name, n FROM uses ORDER BY n DESC, name")?,
             last_done: db.prepare("SELECT id FROM tasks WHERE owner = $1 AND status = 'done' ORDER BY id DESC LIMIT 1")?,
+            done_with: db.prepare("SELECT id FROM tasks WHERE owner = $1 AND status = 'done' AND done_at = $2 ORDER BY id DESC LIMIT 1")?,
             // a member's verdict: collab's send-back of a failed check reviews
             // no code, and a review handed over is no verdict
             last_review: db.prepare(

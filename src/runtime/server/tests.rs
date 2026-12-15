@@ -739,6 +739,31 @@ fn merge_repo() -> (tempfile::TempDir, Arc<Hub>, Paths) {
     (tmp, hub, paths)
 }
 
+/// A merge names the task its commit was done at, not the task its owner
+/// finished last: a scratch report then names the merged task.
+#[cfg(unix)]
+#[test]
+fn a_merge_names_the_task_done_at_its_commit() {
+    let (_tmp, hub, paths) = merge_repo();
+    let at = |r: &str| git(&paths.root, &["rev-parse", r]).unwrap();
+    let (ann, base) = (at("collab/ann"), at("HEAD"));
+    hub.write(|s| {
+        let mut title = String::new();
+        for (id, sha) in [(1, &ann), (2, &base)] {
+            s.add_task(id, "x", "ann", None, None)?;
+            s.claim(id, "ann", &mut title)?;
+            s.done_as(id, "ann", None, None, false, Some(sha), &mut title)?;
+        }
+        stoolap::Result::Ok(())
+    })
+    .unwrap();
+    hub.set_ready("ann", &ann);
+    match merge_within(&hub, &paths, "ann", Some(&ann), Duration::from_secs(30), &|| false) {
+        Merged::Done { task, .. } => assert_eq!(task, Some(1)),
+        _ => panic!("ann's branch was not merged"),
+    }
+}
+
 /// A post-merge hook that never ends: HEAD moved, so the merge is done and
 /// says its hook was cut; the same merge again merges nothing. A stop
 /// before git starts runs none, and HEAD stays.

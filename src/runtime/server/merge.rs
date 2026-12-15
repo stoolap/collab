@@ -154,7 +154,7 @@ pub(super) fn merge_within(hub: &Hub, paths: &Paths, who: &str, notice: Option<&
     }
     let range = format!("{before}..{after}");
     let stat = head(git(&["diff", "--shortstat", &range])).unwrap_or_default();
-    let task = hub.write(|s| s.last_done(who)).ok().flatten();
+    let task = hub.write(|s| s.done_with(who, &target)).ok().flatten();
     let about = About { sha: head(git(&["rev-parse", "HEAD"])), ..About::of(who, task, Some("merge.ok")) };
     // how far a push is behind, so no one has to look
     let ahead = head(git(&["rev-parse", "--abbrev-ref", "@{upstream}"]))

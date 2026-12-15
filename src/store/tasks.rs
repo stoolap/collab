@@ -549,6 +549,19 @@ impl Session {
         Ok(rows.current_row().get(0).and_then(Value::as_int64))
     }
 
+    /// The task `owner` finished at commit `sha` (a full id), else the one
+    /// it finished last: a merge names the task its commit is from.
+    pub fn done_with(&self, owner: &str, sha: &str) -> Result<Option<i64>> {
+        let mut rows = self.done_with.query((owner, sha))?;
+        if rows.advance() {
+            return Ok(rows.current_row().get(0).and_then(Value::as_int64));
+        }
+        if let Some(e) = rows.error() {
+            return Err(e);
+        }
+        self.last_done(owner)
+    }
+
     /// Who sent task `id` back, when its last member's review did: that
     /// reviewer read its change, so a fix shows it only what changed since.
     /// With the commit it sent back and the review's message.
