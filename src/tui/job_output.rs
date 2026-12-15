@@ -248,6 +248,57 @@ impl App {
             _ => &[],
         }
     }
+
+    /// Oldest first, with ties ordered by job reference. The dock keeps
+    /// the last two and opens the first hidden job from its overflow row.
+    pub(super) fn progress_jobs(&self) -> Vec<ProgressJob<'_>> {
+        if self.job_readouts.is_empty() && self.watched.is_empty() {
+            return Vec::new();
+        }
+        let mut rows = Vec::new();
+        for a in self.agents.iter().filter(|a| !a.removed) {
+            for job in &a.jobs {
+                let key = super::tsp::job_ref(a, job);
+                let progress = match self.job_ci(&key) {
+                    Some(jobs) if !jobs.is_empty() => {
+                        let (mut done, mut failed) = (0, 0);
+                        for j in jobs {
+                            done += u32::from(matches!(j.state, ci::State::Pass | ci::State::Fail | ci::State::Skipped));
+                            failed += u32::from(j.state == ci::State::Fail);
+                        }
+                        Progress { done, total: jobs.len() as u32, failed }
+                    }
+                    _ => match self.job_tests(&key) {
+                        Some(tests) => tests,
+                        None => continue,
+                    },
+                };
+                rows.push(ProgressJob { key, job, member: &a.name, progress });
+            }
+        }
+        rows.sort_unstable_by(|a, b| (a.job.since, &a.key).cmp(&(b.job.since, &b.key)));
+        rows
+    }
+}
+
+pub(super) const SHOWN_JOBS: usize = 2;
+
+pub(super) struct ProgressJob<'a> {
+    pub(super) key: String,
+    pub(super) job: &'a crate::runtime::agents::Job,
+    pub(super) member: &'a str,
+    pub(super) progress: Progress,
+}
+
+impl ProgressJob<'_> {
+    pub(super) fn label(&self) -> String {
+        let what = &self.job.what;
+        if what.contains(['\n', '\r', '\t']) {
+            format!("{} @{}", what.replace(['\n', '\r', '\t'], " "), self.member)
+        } else {
+            format!("{what} @{}", self.member)
+        }
+    }
 }
 
 /// Find one plain runner call and one unambiguous output file. Never expand

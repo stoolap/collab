@@ -577,7 +577,8 @@ impl App {
         // whole list)
         let mut activity = ui::row().key("activity").role("omp.hud.activity");
         let busy: Vec<&Agent> = self.agents.iter().filter(|a| !a.removed && matches!(a.status, Status::Working | Status::Asking)).collect();
-        if let Some(since) = busy.iter().filter_map(|a| a.since).min() {
+        let working_since = busy.iter().filter_map(|a| a.since).min();
+        if let Some(since) = working_since {
             let working = busy.iter().filter(|a| a.status == Status::Working).count();
             let asking: Vec<String> = busy.iter().filter(|a| a.status == Status::Asking).map(|a| format!("@{}", a.name)).collect();
             let mut label = Vec::new();
@@ -647,6 +648,7 @@ impl App {
         // the members as tern's tray joined to the composer, under its
         // status row
         dock.push(activity.into());
+        dock.extend(self.job_hud(working_since.is_some()));
         // omp's queue: the person's posts a member has not got yet (busy,
         // or held for a restart), and whom each waits on
         let queued = self.queued();

@@ -18,6 +18,56 @@
 use super::*;
 
 impl App {
+    pub(super) fn job_hud(&self, hangs: bool) -> Option<Node<Msg>> {
+        let jobs = self.progress_jobs();
+        if jobs.is_empty() {
+            return None;
+        }
+        let more = jobs.len().saturating_sub(super::super::job_output::SHOWN_JOBS);
+        let mut list = ui::col().key("jobs").role("omp.hud.jobs");
+        let hook = || ui::text("").key("hook").role("omp.hud.job.hook");
+        let hidden = (more > 0).then(|| jobs[0].key.clone());
+        for entry in jobs.into_iter().skip(more) {
+            let crate::nextest::Progress { done, total, failed } = entry.progress;
+            let mut tail = vec![ui::span(format!("{done}/{total}")).style(ui::Token::Dim)];
+            if failed > 0 {
+                tail.push(ui::span(format!(" · {failed} failed")).style(ui::Token::Error));
+            }
+            let label = entry.label();
+            let mut row = ui::row()
+                .key(entry.key.clone())
+                .role("omp.hud.job")
+                .prop("gap", "xs")
+                .prop("align", "center")
+                .prop("min", serde_json::json!({"w": 1}))
+                .prop("status", "running");
+            if hangs {
+                row = row.child(hook());
+            }
+            list = list.child(
+                row.child(ui::text("").key("dot").role("omp.hud.job.dot"))
+                    .child(ui::text(label).key("name").role("omp.hud.job.name").prop("wrap", "none").prop("truncate", "end").prop("shrink", 1))
+                    .child(ui::text(tail).key("tail").role("omp.hud.job.tail").prop("wrap", "none").prop("grow", 1).prop("shrink", 0))
+                    .child(
+                        ui::node("elapsed")
+                            .key("time")
+                            .role("omp.hud.job.time")
+                            .prop("age", entry.job.since.elapsed().as_millis() as u64)
+                            .prop("format", "short"),
+                    )
+                    .on_click(Msg::Peek(entry.key)),
+            );
+        }
+        if let Some(key) = hidden {
+            let mut row = ui::row().key("more").role("omp.hud.job.more").prop("gap", "xs").prop("align", "center");
+            if hangs {
+                row = row.child(hook());
+            }
+            list = list.child(row.child(ui::text(vec![ui::span(format!("+{more} more")).style(ui::Token::Dim)])).on_click(Msg::Peek(key)));
+        }
+        Some(list.into())
+    }
+
     fn member_failure(&self, i: usize, a: &Agent) -> Option<&'static str> {
         if a.status != Status::Asking && self.waits_for_sign_in(&a.name) {
             return Some("Sign-in required");

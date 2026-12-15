@@ -170,7 +170,7 @@ impl App {
         };
         let (top_h, under_h) = (room(1), room(1));
         let queue = self.queue_lines(width);
-        let work = self.work_lines(width);
+        let (work, jobs) = self.work_lines(width);
         // the board's row and the status bar only when they say something
         let board = self.tasks_line();
         let (work_h, board_h, queue_h) = (room(work.len()), room(usize::from(!board.spans.is_empty())), room(queue.len()));
@@ -194,6 +194,15 @@ impl App {
         self.draw_stream(f, stream);
         // a peek asked for, under the status line's
         self.draw_peek(f, stream);
+        let first_job = work.len() - jobs.len();
+        for (n, (line, msg)) in work.iter().skip(first_job).zip(jobs).enumerate() {
+            let row = first_job + n;
+            if row >= working.height as usize {
+                break;
+            }
+            let width = (line.width().min(working.width as usize)) as u16;
+            self.hit(Rect { x: working.x, y: working.y + row as u16, width, height: 1 }, msg);
+        }
         f.render_widget(Paragraph::new(work), working);
         // a poll's seg brings its card back, Esc having put it off
         let mut x = tasks.x;
@@ -991,8 +1000,9 @@ impl App {
     /// Over the board, as tern's dock: a row per check collab runs, its
     /// bar sweeping and its time, where it was silent until it passed or
     /// failed; then, while members work, a spinner, the time since the
-    /// first of them started and what each does.
-    fn work_lines(&self, width: usize) -> Vec<Line<'static>> {
+    /// first of them started and what each does. Live shell jobs with a
+    /// counter come last, with one click target per job or overflow row.
+    fn work_lines(&self, width: usize) -> (Vec<Line<'static>>, Vec<tsp::Msg>) {
         const BAR: usize = 18;
         let dim = Style::default().fg(Color::DarkGray);
         let mut lines: Vec<Line> = self
@@ -1040,7 +1050,42 @@ impl App {
                 Span::raw(cut(&label, width.saturating_sub(head.chars().count() + 2))),
             ]));
         }
-        lines
+        let jobs = self.progress_jobs();
+        let more = jobs.len().saturating_sub(job_output::SHOWN_JOBS);
+        let hidden = (more > 0).then(|| jobs[0].key.clone());
+        let rows = jobs.len() - more + usize::from(hidden.is_some());
+        let mut clicks = Vec::with_capacity(rows);
+        for (n, entry) in jobs.into_iter().skip(more).enumerate() {
+            let hook = if n + 1 == rows { " └─ " } else { " ├─ " };
+            let crate::nextest::Progress { done, total, failed } = entry.progress;
+            let place = format!(" {done}/{total}");
+            let failed = if failed == 0 { String::new() } else { format!(" · {failed} failed") };
+            let time = format!(" {}", elapsed(entry.job.since.elapsed()));
+            let room = width.saturating_sub(hook.width() + place.len() + failed.width() + time.width());
+            let label = entry.label();
+            let label = if label.width() <= room {
+                label
+            } else if room == 0 {
+                String::new()
+            } else {
+                cut(&label, room - 1)
+            };
+            let pad = " ".repeat(room.saturating_sub(label.width()));
+            lines.push(Line::from(vec![
+                Span::styled(hook, dim),
+                Span::raw(label),
+                Span::styled(place, dim),
+                Span::styled(failed, Style::default().fg(Color::Red)),
+                Span::raw(pad),
+                Span::styled(time, dim),
+            ]));
+            clicks.push(tsp::Msg::Peek(entry.key));
+        }
+        if let Some(key) = hidden {
+            lines.push(Line::from(Span::styled(format!(" └─ +{more} more"), dim)));
+            clicks.push(tsp::Msg::Peek(key));
+        }
+        (lines, clicks)
     }
 
     /// Over the composer, as tern's queue: each post of the person's a

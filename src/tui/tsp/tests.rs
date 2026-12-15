@@ -7976,6 +7976,71 @@ fn background_fifo_does_not_block_cards_or_peeks() {
 }
 
 #[test]
+fn background_progress_rows_share_counters_and_open_the_job_in_both_views() {
+    use crate::tui::job_output::Readout;
+
+    let mut app = app();
+    app.entry("robin", None, Kind::Mine, "hi".into(), String::new());
+    let jobs = [("first", "Earlier test"), ("ci", "Watch release CI"), ("test", "Run tests"), ("plain", "Serve")];
+    app.agent_event(0, AgentEvent::Jobs(jobs.into_iter().map(|(id, name)| (id.into(), name.into())).collect()));
+    let now = Instant::now();
+    for (n, j) in app.agents[0].jobs.iter_mut().enumerate() {
+        j.since = now - Duration::from_secs(30 - n as u64);
+    }
+    let ci = "\nJOBS\n✓ Build in 21s (ID 1)\nX Lint in 9s (ID 2)\n- Upload (ID 3)\n* Test (ID 4)\n* Package (ID 5)\n\n";
+    app.job_readouts.insert("alice/ci".into(), crate::tui::ci::read_watch_tail(ci).map(Readout::Ci));
+    for key in ["alice/first", "alice/test"] {
+        app.job_readouts.insert(key.into(), Some(Readout::Tests(crate::nextest::Progress { done: 7, total: 10, failed: 0 }, vec![])));
+    }
+    app.job_readouts.insert("alice/plain".into(), Some(Readout::Tail(vec!["ready".into()])));
+
+    let rows = |app: &App| {
+        let view = app.view();
+        let dock = view.regions()[1].unwrap().child_nodes();
+        let at = dock.iter().position(|n| n.props().get("role") == Some(&serde_json::json!("omp.hud.jobs"))).unwrap();
+        assert_eq!(dock[at - 1].props().get("role"), Some(&serde_json::json!("omp.hud.activity")));
+        dock[at].to_json()["c"].as_array().unwrap().clone()
+    };
+    let idle = rows(&app);
+    assert_eq!(idle.len(), 3);
+    for (row, name, count) in [(&idle[0], "Watch release CI @alice", "3/5"), (&idle[1], "Run tests @alice", "7/10"), (&idle[2], "+1 more", "")] {
+        let s = row.to_string();
+        assert!(s.contains(name) && s.contains(count) && !s.contains("omp.hud.job.hook"), "{s}");
+    }
+    let failure = &idle[0]["c"][2]["p"]["spans"][1];
+    assert_eq!(failure, &serde_json::json!({"t":" · 1 failed", "s":"error"}));
+    app.agents[0].status = Status::Working;
+    app.agents[0].since = Some(now);
+    assert!(rows(&app).iter().all(|r| r.to_string().contains("omp.hud.job.hook")));
+
+    let action = r#"{"ev":"action","sf":"s1","id":"dock.jobs.more","act":"click"}"#;
+    let fake = Fake(Default::default(), vec![format!("\x1b_tsp;e;{action}\x1b\\").into_bytes()]);
+    let mut session = Session::with_terminal(fake, Options::new().app("collab").record(None)).unwrap().unwrap();
+    let sf = session.open(SurfaceOptions::inline()).unwrap();
+    session.render(sf, app.view()).unwrap();
+    let Some(Input::Msg(Msg::Peek(key), _)) = session.next(Some(Duration::from_millis(20))).unwrap() else { panic!("no overflow action") };
+    assert_eq!(key, "alice/first");
+
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 24)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let text = super::super::buffer_text(term.backend().buffer(), false);
+    for want in ["├─ Watch release CI @alice 3/5 · 1 failed", "├─ Run tests @alice 7/10", "└─ +1 more"] {
+        assert!(text.contains(want), "{want} missing from {text}");
+    }
+    let y = text.lines().position(|line| line.contains("├─ Watch release CI @alice")).unwrap() as u16;
+    assert!(app.layout.hits.borrow().iter().any(|(area, m)| area.y == y && matches!(m, Msg::Peek(key) if key == "alice/ci")));
+
+    let since = app.agents[0].jobs.iter().find(|j| j.id == "ci").unwrap().since;
+    let readout = app.job_readouts["alice/ci"].clone();
+    assert!(!app.handle_drawn(Ev::JobOutput("alice/ci".into(), since, readout)));
+    app.agent_event(0, AgentEvent::Jobs(vec![("first".into(), "Earlier test".into()), ("test".into(), "Run tests".into())]));
+    let new = rows(&app);
+    assert_eq!(new.len(), 2);
+    assert!(new[0].to_string().contains("Earlier test"));
+    assert_eq!(idle[1]["p"]["key"], new[1]["p"]["key"]);
+}
+
+#[test]
 fn a_background_subagent_is_a_job_card_in_the_tray() {
     use crate::runtime::agents::AgentEvent;
     let mut app = app();
