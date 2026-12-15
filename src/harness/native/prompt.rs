@@ -193,14 +193,13 @@ pub const SUMMARIZE: &str = "Write a summary of this conversation for the model 
 /// SUMMARY_PREFIX, in STE.
 pub const SUMMARY: &str = "This is a summary of the earlier conversation. Another model wrote it. The earlier messages were removed.";
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
     /// An AGENTS.md or a CLAUDE.md that is a FIFO with no writer is no
     /// file: the start reads past it at once, and the main checkout's
     /// AGENTS.md holds.
-    #[cfg(unix)]
     #[test]
     fn native_start_safety_a_fifo_instruction_file_does_not_block_the_start() {
         let (dir, root, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
@@ -227,7 +226,6 @@ mod tests {
 
     /// Only a file opens: a folder, a socket, a device and a link to a
     /// FIFO are refused at once as no file; a file's bytes are read whole.
-    #[cfg(unix)]
     #[test]
     fn native_start_safety_only_a_file_opens() {
         use std::io::Read;

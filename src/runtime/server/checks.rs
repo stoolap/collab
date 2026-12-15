@@ -226,7 +226,7 @@ const CHECK_TAIL: usize = 15;
 /// approved change with none of its own lines changed), a pass approves
 /// `commit` and wakes the owner instead.
 /// A check a later done made stale says nothing.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_check(
     hub: Arc<Hub>,
