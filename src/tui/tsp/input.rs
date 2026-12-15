@@ -161,7 +161,17 @@ impl App {
                 Some(serial) => ("goto", Some(serial)),
                 None => ("retry", a.id.strip_prefix("main.").or_else(|| a.id.strip_prefix("layer.inbox.")).and_then(|id| id.strip_suffix(".retry"))),
             },
-            Event::Toggle(t) => ("unfold", t.id.strip_prefix("main.")),
+            Event::Toggle(t) => {
+                let Some(id) = t.id.strip_prefix("main.") else { return };
+                let serial = match id.split_once('.') {
+                    None => id,
+                    Some((serial, "out")) => serial,
+                    Some((serial, child)) if child.strip_prefix("out.").is_some_and(|s| s.parse::<u64>().is_ok()) => serial,
+                    _ => return,
+                };
+                // A read group's Output and its calls share one diagnostic, keyed by the group.
+                ("unfold", Some(serial))
+            }
             _ => return,
         };
         let Some(serial) = serial.and_then(|s| s.parse().ok()) else { return };
@@ -912,7 +922,7 @@ impl App {
         closed.and(s.close().map_err(io::Error::other))
     }
 
-    fn terminal_event(&mut self, event: Event, surface: &str, visible: &mut bool) {
+    pub(super) fn terminal_event(&mut self, event: Event, surface: &str, visible: &mut bool) {
         match event {
             Event::Visible(v) if v.sf.as_deref().is_none_or(|sf| sf == surface) => *visible = v.visible,
             Event::Resize(r) if r.sf.as_deref().is_none_or(|sf| sf == surface) => {

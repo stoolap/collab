@@ -110,6 +110,7 @@ impl App {
         let mut main: Vec<Node<Msg>> = Vec::new();
         let mut notices: Vec<usize> = Vec::new();
         let mut run = None;
+        let mut reads = None::<super::reads::ReadGroups<'_>>;
         let name_mixed = self.agents.len() > 1 && self.filter == Filter::All;
         shown.reverse();
         for (pos, &i) in shown.iter().enumerate() {
@@ -158,7 +159,20 @@ impl App {
                     run = None;
                 }
             }
+            if matches!(e.kind, Kind::Tool(_)) {
+                let dir = e.agent.map_or(std::path::Path::new(""), |a| self.agents[a].dir.as_path());
+                if let Some(read) = super::reads::FileRead::of(e, dir) {
+                    reads.get_or_insert_with(Default::default).push(&e.who, &mut main, i, read, named);
+                    continue;
+                }
+            }
+            if let Some(groups) = reads.as_mut() {
+                groups.boundary(e);
+            }
             main.push(self.transcript_node(i, continued, Some(i) == latest, named));
+        }
+        if let Some(groups) = reads {
+            groups.finish(self, &mut main);
         }
         let mut dock: Vec<Node<Msg>> = Vec::new();
         if let Some((i, head, sub, tone)) = self.toast() {

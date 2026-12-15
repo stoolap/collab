@@ -653,6 +653,141 @@ fn board_pill_fixture() {
     app.run_tsp(session, rx, &mut None, &mut false, None).unwrap();
 }
 
+fn file_call(app: &mut App, member: usize, id: &str, name: &str, input: Value) {
+    app.agent_event(member, AgentEvent::ToolUse { id: id.into(), name: name.into(), input });
+}
+
+#[test]
+fn tern_groups_file_reads_by_member_and_merges_ranges() {
+    use serde_json::json;
+
+    let mut app = App::offline(&["ann", "bob"]);
+    file_call(&mut app, 0, "r1", "Read", json!({"file_path":"src/parser.rs","offset":1,"limit":12}));
+    let view = app.view();
+    let first = view.regions()[0].unwrap().child_nodes().iter().find(|n| n.kind() == "tool").unwrap();
+    assert!(first.props()["title"].as_str().unwrap().ends_with("Read"));
+    assert_eq!(first.props()["target"], "src/parser.rs:1-12");
+    let key = first.props()["key"].clone();
+
+    file_call(&mut app, 1, "bob", "Read", json!({"file_path":"bob.rs"}));
+    file_call(&mut app, 0, "r2", "Read", json!({"file_path":"src/parser.rs","offset":40,"limit":11}));
+    file_call(&mut app, 0, "r3", "read_file", json!({"Path":"src/token.rs","StartLine":3,"EndLine":8}));
+    app.agent_event(0, AgentEvent::ToolResult { id: "r2".into(), is_error: true, text: "Permission denied".into() });
+
+    let view = app.view();
+    let tools: Vec<_> = view.regions()[0].unwrap().child_nodes().iter().filter(|n| n.kind() == "tool").collect();
+    assert_eq!(tools.len(), 2);
+    assert_eq!(tools[0].props()["key"], key);
+    assert_eq!(tools[0].props()["status"], "error");
+    let group = tools[0].to_json().to_string();
+    for expected in ["Read (2)", "src/parser.rs:1-12,40-50", "src/token.rs:3-8", "Permission denied"] {
+        assert!(group.contains(expected), "missing {expected}: {group}");
+    }
+    assert!(!group.contains("bob.rs"));
+    assert_eq!(tools[1].props()["target"], "bob.rs");
+
+    let output = |app: &App| {
+        let view = app.view();
+        let card = view.regions()[0].unwrap().child_nodes().iter().find(|n| n.props()["key"] == key).unwrap();
+        card.child_nodes().iter().find(|n| n.props()["key"] == "out").unwrap().child_nodes().len()
+    };
+    assert_eq!(output(&app), 0);
+    app.on_msg(Msg::Entry(key.as_u64().unwrap(), EntryAction::Unfold(true)));
+    assert_eq!(output(&app), 3);
+}
+
+#[test]
+fn tern_read_groups_stop_at_a_members_work_boundaries() {
+    use serde_json::json;
+
+    let mut app = App::offline(&["ann"]);
+    let read = |app: &mut App, id: &str, path: &str| file_call(app, 0, id, "Read", json!({"file_path":path}));
+    read(&mut app, "1", "a.rs");
+    file_call(&mut app, 0, "bash", "Bash", json!({"command":"git status"}));
+    read(&mut app, "2", "b.rs");
+    app.agent_event(0, AgentEvent::Thinking("Next file".into()));
+    read(&mut app, "3", "c.rs");
+    app.agent_event(0, AgentEvent::Text("One more file.".into()));
+    read(&mut app, "4", "d.rs");
+    app.entry("robin", None, Kind::Mine, "A new turn.".into(), String::new());
+    read(&mut app, "5", "e.rs");
+    let view = app.view();
+    let targets: Vec<_> = view.regions()[0].unwrap().child_nodes().iter().filter(|n| n.kind() == "tool").map(|n| &n.props()["target"]).collect();
+    assert_eq!(targets, ["a.rs", "git status", "b.rs", "c.rs", "d.rs", "e.rs"]);
+}
+
+#[test]
+fn tern_read_group_count_and_key_follow_the_drawn_window() {
+    use serde_json::json;
+
+    let mut app = App::offline(&["ann"]);
+    for i in 0..=SHOWN {
+        app.entry("ann", Some(0), Kind::Tool(ToolState::Ok), format!("Read file{i}.rs"), json!({"file_path":format!("file{i}.rs")}).to_string());
+    }
+    let view = app.view();
+    let tools: Vec<_> = view.regions()[0].unwrap().child_nodes().iter().filter(|n| n.kind() == "tool").collect();
+    assert_eq!(tools.len(), 1);
+    let first = app.entries.len() - SHOWN;
+    let serial = app.entries[first].serial;
+    assert_eq!(tools[0].props()["title"], format!("Read ({SHOWN})"));
+    assert_eq!(tools[0].props()["key"], serial);
+    let rows = tools[0].child_nodes().iter().find(|n| n.props()["key"] == "files").unwrap().child_nodes();
+    assert_eq!(rows.len(), SHOWN);
+    assert!(!tools[0].to_json().to_string().contains("file0.rs"));
+    app.drop_oldest(first + 1);
+
+    let view = app.view();
+    let card = view.regions()[0].unwrap().child_nodes().iter().find(|n| n.kind() == "tool").unwrap();
+    assert_eq!(card.props()["key"], app.entries[0].serial);
+}
+
+#[test]
+fn a_retired_read_group_toggle_is_discarded_once_after_redraw() {
+    use serde_json::json;
+    use tern_sdk::reconcile::Doc;
+
+    for nested in [false, true] {
+        let mut app = App::offline(&["ann"]);
+        file_call(&mut app, 0, "1", "Read", json!({"file_path":"a.rs"}));
+        file_call(&mut app, 0, "2", "Read", json!({"file_path":"b.rs"}));
+        let first = app.entries.len() - 2;
+        let serial = app.entries[first].serial;
+        let survivor = app.entries[first + 1].serial;
+        let group = format!("main.{serial}");
+        let out = format!("{group}.out");
+        let child = format!("{out}.{survivor}");
+        let id = if nested { &child } else { &out };
+        let toggle = |id| format!("\x1b_tsp;e;{}\x1b\\", json!({"ev":"toggle","sf":"s1","id":id,"collapsed":false})).into_bytes();
+        let fake = Fake(Default::default(), vec![toggle(&out), toggle(&format!("{child}.unknown")), toggle(id), toggle(id)]);
+        let mut session = Session::with_terminal(fake, Options::new().app("collab").record(None)).unwrap().unwrap();
+        let sf = session.open(SurfaceOptions::inline()).unwrap();
+        session.render(sf, app.view()).unwrap();
+        let Some(Input::Msg(msg, _)) = session.next(Some(Duration::from_millis(20))).unwrap() else { panic!("no route for {out}") };
+        app.on_msg(msg);
+        assert_eq!(app.opened, [first]);
+
+        let view = app.view();
+        let doc = Doc::from_view(view.clone()).unwrap();
+        let region = doc.regions()[0].as_ref().unwrap();
+        let card = region.children().iter().find(|n| n.id() == group).unwrap();
+        let output = card.children().iter().find(|n| n.id() == out).unwrap();
+        assert!(output.children().iter().any(|n| n.id() == child));
+        session.render(sf, view).unwrap();
+        app.drop_oldest(first + 1);
+        session.render(sf, app.view()).unwrap();
+        assert_eq!(app.entries[0].serial, survivor);
+
+        let mut visible = true;
+        for expected in [false, true, true] {
+            let Some(Input::Event(event)) = session.next(Some(Duration::from_millis(20))).unwrap() else { panic!("stale route for {id}") };
+            app.terminal_event(event, session.surface_id(sf), &mut visible);
+            assert!(app.opened.is_empty(), "{id} opened the surviving call");
+            assert_eq!(app.surface.discarded_entry_actions.len(), usize::from(expected), "{id}");
+            assert_eq!(app.surface.discarded_entry_actions.contains(&("unfold", serial)), expected, "{id}");
+        }
+    }
+}
+
 /// Tern's work runs for the shot of 1596: ann's run of seven steps, then
 /// a run of ann's and bob's steps mixed.
 #[test]
