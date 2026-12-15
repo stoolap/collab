@@ -267,14 +267,18 @@ def overlaps(a, b):
 
 def install(new, top, old, found):
     """Move the shots in new into top. Other files in top stay."""
-    real = os.path.realpath(top)
-    for rel in found:
+    # Check every path record writes or deletes before it changes any.
+    for rel in set(found) | set(old):
         path = os.path.join(top, rel)
-        if rel not in old and os.path.lexists(path):
+        parts = rel.split(os.sep)
+        for i in range(1, len(parts)):
+            d = os.path.join(top, *parts[:i])
+            if os.path.islink(d) or (os.path.lexists(d) and not os.path.isdir(d)):
+                raise Fail(f"{d} is a link or a file, not a directory of the baseline: "
+                           "record changes nothing. Move it, then record again")
+        if os.path.islink(path) or (rel not in old and os.path.lexists(path)):
             raise Fail(f"{path} is not a shot of the old baseline: record leaves it alone "
                        "and changes nothing. Move it, then record again")
-        if not os.path.realpath(path).startswith(real + os.sep):
-            raise Fail(f"{path} leads outside {top}: record changes nothing")
     os.makedirs(top, exist_ok=True)
     # Without a manifest, a stop part way leaves no baseline, never a mixed one.
     if os.path.exists(os.path.join(top, "manifest.json")):

@@ -92,6 +92,26 @@ png "$tmp/shots/desktop/s/c.png"
 expect 2 'is not a shot of the old baseline' record --replace
 [ "$(digest)" = "$before" ] || { echo "record changed files after a refusal" >&2; exit 1; }
 rm "$tmp/base/desktop/s/c.png"
+# … or when an old shot's directory is now a link elsewhere
+shoot
+png "$tmp/shots/desktop/old/c.png"
+ok record --replace
+mv "$tmp/base/desktop/old" "$tmp/outside"
+ln -s "$tmp/outside" "$tmp/base/desktop/old"
+shoot
+before=$(digest)
+expect 2 'is a link or a file' record --replace
+[ "$(digest)" = "$before" ] && [ -f "$tmp/outside/c.png" ] || { echo "record deleted through a link" >&2; exit 1; }
+rm "$tmp/base/desktop/old"
+mv "$tmp/outside" "$tmp/base/desktop/old"
+ok record --replace
+# … or when a new shot's directory is a file
+echo mine > "$tmp/base/desktop/n"
+png "$tmp/shots/desktop/n/d.png"
+before=$(digest)
+expect 2 'is a link or a file' record --replace
+[ "$(digest)" = "$before" ] || { echo "record changed files after a refusal" >&2; exit 1; }
+rm "$tmp/base/desktop/n"
 shoot
 echo change >> "$repo/a.txt"
 expect 2 'uncommitted changes' record --replace
