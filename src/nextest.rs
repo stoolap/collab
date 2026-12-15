@@ -35,12 +35,17 @@ pub struct Nextest {
     partial: Vec<u8>,
     /// Over-long: the rest of this line is skipped.
     skipping: bool,
-    /// After a summary: what it lists again is no new place.
+    /// Ignore places after a summary or missing bytes, until a new run starts.
     ended: bool,
     now: Option<Progress>,
 }
 
 impl Nextest {
+    /// Wait for a new run. Its previous failure count cannot be recovered.
+    pub(crate) fn after_gap() -> Self {
+        Self { ended: true, ..Self::default() }
+    }
+
     /// Reads `bytes` of output; true when the progress changed.
     pub fn feed(&mut self, bytes: &[u8]) -> bool {
         let before = self.now;

@@ -89,7 +89,6 @@ struct Scan {
     shown: Option<Readout>,
     cursor: u64,
     nextest: Nextest,
-    lost_prefix: bool,
     ambiguous: bool,
 }
 
@@ -106,15 +105,12 @@ impl Scan {
             Some(Runner::Nextest) => {
                 let (start, end, bytes) = read_log(path, self.since, Some(self.cursor))?;
                 if start != self.cursor {
-                    self.nextest = Nextest::default();
-                    self.lost_prefix = start != 0;
+                    self.nextest = if start == 0 { Nextest::default() } else { Nextest::after_gap() };
                 }
                 self.cursor = end;
                 self.nextest.feed(&bytes);
                 let (_, _, bytes) = read_log(path, self.since, None)?;
-                if !self.lost_prefix
-                    && let Some(progress) = self.nextest.progress()
-                {
+                if let Some(progress) = self.nextest.progress() {
                     return Some(Readout::Tests(progress, tail_lines(&bytes)));
                 }
                 plain_tail(&bytes)
@@ -143,10 +139,7 @@ pub(super) fn start(events: mpsc::Sender<Ev>) -> Option<mpsc::Sender<Request>> {
                 let request = if scans.is_empty() { rx.recv().map_err(|_| mpsc::RecvTimeoutError::Disconnected) } else { rx.recv_timeout(poll) };
                 let mut apply = |request| match request {
                     Request::Watch(key, begun, since, source) => {
-                        scans.insert(
-                            key,
-                            Scan { source, begun, since, shown: None, cursor: 0, nextest: Nextest::default(), lost_prefix: false, ambiguous: false },
-                        );
+                        scans.insert(key, Scan { source, begun, since, shown: None, cursor: 0, nextest: Nextest::default(), ambiguous: false });
                     }
                     Request::End(key) => {
                         scans.remove(&key);
@@ -354,6 +347,28 @@ mod tests {
         assert_eq!(read_tail(&log, modified + Duration::from_millis(1)), None);
         assert_eq!(read_tail(dir.path(), modified), None);
         assert_eq!(read_tail(&dir.path().join("missing"), modified), None);
+    }
+
+    #[test]
+    fn a_new_nextest_run_recovers_progress_after_skipped_output() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.log");
+        let mut out = std::fs::File::create(&path).unwrap();
+        out.write_all(&vec![b'x'; TAIL as usize]).unwrap();
+        out.write_all(b"\nFAIL [ 0.1s] (2/3) c second\n").unwrap();
+        let mut scan = Scan {
+            source: Source { runner: Some(Runner::Nextest), path },
+            begun: Instant::now(),
+            since: SystemTime::UNIX_EPOCH,
+            shown: None,
+            cursor: 0,
+            nextest: Nextest::default(),
+            ambiguous: false,
+        };
+        assert!(matches!(scan.read(), Some(Readout::Tail(_))));
+        out.write_all(b"Summary [ 0.1s] 3 tests run\nStarting 4 tests across 1 binary\nPASS [ 0.1s] (1/4) c first\n").unwrap();
+        assert!(matches!(scan.read(), Some(Readout::Tests(Progress { done: 1, total: 4, failed: 0 }, _))));
     }
 
     #[test]
