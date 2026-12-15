@@ -217,6 +217,17 @@ fn free_bytes_reads_the_filesystem_of_the_nearest_directory_there() {
 }
 
 #[test]
+fn a_full_quota_leaves_nothing_free_and_an_unread_one_leaves_the_disks_free_bytes() {
+    // the disk shows 6 GB free, the quota is used up
+    assert_eq!(free_of(Some(6 << 30), Some(0)), Some(0));
+    assert_eq!(free_of(Some(1 << 30), Some(6 << 30)), Some(1 << 30));
+    // no quota read: the disk's free bytes
+    assert_eq!(free_of(Some(6 << 30), None), Some(6 << 30));
+    assert_eq!(free_of(None, Some(2 << 30)), Some(2 << 30));
+    assert_eq!(free_of(None, None), None);
+}
+
+#[test]
 fn bytes_read_as_people_write_them() {
     assert_eq!([bytes(0), bytes(999), bytes(1500), bytes(3_200_000_000), bytes(42_000_000)], ["0 B", "999 B", "1.5 KB", "3.2 GB", "42 MB"]);
 }

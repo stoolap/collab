@@ -214,18 +214,16 @@ pub fn idle_for(dir: &Path, time: std::time::Duration) -> bool {
     built_at(dir).is_some_and(|at| at.elapsed().is_ok_and(|d| d >= time))
 }
 
-/// Removes the build at `dir`, with a line in the log that says how big
-/// it was. Nothing goes once `stop` says so; a size not counted in 10 s
-/// is logged as 0.
-pub fn drop_build(dir: &Path, stop: &dyn Fn() -> bool) {
+/// The bytes of the build at `dir`, for the log line of its removal:
+/// counted for up to 10 s and until `stop` says so, 0 after.
+pub fn build_size(dir: &Path, stop: &dyn Fn() -> bool) -> u64 {
     let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    let size = crate::platform::scratch::size(dir, false, until, stop);
-    if !stop() {
-        remove_build(dir, size.unwrap_or(0));
-    }
+    crate::platform::scratch::size(dir, false, until, stop).unwrap_or(0)
 }
 
-fn remove_build(dir: &Path, size: u64) {
+/// Removes the build at `dir`, with a line in the log that says how big
+/// it was (`size`).
+pub fn remove_build(dir: &Path, size: u64) {
     match std::fs::remove_dir_all(dir) {
         Ok(()) => crate::log!("collab: removed {} ({} MB)", dir.display(), size >> 20),
         Err(e) => crate::log!("collab: could not remove {}: {e}", dir.display()),

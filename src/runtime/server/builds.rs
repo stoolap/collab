@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::platform::scratch::{build_root, free_bytes, member_builds};
-use crate::runtime::agents::{built_at, drop_build, idle_for};
+use crate::runtime::agents::{build_size, built_at, idle_for, remove_build};
 use crate::runtime::hub::Hub;
 use crate::store::Held;
 
@@ -28,12 +28,17 @@ fn idle(hub: &Hub, held: &[Held], who: &str) -> bool {
     !hub.working(who) && !held.iter().any(|h| h.owner == who || h.reviewer.as_deref() == Some(who))
 }
 
-/// Removes member `who`'s build `dir` if `who` is idle now, read just
-/// before: a member may have started work since the build was listed.
+/// Removes member `who`'s build `dir` if `who` is idle now: its size is
+/// counted first, so its tasks, its turn and `stop` are read just before
+/// the removal. A member may have started work since the build was listed.
 fn drop_if_idle(hub: &Hub, who: &str, dir: &Path, stop: &dyn Fn() -> bool) {
+    if stop() {
+        return;
+    }
+    let size = build_size(dir, stop);
     let mut held = Vec::new();
     if !stop() && hub.write(|s| s.held(&mut held)).is_ok() && idle(hub, &held, who) {
-        drop_build(dir, stop);
+        remove_build(dir, size);
     }
 }
 

@@ -206,7 +206,13 @@ pub fn member_builds(root: &Path) -> Vec<(String, PathBuf)> {
 /// or what is left of the user's quota there when that is less. None
 /// where neither can be read.
 pub fn free_bytes(path: &Path) -> Option<u64> {
-    match (disk_free(path), quota_left(path)) {
+    free_of(disk_free(path), quota_left(path))
+}
+
+/// What is free from the disk's free bytes and what is left of the
+/// quota: the lesser, or the one that was read.
+fn free_of(disk: Option<u64>, quota: Option<u64>) -> Option<u64> {
+    match (disk, quota) {
         (Some(disk), Some(quota)) => Some(disk.min(quota)),
         (disk, quota) => disk.or(quota),
     }
