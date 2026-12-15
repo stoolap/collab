@@ -522,7 +522,7 @@ impl App {
                 badge(format!("reviews {n}"), Color::Cyan);
             }
             let (ahead, behind) = self.branches.get(&a.name).copied().unwrap_or_default();
-            let edited = dirty.and_then(|d| d.get(&a.name)).copied().unwrap_or(0);
+            let edited = dirty.and_then(|d| d.get(&a.name)).copied();
             let waits = ready.iter().any(|(n, _)| *n == a.name);
             if ahead > 0 {
                 badge(format!("↑{ahead}"), Color::Green);
@@ -530,13 +530,13 @@ impl App {
             if behind > 0 {
                 badge(format!("↓{behind}"), Color::Yellow);
             }
-            if edited > 0 {
+            if let Some(edited) = edited.filter(|&n| n > 0) {
                 badge(format!("{edited} edited"), Color::Yellow);
             }
             if waits {
                 badge("ready".into(), Color::Green);
             }
-            if ahead == 0 && behind == 0 && edited == 0 && !waits && spans.len() == 2 {
+            if edited == Some(0) && ahead == 0 && behind == 0 && !waits && spans.len() == 2 {
                 spans.push(Span::styled("  up to date", dim));
             }
             rows.push((Some(format!("m:{}", a.name)), Line::from(spans)));
@@ -585,7 +585,8 @@ impl App {
         let head = self.log.as_ref().map_or(self.head.as_str(), |l| l.2.as_str());
         let ready = self.branch_pick.strip_prefix("m:").is_some_and(|n| self.hub.ready().iter().any(|(r, _)| r == n));
         let keys = if ready { " ↑↓ pick · m merge · PgUp PgDn the change · Esc closes " } else { " ↑↓ pick · PgUp PgDn the change · Esc closes " };
-        let block = Block::default().borders(Borders::ALL).title(format!(" {head} ")).title_bottom(Line::styled(hint(keys, area.width), dim));
+        let title = if self.branch_reading() { format!(" {head} · Reading changes… ") } else { format!(" {head} ") };
+        let block = Block::default().borders(Borders::ALL).title(title).title_bottom(Line::styled(hint(keys, area.width), dim));
         f.render_widget(Clear, area);
         let inner = block.inner(area);
         f.render_widget(block, area);

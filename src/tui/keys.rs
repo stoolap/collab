@@ -391,7 +391,7 @@ impl App {
                         self.merge(&format!("@{name}"), None);
                     }
                 }
-                KeyCode::Esc | KeyCode::Char('q') => self.panel = None,
+                KeyCode::Esc | KeyCode::Char('q') => self.open_branch(),
                 _ => {}
             }
             return;

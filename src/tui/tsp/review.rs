@@ -16,8 +16,13 @@
 //! review's buttons.
 
 use super::*;
-use crate::tui::Pr;
+use crate::tui::{BranchLog, Pr};
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 /// The Branch panel's pull requests and commits, the git read, and the
 /// plans that wait for the person.
@@ -34,12 +39,22 @@ pub(in crate::tui) struct State {
     /// The Branch picker lists every commit, not the first few.
     pub(in crate::tui) branch_all: bool,
     pub(super) preview: super::branch_preview::State,
+    branch_stop: Option<Arc<AtomicBool>>,
+    branch_next: bool,
     /// The 15 s git read runs on its thread: the next waits for it.
     pub(in crate::tui) reading_git: bool,
     /// Whether a newer build is ready to run. Refreshed by the git read.
     pub(in crate::tui) stale: Option<&'static str>,
     /// Plans from plan mode, and whether each waits for the person.
     pub(in crate::tui) formal_plans: HashMap<i64, bool>,
+}
+
+impl Drop for State {
+    fn drop(&mut self) {
+        if let Some(stop) = &self.branch_stop {
+            stop.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 /// The tasks in review, each with what its commit (the one done, else the
@@ -73,6 +88,9 @@ impl App {
     /// waits on it; Ev::Git brings what it read.
     pub(in crate::tui) fn refresh_git(&mut self) {
         self.head = head(&self.paths.root);
+        if self.log.is_some() && self.review.branch_stop.is_none() {
+            self.refresh_branch();
+        }
         let (root, hub) = (self.paths.root.clone(), self.hub.clone());
         let names: Vec<String> = self.agents.iter().filter(|a| !a.removed).map(|a| a.name.clone()).collect();
         let read = move || Ev::Git(stale(&root), super::super::branches(&root, &names), in_review(&hub, &root));
@@ -424,31 +442,37 @@ impl App {
         }
     }
 
-    /// The branch seg's click: the Branch panel, read from git once as it
-    /// opens; or none when it already shows.
-    pub(in crate::tui) fn open_branch(&mut self) {
-        if self.panel.is_some_and(|(p, _)| p == Panel::Branch) {
-            self.panel = None;
-            self.stop_branch_preview(false);
-            return;
+    pub(super) fn read_branch(
+        root: &Path,
+        head: &str,
+        members: &[(String, PathBuf)],
+        merges: &[(String, crate::store::About)],
+        stop: &AtomicBool,
+    ) -> Option<BranchLog> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let stopped = || stop.load(Ordering::Relaxed) || Instant::now() >= deadline;
+        if stopped() {
+            return None;
         }
-        let out = crate::runtime::server::git(&self.paths.root, &["log", "-20", "--format=%H%x1f%h%x1f%an%x1f%ct%x1f%s"]).unwrap_or_default();
+        // Unlike a short-output Git read, status can exceed a pipe's buffer.
+        let git = |dir: &Path, args: &[&str]| super::branch_preview::git(dir, args, false, &stopped).ok();
+        let out = git(root, &["log", "-20", "--format=%H%x1f%h%x1f%an%x1f%ct%x1f%s"]).unwrap_or_default();
         let mut full = Vec::new();
         let mut commits: Vec<super::super::Commit> = out
             .lines()
             .filter_map(|l| {
                 let mut f = l.splitn(5, '\x1f').map(str::to_owned);
-                full.push(f.next()?);
-                Some([f.next()?, f.next()?, f.next()?, f.next()?])
+                let hash = f.next()?;
+                let shown = [f.next()?, f.next()?, f.next()?, f.next()?];
+                full.push(hash);
+                Some(shown)
             })
             .collect();
         // whose each is: every git author is the person, but collab's merge
         // notices say whose branch brought which commits
-        let mut merges = Vec::new();
-        let _ = self.hub.write(|s| s.merges(40, &mut merges));
         let mut left = commits.len();
-        for (m, about) in &merges {
-            if left == 0 {
+        for (m, about) in merges {
+            if left == 0 || stopped() {
                 break;
             }
             // whose, from what it is about; from its text before collab kept that
@@ -459,7 +483,7 @@ impl App {
             else {
                 continue;
             };
-            let brought = crate::runtime::server::git(&self.paths.root, &["rev-list", range]).unwrap_or_default();
+            let brought = git(root, &["rev-list", range]).unwrap_or_default();
             let mut listed = false;
             for h in brought.lines() {
                 if let Some(i) = full.iter().position(|f| f == h) {
@@ -477,15 +501,88 @@ impl App {
             }
         }
         // what each member changed and did not commit yet
-        let dirty = self
-            .agents
-            .iter()
-            .filter(|a| !a.removed)
-            .filter_map(|a| Some((a.name.clone(), crate::runtime::server::git(&a.dir, &["status", "--porcelain"])?.lines().count())))
-            .collect();
+        let mut dirty = HashMap::new();
+        for (name, dir) in members {
+            if stopped() {
+                return None;
+            }
+            if let Some(out) = git(dir, &["status", "--porcelain"]) {
+                dirty.insert(name.clone(), out.lines().count());
+            }
+        }
         // the main checkout's own state in the head
-        let status = crate::runtime::server::git(&self.paths.root, &["status", "--porcelain=v2", "--branch"]).unwrap_or_default();
-        self.log = Some((commits, dirty, checkout_state(&self.head, &status)));
+        let status = git(root, &["status", "--porcelain=v2", "--branch"])?;
+        (!stopped()).then(|| (commits, dirty, checkout_state(head, &status)))
+    }
+
+    /// A newer request replaces the queued one. Wait for the old Git
+    /// processes to stop before starting the next read.
+    pub(in crate::tui) fn refresh_branch(&mut self) {
+        if !matches!(self.panel, Some((Panel::Branch, _))) {
+            return;
+        }
+        self.stop_branch_read();
+        self.review.branch_next = true;
+        self.start_branch_read();
+    }
+
+    fn start_branch_read(&mut self) {
+        if self.review.branch_stop.is_some() || !std::mem::take(&mut self.review.branch_next) {
+            return;
+        }
+        let mut merges = Vec::new();
+        let _ = self.hub.write(|s| s.merges(40, &mut merges));
+        let members: Vec<_> = self.agents.iter().filter(|a| !a.removed).map(|a| (a.name.clone(), a.dir.clone())).collect();
+        let (root, head) = (self.paths.root.clone(), self.head.clone());
+        let stop = Arc::new(AtomicBool::new(false));
+        self.review.branch_stop = Some(stop.clone());
+        let read = move || Self::read_branch(&root, &head, &members, &merges, &stop);
+        let Some(tx) = self.tx.clone() else {
+            // A static screen fixture does not have an event loop.
+            return self.branch_read_ready(read());
+        };
+        if thread::Builder::new()
+            .name("branch status".into())
+            .spawn(move || {
+                let _ = tx.send(Ev::BranchRead(read()));
+            })
+            .is_err()
+        {
+            self.branch_read_ready(None);
+        }
+    }
+
+    pub(in crate::tui) fn branch_read_ready(&mut self, log: Option<BranchLog>) {
+        let active = self.review.branch_stop.take();
+        if matches!(self.panel, Some((Panel::Branch, _))) {
+            if active.is_some_and(|stop| !stop.load(Ordering::Relaxed)) {
+                self.log = log;
+            }
+            self.start_branch_read();
+        } else {
+            self.stop_branch_read();
+        }
+    }
+
+    pub(in crate::tui) fn stop_branch_read(&mut self) {
+        self.review.branch_next = false;
+        if let Some(stop) = &self.review.branch_stop {
+            stop.store(true, Ordering::Relaxed);
+        }
+    }
+
+    pub(in crate::tui) fn branch_reading(&self) -> bool {
+        self.review.branch_next || self.review.branch_stop.as_ref().is_some_and(|stop| !stop.load(Ordering::Relaxed))
+    }
+
+    /// The branch seg's click: open the panel and start the read, or close it.
+    pub(in crate::tui) fn open_branch(&mut self) {
+        if self.panel.is_some_and(|(p, _)| p == Panel::Branch) {
+            self.panel = None;
+            self.stop_branch_preview(false);
+            self.stop_branch_read();
+            return;
+        }
         // whose each pull request is: on GitHub every one is the person's
         let mut said = Vec::new();
         let _ = self.hub.write(|s| s.prs(20, &mut said));
@@ -535,6 +632,8 @@ impl App {
             });
         }
         self.panel = Some((Panel::Branch, 0));
+        self.log = None;
+        self.refresh_branch();
         // the first member's change in the preview, as the picker opens on it
         self.review.branch_all = false;
         self.diff = None;
@@ -614,13 +713,14 @@ impl App {
             if behind > 0 {
                 item.badges.push(badge(format!("↓{behind}"), Tone::Warning));
             }
-            if let Some(&n) = dirty.and_then(|d| d.get(&a.name)).filter(|&&n| n > 0) {
+            let edited = dirty.and_then(|d| d.get(&a.name)).copied();
+            if let Some(n) = edited.filter(|&n| n > 0) {
                 item.badges.push(badge(format!("{n} edited"), Tone::Warning));
             }
             if ready.iter().any(|(n, _)| *n == a.name) {
                 item.badges.push(badge("ready".into(), Tone::Success));
             }
-            if item.badges.is_empty() {
+            if item.badges.is_empty() && edited == Some(0) {
                 // a state, not whose: by its name, not in the who column
                 item.badges.push(badge("up to date".into(), Tone::Muted));
             }
@@ -686,7 +786,7 @@ impl App {
             .size(ui::PickerSize::Screen)
             .preview(ui::PickerPreview::Side)
             .title(name.to_owned())
-            .subtitle(state.to_owned())
+            .subtitle(if self.branch_reading() { "Reading changes…".into() } else { state.to_owned() })
             .icon("git-branch")
             .noun("rows")
             .items(items)

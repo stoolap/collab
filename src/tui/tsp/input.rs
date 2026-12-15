@@ -305,6 +305,7 @@ impl App {
             }
             Msg::ClosePanel => {
                 self.cancel_model_choice(None);
+                self.stop_branch_read();
                 self.panel = None;
             }
             Msg::StopAll => self.stop_named(&["all".to_owned()]),
@@ -600,6 +601,7 @@ impl App {
             if !matches!(self.panel, Some((Panel::Branch, _))) {
                 self.log = None;
                 self.stop_branch_preview(false);
+                self.stop_branch_read();
             }
             // the pane's width in columns, kept up by tern's resize events
             let caps = s.caps();

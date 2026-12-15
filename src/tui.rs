@@ -158,6 +158,7 @@ enum Ev {
     /// What gh read of a pull request: its url, and its title and state
     /// unless gh failed.
     Pr(String, Option<(String, String)>),
+    BranchRead(Option<BranchLog>),
     BranchPreview(String, Result<Vec<DiffFile>, String>),
     /// The repository's pull requests and issues gh listed, for `#`.
     Refs(Vec<refs::GhRef>),
@@ -592,6 +593,7 @@ fn kept_usages(paths: &Paths, names: &[String]) -> HashMap<String, Usage> {
 /// A commit as the Branch panel lists it: hash, author ("@x" when a merge
 /// says whose branch brought it), age, subject.
 type Commit = [String; 4];
+type BranchLog = (Vec<Commit>, HashMap<String, usize>, String);
 /// A pull request a member opened, as the Branch panel lists it: number,
 /// member, address, when.
 type Pr = [String; 4];
@@ -712,7 +714,7 @@ struct App {
     /// author, when as unix seconds, subject), each member's count of files
     /// not committed and its head: the main checkout's branch and state.
     /// Read from git once, when it opens.
-    log: Option<(Vec<Commit>, HashMap<String, usize>, String)>,
+    log: Option<BranchLog>,
     /// The Branch picker's picked row ("m:ann", "c:abc1234", "p:12"), whose
     /// change or summary its preview shows.
     branch_pick: String,

@@ -164,6 +164,9 @@ impl App {
             self.entries[ix].about = p.about.clone();
             self.receipt(ix, &p);
             self.answered(ix);
+            if p.kind == "merge" {
+                self.refresh_branch();
+            }
             if (p.kind == "task" || p.kind == "claim")
                 && let Some((id, title)) = tsp::task_named(&p.body)
             {

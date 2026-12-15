@@ -155,7 +155,7 @@ impl Request {
     }
 }
 
-fn git(dir: &Path, args: &[&str], diff: bool, stopped: &dyn Fn() -> bool) -> io::Result<String> {
+pub(super) fn git(dir: &Path, args: &[&str], diff: bool, stopped: &dyn Fn() -> bool) -> io::Result<String> {
     let interrupted = || io::Error::new(io::ErrorKind::Interrupted, "Git did not finish.");
     if stopped() {
         return Err(interrupted());

@@ -6503,8 +6503,6 @@ fn the_branch_seg_opens_the_commits_and_the_members_branches() {
         r#""text":"↓1""#,
         r#""text":"1 edited""#,
         r#""text":"ready""#,
-        // one with nothing to say: a muted badge, not in the who column
-        r#""text":"up to date""#,
         // ready: Merge is the picker's action
         r#""label":"Merge @alice""#,
         // a commit: its subject without the group's mark, whose and which task
@@ -6557,6 +6555,119 @@ fn the_branch_seg_opens_the_commits_and_the_members_branches() {
     app.open_branch();
     app.open_branch();
     assert!(app.panel.is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_slow_branch_status_does_not_block_keys_or_stop() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(dir.path()).args(args).output().unwrap().status.success(), "{args:?}");
+    git(&["init", "-q", "-b", "main"]);
+    std::fs::write(dir.path().join("tracked"), "base\n").unwrap();
+    git(&["add", "tracked"]);
+    git(&["-c", "user.name=test", "-c", "user.email=t@t", "commit", "-qm", "base"]);
+    let hook = dir.path().join(".git/slow-status");
+    std::fs::write(&hook, "#!/bin/sh\ncd .git\ntouch started\nsleep 2\ntouch finished\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    git(&["config", "core.fsmonitor", hook.to_str().unwrap()]);
+    git(&["config", "core.fsmonitorHookVersion", "2"]);
+    let started = dir.path().join(".git/started");
+    let finished = dir.path().join(".git/finished");
+    let stop = std::sync::atomic::AtomicBool::new(true);
+    assert!(App::read_branch(dir.path(), "main", &[], &[], &stop).is_none());
+    assert!(!started.exists(), "a stopped read ran Git");
+
+    let mut app = App::offline(&[]);
+    app.tern = true;
+    app.paths.root = dir.path().into();
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.tx = Some(tx);
+
+    let start = Instant::now();
+    app.on_msg(Msg::Branch);
+    assert!(app.log.is_none(), "Branch read Git on the input thread in {:?}", start.elapsed());
+    let picker = app.branch_picker().to_json().to_string();
+    assert!(picker.contains(r#""subtitle":"Reading changes…""#), "{picker}");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !started.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(started.exists(), "git status did not reach the hook");
+    app.on_msg(Msg::Edit(0, 0, "draft".into(), 5, 0));
+    assert_eq!(app.input.text(), "draft");
+    // Close, reopen, then stop while the replacement is still queued.
+    app.on_msg(Msg::ClosePanel);
+    app.on_msg(Msg::Branch);
+    assert!(app.branch_reading());
+    app.submit("/stop @all");
+    let ended = rx.recv_timeout(Duration::from_secs(1)).unwrap();
+    assert!(matches!(ended, Ev::BranchRead(None)));
+    app.handle(ended);
+    assert!(app.log.is_none() && !finished.exists());
+    assert!(!app.branch_reading() && rx.recv_timeout(Duration::from_millis(60)).is_err());
+}
+
+#[test]
+fn branch_badge_requires_a_clean_member_status() {
+    let dir = tempfile::tempdir().unwrap();
+    let status = std::process::Command::new("git").arg("-C").arg(dir.path()).args(["init", "-q", "-b", "main"]).status().unwrap();
+    assert!(status.success());
+    let mut app = App::offline(&["alice", "bob"]);
+    app.paths.root = dir.path().into();
+    app.agents[0].dir = dir.path().into();
+    app.agents[1].dir = dir.path().join("missing");
+    app.open_branch();
+    let dirty = &app.log.as_ref().unwrap().1;
+    assert_eq!(dirty.get("alice"), Some(&0));
+    assert_eq!(dirty.get("bob"), None);
+
+    let rows = app.branch_rows();
+    let picker = app.branch_picker().to_json();
+    let items = picker["c"][0]["p"]["items"].as_array().unwrap();
+    for (id, clean) in [("m:alice", true), ("m:bob", false)] {
+        let item = items.iter().find(|item| item["id"] == id).unwrap();
+        let (_, row) = rows.iter().find(|(key, _)| key.as_deref() == Some(id)).unwrap();
+        assert_eq!(row.to_string().contains("up to date"), clean, "terminal: {id}");
+        assert_eq!(item.to_string().contains(r#""text":"up to date""#), clean, "Tern: {item}");
+    }
+}
+
+#[test]
+fn branch_refresh_drops_a_result_from_the_previous_panel() {
+    let dir = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(dir.path()).args(args).output().unwrap().status.success(), "{args:?}");
+    let commit = |m: &str| git(&["-c", "user.name=test", "-c", "user.email=t@t", "commit", "--allow-empty", "-qm", m]);
+    git(&["init", "-q", "-b", "main"]);
+    commit("base");
+    let mut app = App::offline(&[]);
+    app.tern = true;
+    app.paths.root = dir.path().into();
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.tx = Some(tx);
+    app.on_msg(Msg::Branch);
+    let old = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(matches!(&old, Ev::BranchRead(Some(log)) if log.0[0][3] == "base"));
+
+    app.on_msg(Msg::ClosePanel);
+    commit("new commit");
+    app.on_msg(Msg::Branch);
+    app.posted(crate::runtime::hub::Posted {
+        id: 1,
+        author: "collab".into(),
+        kind: "merge".into(),
+        body: "new merge".into(),
+        mentions: Vec::new(),
+        about: Default::default(),
+    });
+    // The worker finished, but the input loop hasn't handled its result.
+    // Keep at most one result in flight and one replacement queued.
+    assert!(rx.recv_timeout(Duration::from_millis(60)).is_err());
+    app.handle(old);
+    assert!(app.log.is_none());
+    app.handle(rx.recv_timeout(Duration::from_secs(5)).unwrap());
+    assert_eq!(app.log.as_ref().unwrap().0[0][3], "new commit");
+    assert!(!app.branch_reading() && rx.try_recv().is_err());
 }
 
 #[test]

@@ -192,6 +192,7 @@ impl App {
         self.sign_in = None;
         self.other_endpoints = None;
         self.stop_branch_preview(false);
+        self.stop_branch_read();
         self.hub.stop();
         self.logout_stop.store(true, Ordering::Relaxed);
         self.picker.stop_external_models();
@@ -483,6 +484,7 @@ impl App {
         while !self.quit {
             if !matches!(self.panel, Some((Panel::Branch, _))) {
                 self.stop_branch_preview(false);
+                self.stop_branch_read();
             }
             self.poll_sign_in();
             self.poll_endpoints();

@@ -619,6 +619,9 @@ impl App {
 
     pub(super) fn stop_named(&mut self, named: &[String]) {
         self.hub.stop_question_calls(named);
+        if named.iter().any(|n| n == "all") {
+            self.stop_branch_read();
+        }
         if named.iter().any(|n| n == "all" || Some(n.as_str()) == self.branch_pick.strip_prefix("m:")) {
             self.stop_branch_preview(true);
         }
