@@ -125,6 +125,7 @@ grep -qF 'the same Tern version' "$tmp/out"
 # a patch below the threshold (100 px) passes
 shoot "x=150:y=60:w=10:h=10"
 check 0 'all 2 shots match'
+grep -qF 'the largest patch of the shots that pass is 100 px (desktop/s/a.png)' "$tmp/out"
 # a patch over it (900 px) is caught, with its place and a diff image
 shoot "x=150:y=60:w=30:h=30"
 check 1 'DIFF  desktop/s/a.png: 1 patch(es) over'

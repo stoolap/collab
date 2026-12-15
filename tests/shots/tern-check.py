@@ -377,6 +377,8 @@ def check(args):
         print("the same Tern version: this check measures only how stable the shots are")
     report = None
     failed, errors = [], []
+    # the largest patch of the shots that pass: the margin below the threshold
+    margin = (0, None)
     masks = m.get("noise", {})
     with tempfile.TemporaryDirectory(prefix="tern-check-") as work:
         rounds, retried = shoot(m["commit"], work, 1)
@@ -409,6 +411,8 @@ def check(args):
                 big = [p for p in found if p[0] > THRESHOLD]
                 where = "; ".join(f"{n} px at x {b[0]}-{b[2]}, y {b[1]}-{b[3]}" for n, b in big[:3])
                 failed.append(f"{rel}: {len(big)} patch(es) over {THRESHOLD} px: {where}\n  diff: {img}")
+            elif found and found[0][0] > margin[0]:
+                margin = (found[0][0], rel)
         for rel in sorted(made - set(m["shots"])):
             errors.append(f"{rel}: not in the baseline")
     total = len(m["shots"])
@@ -421,6 +425,8 @@ def check(args):
     if masks:
         print(f"note: {len(masks)} shots have cells that changed between record's rounds; "
               "they are left out (tests/shots/TERN-CHECK.md)")
+    if margin[1]:
+        print(f"note: the largest patch of the shots that pass is {margin[0]} px ({margin[1]})")
     if errors:
         print(f"{len(errors)} error(s): the check has no result")
         return 2
