@@ -82,22 +82,28 @@ have noise cells, 1024 to 12736 px each (`record` lists them).
 | Deny 1 px down | 138 | no |
 | One letter of Allow gone | 14 | no |
 
-**What is left after the masks**, measured against the 0.9.56 baseline
-(commit ddf32d7e) with 5 more independent rounds of the same commit and
-Tern, 5 samples of each of the 62 shots:
+**What is left after the masks**, measured with 6 real `check` runs
+against one 0.9.56 baseline (commit 548af198), the same Tern:
 
-- 61 shots: largest patch 179 px (`desktop/members/bar`); most stay at
-  134–179 px, the clock, which was in another minute than the record.
-  Without the masks the largest is 13505 px
-  (`desktop/inbox/reply-keyboard-open-dark`).
-- `phone/inbox/list-dark` is not stable: 676 px in 4 of 5 rounds. The
-  rows' text is dimmer than in the baseline, as if shot during a fade.
-  All 3 record rounds had the brighter text, so no mask covers it, and a
-  check on the same Tern fails there. It is the one shot over 400.
+| Run | Exit | Shots over 400 | Largest patch of the shots that pass |
+| --- | --- | --- | --- |
+| 1–3 | 1 | 7, all `desktop/inbox/*-dark` | not printed yet |
+| 4 | 1 | 1 | 60 px (`desktop/branch/branch-closed-dark`) |
+| 5 | 0 | 0 | 41 px (`desktop/collabask/collabask`) |
+| 6 | 1 | 1 | 52 px (`desktop/inbox/back`) |
 
-So 400 lies between the noise left (179) and the smallest change caught
-(431). The margin above is small: a 2 px move is caught, a 1 px move is
-not.
+- `desktop/inbox/reply-keyboard-open-dark` failed in 5 of 6 runs, 12625
+  to 14461 px: the pane shows the list of threads where the baseline
+  shows the thread.
+- In runs 1–3, 6 more dark inbox shots failed, 512 to 2500 px: the
+  "@ann wrote to you" notification, and a card that reads "no progress
+  for 20s" where the baseline, shot at 19.2 s, reads "thinking".
+- `phone/inbox/list-dark`, unstable in an earlier measurement (676 px,
+  dimmer row text), passed in all 6.
+
+So the shots that fail are the inbox scene's timing, not the threshold:
+the noise left in the other shots is at most 60 px, and the smallest
+change caught is 431 px. A 2 px move is caught, a 1 px move is not.
 
 ## When it fails
 
@@ -118,7 +124,8 @@ not.
   Desktop `inbox` is not stable: it failed in 5 of 16 runs (its hover on
   `.tn-nd-card` or `.sf-overlay .sf-item` found nothing), once twice in a
   row, which stops the command. In the 5 measured rounds it failed once
-  in 3 of them, and passed on its second try each time.
+  in 3 of them, and passed on its second try each time; in 6 real checks
+  it failed once, and passed on its second try.
 
 Exit status: 0 all match, 1 a shot differs, 2 an error.
 
@@ -132,10 +139,10 @@ Exit status: 0 all match, 1 a shot differs, 2 an error.
   change between runs.
 - **A change inside a noise cell is not seen.** Notifications and scroll
   cover large parts of the My messages shots.
-- **Cost.** `record` took 1055 s (debug build, then 3 rounds); its
-  temporary directory peaked at 2.7 GB and is removed at the end. The 5
-  measured rounds took 1851 s with a 43 s build, so one round is about
-  360 s: a `check` is about 400 s, with the same 2.7 GB peak.
+- **Cost.** `record` took 1056 s (debug build, then 3 rounds); its
+  temporary directory peaked at 2.7 GB and is removed at the end. A
+  `check` took 383 to 385 s, a 40 s build included, and 429 s when a
+  scene was shot again. Its temporary directory peaked at 2.6 GB.
 - With the same Tern version, the check measures only how stable the shots
   are; it says so.
 - **One run at a time.** The shots show the scene's repository,
