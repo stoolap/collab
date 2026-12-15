@@ -697,7 +697,8 @@ fn a_build_of_the_main_copy_goes_to_the_member_s_main_target_once_build_dir_is_s
         "cd ../../main && CARGO_TARGET_DIR=X cargo build --target-dir /tmp/t",
         "cd ../../main && CARGO_TARGET_DIR=X cargo test --target-dir=/tmp/t",
     ] {
-        let c = c.replace('X', want.to_str().unwrap());
+        // quoted, as a shell takes a Windows path's backslashes as escapes
+        let c = c.replace('X', &format!("'{}'", want.display()));
         assert_eq!(said(&c), Some(refusal.clone()), "{c}");
     }
     assert_eq!(said("cargo build --manifest-path ../../main/Cargo.toml"), Some(refusal.replace("Command 2", "Command 1")));
@@ -710,7 +711,8 @@ fn a_build_of_the_main_copy_goes_to_the_member_s_main_target_once_build_dir_is_s
         // the member's own tree builds in its own target
         "cargo build",
     ] {
-        let c = c.replace('X', want.to_str().unwrap());
+        // quoted, as a shell takes a Windows path's backslashes as escapes
+        let c = c.replace('X', &format!("'{}'", want.display()));
         assert_eq!(said(&c), None, "{c}");
     }
     assert!(main_build_text(&want).starts_with("Build it with CARGO_TARGET_DIR="));

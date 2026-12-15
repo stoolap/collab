@@ -31,8 +31,8 @@ jobs:
           tool: nextest
       - run: cargo fmt --check
       # One process per test, as in the project check: collab keeps its
-      # MCP processes and call grants per process.
-      - run: cargo nextest run
+      # MCP processes and call grants per process. All failures in one run.
+      - run: cargo nextest run --no-fail-fast
       # The examples build only with their feature: lint them here
       - run: cargo clippy --all-targets --features examples -q -- -D warnings
 
@@ -48,5 +48,5 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest
-      - run: cargo nextest run
+      - run: cargo nextest run --no-fail-fast
       - run: cargo clippy --all-targets --features examples -q -- -D warnings
