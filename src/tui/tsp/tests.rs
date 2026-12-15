@@ -3571,6 +3571,15 @@ fn tern_inbox_width_is_session_local_and_keeps_the_thread_and_drafts() {
     app.on_msg(Msg::InboxWidth);
     assert_eq!(app.input.text(), "Thread draft");
     assert_eq!(inbox(&app)["p"]["size"], "md");
+    // in the narrow panel each member post takes the line, not a bubble's ~78%
+    let narrow = inbox(&app);
+    let posts = &keyed(&narrow, "thread")["c"];
+    assert_eq!((&posts[0]["p"]["variant"], &posts[1]["p"]["variant"]), (&"auto".into(), &"auto".into()));
+    // a phone's pane cannot expand: narrow too
+    app.surface.inbox_wide = true;
+    app.surface.inbox_can_expand = inbox::can_expand(390.0);
+    assert_eq!(keyed(&inbox(&app), "thread")["c"][0]["p"]["variant"], "auto");
+    app.surface.inbox_wide = false;
     app.tern_key(KeyEvent::from(KeyCode::Esc));
     assert!(app.reading.is_none() && app.panel.is_some());
     assert_eq!(app.input.text(), "Group draft");

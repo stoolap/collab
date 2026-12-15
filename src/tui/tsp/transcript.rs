@@ -23,7 +23,12 @@ pub(super) fn with_copy(m: ui::Message<Msg>) -> ui::Message<Msg> {
 }
 
 /// Give a table the available line width, without widening ordinary replies.
-pub(super) fn member_variant<'a>(e: &super::super::Entry, body: impl FnOnce() -> &'a str) -> ui::MessageVariant {
+/// Tern's bubble keeps ~78% of the row: where the row is `narrow` (the md
+/// My messages panel, a phone) every member post takes the whole line.
+pub(super) fn member_variant<'a>(e: &super::super::Entry, narrow: bool, body: impl FnOnce() -> &'a str) -> ui::MessageVariant {
+    if narrow {
+        return ui::MessageVariant::Auto;
+    }
     let table = e.wide_table.get_or_init(|| super::super::md::has_pipe_table(body()));
     if *table { ui::MessageVariant::Auto } else { ui::MessageVariant::Bubble }
 }
@@ -243,7 +248,7 @@ impl App {
                 // the post's kind goes by the time, quiet: "21:25 · finding"
                 let tagged = e.text.strip_prefix('[').and_then(|t| t.split_once("] "));
                 let body = tagged.map_or(e.text.as_str(), |(_, body)| body);
-                let mut m = reply(member_variant(e, || text::unheaded(body)));
+                let mut m = reply(member_variant(e, false, || text::unheaded(body)));
                 let mut text = ui::md(body.to_owned()).key("t");
                 if to_me {
                     text = text.role(FOR_ME);
@@ -283,7 +288,7 @@ impl App {
             Kind::Text => {
                 let body = ui::md(e.text.clone()).key("t");
                 let body = if self.surface.pace && self.live.contains(&Some(i)) { body.stream(true) } else { body };
-                reply(member_variant(e, || &e.text)).child(body).into()
+                reply(member_variant(e, false, || &e.text)).child(body).into()
             }
             Kind::Tool(state) => {
                 let status = tool_status(state);

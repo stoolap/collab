@@ -301,6 +301,7 @@ impl App {
         // scrolling thread and the controls in the head. Not modal, as the
         // Tasks sheet: a modal one pauses every animation in the stream
         // beside it (Tern's .sf-covered), so new posts stay hidden.
+        let wide = self.surface.inbox_wide && self.surface.inbox_can_expand;
         let inbox = |head: String, body: Node<Msg>, nav: ui::Row<Msg>, close: ui::Button<Msg>| {
             let panel = ui::overlay()
                 .key("inbox")
@@ -310,7 +311,6 @@ impl App {
                 .prop("actions", serde_json::json!({"outside": "close"}))
                 .on_action("close", Msg::ClosePanel)
                 .child(body);
-            let wide = self.surface.inbox_wide && self.surface.inbox_can_expand;
             let panel = if wide { panel.prop("size", inbox::WIDE_FRACTION) } else { panel.size(ui::OverlaySize::Md) };
             let toggle = ui::button(if wide { "Restore" } else { "Expand" })
                 .key("width")
@@ -380,7 +380,7 @@ impl App {
                         _ => super::transcript::with_copy(m)
                             .prop("author", format!("@{}", e.who))
                             .prop("side", "start")
-                            .variant(super::transcript::member_variant(e, || &body))
+                            .variant(super::transcript::member_variant(e, !wide, || &body))
                             .avatar(ui::avatar(e.who.clone()).seed(e.who.clone()).size(ui::AvatarSize::Sm)),
                     };
                     let m = m.child(ui::md(body).key("t"));
