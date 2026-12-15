@@ -37,11 +37,31 @@ fi
 
 # Keep one source path and target so Cargo can reuse its debug dependencies.
 umask 077
-cache=$(realpath -- "${TMPDIR:-/tmp}")/collab-bench-$UID
-mkdir -m 700 -- "$cache" 2>/dev/null || [[ -d $cache ]] || die "cannot create $cache"
-[[ ! -L $cache && -O $cache && $(stat -c %a "$cache") == 700 ]] || die "not a private directory: $cache"
-exec 9>"$cache/lock"
+private_cache() {
+    mkdir -m 700 -- "$1" 2>/dev/null || [[ -d $1 ]] || return 1
+    [[ ! -L $1 && -O $1 && $(stat -c %a -- "$1") == 700 ]]
+}
+
+cache=
+member_target='^(/(.*/)?collab-'$UID'/[^/]+-[0-9a-f]{8})/[a-z0-9_-]{1,32}/target/?$'
+if [[ ${CARGO_TARGET_DIR:-} =~ $member_target ]]; then
+    root=${BASH_REMATCH[1]}
+    # A dot keeps the cache name distinct from all member names.
+    if [[ -d $root && ! -L $root && -O $root ]] && private_cache "$root/.bench"; then
+        cache=$root/.bench
+        export CARGO_BUILD_BUILD_DIR="$cache/target"
+    else
+        printf 'bench-compare: cannot use %s/.bench; use the unmanaged cache\n' "$root" >&2
+    fi
+fi
+if [[ -z $cache ]]; then
+    cache=$(realpath -- "${TMPDIR:-/tmp}")/collab-bench-$UID
+    private_cache "$cache" || die "not a private directory: $cache"
+fi
+[[ ! -L $cache/lock && ! -L $cache/target ]] || die "cache lock or target is a link: $cache"
+exec 9<>"$cache/lock"
 flock -n 9 || die "another comparison is using $cache"
+touch -- "$cache/lock"
 export CARGO_TARGET_DIR="$cache/target"
 
 probe() {

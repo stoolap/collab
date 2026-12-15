@@ -54,6 +54,7 @@ GIT_AUTHOR_DATE=2020-01-02T12:00:00Z GIT_COMMITTER_DATE=2020-01-02T12:00:00Z git
 head=$(git rev-parse HEAD)
 cpu=$(awk '/^Cpus_allowed_list:/ { split($2, cpus, /[-,]/); print cpus[1] }' /proc/self/status)
 run() { bash "$runner" --cpu "$cpu" --loops 10 "$@"; }
+unset CARGO_TARGET_DIR CARGO_BUILD_BUILD_DIR
 run probe > "$tmp/table"
 grep -Fx "Before: $base" "$tmp/table"
 grep -Fx "After:  $head" "$tmp/table"
@@ -97,3 +98,32 @@ FAIL=perf expect_fail 'no usable user CPU instruction count' probe
 FAIL=duplicate expect_fail 'expected one COLLAB_BENCH line' probe
 printf 'not a patch\n' > "$tmp/bad.patch"
 expect_fail 'measurement patch does not apply' --patch "$tmp/bad.patch" probe
+
+# Managed builds use a distinct cache and do not write to the member's
+# output or an inherited Cargo intermediate directory.
+root="$tmp/build root/collab-$UID/collab-012345ab"
+member="$root/ann/target"
+mkdir -p "$member"
+touch "$member/keep"
+CARGO_TARGET_DIR="$member" CARGO_BUILD_BUILD_DIR="$tmp/elsewhere" run probe > "$tmp/managed"
+cmp "$tmp/table" "$tmp/managed"
+test -d "$root/.bench/target/debug"
+test "$(ls -A "$member")" = keep
+test ! -e "$tmp/elsewhere"
+
+(
+    flock -n 9
+    CARGO_TARGET_DIR="$member" expect_fail 'another comparison is using' probe
+) 9<>"$root/.bench/lock"
+
+# A link or a target path that only resembles a managed one must not redirect the build.
+mv "$root/.bench" "$tmp/original"
+ln -s "$tmp/original" "$root/.bench"
+CARGO_TARGET_DIR="$member" run probe > "$tmp/fallback" 2> "$tmp/fallback-log"
+grep -F 'use the unmanaged cache' "$tmp/fallback-log"
+cmp "$tmp/table" "$tmp/fallback"
+other="$tmp/collab-$UID/collab-not-a-group/ann/target"
+mkdir -p "$other"
+CARGO_TARGET_DIR="$other" run probe > "$tmp/fallback"
+cmp "$tmp/table" "$tmp/fallback"
+test ! -e "$tmp/collab-$UID/collab-not-a-group/.bench"
