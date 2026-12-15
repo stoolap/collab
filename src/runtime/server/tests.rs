@@ -2586,6 +2586,31 @@ mod check_queue {
         (w, approved, rebased, index, marker)
     }
 
+    /// A stop cut a move before the branch moved, and the next start moves
+    /// it but cannot put the index in place: the lock, the moved index and
+    /// the marker stay, so no commit runs on the old index; a later start
+    /// finishes it.
+    #[test]
+    fn a_start_that_moves_the_branch_but_not_the_index_keeps_it_locked() {
+        let f = Fixture::new();
+        let tmp = tempfile::tempdir().unwrap();
+        let (w, _, rebased, index, marker) = cut_move(&f, tmp.path(), |approved, _| approved.to_owned());
+        let (lock, temp) = (format!("{index}.lock"), format!("{index}.collab"));
+        // the index a directory: no rename lands on it
+        std::fs::remove_file(&index).unwrap();
+        std::fs::create_dir_all(Path::new(&index).join("in-the-way")).unwrap();
+        finish_rebases(&f.hub, &f.paths.root, &f.paths.data);
+        assert_eq!(git(&f.paths.root, &["rev-parse", "collab/bob"]), Some(rebased.clone()));
+        assert_eq!(std::fs::read_to_string(&lock).unwrap(), format!("collab moves this branch to {rebased}\n"));
+        assert!(Path::new(&temp).exists() && marker.exists() && f.posts.try_recv().is_err());
+        assert!(git(&w, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "--no-gpg-sign", "-qam", "bob's later"]).is_none());
+        std::fs::remove_dir_all(&index).unwrap();
+        finish_rebases(&f.hub, &f.paths.root, &f.paths.data);
+        assert_eq!(git(&w, &["status", "--porcelain"]).as_deref(), Some("M parser"));
+        assert_eq!(std::fs::read_to_string(w.join("lexer")).unwrap(), "main's");
+        assert!(!Path::new(&lock).exists() && !Path::new(&temp).exists() && !marker.exists());
+    }
+
     /// A stop cut a move after the branch moved, before the index did, and
     /// the next start cannot finish it: the lock, the moved index and the
     /// marker stay, so no commit runs on the old index; a later start

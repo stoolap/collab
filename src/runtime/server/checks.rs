@@ -533,11 +533,10 @@ pub fn finish_rebases(hub: &Hub, root: &Path, data: &Path) {
             // when the branch went elsewhere
             Some((lock, temp, index)) if ours && temp.exists() => {
                 let from = at.as_deref().filter(|&a| a == approved || a == rebased);
-                let moved = from.is_some()
-                    && git_on(w, temp, &["read-tree", "-m", "-u", approved, rebased]).is_some()
-                    && (from == Some(rebased) || git(root, &["update-ref", &format!("refs/heads/{branch}"), rebased, approved]).is_some())
-                    && std::fs::rename(temp, index).is_ok();
-                if !moved && from == Some(rebased) {
+                let files = from.is_some() && git_on(w, temp, &["read-tree", "-m", "-u", approved, rebased]).is_some();
+                let at_rebase = from == Some(rebased) || (files && git(root, &["update-ref", &format!("refs/heads/{branch}"), rebased, approved]).is_some());
+                let moved = files && at_rebase && std::fs::rename(temp, index).is_ok();
+                if !moved && at_rebase {
                     // the branch is at its rebase and the index did not
                     // follow: the lock, the moved index and the marker stay
                     // for the next start, and no commit runs on the old index
