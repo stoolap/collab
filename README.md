@@ -71,10 +71,11 @@ On Windows, install into `%LOCALAPPDATA%\Programs\collab` from PowerShell:
 irm https://raw.githubusercontent.com/stoolap/collab/main/install.ps1 | iex
 ```
 
-Each script checks the sha256 of the download and installs nothing on a
-mismatch. When the install directory is not on `PATH`, `install.sh` prints the
-line that adds it for the current shell and the file that keeps it. To
-build from source, use
+Each script compares the download's SHA-256 with the digest from GitHub
+and installs nothing on a mismatch. Updates also check SHA-256. Neither
+path verifies an independent release signature. When the install
+directory is not on `PATH`, `install.sh` prints the line that adds it for
+the current shell and the file that keeps it. To build from source, use
 `cargo install --git https://github.com/stoolap/collab`.
 
 An installed collab updates itself every hour and offers a restart.
@@ -217,15 +218,18 @@ it in Spend.
 `/login openai` and choose **Sign in with ChatGPT** or
 **Use an API key**. From a shell, use `collab login openai`
 (`--no-browser` on a host without a browser). collab uses the first
-credential that it finds: a valid ChatGPT sign-in, then `OPENAI_API_KEY`,
-then the saved key. If you sign out of ChatGPT while a key is set or
-saved, the next request goes to the paid API.
+eligible credential: a valid ChatGPT sign-in, then `OPENAI_API_KEY`,
+then the saved key. If your ChatGPT sign-in ends, collab does not switch
+to the paid API on its own. Sign in again, or sign out of ChatGPT
+explicitly to let the next request use an API key if one is set or saved.
 
 `/logout openai` only shows the two options. `/logout openai --chatgpt`
-signs out of ChatGPT after you confirm it. `/logout openai --api-key`
-removes the saved key. Neither removes `OPENAI_API_KEY` from the
-environment. The sign-in and the key are in `~/.collab/codex-login.json`
-and `~/.collab/openai-api-key.json`. Do not share these files.
+signs out of ChatGPT after you confirm it, even if the sign-in already
+ended. If you stop sign-out before the server confirms it, collab keeps
+the local sign-in record. `/logout openai --api-key` removes the saved
+key. Neither command unsets `OPENAI_API_KEY`. The sign-in and the key
+are in `~/.collab/codex-login.json` and `~/.collab/openai-api-key.json`.
+Do not share these files.
 
 When collab runs on another computer than your browser, the browser
 cannot open the return page at the end of sign-in. This is expected.
@@ -527,10 +531,11 @@ so Collab checks those too. It finds them with `git ls-files`, so it does
 not check a skill in a directory Git ignores, in a Git submodule, or
 reached through a link; `collab doctor` warns when the repository has
 submodules. A skill added while members run is checked at their next
-start. The screen counts the hooks,
-MCP servers and settings for each platform. Details (D) lists each source with its full
-commands. Review the commands and the scripts they call before you trust
-them. The list does not show those scripts.
+start. If the scan times out or fails, collab does not offer trust.
+The screen counts the hooks, MCP servers and settings for each platform.
+Details (D) lists each source with its full commands. Review the commands
+and the scripts they call before you trust them. The list does not show
+those scripts.
 
 - **Start without project settings.** Claude Code skips project and local
   settings, including project MCP servers, `CLAUDE.md`, skills, commands,
@@ -619,6 +624,16 @@ compact between turns to limit context growth.
 In Tern (`TERM_PROGRAM=tern`), collab uses Tern's own panels. In other
 terminals, collab draws its own panels. Set `COLLAB_MOUSE=0` to disable
 mouse capture in collab's terminal front end.
+
+- In Tern, **My messages** opens beside the stream. Click **Messages**
+  or press Ctrl+P. Use **Expand** where there is room. In a narrow
+  window member messages use the available width; your messages stay
+  in bubbles on the right.
+- When a member reads several files in a row, Tern shows one `Read (N)`
+  card. Open it to see each file and its line ranges. **Output** shows
+  the individual calls.
+- The Tern composer has no **Exit** button. Press Ctrl+D with an empty
+  draft to confirm closing, or enter `/quit` to close without asking.
 
 When a member's turn ends with news for you and the group then stays
 idle for 240 seconds, collab writes one recap line at the end of the
