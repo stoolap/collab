@@ -1844,6 +1844,34 @@ fn native_start_safety_a_call_id_like_a_plan_s_waits_on_its_own_card() {
     assert!(output(&got.lock().unwrap()[1], &id).contains("not now"));
 }
 
+/// Two calls of one reply that each ask: each card waits alone, its own
+/// id only, and each answer goes to its own call.
+#[test]
+fn native_start_safety_two_cards_of_one_reply_wait_one_at_a_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = db();
+    let live = Live::default();
+    let call = |id: &str, file: &str| {
+        let args = serde_json::json!({"command": format!("touch {file}")}).to_string();
+        serde_json::json!({"type": "response.output_item.done", "item": {"type": "function_call", "call_id": id, "name": "shell", "arguments": args}})
+    };
+    let (a, b) = (format!("{PLAN_ASK}a"), "b".to_owned());
+    let reply = sse(&[call(&a, "one"), call(&b, "two"), done(50)]);
+    let (url, got) = server(vec![Some(reply), Some(answer("ok"))]);
+    let mut asked = Vec::new();
+    turn_on(Vec::new(), false, &url, dir.path(), &store, "default", &AtomicBool::new(false), &live, |e| {
+        if let AgentEvent::Ask { request_id, .. } = e {
+            let other = if *request_id == a { &b } else { &a };
+            assert!(live.waits_on(request_id) && !live.waits_on(other), "{request_id}");
+            asked.push(request_id.clone());
+        }
+    });
+    assert_eq!(asked, [a.clone(), b.clone()]);
+    let got = got.lock().unwrap();
+    assert!(output(&got[1], &a).contains("not now") && output(&got[1], &b).contains("not now"));
+    assert!(!dir.path().join("one").exists() && !dir.path().join("two").exists());
+}
+
 #[test]
 fn a_plan_block_in_plan_mode_is_asked_and_the_turn_ends_at_once() {
     let dir = tempfile::tempdir().unwrap();

@@ -376,27 +376,25 @@ impl Runner<'_> {
     /// an actual answer, distinct from a stop or a lost connection.
     fn card(&self, p: &Pending, card: AgentEvent, emit: &mut dyn FnMut(AgentEvent)) -> Result<Answered, String> {
         // set before the card shows, so no answer comes before it; cleared
-        // once the wait ends, so a late answer finds no call
+        // as the wait ends, before the card is taken back, so a late
+        // answer finds no call
         self.live.set_card(Some(&p.id));
-        let answered = self.wait_card(p, card, emit);
-        self.live.set_card(None);
-        answered
-    }
-
-    fn wait_card(&self, p: &Pending, card: AgentEvent, emit: &mut dyn FnMut(AgentEvent)) -> Result<Answered, String> {
         emit(card);
-        loop {
+        let answered = loop {
             if self.stop.load(Ordering::Relaxed) {
+                self.live.set_card(None);
                 emit(AgentEvent::AskWithdrawn { request_id: p.id.clone() });
-                return Err("the person stopped the turn".into());
+                break Err("the person stopped the turn".into());
             }
             match self.answers.recv_timeout(Duration::from_millis(100)) {
-                Ok(a) if a.id == p.id => return Ok(a),
+                Ok(a) if a.id == p.id => break Ok(a),
                 // an answer to an ask already gone
                 Ok(_) | Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return Err("collab ended the member".into()),
+                Err(RecvTimeoutError::Disconnected) => break Err("collab ended the member".into()),
             }
-        }
+        };
+        self.live.set_card(None);
+        answered
     }
 
     fn shell(&self, p: &Pending, args: &Value) -> Output {

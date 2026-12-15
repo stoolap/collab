@@ -106,6 +106,11 @@ fn mcp_turn_answer(
         {
             tx.send(Answered { id: request_id.clone(), refused, always }).unwrap();
         }
+        // a card taken back has no call waiting on it as it goes: an answer
+        // sent now (thread::Handle::answer) goes nowhere
+        if let AgentEvent::AskWithdrawn { request_id } = &e {
+            assert!(!live.waits_on(request_id), "{request_id} still waits as its card is taken back");
+        }
         events.push(e);
     });
     events
