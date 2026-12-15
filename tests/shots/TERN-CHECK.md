@@ -88,9 +88,9 @@ against one 0.9.56 baseline (commit 548af198), the same Tern:
 | Run | Exit | Shots over 400 | Largest patch of the shots that pass |
 | --- | --- | --- | --- |
 | 1–3 | 1 | 7, all `desktop/inbox/*-dark` | not printed yet |
-| 4 | 1 | 1 | 60 px (`desktop/branch/branch-closed-dark`) |
-| 5 | 0 | 0 | 41 px (`desktop/collabask/collabask`) |
-| 6 | 1 | 1 | 52 px (`desktop/inbox/back`) |
+| 4 | 1 | 1 | 41 px (`desktop/collabask/collabask`) |
+| 5 | 0 | 0 | 52 px (`desktop/inbox/back`) |
+| 6 | 1 | 1 | 60 px (`desktop/branch/branch-closed-dark`) |
 
 - `desktop/inbox/reply-keyboard-open-dark` failed in 5 of 6 runs, 12625
   to 14461 px: the pane shows the list of threads where the baseline
