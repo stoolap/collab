@@ -54,7 +54,10 @@ fn run_with_member_event(app: &mut App, tray: bool, mut events: Script, member: 
         .collect();
     let peer = Rc::new(RefCell::new(Peer { input, ..Peer::default() }));
     let (tx, rx) = mpsc::sync_channel(0);
-    let session = Session::with_terminal(Fake(peer.clone(), tx, member), options().record(None)).unwrap().unwrap();
+    // counted, as collab's own session is outside tmux
+    app.surface.wire = Frames::default();
+    let session =
+        Session::with_terminal(super::frames::Counted::new(Fake(peer.clone(), tx, member), app.surface.wire.clone()), options().record(None)).unwrap().unwrap();
     app.run_tsp(session, rx, &mut Some(server), &mut false, None).unwrap();
     peer.borrow().output.iter().map(|bytes| String::from_utf8_lossy(bytes).into_owned()).collect()
 }
@@ -250,14 +253,19 @@ fn terminal_error_logs_only_safe_diagnostics() {
     run(
         &mut app,
         true,
-        vec![serde_json::json!({
-            "ev":"error","sf":"s1","s":4,"op":2,"msg":"private-value","sheet":"private-sheet","id":"private-node"
-        })],
+        vec![
+            serde_json::json!({"ev":"error","sf":"s1","s":4,"op":2,"msg":"private-value","id":"node-7"}),
+            serde_json::json!({"ev":"error","sf":"s1","msg":format!("unknown property `gap-x` {}", "x".repeat(200)),"sheet":"collab"}),
+        ],
     );
     let text = std::fs::read_to_string(log).unwrap();
-    assert!(text.contains("Tern stylesheet"));
-    assert!(text.contains("frame=4") && text.contains("op=2"));
+    // a protocol error: where, not what the document said
+    assert!(text.contains("Tern protocol error: frame=4 op=2 id=node-7"), "{text}");
     assert!(!text.contains("private-"));
+    // a stylesheet's: the sheet and the start of what Tern said of collab's CSS
+    let sheet = text.lines().find(|l| l.contains("Tern stylesheet error")).unwrap();
+    assert!(sheet.contains("sheet=collab msg=unknown property `gap-x` x") && !sheet.contains(&"x".repeat(120)), "{sheet}");
+    assert!(sheet.as_bytes()[2] == b':' && sheet.as_bytes()[5] == b':', "{sheet}");
 }
 
 #[test]

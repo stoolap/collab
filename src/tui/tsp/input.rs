@@ -566,6 +566,8 @@ impl App {
         let mut scanned = 0;
         let mut gone = false;
         let mut visible = true;
+        // a line in collab's log when Tern stops acking the frames
+        let (mut watch, surface) = (super::frames::Watch::default(), s.surface_id(sf).to_owned());
         // the last wake brought nothing the screen shows: wait on to the
         // same deadline, not draw the same frame again
         let (mut drawn_at, mut deadline, mut skip) = (Instant::now(), None, false);
@@ -638,7 +640,9 @@ impl App {
                         self.surface.shots.insert(path.to_owned(), blob);
                     }
                 }
+                watch.rendering(self.surface.wire.seen(&surface));
                 s.render(sf, self.view()).map_err(io::Error::other)?;
+                watch.rendered(self.surface.wire.seen(&surface));
                 #[cfg(test)]
                 {
                     self.surface.frames += 1;
@@ -671,6 +675,17 @@ impl App {
                 && let Some(name) = button(m)
             {
                 self.used(&name);
+            }
+            let kind = match &input {
+                Ok(Some(Input::Key(_))) => Some("key"),
+                Ok(Some(Input::Msg(..))) => Some("msg"),
+                Ok(Some(Input::Event(Event::Visible(_)))) => Some("event:visible"),
+                Ok(Some(Input::Event(Event::Resize(_)))) => Some("event:resize"),
+                Ok(Some(Input::Event(_))) => Some("event"),
+                _ => None,
+            };
+            if let Some(kind) = kind {
+                watch.input(kind, Instant::now(), visible);
             }
             match input {
                 Ok(Some(Input::Event(Event::Gone(_)))) if !s.is_open(sf) => {
@@ -744,6 +759,7 @@ impl App {
                 }
                 Err(e) => return Err(io::Error::other(e)),
             }
+            watch.check(self.surface.wire.seen(&surface), Instant::now(), visible);
             while let Ok(ev) = events.try_recv() {
                 drawn |= self.handle_drawn(ev);
             }

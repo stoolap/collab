@@ -1,7 +1,7 @@
 use super::*;
 
 pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool, resume: Option<&ResumeToken>) -> io::Result<bool> {
-    let mut tsp = tsp::connect();
+    let (mut tsp, wire) = tsp::connect_counted().unzip();
     signin::in_tern(tsp.is_some());
     let start = if setup { setup::run(tsp.as_mut())? } else { setup::Start::Claude };
     let exit = |tsp: Option<tern_sdk::Session<tsp::Msg>>| {
@@ -272,6 +272,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool, res
     let mut server = starting.0.take();
     let mut forced = false;
     let result = if let Some(session) = tsp {
+        app.surface.wire = wire.unwrap_or_default();
         app.run_tsp(session, rx, &mut server, &mut forced, resume)
     } else {
         let mut term = ratatui::init();

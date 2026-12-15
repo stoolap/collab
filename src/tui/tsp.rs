@@ -32,6 +32,8 @@ mod board;
 mod branch_preview;
 mod cards;
 mod close;
+mod frames;
+pub(super) use frames::Frames;
 mod inbox;
 mod input;
 mod members;
@@ -95,6 +97,8 @@ pub(super) struct State {
     shots: std::collections::HashMap<String, Option<(String, f64, f64)>>,
     /// The Tape's task lanes and next message ID when they were read.
     flow_lanes: std::cell::RefCell<(i64, Vec<tape::TaskLane>)>,
+    /// The frames written to Tern and acked, when the session counts them.
+    pub(super) wire: Frames,
     /// The frames the Tern or terminal loop drew, for tests.
     #[cfg(test)]
     pub(super) frames: usize,
@@ -430,10 +434,25 @@ pub(super) fn button(m: &Msg) -> Option<String> {
 /// A session when collab runs in tern; none otherwise, or with COLLAB_TSP=0,
 /// which keeps the ratatui screen there for a test.
 pub(super) fn connect() -> Option<Session<Msg>> {
+    connect_counted().map(|(session, _)| session)
+}
+
+/// `connect`, with the frames the session writes and Tern acks counted
+/// (`Frames`). Inside tmux the SDK's own connect runs, uncounted: only it
+/// knows tmux's pane.
+pub(super) fn connect_counted() -> Option<(Session<Msg>, Frames)> {
     if std::env::var_os("COLLAB_TSP").is_some_and(|v| v == "0") {
         return None;
     }
-    Session::connect(options()).ok().flatten()
+    let frames = Frames::default();
+    let set = |name: &str| std::env::var_os(name).is_some_and(|v| !v.is_empty());
+    // the SDK's connect probes nothing in these: it stays the judge
+    let session = if set("TMUX") || set("STY") || set("ZELLIJ") || std::env::var_os("TERN_TSP").is_some_and(|v| v == "0") || !tern_sdk::term::is_tty() {
+        Session::connect(options())
+    } else {
+        tern_sdk::term::Tty::open().map_err(tern_sdk::Error::from).and_then(|tty| Session::with_terminal(frames::Counted::new(tty, frames.clone()), options()))
+    };
+    session.ok().flatten().map(|s| (s, frames))
 }
 
 fn options() -> Options {
@@ -441,10 +460,16 @@ fn options() -> Options {
 }
 
 fn log_terminal_error(error: &tern_sdk::wire::ErrorEvent) {
-    // Terminal-controlled strings can quote the rejected document or CSS.
-    let kind = if error.sheet.is_some() { "stylesheet" } else { "protocol" };
+    // A protocol error's message can quote the rejected document, the
+    // person's text in it: only the element's id goes in. A stylesheet's
+    // quotes collab's own CSS.
+    let (kind, what) = match &error.sheet {
+        Some(sheet) => ("stylesheet", format!("sheet={sheet} msg={}", error.msg.chars().take(120).collect::<String>())),
+        None => ("protocol", format!("id={}", error.id.as_deref().unwrap_or("-"))),
+    };
     crate::log!(
-        "Tern {kind} error: frame={} op={}",
+        "{} Tern {kind} error: frame={} op={} {what}",
+        chrono::Local::now().format("%H:%M:%S"),
         error.s.map_or_else(|| "-".into(), |n| n.to_string()),
         error.op.map_or_else(|| "-".into(), |n| n.to_string())
     );
