@@ -93,6 +93,9 @@ impl App {
         self.reading = self.reading.and_then(&moved);
         self.detail = self.detail.and_then(|(i, scroll)| Some((moved(i)?, scroll)));
         self.plan = self.plan.take().and_then(|(i, notes)| Some((moved(i)?, notes)));
+        if matches!(self.panel, Some((Panel::Plan, _))) && self.plan.is_none() {
+            self.close_review_panel();
+        }
     }
 
     pub(super) fn entry(&mut self, who: &str, agent: Option<usize>, kind: Kind, text: String, detail: String) -> usize {

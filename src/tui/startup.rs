@@ -515,7 +515,7 @@ impl App {
                 self.checked = Some(std::time::Instant::now());
             }
             // My messages closed, however: it opens on its list again
-            if !matches!(self.panel, Some((Panel::Inbox, _))) && self.reading.take().is_some() {
+            if !self.keeps_inbox_open() && self.reading.take().is_some() {
                 self.left_post();
             }
             // a note half written goes with the Diff or Plan panel, the

@@ -3581,6 +3581,35 @@ fn open_is_not_offered_over_a_reply_or_a_note_half_written() {
     assert!(app.panel == Some((Panel::Inbox, 0)) && app.reading == Some(third) && app.noting.is_none());
     app.on_msg(Msg::Read(None));
     assert_eq!(app.input.text(), "the draft");
+
+    // An empty plan note can hide a conversation draft. Do not take it to
+    // another thread, or lose it while opening that thread.
+    app.read(Some(third));
+    app.input.set("reply to the third".into());
+    let fourth = question_for_me(&mut app, 4, "a fourth?");
+    let fourth_serial = app.entries[fourth].serial;
+    app.on_msg(Msg::Plan(third));
+    app.on_msg(Msg::PlanLine(0));
+    assert!(app.input.is_empty() && toast(&app).get("action").is_none());
+    app.on_msg(Msg::Entry(fourth_serial, EntryAction::Open));
+    app.on_msg(Msg::ClosePanel);
+    assert_eq!((app.reading, app.input.text()), (Some(third), "reply to the third"));
+    // The task verdict uses the group composer. Clearing its prefix does
+    // not close the verdict or permit the toast to replace the editor.
+    app.on_msg(Msg::Review(42, "ok".into()));
+    app.input.clear();
+    assert!(toast(&app).get("action").is_none());
+    app.on_msg(Msg::Entry(fourth_serial, EntryAction::Open));
+    app.key(KeyEvent::from(KeyCode::Esc));
+    assert_eq!((app.reading, app.input.text()), (Some(third), "reply to the third"));
+    app.input.clear();
+    app.on_msg(Msg::Plan(third));
+    app.on_msg(Msg::PlanLine(0));
+    assert_eq!(toast(&app)["action"], "open");
+    app.on_msg(Msg::Entry(fourth_serial, EntryAction::Open));
+    assert_eq!(app.reading, Some(fourth));
+    app.on_msg(Msg::Read(None));
+    assert_eq!(app.input.text(), "the draft");
 }
 
 fn tern_shows(app: &mut App, shown: bool, visible: &mut bool) {
@@ -5494,6 +5523,58 @@ fn task_verdicts_read_only_the_delivery_they_answer() {
 }
 
 #[test]
+fn task_review_keeps_the_inbox_and_its_reply_after_the_verdict_note() {
+    for (tern, from_diff, verdict, status) in
+        [(true, false, "ok", "done"), (true, true, "back", "claimed"), (false, true, "ok", "done"), (false, true, "back", "claimed")]
+    {
+        let mut app = App::offline(&["alice"]);
+        app.tern = tern;
+        app.preview.quiet = true;
+        let human = app.opts.human.clone();
+        app.submit("/task Lexer");
+        app.hub.write(|s| s.claim(1, "alice", &mut String::new())).unwrap();
+        app.hub.write(|s| s.done_as(1, "alice", Some("Measured"), Some(&human), true, None, &mut String::new())).unwrap();
+        app.reviews = in_review(&app.hub, &app.paths.root);
+        let conversation = app.entry("alice", None, Kind::Post { to_me: true }, "The lexer now has spans".into(), "The lexer now has spans".into());
+        app.input.set("group draft".into());
+        app.on_msg(Msg::Inbox);
+        app.read(Some(conversation));
+        app.input.set("conversation draft".into());
+        let choose = |app: &mut App| {
+            if from_diff {
+                app.on_msg(Msg::Diff(1));
+                assert!(matches!(app.panel, Some((Panel::Diff, _))) && app.keeps_inbox_open());
+            }
+            if tern {
+                app.on_msg(Msg::Review(1, verdict.into()));
+            } else {
+                app.key(KeyEvent::from(KeyCode::Char(if verdict == "ok" { 'a' } else { 'b' })));
+            }
+        };
+        choose(&mut app);
+        assert!(app.panel.is_none() && app.keeps_inbox_open());
+        app.key(KeyEvent::from(KeyCode::Esc));
+        assert!(matches!(app.panel, Some((Panel::Inbox, _))) && app.input.text() == "conversation draft");
+        choose(&mut app);
+        app.submit_input(false); // No verdict without a note.
+        assert!(app.panel.is_none() && app.task_verdict_open());
+        let command = format!("{}Reviewed the delivery.", app.input.text());
+        if tern {
+            app.on_msg(Msg::ComposerSend(command));
+        } else {
+            app.input.set(command);
+            app.key(KeyEvent::from(KeyCode::Enter));
+        }
+        assert_eq!(app.hub.write(|s| s.task(1)).unwrap().unwrap().0, status);
+        assert!(matches!(app.panel, Some((Panel::Inbox, _))));
+        assert_eq!(app.reading, Some(conversation));
+        assert_eq!(app.input.text(), "conversation draft");
+        app.read(None);
+        assert_eq!(app.input.text(), "group draft");
+    }
+}
+
+#[test]
 fn a_task_in_the_persons_review_keeps_a_button_to_its_diff_over_the_composer() {
     let mut app = app();
     app.tern = true;
@@ -6217,8 +6298,10 @@ fn a_plan_waiting_for_the_person_is_approved_from_its_notice_in_my_messages() {
         assert!(c.contains(r#""allow":"Approve""#) && c.contains(r#""text":"Review""#), "{c}");
     }
     // read in My messages, the notice comes with the plan above it
+    app.input.set("group draft".into());
     app.panel = Some((Panel::Inbox, 0));
-    app.reading = Some(notice);
+    app.read(Some(notice));
+    app.input.set("conversation draft".into());
     let sheet = app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
     assert!(sheet.contains("1. the lexer") && sheet.matches(r#""allow":"Approve""#).count() == 2, "{sheet}");
     // Approve answers it at once, and is gone once answered
@@ -6229,6 +6312,89 @@ fn a_plan_waiting_for_the_person_is_approved_from_its_notice_in_my_messages() {
     app.read_plan_verdict(7);
     let c = card(&app, notice);
     assert!(!c.contains(r#""allow":"Approve""#) && c.contains(r#""text":"Review""#), "{c}");
+    assert!(app.panel == Some((Panel::Inbox, 0)));
+    assert_eq!(app.reading, Some(notice));
+    assert_eq!(app.input.text(), "conversation draft");
+    app.on_msg(Msg::Read(None));
+    assert_eq!(app.reading, None);
+    assert_eq!(app.input.text(), "group draft");
+}
+
+#[test]
+fn plan_review_returns_to_the_inbox_after_a_verdict_notes_or_close() {
+    for action in ["approve", "back", "notes", "close", "leave", "switch"] {
+        let mut app = app();
+        app.tern = true;
+        let plan = app.entry("bob", None, Kind::Post { to_me: true }, "[plan] Read empty input".into(), "Read empty input".into());
+        app.entries[plan].post = 7;
+        app.review.formal_plans.insert(7, action != "notes");
+        app.input.set("group draft".into());
+        app.on_msg(Msg::Inbox);
+        app.read(Some(plan));
+        app.input.set("conversation draft".into());
+        app.on_msg(Msg::Plan(plan));
+        assert!(app.keeps_inbox_open());
+        assert_eq!(app.reading, Some(plan));
+        let before = app.hub.write(|s| s.last_ids()).unwrap().0;
+        match action {
+            "approve" => {
+                app.on_msg(Msg::PlanVerdict(7, true));
+            }
+            "back" => {
+                app.on_msg(Msg::PlanVerdict(7, false));
+                assert!(matches!(app.panel, Some((Panel::Plan, _))) && app.keeps_inbox_open());
+                app.on_msg(Msg::PlanSendBack(7, "Add an EOF test".into()));
+            }
+            "notes" => {
+                app.on_msg(Msg::PlanLine(0));
+                app.input.set("Try an empty file".into());
+                app.add_note();
+                app.on_msg(Msg::PlanNotes);
+            }
+            "close" => {
+                app.on_msg(Msg::PlanLine(0));
+                app.input.set("Unsent plan note".into());
+                app.on_msg(Msg::ClosePanel);
+            }
+            "leave" | "switch" => {
+                app.on_msg(if action == "leave" { Msg::Inbox } else { Msg::Keys });
+                if action == "leave" {
+                    app.on_msg(Msg::Inbox);
+                }
+                app.on_msg(Msg::Plan(plan));
+                app.on_msg(Msg::PlanVerdict(7, true));
+                assert!(app.panel.is_none(), "{action}");
+                assert_eq!(app.reading, None, "{action}");
+                assert_eq!(app.input.text(), "group draft", "{action}");
+                continue;
+            }
+            _ => unreachable!(),
+        }
+        assert!(matches!(app.panel, Some((Panel::Inbox, _))), "{action}");
+        assert_eq!(app.reading, Some(plan), "{action}");
+        assert_eq!(app.input.text(), "conversation draft", "{action}");
+        assert_eq!(app.hub.write(|s| s.last_ids()).unwrap().0 > before, action != "close", "{action}");
+        app.on_msg(Msg::Read(None));
+        assert_eq!(app.input.text(), "group draft", "{action}");
+    }
+}
+
+#[test]
+fn a_trimmed_plan_returns_to_the_inbox_list_instead_of_another_post() {
+    let mut app = app();
+    app.tern = true;
+    let plan = app.entry("bob", None, Kind::Post { to_me: true }, "[plan] Read empty input".into(), "Read empty input".into());
+    let other = app.entry("ann", None, Kind::Post { to_me: true }, "Unrelated message".into(), "Unrelated message".into());
+    app.input.set("group draft".into());
+    app.on_msg(Msg::Inbox);
+    app.read(Some(plan));
+    app.on_msg(Msg::Plan(plan));
+    let other_serial = app.entries[other].serial;
+    app.drop_oldest(plan + 1);
+    assert!(matches!(app.panel, Some((Panel::Inbox, _))));
+    assert_eq!(app.entries[0].serial, other_serial);
+    assert_eq!(app.reading, None);
+    assert_eq!(app.input.text(), "group draft");
 }
 
 /// What plans among members cost a frame: tern's view of a stream of 50,
@@ -6376,6 +6542,12 @@ fn a_plan_approved_already_is_not_approved_again() {
     assert_eq!(app.hub.write(|s| s.last_ids()).unwrap().0, before, "approved again");
     assert!(app.panel.is_none());
     assert!(app.entries.iter().any(|e| e.text == format!("plan #{id} is approved already: @alice left plan mode with it")));
+    app.on_msg(Msg::Inbox);
+    app.read(Some(plan));
+    app.on_msg(Msg::PlanApprove(app.entries[plan].serial));
+    assert!(matches!(app.panel, Some((Panel::Inbox, _))));
+    assert_eq!(app.reading, Some(plan));
+    assert_eq!(app.hub.write(|s| s.last_ids()).unwrap().0, before);
 }
 
 #[test]

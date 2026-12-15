@@ -34,6 +34,11 @@ impl App {
     }
 
     pub(super) fn key_at(&mut self, k: KeyEvent, now: Instant) {
+        self.handle_key(k, now);
+        self.settle_review_navigation();
+    }
+
+    fn handle_key(&mut self, k: KeyEvent, now: Instant) {
         if k.code == KeyCode::Esc && self.has_tool_check() {
             self.cancel_model_choice(None);
         }
@@ -55,6 +60,9 @@ impl App {
         }
         if self.close_key(k) || self.question_key(k) {
             return;
+        }
+        if k.code == KeyCode::Esc && self.task_verdict_open() {
+            return self.close_review_panel();
         }
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         // Ctrl+D leaves, as a shell's end of input: only with nothing being
@@ -168,11 +176,10 @@ impl App {
                 KeyCode::Enter => self.note_on(row as usize),
                 KeyCode::Char(c @ ('a' | 'b')) if !ctrl => {
                     if let Some(id) = id {
-                        self.input.set(format!("/review {id} {} ", if c == 'a' { "ok" } else { "back" }));
-                        self.panel = None;
+                        self.start_task_verdict(id, if c == 'a' { "ok" } else { "back" });
                     }
                 }
-                KeyCode::Esc | KeyCode::Char('q') => self.panel = None,
+                KeyCode::Esc | KeyCode::Char('q') => self.close_review_panel(),
                 _ => {}
             }
             return;
@@ -192,7 +199,7 @@ impl App {
                 KeyCode::Enter => self.note_at(row as usize),
                 KeyCode::Char(c @ ('a' | 'b')) if !ctrl => self.plan_key(c == 'a', now),
                 KeyCode::Char('s') if !ctrl => self.send_plan_notes(),
-                KeyCode::Esc | KeyCode::Char('q') => self.panel = None,
+                KeyCode::Esc | KeyCode::Char('q') => self.close_review_panel(),
                 _ => {}
             }
             return;
@@ -694,6 +701,9 @@ impl App {
     }
 
     pub(super) fn submit_input(&mut self, reply_in_inbox: bool) {
+        if self.task_verdict_open() {
+            return self.finish_task_verdict();
+        }
         // An emoticon last, with no space after it, is an emoji too.
         self.input.emoji_word();
         let draft = self.input.take();

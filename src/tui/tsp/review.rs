@@ -16,13 +16,20 @@
 //! review's buttons.
 
 use super::*;
-use crate::tui::{BranchLog, Pr};
+use crate::tui::{BranchLog, Pr, Prompt};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+
+struct InboxReturn {
+    scroll: u16,
+    panel: Option<Panel>,
+    // A task verdict uses the group editor for its required note.
+    command: Option<(String, Prompt)>,
+}
 
 /// The Branch panel's pull requests and commits, the git read, and the
 /// plans that wait for the person.
@@ -47,6 +54,7 @@ pub(in crate::tui) struct State {
     pub(in crate::tui) stale: Option<&'static str>,
     /// Plans from plan mode, and whether each waits for the person.
     pub(in crate::tui) formal_plans: HashMap<i64, bool>,
+    inbox_return: Option<InboxReturn>,
 }
 
 impl Drop for State {
@@ -82,6 +90,80 @@ pub(super) fn in_review(hub: &crate::runtime::hub::Hub, root: &std::path::Path) 
 }
 
 impl App {
+    fn remember_review_panel(&mut self, panel: Option<Panel>) {
+        if let Some((Panel::Inbox, scroll)) = self.panel {
+            self.review.inbox_return = Some(InboxReturn { scroll, panel, command: None });
+        } else if panel.is_none()
+            && let Some(back) = &mut self.review.inbox_return
+        {
+            back.panel = panel;
+        }
+    }
+
+    /// Take the return path once, after the verdict or an explicit close.
+    pub(in crate::tui) fn close_review_panel(&mut self) {
+        self.drop_note();
+        let back = self.take_review_return();
+        self.panel = back.map(|scroll| (Panel::Inbox, scroll));
+        if back.is_some() && self.reading.is_none() {
+            self.left_post();
+        }
+    }
+
+    fn take_review_return(&mut self) -> Option<u16> {
+        let back = self.review.inbox_return.take()?;
+        if let Some((_, draft)) = back.command {
+            self.input = draft;
+        }
+        Some(back.scroll)
+    }
+
+    /// Opening a panel other than the active review abandons the return path.
+    pub(in crate::tui) fn settle_review_navigation(&mut self) {
+        if self.review.inbox_return.as_ref().is_some_and(|back| back.panel != self.panel.map(|(p, _)| p)) {
+            self.abandon_review_return();
+        }
+    }
+
+    fn abandon_review_return(&mut self) {
+        if self.take_review_return().is_some() {
+            self.drop_note();
+            self.reading = None;
+            self.left_post();
+        }
+    }
+
+    pub(in crate::tui) fn keeps_inbox_open(&self) -> bool {
+        matches!(self.panel, Some((Panel::Inbox, _))) || self.review.inbox_return.is_some()
+    }
+
+    pub(in crate::tui) fn start_task_verdict(&mut self, id: i64, verdict: &str) {
+        if self.task_verdict_open() {
+            return;
+        }
+        self.drop_note();
+        let command = format!("/review {id} {verdict} ");
+        self.remember_review_panel(None);
+        if let Some(back) = &mut self.review.inbox_return {
+            back.command = Some((command.clone(), std::mem::take(&mut self.input)));
+        }
+        self.panel = None;
+        self.input.set(command);
+    }
+
+    pub(in crate::tui) fn task_verdict_open(&self) -> bool {
+        self.review.inbox_return.as_ref().is_some_and(|back| back.command.is_some())
+    }
+
+    /// Only a note for the selected verdict completes this composer step.
+    pub(in crate::tui) fn finish_task_verdict(&mut self) {
+        let Some((prefix, _)) = self.review.inbox_return.as_ref().and_then(|back| back.command.as_ref()) else { return };
+        let Some(note) = self.input.text().strip_prefix(prefix).map(str::trim).filter(|note| !note.is_empty()) else { return };
+        let text = self.prepare_input(&format!("{prefix}{note}"));
+        self.close_review_panel();
+        self.submit_text(&text, false);
+    }
+
     /// Every 15 s, on either screen: whether a newer collab waits, the main
     /// checkout's branch, the members' branches and the tasks in review.
     /// git runs on a thread of its own, one at a time, so the screen never
@@ -132,7 +214,11 @@ impl App {
         let out = crate::runtime::server::git(&self.paths.root, &["diff", &format!("HEAD...{commit}")]).unwrap_or_default();
         // notes on an earlier done of it: its lines are others now
         self.notes.retain(|x| x.task != id || x.commit == *commit);
+        if !matches!(self.panel, Some((Panel::Diff, _))) || self.diff.as_ref().is_none_or(|d| d.0 != Some(id)) {
+            self.abandon_review_return();
+        }
         self.diff = Some((Some(id), format!("task {id}"), split_diff(&out), 0));
+        self.remember_review_panel(Some(Panel::Diff));
         self.panel = Some((Panel::Diff, 0));
     }
 
@@ -194,9 +280,13 @@ impl App {
     /// Review on plan post `i`: the Plan panel, with the notes written on
     /// it before; another plan's go.
     pub(in crate::tui) fn open_plan(&mut self, i: usize) {
+        if !matches!(self.panel, Some((Panel::Plan, _))) || self.plan.as_ref().is_none_or(|p| p.0 != i) {
+            self.abandon_review_return();
+        }
         if self.plan.as_ref().is_none_or(|p| p.0 != i) {
             self.plan = Some((i, Vec::new()));
         }
+        self.remember_review_panel(Some(Panel::Plan));
         self.panel = Some((Panel::Plan, 0));
     }
 
@@ -324,8 +414,7 @@ impl App {
         if verdict.is_some()
             && let Ok(Some((author, ..))) = self.hub.write(|s| s.plan(post)).map(|p| p.filter(|p| p.1 == "plan.approved"))
         {
-            self.panel = None;
-            self.drop_note();
+            self.close_review_panel();
             return self.info(format!("plan #{post} is approved already: @{author} left plan mode with it"));
         }
         let e = &self.entries[i];
@@ -340,9 +429,8 @@ impl App {
         }
         // a plan from plan mode: approved, its author leaves plan mode
         let text = if let Some(ok) = verdict { self.plan_answer(post, ok, text) } else { text };
-        self.panel = None;
-        self.drop_note();
-        self.submit(&text);
+        self.close_review_panel();
+        self.submit_text(&text, false);
     }
 
     /// The Plan panel: the plan's rows, a click on one writes a note on

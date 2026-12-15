@@ -409,7 +409,11 @@ impl App {
             Msg::ClosePanel => {
                 self.cancel_model_choice(None);
                 self.stop_branch_read();
-                self.panel = None;
+                if matches!(self.panel, Some((Panel::Plan | Panel::Diff, _))) {
+                    self.close_review_panel();
+                } else {
+                    self.panel = None;
+                }
             }
             Msg::StopAll => self.stop_named(&["all".to_owned()]),
             Msg::Submit => self.key(KeyEvent::from(KeyCode::Enter)),
@@ -440,11 +444,7 @@ impl App {
             }
             // as a vote: the person writes the note in the composer
             Msg::Review(id, verdict) => {
-                // a note half written is dropped first, not over the command
-                self.drop_note();
-                self.input.set(format!("/review {id} {verdict} "));
-                // from the Diff panel too: it closes for the note
-                self.panel = None;
+                self.start_task_verdict(id, &verdict);
                 focus_editor = true;
             }
             Msg::PlanDelegation(task, revoke) => self.change_plan_delegation(task, revoke),
@@ -618,6 +618,7 @@ impl App {
                 }
             }
         }
+        self.settle_review_navigation();
         if self.tern && fx.caret.is_none() && (focus_editor || had_reply != self.reply_index().is_some()) {
             fx.caret = Some(self.editor_focus());
         }
@@ -727,7 +728,7 @@ impl App {
             // the pane's width in columns, kept up by tern's resize events
             self.surface.cols = s.caps().cols;
             // My messages opens on its list again
-            if !matches!(self.panel, Some((Panel::Inbox, _))) && self.reading.take().is_some() {
+            if !self.keeps_inbox_open() && self.reading.take().is_some() {
                 self.left_post();
             }
             // an armed recap wakes the loop when the group has been settled

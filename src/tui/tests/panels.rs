@@ -56,6 +56,30 @@ fn a_plan_read_in_my_messages_is_reviewed_with_ctrl_r() {
 }
 
 #[test]
+fn terminal_plan_approval_returns_to_the_conversation() {
+    let mut app = app();
+    let plan = app.entry("bob", None, Kind::Post { to_me: true }, "[plan] @robin Split the lexer".into(), "Split the lexer".into());
+    app.entries[plan].post = 7;
+    app.review.formal_plans.insert(7, true);
+    app.input.set("group draft".into());
+    app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+    app.key(KeyEvent::from(KeyCode::Enter));
+    assert_eq!(app.reading, Some(plan));
+    app.input.set("conversation draft".into());
+    app.key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+    assert!(matches!(app.panel, Some((Panel::Plan, _))));
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 24)).unwrap();
+    term.draw(|frame| app.draw(frame)).unwrap();
+    app.key_at(KeyEvent::from(KeyCode::Char('a')), Instant::now() + Duration::from_secs(1));
+    assert!(matches!(app.panel, Some((Panel::Inbox, _))));
+    assert_eq!(app.reading, Some(plan));
+    assert_eq!(app.input.text(), "conversation draft");
+    app.key(KeyEvent::from(KeyCode::Esc));
+    assert_eq!(app.reading, None);
+    assert_eq!(app.input.text(), "group draft");
+}
+
+#[test]
 fn the_wheel_scrolls_a_conversation_in_my_messages_as_pgup_and_pgdn_do() {
     // It counts up from the newest, so the wheel up goes up
     let mut app = app();

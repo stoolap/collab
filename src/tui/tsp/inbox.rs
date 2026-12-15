@@ -150,14 +150,21 @@ impl App {
     /// reply or a review note half written, which would go to another
     /// conversation or be lost (#22821). Without it the toast has no Open.
     pub(super) fn can_open(&self) -> bool {
-        self.input.is_empty() || (self.reading.is_none() && self.noting.is_none())
+        !self.task_verdict_open()
+            && match &self.noting {
+                Some((_, draft)) => self.input.is_empty() && (self.reading.is_none() || draft.is_empty()),
+                None => self.reading.is_none() || self.input.is_empty(),
+            }
     }
 
     /// The toast's Open, or the pane shown again: My messages opens on
     /// entry `i`'s conversation, read as a row's click reads it.
     pub(super) fn open_message(&mut self, i: usize) {
-        // an empty note goes first, so the draft it held is the one set aside
-        self.drop_note();
+        // An empty note goes first. Consume any review return before opening
+        // the new conversation, so its draft is not cleared on the next event.
+        if matches!(self.panel, Some((Panel::Plan | Panel::Diff, _))) {
+            self.close_review_panel();
+        }
         self.panel = Some((Panel::Inbox, 0));
         self.read(Some(i));
     }
@@ -168,7 +175,7 @@ impl App {
     /// or the close screen.
     pub(super) fn open_returned(&mut self) {
         let Some(from) = self.surface.hidden_from.take() else { return };
-        if !self.input.is_empty() || self.panel.is_some() || !self.asks.is_empty() || self.close_screen.confirming {
+        if !self.input.is_empty() || self.panel.is_some() || !self.asks.is_empty() || self.close_screen.confirming || self.task_verdict_open() {
             return;
         }
         if let Some(i) = self.unread.iter().copied().filter(|&i| self.entries[i].serial >= from).max() {
