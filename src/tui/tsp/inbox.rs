@@ -17,6 +17,15 @@
 
 use super::*;
 
+pub(super) const WIDE_FRACTION: f64 = 0.9;
+
+pub(super) fn can_expand(pane_px: f64) -> bool {
+    // Tern 0.9.56: a docked lg sheet measured 560 px when the pane had room.
+    // Below that, Tern clamps it to the pane.
+    const LG_PX: f64 = 560.0;
+    pane_px * WIDE_FRACTION > LG_PX
+}
+
 impl App {
     pub(in crate::tui) fn unseen_failures(&self) -> impl Iterator<Item = (usize, usize, &'static str)> + '_ {
         self.surface.unseen_failures.iter().filter_map(|(&member, &(entry, why))| {

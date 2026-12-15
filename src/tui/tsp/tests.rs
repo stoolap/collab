@@ -3130,13 +3130,13 @@ fn a_message_for_the_person_stands_out() {
     app.tern_key(ctrl_p);
     assert!(matches!(app.panel, Some((Panel::Inbox, _))));
     // Tern hides key hints in phone mode. The close button needs visible text.
-    let close = keyed(&sheet, "end");
+    let close = keyed(keyed(&sheet, "end"), "x");
     assert_eq!(close["k"], "button");
     assert_eq!(close["p"]["text"], "esc");
     assert_eq!(close["p"]["title"], "Close");
     assert_eq!(close["p"]["aria"], "Close");
     assert!(close["p"]["keys"].is_null() && close["p"]["icon"].is_null(), "{close}");
-    let event = concat!("\x1b_tsp;e;", r#"{"ev":"action","sf":"s1","id":"layer.inbox.end","act":"click"}"#, "\x1b\\");
+    let event = concat!("\x1b_tsp;e;", r#"{"ev":"action","sf":"s1","id":"layer.inbox.end.x","act":"click"}"#, "\x1b\\");
     let fake = Fake(Default::default(), [event.as_bytes().to_vec()].into());
     let mut session = Session::with_terminal(fake, Options::new().app("collab").record(None)).unwrap().unwrap();
     let sf = session.open(SurfaceOptions::inline()).unwrap();
@@ -3480,6 +3480,66 @@ fn tern_group_and_reply_editors_keep_their_own_targets() {
     assert_eq!(rx.try_recv().unwrap().body, "@alice re #1 (\"Needs a reply\"): Thread reply");
     assert!(rx.try_recv().is_err());
     app.on_msg(Msg::Read(None));
+    assert_eq!(app.input.text(), "Group draft");
+}
+
+#[test]
+fn tern_inbox_width_is_session_local_and_keeps_the_thread_and_drafts() {
+    let mut app = app();
+    app.tern = true;
+    let table = "| Module | Provider |\n| --- | --- |\n| Terminal | Tern |";
+    for (id, body) in [(1, "Short".into()), (2, format!("@bob re #1: {table}"))] {
+        app.posted(crate::runtime::hub::Posted {
+            id,
+            author: "bob".into(),
+            kind: "answer".into(),
+            body,
+            mentions: vec![app.opts.human.clone()],
+            about: Default::default(),
+        });
+    }
+    app.input.set("Group draft".into());
+    app.surface.inbox_can_expand = inbox::can_expand(1200.0);
+    app.on_msg(Msg::Inbox);
+    let inbox = |app: &App| app.view().regions()[2].unwrap().child_nodes()[0].to_json();
+    assert_eq!(inbox(&app)["p"]["size"], "lg");
+    assert_eq!(keyed(keyed(&inbox(&app), "end"), "width")["p"]["text"], "Expand");
+    let event = concat!("\x1b_tsp;e;", r#"{"ev":"action","sf":"s1","id":"layer.inbox.end.width","act":"click"}"#, "\x1b\\");
+    let fake = Fake(Default::default(), vec![event.as_bytes().to_vec(); 2]);
+    let mut session = Session::with_terminal(fake, Options::new().app("collab").record(None)).unwrap().unwrap();
+    let sf = session.open(SurfaceOptions::inline()).unwrap();
+    session.render(sf, app.view()).unwrap();
+    let Some(Input::Msg(Msg::InboxWidth, _)) = session.next(Some(Duration::from_millis(20))).unwrap() else { panic!("no Expand action") };
+    app.on_msg(Msg::InboxWidth);
+    assert_eq!(inbox(&app)["p"]["size"], 0.9);
+    assert!(inbox(&app)["p"]["modal"].is_null());
+    app.surface.inbox_can_expand = inbox::can_expand(520.0);
+    let narrow = inbox(&app);
+    assert_eq!(narrow["p"]["size"], "lg");
+    assert_eq!(keyed(keyed(&narrow, "end"), "width")["p"]["disabled"], true);
+    app.on_msg(Msg::InboxWidth);
+    app.surface.inbox_can_expand = inbox::can_expand(760.0);
+    assert_eq!(inbox(&app)["p"]["size"], 0.9);
+    app.on_msg(Msg::ClosePanel);
+    app.on_msg(Msg::Inbox);
+    assert_eq!(inbox(&app)["p"]["size"], 0.9);
+    app.tern_key(KeyEvent::from(KeyCode::Enter));
+    assert!(app.reading.is_some());
+    let thread = inbox(&app);
+    let posts = &keyed(&thread, "thread")["c"];
+    assert_eq!(posts[0]["p"]["variant"], "bubble");
+    assert_eq!(posts[1]["p"]["variant"], "auto");
+    assert_eq!(posts[1]["p"]["actions"][0]["act"], "copy");
+    assert_eq!(keyed(&posts[1], "t")["p"]["text"], table);
+    assert_eq!(keyed(keyed(&thread, "end"), "width")["p"]["text"], "Restore");
+    app.input.set("Thread draft".into());
+    session.render(sf, app.view()).unwrap();
+    let Some(Input::Msg(Msg::InboxWidth, _)) = session.next(Some(Duration::from_millis(20))).unwrap() else { panic!("no Restore action") };
+    app.on_msg(Msg::InboxWidth);
+    assert_eq!(app.input.text(), "Thread draft");
+    assert_eq!(inbox(&app)["p"]["size"], "lg");
+    app.tern_key(KeyEvent::from(KeyCode::Esc));
+    assert!(app.reading.is_none() && app.panel.is_some());
     assert_eq!(app.input.text(), "Group draft");
 }
 

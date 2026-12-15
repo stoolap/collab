@@ -275,17 +275,23 @@ impl App {
         // scrolling thread and the controls in the head. Not modal, as the
         // Tasks sheet: a modal one pauses every animation in the stream
         // beside it (Tern's .sf-covered), so new posts stay hidden.
-        let inbox = |body: Node<Msg>, end: Node<Msg>| {
-            ui::overlay()
+        let inbox = |body: Node<Msg>, nav: ui::Row<Msg>, close: ui::Button<Msg>| {
+            let panel = ui::overlay()
                 .key("inbox")
                 .head("My messages")
                 .role("collab.inbox")
                 .side(ui::OverlaySide::Right)
-                .size(ui::OverlaySize::Lg)
                 .prop("actions", serde_json::json!({"outside": "close"}))
                 .on_action("close", Msg::ClosePanel)
-                .child(body)
-                .end(end)
+                .child(body);
+            let wide = self.surface.inbox_wide && self.surface.inbox_can_expand;
+            let panel = if wide { panel.prop("size", inbox::WIDE_FRACTION) } else { panel.size(ui::OverlaySize::Lg) };
+            let toggle = ui::button(if wide { "Restore" } else { "Expand" })
+                .key("width")
+                .size(ui::ButtonSize::Sm)
+                .disabled(!self.surface.inbox_can_expand)
+                .on_click(Msg::InboxWidth);
+            panel.end(nav.child(toggle).child(close.key("x")))
         };
         match self.panel {
             Some((Panel::Tasks, _)) => {
@@ -332,10 +338,8 @@ impl App {
             // A failure is not a post to answer. Open its existing card even
             // if it has scrolled out of the transcript's rendered window.
             Some((Panel::Inbox, _)) if let Some(i) = self.reply_index().filter(|&i| self.inbox_failure(i)) => {
-                let nav = buttons_row("nav")
-                    .child(ui::button("← Back").key("back").size(ui::ButtonSize::Sm).keys(["esc"]).on_click(Msg::Read(None)))
-                    .child(close_x(false).key("x"));
-                layer.push(inbox(self.node(i, false, false), nav.into()).into());
+                let nav = buttons_row("nav").child(ui::button("← Back").key("back").size(ui::ButtonSize::Sm).keys(["esc"]).on_click(Msg::Read(None)));
+                layer.push(inbox(self.node(i, false, false), nav, close_x(false)).into());
             }
             // a post read whole in the sheet: back to the list,
             // or to where it is in the stream
@@ -344,22 +348,23 @@ impl App {
                 // the answers to it, the person's own at the other side
                 let posts = self.conversation(i).into_iter().map(|(j, time, body)| {
                     let e = &self.entries[j];
-                    let m = ui::message().key(j).prop("time", time).prop("chatPart", "reply").child(ui::md(body).key("t"));
-                    // a plan is reviewed from here too, as from its card in
-                    // the stream
-                    let m = if let Some(p) = self.plan_review_at(j) { m.child(self.plan_buttons(p)) } else { m };
-                    // and a task that waits for their review
-                    let m = match self.review_for_me(e).then(|| done_task(e)).flatten() {
-                        Some(id) => m.child(self.review_buttons(id)),
-                        None => m,
-                    };
-                    match e.kind {
+                    let m = ui::message().key(j).prop("time", time).prop("chatPart", "reply");
+                    let m = match e.kind {
                         Kind::Mine => m.prop("author", "you").prop("side", "end"),
                         _ => super::transcript::with_copy(m)
                             .prop("author", format!("@{}", e.who))
                             .prop("side", "start")
-                            .variant(ui::MessageVariant::Bubble)
+                            .variant(super::transcript::member_variant(e, || &body))
                             .avatar(ui::avatar(e.who.clone()).seed(e.who.clone()).size(ui::AvatarSize::Sm)),
+                    };
+                    let m = m.child(ui::md(body).key("t"));
+                    // a plan is reviewed from here too, as from its card in
+                    // the stream
+                    let m = if let Some(p) = self.plan_review_at(j) { m.child(self.plan_buttons(p)) } else { m };
+                    // and a task that waits for their review
+                    match self.review_for_me(e).then(|| done_task(e)).flatten() {
+                        Some(id) => m.child(self.review_buttons(id)),
+                        None => m,
                     }
                 });
                 let posts = ui::scroll().key("thread").prop("stick", "end").prop("grow", true).children(posts);
@@ -369,8 +374,7 @@ impl App {
                 let nav = buttons_row("nav")
                     // Esc goes back here, so the × draws no keycap
                     .child(ui::button("← Back").key("back").size(ui::ButtonSize::Sm).keys(["esc"]).on_click(Msg::Read(None)))
-                    .child(ui::button("Show in stream").key("goto").size(ui::ButtonSize::Sm).on_click(Msg::Goto(i)))
-                    .child(close_x(false).key("x"));
+                    .child(ui::button("Show in stream").key("goto").size(ui::ButtonSize::Sm).on_click(Msg::Goto(i)));
                 // under it the reply, written in the composer's text: tern
                 // sends the keys, not which field has them
                 let text = self.input.text();
@@ -392,7 +396,7 @@ impl App {
                     .sendable(true)
                     .on_send(|t| Msg::Send(t.to_owned()))
                     .on_edit(|e| Msg::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len));
-                layer.push(inbox(posts.into(), nav.into()).foot(reply).into());
+                layer.push(inbox(posts.into(), nav, close_x(false)).foot(reply).into());
             }
             Some((Panel::Inbox, row)) => {
                 // the posts to the person as a mail list: a row a post, newest first, who
@@ -422,7 +426,7 @@ impl App {
                 } else {
                     ui::list().key("posts").selected(picked).children(mine).on_select(|id| Msg::Read(id.rsplit('.').next().and_then(|n| n.parse().ok()))).into()
                 };
-                layer.push(inbox(body, close_x(true).into()).into());
+                layer.push(inbox(body, buttons_row("nav"), close_x(true)).into());
             }
             Some((Panel::Keys, _)) => layer.push(keys_panel(
                 self.paths.data.join(crate::rules::FILE).display().to_string(),
