@@ -37,7 +37,8 @@ pub(super) fn closed(data: &Path, name: Option<&str>, cwd: &Path, tool: &str, in
         _ => return None,
     };
     let own = own_tree(data, name, cwd);
-    let at = paths.into_iter().map(|p| cwd.join(p)).find(|at| shut(data, own.as_deref(), at))?;
+    let creds = credentials(data);
+    let at = paths.into_iter().map(|p| cwd.join(p)).find(|at| shut_with(data, own.as_deref(), at, |path| creds.iter().any(|c| protected_under(path, c))))?;
     Some(not_yours(&at))
 }
 
@@ -130,6 +131,13 @@ pub(super) fn under(at: &Path, base: &Path) -> bool {
     }
 }
 
+/// Compare only for denial. A case variant can name the same protected
+/// path on a case-insensitive volume. It does not grant worktree access.
+fn protected_under(at: &Path, base: &Path) -> bool {
+    let mut parts = at.components();
+    base.components().all(|b| parts.next().is_some_and(|a| a.as_os_str().eq_ignore_ascii_case(b.as_os_str()))) || cfg!(windows) && under(at, base)
+}
+
 pub(super) fn mcp_settings_message() -> String {
     "Only the person can change MCP servers. Ask them to use collab mcp-server in their terminal.".into()
 }
@@ -141,7 +149,7 @@ fn mcp_private_message() -> String {
 fn mcp_settings_path(at: &Path) -> bool {
     // Ordinary tool paths never need to look up the person's settings directory.
     at.components().any(|part| part.as_os_str().eq_ignore_ascii_case("mcp"))
-        && crate::mcp_config::directory().is_ok_and(|dir| under(at, &dir) || real(&dir, 0).is_some_and(|dir| under(at, &dir)))
+        && crate::mcp_config::directory().is_ok_and(|dir| protected_under(at, &dir) || real(&dir, 0).is_some_and(|dir| protected_under(at, &dir)))
 }
 
 #[derive(Clone, Copy)]
@@ -181,8 +189,9 @@ pub(super) const HOLDS_CREDENTIALS: &str = "a directory that holds collab's cred
 
 /// The names `credentials` are kept under: the members' env files in the
 /// data, then the OpenAI key, the sign-in and the MCP servers' settings
-/// and tokens in collab's home.
-pub(super) const CREDENTIAL_NAMES: [&str; 4] = ["env", crate::harness::openai::api_key::FILE, crate::harness::openai::oauth::FILE, "mcp"];
+/// and tokens, and the Others endpoints in collab's home.
+pub(super) const CREDENTIAL_NAMES: [&str; 5] =
+    ["env", crate::harness::openai::api_key::FILE, crate::harness::openai::oauth::FILE, "mcp", crate::harness::others::endpoint::DIR];
 
 /// Where collab keeps credentials, for the data `data`.
 pub(super) fn credentials(data: &Path) -> Vec<PathBuf> {
@@ -200,19 +209,39 @@ pub(super) fn credentials(data: &Path) -> Vec<PathBuf> {
 /// is made only by a call that names it (`ln`), which this refuses.
 pub(super) fn credential(creds: &[PathBuf], at: &Path, recursive: bool) -> bool {
     let at = lexical(at);
-    creds.iter().any(|c| under(&at, c) || (recursive && under(c, &at)))
+    creds.iter().any(|c| protected_under(&at, c) || (recursive && protected_under(c, &at)))
 }
 
-/// Whether a glob, in directory `dir` with its first part `pattern`,
+/// Whether a relative glob `pattern` in directory `dir`
 /// reaches one of `creds`: names it, or, for a `recursive` read, one that
 /// holds it. `~/tern-*` reaches no `~/.collab`.
 pub(super) fn credential_glob(creds: &[PathBuf], dir: &Path, pattern: &str, recursive: bool) -> bool {
+    fn reaches(pattern: &[&str], path: &[Component<'_>], recursive: bool) -> bool {
+        // Index i marks a match through the first i path components.
+        let mut matched = vec![false; path.len() + 1];
+        matched[0] = true;
+        for &part in pattern {
+            if matched[path.len()] {
+                return true;
+            }
+            if part == "**" {
+                // Keep zero-directory matches. Walk forward to extend a match.
+                for (i, name) in path.iter().enumerate() {
+                    matched[i + 1] |= matched[i] && name.as_os_str().to_str().is_some_and(|n| !n.starts_with('.'));
+                }
+            } else {
+                for (i, name) in path.iter().enumerate().rev() {
+                    matched[i + 1] = matched[i] && name.as_os_str().to_str().is_some_and(|n| glob(part, n));
+                }
+                matched[0] = false;
+            }
+        }
+        matched[path.len()] || recursive && matched.contains(&true)
+    }
     let dir = lexical(dir);
+    let pattern: Vec<_> = pattern.split('/').filter(|p| !p.is_empty() && *p != ".").collect();
     credential(creds, &dir, false)
-        || creds.iter().any(|c| {
-            let next = c.strip_prefix(&dir).ok().and_then(|rest| rest.components().next()).and_then(|n| n.as_os_str().to_str());
-            next.is_some_and(|n| glob(pattern, n) && (recursive || dir.join(n) == *c))
-        })
+        || creds.iter().any(|c| protected_under(c, &dir) && reaches(&pattern, &c.components().skip(dir.components().count()).collect::<Vec<_>>(), recursive))
 }
 
 /// Whether shell glob `pattern` matches file name `name`: `*` and `?` as
@@ -228,8 +257,7 @@ fn glob(pattern: &str, name: &str) -> bool {
                 let end = rest.iter().position(|c| *c == ']').unwrap_or_default();
                 !n.is_empty() && from(&rest[end + 1..], &n[1..])
             }
-            Some(('\\', [c, rest @ ..])) => n.first() == Some(c) && from(rest, &n[1..]),
-            Some((c, rest)) => n.first() == Some(c) && from(rest, &n[1..]),
+            Some(('\\', [c, rest @ ..])) | Some((c, rest)) => n.first().is_some_and(|n| n.eq_ignore_ascii_case(c)) && from(rest, &n[1..]),
         }
     }
     if name.starts_with('.') && !pattern.starts_with('.') {
@@ -246,13 +274,19 @@ fn glob(pattern: &str, name: &str) -> bool {
 /// system's. A path whose links this cannot follow (a loop)
 /// is shut when it is in the data as written.
 pub(super) fn shut(data: &Path, own: Option<&Path>, at: &Path) -> bool {
+    shut_with(data, own, at, |_| false)
+}
+
+fn shut_with(data: &Path, own: Option<&Path>, at: &Path, denied: impl Fn(&Path) -> bool) -> bool {
     let shut_in = |at: &Path, data: &Path, own: Option<&Path>| under(at, data) && !own.is_some_and(|o| under(at, o));
     let written = lexical(at);
-    if shut_in(&written, data, own) || mcp_settings_path(&written) {
+    if shut_in(&written, data, own) || denied(&written) || mcp_settings_path(&written) {
         return true;
     }
     match real(at, 0) {
-        Some(r) => shut_in(&r, &real(data, 0).unwrap_or_else(|| data.to_path_buf()), own.and_then(|o| real(o, 0)).as_deref()) || mcp_settings_path(&r),
+        Some(r) => {
+            shut_in(&r, &real(data, 0).unwrap_or_else(|| data.to_path_buf()), own.and_then(|o| real(o, 0)).as_deref()) || denied(&r) || mcp_settings_path(&r)
+        }
         None => under(&written, data),
     }
 }

@@ -1388,6 +1388,84 @@ fn collab_s_credentials_are_read_by_no_member_call() {
     assert_eq!(reason("Glob", json!({"path": all, "pattern": "*"})), None);
 }
 
+#[test]
+fn others_endpoint_credentials_are_private() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path();
+    let home = crate::platform::paths::collab_home().unwrap();
+    let key = home.join("others/fixture-only.json").display().to_string().replace('\\', "/");
+    for (tool, input) in [
+        ("Read", json!({"file_path": key})),
+        ("Grep", json!({"path": key, "pattern": "fixture"})),
+        ("Write", json!({"file_path": key, "content": "fixture"})),
+        ("Edit", json!({"file_path": key, "old_string": "old", "new_string": "new"})),
+        ("Bash", json!({"command": format!("cat '{key}'")})),
+        ("Bash", json!({"command": format!("touch '{key}'")})),
+        ("Bash", json!({"command": format!("for p in '{key}'; do cat \"$p\"; done")})),
+    ] {
+        for mode in ["default", "plan", "auto", "acceptEdits", "bypassPermissions", "dontAsk"] {
+            let event = json!({"tool_name": tool, "tool_input": input, "cwd": data, "permission_mode": mode});
+            let reply = hook(data, Some("bob"), &event.to_string()).unwrap_or_else(|| panic!("{tool} passed in {mode}"));
+            let reply: serde_json::Value = serde_json::from_str(&reply).unwrap();
+            assert_eq!(reply["hookSpecificOutput"]["permissionDecision"], "deny", "{tool} in {mode}");
+        }
+    }
+}
+
+#[test]
+fn credential_glob_checks_the_path_after_the_first_wildcard() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("collab/fixture");
+    let cwd = data.join("worktrees/bob");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let check = |cmd| refusal(&data, Some("bob"), "Bash", &json!({"command": cmd}), &cwd, false, false);
+    for cmd in ["cat ../../../*/env/*", "head ../../../../*/*/env/*", "tail ../../../**/env/*", "cat < ../../../*/env/bob"] {
+        assert!(check(cmd).is_some(), "{cmd}");
+    }
+    for cmd in ["ls ../../../*/env/*", "cat ../../../*/notes/*.md", "cat ../../../*/env-notes/*", "cat ~/tern-*/*.rs"] {
+        assert_eq!(check(cmd), None, "{cmd}");
+    }
+}
+
+#[test]
+fn find_feeding_xargs_checks_for_recursive_credential_reads() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("collab/fixture");
+    let cwd = data.join("worktrees/bob");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let check = |cmd| refusal(&data, Some("bob"), "Bash", &json!({"command": cmd}), &cwd, false, false);
+    for cmd in [
+        "find ..//.. -type f | xargs cat",
+        "find ~ -type f | xargs grep FIXTURE",
+        "find ../../ -type f -print0 | xargs -0 head",
+        "find ../../ -type f | xargs -I{} sh -c 'head \"$1\"' _ {}",
+        "find ../../ -type f | sort | xargs strings",
+        "cd ../.. && find -type f | xargs /usr/bin/tail",
+    ] {
+        assert!(check(cmd).is_some_and(|reason| reason.contains("holds collab's credentials")), "{cmd}");
+    }
+    for cmd in [
+        "find ../../ -type f | wc -l",
+        "find ../../ -type f | sort",
+        "find ../../ -type f | xargs -n1 echo",
+        "find src -type f | xargs cat",
+        "find ../../ -type f; printf x | xargs cat",
+    ] {
+        assert_eq!(check(cmd), None, "{cmd}");
+    }
+}
+
+#[test]
+fn credential_paths_deny_case_variants_without_widening_worktree_access() {
+    let base = PathBuf::from("/fixture/Collab");
+    let creds = vec![base.join("mcp")];
+    assert!(credential(&creds, &base.join("MCP/fixture.token"), false));
+    assert!(!credential(&creds, &base.join("MCP-notes/fixture.txt"), false));
+    if !cfg!(windows) {
+        assert!(!under(&base.join("WORKTREES/bob"), &base.join("worktrees")));
+    }
+}
+
 /// The hook's cost per call, run alone: `cargo test --release --lib
 /// hook_cost -- --ignored --nocapture --test-threads 1`.
 #[test]

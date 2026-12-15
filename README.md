@@ -275,9 +275,9 @@ choose. The tool check sends one small request to your endpoint. Others
 members do not support MCP tools or image input. In setup, select a saved
 model explicitly, or use `/model @name others/<endpoint>/<model>` later.
 
-Collab stores each endpoint in a separate file in its data directory. On
-Unix, Collab sets the file mode to 0600. On Windows, the file inherits
-the directory’s access permissions. Keep the data directory in a place
+Collab stores each endpoint in a separate file under `others/` in its home
+directory. On Unix, Collab sets the file mode to 0600. On Windows, the file
+inherits the directory’s access permissions. Keep Collab's home in a place
 that only your account can read. An `http` address works only for this
 computer; other addresses need `https`.
 

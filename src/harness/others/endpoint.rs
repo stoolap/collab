@@ -38,7 +38,7 @@ pub const MASK: &str = "••••";
 pub const ASSUMED_WINDOW: u64 = 32_768;
 
 /// The directory of the endpoint files in collab's home.
-const DIR: &str = "others";
+pub(crate) const DIR: &str = "others";
 /// The file format this reads and writes.
 const VERSION: u64 = 1;
 const NAME_MAX: usize = 32;

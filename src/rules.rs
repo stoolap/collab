@@ -678,19 +678,13 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
     let cred_paths = std::cell::OnceCell::new();
     let creds = || cred_paths.get_or_init(|| credentials(data));
     // whether `here` is in a place named as one of the credentials
-    let credential_name = |part: &str| CREDENTIAL_NAMES.contains(&part);
+    let credential_name = |part: &str| CREDENTIAL_NAMES.iter().any(|n| part.eq_ignore_ascii_case(n));
     let held = |here: &Option<PathBuf>| here.as_ref().is_some_and(|h| h.iter().any(|part| part.to_str().is_some_and(credential_name)));
     let mut inside = held(&here);
     // whether word `t` may name a credential, at no cost for most: its
     // name is one, a variable, ~ or a glob is put in first, or `here` is in one
     let named = |inside: bool, t: &str| {
-        inside
-            || t.starts_with('$')
-            || t.starts_with('~')
-            || t.contains('*')
-            || t.contains('?')
-            || t.contains('[')
-            || CREDENTIAL_NAMES.iter().any(|n| t.contains(n)) && t.split(['/', '\\']).any(credential_name)
+        inside || t.starts_with('$') || t.starts_with('~') || t.contains('*') || t.contains('?') || t.contains('[') || t.split(['/', '\\']).any(credential_name)
     };
     // where `t` from `here` is, when it is a file this can tell
     let at = |here: &Option<PathBuf>, t: &str, vars: &[(String, Option<String>)]| {
@@ -709,6 +703,13 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
             // from where this cannot tell: only a whole path is known
             None if Path::new(&t).is_absolute() => Some(PathBuf::from(t)),
             None => None,
+        }
+    };
+    let reaches = |here: &Option<PathBuf>, t: &str, vars: &[(String, Option<String>)], deep| match t.find(['*', '?', '[']) {
+        None => at(here, t, vars).is_some_and(|p| credential(creds(), &p, deep)),
+        Some(g) => {
+            let cut = t[..g].rfind('/').map_or(0, |s| s + 1);
+            at(here, &t[..cut], vars).is_some_and(|dir| credential_glob(creds(), &dir, &t[cut..], deep))
         }
     };
     // a write to where this cannot tell (a variable it cannot put in, a
@@ -746,16 +747,34 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
     while !remaining.is_empty() {
         if (matches!(remaining.first(), Some(Word::Text(t, false)) if t == "for") || matches!(remaining.get(1), Some(Word::Op(op)) if op == "("))
             && simple_group_source(command)
-            && read_group(remaining, |args, var| {
-                let safe_path = |arg: &str| at(&here, arg, &vars).is_none_or(|path| private_settings(data, &path).is_none());
-                compound_read(args, var, safe_path)
-            })
-            .is_some()
         {
-            break;
+            let mut denied = None;
+            let group = read_group(remaining, |args, var| {
+                let Some((&name, rest)) = args.split_first() else { return false };
+                let deep = recursive(name, rest);
+                let safe_path = |arg: &str| {
+                    if (!names_only(name) || deep) && (deep || named(inside, arg)) && reaches(&here, arg, &vars, deep) {
+                        denied = Some(if deep && !reaches(&here, arg, &vars, false) {
+                            format!("Command {} ({name}) reads {HOLDS_CREDENTIALS}", step + 1)
+                        } else {
+                            CREDENTIALS.into()
+                        });
+                        return false;
+                    }
+                    at(&here, arg, &vars).is_none_or(|path| private_settings(data, &path).is_none())
+                };
+                compound_read(args, var, safe_path)
+            });
+            if denied.is_some() {
+                return denied;
+            }
+            if group.is_some() {
+                break;
+            }
         }
         let n = remaining.iter().position(|w| matches!(w, Word::Op(op) if starts(op))).unwrap_or(remaining.len());
         let cmd = &remaining[..n];
+        let after = &remaining[n..];
         remaining = &remaining[(n + 1).min(remaining.len())..];
         for (i, w) in cmd.iter().enumerate() {
             if let (Word::Op(op), Some(Word::Text(t, _))) = (w, cmd.get(i + 1))
@@ -769,7 +788,7 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
                 if let Some(settings) = private_settings(data, &a) {
                     return Some(settings.message(false));
                 }
-                if named(inside, t) && credential(creds(), &a, false) {
+                if named(inside, t) && reaches(&here, t, &vars, false) {
                     return Some(CREDENTIALS.into());
                 }
                 if op != "<" && ours(&a) {
@@ -822,22 +841,21 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
         }
         // a credential read, or a directory that holds one read whole; a
         // name printed or listed reads none
-        let deep = recursive(name, rest);
-        let names = matches!(name, "echo" | "printf" | "ls" | "stat" | "test" | "[" | "realpath" | "readlink" | "basename" | "dirname" | "du" | "find" | "cd");
-        let reaches = |t: &str, deep: bool| match t.find(['*', '?', '[']) {
-            None => at(&here, t, &vars).is_some_and(|p| credential(creds(), &p, deep)),
-            // a glob reaches only what it matches
-            Some(g) => {
-                let cut = t[..g].rfind('/').map_or(0, |s| s + 1);
-                let pattern = t[cut..].split('/').next().unwrap_or_default();
-                at(&here, &t[..cut], &vars).is_some_and(|dir| credential_glob(creds(), &dir, pattern, deep))
-            }
-        };
-        if (!names || deep)
-            && let Some(t) = args.iter().copied().flat_map(paths).filter(|t| !t.starts_with('-') && (deep || named(inside, t))).find(|t| reaches(t, deep))
+        let deep = recursive(name, rest) || name == "find" && pipes_to_xargs_read(after);
+        let implicit_find_root =
+            (name == "find" && deep && rest.iter().find(|&&arg| !matches!(arg, "-H" | "-L" | "-P")).is_none_or(|arg| arg.starts_with('-') || *arg == "!"))
+                .then_some(".");
+        if (!names_only(name) || deep)
+            && let Some(t) = args
+                .iter()
+                .copied()
+                .flat_map(paths)
+                .chain(implicit_find_root)
+                .filter(|t| !t.starts_with('-') && (deep || named(inside, t)))
+                .find(|t| reaches(&here, t, &vars, deep))
         {
             // a search over a directory that holds one wants a smaller directory
-            if deep && !reaches(t, false) {
+            if deep && !reaches(&here, t, &vars, false) {
                 return Some(format!("Command {step} ({name}) reads {HOLDS_CREDENTIALS}"));
             }
             return Some(format!("Command {step} ({name}): {CREDENTIALS}"));
@@ -970,6 +988,10 @@ fn known_write(name: &str, rest: &[&str]) -> bool {
                 .is_ok_and(|(sub, _)| matches!(sub, "add" | "checkout" | "commit" | "fetch" | "merge" | "rebase" | "reset" | "restore" | "switch")))
 }
 
+fn names_only(name: &str) -> bool {
+    matches!(name, "echo" | "printf" | "ls" | "stat" | "test" | "[" | "realpath" | "readlink" | "basename" | "dirname" | "du" | "find" | "cd")
+}
+
 /// Whether program `name` with words `rest` reads every file under a
 /// directory: a credential file in one it is given is read too.
 fn recursive(name: &str, rest: &[&str]) -> bool {
@@ -986,6 +1008,30 @@ fn recursive(name: &str, rest: &[&str]) -> bool {
         "rg" | "ag" | "ack" | "zip" | "7z" | "rsync" => true,
         _ => false,
     }
+}
+
+/// `find` lists names, but xargs can pass them to a program that reads
+/// the files. Follow the pipeline, not a separate command after it.
+fn pipes_to_xargs_read(mut words: &[Word]) -> bool {
+    while let [Word::Op(pipe), rest @ ..] = words {
+        if pipe != "|" {
+            break;
+        }
+        let end = rest.iter().position(|w| matches!(w, Word::Op(op) if starts(op))).unwrap_or(rest.len());
+        let args = texts(&rest[..end]);
+        // command_at treats xargs as a wrapper, just like env or timeout.
+        if let Some(xargs) = args[..command_at(&args)].iter().position(|a| program(a) == "xargs") {
+            // With no command xargs uses echo. Do not guess where an
+            // unrecognized option ends or what another program reads.
+            let mut opts = args[xargs + 1..].iter().copied().skip_while(|opt| matches!(*opt, "-0" | "-r" | "-n1"));
+            let target = opts.next().filter(|opt| *opt != "--").or_else(|| opts.next());
+            if target.is_some_and(|target| !matches!(program(target), "echo" | "printf")) {
+                return true;
+            }
+        }
+        words = &rest[end..];
+    }
+    false
 }
 
 /// Whether setting `key` before a program can make it load or run another:
@@ -1112,7 +1158,7 @@ fn sed_script_runs(script: &str) -> bool {
     }
 }
 
-fn compound_read(args: &[&str], var: Option<(&str, &[Word])>, safe_path: impl Fn(&str) -> bool) -> bool {
+fn compound_read(args: &[&str], var: Option<(&str, &[Word])>, mut safe_path: impl FnMut(&str) -> bool) -> bool {
     let Some((&name, rest)) = args.split_first() else { return false };
     if name != program(name) || matches!(name, "cargo" | "python" | "python3") || !reads(name, rest) || read_option(name, &[], rest).is_some() {
         return false;
@@ -1121,9 +1167,9 @@ fn compound_read(args: &[&str], var: Option<(&str, &[Word])>, safe_path: impl Fn
         if let Some((var, items)) = var
             && arg.strip_prefix('$').is_some_and(|name| name == var || name.strip_prefix('{').and_then(|name| name.strip_suffix('}')) == Some(var))
         {
-            return items.iter().all(|w| matches!(w, Word::Text(item, _) if !item.starts_with('-') && paths(item).into_iter().all(&safe_path)));
+            return items.iter().all(|w| matches!(w, Word::Text(item, _) if !item.starts_with('-') && paths(item).into_iter().all(&mut safe_path)));
         }
-        !arg.contains(['$', '*', '?', '[', ']', '{', '}', '~']) && paths(arg).into_iter().all(&safe_path)
+        !arg.contains(['$', '*', '?', '[', ']', '{', '}', '~']) && paths(arg).into_iter().all(&mut safe_path)
     })
 }
 
