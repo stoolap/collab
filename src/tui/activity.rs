@@ -25,6 +25,16 @@ use ratatui::style::{Color, Style};
 use ratatui::text::{Line, Span};
 
 const WEEKS: usize = 53;
+/// The grid of a full-width Spend panel in Tern: the panel is 720 px at
+/// most, 684 inside; the row labels take 22 px of it.
+const FULL_GRID: u32 = 662;
+/// A middle cell's 11 px and its 3 px gap; the last week has no gap.
+const MD_STEP: u32 = 14;
+/// Tern draws the grid 84 px narrower than its window, and the pane's
+/// columns, at 8 px, reach to within 7 px of the window: 78 px keeps the
+/// grid inside the panel at every width. Tern's reported cell size is in
+/// device pixels, with no scale to turn it into CSS pixels.
+const GRID_INSET: u32 = 78;
 const WEEKDAYS: [&str; 7] = ["M", "", "W", "", "F", "", ""];
 const METRIC: &str = "Recorded member turns per local day";
 const LOADING: &str = "Loading activity history…";
@@ -110,12 +120,9 @@ impl Activity {
     }
 
     pub(super) fn tern(&self, cols: u32) -> Option<Node<Msg>> {
-        // Small Tern heatmaps use a fixed 10 px pitch. Leave room for the
-        // overlay gutters, weekday labels and the last month's label.
-        let weeks = if cols == 0 { WEEKS } else { ((cols.saturating_mul(8).saturating_sub(76) / 10) as usize).clamp(1, WEEKS) };
         self.render(
             Local::now().date_naive(),
-            weeks,
+            tern_weeks(cols),
             |calendar, counts| {
                 if let Some(node) = &calendar.tern {
                     return node.clone();
@@ -131,7 +138,7 @@ impl Activity {
     pub(super) fn terminal(&self, width: usize, lines: &mut Vec<Line<'static>>) {
         let rows = self.render(
             Local::now().date_naive(),
-            width.saturating_sub(2).clamp(1, WEEKS),
+            terminal_weeks(width),
             |calendar, _| calendar.terminal_rows(width),
             |reason| super::wrap(reason, width.max(1)).into_iter().map(Line::raw).collect(),
         );
@@ -144,6 +151,19 @@ impl Activity {
     pub(super) fn from_counts(counts: Counts) -> Self {
         Self(RefCell::new(History::Ready { counts, cache: None }))
     }
+}
+
+/// The weeks of Tern's middle cells that fit a pane `cols` wide, inside a
+/// panel of at most 720 px.
+fn tern_weeks(cols: u32) -> usize {
+    let grid = if cols == 0 { FULL_GRID } else { cols.saturating_mul(8).saturating_sub(GRID_INSET).min(FULL_GRID) };
+    ((grid + 3) / MD_STEP).clamp(1, WEEKS as u32) as usize
+}
+
+/// The weeks that fit a terminal panel `width` columns wide, two columns a
+/// day after the weekday labels.
+fn terminal_weeks(width: usize) -> usize {
+    (width.saturating_sub(2) / 2).clamp(1, WEEKS)
 }
 
 impl Calendar {
@@ -217,7 +237,7 @@ impl Calendar {
         let levels: Vec<Vec<_>> = self.cells.iter().map(|row| row[..self.weeks].iter().map(|n| n.map(|v| f64::from(v) / 4.0)).collect()).collect();
         let chart = ui::chart(ui::ChartKind::Heatmap)
             .key("calendar")
-            .size(ui::Size::Sm)
+            .size(ui::Size::Md)
             .rows(WEEKDAYS.map(str::to_owned).to_vec())
             .cols(cols)
             .cells(levels)
@@ -237,10 +257,15 @@ impl Calendar {
             )
             .child(chart);
         let legend =
-            ui::chart(ui::ChartKind::Heatmap).key("scale").size(ui::Size::Sm).cells(vec![vec![Some(0.0), Some(0.25), Some(0.5), Some(0.75), Some(1.0)]]);
+            ui::chart(ui::ChartKind::Heatmap).key("scale").size(ui::Size::Md).cells(vec![vec![Some(0.0), Some(0.25), Some(0.5), Some(0.75), Some(1.0)]]);
         let scale = ui::row().role("omp.usage.legend").gap("sm").align("center").child(ui::text("Less")).child(legend).child(ui::text("More"));
         let footer = ui::row().role("omp.usage.activity.foot").gap("sm").align("center").child(ui::text(self.summary()));
-        if self.weeks < WEEKS { section.child(footer).child(scale).into() } else { section.child(footer.child(ui::spacer().grow(1.0)).child(scale)).into() }
+        // the scale goes beside the summary only in a full-width panel
+        if self.weeks < tern_weeks(0) {
+            section.child(footer).child(scale).into()
+        } else {
+            section.child(footer.child(ui::spacer().grow(1.0)).child(scale)).into()
+        }
     }
 
     fn terminal_rows(&self, width: usize) -> Vec<Line<'static>> {
@@ -254,12 +279,15 @@ impl Calendar {
             rows.extend(super::wrap("Activity", width).into_iter().map(Line::raw));
             rows.extend(super::wrap(&dates, width).into_iter().map(Line::raw));
         }
-        if width >= 3 {
+        if width >= 4 {
+            // each day takes two columns
+            let step = 2;
+            let span = weeks * step;
             let mut labels = String::from("  ");
             let mut used = 0;
-            for (column, name) in self.months() {
-                let column = column.min(weeks.saturating_sub(name.len()));
-                if (used == 0 || column > used) && column + name.len() <= weeks {
+            for (week, name) in self.months() {
+                let column = (week * step).min(span.saturating_sub(name.len()));
+                if (used == 0 || column > used) && column + name.len() <= span {
                     labels.push_str(&" ".repeat(column - used));
                     labels.push_str(&name);
                     used = column + name.len();
@@ -267,7 +295,7 @@ impl Calendar {
             }
             rows.push(Line::raw(labels));
             for (row, label) in self.cells.iter().zip(WEEKDAYS) {
-                let cells: String = row[..weeks].iter().map(|&n| n.map_or(' ', glyph)).collect();
+                let cells: String = row[..weeks].iter().flat_map(|&n| std::iter::repeat_n(n.map_or(' ', glyph), step)).collect();
                 rows.push(Line::from(vec![Span::raw(format!("{label:<2}")), Span::styled(cells, Style::default().fg(Color::Cyan))]));
             }
         }
@@ -317,12 +345,65 @@ mod tests {
         assert_eq!(chart.props()["tips"][0], serde_json::json!(["14 Dec · 494 turns"]));
         assert_eq!(one_week.summary(), "3 active days · longest streak 3 days");
         assert_eq!(one_week.dates(), "14 Dec 2026 – 16 Dec 2026");
-        let wide = c.terminal_rows(80);
-        let narrow = Calendar::new(today, 23, &counts).terminal_rows(25);
-        assert!(wide.iter().any(|line| line.width() == 55));
+        let wide = Calendar::new(today, terminal_weeks(80), &counts).terminal_rows(80);
+        let narrow = Calendar::new(today, terminal_weeks(25), &counts).terminal_rows(25);
+        assert!(wide.iter().any(|line| line.width() == 80));
         assert!(narrow.iter().all(|line| line.width() <= 25));
         let monday = |rows: Vec<Line<'static>>| rows.into_iter().map(|line| line.to_string()).find(|row| row.starts_with("M ")).unwrap();
         assert!(monday(wide).ends_with(&monday(narrow)[2..]));
+    }
+
+    #[test]
+    fn activity_calendar_fills_a_full_width_panel() {
+        // Tern: the same middle cells at every width, as many weeks as the
+        // panel holds; a full 720 px panel holds 47 and leaves under a week
+        let full = tern_weeks(0);
+        assert_eq!(full, 47);
+        let drawn = |weeks: usize| weeks as u32 * MD_STEP - 3;
+        assert!(drawn(full) <= FULL_GRID && FULL_GRID - drawn(full) < MD_STEP);
+        assert_eq!([tern_weeks(93), tern_weeks(176), tern_weeks(92)], [full; 3]);
+        // as measured in Tern: a 390 px phone has 47 columns and a 306 px
+        // grid, a 700 px window 86 columns and a 616 px grid
+        assert_eq!([tern_weeks(47), tern_weeks(86)], [21, 43]);
+        assert!(drawn(21) <= 306 && drawn(43) <= 616);
+        // the grid is at least 77 px narrower than the columns: never wider
+        for cols in 12..=200 {
+            assert!(drawn(tern_weeks(cols)) <= (cols * 8 - 77).min(FULL_GRID), "{cols}");
+        }
+        assert_eq!(tern_weeks(5), 1);
+        let today = date(16);
+        let counts = Counts::from([(date(14), 5), (first_day(today, full), 2), (first_day(today, WEEKS), 9)]);
+        let wide = Calendar::new(today, full, &counts);
+        let node = wide.tern_node(&counts);
+        let chart = &node.child_nodes()[1];
+        assert_eq!(chart.props()["size"], "md");
+        assert_eq!(chart.props()["cells"][0].as_array().unwrap().len(), full);
+        // the dates and the summary tell only the weeks drawn
+        assert_eq!(wide.dates(), "26 Jan 2026 – 16 Dec 2026");
+        assert_eq!(wide.summary(), "2 active days · longest streak 1 day");
+        // the scale's sample in the same cells, beside the summary
+        let footer = &node.child_nodes()[2];
+        assert_eq!(footer.child_nodes()[2].child_nodes()[1].props()["size"], "md");
+        // a phone: the same cells, the scale under the summary
+        let phone = Calendar::new(today, 22, &counts).tern_node(&counts);
+        assert_eq!(phone.child_nodes()[1].props()["size"], "md");
+        assert_eq!(phone.child_nodes()[3].child_nodes()[1].props()["size"], "md");
+
+        // the terminal: two columns a day at every width, the weeks that fit
+        assert_eq!([terminal_weeks(140), terminal_weeks(108), terminal_weeks(80), terminal_weeks(3)], [WEEKS, WEEKS, 39, 1]);
+        for width in [140, 80, 40] {
+            let c = Calendar::new(today, terminal_weeks(width), &counts);
+            let rows: Vec<String> = c.terminal_rows(width).into_iter().map(|l| l.to_string()).collect();
+            let monday = rows.iter().find(|r| r.starts_with("M ")).unwrap();
+            let cells: Vec<char> = monday.chars().skip(2).collect();
+            assert_eq!(cells.len(), 2 * c.weeks);
+            assert!(cells.chunks(2).all(|pair| pair[0] == pair[1]));
+            assert!(rows.iter().all(|r| r.chars().count() <= width));
+            // each month's name over its first week
+            let first = c.months().nth(1).unwrap();
+            let line = rows.iter().find(|r| r.contains(&first.1)).unwrap();
+            assert_eq!(line[..line.find(&first.1).unwrap()].chars().count() - 2, first.0 * 2);
+        }
     }
 
     #[test]
