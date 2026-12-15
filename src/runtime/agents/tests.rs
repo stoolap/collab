@@ -193,7 +193,7 @@ fn a_new_session_is_told_its_scratch_and_one_that_continues_keeps_its_prompt() {
     let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
     std::fs::create_dir_all(&paths.data).unwrap();
     let own = crate::platform::scratch::root(&paths.data).unwrap().join("ann");
-    let told = format!("in your scratch directory {d}/<task id>, or in {d} with no task.", d = own.display());
+    let told = format!("in your scratch directory {}, or in {} with no task.", own.join("<task id>").display(), own.display());
     // a new session in the one shared directory: told, its directory made
     let mut a = Agent::new("ann", tmp.path().to_owned(), None, None);
     let place = a.place(&paths, "robin");
@@ -235,6 +235,10 @@ fn a_new_session_is_told_where_to_build_main_once_build_dir_is_set() {
     let target = crate::platform::scratch::build_root(&paths.data).unwrap().unwrap().join("ann").join("main-target");
     let place = a.place(&paths, "robin");
     assert!(place.contains(&format!("never change it. {} Each merge", crate::rules::main_build_text(&target))), "{place}");
+    // each path with the platform's separator alone
+    let copy = paths.data.join("main");
+    assert!(place.contains(&format!(" {} is the main checkout's last commit", copy.display())), "{place}");
+    assert!(place.contains(&format!("`git -C {} log -1`", copy.display())), "{place}");
     // one that continues a session begun without it keeps its prompt
     a.session = Some("s1".into());
     let file = paths.data.join("prompt/ann");

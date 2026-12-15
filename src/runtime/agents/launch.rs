@@ -200,14 +200,14 @@ impl Agent {
         who + &format!(
             "You work in your own git worktree, on the branch collab/{name}.{base} Every member has one \
              next to yours: ../<name> is theirs. Read their work in their worktree. The main checkout \
-             is {root}: do not change it unless the user asks. {data}/main is the main checkout's last commit, kept by collab: \
+             is {root}: do not change it unless the user asks. {copy} is the main checkout's last commit, kept by collab: \
              build, measure or try the main branch there (a before, a review's compare), never change it.{main} \
              Each merge moves it, even mid-build, and a pull made outside collab reaches it only at collab's next \
-             merge or start: `git -C {data}/main log -1` shows where it is.{scratch}",
+             merge or start: `git -C {copy} log -1` shows where it is.{scratch}",
             main = self.main_place(paths),
             name = self.name,
             root = paths.root.display(),
-            data = paths.data.display()
+            copy = paths.data.join("main").display()
         )
     }
 
@@ -221,7 +221,7 @@ impl Agent {
             return String::new();
         }
         let scratch = crate::platform::scratch::root(&paths.data).and_then(|r| crate::platform::scratch::member_dir(&r, &self.name).map_err(|e| e.to_string()));
-        scratch.map_or_else(|_| String::new(), |dir| format!(" {SCRATCH} {dir}/<task id>, or in {dir} with no task.", dir = dir.display()))
+        scratch.map_or_else(|_| String::new(), |dir| format!(" {SCRATCH} {}, or in {} with no task.", dir.join("<task id>").display(), dir.display()))
     }
 
     /// Where it builds collab's main copy, with the person's build-dir set:
