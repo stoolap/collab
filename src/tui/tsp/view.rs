@@ -531,7 +531,11 @@ impl App {
                 .child(spin)
                 .child(ui::node("elapsed").key("time").prop("age", since.elapsed().as_millis() as u64))
                 .child(ui::text("|").key("sep").role("omp.working.sep"))
-                .child(ui::text(label).key("label").role("omp.working.label"));
+                .child(ui::shimmer(label).key("label").role("omp.working.label").mode(ui::ShimmerMode::Classic).palette(ui::ShimmerPalette {
+                    low: Some("dim".into()),
+                    mid: Some("muted".into()),
+                    high: Some("accent".into()),
+                }));
             activity = activity.child(ui::col().key("status").role("omp.hud.status").child(working));
         }
         // only while a task waits on the board (open, held, in review or

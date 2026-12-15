@@ -6914,6 +6914,13 @@ fn the_members_are_tern_tray_over_the_composer() {
     for want in [r#""role":"omp.working""#, r#""k":"spinner""#, r#""k":"elapsed""#, r#""text":"1 working""#] {
         assert!(r.contains(want), "{want} missing: {r}");
     }
+    let activity: serde_json::Value = serde_json::from_str(&r).unwrap();
+    let label = &activity["c"][0]["c"][0]["c"][3];
+    assert_eq!(label["k"], "shimmer");
+    assert_eq!(label["p"]["key"], "label");
+    assert_eq!(label["p"]["role"], "omp.working.label");
+    assert_eq!(label["p"]["mode"], "classic");
+    assert_eq!(label["p"]["palette"], serde_json::json!({ "low": "dim", "mid": "muted", "high": "accent" }));
     // what each does is on its card, not again over it; who waits for the
     // person is there by name, its card perhaps out of view
     assert!(!r.contains("@alice Bash cargo build"), "{r}");
