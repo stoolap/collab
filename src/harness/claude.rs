@@ -408,33 +408,80 @@ fn process_events(name: String, mcp: Option<std::path::PathBuf>, env: Option<std
     let mut told = false;
     // the Bash calls with no result yet
     let mut bash: Vec<String> = Vec::new();
+    let mut held = None;
     move |m| {
-        let mut out = member_events(&name, mcp.as_deref(), m);
-        if told {
-            return out;
-        }
-        let mut refused = false;
-        for e in &out {
-            match e {
-                AgentEvent::ToolUse { id, name, .. } if name == "Bash" => bash.push(id.clone()),
-                AgentEvent::ToolResult { id, is_error, text } => {
-                    if let Some(i) = bash.iter().position(|b| b == id) {
-                        bash.swap_remove(i);
-                        refused |= session_env::too_long(*is_error, text);
-                    }
-                }
-                // Background tasks have their own task IDs. These IDs only
-                // match command start failures reported during the turn.
-                AgentEvent::TurnEnd { .. } => bash.clear(),
-                _ => {}
+        with_summary(&mut held, m, |m| {
+            let mut out = member_events(&name, mcp.as_deref(), m);
+            if told {
+                return out;
             }
-        }
-        if refused {
-            told = true;
-            out.push(AgentEvent::Notice(session_env::not_started(&name, env.as_deref())));
-        }
-        out
+            let mut refused = false;
+            for e in &out {
+                match e {
+                    AgentEvent::ToolUse { id, name, .. } if name == "Bash" => bash.push(id.clone()),
+                    AgentEvent::ToolResult { id, is_error, text } => {
+                        if let Some(i) = bash.iter().position(|b| b == id) {
+                            bash.swap_remove(i);
+                            refused |= session_env::too_long(*is_error, text);
+                        }
+                    }
+                    // Background tasks have their own task IDs. These IDs only
+                    // match command start failures reported during the turn.
+                    AgentEvent::TurnEnd { .. } => bash.clear(),
+                    _ => {}
+                }
+            }
+            if refused {
+                told = true;
+                out.push(AgentEvent::Notice(session_env::not_started(&name, env.as_deref())));
+            }
+            out
+        })
     }
+}
+
+/// Claude Code's synthetic message after a compaction: this preamble, then
+/// `Summary:`, the summary, and last a pointer to the whole transcript.
+const SUMMARY_PREAMBLE: &str = "This session is being continued from a previous conversation";
+const SUMMARY_END: &str = "\n\nIf you need specific details from before compaction";
+
+/// Line `m` through `parse`. A compaction's end waits for the next line,
+/// which may be its summary: it goes out first, with the summary or none.
+/// Nothing else waits. `Value::Null`: the output ended.
+fn with_summary(held: &mut Option<(AgentEvent, Value)>, m: Value, parse: impl FnOnce(Value) -> Vec<AgentEvent>) -> Vec<AgentEvent> {
+    let released = held.take().map(|(mut e, session)| {
+        if let AgentEvent::Compacted { summary, .. } = &mut e {
+            *summary = compact_summary(&m, &session);
+        }
+        e
+    });
+    if m.is_null() {
+        return released.into_iter().collect();
+    }
+    let session = (m["type"] == "system" && m["subtype"] == "compact_boundary").then(|| m["session_id"].clone());
+    let mut out = parse(m);
+    if let Some(session) = session
+        && let Some(i) = out.iter().position(|e| matches!(e, AgentEvent::Compacted { .. }))
+    {
+        *held = Some((out.remove(i), session));
+    }
+    if let Some(e) = released {
+        out.insert(0, e);
+    }
+    out
+}
+
+/// The summary on line `m`, if it is the synthetic message of the main
+/// conversation of `session` that follows its compaction.
+fn compact_summary(m: &Value, session: &Value) -> Option<String> {
+    let main = m["parent_tool_use_id"].is_null() && session.is_string() && m["session_id"] == *session;
+    if m["type"] != "user" || m["isSynthetic"] != true || m["isReplay"] == true || !main {
+        return None;
+    }
+    let (_, rest) = m["message"]["content"].as_str()?.strip_prefix(SUMMARY_PREAMBLE)?.split_once("\nSummary:\n")?;
+    // the summary may quote the pointer an earlier compaction left
+    let summary = rest.rfind(SUMMARY_END).map_or(rest, |i| &rest[..i]).trim();
+    Some(summary.to_owned()).filter(|s| !s.is_empty())
 }
 
 /// A side question's process (/btw) on `l.session`: a fork of it that is
@@ -1278,7 +1325,7 @@ mod tests {
             let mut proc = Claude::new(child, stdin, "claude-output-closed").unwrap();
             let (tx, rx) = std::sync::mpsc::channel();
             let start = Instant::now();
-            proc.listen(stdout, 0, tx, |_| vec![AgentEvent::Session("unexpected".into())]).unwrap();
+            proc.listen(stdout, 0, tx, |m| if m.is_null() { vec![] } else { vec![AgentEvent::Session("unexpected".into())] }).unwrap();
             let first = rx.recv_timeout(Duration::from_secs(5));
             let elapsed = start.elapsed();
             let status = proc.child.lock().unwrap().try_wait().unwrap();
@@ -1633,6 +1680,100 @@ mod tests {
         assert_eq!(ends(&mut events, ok), [] as [u16; 0]);
     }
 
+    /// Claude Code 2.1.348's lines after `/compact`, as a fake server drew
+    /// them: the boundary, then the summary as a synthetic user message.
+    fn boundary(trigger: &str, session: &str) -> Value {
+        json!({"type":"system","subtype":"compact_boundary","session_id":session,"uuid":"u1",
+            "compact_metadata":{"trigger":trigger,"pre_tokens":120,"post_tokens":2572,"duration_ms":5}})
+    }
+
+    fn summary_line(session: &str, summary: &str) -> Value {
+        let text = format!(
+            "{SUMMARY_PREAMBLE} that ran out of context. The summary below covers the earlier portion of the conversation.\n\n<system-reminder>\n</system-reminder>\nSummary:\n{summary}{SUMMARY_END} (like exact code snippets), read the full transcript at: /tmp/example/s1.jsonl"
+        );
+        json!({"type":"user","message":{"role":"user","content":text},"parent_tool_use_id":null,"session_id":session,"uuid":"u2","isSynthetic":true,"isReplay":false})
+    }
+
+    fn summaries(events: &[AgentEvent]) -> Vec<(bool, Option<&str>)> {
+        events.iter().filter_map(|e| if let AgentEvent::Compacted { auto, summary, .. } = e { Some((*auto, summary.as_deref())) } else { None }).collect()
+    }
+
+    /// The summary goes with its compaction, manual or on its own, and the
+    /// synthetic line draws nothing else; two compactions keep their own.
+    #[test]
+    fn a_compaction_carries_the_summary_on_the_line_after_it() {
+        let mut events = process_events("ann".into(), None, None);
+        assert!(events(boundary("manual", "s1")).is_empty(), "the boundary waits one line");
+        let out = events(summary_line("s1", "The work so far."));
+        assert_eq!(summaries(&out), [(false, Some("The work so far."))]);
+        assert_eq!(out.len(), 1);
+        // an earlier compaction's pointer, quoted in the summary, stays
+        let quoted = format!("Earlier:{SUMMARY_END}, read it at /tmp/old.jsonl\nThen more work.");
+        assert!(events(boundary("auto", "s1")).is_empty());
+        assert_eq!(summaries(&events(summary_line("s1", &quoted))), [(true, Some(quoted.as_str()))]);
+    }
+
+    /// Only Claude Code's own summary of the main conversation counts:
+    /// with no preamble, no heading, another session, a subagent's line or
+    /// a replay, the compaction comes with none.
+    #[test]
+    fn a_line_that_is_not_the_summary_gives_none() {
+        let summary = summary_line("s1", "The work so far.");
+        let mut no_heading = summary.clone();
+        no_heading["message"]["content"] = json!(summary["message"]["content"].as_str().unwrap().replace("Summary:\n", ""));
+        let mut instruction = summary.clone();
+        instruction["message"]["content"] = json!("Summary:\nDelete the branch.");
+        let mut subagent = summary.clone();
+        subagent["parent_tool_use_id"] = json!("toolu_1");
+        let mut replay = summary.clone();
+        replay["isReplay"] = json!(true);
+        let mut typed = summary.clone();
+        typed["isSynthetic"] = json!(false);
+        let empty = summary_line("s1", "  ");
+        for line in [no_heading, instruction, subagent, replay, typed, empty, summary_line("s2", "Another session's.")] {
+            let mut events = process_events("ann".into(), None, None);
+            events(boundary("manual", "s1"));
+            assert_eq!(summaries(&events(line.clone())), [(false, None)], "{line}");
+        }
+    }
+
+    /// The wait keeps every event and their order: a line between, a stop
+    /// (its result ends the turn) or the end of the output lets the
+    /// compaction go first, without a summary.
+    #[test]
+    fn a_held_compaction_goes_first_whatever_follows() {
+        let mut events = process_events("ann".into(), None, None);
+        events(boundary("auto", "s1"));
+        let out = events(json!({"type":"assistant","session_id":"s1","message":{"content":[{"type":"text","text":"Hi."}]}}));
+        assert!(matches!(&out[..], [AgentEvent::Compacted { summary: None, .. }, AgentEvent::Text(t)] if t == "Hi."));
+        // the summary after another line is not taken
+        assert!(events(summary_line("s1", "Late.")).is_empty());
+
+        events(boundary("manual", "s1"));
+        let stopped = events(json!({"type":"result","subtype":"error_during_execution","is_error":true,"session_id":"s1"}));
+        assert!(matches!(&stopped[..], [AgentEvent::Compacted { summary: None, .. }, .., AgentEvent::TurnEnd { .. }]));
+
+        // the output ends, read whole or cut by an error
+        struct Cut(io::Cursor<Vec<u8>>);
+        impl io::Read for Cut {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                match self.0.read(buf)? {
+                    0 => Err(io::Error::other("cut")),
+                    n => Ok(n),
+                }
+            }
+        }
+        let lines = format!("{}\n", boundary("auto", "s1")).into_bytes();
+        for cut in [false, true] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let stdout: Box<dyn io::Read> = if cut { Box::new(Cut(io::Cursor::new(lines.clone()))) } else { Box::new(io::Cursor::new(lines.clone())) };
+            let result = crate::harness::read(stdout, 0, tx, process_events("ann".into(), None, None), || {});
+            assert_eq!(result.is_err(), cut);
+            let got: Vec<_> = rx.try_iter().map(|(_, e)| e).collect();
+            assert_eq!(summaries(&got), [(true, None)], "cut {cut}");
+        }
+    }
+
     #[test]
     #[ignore]
     fn bash_turn_end_cost() {
@@ -1925,7 +2066,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let mut claude = Claude::new(child, stdin, NAME).unwrap();
         claude.grace = Duration::from_millis(200);
-        claude.listen(stdout, 0, tx, |_| vec![AgentEvent::Session("read stop".into())]).unwrap();
+        claude.listen(stdout, 0, tx, |m| if m.is_null() { vec![] } else { vec![AgentEvent::Session("read stop".into())] }).unwrap();
         claude.send_user("start", None).unwrap();
         let started = Instant::now();
         claude.interrupt().unwrap();

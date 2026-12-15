@@ -22,6 +22,10 @@ fn harness_record_claude_ignores_invalid_preamble() {
         0,
         tx,
         |value| {
+            // the output's end
+            if value.is_null() {
+                return vec![];
+            }
             assert_eq!(value["valid"], true);
             vec![AgentEvent::Session("after-preamble".into())]
         },

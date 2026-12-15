@@ -822,7 +822,8 @@ impl<R: io::Read> OutputRecords<R> {
 }
 
 /// Turns one process's stdout into events. The owner reports its exit only
-/// after it collects the child.
+/// after it collects the child. Once the output ends, read or not, `parse`
+/// gets `Value::Null` and gives what it held.
 pub(crate) fn read(
     stdout: impl io::Read,
     ix: usize,
@@ -830,16 +831,29 @@ pub(crate) fn read(
     mut parse: impl FnMut(Value) -> Vec<AgentEvent>,
     mut turn_ended: impl FnMut(),
 ) -> io::Result<()> {
-    let mut records = OutputRecords::new(stdout, 256 << 10, "Claude Code");
-    while let Some(m) = records.next()? {
-        for e in parse(m) {
+    let mut send = |events: Vec<AgentEvent>| {
+        for e in events {
             if matches!(e, AgentEvent::TurnEnd { .. }) {
                 turn_ended();
             }
             if tx.send((ix, e)).is_err() {
-                return Ok(());
+                return false;
             }
         }
-    }
-    Ok(())
+        true
+    };
+    let mut records = OutputRecords::new(stdout, 256 << 10, "Claude Code");
+    let result = loop {
+        match records.next() {
+            Ok(Some(m)) => {
+                if !send(parse(m)) {
+                    return Ok(());
+                }
+            }
+            Ok(None) => break Ok(()),
+            Err(e) => break Err(e),
+        }
+    };
+    send(parse(Value::Null));
+    result
 }
