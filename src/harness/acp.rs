@@ -713,7 +713,7 @@ impl<'a, E: FnMut(AgentEvent) -> bool> Protocol<'a, E> {
                 };
                 self.withdraw(true)?;
                 if kind == Request::Compact && matches!(&end, AgentEvent::TurnEnd { is_error: false, .. }) {
-                    (self.emit)(AgentEvent::Compacted { auto: false, before: 0, after: 0 });
+                    (self.emit)(AgentEvent::Compacted { auto: false, before: 0, after: 0, summary: None });
                 }
                 self.finish(end);
             }

@@ -142,7 +142,7 @@ impl App {
                 EntryAction::Open => self.can_open() && listed(),
                 EntryAction::Retry => e.can_retry(),
                 EntryAction::CopyError => e.is_retry_notice(),
-                EntryAction::Unfold(_) => matches!(e.kind, Kind::Tool(_)),
+                EntryAction::Unfold(_) => matches!(e.kind, Kind::Tool(_)) || e.compaction.is_some(),
             }
         });
         if target.is_none() {
@@ -298,8 +298,13 @@ impl App {
                         }
                         EntryAction::Retry => self.retry(i),
                         EntryAction::CopyError => fx.copy = Some(self.copy(self.entries[i].failure_text())),
-                        EntryAction::Unfold(open) if open && !self.opened.contains(&i) => self.opened.push(i),
-                        EntryAction::Unfold(_) => {}
+                        EntryAction::Unfold(open) => {
+                            if let Some(summary) = &mut self.entries[i].compaction {
+                                summary.open = open;
+                            } else if open && !self.opened.contains(&i) {
+                                self.opened.push(i);
+                            }
+                        }
                     }
                 }
             }

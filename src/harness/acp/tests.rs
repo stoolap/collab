@@ -299,7 +299,7 @@ fn acp_manual_compaction_uses_the_advertised_command_and_accounts_for_usage() {
         }
         let success = matches!(case, "compact-ok" | "compact-no-usage");
         if success {
-            assert!(matches!(event(&rx), AgentEvent::Compacted { auto: false, before: 0, after: 0 }));
+            assert!(matches!(event(&rx), AgentEvent::Compacted { auto: false, before: 0, after: 0, summary: None }));
         }
         assert!(matches!(event(&rx), AgentEvent::TurnEnd { is_error, .. } if is_error != success));
         if case != "compact-no-usage" {

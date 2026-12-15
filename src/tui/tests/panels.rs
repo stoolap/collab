@@ -1123,7 +1123,7 @@ fn a_context_not_counted_since_its_compaction_is_unknown_not_0k() {
     let mut app = App::offline(&["alice"]);
     app.agents[0].status = Status::Working;
     app.agents[0].window = 200_000;
-    app.agent_event(0, AgentEvent::Compacted { auto: true, before: 160_000, after: 0 });
+    app.agent_event(0, AgentEvent::Compacted { auto: true, before: 160_000, after: 0, summary: None });
     app.submit("/context");
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
     let mut draw = |app: &mut App| {
@@ -1175,7 +1175,7 @@ fn a_turn_ending_with_no_task_under_way_compacts_a_big_context() {
     assert!(tried(&app));
     // its compaction's numbers are its context at once, so a merge before
     // its next reply sees the summary, not the 150k
-    app.agent_event(0, AgentEvent::Compacted { auto: false, before: 150_000, after: 12_000 });
+    app.agent_event(0, AgentEvent::Compacted { auto: false, before: 150_000, after: 12_000, summary: None });
     assert_eq!(app.agents[0].context, 12_000);
     assert!(!compacts(app.agents[0].context, 1_000_000, COMPACT_AT));
 }

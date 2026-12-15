@@ -7667,17 +7667,17 @@ fn branch_refresh_drops_a_result_from_the_previous_panel() {
 #[test]
 fn a_compaction_is_a_rule_across_the_stream() {
     let mut app = app();
-    app.agent_event(0, crate::runtime::agents::AgentEvent::Compacted { auto: true, before: 370_110, after: 0 });
+    app.agent_event(0, AgentEvent::Compacted { auto: true, before: 370_110, after: 0, summary: None });
     let e = app.entries.last().unwrap();
     assert_eq!((e.topic.as_str(), e.text.as_str()), ("compacted", "@alice's context was compacted (it was full; 370K tokens before)"));
     let r = app.node(app.entries.len() - 1, false, false).to_json();
     assert_eq!((&r["k"], &r["p"]["label"]), (&serde_json::json!("rule"), &serde_json::json!(e.text)));
     // no count given: none shown
-    app.agent_event(0, crate::runtime::agents::AgentEvent::Compacted { auto: false, before: 0, after: 0 });
+    app.agent_event(0, AgentEvent::Compacted { auto: false, before: 0, after: 0, summary: None });
     assert_eq!(app.entries.last().unwrap().text, "@alice's context was compacted (asked)");
     let metrics = |app: &App| app.hub.measured(|m| m.iter().map(|m| (m.task, m.name.clone(), m.values.clone())).collect::<Vec<_>>()).unwrap();
     // one collab asked for: its numbers on the member's last finished task
-    app.agent_event(0, crate::runtime::agents::AgentEvent::Compacted { auto: false, before: 180_000, after: 40_000 });
+    app.agent_event(0, AgentEvent::Compacted { auto: false, before: 180_000, after: 40_000, summary: None });
     assert_eq!(app.entries.last().unwrap().text, "@alice's context was compacted (asked; 180K → 40K tokens)");
     assert!(metrics(&app).is_empty(), "no finished task: nothing kept");
     app.hub
@@ -7687,12 +7687,141 @@ fn a_compaction_is_a_rule_across_the_stream() {
             s.done(1, "alice", None, None, &mut String::new())
         })
         .unwrap();
-    app.agent_event(0, crate::runtime::agents::AgentEvent::Compacted { auto: false, before: 180_000, after: 40_000 });
+    app.agent_event(0, AgentEvent::Compacted { auto: false, before: 180_000, after: 40_000, summary: None });
     let kept = [(1, "context after".to_owned(), vec![40_000.0]), (1, "context before".to_owned(), vec![180_000.0])];
     assert_eq!(metrics(&app), kept);
     // one Claude Code did on its own is not collab's to weigh
-    app.agent_event(0, crate::runtime::agents::AgentEvent::Compacted { auto: true, before: 300_000, after: 50_000 });
+    app.agent_event(0, AgentEvent::Compacted { auto: true, before: 300_000, after: 50_000, summary: None });
     assert_eq!(metrics(&app), kept);
+}
+
+#[test]
+fn compaction_summaries_are_local_and_only_render_when_open() {
+    let mut app = app();
+    let data = tempfile::tempdir().unwrap();
+    app.paths.data = data.path().into();
+    let summary = "First step\nSecond step";
+    let event = || AgentEvent::Compacted { auto: false, before: 180_000, after: 40_000, summary: Some(summary.into()) };
+    app.tern = false;
+    app.agent_event(0, event());
+    assert!(app.entries.last().unwrap().compaction.is_none());
+    app.tern = true;
+    app.agent_event(0, event());
+    let i = app.entries.len() - 1;
+    let serial = app.entries[i].serial;
+    let node = |app: &App| app.node(i, false, false).to_json();
+    let closed = node(&app);
+    assert_eq!(closed["k"], "section");
+    let head = closed["p"]["head"].to_string();
+    assert!(head.contains("@alice's context was compacted (asked; 180K → 40K tokens)"));
+    assert!(head.contains(&app.surface.clock(&app.entries[i].at)));
+    assert_eq!(closed["p"]["collapsed"], true);
+    assert!(!closed.to_string().contains("First step"));
+    app.on_msg(Msg::Entry(serial, EntryAction::Unfold(true)));
+    let open = node(&app);
+    assert_eq!(open["p"]["collapsed"], false);
+    assert_eq!(open["c"][0]["k"], "md");
+    assert_eq!(open["c"][0]["p"]["run"], false);
+    assert!(open.to_string().contains("First step\\nSecond step"), "{open}");
+    app.on_msg(Msg::Entry(serial, EntryAction::Unfold(false)));
+    assert_eq!(node(&app), closed);
+    app.keep().unwrap();
+    for kept in std::fs::read_dir(data.path()).unwrap() {
+        assert!(!std::fs::read_to_string(kept.unwrap().path()).unwrap().contains("First step"));
+    }
+    app.drop_oldest(i + 1);
+    app.on_msg(Msg::Entry(serial, EntryAction::Unfold(true)));
+    assert!(app.entries.is_empty());
+}
+
+#[test]
+fn a_compaction_summary_masks_a_key_before_the_utf8_cut() {
+    let mut app = app();
+    app.tern = true;
+    // A raw byte cut would retain only a few digits, too few for the mask.
+    let summary = format!("{} sk-proj-123456789012345678901234567890 {}", "é".repeat(4078), "é".repeat(30));
+    app.agent_event(0, AgentEvent::Compacted { auto: false, before: 0, after: 0, summary: Some(summary) });
+    let i = app.entries.len() - 1;
+    let summary = app.entries[i].compaction.as_ref().unwrap();
+    assert!(!summary.text.contains('1'));
+    assert!(summary.truncated);
+    assert!(summary.text.len() <= 8 * 1024);
+    app.on_msg(Msg::Entry(app.entries[i].serial, EntryAction::Unfold(true)));
+    let open = app.node(i, false, false).to_json();
+    assert_eq!(open["c"][1]["k"], "text");
+    assert!(open["c"][1].to_string().contains("Summary truncated"));
+}
+
+#[test]
+fn a_compaction_summary_cannot_load_an_image() {
+    let mut app = app();
+    app.tern = true;
+    for (summary, kind) in [
+        ("![Image][remote]\n\n[remote]: https://example.invalid/resource", "text"),
+        ("<IMG SRC='/tmp/fixture.png'>", "text"),
+        ("<Picture><SOURCE srcset='image.png'></Picture>", "text"),
+        ("### Fix\n\n- Use `Vec<T>` when `a < b`.", "md"),
+    ] {
+        app.agent_event(0, AgentEvent::Compacted { auto: false, before: 0, after: 0, summary: Some(summary.into()) });
+        let i = app.entries.len() - 1;
+        app.on_msg(Msg::Entry(app.entries[i].serial, EntryAction::Unfold(true)));
+        assert_eq!(app.node(i, false, false).to_json()["c"][0]["k"], kind);
+    }
+}
+
+#[test]
+fn compacted_and_restarted_labels_wrap_and_keep_the_time_in_a_narrow_pane() {
+    let mut app = app();
+    for topic in ["compacted", "restarted"] {
+        let i = app.entry("alice", Some(0), Kind::Info, format!("A long {topic} label that does not fit on a narrow pane"), String::new());
+        app.entries[i].topic = topic.into();
+        let time = app.surface.clock(&app.entries[i].at);
+        app.surface.cols = 50;
+        let narrow = app.node(i, false, false).to_json();
+        assert_eq!(narrow["k"], "text");
+        assert_eq!(narrow["p"]["wrap"], "word");
+        assert!(narrow.to_string().contains(&time));
+        app.surface.cols = 80;
+        let wide = app.node(i, false, false).to_json();
+        assert_eq!(wide["k"], "rule");
+        assert_eq!(wide["p"]["time"], time);
+    }
+}
+
+#[test]
+#[ignore = "capture in a Tern pane"]
+fn compaction_summary_fixture() {
+    let mut app = App::offline(&["alice", "bob"]);
+    app.tern = true;
+    let restarted = app.entry("collab", None, Kind::Info, "collab started again".into(), String::new());
+    app.entries[restarted].topic = "restarted".into();
+    app.agent_event(0, AgentEvent::Text("The parser passes the first checks. The saved fixture still needs a second case.".into()));
+    app.agent_event(
+        0,
+        AgentEvent::Compacted {
+            auto: false,
+            before: 180_000,
+            after: 40_000,
+            summary: Some("### Parser checks\n\n- The parser keeps line numbers on errors.\n- The `blank_line` fixture is next.".into()),
+        },
+    );
+    app.agent_event(1, AgentEvent::Compacted { auto: true, before: 123_000, after: 0, summary: None });
+    let mut session = connect().expect("run in a Tern pane");
+    let sf = session.open(SurfaceOptions::inline().title("Compaction summaries").role("omp.session")).unwrap();
+    session.stylesheet(sf, "collab", Some(SHEET)).unwrap();
+    app.surface.cols = session.caps().cols;
+    session.render(sf, app.view()).unwrap();
+    while let Ok(Some(event)) = session.next(Some(Duration::from_secs(12))) {
+        let cols = session.caps().cols;
+        let resized = cols != app.surface.cols;
+        app.surface.cols = cols;
+        if let Input::Msg(msg, _) = event {
+            app.on_msg(msg);
+            session.render(sf, app.view()).unwrap();
+        } else if resized {
+            session.render(sf, app.view()).unwrap();
+        }
+    }
 }
 
 #[test]

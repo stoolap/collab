@@ -450,7 +450,7 @@ impl App {
         self.flush_member(i);
     }
 
-    pub(super) fn member_compacted(&mut self, i: usize, name: String, auto: bool, before: u64, after: u64) {
+    pub(super) fn member_compacted(&mut self, i: usize, name: String, auto: bool, before: u64, after: u64, summary: Option<String>) {
         // codex says no more of one than that it happened: asked,
         // when collab asked this member for one
         let how = if auto && !self.agents[i].compacting { "it was full" } else { "asked" };
@@ -462,6 +462,9 @@ impl App {
         };
         let ix = self.entry(&name, Some(i), Kind::Info, text, String::new());
         self.entries[ix].topic = "compacted".into();
+        if let Some(summary) = summary {
+            self.set_compaction_summary(ix, &summary);
+        }
         // its context is the summary now, not what the last reply
         // said: a merge before its next reply sees no big context.
         // With no count of it (Claude Code's own), unknown until
@@ -499,6 +502,27 @@ impl App {
             let _ = self.hub.add_metric(task, SYSTEM, "context before", before as f64, Some("tokens"), None, Some("compacted"));
             let _ = self.hub.add_metric(task, SYSTEM, "context after", after as f64, Some("tokens"), None, Some("compacted"));
         }
+    }
+
+    pub(in crate::tui) fn set_compaction_summary(&mut self, ix: usize, summary: &str) {
+        let summary = summary.trim();
+        if !self.tern || summary.is_empty() {
+            return;
+        }
+        const LIMIT: usize = 8 * 1024;
+        let mut text = secrets::mask(summary);
+        let truncated = text.len() > LIMIT;
+        if truncated {
+            text.truncate(text.floor_char_boundary(LIMIT));
+        }
+        // Tern Markdown may load local or remote images. Do not resolve
+        // resources in a provider's summary just because the person opens it.
+        let plain = text.contains("![")
+            || text.match_indices('<').any(|(at, _)| {
+                let tail = &text[at + 1..];
+                ["img", "picture", "source"].iter().any(|tag| tail.get(..tag.len()).is_some_and(|s| s.eq_ignore_ascii_case(tag)))
+            });
+        self.entries[ix].compaction = Some(Box::new(CompactionSummary { text: text.into_boxed_str(), open: false, truncated, plain }));
     }
 
     pub(super) fn member_process_exited(&mut self, i: usize, name: String, e: AgentEvent) {

@@ -546,6 +546,7 @@ fn the_window_compacts_by_the_endpoint_s_count_else_by_the_estimate() {
         assert_eq!(bodies.len(), if compacts { 3 } else { 2 }, "window {window}");
         assert_eq!(seen.iter().any(|e| matches!(e, AgentEvent::Compacted { auto: true, .. })), compacts);
         if compacts {
+            assert!(seen.iter().any(|e| matches!(e, AgentEvent::Compacted { summary: Some(summary), .. } if summary == "the summary")));
             let ask = bodies[1]["messages"].as_array().unwrap().last().unwrap().clone();
             assert_eq!(ask, json!({"role": "user", "content": SUMMARIZE}));
             // the user's message, then the summary in place of the round

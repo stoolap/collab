@@ -1043,6 +1043,7 @@ pub(crate) fn events(m: Value) -> Vec<AgentEvent> {
             auto: m["compact_metadata"]["trigger"] != "manual",
             before: m["compact_metadata"]["pre_tokens"].as_u64().unwrap_or(0),
             after: m["compact_metadata"]["post_tokens"].as_u64().unwrap_or(0),
+            summary: None,
         }),
         Some("system") if m["subtype"] == "background_tasks_changed" => out.push(AgentEvent::Jobs(
             m["tasks"].as_array().into_iter().flatten().filter(|t| t["task_type"] == "local_bash").map(|t| (s(&t["task_id"]), s(&t["description"]))).collect(),

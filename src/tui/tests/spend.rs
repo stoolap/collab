@@ -106,7 +106,7 @@ fn a_compacted_member_is_told_what_it_holds_and_owes() {
     // one collab asked for: a turn of its own
     let compacted = |app: &mut App, i: usize| {
         app.agents[i].compacting = true;
-        app.agent_event(i, AgentEvent::Compacted { auto: false, before: 0, after: 0 })
+        app.agent_event(i, AgentEvent::Compacted { auto: false, before: 0, after: 0, summary: None })
     };
     let mine = app.hub.add_task("lexer", "alice", None, &["a test for tabs"], i64::MAX, &mut String::new()).unwrap().unwrap();
     let theirs = app.hub.add_task("parser", "bob", None, &[], i64::MAX, &mut String::new()).unwrap().unwrap();
@@ -124,7 +124,7 @@ fn a_compacted_member_is_told_what_it_holds_and_owes() {
     // one in the middle of its work: it goes on in that turn, and a note
     // at its end would start another for nothing
     app.agents[0].context = 173_000;
-    app.agent_event(0, AgentEvent::Compacted { auto: true, before: 0, after: 0 });
+    app.agent_event(0, AgentEvent::Compacted { auto: true, before: 0, after: 0, summary: None });
     assert!(app.agents[0].queue.is_empty());
     // with no count of what is left (codex), its context is unknown until
     // its next reply: the old size would have a merge compact it again
@@ -132,7 +132,7 @@ fn a_compacted_member_is_told_what_it_holds_and_owes() {
     assert!(app.entries.last().unwrap().text.contains("it was full"));
     // codex calls every one its own: asked, when collab asked for it
     app.agents[0].compacting = true;
-    app.agent_event(0, AgentEvent::Compacted { auto: true, before: 0, after: 0 });
+    app.agent_event(0, AgentEvent::Compacted { auto: true, before: 0, after: 0, summary: None });
     assert!(app.entries.last().unwrap().text.contains("(asked)"));
     app.agents[0].compacting = false;
     app.agents[0].queue.clear();
@@ -142,7 +142,10 @@ fn a_compacted_member_is_told_what_it_holds_and_owes() {
     assert!(!app.agents[0].queue.last().expect("no note").1.contains("waits on your review"));
     app.agents[0].queue.clear();
     app.hub.check_end(theirs, "c1");
-    compacted(&mut app, 0);
+    app.tern = true;
+    app.agents[0].compacting = true;
+    app.agent_event(0, AgentEvent::Compacted { auto: false, before: 0, after: 0, summary: Some("A local note that must not be sent.".into()) });
+    assert!(app.entries.last().unwrap().compaction.is_some());
     let note = &app.agents[0].queue.last().expect("no note").1;
     assert_eq!(
         note,

@@ -309,6 +309,8 @@ struct Entry {
     wide_table: std::cell::OnceCell<bool>,
     /// The full content, for the detail view.
     detail: String,
+    /// Tern-only compaction detail. Do not keep it in the saved stream.
+    compaction: Option<Box<CompactionSummary>>,
     ask: Option<AskReq>,
     /// Shown on one line: a member's closing words in a turn it posted in,
     /// which mostly repeat the post.
@@ -365,6 +367,13 @@ struct Entry {
 }
 
 const TURN_ENDED: &str = "· turn ended";
+
+struct CompactionSummary {
+    text: Box<str>,
+    open: bool,
+    truncated: bool,
+    plain: bool,
+}
 
 impl Entry {
     /// Tern expands summarized tool runs, but not superseded member plans.

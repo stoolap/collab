@@ -152,9 +152,9 @@ impl Member<'_> {
         let (Some(row), Some(summary)) = (row, summary.filter(|s| !s.trim().is_empty())) else {
             return Err("Collab could not keep the conversation summary. The previous session is unchanged.".into());
         };
-        let summary =
+        let kept_summary =
             item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": format!("{SUMMARY}\n{summary}")}]}));
-        let new = retained(self.store, items, summary);
+        let new = retained(self.store, items, kept_summary);
         let session = super::super::member::new_session();
         let route = self.login.route();
         if let Err(e) =
@@ -168,7 +168,7 @@ impl Member<'_> {
         *items = new;
         self.estimate = 0;
         emit(AgentEvent::Session(self.session.to_string()));
-        emit(AgentEvent::Compacted { auto: true, before: std::mem::take(&mut self.context), after: 0 });
+        emit(AgentEvent::Compacted { auto: true, before: std::mem::take(&mut self.context), after: 0, summary: Some(summary) });
         Ok(())
     }
 
@@ -332,9 +332,9 @@ impl Member<'_> {
                 }
             }
         };
-        let summary =
+        let kept_summary =
             item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": format!("{SUMMARY}\n{summary}")}]}));
-        let mut new = retained(self.store, &items[from..], summary);
+        let mut new = retained(self.store, &items[from..], kept_summary);
         // the next request's prefix is new anyway: it takes the
         // instructions and tools as they are now, kept with the items or
         // neither
@@ -357,7 +357,7 @@ impl Member<'_> {
         }
         self.auto = true;
         self.estimate = 0;
-        emit(AgentEvent::Compacted { auto, before: std::mem::take(&mut self.context), after: 0 });
+        emit(AgentEvent::Compacted { auto, before: std::mem::take(&mut self.context), after: 0, summary: Some(summary) });
         Ok(())
     }
 

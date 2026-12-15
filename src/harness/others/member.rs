@@ -761,16 +761,15 @@ impl Turn<'_> {
         let before = self.own.context;
         let done = self.summarize(items, next, emit);
         emit(AgentEvent::Compacting(false));
-        if done.is_ok() {
-            emit(AgentEvent::Compacted { auto, before, after: 0 });
-        }
-        done
+        let summary = done?;
+        emit(AgentEvent::Compacted { auto, before, after: 0, summary: Some(summary) });
+        Ok(())
     }
 
     /// One request for the conversation's summary, with the same tries and
     /// error text as a turn's; the summary and the user's latest messages
     /// then replace the conversation.
-    fn summarize(&mut self, items: &mut Vec<Box<RawValue>>, next: Option<&RawValue>, emit: &mut dyn FnMut(AgentEvent)) -> Result<(), String> {
+    fn summarize(&mut self, items: &mut Vec<Box<RawValue>>, next: Option<&RawValue>, emit: &mut dyn FnMut(AgentEvent)) -> Result<String, String> {
         let ask = message(&json!({"role": "user", "content": SUMMARIZE}));
         let body = body(self.id, &self.own.system, &self.own.specs, items, Some(&ask));
         let got = self.ask(&body, &mut |h| match h {
@@ -797,13 +796,13 @@ impl Turn<'_> {
         if summary.is_empty() || !answer.calls.is_empty() {
             return Err(format!("{}: the model wrote no summary. The conversation is unchanged.", self.model()));
         }
-        let summary = message(&json!({"role": "user", "content": format!("{SUMMARY}\n{summary}")}));
-        let mut new = retained(&self.own.store, items, summary);
+        let kept_summary = message(&json!({"role": "user", "content": format!("{SUMMARY}\n{summary}")}));
+        let mut new = retained(&self.own.store, items, kept_summary);
         new.extend(next.map(RawValue::to_owned));
         self.own.store.items_set(&self.own.session, &new, None, None).map_err(|e| format!("collab cannot keep the conversation summary: {e}"))?;
         self.own.context = estimated(&self.own.system, &self.own.specs, &new);
         *items = new;
-        Ok(())
+        Ok(answer.text)
     }
 }
 

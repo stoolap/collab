@@ -359,6 +359,7 @@ pub enum AgentEvent {
         auto: bool,
         before: u64,
         after: u64,
+        summary: Option<String>,
     },
     /// The shells it runs in the background now (Bash's run_in_background),
     /// each its id and what it does: the whole list, every time it changes.

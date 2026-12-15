@@ -292,6 +292,9 @@ fn a_credential_transition_keeps_the_old_session_and_rotates_after_the_summary()
         let (session, origin) = store.saved_session("ann").unwrap().unwrap();
         assert_ne!(session, "s1");
         assert_eq!(origin.as_deref(), Some("origin"));
+        assert!(run.events.windows(2).any(|events| matches!(events,
+            [AgentEvent::Session(name), AgentEvent::Compacted { auto: true, summary: Some(summary), .. }]
+                if name == &session && summary == "summary")));
         assert_eq!(store.request_route("s1").unwrap(), Some(prior));
         assert_eq!(store.request_route(&session).unwrap(), Some(login.route()));
         let got = got.lock().unwrap();
@@ -569,7 +572,9 @@ fn a_full_context_is_compacted_before_the_next_request() {
     store.toggle_kept(90_001).unwrap();
     let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
     assert_eq!(end(&r.events), (false, ""));
-    assert!(r.events.iter().any(|e| matches!(e, AgentEvent::Compacted { auto: true, before, after: 0 } if *before == COMPACT_AT + 5)));
+    assert!(r.events.iter().any(|e| matches!(e,
+        AgentEvent::Compacted { auto: true, before, after: 0, summary: Some(summary) }
+            if *before == COMPACT_AT + 5 && summary == "the work so far")));
     let reqs = got.lock().unwrap();
     // the compaction's request: the whole conversation, the ask last,
     // with the member's instructions, tools and cache key
@@ -653,8 +658,10 @@ fn a_compaction_moves_to_the_instructions_as_they_are_now_kept_with_its_items_or
     // the conversation still has
     db.execute("DROP TABLE openai_prompts", ()).unwrap();
     let mut items = old.clone();
-    let failed = m.compact(&set, &mut items, false, &mut |_| {}).unwrap_err();
+    let mut events = Vec::new();
+    let failed = m.compact(&set, &mut items, false, &mut |e| events.push(e)).unwrap_err();
     assert!(failed.contains("collab cannot keep the compaction"), "{failed}");
+    assert!(!events.iter().any(|e| matches!(e, AgentEvent::Compacted { .. })));
     assert_eq!((texts(&items), kept(&store)), (texts(&old), texts(&old)));
     assert_eq!((m.instructions.as_str(), m.specs.get()), ("You are @alice.", specs(&[], false, false).get()));
     assert_eq!(store.context_in("s1").unwrap(), 1500);

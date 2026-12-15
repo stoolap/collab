@@ -1015,10 +1015,10 @@ fn a_context_asked_mid_turn_waits_for_its_end() {
 #[test]
 fn reads_a_compaction() {
     let auto = json!({"type": "system", "subtype": "compact_boundary", "session_id": "s", "compact_metadata": {"trigger": "auto", "pre_tokens": 370_110}});
-    assert!(matches!(events(auto)[..], [AgentEvent::Compacted { auto: true, before: 370_110, after: 0 }]));
+    assert!(matches!(events(auto)[..], [AgentEvent::Compacted { auto: true, before: 370_110, after: 0, summary: None }]));
     // as Claude Code 2.x writes a /compact's
     let asked = json!({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": "manual", "pre_tokens": 24283, "post_tokens": 7382}});
-    assert!(matches!(events(asked)[..], [AgentEvent::Compacted { auto: false, before: 24283, after: 7382 }]));
+    assert!(matches!(events(asked)[..], [AgentEvent::Compacted { auto: false, before: 24283, after: 7382, summary: None }]));
 }
 
 #[test]

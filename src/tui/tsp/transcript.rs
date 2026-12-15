@@ -399,7 +399,37 @@ impl App {
             // posts from before: a labeled rule across the stream, where what
             // came before ends
             Kind::Info if e.topic == "compacted" || e.topic == "restarted" => {
-                ui::rule().key(e.serial).label(e.text.clone()).time(self.surface.clock(&e.at)).prop("chatPart", "notice").into()
+                let time = self.surface.clock(&e.at);
+                let dim_time = || ui::span(format!(" · {time}")).style(ui::Token::Dim);
+                if let Some(summary) = &e.compaction {
+                    let serial = e.serial;
+                    let mut section = ui::section()
+                        .key(serial)
+                        .head([ui::span(e.text.clone()), dim_time()])
+                        .prop("chatPart", "notice")
+                        .collapsible(true)
+                        .collapsed(!summary.open)
+                        .on_toggle(move |closed| Msg::Entry(serial, EntryAction::Unfold(!closed)));
+                    if summary.open {
+                        section = if summary.plain {
+                            section.child(ui::text(summary.text.to_string()).key("summary").prop("wrap", "word"))
+                        } else {
+                            section.child(ui::md(summary.text.to_string()).key("summary").prop("run", false))
+                        };
+                        if summary.truncated {
+                            section = section.child(ui::text(ui::span("Summary truncated").style(ui::Token::Dim)).key("truncated"));
+                        }
+                    }
+                    return section.into();
+                }
+                if (1..56).contains(&self.surface.cols) {
+                    return ui::text([ui::span(e.text.clone()).style(ui::Token::Dim), dim_time()])
+                        .key(e.serial)
+                        .prop("chatPart", "notice")
+                        .prop("wrap", "word")
+                        .into();
+                }
+                ui::rule().key(e.serial).label(e.text.clone()).time(time).prop("chatPart", "notice").into()
             }
             // a turn's receipt, as omp's for a finished agent: its name and
             // verb, the numbers, the files it changed; Show opens its closer look

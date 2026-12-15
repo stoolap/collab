@@ -303,7 +303,7 @@ fn antigravity_compaction_keeps_usage_without_marking_the_current_prompt_as_take
     a.compacting = true;
     a.prompt_stale = true;
     app.agent_event(0, AgentEvent::Used([0, 2_409, 1_305, 88]));
-    app.agent_event(0, AgentEvent::Compacted { auto: false, before: 0, after: 0 });
+    app.agent_event(0, AgentEvent::Compacted { auto: false, before: 0, after: 0, summary: None });
     app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: Never });
     assert!(app.agents[0].prompt_stale);
     assert_eq!(app.hub.read(|s| s.turns_between("alice", chrono::DateTime::UNIX_EPOCH, chrono::Utc::now())).unwrap(), [0, 2_409, 1_305, 88]);
@@ -319,7 +319,7 @@ fn antigravity_compaction_without_usage_does_not_record_zero_tokens() {
         if let Some(usage) = usage {
             app.agent_event(0, AgentEvent::Used(usage));
         }
-        app.agent_event(0, AgentEvent::Compacted { auto: false, before: 0, after: 0 });
+        app.agent_event(0, AgentEvent::Compacted { auto: false, before: 0, after: 0, summary: None });
         app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: Never });
         assert!(app.agents[0].status == Status::Idle);
     };
@@ -439,7 +439,7 @@ fn an_idle_member_is_compacted_before_its_cache_ends_and_a_stale_prompt_at_its_t
     end(&mut app);
     assert_eq!(tried(&app), 2);
     // and once compacted, it has this one's
-    app.agent_event(0, AgentEvent::Compacted { auto: false, before: 10_000, after: 8_000 });
+    app.agent_event(0, AgentEvent::Compacted { auto: false, before: 10_000, after: 8_000, summary: None });
     assert!(!app.agents[0].prompt_stale);
 }
 

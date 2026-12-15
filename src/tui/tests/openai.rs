@@ -923,7 +923,7 @@ fn an_openai_main_response_warms_its_hub_member_until_the_deadline() {
 
     // A compaction replaces the cached prefix, even before it expires.
     app.agent_event(0, AgentEvent::Context(2053, Some(ttl)));
-    app.agent_event(0, AgentEvent::Compacted { auto: true, before: 2053, after: 0 });
+    app.agent_event(0, AgentEvent::Compacted { auto: true, before: 2053, after: 0, summary: None });
     app.publish();
     assert!(app.hub.warm().is_empty());
 }

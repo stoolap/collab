@@ -694,7 +694,7 @@ impl App {
                     (a.doing, a.doing_since) = if on { (Some(agents::RESENDING.into()), Some(Instant::now())) } else { (None, None) };
                 }
             }
-            AgentEvent::Compacted { auto, before, after } => self.member_compacted(i, name, auto, before, after),
+            AgentEvent::Compacted { auto, before, after, summary } => self.member_compacted(i, name, auto, before, after, summary),
             // The shells it runs in the background now. A known shell keeps its start.
             AgentEvent::Jobs(now) => {
                 if !self.agents[i].harness.features().jobs {
