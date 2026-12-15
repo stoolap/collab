@@ -1,0 +1,9 @@
+# tern-check's phone Trust: trust.txt with a tap on Details, the third
+# button, as the phone has no key to press D with
+size 390 844
+phone on
+settle 2
+shot trust
+click .sf-row > .sf-button:nth-of-type(3)
+settle 1
+shot trust-details

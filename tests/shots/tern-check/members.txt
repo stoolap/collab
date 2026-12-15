@@ -1,0 +1,26 @@
+# tern-check's phone Members: members.txt's work, then /effort's picker.
+# The phone cannot open the Members window: its bar has no members seg,
+# there are no tray cards, and Ctrl+O did not open it (TERN-CHECK.md)
+size 390 844
+phone on
+# the phone's composer is folded until a tap opens it
+click .sf-editor
+type "@ann run the tests"
+key Return
+settle 1
+# real time for ann's play: settle's waits are app time
+split down
+run "sleep 3" done
+close
+settle 2
+click .sf-editor
+type "/effort @ann high"
+key Return
+settle 1
+shot bar
+# the phone's way to a member's effort: its picker, as /effort @ann opens it
+click .sf-editor
+type "/effort @ann"
+key Return
+settle 1
+shot effort

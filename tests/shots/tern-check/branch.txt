@@ -1,0 +1,27 @@
+# tern-check's phone Branch: branch.txt's work, then Branch by the branch
+# seg of the composer's bar, which shows once a tap opens the composer
+size 390 844
+phone on
+click .sf-editor
+type "@ann go"
+key Return
+settle 1
+# real time for ann's play: settle's waits are app time
+split down
+run "sleep 3" done
+close
+# real time for the members' branches and ann's and bob's tasks
+split down
+run "sleep 16" done
+close
+split down
+run "sleep 10" done
+close
+settle 2
+shot stream
+click .sf-editor
+wait 800
+# the branch seg, second in the open composer's bar
+click .sf-st-l .sf-seg:nth-of-type(2)
+settle 2
+shot branch

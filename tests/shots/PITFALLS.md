@@ -3,6 +3,7 @@
 Known traps of `tests/shots/run.sh` and observed behavior of Tern 0.9.54.
 Each item says what happens, how to avoid it, and the task that found it.
 "Not verified" marks an item that only one member saw once.
+Before a Tern update, see `TERN-CHECK.md`.
 
 ## Scenes
 

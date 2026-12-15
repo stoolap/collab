@@ -1,0 +1,21 @@
+# tern-check's phone My messages: inbox.txt's posts, then My messages by
+# Ctrl+P and the conversation read whole, picked by selector, not by place
+size 390 844
+phone on
+settle 2
+# real time for inbox.sh's seven posts: waits are app time
+split down
+run "sleep 19" done
+close
+settle 3
+shot stream
+# the phone's composer is folded until a tap opens it
+click .sf-editor
+wait 800
+# the messages seg, first in the open composer's bar
+click .sf-st-l .sf-seg:nth-of-type(1)
+wait 800
+shot list
+click .sf-overlay .sf-item
+wait 1500
+shot read

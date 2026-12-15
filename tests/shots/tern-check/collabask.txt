@@ -1,0 +1,13 @@
+# tern-check's phone Ask: collabask.txt with a tap on the folded composer
+# before the line typed
+size 390 844
+phone on
+click .sf-editor
+type "@ann return the task"
+key Return
+settle 1
+split down
+run "sleep 3" done
+close
+settle 2
+shot collabask
