@@ -407,7 +407,7 @@ fn the_first_screen_says_who_waits_why_and_what_comes() {
     assert_eq!(tunnel, "ssh -L 1455:127.0.0.1:1455 HOST");
     // in Tern the browser does not open by itself: the person opens it
     w.opens_here = false;
-    assert_eq!(w.before(&["ann"])[1], "After you sign in, collab continues the waiting message.");
+    assert_eq!(w.before(&["ann"])[1], "To use an API key, close this window and enter /logout openai --chatgpt.");
     assert_eq!(w.steps(1455)[0], "1. Open the sign-in page or copy its link, then sign in in the browser.");
     assert_eq!(Window::first_member(Provider::Codex).before(&[])[1], "Your browser opens the ChatGPT sign-in page.");
 }

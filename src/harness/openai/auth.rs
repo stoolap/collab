@@ -339,21 +339,23 @@ impl Login for ApiLogin {
     fn access(&mut self, stop: &AtomicBool) -> Result<String, Failure> {
         use std::sync::atomic::Ordering;
         let changed = || Failure::Other("The OpenAI credential changed. Send the request again.".into());
-        if stop.load(Ordering::Acquire) {
+        let stopped = || stop.load(Ordering::Acquire);
+        if stopped() {
             return Err("stopped".into());
         }
         let hub = self.hub.upgrade().ok_or_else(changed)?;
-        let mut selected = hub.openai_selection.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut selected = hub.lock_openai_selection(stopped).ok_or("stopped")?;
         if selected.api.map(|(_, epoch)| epoch) != self.epoch
             || !matches!(selected.credential(), Ok(Credential::Api { key, .. }) if key.fingerprint() == self.id)
         {
             return Err(changed());
         }
+        let token = self.key.access(stop)?;
         if self.from_env && !selected.warned {
             hub.notice_to("notice", API_NOTICE, None, crate::runtime::hub::About::default()).map_err(|_| "Collab cannot show the OpenAI API charge notice.")?;
             selected.warned = true;
         }
-        self.key.access(stop)
+        Ok(token)
     }
 
     fn refused(&mut self, _: &str, _: &AtomicBool) -> Result<bool, Failure> {
@@ -539,6 +541,43 @@ mod tests {
         assert_eq!(proxy_login.access(&stop).unwrap(), "fake-plan-proxy-token");
         assert!(!hub.api_spend.is_api());
         assert!(replacement.access(&stop).is_err(), "the old API login must not start a request");
+    }
+
+    #[test]
+    fn an_api_key_wait_stops_before_access_and_while_the_selection_is_locked() {
+        use std::sync::{Arc, atomic::Ordering};
+        use std::time::Duration;
+
+        let db = stoolap::Database::open("memory://").unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let hub = Arc::new(crate::runtime::hub::Hub::new(crate::store::Session::new(db).unwrap()).unwrap());
+        let home = tempfile::tempdir().unwrap();
+        hub.openai_selection.lock().unwrap().test_api =
+            Some(TestApi { url: "http://127.0.0.1:1/v1".into(), home: home.path().to_owned(), env: Some("fake-api-key".into()) });
+        let mut login = effective_at(Some(&hub), None).unwrap().1.unwrap();
+        let held = hub.openai_selection.lock().unwrap();
+        let stop = AtomicBool::new(true);
+        assert_eq!(login.access(&stop).unwrap_err(), Failure::Other("stopped".into()));
+        stop.store(false, Ordering::Release);
+        let (ready, entered) = std::sync::mpsc::channel();
+        let (result, done) = std::sync::mpsc::channel();
+        let (still_waiting, stopped) = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                ready.send(()).unwrap();
+                result.send(login.access(&stop)).unwrap();
+            });
+            entered.recv_timeout(Duration::from_secs(2)).unwrap();
+            let still_waiting = done.recv_timeout(Duration::from_millis(100));
+            stop.store(true, Ordering::Release);
+            let stopped = done.recv_timeout(Duration::from_secs(2));
+            drop(held);
+            (still_waiting, stopped)
+        });
+        assert_eq!(still_waiting, Err(std::sync::mpsc::RecvTimeoutError::Timeout));
+        assert_eq!(stopped.unwrap().unwrap_err(), Failure::Other("stopped".into()));
+        let mut posts = Vec::new();
+        hub.read(|s| s.recent(10, &mut posts)).unwrap();
+        assert!(posts.is_empty(), "cancelled access must not show an API charge notice");
     }
 
     /// The user's saved key and OPENAI_API_KEY never reach a test:

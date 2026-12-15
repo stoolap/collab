@@ -1307,6 +1307,10 @@ impl Hub {
         self.marks().agents.iter().find(|s| s.name == name).map_or(0, |s| s.seen)
     }
 
+    pub(crate) fn lock_openai_selection(&self, stop: impl Fn() -> bool) -> Option<MutexGuard<'_, crate::harness::openai::auth::Selection>> {
+        self.lock_until(&self.openai_selection, stop)
+    }
+
     fn lock_until<'a, T>(&self, lock: &'a Mutex<T>, stop: impl Fn() -> bool) -> Option<MutexGuard<'a, T>> {
         while !self.is_stopping() && !stop() {
             match lock.try_lock() {

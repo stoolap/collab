@@ -421,14 +421,16 @@ impl Window {
             Need::Asked | Need::Missing => "is missing",
             Need::Ended => "can no longer be used",
         };
+        let ended = "To use an API key, close this window and enter /logout openai --chatgpt.";
         let who = match waiting {
-            [] => return [format!("The {name} sign-in {lack}."), page],
+            [] => return [format!("The {name} sign-in {lack}."), if self.need == Need::Ended { ended.into() } else { page }],
             [one] => format!("@{one} is waiting"),
             [some @ .., last] => format!("@{} and @{last} are waiting", some.join(", @")),
         };
         let messages = if waiting.len() == 1 { "message" } else { "messages" };
         let opens = if self.opens_here { "Your browser opens. " } else { "" };
-        [format!("{who}: the {name} sign-in {lack}."), format!("{opens}After you sign in, collab continues the waiting {messages}.")]
+        let next = if self.need == Need::Ended { ended.into() } else { format!("{opens}After you sign in, collab continues the waiting {messages}.") };
+        [format!("{who}: the {name} sign-in {lack}."), next]
     }
 
     fn minutes_left(&self) -> u64 {

@@ -247,11 +247,10 @@ impl Provider {
         }
     }
 
-    /// Whether it keeps a token that `sign_out` revokes: also one without
-    /// the plan's scope, which `ready` does not count. Reads local state.
-    pub fn has_token(self) -> Result<bool, String> {
+    /// Whether explicit sign-out can change the kept state. Reads local state.
+    pub fn can_sign_out(self) -> Result<bool, String> {
         match self {
-            Self::Codex => openai::oauth::has_token(),
+            Self::Codex => openai::oauth::can_sign_out(),
         }
     }
 

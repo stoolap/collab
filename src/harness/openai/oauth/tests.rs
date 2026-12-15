@@ -220,7 +220,8 @@ fn a_first_sign_in_registers_collab_and_keeps_the_issued_client() {
     let f = Fake::start();
     let dir = tempfile::tempdir().unwrap();
     let store = f.store(&dir);
-    let rec = Record { host_id: host_id().unwrap(), ..Record::default() };
+    store.write(&Record { host_id: host_id().unwrap(), signed_out_at: Some("2026-12-08T21:00:00Z".into()), ..Record::default() }).unwrap();
+    let rec = store.read().unwrap().unwrap();
     let a = begin(&store, &rec, 1234).unwrap();
     let (base, q) = a.url.split_once('?').unwrap();
     assert_eq!(base, format!("{}/api/accounts/authorize", f.url));
@@ -248,7 +249,7 @@ fn a_first_sign_in_registers_collab_and_keeps_the_issued_client() {
     let stop = AtomicBool::new(false);
     let answer = format!("code=C1&state={}&client_id={CLIENT}&scope=openid", a.state);
     // after the person's sign-out: a new sign-in ends it
-    let rec = finish(&store, Record { signed_out_at: Some("2026-12-08T21:00:00Z".into()), ..rec }, &a, &answer, &stop).unwrap();
+    let rec = finish(&store, rec, &a, &answer, &stop).unwrap();
     assert!(rec.signed_out_at.is_none());
     assert_eq!(rec.client_id.as_deref(), Some(CLIENT));
     assert_eq!((rec.subject.as_deref(), rec.email.as_deref()), (Some("user-1"), Some("a@example.com")));
@@ -777,13 +778,45 @@ fn a_terminal_refresh_error_signs_out_and_a_passing_one_keeps_the_sign_in() {
         assert_eq!(on_disk.refresh_token.is_none(), ends, "{code}");
         // no sign-out of the person's: its members open the window
         assert!(on_disk.signed_out_at.is_none(), "{code}");
-        assert_eq!(err.contains("run `collab login codex`"), ends, "{code}: {err}");
+        assert_eq!(err.contains("Run `collab login codex`"), ends, "{code}: {err}");
+        assert_eq!(err.contains("`collab logout openai --chatgpt`"), ends, "{code}: {err}");
         assert_eq!(on_disk.client_id.as_deref(), Some(CLIENT), "the client is kept for the next sign-in");
         if ends {
             assert_eq!(Signed::at(f.store(&dir)).err(), Some(missing()));
             assert_eq!(missing().need(), crate::harness::sign_in::Need::Missing);
         }
     }
+}
+
+#[test]
+fn refresh_does_not_show_an_unrecognized_error_code_or_account_fields() {
+    let f = Fake::start();
+    let (_dir, mut login) = kept(&f, &signed(now() + 60));
+    f.answer_token(400, json!({"error":"account_marker","error_description":"a@example.com at-1 rt-1"}));
+    let err = login.access(&AtomicBool::new(false)).unwrap_err();
+    assert_eq!(err, Failure::Other("OpenAI: the token refresh failed (HTTP 400, an unnamed error); the sign-in is kept".into()));
+}
+
+#[test]
+fn logout_after_a_permanent_refresh_rejection_explicitly_allows_api_use() {
+    use super::super::auth::{Credential, credential_in};
+
+    let f = Fake::start();
+    let (dir, mut login) = kept(&f, &signed(now() + 60));
+    let stop = AtomicBool::new(false);
+    f.answer_token(400, json!({"error":"invalid_grant"}));
+    assert!(matches!(login.access(&stop), Err(Failure::SignIn(_))));
+    drop(login);
+    let choose = || credential_in(dir.path(), Signed::before_api_at(f.store(&dir)), || Ok("fake-api-key".into()));
+    let Err(Failure::SignIn(err)) = choose() else { panic!("reloading the record must not switch to billed use") };
+    assert_eq!(ended_in_app(err), "OpenAI: the ChatGPT sign-in ended. Sign in again, or enter /logout openai --chatgpt to use an API key.");
+    let store = f.store(&dir);
+    assert!(store.read().unwrap().unwrap().refresh_token.is_none());
+    assert_eq!(sign_out_at(&store, &stop, Duration::ZERO).unwrap(), "The ChatGPT sign-in had already ended. Signed out here.");
+    assert!(store.read().unwrap().unwrap().signed_out_at.is_some());
+    assert!(matches!(choose(), Ok(Credential::Api { .. })));
+    assert!(f.sent(REVOKE).is_empty());
+    assert_eq!(sign_out_at(&store, &stop, Duration::ZERO).unwrap(), "Not signed in.");
 }
 
 #[test]
@@ -873,6 +906,75 @@ fn a_sign_in_kept_for_one_server_is_never_sent_to_another() {
 }
 
 #[test]
+fn the_first_completed_registration_keeps_its_account_and_tokens() {
+    let f = Fake::start();
+    let dir = tempfile::tempdir().unwrap();
+    let store = f.store(&dir);
+    store.write(&Record { host_id: "initial-host".into(), ..Record::default() }).unwrap();
+    let first = store.read().unwrap().unwrap();
+    let second = store.read().unwrap().unwrap();
+    let (a, b) = (begin(&store, &first, 1).unwrap(), begin(&store, &second, 2).unwrap());
+    let stop = AtomicBool::new(false);
+    let mut g = granted("at-1", "rt-1");
+    g["id_token"] = id_token(&f.url, &a.nonce).into();
+    f.answer_token(200, g);
+    let kept = finish(&store, first, &a, &format!("code=C1&state={}&client_id={CLIENT}", a.state), &stop).unwrap();
+    let mut g = granted("second-at", "second-rt");
+    let mut who = claims(&f.url, &b.nonce);
+    who["sub"] = "second-subject".into();
+    who["email"] = "second@example.test".into();
+    who["aud"] = "second-client".into();
+    g["id_token"] = jwt(json!({"alg":"RS256","kid":"k1"}), who).into();
+    f.answer_token(200, g);
+    let Err(err) = finish(&store, second, &b, &format!("code=C2&state={}&client_id=second-client", b.state), &stop) else {
+        panic!("second sign-in overwrote first");
+    };
+    assert_eq!(err, "Another sign-in finished first. collab kept that sign-in.");
+    assert!(store.read().unwrap().unwrap() == kept);
+}
+
+#[test]
+fn a_stopped_revoke_keeps_the_sign_in_and_the_next_logout_retries() {
+    let f = Fake::start();
+    let (dir, _) = kept(&f, &signed(now() + 3600));
+    let store = f.store(&dir);
+    let before = store.read().unwrap().unwrap();
+    let stop = AtomicBool::new(true);
+    let err = sign_out_at(&store, &stop, Duration::ZERO).err();
+    assert!(f.sent(REVOKE).is_empty());
+    assert!(store.read().unwrap().unwrap() == before, "stop before revoke must not erase the local sign-in");
+    assert_eq!(err.as_deref(), Some("Sign-out stopped. Nothing changed."));
+
+    stop.store(false, Ordering::Relaxed);
+    f.answer_revoke(200);
+    f.answer_revoke(200);
+    let pending = f.revoke.lock().unwrap();
+    let (tx, rx) = mpsc::channel();
+    let observed = std::thread::scope(|scope| {
+        scope.spawn(|| tx.send(sign_out_at(&store, &stop, Duration::ZERO)).unwrap());
+        let until = Instant::now() + Duration::from_secs(3);
+        while f.sent(REVOKE).is_empty() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let sent = f.sent(REVOKE).len();
+        stop.store(true, Ordering::Relaxed);
+        let result = rx.recv_timeout(Duration::from_secs(2));
+        drop(pending);
+        assert_eq!(sent, 1, "the server must see the request before stop");
+        result
+    });
+    let err = observed.expect("stop must return before the server answers").unwrap_err();
+    assert_eq!(err, "Sign-out stopped. The server's answer is unknown. You are still signed in here. Run `collab logout openai --chatgpt` again.");
+    assert!(store.read().unwrap().unwrap() == before);
+    stop.store(false, Ordering::Relaxed);
+    assert_eq!(sign_out_at(&store, &stop, Duration::ZERO).unwrap(), "Signed out.");
+    let requests = f.sent(REVOKE);
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0], requests[1]);
+    assert!(store.read().unwrap().unwrap().access_token.is_none());
+}
+
+#[test]
 fn sign_out_waits_for_a_refresh_and_revokes_its_new_token() {
     let f = Fake::start();
     let (dir, _) = kept(&f, &signed(now() + 3600));
@@ -880,7 +982,7 @@ fn sign_out_waits_for_a_refresh_and_revokes_its_new_token() {
     let held = store.lock(&AtomicBool::new(false)).unwrap();
     // stopped while it waits: nothing revoked, nothing removed
     let t = Instant::now();
-    assert_eq!(sign_out_at(&store, &AtomicBool::new(true), Duration::ZERO).unwrap_err(), http::Error::Stopped.to_string());
+    assert_eq!(sign_out_at(&store, &AtomicBool::new(true), Duration::ZERO).unwrap_err(), "Sign-out stopped. Nothing changed.");
     assert!(t.elapsed() < Duration::from_millis(500));
 
     f.answer_revoke(200);

@@ -148,7 +148,7 @@ impl Record {
         }
         self.expires_at = g.expires_in.map(|s| now + s);
         self.earliest_refresh_at = g.earliest_refresh_at;
-        self.saved_at = Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+        self.saved_at = Some(stamp());
     }
 }
 
@@ -313,6 +313,19 @@ fn finish(store: &Store, mut rec: Record, a: &Attempt, query: &str, stop: &Atomi
     if rec.subject.as_ref().is_some_and(|s| *s != who.sub) {
         return Err(format!("this is another ChatGPT account than the one collab registered: remove {FILE} in collab's home to register it"));
     }
+    let _lock = store.lock(stop)?;
+    if stop.load(Ordering::Relaxed) {
+        return Err(http::Error::Stopped.to_string());
+    }
+    if rec.client_id.is_none() {
+        let kept = store.read()?;
+        if kept.as_ref().is_some_and(|r| r.client_id.is_some() && r.host_id == rec.host_id) {
+            return Err("Another sign-in finished first. collab kept that sign-in.".into());
+        }
+        if kept.as_ref() != Some(&rec) {
+            return Err("The sign-in record changed. Start sign-in again.".into());
+        }
+    }
     rec.client_id = Some(client);
     rec.subject = Some(who.sub);
     rec.email = who.email;
@@ -320,10 +333,6 @@ fn finish(store: &Store, mut rec: Record, a: &Attempt, query: &str, stop: &Atomi
     rec.take(g, chrono::Utc::now().timestamp());
     rec.signed_in_at.clone_from(&rec.saved_at);
     rec.signed_out_at = None;
-    let _lock = store.lock(stop)?;
-    if stop.load(Ordering::Relaxed) {
-        return Err(http::Error::Stopped.to_string());
-    }
     store.write(&rec)?;
     Ok(rec)
 }
@@ -634,9 +643,9 @@ pub(in crate::harness) fn plan_allowed() -> Result<bool, String> {
     Ok(kept()?.read()?.is_some_and(|r| r.access_token.is_some() && r.scopes.iter().any(|s| s == DIRECT)))
 }
 
-/// Whether a token is kept that `sign_out_at` revokes.
-pub(in crate::harness) fn has_token() -> Result<bool, String> {
-    Ok(kept()?.read()?.is_some_and(|r| r.refresh_token.is_some() || r.access_token.is_some()))
+/// A kept token to revoke, or a sign-in that ended without an explicit sign-out.
+pub(in crate::harness) fn can_sign_out() -> Result<bool, String> {
+    Ok(kept()?.read()?.is_some_and(|r| r.refresh_token.is_some() || r.access_token.is_some() || r.signed_out_at.is_none()))
 }
 
 /// Whether the person signed out, and did not sign in since: not a
@@ -662,7 +671,7 @@ pub(in crate::harness) fn changed_at() -> Option<(std::time::SystemTime, u64)> {
 
 /// `/logout codex`: as `collab logout codex`, what came of it.
 pub(in crate::harness) fn sign_out_here(stop: &AtomicBool) -> Result<&'static str, String> {
-    sign_out_at(&kept()?, stop, Duration::from_secs(1))
+    sign_out_at(&kept()?, stop, Duration::from_secs(1)).map_err(|e| e.replace("Run `collab logout openai --chatgpt`", "Enter `/logout openai --chatgpt`"))
 }
 
 /// A sign-in that ended in a test's collab `dir`: the person's sign-out
@@ -797,7 +806,7 @@ fn sign_in_with(
         match store.read()? {
             Some(r) => r,
             None => {
-                let r = Record { host_id: host_id()?, ..Record::default() };
+                let r = Record { host_id: host_id()?, issuer: Some(store.issuer.clone()), ..Record::default() };
                 store.write(&r)?;
                 r
             }
@@ -853,44 +862,73 @@ collab waits 10 minutes.
 }
 
 /// `collab logout codex`: the session revoked at the server, then the
-/// tokens removed here, revoked or not; the host and the client are kept.
+/// tokens removed here unless stopped before confirmation. Keep the host and client.
 pub fn sign_out(out: &mut dyn Write, stop: &AtomicBool) -> Result<(), String> {
-    let said = sign_out_here(stop)?;
+    let said = sign_out_at(&kept()?, stop, Duration::from_secs(1))?;
     writeln!(out, "{said}").map_err(|e| e.to_string())
 }
 
 /// Under the refresh lock throughout: a refresh's new token is the one
 /// revoked and removed, not one it replaced.
 fn sign_out_at(store: &Store, stop: &AtomicBool, pause: Duration) -> Result<&'static str, String> {
-    let _lock = store.lock(stop)?;
+    const NOT_SENT: &str = "Sign-out stopped. Nothing changed.";
+    const UNKNOWN: &str = "Sign-out stopped. The server's answer is unknown. You are still signed in here. Run `collab logout openai --chatgpt` again.";
+    let stopped = || stop.load(Ordering::Relaxed);
+    if stopped() {
+        return Err(NOT_SENT.into());
+    }
+    let _lock = store.lock(stop).map_err(|e| if stopped() { NOT_SENT.into() } else { e })?;
+    if stopped() {
+        return Err(NOT_SENT.into());
+    }
     let Some(mut rec) = store.read()? else { return Ok("Not signed in.") };
     // the refresh token, which ends the session; a grant without one has
     // its access token revoked
     let (token, kind) = match (&rec.refresh_token, &rec.access_token) {
         (Some(r), _) => (r.clone(), "refresh_token"),
         (None, Some(a)) => (a.clone(), "access_token"),
-        (None, None) => return Ok("Not signed in."),
+        (None, None) => {
+            if rec.signed_out_at.is_some() {
+                return Ok("Not signed in.");
+            }
+            if stopped() {
+                return Err(NOT_SENT.into());
+            }
+            rec.signed_out_at = Some(stamp());
+            store.write(&rec)?;
+            return Ok(if rec.client_id.is_some() { "The ChatGPT sign-in had already ended. Signed out here." } else { "Not signed in." });
+        }
     };
     let client = rec.client_id.clone().unwrap_or_default();
     let body = form(&[("token", &token), ("token_type_hint", kind), ("client_id", &client)]);
     let mut revoked = false;
+    if stopped() {
+        return Err(NOT_SENT.into());
+    }
     for n in 0..3 {
-        if n > 0 && !pause_for(pause, stop) {
+        if n > 0 && (!pause_for(pause, stop) || stopped()) {
             break;
         }
-        match call(http::post_form(&store.url("/api/accounts/oauth/revoke"), body.as_bytes(), stop, IDLE)) {
-            Ok((200..=299, _)) => {
+        match http::post_form(&store.url("/api/accounts/oauth/revoke"), body.as_bytes(), stop, IDLE).map(|res| res.status) {
+            Ok(200..=299) => {
                 revoked = true;
                 break;
             }
-            Ok((500..=599, _)) | Err(_) => continue,
+            Ok(500..=599) | Err(_) => continue,
             Ok(_) => break,
         }
     }
+    if !revoked && stopped() {
+        return Err(UNKNOWN.into());
+    }
     rec.sign_out();
-    rec.signed_out_at = Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+    rec.signed_out_at = Some(stamp());
     store.write(&rec)?;
     Ok(if revoked { "Signed out." } else { "Signed out here, but OpenAI did not confirm it: disconnect collab in ChatGPT's settings (Connected apps)." })
+}
+
+fn stamp() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
 /// Waits `d`; false on /stop.
@@ -935,9 +973,7 @@ impl Signed {
     fn before_api_at(store: Store) -> Result<Option<Self>, Failure> {
         match store.read()? {
             Some(rec) if rec.access_token.is_some() => Ok(Some(Self { store, rec })),
-            Some(rec) if rec.signed_out_at.is_none() => {
-                Err(Failure::SignIn("OpenAI: the ChatGPT sign-in ended. Sign in again or sign out to use an API key.".to_owned()))
-            }
+            Some(rec) if rec.signed_out_at.is_none() => Err(Failure::SignIn(format!("OpenAI: the ChatGPT sign-in ended. {ENDED}"))),
             _ => Ok(None),
         }
     }
@@ -983,17 +1019,30 @@ impl Signed {
             if (400..500).contains(&status) && AGAIN.contains(&c.as_str()) {
                 self.rec.sign_out();
                 self.store.write(&self.rec)?;
-                return Err(Failure::SignIn(format!("OpenAI: the ChatGPT sign-in ended ({c}): run `collab login codex`")));
+                return Err(Failure::SignIn(format!("OpenAI: the ChatGPT sign-in ended ({c}). {ENDED}")));
             }
             if c == "invalid_client" {
                 return Err("OpenAI: OpenAI refused collab's client (invalid_client); the sign-in is kept".into());
             }
+            let c = if AGAIN.contains(&c.as_str()) || c == "temporarily_unavailable" { &c } else { "an unnamed error" };
             return Err(format!("OpenAI: the token refresh failed (HTTP {status}, {c}); the sign-in is kept").into());
         }
         let g: Granted = serde_json::from_str(&text).map_err(|_| "the token answer is not as OpenAI's page has it; the sign-in is kept")?;
         self.rec.take(g, now);
         Ok(self.store.write(&self.rec)?)
     }
+}
+
+const ENDED: &str = "Run `collab login codex` to sign in again, or `collab logout openai --chatgpt` to use an API key.";
+
+/// Use the app's actions in the turn failure's copy of this guidance.
+pub(crate) fn ended_in_app(error: String) -> String {
+    if error.starts_with("OpenAI: the ChatGPT sign-in ended")
+        && let Some(reason) = error.strip_suffix(ENDED)
+    {
+        return format!("{reason}Sign in again, or enter /logout openai --chatgpt to use an API key.");
+    }
+    error
 }
 
 fn missing() -> Failure {

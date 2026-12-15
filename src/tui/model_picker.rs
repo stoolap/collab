@@ -805,8 +805,8 @@ impl App {
             self.picker.logout_ask = None;
             return self.info(format!("{}: the sign-out is under way; /stop @all ends it.", provider.id()));
         }
-        // any kept token, as the CLI's sign-out revokes it
-        match provider.has_token() {
+        // A tokenless sign-in that ended can still be signed out explicitly.
+        match provider.can_sign_out() {
             Ok(true) => {}
             Ok(false) => {
                 self.picker.logout_ask = None;

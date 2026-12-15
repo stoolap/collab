@@ -10301,6 +10301,19 @@ fn wrapper_migration_requires_a_usable_sign_in() {
     models::HOME.set(None);
 }
 
+#[test]
+fn an_ended_chatgpt_sign_in_can_still_be_signed_out_in_the_app() {
+    use harness::openai::{models, oauth};
+    let home = tempfile::tempdir().unwrap();
+    oauth::sign_out_fake(home.path(), false);
+    models::HOME.set(Some(home.path().to_owned()));
+    let mut app = App::offline(&["ann"]);
+    app.submit("/logout openai --chatgpt");
+    models::HOME.set(None);
+    assert!(app.picker.logout_ask.is_some());
+    assert!(app.entries.last().unwrap().text.contains("Type /logout openai --chatgpt again"));
+}
+
 /// /logout asks first; signed out, here or
 /// outside, an OpenAI member stays, is "signed out", is no one's reviewer,
 /// and what comes for it waits: only the person's own message opens the

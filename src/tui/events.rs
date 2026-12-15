@@ -986,6 +986,7 @@ impl App {
                     // a failure nobody asked for: the member waits until told
                     // to go on, as Retry does; collab tells it on its own
                     // later when the error is one that passes
+                    let error = if self.agents[i].harness == harness::Kind::OpenAi { harness::openai::oauth::ended_in_app(error) } else { error };
                     let tries = self.events.retries.get(&name).copied().unwrap_or(0);
                     let mut text = format!("@{name}'s turn failed: {error}");
                     let mut retrying = false;
