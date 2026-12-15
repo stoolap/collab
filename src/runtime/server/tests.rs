@@ -1872,7 +1872,12 @@ fn task_approval_notices_keep_the_verdict_and_commit_without_repeating_criteria(
         assert!(review(&hub, tmp.path(), &paths.data, "bob", id, approve, "verdict", findings, &[], &[], None, &mut String::new()).unwrap());
     };
     verdict(1, false, &["$ echo repro"]);
-    hub.write(|s| assert!(s.done_as(1, "ann", None, Some("bob"), true, None, &mut String::new()).unwrap().is_none()));
+    hub.write(|s| {
+        assert!(s.done_as(1, "ann", None, Some("bob"), true, None, &mut String::new()).unwrap().is_none());
+        let cmd = Checks::new(&paths.data, false, s.accept(1).unwrap()).unwrap();
+        let number = s.arm_check(1, sha, &cmd.record(false).unwrap(), false).unwrap();
+        assert!(s.pass_delivery(1, number, sha, None).unwrap());
+    });
     verdict(1, true, &[]);
     verdict(2, true, &[]);
     verdict(3, true, &[]);
@@ -2132,6 +2137,10 @@ mod check_queue {
 
     impl Fixture {
         fn new() -> Self {
+            Self::with_person(Some("person"))
+        }
+
+        fn with_person(person: Option<&str>) -> Self {
             let tmp = tempfile::tempdir().unwrap();
             let root = tmp.path();
             assert!(git(root, &["init", "-qb", "main"]).is_some());
@@ -2140,7 +2149,9 @@ mod check_queue {
             let db = Database::open(&paths.dsn).unwrap();
             store::init_schema(&db).unwrap();
             let hub = Arc::new(Hub::new(Session::new(db).unwrap()).unwrap());
-            hub.set_person("person");
+            if let Some(person) = person {
+                hub.set_person(person);
+            }
             let (tx, posts) = mpsc::channel();
             hub.set_listener(tx);
             let f = Self { _tmp: tmp, paths, hub, posts };
@@ -2990,6 +3001,149 @@ mod check_queue {
         resume_checks(&hub, &f.paths.root.clone().into(), &f.paths.data.clone().into());
         let post = posts.recv_timeout(Duration::from_secs(8)).unwrap();
         assert!(post.body.contains("task 1's check passed"), "{}", post.body);
+    }
+
+    fn restart_checks(f: &Fixture) -> (Arc<Hub>, mpsc::Receiver<hub::Posted>) {
+        let hub = Arc::new(Hub::new(Session::new(Database::open(&f.paths.dsn).unwrap()).unwrap()).unwrap());
+        let (tx, posts) = mpsc::channel();
+        hub.set_listener(tx);
+        resume_checks(&hub, &f.paths.root.clone().into(), &f.paths.data.clone().into());
+        (hub, posts)
+    }
+
+    #[test]
+    fn restart_does_not_credit_a_legacy_pass_for_a_different_full_sha() {
+        let f = Fixture::new();
+        let head = f.commit();
+        let old = format!("{}{}", &head[..7], if head.ends_with('0') { "1".repeat(33) } else { "0".repeat(33) });
+        f.prepare(1, "ann");
+        f.hub.set_done_at(1, &head).unwrap();
+        let about = |step| About { sha: Some(old.clone()), whom: Some("person".into()), ..About::of("ann", Some(1), Some(step)) };
+        f.hub.notice_to("done", "old delivery", None, about("done.check")).unwrap();
+        f.hub.notice_to("check", &format!("✓ task 1's check passed at {} in 0m00s", &old[..7]), None, about("check.pass")).unwrap();
+        f.hub.notice_to("done", "new delivery", None, About { sha: Some(head.clone()), ..about("done.check") }).unwrap();
+        f.hub.write(|s| s.add_accept(1, "$ false")).unwrap();
+
+        let (hub, posts) = restart_checks(&f);
+        let post = posts.recv_timeout(Duration::from_secs(8)).expect("the new delivery must check");
+        assert_eq!(post.about.step.as_deref(), Some("review.back"), "{}", post.body);
+        assert!(post.body.contains("`false` failed"), "{}", post.body);
+        assert!(hub.approved_at("ann").is_none());
+    }
+
+    #[test]
+    fn a_saved_pass_survives_a_failed_notice_but_not_redelivery_at_the_same_sha() {
+        let f = Fixture::new();
+        let root = &f.paths.root;
+        let head = f.commit();
+        assert!(git(root, &["branch", "collab/ann", &head]).is_some());
+        let target = f.paths.data.join("check-target");
+        std::fs::create_dir_all(&target).unwrap();
+        let mut ann = Local::join(f.hub.clone(), &f.paths, "ann").unwrap();
+        let go = AtomicBool::new(false);
+        let task = RawValue::from_string(r#"{"title":"check","claim":true}"#.into()).unwrap();
+        let (out, err) = ann.call("task", Some(&task), "1", &go);
+        assert!(!err, "{out}");
+        let done = RawValue::from_string(r#"{"id":1,"note":"finished"}"#.into()).unwrap();
+        std::fs::write(
+            f.paths.data.join("check"),
+            r#"touch started; tries=0; while [ "$tries" -lt 400 ]; do test ! -f "$CARGO_TARGET_DIR/release" || exit 0; tries=$((tries + 1)); sleep 0.02; done; exit 1"#,
+        ).unwrap();
+        let (out, err) = ann.call("done", Some(&done), "2", &go);
+        assert!(!err, "{out}");
+        f.started(1, &head);
+        let edit = RawValue::from_string(r#"{"id":1,"accept":["$ false"]}"#.into()).unwrap();
+        let (out, err) = ann.call("task_accept", Some(&edit), "edit", &go);
+        assert!(err && out.contains("is review"), "{out}");
+
+        let db = Database::open(&f.paths.dsn).unwrap();
+        let next = f.hub.next_msg();
+        db.execute("INSERT INTO messages (id, author, kind, body) VALUES ($1, 'test', 'say', 'conflict')", (next,)).unwrap();
+        std::fs::write(target.join("release"), "").unwrap();
+        // Waiting for the result lock also waits for the failed notice attempt.
+        wait_until(|| !f.hub.checking(1));
+        drop(f.hub.lock_check_result(|| false).unwrap());
+        db.execute("DELETE FROM messages WHERE id = $1", (next,)).unwrap();
+        assert!(f.posts.try_iter().all(|p| p.about.step.as_deref() != Some("check.pass")));
+
+        let (hub, posts) = restart_checks(&f);
+        assert!(!hub.checking(1), "a saved pass does not depend on its notice");
+        assert!(hub.write(|s| check_allows_review(s, &f.paths.data, 1, Some(&head), false)).unwrap());
+        let first = hub.write(|s| s.delivery(1)).unwrap().unwrap().0;
+        hub.set_person("person");
+        let mut out = String::new();
+        assert!(review(&hub, root, &f.paths.data, "person", 1, false, "add check", &["$ false"], &[], &[], None, &mut out).unwrap(), "{out}");
+        let mut ann = Local::join(hub.clone(), &f.paths, "ann").unwrap();
+        let next = hub.next_msg();
+        db.execute("INSERT INTO messages (id, author, kind, body) VALUES ($1, 'test', 'say', 'conflict')", (next,)).unwrap();
+        let (out, err) = ann.call("done", Some(&done), "3", &go);
+        assert!(err, "{out}");
+        assert!(!hub.checking(1));
+        assert!(!hub.pass_delivery(1, first, &head, Some("ann")).unwrap());
+        db.execute("DELETE FROM messages WHERE id = $1", (next,)).unwrap();
+        let mut out = String::new();
+        assert!(!review(&hub, root, &f.paths.data, "person", 1, true, "approve", &[], &[], &[], None, &mut out).unwrap());
+        assert!(out.contains("has not passed for this delivery"), "{out}");
+        drop(posts);
+
+        let (hub, posts) = restart_checks(&f);
+        let back = loop {
+            let p = posts.recv_timeout(Duration::from_secs(8)).unwrap();
+            if p.body.contains("`false` failed") {
+                break p;
+            }
+        };
+        assert_eq!(back.about.step.as_deref(), Some("review.back"), "{}", back.body);
+        assert!(hub.approved_at("ann").is_none());
+    }
+
+    #[test]
+    fn no_commit_with_commands_requires_a_head() {
+        let f = Fixture::with_person(None);
+        let root = &f.paths.root;
+        assert!(git(root, &["symbolic-ref", "HEAD", "refs/heads/unborn"]).is_some());
+        let mut ann = Local::join(f.hub.clone(), &f.paths, "ann").unwrap();
+        let call = |ann: &mut Local, name, args: &str| ann.call(name, Some(&RawValue::from_string(args.to_owned()).unwrap()), "1", &AtomicBool::new(false)).0;
+        call(&mut ann, "task", r#"{"title":"run a check","claim":true,"accept":["$ false"]}"#);
+        assert_eq!(f.status(1), "claimed");
+        let refused = call(&mut ann, "done", r#"{"id":1,"no_commit":true,"note":"finished"}"#);
+        assert_eq!(f.status(1), "claimed", "{refused}");
+        assert!(refused.contains("main checkout has no commit"), "{refused}");
+
+        call(&mut ann, "task", r#"{"title":"report a result","claim":true}"#);
+        let accepted = call(&mut ann, "done", r#"{"id":2,"no_commit":true,"note":"finished"}"#);
+        assert_eq!(f.status(2), "done", "{accepted}");
+    }
+
+    #[test]
+    fn restart_resumes_a_solo_no_commit_check_at_the_delivered_head() {
+        let f = Fixture::with_person(None);
+        let head = git(&f.paths.root, &["rev-parse", "HEAD"]).unwrap();
+        let command = format!(
+            r#"$ test "$(git rev-parse HEAD)" = {head} && mkdir -p "$CARGO_TARGET_DIR" && if ! test -f "$CARGO_TARGET_DIR/once"; then touch "$CARGO_TARGET_DIR/once" started; sleep 60; fi"#
+        );
+        let mut ann = Local::join(f.hub.clone(), &f.paths, "ann").unwrap();
+        let task = RawValue::from_string(serde_json::json!({"title":"run a check","claim":true,"accept":[command]}).to_string()).unwrap();
+        let go = AtomicBool::new(false);
+        let (text, err) = ann.call("task", Some(&task), "1", &go);
+        assert!(!err, "{text}");
+        let done = RawValue::from_string(r#"{"id":1,"no_commit":true,"note":"finished"}"#.into()).unwrap();
+        let (text, err) = ann.call("done", Some(&done), "2", &go);
+        assert!(!err, "{text}");
+        f.started(1, &head);
+        f.hub.stop_work();
+        f.hub.drain_work();
+        assert_ne!(head, f.commit());
+
+        let (hub, posts) = restart_checks(&f);
+        assert!(hub.checking(1), "restart did not queue the interrupted check");
+        let passed = posts.recv_timeout(Duration::from_secs(8)).unwrap();
+        assert_eq!(passed.about.step.as_deref(), Some("check.alone"), "{}", passed.body);
+        assert_eq!(passed.about.sha.as_deref(), Some(head.as_str()));
+        assert_eq!(f.status(1), "done");
+        assert!(hub.approved_at("ann").is_none());
+        let (again, _) = restart_checks(&f);
+        assert!(!again.checking(1), "a passed check must not run again");
     }
 
     #[test]

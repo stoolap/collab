@@ -205,9 +205,9 @@ pub fn review(
     out: &mut String,
 ) -> stoolap::Result<bool> {
     // a check that has ended gives its result under check_result: an
-    // approval waits for it, or for `stop`, the member's /stop. A send-back
-    // takes no lock, as a check's own send-back holds it
-    let result = if approve {
+    // user decision waits for it, or for `stop`, the member's /stop. A
+    // check's own send-back already holds it.
+    let result = if approve || reviewer != SYSTEM {
         let stopped = || stop.is_some_and(|s| s.load(Ordering::Acquire));
         let Some(guard) = hub.lock_check_result(stopped) else {
             out.push_str(match stopped() {
@@ -221,9 +221,10 @@ pub fn review(
         None
     };
     if approve && hub.checking(id) {
-        let _ = write!(out, "task {id}'s check still runs: approve it once collab says it passed");
+        let _ = write!(out, "Task {id}'s check is still running for this delivery. Wait for its result.");
         return Ok(false);
     }
+    let delivered = hub.done_at(id);
     let task = hub.write(|s| -> stoolap::Result<_> {
         let Some((status, owner, title, _)) = s.task(id)? else { return Ok(Err(format!("there is no task {id}"))) };
         let owner = owner.unwrap_or_default();
@@ -242,11 +243,12 @@ pub fn review(
             }
         }
         // Do not approve work whose criteria cannot be read.
-        if approve {
-            s.accept(id).map_err(|e| stoolap::Error::internal(format!("Could not read acceptance criteria for task {id}: {e}")))?;
+        let none = s.no_commit(id)?;
+        if approve && !check_allows_review(s, data, id, delivered.as_deref(), none)? {
+            return Ok(Err(format!("Task {id}'s check has not passed for this delivery. Call done again to run it.")));
         }
         s.review(id, approve, note)?;
-        Ok(Ok((owner, title, s.pr(id)?, s.no_commit(id)?)))
+        Ok(Ok((owner, title, s.pr(id)?, none)))
     })?;
     // what was done is what may be merged: read under check_result, which a
     // later done takes before it moves done_at. A commit added after done
@@ -289,13 +291,22 @@ pub fn review(
     };
     let mut checks = false;
     if let Some(c) = &rebased {
-        hub.set_done_at(id, c)?;
         match task_checks(hub, data, id, true) {
-            Some(cmd) => {
+            Some(mut cmd) => {
+                let record = cmd
+                    .record(true)
+                    .or_else(|why| {
+                        cmd = Checks::Unreadable(why);
+                        cmd.record(true)
+                    })
+                    .map_err(stoolap::Error::internal)?;
+                let number = hub.write(|s| s.arm_check(id, c, &record, true))?;
+                hub.kept_done_at(id, c);
                 checks = true;
-                run_check(hub.clone(), Arc::from(root), Arc::from(data), id, c.clone(), cmd, owner.clone(), None, true);
+                PendingCheck::new(hub.clone(), id, c.clone(), owner.clone(), Some(number)).start(Arc::from(root), Arc::from(data), cmd, None, true);
             }
             None => {
+                hub.set_done_at(id, c)?;
                 hub.set_approved(&owner, c)?;
                 merged = Conn::ready_for(hub, root, &owner, &mut String::new(), &mut String::new())?;
             }

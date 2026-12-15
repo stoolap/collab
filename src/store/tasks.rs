@@ -67,6 +67,16 @@ pub fn task_states(db: &Database, ids: &[i64]) -> Result<Vec<TaskState>> {
         .collect()
 }
 
+pub(crate) struct DeliveryCheck {
+    pub sha: String,
+    pub commands: String,
+    pub passed: bool,
+}
+
+pub(super) const PASS_DELIVERY: &str =
+    "UPDATE tasks SET check_passed = true WHERE id = $1 AND delivery = $2 AND check_sha = $3 AND status IN ('review', 'done')";
+pub(super) const SET_APPROVED: &str = "INSERT INTO agents (name, approved) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET approved = $2";
+
 impl Session {
     /// Task notices in a catch-up's older page, newest first. The message gives
     /// the owner at that point; the task row supplies its title.
@@ -117,7 +127,6 @@ impl Session {
         rows.error().map_or(Ok(()), Err)
     }
 
-    /// Whether task `id`'s check passed at the commit starting `short`.
     /// Whether task `id`'s check passed since its last done: one done with
     /// no commit checks main, which a pass of an earlier done may name too.
     pub fn passed_since_done(&self, id: i64) -> Result<bool> {
@@ -126,10 +135,87 @@ impl Session {
         rows.error().map_or(Ok(any), Err)
     }
 
-    pub fn passed(&self, id: i64, short: &str) -> Result<bool> {
-        let mut rows = self.passed.query((format!("✓ task {id}'s check passed at {short}%"),))?;
+    pub fn passed(&self, id: i64, sha: &str) -> Result<bool> {
+        let mut rows = self.passed.query((id, sha))?;
         let any = rows.advance();
         rows.error().map_or(Ok(any), Err)
+    }
+
+    /// None means that the task predates delivery records.
+    pub(crate) fn delivery(&self, id: i64) -> Result<Option<(i64, Option<DeliveryCheck>)>> {
+        let mut rows = self.delivery.query((id,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(None), Err);
+        }
+        let r = rows.current_row();
+        let Some(number) = r.get(0).and_then(Value::as_int64) else { return Ok(None) };
+        let check = r.get(1).and_then(Value::as_str).map(|sha| DeliveryCheck {
+            sha: sha.to_owned(),
+            commands: text(r, 2).to_owned(),
+            passed: r.get(3).and_then(Value::as_boolean).unwrap_or(false),
+        });
+        Ok(Some((number, check)))
+    }
+
+    /// Records a legacy or carried check before its worker can start.
+    pub(crate) fn arm_check(&self, id: i64, sha: &str, commands: &str, rebased: bool) -> Result<i64> {
+        self.db.execute(
+            "UPDATE tasks SET delivery = COALESCE(delivery, 0) + 1, check_sha = $2, check_commands = $3, check_passed = false, \
+             done_at = CASE WHEN $4 THEN $2 ELSE done_at END WHERE id = $1",
+            (id, sha, commands, rebased),
+        )?;
+        self.delivery(id)?.map(|(number, _)| number).ok_or_else(|| stoolap::Error::internal(format!("No delivery for task {id}")))
+    }
+
+    pub(crate) fn pass_delivery(&self, id: i64, number: i64, sha: &str, approve: Option<&str>) -> Result<bool> {
+        let Some(owner) = approve else { return Ok(self.pass_delivery.execute((id, number, sha))? == 1) };
+        let mut tx = self.db.begin()?;
+        if tx.execute(PASS_DELIVERY, (id, number, sha))? != 1 {
+            tx.rollback()?;
+            return Ok(false);
+        }
+        tx.execute(SET_APPROVED, (owner, sha))?;
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// A recorded check can be pending even when the task has no reviewer.
+    pub(crate) fn pending_deliveries(&self) -> Result<Vec<(i64, String, Option<String>)>> {
+        let mut rows = self.db.query(
+            "SELECT id, owner, CASE WHEN status = 'review' THEN reviewer END FROM tasks \
+             WHERE status IN ('review', 'done') AND delivery IS NOT NULL AND check_sha IS NOT NULL AND check_passed = false",
+            (),
+        )?;
+        let mut out = Vec::new();
+        while rows.advance() {
+            let r = rows.current_row();
+            out.push((int(r, 0), text(r, 1).to_owned(), r.get(2).and_then(Value::as_str).map(str::to_owned)));
+        }
+        rows.error().map_or(Ok(out), Err)
+    }
+
+    pub(crate) fn pending_branch_check(&self, owner: &str, sha: &str) -> Result<Option<i64>> {
+        let mut rows = self.db.query(
+            "SELECT id FROM tasks WHERE owner = $1 AND check_sha = $2 AND no_commit = false AND check_passed = false AND status = 'done' LIMIT 1",
+            (owner, sha),
+        )?;
+        if rows.advance() { Ok(Some(int(rows.current_row(), 0))) } else { rows.error().map_or(Ok(None), Err) }
+    }
+
+    pub(crate) fn legacy_solo_checks(&self) -> Result<Vec<(i64, String)>> {
+        let mut rows = self.db.query(
+            "SELECT t.id, t.owner FROM tasks t WHERE t.status = 'done' AND t.no_commit = true AND t.delivery IS NULL AND EXISTS \
+             (SELECT 1 FROM messages d WHERE d.task = t.id AND d.kind = 'done' AND d.step = 'done.check' AND d.whom IS NULL \
+             AND d.id = (SELECT MAX(id) FROM messages WHERE kind = 'done' AND task = t.id) \
+             AND NOT EXISTS (SELECT 1 FROM messages p WHERE p.task = t.id AND p.step = 'check.alone' AND p.id > d.id))",
+            (),
+        )?;
+        let mut out = Vec::new();
+        while rows.advance() {
+            let r = rows.current_row();
+            out.push((int(r, 0), text(r, 1).to_owned()));
+        }
+        rows.error().map_or(Ok(out), Err)
     }
 
     /// Whether a done of task `id` gave a shot.
@@ -341,8 +427,26 @@ impl Session {
         at: Option<&str>,
         title: &mut String,
     ) -> Result<Option<Refusal>> {
+        self.done_delivery(id, owner, note, reviewer, no_commit, at, None, title)
+    }
+
+    /// `delivery` is absent for callers that do not submit product checks;
+    /// an accepted server delivery supplies it even when no check is needed.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn done_delivery(
+        &self,
+        id: i64,
+        owner: &str,
+        note: Option<&str>,
+        reviewer: Option<&str>,
+        no_commit: bool,
+        at: Option<&str>,
+        delivery: Option<Option<(&str, &str)>>,
+        title: &mut String,
+    ) -> Result<Option<Refusal>> {
         let status = if reviewer.is_some() { "review" } else { "done" };
-        let changed = self.done.execute((note, id, owner, status, reviewer, no_commit, at))?;
+        let (sha, commands) = delivery.flatten().unzip();
+        let changed = self.done.execute((note, id, owner, status, reviewer, no_commit, at, delivery.is_some(), sha, commands))?;
         self.describe(id, title, changed == 1)
     }
 

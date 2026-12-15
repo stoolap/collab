@@ -42,9 +42,19 @@ impl Hub {
     pub fn set_approved(&self, name: &str, commit: &str) -> stoolap::Result<()> {
         let mut st = self.lock();
         st.session.set_approved(name, commit)?;
-        st.approved.retain(|(n, _)| n != name);
-        st.approved.push((name.to_owned(), commit.to_owned()));
+        st.kept_approval(name, commit);
         Ok(())
+    }
+
+    /// Keeps a solo check's result and its branch approval together. A stop
+    /// after the commit must not lose the approval or repeat the check.
+    pub(crate) fn pass_delivery(&self, id: i64, number: i64, commit: &str, approve: Option<&str>) -> stoolap::Result<bool> {
+        let mut st = self.lock();
+        let passed = st.session.pass_delivery(id, number, commit, approve)?;
+        if passed && let Some(name) = approve {
+            st.kept_approval(name, commit);
+        }
+        Ok(passed)
     }
 
     /// Records that task `id` was done with its owner's branch at `commit`.
@@ -188,6 +198,11 @@ impl Hub {
 }
 
 impl State {
+    fn kept_approval(&mut self, name: &str, commit: &str) {
+        self.approved.retain(|(n, _)| n != name);
+        self.approved.push((name.to_owned(), commit.to_owned()));
+    }
+
     fn forget_check(&mut self, id: i64) {
         self.checking.retain(|c| {
             if c.id == id {

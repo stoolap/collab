@@ -30,6 +30,7 @@ fn check_command(data: &Path) -> Option<String> {
 
 /// The delivery's commands or a preparation error. An error enters the check
 /// queue so the normal failure path reports it and withholds approval.
+#[derive(serde::Serialize, Deserialize)]
 pub(super) enum Checks {
     Commands { project: Option<String>, accept: String },
     Unreadable(String),
@@ -38,7 +39,16 @@ pub(super) enum Checks {
 impl Checks {
     pub(super) fn new(data: &Path, project: bool, accept: String) -> Option<Self> {
         let project = if project { check_command(data) } else { None };
-        (project.is_some() || accept.lines().any(|l| l.starts_with("$ "))).then_some(Self::Commands { project, accept })
+        let accept = accept.lines().filter(|l| l.starts_with("$ ")).collect::<Vec<_>>().join("\n");
+        (project.is_some() || !accept.is_empty()).then_some(Self::Commands { project, accept })
+    }
+
+    pub(super) fn record(&self, carry: bool) -> Result<String, String> {
+        let record = serde_json::to_string(&(self, carry)).map_err(|e| e.to_string())?;
+        if record.len() > 64 * 1024 {
+            return Err("Check commands exceed 64 KiB. Shorten them, then call done again.".into());
+        }
+        Ok(record)
     }
 }
 
@@ -47,6 +57,20 @@ pub(super) fn task_checks(hub: &Hub, data: &Path, id: i64, project: bool) -> Opt
         Ok(accept) => Checks::new(data, project, accept),
         Err(e) => Some(Checks::Unreadable(format!("Could not read acceptance criteria for task {id}: {e}"))),
     }
+}
+
+pub(super) fn check_allows_review(s: &Session, data: &Path, id: i64, sha: Option<&str>, no_commit: bool) -> stoolap::Result<bool> {
+    let accept = s.accept(id).map_err(|e| stoolap::Error::internal(format!("Could not read acceptance criteria for task {id}: {e}")))?;
+    if let Some((_, check)) = s.delivery(id)? {
+        return Ok(check.is_none_or(|c| c.passed && (no_commit || sha == Some(c.sha.as_str()))));
+    }
+    if Checks::new(data, !no_commit, accept).is_none() {
+        return Ok(true);
+    }
+    if no_commit {
+        return s.passed_since_done(id);
+    }
+    sha.map_or(Ok(false), |sha| s.passed(id, sha))
 }
 
 #[derive(Default)]
@@ -101,17 +125,31 @@ pub(super) fn done_evidence(hub: &Hub, id: i64, owner: &str, shot: bool, accept:
     Ok(Err(why))
 }
 
-/// Runs again the checks a restart cut short: a task in review whose done
-/// commit has no pass yet, for its pass is its reviewer's one wake.
+/// Runs the checks that a restart cut short, at the delivered commit.
 pub fn resume_checks(hub: &Arc<Hub>, root: &Arc<Path>, data: &Arc<Path>) {
-    let (mut held, mut approved, mut done_at) = (Vec::new(), Vec::new(), Vec::new());
-    if let Err(e) = hub.write(|s| s.held(&mut held).and_then(|()| s.commits(&mut approved, &mut done_at))) {
+    if let Err(e) = resume_deliveries(hub, root, data) {
         crate::log!("collab: the checks to run again: {e}");
-        return;
     }
+}
+
+fn resume_deliveries(hub: &Arc<Hub>, root: &Arc<Path>, data: &Arc<Path>) -> stoolap::Result<()> {
+    for (id, owner, reviewer) in hub.write(|s| s.pending_deliveries())? {
+        if let Some((number, Some(check))) = hub.write(|s| s.delivery(id))? {
+            if check.passed {
+                continue;
+            }
+            let (cmd, carry) =
+                serde_json::from_str(&check.commands).unwrap_or_else(|e| (Checks::Unreadable(format!("Could not read the delivered check: {e}")), false));
+            PendingCheck::new(hub.clone(), id, check.sha, owner, Some(number)).start(root.clone(), data.clone(), cmd, reviewer, carry);
+        }
+    }
+    let (mut held, mut approved, mut done_at) = (Vec::new(), Vec::new(), Vec::new());
+    hub.write(|s| s.held(&mut held).and_then(|()| s.commits(&mut approved, &mut done_at)))?;
     for h in held {
-        let (true, Some(reviewer)) = (h.review, h.reviewer) else { continue };
-        // one done with no commit checks the main branch, where it may have moved
+        if !h.review || hub.write(|s| s.delivery(h.id))?.is_some() {
+            continue;
+        }
+        // Old no-commit deliveries did not store the checkout SHA.
         let commit = match done_at.iter().find(|(id, _)| *id == h.id) {
             Some((_, c)) => c.clone(),
             None if h.no_commit => {
@@ -120,34 +158,60 @@ pub fn resume_checks(hub: &Arc<Hub>, root: &Arc<Path>, data: &Arc<Path>) {
             }
             None => continue,
         };
-        // its pass is one since its last done: main's commit may be an
-        // earlier done's too
-        let passed = match h.no_commit {
-            true => hub.write(|s| s.passed_since_done(h.id)),
-            false => hub.write(|s| s.passed(h.id, &commit[..commit.len().min(7)])),
-        };
-        if passed.unwrap_or(true) {
+        if hub.write(|s| s.passed(h.id, &commit))? {
             continue;
         }
         let Some(cmd) = task_checks(hub, data, h.id, !h.no_commit) else { continue };
-        run_check(hub.clone(), root.clone(), data.clone(), h.id, commit.clone(), cmd, h.owner, Some(reviewer), false);
+        resume_legacy(hub, root, data, h.id, commit, cmd, h.owner, h.reviewer, false)?;
+    }
+    for (id, owner) in hub.write(|s| s.legacy_solo_checks())? {
+        let Some(commit) = git(root, &["rev-parse", "--verify", "--quiet", "HEAD"]) else { continue };
+        let Some(cmd) = task_checks(hub, data, id, false) else { continue };
+        resume_legacy(hub, root, data, id, commit, cmd, owner, None, false)?;
     }
     // and a rebase's whose approval waits on it: a done task its branch is
     // at, not yet approved there
     for (id, commit) in &done_at {
         let Ok(Some((status, Some(owner), ..))) = hub.write(|s| s.task(*id)) else { continue };
         if status != "done"
+            || hub.write(|s| s.delivery(*id))?.is_some()
             || hub.approved_at(&owner).as_deref() == Some(commit)
             || git(root, &["rev-parse", "--verify", "--quiet", &format!("collab/{owner}")]).as_deref() != Some(commit)
-            || hub.write(|s| s.passed(*id, &commit[..commit.len().min(7)])).unwrap_or(true)
+            || hub.write(|s| s.passed(*id, commit))?
             // one merged already is past checking
             || git(root, &["merge-base", "--is-ancestor", commit, "HEAD"]).is_some()
         {
             continue;
         }
         let Some(cmd) = task_checks(hub, data, *id, true) else { continue };
-        run_check(hub.clone(), root.clone(), data.clone(), *id, commit.clone(), cmd, owner, None, true);
+        resume_legacy(hub, root, data, *id, commit.clone(), cmd, owner, None, true)?;
     }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resume_legacy(
+    hub: &Arc<Hub>,
+    root: &Arc<Path>,
+    data: &Arc<Path>,
+    id: i64,
+    commit: String,
+    mut cmd: Checks,
+    owner: String,
+    reviewer: Option<String>,
+    carry: bool,
+) -> stoolap::Result<()> {
+    let record = cmd
+        .record(carry)
+        .or_else(|why| {
+            cmd = Checks::Unreadable(why);
+            cmd.record(carry)
+        })
+        .map_err(stoolap::Error::internal)?;
+    let number = hub.write(|s| s.arm_check(id, &commit, &record, false))?;
+    crate::log!("collab: rerun task {id}'s check: no pass matches the saved delivery");
+    PendingCheck::new(hub.clone(), id, commit, owner, Some(number)).start(root.clone(), data.clone(), cmd, reviewer, carry);
+    Ok(())
 }
 
 /// How many of a failed check's last lines go back with the task.
@@ -162,6 +226,7 @@ const CHECK_TAIL: usize = 15;
 /// approved change with none of its own lines changed), a pass approves
 /// `commit` and wakes the owner instead.
 /// A check a later done made stale says nothing.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_check(
     hub: Arc<Hub>,
@@ -174,7 +239,7 @@ pub(super) fn run_check(
     reviewer: Option<String>,
     carry: bool,
 ) {
-    PendingCheck::new(hub, id, commit, owner).start(root, data, commands, reviewer, carry);
+    PendingCheck::new(hub, id, commit, owner, None).start(root, data, commands, reviewer, carry);
 }
 
 /// Reserves a place before the done notice. If delivery fails before the
@@ -182,6 +247,7 @@ pub(super) fn run_check(
 pub(super) struct PendingCheck {
     hub: Arc<Hub>,
     check: Arc<hub::Check>,
+    delivery: Option<i64>,
 }
 
 impl Drop for PendingCheck {
@@ -191,9 +257,9 @@ impl Drop for PendingCheck {
 }
 
 impl PendingCheck {
-    pub(super) fn new(hub: Arc<Hub>, id: i64, commit: String, owner: String) -> Self {
+    pub(super) fn new(hub: Arc<Hub>, id: i64, commit: String, owner: String, delivery: Option<i64>) -> Self {
         let check = hub.queue_check(id, commit, owner);
-        Self { hub, check }
+        Self { hub, check, delivery }
     }
 
     pub(super) fn start(self, root: Arc<Path>, data: Arc<Path>, commands: Checks, reviewer: Option<String>, carry: bool) {
@@ -202,7 +268,7 @@ impl PendingCheck {
     }
 
     fn run(&self, root: &Path, data: &Path, commands: &Checks, reviewer: Option<String>, carry: bool) {
-        let Self { hub, check } = self;
+        let Self { hub, check, delivery } = self;
         let hub::Check { id, owner, commit, .. } = check.as_ref();
         let id = *id;
         let Some(_work) = hub.admit() else { return };
@@ -228,8 +294,7 @@ impl PendingCheck {
         let start = Instant::now();
         let result = if one.is_some() && !stop() { check_work(hub, root, data, id, commit, commands, &stop) } else { Ok(Outcome::Pass) };
         let took = start.elapsed().as_secs();
-        let pr = if matches!(result, Ok(Outcome::Pass)) && reviewer.is_none() { hub.write(|s| s.pr(id)).unwrap_or(None) } else { None };
-        let ready = if matches!(result, Ok(Outcome::Pass)) && carry && pr.is_none() && !stop() {
+        let ready = if matches!(result, Ok(Outcome::Pass)) && carry && !stop() {
             // The check still accepts /stop and can be superseded, but no
             // longer uses the workspace or blocks the next check.
             check.ready.store(false, Ordering::Release);
@@ -245,6 +310,18 @@ impl PendingCheck {
         if hub.is_stopping() || !hub.finish_check(check) {
             return;
         }
+        // A reassigned review can have no reviewer. Its pass must not
+        // approve the owner's branch as if it were a solo delivery.
+        let (solo, none, pr) = match hub.write(|s| -> stoolap::Result<_> {
+            let solo = reviewer.is_none() && s.task(id)?.is_some_and(|(status, ..)| status == "done");
+            Ok((solo, s.no_commit(id)?, s.pr(id)?))
+        }) {
+            Ok(target) => target,
+            Err(e) => {
+                crate::log!("collab: could not read task {id}'s check target: {e}");
+                return;
+            }
+        };
         let took = format!("{}m{:02}s", took / 60, took % 60);
         let (failed, note) = match result {
             _ if cancelled() => (Some("Call done again to run the check.".into()), format!("its check was stopped at {short} by /stop")),
@@ -254,20 +331,34 @@ impl PendingCheck {
             Ok(Outcome::Signal(why)) => (Some(why), format!("its check was killed at {short} in {took}")),
             Err(why) => (Some(why), format!("its check could not run at {short}, which is collab's, not the change's: call done again to run it")),
         };
+        if failed.is_none()
+            && let Some(number) = delivery
+        {
+            let approve = (solo && !none && pr.is_none()).then_some(owner.as_str());
+            match hub.pass_delivery(id, *number, commit, approve) {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(e) => {
+                    crate::log!("collab: could not save task {id}'s check result: {e}");
+                    return;
+                }
+            }
+        }
         // its member is the task's owner
         let about = |step: &str| About { sha: Some(commit.clone()), whom: reviewer.clone(), ..About::of(owner, Some(id), Some(step)) };
         // one done with no commit checked the main branch: no approval to keep
-        let none = failed.is_none() && reviewer.is_none() && !carry && hub.write(|s| s.no_commit(id)).unwrap_or(false);
         let result = match failed {
-            None if none => {
+            None if solo && none && !carry => {
                 let text =
                     format!("✓ task {id}'s check passed at {short} in {took}: approved, as no member reviews it; it made no commit, so nothing of it merges");
                 hub.notice_to("check", &text, Some(owner), about("check.alone"))
             }
-            None if reviewer.is_none() => pr.map_or_else(|| hub.set_approved(owner, commit), |_| Ok(())).and_then(|()| {
+            None if solo => (if delivery.is_none() && pr.is_none() { hub.set_approved(owner, commit) } else { Ok(()) }).and_then(|()| {
                 let what = if carry { "its approval carries over the rebase" } else { "approved, as no member reviews it" };
                 let merged = if let Some((base, count, head)) = ready
+                    && pr.is_none()
                     && hub.checking_commit(commit).is_none()
+                    && hub.write(|s| s.pending_branch_check(owner, commit))?.is_none()
                     && !carried_ready_blocked(hub, owner)?
                 {
                     Conn::mark_ready(hub, owner, commit, &base, &count, &head, &mut String::new())?;
@@ -295,7 +386,7 @@ impl PendingCheck {
                 let mut out = String::new();
                 // a rebase's: the task is done, so no review sends it back;
                 // held by its owner again, ready refuses it
-                if reviewer.is_none() {
+                if solo {
                     let text = if carry {
                         format!("✗ task {id}: {note}, on collab's rebase of collab/{owner}, so it is not merged: fix it and call done again: {why}")
                     } else {

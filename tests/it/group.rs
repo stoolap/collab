@@ -843,21 +843,27 @@ fn accept_commands_run_after_the_check_in_the_done_commits_tree() {
 #[test]
 fn a_finding_written_as_a_command_joins_the_tasks_check() {
     let g = group();
+    for args in [&["init", "-qb", "main"][..], &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"]] {
+        assert!(std::process::Command::new("git").arg("-C").arg(&g.paths.root).args(args).status().unwrap().success());
+    }
     let mut a = Client::join(&g, "alice");
     let mut b = Client::join(&g, "bob");
     a.call("task", json!({"title": "parser", "accept": ["parses a, b"]}));
     a.call("claim", json!({"id": 1}));
     let accept = |b: &mut Client| b.call("query", json!({"sql": "SELECT accept FROM tasks WHERE id = 1"})).0;
-    for _ in 0..2 {
-        a.call("done", json!({"id": 1, "note": "parser.rs"}));
-        let findings = json!(["$ cargo test -q parses_tabs", "parser.rs:12 off by one"]);
+    for sent_back in [false, true] {
+        assert!(!a.call("done", json!({"id": 1, "note": "parser.rs", "no_commit": true})).1);
+        if sent_back {
+            waited(&mut b, "check passed");
+        }
+        let findings = json!(["$ true", "parser.rs:12 off by one"]);
         let (t, err) = b.call("review", json!({"id": 1, "approve": false, "note": "tabs", "findings": findings}));
         assert!(!err, "{t}");
     }
     // once, however many send-backs name it; a plain finding is no command
-    assert_eq!(accept(&mut b), "accept\nparses a, b⏎$ cargo test -q parses_tabs");
+    assert_eq!(accept(&mut b), "accept\nparses a, b⏎$ true");
     let (t, _) = a.call("read", json!({}));
-    assert!(t.contains("- $ cargo test -q parses_tabs (its repro: collab's check runs it on your next done)\n- parser.rs:12 off by one\n"), "{t}");
+    assert!(t.contains("- $ true (its repro: collab's check runs it on your next done)\n- parser.rs:12 off by one\n"), "{t}");
 }
 
 #[test]
@@ -2069,7 +2075,7 @@ fn a_done_task_is_checked_before_it_is_approved() {
     assert!(t.contains("@bob reviews it"), "{t}");
     // no approval while it runs
     let (t, err) = b.call("review", json!({"id": 1, "approve": true, "note": "ok"}));
-    assert!(err && t.contains("check still runs"), "{t}");
+    assert!(err && t.contains("check is still running for this delivery"), "{t}");
     // the done does not wake the reviewer; the check's pass does, once
     let (t, _) = b.call("wait", json!({"timeout_seconds": 30}));
     assert!(t.contains("@bob reviews it once its check passes"), "{t}");
@@ -2162,7 +2168,7 @@ fn a_notice_keeps_its_member_task_and_commit_as_fields() {
 }
 
 #[test]
-fn a_check_a_restart_cut_short_runs_again_and_wakes_the_reviewer() {
+fn a_check_added_after_done_does_not_run_on_restart() {
     let g = group();
     let root = g.paths.root.clone();
     let git = |args: &[&str]| {
@@ -2176,19 +2182,14 @@ fn a_check_a_restart_cut_short_runs_again_and_wakes_the_reviewer() {
     let mut b = Client::join(&g, "bob");
     a.call("task", json!({"title": "parser"}));
     a.call("claim", json!({"id": 1}));
-    // done with no check yet: none ran, as if a restart cut it short
+    // This delivery did not include the project check.
     a.call("done", json!({"id": 1, "note": "x"}));
     b.call("read", json!({}));
     std::fs::write(g.paths.data.join("check"), "true\n").unwrap();
     let (root, data): (Arc<std::path::Path>, Arc<std::path::Path>) = (g.paths.root.clone().into(), g.paths.data.clone().into());
-    // the next start runs it again, and its pass wakes the reviewer
     server::resume_checks(&g.hub, &root, &data);
-    let (t, _) = b.call("wait", json!({"timeout_seconds": 30}));
-    assert!(t.contains("✓ task 1's check passed at") && t.contains("@bob reviews it: look at the change"), "{t}");
-    // once passed, a later start leaves it
-    server::resume_checks(&g.hub, &root, &data);
-    let (t, _) = b.call("wait", json!({"timeout_seconds": 3}));
-    assert!(!t.contains("check passed"), "{t}");
+    assert!(!g.hub.checking(1));
+    assert!(!b.call("review", json!({"id": 1, "approve": true, "note": "ok"})).1);
 }
 
 #[test]
@@ -3385,6 +3386,8 @@ fn a_check_a_restart_kills_runs_again_at_the_next_start() {
     // through the check's shell, as Windows has no kill on PATH, and its
     // pid is Git bash's
     collab::platform::command_shell::command(&format!("kill {pid}")).status().unwrap();
+    // A new config must not replace the delivered check after restart.
+    std::fs::write(s.data.join("check"), "false").unwrap();
     s.start();
     // bob, back, is woken by its pass and reviews it; alice's claim stays
     let mut b = s.join("bob");

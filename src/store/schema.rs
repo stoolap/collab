@@ -155,6 +155,10 @@ pub fn init_schema(db: &Database) -> Result<()> {
         "ALTER TABLE openai_prompts ADD COLUMN tools TEXT",
         // a task done with no commit: nothing of it merges
         "ALTER TABLE tasks ADD COLUMN no_commit BOOLEAN",
+        "ALTER TABLE tasks ADD COLUMN delivery INTEGER",
+        "ALTER TABLE tasks ADD COLUMN check_sha TEXT",
+        "ALTER TABLE tasks ADD COLUMN check_commands TEXT",
+        "ALTER TABLE tasks ADD COLUMN check_passed BOOLEAN",
         // NULL identifies an older request made with a ChatGPT plan.
         "ALTER TABLE openai_requests ADD COLUMN api BOOLEAN",
         "ALTER TABLE openai_prompts ADD COLUMN api BOOLEAN",

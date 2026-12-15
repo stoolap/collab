@@ -335,6 +335,8 @@ pub struct Session {
     turn_requests: Statement,
     last_in: Statement,
     set_done_at: Statement,
+    delivery: Statement,
+    pass_delivery: Statement,
     no_commit: Statement,
     passed_since_done: Statement,
     set_approved: Statement,
@@ -562,6 +564,7 @@ impl Session {
             // half
             done: db.prepare(
                 "UPDATE tasks SET status = $4, note = $1, reviewer = $5, no_commit = $6, done_at = CASE WHEN $6 THEN NULL ELSE COALESCE($7, done_at) END, \
+                 delivery = CASE WHEN $8 THEN COALESCE(delivery, 0) + 1 ELSE NULL END, check_sha = $9, check_commands = $10, check_passed = false, \
                  plan_delegate_through = CASE WHEN $4 = 'done' THEN NULL ELSE plan_delegate_through END, \
                  report_seq = CASE WHEN $4 = 'done' AND status <> 'done' THEN (SELECT COALESCE(MAX(report_seq), 0) + 1 FROM tasks) ELSE report_seq END \
                  WHERE id = $2 AND owner = $3 AND (status = 'claimed' OR status = 'done' OR status = 'review')",
@@ -668,11 +671,16 @@ impl Session {
                  WHERE session = $1 AND kind IN ('turn', 'compact') AND error IS NULL ORDER BY id DESC LIMIT 1",
             )?,
             set_done_at: db.prepare("UPDATE tasks SET done_at = $1, no_commit = false WHERE id = $2")?,
+            delivery: db.prepare("SELECT delivery, check_sha, check_commands, check_passed FROM tasks WHERE id = $1")?,
+            pass_delivery: db.prepare(tasks::PASS_DELIVERY)?,
             no_commit: db.prepare("SELECT no_commit FROM tasks WHERE id = $1")?,
-            set_approved: db.prepare("INSERT INTO agents (name, approved) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET approved = $2")?,
+            set_approved: db.prepare(tasks::SET_APPROVED)?,
             approved: db.prepare("SELECT name, approved FROM agents WHERE approved IS NOT NULL")?,
             done_ats: db.prepare("SELECT id, done_at FROM tasks WHERE done_at IS NOT NULL")?,
-            passed: db.prepare("SELECT id FROM messages WHERE kind = 'check' AND body LIKE $1 LIMIT 1")?,
+            passed: db.prepare(
+                "SELECT id FROM messages WHERE task = $1 AND kind = 'check' AND sha = $2 AND step IN ('check.pass', 'check.alone', 'check.carry') \
+                 AND id > (SELECT MAX(id) FROM messages WHERE task = $1 AND (kind = 'done' OR step = 'review.back')) LIMIT 1",
+            )?,
             passed_since_done: db.prepare(
                 "SELECT id FROM messages WHERE kind = 'check' AND task = $1 AND step IN ('check.pass', 'check.alone') \
                  AND id > (SELECT MAX(id) FROM messages WHERE kind = 'done' AND task = $1) LIMIT 1",

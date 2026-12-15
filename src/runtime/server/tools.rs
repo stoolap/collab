@@ -617,7 +617,10 @@ impl Conn {
                             (Some(prev), false) => {
                                 let commit = git(&self.root, &["rev-parse", "--verify", "--quiet", &branch]).unwrap_or_default();
                                 let (p, c) = (&prev[..prev.len().min(7)], &commit[..commit.len().min(7)]);
-                                if commit == *prev {
+                                if commit == *prev
+                                    && (self.hub.checking(a.id)
+                                        || self.hub.write(|s| check_allows_review(s, &self.data, a.id, Some(prev), false)).map_err(db)?)
+                                {
                                     let _ = write!(b.text, "task {} is in review at {p} and {branch} has not changed since: its review goes on", a.id);
                                     return Ok(Some(false));
                                 }
@@ -695,6 +698,18 @@ impl Conn {
                 // no-commit delivery runs on the main checkout's commit.
                 let head = if claim || none { None } else { git(&self.root, &["rev-parse", "--verify", "--quiet", &branch]) };
                 let check_at = if none && check.is_some() { git(&self.root, &["rev-parse", "--verify", "--quiet", "HEAD"]) } else { head.clone() };
+                let record = match (&check, &check_at) {
+                    (Some(cmd), Some(c)) => Some((c.as_str(), cmd.record(carry)?)),
+                    (Some(_), None) => {
+                        b.text.push_str(if none {
+                            "This task has check commands, but the main checkout has no commit to check. Make the first commit, then call done again."
+                        } else {
+                            "This task has check commands, but its branch has no commit to check. Commit your changes, then call done again."
+                        });
+                        return Ok(Some(false));
+                    }
+                    _ => None,
+                };
                 let check_result = if claim {
                     None
                 } else {
@@ -706,6 +721,7 @@ impl Conn {
                 };
                 #[cfg(test)]
                 BEFORE_DONE_WRITE.with(|f| f.borrow().as_ref().map(|f| f()));
+                let mut delivery = None;
                 let refused = self
                     .hub
                     .write(|s| -> stoolap::Result<_> {
@@ -725,12 +741,25 @@ impl Conn {
                         } else if !carry && let Some(crew) = &crew {
                             reviewer = pick_reviewer(s, crew, Role::Reviewer, &self.name, "")?.or(person);
                         }
-                        s.done_as(a.id, &self.name, note, reviewer.as_deref(), none, head.as_deref(), title).map(Ok)
+                        let refused = s.done_delivery(
+                            a.id,
+                            &self.name,
+                            note,
+                            reviewer.as_deref(),
+                            none,
+                            head.as_deref(),
+                            Some(record.as_ref().map(|(sha, commands)| (*sha, commands.as_str()))),
+                            title,
+                        )?;
+                        if refused.is_none() && record.is_some() {
+                            delivery = s.delivery(a.id)?.map(|(number, _)| number);
+                        }
+                        Ok(Ok(refused))
                     })
                     .map_err(db)??;
                 let pending = if !claim && refused.is_none() {
                     match (check_at, check) {
-                        (Some(c), Some(cmd)) => Some((PendingCheck::new(self.hub.clone(), a.id, c, self.name.clone()), cmd)),
+                        (Some(c), Some(cmd)) => Some((PendingCheck::new(self.hub.clone(), a.id, c, self.name.clone(), delivery), cmd)),
                         _ => {
                             self.hub.forget_check(a.id);
                             None
@@ -1160,6 +1189,10 @@ impl Conn {
         // a member alone, or a carried approval, is approved by its check's pass
         if let Some(id) = hub.checking_commit(&commit) {
             let _ = write!(out, "task {id}'s check still runs: ready once it passes");
+            return Ok(false);
+        }
+        if let Some(id) = hub.write(|s| s.pending_branch_check(name, &commit))? {
+            let _ = write!(out, "Task {id}'s check has not passed for this delivery. Call done again to run it.");
             return Ok(false);
         }
         let Some(approved) = hub.approved_at(name) else {
