@@ -548,13 +548,7 @@ fn btw(l: &Launch, side: SideQuestion) -> io::Result<SideRun> {
     let mut login = login.map_err(|e| io::Error::other(e.to_string()))?;
     let store =
         Session::new(stoolap::Database::open(&l.paths.dsn).map_err(io::Error::other)?).map_err(io::Error::other)?.with_api_spend(l.hub.map(|h| &h.api_spend));
-    let mut items = Vec::new();
-    store.items_of(side.session, &mut items).map_err(io::Error::other)?;
-    if side.active {
-        let n = reply_at(&items, side.last_reply).ok_or_else(|| io::Error::other("wait for the member's turn to end"))?;
-        items.truncate(n);
-    }
-    items.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": super::super::side_prompt(&side)}]})));
+    let items = side_items(&store, &side)?;
     // the session's own instructions and tools, so the prompt cache serves
     // its prefix; nothing is kept here
     let (instructions, tools) = match store.prompt_of(side.session).map_err(io::Error::other)? {
@@ -590,6 +584,22 @@ fn btw(l: &Launch, side: SideQuestion) -> io::Result<SideRun> {
             Err(e) => Err(io::Error::other(e.to_string())),
         }
     })))
+}
+
+/// The side question's copy of the member's kept conversation, the
+/// question last. While a turn runs, it ends at the turn's last reply.
+/// After a restart a call may still have no output: the copy gives it the
+/// output its resume will keep (`answer_open`), and keeps nothing.
+pub(super) fn side_items(store: &Session, side: &SideQuestion) -> io::Result<Vec<Box<RawValue>>> {
+    let mut items = Vec::new();
+    store.items_of(side.session, &mut items).map_err(io::Error::other)?;
+    if side.active {
+        let n = reply_at(&items, side.last_reply).ok_or_else(|| io::Error::other("wait for the member's turn to end"))?;
+        items.truncate(n);
+    }
+    give_outputs(store, side.session, &mut items, false)?;
+    items.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": super::super::side_prompt(side)}]})));
+    Ok(items)
 }
 
 /// The recap's output cap: its line and the reasoning a low effort spends
@@ -688,6 +698,15 @@ struct Seen<'a> {
 /// ran. A call done has its kept result; else it may have run, unknown.
 /// The API refuses a list with a call and no output.
 pub(super) fn answer_open(store: &Session, session: &str, items: &mut Vec<Box<RawValue>>) -> io::Result<()> {
+    let from = items.len();
+    give_outputs(store, session, items, true)?;
+    store.items_add(session, &items[from..]).map_err(io::Error::other)
+}
+
+/// Gives each call in `items` with no output one, as `answer_open` says;
+/// with `keep`, an MCP call started and not done is kept as unknown too.
+/// Without, nothing is written: a side question's copy.
+fn give_outputs(store: &Session, session: &str, items: &mut Vec<Box<RawValue>>, keep: bool) -> io::Result<()> {
     let mut open: Vec<(String, String, usize)> = Vec::new();
     for (i, raw) in items.iter().enumerate() {
         let Ok(seen) = serde_json::from_str::<Seen>(raw.get()) else { continue };
@@ -698,11 +717,10 @@ pub(super) fn answer_open(store: &Session, session: &str, items: &mut Vec<Box<Ra
             _ => {}
         }
     }
-    let from = items.len();
     for (id, name, i) in open {
         let text = match store.call_of(session, &id).map_err(io::Error::other)? {
             Some(store::Call::Done { text, .. }) => text,
-            Some(store::Call::Started(_)) if name.starts_with(crate::mcp_tools::OPENAI) => {
+            Some(store::Call::Started(_)) if keep && name.starts_with(crate::mcp_tools::OPENAI) => {
                 let text = super::turn::unknown(&name);
                 store.mcp_unknown(session, &id, &name, &text, true).map_err(io::Error::other)?;
                 text
@@ -712,7 +730,7 @@ pub(super) fn answer_open(store: &Session, session: &str, items: &mut Vec<Box<Ra
         };
         items.push(item(&serde_json::json!({"type": "function_call_output", "call_id": id, "output": text})));
     }
-    store.items_add(session, &items[from..]).map_err(io::Error::other)
+    Ok(())
 }
 
 fn read_before(name: &str, raw: &RawValue) -> Option<i64> {

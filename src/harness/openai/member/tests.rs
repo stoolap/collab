@@ -1960,6 +1960,82 @@ fn the_recap_sends_a_small_part_of_a_conversation_copy() {
     assert_eq!(after.iter().map(|i| i.get().to_owned()).collect::<Vec<_>>(), before);
 }
 
+/// After a restart, a member's kept conversation may end in calls with no
+/// output. A side question's copy gives each one output, as its resume
+/// will: a kept result comes back, an unknown one is said so and runs
+/// nothing. The service sees each call's output once; the member's
+/// conversation and call records stay as they were.
+#[test]
+fn a_side_question_after_a_restart_answers_each_open_call_once() {
+    use super::super::turn::tests::{answer, server_on};
+    let db = stoolap::Database::open_in_memory().unwrap();
+    crate::store::init_schema(&db).unwrap();
+    let store = Session::new(db).unwrap();
+    let mcp = format!("{}docs__search", crate::mcp_tools::OPENAI);
+    let call = |id: &str, name: &str| item(&serde_json::json!({"type": "function_call", "call_id": id, "name": name, "arguments": "{}"}));
+    let items = vec![
+        item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "go"}]})),
+        call("done", "shell"),
+        call("mcp", &mcp),
+        call("lost", "shell"),
+    ];
+    store.items_add("s1", &items).unwrap();
+    store.call_started("s1", "done", "shell").unwrap();
+    store.call_done("s1", "done", "exit code: 0\n", false).unwrap();
+    store.call_started("s1", "mcp", &mcp).unwrap();
+    let kept = |store: &Session| {
+        let mut kept = Vec::new();
+        store.items_of("s1", &mut kept).unwrap();
+        kept.iter().map(|i| i.get().to_owned()).collect::<Vec<_>>()
+    };
+    let before = kept(&store);
+    let side = crate::harness::SideQuestion { session: "s1", active: false, last_reply: "", human: "robin", history: &[], question: "what now?" };
+    let copy = side_items(&store, &side).unwrap();
+
+    let (url, got) = server_on(vec![Some(answer("copy"))], false);
+    let stop = AtomicBool::new(false);
+    let cancelled = || stop.load(Ordering::Relaxed);
+    let specs = tools(true, false);
+    super::super::turn::aside(
+        &url,
+        &mut auth::Token("t".into()),
+        &store,
+        "ann",
+        "btw",
+        "gpt-test",
+        None,
+        "Work.",
+        &copy,
+        &specs,
+        "s1",
+        &cancelled,
+        Duration::from_secs(5),
+    )
+    .unwrap();
+    let input = got.lock().unwrap()[0]["input"].as_array().unwrap().clone();
+    let output = |id: &str| -> Vec<String> {
+        input.iter().filter(|i| i["type"] == "function_call_output" && i["call_id"] == id).map(|i| i["output"].as_str().unwrap().to_owned()).collect()
+    };
+    assert_eq!(output("done"), ["exit code: 0\n"]);
+    assert_eq!(output("mcp"), [super::super::turn::unknown(&mcp)]);
+    assert_eq!(output("lost"), [super::super::turn::unknown("shell")]);
+
+    // nothing kept: the conversation, and the MCP call still started
+    assert_eq!(kept(&store), before);
+    assert!(matches!(store.call_of("s1", "mcp").unwrap(), Some(store::Call::Started(_))));
+    // while a turn runs, the copy still ends at its last reply, the
+    // question after it
+    let reply = reply_id(&items[..1]).unwrap();
+    let active = crate::harness::SideQuestion { active: true, last_reply: &reply, ..side };
+    let cut = side_items(&store, &active).unwrap();
+    assert_eq!((cut.len(), cut[0].get()), (2, items[0].get()));
+    // the resume then keeps the same outputs: the copy was its prefix
+    let mut resumed = items.clone();
+    answer_open(&store, "s1", &mut resumed).unwrap();
+    let n = resumed.len();
+    assert_eq!(resumed.iter().map(|i| i.get()).collect::<Vec<_>>(), copy[..n].iter().map(|i| i.get()).collect::<Vec<_>>());
+}
+
 /// A refused key is a refusal the screen reads: the recap on its own
 /// stops; other failures are not.
 #[test]
