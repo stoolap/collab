@@ -128,10 +128,16 @@ pub const BUILD_FILE: &str = "build-dir";
 /// scratch root). None with no setting; an error says why the setting
 /// cannot be used, and builds then stay in the data.
 pub fn build_root(data: &Path) -> Option<Result<PathBuf, String>> {
-    let text = match fs::read_to_string(data.join(BUILD_FILE)) {
-        Ok(text) => text,
+    let path = data.join(BUILD_FILE);
+    // a FIFO with no writer would block the read, and /stop with it
+    match fs::metadata(&path) {
+        Ok(m) if m.is_file() => {}
+        Ok(_) => return Some(Err(format!("{BUILD_FILE} is not a file"))),
         Err(e) if e.kind() == io::ErrorKind::NotFound => return None,
         Err(e) => return Some(Err(format!("cannot read {BUILD_FILE}: {e}"))),
+    }
+    let Some(text) = crate::harness::file_text(&path).and_then(|(_, bytes)| String::from_utf8(bytes).ok()) else {
+        return Some(Err(format!("cannot read {BUILD_FILE}: it is no UTF-8 file")));
     };
     let base = Path::new(text.trim());
     if base.as_os_str().is_empty() {

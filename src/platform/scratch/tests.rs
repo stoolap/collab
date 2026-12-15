@@ -132,15 +132,27 @@ fn builds_go_under_the_base_the_person_set_and_stay_in_the_data_without_a_usable
     assert_eq!(check_build(data), fallback);
     fs::write(data.join(BUILD_FILE), "\n").unwrap();
     assert!(build_root(data).is_none());
-    // a file that cannot be read (not UTF-8, a directory): the reason, and the data
+    // a file that cannot be read (not UTF-8), or no file: the reason, and the data
     fs::write(data.join(BUILD_FILE), b"/tmp\xff\n").unwrap();
     assert!(build_root(data).unwrap().unwrap_err().starts_with("cannot read build-dir: "));
     assert_eq!(check_build(data), fallback);
     fs::remove_file(data.join(BUILD_FILE)).unwrap();
     fs::create_dir(data.join(BUILD_FILE)).unwrap();
-    assert!(build_root(data).unwrap().unwrap_err().starts_with("cannot read build-dir: "));
+    assert_eq!(build_root(data).unwrap().unwrap_err(), "build-dir is not a file");
     assert_eq!(check_build(data), fallback);
     fs::remove_dir(data.join(BUILD_FILE)).unwrap();
+    // a FIFO with no writer: refused at once, never a read that waits
+    #[cfg(unix)]
+    {
+        let fifo = std::ffi::CString::new(data.join(BUILD_FILE).to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let d = data.to_owned();
+        std::thread::spawn(move || tx.send(build_root(&d)));
+        let why = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("build_root waited on a FIFO");
+        assert_eq!(why.unwrap().unwrap_err(), "build-dir is not a file");
+        fs::remove_file(data.join(BUILD_FILE)).unwrap();
+    }
     // a relative path, or a base that is not there: the reason, and the data
     fs::write(data.join(BUILD_FILE), "tmp\n").unwrap();
     assert!(build_root(data).unwrap().unwrap_err().contains("not an absolute path"));
