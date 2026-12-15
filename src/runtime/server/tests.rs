@@ -3012,6 +3012,45 @@ mod check_queue {
     }
 
     #[test]
+    fn a_pr_check_recovers_its_pr_target_even_without_a_done_notice() {
+        for person in [None, Some("person")] {
+            let f = Fixture::with_person(person);
+            let root = &f.paths.root;
+            let prior = git(root, &["rev-parse", "HEAD"]).unwrap();
+            f.hub.set_approved("ann", &prior).unwrap();
+            let head = f.commit();
+            assert_ne!(head, prior);
+            assert!(git(root, &["remote", "add", "origin", root.to_str().unwrap()]).is_some());
+            assert!(git(root, &["update-ref", "refs/pull/7/head", &head]).is_some());
+            std::fs::write(f.paths.data.join("check"), format!(r#"test "$(git rev-parse HEAD)" = {head}"#)).unwrap();
+            let mut ann = Local::join(f.hub.clone(), &f.paths, "ann").unwrap();
+            let go = AtomicBool::new(false);
+            let task = RawValue::from_string(r#"{"title":"check the PR","claim":true}"#.into()).unwrap();
+            let (out, err) = ann.call("task", Some(&task), "1", &go);
+            assert!(!err, "{out}");
+            let done = RawValue::from_string(r#"{"id":1,"pr":7,"note":"finished"}"#.into()).unwrap();
+            super::super::tools::CUT_AFTER_DONE_WRITE.with(|cut| cut.set(true));
+            let (out, err) = ann.call("done", Some(&done), "2", &go);
+            assert!(err && out.contains("Test cut after the task write"), "{out}");
+            assert!(!f.hub.checking(1));
+            assert!(f.hub.write(|s| s.done_notice(1)).unwrap().is_none());
+
+            let (hub, posts) = restart_checks(&f);
+            let pass = posts.recv_timeout(Duration::from_secs(8)).unwrap();
+            assert_eq!(pass.about.sha.as_deref(), Some(head.as_str()));
+            if let Some(reviewer) = person {
+                assert_eq!(pass.about.step.as_deref(), Some("check.pass"), "{}", pass.body);
+                let mut out = String::new();
+                assert!(review(&hub, root, &f.paths.data, reviewer, 1, true, "ok", &[], &[], &[], None, &mut out).unwrap(), "{out}");
+            } else {
+                assert_eq!(pass.about.step.as_deref(), Some("check.alone"), "{}", pass.body);
+            }
+            assert_eq!(hub.approved_at("ann").as_deref(), Some(prior.as_str()), "{person:?}: {}", pass.body);
+            assert_eq!(hub.write(|s| s.pr(1)).unwrap(), Some(7));
+        }
+    }
+
+    #[test]
     fn restart_does_not_credit_a_legacy_pass_for_a_different_full_sha() {
         let f = Fixture::new();
         let head = f.commit();

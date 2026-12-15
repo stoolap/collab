@@ -25,6 +25,8 @@ thread_local! {
     /// Runs in done just before the write that finishes the task: a test's
     /// subtask added meanwhile.
     pub(super) static BEFORE_DONE_WRITE: std::cell::RefCell<Option<Box<dyn Fn()>>> = const { std::cell::RefCell::new(None) };
+    /// Cut the delivery after its task write and before publishing its notice.
+    pub(super) static CUT_AFTER_DONE_WRITE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Why task `id` is not finished yet: its subtasks still on the board.
@@ -749,6 +751,7 @@ impl Conn {
                             none,
                             head.as_deref(),
                             Some(record.as_ref().map(|(sha, commands)| (*sha, commands.as_str()))),
+                            pr,
                             title,
                         )?;
                         if refused.is_none() && record.is_some() {
@@ -757,6 +760,10 @@ impl Conn {
                         Ok(Ok(refused))
                     })
                     .map_err(db)??;
+                #[cfg(test)]
+                if !claim && refused.is_none() && CUT_AFTER_DONE_WRITE.with(|cut| cut.replace(false)) {
+                    return Err("Test cut after the task write".into());
+                }
                 let pending = if !claim && refused.is_none() {
                     match (check_at, check) {
                         (Some(c), Some(cmd)) => Some((PendingCheck::new(self.hub.clone(), a.id, c, self.name.clone(), delivery), cmd)),
@@ -792,7 +799,6 @@ impl Conn {
                         }
                         if let Some(n) = pr {
                             let _ = write!(b.scratch, " as PR #{n}");
-                            self.hub.write(|s| s.set_pr(a.id, n)).map_err(db)?;
                         }
                         if let Some(n) = note {
                             let _ = write!(b.scratch, " ({n})");

@@ -344,11 +344,6 @@ impl Session {
         Ok(Some((int(r, 0), int(r, 1))))
     }
 
-    pub fn set_pr(&self, id: i64, pr: i64) -> Result<()> {
-        self.set_pr.execute((id, pr))?;
-        Ok(())
-    }
-
     /// Commands from review. For a legacy task sent back before we kept their
     /// origin, keep all its existing commands rather than guessing which are the author's.
     pub(crate) fn review_accept(&self, id: i64, accept: &str) -> Result<String> {
@@ -427,11 +422,12 @@ impl Session {
         at: Option<&str>,
         title: &mut String,
     ) -> Result<Option<Refusal>> {
-        self.done_delivery(id, owner, note, reviewer, no_commit, at, None, title)
+        self.done_delivery(id, owner, note, reviewer, no_commit, at, None, None, title)
     }
 
     /// `delivery` is absent for callers that do not submit product checks;
     /// an accepted server delivery supplies it even when no check is needed.
+    /// Save the PR target with the delivery, before a check can resume.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn done_delivery(
         &self,
@@ -442,11 +438,12 @@ impl Session {
         no_commit: bool,
         at: Option<&str>,
         delivery: Option<Option<(&str, &str)>>,
+        pr: Option<i64>,
         title: &mut String,
     ) -> Result<Option<Refusal>> {
         let status = if reviewer.is_some() { "review" } else { "done" };
         let (sha, commands) = delivery.flatten().unzip();
-        let changed = self.done.execute((note, id, owner, status, reviewer, no_commit, at, delivery.is_some(), sha, commands))?;
+        let changed = self.done.execute((note, id, owner, status, reviewer, no_commit, at, delivery.is_some(), sha, commands, pr))?;
         self.describe(id, title, changed == 1)
     }
 

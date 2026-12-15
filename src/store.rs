@@ -286,7 +286,6 @@ pub struct Session {
     task_pr: Statement,
     task_author: Statement,
     last_pr: Statement,
-    set_pr: Statement,
     claim: Statement,
     task_get: Statement,
     done: Statement,
@@ -553,7 +552,6 @@ impl Session {
             task_pr: db.prepare("SELECT pr FROM tasks WHERE id = $1")?,
             task_author: db.prepare("SELECT author FROM tasks WHERE id = $1")?,
             last_pr: db.prepare("SELECT id, pr FROM tasks WHERE owner = $1 AND pr IS NOT NULL ORDER BY id DESC LIMIT 1")?,
-            set_pr: db.prepare("UPDATE tasks SET pr = $2 WHERE id = $1")?,
             claim: db.prepare("UPDATE tasks SET status = 'claimed', owner = $1 WHERE id = $2 AND status = 'open'")?,
             task_get: db.prepare("SELECT status, owner, title, reviewer, parent, note FROM tasks WHERE id = $1")?,
             // to review when there is a reviewer, else done; a done task
@@ -565,6 +563,7 @@ impl Session {
             done: db.prepare(
                 "UPDATE tasks SET status = $4, note = $1, reviewer = $5, no_commit = $6, done_at = CASE WHEN $6 THEN NULL ELSE COALESCE($7, done_at) END, \
                  delivery = CASE WHEN $8 THEN COALESCE(delivery, 0) + 1 ELSE NULL END, check_sha = $9, check_commands = $10, check_passed = false, \
+                 pr = COALESCE($11, pr), \
                  plan_delegate_through = CASE WHEN $4 = 'done' THEN NULL ELSE plan_delegate_through END, \
                  report_seq = CASE WHEN $4 = 'done' AND status <> 'done' THEN (SELECT COALESCE(MAX(report_seq), 0) + 1 FROM tasks) ELSE report_seq END \
                  WHERE id = $2 AND owner = $3 AND (status = 'claimed' OR status = 'done' OR status = 'review')",
