@@ -569,7 +569,10 @@ impl Member<'_> {
                 Err(e) => return self.end(format!("the request: {e}"), &items[kept..], emit),
             };
             let before = items.len();
+            // the answer shows as kept once the store keeps it, not before
+            let mut answered = false;
             let (mut got, _, limits) = self.request("turn", set, &body, |e| match e {
+                Event::ApiAttempt(ApiAttempt::Commit) => answered = true,
                 Event::ApiAttempt(attempt) => {
                     if matches!(attempt, ApiAttempt::Discard(_)) {
                         items.truncate(before);
@@ -665,6 +668,10 @@ impl Member<'_> {
                     items.truncate(before);
                     pending.clear();
                     got = Err(Error::Failed(format!("collab cannot keep the rejected image: {e}")));
+                    // the answer it took is dropped: the screen drops it too
+                    if std::mem::take(&mut answered) {
+                        emit(AgentEvent::ApiAttempt(ApiAttempt::Discard(None)));
+                    }
                 }
             }
             if matches!(got, Err(Error::EncryptedReasoning))
@@ -734,20 +741,26 @@ impl Member<'_> {
             };
             // the round is kept before its calls run: collab may end while
             // one runs, and a resume answers it from calls (member.rs)
-            let failed = match self.store.items_add(&self.session, &items[kept..]) {
-                Ok(()) => {
-                    kept = items.len();
-                    failed
+            if let Err(e) = self.store.items_add(&self.session, &items[kept..]) {
+                // all or none is kept: the answer is gone from the screen,
+                // no call of it runs, and the member reads the store again
+                // (member.rs); a retry would pay for the request again
+                if answered {
+                    emit(AgentEvent::ApiAttempt(ApiAttempt::Discard(None)));
                 }
-                Err(e) => {
-                    let mut f = failed.unwrap_or_default();
-                    if !f.is_empty() {
-                        f.push('\n');
-                    }
-                    f.push_str(&format!("collab cannot keep the conversation: {e}"));
-                    Some(f)
+                items.truncate(kept);
+                let mut error = failed.unwrap_or_default();
+                if !error.is_empty() {
+                    error.push('\n');
                 }
-            };
+                error.push_str(&format!("collab cannot keep the conversation: {e}"));
+                emit(AgentEvent::TurnEnd { is_error: true, cost: None, window: 0, error, retry: TurnRetry::Never });
+                return false;
+            }
+            kept = items.len();
+            if answered {
+                emit(AgentEvent::ApiAttempt(ApiAttempt::Commit));
+            }
             let called = !pending.is_empty();
             image_retry = ImageRetry::default();
             // every call the model made gets its output, run or not, or

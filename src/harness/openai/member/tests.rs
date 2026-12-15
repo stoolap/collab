@@ -1767,6 +1767,49 @@ fn a_failed_write_after_a_call_sends_only_what_the_store_keeps() {
     assert_eq!(again.iter().map(|i| serde_json::from_str::<Value>(i.get()).unwrap()).collect::<Vec<_>>(), all);
 }
 
+/// The answer's round the store refuses: no call of it runs, and the
+/// next request holds what the store holds, not the answer.
+#[test]
+fn a_refused_answer_is_not_sent_again_and_its_call_never_runs() {
+    use super::super::turn::tests::{answer, calls, server};
+    let db = stoolap::Database::open_in_memory().unwrap();
+    crate::store::init_schema(&db).unwrap();
+    let args = serde_json::json!({"body": "x"});
+    let call = item(&serde_json::json!({"type": "function_call", "call_id": "c1", "name": "post", "arguments": args.to_string()}));
+    let store = Session::new(db.clone()).unwrap();
+    store.items_add("other", std::slice::from_ref(&call)).unwrap();
+    db.execute("CREATE UNIQUE INDEX one_item ON openai_items (item)", ()).unwrap();
+    let (url, got) = server(vec![Some(calls("c1", "post", args)), Some(answer("ok"))]);
+    let (mut n, events, _dir, go) = member_at(&url, Some("openai/gpt-test"), db.clone());
+    drop(go);
+    // a turn's end, and whether a call showed in it
+    let end = || {
+        let mut called = false;
+        loop {
+            match events.recv_timeout(Duration::from_secs(5)).unwrap().1 {
+                e @ AgentEvent::TurnEnd { .. } => return (label(&e), called),
+                AgentEvent::ToolUse { .. } => called = true,
+                _ => {}
+            }
+        }
+    };
+    n.send("one", &NO_MODEL).unwrap();
+    let (first, called) = end();
+    assert!(first.starts_with("end: true collab cannot keep the conversation"), "{first}");
+    assert!(!called);
+    db.execute("DROP INDEX one_item ON openai_items", ()).unwrap();
+    n.send("two", &NO_MODEL).unwrap();
+    assert_eq!(end(), ("end: false ".to_owned(), false));
+    let mut held = Vec::new();
+    store.items_of("s1", &mut held).unwrap();
+    let held: Vec<Value> = held.iter().map(|i| serde_json::from_str(i.get()).unwrap()).collect();
+    let sent = got.lock().unwrap()[1]["input"].as_array().unwrap().clone();
+    // the second request is the store's items before its answer
+    assert_eq!(sent, held[..held.len() - 1]);
+    assert!(!sent.iter().any(|i| i["call_id"] == "c1"), "{sent:?}");
+    assert_eq!(got.lock().unwrap().len(), 2);
+}
+
 #[test]
 fn kill_ends_the_thread_and_says_so() {
     let (mut n, events, _dir, _) = member();

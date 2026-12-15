@@ -820,6 +820,7 @@ fn a_request_refused_as_too_long_is_compacted_and_sent_once_more() {
     assert_eq!(after, ["message", "message"]);
     drop(reqs);
     assert_eq!(kept(&store), texts(&r.items));
+    attempts_close(&r.events);
     // refused again after the compaction: the turn ends, the message kept
     let (url, got) = server(vec![Some(full.clone()), Some(summed(&[], "sum")), Some(full)]);
     let store = db();
@@ -1208,8 +1209,8 @@ fn a_text_answer_is_told_and_the_turn_ends() {
     use crate::runtime::agents::RequestState::{FirstEvent, Progress, Response};
     assert!(matches!(&r.events[..], [
             AgentEvent::RequestState(Response), AgentEvent::RequestState(FirstEvent), AgentEvent::ApiAttempt(ApiAttempt::Begin), AgentEvent::Delta(d),
-            AgentEvent::RequestState(Progress), AgentEvent::Text(t), AgentEvent::RequestState(Progress), AgentEvent::ApiAttempt(ApiAttempt::Commit),
-            AgentEvent::Context(105, None), AgentEvent::TurnEnd { is_error: false, .. }
+            AgentEvent::RequestState(Progress), AgentEvent::Text(t), AgentEvent::RequestState(Progress), AgentEvent::Context(105, None),
+            AgentEvent::ApiAttempt(ApiAttempt::Commit), AgentEvent::TurnEnd { is_error: false, .. }
         ] if d == "hello" && t == "hello"));
     let req = &got.lock().unwrap()[0];
     assert_eq!((req["model"].as_str(), req["store"].as_bool(), req["stream"].as_bool()), (Some("gpt-test"), Some(false), Some(true)));
@@ -1221,6 +1222,74 @@ fn a_text_answer_is_told_and_the_turn_ends() {
     let names: Vec<_> = tools[0]["tools"].as_array().unwrap().iter().map(|t| (t["type"].as_str().unwrap(), t["name"].as_str().unwrap())).collect();
     assert_eq!(names, [("function", "shell"), ("function", "apply_patch"), ("function", "view_image")]);
     assert_eq!(r.items.len(), 2, "the user's message and the answer");
+    attempts_close(&r.events);
+}
+
+/// Each attempt's Begin gets one Commit or one Discard before the next
+/// Begin and before the turn ends: the screen never keeps a half.
+fn attempts_close(events: &[AgentEvent]) {
+    let mut open = false;
+    for e in events {
+        match e {
+            AgentEvent::ApiAttempt(ApiAttempt::Begin) => {
+                assert!(!open, "a Begin before the last one closed");
+                open = true;
+            }
+            AgentEvent::ApiAttempt(_) => {
+                assert!(open, "a Commit or a Discard with no Begin");
+                open = false;
+            }
+            _ => {}
+        }
+    }
+    assert!(!open, "a Begin with neither a Commit nor a Discard");
+}
+
+/// The store refuses the round a 200 answered: the answer is taken back
+/// from the screen, none of its calls runs, the turn ends with no retry
+/// that would pay for it again, and the paid request's row is kept.
+#[test]
+fn an_answer_the_store_refuses_is_taken_back_and_runs_no_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let args = serde_json::json!({"command": ["true"]});
+    let call = item(&serde_json::json!({"type": "function_call", "call_id": "c1", "name": "shell", "arguments": args.to_string()}));
+    for api in [false, true] {
+        let ledger = std::sync::Arc::new(super::super::pricing::Ledger::default());
+        let store = db().with_api_spend(Some(&ledger));
+        // the session's prompt, whose route the first API request sets
+        store.prompt_set("s1", "Work.", None).unwrap();
+        // the same item kept in another session first: a unique index
+        // refuses it for s1
+        store.items_add("other", std::slice::from_ref(&call)).unwrap();
+        store.exec("CREATE UNIQUE INDEX one_item ON openai_items (item)").unwrap();
+        let (url, got) = server(vec![Some(calls("c1", "shell", args.clone()))]);
+        let mut login: Box<dyn Login> = if api {
+            Box::new(super::super::api_key::ApiKey::parse("test-only-key".into()).unwrap())
+        } else {
+            Box::new(super::super::auth::Token("test-only-plan-token".into()))
+        };
+        let (stop, live) = (AtomicBool::new(false), Live::default());
+        let r = turn_with_login("s1", Vec::new(), true, &url, dir.path(), &store, "auto", &stop, &live, &mut *login, |_| {});
+        let (is_error, error) = end(&r.events);
+        assert!(is_error && error.starts_with("collab cannot keep the conversation: "), "{error}");
+        assert!(matches!(r.events.last(), Some(AgentEvent::TurnEnd { retry: TurnRetry::Never, .. })));
+        assert!(!r.events.iter().any(|e| matches!(e, AgentEvent::ApiAttempt(ApiAttempt::Commit))));
+        assert!(r.events.iter().any(|e| matches!(e, AgentEvent::ApiAttempt(ApiAttempt::Discard(None)))));
+        attempts_close(&r.events);
+        assert!(r.ran.is_empty(), "{:?}", r.ran);
+        assert!(!r.events.iter().any(|e| matches!(e, AgentEvent::ToolUse { .. })));
+        // memory holds what the store holds: the person's message
+        assert_eq!(texts(&r.items), kept(&store));
+        assert_eq!(r.items.len(), 1);
+        assert_eq!(got.lock().unwrap().len(), 1);
+        // the request was paid for: its row is kept
+        let rows = requests(&store);
+        assert!(
+            matches!(&rows[..], [row] if row.starts_with("ann | s1 | 0 | turn | gpt-test | low | 50 |") && row.ends_with("| 200 | NULL | 1")),
+            "api {api}: {rows:?}"
+        );
+        assert_eq!(ledger.member("ann").api.requests, u64::from(api));
+    }
 }
 
 /// A reasoning item whose bytes a parse and serialize would change: a
@@ -2056,6 +2125,7 @@ fn stop_in_the_stream_ends_the_turn_at_once() {
     });
     assert_eq!(end(&r.events), (false, ""));
     assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
+    attempts_close(&r.events);
 }
 
 #[test]

@@ -7948,6 +7948,34 @@ fn api_failed_attempt_does_not_shorten_the_full_saved_stream() {
     assert!(next.entries.iter().any(|e| e.text == "saved 0"));
 }
 
+/// A whole answer the store then refuses: the turn takes it back, so the
+/// screen and the saved stream keep why the turn ended, not the answer.
+#[test]
+fn an_answer_the_store_refuses_leaves_the_screen_and_the_saved_stream() {
+    use agents::ApiAttempt;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app();
+    app.paths.data = dir.path().to_path_buf();
+    app.agents[0].works();
+    app.agent_event(0, AgentEvent::ApiAttempt(ApiAttempt::Begin));
+    app.agent_event(0, AgentEvent::Delta("Unkept answer".into()));
+    app.agent_event(0, AgentEvent::Text("Unkept answer".into()));
+    let text = |app: &App| {
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 30)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        buffer_text(term.backend().buffer(), false)
+    };
+    assert!(text(&app).contains("Unkept answer"));
+    app.agent_event(0, AgentEvent::ApiAttempt(ApiAttempt::Discard(None)));
+    let error = "collab cannot keep the conversation: fixture write refused".to_owned();
+    app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: None, window: 0, error, retry: Never });
+    let s = text(&app);
+    assert!(!s.contains("Unkept answer") && s.contains("collab cannot keep the conversation: fixture write refused"), "{s}");
+    app.keep().unwrap();
+    let saved = std::fs::read_to_string(dir.path().join(STREAM_FILE)).unwrap();
+    assert!(!saved.contains("Unkept answer") && saved.contains("collab cannot keep the conversation"), "{saved}");
+}
+
 #[test]
 fn a_kept_post_loses_the_old_line_of_whom_it_reached() {
     let dir = tempfile::tempdir().unwrap();

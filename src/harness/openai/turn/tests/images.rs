@@ -138,6 +138,35 @@ fn a_plan_refusal_projects_only_its_indexed_image() {
     assert_eq!(output(&got[1], "c2"), "view_image refused: OpenAI rejected this image. Read a different image.");
 }
 
+/// The probe's answer came, but its projection is not kept: the turn
+/// drops the answer, so the screen drops it too and runs none of it.
+#[test]
+fn an_answer_whose_projection_is_not_kept_leaves_the_screen() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = db();
+    let items = Vec::from(image_pair("c1"));
+    store.items_add("s1", &items).unwrap();
+    let bad = refusal(r#"{"error":{"code":"subscription_sharing_unsupported_capability"}}"#);
+    let (url, got) = server_on(vec![Some(bad), Some(calls("c2", "shell", serde_json::json!({"command": "true"})))], true);
+    // the second request, the probe's, goes when the table is gone
+    let mut sent = 0;
+    let r = turn_on(items, false, &url, dir.path(), &store, "auto", &AtomicBool::new(false), &Live::default(), |e| {
+        if matches!(e, AgentEvent::RequestState(crate::runtime::agents::RequestState::Response)) {
+            sent += 1;
+            if sent == 2 {
+                store.exec("DROP TABLE openai_rejected_images").unwrap();
+            }
+        }
+    });
+    let (is_error, error) = end(&r.events);
+    assert!(is_error && error.starts_with("collab cannot keep the rejected image: "), "{error}");
+    assert_eq!(got.lock().unwrap().len(), 2);
+    assert!(!r.events.iter().any(|e| matches!(e, AgentEvent::ApiAttempt(ApiAttempt::Commit))));
+    attempts_close(&r.events);
+    assert!(r.ran.is_empty(), "{:?}", r.ran);
+    assert_eq!(texts(&r.items), kept(&store));
+}
+
 #[test]
 fn an_unconfirmed_plan_capability_refusal_does_not_mark_images() {
     let dir = tempfile::tempdir().unwrap();

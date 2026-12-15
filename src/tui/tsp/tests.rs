@@ -1247,6 +1247,26 @@ fn an_interrupted_openai_attempt_disappears_from_the_tern_stream() {
     assert!(!shown.contains("Partial response") && shown.contains("Complete response") && shown.contains("server_is_overloaded"), "{shown}");
 }
 
+/// A whole answer the store then refuses: the turn takes it back, so the
+/// Tern stream shows why the turn ended, not the answer.
+#[test]
+fn an_answer_the_store_refuses_leaves_the_tern_stream() {
+    use crate::runtime::agents::{AgentEvent, ApiAttempt, TurnRetry};
+    let mut app = app();
+    app.tern = true;
+    app.agents[0].works();
+    app.agent_event(0, AgentEvent::ApiAttempt(ApiAttempt::Begin));
+    app.agent_event(0, AgentEvent::Delta("Unkept answer".into()));
+    app.agent_event(0, AgentEvent::Text("Unkept answer".into()));
+    let screen = |app: &App| app.view().regions().iter().flatten().map(|n| n.to_json().to_string()).collect::<String>();
+    assert!(screen(&app).contains("Unkept answer"));
+    app.agent_event(0, AgentEvent::ApiAttempt(ApiAttempt::Discard(None)));
+    let error = "collab cannot keep the conversation: fixture write refused".to_owned();
+    app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: None, window: 0, error, retry: TurnRetry::Never });
+    let shown = screen(&app);
+    assert!(!shown.contains("Unkept answer") && shown.contains("collab cannot keep the conversation: fixture write refused"), "{shown}");
+}
+
 /// A member's notice after its failed Bash call is collab's reply in the
 /// Tern stream, not a notice line, which tern folds among the steps.
 #[test]
