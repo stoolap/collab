@@ -7663,6 +7663,25 @@ fn ctrl_r_searches_what_the_person_sent() {
 }
 
 #[test]
+fn the_composer_bar_has_no_exit_segment() {
+    let mut app = app();
+    app.entry("robin", None, Kind::Mine, "hi".into(), String::new());
+    app.paused = true;
+    for (restart, expected) in [(None, "keys"), (Some("New build: /restart"), "restart")] {
+        app.review.stale = restart;
+        let bar = extras(&app);
+        let keys: Vec<_> = bar["c"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|seg| seg["p"]["key"].as_str())
+            .filter(|key| matches!(*key, "paused" | "keys" | "restart" | "exit"))
+            .collect();
+        assert_eq!(keys, ["paused", expected]);
+    }
+}
+
+#[test]
 fn a_new_build_stands_out_in_the_status_bar() {
     let mut app = app();
     // past the welcome, which has no inbox seg

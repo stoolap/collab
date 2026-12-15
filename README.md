@@ -633,10 +633,10 @@ time, also when it is off. Only you see the line: no member reads it.
   order. Tray cards can show a short reason for a failure.
 - Tern's Spend summary shows totals in three tiles. Member notices stay
   visible between tool calls. Buttons with a supported shortcut show
-  its key. Exit opens the same confirmation as Ctrl+D. Poll and effort
-  colors follow the active theme. The task checklist above the composer
-  shows only while an open, held, in-review or scheduled task is on the
-  board; the Tasks panel keeps the finished ones.
+  its key. Poll and effort colors follow the active theme. The task
+  checklist above the composer shows only while an open, held,
+  in-review or scheduled task is on the board; the Tasks panel keeps
+  the finished ones.
 - collab follows Tern's 12-hour clock setting when Tern reports it.
   Tern can pace the display of streaming replies when it supports that
   feature. collab does not redraw a hidden pane while Tern reports it

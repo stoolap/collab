@@ -746,7 +746,6 @@ impl App {
             // the keys and commands, a click away, so none has to be known first
             facts.push(ui::seg("Help").key("keys").side(Side::Right).prop("icon", "keyboard").on_click(Msg::Keys).into());
         }
-        facts.push(ui::seg("Exit").key("exit").side(Side::Right).prop("title", "Close Collab · Ctrl+D").on_click(Msg::Exit).into());
         composer = composer.child(self.composer_bar(address.is_none(), facts));
         // Tab takes the placeholder; the older suggestions share one native row.
         if suggest && self.ghosts.len() > 1 {

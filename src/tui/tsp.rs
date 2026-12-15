@@ -279,8 +279,7 @@ pub(super) enum Msg {
     Pick(usize),
     /// A click on the restart seg of a new build: /restart.
     Restart,
-    /// Open the close confirmation, or answer it.
-    Exit,
+    /// Answer the close confirmation.
     ExitDecision(bool),
     /// A click on the Paused seg: /resume.
     Resume,

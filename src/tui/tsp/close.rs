@@ -227,7 +227,7 @@ mod tests {
     }
 
     #[test]
-    fn exit_and_ctrl_d_use_one_confirmation_and_back_keeps_the_draft() {
+    fn ctrl_d_confirms_only_on_empty_input() {
         let mut app = crate::tui::tests::app();
         app.tern = true;
         app.agents[0].status = Status::Working;
@@ -235,33 +235,41 @@ mod tests {
         let ctrl_d = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL);
         app.key(ctrl_d);
         assert!(!app.close_screen.confirming && !app.quit);
+        assert_eq!(app.input.text(), "draft");
         let view = |app: &App| app.view().regions().iter().flatten().map(|n| n.to_json().to_string()).collect::<String>();
-        assert!(view(&app).contains("Close Collab · Ctrl+D"));
-        app.on_msg(Msg::Exit);
+        app.input.clear();
+        app.key(ctrl_d);
         let prompt = view(&app);
-        assert!(prompt.contains("Close Collab?") && prompt.contains("1 member is working.") && !prompt.contains("draft"), "{prompt}");
+        assert!(prompt.contains("Close Collab?") && prompt.contains("1 member is working."), "{prompt}");
         assert!(prompt.contains(r#""role":"collab.brand.body""#), "{prompt}");
         // the keys are in the buttons, not said again under them
         assert!(prompt.contains(r#""keys":["esc"]"#) && prompt.contains(r#""keys":["ctrl","D"]"#) && !prompt.contains("Esc: back"), "{prompt}");
         // and each does what its button does
         app.key(BACK);
         assert!(!app.close_screen.confirming && !app.quit);
-        app.on_msg(Msg::Exit);
+        app.key(ctrl_d);
         app.on_msg(Msg::Send("stale composer event".into()));
         app.on_msg(Msg::ExitDecision(false));
         assert!(!app.close_screen.confirming && !app.quit);
-        assert_eq!(app.input.text(), "draft");
+        assert!(app.input.is_empty());
         assert!(app.agents[0].status == Status::Working);
-        app.input.clear();
         app.key(ctrl_d);
         assert!(app.close_screen.confirming && !app.quit);
         app.on_msg(Msg::ExitDecision(true));
         assert!(app.close_screen.confirmed && app.quit);
         let mut app = crate::tui::tests::app();
         app.tern = true;
-        app.on_msg(Msg::Exit);
+        app.key(ctrl_d);
         app.key(CLOSE);
         assert!(app.close_screen.confirmed && app.quit);
+    }
+
+    #[test]
+    fn quit_command_closes_without_confirmation() {
+        let mut app = crate::tui::tests::app();
+        app.tern = true;
+        app.on_msg(Msg::Send("/quit".into()));
+        assert!(app.quit && !app.close_screen.confirming);
     }
 
     #[test]
