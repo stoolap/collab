@@ -4881,6 +4881,24 @@ fn effort_sets_how_hard_a_member_thinks_from_a_picker() {
 }
 
 #[test]
+fn members_picker_subtitle_keeps_billing_without_repeating_model_or_effort() {
+    use crate::harness::Kind;
+    let mut app = app();
+    let subtitle = |app: &App| app.members_picker().to_json()["p"]["subtitle"].clone();
+
+    app.agents[0].harness = Kind::OpenAi;
+    app.agents[0].model = Some("openai/gpt-fixture".into());
+    app.agents[0].effort = Some("high".into());
+    assert_eq!(subtitle(&app), "@alice · plan billing");
+    app.hub.api_spend.select_api(true);
+    assert_eq!(subtitle(&app), "@alice · API billing");
+
+    app.agents[0].harness = Kind::Others;
+    app.agents[0].model = Some("others/endpoint/team/long-model:v1".into());
+    assert_eq!(subtitle(&app), "@alice");
+}
+
+#[test]
 fn tern_members_effort_buttons_click_step_and_show_the_disabled_reason() {
     let mut app = app();
     app.tern = true;

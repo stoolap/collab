@@ -538,13 +538,13 @@ impl App {
         let route = if a.harness.features().billing != crate::harness::Billing::Collab {
             ""
         } else if self.uses_api(a) {
-            " · API"
+            " · API billing"
         } else {
-            " · plan"
+            " · plan billing"
         };
         picker = picker
             .scope(a.name.clone())
-            .subtitle(format!("@{} runs on {} at {effort} effort{route}; a click switches it", a.name, self.model_of(i)))
+            .subtitle(format!("@{}{route}", a.name))
             .items(items)
             .current(vec![model.to_owned()])
             .selected(model.to_owned())
