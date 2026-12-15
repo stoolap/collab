@@ -1,0 +1,76 @@
+# Run with MEMBERS=ann MODEL=opus tests/shots/run.sh bubbletable.
+# Stream and My messages at six viewport sizes; narrow shots also show the
+# end of the wide table after horizontal scrolling.
+settle 2
+# Real time for bubbletable.sh's three scripted messages.
+split down
+run "sleep 10" done
+close
+settle 2
+hover .tn-nd-card
+click .tn-nd-x
+move 100 100
+wait 500
+size 1600 900
+wait 500
+shot stream-1600x900
+size 1149 787
+wait 500
+shot stream-1149x787
+size 1150 520
+wait 500
+shot stream-1150x520
+size 760 640
+wait 500
+shot stream-760x640
+size 520 640
+wait 500
+shot stream-520x640
+hover .tbl
+wheel 1600 0
+wait 500
+shot stream-520x640-table-end
+wheel -1600 0
+move 100 140
+wheel 0 -2000
+wait 500
+shot stream-520x640-top
+wheel 0 2000
+wait 500
+# Open the conversation at 1200×700, where it uses the right-hand panel.
+size 1200 700
+wait 800
+shot stream-1200x700
+click .sf-t-warning
+wait 500
+split down
+run "sleep 1" done
+close
+wait 500
+click .sf-item.sel
+wait 500
+split down
+run "sleep 1" done
+close
+move 600 300
+wait 800
+shot inbox-1200x700
+size 1600 900
+wait 600
+shot inbox-1600x900
+size 1149 787
+wait 600
+shot inbox-1149x787
+size 1150 520
+wait 600
+shot inbox-1150x520
+size 760 640
+wait 600
+shot inbox-760x640
+size 520 640
+wait 600
+shot inbox-520x640
+hover .sf-overlay .tbl
+wheel 1600 0
+wait 500
+shot inbox-520x640-table-end
