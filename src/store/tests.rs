@@ -1,5 +1,90 @@
 use super::*;
 
+#[test]
+fn activity_days_count_persisted_member_turns_in_the_local_date() {
+    use chrono::{FixedOffset, NaiveDate};
+    let dir = tempfile::tempdir().unwrap();
+    let dsn = format!("file://{}?sync=full", dir.path().display());
+    let day = |d| NaiveDate::from_ymd_opt(2026, 12, d).unwrap();
+    let zone = FixedOffset::east_opt(5 * 3600 + 45 * 60).unwrap();
+    {
+        let db = Database::open(&dsn).unwrap();
+        init_schema(&db).unwrap();
+        let s = Session::new(db.clone()).unwrap();
+        assert!(s.activity_days(day(14), day(15), &zone).unwrap().is_empty());
+        db.execute(
+            "INSERT INTO turns (name, cost, context, at) VALUES \
+             ('alice', 0, 0, TIMESTAMP '2026-12-13 18:14:59'), ('alice', 0, 0, TIMESTAMP '2026-12-13 18:15:00'), \
+             ('bob', 0, 0, TIMESTAMP '2026-12-14 18:14:59'), ('bob', 0, 0, TIMESTAMP '2026-12-14 18:15:00'), \
+             ('(recap)', 0, 0, TIMESTAMP '2026-12-14 18:15:00'), ('alice', 0, 0, TIMESTAMP '2026-12-15 18:15:00')",
+            (),
+        )
+        .unwrap();
+        let (_, _, at) = s.add_turn("latest", 0.0, 0.0, 0, [0; 4], None, None, None, false).unwrap();
+        let mut rows = db.query("SELECT at FROM turns WHERE name = 'latest'", ()).unwrap();
+        assert!(rows.advance());
+        assert_eq!(rows.current_row().get(0).and_then(Value::as_timestamp), Some(at));
+        drop(rows);
+        db.execute("DELETE FROM turns WHERE name = 'latest'", ()).unwrap();
+    }
+    let db = Database::open(&dsn).unwrap();
+    let s = Session::new(db).unwrap();
+    let got = s.activity_days(day(14), day(15), &zone).unwrap();
+    assert_eq!(got.into_iter().collect::<Vec<_>>(), [(day(14), 2), (day(15), 1)]);
+}
+
+#[test]
+fn activity_days_accept_skipped_and_repeated_local_midnight() {
+    use chrono::{FixedOffset, MappedLocalTime, NaiveDate, NaiveDateTime, TimeZone};
+    let skipped = NaiveDate::from_ymd_opt(2026, 3, 8).unwrap();
+    let repeated = NaiveDate::from_ymd_opt(2026, 11, 1).unwrap();
+    #[derive(Clone)]
+    struct Midnight(NaiveDate, NaiveDate);
+    fn offset(hours: i32) -> FixedOffset {
+        FixedOffset::east_opt(hours * 3600).unwrap()
+    }
+    impl TimeZone for Midnight {
+        type Offset = FixedOffset;
+        fn from_offset(_: &Self::Offset) -> Self {
+            unreachable!("the query supplies the zone")
+        }
+        fn offset_from_local_date(&self, _: &NaiveDate) -> MappedLocalTime<Self::Offset> {
+            unreachable!("the query uses a full date and time")
+        }
+        fn offset_from_utc_date(&self, _: &NaiveDate) -> Self::Offset {
+            unreachable!("the query uses a full date and time")
+        }
+        fn offset_from_local_datetime(&self, at: &NaiveDateTime) -> MappedLocalTime<Self::Offset> {
+            if at.date() == self.0 {
+                MappedLocalTime::None
+            } else if at.date() == self.1 {
+                MappedLocalTime::Ambiguous(offset(-4), offset(-5))
+            } else {
+                MappedLocalTime::Single(self.offset_from_utc_datetime(at))
+            }
+        }
+        fn offset_from_utc_datetime(&self, at: &NaiveDateTime) -> Self::Offset {
+            let start = self.0.and_hms_opt(5, 0, 0).unwrap();
+            let end = self.1.and_hms_opt(5, 0, 0).unwrap();
+            offset(if (start..end).contains(at) { -4 } else { -5 })
+        }
+    }
+    let db = Database::open_in_memory().unwrap();
+    init_schema(&db).unwrap();
+    db.execute(
+        "INSERT INTO turns (name, cost, context, at) VALUES \
+         ('alice', 0, 0, TIMESTAMP '2026-03-08 04:59:59'), ('alice', 0, 0, TIMESTAMP '2026-03-08 05:00:00'), \
+         ('bob', 0, 0, TIMESTAMP '2026-11-01 03:59:59'), ('bob', 0, 0, TIMESTAMP '2026-11-01 04:00:00'), \
+         ('bob', 0, 0, TIMESTAMP '2026-11-01 05:00:00')",
+        (),
+    )
+    .unwrap();
+    let s = Session::new(db).unwrap();
+    let zone = Midnight(skipped, repeated);
+    assert_eq!(s.activity_days(skipped, skipped, &zone).unwrap().get(&skipped), Some(&1));
+    assert_eq!(s.activity_days(repeated, repeated, &zone).unwrap().get(&repeated), Some(&2));
+}
+
 /// `collab scratch`'s one read: the tasks of its directories, by primary key.
 #[test]
 fn task_states_read_only_the_tasks_asked_by_primary_key() {

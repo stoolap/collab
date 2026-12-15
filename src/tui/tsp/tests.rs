@@ -2863,7 +2863,7 @@ fn the_spend_seg_opens_what_the_group_spent() {
     // nothing measured yet: the spend tile and the members, no means
     app.agents[0].on_turn_end(Some(1.5), 0);
     (app.agents[0].context, app.agents[0].window) = (130_000, 1_000_000);
-    app.panel = Some((Panel::Spend, 0));
+    app.open_spend();
     let o = sheet(&app);
     // tern's documented stat tiles, not omp's usage roles
     assert_eq!(o["c"][0]["k"], serde_json::json!("stats"));
@@ -2903,21 +2903,12 @@ fn the_spend_seg_opens_what_the_group_spent() {
     let p = &o["c"].as_array().unwrap().iter().find(|n| n["p"]["key"] == "contexts").expect("the context chart")["p"];
     assert_eq!(p["series"], serde_json::json!([{"label": "@alice", "token": "accent", "values": [130.0, 40.0]}]));
     assert_eq!(p["marks"][0]["value"], serde_json::json!(100.0));
-    // who worked when: each member's tool calls per 10 minutes, a
-    // quiet slot blank, the busiest cell the full shade
-    for (at, kind) in [("14:03", Kind::Tool(ToolState::Ok)), ("14:09", Kind::Tool(ToolState::Ok)), ("14:17", Kind::Tool(ToolState::Ok)), ("14:25", Kind::Text)]
-    {
-        let ix = app.entry("alice", Some(0), kind, "Bash x".into(), String::new());
-        app.entries[ix].at = at.into();
-    }
+    let ix = app.entry("alice", Some(0), Kind::Tool(ToolState::Ok), "Bash x".into(), String::new());
+    app.entries[ix].at = "14:03".into();
     let o = sheet(&app);
-    let map = o["c"].as_array().unwrap().iter().find(|c| c["p"]["kind"] == "heatmap").expect("the heatmap");
-    let p = &map["p"];
-    assert_eq!(p["rows"], serde_json::json!(["al"]));
-    let alice: Vec<_> = p["cells"][0].as_array().unwrap().iter().rev().take(3).rev().cloned().collect();
-    assert_eq!(alice, [serde_json::json!(1.0), serde_json::json!(0.5), serde_json::Value::Null]);
-    let tips = p["tips"][0].to_string();
-    assert!(tips.contains("@alice 14:00: 2 calls") && tips.contains("@alice 14:10: 1 call\""), "{tips}");
+    let keys: Vec<_> = o["c"].as_array().unwrap().iter().filter_map(|n| n["p"]["key"].as_str()).collect();
+    assert!(!keys.contains(&"activity"), "old tool-call map is present");
+    assert!(keys.windows(2).any(|pair| pair == ["activity-calendar", "members"]), "{keys:?}");
     // past MERGE_POINTS merges the line has the last ones, the tile all
     // of them
     for task in 10..10 + MERGE_POINTS as i64 {
@@ -2942,20 +2933,13 @@ fn the_spend_seg_opens_what_the_group_spent() {
 }
 
 #[test]
-fn activity_labels_follow_the_spend_list_and_distinguish_matching_prefixes() {
+fn spend_lists_members_in_name_order() {
     let names = ["claude", "z", "clara"];
-    let mut app = App::offline(&names);
-    for (i, name) in names.into_iter().enumerate() {
-        let entry = app.entry(name, Some(i), Kind::Tool(ToolState::Ok), "Bash x".into(), String::new());
-        app.entries[entry].at = "14:03".into();
-    }
+    let app = App::offline(&names);
     let spend = app.spend();
-    let map = spend.iter().find(|node| node.props()["key"] == "activity").unwrap();
     let list = spend.iter().find(|node| node.props()["key"] == "members").unwrap();
     let listed: Vec<_> = list.child_nodes().iter().map(|node| node.props()["label"].as_str().unwrap()).collect();
     assert_eq!(listed, ["@clara", "@claude", "@z"]);
-    assert_eq!(map.props()["rows"], serde_json::json!(["cr", "cu", "z"]));
-    assert_eq!(map.props()["tips"], serde_json::json!([["@clara 14:00: 1 call"], ["@claude 14:00: 1 call"], ["@z 14:00: 1 call"]]));
 }
 
 #[test]

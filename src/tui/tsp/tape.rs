@@ -42,9 +42,6 @@ pub(in crate::tui) struct TapeSpan {
     pub(in crate::tui) file: Option<String>,
 }
 
-/// Slots of the stream's time ("20:10"), each with every member's count.
-pub(super) type Slots = Vec<(String, Vec<u32>)>;
-
 /// A task's way to the main checkout on the Tape: its owner, its stages
 /// (label, start, end once over, failed), and how it ended.
 #[derive(Debug, Default, PartialEq)]

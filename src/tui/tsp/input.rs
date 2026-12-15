@@ -703,6 +703,7 @@ impl App {
             if was_signing_in && !self.secret_window() {
                 caret = Some(self.editor_focus());
             }
+            skip &= !self.tick_spend_history();
             self.publish();
             if self.take_finished_status(&mut status) {
                 let _ = s.write_raw(status.as_bytes());
@@ -791,7 +792,8 @@ impl App {
                 scanned = 0;
             }
             if !skip {
-                let mut timeout = if self.sign_in.is_some() || self.checking_endpoint() { Some(Duration::from_millis(100)) } else { wait };
+                let mut timeout =
+                    if self.sign_in.is_some() || self.checking_endpoint() || self.spend_history_loading() { Some(Duration::from_millis(100)) } else { wait };
                 if visible && let Some(redraw) = crate::tui::wait_redraw(&self.agents, Instant::now(), drawn_at) {
                     timeout = Some(timeout.map_or(redraw, |t| t.min(redraw)));
                 }

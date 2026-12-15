@@ -1269,7 +1269,7 @@ fn spend_places_the_chatgpt_link_after_members_without_moving_their_click_target
     let mut app = App::offline(&["alice", "bob", "carol", "dave"]);
     app.agents[2].tokens = [1, 100, 50, 20];
     app.submit("/spend");
-    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 35)).unwrap();
     let mut draw = |app: &App| {
         term.draw(|f| app.draw(f)).unwrap();
         buffer_text(term.backend().buffer(), false)

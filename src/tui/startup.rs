@@ -489,6 +489,7 @@ impl App {
             self.poll_sign_in();
             self.poll_endpoints();
             self.tick_api_waits();
+            skip &= !self.tick_spend_history();
             self.publish();
             if tern {
                 if self.take_finished_status(&mut status) {
@@ -548,10 +549,16 @@ impl App {
             // and a check's bar
             // the welcome's logo blooms in frames of 34ms
             let bloom = self.blooming().is_some();
-            let ticks =
-                self.sign_in.is_some() || self.checking_endpoint() || self.agents.iter().any(|a| a.since.is_some()) || !self.hub.checks().is_empty() || bloom;
+            let ticks = self.sign_in.is_some()
+                || self.checking_endpoint()
+                || self.spend_history_loading()
+                || self.agents.iter().any(|a| a.since.is_some())
+                || !self.hub.checks().is_empty()
+                || bloom;
             let tick = drawn_at + Duration::from_millis(if bloom { 34 } else { 100 });
-            let wake = ticks.then_some(tick).into_iter().chain(recap.map(|left| now + left)).chain(suggestion).min();
+            // Recheck the local day even if Spend stays open with no active turns.
+            let spend_redraw = matches!(self.panel, Some((Panel::Spend, _))).then(|| drawn_at + Duration::from_secs(30));
+            let wake = ticks.then_some(tick).into_iter().chain(spend_redraw).chain(recap.map(|left| now + left)).chain(suggestion).min();
             let ev = if let Some(at) = wake {
                 match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
                     Ok(ev) => ev,

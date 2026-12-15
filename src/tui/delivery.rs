@@ -774,7 +774,9 @@ impl App {
         let (name, keep_tokens) = (&a.name, a.harness.features().turn_tokens);
         let paid_api = api == Some(true);
         match self.hub.write(|s| s.add_turn(name, spent, base, context, used, api, provider, a.reported_usd, keep_tokens)) {
-            Ok((turn, api)) => {
+            Ok((turn, api, at)) => {
+                let today = at.with_timezone(&chrono::Local).date_naive();
+                self.spend.activity.record(today);
                 self.spend.unmerged_usd += reported;
                 if paid_api {
                     self.close_screen.claude_api += turn;
@@ -799,7 +801,6 @@ impl App {
                 }
                 // a new day: the window moves on in memory, the days
                 // skipped at $0
-                let today = chrono::Local::now().date_naive();
                 if self.days.last().is_none_or(|&(day, _)| day != today) {
                     let old = std::mem::take(&mut self.days);
                     self.days = (0..DAYS)

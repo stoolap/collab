@@ -509,17 +509,6 @@ pub(super) fn plot(series: &[(Color, &[f64])], mark: Option<f64>, unit: &str, w:
         .collect()
 }
 
-/// A heatmap's cell, two columns wide: how many of the `most` calls.
-pub(super) fn shade(n: u32, most: u32) -> &'static str {
-    match n * 4 / most.max(1) {
-        _ if n == 0 => "· ",
-        0 => "░░",
-        1 => "▒▒",
-        2 => "▓▓",
-        _ => "██",
-    }
-}
-
 /// A panel's title or key hint, " a · b · c ", on a border `w` cells wide:
 /// its last parts go whole till it fits between the corners, so it is not
 /// cut mid-word nor run into one.

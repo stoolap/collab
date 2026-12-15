@@ -44,6 +44,7 @@ use crate::store::{self, HeldKind, Paid, Refusal};
 use crate::text::md;
 use prompt::Prompt;
 
+mod activity;
 mod asks;
 mod ci;
 mod close_screen;
@@ -1176,7 +1177,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/copy", "copy a recent message, or a code block, command, sha or link in it"),
     ("/recap", "one line on what was merged, what runs and what waits for you since your last message"),
     ("/uses", "how often you used each command and button, kept on this machine only; the commands never used last"),
-    ("/spend", "what the group spent: in all, a merge and a task on average, the limits, each day, each member's context, who worked when"),
+    ("/spend", "what the group spent: in all, a merge and a task on average, the limits, each day, each member's context, and daily turns"),
     ("/tape", "the Work Tape: each member's calls and each task's stages in time; a member's name opens its stream"),
     ("/help", "this list"),
     ("/quit", "stop every member and leave, without asking (Ctrl+D asks first)"),
@@ -1287,6 +1288,7 @@ pub fn try_screen(scene: &str) -> io::Result<()> {
     let mut result = read_keys(tx);
     while result.is_ok() && !app.quit {
         app.poll_endpoints();
+        app.tick_spend_history();
         if let Err(e) = term.draw(|f| app.draw(f)) {
             result = Err(e);
             break;

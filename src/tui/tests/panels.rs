@@ -170,18 +170,18 @@ fn my_messages_opens_on_ctrl_p_and_a_conversation_is_read_and_answered_there() {
 }
 
 #[test]
-fn spend_draws_the_costs_the_limits_and_who_worked_when() {
+fn spend_draws_the_costs_the_limits_and_activity() {
     assert_eq!(meter(0.5, 4), "██░░");
     // a full block at the top given, or the highest; a bar two columns
     assert_eq!(spark(&[1.0, 2.0], 0.0, 80), "▅▅ ██ ");
     assert_eq!(spark(&[50.0], 100.0, 80), "▅▅ ");
     // the last that fit in the width
     assert_eq!(spark(&[1.0, 2.0, 2.0], 0.0, 2), "██");
-    assert_eq!((shade(0, 8), shade(1, 8), shade(8, 8)), ("· ", "░░", "██"));
     let mut app = app();
     app.submit("/spend");
     assert!(matches!(app.panel, Some((Panel::Spend, 0))));
-    let text = screen("spend", 80, 60, false).unwrap();
+    let text = screen("spend", 80, 70, false).unwrap();
+    assert!(!text.contains("tool calls per 10 minutes"), "{text}");
     for said in [
         "Usage · $8.60 · 3.5M tok",
         "Reported USD per merge · $3.15 (mean of 4)",
@@ -190,7 +190,8 @@ fn spend_draws_the_costs_the_limits_and_who_worked_when() {
         "│Claude   ",
         "│Claude plan · subscription   ",
         "5-hour limit  ████████████████░░░░ 80%",
-        "@alice   ██",
+        "│Activity",
+        "longest streak",
         "Manage ChatGPT usage: https://chatgpt.com/settings/usage",
     ] {
         assert!(text.contains(said), "{said}\n{text}");

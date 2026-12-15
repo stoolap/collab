@@ -715,8 +715,8 @@ impl Session {
                  ORDER BY task, name, id",
             )?,
             turn_add: db.prepare(
-                "INSERT INTO turns (name, cost, base, context, requests, input, cached, output, api, provider, reported_usd) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+                "INSERT INTO turns (name, cost, base, context, requests, input, cached, output, api, provider, reported_usd, at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
             )?,
             antigravity_tokens_add: db.prepare(
                 "INSERT INTO agents (name, antigravity_input, antigravity_cached, antigravity_output) VALUES ($1, $2, $3, $4) \
@@ -1213,7 +1213,7 @@ impl Session {
         provider: Option<&str>,
         reported_usd: Option<f64>,
         keep_tokens: bool,
-    ) -> Result<(f64, Option<f64>)> {
+    ) -> Result<(f64, Option<f64>, At)> {
         let before = self.turns(name, 1)?.first().map_or(cost, |t| t.0);
         let turn = if cost < before { 0.0 } else { cost - before };
         let api = match api {
@@ -1221,6 +1221,7 @@ impl Session {
             None => None,
         };
         let [n, input, cached, output] = used.map(|v| i64::try_from(v).unwrap_or(i64::MAX));
+        let at = chrono::Utc::now();
         let row = [
             Value::text(name),
             Value::Float(cost),
@@ -1233,6 +1234,7 @@ impl Session {
             api.map_or_else(Value::null_unknown, Value::Float),
             provider.map_or_else(Value::null_unknown, Value::text),
             reported_usd.map_or_else(Value::null_unknown, Value::Float),
+            Value::Timestamp(at),
         ];
         if keep_tokens && (input > 0 || cached > 0 || output > 0) {
             self.db.execute("BEGIN", ())?;
@@ -1247,7 +1249,7 @@ impl Session {
         } else {
             self.turn_add.execute(row)?;
         }
-        Ok((turn, api))
+        Ok((turn, api, at))
     }
 
     /// One recap request's usage, kept under [`RECAP`], no member's name:
@@ -1438,6 +1440,41 @@ impl Session {
             let (Some(hour), Some(spent)) = (r.get(0).and_then(Value::as_timestamp), r.get(1).and_then(Value::as_float64)) else { continue };
             if let Some(slot) = out.get_mut((hour.with_timezone(&Local).date_naive() - first).num_days() as usize) {
                 *slot += spent;
+            }
+        }
+        rows.error().map_or(Ok(out), Err)
+    }
+
+    /// Count recorded member turns by local day, not by tool call or provider request.
+    pub fn activity_days<T: chrono::TimeZone>(
+        &self,
+        first: chrono::NaiveDate,
+        today: chrono::NaiveDate,
+        zone: &T,
+    ) -> Result<std::collections::BTreeMap<chrono::NaiveDate, u64>> {
+        let since = |day: chrono::NaiveDate, fallback: chrono::TimeDelta| {
+            let midnight = day.and_time(chrono::NaiveTime::MIN);
+            zone.from_local_datetime(&midnight).earliest().map_or_else(|| midnight.and_utc() + fallback, |at| at.to_utc())
+        };
+        // At a skipped midnight, read an extra day and filter by local date below.
+        let start = since(first, chrono::TimeDelta::days(-1));
+        let end = since(today + chrono::Days::new(1), chrono::TimeDelta::days(1));
+        // Quarter hours preserve local day boundaries in current civil time zones,
+        // including half-hour and quarter-hour UTC offsets.
+        let mut rows = self.db.query_with_timeout(
+            "SELECT TIME_TRUNC('15m', at) AS bucket, COUNT(*) FROM turns \
+             WHERE at >= $1 AND at < $2 AND name <> $3 GROUP BY TIME_TRUNC('15m', at)",
+            (start, end, RECAP),
+            750,
+        )?;
+        let mut out = std::collections::BTreeMap::new();
+        while rows.advance() {
+            let row = rows.current_row();
+            if let Some(at) = row.get(0).and_then(Value::as_timestamp) {
+                let day = at.with_timezone(zone).date_naive();
+                if (first..=today).contains(&day) {
+                    *out.entry(day).or_default() += int(row, 1) as u64;
+                }
             }
         }
         rows.error().map_or(Ok(out), Err)

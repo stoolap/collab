@@ -73,6 +73,7 @@ pub(super) struct State {
     /// Tern's members menu over the context chart shows.
     pub(super) context_menu: bool,
     pub(super) context_chart: std::cell::RefCell<Option<tsp::ContextChart>>,
+    pub(super) activity: super::activity::Activity,
     /// Spend's OpenAI API limits line and the limits it says: made again
     /// only when a response says new ones, not each frame.
     api_limits_line: std::cell::RefCell<Option<(ApiLimits, String)>>,
@@ -89,6 +90,7 @@ pub(super) struct State {
     pub(super) unmerged_usd: f64,
     /// What the Claude recaps paid the API, as Spend last opened.
     pub(super) recaps: f64,
+    history_pending: bool,
 }
 
 impl State {
@@ -98,6 +100,7 @@ impl State {
             context_selection: Vec::new(),
             context_menu: false,
             context_chart: Default::default(),
+            activity: Default::default(),
             api_limits_line: Default::default(),
             codex_read: None,
             codex_missing: false,
@@ -108,6 +111,7 @@ impl State {
             antigravity_read: None,
             unmerged_usd: 0.0,
             recaps: 0.0,
+            history_pending: false,
         }
     }
 }
@@ -617,11 +621,30 @@ impl App {
         self.panel = Some((Panel::Spend, 0));
         self.read_codex_limits();
         if opening {
-            self.spend.recaps = self.hub.read(|s| s.turn_api(crate::store::RECAP)).unwrap_or(0.0);
+            self.spend.activity.request_history();
+            self.spend.history_pending = true;
+            self.tick_spend_history();
             self.spend.context_selection.clear();
             self.spend.context_menu = false;
             self.read_antigravity_usage(QUOTA_TIMEOUT, true);
         }
+    }
+
+    pub(super) fn spend_history_loading(&self) -> bool {
+        matches!(self.panel, Some((Panel::Spend, _))) && self.spend.history_pending
+    }
+
+    pub(super) fn tick_spend_history(&mut self) -> bool {
+        self.spend_history_loading()
+            && !self.hub.is_stopping()
+            && self
+                .hub
+                .try_read(|s| {
+                    self.spend.activity.load(s);
+                    self.spend.recaps = s.turn_api(crate::store::RECAP).unwrap_or(0.0);
+                    self.spend.history_pending = false;
+                })
+                .is_some()
     }
 
     pub(super) fn refresh_antigravity_quota(&mut self) {

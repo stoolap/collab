@@ -453,7 +453,7 @@ impl App {
                     " Help · ↑↓ scroll · Esc closes "
                 }
                 // what the group spent, as tern's Spend window: the totals,
-                // the account's limits, the costs over time, who worked when
+                // the account's limits, costs over time and daily turns
                 Panel::Spend => {
                     let dim = Style::default().fg(Color::DarkGray);
                     let bold = Style::default().add_modifier(Modifier::BOLD);
@@ -588,24 +588,7 @@ impl App {
                         lines.push(Line::from(legend));
                         lines.extend(plot(&series, marked.then_some((COMPACT_AT / 1000) as f64), "K", w, 6));
                     }
-                    // who worked when: a row a member, a cell each 10 minutes
-                    if let Some((slots, most)) = self.activity_slots() {
-                        let name_w = members.iter().map(|a| a.name.len() + 1).max().unwrap_or(0) + 2;
-                        lines.push(Line::raw(""));
-                        lines.push(Line::styled("tool calls per 10 minutes: who worked when", dim));
-                        let mut labels = " ".repeat(name_w);
-                        for (_, (s, _)) in slots.iter().enumerate().step_by(3) {
-                            labels.push_str(&format!("{s:<6}"));
-                        }
-                        lines.push(Line::styled(labels, dim));
-                        for (i, a) in self.agents.iter().enumerate().filter(|(_, a)| !a.removed) {
-                            let cells: String = slots.iter().map(|(_, c)| shade(c[i], most)).collect();
-                            lines.push(Line::from(vec![
-                                Span::raw(format!("{:<name_w$}", format!("@{}", a.name))),
-                                Span::styled(cells, Style::default().fg(Color::Cyan)),
-                            ]));
-                        }
-                    }
+                    self.spend.activity.terminal(w, &mut lines);
                     lines.push(Line::raw(""));
                     for (i, a) in self.spend_members() {
                         let shown = self.spend_detail == Some(i);
