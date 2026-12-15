@@ -218,6 +218,34 @@ fn a_new_session_is_told_its_scratch_and_one_that_continues_keeps_its_prompt() {
 }
 
 #[test]
+fn a_new_session_is_told_where_to_build_main_once_build_dir_is_set() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+    std::fs::create_dir_all(&paths.data).unwrap();
+    let git = |args: &[&str]| assert!(Command::new("git").arg("-C").arg(tmp.path()).args(args).status().unwrap().success());
+    git(&["init", "-q", "-b", "main"]);
+    std::fs::write(tmp.path().join(".gitignore"), ".collab\n").unwrap();
+    git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
+    let mut a = Agent::new("ann", paths.data.join("worktrees/ann"), None, None);
+    const MAIN_BUILD: &str = "Build it with CARGO_TARGET_DIR=";
+    // no build-dir: main builds in its own target, and nothing is said
+    assert!(!a.place(&paths, "robin").contains(MAIN_BUILD));
+    let base = tempfile::tempdir().unwrap();
+    std::fs::write(paths.data.join(crate::platform::scratch::BUILD_FILE), base.path().to_str().unwrap()).unwrap();
+    let target = crate::platform::scratch::build_root(&paths.data).unwrap().unwrap().join("ann/main-target");
+    let place = a.place(&paths, "robin");
+    assert!(place.contains(&format!("never change it. {} Each merge", crate::rules::main_build_text(&target))), "{place}");
+    // one that continues a session begun without it keeps its prompt
+    a.session = Some("s1".into());
+    let file = paths.data.join("prompt/ann");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "the prompt it began with").unwrap();
+    assert!(!a.place(&paths, "robin").contains(MAIN_BUILD));
+    std::fs::write(&file, &place).unwrap();
+    assert_eq!(a.place(&paths, "robin"), place);
+}
+
+#[test]
 fn a_renamed_member_s_branch_worktree_and_env_move_with_its_files() {
     let tmp = tempfile::tempdir().unwrap();
     let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));

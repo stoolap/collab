@@ -654,6 +654,45 @@ fn the_lines_a_rule_needs_two_bars_for_are_named() {
 }
 
 #[test]
+fn a_build_of_the_main_copy_goes_to_the_member_s_main_target_once_build_dir_is_set() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let cwd = data.join("worktrees/bob");
+    std::fs::create_dir_all(&cwd).unwrap();
+    let said = |c: &str| redirected(&data, Some("bob"), &cwd, None, c);
+    // no build-dir: main builds in its own target, and a target set there is refused as before
+    assert_eq!(said("cd ../../main && cargo build"), None);
+    assert!(said("cd ../../main && CARGO_TARGET_DIR=/tmp/t cargo build").is_some());
+    let base = tempfile::tempdir().unwrap();
+    std::fs::write(data.join(crate::platform::scratch::BUILD_FILE), base.path().to_str().unwrap()).unwrap();
+    let want = main_target(&data, Some(&cwd)).unwrap();
+    assert_eq!(want, crate::platform::scratch::build_root(&data).unwrap().unwrap().join("bob/main-target"));
+    let refusal = format!("Command 2 (cargo) builds collab's main copy. {}", main_build_text(&want));
+    for c in [
+        "cd ../../main && cargo build",
+        "cd ../../main && cargo test --release",
+        "cd ../../main && CARGO_TARGET_DIR=/tmp/t cargo build",
+        // a shell variable is not cargo's: it is not exported
+        "CARGO_TARGET_DIR=X; cd ../../main && cargo build",
+    ] {
+        let c = c.replace('X', want.to_str().unwrap());
+        assert_eq!(said(&c), Some(refusal.clone()), "{c}");
+    }
+    assert_eq!(said("cargo build --manifest-path ../../main/Cargo.toml"), Some(refusal.replace("Command 2", "Command 1")));
+    for c in [
+        "cd ../../main && CARGO_TARGET_DIR=X cargo build",
+        "cd ../../main && env CARGO_TARGET_DIR=X cargo test",
+        "CARGO_TARGET_DIR=X cargo build --manifest-path=../../main/Cargo.toml",
+        // the member's own tree builds in its own target
+        "cargo build",
+    ] {
+        let c = c.replace('X', want.to_str().unwrap());
+        assert_eq!(said(&c), None, "{c}");
+    }
+    assert!(main_build_text(&want).starts_with("Build it with CARGO_TARGET_DIR="));
+}
+
+#[test]
 fn a_redirect_or_tee_into_the_worktree_is_a_change_refused() {
     let data = Path::new("/home/u/.collab/p/1");
     let cwd = Path::new("/home/u/.collab/p/1/worktrees/bob");

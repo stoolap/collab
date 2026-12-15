@@ -201,9 +201,10 @@ impl Agent {
             "You work in your own git worktree, on the branch collab/{name}.{base} Every member has one \
              next to yours: ../<name> is theirs. Read their work in their worktree. The main checkout \
              is {root}: do not change it unless the user asks. {data}/main is the main checkout's last commit, kept by collab: \
-             build, measure or try the main branch there (a before, a review's compare), never change it. \
+             build, measure or try the main branch there (a before, a review's compare), never change it.{main} \
              Each merge moves it, even mid-build, and a pull made outside collab reaches it only at collab's next \
              merge or start: `git -C {data}/main log -1` shows where it is.{scratch}",
+            main = self.main_place(paths),
             name = self.name,
             root = paths.root.display(),
             data = paths.data.display()
@@ -222,7 +223,23 @@ impl Agent {
         let scratch = crate::platform::scratch::root(&paths.data).and_then(|r| crate::platform::scratch::member_dir(&r, &self.name).map_err(|e| e.to_string()));
         scratch.map_or_else(|_| String::new(), |dir| format!(" {SCRATCH} {dir}/<task id>, or in {dir} with no task.", dir = dir.display()))
     }
+
+    /// Where it builds collab's main copy, with the person's build-dir set:
+    /// a target of its own for main. A session that continues one begun
+    /// without it is not told, as its system prompt stays as it began; the
+    /// shell rule tells it at its first such build.
+    fn main_place(&self, paths: &Paths) -> String {
+        let continues = self.session.is_some() || self.origin.is_some();
+        if continues && !std::fs::read_to_string(prompt_file(paths, &self.name)).is_ok_and(|p| p.contains(MAIN_BUILD)) {
+            return String::new();
+        }
+        let own = paths.data.join("worktrees").join(&self.name);
+        crate::rules::main_target(&paths.data, Some(&own)).map_or_else(String::new, |t| format!(" {}", crate::rules::main_build_text(&t)))
+    }
 }
+
+/// The main build sentence's start, as a kept system prompt is searched for it.
+const MAIN_BUILD: &str = "Build it with CARGO_TARGET_DIR=";
 
 /// The scratch sentence's start, as a kept system prompt is searched for it.
 const SCRATCH: &str = "Put files you can make again (builds, logs) in your scratch directory";

@@ -862,6 +862,24 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
         }
         let effect = read_option(name, prefix, rest)
             .or_else(|| vars.iter().find(|(key, _)| read_override(name, key)).map(|(key, _)| (key.as_str(), "can change how the program runs")));
+        // a build of collab's main copy (from there, or its manifest): with
+        // build-dir set, only in the member's main-target, as cargo can take
+        // the newer output of the member's own target for main's
+        let in_main = |p: &Path| under(&lexical(p), &data.join("main"));
+        let main_build = name == "cargo"
+            && read_only
+            && (here.as_deref().is_some_and(in_main) || manifest_path(rest).and_then(|m| at(&here, m, &vars)).is_some_and(|p| in_main(&p)));
+        let effect = match main_build.then(|| main_target(data, own)).flatten() {
+            None => effect,
+            Some(want) => {
+                // only one set for cargo itself: a shell variable set before is not exported
+                let set = prefix.iter().rev().filter_map(|a| a.split_once('=')).find(|(key, _)| *key == "CARGO_TARGET_DIR");
+                if set.and_then(|(_, t)| at(&here, t, &vars)).map(|p| lexical(&p)) != Some(want.clone()) {
+                    return Some(format!("Command {step} (cargo) builds collab's main copy. {}", main_build_text(&want)));
+                }
+                None
+            }
+        };
         match name {
             // a cd with no directory goes home; cd - goes where this cannot tell
             "cd" => {
@@ -1241,6 +1259,26 @@ fn reads(name: &str, rest: &[&str]) -> bool {
 
 fn cargo_sub<'a>(rest: &[&'a str]) -> Option<&'a str> {
     rest.iter().copied().find(|a| !a.starts_with(['-', '+']))
+}
+
+/// The manifest cargo's `--manifest-path` names in `rest`, if any.
+fn manifest_path<'a>(rest: &[&'a str]) -> Option<&'a str> {
+    let at = rest.iter().position(|a| *a == "--manifest-path");
+    at.and_then(|i| rest.get(i + 1).copied()).or_else(|| rest.iter().find_map(|a| a.strip_prefix("--manifest-path=")))
+}
+
+/// Where member tree `own`'s builds of collab's main copy go with the
+/// person's build-dir set; None without a usable one, where main builds
+/// in its own target.
+pub(crate) fn main_target(data: &Path, own: Option<&Path>) -> Option<PathBuf> {
+    let name = own?.file_name()?.to_str()?;
+    let root = crate::platform::scratch::build_root(data)?.ok()?;
+    Some(root.join(name).join("main-target"))
+}
+
+/// What a member is told about building collab's main copy in `target`.
+pub(crate) fn main_build_text(target: &Path) -> String {
+    format!("Build it with CARGO_TARGET_DIR={}. With your own target, cargo can use your branch's output as main's.", target.display())
 }
 
 fn read_override(name: &str, key: &str) -> bool {
