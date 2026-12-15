@@ -551,7 +551,7 @@ fn builds(setting: Result<PathBuf, String>, room: (u64, Option<u64>), data: &Pat
         }
     };
     let free = room.1.map_or_else(String::new, |n| format!(", {} free", bytes(n)));
-    let what = format!("builds: in {}, {} there{free}; a member takes it when it starts", root.display(), bytes(room.0));
+    let what = format!("builds: in {}, {} there{free}; a member uses build-dir from its next start", root.display(), bytes(room.0));
     let mut lines = vec![line(Mark::Ok, what, "")];
     if !old.is_empty() {
         let total = old.iter().map(|(n, _)| n).sum();
@@ -583,9 +583,9 @@ mod tests {
         assert_eq!(l[0].fix, "fix or remove /d/build-dir");
         let l = builds(Ok("/tmp/collab-1/g-1".into()), (4_200_000_000, Some(11_000_000_000)), data, Vec::new());
         assert_eq!(l.len(), 1);
-        assert_eq!(l[0].what, "builds: in /tmp/collab-1/g-1, 4.2 GB there, 11 GB free; a member takes it when it starts");
+        assert_eq!(l[0].what, "builds: in /tmp/collab-1/g-1, 4.2 GB there, 11 GB free; a member uses build-dir from its next start");
         let l = builds(Ok("/tmp/collab-1/g-1".into()), (0, None), data, Vec::new());
-        assert_eq!(l[0].what, "builds: in /tmp/collab-1/g-1, 0 B there; a member takes it when it starts");
+        assert_eq!(l[0].what, "builds: in /tmp/collab-1/g-1, 0 B there; a member uses build-dir from its next start");
         let old = vec![(2_000_000_000, "/d/check-target".into()), (1_500_000_000, "/d/worktrees/ann/target".into())];
         let l = builds(Ok("/tmp/collab-1/g-1".into()), (0, None), data, old);
         assert_eq!((l[1].what.as_str(), l[1].fix.as_str()), ("old builds in the data: 3.5 GB", "rm -rf /d/check-target /d/worktrees/ann/target"));
