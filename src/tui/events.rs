@@ -378,6 +378,10 @@ impl App {
     }
 
     pub(super) fn agent_event(&mut self, i: usize, e: AgentEvent) {
+        self.agent_event_with_reply(i, e, None);
+    }
+
+    fn agent_event_with_reply(&mut self, i: usize, e: AgentEvent, server_answer: Option<mpsc::Sender<crate::mcp_tools::Approval>>) {
         if let AgentEvent::RequestState(state) = e {
             let a = &mut self.agents[i];
             if a.status == Status::Working && !a.stopped {
@@ -776,7 +780,7 @@ impl App {
                     rule: None,
                     mcp: target.is_some(),
                     mcp_warning,
-                    server_answer: None,
+                    server_answer,
                     row,
                     always: false,
                 });
@@ -1432,14 +1436,7 @@ impl App {
                 }
                 if let AgentEvent::McpAsk { warning: shown, .. } = &mut *event {
                     *shown = warning;
-                }
-                let next = self.entries.len();
-                self.agent_event(i, *event);
-                if let Some(&ix) = self.asks.back()
-                    && ix >= next
-                    && let Some(req) = &mut self.entries[ix].ask
-                {
-                    req.server_answer = Some(answer);
+                    self.agent_event_with_reply(i, *event, Some(answer));
                 }
             }
             Card::Notice(note) => self.agent_event(i, AgentEvent::McpNotice(note)),

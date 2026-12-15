@@ -4521,6 +4521,15 @@ fn antigravity_command_approval_only_persists_on_its_scoped_card() {
 
 #[test]
 fn an_expired_antigravity_card_withdraws_only_its_own_approval() {
+    check_forwarded_approval(false);
+}
+
+#[test]
+fn a_forwarded_approval_keeps_its_reply_channel_when_history_trims() {
+    check_forwarded_approval(true);
+}
+
+fn check_forwarded_approval(trim: bool) {
     use crate::runtime::forward::{Card, EXPIRED};
     let mut app = app();
     app.agents[0].harness = harness::Kind::Antigravity;
@@ -4528,6 +4537,11 @@ fn an_expired_antigravity_card_withdraws_only_its_own_approval() {
     let (send1, recv1) = mpsc::channel();
     let (send2, recv2) = mpsc::channel();
     for (id, answer) in [("first", send1), ("second", send2)] {
+        if trim && id == "second" {
+            while app.entries.len() < MAX_ENTRIES {
+                app.info("ordinary entry".into());
+            }
+        }
         let event = AgentEvent::McpAsk {
             request_id: id.into(),
             tool: "mcp__collab__fixture__echo".into(),
@@ -4538,6 +4552,9 @@ fn an_expired_antigravity_card_withdraws_only_its_own_approval() {
             warning: false,
         };
         app.handle(Ev::Forwarded("alice".into(), Card::Ask { event: Box::new(event), answer, warning: id == "second", stop: Default::default() }));
+    }
+    if trim {
+        assert_eq!(app.entries.len(), MAX_ENTRIES / 2 + 1);
     }
     assert_eq!(app.asks.len(), 2);
     app.handle(Ev::Forwarded("alice".into(), Card::Closed { request_id: "first".into(), expired: true }));
