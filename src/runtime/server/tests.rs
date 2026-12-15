@@ -1336,6 +1336,40 @@ fn an_unwritten_wake_read_is_not_the_connection_s() {
     assert!((first..second).contains(&kept), "{kept}");
 }
 
+/// A read of the member's own whose reply is not written, with no new
+/// message in it: the next read has the change to review and the whole
+/// board again.
+#[test]
+fn an_own_read_not_written_gives_back_its_change_and_board() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+    paths.make_data().unwrap();
+    let db = Database::open(&paths.dsn).unwrap();
+    store::init_schema(&db).unwrap();
+    let hub = Arc::new(Hub::new(Session::new(db).unwrap()).unwrap());
+    let mut ann = Local::join(hub.clone(), &paths, "ann").unwrap();
+    let stop = &AtomicBool::new(false);
+    ann.call("read", None, "c0", stop);
+    ann.kept(true);
+    hub.write(|s| {
+        let mut title = String::new();
+        s.add_task(1, "t1", "bob", None, None)?;
+        s.claim(1, "bob", &mut title)?;
+        s.done_as(1, "bob", None, Some("ann"), false, Some("c"), &mut title)?;
+        stoolap::Result::Ok(())
+    })
+    .unwrap();
+    hub.set_change(1, "ann", "diff one".into(), "c1".into(), true);
+    let (text, _) = ann.call("read", None, "c1", stop);
+    assert!(text.contains("run `c1`") && !text.contains(crate::runtime::hub::BOARD_UNCHANGED), "{text}");
+    ann.kept(false);
+    let (text, _) = ann.call("read", None, "c2", stop);
+    assert!(text.contains("run `c1`") && !text.contains(crate::runtime::hub::BOARD_UNCHANGED), "{text}");
+    ann.kept(true);
+    let (text, _) = ann.call("read", None, "c3", stop);
+    assert!(!text.contains("run `c1`") && text.contains(crate::runtime::hub::BOARD_UNCHANGED), "{text}");
+}
+
 /// A member's own read is stored once its reply is written: a reply its
 /// closed connection did not take leaves the messages unread, also after
 /// the leave; a reply written is not read again on the next connection.
@@ -2528,6 +2562,74 @@ mod check_queue {
             assert!(!Path::new(&left).exists(), "{left}");
         }
         assert!(!marker.exists() && f.posts.try_recv().is_err());
+    }
+
+    /// bob's branch approved and main past it, and a stop that cut collab's
+    /// move while it held bob's index, the branch then at `branch_at`:
+    /// (worktree, approved, rebased, index, marker).
+    fn cut_move(f: &Fixture, tmp: &Path, branch_at: impl FnOnce(&str, &str) -> String) -> (std::path::PathBuf, String, String, String, std::path::PathBuf) {
+        let (w, approved) = approved_behind(f, tmp);
+        let root = &f.paths.root;
+        let at = |dir: &Path, args: &[&str]| git(dir, &[&["-c", "user.name=t", "-c", "user.email=t@t"][..], args].concat()).unwrap();
+        let aside = tmp.join("aside");
+        at(root, &["worktree", "add", "-q", "--detach", &aside.to_string_lossy(), "main"]);
+        at(&aside, &["cherry-pick", "--no-gpg-sign", &approved]);
+        let rebased = at(&aside, &["rev-parse", "HEAD"]);
+        let to = branch_at(&approved, &rebased);
+        assert!(git(root, &["update-ref", "refs/heads/collab/bob", &to]).is_some());
+        let index = at(&w, &["rev-parse", "--path-format=absolute", "--git-path", "index"]);
+        std::fs::write(format!("{index}.lock"), format!("collab moves this branch to {rebased}\n")).unwrap();
+        std::fs::copy(&index, format!("{index}.collab")).unwrap();
+        let marker = f.paths.data.join("rebase").join("bob.moving");
+        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        std::fs::write(&marker, format!("{approved}\n{rebased}\n{}\n", w.display())).unwrap();
+        (w, approved, rebased, index, marker)
+    }
+
+    /// A stop cut a move after the branch moved, before the index did, and
+    /// the next start cannot finish it: the lock, the moved index and the
+    /// marker stay, so no commit runs on the old index; a later start
+    /// finishes it.
+    #[test]
+    fn a_move_a_start_cannot_finish_keeps_the_index_locked_till_one_can() {
+        let f = Fixture::new();
+        let tmp = tempfile::tempdir().unwrap();
+        let (w, _, rebased, index, marker) = cut_move(&f, tmp.path(), |_, rebased| rebased.to_owned());
+        let (lock, temp) = (format!("{index}.lock"), format!("{index}.collab"));
+        let good = std::fs::read(&temp).unwrap();
+        std::fs::write(&temp, "not an index").unwrap();
+        finish_rebases(&f.hub, &f.paths.root, &f.paths.data);
+        assert_eq!(std::fs::read_to_string(&lock).unwrap(), format!("collab moves this branch to {rebased}\n"));
+        assert!(Path::new(&temp).exists() && marker.exists() && f.posts.try_recv().is_err());
+        assert!(git(&w, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "--no-gpg-sign", "-qam", "bob's later"]).is_none());
+        std::fs::write(&temp, good).unwrap();
+        finish_rebases(&f.hub, &f.paths.root, &f.paths.data);
+        assert_eq!(git(&w, &["status", "--porcelain"]).as_deref(), Some("M parser"));
+        assert_eq!(std::fs::read_to_string(w.join("lexer")).unwrap(), "main's");
+        assert!(!Path::new(&lock).exists() && !Path::new(&temp).exists() && !marker.exists());
+    }
+
+    /// A stop cut a move, and the branch went elsewhere before the next
+    /// start: the worktree's files and index stay as they are, collab's
+    /// lock goes, and the owner is told.
+    #[test]
+    fn a_cut_move_of_a_branch_moved_since_leaves_the_files_and_tells_the_owner() {
+        let f = Fixture::new();
+        let tmp = tempfile::tempdir().unwrap();
+        let root = f.paths.root.clone();
+        let (w, approved, _, index, marker) = cut_move(&f, tmp.path(), |approved, _| {
+            git(&root, &["-c", "user.name=t", "-c", "user.email=t@t", "commit-tree", &format!("{approved}^{{tree}}"), "-p", approved, "-m", "x"]).unwrap()
+        });
+        let before = std::fs::read(&index).unwrap();
+        finish_rebases(&f.hub, &f.paths.root, &f.paths.data);
+        assert_eq!(std::fs::read(&index).unwrap(), before);
+        assert_eq!(std::fs::read_to_string(w.join("parser")).unwrap(), "bob's, later");
+        assert!(!w.join("lexer").exists());
+        assert_eq!(git(&w, &["diff", "--cached", "--name-only", &approved]).as_deref(), Some(""));
+        for left in [format!("{index}.lock"), format!("{index}.collab")] {
+            assert!(!Path::new(&left).exists(), "{left}");
+        }
+        assert!(!marker.exists() && f.posts.try_recv().is_ok());
     }
 
     /// A pre-rebase hook that hangs: a stop before the rebase runs no git,

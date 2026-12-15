@@ -220,6 +220,10 @@ impl ReadMark {
         let st = &mut *st;
         let s = &mut st.agents[self.slot];
         let Some(to) = self.current(s) else { return };
+        // a read with no message in it: its position is kept already
+        if to <= s.kept {
+            return;
+        }
         match st.session.keep_seen(&s.name, to) {
             Ok(()) => self.kept(s, Some(to)),
             Err(e) => crate::log!("collab: storing @{}'s read position: {e}", s.name),
@@ -276,13 +280,15 @@ impl ReadMark {
 
 impl Drop for ReadMark {
     fn drop(&mut self) {
-        // an own read moved nothing to set back
-        if !self.done && !self.own {
+        if !self.done {
             self.done = true;
+            // an own read moved no position to set back, only its board
+            // and changes come back
+            let before = if self.own { i64::MAX } else { self.from };
             // never waits for `state`: a /stop that ended a wait for it
             // drops the mark while another may still hold it
             let changes = std::mem::take(&mut self.changes);
-            self.hub.undone.lock().unwrap_or_else(|e| e.into_inner()).push((self.slot, self.from, self.epoch, changes));
+            self.hub.undone.lock().unwrap_or_else(|e| e.into_inner()).push((self.slot, before, self.epoch, changes));
             if let Ok(mut st) = self.hub.state.try_lock() {
                 self.hub.undo_dropped(&mut st);
             }
