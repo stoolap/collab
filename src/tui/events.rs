@@ -362,7 +362,10 @@ impl App {
             }
             None if safe.trim().is_empty() => {}
             None => {
-                self.live[i] = Some(self.entry(name, Some(i), Kind::Text, safe.clone(), safe));
+                let ix = self.entry(name, Some(i), Kind::Text, safe.clone(), safe);
+                // Keep the balloon until the provider sends the complete text.
+                self.entries[ix].wide_table = false.into();
+                self.live[i] = Some(ix);
                 self.runs[i] = None;
             }
         }
@@ -476,6 +479,7 @@ impl App {
                     Some(ix) => {
                         self.entries[ix].text.clone_from(&t);
                         self.entries[ix].detail = t;
+                        self.entries[ix].wide_table.take();
                         ix
                     }
                     None => self.entry(&name, Some(i), Kind::Text, t.clone(), t),

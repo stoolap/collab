@@ -259,17 +259,60 @@ fn link_label_end(s: &str) -> Option<usize> {
 
 /// A table's row as its cells: `| a | b |` gives a and b.
 fn cells(line: &str) -> Vec<String> {
+    cell_texts(line).map(str::to_owned).collect()
+}
+
+fn cell_texts(line: &str) -> impl Iterator<Item = &str> {
     let t = line.trim();
     let t = t.strip_prefix('|').unwrap_or(t);
     let t = t.strip_suffix('|').unwrap_or(t);
-    t.split('|').map(|c| c.trim().to_owned()).collect()
+    t.split('|').map(str::trim)
 }
 
 /// Whether a line is a table's rule under its head: `|---|:--:|`.
 fn table_rule(line: &str) -> bool {
-    let cs = cells(line);
     // a bare --- is a rule across the width, not a one-column table's
-    line.contains('|') && line.contains('-') && cs.iter().all(|c| !c.is_empty() && c.trim_matches(':').chars().all(|ch| ch == '-') && c.contains('-'))
+    line.contains('|') && cell_texts(line).all(|c| c.contains('-') && c.trim_matches(':').bytes().all(|b| b == b'-'))
+}
+
+/// A pipe table outside top-level fenced or indented code. Tern lays it out;
+/// this just selects the message width without parsing or copying its cells.
+pub(crate) fn has_pipe_table(text: &str) -> bool {
+    if !text.contains('|') {
+        return false;
+    }
+    let mut fence = None;
+    let mut head = None;
+    for line in text.lines() {
+        let t = line.trim_start_matches(' ');
+        let indent = line.len() - t.len();
+        let mark = t.as_bytes().first().copied().filter(|b| matches!(b, b'`' | b'~'));
+        let run = mark.map_or(0, |b| t.bytes().take_while(|&c| c == b).count());
+        if let Some((open, len)) = fence {
+            if indent <= 3 && mark == open && run >= len && t[run..].trim().is_empty() {
+                fence = None;
+            }
+        } else if indent <= 3 && run >= 3 {
+            fence = Some((mark, run));
+        } else if indent <= 3 && !t.starts_with('\t') && !t.trim().is_empty() {
+            if head.is_some_and(|n| table_rule(t) && cell_texts(t).count() == n) {
+                return true;
+            }
+            let mut escaped = false;
+            let mut columns = 1;
+            let t = t.trim_end();
+            for (i, b) in t.bytes().enumerate() {
+                if b == b'|' && !escaped && i != 0 && i + 1 != t.len() {
+                    columns += 1;
+                }
+                escaped = b == b'\\' && !escaped;
+            }
+            head = Some(columns);
+            continue;
+        }
+        head = None;
+    }
+    false
 }
 
 /// A table as columns: each as wide as its widest cell while they fit,

@@ -299,6 +299,8 @@ struct Entry {
     agent: Option<usize>,
     kind: Kind,
     text: String,
+    /// Whether Tern should give the completed message its full line width.
+    wide_table: std::cell::OnceCell<bool>,
     /// The full content, for the detail view.
     detail: String,
     ask: Option<AskReq>,

@@ -22,6 +22,19 @@ pub(super) fn with_copy(m: ui::Message<Msg>) -> ui::Message<Msg> {
     m.prop("actions", serde_json::json!([{"act": "copy"}]))
 }
 
+/// Give a table the available line width, without widening ordinary replies.
+pub(super) fn member_variant(e: &super::super::Entry) -> ui::MessageVariant {
+    let table = e.wide_table.get_or_init(|| {
+        let body = if matches!(e.kind, Kind::Post { .. }) {
+            e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).map_or(e.text.as_str(), |(_, body)| body)
+        } else {
+            &e.text
+        };
+        super::super::md::has_pipe_table(body)
+    });
+    if *table { ui::MessageVariant::Auto } else { ui::MessageVariant::Bubble }
+}
+
 /// Tern reads the Markdown step titles in a thought, not its section head,
 /// when thoughts are expanded inline. Label each titled part in a mixed run.
 fn thought_text(text: &str, who: &str) -> String {
@@ -218,10 +231,7 @@ impl App {
             // the person's own messages need no face
             if continued || e.kind == Kind::Mine { m } else { m.avatar(ui::avatar(e.who.clone()).seed(e.who.clone()).size(ui::AvatarSize::Sm)) }
         };
-        // a member's words to the group and the person in a bubble, as the
-        // person's own are
-        let bubble = || head(ui::message(), "reply").prop("side", "start").variant(ui::MessageVariant::Bubble);
-        let message = || -> Node<Msg> { bubble().child(ui::md(e.text.clone()).key("t")).into() };
+        let reply = || head(ui::message(), "reply").prop("side", "start").variant(member_variant(e));
         let recap_row = |title: &str, icon: &str| {
             ui::row()
                 .key(i)
@@ -239,7 +249,7 @@ impl App {
             Kind::Post { to_me } => {
                 // the post's kind goes by the time, quiet: "21:25 · finding"
                 let tagged = e.text.strip_prefix('[').and_then(|t| t.split_once("] "));
-                let mut m = bubble();
+                let mut m = reply();
                 let mut text = ui::md(tagged.map_or(e.text.as_str(), |(_, body)| body).to_owned()).key("t");
                 if to_me {
                     text = text.role(FOR_ME);
@@ -276,8 +286,8 @@ impl App {
             }
             // a reply still arriving: Tern types it out at a steady pace and
             // shows it whole once it ends
-            Kind::Text if self.surface.pace && self.live.contains(&Some(i)) => bubble().child(ui::md(e.text.clone()).stream(true).key("t")).into(),
-            Kind::Text => message(),
+            Kind::Text if self.surface.pace && self.live.contains(&Some(i)) => reply().child(ui::md(e.text.clone()).stream(true).key("t")).into(),
+            Kind::Text => reply().child(ui::md(e.text.clone()).key("t")).into(),
             Kind::Tool(state) => {
                 let status = tool_status(state);
                 // a failure's last lines show in its body: its head does not

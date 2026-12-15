@@ -3022,6 +3022,47 @@ fn antigravity_command_card_states_the_scope_of_saved_approval() {
 }
 
 #[test]
+fn only_completed_member_pipe_tables_use_the_stream_width() {
+    let mut app = app();
+    app.surface.pace = true;
+    let table = "| Module | Provider |\n| --- | :---: |\n| Terminal | Tern |";
+    for (body, variant) in [
+        (table.to_owned(), "auto"),
+        ("a short reply".to_owned(), "bubble"),
+        ("a | b\nordinary prose".to_owned(), "bubble"),
+        ("a | b | c\n--- | ---".to_owned(), "bubble"),
+        (format!("````md\n```\n{table}\n````"), "bubble"),
+        (format!("~~~md\n{table}\n~~~"), "bubble"),
+        ("    | a | b |\n    | --- | --- |".to_owned(), "bubble"),
+        (r"a \| example | b".to_owned() + "\n---|---", "auto"),
+    ] {
+        let ix = app.entry("alice", Some(0), Kind::Text, body, String::new());
+        assert!(app.entries[ix].wide_table.get().is_none());
+        let msg = app.transcript_node(ix, false, true, true);
+        assert_eq!(msg.props()["variant"], variant);
+        assert_eq!(msg.props()["actions"][0]["act"], "copy");
+        assert_eq!(app.entries[ix].wide_table.get(), Some(&(variant == "auto")));
+    }
+    app.agent_event(0, AgentEvent::Delta(table.into()));
+    let ix = app.live[0].unwrap();
+    let message = app.transcript_node(ix, false, true, true);
+    assert_eq!(message.props()["variant"], "bubble");
+    assert_eq!(message.child_nodes().iter().find(|n| n.kind() == "md").unwrap().props()["stream"], true);
+    app.agent_event(0, AgentEvent::Text(table.into()));
+    let message = app.transcript_node(ix, false, true, true);
+    assert_eq!(message.props()["variant"], "auto");
+    assert_eq!(message.child_nodes().iter().find(|n| n.kind() == "md").unwrap().props()["text"], table);
+
+    let post = app.entry("bob", Some(1), Kind::Post { to_me: true }, format!("[answer] {table}"), String::new());
+    app.unread.push(post);
+    let message = app.transcript_node(post, false, true, true);
+    assert_eq!(message.props()["variant"], "auto");
+    assert_eq!(message.props()["status"], "for you");
+    assert_eq!(message.props()["reveal"], "always");
+    assert_eq!(message.child_nodes().iter().find(|n| n.kind() == "md").unwrap().props()["text"], table);
+}
+
+#[test]
 fn a_message_for_the_person_stands_out() {
     let mut app = app();
     let post = |id: i64, to: &str, body: &str| crate::runtime::hub::Posted {
