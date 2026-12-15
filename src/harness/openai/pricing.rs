@@ -73,7 +73,8 @@ struct Limits {
 #[derive(Default)]
 struct MemberLimits {
     revision: u64,
-    report: Option<(String, ApiLimits)>,
+    /// The model, its limits, and when the reply that said them came.
+    report: Option<(String, ApiLimits, Instant)>,
 }
 
 #[derive(Clone, Copy)]
@@ -151,10 +152,12 @@ impl Ledger {
             l.latest = Some((limits, at));
         }
         let member = if let Some(m) = l.members.get_mut(name) { m } else { l.members.entry(name.to_owned()).or_default() };
-        if let Some((_, held)) = member.report.as_mut().filter(|(current, _)| current == model) {
-            *held = limits;
-        } else {
-            member.report = Some((model.to_owned(), limits));
+        // a reply read later can carry an older observation: it never
+        // takes a newer one's place, of this model or another
+        match member.report.as_mut() {
+            Some((_, _, previous)) if at < *previous => {}
+            Some((current, held, previous)) if current == model => (*held, *previous) = (limits, at),
+            _ => member.report = Some((model.to_owned(), limits, at)),
         }
     }
 
@@ -169,7 +172,7 @@ impl Ledger {
 
     pub(crate) fn limits(&self, name: &str, model: &str) -> Option<ApiLimits> {
         let l = self.limits.lock().unwrap_or_else(PoisonError::into_inner);
-        let (current, held) = l.members.get(name)?.report.as_ref()?;
+        let (current, held, _) = l.members.get(name)?.report.as_ref()?;
         (current == model).then_some(*held)
     }
 
@@ -249,6 +252,7 @@ impl Estimate {
 #[cfg(test)]
 mod tests {
     use super::{ApiLimits, Estimate, Ledger};
+    use std::time::{Duration, Instant};
 
     #[test]
     fn input_cache_and_output_have_separate_prices_and_long_context_is_partial() {
@@ -301,5 +305,27 @@ mod tests {
         ledger.select_api(false);
         ledger.report(sent, "ann", "model-b", report);
         assert_eq!((ledger.limits("ann", "model-b"), ledger.latest()), (None, None));
+    }
+
+    #[test]
+    fn an_older_observation_that_lands_late_keeps_the_newer_limits() {
+        let ledger = Ledger::default();
+        let epoch = ledger.select_api(true);
+        let (mut older, mut newer) = (ApiLimits::default(), ApiLimits::default());
+        older.requests.remaining = Some(9);
+        newer.requests.remaining = Some(8);
+        let now = Instant::now();
+        // a side question and the turn are in flight at once: the turn's
+        // newer reply is recorded first, the side's older one last
+        let (turn, side) = (ledger.capture(epoch, "ann").unwrap(), ledger.capture(epoch, "ann").unwrap());
+        ledger.report_at(turn, "ann", "model-a", newer, now);
+        ledger.report_at(side, "ann", "model-a", older, now - Duration::from_secs(1));
+        assert_eq!((ledger.limits("ann", "model-a"), ledger.latest()), (Some(newer), Some(newer)));
+        // nor does an older reply of another model take the newer one's place
+        ledger.report_at(side, "ann", "model-b", older, now - Duration::from_secs(1));
+        assert_eq!((ledger.limits("ann", "model-a"), ledger.limits("ann", "model-b")), (Some(newer), None));
+        // the same moment, as two replies read at once, takes the last
+        ledger.report_at(turn, "ann", "model-a", older, now);
+        assert_eq!(ledger.limits("ann", "model-a"), Some(older));
     }
 }
