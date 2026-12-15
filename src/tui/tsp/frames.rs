@@ -47,16 +47,30 @@ struct Surface {
 /// The frames of a session, shared by its `Counted` terminal and the loop
 /// that reads them. A session without one (inside tmux) has no `Seen`.
 #[derive(Clone, Default)]
-pub(in crate::tui) struct Frames(Arc<Mutex<Vec<Surface>>>);
+pub(in crate::tui) struct Frames(Arc<Mutex<Counts>>);
+
+#[derive(Default)]
+struct Counts {
+    all: Vec<Surface>,
+    /// A frame or an ack could not be read: no count is sure any more.
+    lost: bool,
+}
 
 impl Frames {
-    /// The frames of surface `sf`, once one was written.
+    /// The frames of surface `sf`, once one was written; none once a frame
+    /// or an ack could not be read.
     pub(in crate::tui) fn seen(&self, sf: &str) -> Option<Seen> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).iter().find(|f| f.id == sf).map(|f| f.seen)
+        let counts = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        counts.all.iter().find(|f| f.id == sf && !counts.lost).map(|f| f.seen)
+    }
+
+    fn lose(&self) {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).lost = true;
     }
 
     fn wrote(&self, sf: &str, s: u64, at: Instant) {
-        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut counts = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let all = &mut counts.all;
         let i = all.iter().position(|f| f.id == sf).unwrap_or_else(|| {
             let seen = Seen { written: 0, written_at: at, acked: 0, acked_at: None, waiting_since: None };
             all.push(Surface { id: sf.to_owned(), seen, waiting: VecDeque::new() });
@@ -75,8 +89,8 @@ impl Frames {
 
     /// An ack covers every frame up to `s`: the oldest one left waits on.
     fn acked(&self, sf: &str, s: u64, at: Instant) {
-        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(f) = all.iter_mut().find(|f| f.id == sf)
+        let mut counts = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(f) = counts.all.iter_mut().find(|f| f.id == sf)
             && s > f.seen.acked
         {
             f.seen.acked = s;
@@ -210,8 +224,10 @@ impl<T: Terminal> Counted<T> {
             let Some(end) = find(body, END) else {
                 break Some(&rest[start..]).filter(|t| t.len() <= ACK_MAX);
             };
-            if let Some((sf, s)) = ack(&body[..end]) {
-                self.frames.acked(sf, s, at);
+            match ack(&body[..end]) {
+                Ok(Some((sf, s))) => self.frames.acked(sf, s, at),
+                Ok(None) => {}
+                Err(()) => self.frames.lose(),
             }
             rest = &body[end + END.len()..];
         };
@@ -227,8 +243,11 @@ impl<T: Terminal> Counted<T> {
 impl<T: Terminal> Terminal for Counted<T> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
         self.inner.write(bytes)?;
-        if let Some((sf, s)) = bytes.strip_prefix(FRAME).and_then(frame) {
-            self.frames.wrote(sf, s, Instant::now());
+        if let Some(after) = bytes.strip_prefix(FRAME) {
+            match frame(after) {
+                Some((sf, s)) => self.frames.wrote(sf, s, Instant::now()),
+                None => self.frames.lose(),
+            }
         }
         Ok(())
     }
@@ -273,8 +292,9 @@ fn frame(after: &[u8]) -> Option<(&str, u64)> {
     Some((sf, s))
 }
 
-/// The surface and frame of an ack event's body.
-fn ack(body: &[u8]) -> Option<(&str, u64)> {
+/// The surface and frame of an ack event's body; none for another event;
+/// an error for an ack that cannot be read.
+fn ack(body: &[u8]) -> Result<Option<(&str, u64)>, ()> {
     #[derive(serde::Deserialize)]
     struct Ack<'a> {
         ev: &'a str,
@@ -282,9 +302,14 @@ fn ack(body: &[u8]) -> Option<(&str, u64)> {
         s: u64,
     }
     // only an ack's body is parsed
-    find(body, b"\"ack\"")?;
-    let ack: Ack = serde_json::from_slice(body).ok()?;
-    (ack.ev == "ack").then_some((ack.sf, ack.s))
+    if find(body, b"\"ack\"").is_none() {
+        return Ok(None);
+    }
+    match serde_json::from_slice::<Ack>(body) {
+        Ok(ack) => Ok((ack.ev == "ack").then_some((ack.sf, ack.s))),
+        Err(_) if find(body, b"\"ev\":\"ack\"").is_some() => Err(()),
+        Err(_) => Ok(None),
+    }
 }
 
 /// Where `needle` starts in `hay`: compared only where its first byte is.
@@ -417,7 +442,7 @@ mod tests {
             let at = Instant::now();
             c.read_acks(&ack[cut..], at);
             assert_eq!(frames.seen("s1").map(|f| (f.acked, f.acked_at)), Some((2, Some(at))), "{cut}");
-            frames.0.lock().unwrap()[0].seen.acked = 1;
+            frames.0.lock().unwrap().all[0].seen.acked = 1;
         }
         let mut c = Counted::new(Fake(Rc::default(), None), frames.clone());
         c.read_acks(b"keys\x1b_tsp;e;{\"ev\":\"visible\",\"sf\":\"s1\",\"visible\":true,\"s\":9}\x1b\\", Instant::now());
@@ -470,6 +495,25 @@ mod tests {
         let said = lines();
         assert_eq!(said.iter().filter(|l| l.contains("Tern input while hidden: ")).count(), 2, "{said:?}");
         assert!(said[2].ends_with("Tern input while hidden: key"), "{said:?}");
+    }
+
+    /// A frame head or an ack that cannot be read: no count is given from
+    /// then on, so no caller takes an old count for a new frame.
+    #[test]
+    fn a_frame_or_ack_not_read_gives_no_count_after() {
+        let frames = Frames::default();
+        let mut c = Counted::new(Fake(Rc::default(), None), frames.clone());
+        c.write(b"\x1b_tsp;f;{\"sf\":\"s1\",\"s\":1,\"ops\":[]}\x1b\\").unwrap();
+        assert_eq!(frames.seen("s1").map(|f| f.written), Some(1));
+        c.write(b"\x1b_tsp;f;{\"s\":2,\"sf\":\"s1\",\"ops\":[]}\x1b\\").unwrap();
+        assert_eq!(frames.seen("s1"), None);
+        c.write(b"\x1b_tsp;f;{\"sf\":\"s1\",\"s\":3,\"ops\":[]}\x1b\\").unwrap();
+        assert_eq!(frames.seen("s1"), None);
+        let frames = Frames::default();
+        let mut c = Counted::new(Fake(Rc::default(), None), frames.clone());
+        c.write(b"\x1b_tsp;f;{\"sf\":\"s1\",\"s\":1,\"ops\":[]}\x1b\\").unwrap();
+        c.read_acks(b"\x1b_tsp;e;{\"ev\":\"ack\",\"sf\":\"s1\",\"s\":\"one\"}\x1b\\", Instant::now());
+        assert_eq!(frames.seen("s1"), None);
     }
 
     /// Frames that go out faster than STALL, each acked a frame behind:
