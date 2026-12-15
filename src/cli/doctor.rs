@@ -620,7 +620,7 @@ mod tests {
         assert_eq!(l.len(), 1);
         assert!(matches!(l[0].mark, Mark::Warn));
         assert_eq!(l[0].what, "builds: in /d, as build-dir cannot be used (build-dir names tmp, not an absolute path)");
-        assert_eq!(l[0].fix, "fix or remove /d/build-dir");
+        assert_eq!(l[0].fix, format!("fix or remove {}", data.join("build-dir").display()));
         let l = builds(Ok("/tmp/collab-1/g-1".into()), (4_200_000_000, Some(11_000_000_000), true), data, Vec::new());
         assert_eq!(l.len(), 1);
         assert_eq!(l[0].what, "builds: in /tmp/collab-1/g-1, 4.2 GB there, 11 GB free; a member uses build-dir from its next start");
