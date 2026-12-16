@@ -2271,13 +2271,36 @@ fn task_accept_reopens_a_database_without_the_review_accept_column() {
 #[cfg(unix)]
 mod check_queue {
     use super::*;
+    use std::cell::RefCell;
     use std::time::Instant;
 
     struct Fixture {
-        _tmp: tempfile::TempDir,
         paths: Paths,
         hub: Arc<Hub>,
+        restarted: RefCell<Vec<Arc<Hub>>>,
         posts: mpsc::Receiver<hub::Posted>,
+        // The last Hub can flush the database as it closes.
+        _tmp: tempfile::TempDir,
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let hubs = std::iter::once(&self.hub).chain(self.restarted.get_mut().iter());
+            for hub in hubs.clone() {
+                hub.stop();
+            }
+            let until = Instant::now() + Duration::from_secs(5);
+            // A result notice precedes release of the worker's Hub.
+            while hubs.clone().any(|hub| Arc::strong_count(hub) > 1) {
+                if Instant::now() >= until {
+                    if !thread::panicking() {
+                        panic!("Check workers still hold the database for {}", self.paths.root.display());
+                    }
+                    return;
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+        }
     }
 
     impl Fixture {
@@ -2299,7 +2322,7 @@ mod check_queue {
             }
             let (tx, posts) = mpsc::channel();
             hub.set_listener(tx);
-            let f = Self { _tmp: tmp, paths, hub, posts };
+            let f = Self { paths, hub, restarted: RefCell::default(), posts, _tmp: tmp };
             f.commit();
             f
         }
@@ -3287,16 +3310,14 @@ mod check_queue {
         f.hub.drain_work();
         assert_eq!(f.status(1), "review");
         std::fs::write(f.paths.data.join("check"), "echo resumed").unwrap();
-        let hub = Arc::new(Hub::new(Session::new(Database::open(&f.paths.dsn).unwrap()).unwrap()).unwrap());
-        let (tx, posts) = mpsc::channel();
-        hub.set_listener(tx);
-        resume_checks(&hub, &f.paths.root.clone().into(), &f.paths.data.clone().into());
+        let (_, posts) = restart_checks(&f);
         let post = posts.recv_timeout(Duration::from_secs(8)).unwrap();
         assert!(post.body.contains("task 1's check passed"), "{}", post.body);
     }
 
     fn restart_checks(f: &Fixture) -> (Arc<Hub>, mpsc::Receiver<hub::Posted>) {
         let hub = Arc::new(Hub::new(Session::new(Database::open(&f.paths.dsn).unwrap()).unwrap()).unwrap());
+        f.restarted.borrow_mut().push(hub.clone());
         let (tx, posts) = mpsc::channel();
         hub.set_listener(tx);
         resume_checks(&hub, &f.paths.root.clone().into(), &f.paths.data.clone().into());
@@ -3594,10 +3615,7 @@ mod check_queue {
         std::fs::write(f.paths.data.join("check"), "true").unwrap();
         let db = Database::open(&f.paths.dsn).unwrap();
         db.execute("ALTER TABLE tasks DROP COLUMN accept", ()).unwrap();
-        let hub = Arc::new(Hub::new(Session::new(db).unwrap()).unwrap());
-        let (tx, posts) = mpsc::channel();
-        hub.set_listener(tx);
-        resume_checks(&hub, &f.paths.root.clone().into(), &f.paths.data.clone().into());
+        let (hub, posts) = restart_checks(&f);
         let post = posts.recv_timeout(Duration::from_secs(8)).unwrap();
         assert_eq!(post.about.step.as_deref(), Some("review.back"), "{}", post.body);
         assert!(post.body.contains("Could not read acceptance criteria"), "{}", post.body);

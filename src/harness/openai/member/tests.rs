@@ -1509,6 +1509,9 @@ fn a_migrated_disk_session_replays_its_raw_items_and_cache_key() {
     drop(go);
     n.send("go on", &NO_MODEL).unwrap();
     assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
+    n.kill();
+    assert!(matches!(events.recv_timeout(Duration::from_secs(5)), Ok((_, AgentEvent::Exited))), "the member did not close its disk session");
+    assert!(n.wait());
     let got = got.lock().unwrap();
     assert_eq!(got[0]["prompt_cache_key"], session);
     assert_eq!(got[0]["_instructions"], "the kept instructions");
@@ -1986,7 +1989,15 @@ const RECORDS: &str = "<records>\nMerged: #5 Fix the lexer\nRunning: none\nWaiti
 
 /// recap() for member ann on the fake service's `answers`, with a test
 /// API key: its run, the requests the service saw, and the store.
-fn recap_on(answers: Vec<Option<String>>) -> (io::Result<SideAnswer>, Vec<Value>, Session) {
+struct Recap {
+    answer: io::Result<SideAnswer>,
+    got: Vec<Value>,
+    store: Session,
+    // Keep the directory until the returned store closes.
+    _home: tempfile::TempDir,
+}
+
+fn recap_on(answers: Vec<Option<String>>) -> Recap {
     use super::super::turn::tests::server;
     let (url, got) = server(answers);
     let home = tempfile::tempdir().unwrap();
@@ -2015,7 +2026,7 @@ fn recap_on(answers: Vec<Option<String>>) -> (io::Result<SideAnswer>, Vec<Value>
     let run = (FEATURES.recap.unwrap())(&launch, RECORDS, None).unwrap();
     let answer = run.run(hub.stop_flag(), &AtomicBool::new(false));
     let got = got.lock().unwrap().clone();
-    (answer, got, Session::new(db).unwrap())
+    Recap { answer, got, store: Session::new(db).unwrap(), _home: home }
 }
 
 /// The recap is one request with no tools and no history, on its own
@@ -2024,8 +2035,9 @@ fn recap_on(answers: Vec<Option<String>>) -> (io::Result<SideAnswer>, Vec<Value>
 #[test]
 fn a_recap_is_one_request_without_tools_or_history() {
     use super::super::turn::tests::answer;
-    let (answer, got, store) = recap_on(vec![Some(answer("Task #5 merged. Approve plan #12."))]);
-    assert!(matches!(answer, Ok(SideAnswer::Text { ref text, .. }) if text == "Task #5 merged. Approve plan #12."), "{answer:?}");
+    let recap = recap_on(vec![Some(answer("Task #5 merged. Approve plan #12."))]);
+    let Recap { answer, got, store, .. } = &recap;
+    assert!(matches!(answer, Ok(SideAnswer::Text { text, .. }) if text == "Task #5 merged. Approve plan #12."), "{answer:?}");
     let req = &got[0];
     assert_eq!(req["_instructions"], crate::harness::RECAP_PROMPT);
     assert_eq!(req["input"].as_array().unwrap().len(), 1);
@@ -2200,10 +2212,10 @@ fn a_refused_recap_says_so() {
     let limit = r#"{"error":{"type":"requests","code":"rate_limit_exceeded","message":"Rate limit reached. Please try again in 1s."}}"#;
     for (head, body, refused) in [("401 No", "", true), ("403 No", "", true), ("503 Busy", "", false), ("429 Slow", limit, false), ("400 No", "", false)] {
         let a = answer_to(head, body);
-        let (answer, got, _) = recap_on(vec![Some(a.clone()), Some(a.clone()), Some(a)]);
-        assert_eq!(answer.unwrap_err().kind() == io::ErrorKind::PermissionDenied, refused, "{head}");
+        let recap = recap_on(vec![Some(a.clone()), Some(a.clone()), Some(a)]);
+        assert_eq!(recap.answer.unwrap_err().kind() == io::ErrorKind::PermissionDenied, refused, "{head}");
         // one POST: no renewal, no wait for a busy service or a rate limit
-        assert_eq!(got.len(), 1, "{head}");
+        assert_eq!(recap.got.len(), 1, "{head}");
     }
 }
 

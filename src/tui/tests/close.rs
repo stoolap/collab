@@ -369,7 +369,8 @@ fn force_exit_kills_children_and_recovers_commits() {
     for stage in ["signal", "spawn", "drain", "database"] {
         let dir = tempfile::tempdir().unwrap();
         let mut child = Command::new(std::env::current_exe().unwrap());
-        child.args(["--exact", TEST]).env(ROOT, dir.path()).env(STAGE, stage);
+        // The child exits without running the offline App's destructors.
+        child.args(["--exact", TEST]).env(ROOT, dir.path()).env(STAGE, stage).env("TMPDIR", dir.path());
         if stage == "signal" {
             let ps = dir.path().join("ps");
             std::fs::write(&ps, format!("#!/bin/sh\nprintf '%s\\n' \"$$\" > \"${{{ROOT}}}/helper\"\nexec /bin/sleep 60\n")).unwrap();
