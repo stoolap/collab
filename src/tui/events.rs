@@ -560,6 +560,12 @@ impl App {
             // a plan goes to the group, not to a card: a member reviews it,
             // then the person approves it, and the member waits in plan mode
             AgentEvent::Ask { request_id, tool, input, .. } if tool == "ExitPlanMode" => {
+                if self.hub.plan_turn_cancelled(&name) {
+                    if let Err(e) = self.agents[i].refuse(&request_id, crate::runtime::hub::PLAN_TURN_CANCELLED) {
+                        self.error(format!("could not answer @{name}: {e}"));
+                    }
+                    return;
+                }
                 // the plan itself, or the plan file Claude Code keeps it in
                 let file = || input["planFilePath"].as_str().and_then(|p| std::fs::read_to_string(p).ok());
                 let plan = input["plan"].as_str().map(str::to_owned).or_else(file).unwrap_or_default();

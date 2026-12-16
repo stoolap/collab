@@ -74,7 +74,7 @@ impl App {
             if !key.task_only
                 && let Some(crate::store::PlanState { author, step, .. }) = s.parsed_plan(key.id)?
             {
-                if let Some(reason) = step.replacement() {
+                if let Some(reason) = step.closed_message() {
                     return Ok(Some(Target::ClosedPlan(reason)));
                 }
                 if step == crate::store::PlanStep::User {

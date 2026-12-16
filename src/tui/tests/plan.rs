@@ -1,6 +1,111 @@
 use super::*;
 
 #[test]
+fn cancelling_a_plan_stops_only_its_current_planning_turn_and_survives_restart() {
+    use crate::store::PlanStep;
+
+    for provider in [harness::Kind::Claude, harness::Kind::OpenAi, harness::Kind::Antigravity] {
+        for step in ["plan.review", "plan.user", "plan.back"] {
+            for working in [false, true] {
+                for fixed in [false, true] {
+                    let mut app = App::offline(&["alice", "bob"]);
+                    app.hub.set_person("robin");
+                    app.paused = true;
+                    app.opts.permission_mode = fixed.then(|| "plan".into());
+                    let answers = Arc::new(std::sync::Mutex::new(Vec::new()));
+                    app.agents[0].run_on(Box::new(super::asks::Answers(answers.clone())));
+                    app.agents[0].harness = provider;
+                    // ACP can publish before its turn end copies the marker to memory.
+                    app.agents[0].planning = provider != harness::Kind::Antigravity;
+                    app.agents[0].status = if working { Status::Working } else { Status::Idle };
+                    if working {
+                        app.agents[0].begin_turn();
+                    }
+                    let (tx, rx) = mpsc::channel();
+                    app.hub.set_listener(tx);
+                    let about = crate::store::About { step: Some(step.into()), ..Default::default() };
+                    let post = app.hub.post_about("alice", "plan", "Move the parser.", &about).unwrap();
+                    app.posted(rx.recv().unwrap());
+                    let row = app.entries.iter().position(|e| e.post == post).unwrap();
+                    let marker = crate::platform::paths::planning_file(&app.paths.data, "alice");
+                    std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+                    std::fs::write(&marker, "").unwrap();
+                    app.agents[0].queue.push((0, "Keep this wake.".into()));
+                    app.open_plan(row);
+                    app.plan_cancel_action(post, None);
+                    assert_eq!(app.review.cancel_plan, Some(post));
+                    app.plan_cancel_action(post, Some(false));
+                    assert!(marker.exists());
+                    app.plan_cancel_action(post, None);
+                    app.plan_cancel_action(post, Some(true));
+                    app.posted(rx.recv().unwrap());
+                    assert_eq!(app.hub.read(|s| s.plan_step(post)).unwrap(), Some(PlanStep::Cancelled));
+                    assert_eq!(app.agents[0].stopped, working, "{provider:?} {step}");
+                    assert!(!app.agents[0].planning && !marker.exists() && !kept_planning(&app.paths, &app.hub, "alice"));
+                    assert_eq!(app.agents[0].mode(&app.opts) == "plan", fixed);
+                    assert!(app.agents[0].queue.iter().any(|(_, text)| text == "Keep this wake."));
+                    assert!(app.entries.iter().any(|e| e.text.contains("Do not start this work. Do not submit a revised plan.")));
+
+                    // An earlier approval notice arrives after the cancellation.
+                    let late = crate::runtime::hub::Posted {
+                        id: post + 100,
+                        author: SYSTEM.into(),
+                        kind: "review".into(),
+                        body: format!("@bob approved plan #{post} by @alice: Looks good."),
+                        mentions: vec!["alice".into()],
+                        about: crate::store::About { step: Some("plan.user".into()), ..Default::default() },
+                    };
+                    app.posted(late);
+                    assert!(!app.plan_waiting(row) && !app.unread.contains(&row));
+                    assert!(!app.agents[0].queue.iter().any(|(_, text)| text.contains("Looks good.")));
+                    assert!(!app.held.iter().any(|(_, _, text)| text.contains("Looks good.")));
+                    if working {
+                        assert!(app.hub.post("alice", "plan", "Late revision.").unwrap_err().to_string().contains("cancelled"));
+                        assert!(app.hub.keep_plan_mode("alice", &marker).is_err());
+                        app.agent_event(
+                            0,
+                            AgentEvent::Ask {
+                                request_id: "late".into(),
+                                tool: "ExitPlanMode".into(),
+                                input: serde_json::json!({"plan":"Late revision."}),
+                                suggestions: serde_json::Value::Null,
+                                why: String::new(),
+                            },
+                        );
+                        assert!(answers.lock().unwrap().iter().any(|reply| reply.contains("late deny The user cancelled the plan.")));
+                        app.agents[0].on_turn_end(None, 0);
+                        app.flush_member(0);
+                        assert!(!app.hub.plan_turn_cancelled("alice"));
+                    }
+                    let mut restarted = App::offline(&["alice", "bob"]);
+                    restarted.hub = app.hub.clone();
+                    assert!(restarted.replay());
+                    assert!(!kept_planning(&restarted.paths, &restarted.hub, "alice"));
+                    assert_eq!(restarted.closed_plan(post).as_deref(), Some("Plan cancelled. No work will start."));
+                    crate::runtime::server::plan(&app.hub, "alice", "New work the user requested.").unwrap();
+                    assert!(app.hub.read(|s| s.planning("alice")).unwrap());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn cancellation_after_the_marker_was_removed_can_finish_without_stopping_unrelated_work() {
+    let mut app = App::offline(&["alice"]);
+    app.hub.set_person("robin");
+    let post = app.hub.post_about("alice", "plan", "Move the lexer.", &crate::store::About::of("alice", None, Some("plan.back"))).unwrap();
+    // After a crash between marker removal and the verdict, its plan still holds the mode.
+    assert!(kept_planning(&app.paths, &app.hub, "alice"));
+    app.agents[0].status = Status::Working;
+    app.agents[0].begin_turn();
+    assert!(!app.agents[0].planning);
+    app.cancel_plan(post);
+    assert!(!app.agents[0].stopped && !app.hub.plan_turn_cancelled("alice"));
+    assert!(!kept_planning(&app.paths, &app.hub, "alice"));
+}
+
+#[test]
 fn a_new_plan_closes_the_previous_plan_waiting_for_the_user() {
     use crate::runtime::server::{plan, review_plan};
 
@@ -77,7 +182,7 @@ fn late_plan_decisions_name_the_replacement_without_sending_a_reply() {
         restarted.hub = app.hub.clone();
         assert!(restarted.replay());
         let row = restarted.entries.iter().position(|e| e.post == old).unwrap();
-        assert_eq!(restarted.plan_replacement(row).as_deref(), Some(reason.as_str()));
+        assert_eq!(restarted.closed_plan(old).as_deref(), Some(reason.as_str()));
         assert!(!restarted.plan_waiting(row));
         assert!(!restarted.inbox().iter().any(|r| r.0 == row));
     }

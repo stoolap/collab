@@ -629,6 +629,8 @@ pub struct Agent {
     /// Its plan from plan mode waits for its review and the user's
     /// approval: a process starts in plan mode until then.
     pub planning: bool,
+    /// The cancelled turn remains barred from posting plans until the next send.
+    pub(crate) cancelled_plan_turn: Option<Instant>,
     /// Its plan_mode call that waits for its result: only a call that
     /// succeeds puts it in plan mode.
     pub plan_call: Option<String>,
@@ -677,6 +679,7 @@ impl Agent {
             context_asked: false,
             stopped: false,
             planning: false,
+            cancelled_plan_turn: None,
             plan_call: None,
             crashed: false,
             signed_out: false,
@@ -871,7 +874,16 @@ impl Agent {
             Some((r, mark)) => (woken(&fresh, &r), Some(mark)),
             None => (fresh.into_iter().map(|(_, t)| t).collect::<Vec<_>>().join("\n\n") + if due { READ_FIRST } else { "" }, None),
         };
+        if let Some(hub) = hub {
+            self.allow_next_plan_turn(hub);
+        }
         self.send_user_inner(&text, suggest, wake, mark)
+    }
+
+    pub(crate) fn allow_next_plan_turn(&mut self, hub: &super::hub::Hub) {
+        if let Some(turn) = self.cancelled_plan_turn.take() {
+            hub.next_plan_turn(&self.name, turn);
+        }
     }
 
     /// When what it shows it does began: a compaction's start, else its

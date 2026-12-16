@@ -14,6 +14,10 @@
 
 use super::*;
 use crate::store::PLAN_MEMBER;
+use std::{io, path::Path};
+
+pub(crate) const PLAN_CANCELLED: &str = "plan.cancelled";
+pub(crate) const PLAN_TURN_CANCELLED: &str = "The user cancelled the plan. Do not submit a revised plan.";
 
 pub(crate) enum MemberPlanVerdict {
     Approved,
@@ -31,6 +35,56 @@ pub(crate) fn named_plan_task(plan: &str) -> Option<i64> {
 }
 
 impl Hub {
+    pub(crate) fn cancel_plan(&self, post: i64, data: &Path, active_turn: impl FnOnce(&str) -> Option<Instant>) -> Result<(String, Option<Instant>), String> {
+        let mut st = self.lock();
+        let Some(plan) = st.session.parsed_plan(post).map_err(|e| e.to_string())? else { return Err(format!("No plan #{post}.")) };
+        if !plan.step.can_cancel() {
+            return Err(plan.step.closed_message().unwrap_or_else(|| format!("Plan #{post} cannot be cancelled now.")));
+        }
+        let author = plan.author;
+        let turn = active_turn(&author);
+        let marker = crate::platform::paths::planning_file(data, &author);
+        // If a stop comes before the commit, the saved plan still waits.
+        if let Err(e) = std::fs::remove_file(marker)
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            return Err(format!("Could not remove its plan mode marker: {e}"));
+        }
+        let text = format!("The user cancelled plan #{post}. Do not start this work. Do not submit a revised plan.");
+        let about = About { step: Some(PLAN_CANCELLED.into()), whom: Some(author.clone()), ..About::default() };
+        if !st.session.post_plan_verdict(st.next_msg, post, &plan.raw, &text, &about).map_err(|e| e.to_string())? {
+            return Err(format!("Plan #{post} changed. Read it again."));
+        }
+        if let Some(turn) = turn {
+            st.cancelled_plan_turns.push((author.clone(), turn));
+        }
+        self.publish_locked(st, SYSTEM, "review", &text, None, Some(&author), &about, false);
+        Ok((author, turn))
+    }
+
+    pub(crate) fn plan_turn_cancelled(&self, name: &str) -> bool {
+        self.lock().cancelled_plan_turns.iter().any(|(member, _)| member == name)
+    }
+
+    pub(crate) fn next_plan_turn(&self, name: &str, previous: Instant) {
+        self.lock().cancelled_plan_turns.retain(|(member, turn)| member != name || *turn != previous);
+    }
+
+    pub(crate) fn keep_plan_mode(&self, name: &str, file: &Path) -> Result<bool, String> {
+        let st = self.lock();
+        if st.cancelled_plan_turns.iter().any(|(member, _)| member == name) {
+            return Err(PLAN_TURN_CANCELLED.into());
+        }
+        if file.exists() {
+            return Ok(false);
+        }
+        file.parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(file, ""))
+            .map_err(|e| format!("plan_mode refused: collab cannot keep the plan mode: {e}"))?;
+        Ok(true)
+    }
+
     /// The two user controls share this path. No member tool can grant access.
     pub(crate) fn change_plan_delegation(&self, root: i64, revoke: bool) -> stoolap::Result<bool> {
         let Some(st) = self.lock_until(&self.state, || self.is_stopping()) else { return Ok(false) };
@@ -75,7 +129,9 @@ impl Hub {
         if self.is_stopping() || stop() {
             return Ok(Stopped);
         }
-        s.post_member_plan_verdict(st.next_msg, id, &verdict, &about)?;
+        if !s.post_plan_verdict(st.next_msg, id, "plan.review", &verdict, &about)? {
+            return Ok(UserDecides);
+        }
         self.publish_locked(st, SYSTEM, "review", &verdict, None, Some(&author), &about, false);
         Ok(Approved)
     }

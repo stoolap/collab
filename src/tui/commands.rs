@@ -355,7 +355,7 @@ impl App {
         if owner != author {
             return None;
         }
-        if let Some(reason) = step.replacement() {
+        if let Some(reason) = step.closed_message() {
             return Some(Err(reason));
         }
         (step == crate::store::PlanStep::User).then(|| {

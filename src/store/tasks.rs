@@ -26,6 +26,7 @@ pub(crate) enum PlanStep {
     Back,
     Approved,
     Replaced(i64),
+    Cancelled,
     Unknown,
 }
 
@@ -37,13 +38,14 @@ pub(crate) struct PlanState {
 }
 
 impl PlanStep {
-    fn parse(s: &str) -> Self {
+    pub(crate) fn parse(s: &str) -> Self {
         match s {
             "plan.review" => Self::Review,
             "plan.user" => Self::User,
             PLAN_MEMBER => Self::Member,
             "plan.back" => Self::Back,
             "plan.approved" => Self::Approved,
+            "plan.cancelled" => Self::Cancelled,
             _ => s.strip_prefix("plan.replaced:").and_then(|id| id.parse().ok()).map_or(Self::Unknown, Self::Replaced),
         }
     }
@@ -52,9 +54,14 @@ impl PlanStep {
         matches!(self, Self::Review | Self::User | Self::Member | Self::Back)
     }
 
-    pub(crate) fn replacement(self) -> Option<String> {
+    pub(crate) fn can_cancel(self) -> bool {
+        matches!(self, Self::Review | Self::User | Self::Back)
+    }
+
+    pub(crate) fn closed_message(self) -> Option<String> {
         match self {
             Self::Replaced(id) => Some(format!("Replaced by plan #{id}.")),
+            Self::Cancelled => Some("Plan cancelled. No work will start.".into()),
             _ => None,
         }
     }

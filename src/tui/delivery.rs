@@ -21,6 +21,7 @@ fn waiting_plan_post(body: &str) -> Option<i64> {
 }
 
 const PLAN_LEFT: &str = "Collab took you out of plan mode.";
+const PLAN_CANCEL_HINT: &str = "To cancel, open the plan in the stream.";
 
 /// What delivery keeps between posts: each task's claims and spend, and
 /// what each member works on.
@@ -95,12 +96,13 @@ impl App {
         self.review.formal_plans.entry(n).or_insert(true).then_some(ix)
     }
 
-    pub(super) fn plan_replacement(&self, index: usize) -> Option<String> {
-        self.review.replaced_plans.get(&self.entries[index].post).map(|&id| crate::store::PlanStep::Replaced(id)).and_then(crate::store::PlanStep::replacement)
+    pub(super) fn closed_plan(&self, post: i64) -> Option<String> {
+        self.review.closed_plans.get(&post).and_then(|step| step.closed_message())
     }
 
-    pub(super) fn replaced_plan(&mut self, post: i64, by: i64) {
-        self.review.replaced_plans.insert(post, by);
+    pub(super) fn show_closed_plan(&mut self, post: i64, step: crate::store::PlanStep) {
+        self.review.closed_plans.insert(post, step);
+        self.review.cancellable_plans.remove(&post);
         if let Some(e) = self.entries.iter_mut().rev().find(|e| e.post == post) {
             e.kind = Kind::Post { to_me: false };
         }
@@ -182,10 +184,13 @@ impl App {
         let ix = self.entry(&p.author, None, kind, text, p.body.clone());
         self.entries[ix].post = p.id;
         if p.kind == "plan" && p.about.step.is_some() {
+            if p.about.step.as_deref().is_some_and(|s| crate::store::PlanStep::parse(s).can_cancel()) && !self.review.closed_plans.contains_key(&p.id) {
+                self.review.cancellable_plans.insert(p.id);
+            }
             match self.hub.read(|s| s.replaced_plans(p.id)) {
                 Ok(old) => {
                     for id in old {
-                        self.replaced_plan(id, p.id);
+                        self.show_closed_plan(id, crate::store::PlanStep::Replaced(p.id));
                     }
                 }
                 Err(e) => self.error(format!("Could not read plans replaced by #{}: {e}", p.id)),
@@ -197,6 +202,17 @@ impl App {
         if p.author == SYSTEM {
             self.entries[ix].topic.clone_from(&p.kind);
             self.entries[ix].about = p.about.clone();
+            if p.about.step.as_deref() == Some(crate::runtime::hub::PLAN_CANCELLED)
+                && let Some(plan) = waiting_plan_post(&p.body)
+            {
+                self.show_closed_plan(plan, crate::store::PlanStep::Cancelled);
+            } else if p.kind == "review"
+                && p.body.contains(" sent back plan #")
+                && waiting_plan_post(&p.body).is_some_and(|id| self.review.cancellable_plans.contains(&id))
+            {
+                self.entries[ix].text.push('\n');
+                self.entries[ix].text.push_str(PLAN_CANCEL_HINT);
+            }
             self.receipt(ix, &p);
             self.answered(ix);
             if p.kind == "merge" {
@@ -289,6 +305,15 @@ impl App {
         }
         // collab's notices wake only the member they are for (a reviewer, an owner)
         if p.author == SYSTEM && p.mentions.is_empty() {
+            return;
+        }
+        // A review posted before cancellation can reach the screen after it.
+        // Do not wake the author with instructions for the closed plan.
+        if p.author == SYSTEM
+            && p.kind == "review"
+            && (p.about.step.as_deref() == Some(crate::runtime::server::PLAN_WAITS) || p.body.contains(" sent back plan #"))
+            && waiting_plan_post(&p.body).is_some_and(|post| self.review.closed_plans.contains_key(&post))
+        {
             return;
         }
         let member_plan = p.author == SYSTEM && p.about.step.as_deref() == Some(crate::store::PLAN_MEMBER);
@@ -1197,7 +1222,7 @@ impl App {
     pub(super) fn plan_settled(&mut self, post: i64, ok: bool) -> Option<bool> {
         let settled = self.hub.write(|s| -> Result<_, String> {
             let Some(crate::store::PlanState { author, step, raw, .. }) = s.parsed_plan(post).map_err(|e| e.to_string())? else { return Ok(None) };
-            if let Some(message) = step.replacement() {
+            if let Some(message) = step.closed_message() {
                 return Err(message);
             }
             if !step.active() {
@@ -1222,6 +1247,11 @@ impl App {
             }
         };
         self.read_plan_verdict(post);
+        if ok {
+            self.review.cancellable_plans.remove(&post);
+        } else {
+            self.info(PLAN_CANCEL_HINT.into());
+        }
         if ok
             && let Some(a) = self.agents.iter_mut().find(|a| a.name == author)
             && let Err(e) = a.leave_plan(&self.opts)
@@ -1229,6 +1259,31 @@ impl App {
             self.error(format!("could not take @{author} out of plan mode: {e}"));
         }
         Some(ok)
+    }
+
+    pub(super) fn cancel_plan(&mut self, post: i64) {
+        let active_turn = |name: &str| {
+            self.agents.iter().find(|a| a.name == name && matches!(a.status, Status::Working | Status::Asking)).and_then(|a| {
+                let planning =
+                    a.planning || (a.harness.features().plan_marker.is_some() && crate::platform::paths::planning_file(&self.paths.data, name).is_file());
+                if planning { a.since } else { None }
+            })
+        };
+        let (author, turn) = match self.hub.cancel_plan(post, &self.paths.data, active_turn) {
+            Ok(cancelled) => cancelled,
+            Err(e) => return self.info(e),
+        };
+        self.show_closed_plan(post, crate::store::PlanStep::Cancelled);
+        if let Some(i) = agents::find(&self.agents, &author) {
+            if let Some(turn) = turn {
+                self.agents[i].cancelled_plan_turn = Some(turn);
+                self.interrupt(std::slice::from_ref(&author));
+            }
+            self.agents[i].plan_call = None;
+            if let Err(e) = self.agents[i].leave_plan(&self.opts) {
+                self.error(format!("Could not take @{author} out of plan mode: {e}"));
+            }
+        }
     }
 
     pub(super) fn plan_followup(&mut self, post: i64, ok: bool, text: &mut String) -> bool {
@@ -1348,6 +1403,9 @@ impl App {
         }
         let waited = a.joining;
         let starting = matches!(a.status, Status::NotStarted | Status::Exited);
+        if now || starting {
+            a.allow_next_plan_turn(&self.hub);
+        }
         if let Err(e) = a.tell_wake(about, text, &self.paths, &self.opts, i, &self.delivery.agent_tx, wake, mark) {
             if let Some(&blocked) = e.get_ref().and_then(|e| e.downcast_ref::<crate::trust::Blocked>()) {
                 self.project_settings(i, Some(blocked));

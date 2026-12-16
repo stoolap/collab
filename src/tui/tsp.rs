@@ -421,6 +421,7 @@ pub(super) enum Msg {
     /// plan's author as one post.
     PlanVerdict(i64, bool),
     PlanSendBack(i64, String),
+    PlanCancel(i64, Option<bool>),
     /// Send a plan's notes to its author without a verdict.
     PlanNotes,
 }

@@ -640,13 +640,9 @@ impl Conn {
                 let file = crate::platform::paths::planning_file(&self.data, &self.name);
                 // in plan mode already (a plan sent back): no next turn
                 // comes, so this one writes the plan
-                if file.exists() {
+                if !self.hub.keep_plan_mode(&self.name, &file)? {
                     b.text.push_str("You are in plan mode already. Write the plan now.");
                     return Ok(Some(true));
-                }
-                if let Err(e) = file.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&file, "")) {
-                    let _ = write!(b.text, "plan_mode refused: collab cannot keep the plan mode: {e}");
-                    return Ok(Some(false));
                 }
                 b.text.push_str("collab starts your next turn in plan mode: end this turn now");
                 Ok(Some(true))

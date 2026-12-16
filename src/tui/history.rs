@@ -333,9 +333,12 @@ impl App {
             for entry in self.entries.iter_mut().filter(|e| is_plan(e)) {
                 use crate::store::PlanStep;
                 if let Some(step) = s.plan_step(entry.post)? {
-                    if let PlanStep::Replaced(by) = step {
-                        replaced.push((entry.post, by));
+                    if matches!(step, PlanStep::Replaced(_) | PlanStep::Cancelled) {
+                        replaced.push((entry.post, step));
                         continue;
+                    }
+                    if step.can_cancel() {
+                        self.review.cancellable_plans.insert(entry.post);
                     }
                     if step == PlanStep::Review {
                         continue;
@@ -356,8 +359,8 @@ impl App {
         for post in approved {
             self.read_plan_verdict(post);
         }
-        for (post, by) in replaced {
-            self.replaced_plan(post, by);
+        for (post, step) in replaced {
+            self.show_closed_plan(post, step);
         }
         self.recap_replayed();
         let ix = self.entry(SYSTEM, None, Kind::Info, "collab started again".into(), String::new());

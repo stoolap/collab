@@ -374,6 +374,19 @@ impl App {
         let Some((i, notes)) = &self.plan else { return };
         let e = &self.entries[*i];
         let dim = Style::default().fg(Color::DarkGray);
+        if self.review.cancel_plan == Some(e.post) {
+            f.render_widget(Clear, area);
+            f.render_widget(
+                Paragraph::new(format!("@{} will not start this work or submit a revised plan.", e.who)).wrap(Wrap { trim: false }).block(
+                    Block::default()
+                        .borders(Borders::ALL)
+                        .title(format!(" Cancel plan #{}? ", e.post))
+                        .title_bottom(Line::styled(" Enter Cancel plan · Esc Keep plan ", dim)),
+                ),
+                area,
+            );
+            return;
+        }
         // while a note is written its field says its keys; the panel's
         // would say Esc closes it, and Esc drops the note
         let waiting = self.plan_waiting(*i);
@@ -389,7 +402,8 @@ impl App {
         f.render_widget(Clear, area);
         let inner = block.inner(area);
         f.render_widget(block, area);
-        let foot = if self.noting.is_some() { 2 } else { 1 };
+        let closed = self.closed_plan(e.post);
+        let foot = if self.noting.is_some() || closed.is_some() { 2 } else { 1 };
         let [body, foot_area] = Layout::vertical([Constraint::Min(1), Constraint::Length(foot)]).areas(inner);
         // wrapped here, not by the Paragraph, so the picked row's place is
         // counted in the rows drawn: prose at its words under its
@@ -483,8 +497,13 @@ impl App {
                 } else {
                     vec![Span::styled("s", key), Span::raw(format!(" Send notes{with}   "))]
                 };
+                if self.review.cancellable_plans.contains(&e.post) {
+                    actions.extend([Span::styled("c", key), Span::raw(" Cancel plan   ")]);
+                }
                 actions.extend([Span::styled("Enter", key), Span::styled(" notes a line (optional)", dim)]);
-                vec![Line::from(actions)]
+                let mut lines = vec![Line::from(actions)];
+                lines.extend(closed.map(|closed| Line::styled(closed, dim)));
+                lines
             }
         };
         f.render_widget(Paragraph::new(foot_lines), foot_area);

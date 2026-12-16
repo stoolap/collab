@@ -56,7 +56,9 @@ pub(in crate::tui) struct State {
     pub(in crate::tui) stale: Option<&'static str>,
     /// Plans from plan mode, and whether each waits for the person.
     pub(in crate::tui) formal_plans: HashMap<i64, bool>,
-    pub(in crate::tui) replaced_plans: HashMap<i64, i64>,
+    pub(in crate::tui) closed_plans: HashMap<i64, crate::store::PlanStep>,
+    pub(in crate::tui) cancellable_plans: HashSet<i64>,
+    pub(in crate::tui) cancel_plan: Option<i64>,
     inbox_return: Option<InboxReturn>,
 }
 
@@ -105,6 +107,7 @@ impl App {
 
     /// Take the return path once, after the verdict or an explicit close.
     pub(in crate::tui) fn close_review_panel(&mut self) {
+        self.review.cancel_plan = None;
         self.drop_note();
         let back = self.take_review_return();
         self.panel = back.map(|scroll| (Panel::Inbox, scroll));
@@ -121,6 +124,9 @@ impl App {
 
     /// Opening a panel other than the active review abandons the return path.
     pub(in crate::tui) fn settle_review_navigation(&mut self) {
+        if !matches!(self.panel, Some((Panel::Plan, _))) {
+            self.review.cancel_plan = None;
+        }
         if self.review.inbox_return.as_ref().is_some_and(|back| back.panel != self.panel.map(|(p, _)| p)) {
             self.abandon_review_return();
         }
@@ -294,6 +300,9 @@ impl App {
     /// Review on plan post `i`: the Plan panel, with the notes written on
     /// it before; another plan's go.
     pub(in crate::tui) fn open_plan(&mut self, i: usize) {
+        if self.review.cancel_plan != Some(self.entries[i].post) {
+            self.review.cancel_plan = None;
+        }
         if !matches!(self.panel, Some((Panel::Plan, _))) || self.plan.as_ref().is_none_or(|p| p.0 != i) {
             self.abandon_review_return();
         }
@@ -309,7 +318,7 @@ impl App {
     pub(super) fn plan_buttons(&self, p: usize) -> Node<Msg> {
         let review = ui::button("Review").key("review").size(ui::ButtonSize::Sm).on_click(Msg::Plan(p));
         let row = buttons_row("plan");
-        if let Some(message) = self.plan_replacement(p) {
+        if let Some(message) = self.closed_plan(self.entries[p].post) {
             return row.child(ui::text(message)).into();
         }
         if self.plan_waiting(p) {
@@ -337,7 +346,7 @@ impl App {
         if !super::super::is_plan(e) {
             return self.approval_plan(e);
         }
-        if self.review.replaced_plans.contains_key(&e.post) {
+        if self.review.closed_plans.contains_key(&e.post) || self.review.cancellable_plans.contains(&e.post) {
             return Some(p);
         }
         if self.plan_waiting(p) || (e.kind == Kind::Post { to_me: true } && self.review.formal_plans.contains_key(&e.post)) {
@@ -391,7 +400,7 @@ impl App {
     /// The Plan panel's verdict: one post to the plan's author answering
     /// it, each noted row quoted with its note; Send back needs a note.
     pub(in crate::tui) fn plan_verdict(&mut self, ok: bool) {
-        if !self.plan.as_ref().is_some_and(|(p, _)| self.plan_waiting(*p)) {
+        if self.review.cancel_plan.is_some() || !self.plan.as_ref().is_some_and(|(p, _)| self.plan_waiting(*p)) {
             return;
         }
         // Send back first opens its field under the plan, with the note on
@@ -420,6 +429,22 @@ impl App {
         }
     }
 
+    pub(in crate::tui) fn plan_cancel_action(&mut self, post: i64, confirm: Option<bool>) {
+        if !matches!(self.panel, Some((Panel::Plan, _))) || !self.plan.as_ref().is_some_and(|(i, _)| self.entries[*i].post == post) {
+            return;
+        }
+        match confirm {
+            None if self.noting.is_none() && self.review.cancellable_plans.contains(&post) => self.review.cancel_plan = Some(post),
+            Some(ok) if self.review.cancel_plan == Some(post) => {
+                self.review.cancel_plan = None;
+                if ok {
+                    self.cancel_plan(post);
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn reply_to_plan(&mut self, verdict: Option<bool>) {
         // a note written but not yet added goes with them
         if self.noting.is_some() {
@@ -434,7 +459,7 @@ impl App {
         let formal = if verdict.is_some() {
             match self.hub.read(|s| s.parsed_plan(post)) {
                 Ok(Some(crate::store::PlanState { author, step, .. })) => {
-                    let closed = step.replacement().or_else(|| {
+                    let closed = step.closed_message().or_else(|| {
                         (step == crate::store::PlanStep::Approved).then(|| format!("plan #{post} is approved already: @{author} left plan mode with it"))
                     });
                     if let Some(closed) = closed {
@@ -476,6 +501,24 @@ impl App {
     pub(super) fn plan_panel(&self) -> Option<Node<Msg>> {
         let (i, notes) = self.plan.as_ref()?;
         let e = &self.entries[*i];
+        if self.review.cancel_plan == Some(e.post) {
+            return Some(
+                ui::overlay()
+                    .key("plan")
+                    .head(format!("Cancel plan #{}?", e.post))
+                    .size(ui::OverlaySize::Sm)
+                    .modal(true)
+                    .on_action("close", Msg::ClosePanel)
+                    .child(ui::text(format!("@{} will not start this work or submit a revised plan.", e.who)))
+                    .child(
+                        buttons_row("acts")
+                            .child(ui::button("Keep plan").on_click(Msg::PlanCancel(e.post, Some(false))))
+                            .child(ui::button("Cancel plan").on_click(Msg::PlanCancel(e.post, Some(true)))),
+                    )
+                    .end(close_x(true))
+                    .into(),
+            );
+        }
         let waiting = self.plan_waiting(*i);
         let back = self.noting.as_ref().is_some_and(|n| n.0 == Self::PLAN_BACK);
         let mut items: Vec<Node<Msg>> = Vec::new();
@@ -533,7 +576,7 @@ impl App {
         };
         // in the Send back field, sending needs its text or a line's note
         let empty = back && self.input.text().trim().is_empty() && notes.is_empty();
-        let acts = if waiting {
+        let mut acts = if waiting {
             buttons_row("acts")
                 .child(ui::button(format!("Approve{with}")).key(format!("ok{}", e.post)).on_click(Msg::PlanVerdict(e.post, true)))
                 // Enter in its field sends it back
@@ -547,6 +590,13 @@ impl App {
         } else {
             buttons_row("acts").child(ui::button(format!("Send notes{with}")).key("notes").disabled(notes.is_empty()).on_click(Msg::PlanNotes))
         };
+        if self.review.cancellable_plans.contains(&e.post) {
+            acts =
+                acts.child(ui::button("Cancel plan…").key(format!("cancel{}", e.post)).disabled(self.noting.is_some()).on_click(Msg::PlanCancel(e.post, None)));
+        }
+        if let Some(closed) = self.closed_plan(e.post) {
+            body = body.child(ui::text(closed));
+        }
         let body = body.child(ui::text(ui::span(step).style(ui::Token::Dim)).key("step"));
         Some(
             ui::overlay()

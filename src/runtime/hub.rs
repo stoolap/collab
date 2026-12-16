@@ -42,7 +42,7 @@ mod review;
 mod task_waits;
 pub(crate) use task_waits::reply_target;
 
-pub(crate) use plan_delegation::{MemberPlanVerdict, named_plan_task};
+pub(crate) use plan_delegation::{MemberPlanVerdict, PLAN_CANCELLED, PLAN_TURN_CANCELLED, named_plan_task};
 use polls::poll_voters;
 pub(crate) use questions::Ask;
 #[cfg(all(test, unix))]
@@ -170,6 +170,7 @@ struct State {
     paused: bool,
     /// A restart waits for every member's turn to end: a wait ends at once.
     restarting: bool,
+    cancelled_plan_turns: Vec<(String, Instant)>,
     report: report::Reports,
     /// Each task's measurements by name, in task and name order: read
     /// whole once, then kept by `add_metric`, the one way a metric is
@@ -452,6 +453,7 @@ impl Hub {
                 unread: Vec::new(),
                 paused: false,
                 restarting: false,
+                cancelled_plan_turns: Vec::new(),
                 report,
                 measured: None,
             }),
@@ -986,6 +988,9 @@ impl Hub {
     #[allow(clippy::too_many_arguments)]
     fn insert(&self, author: &str, kind: &str, body: &str, seen: i64, actor: Option<&str>, wake: Option<&str>, about: &About) -> stoolap::Result<Option<i64>> {
         let st = self.lock();
+        if kind == "plan" && st.cancelled_plan_turns.iter().any(|(name, _)| name == author) {
+            return Err(stoolap::Error::internal(PLAN_TURN_CANCELLED));
+        }
         let (re, tasks) = refs(body);
         if let Some(id) = st.report.posted_by(author, kind) {
             return Ok(Some(id));

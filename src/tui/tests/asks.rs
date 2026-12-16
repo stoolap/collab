@@ -116,7 +116,7 @@ fn a_claude_member_s_move_lines_call_is_allowed_once_as_its_mode_says() {
 }
 
 /// A member's program that keeps each answer it is given.
-struct Answers(Arc<std::sync::Mutex<Vec<String>>>);
+pub(super) struct Answers(pub(super) Arc<std::sync::Mutex<Vec<String>>>);
 
 impl harness::Harness for Answers {
     fn send(&mut self, _: &str, _: &harness::Turn) -> io::Result<()> {

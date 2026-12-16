@@ -103,14 +103,15 @@ impl Session {
 
     /// Save the decision and its notice together. The screen handles the
     /// exit only after commit, or finds the pending decision on restart.
-    pub(crate) fn post_member_plan_verdict(&self, id: i64, plan: i64, body: &str, about: &About) -> Result<()> {
+    pub(crate) fn post_plan_verdict(&self, id: i64, plan: i64, from: &str, body: &str, about: &About) -> Result<bool> {
         let mut tx = self.db.begin()?;
-        if tx.execute("UPDATE messages SET step = $2 WHERE id = $1 AND step = 'plan.review'", (plan, PLAN_MEMBER))? != 1 {
-            return Err(stoolap::Error::internal("the plan is no longer in review"));
+        if self.plan_set.execute_in(&mut tx, (plan, about.step.as_deref(), from))? != 1 {
+            return Ok(false);
         }
         let About { actor, task, sha, step, whom } = about;
         tx.execute(INSERT_MESSAGE, (id, "collab", "review", body, actor.as_deref(), *task, sha.as_deref(), step.as_deref(), whom.as_deref()))?;
-        tx.commit()
+        tx.commit()?;
+        Ok(true)
     }
 }
 

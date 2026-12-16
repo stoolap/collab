@@ -457,6 +457,9 @@ impl App {
                 }
             }
             Msg::ClosePanel => {
+                if self.review.cancel_plan.take().is_some() {
+                    return fx;
+                }
                 self.cancel_model_choice(None);
                 self.stop_branch_read();
                 if matches!(self.panel, Some((Panel::Plan | Panel::Diff, _))) {
@@ -584,7 +587,7 @@ impl App {
             // with any notes already written on it
             Msg::PlanApprove(serial) | Msg::PlanBack(serial) => {
                 if let Ok(i) = self.entries.binary_search_by_key(&serial, |e| e.serial) {
-                    if let Some(reason) = self.plan_replacement(i) {
+                    if let Some(reason) = self.closed_plan(self.entries[i].post) {
                         self.info(reason);
                     } else if self.plan_waiting(i) {
                         let ok = matches!(m, Msg::PlanApprove(_));
@@ -608,8 +611,8 @@ impl App {
                 }
             }
             Msg::PlanVerdict(id, _) => {
-                if let Some(&by) = self.review.replaced_plans.get(&id) {
-                    self.info(format!("Replaced by plan #{by}."));
+                if let Some(reason) = self.closed_plan(id) {
+                    self.info(reason);
                 }
             }
             Msg::PlanSendBack(id, why) => {
@@ -619,11 +622,12 @@ impl App {
                 {
                     self.input.set(why);
                     self.plan_verdict(false);
-                } else if let Some(&by) = self.review.replaced_plans.get(&id) {
-                    self.info(format!("Replaced by plan #{by}."));
+                } else if let Some(reason) = self.closed_plan(id) {
+                    self.info(reason);
                 }
             }
             Msg::PlanNotes => self.send_plan_notes(),
+            Msg::PlanCancel(id, confirm) => self.plan_cancel_action(id, confirm),
             Msg::Branch => self.open_branch(),
             // the terminal's change from its top, as ↑↓ leave it
             Msg::BranchPick(id) => {

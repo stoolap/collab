@@ -81,6 +81,16 @@ impl App {
     }
 
     pub(super) fn review_panel_key(&mut self, k: KeyEvent, ctrl: bool, now: Instant) -> bool {
+        if matches!(self.panel, Some((Panel::Plan, _)))
+            && let Some(post) = self.review.cancel_plan
+        {
+            match k.code {
+                KeyCode::Esc => self.plan_cancel_action(post, Some(false)),
+                KeyCode::Enter if !self.tern && k.modifiers.is_empty() => self.plan_cancel_action(post, Some(true)),
+                _ => return !self.tern,
+            }
+            return true;
+        }
         if self.review_note_key(k, now) {
             return true;
         }
@@ -169,6 +179,7 @@ impl App {
                 KeyCode::PageDown => self.panel = Some((Panel::Plan, row.saturating_add(20).min(last))),
                 KeyCode::Enter => self.note_at(row as usize),
                 KeyCode::Char(c @ ('a' | 'b')) if !ctrl => self.plan_key(c == 'a', now),
+                KeyCode::Char('c') if !ctrl => self.plan_cancel_action(self.entries[*i].post, None),
                 KeyCode::Char('s') if !ctrl => self.send_plan_notes(),
                 KeyCode::Char('q') => self.close_review_panel(),
                 _ => {}
