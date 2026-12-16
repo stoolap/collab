@@ -38,6 +38,10 @@ Use each JSONL line's `t` in milliseconds from playback start. The old plan,
 question, poll, and permission each stay open for at least ten seconds. The
 replacement plan is still open in the last view; the final `x` closes the SDK
 surface, not the plan. Only clock values are normalized after recording.
+Thought, Write output, and the reply grow in small chunks every 90 ms. Write
+grows to 30 lines in just over five seconds, overlapping the reply. The reply runs
+for more than six seconds and splits a table row, a code fence, and bold text
+across updates.
 
 `../registry.json` lists the node kinds, properties, and roles from the Rust
 view tests. A `pending` entry records an emitted feature without claiming the

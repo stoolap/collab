@@ -15,6 +15,7 @@ const PLAN: &str = "Verify the offline queue without changing it";
 const CHECK: &str = "fixture-check demo/fixtures/queue.json";
 const QUESTION: &str = "Should the empty preview keep its header?";
 const POLL: &str = "Which report should open first?";
+const CHUNK_MS: u64 = 90;
 
 fn notice(app: &App, kind: &str, body: &str, actor: &str, task: i64, step: Option<&str>) {
     app.hub.post_about(SYSTEM, kind, body, &About::of(actor, Some(task), step)).unwrap();
@@ -80,10 +81,13 @@ fn record_day(path: &std::path::Path) -> String {
     app.hub.post("cedar", "say", "I’ll compare the saved report against the export headers before I change the preview.").unwrap();
     draw(&mut app, 2_400, "09:05");
 
-    let thought = ["**Checking the export**\n", "The empty fixture has a header. ", "The preview must keep it."];
-    for (i, text) in thought.into_iter().enumerate() {
+    let thought = [
+        "**Checking the export**\n",
+        "The empty fixture still has a header. The saved report uses the same columns. I will check the preview path before touching the export generator.",
+    ];
+    for (i, text) in std::iter::once(thought[0]).chain(thought[1].split_inclusive(' ')).enumerate() {
         app.agent_event(0, AgentEvent::Preview(Preview::ThoughtDelta(text.into())));
-        draw(&mut app, 3_200 + i as u64 * 720, "09:05");
+        draw(&mut app, 2_800 + i as u64 * CHUNK_MS, "09:05");
     }
     app.agent_event(0, AgentEvent::Thinking(thought.concat()));
     call(&mut app, 0, "read", "Read", json!({"file_path":"demo/report.ts"}));
@@ -139,31 +143,35 @@ fn record_day(path: &std::path::Path) -> String {
     draw(&mut app, 58_000, "09:11");
 
     let mut write = PartialCall::new("Write");
-    for (i, text) in [
-        r#"{"file_path":"demo/fixtures/preview.txt","content":"Date · Amount"#,
-        r#"\n2029-03-09 · 12.00"#,
-        r#"\n2029-04-10 · 18.00"#,
-        r#"\n2029-05-11 · 20.00"#,
-        r#"\nTotal · 50.00"#,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        assert!(write.feed(text));
-        app.agent_event(0, write.preview("write", "Write".into(), i == 0));
-        draw(&mut app, 60_000 + i as u64 * 700, "09:12");
-    }
-
+    let mut write_chunks = [r#"{"file_path":"demo/fixtures/preview.txt","content":"Date"#, " · Amount"]
+        .into_iter()
+        .map(str::to_owned)
+        .chain((1..=28).flat_map(|day| [format!(r"\n2029-03-{day:02}"), " · 2.00".into()]))
+        .chain([r"\nTotal".into(), " · 56.00".into()]);
     let reply = [
-        "The preview now keeps the header even when there are no rows. ",
-        "I left the saved report and the export generator alone.\n\n",
+        "The preview now keeps the **hea",
+        "der** even when there are no rows. ",
+        "I left the saved report and the export generator alone. The two cases now open with the same columns, in the same order.\n\n",
         "| Fixture | Preview |\n| --- | --- |\n| Empty | Header only |\n| Saved | Header and rows |\n\n",
-        "```text\nDate · Amount\n(no rows)\n```\n\n",
-        "The remaining queue comparison can run without network access.",
+        "`",
+        "``text\nDate · Amount\n(no rows)\n```\n\n",
+        "The remaining queue comparison can run without network access. I will compare the two saved batches before trying the reconnect case.",
     ];
-    for (i, text) in reply.into_iter().enumerate() {
-        app.agent_event(1, AgentEvent::Delta(text.into()));
-        draw(&mut app, 64_000 + i as u64 * 850, "09:13");
+    let mut reply_chunks = reply.into_iter().flat_map(|part| part.split_inclusive(' '));
+    for i in 0.. {
+        let write_chunk = write_chunks.next();
+        let reply_chunk = if i >= 17 { reply_chunks.next() } else { None };
+        if write_chunk.is_none() && reply_chunk.is_none() {
+            break;
+        }
+        if let Some(text) = write_chunk {
+            assert!(write.feed(&text));
+            app.agent_event(0, write.preview("write", "Write".into(), i == 0));
+        }
+        if let Some(text) = reply_chunk {
+            app.agent_event(1, AgentEvent::Delta(text.into()));
+        }
+        draw(&mut app, 60_000 + i * CHUNK_MS, if i < 17 { "09:12" } else { "09:13" });
     }
     app.agent_event(1, AgentEvent::Text(reply.concat()));
     app.hub.write(|s| {
@@ -174,7 +182,7 @@ fn record_day(path: &std::path::Path) -> String {
         );
     });
     notice(&app, "done", "@cedar finished task 43: Added a preview for both sample reports. The generator is unchanged.", "cedar", 43, Some("done.review"));
-    draw(&mut app, 68_200, "09:13");
+    draw(&mut app, 70_500, "09:13");
     app.hub
         .post("finch", "review", "The saved report is byte-for-byte unchanged. The new title is unrelated to the preview; the operator can judge it.")
         .unwrap();
@@ -322,12 +330,44 @@ fn validate_day(log: &str) {
         assert!(log.contains(phrase), "missing {phrase}");
     }
     assert!(ops.iter().any(|(_, op)| op[0] == "set" && op[1] == "dock.tray.pebble" && op[2]["status"] == "stopped"));
-    for (key, expected) in [(".thought.body", 2), (".live-code", 4), (".t", 4)] {
-        let chunks: Vec<_> = ops.iter().filter(|(_, op)| op[0] == "text" && op[1].as_str().unwrap().ends_with(key) && op[2] == "append").collect();
-        assert_eq!(chunks.len(), expected, "{key}");
-        assert!(chunks.windows(2).all(|p| (500..=1_500).contains(&(p[1].0 - p[0].0))), "{key}");
+    for (id, min_appends) in [("main.8.thought.body", 20), ("main.24.live-code", 50), ("main.25.t", 67)] {
+        let (opened, node) = find(&|n| n["id"] == id);
+        let mut text = node["p"]["text"].as_str().unwrap().to_owned();
+        let mut previous = opened;
+        let mut count = 0;
+        let mut split_fence = false;
+        let mut split_table = false;
+        let mut split_bold = false;
+        for (at, op) in ops.iter().filter(|(_, op)| op[0] == "text" && op[1] == id && op[2] == "append") {
+            let chunk = op[3].as_str().unwrap();
+            assert!((50..=100).contains(&(at - previous)), "{id}: slow or missing chunk after {previous} ms");
+            assert!(chunk.split_whitespace().count() <= 5, "{id}: large chunk {chunk:?}");
+            split_fence |= text.ends_with("\n\n`") && chunk.starts_with("``text\n");
+            split_table |= text.ends_with("| Fixture ") && chunk == "| ";
+            split_bold |= text.ends_with("**hea") && chunk == "der** ";
+            text.push_str(chunk);
+            previous = *at;
+            count += 1;
+        }
+        assert!(count >= min_appends, "{id}: only {count} appends");
+        let duration = previous - opened;
+        match id {
+            "main.8.thought.body" => {
+                assert!((2_000..=3_000).contains(&duration));
+                assert!(text.ends_with("before touching the export generator."));
+            }
+            "main.24.live-code" => {
+                assert!((5_000..=6_000).contains(&duration));
+                assert!(text.lines().count() >= 25);
+                assert!(text.ends_with("Total · 56.00"));
+            }
+            _ => {
+                assert!(duration >= 6_000);
+                assert!(split_table && split_fence && split_bold);
+                assert!(text.contains("**header**"));
+            }
+        }
     }
-    assert!(log.contains("| Fixture | Preview |") && log.contains("```text"));
 
     let removed = |id: &str| ops.iter().find(|(_, op)| op[0] == "del" && op[1] == id).map(|(at, _)| *at);
     for id in ["dock.question", "dock.ballot"] {
