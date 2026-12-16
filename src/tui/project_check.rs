@@ -436,19 +436,19 @@ impl App {
                     .prop("aria", "Close")
                     .on_click(act(Action::Close)),
             );
-        let mut card = ui::col()
-            .key("project-check")
-            .role("collab.choice")
-            .child(title)
+        let mut body = ui::col()
+            .key("body")
+            .role("collab.choice.body")
+            .gap(ui::Gap::Sm)
             .child(ui::text(self.check_intro()).key("intro"))
             .child(ui::text(TIMING).key("timing"));
         if check.proposed.is_none() {
-            card = card.child(ui::text(EMPTY).key("why"));
+            body = body.child(ui::text(EMPTY).key("why"));
         }
         let command = check.draft.text();
         if check.editing {
             let id = check.editor_id;
-            card = card.child(
+            body = body.child(
                 ui::editor()
                     .key("command")
                     .text(command.to_owned())
@@ -462,13 +462,13 @@ impl App {
                     .on_edit(move |e| tsp::Msg::ProjectCheck(id, Action::Change(e.from, e.to, e.text.clone(), e.cursor))),
             );
         } else {
-            card = card.child(ui::text(command.to_owned()).key("command"));
+            body = body.child(ui::code(command).lang("bash").wrap(true).key("command"));
         }
         if command == "npm ci && npm test" {
-            card = card.child(ui::text(NPM).key("npm"));
+            body = body.child(ui::text(NPM).key("npm"));
         }
         if let Some(error) = &check.error {
-            card = card.child(ui::text(vec![ui::span(error.clone()).style(ui::Token::Error)]).key("error"));
+            body = body.child(ui::text(vec![ui::span(error.clone()).style(ui::Token::Error)]).key("error"));
         }
         let mut foot = tsp::choice_footer()
             .child(ui::button("Don't ask again").key("decline").variant(ui::ButtonVariant::Quiet).disabled(busy).on_click(act(Action::Decline)));
@@ -483,7 +483,7 @@ impl App {
                 .disabled(command.trim().is_empty() || busy)
                 .on_click(act(Action::Save(command.to_owned()))),
         );
-        Some(card.child(foot).into())
+        Some(ui::col().key("project-check").role("collab.choice").child(ui::col().key("header").child(title)).child(body).child(foot).into())
     }
 }
 
@@ -502,6 +502,58 @@ mod tests {
 
     fn answer_event(app: &mut App, rx: &Receiver<Ev>) {
         app.handle(rx.recv_timeout(Duration::from_secs(5)).unwrap());
+    }
+
+    #[test]
+    fn tern_project_check_keeps_header_and_actions_outside_scrollable_body() {
+        let mut app = App::offline(&["ann"]);
+        app.tern = true;
+        app.project_check.visible = true;
+        let card = |app: &App| app.project_check_card().unwrap().to_json();
+        let check = &mut app.project_check;
+        check.editing = true;
+        let empty = card(&app);
+        assert_eq!(empty["c"][0]["k"], "col");
+        assert_eq!(empty["c"][0]["c"][0]["k"], "row");
+        assert_eq!(empty["c"][1]["p"]["role"], "collab.choice.body");
+        assert_eq!(empty["c"][1]["c"][2]["p"]["text"], EMPTY);
+        assert_eq!(empty["c"][1]["c"][3]["k"], "editor");
+        assert_eq!(empty["c"][2]["k"], "row");
+        assert_eq!(empty["c"][2]["c"][1]["p"]["disabled"], true);
+
+        let check = &mut app.project_check;
+        check.editing = false;
+        check.proposed = Some("npm ci && npm test");
+        check.draft.set("npm ci && npm test".into());
+        let npm = card(&app);
+        assert_eq!(npm["c"][1]["c"][2]["k"], "code");
+        assert_eq!(npm["c"][1]["c"][2]["p"]["lang"], "bash");
+        assert_eq!(npm["c"][1]["c"][3]["p"]["text"], NPM);
+
+        let long = format!("echo {}", "word ".repeat(100));
+        app.project_check.draft.set(long.clone());
+        let proposed = card(&app);
+        assert_eq!(proposed["c"][1]["c"][2]["p"]["text"], long);
+        assert_eq!(proposed["c"][1]["c"][2]["p"]["wrap"], true);
+
+        let check = &mut app.project_check;
+        check.editing = true;
+        check.answering = true;
+        check.work = Some(Arc::new(AtomicBool::new(false)));
+        let saving = card(&app);
+        assert_eq!(saving["c"][1]["c"][2]["k"], "editor");
+        assert_eq!(saving["c"][1]["c"][2]["p"]["readonly"], true);
+        for action in saving["c"][2]["c"].as_array().unwrap() {
+            assert_eq!(action["p"]["disabled"], true);
+        }
+
+        let check = &mut app.project_check;
+        check.work = None;
+        check.answering = false;
+        check.error = Some("Check command is too long".into());
+        let error = card(&app);
+        assert_eq!(error["c"][1]["c"][3]["p"]["spans"][0]["t"], "Check command is too long");
+        assert_ne!(error["c"][2]["c"][2]["p"]["disabled"], true);
     }
 
     #[test]
