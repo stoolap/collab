@@ -651,7 +651,7 @@ impl Widget for Brand {
             sections.push((paragraph, Rect { height, ..area }));
         }
         let room = usize::from(wide.height).saturating_sub(rows + 5);
-        let mark = super::logo_mask(self.lit, wide.height < 28 || room < 14);
+        let mark = super::logo_mask(self.lit);
         let brand = super::render::brand_mark(mark, room);
         let gap = usize::from(rows + brand.len() < usize::from(wide.height));
         let padding = usize::from(wide.height).saturating_sub(rows + brand.len() + gap) / 2;

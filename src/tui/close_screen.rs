@@ -457,13 +457,23 @@ mod tests {
             assert!(next - at < gap);
             let lit = Dissolve::frame(next).0;
             assert_eq!((mask ^ lit).count_ones(), 1);
-            assert_ne!(logo_mask(mask, true), logo_mask(lit, true), "a dot must show in the compact mark");
-            assert_ne!(logo_mask(mask, false), logo_mask(lit, false), "a dot must show in the full mark");
+            assert_ne!(logo_mask(mask), logo_mask(lit), "a dot must show in the mark");
             (at, gap, mask) = (next, next - at, lit);
         }
         assert_eq!(at, Dissolve::TOTAL);
         assert_eq!(Dissolve::TOTAL, Duration::from_millis(1250));
         assert_eq!(Dissolve::frame(at), (0, None));
+    }
+
+    #[test]
+    fn welcome_logo_shows_every_circle_as_it_blooms() {
+        let mut prev = super::super::render::logo(0);
+        for shown in 1..=Dissolve::OUT.len() {
+            let mark = super::super::render::logo(shown);
+            assert_ne!(mark, prev, "circle {shown} must add to the mark");
+            prev = mark;
+        }
+        assert_eq!(prev, logo_mask(Dissolve::ALL));
     }
 
     #[test]

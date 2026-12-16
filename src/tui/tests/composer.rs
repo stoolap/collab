@@ -478,13 +478,14 @@ fn the_first_screen_is_a_welcome_in_the_middle_until_something_is_said() {
     // the bloom above it, its dots discs in half blocks, with room for it; none without
     let mark: Vec<String> = logo(usize::MAX).iter().map(|l| l.to_string()).collect();
     // no wider than the name, which it sits centred over
-    assert!(mark.len() == 11 && mark.iter().all(|r| r.chars().count() == 20), "{mark:#?}");
+    assert!(mark.len() == 7 && mark.iter().all(|r| r.chars().count() == 14), "{mark:#?}");
     assert!(mark.concat().chars().all(|c| " █▀▄".contains(c)), "{mark:#?}");
+    assert!(text.lines().any(|line| line.trim() == mark[0].trim()), "no logo at 24 rows:\n{text}");
     let tall = screen("welcome", 100, 36, false).unwrap();
     let at = tall.lines().position(|l| l.trim() == mark[0].trim()).unwrap_or_else(|| panic!("no logo:\n{tall}"));
     assert_eq!(tall.lines().nth(at + mark.len() + 1).map(str::trim), Some(word[0].trim()));
     let short = screen("welcome", 100, 20, false).unwrap();
-    assert!(!short.contains(mark[0].trim()) && short.contains(word[3].trim()), "{short}");
+    assert!(!short.lines().any(|line| line.trim() == mark[0].trim()) && short.contains(word[3].trim()), "{short}");
     // any other line ends it, as /help's answer
     let mut app = App::offline(&["alice"]);
     app.info("collab for /r. Members: @alice.".into());

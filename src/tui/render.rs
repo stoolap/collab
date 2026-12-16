@@ -301,22 +301,22 @@ pub(super) const LOGO_BLUE: Color = Color::Rgb(0x00, 0xb4, 0xff);
 /// collab's mark, the bloom of logo.svg: each of its
 /// dots a filled disc as big as the svg draws it, in half blocks, so the
 /// spiral reads as one shape; in blues paler at the centre, only the first
-/// `shown` from the centre out, so it blooms. 20 columns by 11 rows.
+/// `shown` from the centre out, so it blooms. 14 columns by 7 rows.
 pub(super) fn logo(shown: usize) -> Vec<Line<'static>> {
-    logo_where(false, |dots, x, y| dots.iter().take(shown).position(|&d| in_dot(d, x, y)))
+    logo_where(|dots, x, y| dots.iter().take(shown).position(|&d| in_dot(d, x, y)))
 }
 
-pub(super) fn logo_mask(lit: u32, compact: bool) -> Vec<Line<'static>> {
-    logo_where(compact, |dots, x, y| dots.iter().enumerate().position(|(i, &d)| lit & (1 << i) != 0 && in_dot(d, x, y)))
+pub(super) fn logo_mask(lit: u32) -> Vec<Line<'static>> {
+    logo_where(|dots, x, y| dots.iter().enumerate().position(|(i, &d)| lit & (1 << i) != 0 && in_dot(d, x, y)))
 }
 
 fn in_dot((cx, cy, r): (f64, f64, f64), x: f64, y: f64) -> bool {
     (x - cx).powi(2) + (y - cy).powi(2) <= r * r
 }
 
-fn logo_where(compact: bool, dot_at: impl Fn(&[(f64, f64, f64)], f64, f64) -> Option<usize>) -> Vec<Line<'static>> {
+fn logo_where(dot_at: impl Fn(&[(f64, f64, f64)], f64, f64) -> Option<usize>) -> Vec<Line<'static>> {
     // A cell is two pixels high, so the dot reads as a circle.
-    let px_per_cell = if compact { 3.4 } else { 3.1 };
+    let px_per_cell = 4.6;
     let num = |s: &str, key: &str| -> Option<f64> { s.split(key).nth(1)?.split('"').nth(1)?.parse().ok() };
     let dots: Vec<(f64, f64, f64)> = super::close_screen::LOGO_SVG
         .lines()

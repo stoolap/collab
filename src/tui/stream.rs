@@ -80,7 +80,7 @@ impl App {
                 );
             }
         }
-        let room = height.saturating_sub(10 + wrapped_tip.as_ref().map_or(1, Vec::len) + news.len());
+        let room = height.saturating_sub(9 + wrapped_tip.as_ref().map_or(1, Vec::len) + news.len());
         let mut body = brand_lines(self.blooming().unwrap_or(usize::MAX), room);
         body.extend([Line::default(), Line::styled(names.join("  "), Style::default().fg(Color::Cyan))]);
         if let Some(lines) = wrapped_tip {
