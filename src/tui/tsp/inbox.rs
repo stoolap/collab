@@ -96,11 +96,11 @@ impl App {
         let waits = |i: usize| {
             let e = &self.entries[i];
             if self.plan_waiting(i) {
-                Some("waiting for approval")
+                Some("needs approval")
             } else if self.review_for_me(e) {
-                Some("waiting for review")
+                Some("needs review")
             } else {
-                (e.post > 0 && asked.contains(&e.post)).then_some("waiting for your answer")
+                (e.post > 0 && asked.contains(&e.post)).then_some("needs answer")
             }
         };
         let mut waiting: Vec<(usize, &'static str)> = (0..self.entries.len()).rev().filter_map(|i| Some((i, waits(i)?))).collect();

@@ -57,11 +57,7 @@ fn decisions_that_wait_for_the_person_stay_on_top_of_my_messages() {
     let top = |app: &App| app.inbox().into_iter().take(4).map(|r| (r.0, r.2, r.3, r.4)).collect::<Vec<_>>();
     let before = top(&app);
     let waits: Vec<_> = before.iter().map(|r| (r.0, r.3)).collect();
-    assert_eq!(
-        waits[..3],
-        [(question, Some("waiting for your answer")), (review, Some("waiting for review")), (plan, Some("waiting for approval"))],
-        "{before:?}"
-    );
+    assert_eq!(waits[..3], [(question, Some("needs answer")), (review, Some("needs review")), (plan, Some("needs approval"))], "{before:?}");
     assert_eq!(waits[3].1, None, "{before:?}");
     assert_eq!(before[2].1, "1. Test the lexer.");
     assert_eq!(app.inbox().iter().filter(|r| app.thread(plan).contains(&r.0)).count(), 1);
@@ -84,7 +80,7 @@ fn both_lists_say_what_a_row_waits_for_in_place_of_new() {
     app.read(Some(plan));
     app.read(None);
     let list = app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
-    for wait in ["waiting for your answer", "waiting for review", "waiting for approval"] {
+    for wait in ["needs answer", "needs review", "needs approval"] {
         assert_eq!(list.matches(&format!(r#"{{"t":"{wait}","s":"warning"}}"#)).count(), 1, "{wait}: {list}");
     }
     // the one ordinary row unread, as before
@@ -93,12 +89,12 @@ fn both_lists_say_what_a_row_waits_for_in_place_of_new() {
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
     let text = super::super::super::buffer_text(term.backend().buffer(), false);
-    let heads: Vec<&str> = text.lines().filter(|l| l.contains("waiting for") || l.contains("  new ·")).map(str::trim).collect();
+    let heads: Vec<&str> = text.lines().filter(|l| l.contains("  needs ") || l.contains("  new ·")).map(str::trim).collect();
     assert_eq!(heads.len(), 4, "{text}");
-    assert!(heads[0].contains("@bob · question  waiting for your answer · "), "{heads:?}");
-    assert!(heads[1].contains("waiting for review · "), "{heads:?}");
+    assert!(heads[0].contains("@bob · question  needs answer · "), "{heads:?}");
+    assert!(heads[1].contains("needs review · "), "{heads:?}");
     // read now, its dot gone, and still waiting
-    assert!(heads[2].contains("@alice · plan") && heads[2].contains("waiting for approval · ") && !heads[2].contains('●'), "{heads:?}");
+    assert!(heads[2].contains("@alice · plan") && heads[2].contains("needs approval · ") && !heads[2].contains('●'), "{heads:?}");
     assert!(heads[3].contains("● @bob · say  new · "), "{heads:?}");
 }
 
@@ -340,11 +336,7 @@ fn decisions_stay_on_top_after_a_restart_even_when_the_stream_dropped_them() {
         assert!(resumed.replay());
         resumed.reviews = in_review(&resumed.hub, &resumed.paths.root);
         let top: Vec<(i64, Option<&str>)> = resumed.inbox().into_iter().take(4).map(|r| (resumed.entries[r.0].post, r.4)).collect();
-        assert_eq!(
-            top,
-            [(posts[2], Some("waiting for your answer")), (posts[1], Some("waiting for review")), (posts[0], Some("waiting for approval")), (top[3].0, None)],
-            "{more}"
-        );
+        assert_eq!(top, [(posts[2], Some("needs answer")), (posts[1], Some("needs review")), (posts[0], Some("needs approval")), (top[3].0, None)], "{more}");
     }
 }
 
@@ -369,7 +361,7 @@ fn a_plan_brought_back_after_a_restart_keeps_its_kept_reply_in_one_conversation(
     assert_eq!(resumed.thread(plan), [plan, reply]);
     let rows: Vec<_> = resumed.inbox().into_iter().filter(|r| r.0 == plan || r.0 == reply).collect();
     assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!((rows[0].0, rows[0].4), (plan, Some("waiting for approval")));
+    assert_eq!((rows[0].0, rows[0].4), (plan, Some("needs approval")));
     assert!(rows[0].1.ends_with(" · 2 messages"), "{rows:?}");
 }
 
@@ -425,7 +417,7 @@ fn only_a_member_s_latest_plan_waits_after_a_restart() {
         resumed.panel = Some((Panel::Inbox, 0));
         term.draw(|f| resumed.draw(f)).unwrap();
         let text = super::super::super::buffer_text(term.backend().buffer(), false);
-        let heads: Vec<&str> = text.lines().filter(|l| l.contains("waiting for")).map(str::trim).collect();
+        let heads: Vec<&str> = text.lines().filter(|l| l.contains("  needs ")).map(str::trim).collect();
         assert_eq!(heads.len(), 1, "{text}");
         assert!(heads[0].contains("@bob · plan"), "{heads:?}");
         // only read: the rows hold what they held
