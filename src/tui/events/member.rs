@@ -97,7 +97,7 @@ impl App {
         }
         // a shell sent to the background says where its output goes
         if let Some((job, out)) = text.strip_prefix("Command running in background with ID: ").and_then(|t| t.split_once(". Output is being written to: "))
-            && let Some(j) = self.agents[i].jobs.iter().find(|j| j.id == job)
+            && let Some(j) = self.agents[i].jobs.iter_mut().find(|j| j.id == job)
         {
             let r = format!("{name}/{job}");
             let path = std::path::Path::new(out.split(". ").next().unwrap_or(out).trim_end_matches('.'));
@@ -105,7 +105,8 @@ impl App {
             let entry = self.tools.get(&id).map(|&ix| &self.entries[ix]);
             let input = entry.and_then(|e| serde_json::from_str::<Value>(&e.detail).ok());
             let command = entry.and_then(|e| e.text.strip_prefix("Bash ")).map(|heading| input.as_ref().and_then(|v| v["command"].as_str()).unwrap_or(heading));
-            let source = command.and_then(|command| job_output::source(command, path));
+            let (runner, source) = command.map_or((false, None), |command| job_output::classify(command, path));
+            j.show_progress = runner;
             let gh = command.and_then(ci::watched);
             let now = std::time::SystemTime::now();
             let since = now.checked_sub(entry.map_or(begun, |e| e.since).elapsed()).unwrap_or(now);

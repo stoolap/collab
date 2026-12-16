@@ -252,12 +252,13 @@ impl App {
     /// Oldest first, with ties ordered by job reference. The dock keeps
     /// the last two and opens the first hidden job from its overflow row.
     pub(super) fn progress_jobs(&self) -> Vec<ProgressJob<'_>> {
-        if self.job_readouts.is_empty() && self.watched.is_empty() {
-            return Vec::new();
-        }
+        let has_readouts = !self.job_readouts.is_empty() || !self.watched.is_empty();
         let mut rows = Vec::new();
         for a in self.agents.iter().filter(|a| !a.removed) {
             for job in &a.jobs {
+                if !job.show_progress && !has_readouts {
+                    continue;
+                }
                 let key = super::tsp::job_ref(a, job);
                 let progress = match self.job_ci(&key) {
                     Some(jobs) if !jobs.is_empty() => {
@@ -266,13 +267,13 @@ impl App {
                             done += u32::from(matches!(j.state, ci::State::Pass | ci::State::Fail | ci::State::Skipped));
                             failed += u32::from(j.state == ci::State::Fail);
                         }
-                        Progress { done, total: jobs.len() as u32, failed }
+                        Some(Progress { done, total: jobs.len() as u32, failed })
                     }
-                    _ => match self.job_tests(&key) {
-                        Some(tests) => tests,
-                        None => continue,
-                    },
+                    _ => self.job_tests(&key),
                 };
+                if progress.is_none() && !job.show_progress {
+                    continue;
+                }
                 rows.push(ProgressJob { key, job, member: &a.name, progress });
             }
         }
@@ -287,7 +288,7 @@ pub(super) struct ProgressJob<'a> {
     pub(super) key: String,
     pub(super) job: &'a crate::runtime::agents::Job,
     pub(super) member: &'a str,
-    pub(super) progress: Progress,
+    pub(super) progress: Option<Progress>,
 }
 
 impl ProgressJob<'_> {
@@ -301,57 +302,72 @@ impl ProgressJob<'_> {
     }
 }
 
-/// Find one plain runner call and one unambiguous output file. Never expand
-/// a word, execute shell code, or read a pipe's input as the runner's output.
-/// Claude can keep its shell's cwd between calls and does not report it here.
-pub(super) fn source(command: &str, output: &Path) -> Option<Source> {
+/// Recognize a runner for the dock even when its output cannot be read.
+pub(super) fn classify(command: &str, output: &Path) -> (bool, Option<Source>) {
     if command.contains('`') {
-        return None;
+        return (false, None);
     }
     let words = shell_words(command);
     let mut calls = Vec::new();
     let mut depth = 0usize;
     let mut from = 0;
+    let mut readable = true;
     for (i, word) in words.iter().enumerate() {
         if let Word::Op(op) = word {
             match op.as_str() {
                 "(" => depth += 1,
-                ")" => depth = depth.checked_sub(1)?,
-                "|" | "&" | "||" => return None,
+                ")" if depth == 0 => return (false, None),
+                ")" => depth -= 1,
                 ";" | "\n" | "&&" if depth == 0 => {
                     calls.push(&words[from..i]);
                     from = i + 1;
+                }
+                "|" | "&" | "||" => {
+                    readable = false;
+                    if depth == 0 {
+                        calls.push(&words[from..i]);
+                        from = i + 1;
+                    }
                 }
                 _ => {}
             }
         }
     }
     if depth != 0 {
-        return None;
+        return (false, None);
     }
     calls.push(&words[from..]);
 
-    let mut matched = None;
-    let mut redirects = 0;
-    for call in calls {
+    let mut runners = calls.iter().enumerate().filter_map(|(i, call)| {
         // `NAME=value` before a command sets its environment; a quoted or
         // expanded one is left as it is, and no runner follows it
         let program = call.iter().position(|word| !matches!(word, Word::Text(w, false) if is_assignment(w))).unwrap_or(call.len());
-        let runner = match &call[program..] {
+        match &call[program..] {
             [Word::Text(a, _), Word::Text(b, _), Word::Text(c, _), ..] => match (a.as_str(), b.as_str(), c.as_str()) {
-                ("gh", "run", "watch") => Some(Runner::Watch),
-                ("cargo", "nextest", "run") => Some(Runner::Nextest),
+                ("gh", "run", "watch") => Some((i, Runner::Watch)),
+                ("cargo", "nextest", "run") => Some((i, Runner::Nextest)),
                 _ => None,
             },
             _ => None,
-        };
-        if runner.is_some() && call.iter().any(|word| matches!(word, Word::Op(op) if matches!(op.as_str(), "(" | ")"))) {
-            return None;
         }
+    });
+    let Some((at, runner)) = runners.next() else { return (false, None) };
+    let source = if readable && runners.next().is_none() { read_source(&calls, at, runner, output) } else { None };
+    (true, source)
+}
+
+/// Use only the runner's unambiguous file. Do not expand words or execute
+/// shell code. Claude may keep its cwd between calls and does not report it.
+fn read_source(calls: &[&[Word]], at: usize, runner: Runner, output: &Path) -> Option<Source> {
+    if calls[at].iter().any(|word| matches!(word, Word::Op(op) if matches!(op.as_str(), "(" | ")"))) {
+        return None;
+    }
+    let mut matched = None;
+    let mut redirects = 0;
+    for (call_idx, call) in calls.iter().enumerate() {
         // another call may drop its own output, as a helper's `2>/dev/null`;
         // `exec` would drop the shell's, the runner's too
-        let quiet_helper = runner.is_none() && !call.iter().any(|word| matches!(word, Word::Text(w, _) if w == "exec"));
-        let mut target = None;
+        let quiet_helper = call_idx != at && !call.iter().any(|word| matches!(word, Word::Text(w, _) if w == "exec"));
         for (i, word) in call.iter().enumerate() {
             if let Word::Op(op) = word
                 && let Some(Word::Text(path, _)) = call.get(i + 1)
@@ -371,25 +387,20 @@ pub(super) fn source(command: &str, output: &Path) -> Option<Source> {
                 {
                     return None;
                 }
-                target = Some(PathBuf::from(path));
+                if call_idx == at {
+                    matched = Some(path);
+                }
             }
-        }
-        if let Some(runner) = runner {
-            if matched.is_some() {
-                return None;
-            }
-            matched = Some((runner, target));
         }
     }
-    let (runner, target) = matched?;
-    if redirects != usize::from(target.is_some()) {
+    if redirects != usize::from(matched.is_some()) {
         return None;
     }
-    let path = target.unwrap_or_else(|| output.to_owned());
+    let path = matched.map_or(output, Path::new);
     if !path.is_absolute() || path.starts_with("/dev") {
         return None;
     }
-    Some(Source { runner: Some(runner), path })
+    Some(Source { runner: Some(runner), path: path.to_owned() })
 }
 
 /// A plain environment assignment: a name, `=`, a value with no expansion.
@@ -508,7 +519,7 @@ mod tests {
     fn finds_only_the_runners_own_literal_output() {
         let work = std::env::temp_dir().join("worktree");
         let own = work.join("shell-output");
-        let found = |c| source(c, &own);
+        let found = |c| classify(c, &own).1;
         let watch = |path| Some(Source { runner: Some(Runner::Watch), path });
         let named = work.join("two words");
         let command = format!(r#"id=$(gh run list -q '.[0].databaseId'); gh run watch "$id" --exit-status > '{}' 2>&1"#, named.display());
@@ -547,6 +558,26 @@ mod tests {
             "gh run watch $id 2>/dev/null",
         ] {
             assert_eq!(found(command), None, "{command}");
+        }
+    }
+
+    #[test]
+    fn recognizes_a_runner_separately_from_its_output() {
+        let own = std::env::temp_dir().join("shell-output");
+        let found = |c| classify(c, &own);
+        let wait = r#"until id=$(gh run list -q '.[0].databaseId' 2>/dev/null); do sleep 1; done; gh run watch "$id""#;
+        assert_eq!(found(wait), (true, Some(Source { runner: Some(Runner::Watch), path: own.clone() })));
+        for command in [
+            "CARGO_TERM_COLOR=never cargo nextest run | tail",
+            "gh run watch $id > /dev/null",
+            "gh run watch $id > relative.log",
+            "gh run watch $id > $LOG",
+            "gh run watch 1; gh run watch 2",
+        ] {
+            assert_eq!(found(command), (true, None), "{command}");
+        }
+        for command in ["echo $(gh run watch $id)", "echo $(echo wait; gh run watch $id | tail)", "sleep 2", "echo 'cargo nextest run'"] {
+            assert_eq!(found(command), (false, None), "{command}");
         }
     }
 }

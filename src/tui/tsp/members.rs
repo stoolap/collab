@@ -28,10 +28,12 @@ impl App {
         let hook = || ui::text("").key("hook").role("omp.hud.job.hook");
         let hidden = (more > 0).then(|| jobs[0].key.clone());
         for entry in jobs.into_iter().skip(more) {
-            let crate::nextest::Progress { done, total, failed } = entry.progress;
-            let mut tail = vec![ui::span(format!("{done}/{total}")).style(ui::Token::Dim)];
-            if failed > 0 {
-                tail.push(ui::span(format!(" · {failed} failed")).style(ui::Token::Error));
+            let mut tail = Vec::new();
+            if let Some(crate::nextest::Progress { done, total, failed }) = entry.progress {
+                tail.push(ui::span(format!("{done}/{total}")).style(ui::Token::Dim));
+                if failed > 0 {
+                    tail.push(ui::span(format!(" · {failed} failed")).style(ui::Token::Error));
+                }
             }
             let label = entry.label();
             let mut row = ui::row()

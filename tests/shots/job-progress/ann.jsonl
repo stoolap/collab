@@ -1,0 +1,6 @@
+{"type":"system","subtype":"init","session_id":"shot-ann"}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"cargo nextest run","description":"Compile and run Nextest","run_in_background":true}},{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"gh run watch 47365825305 --exit-status","description":"Watch release CI","run_in_background":true}}]}}
+{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"nextest","task_type":"local_bash","description":"Compile and run Nextest"},{"task_id":"watch","task_type":"local_bash","description":"Watch release CI"}]}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":false,"content":"Command running in background with ID: nextest. Output is being written to: /nonexistent/nextest.output"},{"type":"tool_result","tool_use_id":"t2","is_error":false,"content":"Command running in background with ID: watch. Output is being written to: /nonexistent/watch.output"}]}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Nextest is compiling. I am also watching the release CI run."}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"Nextest is compiling. I am also watching the release CI run."}

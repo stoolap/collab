@@ -707,9 +707,12 @@ impl App {
         let mut clicks = Vec::with_capacity(rows);
         for (n, entry) in jobs.into_iter().skip(more).enumerate() {
             let hook = if n + 1 == rows { " └─ " } else { " ├─ " };
-            let crate::nextest::Progress { done, total, failed } = entry.progress;
-            let place = format!(" {done}/{total}");
-            let failed = if failed == 0 { String::new() } else { format!(" · {failed} failed") };
+            let (place, failed) = entry.progress.map_or_else(
+                || (String::new(), String::new()),
+                |crate::nextest::Progress { done, total, failed }| {
+                    (format!(" {done}/{total}"), if failed == 0 { String::new() } else { format!(" · {failed} failed") })
+                },
+            );
             let time = format!(" {}", elapsed(entry.job.since.elapsed()));
             let room = width.saturating_sub(hook.width() + place.len() + failed.width() + time.width());
             let label = entry.label();

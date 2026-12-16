@@ -8377,6 +8377,124 @@ fn background_fifo_does_not_block_cards_or_peeks() {
 }
 
 #[test]
+fn background_progress_shows_nextest_while_compiling() {
+    background_progress_before_counts("cargo nextest run", "Compiling collab\n");
+}
+
+#[test]
+fn background_progress_keeps_the_nextest_row_when_the_summary_clears_its_counter() {
+    use crate::runtime::agents::AgentEvent;
+    use crate::tui::job_output::Readout;
+    let mut app = app();
+    app.tx = None;
+    app.agent_event(0, AgentEvent::Jobs(vec![("test".into(), "Run tests".into())]));
+    start_background_job(&mut app, "test", "cargo nextest run", std::path::Path::new("/nonexistent/test.output"));
+    let key = "alice/test";
+    let begun = app.agents[0].jobs[0].since;
+    app.job_readouts.insert(key.into(), None);
+    let row = |app: &App| app.job_hud(false).unwrap().to_json()["c"][0].clone();
+    let pending = row(&app);
+    let progress = crate::nextest::Progress { done: 1, total: 2, failed: 0 };
+    assert!(app.handle_drawn(Ev::JobOutput(key.into(), begun, Some(Readout::Tests(progress, vec![])))));
+    let running = row(&app);
+    assert!(running.to_string().contains("1/2"), "{running}");
+    assert!(app.handle_drawn(Ev::JobOutput(key.into(), begun, Some(Readout::Tail(vec!["Summary [ 0.1s] 2 tests run".into()])))));
+    let summary = row(&app);
+    assert!(!summary.to_string().contains("1/2"), "{summary}");
+    assert_eq!((&pending["p"]["key"], &summary["p"]["key"]), (&running["p"]["key"], &running["p"]["key"]));
+}
+
+#[test]
+fn background_progress_shows_ci_before_the_jobs_block() {
+    background_progress_before_counts(
+        r#"until id=$(gh run list -q '.[0].databaseId' 2>/dev/null); do sleep 1; done; gh run watch "$id""#,
+        "Refreshing run status every 30 seconds.\n",
+    );
+}
+
+#[test]
+fn background_progress_shows_ci_even_if_its_output_is_discarded() {
+    for command in
+        [r#"gh run watch "$id" > /dev/null"#, r#"gh run watch "$id" | tail"#, r#"gh run watch "$id" > relative.log"#, r#"gh run watch "$id" > "$log""#]
+    {
+        // Even a recognizable counter in the shell's own log is only a
+        // plain tail; it is not the redirected runner's output.
+        background_progress_before_counts(command, "JOBS\n✓ Build in 21s (ID 1)\n\n");
+    }
+}
+
+#[test]
+fn background_progress_keeps_the_literal_ci_run_poll_even_without_log_counts() {
+    use crate::runtime::agents::AgentEvent;
+    let mut app = app();
+    app.tx = None; // Observe the registered watch without starting gh.
+    app.agent_event(0, AgentEvent::Jobs(vec![("ci".into(), "Watch CI".into())]));
+    start_background_job(&mut app, "ci", "gh run watch 123 > /dev/null", std::path::Path::new("/nonexistent/ci.output"));
+    assert_eq!(app.watched.get("alice/ci"), Some(&None));
+    assert_eq!(app.progress_jobs()[0].key, "alice/ci");
+    let ci = "\nJOBS\n✓ Build in 21s (ID 1)\n* Test (ID 2)\n\n";
+    app.watched.insert("alice/ci".into(), crate::tui::ci::read_watch_tail(ci));
+    let row = app.job_hud(false).unwrap().to_json().to_string();
+    assert!(row.contains("Watch CI @alice") && row.contains("1/2"), "{row}");
+}
+
+fn start_background_job(app: &mut App, id: &str, command: &str, path: &std::path::Path) {
+    use crate::runtime::agents::AgentEvent;
+    app.agent_event(0, AgentEvent::ToolUse { id: id.into(), name: "Bash".into(), input: serde_json::json!({"command": command, "run_in_background": true}) });
+    app.agent_event(
+        0,
+        AgentEvent::ToolResult {
+            id: id.into(),
+            is_error: false,
+            text: format!("Command running in background with ID: {id}. Output is being written to: {}.", path.display()),
+        },
+    );
+}
+
+fn background_progress_before_counts(command: &str, log: &str) {
+    use crate::runtime::agents::AgentEvent;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("shell.output");
+    let mut app = app();
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.tx = Some(tx);
+    app.entry("robin", None, Kind::Mine, "hi".into(), String::new());
+    app.agent_event(0, AgentEvent::Jobs(vec![("run".into(), "Background run".into()), ("serve".into(), "Serve docs".into())]));
+    start_background_job(&mut app, "run", command, &path);
+    start_background_job(&mut app, "serve", "serve-docs", &dir.path().join("serve.output"));
+
+    let check_row = |app: &App| {
+        let view = app.view();
+        let jobs = view.regions()[1].unwrap().child_nodes().iter().find(|n| n.props().get("role") == Some(&serde_json::json!("omp.hud.jobs")));
+        let rows = jobs.expect(command).to_json();
+        let row = &rows["c"][0];
+        assert_eq!(rows["c"].as_array().unwrap().len(), 1, "{rows}");
+        assert_eq!(row["p"]["key"], "alice/run");
+        let text = row.to_string();
+        assert!(text.contains("Background run @alice") && text.contains("elapsed") && !text.contains("0/0"), "{text}");
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 24)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        let text = super::super::buffer_text(term.backend().buffer(), false);
+        assert!(text.contains("└─ Background run @alice") && !text.contains("0/0") && !text.contains("└─ Serve docs"), "{text}");
+    };
+    // Neither log has produced bytes yet.
+    check_row(&app);
+    std::fs::write(&path, log).unwrap();
+    std::fs::File::options().write(true).open(&path).unwrap().set_modified(std::time::SystemTime::now() + Duration::from_secs(1)).unwrap();
+    assert!(app.handle_drawn(rx.recv_timeout(Duration::from_secs(3)).unwrap()));
+    assert_eq!(app.job_tail("alice/run"), log.lines().filter(|line| !line.is_empty()).collect::<Vec<_>>());
+    assert!(app.job_ci("alice/run").is_none());
+    assert!(app.job_tests("alice/run").is_none());
+    assert!(!app.watched.contains_key("alice/run"));
+    check_row(&app);
+    let begun = app.agents[0].jobs[0].since;
+    let late = app.job_readouts["alice/run"].clone();
+    app.agent_event(0, AgentEvent::Jobs(vec![("serve".into(), "Serve docs".into())]));
+    assert!(!app.handle_drawn(Ev::JobOutput("alice/run".into(), begun, late)));
+    assert!(app.progress_jobs().is_empty());
+}
+
+#[test]
 fn background_progress_rows_share_counters_and_open_the_job_in_both_views() {
     use crate::tui::job_output::Readout;
 

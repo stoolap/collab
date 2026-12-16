@@ -716,7 +716,7 @@ impl App {
                     .into_iter()
                     .map(|(id, what)| match before.iter().position(|j| j.id == id) {
                         Some(k) => agents::Job { what, ..before.swap_remove(k) },
-                        None => agents::Job { id, what, since: std::time::Instant::now() },
+                        None => agents::Job { id, what, since: std::time::Instant::now(), show_progress: false },
                     })
                     .collect();
                 for j in before {

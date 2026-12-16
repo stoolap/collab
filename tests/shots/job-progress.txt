@@ -1,0 +1,6 @@
+type "@ann Run the tests and watch release CI"
+key Return
+split down
+run "sleep 4" done
+shot job-progress
+close

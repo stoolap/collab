@@ -449,6 +449,8 @@ pub struct Job {
     /// What it does, as the member described it.
     pub what: String,
     pub since: Instant,
+    /// A test run or CI watch can appear before it reports a count.
+    pub show_progress: bool,
 }
 
 /// How many side questions (/btw) a member's next one carries.
