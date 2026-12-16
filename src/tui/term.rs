@@ -455,7 +455,10 @@ impl App {
         if let Some(p) = self.plan_review_at(i) {
             let indent = lines.first().map_or(0, |l| l.spans.iter().take(3).map(|s| s.width()).sum());
             let label = " Review ";
-            let hint = if self.plan_waiting(p) { "  approve it, or send it back and say why" } else { "  add notes to the plan" };
+            let replacement = self.plan_replacement(p).map(|text| format!("  {text}"));
+            let hint = replacement
+                .as_deref()
+                .unwrap_or_else(|| if self.plan_waiting(p) { "  approve it, or send it back and say why" } else { "  add notes to the plan" });
             let line = Line::from(vec![
                 Span::raw(" ".repeat(indent)),
                 Span::styled(label, Style::default().fg(Color::Cyan).add_modifier(Modifier::REVERSED)),

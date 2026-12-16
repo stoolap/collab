@@ -279,9 +279,11 @@ impl App {
                 };
                 // An explicit plan verdict already names its target. Other
                 // replies in My messages quote the post they answer.
-                let reply = self
-                    .approve_written_plan(body)
-                    .or_else(|| reply_in_inbox.then(|| self.replying()).flatten().map(|e| hub::reply(&e.who, e.post, &e.detail, &human, body)));
+                let reply = match self.approve_written_plan(body) {
+                    Some(Ok(reply)) => Some(reply),
+                    Some(Err(reason)) => return self.info(reason),
+                    None => reply_in_inbox.then(|| self.replying()).flatten().map(|e| hub::reply(&e.who, e.post, &e.detail, &human, body)),
+                };
                 let sent = reply.as_deref().unwrap_or(body);
                 match self.hub.post(&human, "say", sent) {
                     Err(e) => self.error(format!("database error: {e}")),
@@ -341,7 +343,7 @@ impl App {
         }
     }
 
-    fn approve_written_plan(&mut self, text: &str) -> Option<String> {
+    fn approve_written_plan(&mut self, text: &str) -> Option<Result<String, String>> {
         let (author, reply) = text.strip_prefix('@')?.split_once(' ')?;
         let (id, verdict) = reply.trim_start().strip_prefix("re://")?.split_once(char::is_whitespace)?;
         let verdict = verdict.trim();
@@ -349,8 +351,17 @@ impl App {
             return None;
         }
         let id = id.parse().ok()?;
-        let (owner, step, _) = self.hub.write(|s| s.plan(id)).ok().flatten()?;
-        (owner == author && step == crate::runtime::server::PLAN_WAITS).then(|| self.plan_answer(id, true, text.to_owned()))
+        let crate::store::PlanState { author: owner, step, .. } = self.hub.read(|s| s.parsed_plan(id)).ok().flatten()?;
+        if owner != author {
+            return None;
+        }
+        if let Some(reason) = step.replacement() {
+            return Some(Err(reason));
+        }
+        (step == crate::store::PlanStep::User).then(|| {
+            let mut text = text.to_owned();
+            if self.plan_followup(id, true, &mut text) { Ok(text) } else { Err(format!("Plan #{id} could not be settled.")) }
+        })
     }
 
     /// Adds a member while the group runs, on its own model if given (an

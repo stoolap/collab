@@ -195,6 +195,7 @@ pub fn init_schema(db: &Database) -> Result<()> {
     // a task's parts, and the notices about a task, without a full scan
     db.execute("CREATE INDEX IF NOT EXISTS tasks_parent ON tasks (parent)", ())?;
     db.execute("CREATE INDEX IF NOT EXISTS messages_task ON messages (task)", ())?;
+    db.execute("CREATE INDEX IF NOT EXISTS messages_step ON messages (step)", ())?;
     init_spend(db)?;
     openai_retention::init(db)
 }

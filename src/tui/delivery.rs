@@ -85,11 +85,26 @@ impl App {
             return None;
         }
         let n = waiting_plan_post(body)?;
+        if self.review.formal_plans.get(&n) == Some(&false) {
+            return None;
+        }
         let ix = self.entries.iter().rposition(|e| e.post == n && is_plan(e))?;
         self.entries[ix].kind = Kind::Post { to_me: true };
         self.review_target_changed(n);
         // A verdict can arrive before its earlier notice is drawn.
         self.review.formal_plans.entry(n).or_insert(true).then_some(ix)
+    }
+
+    pub(super) fn plan_replacement(&self, index: usize) -> Option<String> {
+        self.review.replaced_plans.get(&self.entries[index].post).map(|&id| crate::store::PlanStep::Replaced(id)).and_then(crate::store::PlanStep::replacement)
+    }
+
+    pub(super) fn replaced_plan(&mut self, post: i64, by: i64) {
+        self.review.replaced_plans.insert(post, by);
+        if let Some(e) = self.entries.iter_mut().rev().find(|e| e.post == post) {
+            e.kind = Kind::Post { to_me: false };
+        }
+        self.read_plan_verdict(post);
     }
 
     pub(super) fn read_plan_verdict(&mut self, post: i64) {
@@ -166,6 +181,16 @@ impl App {
         };
         let ix = self.entry(&p.author, None, kind, text, p.body.clone());
         self.entries[ix].post = p.id;
+        if p.kind == "plan" && p.about.step.is_some() {
+            match self.hub.read(|s| s.replaced_plans(p.id)) {
+                Ok(old) => {
+                    for id in old {
+                        self.replaced_plan(id, p.id);
+                    }
+                }
+                Err(e) => self.error(format!("Could not read plans replaced by #{}: {e}", p.id)),
+            }
+        }
         if kind == Kind::Mine {
             self.entries[ix].to = self.addressed(&p.body);
         }
@@ -211,7 +236,7 @@ impl App {
             && p.kind == "say"
             && let Some(plan) = tsp::answers(&p.body)
             && self.review.formal_plans.get(&plan) == Some(&true)
-            && self.hub.write(|s| s.plan(plan)).is_ok_and(|p| p.is_some_and(|(_, step, _)| matches!(step.as_str(), "plan.approved" | "plan.back")))
+            && self.hub.read(|s| s.plan_step(plan)).is_ok_and(|p| matches!(p, Some(crate::store::PlanStep::Approved | crate::store::PlanStep::Back)))
         {
             // The reply may come from another window after it saved the verdict.
             self.read_plan_verdict(plan);
@@ -1141,7 +1166,7 @@ impl App {
     /// the same exit path as a user approval, but only for the latest plan.
     fn apply_member_plan(&mut self, author: &str, post: i64) -> bool {
         let pending = self.hub.read(|s| {
-            let member = s.plan(post)?.is_some_and(|(owner, step, _)| owner == author && step == crate::store::PLAN_MEMBER);
+            let member = s.parsed_plan(post)?.is_some_and(|p| p.author == author && p.step == crate::store::PlanStep::Member);
             Ok::<_, stoolap::Error>(member && !s.has_later_plan(author, post)?)
         });
         match pending {
@@ -1170,28 +1195,32 @@ impl App {
     /// mode not yet approved, approved its author leaves plan mode, sent back
     /// it stays. Some(ok) then; None for any other message.
     pub(super) fn plan_settled(&mut self, post: i64, ok: bool) -> Option<bool> {
-        let author = match self.hub.write(|s| s.plan(post)) {
-            Ok(Some((author, step, _))) if step != "plan.approved" => author,
+        let settled = self.hub.write(|s| -> Result<_, String> {
+            let Some(crate::store::PlanState { author, step, raw, .. }) = s.parsed_plan(post).map_err(|e| e.to_string())? else { return Ok(None) };
+            if let Some(message) = step.replacement() {
+                return Err(message);
+            }
+            if !step.active() {
+                return Ok(None);
+            }
+            // Remove the marker first. If a stop intervenes, the saved plan still waits.
+            if ok
+                && let Err(e) = std::fs::remove_file(crate::platform::paths::planning_file(&self.paths.data, &author))
+                && e.kind() != std::io::ErrorKind::NotFound
+            {
+                return Err(format!("Its plan mode marker: {e}"));
+            }
+            let changed = s.transition_plan(post, &raw, if ok { "plan.approved" } else { "plan.back" }).map_err(|e| e.to_string())?;
+            Ok(changed.then_some(author))
+        });
+        let author = match settled {
+            Ok(Some(author)) => author,
             Ok(_) => return None,
             Err(e) => {
                 self.error(format!("could not settle plan #{post}: {e}"));
                 return None;
             }
         };
-        // approved: its plan_mode call holds it in plan mode no more. The
-        // marker goes before the approval is kept: a stop between them
-        // finds the plan waiting, and the person approves it again.
-        if ok
-            && let Err(e) = std::fs::remove_file(crate::platform::paths::planning_file(&self.paths.data, &author))
-            && e.kind() != std::io::ErrorKind::NotFound
-        {
-            self.error(format!("could not settle plan #{post}: its plan mode marker: {e}"));
-            return None;
-        }
-        if let Err(e) = self.hub.write(|s| s.set_plan(post, if ok { "plan.approved" } else { "plan.back" })) {
-            self.error(format!("could not settle plan #{post}: {e}"));
-            return None;
-        }
         self.read_plan_verdict(post);
         if ok
             && let Some(a) = self.agents.iter_mut().find(|a| a.name == author)
@@ -1202,17 +1231,13 @@ impl App {
         Some(ok)
     }
 
-    /// The person's verdict `text` on plan `post`, as sent to its author:
-    /// a plan from plan mode is settled, and its author told what follows.
-    pub(super) fn plan_answer(&mut self, post: i64, ok: bool, mut text: String) -> String {
-        self.plan_followup(post, ok, &mut text);
-        text
-    }
-
     pub(super) fn plan_followup(&mut self, post: i64, ok: bool, text: &mut String) -> bool {
+        let planning =
+            !ok && self.hub.read(|s| s.plan(post)).is_ok_and(|p| p.is_some_and(|(name, _, _)| self.agents.iter().any(|a| a.name == name && a.planning)));
         match self.plan_settled(post, ok) {
             Some(true) => text.push_str("\n\ncollab took you out of plan mode: go on with it."),
-            Some(false) => text.push_str("\n\nYou stay in plan mode. Submit the revised plan."),
+            Some(false) if planning => text.push_str("\n\nYou stay in plan mode. Submit the revised plan."),
+            Some(false) => {}
             None => return false,
         }
         true

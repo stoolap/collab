@@ -720,14 +720,16 @@ pub fn review_plan(
         }
     }
     let found = hub.write(|s| -> stoolap::Result<_> {
-        let Some((author, step, _)) = s.plan(id)? else { return Ok(Err(format!("#{id} is not a plan from plan mode"))) };
-        if step != "plan.review" {
-            return Ok(Err(format!("plan #{id} is not to review now ({step})")));
+        let Some(crate::store::PlanState { author, step, raw, .. }) = s.parsed_plan(id)? else { return Ok(Err(format!("#{id} is not a plan from plan mode"))) };
+        if step != crate::store::PlanStep::Review {
+            return Ok(Err(step.replacement().unwrap_or_else(|| format!("plan #{id} is not to review now ({raw})"))));
         }
         if author == reviewer {
             return Ok(Err(format!("plan #{id} is yours: another member reviews it")));
         }
-        s.set_plan(id, if approve { "plan.user" } else { "plan.back" })?;
+        if !s.transition_plan(id, &raw, if approve { "plan.user" } else { "plan.back" })? {
+            return Ok(Err(format!("Plan #{id} changed. Read it again.")));
+        }
         Ok(Ok(author))
     })?;
     let author = match found {

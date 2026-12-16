@@ -998,7 +998,7 @@ fn a_plan_from_plan_mode_is_reviewed_then_waits_for_the_user() {
     assert!(t.contains("too wide\n- no tests named\nIt is back with its author, who is still in plan mode: submit the revised plan."), "{t}");
 
     // once the user approves it, she is out of plan mode
-    g.hub.write(|s| s.set_plan(id, "plan.approved")).unwrap();
+    assert!(g.hub.write(|s| s.transition_plan(id, "plan.back", "plan.approved")).unwrap());
     assert!(!planning());
 }
 

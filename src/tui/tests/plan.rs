@@ -1,6 +1,89 @@
 use super::*;
 
 #[test]
+fn a_new_plan_closes_the_previous_plan_waiting_for_the_user() {
+    use crate::runtime::server::{plan, review_plan};
+
+    let mut app = App::offline(&["alice", "bob"]);
+    app.hub.set_person("robin");
+    app.paused = true;
+    app.agents[0].planning = true;
+    let (tx, rx) = mpsc::channel();
+    app.hub.set_listener(tx);
+
+    let about = crate::store::About { step: Some("plan.review".into()), whom: Some("bob".into()), ..Default::default() };
+    let old = app.hub.post_about("alice", "plan", "First plan.", &about).unwrap();
+    let mut out = String::new();
+    assert!(review_plan(&app.hub, "bob", old, true, true, "Ready.", &[], &[], None, &mut out).unwrap(), "{out}");
+    for notice in rx.try_iter() {
+        app.posted(notice);
+    }
+    let old_row = app.entries.iter().position(|e| e.post == old).unwrap();
+    assert!(app.plan_waiting(old_row) && app.unread.contains(&old_row));
+
+    plan(&app.hub, "alice", "Replacement plan.").unwrap();
+    for notice in rx.try_iter() {
+        app.posted(notice);
+    }
+    let waiting = app.plan_waiting(old_row);
+    let unread = app.unread.contains(&old_row);
+    let verdict = app.plan_settled(old, true);
+    assert_eq!((waiting, unread, verdict, app.agents[0].planning), (false, false, None, true));
+}
+
+#[test]
+fn late_plan_decisions_name_the_replacement_without_sending_a_reply() {
+    use crate::runtime::server::{plan, review_plan};
+
+    for action in ["approve", "back", "review"] {
+        let mut app = App::offline(&["alice", "bob"]);
+        app.hub.set_person("robin");
+        app.agents[0].planning = true;
+        let (tx, rx) = mpsc::channel();
+        app.hub.set_listener(tx);
+        let marker = crate::platform::paths::planning_file(&app.paths.data, "alice");
+        std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+        std::fs::write(&marker, "").unwrap();
+        let about = crate::store::About { step: Some("plan.user".into()), ..Default::default() };
+        let old = app.hub.post_about("alice", "plan", "Old plan.", &about).unwrap();
+        let other = app.hub.post_about("bob", "plan", "Independent plan.", &about).unwrap();
+        plan(&app.hub, "alice", "Current plan.").unwrap();
+        let mut new = 0;
+        for p in rx.try_iter() {
+            if p.author == "alice" && p.body == "Current plan." {
+                new = p.id;
+            }
+            app.posted(p);
+        }
+        assert!(new > old);
+        let before = app.hub.read(|s| s.last_ids()).unwrap().0;
+        let reason = format!("Replaced by plan #{new}.");
+        match action {
+            "approve" => app.submit(&format!("@alice re://{old} approved")),
+            "back" => app.submit(&format!("/review {old} back More tests.")),
+            _ => {
+                let mut out = String::new();
+                assert!(!review_plan(&app.hub, "bob", old, true, false, "Ready.", &[], &[], None, &mut out).unwrap());
+                assert_eq!(out, reason);
+            }
+        }
+        if action != "review" {
+            assert!(app.entries.iter().any(|e| e.text == reason));
+        }
+        assert_eq!(app.hub.read(|s| s.last_ids()).unwrap().0, before, "{action}");
+        assert!(marker.exists() && app.agents[0].planning);
+        assert_eq!(app.hub.read(|s| s.plan_step(other)).unwrap(), Some(crate::store::PlanStep::User));
+        let mut restarted = App::offline(&["alice", "bob"]);
+        restarted.hub = app.hub.clone();
+        assert!(restarted.replay());
+        let row = restarted.entries.iter().position(|e| e.post == old).unwrap();
+        assert_eq!(restarted.plan_replacement(row).as_deref(), Some(reason.as_str()));
+        assert!(!restarted.plan_waiting(row));
+        assert!(!restarted.inbox().iter().any(|r| r.0 == row));
+    }
+}
+
+#[test]
 fn antigravity_starts_a_plan_from_the_marker_and_keeps_it_after_stop() {
     for stopped in [false, true] {
         let mut app = App::offline(&["alice"]);

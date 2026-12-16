@@ -55,6 +55,7 @@ pub use report::{ReportBatch, ReportTask};
 #[cfg(test)]
 use schema::SCHEMA;
 pub use schema::{MESSAGES_WARN, init_schema, table_rows};
+pub(crate) use tasks::{PlanState, PlanStep};
 pub use tasks::{TaskState, task_states};
 pub(crate) use tasks::{TaskWait, WAIT_RELEASE, WaitTarget};
 
@@ -766,7 +767,7 @@ impl Session {
             )?,
             // a plan from plan mode: its step says where it is, whom who reviews it
             plan_get: db.prepare("SELECT author, step, whom FROM messages WHERE id = $1 AND kind = 'plan' AND step IS NOT NULL")?,
-            plan_set: db.prepare("UPDATE messages SET step = $2 WHERE id = $1 AND kind = 'plan' AND step IS NOT NULL")?,
+            plan_set: db.prepare("UPDATE messages SET step = $2 WHERE id = $1 AND kind = 'plan' AND step = $3")?,
             plan_last: db.prepare("SELECT step FROM messages WHERE author = $1 AND kind = 'plan' AND step IS NOT NULL ORDER BY id DESC LIMIT 1")?,
             db,
         })
@@ -830,6 +831,17 @@ impl Session {
         let About { actor, task, sha, step, whom } = about;
         self.insert_msg.execute((id, author, kind, body, actor.as_deref(), *task, sha.as_deref(), step.as_deref(), whom.as_deref()))?;
         Ok(())
+    }
+
+    pub(crate) fn post_plan(&self, id: i64, author: &str, body: &str, about: &About) -> Result<()> {
+        let mut tx = self.db.begin()?;
+        tx.execute(
+            "UPDATE messages SET step = $1 WHERE step IN ('plan.review', 'plan.user', 'plan.member', 'plan.back') AND kind = 'plan' AND author = $2",
+            (format!("plan.replaced:{id}"), author),
+        )?;
+        let About { actor, task, sha, step, whom } = about;
+        self.insert_msg.execute_in(&mut tx, (id, author, "plan", body, actor.as_deref(), *task, sha.as_deref(), step.as_deref(), whom.as_deref()))?;
+        tx.commit()
     }
 
     /// Removes `author`'s message `id`: a post taken back before it reached

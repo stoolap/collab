@@ -56,6 +56,7 @@ pub(in crate::tui) struct State {
     pub(in crate::tui) stale: Option<&'static str>,
     /// Plans from plan mode, and whether each waits for the person.
     pub(in crate::tui) formal_plans: HashMap<i64, bool>,
+    pub(in crate::tui) replaced_plans: HashMap<i64, i64>,
     inbox_return: Option<InboxReturn>,
 }
 
@@ -308,6 +309,9 @@ impl App {
     pub(super) fn plan_buttons(&self, p: usize) -> Node<Msg> {
         let review = ui::button("Review").key("review").size(ui::ButtonSize::Sm).on_click(Msg::Plan(p));
         let row = buttons_row("plan");
+        if let Some(message) = self.plan_replacement(p) {
+            return row.child(ui::text(message)).into();
+        }
         if self.plan_waiting(p) {
             // tern's own approval card, as a member's permission ask has
             // (tern docs elements/work): Send back opens the plan with its
@@ -332,6 +336,9 @@ impl App {
         let e = &self.entries[p];
         if !super::super::is_plan(e) {
             return self.approval_plan(e);
+        }
+        if self.review.replaced_plans.contains_key(&e.post) {
+            return Some(p);
         }
         if self.plan_waiting(p) || (e.kind == Kind::Post { to_me: true } && self.review.formal_plans.contains_key(&e.post)) {
             return Some(p);
@@ -424,12 +431,24 @@ impl App {
         // one from plan mode approved already, whose author went on with
         // it: not approved again
         let post = self.entries[i].post;
-        if verdict.is_some()
-            && let Ok(Some((author, ..))) = self.hub.write(|s| s.plan(post)).map(|p| p.filter(|p| p.1 == "plan.approved"))
-        {
-            self.close_review_panel();
-            return self.info(format!("plan #{post} is approved already: @{author} left plan mode with it"));
-        }
+        let formal = if verdict.is_some() {
+            match self.hub.read(|s| s.parsed_plan(post)) {
+                Ok(Some(crate::store::PlanState { author, step, .. })) => {
+                    let closed = step.replacement().or_else(|| {
+                        (step == crate::store::PlanStep::Approved).then(|| format!("plan #{post} is approved already: @{author} left plan mode with it"))
+                    });
+                    if let Some(closed) = closed {
+                        self.close_review_panel();
+                        return self.info(closed);
+                    }
+                    true
+                }
+                Ok(None) => false,
+                Err(e) => return self.error(format!("Could not read plan #{post}: {e}")),
+            }
+        } else {
+            false
+        };
         let e = &self.entries[i];
         let rows = plan_rows(&e.detail);
         let mut text = format!("@{} re://{}", e.who, e.post);
@@ -441,7 +460,13 @@ impl App {
             text.push_str(&format!("\n\n{quoted}{note}"));
         }
         // a plan from plan mode: approved, its author leaves plan mode
-        let text = if let Some(ok) = verdict { self.plan_answer(post, ok, text) } else { text };
+        if let Some(ok) = verdict
+            && formal
+            && !self.plan_followup(post, ok, &mut text)
+        {
+            self.close_review_panel();
+            return;
+        }
         self.close_review_panel();
         self.submit_text(&text, false);
     }

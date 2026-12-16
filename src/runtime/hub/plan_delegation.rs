@@ -56,8 +56,8 @@ impl Hub {
         use MemberPlanVerdict::*;
         let Some(st) = self.lock_until(&self.state, || self.is_stopping() || stop()) else { return Ok(Stopped) };
         let s = &st.session;
-        let Some((author, step, assigned)) = s.plan(id)? else { return Ok(UserDecides) };
-        if step != "plan.review" || author == reviewer || assigned.as_deref() != Some(reviewer) {
+        let Some(crate::store::PlanState { author, step, reviewer: assigned, .. }) = s.parsed_plan(id)? else { return Ok(UserDecides) };
+        if step != crate::store::PlanStep::Review || author == reviewer || assigned.as_deref() != Some(reviewer) {
             return Ok(UserDecides);
         }
         let Some((root, body)) = s.scoped_plan(id)? else { return Ok(UserDecides) };

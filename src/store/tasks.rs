@@ -19,6 +19,48 @@ use super::*;
 use crate::text::local_time;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PlanStep {
+    Review,
+    User,
+    Member,
+    Back,
+    Approved,
+    Replaced(i64),
+    Unknown,
+}
+
+pub(crate) struct PlanState {
+    pub author: String,
+    pub step: PlanStep,
+    pub raw: String,
+    pub reviewer: Option<String>,
+}
+
+impl PlanStep {
+    fn parse(s: &str) -> Self {
+        match s {
+            "plan.review" => Self::Review,
+            "plan.user" => Self::User,
+            PLAN_MEMBER => Self::Member,
+            "plan.back" => Self::Back,
+            "plan.approved" => Self::Approved,
+            _ => s.strip_prefix("plan.replaced:").and_then(|id| id.parse().ok()).map_or(Self::Unknown, Self::Replaced),
+        }
+    }
+
+    pub(crate) fn active(self) -> bool {
+        matches!(self, Self::Review | Self::User | Self::Member | Self::Back)
+    }
+
+    pub(crate) fn replacement(self) -> Option<String> {
+        match self {
+            Self::Replaced(id) => Some(format!("Replaced by plan #{id}.")),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum TaskWait {
     Task(i64),
     Reply(i64),
@@ -823,15 +865,34 @@ impl Session {
         Ok(Some((text(r, 0).to_owned(), text(r, 1).to_owned(), r.get(2).and_then(Value::as_str).map(str::to_owned))))
     }
 
+    pub(crate) fn plan_step(&self, id: i64) -> Result<Option<PlanStep>> {
+        Ok(self.plan(id)?.map(|(_, raw, _)| PlanStep::parse(&raw)))
+    }
+
+    pub(crate) fn parsed_plan(&self, id: i64) -> Result<Option<PlanState>> {
+        Ok(self.plan(id)?.map(|(author, raw, reviewer)| PlanState { author, step: PlanStep::parse(&raw), raw, reviewer }))
+    }
+
+    pub fn transition_plan(&self, id: i64, from: &str, to: &str) -> Result<bool> {
+        Ok(self.plan_set.execute((id, to, from))? == 1)
+    }
+
+    #[cfg(test)]
     pub fn set_plan(&self, id: i64, step: &str) -> Result<()> {
-        self.plan_set.execute((id, step))?;
+        if let Some((_, from, _)) = self.plan(id)? {
+            self.transition_plan(id, &from, step)?;
+        }
         Ok(())
+    }
+
+    pub(crate) fn replaced_plans(&self, id: i64) -> Result<Vec<i64>> {
+        self.db.query("SELECT id FROM messages WHERE step = $1", (format!("plan.replaced:{id}"),))?.map(|r| r?.get(0)).collect()
     }
 
     /// Whether `author` waits in plan mode: its last plan from plan mode is
     /// not approved yet.
     pub fn planning(&self, author: &str) -> Result<bool> {
-        Ok(self.plan_last.query_opt::<String, _>((author,))?.is_some_and(|s| s != "plan.approved"))
+        Ok(self.plan_last.query_opt::<String, _>((author,))?.is_some_and(|s| PlanStep::parse(&s).active()))
     }
 
     /// The task `owner` finished last, if any: its newest done one (done_at

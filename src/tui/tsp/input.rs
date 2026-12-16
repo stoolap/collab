@@ -583,14 +583,16 @@ impl App {
             Msg::Plan(i) => self.open_plan(i),
             // with any notes already written on it
             Msg::PlanApprove(serial) | Msg::PlanBack(serial) => {
-                if let Ok(i) = self.entries.binary_search_by_key(&serial, |e| e.serial)
-                    && self.plan_waiting(i)
-                {
-                    let ok = matches!(m, Msg::PlanApprove(_));
-                    self.open_plan(i);
-                    self.plan_verdict(ok);
-                    if !ok {
-                        fx.caret = Some(PLAN_NOTE);
+                if let Ok(i) = self.entries.binary_search_by_key(&serial, |e| e.serial) {
+                    if let Some(reason) = self.plan_replacement(i) {
+                        self.info(reason);
+                    } else if self.plan_waiting(i) {
+                        let ok = matches!(m, Msg::PlanApprove(_));
+                        self.open_plan(i);
+                        self.plan_verdict(ok);
+                        if !ok {
+                            fx.caret = Some(PLAN_NOTE);
+                        }
                     }
                 }
             }
@@ -605,7 +607,11 @@ impl App {
                     fx.caret = Some(PLAN_NOTE);
                 }
             }
-            Msg::PlanVerdict(..) => {}
+            Msg::PlanVerdict(id, _) => {
+                if let Some(&by) = self.review.replaced_plans.get(&id) {
+                    self.info(format!("Replaced by plan #{by}."));
+                }
+            }
             Msg::PlanSendBack(id, why) => {
                 if self.panel.is_some_and(|(p, _)| p == Panel::Plan)
                     && self.plan_decision() == Some(Decision::Plan(id))
@@ -613,6 +619,8 @@ impl App {
                 {
                     self.input.set(why);
                     self.plan_verdict(false);
+                } else if let Some(&by) = self.review.replaced_plans.get(&id) {
+                    self.info(format!("Replaced by plan #{by}."));
                 }
             }
             Msg::PlanNotes => self.send_plan_notes(),

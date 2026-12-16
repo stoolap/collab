@@ -7171,13 +7171,13 @@ fn only_the_persons_explicit_approval_of_the_right_waiting_plan_is_a_verdict() {
         std::fs::write(&marker, "").unwrap();
         let ordinary = app.hub.post("alice", "say", "What do you think?").unwrap();
         let about = crate::store::About { step: Some("plan.review".into()), ..Default::default() };
-        let not_waiting = app.hub.post_about("alice", "plan", "Work in review", &about).unwrap();
+        let not_waiting = app.hub.post_about("bob", "plan", "Work in review", &about).unwrap();
         let written = format!("@alice re://{id} {verdict}");
         let index = app.entries.iter().position(|e| e.post == id).unwrap();
         for text in [
             format!("@bob re://{id} {verdict}"),
             format!("@alice re://{ordinary} {verdict}"),
-            format!("@alice re://{not_waiting} {verdict}"),
+            format!("@bob re://{not_waiting} {verdict}"),
             format!("> {written}"),
             format!("@alice re://{id} approved?"),
         ] {

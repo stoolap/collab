@@ -27,6 +27,7 @@ struct Key {
 #[derive(PartialEq, Eq)]
 enum Target {
     Plan(String),
+    ClosedPlan(String),
     Task(Option<String>),
 }
 
@@ -71,10 +72,14 @@ impl App {
         let commit = self.hub.done_at(key.id);
         self.hub.read(|s| {
             if !key.task_only
-                && let Some((author, step, _)) = s.plan(key.id)?
-                && step == crate::runtime::server::PLAN_WAITS
+                && let Some(crate::store::PlanState { author, step, .. }) = s.parsed_plan(key.id)?
             {
-                return Ok(Some(Target::Plan(author)));
+                if let Some(reason) = step.replacement() {
+                    return Ok(Some(Target::ClosedPlan(reason)));
+                }
+                if step == crate::store::PlanStep::User {
+                    return Ok(Some(Target::Plan(author)));
+                }
             }
             Ok(s.task(key.id)?.filter(|t| t.0 == "review").map(|_| Target::Task(commit)))
         })
@@ -118,6 +123,7 @@ impl App {
             (true, Target::Task(_)) => format!("Press Enter to approve task {id}. You can add a note."),
             (false, Target::Plan(_)) => format!("Plan {id} is not sent back yet. Write what to fix, then press Enter."),
             (false, Target::Task(_)) => format!("Task {id} is not sent back yet. Write what to fix, then press Enter."),
+            (_, Target::ClosedPlan(reason)) => reason.clone(),
         })
     }
 
@@ -165,6 +171,7 @@ impl App {
         if let Some(selected) = &mut self.commands.review_draft
             && selected.key == draft.key
             && (selected.changed || selected.target != now)
+            && !matches!(now, Some(Target::ClosedPlan(_)))
         {
             selected.changed = true;
             self.info("The review target changed. Open the review again, or retype its number.".into());
@@ -188,6 +195,10 @@ impl App {
                 true
             }
             Some(Target::Task(done)) => self.send_task_review(draft, done.as_deref()),
+            Some(Target::ClosedPlan(reason)) => {
+                self.info(reason);
+                false
+            }
             None => {
                 self.info(format!("There is no task {id} in review or plan {id} waiting for approval."));
                 false

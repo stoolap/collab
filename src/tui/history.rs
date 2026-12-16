@@ -328,16 +328,23 @@ impl App {
         // A kept stream restores the plan and notice without replaying the
         // notice. Load the verdict state once, not while drawing a card.
         let mut approved = Vec::new();
+        let mut replaced = Vec::new();
         if let Err(e) = self.hub.write(|s| {
             for entry in self.entries.iter_mut().filter(|e| is_plan(e)) {
-                if let Some((_, step, _)) = s.plan(entry.post)?
-                    && step != "plan.review"
-                {
-                    let waiting = step == crate::runtime::server::PLAN_WAITS;
+                use crate::store::PlanStep;
+                if let Some(step) = s.plan_step(entry.post)? {
+                    if let PlanStep::Replaced(by) = step {
+                        replaced.push((entry.post, by));
+                        continue;
+                    }
+                    if step == PlanStep::Review {
+                        continue;
+                    }
+                    let waiting = step == PlanStep::User;
                     self.review.formal_plans.insert(entry.post, waiting);
                     if waiting {
                         entry.kind = Kind::Post { to_me: true };
-                    } else if step == "plan.approved" {
+                    } else if step == PlanStep::Approved {
                         approved.push(entry.post);
                     }
                 }
@@ -348,6 +355,9 @@ impl App {
         }
         for post in approved {
             self.read_plan_verdict(post);
+        }
+        for (post, by) in replaced {
+            self.replaced_plan(post, by);
         }
         self.recap_replayed();
         let ix = self.entry(SYSTEM, None, Kind::Info, "collab started again".into(), String::new());

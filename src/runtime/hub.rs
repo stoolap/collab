@@ -1026,6 +1026,8 @@ impl Hub {
                 return Err(stoolap::Error::internal("this advisor report is already complete"));
             }
             st.report.record_post(id);
+        } else if kind == "plan" && about.step.is_some() {
+            st.session.post_plan(id, author, body, about)?;
         } else {
             st.session.post(id, author, kind, body, about)?;
         }
