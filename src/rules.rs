@@ -253,6 +253,7 @@ fn waits(command: &str) -> Option<String> {
         // and node's before the script
         let kept = match name {
             _ if shell => rest.contains(&"-i"),
+            "node" if rest[..flags].iter().any(|a| *a == "--interactive" || a.starts_with("--interactive=")) => true,
             "python" | "python3" | "node" => rest[..flags].iter().any(|a| short_flags(a).any(|f| f == 'i')),
             // a line editor reads its commands of its input, file or not
             "ed" | "ex" => true,
@@ -262,11 +263,22 @@ fn waits(command: &str) -> Option<String> {
         let python = matches!(name, "python" | "python3");
         // python's -c'…' and -mpip bring their code joined to the flag
         let code = python && rest[..flags].iter().any(|a| short_flags(a).any(|f| matches!(f, 'c' | 'm')));
-        let bare = flags == rest.len() && !code && !rest.iter().any(|a| matches!(*a, "--version" | "--help" | "-V" | "-v") || (python && *a == "-VV"));
+        let node_mode = name == "node" && node_exits_without_input(rest);
+        let bare =
+            flags == rest.len() && !code && !node_mode && !rest.iter().any(|a| matches!(*a, "--version" | "--help" | "-V" | "-v") || (python && *a == "-VV"));
         (typed && !fed && (bare || kept)).then(|| {
             format!("Do not leave {name} open to type into: no rule sees what is typed into a running command. Run each command as a call of its own.")
         })
     })
+}
+
+fn node_exits_without_input(args: &[&str]) -> bool {
+    // Only recognize a leading mode flag: a later flag-shaped word can be
+    // an operand of another option, or follow `--`.
+    let Some((&first, rest)) = args.split_first() else { return false };
+    !rest.iter().any(|a| a.starts_with("--watch") || *a == "--no-test" || a.starts_with("--no-test="))
+        && (matches!(first, "--test" | "-h" | "--v8-options" | "--completion-bash")
+            || first.split_once('=').is_some_and(|(mode, value)| matches!(mode, "--eval" | "--run") && !value.is_empty()))
 }
 
 /// The short flags of a cluster such as python's `-Ic'print(1)'`, to the

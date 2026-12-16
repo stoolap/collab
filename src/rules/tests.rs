@@ -483,6 +483,48 @@ fn a_codex_member_leaves_no_shell_open_to_type_into() {
 }
 
 #[test]
+fn openai_allows_node_test_runs_without_a_script_operand() {
+    use crate::harness::native::permit::{Decision, decide};
+
+    let data = tempfile::tempdir().unwrap();
+    let cwd = data.path().join("worktrees/alice");
+    let shell = |mode, command| decide(data.path(), "alice", &cwd, mode, "shell", &json!({"command": command}));
+    for command in [
+        "node --test",
+        "node --test && git diff --check",
+        "node --test --test-reporter=tap",
+        "node --run test",
+        "node --run=test",
+        "node '--eval=1+1'",
+        "node --v8-options",
+        "node --completion-bash",
+        "node -h",
+    ] {
+        assert_eq!(shell("auto", command), Decision::Allow, "{command}");
+        assert_eq!(shell("default", command), Decision::Ask, "{command}");
+        assert!(matches!(shell("plan", command), Decision::Deny(_)), "{command}");
+    }
+    for command in [
+        "node",
+        "node -i",
+        "node --test --watch",
+        "node --test --watch=false",
+        "node --watch --test",
+        "node --test --no-test",
+        "node -- --test",
+        "node --env-file --test",
+        "node --check",
+        "node '--print=1+1'",
+        "node --eval=1 --interactive",
+        "node --eval=1 -i",
+        "python3",
+    ] {
+        assert!(matches!(shell("auto", command), Decision::Deny(why) if why.contains("open to type into")), "{command}");
+    }
+    assert!(matches!(shell("auto", "node --test && git stash pop"), Decision::Deny(why) if why.contains("Never pop")));
+}
+
+#[test]
 fn a_call_that_holds_a_rule_s_text_is_refused_with_its_words() {
     let bash = |c: &str| json!({ "command": c });
     // an older group's rules file, with the substrings it had
