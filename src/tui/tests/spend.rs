@@ -230,29 +230,35 @@ fn stop_all_ends_a_codex_read_and_drops_its_answer() {
     harness::openai::models::HOME.set(None);
 }
 
-/// Quitting while codex is read: the close waits for the reader, so its
-/// codex is reaped by the time the close is done.
+/// Quitting while codex is read, also right after `/stop @all` and before
+/// the stopped read's answer is handled: the close waits for the reader,
+/// so its codex is reaped by the time the close is done.
 #[cfg(unix)]
 #[test]
 fn quitting_during_a_codex_read_reaps_codex_before_the_close_ends() {
-    let home = tempfile::tempdir().unwrap();
-    harness::openai::models::HOME.set(Some(home.path().to_owned()));
-    harness::openai::oauth::sign_in_fake_with(home.path(), "acct-a", Some("ann@example.test"));
-    let (mute, pids) = mute_codex(home.path());
-    let mut app = app();
-    let (hub, server) = server::start(&app.paths).unwrap();
-    app.hub = hub;
-    let (tx, _rx) = mpsc::channel();
-    app.tx = Some(tx);
-    app.spend.codex = mute;
-    app.agents[0].harness = harness::Kind::OpenAi;
-    app.sign_read();
-    app.submit("/spend");
-    let pid = started(&pids).remove(0);
-    let closing = app.begin_close(server).unwrap();
-    closing.result.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
-    assert!(reaped(&pid));
-    harness::openai::models::HOME.set(None);
+    for stop_first in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        harness::openai::models::HOME.set(Some(home.path().to_owned()));
+        harness::openai::oauth::sign_in_fake_with(home.path(), "acct-a", Some("ann@example.test"));
+        let (mute, pids) = mute_codex(home.path());
+        let mut app = app();
+        let (hub, server) = server::start(&app.paths).unwrap();
+        app.hub = hub;
+        let (tx, _rx) = mpsc::channel();
+        app.tx = Some(tx);
+        app.spend.codex = mute;
+        app.agents[0].harness = harness::Kind::OpenAi;
+        app.sign_read();
+        app.submit("/spend");
+        let pid = started(&pids).remove(0);
+        if stop_first {
+            app.submit("/stop @all");
+        }
+        let closing = app.begin_close(server).unwrap();
+        closing.result.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
+        assert!(reaped(&pid), "stop first: {stop_first}");
+        harness::openai::models::HOME.set(None);
+    }
 }
 
 /// The limits request goes out only with a plan sign-in: a fake codex

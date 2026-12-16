@@ -795,14 +795,21 @@ impl App {
         self.spend.codex_stop = read.ok().map(|read| (ours, read));
     }
 
-    /// `/stop @all` or quitting: the codex read running ends, and its
-    /// answer is dropped. The once-a-minute limit still counts it. The
-    /// reader's thread is returned for quitting to wait for: it kills and
-    /// reaps codex as it ends.
-    pub(super) fn stop_codex_limits(&mut self) -> Option<thread::JoinHandle<()>> {
-        let (stop, read) = self.spend.codex_stop.take()?;
-        stop.store(true, Ordering::Release);
-        Some(read)
+    /// `/stop @all`: the codex read running ends, and its answer is
+    /// dropped. The once-a-minute limit still counts it. Its thread stays
+    /// kept until it ends, for quitting to wait for.
+    pub(super) fn stop_codex_limits(&self) {
+        if let Some((stop, _)) = &self.spend.codex_stop {
+            stop.store(true, Ordering::Release);
+        }
+    }
+
+    /// Quitting: the codex read running, also one `/stop @all` stopped,
+    /// ends; its thread is returned for the close to wait for, as it kills
+    /// and reaps codex.
+    pub(super) fn end_codex_limits(&mut self) -> Option<thread::JoinHandle<()>> {
+        self.stop_codex_limits();
+        self.spend.codex_stop.take().map(|(_, read)| read)
     }
 
     /// A codex read ended: its limits are taken unless it was stopped.
@@ -811,6 +818,9 @@ impl App {
             return;
         }
         self.spend.codex_stop = None;
+        if stop.load(Ordering::Acquire) {
+            return;
+        }
         self.take_codex_limits(account, limits);
     }
 
