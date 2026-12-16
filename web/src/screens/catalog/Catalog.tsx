@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Button, Card, Choices, Code, Composer, Diff, Group, Markdown, Member, Popover, Row, Status, type DiffLine, type Suggestion } from "../../core";
+import { Button, Card, Choices, Code, Composer, Diff, Group, Markdown, Member, Popover, Row, Status, Steps, type DiffLine, type Suggestion } from "../../core";
 
 /* The catalog: every core component in each state that applies to it, with sample words only. */
 
@@ -128,6 +128,13 @@ function All() {
         <State name="idle"><Status tone="idle">idle</Status></State>
       </Section>
 
+      <Section title="Steps">
+        <State name="working"><span className="cat-narrow"><Steps steps={["done", "now", "todo", "todo", "todo"]} label="Working, step 2 of 5" /></span></State>
+        <State name="waits for you"><span className="cat-narrow"><Steps steps={["done", "done", "you", "todo"]} label="Your approval, step 3 of 4" /></span></State>
+        <State name="failed"><span className="cat-narrow"><Steps steps={["done", "bad", "todo"]} label="Stopped, step 2 of 3" /></span></State>
+        <State name="done"><span className="cat-narrow"><Steps steps={["done", "done", "done"]} label="Merged" /></span></State>
+      </Section>
+
       <Section title="Member name">
         <State name="name and role"><Member name="cedar" role="writer" colour={0} /></State>
         <State name="other colours"><span className="cat-row"><Member name="finch" colour={1} /><Member name="moss" colour={2} /><Member name="pebble" colour={3} /></span></State>
@@ -149,7 +156,7 @@ function All() {
         <State name="rows">
           <div className="cat-list">
             {["Keep the export headers stable", "Verify the offline queue", LONG].map((t, i) => (
-              <Row key={i} lead={<span className="c-mono">#{41 + i}</span>} title={t} meta={i === 1 ? "Working" : "Merged"} metaEnd={i === 1 ? <Status tone="wait">1 for you</Status> : null} selected={row === i} onSelect={() => setRow(i)} />
+              <Row key={i} lead={<span className="c-mono">#{41 + i}</span>} title={t} body={<Steps steps={i === 1 ? ["done", "now", "todo", "todo", "todo"] : ["done", "done", "done", "done", "done"]} label={i === 1 ? "Working, step 2 of 5" : "Merged, step 5 of 5"} />} meta={i === 1 ? "Working" : "Merged"} metaEnd={i === 1 ? <Status tone="wait">1 for you</Status> : null} selected={row === i} onSelect={() => setRow(i)} />
             ))}
           </div>
         </State>

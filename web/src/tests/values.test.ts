@@ -39,12 +39,14 @@ test("a theme with a missing role or an unreadable text colour fails the check",
   expect(Object.keys(t.roles).sort()).not.toEqual(ROLES);
 });
 
-test("every variable the core reads is set by the values, in both values files", () => {
+// The core and the frame: both draw with the values only
+const frame = fileURLToPath(new URL("../screens/frame/", import.meta.url));
+const sources = () =>
+  [core, frame].flatMap((dir) => readdirSync(dir).filter((f) => f !== "values.ts" && f !== "sample.ts" && /\.(css|tsx?)$/.test(f)).map((f) => [f, readFileSync(resolve(dir, f), "utf8")] as const));
+
+test("every variable the core and the frame read is set by the values, in both values files", () => {
   const used = new Set<string>();
-  for (const f of readdirSync(core)) {
-    if (f === "values.ts" || !/\.(css|tsx?)$/.test(f)) continue;
-    for (const m of readFileSync(resolve(core, f), "utf8").matchAll(/var\((--[a-z0-9-]*[a-z0-9])\b(?!-\$)/g)) used.add(m[1]);
-  }
+  for (const [, text] of sources()) for (const m of text.matchAll(/var\((--[a-z0-9-]*[a-z0-9])\b(?!-\$)/g)) used.add(m[1]);
   used.delete("--member"); // set by Member from --member-N, the member's colour by position
   for (const v of [values, altValues]) for (const id of Object.keys(v.themes)) {
     const set = cssVars(v, id);
@@ -52,7 +54,7 @@ test("every variable the core reads is set by the values, in both values files",
   }
 });
 
-test("outside values.ts the core writes no colour, size, font or duration", () => {
+test("outside values.ts the core and the frame write no colour, size, font or duration", () => {
   const banned = [
     [/#[0-9a-fA-F]{3,8}\b/, "a hex colour"],
     [/\b(rgb|hsl|oklch|lab)a?\(/, "a colour function"],
@@ -61,9 +63,8 @@ test("outside values.ts the core writes no colour, size, font or duration", () =
   ] as const;
   const breakpoints = new Set(Object.values(values.scale.breakpoint));
   const found: string[] = [];
-  for (const f of readdirSync(core)) {
-    if (f === "values.ts" || !/\.(css|tsx?)$/.test(f)) continue;
-    readFileSync(resolve(core, f), "utf8").split("\n").forEach((line, i) => {
+  for (const [f, text] of sources()) {
+    text.split("\n").forEach((line, i) => {
       let code = line.replace(/\/\*.*?\*\/|\/\/.*$/g, "");
       // @media and @container cannot read a variable: their widths must be the values' breakpoints
       const cond = /@(media|container)[^{]*/.exec(code);

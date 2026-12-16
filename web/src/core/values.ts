@@ -74,6 +74,8 @@ export interface Scale {
   shadow: Record<"light" | "dark", { rest: string; float: string; over: string }>;
   /** Widths where the layout changes. @media and @container cannot read a variable, so their numbers must be one of these. */
   breakpoint: { narrow: string; wide: string };
+  /** The screen's frame: the top bar's and the foot's height, the task rail's and the desk's width. */
+  frame: { bar: string; foot: string; rail: string; desk: string };
   /** Durations: a hover, an entrance, a close, and the slow pulse of something working. */
   motion: { ease: string; fast: string; normal: string; leave: string; breathe: string };
 }
@@ -136,6 +138,7 @@ export const values: Values = {
       },
     },
     breakpoint: { narrow: "759px", wide: "1199px" },
+    frame: { bar: "52px", foot: "30px", rail: "288px", desk: "560px" },
     motion: { ease: "cubic-bezier(.23, 1, .32, 1)", fast: "140ms", normal: "220ms", leave: "120ms", breathe: "1600ms" },
   },
   themes: github,
@@ -203,7 +206,7 @@ export function cssVars(v: Values, themeId: string): Record<string, string> {
   for (const [k, c] of Object.entries(colours(theme, v.scale))) out["--" + kebab(k)] = c;
   theme.members.forEach((c, i) => { out["--member-" + i] = c; });
   const s = v.scale;
-  const groups = { font: s.font, size: s.size, lh: s.lineHeight, weight: s.weight, space: s.space, radius: s.radius, control: s.control, line: s.line, mark: s.mark, motion: s.motion };
+  const groups = { font: s.font, size: s.size, lh: s.lineHeight, weight: s.weight, space: s.space, radius: s.radius, control: s.control, line: s.line, mark: s.mark, frame: s.frame, motion: s.motion };
   for (const [g, entries] of Object.entries(groups)) for (const [k, val] of Object.entries(entries)) out[`--${g}-${kebab(k)}`] = String(val);
   out["--measure"] = s.measure;
   for (const [k, val] of Object.entries(s.shadow[theme.dark ? "dark" : "light"])) out["--shadow-" + k] = val;

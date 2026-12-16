@@ -25,6 +25,17 @@ that every text role reaches WCAG AA on each background it is read on.
 `?theme=github-light` or `?theme=github-dark`. Add `&values=alt` to draw the
 same components with a second values file.
 
+## Frame and decision desk
+
+`frame.html` shows the screen's frame with sample data: the top bar, the task
+rail, the talk with what waits and the composer, the decision desk and the
+foot. Add `?desk=43` (a review), `?desk=127` (a plan) or `?desk=131` (a
+permission) to open the desk, and `?theme=github-dark` for the dark theme.
+`src/screens/frame/Frame.tsx` takes each part from outside and knows no
+engine or TSP. `sample.ts` holds the sample; `NOT_IN_TSP` names each field it
+shows that TSP does not send today. The frame uses the values only, as the
+core does, and the same test checks it.
+
 ## TSP replay playground
 
 Serve the Vite build and open `replay.html`. Replay the short example or

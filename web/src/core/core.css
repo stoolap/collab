@@ -196,6 +196,22 @@
 .c-suggest-detail { color: var(--muted); font-size: var(--size-meta); }
 .c-composer-error { padding: 0 var(--space-3) var(--space-2); color: var(--bad); font-size: var(--size-meta); }
 
+/* ---- Steps ---- */
+.c-steps { display: flex; align-items: center; }
+.c-step { display: flex; flex: 1; align-items: center; }
+.c-step:first-child { flex: none; }
+.c-step::before { content: ""; flex: 1; height: var(--line-hair); background: var(--l3); }
+.c-step:first-child::before { content: none; }
+.c-step[data-reached]::before { background: var(--muted); }
+.c-step::after {
+  content: ""; flex: none; width: calc(var(--mark-dot) + var(--line-mark)); height: calc(var(--mark-dot) + var(--line-mark));
+  border-radius: var(--radius-pill); background: var(--bg); box-shadow: inset 0 0 0 var(--line-hair) var(--muted);
+}
+.c-step[data-state="done"]::after { background: var(--muted); }
+.c-step[data-state="now"]::after { background: var(--accent); box-shadow: 0 0 0 var(--line-mark) var(--accent-soft); }
+.c-step[data-state="you"]::after { background: var(--text); box-shadow: 0 0 0 var(--line-mark) var(--l3); }
+.c-step[data-state="bad"]::after { background: var(--bad); box-shadow: none; }
+
 @media (prefers-reduced-motion: reduce) {
   .c-root *, .c-pop { animation: none !important; transition: none !important; }
 }

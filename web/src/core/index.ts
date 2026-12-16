@@ -12,4 +12,5 @@ export { Member } from "./Member";
 export { Popover } from "./Popover";
 export { Row, type RowProps } from "./Row";
 export { Status, type Tone } from "./Status";
+export { Steps, type StepState } from "./Steps";
 export { applyValues, contrast, colours, cssVars, mix, over, TEXT_ON, values, type Roles, type Scale, type Theme, type Values } from "./values";
