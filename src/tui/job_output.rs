@@ -334,7 +334,10 @@ pub(super) fn source(command: &str, output: &Path) -> Option<Source> {
     let mut matched = None;
     let mut redirects = 0;
     for call in calls {
-        let runner = match call {
+        // `NAME=value` before a command sets its environment; a quoted or
+        // expanded one is left as it is, and no runner follows it
+        let program = call.iter().position(|word| !matches!(word, Word::Text(w, false) if is_assignment(w))).unwrap_or(call.len());
+        let runner = match &call[program..] {
             [Word::Text(a, _), Word::Text(b, _), Word::Text(c, _), ..] => match (a.as_str(), b.as_str(), c.as_str()) {
                 ("gh", "run", "watch") => Some(Runner::Watch),
                 ("cargo", "nextest", "run") => Some(Runner::Nextest),
@@ -345,12 +348,18 @@ pub(super) fn source(command: &str, output: &Path) -> Option<Source> {
         if runner.is_some() && call.iter().any(|word| matches!(word, Word::Op(op) if matches!(op.as_str(), "(" | ")"))) {
             return None;
         }
+        // another call may drop its own output, as a helper's `2>/dev/null`;
+        // `exec` would drop the shell's, the runner's too
+        let quiet_helper = runner.is_none() && !call.iter().any(|word| matches!(word, Word::Text(w, _) if w == "exec"));
         let mut target = None;
         for (i, word) in call.iter().enumerate() {
             if let Word::Op(op) = word
                 && let Some(Word::Text(path, _)) = call.get(i + 1)
                 && matches!(op.as_str(), ">" | "&>" | ">>" | "&>>" | ">&" | ">|")
             {
+                if quiet_helper && path == "/dev/null" {
+                    continue;
+                }
                 redirects += 1;
                 // An old complete block can survive in an append log. The
                 // shell expands only a `~` that starts the word; one inside
@@ -381,6 +390,15 @@ pub(super) fn source(command: &str, output: &Path) -> Option<Source> {
         return None;
     }
     Some(Source { runner: Some(runner), path })
+}
+
+/// A plain environment assignment: a name, `=`, a value with no expansion.
+fn is_assignment(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, value)| {
+        name.chars().next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && !value.contains(['$', '`', '*', '?', '[', '{', '}', '~'])
+    })
 }
 
 #[cfg(test)]
@@ -501,6 +519,13 @@ mod tests {
         assert_eq!(found(&command), watch(short));
         assert_eq!(found("gh run watch 5"), watch(own.clone()));
         assert_eq!(found("cargo nextest run"), Some(Source { runner: Some(Runner::Nextest), path: own.clone() }));
+        // assignments before the runner set its environment
+        assert_eq!(
+            found("CARGO_TERM_COLOR=never CARGO_TARGET_DIR=/tmp/t cargo nextest run"),
+            Some(Source { runner: Some(Runner::Nextest), path: own.clone() })
+        );
+        // a helper that drops only its own stderr leaves the runner's output
+        assert_eq!(found(r#"id=$(gh run list -L 1 -q '.[0].databaseId' 2>/dev/null); gh run watch "$id""#), watch(own.clone()));
         for command in [
             "gh run watch $id > $LOG",
             "gh run watch $id > ~/log",
@@ -513,6 +538,12 @@ mod tests {
             "gh run watch $id > one; cat other > one",
             "cd other && gh run watch $id > relative-log",
             "echo $(gh run watch $id > not-its-output)",
+            "CARGO_TERM_COLOR=never cargo nextest run > /dev/null",
+            "CARGO_TERM_COLOR=never cargo nextest run | tail",
+            "\"A=1\" cargo nextest run",
+            "A=$(date) cargo nextest run",
+            "exec > /dev/null; gh run watch $id",
+            "gh run watch $id 2>/dev/null",
         ] {
             assert_eq!(found(command), None, "{command}");
         }

@@ -117,9 +117,12 @@ pub(crate) fn tools(set: Option<&str>) -> Option<&str> {
 
 pub(crate) fn brief(name: &str) -> String {
     use crate::runtime::mcp::{Brief, Idle, JOINED};
-    const FULL_SET: &str = "Asked for what a Claude Code tool you lack does (a subagent, a monitor): say collab \
-starts members with a short list, and `COLLAB_TOOLS=default collab` gives the full set. ";
-    Brief { moves: true, idle: Idle::EndTurn(FULL_SET), ..JOINED }.render(name)
+    // only Claude Code's background jobs show the user a progress readout
+    const CLAUDE_CODE: &str = "Asked for what a Claude Code tool you lack does (a subagent, a monitor): say collab \
+starts members with a short list, and `COLLAB_TOOLS=default collab` gives the full set. Run a CI watch or a long \
+test run in the background as a plain command. Do not send its output to /dev/null or a pipe: collab shows the \
+user its progress from that output. ";
+    Brief { moves: true, idle: Idle::EndTurn(CLAUDE_CODE), ..JOINED }.render(name)
 }
 
 /// Claude Code as member `l` runs: its collab server, the group's hook,
@@ -1570,12 +1573,14 @@ mod tests {
 
     #[test]
     fn the_brief_names_the_default_edit_and_plan_tools() {
-        let b = crate::runtime::mcp::tests::check_workflow(brief, "e47e2490b862f9fc426fcdb42f89634f2043c83a834c5346889f59bb3f959bd9");
+        let b = crate::runtime::mcp::tests::check_workflow(brief, "01850d281861029e03eeab766a33071ec89576e05bda23b1cda405662e112223");
         for tool in ["Edit", "Write", "EnterPlanMode", "ExitPlanMode"] {
             assert!(TOOLS.split(',').any(|t| t == tool) && b.contains(tool), "{tool}");
         }
         assert!(b.contains("COLLAB_TOOLS=default collab") && b.contains("`move_lines`"));
         assert!(b.contains("end your turn: collab sends you") && !b.contains("call `wait`") && !b.contains("plan_mode"));
+        // only Claude Code's background jobs show a progress readout
+        assert!(b.contains("Do not send its output to /dev/null or a pipe"));
     }
 
     /// A permission request for a person's MCP tool that collab's server
