@@ -218,11 +218,16 @@ fn live_edit_hides_every_line_its_finished_card_hides() {
         // the key's BEGIN line ends the old text, its body starts the new
         edit("x\n-----BEGIN PRIVATE KEY-----", "QQQQQQQQQQQQQQQQ\n-----END PRIVATE KEY-----\n"),
         patch(" -----BEGIN PRIVATE KEY-----\n-QQQQQQQQQQQQQQQQ\n+QQQQQQQQQQQQQQQQQQ\n -----END PRIVATE KEY-----\n"),
+        (
+            "MultiEdit",
+            json!({ "file_path": "/nonexistent/k.txt", "edits": [{ "old_string": "a", "new_string": "ghp_QQQQQQQQ0QQQQQQQQ" }, { "old_string": pem, "new_string": "b" }] }),
+        ),
+        ("NotebookEdit", json!({ "notebook_path": "/nonexistent/k.ipynb", "new_source": format!("ghp_QQQQQQQQ0QQQQQQQQ\n{pem}") })),
     ];
     for (tool, input) in cases {
         let (shown, finished) = match tool {
-            "Edit" => ("Edit".to_owned(), input.clone()),
-            _ => crate::harness::native::patch::shown(input["patch"].as_str().unwrap(), std::path::Path::new("/nonexistent")),
+            "apply_patch" => crate::harness::native::patch::shown(input["patch"].as_str().unwrap(), std::path::Path::new("/nonexistent")),
+            _ => (tool.to_owned(), input.clone()),
         };
         let mut diff = render::edit_diff(&shown, &finished);
         let raw: Vec<(Mark, String)> = diff.clone();
@@ -240,6 +245,16 @@ fn live_edit_hides_every_line_its_finished_card_hides() {
                 assert!(!live.lines().any(|l| l == format!("{sign}{raw}")), "{input}: {live}");
             }
         }
+        // the finished card, a NotebookEdit's its input, through the app.
+        // It shows a key's body in two cases the live card hides: the
+        // BEGIN line as unchanged context, cut before it masks, and a
+        // PEM key inside a NotebookEdit's JSON
+        assert!(live.contains("[secret]") && !live.contains('Q'), "{live}");
+        let leaks = matches!(tool, "apply_patch" | "NotebookEdit");
+        app.agent_event(0, AgentEvent::ToolUse { id: "live".into(), name: shown, input: finished });
+        let card = format!("{}\n{}\n{}", app.entries[ix].text, app.entries[ix].detail, term(&app, ix).join("\n"));
+        assert_eq!(card.contains('Q'), leaks, "{card}");
+        assert!(leaks || card.contains("[secret]"), "{card}");
     }
 }
 
