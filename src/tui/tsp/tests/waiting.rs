@@ -372,3 +372,63 @@ fn a_plan_brought_back_after_a_restart_keeps_its_kept_reply_in_one_conversation(
     assert_eq!((rows[0].0, rows[0].4), (plan, Some("waiting for approval")));
     assert!(rows[0].1.ends_with(" · 2 messages"), "{rows:?}");
 }
+
+/// Plans from before a new plan closed the old one still say plan.user.
+/// After a restart only a member's latest plan waits, however far back
+/// the stream dropped it; the older ones offer no approval.
+#[test]
+fn only_a_member_s_latest_plan_waits_after_a_restart() {
+    for more in [0, crate::tui::KEPT] {
+        let mut app = App::offline(&["alice", "bob"]);
+        let human = app.opts.human.clone();
+        app.hub.set_person(&human);
+        let plan = |app: &mut App, author: &str, body: &str| {
+            let at = post(app, author, "plan", body, About { step: Some("plan.review".into()), ..About::default() });
+            app.entries[at].post
+        };
+        let old = [plan(&mut app, "alice", "Old plan."), plan(&mut app, "alice", "Older plan's successor.")];
+        let approved = plan(&mut app, "alice", "Approved plan.");
+        let waits = plan(&mut app, "bob", "Bob's plan.");
+        // as such plans stand in the database
+        app.hub
+            .write(|s| {
+                s.set_plan(old[0], "plan.user")?;
+                s.set_plan(old[1], "plan.user")?;
+                s.set_plan(approved, "plan.approved")?;
+                s.set_plan(waits, "plan.user")
+            })
+            .unwrap();
+        let stored = |app: &App| app.hub.read(|s| old.iter().map(|&id| s.stored_plan_step(id)).collect::<stoolap::Result<Vec<_>>>()).unwrap();
+        let user = Some("plan.user".to_owned());
+        assert_eq!(stored(&app), [user.clone(), user.clone()]);
+        let mut found = Vec::new();
+        app.hub.write(|s| s.waiting_for(&human, &mut found)).unwrap();
+        assert_eq!(found.iter().map(|m| m.id).collect::<Vec<_>>(), [waits], "{more}");
+        for n in 0..more {
+            post(&mut app, "bob", "say", &format!("@{human} Note {n}."), About::default());
+        }
+        app.keep().unwrap();
+        let mut resumed = App::offline(&["alice", "bob"]);
+        resumed.tern = true;
+        std::mem::swap(&mut app.paths, &mut resumed.paths);
+        resumed.hub = app.hub.clone();
+        assert!(resumed.replay());
+        let posts: Vec<i64> = waiting(&resumed).iter().map(|&i| resumed.entries[i].post).collect();
+        assert_eq!(posts, [waits], "{more}");
+        for id in old {
+            if let Some(row) = resumed.entries.iter().position(|e| e.post == id) {
+                assert!(!resumed.plan_waiting(row), "{more}");
+            }
+        }
+        resumed.tern = false;
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+        resumed.panel = Some((Panel::Inbox, 0));
+        term.draw(|f| resumed.draw(f)).unwrap();
+        let text = super::super::super::buffer_text(term.backend().buffer(), false);
+        let heads: Vec<&str> = text.lines().filter(|l| l.contains("waiting for")).map(str::trim).collect();
+        assert_eq!(heads.len(), 1, "{text}");
+        assert!(heads[0].contains("@bob · plan"), "{heads:?}");
+        // only read: the rows hold what they held
+        assert_eq!(stored(&resumed), [user.clone(), user.clone()]);
+    }
+}

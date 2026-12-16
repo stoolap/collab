@@ -379,6 +379,7 @@ pub struct Session {
     plan_get: Statement,
     plan_set: Statement,
     plan_last: Statement,
+    plan_next: Statement,
     last_poll: Statement,
     poll_add: Statement,
     poll_get: Statement,
@@ -769,6 +770,9 @@ impl Session {
             plan_get: db.prepare("SELECT author, step, whom FROM messages WHERE id = $1 AND kind = 'plan' AND step IS NOT NULL")?,
             plan_set: db.prepare("UPDATE messages SET step = $2 WHERE id = $1 AND kind = 'plan' AND step = $3")?,
             plan_last: db.prepare("SELECT step FROM messages WHERE author = $1 AND kind = 'plan' AND step IS NOT NULL ORDER BY id DESC LIMIT 1")?,
+            // the author's next plan from plan mode: the step range keeps
+            // the read on the plans' rows of the step index
+            plan_next: db.prepare("SELECT MIN(id) FROM messages WHERE id > $1 AND author = $2 AND kind = 'plan' AND step >= 'plan.' AND step < 'plan/'")?,
             db,
         })
     }
@@ -864,7 +868,8 @@ impl Session {
 
     /// The messages that wait for `person`'s decision, oldest first: a plan
     /// for their approval, the last done notice of a task only they review,
-    /// and a question a task waits on. Read once at a start.
+    /// and a question a task waits on. Read once at a start. A plan waits
+    /// as `plan` reads it: one its author's later plan follows does not.
     pub fn waiting_for(&self, person: &str, out: &mut Vec<Recent>) -> Result<()> {
         let mut rows = self.db.query(
             "SELECT id, author, kind, body, at, actor, task, sha, step, whom FROM messages WHERE (kind = 'plan' AND step = 'plan.user') \
@@ -873,10 +878,18 @@ impl Session {
              ORDER BY id",
             (person,),
         )?;
+        let mut found = Vec::new();
         while rows.advance() {
-            out.push(recent(rows.current_row()));
+            found.push(recent(rows.current_row()));
         }
-        rows.error().map_or(Ok(()), Err)
+        rows.error().map_or(Ok(()), Err)?;
+        drop(rows);
+        for m in found {
+            if m.kind != "plan" || self.plan_step(m.id)? == Some(PlanStep::User) {
+                out.push(m);
+            }
+        }
+        Ok(())
     }
 
     /// The highest message and task ids.

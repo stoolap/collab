@@ -863,13 +863,32 @@ impl Session {
 
     /// Plan `id` from plan mode: its author, step (plan.review, plan.user,
     /// plan.back, plan.approved) and reviewer. None for any other message.
+    /// An open plan its author's later plan follows reads as replaced by
+    /// it: a plan from before a new plan closed the old one waits no more.
     pub fn plan(&self, id: i64) -> Result<Option<(String, String, Option<String>)>> {
+        let Some((author, mut step, whom)) = self.stored_plan(id)? else { return Ok(None) };
+        if PlanStep::parse(&step).active()
+            && let Some(next) = self.plan_next.query_opt::<Option<i64>, _>((id, author.as_str()))?.flatten()
+        {
+            step = format!("plan.replaced:{next}");
+        }
+        Ok(Some((author, step, whom)))
+    }
+
+    /// Plan `id` as its row holds it: author, step and reviewer.
+    fn stored_plan(&self, id: i64) -> Result<Option<(String, String, Option<String>)>> {
         let mut rows = self.plan_get.query((id,))?;
         if !rows.advance() {
             return rows.error().map_or(Ok(None), Err);
         }
         let r = rows.current_row();
         Ok(Some((text(r, 0).to_owned(), text(r, 1).to_owned(), r.get(2).and_then(Value::as_str).map(str::to_owned))))
+    }
+
+    /// The step plan `id`'s row holds.
+    #[cfg(test)]
+    pub fn stored_plan_step(&self, id: i64) -> Result<Option<String>> {
+        Ok(self.stored_plan(id)?.map(|(_, step, _)| step))
     }
 
     pub(crate) fn plan_step(&self, id: i64) -> Result<Option<PlanStep>> {
@@ -884,10 +903,11 @@ impl Session {
         Ok(self.plan_set.execute((id, to, from))? == 1)
     }
 
+    /// Sets the step plan `id`'s row holds, whatever it was.
     #[cfg(test)]
     pub fn set_plan(&self, id: i64, step: &str) -> Result<()> {
-        if let Some((_, from, _)) = self.plan(id)? {
-            self.transition_plan(id, &from, step)?;
+        if let Some(from) = self.stored_plan_step(id)? {
+            assert!(self.transition_plan(id, &from, step)?, "plan #{id} stays {from}");
         }
         Ok(())
     }
