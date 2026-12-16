@@ -42,7 +42,115 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - shell: bash
+      - name: Build
+        shell: bash
+        run: |
+          for t in $(echo "${{ matrix.target }}" | tr , ' '); do
+            cargo build --profile dist --locked --target "$t"
+          done
+      - name: Sign macOS binaries
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          for secret in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_TEAM_ID; do
+            [[ -n "${!secret}" ]] || fail "Missing $secret."
+          done
+          [[ "$APPLE_SIGNING_IDENTITY" == 'Developer ID Application: '* ]] || fail 'APPLE_SIGNING_IDENTITY must name a Developer ID Application identity.'
+
+          umask 077
+          export LC_ALL=C
+          work="$RUNNER_TEMP/collab-signing"
+          mkdir "$work"
+          keychain="$work/signing.keychain-db"
+          password=$(openssl rand -hex 32)
+          printf '%s' "$APPLE_CERTIFICATE" | tr -d '\r\n' | base64 --decode >"$work/certificate.p12" || fail 'APPLE_CERTIFICATE is not valid base64.'
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$work/certificate.p12" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -t cert -f pkcs12 -k "$keychain" >/dev/null 2>&1 ||
+            fail 'Cannot import APPLE_CERTIFICATE with APPLE_CERTIFICATE_PASSWORD.'
+          security set-key-partition-list -S apple-tool:,apple: -k "$password" "$keychain" >/dev/null 2>&1 || fail 'Cannot grant codesign access to the temporary keychain.'
+          security list-keychains -d user -s "$keychain"
+          rm -f "$work/certificate.p12"
+
+          identity_hash() {
+            security find-identity -p codesigning "$@" "$keychain" |
+              awk -F '"' '$2 == ENVIRON["APPLE_SIGNING_IDENTITY"] && !hash { split($1, fields, " "); hash = fields[2] } END { if (hash) print hash }'
+          }
+          identity=$(identity_hash -v)
+          if [[ -z "$identity" ]]; then
+            [[ -z "$(identity_hash)" ]] || fail 'The configured signing identity is not trusted. Check its expiry and Developer ID certificate chain.'
+            fail 'No imported signing identity matches APPLE_SIGNING_IDENTITY. Export the certificate with its private key.'
+          fi
+
+          for t in $(echo "${{ matrix.target }}" | tr , ' '); do
+            bin="target/$t/dist/collab"
+            codesign --force --sign "$identity" --keychain "$keychain" --options runtime --timestamp --identifier com.stoolap.collab "$bin" || fail "Cannot sign $t."
+            codesign --verify --strict "$bin" || fail "Invalid signature for $t."
+            signature=$(codesign --display --verbose=4 "$bin" 2>&1) || fail "Cannot read the signature for $t."
+            grep -Fxq "TeamIdentifier=$APPLE_TEAM_ID" <<< "$signature" || fail "$t signature does not match APPLE_TEAM_ID."
+            grep -Eq '^CodeDirectory .* flags=0x[[:xdigit:]]+\(([^)]*,)?runtime(,|\))' <<< "$signature" || fail "$t signature lacks the hardened runtime."
+          done
+      - name: Notarize macOS binaries
+        if: runner.os == 'macOS'
+        timeout-minutes: 17
+        shell: bash
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          for secret in APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            [[ -n "${!secret}" ]] || fail "Missing $secret."
+          done
+          work="$RUNNER_TEMP/collab-signing"
+          bins=()
+          for t in $(echo "${{ matrix.target }}" | tr , ' '); do
+            bins+=("target/$t/dist/collab")
+          done
+          zip -q "$work/submission.zip" "${bins[@]}"
+          notary() {
+            xcrun notarytool "$@" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID"
+          }
+          id=$(notary submit "$work/submission.zip" --output-format json 2>"$work/notary.err" |
+            jq -er '.id | select(test("^[0-9a-fA-F-]{36}$"))') || fail 'Cannot submit the macOS binaries. Check the Apple notary credentials and service status.'
+          echo "Apple notary submission: $id"
+          result=0
+          notary wait "$id" --timeout 12m --output-format json >"$work/result.json" 2>"$work/notary.err" || result=$?
+          status=$(jq -r '.status // empty' "$work/result.json" 2>/dev/null) || status=
+          if [[ "$result" == 0 && "$status" == Accepted ]]; then
+            echo 'Apple notarized both macOS binaries.'
+            exit 0
+          fi
+          if notary log "$id" "$work/log.json" >/dev/null 2>&1; then
+            jq -c '{status, statusSummary, issues} | walk(if type == "string" then
+              reduce [env.APPLE_ID, env.APPLE_PASSWORD, env.APPLE_TEAM_ID][] as $secret (. ; split($secret) | join("[redacted]"))
+              else . end)' "$work/log.json" || echo 'Cannot read the Apple notary log.'
+          fi
+          if [[ "$result" == 124 || "$status" == 'In Progress' ]] || grep -Eiq 'timed out|time.?out' "$work/notary.err"; then
+            fail "Apple did not finish notarizing $id within 12 minutes. The submission may still be processing."
+          fi
+          fail "Apple notary submission $id was not confirmed as Accepted."
+      - name: Remove macOS signing files
+        if: ${{ always() && runner.os == 'macOS' }}
+        shell: bash
+        run: |
+          work="$RUNNER_TEMP/collab-signing"
+          keychain="$work/signing.keychain-db"
+          if [[ -f "$keychain" ]] && ! security delete-keychain "$keychain"; then
+            rm -rf "$work"
+            exit 1
+          fi
+          rm -rf "$work"
+      - name: Smoke test and archive
+        shell: bash
         run: |
           host=$(rustc -vV | sed -n 's/^host: //p')
           # a pushed tag names the version; a rehearsal, on any branch or
@@ -52,7 +160,6 @@ jobs:
             *) want="collab $(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)" ;;
           esac
           for t in $(echo "${{ matrix.target }}" | tr , ' '); do
-            cargo build --profile dist --locked --target "$t"
             # run each binary the runner can run (its own target, and
             # macOS x86_64 under Rosetta): one that does not start, names
             # another version or fails the smoke test stops the release

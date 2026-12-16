@@ -823,6 +823,8 @@ the same builds and checks, with the archives kept as the run's
 artifacts. `tests/remote-check.sh` does not run the Linux ARM64 binary;
 the release workflow checks it on an ARM64 runner.
 
+The workflow signs and notarizes both macOS binaries; Apple does not support stapling a ticket to a standalone executable.
+
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE).
