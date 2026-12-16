@@ -85,6 +85,7 @@ export function FrameDemo({ theme, onTheme, desk = null, onSend }: FrameDemoProp
           colourOf={colourOf}
         />
       ) : null}
+      deskKey={on?.id}
       onCloseDesk={() => setOpen(null)}
       foot={
         <>

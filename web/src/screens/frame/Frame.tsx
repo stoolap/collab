@@ -18,6 +18,8 @@ export interface FrameProps {
   composer: ReactNode;
   /** The decision on the desk; none closes the desk. */
   desk?: ReactNode;
+  /** Which decision is on the desk: a new one picked outside the desk takes the focus. */
+  deskKey?: string | number;
   onCloseDesk?: () => void;
   foot?: ReactNode;
 }
@@ -45,7 +47,7 @@ function useMedia(q: string) {
  *   stays mounted (inert) under it, so its scroll and the draft are where they were.
  * Opening the desk moves the focus into it; closing it gives the focus back to where it was.
  */
-export function Frame({ brand, crew, tools, rail, stream, waits, composer, desk, onCloseDesk, foot }: FrameProps) {
+export function Frame({ brand, crew, tools, rail, stream, waits, composer, desk, deskKey, onCloseDesk, foot }: FrameProps) {
   const mid = useMedia(query(values.scale.breakpoint.wide));
   const narrow = useMedia(query(values.scale.breakpoint.narrow));
   const [drawer, setDrawer] = useState(false);
@@ -63,12 +65,14 @@ export function Frame({ brand, crew, tools, rail, stream, waits, composer, desk,
   const pending = useRef(false);
   const toDesk = () => deskRef.current?.querySelector<HTMLElement>("[data-desk-start]")?.focus();
 
-  // the focus goes into the desk as it opens, and back where it was as it closes
+  // the focus goes into the desk as a decision opens on it from outside, and back where it was as
+  // the desk closes; a decision picked on the desk itself (Next, an answer) leaves the focus there
   useLayoutEffect(() => {
     if (open) {
       if (!deskRef.current?.contains(document.activeElement)) {
         // a task picked in the drawer: the drawer closes, and its button takes the focus back
-        back.current = drawer ? drawerBtn.current : last.current;
+        if (drawer) back.current = drawerBtn.current;
+        else back.current ??= last.current;
         if (drawer) { pending.current = true; setDrawer(false); } else toDesk();
       }
     } else if (back.current) {
@@ -78,7 +82,7 @@ export function Frame({ brand, crew, tools, rail, stream, waits, composer, desk,
       const again = was.isConnected ? was : [...(waitsRef.current?.querySelectorAll("button") ?? [])].find((b) => b.textContent === was.textContent);
       (again ?? streamRef.current)?.focus();
     }
-  }, [open]);
+  }, [open, deskKey]);
 
   // the talk opens at its newest end
   useLayoutEffect(() => {
@@ -107,7 +111,7 @@ export function Frame({ brand, crew, tools, rail, stream, waits, composer, desk,
     if (ev.key === "Escape" && drawer) { ev.preventDefault(); closeDrawer(); }
   };
   const waitsOnDesk = narrow && open;
-  // the open drawer covers the talk and the desk: Tab stays in the drawer and the top bar
+  // the open drawer covers the talk, the desk and the foot: Tab stays in the drawer and the top bar
   const covered = mid && drawer;
 
   return (
@@ -144,7 +148,7 @@ export function Frame({ brand, crew, tools, rail, stream, waits, composer, desk,
           </aside>
         ) : null}
       </div>
-      {foot ? <footer className="f-foot" aria-label="Status">{foot}</footer> : null}
+      {foot ? <footer className="f-foot" aria-label="Status" inert={covered}>{foot}</footer> : null}
     </div>
   );
 }

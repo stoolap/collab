@@ -163,6 +163,27 @@ test("narrow: a task picked in the drawer closes the drawer, opens the desk, and
   expect(document.activeElement).toBe(btn);
 });
 
+test("mid: with the desk open, another decision picked in the drawer closes it and takes the focus; what the drawer covers is out of reach", async () => {
+  const user = userEvent.setup();
+  setWidth(1000);
+  page();
+  await user.click(within(screen.getByRole("group", { name: "What waits for you" })).getByRole("button", { name: /Review/ }));
+  expect(title()).toBe("Preview the saved report");
+  const rail = screen.getByRole("complementary", { name: /tasks/ });
+  const btn = screen.getByRole("button", { name: "Tasks" });
+  await user.click(btn);
+  for (const covered of [desk(), screen.getByLabelText("The group's talk").closest("main"), screen.getByRole("contentinfo", { name: "Status" })]) expect(covered?.hasAttribute("inert")).toBe(true);
+  await user.click(within(rail).getByRole("button", { name: /Verify the offline queue without changing it/ }));
+  expect(rail.hasAttribute("inert")).toBe(true);
+  expect(desk().hasAttribute("inert")).toBe(false);
+  expect(screen.getByRole("contentinfo", { name: "Status" }).hasAttribute("inert")).toBe(false);
+  expect(title()).toBe("Verify the offline queue without changing it");
+  expect(document.activeElement?.textContent).toBe("Verify the offline queue without changing it");
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("complementary", { name: "Decision desk" })).toBeNull();
+  expect(document.activeElement).toBe(btn);
+});
+
 test("below the wide layout the rail is a drawer: out of reach until opened, Esc closes it", async () => {
   const user = userEvent.setup();
   setWidth(1000);
