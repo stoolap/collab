@@ -260,8 +260,6 @@ impl App {
             }
             Ev::Btw(name, question, answer) => self.btw_answer(&name, question, answer),
             Ev::Recap(stop, answer, line) => self.recap_answer(&stop, answer, line),
-            Ev::CodexLimits(limits) => self.take_limits(limits),
-            Ev::CodexMissing => self.codex_missing(),
             Ev::AntigravityQuota(usage) => self.take_antigravity_quota(usage),
             // its card, unless it was dropped as the stream grew
             Ev::Shell(id, ok, mut text) => {

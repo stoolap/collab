@@ -31,7 +31,6 @@ pub use crate::openai_accounting::Route;
 pub use crate::openai_accounting::pricing::Estimate;
 #[cfg(test)]
 pub(crate) use crate::openai_accounting::pricing::Total;
-use crate::runtime::agents::Limit;
 use crate::runtime::hub::Hub;
 pub use openai::models::ApiModel;
 
@@ -386,14 +385,6 @@ impl Provider {
     pub fn usage_window(self, name: &str) -> Option<&str> {
         match self {
             Self::Codex => name.strip_prefix(openai::responses::LIMIT),
-        }
-    }
-
-    /// The plan's limits now, for /spend, asked of `program` until `wait`.
-    /// Run off the UI thread.
-    pub fn read_limits(self, program: &str, wait: Duration) -> io::Result<Vec<Limit>> {
-        match self {
-            Self::Codex => openai::limits::read_limits(program, wait),
         }
     }
 }

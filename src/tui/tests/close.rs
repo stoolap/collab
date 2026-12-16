@@ -586,20 +586,6 @@ fn offline_apps_keep_picks_in_separate_temporary_roots() {
 }
 
 #[test]
-fn spend_skips_a_missing_codex_after_the_retry_interval() {
-    let mut app = app();
-    let (tx, _rx) = mpsc::channel();
-    app.tx = Some(tx);
-    app.agents[0].harness = harness::Kind::OpenAi;
-    app.sign_stamp.2 = true;
-    let last = Instant::now() - Duration::from_secs(61);
-    app.spend.codex_read = Some(last);
-    app.handle(Ev::CodexMissing);
-    app.submit("/spend");
-    assert_eq!(app.spend.codex_read, Some(last));
-}
-
-#[test]
 fn ctrl_d_confirms_before_closing_and_escape_goes_back() {
     let mut app = app();
     app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));

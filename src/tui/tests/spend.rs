@@ -1,82 +1,29 @@
 use super::*;
 
-/// The limits request goes out only with a plan sign-in: a fake codex
-/// program counts its starts, 0 signed out or not yet read, 1 signed in.
-#[cfg(unix)]
 #[test]
-fn spend_starts_no_codex_without_a_plan_sign_in() {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().unwrap();
-    let starts = dir.path().join("starts");
-    let codex = dir.path().join("codex");
-    std::fs::write(&codex, format!("#!/bin/sh\necho start >> '{}'\n", starts.display())).unwrap();
-    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let count = || std::fs::read_to_string(&starts).map_or(0, |s| s.lines().count());
+fn spend_does_not_show_plan_limits_until_openai_reports_them() {
     let mut app = app();
-    let (tx, _rx) = mpsc::channel();
-    app.tx = Some(tx);
-    app.spend.codex = codex.display().to_string();
     app.agents[0].harness = harness::Kind::OpenAi;
-    // not yet read, then signed out; the once-a-minute stamp is cleared
-    // each time so it hides no start
-    app.submit("/spend");
-    app.spend.codex_read = None;
     app.sign_stamp.2 = true;
-    app.signed_out = true;
     app.submit("/spend");
-    app.spend.codex_read = None;
-    app.signed_out = false;
-    app.submit("/spend");
-    let until = Instant::now() + Duration::from_secs(10);
-    while count() == 0 && Instant::now() < until {
-        thread::sleep(Duration::from_millis(20));
-    }
-    // a start from the signed-out calls would show here as a second one
-    thread::sleep(Duration::from_millis(200));
-    assert_eq!(count(), 1);
-}
-
-/// The codex program's limits reader: /spend asks it only
-/// with a plan member in the group, not for one removed; with no codex
-/// there is no row and no error; what it reads is its own row.
-#[test]
-fn spend_asks_the_codex_program_only_for_a_plan_member() {
-    let mut app = app();
-    let (tx, _rx) = mpsc::channel();
-    app.tx = Some(tx);
-    app.submit("/spend");
-    assert_eq!(app.spend.codex_read, None);
-    app.agents[0].harness = harness::Kind::OpenAi;
-    // a plan member with no plan sign-in: codex is not started, so no
-    // request goes to its own account
-    app.submit("/spend");
-    assert_eq!(app.spend.codex_read, None);
-    app.sign_stamp.2 = true;
-    app.spend.codex_missing = true;
-    app.submit("/spend");
-    assert_eq!(app.spend.codex_read, None);
-    assert!(app.limits.is_empty() && !app.entries.iter().any(|e| e.kind == Kind::Error));
-    app.spend.codex_missing = false;
-    app.agents[0].removed = true;
-    app.submit("/spend");
-    assert_eq!(app.spend.codex_read, None);
-    let week = agents::Limit { name: "codex_seven_day".into(), used: 0.85, resets: 0, status: "allowed".into() };
-    app.handle(Ev::CodexLimits(vec![week]));
-    assert_eq!(limit_name(&app.limits[0].name), "OpenAI 7-day");
-    // Spend shows it alone; with a OpenAI answer's, that one only
-    assert_eq!(shown_limits(&app.limits).count(), 1);
-    let openai = agents::Limit { name: "openai_seven_day".into(), used: 0.5, resets: 0, status: "allowed".into() };
-    app.limits.push(openai);
-    assert_eq!(shown_limits(&app.limits).map(|l| l.name.as_str()).collect::<Vec<_>>(), ["openai_seven_day"]);
-    // an OpenAI 5-hour hides only the codex 5-hour: the 7-day stays
-    let limit = |name: &str| agents::Limit { name: name.into(), used: 0.1, resets: 0, status: "allowed".into() };
-    app.limits = vec![limit("openai_five_hour"), limit("codex_five_hour"), limit("codex_seven_day")];
-    let shown: Vec<_> = shown_limits(&app.limits).map(|l| limit_name(&l.name)).collect();
-    assert_eq!(shown, ["OpenAI 5-hour", "OpenAI 7-day"]);
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 35)).unwrap();
+    let mut draw = |app: &App| {
+        term.draw(|f| app.draw(f)).unwrap();
+        buffer_text(term.backend().buffer(), false)
+    };
+    let before = draw(&app);
+    assert!(before.contains(PLAN_USAGE) && before.contains("Manage ChatGPT usage") && !before.contains("limit "), "{before}");
+    assert_eq!(app.close_summary().usage, ["OpenAI: limits not reported"]);
+    let week = agents::Limit { name: "openai_seven_day".into(), used: 0.61, resets: 0, status: "allowed".into() };
+    app.agent_event(0, AgentEvent::Limits(vec![week]));
+    let after = draw(&app);
+    assert!(after.contains("7-day limit") && after.contains("61%"), "{after}");
+    assert!(app.openai_limits(&app.agents[0]).is_some_and(|line| line.contains("7-day 61%")));
+    assert_eq!(app.close_summary().usage, ["OpenAI: 7-day 39% left"]);
 }
 
 #[test]
-fn a_codex_member_s_limits_model_and_spend_are_its_own() {
+fn an_openai_member_s_limits_model_and_spend_are_its_own() {
     // OpenAI's windows are another account's, named apart from Claude's
     assert_eq!((limit_name("seven_day"), limit_name("openai_seven_day")), ("Claude 7-day".into(), "OpenAI 7-day".into()));
     // openai/X is collab's: none with no plan's list

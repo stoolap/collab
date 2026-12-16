@@ -373,8 +373,7 @@ const KEEP: [&str; 7] = [
     "x-codex-secondary-reset-at",
 ];
 
-/// The plan's usage limits the head of `res` says, each window as the
-/// Codex member names it, `LIMIT` for "codex_"; none when it says none.
+/// The plan's usage limits reported by `res`, with the `openai_` prefix.
 /// A window is there when its used share is a number and it says more
 /// than 0 (rate_limits.rs).
 fn limits(res: &http::Response) -> Vec<Limit> {

@@ -21,7 +21,6 @@
 pub mod api_key;
 pub mod auth;
 pub mod failures;
-pub mod limits;
 pub mod member;
 pub mod models;
 pub mod oauth;

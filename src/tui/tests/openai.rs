@@ -963,8 +963,7 @@ fn the_hub_learns_which_members_a_plan_pays_as_their_route_changes() {
     assert!(app.hub.on_plan().is_empty());
 }
 
-/// The plan's usage a OpenAI answer's head said goes to /spend's limits,
-/// as a Codex member's does, and to the OpenAI member's card; another's
+/// An OpenAI response reports plan limits to Spend and the member's card; another's
 /// card has none, nor an OpenAI one before any came. A Claude
 /// member's limits, another account's, are apart from them: in /spend,
 /// and on no OpenAI card.
@@ -1021,9 +1020,10 @@ fn another_account_s_sign_in_takes_the_plan_usage_a_refresh_keeps_it() {
     app.agents[0].harness = harness::Kind::OpenAi;
     app.sign_read();
     let at = chrono::Utc::now().timestamp() + 3600;
-    let wrapper = agents::Limit { name: "codex_five_hour".into(), used: 0.7, resets: at, status: "allowed".into() };
+    let claude = agents::Limit { name: "five_hour".into(), used: 0.7, resets: at, status: "allowed".into() };
     let week = agents::Limit { name: "openai_seven_day".into(), used: 0.85, resets: at, status: "allowed".into() };
-    app.agent_event(0, AgentEvent::Limits(vec![wrapper, week]));
+    app.take_limits(vec![claude.clone()]);
+    app.agent_event(0, AgentEvent::Limits(vec![week]));
     // the kept sign-in written again, the same account's: a refresh
     app.sign_stamp.0 = None;
     app.sign_state();
@@ -1033,7 +1033,7 @@ fn another_account_s_sign_in_takes_the_plan_usage_a_refresh_keeps_it() {
     app.sign_state();
     assert!(!app.signed_out);
     assert_eq!(plan_words(&app.agents[0], &app.limits), None);
-    assert_eq!(app.limits.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["codex_five_hour"]);
+    assert_eq!(app.limits, [claude]);
 }
 
 #[test]

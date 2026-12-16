@@ -5070,6 +5070,8 @@ fn the_usage_limits_are_in_the_spend_sheet_and_a_warning_is_said_once() {
     // not $0.00; with no Claude member no Claude limits
     app.agents[0].harness = crate::harness::Kind::OpenAi;
     app.sign_stamp.2 = true;
+    let s = app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
+    assert!(s.contains(crate::tui::PLAN_USAGE) && !s.contains("-hour limit") && !s.contains("-day limit"), "{s}");
     app.agent_event(0, AgentEvent::Limits(vec![Limit { name: "openai_seven_day".into(), used: 0.85, resets: 0, status: "allowed".into() }]));
     let s = app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
     for want in ["limits-OpenAI", "7-day limit · 85%", "ChatGPT plan"] {

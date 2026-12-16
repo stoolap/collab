@@ -2,6 +2,12 @@
 # ann's turn goes to tokens.py's fake service, and the Spend sheet's line
 # for it counts its session's input, cached and output tokens and its
 # requests; its card in the Members window has its context's share
+# The plan has no limit rows before the first response.
+type "/spend"
+key Return
+settle 1
+shot before-limits
+key Escape
 type "@ann run the tests"
 key Return
 settle 2

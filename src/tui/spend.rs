@@ -77,11 +77,6 @@ pub(super) struct State {
     /// Spend's OpenAI API limits line and the limits it says: made again
     /// only when a response says new ones, not each frame.
     api_limits_line: std::cell::RefCell<Option<(ApiLimits, String)>>,
-    /// When /spend last asked codex for its plan's limits.
-    pub(super) codex_read: Option<Instant>,
-    pub(super) codex_missing: bool,
-    /// The codex program /spend asks; a test's fake one counts its starts.
-    pub(super) codex: String,
     pub(super) agy: String,
     pub(super) quota_read: Option<Instant>,
     quota: Quota,
@@ -102,9 +97,6 @@ impl State {
             context_chart: Default::default(),
             activity: Default::default(),
             api_limits_line: Default::default(),
-            codex_read: None,
-            codex_missing: false,
-            codex: "codex".into(),
             agy: "agy".into(),
             quota_read: None,
             quota: Quota::Idle,
@@ -340,23 +332,9 @@ pub(super) fn openai_window(name: &str) -> Option<&str> {
     Provider::group_account().usage_window(name)
 }
 
-/// How a limit the codex program read starts.
-const CODEX_LIMIT: &str = "codex_";
-
-/// The usage limits Spend shows: a window the codex program read only when
-/// no OpenAI answer said the same window, as both are the ChatGPT plan's
-/// (the other windows stay).
-pub(super) fn shown_limits(limits: &[agents::Limit]) -> impl Iterator<Item = &agents::Limit> {
-    limits.iter().filter(|l| {
-        let Some(window) = l.name.strip_prefix(CODEX_LIMIT) else { return true };
-        !limits.iter().any(|n| openai_window(&n.name) == Some(window))
-    })
-}
-
 /// The ChatGPT plan's usage on an OpenAI member's card, "plan 5-hour 12% ·
-/// 7-day 40% · resets at 14:30" (the reset of the window used most), as
-/// a OpenAI answer's head said it; none until one says it. A
-/// Codex member's limits are not its: they can be another account's.
+/// 7-day 40% · resets at 14:30" (the reset of the window used most).
+/// No usage shown until an OpenAI response reports it.
 pub(super) fn plan_words(a: &Agent, limits: &[agents::Limit]) -> Option<String> {
     if a.harness.features().billing != harness::Billing::Collab {
         return None;
@@ -435,10 +413,8 @@ pub(super) fn count(n: u64) -> String {
     }
 }
 
-/// A usage limit's window as said, by its company: "five_hour" is "Claude
-/// 5-hour"; the ChatGPT plan's, an OpenAI member's "openai_five_hour"
-/// and the codex program's "codex_five_hour",
-/// "OpenAI 5-hour".
+/// A usage limit by company: "five_hour" is "Claude 5-hour" and
+/// "openai_five_hour" is "OpenAI 5-hour".
 pub(super) fn limit_name(name: &str) -> String {
     let (company, window) = limit_window(name);
     format!("{company} {window}")
@@ -448,7 +424,7 @@ pub(super) fn limit_window(name: &str) -> (&'static str, Cow<'static, str>) {
     if let Some(group) = name.strip_prefix(ANTIGRAVITY_LIMIT) {
         return ("Antigravity", Cow::Owned(format!("{group} 7-day")));
     }
-    let (company, name) = match name.strip_prefix(CODEX_LIMIT).or_else(|| openai_window(name)) {
+    let (company, name) = match openai_window(name) {
         Some(n) => ("OpenAI", n),
         None => ("Claude", name),
     };
@@ -619,7 +595,6 @@ impl App {
         let opening = !matches!(self.panel, Some((Panel::Spend, _)));
         self.spend_detail = None;
         self.panel = Some((Panel::Spend, 0));
-        self.read_codex_limits();
         if opening {
             self.spend.activity.request_history();
             self.spend.history_pending = true;
@@ -748,38 +723,6 @@ impl App {
         (!words.is_empty()).then(|| format!("API limits · {words}"))
     }
 
-    /// /spend opened: the plan's limits, asked of the codex program in the
-    /// background; at most once a minute. With no codex, no plan member in
-    /// the group or no plan sign-in, there is none to show.
-    pub(super) fn read_codex_limits(&mut self) {
-        if !self.plan_signed_in() || !self.agents.iter().any(|a| !a.removed && a.harness.features().plan_price.is_some()) {
-            return;
-        }
-        if self.spend.codex_missing || self.spend.codex_read.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
-            return;
-        }
-        let Some(tx) = self.tx.clone() else { return };
-        self.spend.codex_read = Some(Instant::now());
-        let codex = self.spend.codex.clone();
-        let _ =
-            thread::Builder::new().name("codex-limits".into()).spawn(move || match Provider::group_account().read_limits(&codex, Duration::from_secs(20)) {
-                Ok(limits) => {
-                    let _ = tx.send(Ev::CodexLimits(limits));
-                }
-                Err(e) => {
-                    crate::log!("collab: reading codex's rate limits: {e}");
-                    if e.kind() == io::ErrorKind::NotFound {
-                        let _ = tx.send(Ev::CodexMissing);
-                    }
-                }
-            });
-    }
-
-    /// No codex program to ask: /spend asks it no more.
-    pub(super) fn codex_missing(&mut self) {
-        self.spend.codex_missing = true;
-    }
-
     /// What reporting members spent since the last merge.
     pub(super) fn spent_since_merge(&mut self) -> f64 {
         std::mem::take(&mut self.spend.unmerged_usd).max(0.0)
@@ -808,7 +751,7 @@ impl App {
     pub(super) fn spend_sections<'a>(&'a self, members: &[&Agent]) -> [(&'static str, Vec<SpendLine<'a>>); 3] {
         let text = |key, text: String, dim| SpendLine::Text { key, text, dim, warn: false };
         let limits = |company: &'static str| {
-            shown_limits(&self.limits).filter(move |l| limit_window(&l.name).0 == company).map(|l| SpendLine::Limit {
+            self.limits.iter().filter(move |l| limit_window(&l.name).0 == company).map(|l| SpendLine::Limit {
                 key: &l.name,
                 window: limit_window(&l.name).1,
                 used: l.used,
