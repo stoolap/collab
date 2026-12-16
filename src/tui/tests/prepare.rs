@@ -197,6 +197,61 @@ fn live_edit_masks_a_key_at_a_lines_start_and_a_pem_key_on_either_side() {
     }
 }
 
+/// For the same input, every line the finished card hides is hidden on the
+/// live card too.
+#[test]
+fn live_edit_hides_every_line_its_finished_card_hides() {
+    let pem = "-----BEGIN PRIVATE KEY-----\nQQQQQQQQQQQQQQQQ\n-----END PRIVATE KEY-----\n";
+    let edit = |old: &str, new: &str| ("Edit", json!({ "file_path": "/nonexistent/k.txt", "old_string": old, "new_string": new }));
+    let patch = |body: &str| ("apply_patch", json!({ "patch": format!("*** Begin Patch\n*** Update File: k.pem\n@@\n{body}*** End Patch\n") }));
+    let cases = [
+        edit("sk-ant-api03-QQQQQQQQ0QQQQQQQQQQQQ\n", "ok\n"),
+        edit("ok\n", "ghp_QQQQQQQQ0QQQQQQQQ\n"),
+        edit(pem, "gone\n"),
+        edit("was\n", pem),
+        // the key's BEGIN line ends the old text, its body starts the new
+        edit("x\n-----BEGIN PRIVATE KEY-----", "QQQQQQQQQQQQQQQQ\n-----END PRIVATE KEY-----\n"),
+        patch(" -----BEGIN PRIVATE KEY-----\n-QQQQQQQQQQQQQQQQ\n+QQQQQQQQQQQQQQQQQQ\n -----END PRIVATE KEY-----\n"),
+    ];
+    for (tool, input) in cases {
+        let (shown, finished) = match tool {
+            "Edit" => ("Edit".to_owned(), input.clone()),
+            _ => crate::harness::native::patch::shown(input["patch"].as_str().unwrap(), std::path::Path::new("/nonexistent")),
+        };
+        let mut diff = render::edit_diff(&shown, &finished);
+        let raw: Vec<(Mark, String)> = diff.clone();
+        secrets::mask_lines(diff.iter_mut().map(|(_, l)| l));
+        let mut app = app();
+        let ix = edit_bytes(&mut app, tool, &input.to_string());
+        let live = app.entries[ix].live_code.as_ref().unwrap().text.clone();
+        for ((mark, raw), (_, masked)) in raw.iter().zip(&diff) {
+            let sign = match mark {
+                Mark::Del => '-',
+                Mark::Add => '+',
+                _ => continue,
+            };
+            if raw != masked {
+                assert!(!live.lines().any(|l| l == format!("{sign}{raw}")), "{input}: {live}");
+            }
+        }
+    }
+}
+
+/// An edit cut in the middle of a line shows only its whole lines; an
+/// empty side shows none.
+#[test]
+fn live_edit_shows_no_half_line_and_no_empty_side() {
+    for (input, shown) in [
+        (r#"{"file_path":"a.rs","old_string":"whole\nhal"#, "-whole"),
+        (r#"{"file_path":"a.rs","old_string":"","new_string":"new\n"}"#, "+new"),
+        (r#"{"file_path":"a.rs","old_string":"gone\n","new_string":""}"#, "-gone"),
+    ] {
+        let mut app = app();
+        let ix = edit_bytes(&mut app, "Edit", input);
+        assert_eq!(app.entries[ix].live_code.as_ref().map(|c| c.text.as_str()), Some(shown), "{input}");
+    }
+}
+
 #[test]
 fn live_edit_shows_its_last_eight_lines_signed_and_its_finished_diff_takes_the_card() {
     let mut app = app();
