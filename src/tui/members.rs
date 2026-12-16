@@ -349,7 +349,12 @@ impl App {
         }
         self.hub.set_roles(roles);
         self.hub.report_changed();
-        self.info(format!("@{name} {}", role.map_or("has no role now".to_owned(), |r| format!("is a {} now", r.name()))));
+        if let Some(role) = role {
+            let article = if role == Role::Advisor { "an" } else { "a" };
+            self.info(format!("@{name} is {article} {} now", role.name()));
+        } else {
+            self.info(format!("@{name} has no role now"));
+        }
     }
 
     pub(super) fn rewind(&mut self, rest: &str) {

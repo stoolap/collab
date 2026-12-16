@@ -841,6 +841,11 @@ fn role_sets_a_members_role_as_the_members_window_does() {
     app.submit("/role @nobody writer");
     assert_eq!(last(&app), "/role @name ROLE: one of writer, reviewer, advisor, none");
     assert_eq!(app.hub.role("alice"), Some(Role::Reviewer));
+    for (role, article) in [(Role::Advisor, "an"), (Role::Writer, "a")] {
+        app.submit(&format!("/role @alice {}", role.name()));
+        assert_eq!(app.hub.role("alice"), Some(role));
+        assert_eq!(last(&app), format!("@alice is {article} {} now", role.name()));
+    }
     // none takes it away
     app.submit("/role @alice none");
     assert_eq!((app.hub.role("alice"), last(&app)), (None, "@alice has no role now".to_owned()));
