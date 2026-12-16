@@ -179,7 +179,7 @@ impl App {
         let check_h = room(if check_open { 10 } else { usize::from(check_hint.is_some()) });
         // blank rows keep the stream apart from the status line above and
         // the board below; a rule closes the message line, the status bar on it
-        let [status, _, stream, _, working, tasks, queued, ask, check, list, input, rule] = Layout::vertical([
+        let [status, _, stream, _, working, tasks, queued, ask, auxiliary, input, rule] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Length(top_h),
             Constraint::Min(1),
@@ -188,12 +188,13 @@ impl App {
             Constraint::Length(board_h),
             Constraint::Length(queue_h),
             Constraint::Length(ask_h),
-            Constraint::Length(check_h),
-            Constraint::Length(shown as u16),
+            Constraint::Length(check_h + shown as u16),
             Constraint::Length(input_h),
             Constraint::Length(1),
         ])
         .areas(f.area());
+        let check = Rect { height: check_h.min(auxiliary.height), ..auxiliary };
+        let list = Rect { y: check.bottom(), height: auxiliary.height - check.height, ..auxiliary };
         if let Some(hint) = check_hint {
             f.render_widget(Paragraph::new(hint), check);
         }
