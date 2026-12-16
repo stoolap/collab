@@ -20,13 +20,13 @@ use std::ops::ControlFlow::{self, Break, Continue};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Margin, Rect};
 use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::{Line, Span};
+use ratatui::text::Line;
 use ratatui::widgets::{Paragraph, Widget, Wrap};
 use tern_sdk::{Input, Session, SurfaceOptions, ui};
 
@@ -42,21 +42,44 @@ use crate::harness::{
 
 const TICK: Duration = Duration::from_millis(50);
 const TITLE: &str = "Set up collab";
+const QUESTION: &str = "Which provider do you want to start with?";
 /// Under the routes: the choice is not final.
 const START_NOTE: &str = "3 members. Change or mix models with /model.";
+const CHOOSE: &str = "Choose a provider with ↑↓.";
+/// Under a step that needs work outside collab.
+const NEXT_KEYS: &str = "R check again · Esc back";
+/// How long Enter and the letters wait for no press after the rows
+/// change: a key held down or typed ahead starts nothing.
+const GUARD: Duration = Duration::from_millis(300);
+/// The rows' width: the widest row whole, in 60 columns too.
+const ROWS_WIDTH: u16 = 50;
+const TITLE_WIDTH: usize = 13;
 
 pub(super) fn antigravity_login_help() -> String {
     format!("Antigravity: install agy if needed ({AGY_INSTALL_URL}). Run `agy login` in a terminal, then use `/model` to select a Google model.")
+}
+
+/// A row of the routes screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Row {
+    Antigravity,
+    Claude,
+    Provider(Provider),
+    Others,
 }
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Action {
     Recheck,
     Redraw,
-    Claude,
-    Antigravity,
-    Others,
-    Provider(Provider),
+    /// ↑ (false) or ↓ (true): choose the row above or below.
+    Move(bool),
+    /// Enter: open the chosen row.
+    Enter,
+    /// A row's letter: choose the row and open it.
+    Typed(Row),
+    /// A click on a row: choose the row and open it.
+    Open(Row),
     Retry,
     Back,
     SignIn(signin::Action),
@@ -74,6 +97,7 @@ enum Route {
     Antigravity(AgyStatus),
     Claude(ClaudeStatus),
     Provider(Provider, Access),
+    Others,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,47 +129,165 @@ impl Access {
     }
 }
 
-impl Route {
-    fn title(&self) -> &str {
+impl Row {
+    /// The letter that opens the row.
+    fn letter(self) -> char {
         match self {
-            Self::Antigravity(_) => "Antigravity",
-            Self::Claude(_) => "Claude Code",
-            Self::Provider(_, _) => "OpenAI",
-        }
-    }
-
-    fn status(&self) -> Cow<'static, str> {
-        match self {
-            Self::Antigravity(AgyStatus::Ready) => "Ready".into(),
-            Self::Antigravity(AgyStatus::Missing) => format!("Not installed. See {AGY_INSTALL_URL}").into(),
-            Self::Antigravity(AgyStatus::SignInRequired) => "Run agy login in a terminal, then recheck.".into(),
-            Self::Antigravity(AgyStatus::Unknown) => "Could not verify status. Run agy login --status, then recheck.".into(),
-            Self::Claude(ClaudeStatus::Ready) => "Ready".into(),
-            Self::Claude(ClaudeStatus::Missing) => "Not installed. See https://code.claude.com/docs/en/setup".into(),
-            Self::Claude(ClaudeStatus::SignInRequired) => "Sign in to Claude Code, then recheck.".into(),
-            Self::Claude(ClaudeStatus::Unknown) => "Could not verify status. Open Claude Code, then recheck.".into(),
-            // a ready route reads as Claude Code's: "Ready" first
-            Self::Provider(_, Access::Plan) => "Ready, ChatGPT plan".into(),
-            Self::Provider(_, Access::Api(_)) => "Ready, API key. OpenAI bills API use separately.".into(),
-            Self::Provider(_, Access::Missing) => "Sign in with ChatGPT or use an API key".into(),
-            Self::Provider(_, Access::Unavailable) => "The OpenAI credential cannot be used".into(),
-        }
-    }
-
-    /// The route's key, label and action, when it can start. None is the
-    /// default: Enter rechecks.
-    fn start(&self) -> Option<(char, &'static str, Action)> {
-        match self {
-            Self::Antigravity(AgyStatus::Ready) => Some(('A', "Start with Antigravity", Action::Antigravity)),
-            Self::Claude(ClaudeStatus::Ready) => Some(('C', "Start with Claude Code", Action::Claude)),
-            Self::Provider(p, _) => Some(('O', "Start with OpenAI", Action::Provider(*p))),
-            _ => None,
+            Self::Antigravity => 'A',
+            Self::Claude => 'C',
+            Self::Provider(_) => 'O',
+            Self::Others => 'E',
         }
     }
 }
 
-fn choices(routes: &[Route]) -> impl Iterator<Item = (char, &'static str, Action)> + '_ {
-    routes.iter().filter_map(Route::start).chain([('E', "Others (OpenAI-compatible)", Action::Others)])
+impl Route {
+    fn row(&self) -> Row {
+        match self {
+            Self::Antigravity(_) => Row::Antigravity,
+            Self::Claude(_) => Row::Claude,
+            Self::Provider(p, _) => Row::Provider(*p),
+            Self::Others => Row::Others,
+        }
+    }
+
+    fn title(&self) -> &'static str {
+        match self {
+            Self::Antigravity(_) => "Antigravity",
+            Self::Claude(_) => "Claude Code",
+            Self::Provider(_, _) => "OpenAI",
+            Self::Others => "Others",
+        }
+    }
+
+    /// The state, short: what to do comes on Enter.
+    fn status(&self) -> &'static str {
+        match self {
+            Self::Antigravity(AgyStatus::Ready) | Self::Claude(ClaudeStatus::Ready) => "Ready",
+            Self::Antigravity(AgyStatus::Missing) | Self::Claude(ClaudeStatus::Missing) => "Not installed",
+            Self::Antigravity(AgyStatus::SignInRequired) | Self::Claude(ClaudeStatus::SignInRequired) => "Not signed in",
+            Self::Antigravity(AgyStatus::Unknown) | Self::Claude(ClaudeStatus::Unknown) => "Cannot read the state",
+            Self::Provider(_, Access::Plan) => "Ready, ChatGPT plan",
+            Self::Provider(_, Access::Api(_)) => "Ready, API key, billed apart",
+            Self::Provider(_, Access::Missing) => "Sign in with ChatGPT or an API key",
+            Self::Provider(_, Access::Unavailable) => "Cannot use the saved sign-in",
+            Self::Others => "Your own OpenAI-compatible endpoint",
+        }
+    }
+
+    /// Enter starts collab with it.
+    fn ready(&self) -> bool {
+        matches!(self, Self::Antigravity(AgyStatus::Ready) | Self::Claude(ClaudeStatus::Ready) | Self::Provider(_, Access::Plan | Access::Api(_)))
+    }
+
+    /// The row as the terminal and Tern write it.
+    fn text(&self) -> String {
+        format!("{:TITLE_WIDTH$}{}", self.title(), self.status())
+    }
+
+    /// What Enter on the row does, but for Others: start, or the next
+    /// step to make it ready.
+    fn open(&self) -> ControlFlow<Start, Step> {
+        let next = |text: String| Continue(Step::Next(text));
+        match self {
+            Self::Antigravity(AgyStatus::Ready) => Continue(load(Catalog::Antigravity)),
+            Self::Antigravity(AgyStatus::Missing) => next(format!("Install Antigravity: {AGY_INSTALL_URL}")),
+            Self::Antigravity(AgyStatus::SignInRequired) => next("Run agy login in another terminal.".into()),
+            Self::Antigravity(AgyStatus::Unknown) => next("Run agy login --status in another terminal.".into()),
+            Self::Claude(ClaudeStatus::Ready) => Break(Start::Claude),
+            Self::Claude(ClaudeStatus::Missing) => next("Install Claude Code: https://code.claude.com/docs/en/setup".into()),
+            Self::Claude(ClaudeStatus::SignInRequired) => next("Run claude auth login in another terminal.".into()),
+            Self::Claude(ClaudeStatus::Unknown) => next("Run claude auth status in another terminal.".into()),
+            Self::Provider(p, access) => access.start(*p),
+            Self::Others => Continue(Step::Routes),
+        }
+    }
+}
+
+/// The routes screen's choice and its note.
+struct List {
+    chosen: Option<usize>,
+    /// The person chose a row: a check keeps the choice.
+    moved: bool,
+    note: Option<Cow<'static, str>>,
+    /// When the rows last changed, or an Enter or letter came too soon.
+    quiet: Instant,
+}
+
+impl List {
+    fn new(now: Instant) -> Self {
+        Self { chosen: None, moved: false, note: None, quiet: now }
+    }
+
+    /// A check ended with `routes`; `again`: the person asked for it.
+    fn checked(&mut self, routes: &[Route], again: bool, now: Instant) {
+        self.quiet = now;
+        let ready: Vec<usize> = routes.iter().enumerate().filter(|(_, r)| r.ready()).map(|(i, _)| i).collect();
+        if !self.moved {
+            // no provider is preferred: only a lone ready one is chosen
+            self.chosen = if let [i] = ready[..] { Some(i) } else { None };
+        }
+        self.chosen = self.chosen.filter(|&i| i < routes.len());
+        self.note = again.then(|| if ready.is_empty() { "Checked: none ready.".into() } else { format!("Checked: {} ready.", ready.len()).into() });
+    }
+
+    /// The row `action` opens, if any. Enter and a letter open one only
+    /// after `guard` with no such press and no check running.
+    fn act(&mut self, action: Action, routes: &[Route], checking: bool, now: Instant, guard: Duration) -> Option<usize> {
+        let index = |row: Row| routes.iter().position(|r| r.row() == row);
+        if matches!(action, Action::Enter | Action::Typed(_)) && (checking || now.duration_since(self.quiet) < guard) {
+            self.quiet = now;
+            return None;
+        }
+        match action {
+            Action::Move(down) => {
+                let last = routes.len().checked_sub(1)?;
+                self.chosen = Some(match (self.chosen, down) {
+                    (None, true) => 0,
+                    (None, false) => last,
+                    (Some(i), true) => (i + 1).min(last),
+                    (Some(i), false) => i.saturating_sub(1),
+                });
+                self.moved = true;
+                self.note = None;
+                None
+            }
+            Action::Enter if self.chosen.is_none() => {
+                self.note = Some(CHOOSE.into());
+                None
+            }
+            Action::Enter => self.chosen,
+            Action::Typed(row) | Action::Open(row) if !checking => {
+                let i = index(row)?;
+                (self.chosen, self.moved, self.note) = (Some(i), true, None);
+                Some(i)
+            }
+            _ => None,
+        }
+    }
+
+    /// The keys for the rows: what Enter does on the chosen one. Tern
+    /// shows the other keys on its buttons.
+    fn keys(&self, routes: &[Route]) -> &'static str {
+        match self.chosen.and_then(|i| routes.get(i)).map(Route::ready) {
+            Some(true) => "↑↓ choose · Enter start",
+            Some(false) => "↑↓ choose · Enter set up",
+            None => "↑↓ choose",
+        }
+    }
+}
+
+/// Every route, checked in alphabetical order, Others last.
+fn check_routes(stop: &AtomicBool) -> Vec<Route> {
+    let mut routes = vec![Route::Antigravity(AgyStatus::check(stop))];
+    if !stop.load(Ordering::Relaxed) {
+        routes.push(Route::Claude(probe_claude(stop)));
+    }
+    if !stop.load(Ordering::Relaxed) {
+        routes.extend(Provider::ALL.into_iter().map(|p| Route::Provider(p, p.access())));
+    }
+    routes.push(Route::Others);
+    routes
 }
 
 struct Probe {
@@ -154,19 +296,10 @@ struct Probe {
 }
 
 impl Probe {
-    fn start() -> io::Result<Self> {
+    fn start(check: fn(&AtomicBool) -> Vec<Route>) -> io::Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
-        let check = Arc::clone(&stop);
-        let worker = thread::Builder::new().name("setup-probe".into()).spawn(move || {
-            let mut routes = vec![Route::Antigravity(AgyStatus::check(&check))];
-            if !check.load(Ordering::Relaxed) {
-                routes.push(Route::Claude(probe_claude(&check)));
-            }
-            if !check.load(Ordering::Relaxed) {
-                routes.extend(Provider::ALL.into_iter().map(|p| Route::Provider(p, p.access())));
-            }
-            routes
-        })?;
+        let checking = Arc::clone(&stop);
+        let worker = thread::Builder::new().name("setup-probe".into()).spawn(move || check(&checking))?;
         Ok(Self { stop, worker: Some(worker) })
     }
 
@@ -212,6 +345,8 @@ impl Drop for Fetch {
 
 enum Step {
     Routes,
+    /// What makes a route ready, done outside collab.
+    Next(String),
     SignIn(signin::Window),
     Endpoints(other_endpoints::Window),
     Loading(Catalog, Fetch),
@@ -282,39 +417,33 @@ fn plan_model(provider: Provider, models: &[Model]) -> Option<Start> {
 }
 
 /// The front ends share readiness, actions, and the decision to start.
+/// `check` reads the routes; `guard` is GUARD but in tests.
 fn choose(
     recording: bool,
-    mut show: impl FnMut(&[Route], bool, &Step) -> io::Result<()>,
+    check: fn(&AtomicBool) -> Vec<Route>,
+    guard: Duration,
+    mut show: impl FnMut(&[Route], &List, bool, &Step) -> io::Result<()>,
     mut input: impl FnMut(&mut Step) -> io::Result<Option<Action>>,
 ) -> io::Result<Start> {
-    let mut probe = Some(Probe::start()?);
-    let mut report = None;
+    let mut probe = Some(Probe::start(check)?);
+    let mut report: Option<Vec<Route>> = None;
+    let mut list = List::new(Instant::now());
     let mut dirty = true;
     let mut step = Step::Routes;
     let mut sign_in_frame = SignInFrame::default();
     loop {
         if let Some(result) = probe.as_mut().map(Probe::take).transpose()?.flatten() {
             probe = None;
+            list.checked(&result, report.is_some(), Instant::now());
             report = Some(result);
             dirty = true;
         }
         let (changed, signed_in) = sign_in_frame.poll(&mut step);
         dirty |= changed;
         if let Some((p, api_key)) = signed_in {
-            let openai = p.access();
-            // Saving a key does not displace an existing ChatGPT login.
-            step = if api_key {
-                match openai.start(p) {
-                    Break(start) => return Ok(start),
-                    Continue(step) => step,
-                }
-            } else {
-                load(Catalog::Provider(p))
-            };
-            if let Some(routes) = &mut report
-                && let Some(Route::Provider(_, previous)) = routes.iter_mut().find(|route| matches!(route, Route::Provider(provider, _) if *provider == p))
-            {
-                *previous = openai;
+            match after_sign_in(p, api_key, report.as_deref_mut()) {
+                Break(start) => return Ok(start),
+                Continue(next) => step = next,
             }
         }
         if let Step::Loading(p, fetch) = &step {
@@ -338,7 +467,7 @@ fn choose(
             }
         }
         if dirty && let Some(report) = &report {
-            show(report, probe.is_some(), &step)?;
+            show(report, &list, probe.is_some(), &step)?;
             dirty = false;
         }
         let Some(action) = input(&mut step)? else { continue };
@@ -346,43 +475,46 @@ fn choose(
         match (action, &mut step) {
             (Action::Exit, _) | (Action::Back, Step::Routes) => return Ok(Start::Exit),
             (Action::Back | Action::SignIn(signin::Action::Cancel), _) => step = Step::Routes,
-            (Action::Others, Step::Routes) if report.is_some() => {
-                let home = crate::platform::paths::collab_home()?;
-                step = Step::Endpoints(other_endpoints::Window::setup(home, recording));
+            (Action::Move(_) | Action::Enter | Action::Typed(_) | Action::Open(_), Step::Routes) => {
+                let Some(routes) = &report else { continue };
+                let Some(route) = list.act(action, routes, probe.is_some(), Instant::now(), guard).map(|i| &routes[i]) else { continue };
+                if let Route::Others = route {
+                    let home = crate::platform::paths::collab_home()?;
+                    step = Step::Endpoints(other_endpoints::Window::setup(home, recording));
+                    continue;
+                }
+                match route.open() {
+                    Break(start) => return Ok(start),
+                    Continue(next) => step = next,
+                }
             }
             (Action::Endpoint(action), Step::Endpoints(window)) => {
                 if window.act(action) {
                     step = Step::Routes;
                 }
             }
-            (Action::Claude, Step::Routes)
-                if probe.is_none() && report.as_ref().is_some_and(|r| r.iter().any(|r| matches!(r, Route::Claude(ClaudeStatus::Ready)))) =>
-            {
-                return Ok(Start::Claude);
-            }
-            (Action::Provider(provider), Step::Routes) if probe.is_none() => {
-                if let Some(openai) = report.iter().flatten().find_map(|route| match route {
-                    Route::Provider(p, openai) if *p == provider => Some(openai),
-                    _ => None,
-                }) {
-                    match openai.start(provider) {
-                        Break(start) => return Ok(start),
-                        Continue(next) => step = next,
-                    }
-                }
-            }
-            (Action::Antigravity, Step::Routes)
-                if probe.is_none() && report.as_ref().is_some_and(|r| r.iter().any(|r| matches!(r, Route::Antigravity(AgyStatus::Ready)))) =>
-            {
-                step = load(Catalog::Antigravity);
-            }
-            (Action::Recheck, Step::Routes) if probe.is_none() => {
-                probe = Some(Probe::start()?);
+            (Action::Recheck, Step::Routes | Step::Next(_)) if probe.is_none() => {
+                probe = Some(Probe::start(check)?);
+                step = Step::Routes;
+                list.note = None;
             }
             (Action::Retry, Step::Error(retry, _)) => step = retry.start(),
             _ => {}
         }
     }
+}
+
+/// `p`'s sign-in ended well: start, or load its models. `routes` learn
+/// the new credential, for an Esc back to them.
+fn after_sign_in(p: Provider, api_key: bool, routes: Option<&mut [Route]>) -> ControlFlow<Start, Step> {
+    let openai = p.access();
+    // Saving a key does not displace an existing ChatGPT login.
+    let next = if api_key { openai.start(p) } else { Continue(load(Catalog::Provider(p))) };
+    if let Some(Route::Provider(_, previous)) = routes.and_then(|r| r.iter_mut().find(|route| matches!(route, Route::Provider(provider, _) if *provider == p)))
+    {
+        *previous = openai;
+    }
+    next
 }
 
 fn api_start(provider: Provider, ids: Option<&[String]>) -> ControlFlow<Start, Step> {
@@ -400,59 +532,49 @@ fn load(p: Catalog) -> Step {
     Fetch::start(p).map_or_else(|e| Step::Error(Retry::Models(p), format!("Could not start the model check: {e}")), |fetch| Step::Loading(p, fetch))
 }
 
-fn terminal_body(routes: &[Route], checking: bool, step: &Step, area: Rect) -> impl Widget {
+fn terminal_body(routes: &[Route], list: &List, checking: bool, step: &Step, area: Rect) -> impl Widget {
     let roomy = area.height > 26;
     let mut lines = Vec::new();
     if roomy {
         lines.push(Line::styled(TITLE, Style::default().add_modifier(Modifier::BOLD)).centered());
     }
+    let chosen = Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD);
     match step {
         Step::Routes => {
-            lines.extend(routes.iter().map(|route| Line::from(format!("{}: {}", route.title(), route.status()))));
+            lines.push(Line::from(QUESTION));
+            lines.extend(routes.iter().enumerate().map(|(i, route)| {
+                if list.chosen == Some(i) { Line::styled(format!("❯ {}", route.text()), chosen) } else { Line::from(format!("  {}", route.text())) }
+            }));
+            if let Some(note) = &list.note {
+                lines.push(Line::from(note.to_string()));
+            }
             if roomy {
                 lines.push(Line::default());
             }
-            let mut keys =
-                Line::from(vec![Span::styled("(R) Recheck", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)), Span::raw("    Esc  Exit")])
-                    .centered();
-            let width = usize::from(brand_column(area, BRAND_WIDTH).width);
-            if checking {
-                lines.push("Checking…".into());
-            } else {
-                let mut row = Line::default().centered();
-                let mut choices = choices(routes).peekable();
-                if let Some((key, label, _)) = choices.next() {
-                    let first = Span::raw(format!("({key}) {label}"));
-                    if choices.peek().is_none() && first.width() + 4 + keys.width() <= width {
-                        keys.spans.splice(..0, [first, Span::raw("    ")]);
-                    } else {
-                        row.push_span(first);
-                    }
-                }
-                for (key, label, _) in choices {
-                    let item = Span::raw(format!("({key}) {label}"));
-                    if row.width() + 4 + item.width() > width {
-                        lines.push(row);
-                        row = Line::default().centered();
-                    }
-                    if !row.spans.is_empty() {
-                        row.push_span("    ");
-                    }
-                    row.push_span(item);
-                }
-                if !row.spans.is_empty() {
-                    lines.push(row);
-                }
-            }
-            // the default, what Enter does
-            lines.push(keys);
+            lines.push(Line::from(if checking { "Checking…".to_owned() } else { format!("{} · R check again · Esc exit", list.keys(routes)) }).centered());
             lines.push(Line::styled(START_NOTE, Style::default().add_modifier(Modifier::DIM)));
+            // the rows' width, not their text's: a row is never cut
+            return branded_mark(lines, super::close_screen::Dissolve::ALL, Some(ROWS_WIDTH));
         }
+        Step::Next(text) => lines.extend([Line::from(text.clone()), Line::from(NEXT_KEYS).centered()]),
         Step::SignIn(_) | Step::Endpoints(_) => {}
         Step::Loading(..) => lines.extend([Line::from("Checking models…").centered(), Line::from("Esc  Back").centered()]),
         Step::Error(_, error) => lines.extend([error.clone().into(), Line::from("(R) Retry    Esc  Back").centered()]),
     }
-    branded(lines)
+    branded_mark(lines, super::close_screen::Dissolve::ALL, None)
+}
+
+/// Where each route's row is on the screen, for a click.
+fn row_hits(buf: &Buffer, routes: &[Route]) -> Vec<(Rect, Action)> {
+    let area = buf.area;
+    (area.top()..area.bottom())
+        .filter_map(|y| {
+            let text: String = (area.left()..area.right()).map(|x| buf[(x, y)].symbol()).collect();
+            let row = text.trim_start().trim_start_matches('❯').trim_start();
+            let route = routes.iter().find(|r| row.starts_with(&r.text()))?;
+            Some((Rect::new(area.x, y, area.width, 1), Action::Open(route.row())))
+        })
+        .collect()
 }
 
 /// Space for the brand and its centered key rows.
@@ -550,13 +672,20 @@ pub(super) fn run(session: Option<&mut Session<Msg>>) -> io::Result<Start> {
     let hits = std::cell::RefCell::new(Vec::new());
     let result = choose(
         false,
-        |routes, checking, step| {
+        check_routes,
+        GUARD,
+        |routes, list, checking, step| {
             term.draw(|f| {
                 hits.borrow_mut().clear();
                 match step {
                     Step::SignIn(window) => window.terminal(&[], f, |area, action| hits.borrow_mut().push((area, Action::SignIn(action)))),
                     Step::Endpoints(window) => window.terminal(f, |area, action| hits.borrow_mut().push((area, Action::Endpoint(action)))),
-                    _ => f.render_widget(terminal_body(routes, checking, step, f.area()), f.area()),
+                    _ => {
+                        f.render_widget(terminal_body(routes, list, checking, step, f.area()), f.area());
+                        if matches!(step, Step::Routes) {
+                            *hits.borrow_mut() = row_hits(f.buffer_mut(), routes);
+                        }
+                    }
                 }
             })?;
             Ok(())
@@ -611,14 +740,17 @@ fn key_action(step: &mut Step, key: event::KeyEvent, copy: impl FnOnce(&str)) ->
     if let Step::Endpoints(window) = step {
         return Some(if window.key(key) { Action::Back } else { Action::Redraw });
     }
+    let routes = matches!(step, Step::Routes);
     match key.code {
         KeyCode::Esc => Some(Action::Back),
-        KeyCode::Char('a' | 'A') if matches!(step, Step::Routes) => Some(Action::Antigravity),
-        KeyCode::Char('c' | 'C') if matches!(step, Step::Routes) => Some(Action::Claude),
-        KeyCode::Char('o' | 'O') if matches!(step, Step::Routes) => Provider::ALL.first().copied().map(Action::Provider),
-        KeyCode::Char('e' | 'E') if matches!(step, Step::Routes) => Some(Action::Others),
+        KeyCode::Char('a' | 'A') if routes => Some(Action::Typed(Row::Antigravity)),
+        KeyCode::Char('c' | 'C') if routes => Some(Action::Typed(Row::Claude)),
+        KeyCode::Char('o' | 'O') if routes => Provider::ALL.first().map(|p| Action::Typed(Row::Provider(*p))),
+        KeyCode::Char('e' | 'E') if routes => Some(Action::Typed(Row::Others)),
         KeyCode::Char('r' | 'R') => Some(if matches!(step, Step::Error(..)) { Action::Retry } else { Action::Recheck }),
-        KeyCode::Enter if matches!(step, Step::Routes) => Some(Action::Recheck),
+        KeyCode::Up if routes => Some(Action::Move(false)),
+        KeyCode::Down if routes => Some(Action::Move(true)),
+        KeyCode::Enter if routes => Some(Action::Enter),
         _ => None,
     }
 }
@@ -668,7 +800,9 @@ fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
     let focused = std::cell::Cell::new(None);
     let result = choose(
         std::env::var_os("TERN_TSP_RECORD").is_some(),
-        |routes, checking, step| {
+        check_routes,
+        GUARD,
+        |routes, list, checking, step| {
             let mut session = session.borrow_mut();
             let sf = match surface.get() {
                 Some(sf) => sf,
@@ -707,18 +841,28 @@ fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
                         return render(&mut session, sf, view, field, &focused);
                     }
                     Step::Routes => {
+                        let mut rows = ui::col().key("rows").role("collab.setup.rows").gap(ui::Gap::Xs).child(ui::text(QUESTION).key("question"));
                         for (i, route) in routes.iter().enumerate() {
-                            body = body.child(ui::text(format!("{}: {}", route.title(), route.status())).key(format!("choice-{i}")));
-                        }
-                        if checking {
-                            body = body.child(ui::text("Checking…").key("checking"));
-                        } else {
-                            for (i, (key, label, action)) in choices(routes).enumerate() {
-                                buttons = buttons.child(keyed(label, letter(key)).key(format!("start-{i}")).on_click(Msg::Setup(action)));
+                            let row = route.row();
+                            // a button draws no column: a colon parts the title and state
+                            let text = format!("{}: {}", route.title(), route.status());
+                            let mut button = keyed(text, letter(row.letter())).key(format!("row-{i}")).on_click(Msg::Setup(Action::Open(row)));
+                            if list.chosen == Some(i) {
+                                button = button.variant(ui::ButtonVariant::Primary);
                             }
-                            buttons = buttons
-                                .child(keyed("Recheck", letter('R')).key("recheck").variant(ui::ButtonVariant::Primary).on_click(Msg::Setup(Action::Recheck)));
+                            rows = rows.child(button);
                         }
+                        if let Some(note) = &list.note {
+                            rows = rows.child(ui::text(note.to_string()).key("note"));
+                        }
+                        body = body.child(rows).child(ui::text(if checking { "Checking…" } else { list.keys(routes) }).key("keys"));
+                        if !checking {
+                            buttons = buttons.child(keyed("Check again", letter('R')).key("recheck").on_click(Msg::Setup(Action::Recheck)));
+                        }
+                    }
+                    Step::Next(text) => {
+                        body = body.child(ui::text(text.as_str()).key("next"));
+                        buttons = buttons.child(keyed("Check again", letter('R')).key("recheck").on_click(Msg::Setup(Action::Recheck)));
                     }
                     Step::Loading(..) => body = body.child(ui::text("Checking models…").key("loading")),
                     Step::Error(_, error) => {
