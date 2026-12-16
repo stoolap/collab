@@ -752,6 +752,29 @@ fn work_fold_fixture() {
     app.run_tsp(session, rx, &mut None, &mut false, None).unwrap();
 }
 
+/// Tern's work folds for 1947: ann reads and starts a thought, bob reads and
+/// replies, then ann's thought streams on.
+#[test]
+#[ignore = "run in a Tern pane"]
+fn streaming_thought_fixture() {
+    use crate::runtime::agents::Preview;
+    use serde_json::json;
+
+    let mut app = App::offline(&["ann", "bob"]);
+    app.tern = true;
+    let delta = |s: &str| AgentEvent::Preview(Preview::ThoughtDelta(s.into()));
+    file_call(&mut app, 0, "r1", "Read", json!({"file_path":"src/lexer.rs"}));
+    app.agent_event(0, AgentEvent::ToolResult { id: "r1".into(), is_error: false, text: "fn lex() {}".into() });
+    app.agent_event(0, delta("**Tracing the parser**\n\nThe parser needs the tokens first."));
+    file_call(&mut app, 1, "r2", "Read", json!({"file_path":"README.md"}));
+    app.agent_event(1, AgentEvent::ToolResult { id: "r2".into(), is_error: false, text: "# Docs".into() });
+    app.agent_event(1, AgentEvent::Text("Done with the docs.".into()));
+    app.agent_event(0, delta(" Then the lexer must stop at EOF, and the tokens keep their spans."));
+    let session = connect().expect("run in a Tern pane");
+    let (_tx, rx) = std::sync::mpsc::channel();
+    app.run_tsp(session, rx, &mut None, &mut false, None).unwrap();
+}
+
 /// Another member's reply or post ends Tern's work fold: a read after it
 /// opens a group in the new fold, not one in the fold above (#24547).
 #[test]
@@ -785,6 +808,39 @@ fn tern_read_groups_end_where_tern_s_work_fold_ends() {
         let said = at(&|n| n.to_json().to_string().contains("lexer"));
         assert!(a < said && said < b, "{between}: a.rs {a}, bob {said}, b.rs {b}");
     }
+}
+
+/// A thought that streams on after another member's reply ends Tern's work
+/// fold goes on at the end, not inside the closed "Worked" group (#24637).
+#[test]
+fn a_streaming_thought_moves_below_a_reply_that_ends_its_fold() {
+    use crate::runtime::agents::Preview;
+
+    let mut app = App::offline(&["ann", "bob"]);
+    app.tern = true;
+    let delta = |s: &str| AgentEvent::Preview(Preview::ThoughtDelta(s.into()));
+    let order = |app: &App| {
+        let view = app.view();
+        let nodes = view.regions()[0].unwrap().child_nodes();
+        let at = |s: &str| nodes.iter().position(|n| n.to_json().to_string().contains(s)).unwrap_or_else(|| panic!("{s}: {nodes:?}"));
+        (at("Inspecting the parser."), at("Done with the lexer."))
+    };
+    app.agent_event(0, delta("Inspecting the parser."));
+    app.agent_event(0, delta(" Then the lexer."));
+    let first = app.thoughts[0].row.unwrap();
+    assert_eq!(app.thoughts[0].row, Some(first), "no entry after it: the thought stays");
+    app.agent_event(1, AgentEvent::Text("Done with the lexer.".into()));
+    let (thought, reply) = order(&app);
+    assert!(thought < reply);
+    app.agent_event(0, delta(" Next the tokens."));
+    let (thought, reply) = order(&app);
+    assert!(reply < thought, "thought {thought}, reply {reply}");
+    let row = app.thoughts[0].row.unwrap();
+    assert!(row > first);
+    assert_eq!(app.entries[row].text, "Inspecting the parser. Then the lexer. Next the tokens.");
+    assert!(app.entries[first].text.is_empty());
+    app.agent_event(0, AgentEvent::Thinking("Inspecting the parser. Then the lexer. Next the tokens.".into()));
+    assert_eq!(app.entries[row].text, "Inspecting the parser. Then the lexer. Next the tokens.");
 }
 
 #[test]

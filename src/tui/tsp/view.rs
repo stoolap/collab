@@ -37,6 +37,11 @@ impl App {
         (0..self.entries.len()).rev().filter(move |&i| self.tern_visible(&self.entries[i], all)).take(SHOWN)
     }
 
+    /// Whether an entry after `row` that Tern draws ends its work fold.
+    pub(in crate::tui) fn closes_tern_work_after(&self, row: usize) -> bool {
+        self.entries[row + 1..].iter().any(|e| self.tern_visible(e, true) && !self.joins_work(e))
+    }
+
     /// The same boundaries as Tern: work, quiet notices, then any reply,
     /// prompt, turn receipt or actionable notice ends the run.
     fn joins_work(&self, e: &super::super::Entry) -> bool {

@@ -423,6 +423,10 @@ impl App {
 
     pub(super) fn discard_thought(&mut self, i: usize) {
         let Some(row) = std::mem::take(&mut self.thoughts[i]).row else { return };
+        self.discard_row(row);
+    }
+
+    fn discard_row(&mut self, row: usize) {
         let entry = &mut self.entries[row];
         entry.attempt = AttemptLine::Discarded;
         entry.text.clear();
@@ -437,10 +441,27 @@ impl App {
     fn thought_delta(&mut self, i: usize, name: &str, delta: String) {
         let safe = self.thoughts[i].mask.push_owned(delta);
         match self.thoughts[i].row {
-            Some(row) => self.entries[row].text.push_str(&safe),
+            Some(row) => {
+                self.entries[row].text.push_str(&safe);
+                if self.tern && self.closes_tern_work_after(row) {
+                    self.thought_to_end(i, name, row);
+                }
+            }
             None if !safe.trim().is_empty() => self.thoughts[i].row = Some(self.entry(name, Some(i), Kind::Thinking, safe, String::new())),
             None => {}
         }
+    }
+
+    /// A thought that streams on after Tern's work fold closed above would
+    /// grow inside a "Worked" group whose time no longer runs: it goes on
+    /// at the end, in the fold that is working now.
+    fn thought_to_end(&mut self, i: usize, name: &str, row: usize) {
+        let (text, since, attempt) = (std::mem::take(&mut self.entries[row].text), self.entries[row].since, self.entries[row].attempt);
+        self.discard_row(row);
+        let end = self.entry(name, Some(i), Kind::Thinking, text, String::new());
+        self.entries[end].since = since;
+        self.entries[end].attempt = attempt;
+        self.thoughts[i].row = Some(end);
     }
 
     fn finish_thought(&mut self, i: usize, name: &str, text: String) {
