@@ -38,6 +38,7 @@ mod inbox;
 mod input;
 mod members;
 mod reads;
+mod reply_pace;
 mod review;
 #[cfg(test)]
 mod session_tests;
@@ -77,6 +78,7 @@ pub(super) struct State {
     hour12: bool,
     /// Tern types a streaming `md`'s text out at a steady pace.
     pace: bool,
+    replies: reply_pace::Replies,
     /// A local reply to a tray action Collab cannot carry out.
     tray_notice: Option<(usize, String, Instant)>,
     /// Turn and launch failures, or a process exit after /stop. No provider text.

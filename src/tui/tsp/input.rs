@@ -806,7 +806,8 @@ impl App {
             let now = Instant::now();
             let recap = self.recap_tick(now);
             let (expired, suggestion) = self.suggestion_tick(now);
-            skip &= !expired;
+            let replies_expired = self.surface.replies.tick(now);
+            skip &= !expired && !replies_expired;
             // A recap can trim the stream and move the question's entry.
             self.program_status(&mut status, &mut scratch);
             let hidden_question = if visible { None } else { self.hidden_question(scratch.question_entry()) };
@@ -842,7 +843,19 @@ impl App {
                 watch.rendering(before);
                 let view = if visible { self.view_for_tern(before, now) } else { self.hidden_view(hidden_question, before, now) };
                 s.render(sf, view).map_err(io::Error::other)?;
-                watch.rendered(self.surface.wire.seen(&surface));
+                let after = self.surface.wire.seen(&surface);
+                if visible {
+                    // A render with no credits may still be in the SDK's queue.
+                    let waiting = before.and_then(|b| {
+                        (b.written.saturating_sub(b.acked) >= u64::from(s.caps().credits) && after.is_some_and(|a| a.written == b.written))
+                            .then_some(b.written + 1)
+                    });
+                    self.surface.replies.submitted(Instant::now(), waiting);
+                    if let Some(frame) = after {
+                        self.surface.replies.written(frame.written, frame.written_at);
+                    }
+                }
+                watch.rendered(after);
                 #[cfg(test)]
                 {
                     self.surface.frames += 1;
@@ -885,7 +898,8 @@ impl App {
                 }
                 deadline = timeout.map(|t| Instant::now() + t);
             }
-            let wake = deadline.into_iter().chain(recap.map(|left| now + left)).chain(suggestion).min();
+            let reply = self.surface.replies.next();
+            let wake = deadline.into_iter().chain(recap.map(|left| now + left)).chain(suggestion).chain(reply).min();
             // and when the frames would stall, to say so: that wake draws nothing
             let stall = watch.due(self.surface.wire.seen(&surface), visible);
             let input = s.next(wake.into_iter().chain(stall).min().map(|d| d.saturating_duration_since(Instant::now())));
@@ -893,6 +907,9 @@ impl App {
             let mut drawn = !matches!(input, Ok(None)) || self.sign_in.is_some() || self.checking_endpoint() || wake.is_some_and(|d| Instant::now() >= d);
             // an ack the wait took ends a stall before this input counts
             let seen = self.surface.wire.seen(&surface);
+            if let Some(frame) = seen {
+                self.surface.replies.written(frame.written, frame.written_at);
+            }
             if let Some(seen) = seen
                 && seen.acked > last_ack
                 && let Some(at) = seen.acked_at
@@ -1082,6 +1099,7 @@ impl App {
         // pane again; a hide that ends before a frame keeps the first mark
         if was && !*visible {
             self.surface.hidden_from.get_or_insert(self.next_entry_serial);
+            self.surface.replies.clear();
             // left: the conversation no longer holds Tern's middle window
             self.surface.held = None;
         }

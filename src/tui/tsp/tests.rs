@@ -3310,6 +3310,7 @@ fn antigravity_command_card_states_the_scope_of_saved_approval() {
 #[test]
 fn only_completed_member_pipe_tables_use_the_stream_width() {
     let mut app = app();
+    app.tern = true;
     app.surface.pace = true;
     let table = "| Module | Provider |\n| --- | :---: |\n| Terminal | Tern |";
     for (body, variant) in [
@@ -3335,6 +3336,12 @@ fn only_completed_member_pipe_tables_use_the_stream_width() {
     assert_eq!(message.props()["variant"], "bubble");
     assert_eq!(message.child_nodes().iter().find(|n| n.kind() == "md").unwrap().props()["stream"], true);
     app.agent_event(0, AgentEvent::Text(table.into()));
+    let message = app.transcript_node(ix, false, true, true);
+    assert_eq!(message.props()["variant"], "bubble");
+    assert!(app.entries[ix].wide_table.get().is_none());
+    let now = Instant::now();
+    app.surface.replies.submitted(now, None);
+    assert!(app.surface.replies.tick(now + Duration::from_secs(3)));
     let message = app.transcript_node(ix, false, true, true);
     assert_eq!(message.props()["variant"], "auto");
     assert_eq!(message.child_nodes().iter().find(|n| n.kind() == "md").unwrap().props()["text"], table);
@@ -9429,9 +9436,132 @@ fn a_reply_streams_while_it_arrives_where_tern_paces_it() {
     assert_eq!(stream(&app), serde_json::Value::Null);
     app.surface.pace = true;
     assert_eq!(stream(&app), serde_json::json!(true));
-    // the whole text ends it: Tern shows it whole
+    // The model is done. Tern still writes the final text in the same node.
     app.agent_event(0, AgentEvent::Text("Fixed: the lexer stops at EOF.".into()));
+    assert!(app.live[0].is_none());
+    assert_eq!(stream(&app), true);
+    let now = Instant::now();
+    app.surface.replies.submitted(now, None);
+    let end = app.surface.replies.next().unwrap();
+    assert!(!app.surface.replies.tick(now));
+    assert!(app.surface.replies.tick(end));
     assert_eq!(stream(&app), serde_json::Value::Null);
+}
+
+#[test]
+fn paced_replies_keep_separate_deadlines_across_tools_and_transcript_trimming() {
+    let mut app = app();
+    app.tern = true;
+    app.surface.pace = true;
+    app.info("an old entry".into());
+    let first = app.entries.len();
+    for part in ["Long ", "answer. ", "One chunk at a time."] {
+        app.agent_event(0, AgentEvent::Delta(part.into()));
+    }
+    app.agent_event(0, AgentEvent::Text("Long answer. One chunk at a time.".into()));
+    let first_serial = app.entries[first].serial;
+    let now = Instant::now();
+    app.surface.replies.submitted(now, None);
+    let first_end = app.surface.replies.next().unwrap();
+
+    app.agent_event(0, AgentEvent::ToolUse { id: "tool".into(), name: "Bash".into(), input: serde_json::json!({"command":"true"}) });
+    app.agent_event(0, AgentEvent::ToolResult { id: "tool".into(), is_error: false, text: "ok".into() });
+    app.agent_event(0, AgentEvent::Delta("The original text. ".repeat(50)));
+    app.agent_event(0, AgentEvent::Text(format!("Revised text. {}", "Another sentence. ".repeat(50))));
+    let second = app.entries.len() - 1;
+    let second_serial = app.entries[second].serial;
+    app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: Never });
+    app.drop_oldest(1);
+    let body = |app: &App, at| {
+        let node = app.transcript_node(at, false, false, false);
+        node.child_nodes().iter().find(|n| n.kind() == "md").unwrap().to_json()
+    };
+    assert_eq!(app.entries[first - 1].serial, first_serial);
+    assert_eq!(app.entries[second - 1].serial, second_serial);
+    assert_eq!(body(&app, first - 1)["p"]["stream"], true);
+    assert_eq!(body(&app, second - 1)["p"]["stream"], true);
+    assert!(body(&app, second - 1)["p"]["text"].as_str().unwrap().starts_with("Revised text."));
+    app.surface.replies.submitted(now, None);
+    assert!(app.surface.replies.tick(first_end));
+    assert_eq!(body(&app, first - 1)["p"]["stream"], serde_json::Value::Null);
+    assert_eq!(body(&app, second - 1)["p"]["stream"], true);
+    assert!(app.surface.replies.tick(now + Duration::from_secs(3)));
+    assert_eq!(body(&app, second - 1)["p"]["stream"], serde_json::Value::Null);
+}
+
+#[test]
+fn paced_reply_stores_only_the_masked_final_text_and_does_not_survive_a_hidden_pane() {
+    let mut app = app();
+    app.tern = true;
+    app.surface.pace = true;
+    app.agent_event(0, AgentEvent::Delta("The draft. ".repeat(100)));
+    app.agent_event(0, AgentEvent::Text("The revised reply has token ghp_fixture0123456789abcdef".into()));
+    let serial = app.entries.last().unwrap().serial;
+    assert!(app.surface.replies.contains(serial));
+    let saved = &app.entries.last().unwrap().text;
+    assert!(saved.starts_with("The revised reply") && saved.contains("[secret]") && !saved.contains("fixture"));
+
+    let mut visible = true;
+    let event = serde_json::json!({"ev":"visible","sf":"s1","visible":false}).as_object().unwrap().clone();
+    app.terminal_event(Event::decode(event), "s1", &mut visible);
+    assert!(!visible && !app.surface.replies.contains(serial));
+    let ix = app.entries.len();
+    app.agent_event(0, AgentEvent::Text("While hidden".into()));
+    assert!(!app.surface.replies.contains(app.entries[ix].serial));
+    assert_eq!(app.entries[ix].text, "While hidden");
+}
+
+#[test]
+fn discarded_reply_stops_pacing_and_restarted_transcript_keeps_the_complete_reply() {
+    use crate::runtime::agents::ApiAttempt;
+    let dir = tempfile::tempdir().unwrap();
+    let mut first = app();
+    first.paths.data = dir.path().to_path_buf();
+    first.tern = true;
+    first.surface.pace = true;
+    first.agents[0].works();
+    first.agent_event(0, AgentEvent::ApiAttempt(ApiAttempt::Begin));
+    first.agent_event(0, AgentEvent::Text("Discard this".into()));
+    let discarded = first.entries.last().unwrap().serial;
+    assert!(first.surface.replies.contains(discarded));
+    first.agent_event(0, AgentEvent::ApiAttempt(ApiAttempt::Discard(None)));
+    assert!(!first.surface.replies.contains(discarded));
+    first.agent_event(0, AgentEvent::Text("Keep the whole final reply".into()));
+    let kept = first.entries.last().unwrap().serial;
+    first.stop_named(&[first.agents[0].name.clone()]);
+    first.agent_event(0, AgentEvent::Exited);
+    first.keep().unwrap();
+    assert!(first.surface.replies.contains(kept));
+    let now = Instant::now();
+    first.surface.replies.submitted(now, None);
+    assert!(first.surface.replies.tick(now + Duration::from_secs(3)));
+
+    let mut resumed = app();
+    resumed.paths.data = dir.path().to_path_buf();
+    resumed.tern = true;
+    resumed.surface.pace = true;
+    assert!(resumed.restore());
+    let ix = resumed.entries.iter().position(|e| e.text == "Keep the whole final reply").unwrap();
+    let node = resumed.transcript_node(ix, false, true, false);
+    let body = node.child_nodes().iter().find(|n| n.kind() == "md").unwrap();
+    assert_eq!(body.props()["text"], "Keep the whole final reply");
+    assert!(!body.props().contains_key("stream"));
+    assert!(resumed.entries.iter().all(|e| e.text != "Discard this"));
+}
+
+#[test]
+fn final_reply_pacing_excludes_terminal_old_tern_and_posts() {
+    for (tern, pace) in [(false, false), (true, false), (true, true)] {
+        let mut app = app();
+        app.tern = tern;
+        app.surface.pace = pace;
+        app.agent_event(0, AgentEvent::Text("A complete model reply".into()));
+        assert_eq!(app.surface.replies.contains(app.entries.last().unwrap().serial), tern && pace);
+        let post = app.entry("alice", Some(0), Kind::Post { to_me: false }, "[answer] A complete group post".into(), String::new());
+        let node = app.transcript_node(post, false, true, false);
+        let body = node.child_nodes().iter().find(|n| n.kind() == "md").unwrap();
+        assert!(!body.props().contains_key("stream"));
+    }
 }
 
 #[test]

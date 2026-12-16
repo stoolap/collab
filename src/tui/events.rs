@@ -371,6 +371,7 @@ impl App {
                     }
                 } else {
                     entry.attempt = AttemptLine::Discarded;
+                    self.surface.discard_reply(entry.serial);
                     entry.text.clear();
                     entry.detail.clear();
                     if self.detail.is_some_and(|(at, _)| at == ix) {
@@ -533,6 +534,9 @@ impl App {
                 };
                 if self.agents[i].api_attempt.is_none() {
                     self.turns[i].1 = Some(ix);
+                }
+                if !self.agents[i].stopped {
+                    self.finish_paced_reply(ix);
                 }
                 self.runs[i] = None;
             }

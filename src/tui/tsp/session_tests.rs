@@ -723,7 +723,8 @@ fn a_silent_wait_logs_a_stall_and_the_input_before_the_ack_that_ends_it() {
 fn run_to_timeout(app: &mut App, ready: impl FnOnce(&mut App)) -> String {
     let (hub, server) = crate::runtime::server::start(&app.paths).unwrap();
     app.hub = hub;
-    let hello = serde_json::json!({"r":"hello","v":1,"term":"tern","apc":65536,"credits":1000000,"cols":100,"features":[]});
+    let features: &[&str] = if app.surface.pace { &["pace"] } else { &[] };
+    let hello = serde_json::json!({"r":"hello","v":1,"term":"tern","apc":65536,"credits":1000000,"cols":100,"features":features});
     let gone = serde_json::json!({"ev":"gone","sf":"s1","ids":["s1"]});
     // the hello, waits that time out, then the pane goes
     let input = std::iter::once(format!("\x1b_tsp;r;{hello}\x1b\\").into_bytes())
@@ -746,6 +747,17 @@ fn the_tern_loop_draws_the_recap_when_its_wait_ends() {
     let output = run_to_timeout(&mut app, |_| {});
     assert_eq!(app.entries.iter().filter(|e| e.topic == "recap").count(), 1);
     assert!(output.contains("Recap while you were away"), "the recap row was not drawn");
+}
+
+#[test]
+fn the_tern_loop_stops_pacing_a_reply_without_another_member_event() {
+    use crate::runtime::agents::AgentEvent;
+    let mut app = conversation();
+    app.tern = true;
+    app.surface.pace = true;
+    let output = run_to_timeout(&mut app, |app| app.agent_event(0, AgentEvent::Text("The reply arrived in one piece.".into())));
+    let start = output.find(r#""stream":true"#).expect("the reply starts paced");
+    assert!(output[start..].contains(r#""stream":null"#), "the reply never settled: {output}");
 }
 
 #[test]

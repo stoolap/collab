@@ -220,6 +220,7 @@ impl App {
 
     pub(in crate::tui) fn transcript_node(&self, i: usize, continued: bool, latest: bool, named: bool) -> Node<Msg> {
         let e = &self.entries[i];
+        let pacing = e.kind == Kind::Text && self.surface.pace && (self.live.contains(&Some(i)) || self.surface.replies.contains(e.serial));
         // each member's own colors, from its name: the same on every message
         let head = |m: ui::Message<Msg>, part: &str| {
             let m = m
@@ -271,7 +272,7 @@ impl App {
                 }
                 m.into()
             }
-            Kind::Text if e.fold => {
+            Kind::Text if e.fold && !pacing => {
                 if super::super::md::inline_fits(&e.text, super::super::CLOSING_NOTE_WIDTH) {
                     recap_row("Closing note", "note").child(ui::md(format!("@{} · {}", e.who, e.text)).key("t")).into()
                 } else {
@@ -289,12 +290,10 @@ impl App {
                         .into()
                 }
             }
-            // a reply still arriving: Tern types it out at a steady pace and
-            // shows it whole once it ends
             Kind::Text => {
                 let body = ui::md(e.text.clone()).key("t");
-                let body = if self.surface.pace && self.live.contains(&Some(i)) { body.stream(true) } else { body };
-                reply(member_variant(e, narrow, || &e.text)).child(body).into()
+                let variant = if pacing && !narrow { ui::MessageVariant::Bubble } else { member_variant(e, narrow, || &e.text) };
+                reply(variant).child(if pacing { body.stream(true) } else { body }).into()
             }
             Kind::Tool(state) => {
                 let status = tool_status(state);
