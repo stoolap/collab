@@ -47,7 +47,7 @@ const QUESTION: &str = "Which provider do you want to start with?";
 const START_NOTE: &str = "3 members. Change or mix models with /model.";
 const CHOOSE: &str = "Pick a provider with ↑↓.";
 /// Under a step that needs work outside collab.
-const NEXT_KEYS: &str = "R check again · Esc back";
+const NEXT_KEYS: &str = "R checks again · Esc goes back";
 /// How long Enter and the letters wait for no press after the rows
 /// change: a key held down or typed ahead starts nothing.
 const GUARD: Duration = Duration::from_millis(300);
@@ -168,7 +168,7 @@ impl Route {
             Self::Antigravity(AgyStatus::SignInRequired) | Self::Claude(ClaudeStatus::SignInRequired) => "Not signed in",
             Self::Antigravity(AgyStatus::Unknown) | Self::Claude(ClaudeStatus::Unknown) => "Cannot read the state",
             Self::Provider(_, Access::Plan) => "Ready, ChatGPT plan",
-            Self::Provider(_, Access::Api(_)) => "Ready, API key, billed apart",
+            Self::Provider(_, Access::Api(_)) => "Ready, API key, billed separately",
             Self::Provider(_, Access::Missing) => "Sign in with ChatGPT or an API key",
             Self::Provider(_, Access::Unavailable) => "Cannot use the saved sign-in",
             Self::Others => "Your own OpenAI-compatible endpoint",
@@ -497,6 +497,11 @@ fn choose(
                 probe = Some(Probe::start(check)?);
                 step = Step::Routes;
                 list.note = None;
+                // say it checks before a fast check's result replaces it
+                if let Some(report) = &report {
+                    show(report, &list, true, &step)?;
+                    dirty = false;
+                }
             }
             (Action::Retry, Step::Error(retry, _)) => step = retry.start(),
             _ => {}
@@ -551,7 +556,7 @@ fn terminal_body(routes: &[Route], list: &List, checking: bool, step: &Step, are
             if roomy {
                 lines.push(Line::default());
             }
-            lines.push(Line::from(if checking { "Checking…".to_owned() } else { format!("{} · R check again · Esc exit", list.keys(routes)) }).centered());
+            lines.push(Line::from(if checking { "Checking…".to_owned() } else { format!("{} · R checks again · Esc exits", list.keys(routes)) }).centered());
             lines.push(Line::styled(START_NOTE, Style::default().add_modifier(Modifier::DIM)));
             // the rows' width, not their text's: a row is never cut
             return branded_mark(lines, super::close_screen::Dissolve::ALL, Some(ROWS_WIDTH));
@@ -639,7 +644,8 @@ impl Widget for Brand {
             while let Some(line) = lines.next_if(|line| centered(line) == is_centered) {
                 group.push(line);
             }
-            let paragraph = Paragraph::new(group).wrap(Wrap { trim: true });
+            // a stable block keeps its rows' indent, so a ❯ moves no text
+            let paragraph = Paragraph::new(group).wrap(Wrap { trim: self.stable_width.is_none() });
             let height = paragraph.line_count(area.width).min(usize::from(area.height)) as u16;
             rows += usize::from(height);
             sections.push((paragraph, Rect { height, ..area }));

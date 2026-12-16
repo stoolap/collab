@@ -68,12 +68,18 @@ fn setup_fits_every_row_and_the_keys_whole_in_80_by_24_and_60_columns() {
             assert!(rows[..v].iter().any(|row| row.contains('█')), "{rows:#?}");
             let question = rows.iter().position(|row| row.trim() == QUESTION).unwrap();
             // alphabetical, Others last, each row whole on one line
+            let column = |row: &str, text: &str| row[..row.find(text).unwrap()].chars().count();
+            let first = column(&rows[question + 1], routes[0].title());
             for (i, route) in routes.iter().enumerate() {
+                let row = &rows[question + 1 + i];
                 let marker = if list.chosen == Some(i) { "❯ " } else { "  " };
-                assert_eq!(rows[question + 1 + i].trim_end().trim_start_matches(' ').trim_start_matches('❯').trim(), route.text(), "{rows:#?}");
-                assert!(rows[question + 1 + i].contains(&format!("{marker}{}", route.title())), "{rows:#?}");
+                assert_eq!(row.trim_end().trim_start_matches(' ').trim_start_matches('❯').trim(), route.text(), "{rows:#?}");
+                assert!(row.contains(&format!("{marker}{}", route.title())), "{rows:#?}");
+                // a chosen row's name and state stay in the others' columns
+                assert_eq!(column(row, route.title()), first, "{rows:#?}");
+                assert_eq!(column(row, route.status()), first + TITLE_WIDTH, "{rows:#?}");
             }
-            let keys = format!("{} · R check again · Esc exit", list.keys(&routes));
+            let keys = format!("{} · R checks again · Esc exits", list.keys(&routes));
             assert!(rows.iter().any(|row| row.trim() == keys), "{rows:#?}");
             assert!(rows.iter().any(|row| row.trim() == START_NOTE), "{rows:#?}");
             assert!(rows.iter().all(|row| !row.contains('…') || row.contains("Checking")), "{rows:#?}");
@@ -96,7 +102,7 @@ fn no_provider_is_chosen_unless_exactly_one_is_ready() {
     assert_eq!(checked(&two_ready()).chosen, None);
     let (rows, _) = screen(&two_ready(), &checked(&two_ready()), 80, 24);
     assert!(rows.iter().all(|row| !row.contains('❯')), "{rows:#?}");
-    assert!(rows.iter().any(|row| row.trim() == "↑↓ pick · R check again · Esc exit"), "{rows:#?}");
+    assert!(rows.iter().any(|row| row.trim() == "↑↓ pick · R checks again · Esc exits"), "{rows:#?}");
     // Enter with no row chosen says what to do
     let mut list = checked(&two_ready());
     let later = list.quiet + GUARD;
