@@ -54,19 +54,29 @@ export function Frame({ brand, crew, tools, rail, stream, waits, composer, desk,
   const railRef = useRef<HTMLElement>(null);
   const drawerBtn = useRef<HTMLButtonElement>(null);
   const streamRef = useRef<HTMLDivElement>(null);
+  const waitsRef = useRef<HTMLDivElement>(null);
   const back = useRef<HTMLElement | null>(null);
+  // the last focus outside the desk: on a narrow screen the button that opened the desk moves
+  // onto it, so by the time the desk opens the focus has already fallen to the body
+  const last = useRef<HTMLElement | null>(null);
+  // the desk opened from the drawer: it takes the focus once the drawer has closed
+  const pending = useRef(false);
+  const toDesk = () => deskRef.current?.querySelector<HTMLElement>("[data-desk-start]")?.focus();
 
   // the focus goes into the desk as it opens, and back where it was as it closes
   useLayoutEffect(() => {
     if (open) {
       if (!deskRef.current?.contains(document.activeElement)) {
-        back.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        deskRef.current?.querySelector<HTMLElement>("[data-desk-start]")?.focus();
+        // a task picked in the drawer: the drawer closes, and its button takes the focus back
+        back.current = drawer ? drawerBtn.current : last.current;
+        if (drawer) { pending.current = true; setDrawer(false); } else toDesk();
       }
     } else if (back.current) {
-      const to = back.current.isConnected ? back.current : streamRef.current;
+      const was = back.current;
       back.current = null;
-      to?.focus();
+      // what waits came back from the desk as new buttons: the same item takes the focus
+      const again = was.isConnected ? was : [...(waitsRef.current?.querySelectorAll("button") ?? [])].find((b) => b.textContent === was.textContent);
+      (again ?? streamRef.current)?.focus();
     }
   }, [open]);
 
@@ -78,7 +88,8 @@ export function Frame({ brand, crew, tools, rail, stream, waits, composer, desk,
 
   // an answer swaps the desk's decision and takes its buttons with it: the focus stays on the desk
   useLayoutEffect(() => {
-    if (open && (document.activeElement == null || document.activeElement === document.body)) deskRef.current?.querySelector<HTMLElement>("[data-desk-start]")?.focus();
+    if (!open || drawer) return;
+    if (pending.current || document.activeElement == null || document.activeElement === document.body) { pending.current = false; toDesk(); }
   });
 
   useLayoutEffect(() => {
@@ -96,9 +107,16 @@ export function Frame({ brand, crew, tools, rail, stream, waits, composer, desk,
     if (ev.key === "Escape" && drawer) { ev.preventDefault(); closeDrawer(); }
   };
   const waitsOnDesk = narrow && open;
+  // the open drawer covers the talk and the desk: Tab stays in the drawer and the top bar
+  const covered = mid && drawer;
 
   return (
-    <div className="f-frame c-root" data-desk={open ? "open" : "closed"} data-drawer={drawer ? "open" : "closed"}>
+    <div
+      className="f-frame c-root"
+      data-desk={open ? "open" : "closed"}
+      data-drawer={drawer ? "open" : "closed"}
+      onFocus={(ev) => { if (ev.target instanceof HTMLElement && !deskRef.current?.contains(ev.target)) last.current = ev.target; }}
+    >
       <header className="f-bar">
         {mid ? (
           <button ref={drawerBtn} type="button" className="f-icon" aria-label="Tasks" aria-expanded={drawer} aria-controls="f-rail" onClick={() => setDrawer(!drawer)}>
@@ -112,15 +130,15 @@ export function Frame({ brand, crew, tools, rail, stream, waits, composer, desk,
       <div className="f-app">
         <aside id="f-rail" ref={railRef} className="f-rail" aria-label="While you were away, and the tasks" inert={mid && !drawer} onKeyDown={onRailKey}>{rail}</aside>
         {mid && drawer ? <div className="f-scrim" aria-hidden="true" onClick={closeDrawer} /> : null}
-        <main className="f-talk" inert={narrow && open}>
+        <main className="f-talk" inert={(narrow && open) || covered}>
           <div ref={streamRef} className="f-stream" tabIndex={-1} aria-label="The group's talk">{stream}</div>
           <div className="f-dock">
-            {waitsOnDesk ? null : <div className="f-waits">{waits}</div>}
+            {waitsOnDesk ? null : <div ref={waitsRef} className="f-waits">{waits}</div>}
             {composer}
           </div>
         </main>
         {open ? (
-          <aside ref={deskRef} className="f-desk" aria-label="Decision desk" onKeyDown={onDeskKey}>
+          <aside ref={deskRef} className="f-desk" aria-label="Decision desk" onKeyDown={onDeskKey} inert={covered}>
             {waitsOnDesk ? <div className="f-waits f-waits-desk">{waits}</div> : null}
             {desk}
           </aside>

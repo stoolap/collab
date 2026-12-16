@@ -131,6 +131,38 @@ test("narrow: the desk covers the talk; closing it leaves the talk and the draft
   expect(stream.closest("main")?.hasAttribute("inert")).toBe(false);
 });
 
+test("narrow: what waits moves onto the desk and back; Esc gives the focus to the same item in the dock", async () => {
+  const user = userEvent.setup();
+  setWidth(360);
+  page();
+  const dock = () => within(screen.getByRole("group", { name: "What waits for you" }));
+  dock().getByRole("button", { name: /Review/ }).focus();
+  await user.keyboard("{Enter}");
+  expect(title()).toBe("Preview the saved report");
+  expect(desk().contains(document.activeElement)).toBe(true);
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("complementary", { name: "Decision desk" })).toBeNull();
+  expect(document.activeElement).toBe(dock().getByRole("button", { name: /Review/ }));
+});
+
+test("narrow: a task picked in the drawer closes the drawer, opens the desk, and Esc goes back to the Tasks button", async () => {
+  const user = userEvent.setup();
+  setWidth(360);
+  page();
+  const rail = screen.getByRole("complementary", { name: /tasks/ });
+  const btn = screen.getByRole("button", { name: "Tasks" });
+  await user.click(btn);
+  // while the drawer is open, what it covers is out of reach
+  expect(screen.getByLabelText("The group's talk").closest("main")?.hasAttribute("inert")).toBe(true);
+  await user.click(within(rail).getByRole("button", { name: /Preview the saved report/ }));
+  expect(rail.hasAttribute("inert")).toBe(true);
+  expect(document.activeElement?.textContent).toBe("Preview the saved report");
+  expect(desk().hasAttribute("inert")).toBe(false);
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("complementary", { name: "Decision desk" })).toBeNull();
+  expect(document.activeElement).toBe(btn);
+});
+
 test("below the wide layout the rail is a drawer: out of reach until opened, Esc closes it", async () => {
   const user = userEvent.setup();
   setWidth(1000);
