@@ -613,7 +613,7 @@ fn help_is_terns_keys_panel_in_the_terminal_too() {
         assert!(s.contains(want), "{want}: {s}");
     }
     assert!(s.contains("always allow, if the card offers it") && s.contains("Antigravity has no category"), "{s}");
-    assert!(s.lines().any(|l| l.contains("/task title") && l.contains("/spawn name")), "{s}");
+    assert!(s.lines().any(|l| l.contains("/help") && l.contains("show commands and keys") && l.contains("/merge @name")), "{s}");
     // a long one wraps under its words, not under its key
     assert!(s.lines().any(|l| l.contains(&format!("│{}all members voted", " ".repeat(23)))), "{s}");
     // longer than the screen, it ends over the composer, never on it

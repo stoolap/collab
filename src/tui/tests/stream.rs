@@ -1065,6 +1065,19 @@ fn a_post_has_no_line_of_whom_it_reached_and_a_done_task_says_what_it_took() {
 }
 
 #[test]
+fn command_menu_starts_with_everyday_commands() {
+    let mut app = App::offline(&["alice"]);
+    app.input.insert_str("/");
+    let names: Vec<_> = app.commands().iter().take(8).map(|(name, _)| name.split_whitespace().next().unwrap()).collect();
+    assert_eq!(names, ["/help", "/model", "/login", "/stop", "/copy", "/recap", "/check", "/quit"]);
+    for (prefix, name) in [("/", "/help"), ("/st", "/stop "), ("/mo", "/model "), ("/m", "/model "), ("/re", "/recap"), ("/c", "/copy")] {
+        app.input.set(prefix.to_owned());
+        app.complete(true);
+        assert_eq!(app.input.text(), name, "{prefix}");
+    }
+}
+
+#[test]
 fn a_scene_draws_the_screen_without_running_anyone() {
     // tall enough for the stream's cards over the ask's
     let text = screen("group", 110, 36, false).unwrap();
@@ -1091,7 +1104,7 @@ fn a_scene_draws_the_screen_without_running_anyone() {
     // the / list: LIST_ROWS of it and how many more, the stream keeping its room
     let text = screen("commands", 110, 34, false).unwrap();
     assert!(
-        text.contains("› /task title") && !text.contains("/restart") && text.contains(&format!("of {}", COMMANDS.len())) && text.contains("↑↓ for the rest"),
+        text.contains("› /help") && !text.contains("/task title") && text.contains(&format!("of {}", COMMANDS.len())) && text.contains("↑↓ for the rest"),
         "{text}"
     );
     // 10 rows leave the composer none under its rule: no panic
@@ -1101,7 +1114,7 @@ fn a_scene_draws_the_screen_without_running_anyone() {
     // on a short terminal the ask keeps its keys and the list its
     // "N of M"
     let text = screen("commands", 60, 16, false).unwrap();
-    assert!(text.contains("3. Deny") && text.contains("Ctrl+N denies") && text.contains("› /task title") && text.contains("1 of "), "{text}");
+    assert!(text.contains("3. Deny") && text.contains("Ctrl+N denies") && text.contains("› /help") && text.contains("1 of "), "{text}");
     let text = screen("group", 80, 11, false).unwrap();
     assert!(text.contains("@claude asks") && text.contains("❯ 1. Allow") && text.contains("Ctrl+N denies"), "{text}");
     // scrolled with the pick; a click takes the row it is on
@@ -1122,13 +1135,14 @@ fn a_scene_draws_the_screen_without_running_anyone() {
     assert!(text.lines().nth(top + LIST_ROWS - 2).is_some_and(|l| l.starts_with("› /")), "{text}");
     // the longest name keeps two spaces before its description; a long one ends in … on its row
     let mut narrow = ratatui::Terminal::new(ratatui::backend::TestBackend::new(70, 34)).unwrap();
-    app.pick = 5;
-    narrow.draw(|f| app.draw(f)).unwrap();
+    let mut narrow_app = App::offline(&["alice"]);
+    narrow_app.input.insert_str("/");
+    narrow_app.pick = narrow_app.list().iter().position(|(command, _)| command == "/review 3 ok [note]").unwrap();
+    narrow.draw(|f| narrow_app.draw(f)).unwrap();
     let text = buffer_text(narrow.backend().buffer(), false);
     let row = text.lines().find(|l| l.contains("/review 3 ok [note]")).unwrap_or_else(|| panic!("{text}"));
     let description = row.split_once("/review 3 ok [note]  ").map(|(_, s)| s.trim_start());
     assert!(description.is_some_and(|s| s.starts_with("approve")) && row.ends_with('…') && row.chars().count() <= 70, "{text}");
-    app.pick = 9;
     app.handle(Ev::Click(4, top as u16));
     assert!(app.input.text().starts_with(&fourth), "{} {fourth}", app.input.text());
     // on a short terminal no row's Pick hit is over the message line

@@ -1202,6 +1202,15 @@ fn members_effort_label<'a>(kind: harness::Kind, effort: &'a str, claude_default
 const ROLES: [Option<Role>; 4] = [None, Some(Role::Writer), Some(Role::Reviewer), Some(Role::Advisor)];
 
 const COMMANDS: &[(&str, &str)] = &[
+    ("/help", "show commands and keys"),
+    ("/model @name M", "switch a member's model; /model @name lists its choices"),
+    ("/login [platform]", "sign-in help for Antigravity, Claude Code, or OpenAI"),
+    ("/stop @name", "stop a member's turn (@all: everyone; $: your own running $ commands)"),
+    ("/copy", "copy a recent message, or a code block, command, sha or link in it"),
+    ("/recap", "summarize group activity: what merged, what runs and what waits for you since your last message"),
+    ("/check", "show the project's check command or open its setup card"),
+    ("/quit", "stop every member and leave, without asking (Ctrl+D asks first)"),
+    ("/context @name", "show context use; Antigravity has no category breakdown"),
     (
         "/task title",
         "add a task to the board; /task at 18:00 @bob title schedules it: then on the board and @bob, or everyone, woken (+2h, 2026-12-08 18:00 too)",
@@ -1214,14 +1223,11 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/keep 12", "keep message 12 as a standing decision: every member's brief carries it from its next start (again: no longer)"),
     ("/export 12", "write task 12's thread (its notices and the posts that name it) to a markdown file in the data dir; /export alone, every message"),
     ("/merge @name", "fast-forward the main checkout to collab/name, at the commit it marked ready (refused unless rebased)"),
-    ("/stop @name", "interrupt a member (@all: everyone; $: your own running $ commands)"),
     (
         "/compact @name",
         "compact a member's context after its turn (@all: everyone). Antigravity must advertise /compact. Collab does not request it automatically for Antigravity",
     ),
-    ("/context @name", "show context use; Antigravity has no category breakdown"),
     ("/rewind @name", "take a member's conversation back to before one of its messages; its files stay as they are"),
-    ("/model @name M", "switch a member's model; /model @name lists its choices"),
     ("/effort @name L", "set how hard a member thinks: low, medium, high, xhigh, max or default"),
     (
         "/role @name R",
@@ -1232,7 +1238,6 @@ const COMMANDS: &[(&str, &str)] = &[
         "ask a member aside, even mid-turn: a fork of its conversation answers without tools; neither it nor the group sees it; the next carries its last 3 (/btw @name alone forgets them)",
     ),
     ("/spawn name", "add a member while the group runs; a model after the name: on it"),
-    ("/login [platform]", "sign-in help for Antigravity, Claude Code, or OpenAI"),
     ("/logout openai", "choose to sign out of ChatGPT or remove the saved OpenAI API key"),
     ("/kill @name", "stop a member and take it out; its claimed tasks reopen"),
     ("/rename …", "rename a member: /rename @ann bea; name the session: /rename <title>; /rename - takes its name away"),
@@ -1243,14 +1248,9 @@ const COMMANDS: &[(&str, &str)] = &[
         "/clear",
         "clear every member's context, the stream and the board (open, claimed and scheduled tasks are dropped); /clear @ann: only ann's context. A member in a turn is cleared after it; tasks in review, finished tasks, branches and spend stay",
     ),
-    ("/copy", "copy a recent message, or a code block, command, sha or link in it"),
-    ("/recap", "one line on what was merged, what runs and what waits for you since your last message"),
     ("/uses", "how often you used each command and button, kept on this machine only; the commands never used last"),
     ("/spend", "what the group spent: in all, a merge and a task on average, the limits, each day, each member's context, and daily turns"),
     ("/tape", "the Work Tape: each member's calls and each task's stages in time; a member's name opens its stream"),
-    ("/check", "show the project's check command or open its setup card"),
-    ("/help", "this list"),
-    ("/quit", "stop every member and leave, without asking (Ctrl+D asks first)"),
 ];
 
 /// The terminal's own keys, under tern's in its Help panel: what tern

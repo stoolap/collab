@@ -144,7 +144,7 @@ fn uses_lists_the_commands_used_most_first_then_those_never_used() {
     let said = shown(&app).last().cloned().unwrap_or_default();
     let (used, never) = said.split_once("\nNever used: ").unwrap();
     assert_eq!(used, "Used: /context 2 · /uses 1");
-    assert!(never.starts_with("/task, /assign, "), "{never}");
+    assert!(never.starts_with("/help, /model, "), "{never}");
     assert!(!never.contains("/context") && !never.contains("/uses"), "{never}");
 }
 
