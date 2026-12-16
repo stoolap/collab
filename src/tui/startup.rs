@@ -379,6 +379,7 @@ pub(super) fn read_keys(tx: Sender<Ev>) -> io::Result<()> {
 
 pub(super) fn read_keys_using(tx: Sender<Ev>, mut read: impl FnMut() -> io::Result<TermEvent> + Send + 'static) -> io::Result<()> {
     thread::Builder::new().name("keys".into()).spawn(move || {
+        let mut reported_drag = false;
         loop {
             let e = match read() {
                 Ok(e) => e,
@@ -395,6 +396,10 @@ pub(super) fn read_keys_using(tx: Sender<Ev>, mut read: impl FnMut() -> io::Resu
                     MouseEventKind::Down(MouseButton::Left) => Ev::Click(m.column, m.row),
                     MouseEventKind::ScrollUp => Ev::Scroll(-1),
                     MouseEventKind::ScrollDown => Ev::Scroll(1),
+                    MouseEventKind::Drag(MouseButton::Left) if !reported_drag && m.modifiers.is_empty() => {
+                        reported_drag = true;
+                        Ev::FirstSelectionDrag
+                    }
                     _ => continue,
                 },
                 _ => continue,

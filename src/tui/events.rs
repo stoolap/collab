@@ -30,6 +30,25 @@ pub(super) struct State {
     pub(super) retries: HashMap<String, u32>,
 }
 
+pub(super) fn selection_hint(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> &'static str {
+    let fallback = "Use /copy to copy text.";
+    let term = var("TERM");
+    if ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "TMUX", "STY"].iter().any(|key| var(key).is_some())
+        || term.as_deref().and_then(std::ffi::OsStr::to_str).is_some_and(|term| term.starts_with("screen") || term.starts_with("tmux"))
+    {
+        return fallback;
+    }
+    let program = var("TERM_PROGRAM");
+    let shift = "Hold Shift and drag to select text, or use /copy.";
+    match program.as_deref() {
+        Some(name) if name == "iTerm.app" => "Hold Option and drag to select text, or use /copy.",
+        Some(name) if name == "kitty" => shift,
+        // A terminal launched from another can inherit the outer terminal's variables.
+        None if ["WT_SESSION", "GNOME_TERMINAL_SCREEN", "KITTY_WINDOW_ID"].iter().any(|key| var(key).is_some_and(|v| !v.is_empty())) => shift,
+        _ => fallback,
+    }
+}
+
 fn suggestion_body<'a>(name: &str, text: &'a str) -> Option<&'a str> {
     let delimiter = |c: char| c.is_whitespace() || matches!(c, ',' | ':');
     let mut line = text.lines().next()?.trim();
@@ -74,6 +93,7 @@ impl App {
         if self.close_screen.confirming {
             match ev {
                 Ev::Key(k) => {
+                    self.terminal_hint = None;
                     self.close_key(k);
                     return;
                 }
@@ -140,10 +160,17 @@ impl App {
             Ev::Key(k) => {
                 if self.other_endpoints.is_some() || self.sign_in.is_some() || self.terminal_question().is_some() || (!self.edit_queued(&k) && !self.recall(&k))
                 {
-                    self.key(k)
+                    self.key(k);
+                } else {
+                    self.terminal_hint = None;
                 }
             }
             Ev::Click(column, row) => self.click(Position { x: column, y: row }),
+            Ev::FirstSelectionDrag => {
+                if !self.tern {
+                    self.terminal_hint = Some(selection_hint(|key| std::env::var_os(key)));
+                }
+            }
             Ev::Scroll(by) if self.other_endpoints.is_some() => {
                 for _ in 0..by.unsigned_abs() {
                     self.key(KeyEvent::from(if by < 0 { KeyCode::Up } else { KeyCode::Down }));

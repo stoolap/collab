@@ -63,6 +63,7 @@ impl App {
             live_masks: (0..names.len()).map(|_| Default::default()).collect(),
             thoughts: (0..names.len()).map(|_| Default::default()).collect(),
             input: Prompt::default(),
+            terminal_hint: None,
             sel: None,
             detail: None,
             panel: None,

@@ -148,6 +148,7 @@ enum Ev {
     Click(u16, u16),
     /// The mouse wheel: -1 up, 1 down.
     Scroll(isize),
+    FirstSelectionDrag,
     Redraw,
     Post(Posted),
     Agent(usize, AgentEvent),
@@ -714,6 +715,7 @@ struct App {
     live_masks: Vec<secrets::Stream>,
     thoughts: Vec<events::LiveThought>,
     input: Prompt,
+    terminal_hint: Option<&'static str>,
     /// The selected entry (an index into `entries`); none follows the end.
     sel: Option<usize>,
     /// The entry open in the detail view, and its scroll.

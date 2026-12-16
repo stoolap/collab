@@ -267,7 +267,10 @@ impl App {
         if !card {
             self.draw_input(f, input, rows, cursor);
         }
-        let (line, buttons) = self.composer_line(rule.width as usize);
+        let (line, buttons) = match self.terminal_hint {
+            Some(hint) => (Line::styled(hint, Style::default().fg(Color::Yellow)), Vec::new()),
+            None => self.composer_line(rule.width as usize),
+        };
         for (x, w, m) in buttons {
             self.hit(Rect { x: rule.x + x, y: rule.y, width: w, height: 1 }, m);
         }

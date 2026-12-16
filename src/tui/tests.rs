@@ -16,6 +16,7 @@ mod prepare;
 mod restart;
 mod spend;
 mod stream;
+mod terminal_hint;
 mod tern;
 
 pub(super) fn app() -> App {

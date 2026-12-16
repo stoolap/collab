@@ -36,13 +36,15 @@ impl App {
     }
 
     pub(super) fn key_at(&mut self, k: KeyEvent, now: Instant) {
+        self.terminal_hint = None;
         self.handle_key(k, now);
         self.settle_review_navigation();
         self.refresh_review_draft();
     }
 
     fn handle_key(&mut self, k: KeyEvent, now: Instant) {
-        if k.code == KeyCode::Esc && self.has_tool_check() {
+        let canceled_check = k.code == KeyCode::Esc && self.has_tool_check();
+        if canceled_check {
             self.cancel_model_choice(None);
         }
         if let Some(window) = &mut self.other_endpoints {
@@ -98,6 +100,20 @@ impl App {
             && (self.permission_key(k, now) || self.poll_key(k, now))
         {
             return;
+        }
+        let copy_key = ctrl && k.code == KeyCode::Char('c');
+        // Esc that did nothing else can explain how to stop a member.
+        let bare_escape = k.code == KeyCode::Esc && !canceled_check && self.input.is_empty() && self.pasted.is_empty();
+        if (copy_key || bare_escape) && !self.tern && self.panel.is_none() && self.detail.is_none() && self.searching.is_none() && !self.card() {
+            let working = self.agents.iter().any(|a| !a.removed && matches!(a.status, Status::Working | Status::Asking));
+            if copy_key || working {
+                self.terminal_hint = Some(match (working, self.input.is_empty()) {
+                    (true, true) => "Use /stop to stop members. Press Ctrl+D to exit.",
+                    (true, false) => "Use /stop to stop members. Clear the draft, then press Ctrl+D to exit.",
+                    (false, true) => "Press Ctrl+D to exit.",
+                    (false, false) => "Clear the draft, then press Ctrl+D to exit.",
+                });
+            }
         }
         self.key_rest(k, now)
     }
