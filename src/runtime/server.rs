@@ -42,6 +42,7 @@ mod builds;
 mod checks;
 mod merge;
 mod news;
+pub(crate) mod project_check;
 mod review;
 mod task_waits;
 mod tools;

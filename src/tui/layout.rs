@@ -174,9 +174,12 @@ impl App {
         // the board's row and the status bar only when they say something
         let board = self.tasks_line();
         let (work_h, board_h, queue_h) = (room(work.len()), room(usize::from(!board.spans.is_empty())), room(queue.len()));
+        let check_hint = self.check_hint();
+        let check_open = self.check_terminal_open();
+        let check_h = room(if check_open { 10 } else { usize::from(check_hint.is_some()) });
         // blank rows keep the stream apart from the status line above and
         // the board below; a rule closes the message line, the status bar on it
-        let [status, _, stream, _, working, tasks, queued, ask, list, input, rule] = Layout::vertical([
+        let [status, _, stream, _, working, tasks, queued, ask, check, list, input, rule] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Length(top_h),
             Constraint::Min(1),
@@ -185,11 +188,15 @@ impl App {
             Constraint::Length(board_h),
             Constraint::Length(queue_h),
             Constraint::Length(ask_h),
+            Constraint::Length(check_h),
             Constraint::Length(shown as u16),
             Constraint::Length(input_h),
             Constraint::Length(1),
         ])
         .areas(f.area());
+        if let Some(hint) = check_hint {
+            f.render_widget(Paragraph::new(hint), check);
+        }
         f.render_widget(Paragraph::new(self.status_line(status)), status);
         self.draw_stream(f, stream);
         // a peek asked for, under the status line's
@@ -346,6 +353,9 @@ impl App {
         }
         if let Some((Panel::Context, _)) = self.panel.filter(|_| !self.tern) {
             return self.draw_context(f, room);
+        }
+        if check_open {
+            self.draw_project_check(f, check);
         }
         if let Some((open, scroll)) = self.panel {
             let mut area = room;

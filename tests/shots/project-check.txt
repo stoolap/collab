@@ -1,0 +1,9 @@
+# First delivery asks about a project check without delaying review.
+split down
+run "sleep 5" done
+close
+settle 1
+type "/check"
+key Return
+settle 1
+shot question

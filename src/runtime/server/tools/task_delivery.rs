@@ -240,12 +240,9 @@ impl Conn {
         let mut since = None;
         // and the git command that shows its reviewer that change
         let mut changed: Option<Vec<String>> = None;
-        // the project's check and the task's own, run on what was done
-        // with no commit, only the task's own: the project's has no change to check
-        let check = if claim { None } else { Checks::new(&self.data, !none, accept.clone()) };
         // a rebase that changed none of the branch's own lines keeps
         // its approval once the check passes: no reviewer
-        let mut carry = false;
+        let mut same_lines = false;
         if !claim
             && let Some((status, ..)) = self.hub.write(|s| s.task(a.id)).map_err(db)?
             && status == "done"
@@ -280,7 +277,7 @@ impl Conn {
                     true => vec!["diff".into(), format!("{approved}..{commit}")],
                     false => vec!["range-diff".into(), format!("{base}..{approved}"), format!("{base}..{commit}")],
                 });
-                carry = check.is_some() && own_lines(&self.root, &approved).is_some_and(|l| Some(l) == own_lines(&self.root, &commit));
+                same_lines = own_lines(&self.root, &approved).is_some_and(|l| Some(l) == own_lines(&self.root, &commit));
             }
         }
         // done again in review: a fix, for the same reviewer, who
@@ -379,7 +376,25 @@ impl Conn {
         // Fix the commit before accepting the done. A check on a
         // no-commit delivery runs on the main checkout's commit.
         let head = if claim || none { None } else { git(&self.root, &["rev-parse", "--verify", "--quiet", &branch]) };
-        let check_at = if none && check.is_some() { git(&self.root, &["rev-parse", "--verify", "--quiet", "HEAD"]) } else { head.clone() };
+        let check_at =
+            if none && accept.lines().any(|l| l.starts_with("$ ")) { git(&self.root, &["rev-parse", "--verify", "--quiet", "HEAD"]) } else { head.clone() };
+        #[cfg(test)]
+        BEFORE_DONE_WRITE.with(|f| f.borrow().as_ref().map(|f| f()));
+        let check_result = if claim {
+            None
+        } else {
+            let Some(guard) = self.hub.lock_check_result(|| stop.is_some_and(|s| s.load(Ordering::Acquire))) else {
+                b.text.push_str("Done was stopped before it was accepted. Call done again.");
+                return Ok(Some(false));
+            };
+            Some(guard)
+        };
+        // Choose the command only now: the person can save it while Git runs.
+        let check = (!claim).then(|| Checks::new(&self.data, !none, accept.clone())).flatten();
+        let carry = same_lines && check.is_some();
+        let offer_check = head.is_some()
+            && !matches!(&check, Some(Checks::Commands { project: Some(_), .. }))
+            && matches!(project_check::inspect(&self.data), Ok(project_check::CheckFile::Empty | project_check::CheckFile::Missing));
         let record = match (&check, &check_at) {
             (Some(cmd), Some(c)) => Some((c.as_str(), cmd.record(carry)?)),
             (Some(_), None) => {
@@ -392,17 +407,6 @@ impl Conn {
             }
             _ => None,
         };
-        let check_result = if claim {
-            None
-        } else {
-            let Some(guard) = self.hub.lock_check_result(|| stop.is_some_and(|s| s.load(Ordering::Acquire))) else {
-                b.text.push_str("Done was stopped before it was accepted. Call done again.");
-                return Ok(Some(false));
-            };
-            Some(guard)
-        };
-        #[cfg(test)]
-        BEFORE_DONE_WRITE.with(|f| f.borrow().as_ref().map(|f| f()));
         let mut delivery = None;
         let refused = self
             .hub
@@ -432,6 +436,7 @@ impl Conn {
                     head.as_deref(),
                     Some(record.as_ref().map(|(sha, commands)| (*sha, commands.as_str()))),
                     pr,
+                    offer_check,
                     title,
                 )?;
                 if refused.is_none() && record.is_some() {

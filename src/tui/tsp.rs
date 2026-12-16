@@ -263,6 +263,7 @@ pub(super) enum Msg {
     Edit(usize, usize, String, usize, usize),
     /// The same in a poll card's why field: offsets past "/vote N n ".
     WhyEdit(usize, usize, String, usize, usize),
+    ProjectCheck(u64, super::project_check::Action),
     /// The composer's Stop: every member at work stops.
     StopAll,
     /// The composer's send key: what is written goes, to the member watched
@@ -449,6 +450,7 @@ pub(super) fn button(m: &Msg) -> Option<String> {
             | Msg::Send(_)
             | Msg::Edit(..)
             | Msg::WhyEdit(..)
+            | Msg::ProjectCheck(..)
             | Msg::Submit(_)
             | Msg::Focus
             | Msg::Review(..)

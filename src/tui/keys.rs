@@ -62,6 +62,9 @@ impl App {
         if self.close_key(k) || self.question_key(k) {
             return;
         }
+        if self.check_key(k) {
+            return;
+        }
         if k.code == KeyCode::Esc && self.task_verdict_open() {
             return self.close_review_panel();
         }

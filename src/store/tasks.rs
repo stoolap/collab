@@ -592,7 +592,7 @@ impl Session {
         at: Option<&str>,
         title: &mut String,
     ) -> Result<Option<Refusal>> {
-        self.done_delivery(id, owner, note, reviewer, no_commit, at, None, None, title)
+        self.done_delivery(id, owner, note, reviewer, no_commit, at, None, None, false, title)
     }
 
     /// `delivery` is absent for callers that do not submit product checks;
@@ -609,11 +609,18 @@ impl Session {
         at: Option<&str>,
         delivery: Option<Option<(&str, &str)>>,
         pr: Option<i64>,
+        offer_check: bool,
         title: &mut String,
     ) -> Result<Option<Refusal>> {
         let status = if reviewer.is_some() { "review" } else { "done" };
         let (sha, commands) = delivery.flatten().unzip();
-        self.task_change_without_wait(&self.done, (note, id, owner, status, reviewer, no_commit, at, delivery.is_some(), sha, commands, pr), id, title)
+        self.task_change_without_wait(
+            &self.done,
+            (note, id, owner, status, reviewer, no_commit, at, delivery.is_some(), sha, commands, pr),
+            id,
+            title,
+            at.filter(|_| offer_check),
+        )
     }
 
     /// Task `id`'s subtasks still on the board, appended to `out`.
@@ -761,20 +768,30 @@ impl Session {
 
     /// Drops task `id`: `who` holds it, or wrote it and no one took it.
     pub fn drop_task(&self, id: i64, who: &str, reason: &str, title: &mut String) -> Result<Option<Refusal>> {
-        self.task_change_without_wait(&self.drop_task, (reason, id, who), id, title)
+        self.task_change_without_wait(&self.drop_task, (reason, id, who), id, title, None)
     }
 
     /// Gives task `id`, which `who` holds, back to the board with `note`
     /// for whoever claims it next.
     pub fn hand_off(&self, id: i64, who: &str, note: &str, title: &mut String) -> Result<Option<Refusal>> {
-        self.task_change_without_wait(&self.hand_off, (note, id, who), id, title)
+        self.task_change_without_wait(&self.hand_off, (note, id, who), id, title, None)
     }
 
-    fn task_change_without_wait(&self, statement: &Statement, args: impl stoolap::Params, id: i64, title: &mut String) -> Result<Option<Refusal>> {
+    fn task_change_without_wait(
+        &self,
+        statement: &Statement,
+        args: impl stoolap::Params,
+        id: i64,
+        title: &mut String,
+        offer_at: Option<&str>,
+    ) -> Result<Option<Refusal>> {
         let mut tx = self.db.begin()?;
         let changed = statement.execute_in(&mut tx, args)? == 1;
         if changed {
             tx.execute("DELETE FROM task_waits WHERE task = $1", (id,))?;
+            if let Some(at) = offer_at {
+                tx.execute("INSERT INTO project_check_offer (id, state, sha) VALUES (1, 'pending', $1) ON CONFLICT (id) DO NOTHING", (at,))?;
+            }
         }
         tx.commit()?;
         self.describe(id, title, changed)

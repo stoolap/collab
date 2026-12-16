@@ -240,6 +240,7 @@ impl App {
         let mut focus_editor = false;
         match m {
             Msg::Setup(_) | Msg::NoCommit(_) | Msg::Trust(_) | Msg::ExitDecision(_) => {}
+            Msg::ProjectCheck(id, action) => self.project_check_action(id, action),
             Msg::SignIn(provider) => self.open_sign_in(provider),
             Msg::SignInAction(super::super::signin::Action::Cancel) => {
                 self.cancel_sign_in();
@@ -740,6 +741,7 @@ impl App {
             let was_signing_in = self.secret_window();
             self.poll_sign_in();
             self.poll_endpoints();
+            self.poll_project_check();
             self.tick_api_waits();
             if was_signing_in && !self.secret_window() {
                 caret = Some(self.editor_focus());

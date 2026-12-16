@@ -131,6 +131,7 @@ impl App {
             sign_stamp: (None, false, false),
             picker: Default::default(),
             logout_stop: Arc::new(AtomicBool::new(false)),
+            project_check: Default::default(),
             phases: Default::default(),
             delegated: Default::default(),
             gh_refs: Default::default(),

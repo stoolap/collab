@@ -51,6 +51,9 @@ impl App {
     /// state changes only its wait label: false when that label stays the
     /// same, as on each piece of a reasoning summary.
     pub(super) fn handle_drawn(&mut self, ev: Ev) -> bool {
+        if let Ev::ProjectCheck(reply) = ev {
+            return self.project_check_reply(reply);
+        }
         if let Ev::JobOutput(ref r, begun, ref got) = ev
             && (!self.job_output_is_live(r, begun) || self.job_readouts.get(r) == Some(got))
         {
@@ -77,6 +80,9 @@ impl App {
             }
         }
         match ev {
+            Ev::ProjectCheck(reply) => {
+                self.project_check_reply(reply);
+            }
             Ev::KeyReadFailed(error) => {
                 self.events.key_error = Some(io::Error::new(error.kind(), format!("could not read terminal input: {error}")));
                 self.quit = true;
@@ -195,6 +201,7 @@ impl App {
                 }
             }
             Ev::Paste(s) if self.question_editing() => self.paste_question(&s),
+            Ev::Paste(s) if self.check_terminal_open() => self.check_paste(&s),
             Ev::Paste(s) if harness::sign_in::Provider::is_return_address(&s) => self.error(harness::sign_in::CLOSED_ADDRESS.into()),
             Ev::Paste(s) => {
                 // terminals paste line ends as \r, as insert_str mends them
@@ -267,6 +274,9 @@ impl App {
                 }
             }
             Ev::Post(p) => {
+                if p.about.step.as_deref().is_some_and(|step| step.starts_with("done.")) && p.about.sha.is_some() {
+                    self.load_project_check(false);
+                }
                 let report = hub::report_notice(&p);
                 self.posted(p);
                 if report {

@@ -41,6 +41,7 @@ pub(crate) mod openai_migration;
 mod openai_plans;
 pub mod openai_retention;
 mod plan_delegation;
+mod project_check;
 mod query;
 pub(crate) mod questions;
 mod report;
@@ -48,6 +49,7 @@ mod schema;
 mod tasks;
 pub(crate) use openai_migration::backup::BACKUP;
 pub(crate) use plan_delegation::PLAN_MEMBER;
+pub(crate) use project_check::CheckOffer;
 pub(crate) use questions::QuestionDelivery;
 pub use report::{ReportBatch, ReportTask};
 #[cfg(test)]

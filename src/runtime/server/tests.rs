@@ -2358,6 +2358,105 @@ mod check_queue {
     }
 
     #[test]
+    fn project_check_offer_uses_the_first_accepted_commit_and_survives_restart() {
+        use crate::store::CheckOffer;
+        let f = Fixture::new();
+        let root = &f.paths.root;
+        let first = f.commit();
+        assert!(git(root, &["branch", "collab/ann", &first]).is_some());
+        let mut ann = Local::join(f.hub.clone(), &f.paths, "ann").unwrap();
+        let call = |ann: &mut Local, name, json: &str| ann.call(name, Some(&RawValue::from_string(json.into()).unwrap()), "1", &AtomicBool::new(false));
+        let offer = || f.hub.read(Session::check_offer).unwrap();
+        call(&mut ann, "task", r#"{"title":"observe only","claim":true}"#);
+        assert!(!call(&mut ann, "done", r#"{"id":1,"no_commit":true,"note":"observed"}"#).1);
+        let refusal = call(&mut ann, "done", r#"{"id":99,"note":"wrong task"}"#);
+        assert!(refusal.1 || !refusal.0.contains("finished task"), "{refusal:?}");
+        assert_eq!(offer(), None);
+        call(&mut ann, "task", r#"{"title":"deliver with acceptance check","claim":true,"accept":["$ true"]}"#);
+        assert!(!call(&mut ann, "done", r#"{"id":2,"note":"first delivery"}"#).1);
+        assert_eq!(offer(), Some(CheckOffer::Pending(first.clone())));
+        assert!(!f.paths.data.join("check").exists());
+        assert_eq!(f.result().about.step.as_deref(), Some("check.pass"));
+        let second = f.commit();
+        assert!(git(root, &["branch", "-f", "collab/ann", &second]).is_some());
+        call(&mut ann, "task", r#"{"title":"deliver again","claim":true}"#);
+        assert!(!call(&mut ann, "done", r#"{"id":3,"note":"second delivery"}"#).1);
+        assert_eq!(offer(), Some(CheckOffer::Pending(first.clone())));
+        project_check::answer(&f.hub, &f.paths.data, offer().as_ref(), None, || false).unwrap();
+        let (hub, _) = restart_checks(&f);
+        assert_eq!(hub.read(Session::check_offer).unwrap(), Some(CheckOffer::Declined(Some(first))));
+    }
+
+    #[test]
+    fn project_check_saved_before_done_write_applies_to_that_delivery() {
+        let f = Fixture::new();
+        let branch = f.commit();
+        assert!(git(&f.paths.root, &["branch", "collab/ann", &branch]).is_some());
+        let mut ann = Local::join(f.hub.clone(), &f.paths, "ann").unwrap();
+        let go = AtomicBool::new(false);
+        let call = |ann: &mut Local, name, json: &str| ann.call(name, Some(&RawValue::from_string(json.into()).unwrap()), "1", &go);
+        assert!(!call(&mut ann, "task", r#"{"title":"check this commit","claim":true}"#).1);
+        let (hub, data) = (f.hub.clone(), f.paths.data.clone());
+        super::super::tools::BEFORE_DONE_WRITE.with(|hook| {
+            *hook.borrow_mut() = Some(Box::new(move || project_check::answer(&hub, &data, None, Some("true"), || false).unwrap()));
+        });
+        let result = call(&mut ann, "done", r#"{"id":1,"note":"finished"}"#);
+        super::super::tools::BEFORE_DONE_WRITE.with(|hook| hook.borrow_mut().take());
+        assert!(!result.1, "{result:?}");
+        let check = f.hub.read(|s| s.delivery(1)).unwrap().unwrap().1.expect("the saved check must be armed");
+        assert!(check.commands.contains("true"), "{:?}", check.commands);
+        assert_eq!(f.result().about.step.as_deref(), Some("check.pass"));
+    }
+
+    #[test]
+    fn project_check_saved_after_delivery_runs_only_if_approval_rebases() {
+        for moved in [false, true] {
+            let f = Fixture::new();
+            let root = &f.paths.root;
+            let run = |args: &[&str]| git(root, args).unwrap_or_else(|| panic!("git {args:?}"));
+            run(&["config", "user.name", "t"]);
+            run(&["config", "user.email", "t@t"]);
+            run(&["switch", "-qc", "collab/ann"]);
+            std::fs::write(root.join("member"), "delivery\n").unwrap();
+            run(&["add", "member"]);
+            let delivered = f.commit();
+            run(&["switch", "-q", "main"]);
+            if moved {
+                std::fs::write(root.join("main-file"), "separate change\n").unwrap();
+                run(&["add", "main-file"]);
+                f.commit();
+            }
+            let mut ann = Local::join(f.hub.clone(), &f.paths, "ann").unwrap();
+            let go = AtomicBool::new(false);
+            let call = |ann: &mut Local, name, json: &str| ann.call(name, Some(&RawValue::from_string(json.into()).unwrap()), "1", &go);
+            assert!(!call(&mut ann, "task", r#"{"title":"ship the branch","claim":true}"#).1);
+            assert!(!call(&mut ann, "done", r#"{"id":1,"note":"finished"}"#).1);
+            let offer = Some(crate::store::CheckOffer::Pending(delivered.clone()));
+            assert_eq!(f.hub.read(Session::check_offer).unwrap(), offer);
+            project_check::answer(&f.hub, &f.paths.data, offer.as_ref(), Some("true"), || false).unwrap();
+            assert!(f.hub.read(|s| s.delivery(1)).unwrap().unwrap().1.is_none());
+            let mut out = String::new();
+            assert!(review(&f.hub, root, &f.paths.data, "person", 1, true, "", &[], &[], &[], None, &mut out).unwrap(), "{out}");
+            if moved {
+                let (_, check) = f.hub.read(|s| s.delivery(1)).unwrap().unwrap();
+                let check = check.expect("the rebased SHA has a check");
+                assert_ne!(check.sha, delivered);
+                assert!(check.commands.contains("true"));
+                let deadline = Instant::now() + Duration::from_secs(8);
+                loop {
+                    let post = f.posts.recv_timeout(deadline.saturating_duration_since(Instant::now())).expect("missing rebased check result");
+                    if post.about.step.as_deref() == Some("check.carry") {
+                        break;
+                    }
+                }
+            } else {
+                assert!(f.hub.read(|s| s.delivery(1)).unwrap().unwrap().1.is_none());
+                assert_eq!(f.hub.approved_at("ann").as_deref(), Some(delivered.as_str()));
+            }
+        }
+    }
+
+    #[test]
     fn a_check_shows_its_nextest_place_while_it_runs_and_drops_it_at_the_summary() {
         let f = Fixture::new();
         let (tx, redraws) = mpsc::channel();
@@ -3284,6 +3383,7 @@ mod check_queue {
             assert!(!err, "{out}");
             assert_eq!(f.status(1), "done");
             assert_eq!(f.hub.done_at(1).as_deref(), Some(head.as_str()));
+            assert_eq!(f.hub.read(Session::check_offer).unwrap(), Some(crate::store::CheckOffer::Pending(head.clone())));
             assert_eq!(f.hub.write(|s| s.pr(1)).unwrap(), Some(7));
             let prior = with_approval.then_some(branch.as_str());
             assert_eq!(f.hub.approved_at("ann").as_deref(), prior);

@@ -1324,6 +1324,11 @@ impl Hub {
         f(&self.lock().session)
     }
 
+    pub(crate) fn read_until<T>(&self, stop: impl Fn() -> bool, f: impl FnOnce(&Session) -> T) -> Option<T> {
+        let st = self.lock_until(&self.state, stop)?;
+        Some(f(&st.session))
+    }
+
     /// Read without waiting for the group's session lock.
     pub(crate) fn try_read<T>(&self, f: impl FnOnce(&Session) -> T) -> Option<T> {
         let st = match self.state.try_lock() {

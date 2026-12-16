@@ -881,6 +881,9 @@ impl App {
                     .into(),
             );
         }
+        if let Some(check) = self.project_check_card() {
+            dock.push(check);
+        }
         dock.push(composer.into());
         fresh
     }

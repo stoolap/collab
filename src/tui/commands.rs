@@ -70,6 +70,7 @@ impl App {
             "/logout" => self.logout(rest),
             "/uses" => self.uses(),
             "/spend" => self.open_spend(),
+            "/check" => self.load_project_check(true),
             "/tape" => self.tape = true,
             "/restart" => self.restart(),
             "/pause" => self.pause(true),

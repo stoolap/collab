@@ -23,7 +23,11 @@ use std::time::Instant;
 
 /// The project's check: the shell line in `check` in its data, if any.
 fn check_command(data: &Path) -> Option<String> {
-    let line = std::fs::read_to_string(data.join("check")).ok()?;
+    let path = data.join("check");
+    if !std::fs::metadata(&path).ok()?.is_file() {
+        return None;
+    }
+    let line = std::fs::read_to_string(path).ok()?;
     let line = line.trim();
     (!line.is_empty()).then(|| line.to_owned())
 }

@@ -164,6 +164,9 @@ Use `!@name` to interrupt one member before writing to it. Enter
    project has no check: put the project's check command in the `check`
    file. If that file is missing or empty and the task has no
    `$ command` line, the task goes to review at once.
+   On the first commit delivery without a project check, collab offers to
+   set one up without delaying the current delivery. `/check` shows the
+   configured command or opens its setup card. Saving does not run it now.
    A task done with no commit runs only its own `$ command` lines.
    Without the screenshot or the owner's measurement that a `shot:` or
    `metric:` line asks for, `done` refuses at once and says what is

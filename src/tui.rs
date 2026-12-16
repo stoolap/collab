@@ -66,6 +66,7 @@ mod other_endpoints;
 mod panels;
 mod preview;
 mod program_resume;
+mod project_check;
 pub mod prompt;
 mod question;
 mod recap;
@@ -168,6 +169,7 @@ enum Ev {
     /// ref, its gh arguments and the jobs, None when gh failed.
     Run(String, Vec<String>, Option<Vec<ci::Job>>),
     JobOutput(String, Instant, Option<job_output::Readout>),
+    ProjectCheck(project_check::Reply),
     /// A side question's (/btw) answer came: the member asked, and Claude
     /// Code's json result, or why there is none.
     Btw(String, String, Result<harness::SideAnswer, String>),
@@ -854,6 +856,7 @@ struct App {
     picker: model_picker::State,
     /// A sign-out under way stops when collab quits.
     logout_stop: Arc<AtomicBool>,
+    project_check: project_check::State,
     /// tern's checklist of the board, kept with the board it was made from:
     /// it reads the parts done since, which only a new board changes.
     phases: std::cell::RefCell<(String, Option<serde_json::Value>)>,
@@ -1216,6 +1219,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/uses", "how often you used each command and button, kept on this machine only; the commands never used last"),
     ("/spend", "what the group spent: in all, a merge and a task on average, the limits, each day, each member's context, and daily turns"),
     ("/tape", "the Work Tape: each member's calls and each task's stages in time; a member's name opens its stream"),
+    ("/check", "show the project's check command or open its setup card"),
     ("/help", "this list"),
     ("/quit", "stop every member and leave, without asking (Ctrl+D asks first)"),
 ];

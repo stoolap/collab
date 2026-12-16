@@ -343,7 +343,7 @@ mod tests {
         }
         assert!(!call(&mut ann, "task_wait", json!({"id":2,"wait_for_task":1})).1);
         // Simulate the accepted PR delivery without contacting GitHub.
-        hub.write(|s| s.done_delivery(1, "ann", None, None, false, Some("fixture"), None, Some(9), &mut String::new())).unwrap();
+        hub.write(|s| s.done_delivery(1, "ann", None, None, false, Some("fixture"), None, Some(9), false, &mut String::new())).unwrap();
         for _ in 0..2 {
             task_wait_closed(&hub, 1).unwrap();
         }

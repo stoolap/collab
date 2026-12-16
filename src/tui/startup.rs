@@ -488,6 +488,7 @@ impl App {
             }
             self.poll_sign_in();
             self.poll_endpoints();
+            self.poll_project_check();
             self.tick_api_waits();
             skip &= !self.tick_spend_history();
             self.publish();
