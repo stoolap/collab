@@ -5741,6 +5741,21 @@ fn review_drafts_keep_the_shown_target_and_do_not_send_on_click() {
     let waits = |app: &App| app.hub.read(|s| s.plan(id)).unwrap().unwrap().1;
     let status = |app: &App| app.hub.read(|s| s.task(id)).unwrap().unwrap().0;
 
+    app.tern = false;
+    app.hub.write(|s| s.set_plan(id, "plan.review")).unwrap();
+    let command = format!("/review {id} ok");
+    app.handle(Ev::Paste(command.clone()));
+    assert_eq!(app.review_hint().as_deref(), Some(format!("Press Enter to approve task {id}. You can add a note.").as_str()));
+    app.hub.write(|s| s.set_plan(id, "plan.user")).unwrap();
+    app.key(KeyEvent::from(KeyCode::Enter));
+    assert_eq!(app.input.text(), command);
+    assert_eq!(status(&app), "review");
+    assert_eq!(waits(&app), "plan.user");
+    assert!(app.review_hint().is_none());
+
+    app.input.clear();
+    app.refresh_review_draft();
+    app.tern = true;
     app.hub.write(|s| s.set_plan(id, "plan.review")).unwrap();
     app.on_msg(Msg::Edit(0, 0, format!("/review {id} ok"), 0, 0));
     assert!(dock(&app).contains(&format!("Press Enter to approve task {id}.")));
@@ -5801,7 +5816,10 @@ fn task_review_keeps_the_inbox_and_its_reply_after_the_verdict_note() {
         app.input.set("group draft".into());
         app.on_msg(Msg::Inbox);
         app.read(Some(conversation));
-        app.input.set("conversation draft".into());
+        let reply = "conversation draft\n".repeat(8);
+        app.handle(Ev::Paste(reply.clone()));
+        let reply_mark = app.input.text().to_owned();
+        assert!(reply_mark.starts_with("[Pasted text"));
         let choose = |app: &mut App| {
             if from_diff {
                 app.on_msg(Msg::Diff(1));
@@ -5817,7 +5835,7 @@ fn task_review_keeps_the_inbox_and_its_reply_after_the_verdict_note() {
         assert!(app.panel.is_none() && app.keeps_inbox_open());
         assert_eq!(app.hub.read(|s| s.task(1)).unwrap().unwrap().0, "review");
         app.key(KeyEvent::from(KeyCode::Esc));
-        assert!(matches!(app.panel, Some((Panel::Inbox, _))) && app.input.text() == "conversation draft");
+        assert!(matches!(app.panel, Some((Panel::Inbox, _))) && app.input.text() == reply_mark);
         choose(&mut app);
         if verdict == "back" {
             let draft = app.input.text().to_owned();
@@ -5834,7 +5852,8 @@ fn task_review_keeps_the_inbox_and_its_reply_after_the_verdict_note() {
         assert_eq!(app.hub.write(|s| s.task(1)).unwrap().unwrap().0, status);
         assert!(matches!(app.panel, Some((Panel::Inbox, _))));
         assert_eq!(app.reading, Some(conversation));
-        assert_eq!(app.input.text(), "conversation draft");
+        assert_eq!(app.input.text(), reply_mark);
+        assert_eq!(app.prepare_input(app.input.text()), reply);
         app.read(None);
         assert_eq!(app.input.text(), "group draft");
     }

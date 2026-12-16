@@ -135,11 +135,12 @@ impl App {
         self.record_submission(text);
         if self.send_review(text) {
             if self.task_verdict_open() {
+                // The restored drafts still use their paste marks.
                 self.close_review_panel();
             } else {
                 self.input.clear();
+                self.pasted.clear();
             }
-            self.pasted.clear();
             self.sel = None;
         }
         self.refresh_review_draft();

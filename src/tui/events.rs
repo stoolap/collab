@@ -224,6 +224,7 @@ impl App {
                     None => self.input.insert_str(&s),
                 }
                 self.sel = None;
+                self.refresh_review_draft();
             }
             Ev::Redraw => {}
             Ev::Pr(url, read) => self.pr_read(url, read),
