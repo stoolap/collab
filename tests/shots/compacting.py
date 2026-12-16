@@ -18,7 +18,7 @@ def event(e):
 class Fake(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         asked = self.rfile.read(int(self.headers.get("content-length", 0)))
-        compaction = b"Write a summary of this conversation" in asked
+        compaction = b"Write a handoff note for the model" in asked
         text = "Summary: the tests pass." if compaction else "The tests pass."
         if compaction:
             time.sleep(20)

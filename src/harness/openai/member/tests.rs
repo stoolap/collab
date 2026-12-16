@@ -839,6 +839,36 @@ fn a_compact_stopped_before_or_while_it_runs_ends_with_no_request_after() {
     assert_eq!(got.lock().unwrap().len(), 1);
 }
 
+/// A send that comes while a compaction's request runs is not lost: it
+/// waits in the channel and goes after the compaction, on its summary.
+#[test]
+fn a_send_during_a_compaction_goes_after_it_on_the_summary() {
+    use super::super::turn::tests::{answer, server};
+    let db = stoolap::Database::open_in_memory().unwrap();
+    crate::store::init_schema(&db).unwrap();
+    kept_session(&db, 20_000, 2);
+    let (url, got) = server(vec![Some(answer("the handoff note")), Some(answer("ok"))]);
+    let (mut n, events, _dir, go) = member_at(&url, Some("openai/gpt-test"), db);
+    n.compact().unwrap();
+    go.send(()).unwrap();
+    let start = Instant::now();
+    while got.lock().unwrap().is_empty() && start.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    n.send("after the compaction", &NO_MODEL).unwrap();
+    let mut ends = 0;
+    while ends < 2 {
+        if let AgentEvent::TurnEnd { is_error, error, .. } = events.recv_timeout(Duration::from_secs(5)).unwrap().1 {
+            assert!(!is_error, "{error}");
+            ends += 1;
+        }
+    }
+    let got = got.lock().unwrap();
+    assert_eq!(got.len(), 2);
+    let next = got[1]["input"].to_string();
+    assert!(next.contains("the handoff note") && next.contains("after the compaction"), "{next}");
+}
+
 /// A request whose openai_requests row cannot be kept is not sent again
 /// and the turn ends well; one line before its end says why.
 #[test]

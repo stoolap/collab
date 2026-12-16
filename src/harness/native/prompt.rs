@@ -185,9 +185,10 @@ pub const VIEW_IMAGE: &str = r#"{"type":"function","name":"view_image","descript
 /// at 4 bytes a token.
 pub const RETAINED: usize = 20_000 * 4;
 
-/// What a compaction asks the model for, after the conversation: codex's
-/// summarization prompt, in STE.
-pub const SUMMARIZE: &str = "Write a summary of this conversation for the model that continues the work. Include the task, the decisions, the constraints and the user's preferences. Include the work that is done, the work that is not done and the next steps. Include the file paths, commands and data that the next model needs. Do not call tools.";
+/// What a compaction asks the model for, after the conversation: a short
+/// handoff, with a length limit, as codex's summary ran to 14K tokens and
+/// five minutes on one model (task 1876).
+pub const SUMMARIZE: &str = "Write a handoff note for the model that continues the work. Write at most 1500 words. Give each open task, its state, its branch or files, and the next step. Give the replies that you wait for and the replies that others expect from you. Give the decisions, the review findings that are not fixed, and the commands that the next model needs. Keep each limit and approval from the user in the user's words. Name finished work in one line each, so that it is not done again. Refer to tasks and messages by number and to code by file:line. Do not copy tool output. Do not call tools.";
 
 /// What starts the user message that holds a compaction's summary: codex's
 /// SUMMARY_PREFIX, in STE.
