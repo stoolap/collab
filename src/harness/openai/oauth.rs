@@ -760,7 +760,7 @@ pub(in crate::harness) fn interactive(
 }
 
 /// What to do next after a failed attempt, in the CLI.
-const AGAIN: &str = "run `collab login codex` again";
+const AGAIN: &str = "run `collab login openai` again";
 
 /// A sign-in error `e` as the sign-in window says it: Enter there starts a
 /// new attempt.
@@ -831,7 +831,7 @@ fn sign_in_with(
             format!("Signed in as {who}: OpenAI members use your ChatGPT plan.")
         }
     } else {
-        format!("Signed in as {who}, but the plan's use was not allowed: OpenAI members cannot run. Run `collab login codex` again and allow it.")
+        format!("Signed in as {who}, but the plan's use was not allowed: OpenAI members cannot run. Run `collab login openai` again and allow it.")
     };
     Ok((said, allowed))
 }
@@ -1033,7 +1033,7 @@ impl Signed {
     }
 }
 
-const ENDED: &str = "Run `collab login codex` to sign in again, or `collab logout openai --chatgpt` to use an API key.";
+const ENDED: &str = "Run `collab login openai` to sign in again, or `collab logout openai --chatgpt` to use an API key.";
 
 /// Use the app's actions in the turn failure's copy of this guidance.
 pub(crate) fn ended_in_app(error: String) -> String {
@@ -1057,7 +1057,7 @@ impl Login for Signed {
             self.refresh(None, stop)?;
         }
         if !self.rec.scopes.iter().any(|s| s == DIRECT) {
-            return Err(Failure::SignIn("OpenAI: the ChatGPT sign-in does not allow the plan's use; run `collab login codex` and allow it".into()));
+            return Err(Failure::SignIn("OpenAI: the ChatGPT sign-in does not allow the plan's use; run `collab login openai` and allow it".into()));
         }
         self.rec.access_token.clone().ok_or_else(missing)
     }

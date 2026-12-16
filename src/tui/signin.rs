@@ -130,13 +130,13 @@ impl super::App {
                 // what waited for the sign-in goes now
                 self.sign_state();
             }
-            Err(error) => self.error(format!("{error} Try /login {} or run `collab login {}`.", group.window.provider.id(), group.window.provider.id())),
+            Err(error) => self.error(format!("{error} To try again, use /login {}.", group.window.provider.command())),
         }
     }
 
     pub(super) fn cancel_sign_in(&mut self) {
         if let Some(group) = self.sign_in.take() {
-            self.info(format!("Sign-in canceled. Try /login {} or run `collab login {}`.", group.window.provider.id(), group.window.provider.id()));
+            self.info(format!("Sign-in canceled. To sign in later, use /login {}.", group.window.provider.command()));
         }
     }
 

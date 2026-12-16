@@ -615,7 +615,7 @@ fn wrapper_migration_requires_a_usable_sign_in() {
         assert!(app.hub.read(|s| s.prompt_of("t1")).unwrap().is_some());
         assert_eq!(app.paths.picks("ann").0.as_deref(), Some("codex/gpt-6.2-astra"));
         assert!(app.sign_in.is_none());
-        assert_eq!(app.entries.last().unwrap().text, format!("@ann stays on the Codex wrapper. {reason} Run `collab login codex`."));
+        assert_eq!(app.entries.last().unwrap().text, format!("@ann stays on the Codex wrapper. {reason} Run `collab login openai`."));
     };
     app.submit(switch); // typed command, without a catalog
     refused(&app, "No usable ChatGPT sign-in.");
@@ -704,7 +704,7 @@ fn a_sign_out_stops_the_openai_members_and_keeps_what_comes_for_them() {
     app.tell(0, 5, "[collab] #5 @bob wrote to you".into());
     assert_eq!(last(&app), "could not interrupt @ann: not running");
     app.handle(Ev::SignedOut(harness::sign_in::Provider::Codex, Ok("Signed out.".into())));
-    assert_eq!(last(&app), "codex: Signed out.");
+    assert_eq!(last(&app), "openai: Signed out.");
     app.tell(1, 6, "[collab] #6 @ann wrote to you".into());
     assert!(app.sign_in.is_none());
     assert_eq!(app.held.iter().map(|h| (h.0.as_str(), h.1)).collect::<Vec<_>>(), [("ann", 5)]);
@@ -720,7 +720,7 @@ fn a_sign_out_stops_the_openai_members_and_keeps_what_comes_for_them() {
     app.agent_event(0, AgentEvent::LoginNeeded(harness::sign_in::Provider::Codex, harness::sign_in::Need::Missing, reply));
     assert!(app.sign_in.is_none());
     app.submit("/logout codex");
-    assert_eq!(last(&app), "codex: not signed in.");
+    assert_eq!(last(&app), "openai: not signed in.");
     // the person's own message waits and opens the window
     app.agents[0].asked.push((7, "robin".into()));
     app.tell(0, 7, "[collab] #7 @robin wrote to you".into());
@@ -864,7 +864,7 @@ fn a_logout_reads_any_token_and_a_moved_member_works_again() {
     assert!(last(&app).ends_with("Type /logout codex again in 60 s to confirm."), "{}", last(&app));
     std::fs::write(&file, "{").unwrap();
     app.submit("/logout codex");
-    assert!(last(&app).starts_with("/logout codex: "), "{}", last(&app));
+    assert!(last(&app).starts_with("/logout openai: "), "{}", last(&app));
     // the sign-out runs; /stop @all ends it, and the next has its own stop
     sign_in_fake(home.path());
     let (tx, rx) = mpsc::channel();
@@ -875,7 +875,7 @@ fn a_logout_reads_any_token_and_a_moved_member_works_again() {
     let first = app.logout_stop.clone();
     // another while it runs starts none, and keeps its stop
     app.submit("/logout codex");
-    assert_eq!(app.entries.last().unwrap().text, "codex: the sign-out is under way; /stop @all ends it.");
+    assert_eq!(app.entries.last().unwrap().text, "openai: the sign-out is under way; /stop @all ends it.");
     app.submit("/logout codex");
     assert!(Arc::ptr_eq(&first, &app.logout_stop) && app.picker.logout_ask.is_none());
     app.submit("/stop @all");

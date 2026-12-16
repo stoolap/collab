@@ -245,7 +245,7 @@ impl SignIn {
     }
 
     fn recover(&mut self, why: &Failure, stop: &AtomicBool) -> Result<(), Failure> {
-        let stopped = || Failure::SignIn("OpenAI: sign-in stopped; run `collab login codex`".into());
+        let stopped = || Failure::SignIn("OpenAI: sign-in stopped; run `collab login openai`".into());
         if stop.load(Ordering::Acquire) {
             self.reply = Reply::Cancelled;
             return Err(stopped());
@@ -264,7 +264,7 @@ impl SignIn {
                         return self.reload();
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) if left.is_zero() => {
-                        return Err(Failure::SignIn("OpenAI: sign-in timed out; run `collab login codex`".into()));
+                        return Err(Failure::SignIn("OpenAI: sign-in timed out; run `collab login openai`".into()));
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                     _ => break,

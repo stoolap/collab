@@ -415,18 +415,14 @@ fn main() -> ExitCode {
         Some("hook") if args.len() == 8 && args[3] == "--agy" && args[7] == "--plan" => agy_hook(&args[1], &args[2], &args[4], &args[5], &args[6], true),
         Some("hook") if (2..=3).contains(&args.len()) => hook(&args[1], args.get(2).map(String::as_str)),
         Some("update") if args.len() == 1 => update(),
-        Some("login") if args[1..] == ["openai", "--api-key"] => login_api_key(),
-        Some("login") if matches!(args.get(1).map(String::as_str), Some("codex" | "openai"))
-            && (args.len() == 2 || args[2..] == ["--no-browser"]) => {
+        Some(c @ ("login" | "logout")) if let Some(asked) = account(c, &args[1..]) => {
             let stop = std::sync::atomic::AtomicBool::new(false);
-            Provider::group_account().sign_in_cli(&mut std::io::stdout(), args.len() == 2, &stop).map_err(bad)
-        }
-        Some("logout") if args[1..] == ["openai", "--api-key"] => {
-            Provider::group_account().remove_key().map(|note| println!("{note}")).map_err(bad)
-        }
-        Some("logout") if args[1..] == ["codex"] || args[1..] == ["openai", "--chatgpt"] => {
-            let stop = std::sync::atomic::AtomicBool::new(false);
-            Provider::group_account().sign_out_cli(&mut std::io::stdout(), &stop).map_err(bad)
+            match asked {
+                Account::SaveKey => login_api_key(),
+                Account::SignIn { browser } => Provider::group_account().sign_in_cli(&mut std::io::stdout(), browser, &stop).map_err(bad),
+                Account::RemoveKey => Provider::group_account().remove_key().map(|note| println!("{note}")).map_err(bad),
+                Account::SignOut => Provider::group_account().sign_out_cli(&mut std::io::stdout(), &stop).map_err(bad),
+            }
         }
         Some("doctor") if args.len() <= 2 => doctor(args.get(1).map_or(".", String::as_str)),
         Some("retention") => retention(&args[1..]),
@@ -530,6 +526,46 @@ fn agy_hook(data: &str, name: &str, cwd: &str, probe: &str, key: &str, plan: boo
 /// Wrong arguments to `cmd`: its help, to stderr, exit 2.
 fn usage(cmd: &str) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidInput, help_of(cmd).unwrap_or_default())
+}
+
+/// What `collab login` or `collab logout` asks for.
+#[derive(Debug, PartialEq)]
+enum Account {
+    SignIn { browser: bool },
+    SaveKey,
+    SignOut,
+    RemoveKey,
+}
+
+/// `cmd`'s arguments `rest` read; `codex` stays an alias of the ChatGPT sign-in.
+fn account(cmd: &str, rest: &[String]) -> Option<Account> {
+    let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+    match (cmd, rest.as_slice()) {
+        ("login", ["openai", "--api-key"]) => Some(Account::SaveKey),
+        ("login", ["codex" | "openai"]) => Some(Account::SignIn { browser: true }),
+        ("login", ["codex" | "openai", "--no-browser"]) => Some(Account::SignIn { browser: false }),
+        ("logout", ["openai", "--api-key"]) => Some(Account::RemoveKey),
+        ("logout", ["codex"] | ["openai", "--chatgpt"]) => Some(Account::SignOut),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn login_and_logout_keep_codex_as_an_alias() {
+    let asked = |cmd: &str, rest: &[&str]| account(cmd, &rest.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>());
+    for name in ["openai", "codex"] {
+        assert_eq!(asked("login", &[name]), Some(Account::SignIn { browser: true }), "{name}");
+        assert_eq!(asked("login", &[name, "--no-browser"]), Some(Account::SignIn { browser: false }), "{name}");
+    }
+    assert_eq!(asked("logout", &["codex"]), Some(Account::SignOut));
+    assert_eq!(asked("logout", &["openai", "--chatgpt"]), Some(Account::SignOut));
+    assert_eq!(asked("login", &["openai", "--api-key"]), Some(Account::SaveKey));
+    assert_eq!(asked("logout", &["openai", "--api-key"]), Some(Account::RemoveKey));
+    for wrong in [&["openai"][..], &["codex", "--api-key"], &[]] {
+        assert_eq!(asked("logout", wrong), None, "{wrong:?}");
+    }
+    assert_eq!(asked("login", &["codex", "--api-key"]), None);
 }
 
 fn bad(msg: String) -> std::io::Error {

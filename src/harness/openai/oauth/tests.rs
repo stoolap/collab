@@ -377,7 +377,7 @@ fn a_refused_code_says_its_code_and_no_secret() {
     let stop = AtomicBool::new(false);
     let query = format!("code=SECRET%2BCODE&state={}&client_id={CLIENT}", a.state);
     let err = finish(&store, rec.clone(), &a, &query, &stop).unwrap_err();
-    assert!(err.contains("invalid_grant: code … as sent … and verifier … echoed x") && err.contains("collab login codex"), "{err}");
+    assert!(err.contains("invalid_grant: code … as sent … and verifier … echoed x") && err.contains("collab login openai"), "{err}");
     assert!(err.len() < 300 && !err.contains('\n'), "{err}");
     assert_eq!(in_window(&err).matches("press Enter to try again").count(), 1, "{err}");
     assert!(!in_window(&err).contains("collab login"), "{err}");
@@ -778,7 +778,7 @@ fn a_terminal_refresh_error_signs_out_and_a_passing_one_keeps_the_sign_in() {
         assert_eq!(on_disk.refresh_token.is_none(), ends, "{code}");
         // no sign-out of the person's: its members open the window
         assert!(on_disk.signed_out_at.is_none(), "{code}");
-        assert_eq!(err.contains("Run `collab login codex`"), ends, "{code}: {err}");
+        assert_eq!(err.contains("Run `collab login openai`"), ends, "{code}: {err}");
         assert_eq!(err.contains("`collab logout openai --chatgpt`"), ends, "{code}: {err}");
         assert_eq!(on_disk.client_id.as_deref(), Some(CLIENT), "the client is kept for the next sign-in");
         if ends {

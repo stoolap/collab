@@ -503,6 +503,20 @@ fn stopping_the_last_waiter_closes_the_sign_in() {
 }
 
 #[test]
+fn a_canceled_or_failed_sign_in_names_login_openai_and_no_shell_command() {
+    let last = |app: &App| app.entries.last().unwrap().text.clone();
+    let (mut app, _replies) = waiting();
+    app.key(KeyEvent::from(KeyCode::Esc));
+    assert_eq!(last(&app), "Sign-in canceled. To sign in later, use /login openai.");
+    // the old name still opens the window
+    app.submit("/login codex");
+    app.sign_in.as_mut().unwrap().window.expire();
+    app.poll_sign_in();
+    assert!(app.sign_in.is_none());
+    assert_eq!(last(&app), "Sign-in timed out. To try again, use /login openai.");
+}
+
+#[test]
 fn cancel_stop_restart_and_shutdown_drop_sign_in_replies() {
     let (mut app, replies) = waiting();
     app.key(KeyEvent::from(KeyCode::Esc));

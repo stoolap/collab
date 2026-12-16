@@ -67,7 +67,7 @@ impl BadAddress {
 
 pub(super) const CALLBACK: &str = "/auth/callback";
 pub(super) const AUTHORIZE: &str = "/api/accounts/authorize";
-pub(crate) const CLOSED_ADDRESS: &str = "This sign-in attempt is closed. Run /login codex to start a new attempt.";
+pub(crate) const CLOSED_ADDRESS: &str = "This sign-in attempt is closed. Run /login openai to start a new attempt.";
 
 /// A paste is not an HTTP request. An HTTPS spelling does not change the listener or redirect URI.
 pub(crate) struct PastedAddress<'a> {
@@ -171,6 +171,14 @@ impl Provider {
     pub const fn id(self) -> &'static str {
         match self {
             Self::Codex => "codex",
+        }
+    }
+
+    /// The name /login and `collab login` show the person. `id` stays the
+    /// stored and key name.
+    pub const fn command(self) -> &'static str {
+        match self {
+            Self::Codex => "openai",
         }
     }
 
@@ -323,6 +331,17 @@ impl Provider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failure_naming_the_new_or_the_old_login_command_offers_the_sign_in() {
+        // an older collab saved the `codex` text in the transcript
+        for error in ["OpenAI: sign-in stopped; run `collab login openai`", "OpenAI: sign-in stopped; run `collab login codex`"] {
+            assert_eq!(Provider::in_error(error), Some(Provider::Codex), "{error}");
+        }
+        assert_eq!(Provider::in_error("OpenAI: rate limited"), None);
+        assert_eq!(Provider::Codex.command(), "openai");
+        assert_eq!(Provider::Codex.id(), "codex");
+    }
 
     #[test]
     fn a_return_address_with_no_scheme_or_localhost_is_the_same_address() {

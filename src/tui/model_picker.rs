@@ -327,7 +327,7 @@ impl App {
         let a = &self.agents[i];
         if a.harness == harness::Kind::Wrapper && !matches!(ready, Ok(true)) {
             let reason = if ready.is_err() { "Cannot read the ChatGPT sign-in." } else { "No usable ChatGPT sign-in." };
-            self.error(format!("@{} stays on the Codex wrapper. {reason} Run `collab login codex`.", a.name));
+            self.error(format!("@{} stays on the Codex wrapper. {reason} Run `collab login {}`.", a.name, provider.command()));
             return false;
         }
         if self.picker.api_catalog.is_none() && matches!(ready, Ok(false)) {
@@ -803,18 +803,18 @@ impl App {
         // first
         if self.picker.logging_out {
             self.picker.logout_ask = None;
-            return self.info(format!("{}: the sign-out is under way; /stop @all ends it.", provider.id()));
+            return self.info(format!("{}: the sign-out is under way; /stop @all ends it.", provider.command()));
         }
         // A tokenless sign-in that ended can still be signed out explicitly.
         match provider.can_sign_out() {
             Ok(true) => {}
             Ok(false) => {
                 self.picker.logout_ask = None;
-                return self.info(format!("{}: not signed in.", provider.id()));
+                return self.info(format!("{}: not signed in.", provider.command()));
             }
             Err(e) => {
                 self.picker.logout_ask = None;
-                return self.error(format!("/logout {}: {e}", provider.id()));
+                return self.error(format!("/logout {}: {e}", provider.command()));
             }
         }
         let members: Vec<usize> = (0..self.agents.len()).filter(|&i| !self.agents[i].removed && self.provider_of(i) == Some(provider)).collect();
@@ -858,8 +858,8 @@ impl App {
     pub(super) fn signed_out_ended(&mut self, provider: harness::sign_in::Provider, got: Result<String, String>) {
         self.picker.logging_out = false;
         match got {
-            Ok(said) => self.info(format!("{}: {said}", provider.id())),
-            Err(e) => self.error(format!("/logout {}: {e}", provider.id())),
+            Ok(said) => self.info(format!("{}: {said}", provider.command())),
+            Err(e) => self.error(format!("/logout {}: {e}", provider.command())),
         }
         self.sign_state();
     }
