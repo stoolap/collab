@@ -33,8 +33,11 @@ jobs:
       # One process per test, as in the project check: collab keeps its
       # MCP processes and call grants per process. All failures in one run.
       - run: cargo nextest run --no-fail-fast
-      # The examples build only with their feature: lint them here
-      - run: cargo clippy --all-targets --features examples -q -- -D warnings
+      # The examples build only with their feature: lint them here. Lint
+      # after failed tests too, so one run shows every failure; the job
+      # stays red.
+      - if: ${{ !cancelled() }}
+        run: cargo clippy --all-targets --features examples -q -- -D warnings
 
   windows:
     runs-on: windows-latest
@@ -49,4 +52,5 @@ jobs:
         with:
           tool: nextest
       - run: cargo nextest run --no-fail-fast
-      - run: cargo clippy --all-targets --features examples -q -- -D warnings
+      - if: ${{ !cancelled() }}
+        run: cargo clippy --all-targets --features examples -q -- -D warnings

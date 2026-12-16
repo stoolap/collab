@@ -764,11 +764,12 @@ fn the_tern_loop_redraws_when_suggestions_expire_without_input() {
 }
 
 /// An app whose member works, with no progress label shown yet. Its group
-/// was just checked: the loop's first check, which draws a frame in a wake
-/// the threads' order picks, does not come in a count of frames.
+/// check is an hour ahead, so `elapsed()` stays 0: the loop's 15 s check,
+/// which draws a frame in a wake the threads' order picks, does not come
+/// in a count of frames however long the server and the run take.
 fn working() -> App {
     let mut app = conversation();
-    app.checked = Some(Instant::now());
+    app.checked = Some(Instant::now() + Duration::from_secs(3600));
     app.agents[0].status = Status::Working;
     app.agents[0].since = Some(Instant::now());
     app.agents[0].request_state = Some((Instant::now(), crate::runtime::agents::RequestState::Progress));
@@ -803,6 +804,7 @@ fn frames_for(reads: Vec<Vec<Ev>>) -> usize {
     let mut app = working();
     let ack = serde_json::json!({"ev":"ack","sf":"s1","s":1});
     run_reads(&mut app, reads.into_iter().map(|events| (ack.clone(), events)).collect());
+    assert!(app.checked.is_some_and(|t| t > Instant::now()), "the group check ran and drew a frame of its own");
     app.surface.frames
 }
 
@@ -836,6 +838,7 @@ fn stop_is_taken_and_drawn_at_once_before_and_amid_quiet_progress_ticks() {
         let flag = std::sync::Arc::new(AtomicBool::new(false));
         app.commands.side_runs.push(crate::tui::SideWork { name: app.agents[0].name.clone(), stop: flag.clone(), thread: std::thread::spawn(|| ()) });
         run_reads(&mut app, reads);
+        assert!(app.checked.is_some_and(|t| t > Instant::now()), "{name}: the group check ran and drew a frame of its own");
         assert!(flag.load(Ordering::Acquire), "{name}: /stop reached the member's work");
         // the read with /stop drew its frame; the ticks around it drew none.
         // Before them, /stop may come in the first wake's pass and share its frame.
