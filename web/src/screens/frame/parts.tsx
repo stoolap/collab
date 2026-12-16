@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode } from "react";
 import { Button, Card, Member, Row, Status, Steps, type Tone } from "../../core";
+import "../tsp-stream.css";
 import type { Decision, Person, Sample, TaskLine } from "./sample";
 
 export const KIND_WORD: Record<Decision["type"], string> = { delivery: "Review", plan: "Plan", permission: "Permission" };
@@ -88,9 +89,9 @@ export function Waits({ items, open, onOpen }: { items: Decision[]; open: number
 
 function Turn({ who, role, at, colour, children }: { who: string; role?: string; at: string; colour: number; children: ReactNode }) {
   return (
-    <article className="f-turn">
-      <div className="f-turn-hd"><Member name={who} role={role} colour={colour} /><time>{at}</time></div>
-      <div className="f-turn-body">{children}</div>
+    <article className="t-turn">
+      <div className="t-turn-hd"><Member name={who} role={role} colour={colour} /><time>{at}</time></div>
+      <div className="t-turn-body">{children}</div>
     </article>
   );
 }

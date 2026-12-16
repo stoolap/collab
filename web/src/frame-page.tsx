@@ -1,8 +1,12 @@
 import { useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { applyValues, values } from "../../core";
-import "./frame.css";
-import { FrameDemo } from "./FrameDemo";
+import registry from "../registry.json";
+import { applyValues, values } from "./core";
+import "./screens/frame/frame.css";
+import { FrameDemo } from "./screens/frame/FrameDemo";
+
+// the Paper Kite day (1973), played by `?day`
+const DAY = new URL("../fixtures/paper-kite.jsonl", import.meta.url);
 
 const params = new URLSearchParams(location.search);
 const dark = matchMedia("(prefers-color-scheme: dark)");
@@ -24,7 +28,7 @@ function App() {
   }, []);
   const id = theme === "system" ? system : theme;
   useLayoutEffect(() => applyValues(values, id), [id]);
-  return <FrameDemo theme={theme} onTheme={setTheme} desk={desk ? Number(desk) : null} />;
+  return <FrameDemo theme={theme} onTheme={setTheme} desk={desk ? Number(desk) : null} day={params.has("day") ? { registry, source: DAY } : undefined} />;
 }
 
 const root = document.getElementById("root");

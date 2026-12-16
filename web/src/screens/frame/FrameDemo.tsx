@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Button, Choices, Composer, Member, Popover, type Suggestion } from "../../core";
+import { DayStream, type Recording } from "./DayStream";
 import { Desk } from "./Desk";
 import { Frame } from "./Frame";
 import { Icon } from "./icons";
@@ -19,10 +20,12 @@ export interface FrameDemoProps {
   desk?: number | null;
   /** What a button sends; the sample only records it. */
   onSend?: (what: string) => void;
+  /** The talk plays this recording instead of the sample talk. */
+  day?: Recording;
 }
 
 /** The frame filled with the sample: what 1957 fills with the replayed recording instead. */
-export function FrameDemo({ theme, onTheme, desk = null, onSend }: FrameDemoProps) {
+export function FrameDemo({ theme, onTheme, desk = null, onSend, day }: FrameDemoProps) {
   const [extra, setExtra] = useState<Decision[]>([]);
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [open, setOpen] = useState<number | null>(desk);
@@ -60,7 +63,9 @@ export function FrameDemo({ theme, onTheme, desk = null, onSend }: FrameDemoProp
         </Popover>
       }
       rail={<Rail s={sample} waiting={waiting} onOpen={setOpen} open={on?.id ?? null} />}
-      stream={<SampleTalk all={all} answers={answers} open={on?.id ?? null} onOpen={setOpen} colourOf={colourOf} roleOf={roleOf} />}
+      stream={day
+        ? <DayStream {...day} onAction={(a) => record(`recorded action ${a}`)} />
+        : <SampleTalk all={all} answers={answers} open={on?.id ?? null} onOpen={setOpen} colourOf={colourOf} roleOf={roleOf} />}
       waits={<Waits items={waiting} open={on?.id ?? null} onOpen={setOpen} />}
       composer={
         <Composer

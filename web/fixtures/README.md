@@ -43,6 +43,10 @@ grows to 30 lines in just over five seconds, overlapping the reply. The reply ru
 for more than six seconds and splits a table row, a code fence, and bold text
 across updates.
 
+`paper-kite.jsonl` here is that file, checked in for `frame.html?day` and
+the web tests. The Rust test `checked_in_web_day_has_every_scene` checks it
+with the same rules; copy a fresh export over it when the day changes.
+
 `../registry.json` lists the node kinds, properties, and roles from the Rust
 view tests. A `pending` entry records an emitted feature without claiming the
 web client supports it yet.

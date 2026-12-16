@@ -36,6 +36,11 @@ engine or TSP. `sample.ts` holds the sample; `NOT_IN_TSP` names each field it
 shows that TSP does not send today. The frame uses the values only, as the
 core does, and the same test checks it.
 
+Add `?day` to play `fixtures/paper-kite.jsonl` in the talk at its own pace,
+with **Pause** and **Start again**. The talk is drawn as the design draws it
+(`src/screens/tsp-stream.tsx`); the dock's waiting decisions follow it. The
+rail, what waits and the desk keep the sample until task 1957 binds them.
+
 ## TSP replay playground
 
 Serve the Vite build and open `replay.html`. Replay the short example or
@@ -59,7 +64,14 @@ it does not extend the real recording's 300-row render window.
 Open `tsp.html` to replay the same records through the core components.
 Switch between the light and dark themes. **Review** logs the action ID
 locally; nothing connects to a group. The recorded draft is read only.
-Tool confirmation modes and scoped approvals are not implemented.
+An approval card's Allow, Always and Deny are open, each with its own
+label; the `scopes` look, which picks a scope first, is not implemented.
+
+The talk (`main`) goes through `TspStream`: each message is one line of
+square, name and time, then its text and cards; a task event is a line, not
+a card; a run of settled tool calls folds under one line that names every
+changed file. A running or failed call stays open in its place, and a call
+that settles is not mounted again when it joins a fold.
 
 For an integrated screen, create one `TspStore` per surface and feed it
 each `Replay` update. Clear the store when the surface closes. Place

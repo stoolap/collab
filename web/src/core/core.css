@@ -97,7 +97,7 @@
 .c-md h1, .c-md h2 { font-size: var(--size-title); }
 .c-md a { color: var(--accent); text-decoration: none; }
 .c-md a:hover { text-decoration: underline; }
-.c-md code { font-family: var(--font-mono); font-size: var(--size-ui); padding: 0 var(--space-1); border-radius: var(--radius-chip); background: var(--l1); }
+.c-md :not(pre) > code { font-family: var(--font-mono); font-size: var(--size-ui); padding: 0 var(--space-1); border-radius: var(--radius-chip); background: var(--l1); }
 .c-md blockquote { padding-left: var(--space-3); box-shadow: inset var(--line-mark) 0 0 var(--l3); color: var(--muted); }
 .c-md hr { border: 0; height: var(--line-hair); background: var(--l2); margin: var(--space-3) 0; }
 .c-md table { border-collapse: collapse; font-size: var(--size-ui); }

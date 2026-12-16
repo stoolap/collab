@@ -1,3 +1,4 @@
+import { useCallback, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import registry from "../registry.json";
@@ -6,6 +7,7 @@ import { Replay } from "./engine/replay";
 import { type RecordedMessage, parseRecording } from "./link";
 import { TspRegion } from "./screens/tsp-region";
 import { TspStore } from "./screens/tsp-store";
+import { TspStream } from "./screens/tsp-stream";
 
 const root = createRoot(document.querySelector("#surfaces")!);
 const result = document.querySelector<HTMLOutputElement>("#result")!;
@@ -18,8 +20,15 @@ let cursor = 0;
 let start = 0;
 let applied: number | undefined;
 
+/** A surface's roots; the talk (`main`) as the design draws it. */
+function Roots({ store }: { store: TspStore }) {
+  const subscribe = useCallback((notify: () => void) => store.subscribe("", notify), [store]);
+  const roots = useSyncExternalStore(subscribe, store.roots);
+  return <>{roots.map(id => id === "main" ? <TspStream key={id} store={store} id={id} /> : <TspRegion key={id} store={store} id={id} />)}</>;
+}
+
 function draw() {
-  root.render([...stores].map(([id, store]) => <TspRegion key={id} store={store} />));
+  root.render([...stores].map(([id, store]) => <Roots key={id} store={store} />));
 }
 
 function replay() {

@@ -409,3 +409,8 @@ fn sdk_web_day_fixture() {
         std::fs::write(dir.join("paper-kite.jsonl"), log).unwrap();
     }
 }
+
+#[test]
+fn checked_in_web_day_has_every_scene() {
+    validate_day(include_str!("../../../../web/fixtures/paper-kite.jsonl"));
+}

@@ -13,13 +13,18 @@ export function actions(node: Node) {
   }
   const ask = props.ask;
   if (kind === "tool" && object(ask)) {
-    return ["allow", "deny"].flatMap(action => {
+    // Tern's approval card: Allow, an Always that names its own scope, and Deny. A missing label
+    // takes Tern's default; `always: false` hides that button.
+    return (["allow", "always", "deny"] as const).flatMap(action => {
       const label = ask[action];
-      return typeof label === "string" && label ? [{ action, label }] : [];
+      if (label === false) return [];
+      return [{ action, label: typeof label === "string" && label ? label : ASK_DEFAULT[action] }];
     });
   }
   return [];
 }
+
+const ASK_DEFAULT = { allow: "Allow", always: "Always", deny: "Deny" } as const;
 
 interface Press { node: string; action: string; label: string; target: HTMLElement; key?: string; branch: string[]; cancelled: boolean }
 
@@ -42,8 +47,9 @@ export class TspStore {
     const supported = this.registry.kinds[node.kind];
     const pending = Object.keys(node.props).filter(key => !supported?.includes(key) && !appearance.has(key));
     const ask = node.props.ask;
-    if (node.kind === "tool" && object(ask) && Object.keys(ask).some(key => !["text", "allow", "deny"].includes(key) &&
-      !(key === "always" && ask.always === false))) pending.push("ask options");
+    // The scopes look picks a scope before Allow; the replay has no radio for it yet.
+    if (node.kind === "tool" && object(ask) && (node.props.confirm === "scopes" ||
+      Object.keys(ask).some(key => !["text", "allow", "always", "deny"].includes(key)))) pending.push("ask scopes");
     return pending;
   }
 

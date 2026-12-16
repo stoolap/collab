@@ -84,10 +84,20 @@ export function Frame({ brand, crew, tools, rail, stream, waits, composer, desk,
     }
   }, [open, deskKey]);
 
-  // the talk opens at its newest end
+  // the talk opens at its newest end, and follows it while the person is there; scrolled up, it stays
+  // where they read
+  const talkRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    const s = streamRef.current;
-    if (s) s.scrollTop = s.scrollHeight;
+    const s = streamRef.current, talk = talkRef.current;
+    if (!s || !talk) return;
+    s.scrollTop = s.scrollHeight;
+    let atEnd = true;
+    // a scroll the talk makes itself is at the end too; a pixel of rounding is still the end
+    const onScroll = () => { atEnd = s.scrollHeight - s.scrollTop - s.clientHeight <= 2; };
+    const follow = new ResizeObserver(() => { if (atEnd) s.scrollTop = s.scrollHeight; });
+    s.addEventListener("scroll", onScroll);
+    follow.observe(talk);
+    return () => { s.removeEventListener("scroll", onScroll); follow.disconnect(); };
   }, []);
 
   // an answer swaps the desk's decision and takes its buttons with it: the focus stays on the desk
@@ -135,7 +145,7 @@ export function Frame({ brand, crew, tools, rail, stream, waits, composer, desk,
         <aside id="f-rail" ref={railRef} className="f-rail" aria-label="While you were away, and the tasks" inert={mid && !drawer} onKeyDown={onRailKey}>{rail}</aside>
         {mid && drawer ? <div className="f-scrim" aria-hidden="true" onClick={closeDrawer} /> : null}
         <main className="f-talk" inert={(narrow && open) || covered}>
-          <div ref={streamRef} className="f-stream" tabIndex={-1} aria-label="The group's talk">{stream}</div>
+          <div ref={streamRef} className="f-stream" tabIndex={-1} aria-label="The group's talk"><div ref={talkRef}>{stream}</div></div>
           <div className="f-dock">
             {waitsOnDesk ? null : <div ref={waitsRef} className="f-waits">{waits}</div>}
             {composer}

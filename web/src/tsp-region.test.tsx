@@ -31,30 +31,45 @@ test("all claimed kinds and roles have a renderer and emit usable DOM", () => {
   expect(Object.keys(roleBadges).sort()).toEqual([...registry.roles].sort());
   const { apply, container } = setup();
   apply([
-    add("avatar", "avatar", { text: "Writer" }), button(), add("code", "code", { text: "let x = 1", lang: "Rust" }),
-    add("col", "col", {}, [{ id: "col.child", k: "text", p: { text: "Column content" } }]),
-    add("editor", "editor", { text: "Draft" }), add("md", "md", { role: "collab.for-me", text: "**Bold**" }),
-    add("message", "message", { author: "Author", time: "12:00", status: "done" }),
+    add("ansi", "ansi", { text: "\u001b[31mExit code 1\u001b[0m" }),
+    add("avatar", "avatar", { text: "Writer" }), button(),
+    add("checklist", "checklist", { phases: [{ id: "tasks", items: [{ id: "43", text: "43 · Preview", status: "active", note: "@cedar" }] }] }),
+    add("code", "code", { text: "let x = 1", lang: "Rust" }),
+    add("col", "col", { role: "collab.for-me" }, [{ id: "col.child", k: "text", p: { text: "Column content" } }]),
+    add("diff", "diff", { path: "demo/report.ts", hunks: [{ lines: ["+  added", "-  removed", "   kept"] }] }),
+    add("editor", "editor", { text: "Draft" }), add("icon", "icon", { name: "inbox" }), add("kbd", "kbd", { keys: ["alt", "up"] }),
+    add("md", "md", { role: "collab.for-me", text: "**Bold**" }),
+    add("message", "message", { author: "@Author", time: "12:00", status: "done" }),
+    add("questions", "questions", { items: [{ id: "0", prompt: "Keep the header?", choices: [{ value: "0", label: "Keep it" }] }] }),
     add("row", "row", {}, [{ id: "row.child", k: "text", p: { text: "Row content" } }]),
+    add("section", "section", { head: "Thinking it over", collapsible: true, collapsed: true }, [{ id: "section.body", k: "md", p: { text: "A thought" } }]),
     add("seg", "seg", { title: "Segment label", text: "Segment" }),
     add("status", "status", {}, [{ id: "status.child", k: "text", p: { text: "Status content" } }]),
     add("text", "text", { text: "Text node", title: "Text label" }),
     add("toast", "toast", { label: "Notice", text: "Toast", sub: "Detail" }),
-    add("tool", "tool", { role: "collab.step.waits", title: "Tool", name: "write", status: "ask", ask: { allow: "Accept" }, collapsible: true, collapsed: true },
+    add("tool", "tool", { title: "Tool", name: "write", status: "done", collapsible: true, collapsed: true },
       [{ id: "tool.child", k: "text", p: { text: "Folded output" } }]),
   ]);
   expect([...container.querySelectorAll<HTMLElement>(":scope > [data-kind]")].map(item => item.dataset.kind).sort()).toEqual(Object.keys(bindings).sort());
   expect(screen.getByRole("button", { name: "Approve A" }).hasAttribute("disabled")).toBe(false);
   expect(screen.getByRole("region", { name: "Rust" }).textContent).toContain("let x = 1");
+  expect(screen.getByRole("region", { name: "Output" }).textContent).toBe("OutputExit code 1");
+  expect(screen.getByRole("region", { name: "Changes in demo/report.ts" }).textContent).toContain("added");
   expect(screen.getByRole("region", { name: "Recorded draft (read only)" }).textContent).toContain("Draft");
+  expect(screen.getByRole("radiogroup", { name: "Keep the header?" })).toBeTruthy();
   expect(screen.getByText("Bold").closest("strong")).toBeTruthy();
   expect(screen.getByText("Segment").title).toBe("Segment label");
   expect(screen.getByText("Text node").title).toBe("Text label");
-  for (const label of ["For you", "Waiting", "Writer", "12:00", "Author", "Notice", "Detail", "Column content", "Row content", "Status content"])
+  // the role a binding draws itself gets no badge; a column's role does
+  expect(screen.getAllByText("For you")).toHaveLength(1);
+  for (const label of ["Writer", "12:00", "Author", "done", "Notice", "Detail", "Column content", "Row content", "Status content", "alt+up", "43 · Preview"])
     expect(screen.getByText(label)).toBeTruthy();
   expect(screen.queryByText("Folded output")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Tool output" }));
+  fireEvent.click(screen.getByRole("button", { name: "Output" }));
   expect(screen.getByText("Folded output")).toBeTruthy();
+  expect(screen.queryByText("A thought")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Thinking it over" }));
+  expect(screen.getByText("A thought")).toBeTruthy();
 });
 
 test("only the chosen region draws and a markdown append redraws only its node", () => {
@@ -74,7 +89,7 @@ test("only the chosen region draws and a markdown append redraws only its node",
 test("pending and unknown kinds show children but disable their actions; pending behavioral props block only their node", () => {
   const { apply, send } = setup();
   apply([
-    add("pending", "section", {}, [{ id: "pending.child", k: "button", p: { text: "Pending child", actions: { click: "bad" } } }]),
+    add("pending", "chart", {}, [{ id: "pending.child", k: "button", p: { text: "Pending child", actions: { click: "bad" } } }]),
     add("unknown", "future", {}, [{ id: "unknown.child", k: "button", p: { text: "Unknown child", actions: { click: "bad" } } }]),
     add("tool", "tool", { ask: { allow: "Confirm" }, confirm: "card" }),
     add("scopes", "tool", { status: "ask", ask: { allow: "Scoped", text: "Choose a scope", scope: "always" } }),
@@ -89,10 +104,10 @@ test("pending and unknown kinds show children but disable their actions; pending
     fireEvent.click(control);
   }
   expect(send).not.toHaveBeenCalled();
-  expect(screen.getByText("Not yet rendered: section")).toBeTruthy();
+  expect(screen.getByText("Not yet rendered: chart")).toBeTruthy();
   expect(screen.getByText("Unknown kind: future")).toBeTruthy();
   expect(screen.getByText("Choose a scope")).toBeTruthy();
-  expect(screen.getByText("Actions disabled: unsupported ask options.")).toBeTruthy();
+  expect(screen.getByText("Actions disabled: unsupported ask scopes.")).toBeTruthy();
   expect(screen.getByText("Actions disabled: unsupported preview.")).toBeTruthy();
   expect(screen.getByText("Unknown property: button.future")).toBeTruthy();
   expect(screen.getByText("Unknown role: future-role")).toBeTruthy();
@@ -174,7 +189,8 @@ function checkFixture(name: string, path: string) {
     expect(group.getAllByRole("button", { name: "Approve" })).toHaveLength(1);
     fireEvent.click(group.getByRole("button", { name: "Review" }));
     expect(send).toHaveBeenCalledExactlyOnceWith({ surface: "s1", node: "main.2.plan.plan.review", action: "click" });
-    fireEvent.click(group.getByRole("button", { name: "Tool output" }));
+    // a running call's output is open
+    expect(group.getByRole("button", { name: "Output" }).getAttribute("aria-expanded")).toBe("true");
     expect(group.getByText("Second line: ölçüm 🧪", { exact: false })).toBeTruthy();
   } else expect(main?.querySelector('[data-node="main.0"]')).toBeNull();
 }
