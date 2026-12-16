@@ -61,7 +61,7 @@ impl App {
             }
             return;
         }
-        if self.close_key(k) || self.member_command_key(k) || self.question_key(k) {
+        if self.close_key(k) || self.member_command_key(k) || self.question_key(k, now) {
             return;
         }
         if self.check_key(k) {

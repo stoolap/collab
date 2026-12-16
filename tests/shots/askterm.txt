@@ -1,0 +1,11 @@
+# The terminal question card after the first Enter: the answer is chosen,
+# and the keys line says the next Enter opens the next question.
+settle 1
+# real time for ann's ask: settle's waits are app time
+split down
+run "sleep 8" done
+close
+settle 2
+key Return
+settle 1
+shot askterm

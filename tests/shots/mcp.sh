@@ -5,12 +5,14 @@
 # goes before each call, as post refuses a member with unread messages.
 # STAY=N waits for a connection before it sends the calls once. It keeps NAME
 # connected N seconds afterwards, so its claimed tasks do not reopen early.
+# MCP_MODE="--managed --ask" connects as a member that may call ask.
 name=$1
 shift
 . "${SHOTS:-$(dirname "$0")}/wait.sh"
 init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"shot","version":"1"}}}'
 mcp() {
-  shot_timeout "$1" "$COLLAB" mcp --as "$name"
+  # shellcheck disable=SC2086
+  shot_timeout "$1" "$COLLAB" mcp --as "$name" $MCP_MODE
 }
 shot_deadline 60
 # with STAY, collab up first, so a try before it is does not wait STAY seconds

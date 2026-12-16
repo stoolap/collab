@@ -42,7 +42,14 @@ pub(super) struct State {
     top: Cell<usize>,
     follow: Cell<bool>,
     edit: Option<(i64, usize, Prompt)>,
+    /// Enter on this card's question acts at this time or later: a held
+    /// Enter, or one typed ahead of a new card, chooses nothing.
+    enter: Cell<Option<(i64, usize, Instant)>>,
 }
+
+/// An Enter this soon after the last one, or after a card or question
+/// shows, does nothing on a one-answer question.
+const ENTER_GUARD: Duration = Duration::from_millis(300);
 
 #[derive(Default)]
 struct Draft {
@@ -69,6 +76,25 @@ impl State {
         self.top.set(0);
         self.follow.set(false);
     }
+
+    /// A card or question that shows for the first time starts the wait.
+    fn shown(&self, id: i64, page: usize, now: Instant) {
+        if self.enter.get().is_none_or(|(who, at, _)| (who, at) != (id, page)) {
+            self.enter.set(Some((id, page, now + ENTER_GUARD)));
+        }
+    }
+
+    /// Whether an Enter on `id`'s `page` at `now` may act. Each Enter
+    /// starts the wait again, whatever it did.
+    fn enter_ready(&self, id: i64, page: usize, now: Instant) -> bool {
+        let ready = self.enter.get().is_some_and(|(who, at, after)| (who, at) == (id, page) && now >= after);
+        self.enter.set(Some((id, page, now + ENTER_GUARD)));
+        ready
+    }
+}
+
+fn answered(answer: &Answer) -> bool {
+    !answer.selected.is_empty() || !answer.other.trim().is_empty()
 }
 
 impl App {
@@ -198,14 +224,15 @@ impl App {
         true
     }
 
-    pub(super) fn question_key(&mut self, key: KeyEvent) -> bool {
+    pub(super) fn question_key(&mut self, key: KeyEvent, now: Instant) -> bool {
         let Some(card) = self.terminal_question() else { return false };
         if self.question_drafts.edit.is_some() {
             return self.question_edit_key(key);
         }
         let id = card.id;
         let page = self.question_drafts.drafts.get(&id).map_or(0, |d| d.page);
-        let last = card.questions[page].options.len();
+        let q = &card.questions[page];
+        let last = q.options.len();
         if !key.modifiers.is_empty() {
             return false;
         }
@@ -214,7 +241,16 @@ impl App {
                 let state = &mut self.question_drafts;
                 state.cursor = if key.code == KeyCode::Up { (state.cursor + last) % (last + 1) } else { (state.cursor + 1) % (last + 1) };
                 state.follow.set(true);
+                // a move between two Enters shows they are meant
+                state.enter.set(Some((id, page, now)));
                 return true;
+            }
+            KeyCode::Enter if !q.multi && !self.question_drafts.enter_ready(id, page, now) => return true,
+            KeyCode::Enter if !q.multi && self.question_drafts.cursor < last && self.chosen(id, page, self.question_drafts.cursor) => {
+                match self.unanswered(id, page) {
+                    Some(next) => Action::Go(next),
+                    None => Action::Send,
+                }
             }
             KeyCode::PageUp | KeyCode::PageDown => {
                 self.scroll_question(if key.code == KeyCode::PageUp { -5 } else { 5 });
@@ -238,6 +274,48 @@ impl App {
         true
     }
 
+    fn draft_answers(&self, id: i64) -> &[Answer] {
+        self.question_drafts.drafts.get(&id).map_or(&[], |d| d.answers.as_slice())
+    }
+
+    fn chosen(&self, id: i64, page: usize, option: usize) -> bool {
+        self.draft_answers(id).get(page).is_some_and(|a| a.selected.contains(&option))
+    }
+
+    /// The first question after `page`, from the start again, with no
+    /// answer yet.
+    fn unanswered(&self, id: i64, page: usize) -> Option<usize> {
+        let n = self.questions.iter().find(|c| c.id == id)?.questions.len();
+        let answers = self.draft_answers(id);
+        (1..n).map(|i| (page + i) % n).find(|&at| !answers.get(at).is_some_and(answered))
+    }
+
+    /// The keys line: what Enter does on the row the cursor is on.
+    fn question_keys(&self, card: &PendingQuestion, page: usize) -> String {
+        let q = &card.questions[page];
+        let cursor = self.question_drafts.cursor;
+        let enter = if cursor == q.options.len() {
+            "Enter writes an answer · s sends"
+        } else if q.multi {
+            "Enter chooses or takes back · s sends"
+        } else if !self.chosen(card.id, page, cursor) {
+            "Enter chooses · s sends"
+        } else if self.unanswered(card.id, page).is_some() {
+            "Enter opens the next question · s sends"
+        } else {
+            "Enter sends"
+        };
+        let mut keys = format!("↑↓ move · {enter}");
+        if card.questions.len() > 1 {
+            keys.push_str(" · ←→ changes question");
+        }
+        keys.push_str(" · PgDn scrolls");
+        if self.questions.len() > 1 {
+            keys.push_str(" · Tab changes card");
+        }
+        keys
+    }
+
     pub(super) fn draw_question(&self, f: &mut Frame) {
         let Some(card) = self.terminal_question() else { return };
         let area = f.area();
@@ -247,6 +325,7 @@ impl App {
         let state = &self.question_drafts;
         let draft = state.drafts.get(&card.id);
         let page = draft.map_or(0, |d| d.page);
+        state.shown(card.id, page, Instant::now());
         let q = &card.questions[page];
         let answer = draft.and_then(|d| d.answers.get(page));
         let width = area.width.min(78);
@@ -322,14 +401,8 @@ impl App {
             })
         });
         let button_rows = y + 1;
-        let keys = if editing.is_some() {
-            "Enter saves · Esc goes back"
-        } else if self.questions.len() > 1 {
-            "↑↓ move · Enter selects · PgDn scrolls · Tab changes card"
-        } else {
-            "↑↓ move · Enter selects · PgDn scrolls"
-        };
-        let mut footer_rows = wrap(keys, room);
+        let keys = if editing.is_some() { "Enter saves · Esc goes back".to_owned() } else { self.question_keys(card, page) };
+        let mut footer_rows = wrap(&keys, room);
         if let Some(error) = draft.and_then(|d| d.error.as_deref()) {
             footer_rows.extend(wrap(error, room));
         }
@@ -386,15 +459,186 @@ mod tests {
     }
 
     fn open(app: &mut App, questions: Vec<crate::store::questions::Question>) -> (i64, std::sync::mpsc::Receiver<crate::runtime::hub::Posted>) {
+        open_by(app, "ann", questions)
+    }
+
+    fn open_by(
+        app: &mut App,
+        member: &str,
+        questions: Vec<crate::store::questions::Question>,
+    ) -> (i64, std::sync::mpsc::Receiver<crate::runtime::hub::Posted>) {
         let (tx, rx) = std::sync::mpsc::channel();
         app.hub.set_listener(tx);
-        let Ask::Sent(id) = app.hub.open_question("ann", &questions, || false).unwrap() else { panic!("question not sent") };
+        let Ask::Sent(id) = app.hub.open_question(member, &questions, || false).unwrap() else { panic!("question not sent") };
         app.posted(rx.try_recv().unwrap());
         (id, rx)
     }
 
+    /// A press after a frame, a second after the press before: past
+    /// every Enter guard.
     fn press(app: &mut App, code: KeyCode) {
-        app.handle(Ev::Key(KeyEvent::new(code, KeyModifiers::NONE)));
+        draw(app, 80, 24);
+        use std::sync::atomic::AtomicU64;
+        static SECONDS: AtomicU64 = AtomicU64::new(1);
+        let later = Duration::from_secs(SECONDS.fetch_add(1, Ordering::Relaxed));
+        press_at(app, code, Instant::now() + later);
+    }
+
+    fn press_at(app: &mut App, code: KeyCode, at: Instant) {
+        app.key_at(KeyEvent::new(code, KeyModifiers::NONE), at);
+    }
+
+    /// One-answer questions, each a copy of the example's first.
+    fn single(headers: &[&str]) -> Vec<crate::store::questions::Question> {
+        let first = || serde_json::from_str::<Vec<crate::store::questions::Question>>(include_str!("question-example.json")).unwrap().remove(0);
+        headers.iter().map(|h| crate::store::questions::Question { header: (*h).into(), ..first() }).collect()
+    }
+
+    fn keys_line(app: &App) -> String {
+        let card = app.terminal_question().unwrap();
+        let page = app.question_drafts.drafts.get(&card.id).map_or(0, |d| d.page);
+        app.question_keys(card, page)
+    }
+
+    #[test]
+    fn enter_on_the_chosen_answer_sends_a_one_question_card() {
+        let mut app = App::offline(&["ann"]);
+        let (id, rx) = open(&mut app, single(&["Storage"]));
+        draw(&app, 80, 24);
+        assert_eq!(keys_line(&app), "↑↓ move · Enter chooses · s sends · PgDn scrolls");
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.question_drafts.drafts[&id].answers[0].selected, [1]);
+        assert_eq!(keys_line(&app), "↑↓ move · Enter sends · PgDn scrolls");
+        assert!(rx.try_recv().is_err());
+        // Enter on the chosen row never takes it back: it sends
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(rx.try_recv().unwrap().body, format!("The user answered question #{id}.\nStorage:\n- Database"));
+        assert!(app.questions.is_empty());
+    }
+
+    #[test]
+    fn enter_on_the_chosen_answer_opens_the_next_question_without_one() {
+        let mut app = App::offline(&["ann"]);
+        let (id, rx) = open(&mut app, single(&["First", "Second", "Third"]));
+        draw(&app, 80, 24);
+        assert_eq!(keys_line(&app), "↑↓ move · Enter chooses · s sends · ←→ changes question · PgDn scrolls");
+        // answer the second first; Enter on the first then skips it
+        press(&mut app, KeyCode::Right);
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Left);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(keys_line(&app), "↑↓ move · Enter opens the next question · s sends · ←→ changes question · PgDn scrolls");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.question_drafts.drafts[&id].page, 2);
+        press(&mut app, KeyCode::Enter);
+        assert!(rx.try_recv().is_err());
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(
+            rx.try_recv().unwrap().body,
+            format!("The user answered question #{id}.\nFirst:\n- Text files\nSecond:\n- Text files\nThird:\n- Text files")
+        );
+    }
+
+    #[test]
+    fn several_answers_go_on_choosing_and_taking_back() {
+        let mut app = App::offline(&["ann"]);
+        let (id, rx) = card(&mut app);
+        press(&mut app, KeyCode::Right);
+        assert_eq!(keys_line(&app), "↑↓ move · Enter chooses or takes back · s sends · ←→ changes question · PgDn scrolls");
+        for _ in 0..3 {
+            press(&mut app, KeyCode::Enter);
+        }
+        assert_eq!(app.question_drafts.drafts[&id].answers[1].selected, [0]);
+        press(&mut app, KeyCode::Enter);
+        assert!(app.question_drafts.drafts[&id].answers[1].selected.is_empty());
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn an_answer_written_in_other_counts_as_an_answer_and_stays() {
+        let mut app = App::offline(&["ann"]);
+        let (id, rx) = open(&mut app, single(&["First", "Second"]));
+        draw(&app, 80, 24);
+        press(&mut app, KeyCode::Up);
+        assert_eq!(keys_line(&app), "↑↓ move · Enter writes an answer · s sends · ←→ changes question · PgDn scrolls");
+        press(&mut app, KeyCode::Enter);
+        app.handle(Ev::Paste("Both".into()));
+        press(&mut app, KeyCode::Enter);
+        // Enter on Other opens the text again, and keeps it
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.question_drafts.edit.as_ref().unwrap().2.text(), "Both");
+        press(&mut app, KeyCode::Esc);
+        press(&mut app, KeyCode::Right);
+        press(&mut app, KeyCode::Enter);
+        // the first has its answer in Other, so the next Enter sends
+        assert_eq!(keys_line(&app), "↑↓ move · Enter sends · ←→ changes question · PgDn scrolls");
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(rx.try_recv().unwrap().body, format!("The user answered question #{id}.\nFirst:\n- Other:\nBoth\nSecond:\n- Text files"));
+    }
+
+    #[test]
+    fn a_send_that_fails_keeps_the_choices() {
+        let mut app = App::offline(&["ann"]);
+        let (id, rx) = open(&mut app, single(&["First", "Second"]));
+        draw(&app, 80, 24);
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('s'));
+        assert!(rx.try_recv().is_err());
+        assert!(draw(&app, 80, 24).contains("Answer each question"));
+        assert_eq!(app.question_drafts.drafts[&id].answers[0].selected, [1]);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.question_drafts.drafts[&id].page, 1);
+    }
+
+    #[test]
+    fn a_held_enter_never_chooses_and_sends_in_one_go() {
+        let mut app = App::offline(&["ann", "bob"]);
+        let (first, _) = open(&mut app, single(&["First", "Second"]));
+        let (_, rx) = open_by(&mut app, "bob", single(&["Next card"]));
+        draw(&app, 80, 24);
+        // the screen's clock: no frame is drawn below, so a question that
+        // shows starts its wait at the first Enter on it
+        let t = Instant::now() + Duration::from_secs(1);
+        let ms = |n| t + Duration::from_millis(n);
+        // a held key sends a press every 30 ms: it chooses once, then
+        // each press waits for the one before it
+        press_at(&mut app, KeyCode::Enter, t);
+        for n in (30..=900).step_by(30) {
+            press_at(&mut app, KeyCode::Enter, ms(n));
+        }
+        assert_eq!(app.question_drafts.drafts[&first].page, 0);
+        assert_eq!(app.question_drafts.drafts[&first].answers[0].selected, [0]);
+        // a move between two Enters lets the second act at once
+        press_at(&mut app, KeyCode::Down, ms(1000));
+        press_at(&mut app, KeyCode::Enter, ms(1010));
+        assert_eq!(app.question_drafts.drafts[&first].answers[0].selected, [1]);
+        // the next question shows: an Enter held over it does nothing
+        press_at(&mut app, KeyCode::Enter, ms(1400));
+        assert_eq!(app.question_drafts.drafts[&first].page, 1);
+        press_at(&mut app, KeyCode::Enter, ms(1430));
+        assert!(app.question_drafts.drafts[&first].answers[1].selected.is_empty());
+        press_at(&mut app, KeyCode::Enter, ms(1800));
+        press_at(&mut app, KeyCode::Enter, ms(2200));
+        assert!(rx.try_recv().unwrap().body.starts_with(&format!("The user answered question #{first}.")));
+        // the next card takes no Enter held over from the last
+        press_at(&mut app, KeyCode::Enter, ms(2230));
+        assert!(app.question_drafts.drafts.values().all(|d| d.answers.iter().all(|a| a.selected.is_empty())));
+    }
+
+    #[test]
+    fn the_keys_line_shows_whole_in_80_by_24_and_60_columns() {
+        let mut app = App::offline(&["ann", "bob"]);
+        open(&mut app, single(&["First", "Second"]));
+        open_by(&mut app, "bob", single(&["Next card"]));
+        let keys = keys_line(&app);
+        assert_eq!(keys, "↑↓ move · Enter chooses · s sends · ←→ changes question · PgDn scrolls · Tab changes card");
+        for (w, h) in [(80, 24), (60, 24)] {
+            let text = draw(&app, w, h);
+            let rows = wrap(&keys, usize::from(w.min(78)) - 2);
+            assert!(rows.len() <= 2 && rows.iter().all(|row| text.contains(row.as_str())), "{rows:?}\n{text}");
+        }
     }
 
     fn draw(app: &App, width: u16, height: u16) -> String {
@@ -576,7 +820,7 @@ mod tests {
         let first = draw(&app, 38, 16);
         assert!(first.contains("Storage") && !first.contains("Last part."), "{first}");
         for _ in 0..6 {
-            press(&mut app, KeyCode::PageDown);
+            press_at(&mut app, KeyCode::PageDown, Instant::now());
             draw(&app, 38, 16);
         }
         let last = draw(&app, 38, 16);

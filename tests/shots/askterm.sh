@@ -1,0 +1,2 @@
+# ann asks the person two questions, one answer each
+STAY=30 MCP_MODE="--managed --ask" exec sh "$SHOTS/mcp.sh" ann ask '{"questions":[{"header":"Storage","question":"Where should the build write its results?","options":[{"label":"Text files","description":"Easy to inspect and compare."},{"label":"Database","description":"Keep structured results for later analysis."}]},{"header":"Format","question":"Which format should the report use?","options":[{"label":"Markdown","description":"Reads well in a pull request."},{"label":"JSON","description":"Other tools can read it."}]}]}'
