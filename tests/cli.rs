@@ -103,6 +103,92 @@ fn offline_status_reads_the_board_without_updating_old_data() {
 
 #[cfg(unix)]
 #[test]
+fn offline_maintenance_handles_old_group_data_without_writing_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    // Nextest runs this test in its own process.
+    unsafe { std::env::set_var("COLLAB_HOME", &home) };
+    let paths = collab::platform::paths::Paths::for_dir(temp.path()).unwrap();
+    paths.make_data().unwrap();
+    paths.keep_members(&["ann".into()]).unwrap();
+    let db = stoolap::Database::open(&paths.dsn).unwrap();
+    collab::store::init_schema(&db).unwrap();
+    db.execute("INSERT INTO tasks (id, title, author, status, no_commit) VALUES (1, 'Fix the parser', 'ann', 'done', true)", ()).unwrap();
+    db.execute("DROP TABLE task_waits", ()).unwrap();
+    let before = collab::store::table_rows(&db).unwrap();
+    db.close().unwrap();
+    let scratch = collab::platform::scratch::root(&paths.data).unwrap();
+    let task_dir = collab::platform::scratch::task_dir(&scratch, "ann", 1).unwrap();
+
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_collab"))
+            .current_dir(temp.path())
+            .env_clear()
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("COLLAB_HOME", &home)
+            .env("COLLAB_NO_UPDATE", "1")
+            .env("PATH", &home)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let doctor = run(&["doctor"]);
+    let text = String::from_utf8(doctor.stdout).unwrap();
+    // This fixture has no provider credentials; check the database and scratch lines, not the startup verdict.
+    assert!(text.lines().any(|line| line.contains("rows:") && line.contains("tasks 1")), "{text}");
+    assert!(text.lines().any(|line| line.contains("scratch:") && line.contains("can be deleted")), "{text}");
+    for (args, expected) in [
+        (&["scratch"][..], "done, no commit"),
+        (&["retention"][..], "No detail removed. No backup created."),
+        (&["retention", "--sessions"][..], "No sessions removed. No backup created."),
+    ] {
+        let out = run(args);
+        assert!(out.status.success() && out.stderr.is_empty(), "{args:?}: {out:?}");
+        assert!(String::from_utf8(out.stdout).unwrap().contains(expected), "{args:?}: expected {expected}");
+    }
+    assert!(task_dir.is_dir());
+    let db = stoolap::Database::open(&paths.dsn).unwrap();
+    assert_eq!(collab::store::table_rows(&db).unwrap(), before);
+    // A group from before no-commit tasks and OpenAI retention also needs to start once.
+    db.execute("ALTER TABLE tasks DROP COLUMN no_commit", ()).unwrap();
+    db.execute("DROP TABLE openai_retention_state", ()).unwrap();
+    db.execute("DROP TABLE openai_session_summary", ()).unwrap();
+    db.execute("INSERT INTO openai_items (session, item) VALUES ('openai-123-1', '{}')", ()).unwrap();
+    let before = collab::store::table_rows(&db).unwrap();
+    db.close().unwrap();
+
+    let clean = run(&["scratch", "--clean"]);
+    let retention = run(&["retention"]);
+    let sessions = run(&["retention", "--sessions"]);
+    assert_eq!(clean.status.code(), Some(1), "{clean:?}");
+    let text = String::from_utf8_lossy(&clean.stdout);
+    assert!(text.lines().any(|line| line.contains("ann") && line.contains("task state unavailable")), "{clean:?}\n{retention:?}\n{sessions:?}");
+    assert_eq!(String::from_utf8(clean.stderr).unwrap().trim(), "collab: Cannot read the task states. No scratch directories deleted.");
+    assert!(task_dir.is_dir());
+    let list = run(&["scratch"]);
+    assert!(list.status.success() && list.stderr.is_empty(), "{list:?}");
+    let text = String::from_utf8_lossy(&list.stdout);
+    assert!(text.contains("task state unavailable") && text.contains("Cannot read the task states."), "{text}");
+    let doctor = run(&["doctor"]);
+    let text = String::from_utf8(doctor.stdout).unwrap();
+    assert!(text.lines().any(|line| line.contains("rows:") && line.contains("tasks 1")), "{text}");
+    assert!(text.lines().any(|line| line.contains("scratch:") && line.contains("cannot read the task states")), "{text}");
+    for out in [retention, sessions] {
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert_eq!(String::from_utf8(out.stderr).unwrap().trim(), "collab: Retention needs a newer data format. Start `collab` here once to update it.");
+    }
+    let log = std::fs::read_to_string(paths.data.join("collab.log")).unwrap();
+    for name in ["no_commit", "openai_retention_state", "openai_session_summary"] {
+        assert!(log.contains(name), "{log}");
+    }
+    let db = stoolap::Database::open(&paths.dsn).unwrap();
+    assert_eq!(collab::store::table_rows(&db).unwrap(), before);
+    db.close().unwrap();
+}
+
+#[cfg(unix)]
+#[test]
 fn program_resume_token_does_not_reach_a_child_or_change_non_tern_output() {
     use std::os::unix::fs::PermissionsExt;
 

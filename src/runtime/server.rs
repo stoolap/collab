@@ -852,10 +852,7 @@ pub fn status_offline(paths: &Paths) -> io::Result<String> {
     }
     out.push_str("\n\nTasks:\n");
     let log_error = |e: &stoolap::Error| {
-        if let Ok(mut log) = OpenOptions::new().create(true).append(true).open(paths.data.join("collab.log")) {
-            use std::io::Write as _;
-            let _ = writeln!(log, "collab: reading the stopped group's board: {e}");
-        }
+        crate::platform::log::in_group(&paths.data, format_args!("collab: reading the stopped group's board: {e}"));
     };
     let read_error = |e| {
         log_error(&e);

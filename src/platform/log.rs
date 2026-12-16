@@ -27,6 +27,13 @@ pub fn to_file(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Logs an offline command's detail without changing the process log destination.
+pub fn in_group(data: &Path, args: std::fmt::Arguments) {
+    if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(data.join("collab.log")) {
+        let _ = writeln!(file, "{args}");
+    }
+}
+
 pub fn line(args: std::fmt::Arguments) {
     match FILE.get() {
         Some(f) => {

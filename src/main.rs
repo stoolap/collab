@@ -792,7 +792,17 @@ fn retention(args: &[String]) -> std::io::Result<()> {
     };
     let closed = db.close().map_err(|e| bad(e.to_string()));
     drop(db);
-    result.and(closed)
+    result.and(closed).map_err(|e| {
+        if matches!(
+            e.get_ref().and_then(|source| source.downcast_ref::<stoolap::Error>()),
+            Some(stoolap::Error::TableNotFound(_) | stoolap::Error::TableOrViewNotFound(_) | stoolap::Error::ColumnNotFound(_))
+        ) {
+            collab::platform::log::in_group(&paths.data, format_args!("collab: reading retention data: {e}"));
+            bad("Retention needs a newer data format. Start `collab` here once to update it.".into())
+        } else {
+            e
+        }
+    })
 }
 
 /// `collab status [DIR]`: from the running collab, else from its database.

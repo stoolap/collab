@@ -643,6 +643,7 @@ fn rows(tables: Result<Vec<(String, i64)>, String>) -> Line {
 fn scratch(report: Result<super::scratch::Report, String>) -> Line {
     use crate::platform::scratch::bytes;
     match report {
+        Ok(r) if r.tasks_unavailable => line(Mark::Warn, "scratch: cannot read the task states; no scratch directories can be deleted", ""),
         Ok(r) => {
             let some = if r.rows.iter().any(|row| row.size.is_none()) { "over " } else { "" };
             let fix = if r.deletable() > 0 { "collab scratch --clean" } else { "" };
@@ -756,7 +757,7 @@ mod tests {
         use crate::platform::scratch::Entry;
 
         let row = |task, size, deletable| Row { entry: Entry { member: "ann".into(), task, path: "/x".into() }, state: String::new(), size, deletable };
-        let report = |rows| Ok(Report { root: "/x".into(), rows });
+        let report = |rows| Ok(Report { root: "/x".into(), rows, tasks_unavailable: false });
         let s = scratch(report(vec![row(None, Some(2_000), false), row(Some(1), Some(3_000_000), true)]));
         assert_eq!((s.what.as_str(), s.fix.as_str()), ("scratch: 3.0 MB, 3.0 MB can be deleted", "collab scratch --clean"));
         let s = scratch(report(vec![row(Some(1), None, false)]));

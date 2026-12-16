@@ -37,6 +37,7 @@ pub struct Row {
 pub struct Report {
     pub root: PathBuf,
     pub rows: Vec<Row>,
+    pub tasks_unavailable: bool,
 }
 
 impl Report {
@@ -55,15 +56,18 @@ pub fn report(paths: &Paths, until: Instant) -> Result<Report, String> {
     let root = scratch::root(&paths.data)?;
     let entries = scratch::entries(&root).map_err(|e| format!("cannot read {}: {e}", root.display()))?;
     let ids: Vec<i64> = entries.iter().filter_map(|e| e.task).collect();
-    let states = states(paths, &ids)?;
+    let states = states(paths, &ids).inspect_err(|e| {
+        crate::platform::log::in_group(&paths.data, format_args!("collab: reading scratch task states: {e}"));
+    });
     let members: Vec<String> = paths.last_members().map(|m| m.split(',').map(str::to_owned).collect()).unwrap_or_default();
     let rows = entries
         .into_iter()
         .map(|entry| {
             let size = scratch::size(&entry.path, entry.task.is_none(), until, || false);
-            let (state, deletable) = match entry.task {
-                None => ("own".to_owned(), false),
-                Some(id) => {
+            let (state, deletable) = match (entry.task, &states) {
+                (None, _) => ("own".to_owned(), false),
+                (Some(_), Err(_)) => ("task state unavailable".to_owned(), false),
+                (Some(id), Ok(states)) => {
                     let (state, finished) = state_of(states.get(&id), |sha| merged(&paths.root, sha));
                     // a member no longer in the group: shown, kept
                     (state, finished && members.contains(&entry.member))
@@ -72,7 +76,7 @@ pub fn report(paths: &Paths, until: Instant) -> Result<Report, String> {
             Row { entry, state, size, deletable }
         })
         .collect();
-    Ok(Report { root, rows })
+    Ok(Report { root, rows, tasks_unavailable: states.is_err() })
 }
 
 /// A task's state, and whether its directory can go: dropped, or done and
@@ -126,14 +130,23 @@ pub fn run(dir: &Path, clean: bool) -> io::Result<()> {
     let paths = Paths::near(dir)?;
     let report = report(&paths, Instant::now() + Duration::from_secs(120)).map_err(io::Error::other)?;
     let size = |s: Option<u64>| s.map_or_else(|| "not measured".to_owned(), scratch::bytes);
-    if !clean {
+    if !clean || report.tasks_unavailable {
         println!("scratch: {}", report.root.display());
         for r in &report.rows {
             let task = r.entry.task.map_or_else(|| "-".to_owned(), |id| id.to_string());
             let mark = if r.deletable { "  can delete" } else { "" };
             println!("{:<12} {:>6}  {:<22} {:>12}{mark}", r.entry.member, task, r.state, size(r.size));
         }
-        println!("total {}; {} can be deleted: collab scratch --clean", scratch::bytes(report.total()), scratch::bytes(report.deletable()));
+        if report.tasks_unavailable {
+            let why = "Cannot read the task states. No scratch directories deleted.";
+            println!("total {}", scratch::bytes(report.total()));
+            if clean {
+                return Err(io::Error::other(why));
+            }
+            println!("{why}");
+        } else {
+            println!("total {}; {} can be deleted: collab scratch --clean", scratch::bytes(report.total()), scratch::bytes(report.deletable()));
+        }
         return Ok(());
     }
     let gone: Vec<&Row> = report.rows.iter().filter(|r| r.deletable).collect();
