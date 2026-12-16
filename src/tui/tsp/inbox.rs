@@ -19,6 +19,12 @@ use super::*;
 
 pub(super) const WIDE_FRACTION: f64 = 0.9;
 
+/// My messages' picked row of `len`: the last one when the list shrank
+/// under the pick, so the mark and Enter fall on the same row.
+pub(in crate::tui) fn picked(scroll: u16, len: usize) -> usize {
+    (scroll as usize).min(len.saturating_sub(1))
+}
+
 pub(super) fn can_expand(cols: u32) -> bool {
     // At Tern's default cell width (8 logical px), 56 columns is the first
     // width where 90% exceeds the 400 px Md panel. Columns do not scale with
@@ -280,11 +286,16 @@ impl App {
     fn threads(&self) -> Vec<Option<usize>> {
         let said = |e: &super::super::Entry| e.post > 0 && matches!(e.kind, Kind::Mine | Kind::Post { .. });
         let ids: std::collections::HashMap<i64, usize> = self.entries.iter().enumerate().filter(|(_, e)| said(e)).map(|(j, e)| (e.post, j)).collect();
-        let mut roots: Vec<Option<usize>> = Vec::with_capacity(self.entries.len());
-        for (j, e) in self.entries.iter().enumerate() {
-            // an answer comes after what it answers, so its root is known
-            let up = answers(&e.detail).and_then(|n| ids.get(&n).copied()).filter(|&p| p < j);
-            roots.push(said(e).then(|| up.and_then(|p| roots[p]).unwrap_or(j)));
+        let mut roots: Vec<Option<usize>> = vec![None; self.entries.len()];
+        // in post order: a post brought back after a restart comes last in
+        // the stream, though older than the answers to it
+        let mut order: Vec<usize> = (0..self.entries.len()).filter(|&j| said(&self.entries[j])).collect();
+        order.sort_by_key(|&j| self.entries[j].post);
+        for j in order {
+            // an answer is newer than what it answers, so its root is known
+            let e = &self.entries[j];
+            let up = answers(&e.detail).and_then(|n| ids.get(&n).copied()).filter(|&p| self.entries[p].post < e.post);
+            roots[j] = Some(up.and_then(|p| roots[p]).unwrap_or(j));
         }
         roots
     }
@@ -294,7 +305,11 @@ impl App {
     pub(in crate::tui) fn thread(&self, i: usize) -> Vec<usize> {
         let roots = self.threads();
         match roots.get(i).copied().flatten() {
-            Some(r) => (0..roots.len()).filter(|&j| roots[j] == Some(r)).collect(),
+            Some(r) => {
+                let mut thread: Vec<usize> = (0..roots.len()).filter(|&j| roots[j] == Some(r)).collect();
+                thread.sort_by_key(|&j| self.entries[j].post);
+                thread
+            }
             None => vec![i],
         }
     }

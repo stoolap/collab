@@ -48,15 +48,17 @@ impl App {
                 (Some(_), KeyCode::Esc) => self.read(None),
                 // on the list ↑↓ pick a conversation and Enter opens it, in
                 // tern too
-                (None, KeyCode::Up) => self.panel = Some((Panel::Inbox, scroll.saturating_sub(1))),
+                // from the row shown picked: the list may have shrunk under it
+                (None, KeyCode::Up) => self.panel = Some((Panel::Inbox, (tsp::picked(scroll, self.inbox().len()) as u16).saturating_sub(1))),
                 (None, KeyCode::Down) => self.panel = Some((Panel::Inbox, (scroll + 1).min(self.inbox().len().saturating_sub(1) as u16))),
                 // PgUp PgDn a page of them, never past the last
-                (None, KeyCode::PageUp) => self.panel = Some((Panel::Inbox, scroll.saturating_sub(10))),
+                (None, KeyCode::PageUp) => self.panel = Some((Panel::Inbox, (tsp::picked(scroll, self.inbox().len()) as u16).saturating_sub(10))),
                 (None, KeyCode::PageDown) => {
                     self.panel = Some((Panel::Inbox, scroll.saturating_add(10).min(self.inbox().len().saturating_sub(1) as u16)));
                 }
                 (None, KeyCode::Enter) => {
-                    if let Some(&(i, ..)) = self.inbox().get(scroll as usize) {
+                    let rows = self.inbox();
+                    if let Some(&(i, ..)) = rows.get(tsp::picked(scroll, rows.len())) {
                         self.read(Some(i));
                     }
                 }

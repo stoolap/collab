@@ -248,6 +248,24 @@ fn ask(app: &mut App, task: i64) -> usize {
     question
 }
 
+/// The row the screen shows picked: Tern's selected key, or the line
+/// under the terminal's ›.
+fn picked(app: &App) -> usize {
+    let rows = app.inbox();
+    assert!(matches!(app.panel, Some((Panel::Inbox, _))), "no list");
+    if app.tern {
+        let view = app.view().regions()[2].unwrap().child_nodes()[0].to_json();
+        let key = view["c"][0]["p"]["selected"].as_str().unwrap().to_owned();
+        return rows.iter().find(|r| key == format!("layer.inbox.posts.{}", app.entries[r.0].serial)).unwrap().0;
+    }
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let text = super::super::super::buffer_text(term.backend().buffer(), false);
+    let lines: Vec<&str> = text.lines().collect();
+    let mark = lines.iter().position(|l| l.contains("› ")).unwrap_or_else(|| panic!("no pick: {text}"));
+    rows.iter().find(|r| lines[mark + 1].contains(&r.2)).unwrap_or_else(|| panic!("{}: {rows:?}", lines[mark + 1])).0
+}
+
 #[test]
 fn the_picked_row_follows_the_new_order_by_keys_clicks_and_back() {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -255,19 +273,6 @@ fn the_picked_row_follows_the_new_order_by_keys_clicks_and_back() {
         let (mut app, [plan, review, _]) = waiting_scene(2);
         app.tern = tern;
         let key = |app: &mut App, code: KeyCode| app.key(KeyEvent::from(code));
-        // the row the screen shows picked: Tern's selected key, the
-        // terminal's › line
-        let picked = |app: &App| -> usize {
-            let rows = app.inbox();
-            let Some((Panel::Inbox, n)) = app.panel else { panic!("no list") };
-            if app.tern {
-                let view = app.view().regions()[2].unwrap().child_nodes()[0].to_json();
-                let key = view["c"][0]["p"]["selected"].as_str().unwrap().to_owned();
-                rows.iter().find(|r| key == format!("layer.inbox.posts.{}", app.entries[r.0].serial)).unwrap().0
-            } else {
-                rows[n as usize].0
-            }
-        };
         app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
         key(&mut app, KeyCode::Down);
         assert_eq!(picked(&app), review, "tern {tern}");
@@ -296,6 +301,32 @@ fn the_picked_row_follows_the_new_order_by_keys_clicks_and_back() {
 }
 
 #[test]
+fn the_pick_and_enter_stay_on_the_last_row_when_the_list_shrinks_under_it() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    for (tern, then) in [(true, KeyCode::Enter), (true, KeyCode::Up), (false, KeyCode::Enter), (false, KeyCode::Up)] {
+        let (mut app, [plan, ..]) = waiting_scene(2);
+        app.tern = tern;
+        app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+        for _ in 0..4 {
+            app.key(KeyEvent::from(KeyCode::Down));
+        }
+        let last = app.inbox().last().unwrap().0;
+        assert_eq!(picked(&app), last, "tern {tern}");
+        // the plan cancelled in another window: its row goes, the list is
+        // one shorter than the pick
+        app.show_closed_plan(app.entries[plan].post, crate::store::PlanStep::Cancelled);
+        assert_eq!(app.inbox().len(), 4, "tern {tern}");
+        assert_eq!(picked(&app), last, "tern {tern}");
+        app.key(KeyEvent::from(then));
+        if then == KeyCode::Enter {
+            assert_eq!(app.reading, Some(last), "tern {tern}");
+        } else {
+            assert_eq!(picked(&app), app.inbox()[2].0, "tern {tern}");
+        }
+    }
+}
+
+#[test]
 fn decisions_stay_on_top_after_a_restart_even_when_the_stream_dropped_them() {
     // 60 conversations after them, and more than the kept stream holds
     for more in [60, crate::tui::KEPT] {
@@ -315,4 +346,29 @@ fn decisions_stay_on_top_after_a_restart_even_when_the_stream_dropped_them() {
             "{more}"
         );
     }
+}
+
+#[test]
+fn a_plan_brought_back_after_a_restart_keeps_its_kept_reply_in_one_conversation() {
+    let (mut app, [plan, ..]) = waiting_scene(crate::tui::KEPT);
+    let human = app.opts.human.clone();
+    let id = app.entries[plan].post;
+    let reply = app.hub.post(&human, "say", &format!("@alice re://{id} Why the lexer first?")).unwrap();
+    draw_plan_posts(&mut app, 1);
+    app.keep().unwrap();
+    let mut resumed = App::offline(&["alice", "bob"]);
+    resumed.tern = true;
+    std::mem::swap(&mut app.paths, &mut resumed.paths);
+    resumed.hub = app.hub.clone();
+    assert!(resumed.replay());
+    let at = |post: i64| resumed.entries.iter().position(|e| e.post == post).unwrap();
+    let (plan, reply) = (at(id), at(reply));
+    // the plan comes back after its reply in the stream
+    assert!(plan > reply);
+    assert_eq!(resumed.thread(reply), [plan, reply]);
+    assert_eq!(resumed.thread(plan), [plan, reply]);
+    let rows: Vec<_> = resumed.inbox().into_iter().filter(|r| r.0 == plan || r.0 == reply).collect();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!((rows[0].0, rows[0].4), (plan, Some("waiting for approval")));
+    assert!(rows[0].1.ends_with(" · 2 messages"), "{rows:?}");
 }

@@ -35,6 +35,7 @@ mod close;
 mod frames;
 pub(super) use frames::Frames;
 mod inbox;
+pub(super) use inbox::picked;
 mod input;
 mod members;
 mod reads;

@@ -18,7 +18,7 @@ use super::*;
 
 impl App {
     pub(super) fn draw_dock_panel(&self, f: &mut Frame, room: Rect) {
-        if let Some((open, scroll)) = self.panel {
+        if let Some((open, mut scroll)) = self.panel {
             let mut area = room;
             let mut board = String::new();
             let _ = self.hub.board(&mut board);
@@ -32,7 +32,7 @@ impl App {
                 Panel::Inbox if let Some(i) = self.reading.filter(|&i| i < self.entries.len()) => self.conversation_panel_lines(i, area, &board, &mut lines),
                 // the posts to the person as a mail list: a row a
                 // conversation, newest first, the picked one marked
-                Panel::Inbox => self.inbox_panel_lines(area, scroll, &mut lines),
+                Panel::Inbox => self.inbox_panel_lines(area, &mut scroll, &mut lines),
                 Panel::Keys => {
                     lines = self.keys_lines(area.width.saturating_sub(2) as usize);
                     " Help · ↑↓ scroll · Esc closes "
@@ -306,11 +306,13 @@ impl App {
         }
     }
 
-    fn inbox_panel_lines(&self, area: Rect, scroll: u16, lines: &mut Vec<Line<'_>>) -> &'static str {
+    fn inbox_panel_lines(&self, area: Rect, scroll: &mut u16, lines: &mut Vec<Line<'_>>) -> &'static str {
         let rows = self.inbox();
         let dim = Style::default().fg(Color::DarkGray);
+        // the list may have shrunk under the pick: its last row is picked
+        *scroll = tsp::picked(*scroll, rows.len()) as u16;
         for (n, (i, who, first, unread, waits)) in rows.into_iter().enumerate() {
-            let mut head = vec![Span::styled(if n == scroll as usize { "› " } else { "  " }, Style::default().fg(Color::Cyan))];
+            let mut head = vec![Span::styled(if n == *scroll as usize { "› " } else { "  " }, Style::default().fg(Color::Cyan))];
             // unread with a dot, in bold and "new", as a mail
             // list's; read ones quiet; a decision says what it waits
             // for until it is made

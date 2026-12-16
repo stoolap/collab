@@ -525,7 +525,7 @@ impl App {
                 // unread; a click shows it whole here, as Enter on the row
                 // ↑↓ pick
                 let rows = self.inbox();
-                let picked = rows.get(row as usize).or(rows.last()).map(|r| format!("layer.inbox.posts.{}", self.entries[r.0].serial)).unwrap_or_default();
+                let picked = rows.get(inbox::picked(row, rows.len())).map(|r| format!("layer.inbox.posts.{}", self.entries[r.0].serial)).unwrap_or_default();
                 let mine: Vec<Node<Msg>> = rows
                     .into_iter()
                     .map(|(i, who, first, unread, waits)| {
