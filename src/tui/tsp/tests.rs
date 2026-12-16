@@ -826,9 +826,11 @@ fn a_streaming_thought_moves_below_a_reply_that_ends_its_fold() {
         (at("Inspecting the parser."), at("Done with the lexer."))
     };
     app.agent_event(0, delta("Inspecting the parser."));
-    app.agent_event(0, delta(" Then the lexer."));
     let first = app.thoughts[0].row.unwrap();
-    assert_eq!(app.thoughts[0].row, Some(first), "no entry after it: the thought stays");
+    // bob's read is a step: it keeps Tern's fold open, so the thought stays
+    file_call(&mut app, 1, "r1", "Read", serde_json::json!({"file_path":"docs.md"}));
+    app.agent_event(0, delta(" Then the lexer."));
+    assert_eq!(app.thoughts[0].row, Some(first), "a step after it: the thought stays");
     app.agent_event(1, AgentEvent::Text("Done with the lexer.".into()));
     let (thought, reply) = order(&app);
     assert!(thought < reply);
