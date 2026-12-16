@@ -163,35 +163,95 @@ fn a_codex_read_for_an_account_signed_out_of_meanwhile_is_dropped() {
     harness::openai::models::HOME.set(None);
 }
 
+/// A fake codex that never answers and writes each start's pid to
+/// `dir/pids`.
+#[cfg(unix)]
+fn mute_codex(dir: &std::path::Path) -> (String, std::path::PathBuf) {
+    let (mute, pids) = (dir.join("mute"), dir.join("pids"));
+    std::fs::write(&mute, format!("#!/bin/sh\necho $$ >> '{}'\nexec sleep 30\n", pids.display())).unwrap();
+    std::fs::set_permissions(&mute, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    (mute.display().to_string(), pids)
+}
+
+/// The pids `mute_codex` wrote, once the first is there.
+#[cfg(unix)]
+fn started(pids: &std::path::Path) -> Vec<String> {
+    let until = Instant::now() + Duration::from_secs(10);
+    while !pids.exists() && Instant::now() < until {
+        thread::sleep(Duration::from_millis(10));
+    }
+    std::fs::read_to_string(pids).unwrap().lines().map(str::to_owned).collect()
+}
+
+/// Whether `pid` is gone and reaped: `kill -0` still finds a zombie.
+#[cfg(unix)]
+fn reaped(pid: &str) -> bool {
+    !std::process::Command::new("kill").args(["-0", pid]).stderr(std::process::Stdio::null()).status().unwrap().success()
+}
+
 /// `/stop @all` while codex is read: the read ends, its late answer is
-/// dropped, and the next /spend reads again.
+/// dropped, and a /spend within the minute starts no second one.
 #[cfg(unix)]
 #[test]
 fn stop_all_ends_a_codex_read_and_drops_its_answer() {
     let home = tempfile::tempdir().unwrap();
     harness::openai::models::HOME.set(Some(home.path().to_owned()));
     harness::openai::oauth::sign_in_fake_with(home.path(), "acct-a", Some("ann@example.test"));
-    let mute = home.path().join("mute");
-    std::fs::write(&mute, "#!/bin/sh\nexec sleep 30\n").unwrap();
-    std::fs::set_permissions(&mute, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let (mute, pids) = mute_codex(home.path());
     let mut app = app();
     let (tx, rx) = mpsc::channel();
     app.tx = Some(tx);
-    app.spend.codex = mute.display().to_string();
+    app.spend.codex = mute;
     app.agents[0].harness = harness::Kind::OpenAi;
     app.sign_read();
     let week = agents::Limit { name: "codex_seven_day".into(), used: 0.85, resets: 0, status: "allowed".into() };
     app.limits.push(week);
     app.submit("/spend");
-    assert!(app.spend.codex_read.is_some());
+    let read = app.spend.codex_read;
+    assert!(read.is_some());
+    let first = started(&pids);
     app.submit("/stop @all");
-    assert_eq!(app.spend.codex_read, None);
+    assert_eq!(app.spend.codex_read, read);
     // the read ends long before its 20 s, and what it sends changes nothing
-    let at = Instant::now();
-    let ev = rx.iter().find(|ev| matches!(ev, Ev::CodexLimits(..))).unwrap();
-    assert!(at.elapsed() < Duration::from_secs(5), "{:?}", at.elapsed());
+    let until = Instant::now() + Duration::from_secs(5);
+    let ev = loop {
+        match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            Ok(ev @ Ev::CodexLimits(..)) => break ev,
+            Ok(_) => {}
+            Err(e) => panic!("the stopped read did not end: {e}"),
+        }
+    };
     app.handle(ev);
     assert_eq!(app.limits.len(), 1);
+    assert!(reaped(&first[0]));
+    app.submit("/spend");
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(started(&pids), first);
+    harness::openai::models::HOME.set(None);
+}
+
+/// Quitting while codex is read: the close waits for the reader, so its
+/// codex is reaped by the time the close is done.
+#[cfg(unix)]
+#[test]
+fn quitting_during_a_codex_read_reaps_codex_before_the_close_ends() {
+    let home = tempfile::tempdir().unwrap();
+    harness::openai::models::HOME.set(Some(home.path().to_owned()));
+    harness::openai::oauth::sign_in_fake_with(home.path(), "acct-a", Some("ann@example.test"));
+    let (mute, pids) = mute_codex(home.path());
+    let mut app = app();
+    let (hub, server) = server::start(&app.paths).unwrap();
+    app.hub = hub;
+    let (tx, _rx) = mpsc::channel();
+    app.tx = Some(tx);
+    app.spend.codex = mute;
+    app.agents[0].harness = harness::Kind::OpenAi;
+    app.sign_read();
+    app.submit("/spend");
+    let pid = started(&pids).remove(0);
+    let closing = app.begin_close(server).unwrap();
+    closing.result.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
+    assert!(reaped(&pid));
     harness::openai::models::HOME.set(None);
 }
 

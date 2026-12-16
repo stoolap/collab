@@ -197,7 +197,7 @@ impl App {
         self.logout_stop.store(true, Ordering::Relaxed);
         self.picker.stop_external_models();
         self.stop_antigravity_quota();
-        self.stop_codex_limits();
+        let codex_read = self.stop_codex_limits();
         let mut members = 0;
         let mut present = 0;
         let mut processes = Vec::new();
@@ -274,6 +274,10 @@ impl App {
             // the hub stops: each /btw kills its process and ends
             for run in side_runs {
                 let _ = run.thread.join();
+            }
+            // stopped, it ends within one poll, its codex killed and reaped
+            if let Some(read) = codex_read {
+                let _ = read.join();
             }
             // the asks rows and answers still queued, before the database closes
             if let Some(writer) = ask_writer {

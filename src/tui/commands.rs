@@ -622,7 +622,8 @@ impl App {
             self.logout_stop.store(true, Ordering::Relaxed);
             self.picker.stop_external_models();
             self.stop_antigravity_quota();
-            self.stop_codex_limits();
+            // it ends by itself: nothing waits for it here
+            drop(self.stop_codex_limits());
         }
         for i in 0..self.agents.len() {
             if all || named.contains(&self.agents[i].name) {

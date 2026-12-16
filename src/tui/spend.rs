@@ -84,8 +84,9 @@ pub(super) struct State {
     pub(super) codex: String,
     /// How long one read may take: 20 s, a test's shorter.
     pub(super) codex_wait: Duration,
-    /// The read running now, which `/stop @all` and quitting end.
-    codex_stop: Option<Arc<AtomicBool>>,
+    /// The read running now, which `/stop @all` and quitting end, and its
+    /// thread.
+    codex_stop: Option<(Arc<AtomicBool>, thread::JoinHandle<()>)>,
     pub(super) agy: String,
     pub(super) quota_read: Option<Instant>,
     quota: Quota,
@@ -778,7 +779,7 @@ impl App {
         let Some(email) = email else { return self.take_codex_limits(account, None) };
         let (codex, wait) = (self.spend.codex.clone(), self.spend.codex_wait);
         let stop = Arc::new(AtomicBool::new(false));
-        self.spend.codex_stop = Some(stop.clone());
+        let ours = stop.clone();
         let read = thread::Builder::new().name("codex-limits".into()).spawn(move || {
             // a read that fails shows no limits: the ones before can be stale
             let limits = Provider::group_account().read_limits(&codex, &email, &stop, wait).unwrap_or_else(|e| {
@@ -791,23 +792,22 @@ impl App {
             });
             let _ = tx.send(Ev::CodexLimits(stop, account, limits));
         });
-        if read.is_err() {
-            self.spend.codex_stop = None;
-        }
+        self.spend.codex_stop = read.ok().map(|read| (ours, read));
     }
 
     /// `/stop @all` or quitting: the codex read running ends, and its
-    /// answer is dropped. The next /spend reads again.
-    pub(super) fn stop_codex_limits(&mut self) {
-        if let Some(stop) = self.spend.codex_stop.take() {
-            stop.store(true, Ordering::Release);
-            self.spend.codex_read = None;
-        }
+    /// answer is dropped. The once-a-minute limit still counts it. The
+    /// reader's thread is returned for quitting to wait for: it kills and
+    /// reaps codex as it ends.
+    pub(super) fn stop_codex_limits(&mut self) -> Option<thread::JoinHandle<()>> {
+        let (stop, read) = self.spend.codex_stop.take()?;
+        stop.store(true, Ordering::Release);
+        Some(read)
     }
 
     /// A codex read ended: its limits are taken unless it was stopped.
     pub(super) fn end_codex_read(&mut self, stop: &Arc<AtomicBool>, account: Option<String>, limits: Option<Vec<agents::Limit>>) {
-        if !self.spend.codex_stop.as_ref().is_some_and(|current| Arc::ptr_eq(current, stop)) {
+        if !self.spend.codex_stop.as_ref().is_some_and(|(current, _)| Arc::ptr_eq(current, stop)) {
             return;
         }
         self.spend.codex_stop = None;
