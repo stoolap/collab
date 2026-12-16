@@ -829,3 +829,19 @@ fn relogin(paths: &Paths, opts: &Options, fake: &Fake, home: &std::path::Path) {
     assert_eq!(store.requests_in(&session, 0).unwrap().1[0], counted + 1);
     a.kill();
 }
+
+#[test]
+fn the_codex_login_and_logout_say_the_usage_and_fail() {
+    let home = tempfile::tempdir().unwrap();
+    for (cmd, usage) in [("login", "usage: collab login openai"), ("logout", "usage: collab logout openai")] {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_collab"))
+            .env("COLLAB_HOME", home.path())
+            .current_dir(home.path())
+            .args([cmd, "codex"])
+            .output()
+            .unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{cmd}: {err}");
+        assert!(err.starts_with(usage) && !err.contains(&format!("{cmd} codex")), "{cmd}: {err}");
+    }
+}

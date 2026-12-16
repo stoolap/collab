@@ -455,7 +455,7 @@ fn the_window_says_why_it_opened() {
         term.draw(|f| app.draw(f)).unwrap();
         crate::tui::buffer_text(term.backend().buffer(), false)
     };
-    app.submit("/login codex");
+    app.submit("/login openai");
     let shown = frame(&app);
     assert!(shown.contains("Sign in to ChatGPT.") && !shown.contains("expired") && !shown.contains("missing"), "{shown}");
     let (reply, _rx) = mpsc::channel();
@@ -508,8 +508,13 @@ fn a_canceled_or_failed_sign_in_names_login_openai_and_no_shell_command() {
     let (mut app, _replies) = waiting();
     app.key(KeyEvent::from(KeyCode::Esc));
     assert_eq!(last(&app), "Sign-in canceled. To sign in later, use /login openai.");
-    // the old name still opens the window
+    // the old name opens no window: it says the names there are
     app.submit("/login codex");
+    assert!(app.sign_in.is_none());
+    assert_eq!(last(&app), "Sign-in help: /login antigravity, /login claude, /login openai, or /login others.");
+    app.submit("/logout codex");
+    assert_eq!(last(&app), "Use /logout openai to choose which credential to remove.");
+    app.submit("/login openai");
     app.sign_in.as_mut().unwrap().window.expire();
     app.poll_sign_in();
     assert!(app.sign_in.is_none());

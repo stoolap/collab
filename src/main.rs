@@ -285,7 +285,6 @@ the browser ends on. Its page does not open there; this is expected.
   --api-key      enter an API key without echo. API use is billed separately.
 
 For API use, you can also set OPENAI_API_KEY instead of saving a key.
-`collab login codex` remains an alias for ChatGPT sign-in.
 
 With `ssh -L 1455:127.0.0.1:1455 HOST`, a browser on your machine reaches
 collab on HOST, and no paste is needed.",
@@ -298,8 +297,7 @@ collab on HOST, and no paste is needed.",
 usage: collab logout openai --chatgpt | --api-key
 
 --chatgpt revokes the ChatGPT sign-in and removes its tokens here.
---api-key removes the saved key. It does not unset OPENAI_API_KEY.
-`collab logout codex` remains an alias for ChatGPT sign-out.",
+--api-key removes the saved key. It does not unset OPENAI_API_KEY.",
     ),
     ("Tools", "version", "print collab's version (also --version, -V)", "usage: collab version\n\nPrints collab's version."),
     (
@@ -537,35 +535,34 @@ enum Account {
     RemoveKey,
 }
 
-/// `cmd`'s arguments `rest` read; `codex` stays an alias of the ChatGPT sign-in.
+/// `cmd`'s arguments `rest` read; anything else gets the command's usage.
 fn account(cmd: &str, rest: &[String]) -> Option<Account> {
     let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
     match (cmd, rest.as_slice()) {
         ("login", ["openai", "--api-key"]) => Some(Account::SaveKey),
-        ("login", ["codex" | "openai"]) => Some(Account::SignIn { browser: true }),
-        ("login", ["codex" | "openai", "--no-browser"]) => Some(Account::SignIn { browser: false }),
+        ("login", ["openai"]) => Some(Account::SignIn { browser: true }),
+        ("login", ["openai", "--no-browser"]) => Some(Account::SignIn { browser: false }),
         ("logout", ["openai", "--api-key"]) => Some(Account::RemoveKey),
-        ("logout", ["codex"] | ["openai", "--chatgpt"]) => Some(Account::SignOut),
+        ("logout", ["openai", "--chatgpt"]) => Some(Account::SignOut),
         _ => None,
     }
 }
 
 #[cfg(test)]
 #[test]
-fn login_and_logout_keep_codex_as_an_alias() {
+fn login_and_logout_take_openai_and_no_longer_codex() {
     let asked = |cmd: &str, rest: &[&str]| account(cmd, &rest.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>());
-    for name in ["openai", "codex"] {
-        assert_eq!(asked("login", &[name]), Some(Account::SignIn { browser: true }), "{name}");
-        assert_eq!(asked("login", &[name, "--no-browser"]), Some(Account::SignIn { browser: false }), "{name}");
-    }
-    assert_eq!(asked("logout", &["codex"]), Some(Account::SignOut));
+    assert_eq!(asked("login", &["openai"]), Some(Account::SignIn { browser: true }));
+    assert_eq!(asked("login", &["openai", "--no-browser"]), Some(Account::SignIn { browser: false }));
     assert_eq!(asked("logout", &["openai", "--chatgpt"]), Some(Account::SignOut));
     assert_eq!(asked("login", &["openai", "--api-key"]), Some(Account::SaveKey));
     assert_eq!(asked("logout", &["openai", "--api-key"]), Some(Account::RemoveKey));
-    for wrong in [&["openai"][..], &["codex", "--api-key"], &[]] {
+    for wrong in [&["codex"][..], &["codex", "--no-browser"], &["openai"], &[]] {
         assert_eq!(asked("logout", wrong), None, "{wrong:?}");
+        if wrong != ["openai"] {
+            assert_eq!(asked("login", wrong), None, "{wrong:?}");
+        }
     }
-    assert_eq!(asked("login", &["codex", "--api-key"]), None);
 }
 
 fn bad(msg: String) -> std::io::Error {

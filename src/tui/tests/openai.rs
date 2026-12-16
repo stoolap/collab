@@ -682,18 +682,17 @@ fn a_sign_out_stops_the_openai_members_and_keeps_what_comes_for_them() {
     let last = |app: &App| app.entries.last().unwrap().text.clone();
     app.submit("/logout");
     assert_eq!(last(&app), "Use /logout openai to choose which credential to remove.");
-    let asked =
-        "1 OpenAI member stops until you sign in again. Nothing is removed. 1 of them works now: its turn stops. Type /logout codex again in 60 s to confirm.";
-    app.submit("/logout codex");
+    let asked = "1 OpenAI member stops until you sign in again. Nothing is removed. 1 of them works now: its turn stops. Type /logout openai --chatgpt again in 60 s to confirm.";
+    app.submit("/logout openai --chatgpt");
     assert_eq!(last(&app), asked);
     assert!(!app.agents[0].signed_out, "asked only");
     // another command between them, or the time gone: it asks again
     app.submit("/help");
     app.panel = None;
-    app.submit("/logout codex");
+    app.submit("/logout openai --chatgpt");
     assert_eq!(last(&app), asked);
     app.picker.logout_ask = app.picker.logout_ask.map(|(p, _)| (p, Instant::now()));
-    app.submit("/logout codex");
+    app.submit("/logout openai --chatgpt");
     assert_eq!(last(&app), asked);
     assert!(app.picker.logout_ask.is_some() && !app.picker.logging_out);
     // signed out (here, as /logout's end says; or outside): a wake waits
@@ -719,7 +718,7 @@ fn a_sign_out_stops_the_openai_members_and_keeps_what_comes_for_them() {
     let (reply, _rx) = mpsc::channel();
     app.agent_event(0, AgentEvent::LoginNeeded(harness::sign_in::Provider::Codex, harness::sign_in::Need::Missing, reply));
     assert!(app.sign_in.is_none());
-    app.submit("/logout codex");
+    app.submit("/logout openai --chatgpt");
     assert_eq!(last(&app), "openai: not signed in.");
     // the person's own message waits and opens the window
     app.agents[0].asked.push((7, "robin".into()));
@@ -860,31 +859,31 @@ fn a_logout_reads_any_token_and_a_moved_member_works_again() {
     let file = home.path().join("codex-login.json");
     // a token without the plan's scope: the CLI revokes it, so /logout asks
     std::fs::write(&file, r#"{"host_id":"fake","issuer":"https://auth.openai.com","access_token":"fake","scopes":[]}"#).unwrap();
-    app.submit("/logout codex");
-    assert!(last(&app).ends_with("Type /logout codex again in 60 s to confirm."), "{}", last(&app));
+    app.submit("/logout openai --chatgpt");
+    assert!(last(&app).ends_with("Type /logout openai --chatgpt again in 60 s to confirm."), "{}", last(&app));
     std::fs::write(&file, "{").unwrap();
-    app.submit("/logout codex");
+    app.submit("/logout openai --chatgpt");
     assert!(last(&app).starts_with("/logout openai: "), "{}", last(&app));
     // the sign-out runs; /stop @all ends it, and the next has its own stop
     sign_in_fake(home.path());
     let (tx, rx) = mpsc::channel();
     app.tx = Some(tx);
-    app.submit("/logout codex");
-    app.submit("/logout codex");
+    app.submit("/logout openai --chatgpt");
+    app.submit("/logout openai --chatgpt");
     assert!(app.picker.logging_out && app.agents[0].signed_out);
     let first = app.logout_stop.clone();
     // another while it runs starts none, and keeps its stop
-    app.submit("/logout codex");
+    app.submit("/logout openai --chatgpt");
     assert_eq!(app.entries.last().unwrap().text, "openai: the sign-out is under way; /stop @all ends it.");
-    app.submit("/logout codex");
+    app.submit("/logout openai --chatgpt");
     assert!(Arc::ptr_eq(&first, &app.logout_stop) && app.picker.logout_ask.is_none());
     app.submit("/stop @all");
     assert!(first.load(std::sync::atomic::Ordering::Relaxed));
     let ev = rx.recv_timeout(Duration::from_secs(5)).unwrap();
     app.handle(ev);
     assert!(!app.picker.logging_out);
-    app.submit("/logout codex");
-    app.submit("/logout codex");
+    app.submit("/logout openai --chatgpt");
+    app.submit("/logout openai --chatgpt");
     assert!(!app.logout_stop.load(std::sync::atomic::Ordering::Relaxed) && !Arc::ptr_eq(&first, &app.logout_stop));
     let ev = rx.recv_timeout(Duration::from_secs(5)).unwrap();
     app.handle(ev);

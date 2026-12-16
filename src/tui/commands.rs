@@ -63,7 +63,7 @@ impl App {
                 }
                 Err(error) => self.error(error.to_string()),
             },
-            "/login" => match harness::sign_in::Provider::named(rest) {
+            "/login" => match harness::sign_in::Provider::typed(rest) {
                 Some(provider) => self.open_sign_in(provider),
                 None => self.info("Sign-in help: /login antigravity, /login claude, /login openai, or /login others.".into()),
             },

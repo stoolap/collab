@@ -164,8 +164,14 @@ impl Provider {
         Self::Codex
     }
 
+    /// The provider of a stored id, as `id` gives it.
     pub fn named(id: &str) -> Option<Self> {
-        if id == "openai" { Some(Self::Codex) } else { Self::ALL.into_iter().find(|p| p.id() == id) }
+        Self::ALL.into_iter().find(|p| p.id() == id)
+    }
+
+    /// The provider the person typed in /login or /logout, as `command` gives it.
+    pub fn typed(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| p.command() == name)
     }
 
     pub const fn id(self) -> &'static str {
@@ -334,13 +340,16 @@ mod tests {
 
     #[test]
     fn a_failure_naming_the_new_or_the_old_login_command_offers_the_sign_in() {
-        // an older collab saved the `codex` text in the transcript
+        // an older collab's failure line can come back from the kept stream
         for error in ["OpenAI: sign-in stopped; run `collab login openai`", "OpenAI: sign-in stopped; run `collab login codex`"] {
             assert_eq!(Provider::in_error(error), Some(Provider::Codex), "{error}");
         }
         assert_eq!(Provider::in_error("OpenAI: rate limited"), None);
         assert_eq!(Provider::Codex.command(), "openai");
         assert_eq!(Provider::Codex.id(), "codex");
+        assert_eq!(Provider::typed("openai"), Some(Provider::Codex));
+        assert_eq!(Provider::typed("codex"), None);
+        assert_eq!(Provider::named("codex"), Some(Provider::Codex));
     }
 
     #[test]

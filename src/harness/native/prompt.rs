@@ -54,7 +54,7 @@ pub fn with_users(brief: &str, place: &str, users: Option<&str>) -> String {
 pub fn brief(name: &str) -> String {
     use crate::runtime::mcp::{Brief, Idle};
     Brief {
-        agents: "several coding agents (Claude Code and Codex)",
+        agents: "several coding agents",
         plan: "starts in plan mode: call `plan_mode` and end your turn, collab starts your next one in plan \
 mode; read what it touches, write the plan, end the turn; collab posts it, a member reviews it, the \
 user approves it, and collab takes you out of plan mode.",

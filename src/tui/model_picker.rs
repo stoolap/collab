@@ -796,7 +796,7 @@ impl App {
             }
             _ => {}
         }
-        let Some(provider) = harness::sign_in::Provider::named(if rest == "openai --chatgpt" { "openai" } else { rest }) else {
+        let Some(provider) = harness::sign_in::Provider::typed(if rest == "openai --chatgpt" { "openai" } else { rest }) else {
             return self.info("Use /logout openai to choose which credential to remove.".into());
         };
         // one at a time: a second would take the stop /stop @all gives the

@@ -1,6 +1,6 @@
 # /logout asks first, with MODEL=openai/gpt-6.2-sol: the
 # question says how many OpenAI members stop and that nothing is removed
-type "/logout codex"
+type "/logout openai --chatgpt"
 key Return
 settle 1
 shot ask

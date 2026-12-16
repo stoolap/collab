@@ -1,7 +1,7 @@
 # signed out on purpose, with MODEL=openai/gpt-6.2-sol: the
 # members stay, "signed out"; a message to ann waits and opens no window
 # but the person's own, which opens it; /logout says it is not signed in
-type "/logout codex"
+type "/logout openai --chatgpt"
 key Return
 settle 1
 shot said
