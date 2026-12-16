@@ -425,6 +425,8 @@ pub enum AgentEvent {
     Exited,
 }
 
+pub(crate) type SkillCatalog = Arc<[(String, String)]>;
+
 /// What a process says of itself as it starts: its model, Claude Code's
 /// version, its permission mode and its MCP servers with their status
 /// ("connected", "failed", …); and how Claude Code pays, its
@@ -529,7 +531,7 @@ pub struct Agent {
     /// What its process said of itself as it started.
     pub init: Option<Init>,
     /// Skill names and descriptions from this process. None until it reports.
-    pub skills: Option<Vec<(String, String)>>,
+    pub(crate) skills: Option<SkillCatalog>,
     /// How its process's login pays, as `claude auth status` said; Unknown
     /// until it says.
     pub login: crate::store::Paid,
@@ -1446,6 +1448,8 @@ pub const FOR_PLAN: &str = "everyone, for you to plan";
 pub const PLAN_IT: &str = "\n\nPlan it and add its tasks; the writer claims them.";
 pub(crate) const QUESTION_REPLY: &str = " replied to your question";
 pub(crate) const TASK_WAIT_ENDED: &str = " ended a task wait";
+pub(crate) const SKILL_HINT_START: &str = " (use the ";
+pub(crate) const SKILL_HINT_END: &str = " skill for this request)";
 
 pub(crate) fn is_question_reply(id: i64, text: &str) -> bool {
     id > 0

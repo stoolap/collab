@@ -67,6 +67,22 @@ impl App {
             // An editor in the panel owns `input`. A send from a previous
             // frame includes its group text; it must not replace that draft.
             if let Some(text) = text {
+                use super::super::skill_commands::Submission;
+                if let Some(skill) = self.submit_skill(&text, watched.as_deref(), false) {
+                    let text = match skill {
+                        Submission::Sent => return,
+                        Submission::Keep => text,
+                        Submission::Replace(retry) => retry,
+                    };
+                    // Keep the deferred group draft apart from the panel's editor.
+                    if let Some(draft) = self.surface.draft.as_mut() {
+                        *draft = text;
+                    } else {
+                        self.record_submission(&text);
+                        self.info("Use Ctrl+R to recover your skill request.".into());
+                    }
+                    return;
+                }
                 let mut draft = super::super::Prompt::default();
                 draft.set(text);
                 draft.emoji_word();

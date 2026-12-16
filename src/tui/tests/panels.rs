@@ -608,7 +608,8 @@ fn help_is_terns_keys_panel_in_the_terminal_too() {
     term.draw(|f| app.draw(f)).unwrap();
     let s = buffer_text(term.backend().buffer(), false);
     // tern's groups, the terminal's own, the rules, and the commands two a row
-    for want in ["Writing", "Ctrl+R ", "A member asks", "In a terminal", "Shift+↑ ↓", "Rules", "Bash | git stash pop", "/login [platform]"] {
+    for want in ["Writing", "Ctrl+R ", "A member asks", "In a terminal", "Shift+↑ ↓", "Rules", "Bash | git stash pop", "/login [platform]", "Type /skill-name"]
+    {
         assert!(s.contains(want), "{want}: {s}");
     }
     assert!(s.contains("always allow, if the card offers it") && s.contains("Antigravity has no category"), "{s}");

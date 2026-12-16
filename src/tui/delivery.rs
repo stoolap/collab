@@ -27,6 +27,8 @@ const PLAN_CANCEL_HINT: &str = "To cancel, open the plan in the stream.";
 /// what each member works on.
 pub(super) struct State {
     agent_tx: Sender<(usize, AgentEvent)>,
+    /// Skill requests approved by the composer, until their posts reach delivery.
+    pub(super) skill_wakes: HashMap<i64, String>,
     /// Posts already delivered to an idle member. Cancel cannot take them back.
     pub(super) reached: HashSet<i64>,
     /// Pending /assign notices: member, task, and the end of its turn once known.
@@ -62,6 +64,7 @@ impl State {
     pub(super) fn new(agent_tx: Sender<(usize, AgentEvent)>) -> Self {
         Self {
             agent_tx,
+            skill_wakes: HashMap::new(),
             reached: HashSet::new(),
             assigned: Vec::new(),
             waits: HashMap::new(),
@@ -161,6 +164,7 @@ impl App {
     }
 
     pub(super) fn posted(&mut self, p: Posted) {
+        let skill = if self.delivery.skill_wakes.is_empty() { None } else { self.delivery.skill_wakes.remove(&p.id) };
         if p.kind == "ask" {
             self.refresh_questions();
         }
@@ -383,14 +387,19 @@ impl App {
             // sized once: the text is built in one allocation
             use std::fmt::Write as _;
             let mut text = String::with_capacity(64 + p.author.len() + p.body.len() + plan_it.len() + agents::READ_FIRST.len());
+            let _ = write!(text, "[collab] #{} @{}", p.id, p.author);
+            if let Some(skill) = skill.as_deref().filter(|_| p.author == human && p.kind == "say") {
+                // The read can replace the body of a wake, but keeps its header.
+                let _ = write!(text, "{}{skill}{}", agents::SKILL_HINT_START, agents::SKILL_HINT_END);
+            }
             if let Some(marker) = match p.about.step.as_deref() {
                 Some(crate::store::questions::ANSWER) => Some(agents::QUESTION_REPLY),
                 Some(crate::store::WAIT_RELEASE) => Some(agents::TASK_WAIT_ENDED),
                 _ => None,
             } {
-                let _ = writeln!(text, "[collab] #{} @{}{marker}:", p.id, p.author);
+                let _ = writeln!(text, "{marker}:");
             } else {
-                let _ = writeln!(text, "[collab] #{} @{} wrote to {whom}:", p.id, p.author);
+                let _ = writeln!(text, " wrote to {whom}:");
             }
             text.push_str(&p.body);
             if member_plan {

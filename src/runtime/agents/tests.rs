@@ -664,6 +664,22 @@ fn a_question_wake_keeps_the_whole_answer_when_catch_up_omits_it() {
 }
 
 #[test]
+fn a_skill_hint_does_not_hide_advisor_or_question_delivery_suffixes() {
+    let skill = format!("{SKILL_HINT_START}dataviz{SKILL_HINT_END}");
+    let head = format!("[collab] #7 @ann{skill} wrote to {FOR_PLAN}");
+    let asked = "/dataviz sales";
+    let read = format!("#7 ann [say] {asked}");
+    let text = woken(&[(7, format!("{head}:\n{asked}{PLAN_IT}{READ_FIRST}"))], &read);
+    assert!(text.starts_with(&format!("{head}.{PLAN_IT}")));
+    assert_eq!(text.matches(asked).count(), 1);
+    for suffix in [QUESTION_REPLY, TASK_WAIT_ENDED] {
+        let raw = format!("[collab] #7 @ann{skill}{suffix}:\n{asked}");
+        assert!(is_question_reply(7, &raw));
+        assert!(woken(&[(7, format!("{raw}{READ_FIRST}"))], "#7 ann [ask] …").starts_with(&raw));
+    }
+}
+
+#[test]
 fn always_has_a_rule_to_keep_when_claude_code_suggests_none() {
     let ask = |tool: &str, input: Value, suggestions: Value| {
         let m = json!({"type": "control_request", "request_id": "r1", "request": {"subtype": "can_use_tool", "tool_name": tool, "input": input, "permission_suggestions": suggestions}});

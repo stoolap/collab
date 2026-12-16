@@ -30,6 +30,7 @@ pub(super) struct State {
     pub(super) stopped: HashSet<String>,
     /// When a requested restart began waiting for members to finish.
     pub(super) waited: Option<Instant>,
+    pub(super) skill_menu: std::cell::RefCell<super::skill_commands::Menu>,
     review_draft: Option<review::Selection>,
 }
 
@@ -288,24 +289,35 @@ impl App {
                     None => reply_in_inbox.then(|| self.replying()).flatten().map(|e| hub::reply(&e.who, e.post, &e.detail, &human, body)),
                 };
                 let sent = reply.as_deref().unwrap_or(body);
-                match self.hub.post(&human, "say", sent) {
-                    Err(e) => self.error(format!("database error: {e}")),
-                    Ok(id) => {
-                        if let Err(e) = server::wait_answered(&self.hub, &human, id, sent) {
-                            self.error(format!("could not update task waits: {e}"));
-                        }
-                        if reply.is_some() {
-                            // answered: Tern's middle window may go back
-                            self.surface.held = None;
-                            self.surface.task_wait_reply = None;
-                        }
-                    }
-                }
+                self.post_text(sent, reply.is_some(), None);
             }
         }
     }
 
-    fn record_submission(&mut self, text: &str) {
+    pub(super) fn post_text(&mut self, sent: &str, replied: bool, skill: Option<&str>) -> bool {
+        let human = &self.opts.human;
+        let id = match self.hub.post(human, "say", sent) {
+            Ok(id) => id,
+            Err(e) => {
+                self.error(format!("database error: {e}"));
+                return false;
+            }
+        };
+        if let Some(skill) = skill {
+            self.delivery.skill_wakes.insert(id, skill.to_owned());
+        }
+        if let Err(e) = server::wait_answered(&self.hub, human, id, sent) {
+            self.error(format!("could not update task waits: {e}"));
+        }
+        if replied {
+            // answered: Tern's middle window may go back
+            self.surface.held = None;
+            self.surface.task_wait_reply = None;
+        }
+        true
+    }
+
+    pub(super) fn record_submission(&mut self, text: &str) {
         self.surface.reset_recall();
         // the person is here: no recap comes for what they see now
         self.recap.disarm();

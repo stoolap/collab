@@ -251,6 +251,8 @@ compact between turns to limit context growth.
 
 ## Screens and shells
 
+Type `/skill-name` to use a member's skill.
+
 In Tern (`TERM_PROGRAM=tern`), collab uses Tern's own panels. In other
 terminals, collab draws its own panels. Set `COLLAB_MOUSE=0` to disable
 mouse capture in collab's terminal front end.

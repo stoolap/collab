@@ -368,6 +368,28 @@ impl App {
         if input == "/review" || input.starts_with("/review ") {
             return self.submit_review_draft();
         }
+        if input.starts_with('/') {
+            use super::skill_commands::Submission;
+            let draft = self.input.text().to_owned();
+            match self.submit_skill(&draft, watched.as_deref(), reply_in_inbox) {
+                Some(Submission::Sent) => {
+                    self.input.take();
+                    self.pasted.clear();
+                    self.sel = None;
+                    if !self.tern {
+                        self.unread.clear();
+                    }
+                    return;
+                }
+                Some(Submission::Replace(text)) => {
+                    self.input.set(text);
+                    return;
+                }
+                Some(Submission::Keep) => return,
+                None => (),
+            }
+        }
+        let input = self.input.text().trim();
         if self.keeps_member_command(input) {
             let input = input.to_owned();
             return self.submit_text(&input, reply_in_inbox);
@@ -711,12 +733,15 @@ impl App {
         if refs::on_github(self.input.text()) {
             self.read_refs();
         }
-        let commands = self.commands();
+        let mut commands: Vec<_> = self.commands().into_iter().map(|(c, w)| (c.to_owned(), w.to_owned())).collect();
+        if let Some(prefix) = self.input.text().strip_prefix('/').filter(|s| !s.contains(char::is_whitespace)) {
+            commands.extend(self.skill_choices(prefix));
+        }
         if commands.is_empty() {
             let mentions = self.mentions();
             return if mentions.is_empty() { self.hashes() } else { mentions };
         }
-        commands.into_iter().map(|(c, w)| (c.to_owned(), w.to_owned())).collect()
+        commands
     }
 
     /// Completes the item picked in the list. On Enter, an item already

@@ -580,7 +580,7 @@ impl App {
             AgentEvent::Notice(text) => self.member_notice(i, format!("@{name}: {text}"), "warned"),
             AgentEvent::ApiAttempt(attempt) => self.api_attempt(i, attempt),
             AgentEvent::RequestState(_) => (),
-            AgentEvent::Skills(skills) => self.agents[i].skills = Some(skills),
+            AgentEvent::Skills(skills) => self.agents[i].skills = Some(skills.into()),
             AgentEvent::LoginNeeded(provider, need, reply) => {
                 // signed out on purpose: no wake opens the window; the
                 // turn ends, and what comes next waits

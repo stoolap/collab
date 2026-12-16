@@ -968,7 +968,7 @@ impl App {
     /// The person's posts that wait for a member: queued for its turn's end
     /// or held for a restart; each once, oldest first, with whom it waits for.
     pub(in crate::tui) fn queued(&self) -> Vec<(i64, String, Vec<String>)> {
-        let from = format!("@{} wrote to ", self.opts.human);
+        let from = format!("@{}", self.opts.human);
         // one the member already read in the group (read, a refused post)
         // is not waiting any more: its turn's end drops it
         let waiting = self.agents.iter().filter(|a| !a.removed && !a.queue.is_empty()).flat_map(|a| {
@@ -979,7 +979,10 @@ impl App {
         let mut out: Vec<(i64, String, Vec<String>)> = Vec::new();
         for (name, text) in waiting.chain(held) {
             let Some((id, rest)) = text.strip_prefix("[collab] #").and_then(|t| t.split_once(' ')) else { continue };
-            let (Ok(id), Some(body)) = (id.parse::<i64>(), rest.strip_prefix(from.as_str()).and_then(|r| r.split_once(":\n")).map(|(_, b)| b)) else {
+            let (Ok(id), Some(tail)) = (id.parse::<i64>(), rest.strip_prefix(from.as_str())) else { continue };
+            use crate::runtime::agents::{SKILL_HINT_END, SKILL_HINT_START};
+            let tail = tail.strip_prefix(SKILL_HINT_START).and_then(|t| t.split_once(SKILL_HINT_END)).map_or(tail, |(_, after)| after);
+            let Some((_, body)) = tail.strip_prefix(" wrote to ").and_then(|r| r.split_once(":\n")) else {
                 continue;
             };
             let body = body.rsplit_once("\n\nCall `read`").map_or(body, |(b, _)| b);

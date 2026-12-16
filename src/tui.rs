@@ -77,6 +77,7 @@ mod secrets;
 mod session;
 mod setup;
 mod signin;
+mod skill_commands;
 mod spend;
 mod startup;
 mod stream;
@@ -1317,7 +1318,10 @@ fn first_line(text: &str) -> String {
     let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
     let first = lines.next().unwrap_or_default();
     match first.strip_prefix("[collab] ").and_then(|h| h.strip_suffix(" wrote to you:")) {
-        Some(who) => format!("{who}: {}", lines.next().unwrap_or_default()),
+        Some(who) => {
+            let who = who.split_once(agents::SKILL_HINT_START).map_or(who, |(who, _)| who);
+            format!("{who}: {}", lines.next().unwrap_or_default())
+        }
         None => first.to_owned(),
     }
 }
