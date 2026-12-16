@@ -843,19 +843,49 @@ fn a_compact_stopped_before_or_while_it_runs_ends_with_no_request_after() {
 /// waits in the channel and goes after the compaction, on its summary.
 #[test]
 fn a_send_during_a_compaction_goes_after_it_on_the_summary() {
-    use super::super::turn::tests::{answer, server};
+    use super::super::turn::tests::{STREAM, answer};
+    use std::io::{BufRead, BufReader, Read, Write};
     let db = stoolap::Database::open_in_memory().unwrap();
     crate::store::init_schema(&db).unwrap();
     kept_session(&db, 20_000, 2);
-    let (url, got) = server(vec![Some(answer("the handoff note")), Some(answer("ok"))]);
+    // a server that says when a request came and answers the first only
+    // when the test lets it
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1/responses", l.local_addr().unwrap());
+    let (asked, came) = std::sync::mpsc::channel::<String>();
+    let (let_go, gate) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        for (i, said) in ["the handoff note", "ok"].into_iter().enumerate() {
+            let Ok((mut s, _)) = l.accept() else { return };
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            let mut len = 0;
+            loop {
+                let mut line = String::new();
+                r.read_line(&mut line).unwrap();
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    len = v.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0; len];
+            r.read_exact(&mut body).unwrap();
+            asked.send(String::from_utf8(body).unwrap()).unwrap();
+            if i == 0 && gate.recv_timeout(Duration::from_secs(5)).is_err() {
+                return;
+            }
+            s.write_all(format!("{STREAM}{}", answer(said)).as_bytes()).unwrap();
+        }
+    });
     let (mut n, events, _dir, go) = member_at(&url, Some("openai/gpt-test"), db);
     n.compact().unwrap();
     go.send(()).unwrap();
-    let start = Instant::now();
-    while got.lock().unwrap().is_empty() && start.elapsed() < Duration::from_secs(5) {
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    let first = came.recv_timeout(Duration::from_secs(5)).expect("the compaction's request");
+    assert!(first.contains(crate::harness::native::prompt::SUMMARIZE.split('.').next().unwrap()), "{first}");
+    // the compaction waits on its answer while the send comes
     n.send("after the compaction", &NO_MODEL).unwrap();
+    let_go.send(()).unwrap();
     let mut ends = 0;
     while ends < 2 {
         if let AgentEvent::TurnEnd { is_error, error, .. } = events.recv_timeout(Duration::from_secs(5)).unwrap().1 {
@@ -863,10 +893,9 @@ fn a_send_during_a_compaction_goes_after_it_on_the_summary() {
             ends += 1;
         }
     }
-    let got = got.lock().unwrap();
-    assert_eq!(got.len(), 2);
-    let next = got[1]["input"].to_string();
-    assert!(next.contains("the handoff note") && next.contains("after the compaction"), "{next}");
+    let next = came.recv_timeout(Duration::from_secs(5)).expect("the send's request");
+    let (summary, sent) = (next.find("the handoff note"), next.find("after the compaction"));
+    assert!(summary.is_some() && sent.is_some() && summary < sent, "{next}");
 }
 
 /// A request whose openai_requests row cannot be kept is not sent again
