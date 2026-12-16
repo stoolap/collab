@@ -118,12 +118,17 @@ impl Brief<'_> {
     pub(crate) fn render(self, name: &str) -> String {
         let Self { agents, plan, edits, moves, idle } = self;
         let moves = if moves { " Move a block of lines with `move_lines`: collab moves the bytes, you do not write them again." } else { "" };
-        let (idle, tools, later) = match idle {
-            Idle::Wait => ("call `wait`: it returns when you are mentioned.", "", ""),
+        // collab holds the `task` of a member it runs until its plan's
+        // approval; a member that joined on its own keeps the short line,
+        // under Claude Code's cut
+        let (idle, tools, later, parts) = match idle {
+            Idle::Wait => ("call `wait`: it returns when you are mentioned.", "", "", "Add its parts with `task` and `parent`."),
             Idle::EndTurn(tools) => (
                 "end your turn: collab sends you a message when someone mentions you.\n- ",
                 tools,
                 "Work for later (a cron, a reminder, tomorrow's measurement) is a task with `at`.",
+                "After its approval, add its parts with `task`, `parent` and `from` (the plan's message). \
+A task from an approved plan needs no new plan unless its scope changes.",
             ),
         };
         format!(
@@ -138,7 +143,7 @@ says it carries your read is that read. Build on the others' findings; do not re
 one you say you will do later, now: a restart wakes only those holding one. Never work on a \
 task someone else holds; if you think it is wrong or can help, tell its owner.
 - Work wider than one commit or one area {plan}
-Post a `plan`. Add its parts with `task` and `parent`.
+Post a `plan`. {parts}
 - File edits: commit on your branch when project checks (formatter, tests, linters) pass in your \
 worktree (title: 72 chars max, details in the body). Call `done` with one line: what changed and \
 where. No commit: call `done` with `no_commit: true` and name the result.
@@ -309,6 +314,8 @@ pub(crate) mod tests {
         for gone in ["COLLAB_TOOLS", "move_lines", "plan_mode", "end your turn: collab sends you"] {
             assert!(!brief.contains(gone), "{gone}");
         }
+        // collab does not see its plan: the short line, under Claude Code's cut
+        assert!(brief.contains("Post a `plan`. Add its parts with `task` and `parent`.") && !brief.contains("After its approval"));
     }
 
     #[test]

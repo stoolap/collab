@@ -369,6 +369,11 @@ impl Conn {
                 Ok(None)
             }
             "task" => {
+                // in plan mode from its plan_mode call, or its plan not yet
+                // approved: its parts come after the approval (#24032)
+                if crate::platform::paths::planning_file(&self.data, &self.name).is_file() || self.hub.read(|s| s.planning(&self.name)).map_err(db)? {
+                    return Err(format!("`task` {IN_PLAN_MODE}"));
+                }
                 let a: TaskArgs = args(call.arguments).map_err(bad)?;
                 let wait = super::task_waits::wait_arg(a.wait_for_task, a.wait_for_reply)?;
                 if wait.is_some() && (a.claim || a.at.is_some()) {
@@ -405,10 +410,12 @@ impl Conn {
                     None => None,
                 };
                 let seen = self.seen();
+                // its own plan counts as read: its parts come right after the approval
+                let own_plan = |m| self.hub.read(|s| s.plan(m)).map(|p| p.is_some_and(|(author, ..)| author == self.name));
                 // the message it comes from, named in its title as the
                 // group names one: "(from #N)", once when it names it already
                 let title = match a.from {
-                    Some(m) if m < 1 || m > seen => return Err(format!("message {m} is not one you have read")),
+                    Some(m) if m < 1 || (m > seen && !own_plan(m).map_err(db)?) => return Err(format!("message {m} is not one you have read")),
                     Some(m) if title.contains(&format!("(from #{m})")) => Cow::Borrowed(title),
                     Some(m) => Cow::Owned(format!("{title} (from #{m})")),
                     None => Cow::Borrowed(title),

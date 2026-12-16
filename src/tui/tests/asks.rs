@@ -185,13 +185,13 @@ fn a_claude_member_in_plan_mode_calls_collab_s_own_tools_with_no_card() {
     assert_eq!(
         taken(&answers),
         [
-            format!("p3 deny `ready` {}", events::PLAN_WAITS),
-            format!("p4 deny `restart` {}", events::PLAN_WAITS),
+            format!("p3 deny `ready` {}", crate::runtime::server::IN_PLAN_MODE),
+            format!("p4 deny `restart` {}", crate::runtime::server::IN_PLAN_MODE),
             // Move Lines' own refusal, unchanged: no hook's mode comes here
             "p5 deny Move Lines cannot verify the edit permission mode.".into(),
         ]
     );
-    assert_eq!(events::PLAN_WAITS, "cannot run in plan mode. The plan's approval ends plan mode. Call it after the approval.");
+    assert_eq!(crate::runtime::server::IN_PLAN_MODE, "cannot run in plan mode. The plan's approval ends plan mode. Call it after the approval.");
     // a person's MCP tool that collab forwards is refused as before
     ask(&mut app, "p6", "mcp__collab__fixture__echo");
     assert_eq!(taken(&answers), ["p6 deny mcp__collab__fixture__echo refused: this member has no MCP server settings."]);
@@ -214,6 +214,49 @@ fn a_claude_member_in_plan_mode_calls_collab_s_own_tools_with_no_card() {
     ask(&mut app, "p9", "mcp__collab__post");
     assert!(taken(&answers).is_empty());
     assert_eq!(app.asks.len(), 5);
+}
+
+/// A Claude member adds no task before its plan's approval (#24032).
+/// Collab does not see EnterPlanMode: in an auto session, Claude Code's
+/// plan-mode ask is the only sign. A session started in plan mode stays in
+/// it after the approval: there, only a plan that waits refuses `task`.
+#[test]
+fn a_claude_member_adds_no_task_before_its_plan_s_approval() {
+    for started_in_plan in [false, true] {
+        let mut app = App::offline(&["planner"]);
+        app.hub.set_person("robin");
+        app.opts.permission_mode = started_in_plan.then(|| "plan".to_owned());
+        let answers = Arc::new(std::sync::Mutex::new(Vec::new()));
+        app.agents[0].run_on(Box::new(Answers(answers.clone())));
+        let ask = |app: &mut App, request: &str| {
+            let m = serde_json::json!({"type": "control_request", "request_id": request, "request": {
+                "subtype": "can_use_tool", "tool_name": "mcp__collab__task", "mcp_server": {"name": "collab", "source": "dynamic"},
+                "display_name": "Task", "input": {"title": "Split the parser", "claim": true}, "tool_use_id": format!("toolu_{request}"),
+                "decision_reason_type": "mode"}});
+            for e in crate::harness::claude::member_events("planner", None, m) {
+                app.agent_event(0, e);
+            }
+            assert!(app.asks.is_empty(), "{started_in_plan}: no card");
+            std::mem::take(&mut *answers.lock().unwrap())
+        };
+        let deny = |request: &str| vec![format!("{request} deny `task` {}", crate::runtime::server::IN_PLAN_MODE)];
+        let allow = |request: &str| vec![format!("{request} allow false")];
+        // after EnterPlanMode, before ExitPlanMode: no plan of collab's yet
+        assert_eq!(ask(&mut app, "t1"), if started_in_plan { allow("t1") } else { deny("t1") });
+        // its plan posted, waiting; then sent back
+        crate::runtime::server::plan(&app.hub, "planner", "1. split the parser").unwrap();
+        app.agents[0].planning = true;
+        let last = app.hub.write(|s| s.last_ids()).unwrap().0;
+        let id = (1..=last).rev().find(|&id| app.hub.write(|s| s.plan(id)).unwrap().is_some()).unwrap();
+        assert_eq!(ask(&mut app, "t2"), deny("t2"));
+        assert_eq!(app.plan_settled(id, false), Some(false));
+        assert_eq!(ask(&mut app, "t3"), deny("t3"));
+        // approved: a session started in plan mode asks again, and may add
+        assert_eq!(app.plan_settled(id, true), Some(true));
+        if started_in_plan {
+            assert_eq!(ask(&mut app, "t4"), allow("t4"));
+        }
+    }
 }
 
 #[test]

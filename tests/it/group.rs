@@ -2850,7 +2850,7 @@ fn a_task_whose_last_part_leaves_the_board_reports_to_the_person() {
     assert_eq!(
         reports(&mut a),
         "body\n@robin task 1 (windows) has all its parts finished:⏎- 2 done: ci⏎- 3 dropped: release⏎\
-         @alice: Use post with reply_to to tell the user what is left. Call done 1 or add a part. Put new findings in separate tasks."
+         @alice: If you have not told the user what is left, use post with reply_to to tell them. Call done 1 or add a part. Put new findings in separate tasks."
     );
     // a task of no larger one reports nothing
     b.call("claim", json!({"id": 4}));
@@ -2908,7 +2908,7 @@ fn a_finished_task_s_report_distinguishes_merge_states_from_the_upstream_gap() {
         t,
         "body\ntask 1 (windows) has all its parts finished:⏎- 2 done, merged into the main checkout: ci⏎- 3 done, not merged yet: release⏎\
          - 4 done, merge pending: docs⏎main is 1 commit ahead of origin/main.⏎\
-         @alice: Use post with reply_to to tell the user what is left. Call done 1 or add a part. Put new findings in separate tasks."
+         @alice: If you have not told the user what is left, use post with reply_to to tell them. Call done 1 or add a part. Put new findings in separate tasks."
     );
 }
 

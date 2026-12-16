@@ -442,8 +442,10 @@ pub(super) fn parts_finished(hub: &Hub, root: &Path, part: i64) -> stoolap::Resu
     // the person's own task: they read this; a member's: it answers here
     let wake = Some(holder.as_str()).filter(|h| !h.is_empty() && person.as_deref() != Some(h));
     if let Some(h) = wake {
-        let _ =
-            write!(text, "\n@{h}: Use post with reply_to to tell the user what is left. Call done {task} or add a part. Put new findings in separate tasks.");
+        let _ = write!(
+            text,
+            "\n@{h}: If you have not told the user what is left, use post with reply_to to tell them. Call done {task} or add a part. Put new findings in separate tasks."
+        );
     }
     hub.notice_to("task", &text, wake, About { whom: wake.map(str::to_owned), ..About::of(SYSTEM, Some(task), Some("parts.done")) })?;
     Ok(())
@@ -677,6 +679,10 @@ pub fn plan(hub: &Hub, author: &str, plan: &str) -> stoolap::Result<String> {
 /// waits for the person: the TUI puts the plan itself in their My
 /// messages, so no member posts them a second message for it.
 pub const PLAN_WAITS: &str = "plan.user";
+
+/// Why a member in plan mode cannot run `task`, `ready` or `restart`, after
+/// the tool's name.
+pub const IN_PLAN_MODE: &str = "cannot run in plan mode. The plan's approval ends plan mode. Call it after the approval.";
 
 /// `reviewer`'s review of plan `id`. Without delegation or with `user`, an
 /// approval goes to the user. A send-back always returns it to the author.

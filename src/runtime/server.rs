@@ -58,7 +58,7 @@ pub(crate) use merge::git;
 pub use merge::{MERGE_TIME, MergeNews, Merged, Merges, merge, merge_on_ready, slow, stopped};
 pub use news::read_for;
 pub(crate) use review::review_user;
-pub use review::{PLAN_WAITS, give_back, hand_over_reviews, plan, review, review_plan};
+pub use review::{IN_PLAN_MODE, PLAN_WAITS, give_back, hand_over_reviews, plan, review, review_plan};
 pub(crate) use task_waits::{recover_task_waits, wait_answered};
 
 /// About the most message text one read returns; more is a catch-up.

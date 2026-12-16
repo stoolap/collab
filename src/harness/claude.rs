@@ -1573,7 +1573,7 @@ mod tests {
 
     #[test]
     fn the_brief_names_the_default_edit_and_plan_tools() {
-        let b = crate::runtime::mcp::tests::check_workflow(brief, "6f5a3bd28a4c606591cd1548341c268cbcbf99b2f1289607f3908c085a0d4854");
+        let b = crate::runtime::mcp::tests::check_workflow(brief, "aef6b5cc30e0d6fc21f1dd7b3e258b068e26a7533f69354c3af2c784392541d9");
         for tool in ["Edit", "Write", "EnterPlanMode", "ExitPlanMode"] {
             assert!(TOOLS.split(',').any(|t| t == tool) && b.contains(tool), "{tool}");
         }
@@ -1581,6 +1581,9 @@ mod tests {
         assert!(b.contains("end your turn: collab sends you") && !b.contains("call `wait`") && !b.contains("plan_mode"));
         // only Claude Code's background jobs show a progress readout
         assert!(b.contains("Do not send its output to /dev/null or a pipe"));
+        // a plan's parts come after its approval, and need no plan of their own
+        assert!(b.contains("Post a `plan`. After its approval, add its parts with `task`, `parent` and `from` (the plan's message)."));
+        assert!(b.contains("A task from an approved plan needs no new plan unless its scope changes."));
     }
 
     /// A permission request for a person's MCP tool that collab's server

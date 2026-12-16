@@ -8,7 +8,7 @@ use crate::harness::{Harness, Turn};
 
 #[test]
 fn the_brief_names_the_edit_and_plan_tools() {
-    let b = crate::runtime::mcp::tests::check_workflow(brief, "39af676b38eaadb1595a4691bf53a5e0cfabba0f3532138febe143e3cf6d612e");
+    let b = crate::runtime::mcp::tests::check_workflow(brief, "23122e7e98e4a16425cd685a7e18880f03a2b37cb4cb57396a4ee12c23c26f1c");
     assert!(b.contains("Change files with apply_patch,") && b.contains("call `plan_mode`"));
     assert!(b.contains("several coding agents") && !b.contains("Codex"));
     assert!(b.contains("end your turn: collab sends you"));

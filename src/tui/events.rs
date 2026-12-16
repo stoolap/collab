@@ -43,9 +43,6 @@ fn suggestion_body<'a>(name: &str, text: &'a str) -> Option<&'a str> {
     (!line.is_empty() && !line.starts_with("[collab]")).then_some(line)
 }
 
-/// Why a member's plan waits refuse `ready` and `restart`, after the tool's name.
-pub(super) const PLAN_WAITS: &str = "cannot run in plan mode. The plan's approval ends plan mode. Call it after the approval.";
-
 impl App {
     /// Handles `ev`, and says if the screen can show it. A member's request
     /// state changes only its wait label: false when that label stays the
@@ -601,10 +598,23 @@ impl App {
             // answers with no card, and keeps no ask, while it has the
             // member in plan mode and not stopped; else the card as before
             AgentEvent::ModeAsk(ask) => match *ask {
+                // `task` waits for the plan's approval. Collab does not see
+                // EnterPlanMode: a session not started in plan mode asks
+                // only from it. One started in it stays there after the
+                // approval: there a plan that waits refuses (#24032).
+                AgentEvent::Ask { request_id, tool, .. }
+                    if tool == "mcp__collab__task"
+                        && !self.agents[i].stopped
+                        && (self.agents[i].mode(&self.opts) != "plan" || self.agents[i].planning || self.hub.read(|s| s.planning(&name)).unwrap_or(true)) =>
+                {
+                    if let Err(e) = self.agents[i].refuse(&request_id, &format!("`task` {}", crate::runtime::server::IN_PLAN_MODE)) {
+                        self.error(format!("could not answer @{name}: {e}"));
+                    }
+                }
                 AgentEvent::Ask { request_id, tool, input, .. } if !self.agents[i].stopped && self.agents[i].mode(&self.opts) == "plan" => {
                     let a = &mut self.agents[i];
                     let answered = match tool.strip_prefix("mcp__collab__") {
-                        Some(own @ ("ready" | "restart")) => a.refuse(&request_id, &format!("`{own}` {PLAN_WAITS}")),
+                        Some(own @ ("ready" | "restart")) => a.refuse(&request_id, &format!("`{own}` {}", crate::runtime::server::IN_PLAN_MODE)),
                         _ => a.answer(&request_id, &input, &Value::Null, true, false),
                     };
                     if let Err(e) = answered {

@@ -3715,3 +3715,87 @@ fn a_timed_out_check_kills_its_windows_job() {
     assert!(matches!(end, End::Late), "{end:?}: {text}");
     assert!(ended, "the job's child {pid} is alive");
 }
+
+/// A member in plan mode adds no task until its plan's approval (#24032):
+/// after `plan_mode`, with its plan in review, sent back and after a
+/// restart. Approved, `task` works, and `from` names the plan with no
+/// `read` between.
+#[test]
+fn a_member_in_plan_mode_adds_no_task_until_the_plan_s_approval() {
+    use serde_json::{Value, json};
+
+    enum Member {
+        Local(Box<Local>),
+        Socket(Stream, BufReader<Stream>),
+    }
+    impl Member {
+        fn join(hub: &Arc<Hub>, paths: &Paths, name: &str, hello: Option<&str>) -> Member {
+            let Some(mode) = hello else { return Member::Local(Box::new(Local::join(hub.clone(), paths, name).unwrap())) };
+            let mut w = ipc::connect(&paths.sock).unwrap();
+            ipc::read_timeout(&w, Some(Duration::from_secs(10))).unwrap();
+            let r = BufReader::new(ipc::clone(&w).unwrap());
+            writeln!(w, "collab-hello {name} {mode}").unwrap();
+            Member::Socket(w, r)
+        }
+        fn call(&mut self, tool: &str, args: Value) -> (String, bool) {
+            match self {
+                Member::Local(l) => {
+                    let args = RawValue::from_string(args.to_string()).unwrap();
+                    l.call(tool, Some(&args), "c", &AtomicBool::new(false))
+                }
+                Member::Socket(w, r) => {
+                    let call = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": args}});
+                    writeln!(w, "{call}").unwrap();
+                    let mut line = String::new();
+                    r.read_line(&mut line).unwrap();
+                    let reply: Value = serde_json::from_str(&line).unwrap();
+                    let result = &reply["result"];
+                    (result["content"][0]["text"].as_str().unwrap().to_owned(), result["isError"] == true)
+                }
+            }
+        }
+    }
+
+    let refused = format!("`task` {IN_PLAN_MODE}");
+    let adds = [json!({"title": "Split the parser"}), json!({"title": "Split the parser", "claim": true}), json!({"title": "Later", "at": "+1h"})];
+    // OpenAI and saved-endpoint members call in collab's process (Local),
+    // Antigravity on an acp socket, Claude Code on a managed one: its plan
+    // mode before ExitPlanMode is the screen's (a_claude_member_adds_no_task_before_its_plan_s_approval)
+    for (name, hello) in [("openai", None), ("endpoint", None), ("gem", Some("acp")), ("carl", Some("managed"))] {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path().to_owned(), dir.path().join("s.sock"));
+        let (hub, server) = start(&paths).unwrap();
+        hub.set_person("robin");
+        let mut m = Member::join(&hub, &paths, name, hello);
+        let refuses = |m: &mut Member, when: &str| {
+            for args in &adds {
+                assert_eq!(m.call("task", args.clone()), (refused.clone(), true), "{name} {when}: {args}");
+            }
+        };
+        if hello != Some("managed") {
+            let (text, err) = m.call("plan_mode", json!({}));
+            assert!(!err, "{text}");
+            refuses(&mut m, "before its plan");
+        }
+        let plan_id = hub.next_msg();
+        plan(&hub, name, "1. split the parser").unwrap();
+        refuses(&mut m, "in review");
+        hub.write(|s| s.set_plan(plan_id, "plan.back")).unwrap();
+        refuses(&mut m, "sent back");
+        drop(m);
+        server.close().unwrap();
+        drop(hub);
+        let (hub, server) = start(&paths).unwrap();
+        hub.set_person("robin");
+        let mut m = Member::join(&hub, &paths, name, hello);
+        refuses(&mut m, "after a restart");
+        // the approval, as the screen settles it: the marker, then the step
+        let _ = std::fs::remove_file(crate::platform::paths::planning_file(&paths.data, name));
+        hub.write(|s| s.set_plan(plan_id, "plan.approved")).unwrap();
+        let (text, err) = m.call("task", json!({"title": "Split the parser", "from": plan_id}));
+        assert!(!err, "{name}: {text}");
+        assert_eq!(hub.read(|s| s.task(1)).unwrap().unwrap().2, format!("Split the parser (from #{plan_id})"), "{name}");
+        drop(m);
+        server.close().unwrap();
+    }
+}
