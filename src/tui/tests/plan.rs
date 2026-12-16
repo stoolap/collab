@@ -694,4 +694,6 @@ fn the_branch_panel_lists_branches_commits_and_prs_and_shows_the_picked_change()
     assert!(app.panel.is_some());
     app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
     assert!(app.panel.is_none());
+    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    assert!(app.panel == Some((Panel::Branch, 0)));
 }

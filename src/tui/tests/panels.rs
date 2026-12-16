@@ -1,6 +1,22 @@
 use super::*;
 
 #[test]
+fn tape_takes_keys_before_my_messages_and_the_composer() {
+    let mut app = app();
+    app.tape = true;
+    let inbox = KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL);
+    app.key(inbox);
+    app.key(KeyEvent::from(KeyCode::Char('x')));
+    assert!(app.tape && app.panel.is_none() && app.input.is_empty());
+    app.key(KeyEvent::from(KeyCode::Esc));
+    app.key(inbox);
+    assert!(app.panel == Some((Panel::Inbox, 0)));
+    app.key(inbox);
+    app.key(KeyEvent::from(KeyCode::Char('x')));
+    assert_eq!(app.input.text(), "x");
+}
+
+#[test]
 fn members_effort_label_preserves_explicit_levels_and_names_the_default() {
     for claude in ["default · Claude Code's own", "default, Claude Code's own"] {
         assert_eq!(members_effort_label(harness::Kind::Claude, "default", claude), claude);
