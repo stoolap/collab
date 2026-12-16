@@ -206,6 +206,10 @@ const FOR_ME: &str = "collab.for-me";
 /// status line is (`omp.composer.extras`), with no row of their own. A rule
 /// a line, in collab.css.
 pub(super) const SHEET: &str = include_str!("collab.css");
+
+#[cfg(test)]
+#[path = "tsp/tests/web_registry.rs"]
+mod web_registry;
 use super::close_screen::LOGO_SVG;
 
 pub(super) fn logo_blob(session: &mut Session<Msg>) -> Option<String> {

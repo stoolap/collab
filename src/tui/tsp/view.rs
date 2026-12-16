@@ -118,7 +118,10 @@ impl App {
         let suggestion_width = if self.surface.cols == 0 { 64 } else { self.surface.cols.saturating_sub(12).min(72) as usize };
         if self.close_screen.confirming {
             self.record_decisions([None; 3], frame);
-            return self.close_prompt();
+            let view = self.close_prompt();
+            #[cfg(test)]
+            super::web_registry::check(&view);
+            return view;
         }
         let mut main = self.transcript();
         let mut dock: Vec<Node<Msg>> = Vec::new();
@@ -157,7 +160,10 @@ impl App {
         };
         self.record_decisions(shown, frame);
         let view = View::new().main(ui::col().children(main)).dock(dock);
-        if layer.is_empty() { view } else { view.layer(ui::col().children(layer)) }
+        let view = if layer.is_empty() { view } else { view.layer(ui::col().children(layer)) };
+        #[cfg(test)]
+        super::web_registry::check(&view);
+        view
     }
 
     fn transcript(&self) -> Vec<Node<Msg>> {

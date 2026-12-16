@@ -4,6 +4,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use tern_sdk::term::Terminal;
 
+#[path = "tests/web_record.rs"]
+mod web_record;
+
 type Script = Vec<serde_json::Value>;
 
 #[derive(Default)]
