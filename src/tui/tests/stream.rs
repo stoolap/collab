@@ -790,6 +790,27 @@ fn an_edit_shows_where_it_is_with_the_lines_around_it() {
     assert_eq!(d, [(At, "@@ line 1".into()), (Add, "x".into()), (Add, "y".into())]);
 }
 
+/// A key's BEGIN line above the lines a card shows, in the shared lines or
+/// the file, still hides the key's body lines; with no key, nothing moves.
+#[test]
+fn an_edits_diff_hides_a_key_body_whose_begin_line_it_does_not_show() {
+    use Mark::*;
+    use secrets::HIDDEN;
+    let begin = "-----BEGIN PRIVATE KEY-----";
+    let end = "-----END PRIVATE KEY-----";
+    let input =
+        serde_json::json!({ "file_path": "/nonexistent/k.pem", "old_string": format!("{begin}\nAAAA\n{end}"), "new_string": format!("{begin}\nBBBB\n{end}") });
+    assert_eq!(edit_diff("Edit", &input), [(Del, HIDDEN.into()), (Add, HIDDEN.into())]);
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("k.pem");
+    std::fs::write(&f, format!("{begin}\nAAAA\nBBBB\nCCCC\nDDDD\nEEEE\n{end}\nafter\n")).unwrap();
+    let input = serde_json::json!({ "file_path": f, "old_string": "DDDD", "new_string": "dddd" });
+    let d = edit_diff("Edit", &input);
+    assert_eq!(d[1..], [(Same, HIDDEN.into()), (Same, HIDDEN.into()), (Del, HIDDEN.into()), (Add, HIDDEN.into()), (Same, HIDDEN.into()), (Same, end.into())]);
+    let input = serde_json::json!({ "file_path": "/nonexistent/a.rs", "old_string": "a\nb\nc", "new_string": "a\nx\nc" });
+    assert_eq!(edit_diff("Edit", &input), [(Del, "b".into()), (Add, "x".into())]);
+}
+
 #[test]
 fn a_failed_bash_call_shows_its_exit_code_and_error() {
     assert_eq!(failure("Exit code 101\n   Compiling x\nerror[E0425]: cannot find value `y`\n"), "exit 101: error[E0425]: cannot find value `y`");

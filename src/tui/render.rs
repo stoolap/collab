@@ -68,13 +68,33 @@ pub(super) fn edit_diff(tool: &str, input: &Value) -> Vec<(Mark, String)> {
             .into_iter()
             .filter(|(s, _)| !s.is_empty())
             .find_map(|(s, len)| file.find(s).map(|b| (file[..b].matches('\n').count() + head, len)));
-        let ctx = |from: usize, to: usize| lines[from.min(lines.len())..to.min(lines.len())].iter().map(|l| (Mark::Same, (*l).to_owned()));
+        // a key whose BEGIN line is above what the card shows, in the
+        // shared lines or the file: its body lines are hidden here, as the
+        // mask of the card's lines never sees that BEGIN
+        let opened = |above: &[&str]| {
+            let mut m = secrets::LineMask::default();
+            above.iter().for_each(|l| _ = m.pass(l));
+            m
+        };
+        let shown = |m: &mut secrets::LineMask, l: &str| if m.pass(l) { secrets::HIDDEN.to_owned() } else { l.to_owned() };
+        let ctx = |from: usize, to: usize| {
+            let (from, to) = (from.min(lines.len()), to.min(lines.len()));
+            let mut m = opened(&lines[..from]);
+            lines[from..to].iter().map(move |l| (Mark::Same, shown(&mut m, l)))
+        };
         if let Some((start, _)) = at {
             out.push((Mark::At, format!("@@ line {}", start + 1)));
             out.extend(ctx(start.saturating_sub(CONTEXT), start));
         }
-        out.extend(del.iter().map(|l| (Mark::Del, (*l).to_owned())));
-        out.extend(ins.iter().map(|l| (Mark::Add, (*l).to_owned())));
+        let (mut old_mask, mut new_mask) = match at {
+            Some((start, _)) => {
+                let above = opened(&lines[..start.min(lines.len())]);
+                (above, above)
+            }
+            None => (opened(&o[..head]), opened(&n[..head])),
+        };
+        out.extend(del.iter().map(|l| (Mark::Del, shown(&mut old_mask, l))));
+        out.extend(ins.iter().map(|l| (Mark::Add, shown(&mut new_mask, l))));
         if let Some((start, len)) = at {
             out.extend(ctx(start + len, start + len + CONTEXT));
         }

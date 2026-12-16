@@ -72,7 +72,8 @@ pub fn mask(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut i = 0;
     while let Some(c) = s[i..].chars().next() {
-        let at_word = s[..i].chars().next_back().is_none_or(|p| !token(p));
+        // a JSON text's escaped break or tab starts a word too
+        let at_word = s[..i].chars().next_back().is_none_or(|p| !token(p) || matches!(p, 'n' | 'r' | 't') && s[..i - 1].ends_with('\\'));
         if let Some((keep, len)) = secret(&s[i..], at_word) {
             out.push_str(&s[i..i + keep]);
             out.push_str(HIDDEN);
@@ -94,7 +95,7 @@ pub fn mask_lines<'a>(lines: impl Iterator<Item = &'a mut String>) {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 pub(super) struct LineMask {
     key: bool,
 }
@@ -111,6 +112,18 @@ impl LineMask {
         }
         self.key = t.starts_with("-----BEGIN ") && t.ends_with("PRIVATE KEY-----");
         mask(l)
+    }
+
+    /// Moves past `l` as `line` does, without masking it: whether `line`
+    /// would hide it whole as a key's body line.
+    pub(super) fn pass(&mut self, l: &str) -> bool {
+        let t = l.trim();
+        if self.key {
+            self.key = !t.starts_with("-----END ");
+            return self.key;
+        }
+        self.key = t.starts_with("-----BEGIN ") && t.ends_with("PRIVATE KEY-----");
+        false
     }
 }
 
@@ -195,6 +208,9 @@ mod tests {
                 .into();
         mask_lines(lines.iter_mut());
         assert_eq!(lines, ["A=1", "-----BEGIN OPENSSH PRIVATE KEY-----", HIDDEN, HIDDEN, "-----END OPENSSH PRIVATE KEY-----", "sk-ant-…[secret]", "B=2"]);
+        // in JSON text a key after an escaped break starts a word
+        assert_eq!(mask(&format!(r#""a\n{key}""#)), r#""a\nsk-ant-…[secret]""#);
+        assert_eq!(mask(r#""x\n-----BEGIN PRIVATE KEY-----\nMIIEv\n-----END PRIVATE KEY-----\n""#), r#""x\n-----BEGIN PRIVATE KEY-----\n…[secret]\n""#);
         // masking twice changes nothing more
         let once = mask(&format!("{key} https://u:p@h"));
         assert_eq!(mask(&once), once);

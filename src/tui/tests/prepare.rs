@@ -245,16 +245,14 @@ fn live_edit_hides_every_line_its_finished_card_hides() {
                 assert!(!live.lines().any(|l| l == format!("{sign}{raw}")), "{input}: {live}");
             }
         }
-        // the finished card, a NotebookEdit's its input, through the app.
-        // It shows a key's body in two cases the live card hides: the
-        // BEGIN line as unchanged context, cut before it masks, and a
-        // PEM key inside a NotebookEdit's JSON
+        // the finished card, a NotebookEdit's its input, through the app,
+        // and the same change as a rule asks it: no key in any
         assert!(live.contains("[secret]") && !live.contains('Q'), "{live}");
-        let leaks = matches!(tool, "apply_patch" | "NotebookEdit");
+        let asked = render::rule_change(&shown, &finished);
         app.agent_event(0, AgentEvent::ToolUse { id: "live".into(), name: shown, input: finished });
-        let card = format!("{}\n{}\n{}", app.entries[ix].text, app.entries[ix].detail, term(&app, ix).join("\n"));
-        assert_eq!(card.contains('Q'), leaks, "{card}");
-        assert!(leaks || card.contains("[secret]"), "{card}");
+        let tern = diff_lines(&app, ix).unwrap_or_default().join("\n");
+        let card = format!("{}\n{}\n{}\n{tern}\n{asked}", app.entries[ix].text, app.entries[ix].detail, term(&app, ix).join("\n"));
+        assert!(card.contains("[secret]") && !card.contains('Q'), "{card}");
     }
 }
 
