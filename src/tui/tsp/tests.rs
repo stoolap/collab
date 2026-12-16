@@ -775,6 +775,50 @@ fn streaming_thought_fixture() {
     app.run_tsp(session, rx, &mut None, &mut false, None).unwrap();
 }
 
+/// An Edit while ann writes it (1934): its new text's third line is
+/// half written. COLLAB_EDIT_DONE ends the call; COLLAB_EDIT_TERM draws
+/// the terminal instead of Tern.
+#[test]
+#[ignore = "capture in Tern or a terminal"]
+fn live_edit_fixture() {
+    use crate::runtime::agents::PartialCall;
+    use serde_json::json;
+
+    let mut app = App::offline(&["ann"]);
+    app.entry("robin", None, Kind::Mine, "Raise the retry limit and log each retry.".into(), String::new());
+    let old = "fn retry(op: &Op) -> Result<()> {\n    let limit = 3;\n    for _ in 0..limit {\n        op.run()?;\n    }\n";
+    let new = "fn retry(op: &Op) -> Result<()> {\n    let limit = 5;\n    for n in 0..limit {\n        log::info!(\"retry {n} of {limit}\");\n        op.run()?;\n    }\n";
+    let input = json!({ "file_path": "src/retry.rs", "old_string": old, "new_string": new });
+    let raw = input.to_string();
+    let done = std::env::var_os("COLLAB_EDIT_DONE").is_some();
+    let at = raw.find("log::info").unwrap();
+    let cut = if done { raw.len() } else { at + 6 };
+    app.agents[0].status = Status::Working;
+    let mut call = PartialCall::new("Edit");
+    for (k, piece) in raw.as_bytes()[..cut].chunks(8).enumerate() {
+        if call.feed(std::str::from_utf8(piece).unwrap()) || k == 0 {
+            app.agent_event(0, call.preview("e1", "Edit".into(), k == 0));
+        }
+    }
+    if done {
+        app.agent_event(0, AgentEvent::ToolUse { id: "e1".into(), name: "Edit".into(), input });
+        app.agent_event(0, AgentEvent::ToolResult { id: "e1".into(), is_error: false, text: "ok".into() });
+    }
+    if std::env::var_os("COLLAB_EDIT_TERM").is_some() {
+        crossterm::execute!(std::io::stdout(), crossterm::terminal::EnterAlternateScreen).unwrap();
+        let mut term = ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(std::io::stdout())).unwrap();
+        term.clear().unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        std::thread::sleep(Duration::from_secs(12));
+        crossterm::execute!(std::io::stdout(), crossterm::terminal::LeaveAlternateScreen).unwrap();
+        return;
+    }
+    app.tern = true;
+    let session = connect().expect("run in a Tern pane");
+    let (_tx, rx) = std::sync::mpsc::channel();
+    app.run_tsp(session, rx, &mut None, &mut false, None).unwrap();
+}
+
 /// Another member's reply or post ends Tern's work fold: a read after it
 /// opens a group in the new fold, not one in the fold above (#24547).
 #[test]
