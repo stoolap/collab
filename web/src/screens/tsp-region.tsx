@@ -43,14 +43,17 @@ function taskEvent(node: Node, children: ReactNode[]) {
   </div>;
 }
 
-/** An approval card: the plan or the command, a warning if one comes with it, and its choices. */
+/** An approval card: what it asks to act on (the plan, the command or the file), a warning if one comes with it, and its choices. */
 function askCard(node: Node, children: ReactNode[], controls: ReactNode) {
   const { props } = node;
   const command = text(props.command);
+  // a file, pattern or query the permission is for; a command comes in its own block below
+  const target = text(props.target);
   const said = object(props.ask) ? text(props.ask.text) : undefined;
   // a command card's ask text starts with the command; what follows is a warning to read before the choice
   const warning = said && command && said.startsWith(command) ? said.slice(command.length).trim() : command ? undefined : said;
-  return <Card kind={text(props.title)} end={list(props.meta).join(" · ") || undefined} actions={controls}>
+  return <Card kind={text(props.title)} end={list(props.meta).join(" · ") || undefined} actions={controls}
+    title={target ? <span className="c-mono">{target}</span> : undefined}>
     {command ? <Code code={command} label="Command" /> : null}
     {warning ? <p className="t-warning">{warning}</p> : null}
     {children}

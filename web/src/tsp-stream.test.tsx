@@ -175,6 +175,63 @@ test("a permission shows its command as code, its warning as words, and an Alway
   expect(send).toHaveBeenCalledExactlyOnceWith({ surface: "s1", node: "ask", action: "always" });
 });
 
+const approval = {
+  plan: (id: string, n: number) => add(id, "tool", { name: "plan", title: `@moss's plan #${n}`, status: "ask", confirm: "card", ask: { allow: "Approve", deny: "Send back", always: false } }),
+  permission: (id: string, n: number) => add(id, "tool", {
+    name: "run a command", title: "Run a command", status: "ask", targetKind: "command", target: "", command: `fixture-check ${n}`,
+    ask: { text: `fixture-check ${n}`, allow: "Allow", always: "Always allow, every member", deny: "Deny" },
+  }),
+};
+test.each([
+  ["plan", "pointer", "Approve"], ["plan", "Enter", "Approve"], ["plan", " ", "Send back"],
+  ["permission", "pointer", "Always allow, every member"], ["permission", "Enter", "Allow"], ["permission", " ", "Deny"],
+] as const)("a %s card replaced between %j press and release sends nothing; then a double activation sends once (%s)", (card, input, label) => {
+  const { apply, send } = setup();
+  const button = () => screen.getByRole("button", { name: label });
+  const press = (target: HTMLElement) => input === "pointer" ? fireEvent.pointerDown(target, { button: 0 }) : fireEvent.keyDown(target, { key: input });
+  const release = (target: HTMLElement, detail = 1) => input === "pointer" ? fireEvent.click(target, { detail }) : fireEvent.keyUp(target, { key: input });
+  apply([approval[card]("a9", 9)]);
+  press(button());
+  // card B comes while A's button is held: the release lands on B and sends nothing
+  apply([["del", "a9"], approval[card]("a11", 11)]);
+  release(button());
+  expect(send).not.toHaveBeenCalled();
+  // the first enabled double activation sends once
+  press(button());
+  release(button());
+  press(button());
+  release(button(), 2);
+  expect(send).toHaveBeenCalledOnce();
+  expect(send.mock.calls[0][0]).toMatchObject({ surface: "s1", node: "a11" });
+});
+
+test("a file permission names its file above the choices", () => {
+  const { apply } = setup();
+  apply([add("ask", "tool", { name: "write a file", title: "Write a file", status: "ask", targetKind: "path", target: "demo/report.ts", meta: ["@cedar"], ask: { allow: "Allow", always: "Always allow, every member", deny: "Deny" } })]);
+  const card = screen.getByText("demo/report.ts");
+  expect(card.className).toContain("c-mono");
+  expect(screen.getAllByRole("button").map(b => b.textContent)).toEqual(["Allow", "Always allow, every member", "Deny"]);
+});
+
+test("text the person selects in a running call keeps the call in view when it settles into a fold", () => {
+  const { apply, container } = setup();
+  apply([
+    tool("a", "read"),
+    tool("w", "write", { status: "running", target: "demo/preview.txt", targetKind: "path", meta: ["1 line"] }, [{ id: "w.code", k: "code", p: { text: "Selected text" } }]),
+  ]);
+  const words = within(container.querySelector<HTMLElement>('[data-node="w.code"]')!).getByText("Selected text");
+  act(() => {
+    const range = document.createRange();
+    range.selectNodeContents(words);
+    document.getSelection()!.removeAllRanges();
+    document.getSelection()!.addRange(range);
+    document.dispatchEvent(new Event("selectionchange"));
+  });
+  apply([["set", "w", { status: "done" }]]);
+  expect(order(container)).toEqual(["fold 2 tool callsdemo/preview.txt +1 −0", "a (folded)", "w"]);
+  expect(document.getSelection()!.toString()).toBe("Selected text");
+});
+
 test("in the day, the plan and the permission are open while they wait", () => {
   const { view, play } = day();
   play(80_000);
