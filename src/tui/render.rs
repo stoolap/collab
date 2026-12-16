@@ -702,12 +702,16 @@ pub(crate) fn k(n: u64) -> String {
 }
 
 /// A diff's line `l` as Claude Code draws it: a removed or added one its
-/// sign in red or green and on a dark red or green ground `w` wide (the
+/// sign in red or green and on a red or green ground `w` wide (the
 /// sign's two columns in it), the text in the normal colour, or in a
 /// language collab knows (`lang`) in its colours; a line around the change
 /// grey.
 pub(super) fn diff_line(mark: Mark, l: String, w: usize, lang: Option<crate::text::syntax::Lang>) -> Line<'static> {
-    let (sign, sign_fg, bg) = match mark {
+    diff_line_for(mark, l, w, lang, LIGHT.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+pub(super) fn diff_line_for(mark: Mark, l: String, w: usize, lang: Option<crate::text::syntax::Lang>, light: bool) -> Line<'static> {
+    let (sign, bg, sign_fg) = match mark {
         Mark::At => return Line::styled(l, Style::default().fg(Color::Cyan)),
         // a context line of known code in its colours, as Claude Code's, on no ground
         Mark::Same => {
@@ -718,13 +722,30 @@ pub(super) fn diff_line(mark: Mark, l: String, w: usize, lang: Option<crate::tex
             }
             return Line::from(spans);
         }
-        Mark::Del => ("- ", Color::Red, grounds().1),
-        Mark::Add => ("+ ", Color::Green, grounds().0),
+        Mark::Del => ("- ", grounds_for(light).1, if light { Color::Rgb(141, 21, 31) } else { Color::Rgb(255, 158, 164) }),
+        Mark::Add => ("+ ", grounds_for(light).0, if light { Color::Rgb(20, 90, 44) } else { Color::Rgb(135, 224, 158) }),
     };
-    let ground = Style::default().bg(bg);
+    // The default terminal foreground can be dark even when OSC 11 gives no answer.
+    let text = if light { Color::Rgb(31, 35, 40) } else { Color::Rgb(235, 240, 246) };
+    let ground = Style::default().bg(bg).fg(text);
     let mut spans = vec![Span::styled(sign, ground.fg(sign_fg))];
     match lang {
-        Some(lang) => spans.extend(crate::text::syntax::highlight(lang, &l, ground)),
+        Some(lang) => spans.extend(crate::text::syntax::highlight(lang, &l, ground).into_iter().map(|mut span| {
+            span.style.fg = Some(match (span.style.fg, light) {
+                (Some(Color::LightMagenta), true) => Color::Rgb(100, 35, 150),
+                (Some(Color::LightGreen), true) => Color::Rgb(23, 95, 47),
+                (Some(Color::LightYellow), true) => Color::Rgb(113, 74, 12),
+                (Some(Color::LightBlue), true) => Color::Rgb(15, 74, 132),
+                (Some(Color::Gray), true) => Color::Rgb(79, 87, 97),
+                (Some(Color::LightMagenta), false) => Color::Rgb(229, 176, 255),
+                (Some(Color::LightGreen), false) => Color::Rgb(158, 224, 170),
+                (Some(Color::LightYellow), false) => Color::Rgb(251, 214, 130),
+                (Some(Color::LightBlue), false) => Color::Rgb(156, 204, 255),
+                (Some(Color::Gray), false) => Color::Rgb(183, 196, 210),
+                _ => text,
+            });
+            span
+        })),
         None => spans.push(Span::styled(l, ground)),
     }
     // padded by cells, not chars: a wide character takes two
@@ -757,11 +778,6 @@ pub(super) const LIGHT_DEL_BG: Color = Color::Rgb(252, 222, 224);
 
 /// Whether the terminal's background is light, asked as the screen starts.
 pub(super) static LIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// A diff's added and removed grounds for the terminal's background.
-fn grounds() -> (Color, Color) {
-    grounds_for(LIGHT.load(std::sync::atomic::Ordering::Relaxed))
-}
 
 pub(super) fn grounds_for(light: bool) -> (Color, Color) {
     if light { (LIGHT_ADD_BG, LIGHT_DEL_BG) } else { (ADD_BG, DEL_BG) }

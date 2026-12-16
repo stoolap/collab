@@ -712,9 +712,9 @@ fn an_edit_shows_only_the_lines_it_changes() {
     assert!(edit_diff("Bash", &serde_json::json!({ "command": "ls" })).is_empty());
     // as Claude Code draws it: a changed line on its ground across the width, the sign coloured
     let l = diff_line(Mark::of('-'), "x".into(), 20, None);
-    assert_eq!((l.width(), l.spans[0].style.fg, l.spans[1].style.bg), (20, Some(Color::Red), Some(Color::Rgb(72, 24, 28))));
+    assert_eq!((l.width(), l.spans[0].content.as_ref(), l.spans[1].style.bg), (20, "- ", Some(DEL_BG)));
     let l = diff_line(Mark::of('+'), "x".into(), 20, None);
-    assert_eq!((l.width(), l.spans[0].style.fg, l.spans[1].style.bg), (20, Some(Color::Green), Some(Color::Rgb(22, 62, 34))));
+    assert_eq!((l.width(), l.spans[0].content.as_ref(), l.spans[1].style.bg), (20, "+ ", Some(ADD_BG)));
     let l = diff_line(Mark::of(' '), "x".into(), 20, None);
     assert_eq!((l.width(), l.spans[1].style.bg), (3, None));
     // a hunk's head as a dim gap, its function kept; a file's counts without a zero side
@@ -732,7 +732,32 @@ fn an_edit_shows_only_the_lines_it_changes() {
     // in a language collab knows, its colours on the same ground, as wide
     let l = diff_line(Mark::of('+'), "let x".into(), 20, crate::text::syntax::lang("a.rs"));
     let word = l.spans.iter().find(|s| s.content == "let").unwrap();
-    assert_eq!((l.width(), word.style.fg, word.style.bg), (20, Some(Color::LightMagenta), Some(ADD_BG)));
+    assert_eq!((l.width(), word.style.fg, word.style.bg), (20, Some(Color::Rgb(229, 176, 255)), Some(ADD_BG)));
+}
+
+#[test]
+fn terminal_diff_uses_readable_colours_on_both_grounds() {
+    fn luminance(colour: Option<Color>) -> f64 {
+        let Some(Color::Rgb(r, g, b)) = colour else { panic!("diff uses terminal palette: {colour:?}") };
+        let linear = |c: u8| {
+            let c = f64::from(c) / 255.0;
+            if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+    }
+    for light in [false, true] {
+        for mark in [Mark::Add, Mark::Del] {
+            for lang in [None, crate::text::syntax::lang("a.rs")] {
+                let line = diff_line_for(mark, r#"let name: String = f("a", 42); // note"#.into(), 60, lang, light);
+                for span in &line.spans {
+                    let fg = luminance(span.style.fg);
+                    let bg = luminance(span.style.bg);
+                    let contrast = (fg.max(bg) + 0.05) / (fg.min(bg) + 0.05);
+                    assert!(contrast >= 4.5, "{light} {mark:?} {span:?}: {contrast}");
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -788,7 +813,7 @@ fn an_edit_stays_out_of_runs_and_shows_its_diff() {
     assert_eq!(lines.len(), 3, "the call, then - a and + let b");
     // a Rust file's code in its colours, on the added line's green ground
     let word = lines[2].spans.iter().find(|s| s.content == "let").unwrap_or_else(|| panic!("{:?}", lines[2]));
-    assert_eq!((word.style.fg, word.style.bg), (Some(Color::LightMagenta), Some(ADD_BG)));
+    assert_eq!((word.style.fg, word.style.bg), (Some(Color::Rgb(229, 176, 255)), Some(ADD_BG)));
     // a Write: its count without "−0", its head without ":1", its numbers one digit wide
     let input = serde_json::json!({ "file_path": "/x/new.rs", "content": "a\nb" });
     app.agent_event(0, AgentEvent::ToolUse { id: "4".into(), name: "Write".into(), input });
