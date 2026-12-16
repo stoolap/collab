@@ -690,6 +690,7 @@ struct App {
     /// Per member, the text entry it is writing, grown by each delta.
     live: Vec<Option<usize>>,
     live_masks: Vec<secrets::Stream>,
+    thoughts: Vec<events::LiveThought>,
     input: Prompt,
     /// The selected entry (an index into `entries`); none follows the end.
     sel: Option<usize>,

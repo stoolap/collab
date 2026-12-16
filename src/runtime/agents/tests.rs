@@ -685,11 +685,16 @@ fn always_has_a_rule_to_keep_when_claude_code_suggests_none() {
 }
 
 #[test]
-fn reads_text_deltas_only() {
+fn reads_text_and_thought_deltas_only_for_the_main_member() {
     let delta = json!({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Riv"}}, "parent_tool_use_id": null});
     assert!(matches!(&events(delta)[..], [AgentEvent::Delta(t)] if t == "Riv"));
-    let thinking = json!({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "thinking_delta", "thinking": "hm"}}});
+    let mut thinking =
+        json!({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "hm"}}});
+    assert!(matches!(events(thinking.clone()).as_slice(), [AgentEvent::Preview(Preview::ThoughtDelta(t))] if t == "hm"));
+    thinking["parent_tool_use_id"] = "t1".into();
     assert!(events(thinking).is_empty());
+    let restart = json!({"type": "stream_event", "event": {"type": "message_start"}});
+    assert!(matches!(events(restart).as_slice(), [AgentEvent::Preview(Preview::ResetThought)]));
     // the finished block is one thought; an empty (redacted) one none
     let block =
         json!({"type": "assistant", "message": {"content": [{"type": "thinking", "thinking": "Checking the guard."}, {"type": "thinking", "thinking": ""}]}});

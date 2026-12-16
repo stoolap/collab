@@ -1324,6 +1324,15 @@ fn a_thought_s_summary_parts_are_paragraphs_and_its_item_is_kept_as_sent() {
     let (url, seen) = server_on(vec![Some(thought_stream(&calls("c1", "good", Value::Null))), Some(answer("ok"))], true);
     let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
     assert_eq!(end(&r.events), (false, ""));
+    let pieces: Vec<_> = r
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            AgentEvent::Preview(Preview::ThoughtDelta(t)) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(pieces, ["**Measuring**", "\n\nOne é.", "\n\n", "**Running**"]);
     let thoughts: Vec<&str> = r.events.iter().filter_map(|e| if let AgentEvent::Thinking(t) = e { Some(t.as_str()) } else { None }).collect();
     assert_eq!(thoughts, ["**Measuring**\n\nOne é.\n\n**Running**"]);
     // kept as it came, and sent so in the next request

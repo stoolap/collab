@@ -43,10 +43,15 @@ fn suggestion_body<'a>(name: &str, text: &'a str) -> Option<&'a str> {
     (!line.is_empty() && !line.starts_with("[collab]")).then_some(line)
 }
 
+#[derive(Default)]
+pub(super) struct LiveThought {
+    pub(super) row: Option<usize>,
+    mask: secrets::Stream,
+}
+
 impl App {
     /// Handles `ev`, and says if the screen can show it. A member's request
-    /// state changes only its wait label: false when that label stays the
-    /// same, as on each piece of a reasoning summary.
+    /// state changes only its wait label: false when that label stays the same.
     pub(super) fn handle_drawn(&mut self, ev: Ev) -> bool {
         if let Ev::ProjectCheck(reply) = ev {
             return self.project_check_reply(reply);
@@ -352,6 +357,7 @@ impl App {
         }
         if matches!(attempt, ApiAttempt::Discard(_)) {
             self.live_masks[i] = secrets::Stream::default();
+            self.discard_thought(i);
         }
         let a = &mut self.agents[i];
         a.api_wait = match attempt {
@@ -414,11 +420,57 @@ impl App {
         self.entries[ix].topic = topic.into();
     }
 
+    pub(super) fn discard_thought(&mut self, i: usize) {
+        let Some(row) = std::mem::take(&mut self.thoughts[i]).row else { return };
+        let entry = &mut self.entries[row];
+        entry.attempt = AttemptLine::Discarded;
+        entry.text.clear();
+        if self.sel == Some(row) {
+            self.sel = None;
+        }
+        if self.detail.is_some_and(|(at, _)| at == row) {
+            self.detail = None;
+        }
+    }
+
+    fn thought_delta(&mut self, i: usize, name: &str, delta: String) {
+        let safe = self.thoughts[i].mask.push_owned(delta);
+        match self.thoughts[i].row {
+            Some(row) => self.entries[row].text.push_str(&safe),
+            None if !safe.trim().is_empty() => self.thoughts[i].row = Some(self.entry(name, Some(i), Kind::Thinking, safe, String::new())),
+            None => {}
+        }
+    }
+
+    fn finish_thought(&mut self, i: usize, name: &str, text: String) {
+        if self.agents[i].stopped || text.trim().is_empty() {
+            self.discard_thought(i);
+            return;
+        }
+        let thought = &mut self.thoughts[i];
+        let text = thought.mask.replace(text);
+        let row = match thought.row.take() {
+            Some(row) => {
+                self.entries[row].text = text;
+                row
+            }
+            None => self.entry(name, Some(i), Kind::Thinking, text, String::new()),
+        };
+        self.finish_paced_reply(row);
+    }
+
     pub(super) fn agent_event(&mut self, i: usize, e: AgentEvent) {
         self.agent_event_with_reply(i, e, None);
     }
 
     fn agent_event_with_reply(&mut self, i: usize, e: AgentEvent, server_answer: Option<mpsc::Sender<crate::mcp_tools::Approval>>) {
+        if matches!(e, AgentEvent::Preview(agents::Preview::ResetThought)) {
+            self.discard_thought(i);
+            return;
+        }
+        if matches!(e, AgentEvent::Preview(_)) && self.agents[i].stopped {
+            return;
+        }
         if let AgentEvent::RequestState(state) = e {
             let a = &mut self.agents[i];
             if a.status == Status::Working && !a.stopped {
@@ -440,14 +492,14 @@ impl App {
         // a turn collab did not start, as Claude Code's own on a background
         // shell's end: it works, and what comes for it waits for the turn's end
         let a = &mut self.agents[i];
-        if a.status == Status::Idle && matches!(e, AgentEvent::Delta(_) | AgentEvent::Text(_) | AgentEvent::Thinking(_) | AgentEvent::ToolUse { .. }) {
+        let starts_turn =
+            matches!(e, AgentEvent::Delta(_) | AgentEvent::Text(_) | AgentEvent::Thinking(_) | AgentEvent::Preview(_) | AgentEvent::ToolUse { .. });
+        if a.status == Status::Idle && starts_turn {
             a.works();
             a.begin_turn();
             forget_suggestion(&mut self.ghosts, &name);
         }
-        if matches!(a.status, Status::Working | Status::Asking)
-            && matches!(e, AgentEvent::Delta(_) | AgentEvent::Text(_) | AgentEvent::Thinking(_) | AgentEvent::ToolUse { .. } | AgentEvent::ToolResult { .. })
-        {
+        if matches!(a.status, Status::Working | Status::Asking) && (starts_turn || matches!(e, AgentEvent::ToolResult { .. })) {
             a.request_state = Some((Instant::now(), agents::RequestState::Progress));
         }
         if a.status == Status::Working {
@@ -470,7 +522,10 @@ impl App {
                 }
                 self.member_notice(i, format!("@{name}: {text}"), "member notice");
             }
-            AgentEvent::RequestRetry(text) => self.member_notice(i, format!("@{name}: {text}"), "member notice"),
+            AgentEvent::RequestRetry(text) => {
+                self.discard_thought(i);
+                self.member_notice(i, format!("@{name}: {text}"), "member notice");
+            }
             AgentEvent::Notice(text) => self.member_notice(i, format!("@{name}: {text}"), "warned"),
             AgentEvent::ApiAttempt(attempt) => self.api_attempt(i, attempt),
             AgentEvent::RequestState(_) => (),
@@ -541,9 +596,9 @@ impl App {
                 self.runs[i] = None;
             }
             // a thought between tool calls leaves their run whole
-            AgentEvent::Thinking(t) => {
-                self.entry(&name, Some(i), Kind::Thinking, t, String::new());
-            }
+            AgentEvent::Thinking(t) => self.finish_thought(i, &name, t),
+            AgentEvent::Preview(agents::Preview::ThoughtDelta(d)) => self.thought_delta(i, &name, d),
+            AgentEvent::Preview(agents::Preview::ResetThought) => (),
             // Show service-run searches without changing the local tool
             // run or tool counters.
             AgentEvent::RemoteTool { name: tool, input, timing } => {

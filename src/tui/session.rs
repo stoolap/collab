@@ -123,6 +123,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool, res
         runs: vec![None; names.len()],
         live: vec![None; names.len()],
         live_masks: (0..names.len()).map(|_| Default::default()).collect(),
+        thoughts: (0..names.len()).map(|_| Default::default()).collect(),
         input: Prompt::default(),
         sel: None,
         detail: None,

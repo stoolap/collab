@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 
 use super::{Answer, Harness, Turn};
 use crate::platform::proc;
-use crate::runtime::agents::{AgentEvent, TurnRetry};
+use crate::runtime::agents::{AgentEvent, Preview, TurnRetry};
 use crate::runtime::forward::AcpNotices;
 
 const OPEN_TIMEOUT: Duration = Duration::from_secs(30);
@@ -860,6 +860,7 @@ fn updates(kind: Option<&str>, update: &Value, shown: Option<&Shown>, text: &mut
                 flush(thought, text, emit);
             }
             thought.push_str(piece);
+            emit(AgentEvent::Preview(Preview::ThoughtDelta(piece.into())));
         }
         Some("tool_call" | "tool_call_update") if let Some(id) = update["toolCallId"].as_str() => {
             flush(thought, text, emit);

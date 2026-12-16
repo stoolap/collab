@@ -170,9 +170,10 @@ impl App {
     }
 
     /// A reply with only a thought is an ordinary step in Tern's work fold.
-    fn thought(&self, e: &super::super::Entry, named: bool) -> Node<Msg> {
+    fn thought(&self, e: &super::super::Entry, named: bool, pacing: bool) -> Node<Msg> {
         let text = e.text.trim();
-        let title = thought_head(text);
+        let title = if pacing { "Thinking" } else { thought_head(text) };
+        let body = ui::md(if named { thought_text(text, &e.who) } else { text.to_owned() }).key("body");
         let mut thought = ui::section()
             .key("thought")
             // Use Tern's native brain icon and thought typography.
@@ -181,7 +182,7 @@ impl App {
             .head(if named { format!("@{} · {title}", e.who) } else { title.to_owned() })
             .prop("collapsible", true)
             .prop("collapsed", true)
-            .child(ui::md(if named { thought_text(text, &e.who) } else { text.to_owned() }).key("body"));
+            .child(if pacing { body.stream(true) } else { body });
         if let Some(took) = e.took {
             thought = thought.prop("took", took.as_millis() as u64);
         }
@@ -250,7 +251,10 @@ impl App {
         match e.kind {
             // its references set off as code, as they stood out in the composer
             Kind::Mine => head(ui::message(), "prompt").prop("side", "end").child(ui::md(super::super::refs::marked(&e.text)).key("t")).into(),
-            Kind::Thinking => self.thought(e, named),
+            Kind::Thinking => {
+                let pacing = self.surface.pace && (e.agent.is_some_and(|a| self.thoughts[a].row == Some(i)) || self.surface.replies.contains(e.serial));
+                self.thought(e, named, pacing)
+            }
             Kind::Post { to_me } => {
                 // the post's kind goes by the time, quiet: "21:25 · finding"
                 let tagged = e.text.strip_prefix('[').and_then(|t| t.split_once("] "));

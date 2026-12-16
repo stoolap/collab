@@ -9449,6 +9449,34 @@ fn a_reply_streams_while_it_arrives_where_tern_paces_it() {
 }
 
 #[test]
+fn a_thought_keeps_its_fold_and_streams_until_tern_finishes() {
+    use crate::runtime::agents::Preview;
+    let mut app = app();
+    app.tern = true;
+    app.surface.pace = true;
+    let delta = |s: &str| AgentEvent::Preview(Preview::ThoughtDelta(s.into()));
+    app.agent_event(0, delta("Inspecting the parser."));
+    let row = app.thoughts[0].row.unwrap();
+    let thought = |app: &App| app.transcript_node(row, false, false, false).to_json()["c"][0].clone();
+    assert_eq!(thought(&app)["p"]["collapsed"], true);
+    assert_eq!(thought(&app)["c"][0]["p"]["stream"], true);
+    app.filter = Filter::Group;
+    app.agent_event(0, delta(" Next I will examine the lexer."));
+    let main = |app: &App| app.view().regions()[0].as_ref().unwrap().to_json().to_string();
+    assert!(!main(&app).contains("examine the lexer"));
+    app.filter = Filter::All;
+    assert!(main(&app).contains("examine the lexer"));
+    assert_eq!(thought(&app)["p"]["collapsed"], true);
+    app.agent_event(0, AgentEvent::Thinking("Inspecting the parser. Next I will examine the lexer.".into()));
+    assert!(app.thoughts[0].row.is_none());
+    assert_eq!(thought(&app)["c"][0]["p"]["stream"], true);
+    app.surface.replies.submitted(Instant::now(), None);
+    assert!(app.surface.replies.tick(app.surface.replies.next().unwrap()));
+    assert_eq!(thought(&app)["p"]["collapsed"], true);
+    assert!(thought(&app)["c"][0]["p"]["stream"].is_null());
+}
+
+#[test]
 fn paced_replies_keep_separate_deadlines_across_tools_and_transcript_trimming() {
     let mut app = app();
     app.tern = true;

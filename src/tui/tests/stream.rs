@@ -1,6 +1,78 @@
 use super::*;
 
 #[test]
+fn live_thoughts_update_one_row_and_keep_only_the_masked_final_text() {
+    use agents::Preview::ThoughtDelta;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app();
+    app.paths.data = dir.path().into();
+    app.agents[0].status = Status::Idle;
+    let delta = |text: &str| AgentEvent::Preview(ThoughtDelta(text.into()));
+    app.info("An old entry.".into());
+    app.agent_event(0, delta("Inspecting gh"));
+    let row = app.thoughts[0].row.unwrap();
+    let serial = app.entries[row].serial;
+    assert_eq!(app.entries[row].text, "Inspecting ");
+    assert!(app.agents[0].status == Status::Working);
+    app.agent_event(0, AgentEvent::Delta("Answer starts. ".into()));
+    app.agent_event(0, delta("p_fixture0123456789abcdef before the change."));
+    assert_eq!(app.thoughts[0].row, Some(row));
+    assert!(app.entries[row].text.contains("[secret]") && !app.entries[row].text.contains("fixture"));
+
+    app.keep().unwrap();
+    let mut reopened = super::app();
+    reopened.paths.data = dir.path().into();
+    assert!(reopened.restore());
+    assert!(!reopened.entries.iter().any(|e| e.kind == Kind::Thinking));
+    app.drop_oldest(1);
+    let row = row - 1;
+    assert_eq!(app.thoughts[0].row, Some(row));
+    app.agent_event(0, AgentEvent::Thinking("Revised ghp_fixture0123456789abcdef thought.".into()));
+    assert_eq!(app.entries[row].serial, serial);
+    assert!(app.entries[row].text.starts_with("Revised") && !app.entries[row].text.contains("fixture"));
+    assert_eq!(app.entries[app.live[0].unwrap()].text, "Answer starts. ");
+    assert!(app.thoughts[0].row.is_none());
+    assert_eq!(app.entries.iter().filter(|e| e.kind == Kind::Thinking).count(), 1);
+    app.keep().unwrap();
+    assert!(reopened.restore());
+    assert!(reopened.entries.iter().any(|e| e.kind == Kind::Thinking && e.text == app.entries[row].text));
+}
+
+#[test]
+fn interrupted_thoughts_never_become_finished_rows() {
+    use agents::{ApiAttempt, Preview};
+    for case in ["stop", "api retry", "other retry", "claude restart", "turn end", "trim"] {
+        let mut app = app();
+        let delta = |s: &str| AgentEvent::Preview(Preview::ThoughtDelta(s.into()));
+        app.agents[0].run_on(Box::new(super::asks::Answers(Arc::new(std::sync::Mutex::new(Vec::new())))));
+        app.agents[0].status = Status::Idle;
+        if case == "api retry" {
+            app.agent_event(0, AgentEvent::ApiAttempt(ApiAttempt::Begin));
+        }
+        app.agent_event(0, delta("Discard me. gh"));
+        let row = app.thoughts[0].row.unwrap();
+        match case {
+            "stop" => {
+                app.submit("/stop @alice");
+                assert!(app.agents[0].stopped);
+                app.agent_event(0, delta("Late piece."));
+                app.agent_event(0, AgentEvent::Thinking("Late completion.".into()));
+            }
+            "api retry" => app.agent_event(0, AgentEvent::ApiAttempt(ApiAttempt::Discard(None))),
+            "other retry" => app.agent_event(0, AgentEvent::RequestRetry("Retrying".into())),
+            "claude restart" => app.agent_event(0, AgentEvent::Preview(Preview::ResetThought)),
+            "trim" => app.drop_oldest(row + 1),
+            _ => app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: Never }),
+        }
+        assert!(app.thoughts[0].row.is_none(), "{case}");
+        assert!(!app.entries.iter().any(|e| e.kind == Kind::Thinking && app.visible(e)), "{case}");
+    }
+    let mut app = app();
+    app.agent_event(0, AgentEvent::Preview(Preview::ThoughtDelta("  \n".into())));
+    assert!(app.thoughts[0].row.is_none());
+}
+
+#[test]
 fn a_side_question_answers_as_the_member_marked_btw() {
     let mut app = app();
     let last = |app: &App| app.entries.last().unwrap().text.clone();

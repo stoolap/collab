@@ -196,6 +196,12 @@ pub enum TurnRetry {
     ProviderText,
 }
 
+/// Temporary display events. They do not change the conversation or run a tool.
+pub enum Preview {
+    ThoughtDelta(String),
+    ResetThought,
+}
+
 pub enum AgentEvent {
     Text(String),
     /// An MCP recovery notice written with this member's ACP prompt.
@@ -210,6 +216,7 @@ pub enum AgentEvent {
     FailStatus(u16),
     /// A piece of text as it is written; the whole of it comes as `Text`.
     Delta(String),
+    Preview(Preview),
     ApiAttempt(ApiAttempt),
     RequestState(RequestState),
     /// What it thought before it acted, as the model sums it up.

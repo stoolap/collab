@@ -33,7 +33,7 @@ use super::auth::{Login, Route};
 use super::responses::{self, Event};
 use super::{Output, Tools};
 use crate::harness::http::{self, Error};
-use crate::runtime::agents::{AgentEvent, ApiAttempt, TurnRetry};
+use crate::runtime::agents::{AgentEvent, ApiAttempt, Preview, TurnRetry};
 use crate::store::{self, Session};
 
 mod compact;
@@ -614,14 +614,14 @@ impl Member<'_> {
                 }
                 Event::Summary(d) => {
                     thought.push_str(d);
-                    emit(AgentEvent::RequestState(crate::runtime::agents::RequestState::Progress));
+                    emit(AgentEvent::Preview(Preview::ThoughtDelta(d.to_owned())));
                 }
                 // a paragraph each: the titles do not run into one another
                 Event::SummaryPart => {
                     if !thought.is_empty() {
                         thought.push_str("\n\n");
+                        emit(AgentEvent::Preview(Preview::ThoughtDelta("\n\n".into())));
                     }
-                    emit(AgentEvent::RequestState(crate::runtime::agents::RequestState::Progress));
                 }
                 Event::Item(raw, timing) => {
                     emit(AgentEvent::RequestState(crate::runtime::agents::RequestState::Progress));

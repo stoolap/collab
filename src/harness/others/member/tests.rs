@@ -21,6 +21,37 @@ use crate::harness::others::fake::{Reply, Took, json_reply, serve, sse, take};
 use crate::harness::{Harness, Turn as Sent};
 
 #[test]
+fn reasoning_chunks_preview_a_thought_but_stay_out_of_the_next_request() {
+    let answer = || {
+        sse(&[
+            json!({"choices":[{"index":0,"delta":{"reasoning_content":"Think "}}]}),
+            json!({"choices":[{"index":0,"delta":{"reasoning_content":"first."}}]}),
+            json!({"choices":[{"index":0,"delta":{"content":"Done."}}]}),
+            json!({"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}),
+        ])
+    };
+    let (url, requests, server) = serve(vec![answer(), answer()]);
+    let mut r = member(Some(&url), None, 0, QUICK);
+    r.member.send("Start", &NO_MODEL).unwrap();
+    let (events, error) = turn_end(&r.events);
+    assert_eq!(error, None);
+    let displayed: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            AgentEvent::Preview(Preview::ThoughtDelta(s)) | AgentEvent::Thinking(s) => Some(s.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(displayed, ["Think ", "first.", "Think first."]);
+    r.member.send("Continue", &NO_MODEL).unwrap();
+    assert_eq!(turn_end(&r.events).1, None);
+    server.join().unwrap();
+    let _ = sent(&requests);
+    let next = sent(&requests).to_string();
+    assert!(next.contains("Done.") && !next.contains("Think first.") && !next.contains("reasoning_content"));
+}
+
+#[test]
 fn a_resumed_session_only_sends_its_items_to_the_same_endpoint() {
     let root = tempfile::tempdir().unwrap();
     let paths = crate::platform::paths::Paths::new(root.path().to_owned(), root.path().join("unused"));

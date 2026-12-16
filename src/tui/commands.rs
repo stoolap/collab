@@ -414,6 +414,7 @@ impl App {
                 self.runs.push(None);
                 self.live.push(None);
                 self.live_masks.push(Default::default());
+                self.thoughts.push(Default::default());
             }
         }
         self.sync_roster();

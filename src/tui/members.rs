@@ -181,6 +181,7 @@ impl App {
     /// Close calls that can no longer report in this turn. Keep their ids
     /// so results already in flight can fill the cards without moving the end.
     pub(super) fn interrupt_tools(&mut self, agent: usize, exited: bool) {
+        self.discard_thought(agent);
         let now = Instant::now();
         for &ix in self.tools.values() {
             let e = &self.entries[ix];

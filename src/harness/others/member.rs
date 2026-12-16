@@ -38,7 +38,7 @@ use crate::harness::native::prompt::{self, BASE, Collab, RETAINED, SUMMARIZE, SU
 use crate::harness::native::run::{Answered, Live, Pending, Runner, error, unkept, unknown};
 use crate::harness::native::thread::{Cmd, ENDED, Handle};
 use crate::harness::{Features, Launch, Listed, Started};
-use crate::runtime::agents::{AgentEvent, RequestState, TurnRetry};
+use crate::runtime::agents::{AgentEvent, Preview, RequestState, TurnRetry};
 use crate::store::{self, Session};
 
 /// Its models are those of the saved endpoints; a model no endpoint lists
@@ -608,7 +608,7 @@ impl Turn<'_> {
                 Heard::Event(chat::Event::Text(d)) if !planning => emit(AgentEvent::Delta(d.to_owned())),
                 Heard::Event(chat::Event::Thinking(d)) => {
                     thought.push_str(d);
-                    emit(AgentEvent::RequestState(RequestState::Progress));
+                    emit(AgentEvent::Preview(Preview::ThoughtDelta(d.to_owned())));
                 }
                 Heard::Event(_) => emit(AgentEvent::RequestState(RequestState::Progress)),
             });
@@ -617,6 +617,7 @@ impl Turn<'_> {
                 Err(Failure::Stopped) => return self.end(String::new(), &items[kept..], emit),
                 Err(Failure::Full) if !resent => {
                     resent = true;
+                    emit(AgentEvent::Preview(Preview::ResetThought));
                     // the user's message no answer follows yet stays whole after the summary
                     let next = if answered { None } else { items.pop() };
                     if let Err(error) = self.compact(items, true, next.as_deref(), emit) {

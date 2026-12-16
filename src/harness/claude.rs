@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::{Answer, Harness, Launch, McpAsk, Started, Turn, hook_command, own_env, read};
-use crate::runtime::agents::{AgentEvent, Init, Limit, TurnRetry, allowed, with_rule, workdir};
+use crate::runtime::agents::{AgentEvent, Init, Limit, Preview, TurnRetry, allowed, with_rule, workdir};
 use crate::runtime::hub::Hub;
 use crate::store::Paid;
 use crate::trust::{self, Blocked, Snapshot};
@@ -1010,7 +1010,6 @@ pub(crate) fn events(m: Value) -> Vec<AgentEvent> {
             for b in m["message"]["content"].as_array().into_iter().flatten() {
                 match b["type"].as_str() {
                     Some("text") if !s(&b["text"]).trim().is_empty() && !api_error(&s(&b["text"])) => out.push(AgentEvent::Text(s(&b["text"]))),
-                    // the whole block, not its deltas: a line per thought
                     Some("thinking") if !s(&b["thinking"]).trim().is_empty() => out.push(AgentEvent::Thinking(s(&b["thinking"]))),
                     Some("tool_use") => out.push(AgentEvent::ToolUse { id: s(&b["id"]), name: s(&b["name"]), input: b["input"].clone() }),
                     _ => {}
@@ -1022,7 +1021,16 @@ pub(crate) fn events(m: Value) -> Vec<AgentEvent> {
                 out.push(AgentEvent::Reply(u.to_owned()));
             }
         }
-        Some("stream_event") if m["event"]["delta"]["type"] == "text_delta" => out.push(AgentEvent::Delta(s(&m["event"]["delta"]["text"]))),
+        Some("stream_event") => {
+            let event = &m["event"];
+            let delta = &event["delta"];
+            match delta["type"].as_str() {
+                Some("text_delta") => out.push(AgentEvent::Delta(s(&delta["text"]))),
+                Some("thinking_delta") => out.push(AgentEvent::Preview(Preview::ThoughtDelta(s(&delta["thinking"])))),
+                _ if event["type"] == "message_start" => out.push(AgentEvent::Preview(Preview::ResetThought)),
+                _ => {}
+            }
+        }
         Some("user") => {
             for b in m["message"]["content"].as_array().into_iter().flatten() {
                 if b["type"] == "tool_result" {

@@ -394,6 +394,7 @@ fn acp_opens_and_loads_without_replaying_history() {
         }
         client.send("a prompt", &TURN).unwrap();
         assert!(matches!(event(&rx), AgentEvent::Session(s) if s == "session-fake"));
+        assert!(matches!(event(&rx), AgentEvent::Preview(Preview::ThoughtDelta(s)) if s == "Checking."));
         assert!(matches!(event(&rx), AgentEvent::Thinking(s) if s == "Checking."));
         assert!(matches!(event(&rx), AgentEvent::Delta(s) if s == "Hello"));
         assert!(matches!(event(&rx), AgentEvent::Delta(s) if s == " world."));
