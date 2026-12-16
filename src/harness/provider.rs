@@ -31,6 +31,7 @@ pub use crate::openai_accounting::Route;
 pub use crate::openai_accounting::pricing::Estimate;
 #[cfg(test)]
 pub(crate) use crate::openai_accounting::pricing::Total;
+use crate::runtime::agents::Limit;
 use crate::runtime::hub::Hub;
 pub use openai::models::ApiModel;
 
@@ -385,6 +386,23 @@ impl Provider {
     pub fn usage_window(self, name: &str) -> Option<&str> {
         match self {
             Self::Codex => name.strip_prefix(openai::responses::LIMIT),
+        }
+    }
+
+    /// The kept sign-in's account and email, from one read. Neither is
+    /// written anywhere.
+    pub fn account_and_email(self) -> (Option<String>, Option<String>) {
+        match self {
+            Self::Codex => openai::oauth::account_and_email(),
+        }
+    }
+
+    /// The plan's limits now, for /spend, asked of `program` until `wait`:
+    /// None when `program`'s account is not the one signed in as `email`.
+    /// Run off the UI thread.
+    pub fn read_limits(self, program: &str, email: &str, wait: Duration) -> io::Result<Option<Vec<Limit>>> {
+        match self {
+            Self::Codex => openai::limits::read_limits(program, email, wait),
         }
     }
 }

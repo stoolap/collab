@@ -452,6 +452,9 @@ provider's section shows the current sign-in, with plan limits or separate
 API usage details. Turn receipts do not estimate a dollar cost for
 subscription or quota usage. An OpenAI receipt counts the turn's
 requests, not its suggestion or `/btw` requests.
+For a ChatGPT plan, Spend shows the plan's limits when an installed `codex`
+program is signed in to the same ChatGPT account. Otherwise it shows a link
+to the ChatGPT usage page. collab does not need `codex`.
 For Antigravity, it shows how much of each weekly quota is used and when
 it resets, if reported. The stream warns when a quota group goes above
 80% and again when it runs out. Open an Antigravity member's row to see

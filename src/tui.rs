@@ -176,6 +176,11 @@ enum Ev {
     /// A member's model wrote the recap: the run's stop, its answer or
     /// why there is none, and the records line that stands in for it.
     Recap(Arc<AtomicBool>, io::Result<harness::SideAnswer>, String),
+    /// The plan's limits, read of the codex program for /spend
+    /// (`Provider::read_limits`), with the sign-in's account they were
+    /// read for: None when the program's account is not collab's.
+    CodexLimits(Option<String>, Option<Vec<agents::Limit>>),
+    CodexMissing,
     AntigravityQuota(spend::AntigravityUsage),
     /// The person's `$ command` ended: its card's id in `tools`, whether it
     /// succeeded, and its output as a member's Bash call gives it.

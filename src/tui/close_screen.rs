@@ -244,9 +244,7 @@ impl App {
         let working = members.iter().filter(|a| matches!(a.status, Status::Working | Status::Asking)).count();
         let now = chrono::Utc::now().timestamp();
         let plan = |company: &str| {
-            let mut limits = self
-                .limits
-                .iter()
+            let mut limits = shown_limits(&self.limits)
                 .filter(|l| limit_window(&l.name).0 == company && l.used.is_finite() && (l.resets <= 0 || l.resets > now))
                 .map(|l| {
                     let window = limit_window(&l.name).1;

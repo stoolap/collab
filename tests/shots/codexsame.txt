@@ -1,0 +1,14 @@
+# MODEL=openai/gpt-6.2-sol PREPARE=1. Spend asks bin/codex for the
+# plan's limits; its account is collab's sign-in, so they show.
+# real time for the start: settle's waits are app time
+split down
+run "sleep 4" done
+close
+type "/spend"
+key Return
+# real time for bin/codex's answer
+split down
+run "sleep 3" done
+close
+settle 3
+shot spend

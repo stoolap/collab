@@ -1,5 +1,258 @@
 use super::*;
 
+/// A fake `codex` for /spend's reader: it answers `account/read` with
+/// the account in `account` (a file the test changes), then the limits,
+/// and logs each start to `starts`.
+#[cfg(unix)]
+fn fake_codex(dir: &std::path::Path) -> (String, std::path::PathBuf, std::path::PathBuf) {
+    use std::os::unix::fs::PermissionsExt;
+    let (account, starts, codex) = (dir.join("account"), dir.join("starts"), dir.join("codex"));
+    let script = format!(
+        r#"#!/bin/sh
+echo start >> '{starts}'
+while read -r line; do
+  case "$line" in
+    *'"method":"initialize"'*) echo '{{"id":1,"result":{{}}}}' ;;
+    *'"method":"account/read"'*) echo "{{\"id\":2,\"result\":{{\"account\":$(cat '{account}'),\"requiresOpenaiAuth\":true}}}}" ;;
+    *'"method":"account/rateLimits/read"'*) echo '{{"id":3,"result":{{"rateLimits":{{"primary":{{"usedPercent":41,"windowDurationMins":10080,"resetsAt":0}},"secondary":null,"rateLimitReachedType":null}}}}}}' ;;
+  esac
+done
+"#,
+        starts = starts.display(),
+        account = account.display()
+    );
+    std::fs::write(&codex, script).unwrap();
+    std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+    (codex.display().to_string(), account, starts)
+}
+
+/// /spend opened again past the minute: the reader's answer, handled as
+/// the event loop does.
+#[cfg(unix)]
+fn read_codex(app: &mut App, rx: &mpsc::Receiver<Ev>) {
+    app.spend.codex_read = None;
+    app.submit("/spend");
+    let until = Instant::now() + Duration::from_secs(10);
+    while let Ok(ev) = rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+        if let Ev::CodexLimits(..) = ev {
+            return app.handle(ev);
+        }
+    }
+    panic!("no codex read");
+}
+
+/// Spend in the terminal, as drawn.
+fn spend_text(app: &App) -> String {
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 35)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    buffer_text(term.backend().buffer(), false)
+}
+
+/// Spend with no plan limits: the ChatGPT usage page in their place, in
+/// the terminal and in Tern.
+fn assert_usage_link(app: &App) {
+    let text = spend_text(app);
+    assert!(text.contains("Manage ChatGPT usage") && !text.contains("-day limit") && !text.contains("-hour limit"), "{text}");
+    let members: Vec<&Agent> = app.agents.iter().filter(|a| !a.removed).collect();
+    assert_eq!(app.spend_plan_link(&members), Some(("Manage ChatGPT usage", "https://chatgpt.com/settings/usage")));
+}
+
+/// The codex program's limits show only for collab's own ChatGPT
+/// account: by its email, whatever its case. Another account's, an API
+/// key's, or a sign-in with no email to compare shows none, and the
+/// ones read before go.
+#[cfg(unix)]
+#[test]
+fn spend_shows_the_codex_program_s_limits_only_for_the_same_account() {
+    use harness::openai::oauth::sign_in_fake_with;
+    let home = tempfile::tempdir().unwrap();
+    harness::openai::models::HOME.set(Some(home.path().to_owned()));
+    sign_in_fake_with(home.path(), "acct-a", Some("ann@example.test"));
+    let (codex, account, starts) = fake_codex(home.path());
+    let mut app = app();
+    let (tx, rx) = mpsc::channel();
+    app.tx = Some(tx);
+    app.spend.codex = codex;
+    app.agents[0].harness = harness::Kind::OpenAi;
+    app.sign_read();
+    let codex_limits = |app: &App| app.limits.iter().filter(|l| l.name.starts_with("codex_")).count();
+    std::fs::write(&account, r#"{"type":"chatgpt","email":"Ann@Example.test","planType":"pro"}"#).unwrap();
+    read_codex(&mut app, &rx);
+    assert_eq!(codex_limits(&app), 1);
+    assert_eq!(app.close_summary().usage, ["OpenAI: 7-day 59% left"]);
+    assert!(spend_text(&app).contains("7-day limit"));
+    for other in [r#"{"type":"chatgpt","email":"bob@example.test","planType":"pro"}"#, r#"{"type":"apiKey"}"#] {
+        std::fs::write(&account, r#"{"type":"chatgpt","email":"ann@example.test","planType":"pro"}"#).unwrap();
+        read_codex(&mut app, &rx);
+        assert_eq!(codex_limits(&app), 1);
+        // codex signed in to another account since: the next read takes them away
+        std::fs::write(&account, other).unwrap();
+        read_codex(&mut app, &rx);
+        assert_eq!(codex_limits(&app), 0, "{other}");
+        assert_eq!(app.close_summary().usage, ["OpenAI: limits not reported"]);
+        assert_usage_link(&app);
+    }
+    // a codex that does not answer: none, as they can be stale
+    std::fs::write(&account, r#"{"type":"chatgpt","email":"ann@example.test","planType":"pro"}"#).unwrap();
+    read_codex(&mut app, &rx);
+    assert_eq!(codex_limits(&app), 1);
+    let mute = home.path().join("mute");
+    std::fs::write(&mute, "#!/bin/sh\nexec sleep 60\n").unwrap();
+    std::fs::set_permissions(&mute, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let codex = std::mem::replace(&mut app.spend.codex, mute.display().to_string());
+    app.spend.codex_wait = Duration::from_millis(300);
+    app.spend.codex_read = None;
+    app.submit("/spend");
+    let ev = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(matches!(&ev, Ev::CodexLimits(_, None)));
+    app.handle(ev);
+    assert_eq!(codex_limits(&app), 0);
+    assert_usage_link(&app);
+    app.spend.codex = codex;
+    // a sign-in with no email: nothing to compare, codex is not started,
+    // and the limits read before go
+    std::fs::write(&account, r#"{"type":"chatgpt","email":"ann@example.test","planType":"pro"}"#).unwrap();
+    read_codex(&mut app, &rx);
+    assert_eq!(codex_limits(&app), 1);
+    sign_in_fake_with(home.path(), "acct-a", None);
+    let started = std::fs::read_to_string(&starts).unwrap().lines().count();
+    app.spend.codex_read = None;
+    app.submit("/spend");
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(codex_limits(&app), 0);
+    assert_usage_link(&app);
+    assert_eq!(std::fs::read_to_string(&starts).unwrap().lines().count(), started);
+    // no email is written where the person or a log could see it
+    let shown = format!("{:?}", app.entries.iter().map(|e| &e.text).collect::<Vec<_>>());
+    assert!(!shown.contains("example.test"), "{shown}");
+    harness::openai::models::HOME.set(None);
+}
+
+/// collab's sign-in moved to another account while codex was read: the
+/// late answer is dropped, and the first account's limits went with it.
+#[cfg(unix)]
+#[test]
+fn a_codex_read_for_an_account_signed_out_of_meanwhile_is_dropped() {
+    use harness::openai::oauth::sign_in_fake_with;
+    let home = tempfile::tempdir().unwrap();
+    harness::openai::models::HOME.set(Some(home.path().to_owned()));
+    sign_in_fake_with(home.path(), "acct-a", Some("ann@example.test"));
+    let (codex, account, _) = fake_codex(home.path());
+    std::fs::write(&account, r#"{"type":"chatgpt","email":"ann@example.test","planType":"pro"}"#).unwrap();
+    let mut app = app();
+    let (tx, rx) = mpsc::channel();
+    app.tx = Some(tx);
+    app.spend.codex = codex;
+    app.agents[0].harness = harness::Kind::OpenAi;
+    app.sign_read();
+    read_codex(&mut app, &rx);
+    assert_eq!(app.limits.len(), 1);
+    // the answer comes after bob signed in in ann's place
+    app.spend.codex_read = None;
+    app.submit("/spend");
+    let late = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(matches!(&late, Ev::CodexLimits(Some(a), Some(l)) if a == "acct-a" && l.len() == 1));
+    sign_in_fake_with(home.path(), "acct-b", Some("bob@example.test"));
+    app.sign_stamp.0 = None;
+    app.handle(late);
+    assert!(app.limits.is_empty(), "{:?}", app.limits);
+    harness::openai::models::HOME.set(None);
+}
+
+/// The limits request goes out only with a plan sign-in: a fake codex
+/// program counts its starts, 0 signed out or not yet read, 1 signed in.
+#[cfg(unix)]
+#[test]
+fn spend_starts_no_codex_without_a_plan_sign_in() {
+    let home = tempfile::tempdir().unwrap();
+    harness::openai::models::HOME.set(Some(home.path().to_owned()));
+    harness::openai::oauth::sign_in_fake_with(home.path(), "acct-a", Some("ann@example.test"));
+    let (codex, account, starts) = fake_codex(home.path());
+    std::fs::write(&account, "null").unwrap();
+    let count = || std::fs::read_to_string(&starts).map_or(0, |s| s.lines().count());
+    let mut app = app();
+    let (tx, _rx) = mpsc::channel();
+    app.tx = Some(tx);
+    app.spend.codex = codex;
+    app.agents[0].harness = harness::Kind::OpenAi;
+    // not yet read, then signed out; the once-a-minute stamp is cleared
+    // each time so it hides no start
+    app.submit("/spend");
+    app.spend.codex_read = None;
+    app.sign_stamp.2 = true;
+    app.signed_out = true;
+    app.submit("/spend");
+    app.spend.codex_read = None;
+    app.signed_out = false;
+    app.submit("/spend");
+    let until = Instant::now() + Duration::from_secs(10);
+    while count() == 0 && Instant::now() < until {
+        thread::sleep(Duration::from_millis(20));
+    }
+    // a start from the signed-out calls would show here as a second one
+    thread::sleep(Duration::from_millis(200));
+    assert_eq!(count(), 1);
+    harness::openai::models::HOME.set(None);
+}
+
+/// The codex program's limits reader: /spend asks it only
+/// with a plan member in the group, not for one removed; with no codex
+/// there is no row and no error; an OpenAI answer's window is shown in
+/// place of codex's same one, never twice.
+#[test]
+fn spend_asks_the_codex_program_only_for_a_plan_member() {
+    let home = tempfile::tempdir().unwrap();
+    harness::openai::models::HOME.set(Some(home.path().to_owned()));
+    let mut app = app();
+    let (tx, _rx) = mpsc::channel();
+    app.tx = Some(tx);
+    app.spend.codex = home.path().join("missing").display().to_string();
+    app.submit("/spend");
+    assert_eq!(app.spend.codex_read, None);
+    app.agents[0].harness = harness::Kind::OpenAi;
+    // a plan member with no plan sign-in: codex is not started
+    app.submit("/spend");
+    assert_eq!(app.spend.codex_read, None);
+    harness::openai::oauth::sign_in_fake_with(home.path(), "acct-a", Some("ann@example.test"));
+    app.sign_read();
+    app.spend.codex_missing = true;
+    app.submit("/spend");
+    assert_eq!(app.spend.codex_read, None);
+    assert!(app.limits.is_empty() && !app.entries.iter().any(|e| e.kind == Kind::Error));
+    app.spend.codex_missing = false;
+    app.agents[0].removed = true;
+    app.submit("/spend");
+    assert_eq!(app.spend.codex_read, None);
+    let week = agents::Limit { name: "codex_seven_day".into(), used: 0.85, resets: 0, status: "allowed".into() };
+    app.handle(Ev::CodexLimits(app.picker.sign_who.clone(), Some(vec![week])));
+    assert_eq!(limit_name(&app.limits[0].name), "OpenAI 7-day");
+    // Spend shows it alone; with a OpenAI answer's, that one only
+    assert_eq!(shown_limits(&app.limits).count(), 1);
+    let openai = agents::Limit { name: "openai_seven_day".into(), used: 0.5, resets: 0, status: "allowed".into() };
+    app.limits.push(openai);
+    assert_eq!(shown_limits(&app.limits).map(|l| l.name.as_str()).collect::<Vec<_>>(), ["openai_seven_day"]);
+    // an OpenAI 5-hour hides only the codex 5-hour: the 7-day stays
+    let limit = |name: &str| agents::Limit { name: name.into(), used: 0.1, resets: 0, status: "allowed".into() };
+    app.limits = vec![limit("openai_five_hour"), limit("codex_five_hour"), limit("codex_seven_day")];
+    let shown: Vec<_> = shown_limits(&app.limits).map(|l| limit_name(&l.name)).collect();
+    assert_eq!(shown, ["OpenAI 5-hour", "OpenAI 7-day"]);
+    harness::openai::models::HOME.set(None);
+}
+
+#[test]
+fn spend_skips_a_missing_codex_after_the_retry_interval() {
+    let mut app = app();
+    let (tx, _rx) = mpsc::channel();
+    app.tx = Some(tx);
+    app.agents[0].harness = harness::Kind::OpenAi;
+    app.sign_stamp.2 = true;
+    let last = Instant::now() - Duration::from_secs(61);
+    app.spend.codex_read = Some(last);
+    app.handle(Ev::CodexMissing);
+    app.submit("/spend");
+    assert_eq!(app.spend.codex_read, Some(last));
+}
+
 #[test]
 fn spend_does_not_show_plan_limits_until_openai_reports_them() {
     let mut app = app();

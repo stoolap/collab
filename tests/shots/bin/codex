@@ -1,0 +1,38 @@
+#!/usr/bin/python3 -I
+# A stand-in for the one `codex` collab still starts: /spend's reader of
+# the plan's limits (src/harness/openai/limits.rs). It answers as codex
+# 0.172 does, so no shot reaches an installed codex or its sign-in. No
+# member runs on it. Its account is $COLLAB_HOME/codex-account.json, a
+# scene's; with none it has no account, and Spend shows no limits.
+import json
+import os
+import sys
+import time
+
+
+def say(m):
+    print(json.dumps(m), flush=True)
+
+
+def account():
+    try:
+        with open(os.path.join(os.environ.get("COLLAB_HOME", ""), "codex-account.json")) as f:
+            return json.load(f)
+    except OSError:
+        return None
+
+
+for line in sys.stdin:
+    m = json.loads(line)
+    method, id = m.get("method"), m.get("id")
+    if id is None:
+        continue
+    if method == "account/read":
+        say({"id": id, "result": {"account": account(), "requiresOpenaiAuth": True}})
+    elif method == "account/rateLimits/read":
+        now = int(time.time())
+        five = {"usedPercent": 23, "windowDurationMins": 300, "resetsAt": now + 7200}
+        week = {"usedPercent": 41, "windowDurationMins": 10080, "resetsAt": now + 3 * 86400}
+        say({"id": id, "result": {"rateLimits": {"primary": five, "secondary": week, "rateLimitReachedType": None}}})
+    else:
+        say({"id": id, "result": {}})

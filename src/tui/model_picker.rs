@@ -44,7 +44,7 @@ pub(super) struct State {
     pub(super) external_error: Option<&'static str>,
     pub(super) external_job: Option<Arc<AtomicBool>>,
     /// Whose the kept sign-in was as last read (`account` of Provider).
-    sign_who: Option<String>,
+    pub(super) sign_who: Option<String>,
     /// /logout asked to confirm: for which provider, until when a second
     /// /logout of it signs out.
     pub(super) logout_ask: Option<(harness::sign_in::Provider, Instant)>,
@@ -646,7 +646,7 @@ impl App {
             // the plan's usage was the one before's
             let who = p.account();
             if who != self.picker.sign_who {
-                self.limits.retain(|l| openai_window(&l.name).is_none());
+                self.limits.retain(|l| !plan_limit(&l.name));
                 self.picker.sign_who = who;
             }
         }
@@ -731,9 +731,9 @@ impl App {
         }
         let wants: Vec<bool> = (0..self.agents.len()).map(want).collect();
         // the plan's usage was the account's signed out of: the next one's
-        // comes with its first answer; a Codex member's stays
+        // comes with its first answer or the next codex read
         if out && !self.signed_out {
-            self.limits.retain(|l| openai_window(&l.name).is_none());
+            self.limits.retain(|l| !plan_limit(&l.name));
         }
         self.signed_out = out;
         let (mut names, mut newly, mut working, mut freed) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());

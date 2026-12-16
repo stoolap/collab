@@ -661,6 +661,16 @@ pub(in crate::harness) fn account() -> Option<String> {
     kept().ok()?.read().ok()??.subject
 }
 
+/// The kept sign-in's subject and email, from one read: /spend's codex
+/// reader compares the email and drops a result whose subject is no
+/// longer the kept one's.
+pub(in crate::harness) fn account_and_email() -> (Option<String>, Option<String>) {
+    match kept().and_then(|s| s.read()) {
+        Ok(Some(r)) => (r.subject, r.email),
+        _ => (None, None),
+    }
+}
+
 /// When the kept sign-in last changed, and its size: a sign-in and a
 /// sign-out written in the same tick of the clock differ in size. None
 /// when there is none.
@@ -691,9 +701,16 @@ pub(crate) fn sign_in_fake(dir: &std::path::Path) {
 /// `sign_in_fake` with the account `subject`.
 #[cfg(test)]
 pub(crate) fn sign_in_fake_as(dir: &std::path::Path, subject: &str) {
+    sign_in_fake_with(dir, subject, None);
+}
+
+/// `sign_in_fake_as` with the account's `email`.
+#[cfg(test)]
+pub(crate) fn sign_in_fake_with(dir: &std::path::Path, subject: &str, email: Option<&str>) {
     let rec = Record {
         host_id: "fake".into(),
         subject: Some(subject.into()),
+        email: email.map(str::to_owned),
         access_token: Some("fake-token".into()),
         scopes: vec![DIRECT.into()],
         ..Record::default()
