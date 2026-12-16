@@ -31,6 +31,30 @@ test("compatibility warnings are visible and stale actions are disabled", () => 
   view.close();
 });
 
+test.each([
+  ["replace", ["text", "tool", "replace", "New"]],
+  ["append", ["text", "tool", "append", "New"]],
+  ["splice", ["splice", "tool", 0, 0, "New"]],
+])("adding text with %s refreshes compatibility and actions on only that row", (_name, op) => {
+  const viewport = document.createElement("div");
+  const view = new PlainReplay(viewport);
+  const surface = new Surface("s1", registry);
+  view.update(surface, surface.apply(1, [
+    ["add", "tool", "s1", null, { id: "tool", k: "tool", p: { title: "First", ask: { allow: "Approve" } } }],
+    ["add", "other", "s1", null, { id: "other", k: "code", p: { text: "Unchanged" } }],
+  ]));
+  const tool = viewport.querySelector('[data-node="tool"]')!;
+  const button = tool.querySelector("button")!;
+  expect(button.disabled).toBe(false);
+  const draws = view.draws;
+  view.update(surface, surface.apply(2, [op, ["text", "tool", "append", " text"]]));
+  expect(tool.querySelector("span")?.textContent).toBe("New text");
+  expect(tool.textContent).toContain("Unknown property: tool.text");
+  expect(button.disabled).toBe(true);
+  expect(view.draws).toBe(draws + 1);
+  view.close();
+});
+
 test("500 new rows preserve an open card, then report its eviction", () => {
   const viewport = document.createElement("div");
   const view = new PlainReplay(viewport);

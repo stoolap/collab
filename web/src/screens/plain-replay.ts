@@ -202,7 +202,9 @@ export class PlainReplay {
         if (fullText.has(node.id)) {
           this.#paint(surface, row, node, true);
         } else if (change.type === "text" || change.type === "splice") {
-          if (change.type === "splice") row.text.replaceData(change.offset, change.count, change.text);
+          // The first text replaces the fallback label and can change compatibility.
+          if (row.node.props.text == null) this.#paint(surface, row, node, true);
+          else if (change.type === "splice") row.text.replaceData(change.offset, change.count, change.text);
           else if (change.mode === "append") row.text.appendData(change.text);
           else row.text.data = change.text;
         }
