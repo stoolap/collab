@@ -403,6 +403,11 @@ mod signed_tests;
 mod tests {
     use super::*;
 
+    #[test]
+    fn embedded_release_keys_are_valid() {
+        assert!(!update_keys(UPDATE_KEYS).unwrap().is_empty());
+    }
+
     #[cfg(unix)]
     #[test]
     fn closing_the_session_waits_for_partial_download_cleanup() {
