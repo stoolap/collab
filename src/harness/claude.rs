@@ -119,7 +119,7 @@ pub(crate) fn brief(name: &str) -> String {
     use crate::runtime::mcp::{Brief, Idle, JOINED};
     // only Claude Code's background jobs show the user a progress readout
     const CLAUDE_CODE: &str = "Asked for what a Claude Code tool you lack does (a subagent, a monitor): say collab \
-starts members with a short list, and `COLLAB_TOOLS=default collab` gives the full set. Run a CI watch or a long \
+starts members with a short list, and `COLLAB_TOOLS=default collab` gives the full set. Start a CI watch or a long \
 test run in the background as a plain command. Do not send its output to /dev/null or a pipe: collab shows the \
 user its progress from that output. ";
     Brief { moves: true, idle: Idle::EndTurn(CLAUDE_CODE), ..JOINED }.render(name)
@@ -1573,7 +1573,7 @@ mod tests {
 
     #[test]
     fn the_brief_names_the_default_edit_and_plan_tools() {
-        let b = crate::runtime::mcp::tests::check_workflow(brief, "01850d281861029e03eeab766a33071ec89576e05bda23b1cda405662e112223");
+        let b = crate::runtime::mcp::tests::check_workflow(brief, "6f5a3bd28a4c606591cd1548341c268cbcbf99b2f1289607f3908c085a0d4854");
         for tool in ["Edit", "Write", "EnterPlanMode", "ExitPlanMode"] {
             assert!(TOOLS.split(',').any(|t| t == tool) && b.contains(tool), "{tool}");
         }

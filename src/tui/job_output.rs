@@ -543,6 +543,7 @@ mod tests {
             "\"A=1\" cargo nextest run",
             "A=$(date) cargo nextest run",
             "exec > /dev/null; gh run watch $id",
+            // the runner's own stderr: words keep no fd, so `2>` reads as `>`
             "gh run watch $id 2>/dev/null",
         ] {
             assert_eq!(found(command), None, "{command}");
