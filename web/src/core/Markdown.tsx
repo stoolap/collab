@@ -115,18 +115,22 @@ interface Split {
 
 const rawLength = (ts: Token[]) => ts.reduce((n, t) => n + t.raw.length, 0);
 
-/** Splits text into blocks; when the text only grew, it splits again from the last block on and keeps the rest. */
+/**
+ * Splits text into blocks; when the text only grew, it splits again from the last block on and keeps
+ * the rest. A link definition ([r]: url) changes how blocks before it read, so text from the last
+ * block on with one in it (any "]:") is split again whole.
+ */
 export function splitBlocks(source: string, before?: Split): Split {
   if (before?.whole && before.tokens.length > 1 && source.startsWith(before.source)) {
     let last = before.tokens.length - 1;
     if (before.tokens[last].type === "space") last--;
-    if (last > 0) {
-      const start = before.source.length - rawLength(before.tokens.slice(last));
+    const start = before.source.length - rawLength(before.tokens.slice(last));
+    const rest = source.slice(start);
+    if (last > 0 && !rest.includes("]:")) {
       const lexer = new Lexer(OPTIONS);
       Object.assign(lexer.tokens.links, before.links);
-      const rest = source.slice(start);
       const tail = lexer.lex(rest);
-      return { source, tokens: before.tokens.slice(0, last).concat(tail), links: { ...before.links, ...tail.links }, whole: rawLength(tail) === rest.length };
+      return { source, tokens: before.tokens.slice(0, last).concat(tail), links: before.links, whole: rawLength(tail) === rest.length };
     }
   }
   const tokens = Lexer.lex(source, OPTIONS);

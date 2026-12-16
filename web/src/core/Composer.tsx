@@ -103,6 +103,14 @@ export function Composer({ value, onChange, onSend, placeholder, to, busy = fals
           disabled={disabled}
           onChange={(ev) => { onChange(ev.target.value); look(ev.target.value, ev.target.selectionStart); }}
           onKeyDown={onKeyDown}
+          onSelect={(ev) => {
+            // the caret moved (Home, an arrow, a click): the list follows the word at the caret, or closes
+            const b = ev.currentTarget;
+            if (open && (b.selectionStart !== open.to || b.selectionEnd !== open.to)) {
+              if (b.selectionStart === b.selectionEnd) look(b.value, b.selectionStart);
+              else setOpen(null);
+            }
+          }}
           onBlur={() => setOpen(null)}
         />
         <Button type="submit" variant="primary" className="c-composer-send" busy={busy} disabled={disabled || !value.trim()}>Send</Button>

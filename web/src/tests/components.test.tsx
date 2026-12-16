@@ -136,14 +136,20 @@ const SAMPLE = [
   "> quoted *text*\n\n---\n",
   "[r]: https://example.com/ref\n",
 ].join("\n");
-const shape = (ts: { type: string; raw: string }[]) => ts.map((t) => t.type + ":" + t.raw);
+const LATE_DEF = "See [plan][r].\n\nOther details.\n\n[r]: https://example.com/\n";
 
-test("text split as it grows gives the same blocks as the whole text split once", () => {
-  for (const step of [1, 3, 7, 50]) {
-    let split = splitBlocks("");
-    for (let n = step; n < SAMPLE.length + step; n += step) split = splitBlocks(SAMPLE.slice(0, n), split);
-    expect(shape(split.tokens), `step ${step}`).toEqual(shape(splitBlocks(SAMPLE).tokens));
+test("text split as it grows gives the same tokens, links included, as the whole text split once", () => {
+  for (const text of [SAMPLE, LATE_DEF]) {
+    for (const step of [1, 3, 7, 50]) {
+      let split = splitBlocks("");
+      for (let n = step; n < text.length + step; n += step) split = splitBlocks(text.slice(0, n), split);
+      expect(JSON.stringify(split.tokens), `step ${step}`).toEqual(JSON.stringify(splitBlocks(text).tokens));
+    }
   }
+  const { container, rerender } = render(<Markdown source={"See [plan][r].\n\nOther details.\n\n"} />);
+  expect(container.querySelector("a")).toBeNull();
+  rerender(<Markdown source={LATE_DEF} />);
+  expect(container.querySelector("a")?.getAttribute("href")).toBe("https://example.com/");
 });
 
 test("while a reply streams, its finished blocks are not drawn again and each part costs about the same", () => {
@@ -197,6 +203,32 @@ test("the @ list keeps the focus in the text: arrows choose, Enter takes, Esc cl
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("listbox")).toBeNull();
   expect(box.value).toBe("hi @finch @m");
+});
+
+test("the @ list closes when the caret leaves its word, by key or by mouse", async () => {
+  const user = userEvent.setup();
+  const sent: string[] = [];
+  function Demo() {
+    const [v, setV] = useState("");
+    return <Composer value={v} onChange={setV} onSend={(x) => sent.push(x)} suggest={(trigger) => trigger === "@" ? [{ id: "finch", label: "finch", insert: "@finch" }] : []} />;
+  }
+  render(<Demo />);
+  const box = screen.getByRole("textbox") as HTMLTextAreaElement;
+  await user.click(box);
+  await user.keyboard("merhaba @");
+  expect(screen.getAllByRole("option")).toHaveLength(1);
+  await user.keyboard("{Home}");
+  expect(screen.queryByRole("listbox")).toBeNull();
+  await user.keyboard("{Enter}");
+  expect(box.value).toBe("merhaba @"); // Enter sent; it did not put @finch in
+  expect(sent).toEqual(["merhaba @"]);
+  await user.keyboard("{End}");
+  await user.keyboard("x{Backspace}"); // typing at the word's end opens the list again
+  expect(screen.getAllByRole("option")).toHaveLength(1);
+  await user.pointer({ target: box, offset: 2, keys: "[MouseLeft]" });
+  expect(screen.queryByRole("listbox")).toBeNull();
+  await user.keyboard("{Tab}");
+  expect(box.value).toBe("merhaba @");
 });
 
 test("Enter while a letter is still being composed does not send", () => {
