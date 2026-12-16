@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
 import { useState } from "react";
 import { afterEach, beforeAll, expect, test } from "vitest";
-import { applyValues, Button, Choices, Composer, Group, Markdown, Popover, safeHref, values } from "../core";
+import { applyValues, Button, Choices, Composer, Group, linkKind, Markdown, Popover, splitBlocks, values } from "../core";
 import { Catalog } from "../screens/catalog/Catalog";
 
 beforeAll(() => {
@@ -105,10 +105,107 @@ test("member text cannot run code or load anything", () => {
   );
   for (const tag of ["script", "img", "iframe", "object", "embed", "link", "style"]) expect(container.querySelector(tag), tag).toBeNull();
   for (const el of container.querySelectorAll("*")) for (const a of el.attributes) expect(a.name, el.outerHTML).not.toMatch(/^on/);
-  const hrefs = [...container.querySelectorAll("a")].map((a) => a.getAttribute("href"));
-  expect(hrefs).toEqual(["https://example.com", "./docs/a.md"]);
+  const links = [...container.querySelectorAll("a")].map((a) => [a.getAttribute("href"), a.getAttribute("target"), a.getAttribute("rel")]);
+  expect(links).toEqual([["https://example.com", "_blank", "noopener noreferrer"]]);
+  expect(container.querySelector("button")).toBeNull(); // no onOpen: a path is text
   expect(container.textContent).toContain("<script>");
-  expect(within(container).getByText("remote")).toBeTruthy();
-  expect(safeHref(" javascript:x")).toBeNull();
-  expect(safeHref("mailto:a@b.c")).toBe("mailto:a@b.c");
+  expect(within(container).getByText("remote (https://example.com/x.png)")).toBeTruthy();
+  expect(linkKind(" javascript:x")).toBe("none");
+  expect(linkKind("mailto:a@b.c")).toBe("web");
+  expect(linkKind("src/main.rs")).toBe("path");
+  expect(linkKind("//evil.example")).toBe("none");
+});
+
+test("a path link opens through onOpen only", async () => {
+  const user = userEvent.setup();
+  const opened: string[] = [];
+  render(<Markdown source="See [main](src/main.rs) and [x](//evil.example)." onOpen={(p) => opened.push(p)} />);
+  expect(document.querySelector("a")).toBeNull();
+  await user.tab();
+  await user.keyboard("{Enter}");
+  expect(opened).toEqual(["src/main.rs"]);
+  expect(screen.getAllByRole("button")).toHaveLength(1);
+});
+
+const SAMPLE = [
+  "# Plan\n\nThe **header** test is missing; see `report.ts` and [the plan](https://example.com) or [ref][r].\n",
+  "- one\n- two\n  continued\n- three\n",
+  "```ts\nconst x = 1;\n```\n",
+  "| a | b |\n| - | - |\n| 1 | 2 |\n",
+  "Setext heading\n===\n",
+  "> quoted *text*\n\n---\n",
+  "[r]: https://example.com/ref\n",
+].join("\n");
+const shape = (ts: { type: string; raw: string }[]) => ts.map((t) => t.type + ":" + t.raw);
+
+test("text split as it grows gives the same blocks as the whole text split once", () => {
+  for (const step of [1, 3, 7, 50]) {
+    let split = splitBlocks("");
+    for (let n = step; n < SAMPLE.length + step; n += step) split = splitBlocks(SAMPLE.slice(0, n), split);
+    expect(shape(split.tokens), `step ${step}`).toEqual(shape(splitBlocks(SAMPLE).tokens));
+  }
+});
+
+test("while a reply streams, its finished blocks are not drawn again and each part costs about the same", () => {
+  const para = (i: number) => `Paragraph ${i} keeps the order of every batch across reconnects, with \`code\` and **weight**.\n\n`;
+  let full = "";
+  for (let i = 0; full.length < 50_000; i++) full += para(i);
+  const { container, rerender } = render(<Markdown source={full.slice(0, 200)} />);
+  const firstBlock = container.querySelector(".c-md > p")!;
+  const changes: MutationRecord[] = [];
+  const watch = new MutationObserver((r) => changes.push(...r));
+  watch.observe(firstBlock, { subtree: true, childList: true, characterData: true, attributes: true });
+  const times: number[] = [];
+  for (let n = 240; n <= full.length; n += 40) {
+    const t0 = performance.now();
+    rerender(<Markdown source={full.slice(0, n)} />);
+    times.push(performance.now() - t0);
+  }
+  watch.disconnect();
+  expect(changes.length).toBe(0);
+  expect(container.querySelector(".c-md > p")).toBe(firstBlock);
+  const tenth = Math.floor(times.length / 10);
+  const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+  const early = median(times.slice(tenth, 2 * tenth)), late = median(times.slice(-tenth));
+  console.log(`markdown stream: ${times.length} parts of 40 chars to ${full.length} chars; median per part ${early.toFixed(3)} ms early, ${late.toFixed(3)} ms late`);
+  expect(late).toBeLessThan(early * 2 + 0.5); // before pages: 0.47 ms early, 1.85 ms late
+});
+
+test("the @ list keeps the focus in the text: arrows choose, Enter takes, Esc closes", async () => {
+  const user = userEvent.setup();
+  const sent: string[] = [];
+  const members = ["cedar", "finch", "moss"];
+  function Demo() {
+    const [v, setV] = useState("");
+    return <Composer value={v} onChange={setV} onSend={(x) => sent.push(x)} suggest={(trigger, q) => trigger === "@" ? members.filter((m) => m.startsWith(q)).map((m) => ({ id: m, label: m, insert: "@" + m })) : []} />;
+  }
+  render(<Demo />);
+  const box = screen.getByRole("textbox") as HTMLTextAreaElement;
+  await user.click(box);
+  await user.keyboard("hi @");
+  expect(screen.getAllByRole("option")).toHaveLength(3);
+  expect(document.activeElement).toBe(box);
+  await user.keyboard("{ArrowDown}");
+  const active = box.getAttribute("aria-activedescendant")!;
+  expect(document.getElementById(active)?.textContent).toBe("finch");
+  await user.keyboard("{Enter}");
+  expect(box.value).toBe("hi @finch ");
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(sent).toEqual([]); // Enter took the choice, it did not send
+  await user.keyboard("@m");
+  expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["moss"]);
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("listbox")).toBeNull();
+  expect(box.value).toBe("hi @finch @m");
+});
+
+test("Enter while a letter is still being composed does not send", () => {
+  const sent: string[] = [];
+  render(<Composer value="yaz" onChange={() => {}} onSend={(x) => sent.push(x)} />);
+  const box = screen.getByRole("textbox");
+  fireEvent.keyDown(box, { key: "Enter", isComposing: true });
+  fireEvent.keyDown(box, { key: "Enter", keyCode: 229 });
+  expect(sent).toEqual([]);
+  fireEvent.keyDown(box, { key: "Enter" });
+  expect(sent).toEqual(["yaz"]);
 });

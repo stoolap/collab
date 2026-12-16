@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Button, Card, Choices, Code, Composer, Diff, Group, Markdown, Member, Popover, Row, Status, type DiffLine } from "../../core";
+import { Button, Card, Choices, Code, Composer, Diff, Group, Markdown, Member, Popover, Row, Status, type DiffLine, type Suggestion } from "../../core";
 
 /* The catalog: every core component in each state that applies to it, with sample words only. */
 
@@ -52,7 +52,7 @@ function ComposerDemo({ initial = "", ...rest }: { initial?: string; busy?: bool
   const [sent, setSent] = useState<string[]>([]);
   return (
     <div className="cat-stack">
-      <Composer value={v} onChange={setV} onSend={(x) => { setSent([...sent, x]); setV(""); }} placeholder="Write to the group" {...rest} />
+      <Composer value={v} onChange={setV} onSend={(x) => { setSent([...sent, x]); setV(""); }} placeholder="Write to the group · @ a member · # a task" suggest={suggest} {...rest} />
       {sent.length ? <div className="cat-note" aria-live="polite">Sent: {sent.join(" · ")}</div> : null}
     </div>
   );
@@ -75,6 +75,23 @@ function ChoicesDemo({ disabled }: { disabled?: boolean }) {
     />
   );
 }
+
+function PathDemo() {
+  const [opened, setOpened] = useState("");
+  return (
+    <div className="cat-stack">
+      <Markdown source="The change is in [src/tui/render.rs](src/tui/render.rs); without onOpen [this path](src/main.rs) would be text." onOpen={setOpened} />
+      {opened ? <div className="cat-note" aria-live="polite">Opened: {opened}</div> : null}
+    </div>
+  );
+}
+
+const MEMBERS = [["cedar", "writer"], ["finch", "reviewer"], ["moss", "advisor"], ["pebble", "writer"]];
+const TASKS = [["41", "Keep the export headers stable"], ["42", "Verify the offline queue"], ["43", "Preview the saved report"]];
+const suggest = (trigger: "@" | "#", q: string): Suggestion[] =>
+  trigger === "@"
+    ? MEMBERS.filter(([n]) => n.startsWith(q.toLowerCase())).map(([n, r], i) => ({ id: n, label: <Member name={n} colour={i} />, detail: r, insert: "@" + n }))
+    : TASKS.filter(([n, t]) => n.startsWith(q) || t.toLowerCase().includes(q.toLowerCase())).map(([n, t]) => ({ id: n, label: <span className="c-mono">#{n}</span>, detail: t, insert: "#" + n }));
 
 function PopoverOpen() {
   const [open, setOpen] = useState(true);
@@ -142,6 +159,7 @@ function All() {
 
       <Section title="Text (markdown)">
         <State name="member text"><Markdown source={MD} /></State>
+        <State name="a path, with onOpen"><PathDemo /></State>
         <State name="empty"><Markdown source="" /></State>
         <State name="long word"><Markdown source={"a".repeat(160)} /></State>
       </Section>

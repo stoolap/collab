@@ -59,15 +59,30 @@ test("outside values.ts the core writes no colour, size, font or duration", () =
     [/(?<![\w-])\d*\.?\d+(px|rem|em|pt|ms|s)\b/, "a length or duration"],
     [/font-family\s*:(?!\s*var\()/, "a font"],
   ] as const;
+  const breakpoints = new Set(Object.values(values.scale.breakpoint));
   const found: string[] = [];
   for (const f of readdirSync(core)) {
     if (f === "values.ts" || !/\.(css|tsx?)$/.test(f)) continue;
     readFileSync(resolve(core, f), "utf8").split("\n").forEach((line, i) => {
-      const code = line.replace(/\/\*.*?\*\/|\/\/.*$/g, "");
+      let code = line.replace(/\/\*.*?\*\/|\/\/.*$/g, "");
+      // @media and @container cannot read a variable: their widths must be the values' breakpoints
+      const cond = /@(media|container)[^{]*/.exec(code);
+      if (cond) {
+        for (const w of cond[0].match(/\d*\.?\d+px/g) ?? []) if (!breakpoints.has(w)) found.push(`${f}:${i + 1} a width that is not a breakpoint: ${w}`);
+        code = code.replace(cond[0], "");
+      }
       for (const [re, what] of banned) if (re.test(code)) found.push(`${f}:${i + 1} ${what}: ${line.trim()}`);
     });
   }
   expect(found).toEqual([]);
+});
+
+test("the literal check finds what it should, and lets a breakpoint through", () => {
+  const len = /(?<![\w-])\d*\.?\d+(px|rem|em|pt|ms|s)\b/;
+  expect(len.test("padding: 4px")).toBe(true);
+  expect(len.test("transition: opacity 120ms")).toBe(true);
+  expect(len.test("padding: var(--space-1)")).toBe(false);
+  expect(Object.values(values.scale.breakpoint)).toContain("759px");
 });
 
 test("the second values file changes the look without new variables", () => {

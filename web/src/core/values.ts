@@ -72,6 +72,8 @@ export interface Scale {
   step: { l1: number; l2: number; l3: number };
   /** Depth: resting, floating, over everything; light and dark differ. */
   shadow: Record<"light" | "dark", { rest: string; float: string; over: string }>;
+  /** Widths where the layout changes. @media and @container cannot read a variable, so their numbers must be one of these. */
+  breakpoint: { narrow: string; wide: string };
   /** Durations: a hover, an entrance, a close, and the slow pulse of something working. */
   motion: { ease: string; fast: string; normal: string; leave: string; breathe: string };
 }
@@ -133,6 +135,7 @@ export const values: Values = {
         over: "0 0 0 .5px rgb(0 0 0 / .6), inset 0 1px 0 rgb(255 255 255 / .07), 0 1px 3px rgb(0 0 0 / .4), 0 4px 12px rgb(0 0 0 / .35), 0 12px 28px -8px rgb(0 0 0 / .6)",
       },
     },
+    breakpoint: { narrow: "759px", wide: "1199px" },
     motion: { ease: "cubic-bezier(.23, 1, .32, 1)", fast: "140ms", normal: "220ms", leave: "120ms", breathe: "1600ms" },
   },
   themes: github,
