@@ -71,7 +71,7 @@ fn program_resume_token_does_not_reach_a_child_or_change_non_tern_output() {
     std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o700)).unwrap();
     let run = |token: bool| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_collab"));
-        cmd.env_clear().env("PATH", fixture.path()).env("HOME", fixture.path()).env("PROBE", &mark).current_dir(fixture.path()).arg("update");
+        cmd.env_clear().env("PATH", fixture.path()).env("HOME", fixture.path()).env("PROBE", &mark).current_dir(fixture.path()).arg("doctor");
         if token {
             cmd.env("OSC7577_TOKEN", "dummy-token-replace-me");
         }
@@ -116,94 +116,6 @@ fn doctor_names_the_startup_blocker_apart_from_warnings() {
     script("claude", "[ \"$1\" = --version ] && { echo '2.1.0 (Claude Code)'; exit 0; }; echo '{\"loggedIn\": true, \"authMethod\": \"claude.ai\"}'");
     // ChatGPT, the OpenAI key, agy, the commit, gh and the release check
     assert_eq!(doctor(), (0, "No startup blocker found. 6 warnings above.".to_owned(), String::new()));
-}
-
-#[cfg(unix)]
-#[test]
-fn ctrl_c_in_an_update_cleans_the_partial_download() {
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    use std::process::{Child, Stdio};
-    use std::time::{Duration, Instant};
-
-    struct UpdateChild(Child);
-
-    impl Drop for UpdateChild {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
-
-    let dir = tempfile::tempdir().unwrap();
-    let bin = dir.path().join("collab");
-    if std::fs::hard_link(env!("CARGO_BIN_EXE_collab"), &bin).is_err() {
-        std::fs::copy(env!("CARGO_BIN_EXE_collab"), &bin).unwrap();
-    }
-    let ino = std::fs::metadata(&bin).unwrap().ino();
-    let script = |name, text: &str| {
-        let path = dir.path().join(name);
-        std::fs::write(&path, text).unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
-    };
-    script("git", "#!/bin/sh\nprintf 'tag\trefs/tags/v999.0.0\n'\n");
-    script(
-        "curl",
-        r#"#!/bin/sh
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-  -o) shift; printf partial > "$1"; echo $$ > partial-curl.pid; : > started
-      tries=0
-      while [ "$tries" -lt 200 ] && [ -d "$UPDATE_FIXTURE_DIR" ] && kill -0 "$UPDATE_FIXTURE_OWNER"; do
-          tries=$((tries + 1))
-          /bin/sleep 0.05
-      done
-      exit 1;;
-  */SHA256SUMS) printf 'hash  %s\n' "$ARCHIVE"; exit;;
-  esac
-  shift
-done
-exit 1
-"#,
-    );
-    let archive = format!("collab-{}.tar.gz", collab::cli::update::target());
-    let stderr = dir.path().join("stderr");
-    let mut child = UpdateChild(
-        Command::new(&bin)
-            .arg("update")
-            .env("PATH", dir.path())
-            .env("ARCHIVE", archive)
-            .env("UPDATE_FIXTURE_DIR", dir.path())
-            .env("UPDATE_FIXTURE_OWNER", std::process::id().to_string())
-            .current_dir(dir.path())
-            .stdout(Stdio::null())
-            .stderr(std::fs::File::create(&stderr).unwrap())
-            .spawn()
-            .unwrap(),
-    );
-    let child = &mut child.0;
-    let stop = Instant::now() + Duration::from_secs(5);
-    while !dir.path().join("started").exists() && child.try_wait().unwrap().is_none() && Instant::now() < stop {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    let started = dir.path().join("started").exists();
-    let staging = dir.path().join(format!(".collab-update-{}", child.id()));
-    if child.try_wait().unwrap().is_none() {
-        // SAFETY: the child is still ours; send the same signal as Ctrl+C.
-        unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGINT) };
-    }
-    let stop = Instant::now() + Duration::from_secs(3);
-    while child.try_wait().unwrap().is_none() && Instant::now() < stop {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    let status = child.try_wait().unwrap();
-    assert!(started && status.is_some_and(|status| !status.success()));
-    assert!(!staging.exists(), "partial download left in {}", staging.display());
-    assert_eq!(std::fs::metadata(&bin).unwrap().ino(), ino);
-    assert!(std::fs::read_to_string(&stderr).unwrap().contains("update cancelled"));
-    let curl = std::fs::read_to_string(dir.path().join("partial-curl.pid")).unwrap();
-    let curl = curl.trim().parse::<libc::pid_t>().unwrap();
-    // SAFETY: signal 0 only probes whether the fixture process still exists.
-    assert_ne!(unsafe { libc::kill(curl, 0) }, 0, "fake curl {curl} still running");
 }
 
 #[test]

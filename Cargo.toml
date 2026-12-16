@@ -19,6 +19,7 @@ codegen-units = 1
 [dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
 crossterm = { version = "0.29.0", default-features = false, features = ["events"] }
+minisign-verify = "0.3.2"
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm", "unstable-rendered-line-info"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["raw_value"] }

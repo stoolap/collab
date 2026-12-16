@@ -12,10 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! New releases: a release is a `vX.Y.Z` tag of the repository, read with
-//! git; its build for this platform is downloaded with curl and put in
-//! place of the running file; the screen then offers the restart. No HTTP
-//! client of its own.
+//! Published releases: verify the signed checksums before extracting and
+//! installing an archive. The screen then offers the restart.
 
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
@@ -26,6 +24,9 @@ use std::time::{Duration, Instant};
 pub const REPO: &str = "https://github.com/stoolap/collab";
 const LOOKUP: Duration = Duration::from_secs(15);
 const DOWNLOAD: Duration = Duration::from_secs(120);
+const METADATA_LIMIT: usize = 4096;
+const UPDATE_KEYS: &str = include_str!("../../release/update-keys");
+const TEST_KEY: &str = include_str!("../../tests/fixtures/update-test.pub");
 
 /// A version as its numbers, to compare.
 pub type Version = (u64, u64, u64);
@@ -42,20 +43,24 @@ pub fn current() -> Version {
     parse(env!("CARGO_PKG_VERSION")).unwrap_or_default()
 }
 
-/// The newest release in `git ls-remote --tags` output.
-pub fn newest(refs: &str) -> Option<Version> {
-    refs.lines().filter_map(|l| parse(l.split_once("refs/tags/")?.1)).max()
+fn published_version(url: &[u8]) -> Result<Version, String> {
+    std::str::from_utf8(url)
+        .ok()
+        .and_then(|url| url.strip_prefix(REPO)?.strip_prefix("/releases/tag/v"))
+        .and_then(|tag| parse(tag).filter(|&v| shown(v) == tag))
+        .ok_or_else(|| "GitHub did not return a published collab release URL".into())
 }
 
 /// The newest release of the repository, None while it has none.
 pub fn latest() -> Result<Option<Version>, String> {
-    latest_until(&|| false)
+    latest_until(&|| false).map(Some)
 }
 
-fn latest_until(stopped: &dyn Fn() -> bool) -> Result<Option<Version>, String> {
-    // no password prompt: a repository it cannot read is an error
-    let out = output(Command::new("git").args(["ls-remote", "--tags", "--refs", REPO]).env("GIT_TERMINAL_PROMPT", "0"), LOOKUP, stopped)?;
-    Ok(newest(&String::from_utf8_lossy(&out)))
+fn latest_until(stopped: &dyn Fn() -> bool) -> Result<Version, String> {
+    let mut cmd = curl();
+    cmd.args(["--head", "-o"]).arg(if cfg!(windows) { "NUL" } else { "/dev/null" });
+    cmd.args(["-w", "%{url_effective}", &format!("{REPO}/releases/latest")]);
+    published_version(&output_capped(&mut cmd, LOOKUP, stopped, METADATA_LIMIT)?)
 }
 
 /// This platform as the release archives name it: "x86_64-unknown-linux-gnu".
@@ -80,38 +85,72 @@ fn check_active(stopped: &dyn Fn() -> bool) -> Result<(), String> {
     if stopped() { Err("update cancelled".into()) } else { Ok(()) }
 }
 
+fn curl() -> Command {
+    let mut cmd = Command::new("curl");
+    cmd.args(["-q", "-fsSL", "--proto", "=https", "--proto-redir", "=https"]);
+    cmd
+}
+
 /// Runs a command in its own group, with a deadline and a stop check.
 fn output(cmd: &mut Command, timeout: Duration, stopped: &dyn Fn() -> bool) -> Result<Vec<u8>, String> {
+    output_capped(cmd, timeout, stopped, usize::MAX)
+}
+
+fn output_capped(cmd: &mut Command, timeout: Duration, stopped: &dyn Fn() -> bool, limit: usize) -> Result<Vec<u8>, String> {
     check_active(stopped)?;
     let start = Instant::now();
-    let ran = crate::harness::run_command(cmd.stderr(Stdio::null()), &|| stopped() || start.elapsed() >= timeout);
+    let ran = crate::harness::run_command_capped(cmd.stderr(Stdio::null()), &|| stopped() || start.elapsed() >= timeout, Duration::from_millis(50), limit);
     check_active(stopped)?;
     let name = cmd.get_program().to_string_lossy();
     let (bytes, status) = ran.map_err(|e| format!("running {name}: {e}"))?.ok_or_else(|| format!("{name} did not finish within {}s", timeout.as_secs()))?;
-    status.success().then_some(bytes).ok_or_else(|| format!("{name} ended with {status}"))
+    if !status.success() {
+        return Err(format!("{name} ended with {status}"));
+    }
+    if bytes.more != 0 {
+        return Err(format!("{name} output exceeded {limit} bytes"));
+    }
+    Ok(bytes.kept)
 }
 
 /// Release `v`'s build for this platform, downloaded and put in place of
 /// the running file (a rename, so the running collab is not touched).
-fn install(v: Version, stopped: &dyn Fn() -> bool) -> Result<(), String> {
+fn install(v: Version, keys: &[minisign_verify::PublicKey], stopped: &dyn Fn() -> bool) -> Result<(), String> {
     check_active(stopped)?;
     let exe = crate::platform::paths::exe().map_err(|e| format!("this collab's file: {e}"))?;
+    let floor = INSTALLED.get().copied().unwrap_or_else(current).max(current());
+    install_release(&exe, v, floor, keys, stopped, |cmd, timeout| output_capped(cmd, timeout, stopped, METADATA_LIMIT))
+}
+
+fn install_release(
+    exe: &std::path::Path,
+    v: Version,
+    floor: Version,
+    keys: &[minisign_verify::PublicKey],
+    stopped: &dyn Fn() -> bool,
+    run: impl Fn(&mut Command, Duration) -> Result<Vec<u8>, String>,
+) -> Result<(), String> {
+    check_active(stopped)?;
+    if v < floor {
+        return Err(format!("refusing older release v{}; this collab has v{}", shown(v), shown(floor)));
+    }
     let (name, file) = archive();
-    let url = format!("{REPO}/releases/download/v{}.{}.{}/{name}", v.0, v.1, v.2);
-    // the archive is installed only as its release hashed it: a broken
-    // download is not. SHA256SUMS is a download, which GitHub's API limit
-    // (60 an hour for a network) does not stop; a release without it has
-    // the API's digest
+    let release_url = format!("{REPO}/releases/download/v{}", shown(v));
+    let metadata = |asset: &str| {
+        let mut cmd = curl();
+        cmd.args(["--max-filesize", &METADATA_LIMIT.to_string(), &format!("{release_url}/{asset}")]);
+        run(&mut cmd, LOOKUP).map_err(|e| format!("cannot download {asset} for v{}: {e}", shown(v)))
+    };
+    let signature = metadata("SHA256SUMS.minisig")?;
+    let sums = metadata("SHA256SUMS")?;
+    let want = signed_hash(keys, &sums, &signature, v, &name)?;
+    let url = format!("{release_url}/{name}");
     // tar -m: the file's time is now, which the restart seg compares on macOS;
     // Windows' tar (bsdtar) reads the zip as it is
-    install_at(&exe, file, stopped, |tmp| {
+    install_at(exe, file, stopped, |tmp| {
         let tgz = tmp.join(&name);
-        let want = sums(v, stopped).and_then(|s| summed(&s, &name)).or_else(|| release(v, 10, stopped).and_then(|r| digest(&r, &name)));
-        check_active(stopped)?;
-        let want = want.ok_or_else(|| format!("GitHub gives no sha256 for {name}"))?;
-        output(Command::new("curl").args(["-fsSL", "-o"]).arg(&tgz).arg(&url), DOWNLOAD, stopped)?;
+        run(curl().arg("-o").arg(&tgz).arg(&url), DOWNLOAD)?;
         matches(&tgz, &want)?;
-        output(Command::new("tar").arg(if cfg!(windows) { "-xmf" } else { "-xzmf" }).arg(&tgz).arg("-C").arg(tmp).arg(file), DOWNLOAD, stopped)?;
+        run(Command::new("tar").arg(if cfg!(windows) { "-xmf" } else { "-xzmf" }).arg(&tgz).arg("-C").arg(tmp).arg(file), DOWNLOAD)?;
         Ok(())
     })
 }
@@ -217,13 +256,16 @@ impl Drop for Background {
 /// Installs a newer release than this one, if there is one: the release
 /// installed, or None.
 pub fn once(stopped: &dyn Fn() -> bool) -> Result<Option<Version>, String> {
-    match latest_until(stopped)? {
-        Some(v) if v > current() => install(v, stopped).map(|()| {
-            let _ = INSTALLED.set(v);
-            Some(v)
-        }),
-        _ => Ok(None),
+    // Fail locally in source builds that cannot verify a release.
+    check_active(stopped)?;
+    let keys = update_keys(UPDATE_KEYS)?;
+    let v = latest_until(stopped)?;
+    if v == current() || INSTALLED.get() == Some(&v) {
+        return Ok(None);
     }
+    install(v, &keys, stopped)?;
+    let _ = INSTALLED.set(v);
+    Ok(Some(v))
 }
 
 /// The release this run installed over its own file, for the restart seg.
@@ -268,27 +310,43 @@ fn release(v: Version, secs: u32, stopped: &dyn Fn() -> bool) -> Option<serde_js
     serde_json::from_slice(&out).ok()
 }
 
-/// The sha256 GitHub computed for a release's asset, its `digest` without
-/// the "sha256:".
-fn digest(release: &serde_json::Value, name: &str) -> Option<String> {
-    let asset = release["assets"].as_array()?.iter().find(|a| a["name"] == name)?;
-    asset["digest"].as_str()?.strip_prefix("sha256:").map(str::to_owned)
+fn update_keys(lines: &str) -> Result<Vec<minisign_verify::PublicKey>, String> {
+    let keys = lines.lines().map(str::trim).filter(|line| !line.is_empty() && !line.starts_with('#'));
+    if keys.clone().any(|line| !matches!(line.as_bytes(), [b'R', b'W', b'Q'..=b'T', ..]) || (!cfg!(test) && line == TEST_KEY.trim())) {
+        return Err("this build has an invalid collab update key".into());
+    }
+    let keys = keys.map(minisign_verify::PublicKey::from_base64).collect::<Result<Vec<_>, _>>().map_err(|_| "this build has an invalid collab update key")?;
+    if keys.is_empty() {
+        return Err("this build has no collab update key; use a release from the official collab release page".into());
+    }
+    Ok(keys)
 }
 
-/// Release `v`'s SHA256SUMS, as release.yml wrote it; None offline or with
-/// no such file.
-fn sums(v: Version, stopped: &dyn Fn() -> bool) -> Option<String> {
-    let url = format!("{REPO}/releases/download/v{}.{}.{}/SHA256SUMS", v.0, v.1, v.2);
-    let out = output(Command::new("curl").args(["-fsSL", "--max-time", "10", &url]), Duration::from_secs(10), stopped).ok()?;
-    Some(String::from_utf8_lossy(&out).into_owned())
+fn signed_hash(keys: &[minisign_verify::PublicKey], sums: &[u8], sig: &[u8], v: Version, name: &str) -> Result<String, String> {
+    let invalid = || format!("invalid or untrusted update signature; see {} for update and key transition instructions", page(v));
+    let sig = std::str::from_utf8(sig).ok().and_then(|s| minisign_verify::Signature::decode(s).ok()).ok_or_else(&invalid)?;
+    if !keys.iter().any(|key| key.verify(sums, &sig, false).is_ok()) {
+        return Err(invalid());
+    }
+    if sig.trusted_comment() != format!("collab-update-v1 stoolap/collab v{}", shown(v)) {
+        return Err("signed update metadata does not match the collab repository and release version".into());
+    }
+    let sums = std::str::from_utf8(sums).map_err(|_| "invalid signed SHA256SUMS text")?;
+    summed(sums, name)
 }
 
 /// The sha256 of `name` in sha256sum's output: "HASH  NAME" lines.
-fn summed(sums: &str, name: &str) -> Option<String> {
-    sums.lines().find_map(|l| {
+fn summed(sums: &str, name: &str) -> Result<String, String> {
+    let mut entries = sums.lines().filter_map(|l| {
         let (hash, file) = l.split_once(char::is_whitespace)?;
-        (file.trim_start().trim_start_matches('*') == name).then(|| hash.to_owned())
-    })
+        let file = file.trim_start();
+        (file.strip_prefix('*').unwrap_or(file) == name).then_some(hash)
+    });
+    let hash = entries.next().ok_or_else(|| format!("signed SHA256SUMS does not name {name}"))?;
+    if entries.next().is_some() || hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!("signed SHA256SUMS has duplicate or invalid hashes for {name}"));
+    }
+    Ok(hash.to_ascii_lowercase())
 }
 
 /// Whether the file's sha256 is `want`, in hex.
@@ -296,7 +354,7 @@ fn matches(path: &std::path::Path, want: &str) -> Result<(), String> {
     use sha2::Digest;
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let got = format!("{:x}", sha2::Sha256::digest(&bytes));
-    (got == want).then_some(()).ok_or_else(|| format!("the download's sha256 is {got}, GitHub gives {want}"))
+    (got == want).then_some(()).ok_or_else(|| format!("archive SHA-256 mismatch: got {got}, signed SHA256SUMS gives {want}"))
 }
 
 /// What a start on this version after `last` says, as omp's What's New: its
@@ -336,6 +394,10 @@ fn short(notes: &str) -> String {
     let first = changes[..changes.len() - more].join("\n");
     if more == 0 { first } else { format!("{first}\n\n… {more} more") }
 }
+
+#[cfg(test)]
+#[path = "update_signed_tests.rs"]
+mod signed_tests;
 
 #[cfg(test)]
 mod tests {
@@ -398,9 +460,10 @@ mod tests {
     #[test]
     fn update_commands_finish_timeout_or_stop_before_spawn() {
         let mut cmd = Command::new("/bin/sh");
-        cmd.args(["-c", "printf 'tag\\trefs/tags/v999.1.0\\n'"]);
+        cmd.args(["-c", "printf https://github.com/stoolap/collab/releases/tag/v999.1.0"]);
         let got = output(&mut cmd, Duration::from_secs(5), &|| false).unwrap();
-        assert_eq!(newest(std::str::from_utf8(&got).unwrap()), Some((999, 1, 0)));
+        assert_eq!(published_version(&got), Ok((999, 1, 0)));
+        assert!(output_capped(&mut cmd, Duration::from_secs(5), &|| false, 12).unwrap_err().contains("exceeded 12 bytes"));
 
         let mut sleeper = Command::new("/bin/sleep");
         sleeper.arg("10");
@@ -446,12 +509,19 @@ mod tests {
     }
 
     #[test]
-    fn the_newest_release_is_the_highest_version_tag() {
+    fn only_an_exact_published_release_url_names_an_update() {
         assert_eq!(parse("v0.10.2"), Some((0, 10, 2)));
         assert_eq!((parse("1.2"), parse("v1.2.3.4"), parse("v1.2.x")), (None, None, None));
-        let refs = "a1\trefs/tags/v0.2.0\nb2\trefs/tags/v0.10.0\nc3\trefs/tags/nightly\nd4\trefs/tags/v0.9.9\n";
-        assert_eq!(newest(refs), Some((0, 10, 0)));
-        assert_eq!(newest(""), None);
+        assert_eq!(published_version(page((0, 10, 2)).as_bytes()), Ok((0, 10, 2)));
+        for url in [
+            "",
+            "https://github.com/stoolap/collab/releases/latest",
+            "https://github.com/stoolap/collab/releases/tag/v0.010.2",
+            "https://github.com/stoolap/collab/releases/tag/v0.10.2?draft=1",
+            "https://github.com/another/collab/releases/tag/v0.10.2",
+        ] {
+            assert!(published_version(url.as_bytes()).is_err(), "{url}");
+        }
         assert!(current() >= (0, 1, 0));
         // as release.yml names the archives
         assert!(
@@ -470,26 +540,17 @@ mod tests {
     }
 
     #[test]
-    fn an_archive_is_installed_only_as_github_hashed_it() {
-        let release = serde_json::json!({"assets": [
-            {"name": "collab-x86_64-apple-darwin.tar.gz", "digest": "sha256:aa"},
-            {"name": "collab-x86_64-unknown-linux-gnu.tar.gz", "digest": "sha256:bb"},
-            {"name": "notes.txt"},
-        ]});
-        assert_eq!(digest(&release, "collab-x86_64-unknown-linux-gnu.tar.gz").as_deref(), Some("bb"));
-        // no digest, no such asset or no assets: nothing to check against
-        assert_eq!((digest(&release, "notes.txt"), digest(&release, "collab.tar.gz"), digest(&serde_json::json!({}), "x")), (None, None, None));
-        // SHA256SUMS as sha256sum writes it, text or binary mode
-        let sums = "aa  collab-x86_64-apple-darwin.tar.gz\nbb *collab-x86_64-unknown-linux-gnu.tar.gz\n";
-        assert_eq!(summed(sums, "collab-x86_64-unknown-linux-gnu.tar.gz").as_deref(), Some("bb"));
-        assert_eq!(summed(sums, "collab-x86_64-apple-darwin.tar.gz").as_deref(), Some("aa"));
-        assert_eq!((summed(sums, "collab.tar.gz"), summed("", "x")), (None, None));
-        let file = std::env::temp_dir().join(format!("collab-update-test-{}", std::process::id()));
-        std::fs::write(&file, "abc").unwrap();
-        let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-        assert_eq!(matches(&file, abc), Ok(()));
-        assert!(matches(&file, &abc.replace('b', "c")).unwrap_err().contains(abc));
-        let _ = std::fs::remove_file(&file);
+    fn a_signed_checksum_must_name_the_archive_once_with_a_sha256() {
+        let hash = "aB".repeat(32);
+        assert_eq!(summed(&format!("{hash} *target.zip\n"), "target.zip"), Ok(hash.to_ascii_lowercase()));
+        for text in [
+            format!("{hash}  other.zip\n"),
+            format!("{hash}  target.zip\n{hash} *target.zip\n"),
+            "bad  target.zip\n".into(),
+            format!("{}  target.zip\n", "z".repeat(64)),
+        ] {
+            assert!(summed(&text, "target.zip").is_err(), "{text}");
+        }
     }
 
     #[test]
