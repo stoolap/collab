@@ -82,6 +82,38 @@ fn the_api_key_stays_in_the_sign_in_window_and_a_refusal_keeps_it_open() {
 }
 
 #[test]
+fn the_api_key_and_return_address_are_labelled_readonly_fields_with_the_caret_after_the_mask() {
+    let mut window = Window::new(Provider::Codex);
+    window.opens_here = true;
+    assert!(!window.shows_field());
+    window.act(Action::ApiKey);
+    assert!(window.shows_field());
+    let secret = "sk-fake-1885";
+    window.paste(secret.into());
+    window.key(KeyEvent::from(KeyCode::Left));
+    window.key(KeyEvent::from(KeyCode::Char('x')));
+    let tree = window.tern(&[], |_| ()).to_json();
+    let field = &tree["c"][0]["c"][1];
+    let input = &field["c"][0];
+    assert_eq!((&field["k"], &field["p"]["label"]), (&"field".into(), &"API key".into()));
+    assert_eq!((&input["p"]["text"], &input["p"]["readonly"]), (&API_MASK.into(), &true.into()));
+    // nothing hidden to move along: the caret stays after the dots
+    assert_eq!(input["p"]["cursor"], API_MASK.chars().count());
+    assert!(!tree.to_string().contains("sk-fake"));
+    assert_eq!(window.input, format!("{secret}x"));
+
+    let mut window = Window::new(Provider::Codex);
+    window.address = Some(("http://127.0.0.1:1455/authorize".into(), 1455));
+    window.paste("http://127.0.0.1:1455/auth/callback?state=test&code=HIDDEN".into());
+    let tree = window.tern(&[], |_| ()).to_json();
+    let field = tree["c"][0]["c"].as_array().unwrap().iter().find(|n| n["k"] == "field").unwrap();
+    let (shown, _) = window.shown().unwrap();
+    assert_eq!(field["p"]["label"], "Return address");
+    assert_eq!((&field["c"][0]["p"]["text"], &field["c"][0]["p"]["cursor"]), (&shown.clone().into(), &shown.encode_utf16().count().into()));
+    assert!(shown.starts_with("http://127.0.0.1:1455/auth/callback?") && !tree.to_string().contains("HIDDEN"));
+}
+
+#[test]
 fn the_api_key_reports_the_limit_and_does_not_submit_truncated_input() {
     let mut window = Window::new(Provider::Codex);
     window.opens_here = true;

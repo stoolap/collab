@@ -67,7 +67,7 @@ fn adds_refreshes_sets_a_window_and_removes_an_endpoint() {
     act(&mut w, Action::Pick(0));
     assert!(matches!(w.page, Page::Endpoint(_)));
     act(&mut w, Action::Pick(1));
-    assert!(w.prompt().unwrap().contains("Leave empty to use 32k."));
+    assert!(matches!(w.page, Page::Window { .. }) && w.focus() == Some(FIELD_IDS[0]));
     w.paste("64000");
     act(&mut w, Action::Save);
     finish(&mut w);
@@ -84,6 +84,183 @@ fn adds_refreshes_sets_a_window_and_removes_an_endpoint() {
     act(&mut w, Action::Save);
     finish(&mut w);
     assert_eq!(w.message(), Some("No saved endpoints."));
+}
+
+fn key(w: &mut Window, code: KeyCode) {
+    assert!(!w.key(KeyEvent::from(code)));
+}
+
+fn typed(w: &mut Window, text: &str) {
+    for c in text.chars() {
+        key(w, KeyCode::Char(c));
+    }
+}
+
+/// The form's field `i` as the Tern tree draws it: the field, its input.
+fn drawn(w: &Window, i: usize) -> (serde_json::Value, serde_json::Value) {
+    let tree = w.tern().to_json();
+    let body = tree["c"].as_array().unwrap().iter().find(|n| n["p"]["key"] == "body").unwrap();
+    let field = body["c"].as_array().unwrap().iter().find(|n| n["p"]["key"] == format!("field{i}")).unwrap().clone();
+    let input = field["c"][0].clone();
+    (field, input)
+}
+
+fn texts(w: &Window) -> [String; 3] {
+    let Page::Add { fields, .. } = &w.page else { panic!("not the form") };
+    fields.each_ref().map(|f| f.text().to_owned())
+}
+
+#[test]
+fn form_fields_are_labelled_full_width_inputs_that_edit_at_the_caret() {
+    let home = tempfile::tempdir().unwrap();
+    let mut w = Window::new(home.path().to_owned(), false);
+    act(&mut w, Action::Add);
+    let (field, input) = drawn(&w, 0);
+    assert_eq!((field["k"].as_str(), field["p"]["label"].as_str()), (Some("field"), Some("API base URL")));
+    assert_eq!(input["k"], "input");
+    assert!(input["p"].get("readonly").is_none() && input["p"].get("prompt").is_none() && input["p"].get("suffix").is_none(), "{input}");
+    assert_eq!(w.focus(), Some(FIELD_IDS[0]));
+
+    typed(&mut w, "http://localhost:8080/v1");
+    assert_eq!(texts(&w)[1], "local", "the address suggests a name");
+    // fix a typo in the middle: the port
+    key(&mut w, KeyCode::Home);
+    for _ in 0.."http://localhost:".len() {
+        key(&mut w, KeyCode::Right);
+    }
+    for _ in 0..4 {
+        key(&mut w, KeyCode::Delete);
+    }
+    typed(&mut w, "11434");
+    assert_eq!(texts(&w)[0], "http://localhost:11434/v1");
+    assert_eq!(drawn(&w, 0).1["p"]["cursor"], "http://localhost:11434".len());
+    // a paste goes in at the caret
+    key(&mut w, KeyCode::End);
+    key(&mut w, KeyCode::Backspace);
+    w.paste("1\n");
+    assert_eq!(texts(&w)[0], "http://localhost:11434/v1");
+
+    key(&mut w, KeyCode::Tab);
+    assert_eq!(w.focus(), Some(FIELD_IDS[1]));
+    key(&mut w, KeyCode::Backspace);
+    typed(&mut w, "-box");
+    key(&mut w, KeyCode::BackTab);
+    typed(&mut w, "/");
+    assert_eq!(texts(&w)[..2], ["http://localhost:11434/v1/", "loca-box"], "a name changed by hand stays");
+}
+
+#[test]
+fn the_terminal_puts_its_caret_where_the_keys_edit() {
+    let home = tempfile::tempdir().unwrap();
+    let mut w = Window::new(home.path().to_owned(), false);
+    act(&mut w, Action::Add);
+    typed(&mut w, "http://localhost:1/v1");
+    key(&mut w, KeyCode::Home);
+    for _ in 0..3 {
+        key(&mut w, KeyCode::Right);
+    }
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    let draw = |term: &mut ratatui::Terminal<ratatui::backend::TestBackend>, w: &Window| {
+        term.draw(|f| w.terminal(f, |_, _| {})).unwrap();
+        let at = term.get_cursor_position().unwrap();
+        let row = crate::tui::buffer_text(term.backend().buffer(), false).lines().nth(usize::from(at.y)).unwrap().to_owned();
+        (at.x, row)
+    };
+    // the window is 80 wide in 100: its text starts at 11, after "› "
+    let (x, row) = draw(&mut term, &w);
+    assert!(row.contains("› API base URL: http://localhost:1/v1"), "{row}");
+    assert_eq!(x, 11 + 2 + "API base URL: ".len() as u16 + 3);
+    key(&mut w, KeyCode::Tab);
+    key(&mut w, KeyCode::Tab);
+    typed(&mut w, "fake");
+    let (x, row) = draw(&mut term, &w);
+    assert!(row.contains(&format!("› API key: {MASK}")), "{row}");
+    assert_eq!(x, 11 + 2 + "API key: ".len() as u16 + MASK.chars().count() as u16);
+}
+
+#[test]
+fn the_api_key_reaches_the_tree_only_as_dots_in_a_readonly_field() {
+    let home = tempfile::tempdir().unwrap();
+    let mut w = Window::new(home.path().to_owned(), false);
+    act(&mut w, Action::Add);
+    act(&mut w, Action::Pick(KEY_FIELD));
+    let secret = "sk-fake-1885-secret";
+    typed(&mut w, &secret[..5]);
+    w.paste(&secret[8..]);
+    for _ in secret[8..].chars() {
+        key(&mut w, KeyCode::Left);
+    }
+    typed(&mut w, &secret[5..8]);
+    assert_eq!(texts(&w)[KEY_FIELD], secret);
+    let tree = w.tern().to_json().to_string();
+    for part in [secret, &secret[..5], &secret[5..8], &secret[8..]] {
+        assert!(!tree.contains(part), "{part:?} in {tree}");
+    }
+    let (_, input) = drawn(&w, KEY_FIELD);
+    assert_eq!(input["p"]["text"], "•".repeat(secret.len()));
+    assert_eq!(input["p"]["cursor"], 8);
+    assert_eq!(input["p"]["readonly"], true);
+    // Tern's native editing never writes it, even with the page's number
+    let page = w.shown;
+    w.field_event(page, KEY_FIELD, Some(Edit { from: 0, to: 0, text: "x".into(), cursor: 1 }));
+    assert_eq!(texts(&w)[KEY_FIELD], secret);
+}
+
+#[test]
+fn a_late_or_unfit_edit_from_tern_is_dropped() {
+    let home = tempfile::tempdir().unwrap();
+    let mut w = Window::new(home.path().to_owned(), false);
+    act(&mut w, Action::Add);
+    let page = w.shown;
+    let edit = |text: &str| Some(Edit { from: 0, to: 0, text: text.into(), cursor: text.encode_utf16().count() });
+    w.field_event(page, 0, edit("http://localhost:1/v1"));
+    assert_eq!(texts(&w)[..2], ["http://localhost:1/v1", "local"]);
+    // the address's edit comes after Tab gave the keys to the name
+    key(&mut w, KeyCode::Tab);
+    w.field_event(page, 0, edit("x"));
+    assert_eq!(texts(&w)[..2], ["http://localhost:1/v1", "local"]);
+    // a click on the address gives it the keys back
+    w.field_event(page, 0, None);
+    assert_eq!(w.pick, 0);
+    w.field_event(page, 0, edit("\u{1b}"));
+    w.field_event(page, 0, edit(&"x".repeat(MAX_FIELD)));
+    assert_eq!(texts(&w)[0], "http://localhost:1/v1");
+    let (_send, result) = mpsc::channel();
+    w.job = Some(Job { stop: Arc::new(AtomicBool::new(false)), result });
+    w.field_event(page, 0, edit("busy"));
+    w.job = None;
+    assert_eq!(texts(&w)[0], "http://localhost:1/v1");
+    // the window closed and opened again: the old page's edit is late
+    let mut w = Window::new(home.path().to_owned(), false);
+    act(&mut w, Action::Add);
+    w.field_event(page, 0, edit("old"));
+    assert_eq!(texts(&w)[0], "");
+    assert!(tsp::button(&tsp::Msg::EndpointField(page, 0, edit("not a click"))).is_none());
+    assert!(tsp::button(&tsp::Msg::EndpointField(page, 0, None)).is_none());
+}
+
+#[test]
+fn the_context_window_is_a_field_with_its_own_error() {
+    let home = tempfile::tempdir().unwrap();
+    let (url, _received, server) = serve(vec![json_reply(200, r#"{"data":[{"id":"one"}]}"#)]);
+    endpoint::add(home.path(), "local", &url, "fake-key".into(), &AtomicBool::new(false)).unwrap();
+    server.join().unwrap();
+    let mut w = Window::new(home.path().to_owned(), false);
+    act(&mut w, Action::Pick(0));
+    act(&mut w, Action::Pick(0));
+    let (field, input) = drawn(&w, 0);
+    assert_eq!((field["p"]["label"].as_str(), field["p"]["hint"].as_str()), (Some(WINDOW_LABEL), Some(WINDOW_HINT)));
+    assert_eq!(input["p"].get("readonly"), None);
+    typed(&mut w, "64k");
+    act(&mut w, Action::Save);
+    assert_eq!(drawn(&w, 0).0["p"]["error"], WINDOW_ERROR);
+    key(&mut w, KeyCode::Backspace);
+    assert!(drawn(&w, 0).0["p"].get("error").is_none());
+    typed(&mut w, "000");
+    act(&mut w, Action::Save);
+    finish(&mut w);
+    act(&mut w, Action::Pick(0));
+    assert_eq!(w.row(2).unwrap().text, "one · Context window: 64000");
 }
 
 #[test]
@@ -114,13 +291,20 @@ fn rejects_plain_remote_http_and_invalid_or_taken_names_in_the_form() {
     act(&mut w, Action::Add);
     w.paste("http://192.168.1.2:11434/v1");
     act(&mut w, Action::Save);
-    assert!(w.message().unwrap().contains("localhost"));
+    assert!(w.invalid.is_some_and(|(field, reason)| field == 0 && reason.contains("localhost")));
     assert!(matches!(w.page, Page::Add { .. }));
+    let surface = w.tern().to_json().to_string();
+    assert!(surface.contains("localhost"), "the reason shows under the address: {surface}");
+    let select_all = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL);
+    assert!(!w.key(select_all));
     w.paste(&url);
+    assert!(w.invalid.is_none(), "an edit clears the reason");
     act(&mut w, Action::Pick(1));
+    assert!(!w.key(select_all));
     w.paste("../bad");
     act(&mut w, Action::Save);
-    assert_eq!(w.message(), endpoint::valid_name("../bad").err());
+    assert_eq!(w.invalid, endpoint::valid_name("../bad").err().map(|reason| (1, reason)));
+    assert!(!w.key(select_all));
     w.paste("taken");
     act(&mut w, Action::Save);
     finish(&mut w);

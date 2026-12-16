@@ -253,6 +253,9 @@ pub(super) enum Msg {
     SignIn(crate::harness::sign_in::Provider),
     SignInAction(super::signin::Action),
     EndpointAction(super::other_endpoints::Action),
+    /// A saved endpoints field got the keys (no edit) or was edited: the
+    /// page it was drawn on, the field.
+    EndpointField(u64, usize, Option<super::other_endpoints::Edit>),
     /// Tern submits text from the main composer, not a panel's editor,
     /// with the member watched in the frame it was sent from.
     ComposerSend(String, Option<String>),
@@ -451,6 +454,7 @@ pub(super) fn button(m: &Msg) -> Option<String> {
             | Msg::Edit(..)
             | Msg::WhyEdit(..)
             | Msg::ProjectCheck(..)
+            | Msg::EndpointField(..)
             | Msg::Submit(_)
             | Msg::Focus
             | Msg::Review(..)

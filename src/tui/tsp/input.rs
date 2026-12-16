@@ -42,6 +42,15 @@ impl App {
         }
     }
 
+    /// The field of an open sign-in or saved endpoints window that has
+    /// the keys.
+    fn window_field(&self) -> Option<&'static str> {
+        if let Some(group) = &self.sign_in {
+            return group.window.shows_field().then_some(super::super::signin::FIELD_ID);
+        }
+        self.other_endpoints.as_ref().and_then(|window| window.focus())
+    }
+
     /// Send from Tern's main editor, without giving Enter to the active panel.
     /// `watched` is the member watched in the frame it was sent from: a
     /// draft that names no one goes to that member, wherever the view has
@@ -249,6 +258,11 @@ impl App {
             Msg::SignInAction(action) => {
                 if let Some(group) = &mut self.sign_in {
                     fx.copy = group.window.act(action).map(osc52);
+                }
+            }
+            Msg::EndpointField(page, field, edit) => {
+                if let Some(window) = &mut self.other_endpoints {
+                    window.field_event(page, field, edit);
                 }
             }
             Msg::EndpointAction(action) => {
@@ -724,6 +738,8 @@ impl App {
         // editor's first one too, as Tern refuses a focus on a node it has
         // not drawn.
         let mut caret: Option<&str> = Some(self.editor_focus());
+        // a window's field that has the keys, focused once it shows
+        let mut field = None;
         // how many entries were looked at for a done's png
         let mut scanned = 0;
         let mut gone = false;
@@ -745,6 +761,11 @@ impl App {
             self.tick_api_waits();
             if was_signing_in && !self.secret_window() {
                 caret = Some(self.editor_focus());
+            }
+            let window_field = self.window_field();
+            if window_field != field {
+                field = window_field;
+                caret = window_field.or(caret);
             }
             skip &= !self.tick_spend_history();
             self.publish();

@@ -642,11 +642,30 @@ fn letter(c: char) -> event::KeyEvent {
     event::KeyEvent::new(KeyCode::Char(c.to_ascii_lowercase()), KeyModifiers::NONE)
 }
 
+/// Draws `view`, then gives the keys to `field` when another field had
+/// them before.
+fn render(
+    session: &mut Session<Msg>,
+    sf: tern_sdk::Surface,
+    view: ui::View<Msg>,
+    field: Option<&'static str>,
+    focused: &std::cell::Cell<Option<&'static str>>,
+) -> io::Result<()> {
+    session.render(sf, view).map_err(io::Error::other)?;
+    if focused.replace(field) != field
+        && let Some(id) = field
+    {
+        session.focus(sf, Some(id)).map_err(io::Error::other)?;
+    }
+    Ok(())
+}
+
 fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
     use super::tsp::{SHEET, brand, buttons_row, keyed, logo_blob};
     let logo = logo_blob(session);
     let session = std::cell::RefCell::new(session);
     let surface = std::cell::Cell::new(None);
+    let focused = std::cell::Cell::new(None);
     let result = choose(
         std::env::var_os("TERN_TSP_RECORD").is_some(),
         |routes, checking, step| {
@@ -660,6 +679,11 @@ fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
                     session.stylesheet(sf, "collab", Some(SHEET)).map_err(io::Error::other)?;
                     sf
                 }
+            };
+            let field = match step {
+                Step::SignIn(window) => window.shows_field().then_some(signin::SETUP_FIELD_ID),
+                Step::Endpoints(window) => window.focus(),
+                _ => None,
             };
             let brand = brand(ui::col().key("brand").role("collab.setup.brand"), logo.as_ref());
             let body = 'step: {
@@ -680,7 +704,7 @@ fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
                     }
                     Step::Endpoints(window) => {
                         let view = ui::View::new().layer(ui::col().child(window.tern()));
-                        return session.render(sf, view).map_err(io::Error::other);
+                        return render(&mut session, sf, view, field, &focused);
                     }
                     Step::Routes => {
                         for (i, route) in routes.iter().enumerate() {
@@ -708,7 +732,7 @@ fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
             };
             // Tern flattens the main column. Keep the styled setup block inside it.
             let view = ui::View::new().main(ui::col().child(ui::col().key("setup").role("collab.setup").child(brand).child(body)));
-            session.render(sf, view).map_err(io::Error::other)
+            render(&mut session, sf, view, field, &focused)
         },
         |step| {
             let mut session = session.borrow_mut();
@@ -720,6 +744,13 @@ fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
                 Ok(Some(Input::Msg(Msg::Setup(Action::SignIn(action)), _))) => Ok(sign_in_action(step, action, copy)),
                 Ok(Some(Input::Msg(Msg::Setup(action), _))) => Ok(Some(action)),
                 Ok(Some(Input::Msg(Msg::EndpointAction(action), _))) => Ok(Some(Action::Endpoint(action))),
+                Ok(Some(Input::Msg(Msg::EndpointField(page, field, edit), _))) => Ok(match step {
+                    Step::Endpoints(window) => {
+                        window.field_event(page, field, edit);
+                        Some(Action::Redraw)
+                    }
+                    _ => None,
+                }),
                 Ok(Some(Input::Key(key))) if key.name == "paste" => Ok(paste(step, key.text.unwrap_or_default())),
                 Ok(Some(Input::Key(key))) => Ok(super::tsp::key_event(&key).and_then(|key| key_action(step, key, copy))),
                 Ok(_) => Ok(None),

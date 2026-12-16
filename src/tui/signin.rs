@@ -24,6 +24,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use super::prompt::typed;
 use crate::harness::sign_in::{BadAddress, Need, PastedAddress, Provider, SignInEvent, unwrapped};
 
 const WAIT: Duration = Duration::from_secs(600);
@@ -46,6 +47,10 @@ const API_INPUT: &str = "Enter or paste an API key";
 const API_MASK: &str = "••••••••";
 const API_TOO_LONG: &str = "The API key is too long. Paste a shorter key or edit the field.";
 const API_RECORDING: &str = "This session records input. Open a session without TSP recording to enter an API key.";
+/// The Tern id of the window's field: in the overlay, and in the first
+/// setup's screen, which draws the window's body.
+pub(super) const FIELD_ID: &str = "layer.sign-in.body.field.input";
+pub(super) const SETUP_FIELD_ID: &str = "main.setup.body.field.input";
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Action {
@@ -407,6 +412,23 @@ impl Window {
         Some((preview, format!("{} characters{limit}", unwrapped(&self.input).chars().count())))
     }
 
+    /// The field Tern draws the input in: readonly, as Tern would draw a
+    /// typed key before collab can mask it; keys and pastes come to the
+    /// window. The caret stays after what the field shows.
+    fn field<M>(&self) -> tern_sdk::ui::Input<M> {
+        let mut field = tern_sdk::ui::input().key("input").readonly(true).mono(true);
+        if let Some((shown, count)) = self.shown() {
+            field = field.cursor(shown.encode_utf16().count()).text(shown).suffix(count);
+        }
+        field
+    }
+
+    /// Whether the window shows its field, which has the keys: the
+    /// overlay's `FIELD_ID`, or `SETUP_FIELD_ID` in the first setup.
+    pub(super) fn shows_field(&self) -> bool {
+        self.api_key || self.address.is_some()
+    }
+
     /// Who waits for the sign-in and why, then what the button does: the
     /// first screen's lines. `waiting` are the members'
     /// names.
@@ -474,15 +496,13 @@ impl Window {
         let mut body = ui::col().key("body").gap(ui::Gap::Sm);
         // the link is not shown: its state is this attempt's; Open and Copy take it
         if self.api_key {
-            let mut field = ui::input().key("field").readonly(true).mono(true).placeholder(API_INPUT);
-            if let Some((shown, count)) = self.shown() {
-                field = field.text(shown).suffix(count);
-            } else if self.submitted {
+            let mut field = self.field().placeholder(API_INPUT);
+            if self.input.is_empty() && self.submitted {
                 field = field.text(API_MASK);
             }
             body = body
                 .child(ui::text(self.api_prompt()).key("why"))
-                .child(field)
+                .child(field_of("API key", field))
                 .child(ui::button("Save API key").key("submit").disabled(!self.can_save_key()).keys(["enter"]).on_click(msg(Action::Submit)));
             if self.submitted {
                 body = body.child(ui::text("Checking the API key…").key("verdict"));
@@ -513,11 +533,8 @@ impl Window {
                 .child(ui::text(second).key("second"));
             // a field the paste goes to, as the terminal's: Tern's keys
             // and pastes come to the window, not to the field
-            let mut field = ui::input().key("field").readonly(true).mono(true).placeholder("Paste return address");
-            if let Some((shown, count)) = self.shown() {
-                field = field.text(shown).suffix(count);
-            }
-            body = body.child(field).child(
+            let field = self.field().placeholder("Paste return address");
+            body = body.child(field_of("Return address", field)).child(
                 ui::button("Submit return address")
                     .key("submit")
                     .disabled(self.input.is_empty() || self.submitted)
@@ -684,12 +701,11 @@ impl Window {
     }
 }
 
-/// Whether a character key with `m` types its character: no Ctrl or Alt,
-/// or both, as Windows sends AltGr. Windows has no bracketed paste: a
-/// paste comes as such keys.
-fn typed(m: KeyModifiers) -> bool {
-    let both = KeyModifiers::CONTROL | KeyModifiers::ALT;
-    !m.intersects(both) || m.contains(both)
+/// The labelled field around `input`. The first setup's column is as wide
+/// as its widest child, so the field asks for the width of its text.
+fn field_of<M>(label: &str, input: tern_sdk::ui::Input<M>) -> tern_sdk::ui::Field<M> {
+    use tern_sdk::ui::{Bound, Extent};
+    tern_sdk::ui::field(label).key("field").min(Bound::w(Extent::Ch(44.0))).child(input)
 }
 
 /// Opens `url` in a browser on collab's machine, off the UI thread; whether

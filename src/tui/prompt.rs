@@ -66,13 +66,34 @@ impl Prompt {
 
     /// Drops the selection. Returns true if deleting the selection handled the key.
     pub(super) fn consume_key_selection(&mut self, key: KeyEvent) -> bool {
-        let typed = matches!(key.code, KeyCode::Char(_)) && !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        let typed = matches!(key.code, KeyCode::Char(_)) && typed(key.modifiers);
         let deleted = matches!(key.code, KeyCode::Backspace | KeyCode::Delete);
         let cut = self.take_all() && (typed || deleted);
         if cut {
             self.clear();
         }
         cut && deleted
+    }
+
+    /// A text field's editing keys: a typed character, Backspace, Delete,
+    /// the arrows along the line, Home, End and Ctrl+A. False for any
+    /// other key, which the field's owner handles.
+    pub(super) fn edit_key(&mut self, key: KeyEvent) -> bool {
+        if self.consume_key_selection(key) {
+            return true;
+        }
+        match key.code {
+            KeyCode::Char('a') if key.modifiers == KeyModifiers::CONTROL => self.select_all(),
+            KeyCode::Char(c) if typed(key.modifiers) => self.insert_str(c.encode_utf8(&mut [0; 4])),
+            KeyCode::Backspace => self.backspace(),
+            KeyCode::Delete => self.delete(),
+            KeyCode::Left => self.left(),
+            KeyCode::Right => self.right(),
+            KeyCode::Home => self.home(),
+            KeyCode::End => self.end(),
+            _ => return false,
+        }
+        true
     }
 
     /// Replaces the text; the cursor goes to its end.
@@ -334,6 +355,14 @@ impl Prompt {
         }
         (rows, cursor)
     }
+}
+
+/// Whether a character key with `m` types its character: no Ctrl or Alt,
+/// or both, as Windows sends AltGr. Windows has no bracketed paste: a
+/// paste comes as such keys.
+pub(super) fn typed(m: KeyModifiers) -> bool {
+    let both = KeyModifiers::CONTROL | KeyModifiers::ALT;
+    !m.intersects(both) || m.contains(both)
 }
 
 #[cfg(test)]

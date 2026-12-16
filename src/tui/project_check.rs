@@ -317,21 +317,7 @@ impl App {
         if let Some(action) = action {
             self.project_check_action(id, action);
         } else if !check.answering && check.editing {
-            match k.code {
-                KeyCode::Char('a') if ctrl => check.draft.select_all(),
-                KeyCode::Char(c) if !ctrl && !k.modifiers.contains(KeyModifiers::ALT) => {
-                    check.draft.clear_selected();
-                    let mut bytes = [0; 4];
-                    check.draft.insert_str(c.encode_utf8(&mut bytes));
-                }
-                KeyCode::Backspace if !check.draft.consume_key_selection(k) => check.draft.backspace(),
-                KeyCode::Delete if !check.draft.consume_key_selection(k) => check.draft.delete(),
-                KeyCode::Home => check.draft.home(),
-                KeyCode::End => check.draft.end(),
-                KeyCode::Left => check.draft.left(),
-                KeyCode::Right => check.draft.right(),
-                _ => {}
-            }
+            check.draft.edit_key(k);
         } else {
             match k.code {
                 KeyCode::Up => check.scroll = check.scroll.saturating_sub(1),

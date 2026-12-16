@@ -3,12 +3,26 @@
 use super::*;
 use crate::harness::others::endpoint::{self, Model};
 use std::path::PathBuf;
+use std::sync::atomic::AtomicU64;
+use unicode_width::UnicodeWidthStr;
 
 const TITLE: &str = "Saved endpoints";
 const MASK: &str = "••••••••";
 const RECORDING: &str = "This session records input. Open a session without TSP recording to enter an API key.";
 const MAX_FIELD: usize = 16 * 1024;
 const FIELDS: [&str; 3] = ["API base URL", "Endpoint name", "API key"];
+/// The field the API key is typed in: readonly in Tern, as Tern draws a
+/// key typed in an editable field before collab can mask it.
+const KEY_FIELD: usize = 2;
+/// The Tern ids of the form's fields and of the context window's, which
+/// get the keys (the layer's overlay, its body, the field, the input).
+const FIELD_IDS: [&str; 3] = ["layer.endpoints.body.field0.input", "layer.endpoints.body.field1.input", "layer.endpoints.body.field2.input"];
+const WINDOW_LABEL: &str = "Context window (tokens)";
+const WINDOW_HINT: &str = "Leave empty to use 32k.";
+const WINDOW_ERROR: &str = "Enter a positive number of tokens.";
+/// Each page a window shows gets the next number, in every window, so an
+/// edit Tern sent to a page that is gone does not reach a newer one.
+static PAGES: AtomicU64 = AtomicU64::new(0);
 pub(super) const NO_TOOLS: &str = "The tool check found no tool calls. A member needs them; the turn stops if the endpoint refuses.";
 
 #[cfg(test)]
@@ -25,6 +39,22 @@ pub(super) enum Action {
     Close,
 }
 
+/// A change Tern's native editing made in a field: UTF-16 `[from, to)`
+/// became `text`, and the caret went to `cursor`.
+#[derive(Clone, Debug)]
+pub(super) struct Edit {
+    from: usize,
+    to: usize,
+    text: String,
+    cursor: usize,
+}
+
+impl From<&tern_sdk::wire::Edit> for Edit {
+    fn from(e: &tern_sdk::wire::Edit) -> Self {
+        Self { from: e.from, to: e.to, text: e.text.clone(), cursor: e.cursor }
+    }
+}
+
 struct Saved {
     name: String,
     models: Result<Vec<Model>, String>,
@@ -32,9 +62,9 @@ struct Saved {
 
 enum Page {
     List,
-    Add { fields: [String; 3], name_set: bool },
+    Add { fields: [Prompt; 3], name_set: bool },
     Endpoint(usize),
-    Window { endpoint: usize, model: usize, input: String },
+    Window { endpoint: usize, model: usize, input: Prompt },
     Remove(usize),
     Choose { endpoint: usize, model: String },
 }
@@ -108,8 +138,12 @@ pub(super) struct Window {
     saves: Vec<Saved>,
     job: Option<Job>,
     page: Page,
+    /// The page's number from `PAGES`.
+    shown: u64,
     pick: usize,
     note: Option<String>,
+    /// What is wrong with a field's text: the field, the reason.
+    invalid: Option<(usize, &'static str)>,
     recording: bool,
     setup: bool,
     check: Option<ToolCheck>,
@@ -140,7 +174,20 @@ fn saved(home: &Path) -> Vec<Saved> {
 impl Window {
     pub(super) fn new(home: PathBuf, recording: bool) -> Self {
         let saves = saved(&home);
-        Self { home, saves, job: None, page: Page::List, pick: 0, note: None, recording, setup: false, check: None, chosen: None }
+        Self {
+            home,
+            saves,
+            job: None,
+            page: Page::List,
+            shown: PAGES.fetch_add(1, Ordering::Relaxed),
+            pick: 0,
+            note: None,
+            invalid: None,
+            recording,
+            setup: false,
+            check: None,
+            chosen: None,
+        }
     }
 
     pub(super) fn setup(home: PathBuf, recording: bool) -> Self {
@@ -224,6 +271,7 @@ impl Window {
             return false;
         }
         self.note = None;
+        self.invalid = None;
         match (action, &mut self.page) {
             (Action::Add, Page::List) if self.recording => self.note = Some(RECORDING.into()),
             (Action::Add, Page::List) => self.show(Page::Add { fields: Default::default(), name_set: false }),
@@ -251,7 +299,8 @@ impl Window {
             (Action::Pick(i), Page::Endpoint(at)) => {
                 let at = *at;
                 if let Some(model) = self.model(at, i).filter(|m| m.window.is_none()) {
-                    let input = model.window_set.map_or_else(String::new, |w| w.to_string());
+                    let mut input = Prompt::default();
+                    input.set(model.window_set.map_or_else(String::new, |w| w.to_string()));
                     self.show(Page::Window { endpoint: at, model: i, input });
                 }
             }
@@ -265,13 +314,13 @@ impl Window {
             }
             (Action::Save, Page::Add { fields, .. }) => {
                 let [url, name, key] = fields;
-                let input = endpoint::parse_base_url(url).and_then(|url| endpoint::valid_name(name).map(|()| url));
-                match input {
-                    Ok(url) => {
-                        let (name, key) = (name.clone(), std::mem::take(key));
+                match (endpoint::parse_base_url(url.text()), endpoint::valid_name(name.text())) {
+                    (Err(reason), _) => self.invalid = Some((0, reason)),
+                    (_, Err(reason)) => self.invalid = Some((1, reason)),
+                    (Ok(url), Ok(())) => {
+                        let (name, key) = (name.text().to_owned(), key.take());
                         self.run(move |home, stop| endpoint::add(home, &name, &url, key, stop).map(drop));
                     }
-                    Err(reason) => self.note = Some(reason.into()),
                 }
             }
             (Action::Save, Page::Remove(at)) => {
@@ -280,13 +329,13 @@ impl Window {
             }
             (Action::Save, Page::Window { endpoint: at, model, input }) => {
                 let (at, model) = (*at, *model);
-                let value = if input.is_empty() { Some(None) } else { input.parse::<u64>().ok().filter(|&n| n > 0).map(Some) };
+                let value = if input.is_empty() { Some(None) } else { input.text().parse::<u64>().ok().filter(|&n| n > 0).map(Some) };
                 match (value, self.model(at, model)) {
                     (Some(window), Some(model)) => {
                         let (name, id) = (self.saves[at].name.clone(), model.id.clone());
                         self.run(move |home, _| endpoint::set_window(home, &name, &id, window).map(drop));
                     }
-                    (None, _) => self.note = Some("Enter a positive number of tokens.".into()),
+                    (None, _) => self.invalid = Some((0, WINDOW_ERROR)),
                     _ => {}
                 }
             }
@@ -307,63 +356,100 @@ impl Window {
 
     fn show(&mut self, page: Page) {
         self.page = page;
+        self.shown = PAGES.fetch_add(1, Ordering::Relaxed);
         self.pick = 0;
     }
 
-    fn edit(&mut self, change: impl FnOnce(&mut String)) {
+    /// The field the keys edit: the form's picked one, or the context
+    /// window's.
+    fn field(&self) -> Option<&Prompt> {
+        match &self.page {
+            Page::Add { fields, .. } => fields.get(self.pick),
+            Page::Window { input, .. } => Some(input),
+            _ => None,
+        }
+    }
+
+    /// Whether `more` bytes still fit in the field the keys edit.
+    fn fits(&self, more: usize) -> bool {
+        self.field().is_some_and(|f| f.text().len() + more <= MAX_FIELD)
+    }
+
+    /// Changes the field the keys edit. A new address suggests a name
+    /// until the name is changed by hand.
+    fn edit(&mut self, change: impl FnOnce(&mut Prompt)) {
         if self.busy() {
             return;
         }
-        match &mut self.page {
-            Page::Add { fields, name_set } => {
-                change(&mut fields[self.pick]);
-                if self.pick == 1 {
-                    *name_set = true;
-                } else if self.pick == 0 && !*name_set {
-                    let taken = self.saves.iter().map(|s| s.name.clone()).collect::<Vec<_>>();
-                    fields[1] = endpoint::suggest_name(&fields[0], &taken);
-                }
-            }
-            Page::Window { input, .. } => change(input),
+        let pick = self.pick;
+        let field = match &mut self.page {
+            Page::Add { fields, .. } => &mut fields[pick],
+            Page::Window { input, .. } => input,
             _ => return,
+        };
+        let before = field.text().to_owned();
+        change(field);
+        if field.text() == before {
+            return;
+        }
+        if let Page::Add { fields, name_set } = &mut self.page {
+            if pick == 1 {
+                *name_set = true;
+            } else if pick == 0 && !*name_set {
+                let taken = self.saves.iter().map(|s| s.name.clone()).collect::<Vec<_>>();
+                fields[1].set(endpoint::suggest_name(fields[0].text(), &taken));
+            }
         }
         self.note = None;
+        self.invalid = None;
     }
 
     pub(super) fn paste(&mut self, text: &str) {
-        self.edit(|field| {
-            let text = text.trim();
-            if text.len() <= MAX_FIELD && !text.chars().any(char::is_control) {
-                field.clear();
-                field.push_str(text);
+        let text = text.trim();
+        if self.fits(text.len()) && !text.chars().any(char::is_control) {
+            self.edit(|field| {
+                field.clear_selected();
+                field.insert_str(text);
+            });
+        }
+    }
+
+    /// A field of the page Tern drew as `page` got the keys (`edit` none)
+    /// or was edited. Anything for another page or field is late and
+    /// dropped, as is an edit of the API key, whose field takes no edits.
+    pub(super) fn field_event(&mut self, page: u64, field: usize, edit: Option<Edit>) {
+        if page != self.shown || self.busy() {
+            return;
+        }
+        let fields = match self.page {
+            Page::Add { .. } => FIELDS.len(),
+            Page::Window { .. } => 1,
+            _ => return,
+        };
+        match edit {
+            None if field < fields => self.pick = field,
+            Some(e) if field == self.pick && (fields == 1 || field != KEY_FIELD) && self.fits(e.text.len()) && !e.text.chars().any(char::is_control) => {
+                self.edit(|f| f.edit(e.from, e.to, &e.text, e.cursor));
             }
-        });
+            _ => {}
+        }
+    }
+
+    /// The Tern id of the field that has the keys, while one shows.
+    pub(super) fn focus(&self) -> Option<&'static str> {
+        match self.page {
+            _ if self.busy() => None,
+            Page::Add { .. } => FIELD_IDS.get(self.pick).copied(),
+            Page::Window { .. } => Some(FIELD_IDS[0]),
+            _ => None,
+        }
     }
 
     pub(super) fn key(&mut self, key: KeyEvent) -> bool {
-        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let action = match key.code {
             KeyCode::Esc => Action::Back,
-            KeyCode::Char('c') if ctrl => Action::Close,
+            KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => Action::Close,
             _ if self.busy() => return false,
-            KeyCode::Char('a') if ctrl => {
-                self.edit(String::clear);
-                return false;
-            }
-            KeyCode::Backspace => {
-                self.edit(|field| {
-                    field.pop();
-                });
-                return false;
-            }
-            KeyCode::Char(c) if !c.is_control() && (!ctrl || key.modifiers.contains(KeyModifiers::ALT)) => {
-                self.edit(|field| {
-                    if field.len() + c.len_utf8() <= MAX_FIELD {
-                        field.push(c);
-                    }
-                });
-                return false;
-            }
             KeyCode::Enter if self.save_button().is_some() => Action::Save,
             KeyCode::Enter => self.row(self.pick).map_or(Action::Add, |r| r.action),
             KeyCode::Up | KeyCode::Down | KeyCode::Tab | KeyCode::BackTab => {
@@ -371,7 +457,13 @@ impl Window {
                 self.pick = if matches!(key.code, KeyCode::Up | KeyCode::BackTab) { (self.pick + count - 1) % count } else { (self.pick + 1) % count };
                 return false;
             }
-            _ => return false,
+            KeyCode::Char(c) if !self.fits(c.len_utf8()) => return false,
+            _ => {
+                self.edit(|field| {
+                    field.edit_key(key);
+                });
+                return false;
+            }
         };
         self.act(action)
     }
@@ -419,7 +511,6 @@ impl Window {
 
     fn prompt(&self) -> Option<String> {
         match &self.page {
-            Page::Window { input, .. } => Some(format!("Context window (tokens): {input}\nLeave empty to use 32k.")),
             Page::Remove(at) => {
                 Some(format!("Remove {}?\nMembers that use this endpoint cannot start a new turn until you add it again.", self.saves[*at].name))
             }
@@ -457,17 +548,43 @@ impl Window {
         if self.busy() {
             body = body.child(ui::text(self.checking()).key("checking"));
         } else {
-            if let Page::Add { fields, .. } = &self.page {
-                for (i, label) in FIELDS.iter().enumerate() {
+            let fields: Vec<(&str, &Prompt)> = match &self.page {
+                Page::Add { fields, .. } => FIELDS.into_iter().zip(fields).collect(),
+                Page::Window { input, .. } => vec![(WINDOW_LABEL, input)],
+                _ => Vec::new(),
+            };
+            for (i, &(label, prompt)) in fields.iter().enumerate() {
+                let before = &prompt.text()[..prompt.cursor()];
+                let (input, caret) = if fields.len() > 1 && i == KEY_FIELD {
+                    // dots, never the key; keys and pastes come to the window
+                    let input = ui::input().text("•".repeat(prompt.text().chars().count())).readonly(true).mono(true).on_click(act(Action::Pick(i)));
+                    (input, before.chars().count())
+                } else {
+                    let page = self.shown;
                     let input = ui::input()
-                        .key(format!("field{i}"))
-                        .prompt(format!("{label}: "))
-                        .text(field_value(fields, i))
-                        .readonly(true)
-                        .on_click(act(Action::Pick(i)));
-                    body = body.child(if i == self.pick { input.suffix("Editing") } else { input });
+                        .text(prompt.text())
+                        .on_focus(tsp::Msg::EndpointField(page, i, None))
+                        .on_edit(move |e| tsp::Msg::EndpointField(page, i, Some(e.into())));
+                    (input, before.encode_utf16().count())
+                };
+                // the caret only in the field that has the keys
+                let input = match i == self.pick {
+                    true if prompt.all() => input.cursor(caret).anchor(0usize),
+                    true => input.cursor(caret),
+                    false => input,
+                };
+                let mut field = ui::field(label).key(format!("field{i}")).child(input.key("input"));
+                if matches!(self.page, Page::Window { .. }) {
+                    field = field.hint(WINDOW_HINT);
                 }
-            } else {
+                if let Some((at, reason)) = self.invalid
+                    && at == i
+                {
+                    field = field.error(reason);
+                }
+                body = body.child(field);
+            }
+            if fields.is_empty() {
                 for (i, row) in self.shown_rows(8) {
                     let mut button = ui::button(row.text).key(format!("row{i}")).on_click(act(row.action));
                     if i == self.pick {
@@ -512,6 +629,7 @@ impl Window {
         frame.render_widget(Clear, area);
         frame.render_widget(block, area);
         let mut y = inner.y;
+        let mut caret = None;
         let mut draw = |text: &str, selected, action: Option<Action>| {
             let line = if selected { Line::styled(text, Style::default().fg(Color::Cyan)) } else { Line::raw(text) };
             let p = Paragraph::new(line).wrap(Wrap { trim: false });
@@ -523,7 +641,9 @@ impl Window {
                     hit(rect, act);
                 }
                 y += h;
+                return Some(rect);
             }
+            None
         };
         draw(" Back or close [Esc] ", false, Some(Action::Back));
         if let Some(prompt) = self.prompt() {
@@ -534,23 +654,43 @@ impl Window {
         if self.busy() {
             draw(self.checking(), false, None);
         } else {
+            if let Page::Window { input, .. } = &self.page {
+                let label = format!("{WINDOW_LABEL}: ");
+                caret = draw(&format!("{label}{}", input.text()), false, None).map(|rect| (rect, label.width() + input.text()[..input.cursor()].width()));
+                draw(WINDOW_HINT, false, None);
+            }
             if let Some(label) = self.save_button() {
                 draw(&format!("{label} [Enter]"), false, Some(Action::Save));
             }
             if let Some(note) = self.message() {
                 draw(note, false, None);
             }
-            for (i, row) in self.shown_rows(usize::from(inner.height.saturating_sub(8)).clamp(1, 8)) {
-                draw(
-                    &format!("{} {}", if i == self.pick { "›" } else { " " }, cut(&row.text, usize::from(inner.width.saturating_sub(2)))),
-                    i == self.pick,
-                    Some(row.action),
-                );
+            if let Some((_, reason)) = self.invalid {
+                draw(reason, false, None);
             }
+            for (i, row) in self.shown_rows(usize::from(inner.height.saturating_sub(8)).clamp(1, 8)) {
+                let text = cut(&row.text, usize::from(inner.width.saturating_sub(2)));
+                let rect = draw(&format!("{} {text}", if i == self.pick { "›" } else { " " }), i == self.pick, Some(row.action));
+                if let Page::Add { fields, .. } = &self.page
+                    && i == self.pick
+                    && text == row.text
+                    && (i == KEY_FIELD || field_value(fields, i) == fields[i].text())
+                {
+                    // the caret where the keys edit, while the whole text shows
+                    let field = &fields[i];
+                    let at = if i == KEY_FIELD { field_value(fields, i).width() } else { field.text()[..field.cursor()].width() };
+                    caret = rect.map(|rect| (rect, 2 + FIELDS[i].len() + 2 + at));
+                }
+            }
+        }
+        if let Some((rect, x)) = caret
+            && x < usize::from(rect.width)
+        {
+            frame.set_cursor_position((rect.x + x as u16, rect.y));
         }
     }
 }
 
-fn field_value(fields: &[String; 3], i: usize) -> String {
-    if i == 2 && !fields[i].is_empty() { MASK.into() } else { cut(&fields[i], 70) }
+fn field_value(fields: &[Prompt; 3], i: usize) -> String {
+    if i == KEY_FIELD && !fields[i].is_empty() { MASK.into() } else { cut(fields[i].text(), 70) }
 }

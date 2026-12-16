@@ -183,7 +183,7 @@ impl App {
 
     pub(super) fn question_edit_key(&mut self, key: KeyEvent) -> bool {
         let Some((id, page, prompt)) = &mut self.question_drafts.edit else { return false };
-        if prompt.consume_key_selection(key) {
+        if prompt.edit_key(key) {
             return true;
         }
         let (id, page) = (*id, *page);
@@ -191,15 +191,8 @@ impl App {
             KeyCode::Esc => self.question_action(id, page, Action::BackOther),
             KeyCode::Enter if key.modifiers.is_empty() => self.question_action(id, page, Action::SaveOther),
             KeyCode::Enter => prompt.insert_str("\n"),
-            KeyCode::Left => prompt.left(),
-            KeyCode::Right => prompt.right(),
             KeyCode::Up => _ = prompt.up(),
             KeyCode::Down => _ = prompt.down(),
-            KeyCode::Home => prompt.home(),
-            KeyCode::End => prompt.end(),
-            KeyCode::Backspace => prompt.backspace(),
-            KeyCode::Delete => prompt.delete(),
-            KeyCode::Char(c) if !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) => prompt.insert_str(c.encode_utf8(&mut [0; 4])),
             _ => return false,
         }
         true
