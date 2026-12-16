@@ -182,6 +182,19 @@ for scenario do
     fi
   fi
   [ "$status" -eq 0 ] || exit "$status"
+  if [ "$UI" != terminal ]; then
+    for log in "$tmp/home"/*/*/collab.log; do
+      [ -f "$log" ] || continue
+      # Match the error lines from log_terminal_error in src/tui/tsp.rs.
+      if grep -E '^[0-9]{2}:[0-9]{2}:[0-9]{2} Tern (protocol|stylesheet) error: frame=' "$log" >&2; then
+        printf 'run.sh: %s logged a Tern error\n' "$name" >&2
+        exit 1
+      else
+        status=$?
+        [ "$status" -eq 1 ] || exit "$status"
+      fi
+    done
+  fi
   cleanup
   trap - EXIT INT TERM HUP
 done

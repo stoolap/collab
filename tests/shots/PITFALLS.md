@@ -7,6 +7,10 @@ Before a Tern update, see `TERN-CHECK.md`.
 
 ## Scenes
 
+- **A PNG does not mean the Tern scene passed.** After a Tern scene, the
+  runner checks its `collab.log`. It prints the scene name and fails on a
+  Tern protocol or stylesheet error, even if Tern wrote the PNG. No scene
+  is exempt. (1879)
 - **A scene must not leave a process or wait without a limit.** Use
   `shot_deadline` and `shot_tick` from `wait.sh` for readiness polls.
   Start scene helpers through `run.sh` so they stop with their pane. (1573)
