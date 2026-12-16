@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 pub use crate::store::About;
 pub use crate::store::SYSTEM;
-use crate::store::{Measured, OpenPoll, Session};
+use crate::store::{Measured, OpenPoll, Session, TaskWait};
 pub use crate::text::local_time;
 
 mod plan_delegation;
@@ -39,6 +39,8 @@ pub use questions::QuestionWake;
 pub(crate) use questions::saved_test_answer;
 mod report;
 mod review;
+mod task_waits;
+pub(crate) use task_waits::reply_target;
 
 pub(crate) use plan_delegation::{MemberPlanVerdict, named_plan_task};
 use polls::poll_voters;
@@ -641,17 +643,40 @@ impl Hub {
         wake: Option<&str>,
         body: &mut String,
     ) -> stoolap::Result<Option<i64>> {
+        self.add_task_wait(title, author, parent, accept, seen, due, wake, body, None).map(|result| result.ok().flatten())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn add_task_wait(
+        &self,
+        title: &str,
+        author: &str,
+        parent: Option<i64>,
+        accept: &[&str],
+        seen: i64,
+        due: Option<(i64, Option<&str>)>,
+        wake: Option<&str>,
+        body: &mut String,
+        wait: Option<TaskWait>,
+    ) -> stoolap::Result<Result<Option<i64>, String>> {
         let mut st = self.lock();
         // the same work: what it comes from, or a part of the same task
         let (re, mut tasks) = refs(title);
         tasks.extend(parent);
         if behind(&st, author, seen, re, None, &tasks) {
-            return Ok(None);
+            return Ok(Ok(None));
         }
         st.board_ok = false;
         let id = st.next_task;
         let criteria = (!accept.is_empty()).then(|| accept.join("\n"));
-        st.session.add_task_due(id, title, author, parent, criteria.as_deref(), due)?;
+        if let Some(wait) = wait {
+            if let Err(why) = task_waits::validate(&st, id, parent, wait, seen)? {
+                return Ok(Err(why));
+            }
+            st.session.add_waiting_task(id, title, author, parent, criteria.as_deref(), wait)?;
+        } else {
+            st.session.add_task_due(id, title, author, parent, criteria.as_deref(), due)?;
+        }
         st.next_task += 1;
         body.clear();
         let _ = write!(body, "@{author} added task {id}");
@@ -673,7 +698,7 @@ impl Hub {
         }
         let about = About { whom: wake.map(str::to_owned), ..About::of(author, Some(id), None) };
         self.insert_locked(st, SYSTEM, "task", body, Some(author), wake, &about)?;
-        Ok(Some(id))
+        Ok(Ok(Some(id)))
     }
 
     /// Replaces the author's criteria without removing a review command.
@@ -828,9 +853,9 @@ impl Hub {
         let mut st = self.lock();
         if !st.board_ok {
             let voters = poll_voters(&st);
-            let State { session, board, open_polls, .. } = &mut *st;
+            let State { session, board, open_polls, person, .. } = &mut *st;
             board.clear();
-            if session.board(board)? == 0 && open_polls.is_empty() {
+            if session.board_for_person(board, person.as_deref().unwrap_or("the user"))? == 0 && open_polls.is_empty() {
                 board.push_str("(none)\n");
             }
             for poll in open_polls {

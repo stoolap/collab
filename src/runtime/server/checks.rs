@@ -405,6 +405,8 @@ impl PendingCheck {
         };
         if let Err(e) = result {
             crate::log!("collab: task {id}'s check: {e}");
+        } else if solo && let Err(e) = super::task_waits::task_wait_closed(hub, id) {
+            crate::log!("collab: could not update waits for task {id}: {e}");
         }
     }
 }

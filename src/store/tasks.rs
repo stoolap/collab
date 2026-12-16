@@ -18,6 +18,43 @@
 use super::*;
 use crate::text::local_time;
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum TaskWait {
+    Task(i64),
+    Reply(i64),
+}
+
+pub(crate) const WAIT_RELEASE: &str = "task.wait.release";
+
+#[derive(Debug)]
+pub(crate) struct WaitTarget {
+    pub id: i64,
+    pub status: String,
+    pub no_commit: bool,
+    pub pr: Option<i64>,
+    pub sha: Option<String>,
+    pub checking: bool,
+}
+
+impl TaskWait {
+    fn fields(self) -> (Option<i64>, Option<i64>) {
+        match self {
+            Self::Task(id) => (Some(id), None),
+            Self::Reply(id) => (None, Some(id)),
+        }
+    }
+
+    pub(crate) fn reason(self, person: &str) -> String {
+        match self {
+            Self::Task(id) => format!("Waiting for task {id} to merge"),
+            Self::Reply(id) => format!("Waiting for {person}’s answer to #{id}"),
+        }
+    }
+}
+
+const SET_WAIT: &str = "INSERT INTO task_waits (task, target_task, question) VALUES ($1, $2, $3) \
+                        ON CONFLICT (task) DO UPDATE SET target_task = $2, question = $3";
+
 pub(crate) struct TaskNotice<'a> {
     pub task: i64,
     pub step: &'a str,
@@ -79,6 +116,122 @@ pub(super) const PASS_DELIVERY: &str =
 pub(super) const SET_APPROVED: &str = "INSERT INTO agents (name, approved) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET approved = $2";
 
 impl Session {
+    pub(crate) fn task_wait(&self, id: i64) -> Result<Option<TaskWait>> {
+        let mut rows = self.db.query("SELECT target_task, question FROM task_waits WHERE task = $1", (id,))?;
+        rows.next().transpose().and_then(|row| row.map(|r| Ok(wait_from(r.get(0)?, r.get(1)?))).transpose().map(Option::flatten))
+    }
+
+    pub(crate) fn set_task_wait(&self, id: i64, wait: TaskWait) -> Result<()> {
+        let (target, question) = wait.fields();
+        self.db.execute(SET_WAIT, (id, target, question)).map(drop)
+    }
+
+    pub(crate) fn clear_task_wait(&self, id: i64) -> Result<()> {
+        self.db.execute("DELETE FROM task_waits WHERE task = $1", (id,)).map(drop)
+    }
+
+    /// A path from the proposed target back to the waiting task would deadlock it.
+    pub(crate) fn wait_cycle(&self, id: i64, target: i64, new_parent: Option<i64>) -> Result<bool> {
+        let mut next = vec![target];
+        let mut seen = std::collections::HashSet::new();
+        while let Some(n) = next.pop() {
+            if n == id || Some(n) == new_parent {
+                return Ok(true);
+            }
+            if seen.insert(n) {
+                if let Some(TaskWait::Task(target)) = self.task_wait(n)? {
+                    next.push(target);
+                }
+                self.parts(n, &mut next)?;
+            }
+        }
+        Ok(false)
+    }
+
+    pub(crate) fn waited_tasks(&self) -> Result<Vec<WaitTarget>> {
+        self.db.query("SELECT DISTINCT t.id, t.status, t.no_commit, t.pr, t.done_at, t.check_commands IS NOT NULL AND NOT t.check_passed FROM task_waits w JOIN tasks t ON t.id = w.target_task", ())?
+            .map(|r| {
+                let r = r?;
+                Ok(WaitTarget { id: r.get(0)?, status: r.get(1)?, no_commit: r.get::<Option<bool>>(2)?.unwrap_or(false), pr: r.get(3)?, sha: r.get(4)?, checking: r.get::<Option<bool>>(5)?.unwrap_or(false) })
+            }).collect()
+    }
+
+    pub(crate) fn wait_target(&self, id: i64) -> Result<Option<WaitTarget>> {
+        self.db
+            .query("SELECT status, no_commit, pr, done_at, check_commands IS NOT NULL AND NOT check_passed FROM tasks WHERE id = $1", (id,))?
+            .next()
+            .map(|r| {
+                let r = r?;
+                Ok(WaitTarget {
+                    id,
+                    status: r.get(0)?,
+                    no_commit: r.get::<Option<bool>>(1)?.unwrap_or(false),
+                    pr: r.get(2)?,
+                    sha: r.get(3)?,
+                    checking: r.get::<Option<bool>>(4)?.unwrap_or(false),
+                })
+            })
+            .transpose()
+    }
+
+    pub(crate) fn wait_question(&self, id: i64) -> Result<Option<(String, String, String)>> {
+        self.db
+            .query("SELECT author, kind, body FROM messages WHERE id = $1", (id,))?
+            .next()
+            .map(|r| {
+                let r = r?;
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .transpose()
+    }
+
+    pub(crate) fn wait_replies(&self, after: i64, person: &str, mut find: impl FnMut(&str) -> bool) -> Result<Option<i64>> {
+        for row in self.db.query("SELECT id, body FROM messages WHERE id > $1 AND author = $2 AND kind = 'say' ORDER BY id", (after, person))? {
+            let row = row?;
+            if find(&row.get::<String>(1)?) {
+                return Ok(Some(row.get(0)?));
+            }
+        }
+        Ok(None)
+    }
+
+    pub(crate) fn waiting_questions(&self) -> Result<Vec<i64>> {
+        self.db.query("SELECT DISTINCT question FROM task_waits WHERE question IS NOT NULL ORDER BY question", ())?.map(|r| r?.get(0)).collect()
+    }
+
+    pub(crate) fn waiting_holders(&self) -> Result<Vec<i64>> {
+        self.db.query("SELECT w.task FROM task_waits w JOIN tasks t ON t.id = w.task WHERE t.status = 'claimed'", ())?.map(|r| r?.get(0)).collect()
+    }
+
+    pub(crate) fn waiting_on(&self, wait: TaskWait) -> Result<Vec<i64>> {
+        let (query, target) = match wait {
+            TaskWait::Task(n) => ("SELECT task FROM task_waits WHERE target_task = $1 ORDER BY task", n),
+            TaskWait::Reply(n) => ("SELECT task FROM task_waits WHERE question = $1 ORDER BY task", n),
+        };
+        self.db.query(query, (target,))?.map(|r| r?.get(0)).collect()
+    }
+
+    /// Clear one specific wait, recording its notice and transport delivery together.
+    pub(crate) fn finish_task_wait(&self, task: i64, wait: TaskWait, msg: i64, body: &str, about: &About) -> Result<bool> {
+        let mut tx = self.db.begin()?;
+        let (query, target) = match wait {
+            TaskWait::Task(n) => ("DELETE FROM task_waits WHERE task = $1 AND target_task = $2", n),
+            TaskWait::Reply(n) => ("DELETE FROM task_waits WHERE task = $1 AND question = $2", n),
+        };
+        if tx.execute(query, (task, target))? == 0 {
+            return Ok(false);
+        }
+        tx.execute(
+            INSERT_MESSAGE,
+            (msg, SYSTEM, "task", body, about.actor.as_deref(), Some(task), None::<&str>, about.step.as_deref(), about.whom.as_deref()),
+        )?;
+        if about.whom.is_some() {
+            tx.execute("INSERT INTO ask_delivery (answer_id) VALUES ($1)", (msg,))?;
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
     /// Task notices in a catch-up's older page, newest first. The message gives
     /// the owner at that point; the task row supplies its title.
     pub(crate) fn task_notices(&self, first: i64, last: i64, mut each: impl FnMut(TaskNotice<'_>)) -> Result<()> {
@@ -247,6 +400,10 @@ impl Session {
 
     /// Appends the open and claimed tasks to `out`; returns how many.
     pub fn board(&self, out: &mut String) -> Result<usize> {
+        self.board_for_person(out, "the user")
+    }
+
+    pub(crate) fn board_for_person(&self, out: &mut String, person: &str) -> Result<usize> {
         let mut rows = self.board.query(())?;
         let mut n = 0;
         while rows.advance() {
@@ -281,7 +438,11 @@ impl Session {
             if let Some(n) = r.get(6).and_then(Value::as_int64) {
                 let _ = write!(out, " [PR #{n}]");
             }
-            let _ = writeln!(out, " {}", text(r, 3));
+            let _ = write!(out, " {}", text(r, 3));
+            if let Some(wait) = wait_from(r.get(8).and_then(Value::as_int64), r.get(9).and_then(Value::as_int64)) {
+                let _ = write!(out, " · {}", wait.reason(person));
+            }
+            out.push('\n');
         }
         if let Some(e) = rows.error() {
             return Err(e);
@@ -306,6 +467,17 @@ impl Session {
         let (status, at, owner) = due.map_or(("open", None, None), |(at, owner)| ("scheduled", Some(at), owner));
         self.task_add.execute((id, title, author, parent, accept, status, at, owner))?;
         Ok(())
+    }
+
+    pub(crate) fn add_waiting_task(&self, id: i64, title: &str, author: &str, parent: Option<i64>, accept: Option<&str>, wait: TaskWait) -> Result<()> {
+        let mut tx = self.db.begin()?;
+        tx.execute(
+            "INSERT INTO tasks (id, title, author, parent, accept, review_accept) VALUES ($1, $2, $3, $4, $5, '')",
+            (id, title, author, parent, accept),
+        )?;
+        let (target, question) = wait.fields();
+        tx.execute(SET_WAIT, (id, target, question))?;
+        tx.commit()
     }
 
     /// Task `id`'s acceptance criteria, one per line; empty without any.
@@ -442,6 +614,9 @@ impl Session {
         let status = if reviewer.is_some() { "review" } else { "done" };
         let (sha, commands) = delivery.flatten().unzip();
         let changed = self.done.execute((note, id, owner, status, reviewer, no_commit, at, delivery.is_some(), sha, commands, pr))?;
+        if changed == 1 {
+            self.clear_task_wait(id)?;
+        }
         self.describe(id, title, changed == 1)
     }
 
@@ -591,6 +766,9 @@ impl Session {
     /// Drops task `id`: `who` holds it, or wrote it and no one took it.
     pub fn drop_task(&self, id: i64, who: &str, reason: &str, title: &mut String) -> Result<Option<Refusal>> {
         let changed = self.drop_task.execute((reason, id, who))?;
+        if changed == 1 {
+            self.clear_task_wait(id)?;
+        }
         self.describe(id, title, changed == 1)
     }
 
@@ -598,6 +776,9 @@ impl Session {
     /// for whoever claims it next.
     pub fn hand_off(&self, id: i64, who: &str, note: &str, title: &mut String) -> Result<Option<Refusal>> {
         let changed = self.hand_off.execute((note, id, who))?;
+        if changed == 1 {
+            self.clear_task_wait(id)?;
+        }
         self.describe(id, title, changed == 1)
     }
 
@@ -719,7 +900,12 @@ impl Session {
         while rows.advance() {
             ids.push(int(rows.current_row(), 0));
         }
-        rows.error().map_or(Ok(()), Err)
+        if let Some(e) = rows.error() {
+            return Err(e);
+        }
+        drop(rows);
+        self.db.execute("DELETE FROM task_waits WHERE task IN (SELECT id FROM tasks WHERE status = 'dropped')", ())?;
+        Ok(())
     }
 
     /// Reopens every task `owner` holds; appends their ids to `ids`. One
@@ -732,7 +918,17 @@ impl Session {
         }
         match rows.error() {
             Some(e) => Err(e),
-            None => Ok(()),
+            None => {
+                drop(rows);
+                for &id in ids.iter() {
+                    self.clear_task_wait(id)?;
+                }
+                Ok(())
+            }
         }
     }
+}
+
+fn wait_from(target: Option<i64>, question: Option<i64>) -> Option<TaskWait> {
+    target.map(TaskWait::Task).or_else(|| question.map(TaskWait::Reply))
 }

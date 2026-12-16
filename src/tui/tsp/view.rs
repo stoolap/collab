@@ -119,11 +119,11 @@ impl App {
         let mut dock: Vec<Node<Msg>> = Vec::new();
         self.dock_toasts(&mut dock);
         let (why_shown, shown_poll) = self.decision_cards(&mut dock);
-        let mut layer = Vec::new();
-        self.panel_overlays(&mut layer, suggestion_width);
-        self.autocomplete_overlay(&mut layer);
         let mut board = String::new();
         let _ = self.hub.board(&mut board);
+        let mut layer = Vec::new();
+        self.panel_overlays(&mut layer, suggestion_width, &board);
+        self.autocomplete_overlay(&mut layer);
         self.dock_status(&mut dock, &board);
         let fresh = self.dock_composer(&mut dock, &board, why_shown, suggestion_width);
         if self.tape {
@@ -365,7 +365,7 @@ impl App {
         (why_shown, shown_poll)
     }
 
-    fn panel_overlays(&self, layer: &mut Vec<Node<Msg>>, suggestion_width: usize) {
+    fn panel_overlays(&self, layer: &mut Vec<Node<Msg>>, suggestion_width: usize, board: &str) {
         // the Ctrl+T or Ctrl+O panel: a sheet at the right of the stream,
         // which stays in sight; a click outside it closes it, as Esc does.
         // The person's messages at the left, by their seg.
@@ -404,19 +404,18 @@ impl App {
         };
         match self.panel {
             Some((Panel::Tasks, _)) => {
-                let mut board = String::new();
-                let _ = self.hub.board(&mut board);
                 let mut rows: Vec<Node<Msg>> = Vec::new();
-                if let Some(list) = self.checklist(&board, "full") {
+                if let Some(list) = self.checklist(board, "full") {
                     rows.push(list);
                 }
+                rows.extend(self.task_question_links(board));
                 rows.extend(
                     board
                         .lines()
                         .filter_map(poll_item)
                         .map(|(id, voted, question)| ui::md(format!("**poll {id}** · {voted} voted  \n{question}")).key(format!("poll{id}")).into()),
                 );
-                rows.extend(self.plan_approval(&board));
+                rows.extend(self.plan_approval(board));
                 if rows.is_empty() {
                     rows.push(ui::text("no open tasks").key("none").into());
                 }
@@ -477,6 +476,13 @@ impl App {
                     }
                 });
                 let posts = ui::scroll().key("thread").prop("stick", "end").prop("grow", true).children(posts);
+                let waiting = board.lines().filter_map(board_item).filter_map(|(id, _, title)| {
+                    let question = super::super::task_wait_question(title)?;
+                    (question == self.entries[i].post).then(|| {
+                        ui::text(format!("Task {id} · {}", super::super::task_title_wait(title).1.unwrap_or_default())).key(format!("wait-{id}")).into()
+                    })
+                });
+                let waiting: Vec<Node<Msg>> = waiting.collect();
                 // the reply answers its newest post not the person's
                 let e = self.replying().unwrap_or(&self.entries[i]);
                 // in the head, so a long post needs no scroll back up to them
@@ -510,7 +516,8 @@ impl App {
                     .sendable(true)
                     .on_send(|t| Msg::Send(t.to_owned()))
                     .on_edit(|e| Msg::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len));
-                layer.push(inbox(format!("@{}", e.who), posts.into(), nav, close_x(false)).foot(reply).into());
+                let body = if waiting.is_empty() { posts.into() } else { ui::col().key("conversation").children(waiting).child(posts).into() };
+                layer.push(inbox(format!("@{}", e.who), body, nav, close_x(false)).foot(reply).into());
             }
             Some((Panel::Inbox, row)) => {
                 // the posts to the person as a mail list: a row a post, newest first, who

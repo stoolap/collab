@@ -1,0 +1,155 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+use super::*;
+use crate::store::{WAIT_RELEASE, WaitTarget};
+
+/// Only a reply heading, not a reference in the body, answers a wait.
+pub(crate) fn reply_target(body: &str) -> Option<i64> {
+    let line = body.lines().next()?.trim_start();
+    let bare = line.strip_prefix('@').and_then(|s| s.split_once(char::is_whitespace)).map_or(line, |(_, s)| s.trim_start());
+    let rest = bare.strip_prefix("re://").or_else(|| bare.strip_prefix("re #"))?;
+    let (id, _) = rest.split_once(char::is_whitespace)?;
+    id.parse().ok()
+}
+
+pub(super) fn validate(st: &State, id: i64, new_parent: Option<i64>, wait: TaskWait, seen: i64) -> stoolap::Result<Result<(), String>> {
+    let s = &st.session;
+    let why = match wait {
+        TaskWait::Task(target) => match s.wait_target(target)? {
+            None => format!("There is no task {target}."),
+            Some(t) if t.pr.is_some() => format!("Task {target} delivers a PR. Collab does not track its merge here."),
+            Some(t) if t.status == "dropped" => format!("Task {target} was dropped."),
+            Some(t) if t.status == "done" && !t.checking && (t.no_commit || t.sha.is_none()) => format!("Task {target} is already complete."),
+            _ if s.wait_cycle(id, target, new_parent)? => format!("Task {id} cannot wait for task {target}: it would create a cycle."),
+            _ => return Ok(Ok(())),
+        },
+        TaskWait::Reply(question) => {
+            let Some(person) = st.person.as_deref() else { return Ok(Err("There is no user to answer the question.".into())) };
+            let record = if question <= seen { s.wait_question(question)? } else { None };
+            if !record.is_some_and(|(by, kind, body)| {
+                let mut to_person = false;
+                for_each_addressed(&body, |n| to_person |= n == person);
+                by != person && by != SYSTEM && addressed(st, &by) && to_person && (kind == "question" || body.trim_end().ends_with('?'))
+            }) {
+                format!("Message #{question} is not a question to {person} from a member, or you have not read it.")
+            } else if let Some(reply) = s.wait_replies(question, person, |body| reply_target(body) == Some(question))? {
+                format!("{person} already answered question #{question} in reply #{reply}.")
+            } else {
+                return Ok(Ok(()));
+            }
+        }
+    };
+    Ok(Err(why))
+}
+
+impl Hub {
+    pub(crate) fn change_task_wait(
+        &self,
+        id: i64,
+        who: &str,
+        wait: Option<TaskWait>,
+        seen: i64,
+        open_writer: Option<&str>,
+        stop: impl Fn() -> bool,
+    ) -> stoolap::Result<Result<bool, String>> {
+        let Some(mut st) = self.lock_until(&self.state, &stop) else { return Ok(Err("The edit was stopped before it was saved.".into())) };
+        let Some((status, owner, ..)) = st.session.task(id)? else { return Ok(Err(format!("There is no task {id}."))) };
+        let author = st.session.author(id)?;
+        let has_task = owner.as_deref() == Some(who) || (status == "open" && author == who);
+        let can_clear = has_task || author == who || role_of(&st.roles, who) == Some(Role::Advisor);
+        if !matches!(status.as_str(), "open" | "claimed") || !(if wait.is_some() { has_task } else { can_clear }) {
+            return Ok(Err(format!(
+                "Task {id}: only the owner or the author of an unclaimed task can set a wait. Its owner, author or an advisor can clear it."
+            )));
+        }
+        let old = st.session.task_wait(id)?;
+        if old == wait {
+            return Ok(Ok(false));
+        }
+        if stop() || self.is_stopping() {
+            return Ok(Err("The edit was stopped before it was saved.".into()));
+        }
+        if let Some(wait) = wait {
+            if let Err(why) = validate(&st, id, None, wait, seen)? {
+                return Ok(Err(why));
+            }
+            st.session.set_task_wait(id, wait)?;
+            st.board_ok = false;
+            let reason = wait.reason(st.person.as_deref().unwrap_or("the user"));
+            let body = format!("@{who} set a wait on task {id}: {reason}.");
+            self.insert_locked(st, SYSTEM, "task", &body, Some(who), None, &About::of(who, Some(id), Some("task.wait.set")))?;
+        } else if let Some(old) = old {
+            let to = recipient(&st, owner.as_deref(), &author, open_writer).filter(|&to| to != who);
+            let body = format!("@{who} cleared the wait for task {id}.");
+            let about = About { whom: to.map(str::to_owned), ..About::of(who, Some(id), Some(WAIT_RELEASE)) };
+            self.publish_wait(st, id, old, &body, &about, true)?;
+        }
+        Ok(Ok(true))
+    }
+
+    pub(crate) fn claim_wait_reason(&self, id: i64) -> stoolap::Result<Option<String>> {
+        let st = self.lock();
+        let Some(wait) = st.session.task_wait(id)? else { return Ok(None) };
+        let Some((_, owner, ..)) = st.session.task(id)? else { return Ok(None) };
+        let author = st.session.author(id)?;
+        let who = match owner {
+            Some(o) if o != author => format!("@{o}, @{author} or an advisor"),
+            _ => format!("@{author} or an advisor"),
+        };
+        let reason = wait.reason(st.person.as_deref().unwrap_or("the user"));
+        Ok(Some(format!("Task {id}: {reason}. {who} can clear the wait. Take another task.")))
+    }
+
+    pub(crate) fn release_task_wait(
+        &self,
+        id: i64,
+        wait: TaskWait,
+        outcome: &str,
+        open_writer: Option<&str>,
+        expected: Option<&WaitTarget>,
+        live: bool,
+    ) -> stoolap::Result<()> {
+        let st = self.lock();
+        let Some((status, owner, ..)) = st.session.task(id)? else { return Ok(()) };
+        if !matches!(status.as_str(), "open" | "claimed") {
+            return st.session.clear_task_wait(id);
+        }
+        if let Some(was) = expected
+            && !st.session.wait_target(was.id)?.is_some_and(|now| {
+                now.status == was.status && now.sha == was.sha && now.pr == was.pr && now.no_commit == was.no_commit && now.checking == was.checking
+            })
+        {
+            return Ok(());
+        }
+        let author = st.session.author(id)?;
+        let to = recipient(&st, owner.as_deref(), &author, open_writer);
+        let body = format!("Task {id} is no longer waiting. {outcome}");
+        let about = About { whom: to.map(str::to_owned), ..About::of(SYSTEM, Some(id), Some(WAIT_RELEASE)) };
+        self.publish_wait(st, id, wait, &body, &about, live)
+    }
+
+    fn publish_wait(&self, mut st: MutexGuard<'_, State>, id: i64, wait: TaskWait, body: &str, about: &About, live: bool) -> stoolap::Result<()> {
+        if st.session.finish_task_wait(id, wait, st.next_msg, body, about)? {
+            st.board_ok = false;
+            let wake = live.then_some(about.whom.as_deref()).flatten();
+            self.publish_locked(st, SYSTEM, "task", body, None, wake, about, false);
+        }
+        Ok(())
+    }
+}
+
+fn recipient<'a>(st: &State, owner: Option<&'a str>, author: &'a str, writer: Option<&'a str>) -> Option<&'a str> {
+    owner.or_else(|| (role_of(&st.roles, author) == Some(Role::Writer) && addressed(st, author)).then_some(author)).or(writer)
+}

@@ -404,12 +404,23 @@ impl App {
                     if lines.is_empty() {
                         lines.push(Line::raw("no open tasks"));
                     }
-                    " Tasks · ↑↓ scroll · Esc closes "
+                    if board.lines().filter_map(board_item).any(|(_, _, title)| task_wait_question(title).is_some()) {
+                        " Tasks · Ctrl+P My messages · ↑↓ scroll · Esc closes "
+                    } else {
+                        " Tasks · ↑↓ scroll · Esc closes "
+                    }
                 }
                 // a post read whole: its conversation, oldest first; the
                 // reply is written in the composer under it
                 Panel::Inbox if let Some(i) = self.reading.filter(|&i| i < self.entries.len()) => {
                     let w = area.width.saturating_sub(4) as usize;
+                    for (id, _, title) in board.lines().filter_map(board_item) {
+                        if task_wait_question(title) == Some(self.entries[i].post)
+                            && let Some(reason) = task_title_wait(title).1
+                        {
+                            lines.push(Line::styled(format!("Task {id} · {reason}"), Style::default().fg(Color::DarkGray)));
+                        }
+                    }
                     for (j, time, body) in self.conversation(i) {
                         let who = &self.entries[j].who;
                         let (name, style) = match self.entries[j].kind {

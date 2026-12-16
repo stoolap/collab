@@ -24,6 +24,9 @@ pub(super) const SCHEMA: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, title TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', owner TEXT, author TEXT NOT NULL, note TEXT)",
     "CREATE INDEX IF NOT EXISTS tasks_status ON tasks (status)",
     "CREATE INDEX IF NOT EXISTS tasks_owner ON tasks (owner)",
+    "CREATE TABLE IF NOT EXISTS task_waits (task INTEGER PRIMARY KEY, target_task INTEGER, question INTEGER)",
+    "CREATE INDEX IF NOT EXISTS task_waits_target ON task_waits (target_task)",
+    "CREATE INDEX IF NOT EXISTS task_waits_question ON task_waits (question)",
     "CREATE TABLE IF NOT EXISTS report_state (id INTEGER PRIMARY KEY, through INTEGER NOT NULL)",
     // the Claude Code session a member collab runs goes on with, and the
     // outside session it was forked from, if any

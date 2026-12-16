@@ -395,6 +395,7 @@ fn review_delivery(
     )?;
     let _ = write!(out, "{verb} task {id}");
     if approve {
+        super::task_waits::task_wait_closed(hub, id)?;
         parts_finished(hub, root, id)?;
     }
     Ok(true)

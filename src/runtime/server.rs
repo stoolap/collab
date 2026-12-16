@@ -43,6 +43,7 @@ mod checks;
 mod merge;
 mod news;
 mod review;
+mod task_waits;
 mod tools;
 
 use checks::*;
@@ -57,6 +58,7 @@ pub use merge::{MERGE_TIME, MergeNews, Merged, Merges, merge, merge_on_ready, sl
 pub use news::read_for;
 pub(crate) use review::review_user;
 pub use review::{PLAN_WAITS, give_back, hand_over_reviews, plan, review, review_plan};
+pub(crate) use task_waits::{recover_task_waits, wait_answered};
 
 /// About the most message text one read returns; more is a catch-up.
 const READ_BYTES: usize = 16 * 1024;
@@ -763,7 +765,15 @@ fn cli(hub: &Hub, db: Database, root: &Path, cmd: &str, mut reader: BufReader<St
         _ if !hub::valid_name(&person) => Err(format!("{person:?} is not a name: use 1 to 32 of a-z 0-9 _ -")),
         "say" => match body.trim() {
             "" => Err("nothing to say".into()),
-            body => hub.post(&person, "say", body).map(|id| _ = write!(out, "#{id}")).map_err(|e| e.to_string()),
+            body => hub
+                .post(&person, "say", body)
+                .map(|id| {
+                    if let Err(e) = wait_answered(hub, &person, id, body) {
+                        crate::log!("collab: could not update task waits: {e}");
+                    }
+                    let _ = write!(out, "#{id}");
+                })
+                .map_err(|e| e.to_string()),
         },
         "read" => match arg {
             "" => Ok(READ_DEFAULT),

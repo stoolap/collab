@@ -281,6 +281,11 @@ impl App {
                 self.goto(i);
                 fx.reveal = Some(self.entries[i].serial);
             }
+            Msg::OpenTaskQuestion(task, question) => {
+                if self.open_task_question(task, question) {
+                    focus_editor = true;
+                }
+            }
             Msg::Entry(serial, action) => {
                 if let Some(i) = self.entry_action_index(serial, action) {
                     match action {

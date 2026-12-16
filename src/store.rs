@@ -54,6 +54,7 @@ pub use report::{ReportBatch, ReportTask};
 use schema::SCHEMA;
 pub use schema::{MESSAGES_WARN, init_schema, table_rows};
 pub use tasks::{TaskState, task_states};
+pub(crate) use tasks::{TaskWait, WAIT_RELEASE, WaitTarget};
 
 /// The author of the messages collab writes itself.
 pub const SYSTEM: &str = "collab";
@@ -529,7 +530,7 @@ impl Session {
             recent_msgs: db.prepare("SELECT id, author, kind, body, at, actor, task, sha, step, whom FROM messages WHERE kind <> 'join' AND kind <> 'leave' ORDER BY id DESC LIMIT $1")?,
             last_msg: db.prepare("SELECT MAX(id) FROM messages")?,
             last_task: db.prepare("SELECT MAX(id) FROM tasks")?,
-            open_leaves: db.prepare("SELECT COUNT(*) FROM tasks t WHERE t.status = 'open' AND NOT EXISTS (SELECT 1 FROM tasks p WHERE p.parent = t.id)")?,
+            open_leaves: db.prepare("SELECT COUNT(*) FROM tasks t WHERE t.status = 'open' AND NOT EXISTS (SELECT 1 FROM tasks p WHERE p.parent = t.id) AND NOT EXISTS (SELECT 1 FROM task_waits w WHERE w.task = t.id)")?,
             prs: db.prepare("SELECT body, at, actor, task, sha, step, whom FROM messages WHERE kind = 'pr' ORDER BY id DESC LIMIT $1")?,
             merges: db.prepare("SELECT body, actor, task, sha, step, whom FROM messages WHERE kind = 'merge' AND body LIKE 'merged %' ORDER BY id DESC LIMIT $1")?,
             flow: db.prepare(
@@ -560,7 +561,7 @@ impl Session {
             task_pr: db.prepare("SELECT pr FROM tasks WHERE id = $1")?,
             task_author: db.prepare("SELECT author FROM tasks WHERE id = $1")?,
             last_pr: db.prepare("SELECT id, pr FROM tasks WHERE owner = $1 AND pr IS NOT NULL ORDER BY id DESC LIMIT 1")?,
-            claim: db.prepare("UPDATE tasks SET status = 'claimed', owner = $1 WHERE id = $2 AND status = 'open'")?,
+            claim: db.prepare("UPDATE tasks SET status = 'claimed', owner = $1 WHERE id = $2 AND status = 'open' AND id NOT IN (SELECT task FROM task_waits)")?,
             task_get: db.prepare("SELECT status, owner, title, reviewer, parent, note FROM tasks WHERE id = $1")?,
             // to review when there is a reviewer, else done; a done task
             // goes to review again when its branch changed after approval,
@@ -600,7 +601,7 @@ impl Session {
             release_scheduled: db.prepare("UPDATE tasks SET owner = NULL WHERE owner = $1 AND status = 'scheduled'")?,
             scheduled_for: db.prepare("SELECT owner FROM tasks WHERE status = 'scheduled' AND owner IS NOT NULL ORDER BY id")?,
             board: db.prepare(
-                "SELECT id, status, owner, title, reviewer, parent, pr, due FROM tasks \
+                "SELECT id, status, owner, title, reviewer, parent, pr, due, w.target_task, w.question FROM tasks LEFT JOIN task_waits w ON w.task = tasks.id \
                  WHERE status = 'open' OR status = 'claimed' OR status = 'review' OR status = 'scheduled' ORDER BY COALESCE(parent, id), id",
             )?,
             held: db.prepare("SELECT id, status, owner, reviewer, title, no_commit FROM tasks WHERE status = 'claimed' OR status = 'review' ORDER BY id")?,

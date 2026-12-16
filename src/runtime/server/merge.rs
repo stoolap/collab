@@ -161,6 +161,9 @@ pub(super) fn merge_within(hub: &Hub, paths: &Paths, who: &str, notice: Option<&
         .zip(head(git(&["rev-list", "--count", "@{upstream}..HEAD"])))
         .map_or(String::new(), |(up, n)| format!("; {base} is {n} commit{} ahead of {up}", if n == "1" { "" } else { "s" }));
     let _ = hub.notice_to("merge", &format!("merged {branch} into {base} ({range}): {stat}{ahead}{cut}"), None, about);
+    if let Err(e) = super::task_waits::task_wait_merges(hub, &paths.root, &|| stop() || start.elapsed() >= limit, true) {
+        crate::log!("collab: could not update waits after merge: {e}");
+    }
     // its post-checkout hook can hang as well: it gets the time left
     if let Some((mut cmd, dir, head)) = crate::runtime::agents::main_tree_git(paths) {
         let why = match run_limited(&mut cmd, limit.saturating_sub(start.elapsed()), stop) {

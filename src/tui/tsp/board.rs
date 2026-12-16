@@ -69,7 +69,14 @@ impl App {
             // newest first, as the person reads it
             parts.sort_by_key(|p| std::cmp::Reverse(number(&p["id"])));
             let title = match head {
-                Some((state, title)) => format!("task {id} · {} · {title}", super::super::short_state(state)),
+                Some((state, title)) => {
+                    let (title, reason) = super::super::task_title_wait(title);
+                    let state = if state == "open" && reason.is_some() { "unclaimed".to_owned() } else { super::super::short_state(state) };
+                    match reason {
+                        Some(reason) => format!("task {id} · {state} · {title} · {reason}"),
+                        None => format!("task {id} · {state} · {title}"),
+                    }
+                }
                 None => format!("task {id}"),
             };
             phases.push(serde_json::json!({ "id": id, "title": title, "items": parts }));
@@ -110,6 +117,20 @@ impl App {
         Some(phases.into())
     }
 
+    pub(super) fn task_question_links<'a>(&self, board: &'a str) -> impl Iterator<Item = Node<Msg>> + 'a {
+        board.lines().filter_map(board_item).filter_map(|(id, _, title)| {
+            let question = super::super::task_wait_question(title)?;
+            let id = id.parse().ok()?;
+            Some(
+                ui::button(format!("Open question #{question}"))
+                    .key(format!("wait-{id}"))
+                    .size(ui::ButtonSize::Sm)
+                    .on_click(Msg::OpenTaskQuestion(id, question))
+                    .into(),
+            )
+        })
+    }
+
     /// The Tasks sheet's plan approval, after the checklist: each root task
     /// on the board, in the checklist's order, with its delegation and the
     /// button that changes it. None with no root task.
@@ -119,7 +140,7 @@ impl App {
             .lines()
             .filter_map(board_item)
             .filter(|(_, state, title)| !state.starts_with("scheduled") && part_of(title).0.is_none())
-            .map(|(id, _, title)| (id, title))
+            .map(|(id, _, title)| (id, super::super::task_title_wait(title).0))
             .collect();
         if titles.is_empty() {
             return None;

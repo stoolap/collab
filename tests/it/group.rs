@@ -135,7 +135,25 @@ fn tools_are_listed() {
     let names: Vec<_> = r["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_owned()).collect();
     assert_eq!(
         names,
-        ["read", "query", "post", "wait", "task", "task_accept", "claim", "done", "drop", "review", "ready", "restart", "title", "poll", "vote", "metric"]
+        [
+            "read",
+            "query",
+            "post",
+            "wait",
+            "task",
+            "task_wait",
+            "task_accept",
+            "claim",
+            "done",
+            "drop",
+            "review",
+            "ready",
+            "restart",
+            "title",
+            "poll",
+            "vote",
+            "metric"
+        ]
     );
     // a member collab runs ends its turn instead of waiting: no wait in its list
     let mut m = Client::managed(&g, "bob");
@@ -150,6 +168,7 @@ fn tools_are_listed() {
             "query",
             "post",
             "task",
+            "task_wait",
             "task_accept",
             "claim",
             "done",

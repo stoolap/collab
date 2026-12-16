@@ -562,6 +562,7 @@ impl Conn {
                 }
                 // with no reviewer it is done now: it left the board
                 if !claim && reviewer.is_none() {
+                    super::super::task_waits::task_wait_closed(&self.hub, a.id).map_err(db)?;
                     parts_finished(&self.hub, &self.root, a.id).map_err(db)?;
                 }
                 let _ = write!(b.text, "{verb} task {}", a.id);
@@ -590,6 +591,10 @@ impl Conn {
                 Ok(Some(false))
             }
             Some(Refusal::Held { status, owner, why }) => {
+                if claim && let Some(why) = self.hub.claim_wait_reason(a.id).map_err(db)? {
+                    b.text.push_str(&why);
+                    return Ok(Some(false));
+                }
                 let _ = write!(b.text, "task {} is {status}", a.id);
                 if let Some(o) = owner {
                     let _ = write!(b.text, " by @{o}");

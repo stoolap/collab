@@ -1394,9 +1394,12 @@ pub const FOR_PLAN: &str = "everyone, for you to plan";
 /// message.
 pub const PLAN_IT: &str = "\n\nPlan it and add its tasks; the writer claims them.";
 pub(crate) const QUESTION_REPLY: &str = " replied to your question";
+pub(crate) const TASK_WAIT_ENDED: &str = " ended a task wait";
 
 pub(crate) fn is_question_reply(id: i64, text: &str) -> bool {
-    id > 0 && text.starts_with("[collab] #") && text.split_once(":\n").is_some_and(|(head, _)| head.ends_with(QUESTION_REPLY))
+    id > 0
+        && text.starts_with("[collab] #")
+        && text.split_once(":\n").is_some_and(|(head, _)| head.ends_with(QUESTION_REPLY) || head.ends_with(TASK_WAIT_ENDED))
 }
 
 /// What a member is told with its read: each message's wake ("[collab] #7

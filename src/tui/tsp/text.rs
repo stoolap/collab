@@ -450,8 +450,12 @@ pub(super) type Top<'a> = (&'a str, Option<(&'a str, &'a str)>, Vec<serde_json::
 /// A task on the board as a checklist item: open is pending, held or in
 /// review active, who holds and reviews it under it.
 pub(super) fn check_item(id: &str, state: &str, title: &str) -> serde_json::Value {
+    let (title, wait) = super::super::task_title_wait(title);
     let mut item = serde_json::json!({ "id": id, "text": format!("{id} · {title}"), "status": if state == "open" { "pending" } else { "active" } });
-    if state != "open" {
+    if let Some(wait) = wait {
+        let state = if state == "open" { "unclaimed" } else { state };
+        item["note"] = format!("{state} · {wait}").into();
+    } else if state != "open" {
         item["note"] = state.into();
     }
     item

@@ -330,8 +330,12 @@ impl App {
             // sized once: the text is built in one allocation
             use std::fmt::Write as _;
             let mut text = String::with_capacity(64 + p.author.len() + p.body.len() + plan_it.len() + agents::READ_FIRST.len());
-            if p.about.step.as_deref() == Some(crate::store::questions::ANSWER) {
-                let _ = writeln!(text, "[collab] #{} @{}{}:", p.id, p.author, agents::QUESTION_REPLY);
+            if let Some(marker) = match p.about.step.as_deref() {
+                Some(crate::store::questions::ANSWER) => Some(agents::QUESTION_REPLY),
+                Some(crate::store::WAIT_RELEASE) => Some(agents::TASK_WAIT_ENDED),
+                _ => None,
+            } {
+                let _ = writeln!(text, "[collab] #{} @{}{marker}:", p.id, p.author);
             } else {
                 let _ = writeln!(text, "[collab] #{} @{} wrote to {whom}:", p.id, p.author);
             }
@@ -973,9 +977,14 @@ impl App {
             }
         }
         held.clear();
-        if let Err(e) = self.hub.write(|s| s.held(&mut held)) {
-            return self.error(format!("database error: {e}"));
-        }
+        let (waiting, task_wakes) = match self.hub.read(|s| {
+            s.held(&mut held)?;
+            let wakes: Vec<_> = s.question_deliveries()?.into_iter().filter(|d| d.author == SYSTEM).map(|d| d.member).collect();
+            Ok::<_, stoolap::Error>((s.waiting_holders()?, wakes))
+        }) {
+            Ok(state) => state,
+            Err(e) => return self.error(format!("database error: {e}")),
+        };
         // of those holding nothing, as many go on as there are open tasks to
         // take, one at least to find the next: not each for nothing
         let open = self.hub.write(|s| s.open_leaves()).unwrap_or(0);
@@ -998,9 +1007,14 @@ impl App {
             let mut lines = String::new();
             // a review whose check runs again wakes its reviewer by its pass, once
             let mut checked = false;
+            let mut waiting_owner = false;
             for h in &held {
                 if !h.review && h.owner == name {
-                    lines.push_str(&format!("\n- task {} is yours: {}", h.id, h.title));
+                    if waiting.contains(&h.id) {
+                        waiting_owner = true;
+                    } else {
+                        lines.push_str(&format!("\n- task {} is yours: {}", h.id, h.title));
+                    }
                 } else if h.review && h.reviewer.as_deref() == Some(&name) && !handed.contains(&h.id) {
                     if self.hub.checking(h.id) {
                         checked = true;
@@ -1009,12 +1023,12 @@ impl App {
                     }
                 }
             }
-            if !lines.is_empty() {
+            if !lines.is_empty() && !task_wakes.contains(&name) {
                 let text = format!("[collab] collab started again; what you held is still yours:{lines}\n\nGo on where you left off.");
                 // with its read, as a message's wake
                 self.agents[i].read_due = true;
                 self.tell(i, 0, text);
-            } else if let Some(who) = asked.filter(|_| !checked && !waking.contains(&name.as_str()) && !self.agents[i].removed && idle > 0)
+            } else if let Some(who) = asked.filter(|_| !waiting_owner && !checked && !waking.contains(&name.as_str()) && !self.agents[i].removed && idle > 0)
                 // an empty board, and no goal kept or nothing said since its read: a wake would find nothing
                 && (open > 0 || (!kept.is_empty() && self.said_since_read(&name)))
             {
@@ -1032,11 +1046,13 @@ impl App {
     /// Whether `name` holds a claimed task: one in review is not under way.
     pub(super) fn works_on(&self, name: &str) -> bool {
         let mut held = Vec::new();
-        if let Err(e) = self.hub.write(|s| s.held(&mut held)) {
-            crate::log!("collab: reading what @{name} holds: {e}");
-            return true;
+        match self.hub.read(|s| s.held(&mut held).and_then(|()| s.waiting_holders())) {
+            Ok(waiting) => held.iter().any(|h| !h.review && h.owner == name && !waiting.contains(&h.id)),
+            Err(e) => {
+                crate::log!("collab: reading what @{name} holds: {e}");
+                true
+            }
         }
-        held.iter().any(|h| !h.review && h.owner == name)
     }
 
     /// Whether anyone but collab and `name` itself posted after the last
@@ -1070,7 +1086,8 @@ impl App {
                             self.error(format!("could not report delivery of answer #{id}: {e}"));
                         }
                     } else {
-                        told.push((member, id, format!("[collab] #{id} @{author}{}:\n{body}{}", agents::QUESTION_REPLY, agents::READ_FIRST)));
+                        let marker = if author == SYSTEM { agents::TASK_WAIT_ENDED } else { agents::QUESTION_REPLY };
+                        told.push((member, id, format!("[collab] #{id} @{author}{marker}:\n{body}{}", agents::READ_FIRST)));
                     }
                 }
             }

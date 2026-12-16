@@ -98,6 +98,8 @@ pub(super) struct State {
     /// brought to the middle stays (#22912). None once the person replies
     /// or Tern hides the pane.
     pub(super) held: Option<u64>,
+    /// The answer from a task's question link targets that question, not a later post in its thread.
+    pub(super) task_wait_reply: Option<i64>,
     /// The person expanded My messages during this session.
     inbox_wide: bool,
     /// The last copy and its sequence number, for the toast.
@@ -331,6 +333,7 @@ pub(super) enum Msg {
     Unfold(usize, bool),
     /// A row of My messages: its post whole in the sheet; none, the list.
     Read(Option<usize>),
+    OpenTaskQuestion(i64, i64),
     /// Switch My messages between its normal and wide sizes.
     InboxWidth,
     /// An option of a poll card: the poll, the option's number.

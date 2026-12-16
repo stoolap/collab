@@ -369,6 +369,17 @@ impl Conn {
             }
             "task" => {
                 let a: TaskArgs = args(call.arguments).map_err(bad)?;
+                let wait = super::task_waits::wait_arg(a.wait_for_task, a.wait_for_reply)?;
+                if wait.is_some() && (a.claim || a.at.is_some()) {
+                    return Err("Add a waiting task without claim or at.".into());
+                }
+                let cancelled = || self.hub.is_stopping() || stop.is_some_and(|s| s.load(Ordering::Acquire));
+                if let Some(n) = super::task_waits::wait_is_merged(&self.hub, &self.root, wait, &cancelled).map_err(db)? {
+                    return Err(format!("Task {n} already merged."));
+                }
+                if cancelled() {
+                    return Err("Stopped before adding the task.".into());
+                }
                 let title = a.title.trim();
                 if title.is_empty() {
                     return Err("title is empty".into());
@@ -405,12 +416,13 @@ impl Conn {
                 let others = self.hub.said_since(&self.name, seen);
                 // an open task from a non-writer wakes the writer with the
                 // least in hand, unless its title names whom it is for
-                let wake = match a.claim || due.is_some() || self.hub.addresses(&title) || self.hub.role(&self.name) == Some(Role::Writer) {
+                let wake = match a.claim || due.is_some() || wait.is_some() || self.hub.addresses(&title) || self.hub.role(&self.name) == Some(Role::Writer) {
                     true => None,
                     false => taker(&self.hub, &self.name, true),
                 };
                 let due = due.map(|at| (at, a.claim.then_some(self.name.as_str())));
-                let Some(n) = self.hub.add_task_due(&title, &self.name, a.parent, &accept, seen, due, wake.as_deref(), &mut b.scratch).map_err(db)? else {
+                let Some(n) = self.hub.add_task_wait(&title, &self.name, a.parent, &accept, seen, due, wake.as_deref(), &mut b.scratch, wait).map_err(db)??
+                else {
                     b.text.push_str(
                         "Not added: the group has new messages since your last read that bear on it \
                          (to you, from the same message, or on the same task); someone may \
@@ -444,6 +456,21 @@ impl Conn {
                     }
                 }
                 Ok(done)
+            }
+            "task_wait" => {
+                let a: TaskWaitArgs = args(call.arguments).map_err(bad)?;
+                let wait = super::task_waits::wait_arg(a.wait_for_task, a.wait_for_reply)?;
+                let cancelled = || self.hub.is_stopping() || stop.is_some_and(|s| s.load(Ordering::Acquire));
+                if let Some(n) = super::task_waits::wait_is_merged(&self.hub, &self.root, wait, &cancelled).map_err(db)? {
+                    return Err(format!("Task {n} already merged."));
+                }
+                let writer = wait.is_none().then(|| taker(&self.hub, SYSTEM, true)).flatten();
+                if self.hub.change_task_wait(a.id, &self.name, wait, self.seen(), writer.as_deref(), cancelled).map_err(db)?? {
+                    let _ = write!(b.text, "Changed the wait for task {}.", a.id);
+                } else {
+                    let _ = write!(b.text, "The wait for task {} is unchanged.", a.id);
+                }
+                Ok(Some(true))
             }
             "task_accept" => {
                 let a: TaskAcceptArgs = args(call.arguments).map_err(bad)?;
@@ -483,6 +510,7 @@ impl Conn {
                         let about = About { whom: to.clone(), ..About::of(&self.name, Some(a.id), Some(if a.reopen { "drop.give" } else { "drop.drop" })) };
                         self.hub.notice_to("drop", &b.scratch, to.as_deref(), about).map_err(db)?;
                         if !a.reopen {
+                            super::task_waits::task_wait_closed(&self.hub, a.id).map_err(db)?;
                             parts_finished(&self.hub, &self.root, a.id).map_err(db)?;
                         }
                         let _ = write!(b.text, "{verb} task {}", a.id);
@@ -952,6 +980,15 @@ struct TaskArgs<'a> {
     #[serde(default)]
     claim: bool,
     at: Option<String>,
+    wait_for_task: Option<i64>,
+    wait_for_reply: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct TaskWaitArgs {
+    id: i64,
+    wait_for_task: Option<i64>,
+    wait_for_reply: Option<i64>,
 }
 
 #[derive(Deserialize)]

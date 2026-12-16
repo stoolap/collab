@@ -2565,6 +2565,78 @@ fn the_board_lists_the_last_tasks_done_under_finished() {
     assert_eq!(app.board_phases("").unwrap()[0]["title"], "finished");
 }
 
+fn task_wait_scene() -> (App, i64) {
+    let mut app = App::offline(&["alice", "bob"]);
+    app.opts.human = "robin".into();
+    app.hub.set_person("robin");
+    let question = "@robin Should the new task view show the project check below the title?";
+    let post = app.hub.post("alice", "question", question).unwrap();
+    let i = app.entry("alice", None, Kind::Post { to_me: true }, format!("[question] {question}"), question.into());
+    app.entries[i].post = post;
+    app.hub.write(|s| {
+        use crate::store::TaskWait;
+        s.add_task(1, "Add the project check", "alice", None, None).unwrap();
+        s.add_task(2, "Update the task view", "alice", None, None).unwrap();
+        s.add_task(3, "Finish the task delivery", "bob", None, None).unwrap();
+        s.claim(2, "alice", &mut String::new()).unwrap();
+        s.claim(3, "bob", &mut String::new()).unwrap();
+        s.set_task_wait(1, TaskWait::Reply(post)).unwrap();
+        s.set_task_wait(2, TaskWait::Task(3)).unwrap();
+    });
+    app.panel = Some((Panel::Tasks, 0));
+    (app, post)
+}
+
+#[test]
+fn task_waits_show_on_both_boards_and_disappear_only_for_the_right_reply() {
+    let (mut app, question) = task_wait_scene();
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 28)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let text = super::super::buffer_text(term.backend().buffer(), false);
+    assert!(text.contains("Waiting for robin’s answer"), "{text}");
+    assert!(text.contains("Waiting for task 3 to merge"), "{text}");
+    app.tern = true;
+    let board = format!("{:?}", app.view());
+    assert!(board.contains("Open question") && board.contains("Waiting for task 3 to merge"), "{board}");
+    app.on_msg(Msg::OpenTaskQuestion(1, question));
+    assert_eq!(app.replying().map(|e| e.post), Some(question));
+    app.submit_text("Please move it down", true);
+    assert_eq!(app.hub.read(|s| s.task_wait(1)).unwrap(), None);
+    assert!(app.hub.read(|s| s.task_wait(2)).unwrap().is_some());
+    assert!(!app.open_task_question(1, question));
+}
+
+#[test]
+#[ignore = "capture in Tern or a terminal"]
+fn task_wait_fixture() {
+    let (mut app, question) = task_wait_scene();
+    if std::env::var_os("COLLAB_WAIT_TERM").is_some() {
+        crossterm::execute!(std::io::stdout(), crossterm::terminal::EnterAlternateScreen).unwrap();
+        let mut term = ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(std::io::stdout())).unwrap();
+        term.clear().unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        std::thread::sleep(Duration::from_secs(12));
+        crossterm::execute!(std::io::stdout(), crossterm::terminal::LeaveAlternateScreen).unwrap();
+        return;
+    }
+    app.tern = true;
+    let mut session = connect().expect("run in a Tern pane");
+    let sf = session.open(SurfaceOptions::inline().title("Task waits").role("omp.session")).unwrap();
+    session.stylesheet(sf, "collab", Some(SHEET)).unwrap();
+    app.surface.cols = session.caps().cols;
+    if std::env::var_os("COLLAB_WAIT_QUESTION").is_some() {
+        assert!(app.open_task_question(1, question));
+    }
+    session.render(sf, app.view()).unwrap();
+    while let Ok(Some(event)) = session.next(Some(Duration::from_secs(12))) {
+        if let Input::Msg(msg, _) = event {
+            app.on_msg(msg);
+        }
+        app.surface.cols = session.caps().cols;
+        session.render(sf, app.view()).unwrap();
+    }
+}
+
 #[test]
 fn the_board_pill_shows_only_while_a_task_waits() {
     // With every task done, the pill over the composer said "All done 10/10"

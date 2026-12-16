@@ -281,11 +281,19 @@ impl App {
                 let reply = self
                     .approve_written_plan(body)
                     .or_else(|| reply_in_inbox.then(|| self.replying()).flatten().map(|e| hub::reply(&e.who, e.post, &e.detail, &human, body)));
-                if let Err(e) = self.hub.post(&human, "say", reply.as_deref().unwrap_or(body)) {
-                    self.error(format!("database error: {e}"));
-                } else if reply.is_some() {
-                    // answered: Tern's middle window may go back
-                    self.surface.held = None;
+                let sent = reply.as_deref().unwrap_or(body);
+                match self.hub.post(&human, "say", sent) {
+                    Err(e) => self.error(format!("database error: {e}")),
+                    Ok(id) => {
+                        if let Err(e) = server::wait_answered(&self.hub, &human, id, sent) {
+                            self.error(format!("could not update task waits: {e}"));
+                        }
+                        if reply.is_some() {
+                            // answered: Tern's middle window may go back
+                            self.surface.held = None;
+                            self.surface.task_wait_reply = None;
+                        }
+                    }
                 }
             }
         }

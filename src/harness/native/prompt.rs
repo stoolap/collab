@@ -168,6 +168,9 @@ pub fn collab_tools(images: bool, questions: bool) -> Vec<Value> {
         crate::runtime::mcp::before_asks(list);
     }
     list.retain(|t| t["name"] != "wait" && (questions || t["name"] != "ask"));
+    if images && questions {
+        crate::runtime::mcp::with_task_waits(list);
+    }
     std::mem::take(list)
 }
 

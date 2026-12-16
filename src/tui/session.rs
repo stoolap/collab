@@ -247,6 +247,9 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool, res
     app.hub.set_person(&app.opts.human);
     app.sync_roster();
     app.refresh_questions();
+    if let Err(e) = server::recover_task_waits(&app.hub, &app.paths.root) {
+        app.error(format!("could not recover task waits: {e}"));
+    }
     // what members were told while a restart waited
     let wakes = app.paths.data.join(WAKES_FILE);
     let mut told: Vec<(String, i64, String)> =

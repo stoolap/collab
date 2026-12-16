@@ -192,6 +192,7 @@ pub fn tools(managed: bool, plan_mode: bool, moves: bool, questions: bool, asks:
         if !asks {
             before_asks(tools);
         }
+        with_task_waits(tools);
     }
     list.to_string()
 }
@@ -204,6 +205,27 @@ pub(crate) fn before_asks(tools: &mut [serde_json::Value]) {
     for t in tools.iter_mut().filter(|t| t["name"] == "query") {
         t["description"] = QUERY_BEFORE_ASKS.into();
     }
+}
+
+pub(crate) fn with_task_waits(tools: &mut Vec<serde_json::Value>) {
+    let Some(i) = tools.iter().position(|t| t["name"] == "task") else { return };
+    let fields = serde_json::json!({
+        "wait_for_task": {"type":"integer", "description":"Wait for this task to finish and merge its changes."},
+        "wait_for_reply": {"type":"integer", "description":"Wait for the user's answer to this message."},
+    });
+    for name in ["wait_for_task", "wait_for_reply"] {
+        tools[i]["inputSchema"]["properties"][name] = fields[name].clone();
+    }
+    tools.insert(
+        i + 1,
+        serde_json::json!({
+            "name":"task_wait",
+            "description":"Set one wait on a task, or omit the target to clear it.",
+            "inputSchema":{"type":"object", "properties":{
+                "id":{"type":"integer"}, "wait_for_task":fields["wait_for_task"], "wait_for_reply":fields["wait_for_reply"]
+            }, "required":["id"]}
+        }),
+    );
 }
 
 pub(super) fn append_tools(list: String, mut extra: Vec<serde_json::Value>) -> String {

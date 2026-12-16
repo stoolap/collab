@@ -173,6 +173,14 @@ pub(super) fn board_item(line: &str) -> Option<(&str, &str, &str)> {
     Some((id, state, title))
 }
 
+pub(super) fn task_title_wait(title: &str) -> (&str, Option<&str>) {
+    title.rsplit_once(" · ").filter(|(_, reason)| reason.starts_with("Waiting for ")).map_or((title, None), |(title, reason)| (title, Some(reason)))
+}
+
+pub(super) fn task_wait_question(title: &str) -> Option<i64> {
+    task_title_wait(title).1?.rsplit_once("’s answer to #")?.1.parse().ok()
+}
+
 /// A board title's "[part of 44] " taken off: the task it is part of, and the title.
 pub(super) fn part_of(title: &str) -> (Option<&str>, &str) {
     title.strip_prefix("[part of ").and_then(|t| t.split_once("] ")).map_or((None, title), |(p, t)| (Some(p), t))

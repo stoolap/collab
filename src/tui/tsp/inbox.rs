@@ -115,6 +115,7 @@ impl App {
     /// A row's click in My messages: its post whole in the sheet, and it
     /// counts as read; none goes back to the list.
     pub(in crate::tui) fn read(&mut self, i: Option<usize>) {
+        self.surface.task_wait_reply = None;
         if let Some(i) = i {
             if let Some(member) = self.entries.get(i).and_then(|e| e.agent)
                 && self.surface.unseen_failures.get(&member).is_some_and(|&(entry, _)| entry == i)
@@ -179,6 +180,24 @@ impl App {
         }
         self.panel = Some((Panel::Inbox, 0));
         self.read(Some(i));
+    }
+
+    pub(super) fn open_task_question(&mut self, task: i64, question: i64) -> bool {
+        let record = self.hub.read(|s| {
+            if s.task_wait(task)? != Some(crate::store::TaskWait::Reply(question)) {
+                return Ok(None);
+            }
+            s.wait_question(question)
+        });
+        let Ok(Some((author, kind, body))) = record else { return false };
+        let i = self.entries.iter().position(|e| e.post == question).unwrap_or_else(|| {
+            let i = self.entry(&author, None, Kind::Post { to_me: true }, format!("[{kind}] {body}"), body);
+            self.entries[i].post = question;
+            i
+        });
+        self.open_message(i);
+        self.surface.task_wait_reply = Some(question);
+        true
     }
 
     fn can_open_returned(&self) -> bool {
