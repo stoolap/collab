@@ -1499,6 +1499,32 @@ mod tests {
         assert!(matches!(&process(ask)[..], [AgentEvent::AskCall { request_id, call }, AgentEvent::Ask { .. }] if request_id == "req_1" && call == "toolu_b"));
     }
 
+    /// An Edit's card gets its removed and added lines, signed, as Claude
+    /// Code streams the call, and counts the added ones.
+    #[test]
+    fn a_streamed_edit_previews_its_signed_lines() {
+        let line = |event: Value| json!({"type": "stream_event", "event": event, "parent_tool_use_id": null});
+        let piece = |json: &str| line(json!({"type": "content_block_delta", "index": 1, "delta": {"type": "input_json_delta", "partial_json": json}}));
+        let mut process = process_events("ann".into(), None, None);
+        let (mut source, mut last) = (String::new(), String::new());
+        for m in [
+            line(json!({"type": "message_start", "message": {}})),
+            line(json!({"type": "content_block_start", "index": 1, "content_block": {"type": "tool_use", "id": "toolu_e", "name": "Edit", "input": {}}})),
+            piece(r#"{"file_path":"/w/a.rs","old_string":"one\ntw"#),
+            piece(r#"o","new_string":"ONE\n"#),
+            piece(r#"TWO\nTHREE"}"#),
+            line(json!({"type": "content_block_stop", "index": 1})),
+        ] {
+            for e in process(m) {
+                if let AgentEvent::Preview(Preview::Call { tool, lines, text, .. }) = e {
+                    source.push_str(&text.text);
+                    last = format!("{tool} {lines} {}", text.end);
+                }
+            }
+        }
+        assert_eq!((source.as_str(), last.as_str()), ("-one\n-two\n+ONE\n+TWO\n+THREE\n", "Edit 3 true"));
+    }
+
     #[cfg(unix)]
     #[test]
     fn harness_record_claude_reaps_before_reporting_exit() {

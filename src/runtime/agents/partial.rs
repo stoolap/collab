@@ -31,9 +31,12 @@ const PATH_KEYS: [&str; 2] = ["file_path", "notebook_path"];
 const TEXT_KEY: &str = "content";
 /// The key of an `apply_patch` call's patch.
 const PATCH_KEY: &str = "patch";
-/// The keys of an Edit's text it replaces and its new text.
+/// The keys of an Edit's text it replaces and its new text, of a
+/// MultiEdit's list of such edits, and of a NotebookEdit's new cell.
 const OLD_KEY: &str = "old_string";
 const NEW_KEY: &str = "new_string";
+const EDITS_KEY: &str = "edits";
+const CELL_KEY: &str = "new_source";
 /// The patch lines after the first file's header that end its preview:
 /// a `*** Move to:` or `*** End of File` line is still the first file's.
 const PATCH_ENDS: [&[u8]; 4] = [b"*** Add File: ", b"*** Update File: ", b"*** Delete File: ", b"*** End Patch"];
@@ -68,8 +71,10 @@ pub struct PartialCall {
     /// The string the reader is in, if it is in one.
     string: Option<Field>,
     escape: bool,
-    /// The next string of the top object is a key.
+    /// The next string of the top object, or of a MultiEdit's edit, is a key.
     want_key: bool,
+    /// The reader is in a MultiEdit's `edits` list.
+    edits: bool,
     key: Vec<u8>,
     /// A path's value, or the patch's line, as JSON writes it.
     raw: Vec<u8>,
@@ -91,6 +96,10 @@ enum Source {
     None,
     Write,
     Edit,
+    /// A MultiEdit: its preview ends with its list of edits.
+    Edits,
+    /// A NotebookEdit: its new cell's lines are added ones.
+    Cell,
     Patch,
 }
 
@@ -127,6 +136,8 @@ impl PartialCall {
         self.source = match tool {
             "Write" => Source::Write,
             "Edit" => Source::Edit,
+            "MultiEdit" => Source::Edits,
+            "NotebookEdit" => Source::Cell,
             "apply_patch" => Source::Patch,
             _ => Source::None,
         };
@@ -148,7 +159,8 @@ impl PartialCall {
         self.patch_tool
     }
 
-    /// The lines the call adds so far: a file's text, or a patch's added lines.
+    /// The lines the call adds so far: a file's text, a patch's added
+    /// lines, or an edit's new lines.
     pub fn lines(&self) -> usize {
         self.newlines + usize::from(self.open_line) + self.added
     }
@@ -195,16 +207,31 @@ impl PartialCall {
         }
     }
 
-    /// A byte outside a string: only the top object's keys are read.
+    /// The depth of the objects whose keys are read: the top object's, or
+    /// a MultiEdit's edits'.
+    fn key_depth(&self) -> usize {
+        if self.edits { 3 } else { 1 }
+    }
+
+    /// A byte outside a string: only the top object's keys are read, and
+    /// a MultiEdit's edits'.
     fn structure(&mut self, b: u8) {
         match b {
             b'{' | b'[' => {
                 self.depth += 1;
-                self.want_key = self.depth == 1 && b == b'{';
+                self.edits |= self.depth == 2 && b == b'[' && self.source == Source::Edits && self.key == EDITS_KEY.as_bytes();
+                self.want_key = self.depth == self.key_depth() && b == b'{';
             }
-            b'}' | b']' => self.depth = self.depth.saturating_sub(1),
-            b',' if self.depth == 1 => self.want_key = true,
-            b':' if self.depth == 1 => self.want_key = false,
+            b'}' | b']' => {
+                self.depth = self.depth.saturating_sub(1);
+                // the list of edits closed: the MultiEdit's preview ends
+                if self.depth == 1 && std::mem::take(&mut self.edits) && self.source == Source::Edits {
+                    self.end = true;
+                    self.source = Source::None;
+                }
+            }
+            b',' if self.depth == self.key_depth() => self.want_key = true,
+            b':' if self.depth == self.key_depth() => self.want_key = false,
             b'"' => self.string = Some(self.opened()),
             _ => {}
         }
@@ -212,7 +239,7 @@ impl PartialCall {
 
     /// The field of a string that begins here.
     fn opened(&mut self) -> Field {
-        if self.depth != 1 {
+        if self.depth != self.key_depth() {
             return Field::Other;
         }
         if self.want_key {
@@ -220,13 +247,25 @@ impl PartialCall {
             return Field::Key;
         }
         self.raw.clear();
-        match std::str::from_utf8(&self.key).unwrap_or_default() {
+        let key = std::str::from_utf8(&self.key).unwrap_or_default();
+        // an Edit's sides are its top object's, a MultiEdit's its edits'
+        let edit = self.edits == (self.source == Source::Edits);
+        let side = match (self.source, key) {
+            (Source::Edit | Source::Edits, OLD_KEY) if edit => Some(Field::Old),
+            (Source::Edit | Source::Edits, NEW_KEY) if edit => Some(Field::New),
+            (Source::Cell, CELL_KEY) => Some(Field::New),
+            _ => None,
+        };
+        if let Some(field) = side {
+            self.line_start = true;
+            return field;
+        }
+        if self.edits {
+            return Field::Other;
+        }
+        match key {
             key if PATH_KEYS.contains(&key) && self.path.is_none() => Field::Path,
             TEXT_KEY => Field::Text,
-            key @ (OLD_KEY | NEW_KEY) => {
-                self.line_start = true;
-                if key == OLD_KEY { Field::Old } else { Field::New }
-            }
             PATCH_KEY => {
                 self.patch_line = PatchLine::Start;
                 Field::Patch
@@ -253,7 +292,7 @@ impl PartialCall {
 
     fn shows(&self, field: Field) -> bool {
         match (self.source, field) {
-            (Source::Write, Field::Text) | (Source::Edit, Field::Old | Field::New) => true,
+            (Source::Write, Field::Text) | (Source::Edit | Source::Edits | Source::Cell, Field::Old | Field::New) => true,
             (Source::Patch, Field::Patch) => self.patch_tool.is_some(),
             _ => false,
         }
@@ -265,14 +304,15 @@ impl PartialCall {
     }
 
     /// A shown string closed: the preview ends, an Edit's once both its
-    /// sides have, in either order. A side's last line ends here.
+    /// sides have, in either order, a MultiEdit's with its list. A side's
+    /// last line ends here.
     fn ended(&mut self, field: Field) {
         if matches!(field, Field::Old | Field::New) {
             if !self.line_start {
                 self.text.push(b'\n');
             }
             self.sides[usize::from(field == Field::New)] = true;
-            if !self.sides.iter().all(|&closed| closed) {
+            if self.source == Source::Edits || (self.source == Source::Edit && !self.sides.iter().all(|&closed| closed)) {
                 return;
             }
         }
@@ -293,6 +333,7 @@ impl PartialCall {
             if self.shows(field) {
                 if std::mem::take(&mut self.line_start) {
                     self.text.push(if field == Field::Old { b'-' } else { b'+' });
+                    self.added += usize::from(field == Field::New);
                 }
                 self.text.push(byte);
                 self.line_start = byte == b'\n';

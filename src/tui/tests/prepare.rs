@@ -150,8 +150,7 @@ fn edit_bytes(app: &mut App, tool: &str, input: &str) -> usize {
     let mut before = Doc::new();
     for at in 0..input.len() {
         if call.feed(&input[at..at + 1]) || at == 0 {
-            let shown = crate::harness::native::run::shown_name(tool, &call);
-            let shown = if tool == "Edit" { tool.to_owned() } else { shown };
+            let shown = if tool == "apply_patch" { crate::harness::native::run::shown_name(tool, &call) } else { tool.to_owned() };
             app.agent_event(0, call.preview("live", shown, at == 0));
         }
         let ix = app.tools["live"];
@@ -163,25 +162,39 @@ fn edit_bytes(app: &mut App, tool: &str, input: &str) -> usize {
     app.tools["live"]
 }
 
-fn diff_node(app: &App, ix: usize) -> Option<Value> {
-    app.transcript_node(ix, false, false, false).child_nodes().iter().find(|n| n.kind() == "diff").map(|n| n.to_json())
-}
-
 #[test]
 fn live_edit_masks_a_key_at_a_lines_start_and_a_pem_key_on_either_side() {
     let pem = "-----BEGIN PRIVATE KEY-----\nQQQQQQQQQQQQQQQQ\n-----END PRIVATE KEY-----\n";
-    for (old, new) in [("sk-ant-api03-QQQQQQQQ0QQQQQQQQQQQQ\n", "ok\n"), ("ok\n", "ghp_QQQQQQQQ0QQQQQQQQ\n"), (pem, "gone\n"), ("was\n", pem)] {
+    let split = ("x\n-----BEGIN PRIVATE KEY-----\nQQQQQQQQQQQQQQQQ", "QQQQQQQQQQQQQQQQ\n-----END PRIVATE KEY-----\n");
+    for (old, new) in [("sk-ant-api03-QQQQQQQQ0QQQQQQQQQQQQ\n", "ok\n"), ("ok\n", "ghp_QQQQQQQQ0QQQQQQQQ\n"), (pem, "gone\n"), ("was\n", pem), split] {
         let mut app = app();
         let input = json!({ "file_path": "k.txt", "old_string": old, "new_string": new }).to_string();
         let ix = edit_bytes(&mut app, "Edit", &input);
         let shown = app.entries[ix].live_code.as_ref().unwrap().text.clone();
         assert!(shown.contains("[secret]") && shown.lines().all(|l| l.starts_with(['-', '+'])), "{shown}");
     }
-    // only the key's body changes: its BEGIN line around the change hides it on both sides
-    let mut app = app();
-    let patch = "*** Begin Patch\n*** Update File: k.pem\n@@\n -----BEGIN PRIVATE KEY-----\n-QQQQQQQQQQQQQQQQ\n+QQQQQQQQQQQQQQQQQQ\n -----END PRIVATE KEY-----\n*** End Patch\n";
-    let ix = edit_bytes(&mut app, "apply_patch", &json!({ "patch": patch }).to_string());
-    assert_eq!(app.entries[ix].live_code.as_ref().unwrap().text, "-…[secret]\n+…[secret]\n");
+    let mut app = super::app();
+    let cell = json!({ "notebook_path": "k.ipynb", "new_source": pem }).to_string();
+    let ix = edit_bytes(&mut app, "NotebookEdit", &cell);
+    assert!(app.entries[ix].live_code.as_ref().unwrap().text.contains("+…[secret]"));
+    let mut app = super::app();
+    let multi = json!({ "file_path": "k.txt", "edits": [{ "old_string": "a", "new_string": "ghp_QQQQQQQQ0QQQQQQQQ" }] }).to_string();
+    let ix = edit_bytes(&mut app, "MultiEdit", &multi);
+    assert!(app.entries[ix].live_code.as_ref().unwrap().text.contains("+ghp_…[secret]"));
+    // only the key's body changes: its BEGIN line around the change hides
+    // it on both sides; a body split over two added lines stays hidden
+    for (patch, shown) in [
+        (" -----BEGIN PRIVATE KEY-----\n-QQQQQQQQQQQQQQQQ\n+QQQQQQQQQQQQQQQQQQ\n -----END PRIVATE KEY-----\n", "-…[secret]\n+…[secret]\n"),
+        (
+            "+-----BEGIN PRIVATE KEY-----\n+QQQQQQQQ\n+QQQQQQQQ\n+-----END PRIVATE KEY-----\n",
+            "+-----BEGIN PRIVATE KEY-----\n+…[secret]\n+…[secret]\n+-----END PRIVATE KEY-----\n",
+        ),
+    ] {
+        let mut app = super::app();
+        let patch = format!("*** Begin Patch\n*** Update File: k.pem\n@@\n{patch}*** End Patch\n");
+        let ix = edit_bytes(&mut app, "apply_patch", &json!({ "patch": patch }).to_string());
+        assert_eq!(app.entries[ix].live_code.as_ref().unwrap().text, shown);
+    }
 }
 
 #[test]
@@ -196,17 +209,73 @@ fn live_edit_shows_its_last_eight_lines_signed_and_its_finished_diff_takes_the_c
     // the last eight of nine: the first removed line has gone up
     assert!(rows[0].contains("- old2") && rows[2].contains("+ new1") && rows[7].contains("+ new6"), "{rows:?}");
     assert!(lines[1].spans.iter().any(|s| s.style.bg.is_some()), "a removed line on its ground");
-    let node = diff_node(&app, ix).unwrap();
-    assert_eq!(node["p"]["hunks"][0]["lines"][0], "-old1");
-    assert_eq!(node["p"]["hunks"][0]["lines"].as_array().unwrap().len(), 9);
+    // the card counts the lines the edit adds
+    assert!(lines[0].to_string().contains("6 lines"), "{}", lines[0]);
+    let node = code_node(&app, ix).unwrap();
+    assert_eq!(node["p"]["text"].as_str().unwrap().lines().count(), 9);
+    assert!(node["p"]["text"].as_str().unwrap().starts_with("-old1\n"));
+    assert_eq!(node["p"]["lang"], "diff");
     assert_eq!(tern_tools(&app)[0]["preview"], json!({ "tail": 8 }));
+    assert!(tern_tools(&app)[0]["meta"].to_string().contains("6 lines"));
 
     app.agent_event(
         0,
         AgentEvent::ToolUse { id: "live".into(), name: "Edit".into(), input: json!({ "file_path": "src/a.rs", "old_string": "x", "new_string": "y" }) },
     );
     assert!(app.entries[ix].live_code.is_none());
-    assert!(!diff_node(&app, ix).is_some_and(|n| n["p"]["hunks"][0]["lines"][0] == "-old1"));
+    assert!(code_node(&app, ix).is_none());
+}
+
+/// Each new line of an edit goes to Tern as an append to its code node:
+/// the lines before it are not sent again.
+#[test]
+fn live_edit_sends_tern_only_its_new_lines() {
+    use tern_sdk::reconcile::Doc;
+    use tern_sdk::wire::{Op, TextMode};
+    let mut app = app();
+    let mut call = agents::PartialCall::new("Edit");
+    call.feed(r#"{"file_path":"src/a.rs","old_string":"one\ntwo\n","new_string":"ONE\n"#);
+    app.agent_event(0, call.preview("live", "Edit".into(), true));
+    let ix = app.tools["live"];
+    assert_eq!(code_node(&app, ix).unwrap()["p"]["text"], "-one\n-two\n+ONE\n");
+    let before = Doc::from_view(app.view()).unwrap();
+    call.feed(r#"TWO\n"}"#);
+    app.agent_event(0, call.preview("live", "Edit".into(), false));
+    let ops = before.ops(&Doc::from_view(app.view()).unwrap(), "s1");
+    let texts: Vec<_> =
+        ops.iter().filter_map(|op| if let Op::Text { id, mode, text } = op { Some((id.as_str(), mode, text.as_str())) } else { None }).collect();
+    assert!(matches!(texts[..], [(id, TextMode::Append, "+TWO\n")] if id.ends_with(".live-code")), "{ops:?}");
+}
+
+/// A live edit leaves its card at a denial, /stop, a dropped attempt and a
+/// call whose JSON never closes, as a live Write does.
+#[test]
+fn live_edit_goes_at_a_denial_a_stop_and_a_dropped_attempt() {
+    let start = r#"{"file_path":"a.rs","old_string":"old\n","new_string":"new\n"#;
+    for case in ["denied", "stop", "api retry", "broken"] {
+        let mut app = app();
+        app.agents[0].run_on(Box::new(super::asks::Answers(Arc::new(std::sync::Mutex::new(Vec::new())))));
+        app.agents[0].status = Status::Idle;
+        if case == "api retry" {
+            app.agent_event(0, AgentEvent::ApiAttempt(agents::ApiAttempt::Begin));
+        }
+        let mut call = agents::PartialCall::new("Edit");
+        call.feed(start);
+        app.agent_event(0, call.preview("live", "Edit".into(), true));
+        let ix = app.tools["live"];
+        assert!(code_node(&app, ix).is_some(), "{case}");
+        match case {
+            "denied" => app.agent_event(0, AgentEvent::ToolResult { id: "live".into(), is_error: true, text: "Denied".into() }),
+            "stop" => app.submit("/stop @alice"),
+            "api retry" => app.agent_event(0, AgentEvent::ApiAttempt(agents::ApiAttempt::Discard(None))),
+            _ => app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: None, window: 0, error: "bad JSON".into(), retry: Never }),
+        }
+        assert!(app.entries[ix].live_code.is_none(), "{case}");
+        assert!(code_node(&app, ix).is_none() && !term(&app, ix).join("\n").contains("+ new"), "{case}");
+        call.feed(r#"late\n"}"#);
+        app.agent_event(0, call.preview("live", "Edit".into(), false));
+        assert!(app.entries[ix].live_code.is_none(), "{case}");
+    }
 }
 
 /// Its path once whole, its lines as they come, then the call itself in

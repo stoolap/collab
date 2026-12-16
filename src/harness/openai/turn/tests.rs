@@ -2152,6 +2152,25 @@ fn an_added_file_previews_its_new_source_as_openai_writes_it() {
     assert_eq!(source, "new\nfile\n");
 }
 
+/// An updated file's lines come signed, its headers left out, and the
+/// card counts the lines it adds.
+#[test]
+fn an_updated_file_previews_its_signed_lines_as_openai_writes_them() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "keep\none\n").unwrap();
+    let update = "*** Begin Patch\n*** Update File: a.txt\n@@\n keep\n-one\n+ONE\n+TWO\n*** End Patch";
+    let (url, _got) = server(vec![Some(written_call("c1", "apply_patch", serde_json::json!({"patch": update}), 3)), Some(answer("ok"))]);
+    let r = turn(&url, dir.path(), &db(), "auto", &AtomicBool::new(false), |_| {});
+    let (mut source, mut last) = (String::new(), String::new());
+    for e in &r.events {
+        if let AgentEvent::Preview(Preview::Call { tool, path, lines, text, .. }) = e {
+            source.push_str(&text.text);
+            last = format!("{tool} {path:?} {lines}");
+        }
+    }
+    assert_eq!((source.as_str(), last.as_str()), (" keep\n-one\n+ONE\n+TWO\n", "Edit Some(\"a.txt\") 2"));
+}
+
 #[test]
 fn a_patch_asked_shows_each_file_it_changes() {
     // an approval runs the whole patch, so its card

@@ -45,6 +45,12 @@ fn joins_run(tool: &str) -> bool {
     !matches!(tool, "Agent" | "Task" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit" | "TodoWrite") && !tool.starts_with("mcp__collab__")
 }
 
+/// Whether a call's text while written is an edit's signed lines, as
+/// `PartialCall` writes them; a patch's card is named Edit.
+fn edits(tool: &str) -> bool {
+    matches!(tool, "Edit" | "MultiEdit" | "NotebookEdit")
+}
+
 impl App {
     /// A tool call the model still writes. Its card opens at its first
     /// piece, where the finished call stands, with only what is whole of
@@ -69,7 +75,7 @@ impl App {
             if path.is_some() && !e.text.contains(' ') {
                 e.text = prepared_head(&tool, path.as_deref(), &self.agents[i].dir);
             }
-            e.code_piece(text, tool == "Edit");
+            e.code_piece(text, edits(&tool));
             return;
         }
         // A trimmed or dropped card cannot resume without its earlier
@@ -81,7 +87,7 @@ impl App {
         let name = self.agents[i].name.clone();
         let ix = self.entry(&name, Some(i), Kind::Tool(ToolState::Running), head, String::new());
         self.entries[ix].preparing = Some(lines);
-        self.entries[ix].code_piece(text, tool == "Edit");
+        self.entries[ix].code_piece(text, edits(&tool));
         self.tools.insert(id, ix);
         if joins_run(&tool) {
             self.join_run(i, ix);

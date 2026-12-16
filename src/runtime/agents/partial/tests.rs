@@ -149,6 +149,58 @@ fn an_edits_lines_leave_with_their_signs_and_end_once_both_sides_closed() {
     let delete = r#"{"file_path":"a.rs","old_string":"gone\n","new_string":""}"#;
     assert_eq!(decoded("Edit", bytes(delete)), ("-gone\n".into(), 1));
     assert_eq!(decoded("Edit", [r#"{"old_string":"a\u000Ab"}"#]), ("-a\n-b\n".into(), 0));
+    // an insertion: no old text
+    let insert = r#"{"file_path":"a.rs","old_string":"","new_string":"new\n"}"#;
+    assert_eq!(decoded("Edit", bytes(insert)), ("+new\n".into(), 1));
+}
+
+/// The card's count is the new lines of an edit, as they come.
+#[test]
+fn an_edit_counts_its_new_lines_as_they_come() {
+    let mut call = PartialCall::new("Edit");
+    call.feed(r#"{"file_path":"a.rs","old_string":"x\ny\n","new_string":"o"#);
+    assert_eq!(call.lines(), 1);
+    assert!(call.feed(r#"ne\ntw"#));
+    assert_eq!(call.lines(), 2);
+    call.feed(r#"o\n"}"#);
+    assert_eq!(call.lines(), 2);
+}
+
+/// A MultiEdit's edits, each side in the order it comes, and a
+/// NotebookEdit's new cell; no other key shows.
+#[test]
+fn a_multiedits_edits_and_a_notebooks_new_cell_leave_signed() {
+    let multi =
+        r#"{"file_path":"a.rs","edits":[{"old_string":"a","new_string":"b\nc","replace_all":true},{"new_string":"d\n","old_string":"e"}],"old_string":"top"}"#;
+    assert_eq!(decoded("MultiEdit", bytes(multi)), ("-a\n+b\n+c\n+d\n-e\n".into(), 1));
+    let mut call = PartialCall::new("MultiEdit");
+    call.feed(multi);
+    assert_eq!((call.path(), call.lines()), (Some("a.rs"), 3));
+    // the list not closed yet: no end
+    let open = &multi[..multi.find("}]").unwrap() + 1];
+    assert_eq!(decoded("MultiEdit", [open]).1, 0);
+
+    let cell = r#"{"notebook_path":"n.ipynb","cell_id":"c1","new_source":"import os\nprint(1)","cell_type":"code","edit_mode":"replace"}"#;
+    assert_eq!(decoded("NotebookEdit", bytes(cell)), ("+import os\n+print(1)\n".into(), 1));
+    let mut call = PartialCall::new("NotebookEdit");
+    call.feed(cell);
+    assert_eq!((call.path(), call.lines()), (Some("n.ipynb"), 2));
+
+    // replace_all, another key, a nested list in an Edit: nothing
+    let edit = r#"{"replace_all":true,"description":"old_string","edits":[{"old_string":"nested"}],"new_string":"shown"}"#;
+    assert_eq!(decoded("Edit", [edit]).0, "+shown\n");
+    assert_eq!(decoded("Write", [r#"{"old_string":"x","new_string":"y","new_source":"z"}"#]), (String::new(), 0));
+}
+
+/// Cut or broken JSON: what is whole shows, nothing panics.
+#[test]
+fn a_cut_or_broken_edit_shows_only_its_own_text() {
+    assert_eq!(decoded("Edit", bytes(r#"{"file_path":"a.rs","old_string":"a\nb\u00"#)), ("-a\n-b".into(), 0));
+    for bad in [r#"{"old_string":}}]]"x"\"#, r#"]]{"edits":"old_string"}"#, r#"{"edits":[[{"old_string":"deep"}]]}"#] {
+        for tool in ["Edit", "MultiEdit", "NotebookEdit"] {
+            assert_eq!(decoded(tool, bytes(bad)).0, "", "{tool} {bad}");
+        }
+    }
 }
 
 #[test]

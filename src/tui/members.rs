@@ -60,16 +60,8 @@ impl DiffMask {
         let line = std::mem::take(&mut self.line);
         // the reader writes the sign, one ASCII byte
         let (sign, text) = line.split_at_checked(1).unwrap_or((&line, ""));
-        let masked = match sign {
-            "-" => Some(self.old.line(text)),
-            "+" => Some(self.new.line(text)),
-            _ => {
-                self.old.line(text);
-                self.new.line(text);
-                None
-            }
-        };
-        if let Some(masked) = masked {
+        let masked = self.mask.line(text);
+        if matches!(sign, "-" | "+") {
             out.push_str(sign);
             out.push_str(&masked);
             out.push('\n');

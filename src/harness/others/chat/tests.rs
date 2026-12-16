@@ -142,6 +142,28 @@ fn an_added_file_previews_its_source_only_if_its_id_arrives_first() {
 }
 
 #[test]
+fn an_updated_file_previews_its_signed_lines() {
+    let first = r#"{"patch":"*** Begin Patch\n*** Update File: f.txt\n@@\n-old\n+ne"#;
+    let second = r#"w\n*** End Patch"}"#;
+    let call = |function: Value| json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":function}]}}]});
+    let (e, _, server) = fake(vec![sse(&[call(json!({"name":"apply_patch","arguments":first})), call(json!({"arguments":second}))])]);
+    let mut source = String::new();
+    stream(&e, body().as_bytes(), true, &none, &AtomicBool::new(false), Duration::from_secs(5), |e| {
+        if let Event::Call { id, name, call, first } = e {
+            let shown = crate::harness::native::run::shown_name(name, call);
+            let crate::runtime::agents::AgentEvent::Preview(crate::runtime::agents::Preview::Call { tool, text, .. }) = call.preview(id, shown, first) else {
+                unreachable!()
+            };
+            assert!(first || tool == "Edit", "{tool}");
+            source.push_str(&text.text);
+        }
+    })
+    .unwrap();
+    server.join().unwrap();
+    assert_eq!(source, "-old\n+new\n");
+}
+
+#[test]
 fn a_card_opens_only_by_the_id_its_finished_call_keeps() {
     let call = |n: usize, id: &str, name: &str| json!({"index":n,"id":id,"type":"function","function":{"name":name,"arguments":"{}"}});
     let (e, _took, server) = fake(vec![sse(&[
