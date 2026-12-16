@@ -56,7 +56,7 @@ pub(super) use review::IN_ROOT;
 pub(super) use review::State as Review;
 use text::*;
 // the terminal's Help panel lists tern's keys, its tool cards read calls as tern's
-pub(super) use cards::{EDIT_LINES, KEYS, ToolLine, diff_hunks, input, loud, notice_note, notice_parts, output, tool_line};
+pub(super) use cards::{EDIT_LINES, KEYS, ToolLine, diff_hunks, input, loud, notice_note, notice_parts, output, prepared, tool_line};
 // the TUI's tray reads a member's cache and a shell's output as tern's
 pub(super) use cards::{job_ref, with_cache_state};
 pub(super) use text::{closing, done_task, measure, presence, shot_of, thought_head};

@@ -368,6 +368,9 @@ struct Entry {
     to: Vec<usize>,
     /// The HTTP status a failed turn's provider gave, for its badge.
     code: Option<u16>,
+    /// A tool call the model still writes: the lines its text has so far.
+    /// The call's input comes with its `ToolUse`.
+    preparing: Option<usize>,
 }
 
 const TURN_ENDED: &str = "· turn ended";
@@ -671,8 +674,13 @@ struct App {
     agents: Vec<Agent>,
     entries: Vec<Entry>,
     next_entry_serial: u64,
-    /// Open tool calls: tool_use id → entry.
+    /// Open tool calls: tool_use id → entry. A call the model still writes
+    /// is here from its first piece.
     tools: HashMap<String, usize>,
+    /// The tool call of each permission request, where the provider names it.
+    ask_calls: HashMap<String, String>,
+    /// The calls whose request the person denied: their cards say so.
+    denied: HashSet<String>,
     /// The person's `$` commands that run, by process group, kept apart
     /// from `tools` so /stop $ finds one whose card the stream dropped.
     shells: Vec<u32>,

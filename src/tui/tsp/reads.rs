@@ -26,6 +26,15 @@ pub(super) struct FileRead {
 impl FileRead {
     /// Use the masked arguments, not the heading: a colon can be in a filename.
     pub(super) fn of(e: &Entry, dir: &Path) -> Option<Self> {
+        // A read still being written has only its masked path in the head:
+        // it takes its group's place at once, so the group does not jump.
+        if e.preparing.is_some() {
+            let path = match e.text.as_str() {
+                "Read" => "",
+                text => text.strip_prefix("Read ")?,
+            };
+            return Some(Self { path: path.to_owned(), range: None });
+        }
         let path_key = if e.text.starts_with("Read ") {
             // Native view_image arrives as Read with only file_path.
             "file_path"
@@ -206,10 +215,19 @@ impl ReadGroup {
         let mut title = if rows.len() == 1 { "Read".to_owned() } else { format!("Read ({})", rows.len()) };
         let mut card =
             ui::node("tool").key(anchor.serial).role("omp.tool.read").prop("name", "read").prop("frame", "inline").prop("status", cards::tool_status(state));
+        let mut meta = Vec::new();
         if self.named {
             title = format!("@{} · {title}", anchor.who);
         } else {
-            card = card.prop("meta", [format!("@{}", anchor.who)]);
+            meta.push(format!("@{}", anchor.who));
+        }
+        // the group goes on in its one card: how many of its calls ended
+        if state == ToolState::Running {
+            let done = self.calls.iter().filter(|(i, _)| !matches!(app.entries[*i].kind, Kind::Tool(ToolState::Running))).count();
+            meta.push(format!("{done} of {} done", self.calls.len()));
+        }
+        if !meta.is_empty() {
+            card = card.prop("meta", meta);
         }
         card = card.prop("title", title);
         let took = (state != ToolState::Running).then(|| end.saturating_duration_since(anchor.since));

@@ -51,6 +51,7 @@ fn ask(endpoint: &Endpoint, taken: &dyn Fn(&str) -> bool) -> (Result<Answer, Fai
         Event::Thinking(t) => heard.push(format!("thinking:{t}")),
         Event::Progress => {}
         Event::Status(s) => heard.push(format!("status:{s}")),
+        Event::Call { id, name, call } => heard.push(format!("call:{id} {name} {:?} {}", call.path(), call.lines())),
     });
     (got, heard)
 }
@@ -73,7 +74,9 @@ fn a_stream_gives_its_text_and_its_tool_calls_as_one_standard_message() {
     let sent = sent(&took);
     assert_eq!(sent["stream_options"], json!({"include_usage": true}));
     let answer = got.unwrap();
-    assert_eq!(heard, ["thinking:look first", "text:Listing ", "text:files."]);
+    // each call's card opens once it has its id and name; its arguments
+    // show only by their path and lines, none here
+    assert_eq!(heard, ["thinking:look first", "text:Listing ", "text:files.", "call:c1 shell None 0", "call:c2 read None 0"]);
     assert_eq!(answer.text, "Listing files.");
     assert_eq!(
         answer.calls,
@@ -99,14 +102,34 @@ fn a_call_id_the_session_has_or_the_answer_repeats_is_made_new() {
         json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":1,"id":"call_1","type":"function","function":{"name":"read"}}]}}]}),
         json!({"choices":[{"index":0,"delta":{"tool_calls":[{"index":2,"type":"function","function":{"name":"post"}}]},"finish_reason":"tool_calls"}]}),
     ])]);
-    let (got, _) = ask(&e, &|id| id == "call_1" || id == "call_3");
+    let (got, heard) = ask(&e, &|id| id == "call_1" || id == "call_3");
     server.join().unwrap();
     let answer = got.unwrap();
     let ids: Vec<(&str, &str)> = answer.calls.iter().map(|c| (c.id.as_str(), c.args.as_str())).collect();
     assert_eq!(ids, [("call_1_2", "{}"), ("call_1_3", "{}"), ("call_3_2", "{}")]);
+    // no card opens by an id the finished call does not keep
+    assert!(heard.is_empty(), "{heard:?}");
     assert_eq!(answer.usage, None);
     let message: Value = serde_json::from_str(answer.message.get()).unwrap();
     assert_eq!(message["content"], Value::Null);
+}
+
+#[test]
+fn a_card_opens_only_by_the_id_its_finished_call_keeps() {
+    let call = |n: usize, id: &str, name: &str| json!({"index":n,"id":id,"type":"function","function":{"name":name,"arguments":"{}"}});
+    let (e, _took, server) = fake(vec![sse(&[
+        // a call id an earlier turn used, one this answer repeats, a new one
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[call(0, "old", "read")]}}]}),
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[call(1, "c1", "read")]}}]}),
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[call(2, "c1", "read")]}}]}),
+        json!({"choices":[{"index":0,"delta":{"tool_calls":[call(3, "c2", "read")]}}]}),
+        json!({"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}),
+    ])]);
+    let (got, heard) = ask(&e, &|id| id == "old");
+    server.join().unwrap();
+    let ids: Vec<String> = got.unwrap().calls.into_iter().map(|c| c.id).collect();
+    assert_eq!(ids, ["old_2", "c1", "c1_2", "c2"]);
+    assert_eq!(heard, ["call:c1 read None 0", "call:c2 read None 0"]);
 }
 
 #[test]

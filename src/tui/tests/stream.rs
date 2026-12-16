@@ -60,7 +60,7 @@ fn interrupted_thoughts_never_become_finished_rows() {
             }
             "api retry" => app.agent_event(0, AgentEvent::ApiAttempt(ApiAttempt::Discard(None))),
             "other retry" => app.agent_event(0, AgentEvent::RequestRetry("Retrying".into())),
-            "claude restart" => app.agent_event(0, AgentEvent::Preview(Preview::ResetThought)),
+            "claude restart" => app.agent_event(0, AgentEvent::Preview(Preview::Reset)),
             "trim" => app.drop_oldest(row + 1),
             _ => app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: Never }),
         }

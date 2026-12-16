@@ -694,7 +694,7 @@ fn reads_text_and_thought_deltas_only_for_the_main_member() {
     thinking["parent_tool_use_id"] = "t1".into();
     assert!(events(thinking).is_empty());
     let restart = json!({"type": "stream_event", "event": {"type": "message_start"}});
-    assert!(matches!(events(restart).as_slice(), [AgentEvent::Preview(Preview::ResetThought)]));
+    assert!(matches!(events(restart).as_slice(), [AgentEvent::Preview(Preview::Reset)]));
     // the finished block is one thought; an empty (redacted) one none
     let block =
         json!({"type": "assistant", "message": {"content": [{"type": "thinking", "thinking": "Checking the guard."}, {"type": "thinking", "thinking": ""}]}});

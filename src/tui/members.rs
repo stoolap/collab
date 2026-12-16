@@ -278,8 +278,6 @@ impl App {
         self.agents[i].repeat = Some((key, same, n));
     }
 
-    /// A member's tool call as a running card: what it does, and the change
-    /// it writes with its "+3 −1", no key in either.
     /// The mode a Claude member's Move Lines request `request_id` is
     /// answered in: the stricter of the one its hook saw and collab's own
     /// for it; "unknown" when either is not one collab knows.
@@ -295,7 +293,17 @@ impl App {
         rank(hook.as_deref()).min(rank(Some(self.agents[i].mode(&self.opts)))).1
     }
 
+    /// A member's tool call as a running card.
     pub(super) fn call_entry(&mut self, i: usize, tool: &str, input: &Value) -> usize {
+        let name = self.agents[i].name.clone();
+        let ix = self.entry(&name, Some(i), Kind::Tool(ToolState::Running), String::new(), String::new());
+        self.fill_call(ix, i, tool, input);
+        ix
+    }
+
+    /// Card `ix` of member `i` shows its call: what it does, and the change
+    /// it writes with its "+3 −1", no key in either.
+    pub(super) fn fill_call(&mut self, ix: usize, i: usize, tool: &str, input: &Value) {
         let mut s = secrets::mask(&agents::summary(tool, input, &self.agents[i].dir));
         let mut diff = edit_diff(tool, input);
         secrets::mask_lines(diff.iter_mut().map(|(_, l)| l));
@@ -310,10 +318,8 @@ impl App {
         }
         // a Move Lines call's summary says all of it but the guard lines
         let detail = if diff.is_empty() && tool != "mcp__collab__move_lines" { serde_json::to_string_pretty(input).unwrap_or_default() } else { String::new() };
-        let name = self.agents[i].name.clone();
-        let ix = self.entry(&name, Some(i), Kind::Tool(ToolState::Running), s, detail);
-        self.entries[ix].diff = diff;
-        ix
+        let e = &mut self.entries[ix];
+        (e.text, e.detail, e.diff, e.preparing) = (s, secrets::mask(&detail), diff, None);
     }
 
     /// /role @name ROLE: a member's role, set as the Members window's r

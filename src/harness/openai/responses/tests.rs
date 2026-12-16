@@ -61,6 +61,8 @@ fn collect(url: &str, stop: &AtomicBool, idle: Duration) -> (Result<Usage, Error
             Event::Text(t) => format!("text {t}"),
             Event::Summary(t) => format!("summary {t}"),
             Event::SummaryPart => "part".into(),
+            Event::CallStart { item, call, name } => format!("call {item} {call} {name}"),
+            Event::CallDelta { item, delta } => format!("args {item} {delta}"),
             Event::Item(i, _) => format!("item {}", i.get()),
             Event::Limits(l) => format!("limits {l:?}"),
             Event::Status(_)

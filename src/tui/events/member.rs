@@ -16,8 +16,165 @@
 
 use super::*;
 
+/// The head of a call's card while the model writes it: its tool, and its
+/// path once whole, and only one inside the member's directory; no other
+/// part of its input.
+fn prepared_head(tool: &str, path: Option<&str>, dir: &std::path::Path) -> String {
+    use std::path::{Component, Path};
+    let inside = path.and_then(|path| {
+        let path = Path::new(path);
+        let path = if path.is_absolute() { path.strip_prefix(dir).ok()? } else { path };
+        (path.components().next().is_some() && path.components().all(|c| matches!(c, Component::Normal(_)))).then_some(path)
+    });
+    if let Some(path) = inside {
+        return secrets::mask(&agents::summary(tool, &serde_json::json!({ "file_path": path }), dir));
+    }
+    // "mcp__collab__post": "Post"
+    let Some(own) = tool.strip_prefix("mcp__collab__") else { return tool.to_owned() };
+    let mut name = own.replace('_', " ");
+    if let Some(first) = name.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    name
+}
+
+/// Whether a call's card joins the run of the calls before it, as
+/// `member_tool_used` places the finished call: an edit, a subagent and a
+/// plan stand alone.
+fn joins_run(tool: &str) -> bool {
+    !matches!(tool, "Agent" | "Task" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit" | "TodoWrite") && !tool.starts_with("mcp__collab__")
+}
+
 impl App {
+    /// A tool call the model still writes. Its card opens at its first
+    /// piece, where the finished call stands, with only what is whole of
+    /// it; the same card goes on with the call. A post shows only its
+    /// name, and the other collab calls no card, as their calls do.
+    pub(super) fn call_preview(&mut self, i: usize, id: String, tool: String, path: Option<String>, lines: usize) {
+        if matches!(tool.as_str(), "TodoWrite" | "ExitPlanMode" | "EnterPlanMode") || (agents::is_quiet_tool(&tool) && tool != "mcp__collab__post") {
+            return;
+        }
+        if let Some(&ix) = self.tools.get(&id) {
+            let e = &mut self.entries[ix];
+            if e.preparing.is_none() || e.kind != Kind::Tool(ToolState::Running) {
+                return;
+            }
+            e.preparing = Some(lines);
+            // a path, once whole, stays: the head changes once, as its
+            // path comes (a head with no path is the tool's one word)
+            if path.is_some() && !e.text.contains(' ') {
+                e.text = prepared_head(&tool, path.as_deref(), &self.agents[i].dir);
+            }
+            return;
+        }
+        let head = prepared_head(&tool, path.as_deref(), &self.agents[i].dir);
+        let name = self.agents[i].name.clone();
+        let ix = self.entry(&name, Some(i), Kind::Tool(ToolState::Running), head, String::new());
+        self.entries[ix].preparing = Some(lines);
+        self.tools.insert(id, ix);
+        if joins_run(&tool) {
+            self.join_run(i, ix);
+        } else {
+            self.runs[i] = None;
+        }
+    }
+
+    /// Drops member `i`'s cards of calls it had not finished writing: the
+    /// attempt they were part of is gone.
+    pub(super) fn drop_prepared(&mut self, i: usize) {
+        let mut gone: Vec<(usize, String)> = self
+            .tools
+            .iter()
+            .filter(|&(_, &ix)| {
+                let e = &self.entries[ix];
+                e.agent == Some(i) && e.preparing.is_some() && e.kind == Kind::Tool(ToolState::Running)
+            })
+            .map(|(id, &ix)| (ix, id.clone()))
+            .collect();
+        // the latest first: each gives its run back to the one before it
+        gone.sort_unstable_by(|a, b| b.cmp(a));
+        for (ix, id) in gone {
+            self.tools.remove(&id);
+            self.drop_card(i, ix);
+        }
+    }
+
+    /// Takes card `ix` of member `i` off the stream. The call of its run
+    /// it hid shows again, also when a later card that joins no run
+    /// ended that run.
+    fn drop_card(&mut self, i: usize, ix: usize) {
+        let e = &mut self.entries[ix];
+        e.attempt = AttemptLine::Discarded;
+        e.text.clear();
+        let shown = !e.hidden;
+        if self.sel == Some(ix) {
+            self.sel = None;
+        }
+        if self.detail.is_some_and(|(at, _)| at == ix) {
+            self.detail = None;
+        }
+        // a card a later call of its run hides hides nothing on the screen
+        if !shown {
+            return;
+        }
+        let hid = self.run_hid(i, ix);
+        if let Some(k) = hid {
+            self.entries[k].hidden = false;
+        }
+        if self.runs[i] == Some(ix) {
+            self.runs[i] = hid;
+        }
+    }
+
+    /// The call of member `i`'s run that card `ix`, its latest, hides.
+    fn run_hid(&self, i: usize, ix: usize) -> Option<usize> {
+        if self.entries[ix].run == 0 {
+            return None;
+        }
+        (0..ix).rev().find(|&k| {
+            let e = &self.entries[k];
+            e.agent == Some(i) && e.hidden && matches!(e.kind, Kind::Tool(_)) && e.under.is_empty() && e.attempt != AttemptLine::Discarded
+        })
+    }
+
+    /// The hidden finished calls that show once the cards of calls still
+    /// written go: what a restart shows of each run such a card heads,
+    /// the latest run or one a later card ended.
+    pub(in crate::tui) fn shown_without_prepared(&self) -> Vec<usize> {
+        let mut shown = Vec::new();
+        for (ix, e) in self.entries.iter().enumerate() {
+            let Some(i) = e.agent.filter(|_| e.preparing.is_some() && !e.hidden && e.attempt != AttemptLine::Discarded) else {
+                continue;
+            };
+            let mut at = self.run_hid(i, ix);
+            while let Some(k) = at.filter(|&k| self.entries[k].preparing.is_some()) {
+                at = self.run_hid(i, k);
+            }
+            shown.extend(at);
+        }
+        shown
+    }
+
+    /// Card `ix` joins member `i`'s run: the run shows as its latest call,
+    /// and a failed call stays out of it.
+    fn join_run(&mut self, i: usize, ix: usize) {
+        if let Some(prev) = self.runs[i].filter(|&p| self.entries[p].kind != Kind::Tool(ToolState::Failed)) {
+            self.entries[prev].hidden = true;
+            self.entries[ix].run = self.entries[prev].run + 1;
+        }
+        self.runs[i] = Some(ix);
+    }
+
     pub(super) fn member_tool_used(&mut self, i: usize, id: String, tool: String, input: Value) {
+        // the card its first piece opened, which goes on with the call
+        let prepared = self.tools.get(&id).copied().filter(|&ix| self.entries[ix].preparing.is_some());
+        if let Some(ix) = prepared
+            && self.entries[ix].kind != Kind::Tool(ToolState::Running)
+        {
+            // stopped while it was written: the card stays as it ended
+            self.tools.remove(&id);
+            return;
+        }
         // a Codex member's way into plan mode: its next turn is one
         // once the call succeeds (an OpenAI member's too: its calls
         // come named as Claude Code's)
@@ -29,6 +186,11 @@ impl App {
             self.agents[i].plan_call = Some(id.clone());
         }
         if agents::is_quiet_tool(&tool) {
+            // a post's card while it was written: the post shows in its place
+            if let Some(ix) = prepared {
+                self.tools.remove(&id);
+                self.drop_card(i, ix);
+            }
             // a call still running stays what it is doing
             // nor does it take a compaction's place
             if self.agents[i].calls.is_empty() && self.agents[i].doing_since.is_none() {
@@ -44,13 +206,26 @@ impl App {
         if tool == "TodoWrite" {
             self.agents[i].plan = agents::plan(&input);
         }
-        let ix = self.call_entry(i, &tool, &input);
+        let ix = match prepared {
+            Some(ix) => {
+                self.fill_call(ix, i, &tool, &input);
+                ix
+            }
+            None => self.call_entry(i, &tool, &input),
+        };
         self.tools.insert(id.clone(), ix);
         // a subagent works on after later calls: it stays out of runs
         if matches!(tool.as_str(), "Agent" | "Task") {
             self.entries[ix].call = id;
             self.entries[ix].sub = Some((input["subagent_type"].as_str().unwrap_or_default().to_owned(), String::new()));
-            self.runs[i] = None;
+            if prepared.is_none() {
+                self.runs[i] = None;
+            }
+            return;
+        }
+        // a prepared card is in its place already: calls written after
+        // it may have joined its run
+        if prepared.is_some() {
             return;
         }
         if !self.entries[ix].diff.is_empty() || tool == "mcp__collab__move_lines" {
@@ -70,12 +245,7 @@ impl App {
             self.runs[i] = None;
             return;
         }
-        // the run shows as its latest call; a failed call stays out of it
-        if let Some(prev) = self.runs[i].filter(|&p| self.entries[p].kind != Kind::Tool(ToolState::Failed)) {
-            self.entries[prev].hidden = true;
-            self.entries[ix].run = self.entries[prev].run + 1;
-        }
-        self.runs[i] = Some(ix);
+        self.join_run(i, ix);
     }
 
     pub(super) fn member_tool_result(&mut self, i: usize, name: String, id: String, is_error: bool, text: String) {
@@ -150,7 +320,9 @@ impl App {
             let about = About::of(&name, None, None);
             let _ = self.hub.notice_to("pr", &format!("@{name} opened PR #{n}: {url}"), None, about);
         }
-        self.tool_ended(ix, is_error, &text);
+        // the person said no: the card says that, not the provider's words
+        let denied = self.denied.remove(&id) && is_error;
+        self.tool_ended(ix, is_error, if denied { "Denied" } else { &text });
     }
 
     pub(super) fn member_approval_request(
@@ -289,7 +461,15 @@ impl App {
         }
         // a failure nobody asked for, not a /stop
         let failed = is_error && !self.agents[i].stopped && !error.is_empty();
+        // a call it did not finish writing never ran; a stop shows where it was
+        if !self.agents[i].stopped {
+            self.drop_prepared(i);
+        }
         self.interrupt_tools(i, false);
+        // an ask collab answered itself never settles: only those still asked stay
+        let asked: HashSet<&str> = self.asks.iter().filter_map(|&ix| self.entries[ix].ask.as_ref()).map(|r| r.request_id.as_str()).collect();
+        self.ask_calls.retain(|request, _| asked.contains(request.as_str()));
+        self.denied.retain(|call| self.tools.contains_key(call));
         self.withdraw_asks(i);
         self.runs[i] = None;
         self.live[i] = None;

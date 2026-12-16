@@ -77,7 +77,7 @@ impl App {
     /// The transcript in `main`; the permission ask, the composer and the
     /// members' state in `dock`.
     #[cfg(test)]
-    pub(super) fn view(&self) -> View<Msg> {
+    pub(in crate::tui) fn view(&self) -> View<Msg> {
         self.view_at(Instant::now())
     }
 

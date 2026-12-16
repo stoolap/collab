@@ -807,6 +807,17 @@ pub(in crate::tui) fn tool_line(text: &str) -> ToolLine<'_> {
     ToolLine { name, target, size, why }
 }
 
+/// What the head of a call the model still writes says after its target:
+/// "42 lines", once its text has any, then "Preparing".
+pub(in crate::tui) fn prepared(lines: usize) -> impl Iterator<Item = String> {
+    let count = match lines {
+        0 => None,
+        1 => Some("1 line".to_owned()),
+        n => Some(format!("{n} lines")),
+    };
+    count.into_iter().chain(std::iter::once("Preparing".to_owned()))
+}
+
 /// A tool call's times as tern takes them, in milliseconds: `at` when it
 /// began (on collab's own clock), `age` while it runs, `took` once it ended.
 /// tern counts the live timer itself and times a run from them.

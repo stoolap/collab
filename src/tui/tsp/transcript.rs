@@ -309,6 +309,10 @@ impl App {
                 let serial = e.serial;
                 let mut t = timed(tool_card(&e.who, &e.text, status, run, !tail, named).key(serial), e.remote_start.unwrap_or(e.since), e.took, state)
                     .on_toggle(move |c| Msg::Entry(serial, EntryAction::Unfold(!c)));
+                // a call the model still writes: "42 lines · Preparing"
+                if let Some(lines) = e.preparing.filter(|_| state == ToolState::Running) {
+                    t = t.prop("meta", (!named).then(|| format!("@{}", e.who)).into_iter().chain(prepared(lines)).collect::<Vec<_>>());
+                }
                 // a search's head says what it found: "5 matches in 4 files"
                 if let Some(m) = &e.matches {
                     t = t.prop("note", m.summary());
@@ -349,11 +353,9 @@ impl App {
                     {
                         t = t.prop("target", format!("{path}:{n}"));
                     }
-                    t = t.child(ui::diff().hunks(diff_hunks(&e.diff)).path(path.to_owned()).key("diff"));
-                    // a long one shows its start, and "N more lines" opens it
-                    if e.diff.len() > EDIT_LINES + 2 {
-                        t = t.prop("collapsible", true).prop("collapsed", true).prop("preview", serde_json::json!({ "lines": EDIT_LINES }));
-                    }
+                    // its head is one line, as while it was written: the
+                    // person opens the change
+                    t = t.child(ui::diff().hunks(diff_hunks(&e.diff)).path(path.to_owned()).key("diff")).prop("collapsible", true).prop("collapsed", true);
                 } else {
                     // folded even with nothing in it yet: tern cuts a folded
                     // head's command to one line, so its icon, who and time

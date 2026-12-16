@@ -37,6 +37,17 @@ pub enum Event<'a> {
     Summary(&'a str),
     /// A new part of the summary begins: its pieces follow.
     SummaryPart,
+    /// A function call begins: its output item's id, its call id, its name.
+    CallStart {
+        item: &'a str,
+        call: &'a str,
+        name: &'a str,
+    },
+    /// A piece of a function call's arguments, by its output item's id.
+    CallDelta {
+        item: &'a str,
+        delta: &'a str,
+    },
     /// An output item whole: a message, a reasoning, a function call; as
     /// the model sent it, to be sent back as it is.
     Item(&'a RawValue, Option<(Instant, Instant)>),
@@ -525,6 +536,9 @@ struct Data<'a> {
     delta: Option<Cow<'a, str>>,
     #[serde(borrow, default)]
     item: Option<&'a RawValue>,
+    /// The output item an arguments piece is of.
+    #[serde(borrow, default)]
+    item_id: Option<Cow<'a, str>>,
     #[serde(default)]
     response: Option<Done>,
     #[serde(borrow, default)]
@@ -784,7 +798,10 @@ fn search_began(searches: &mut Vec<(String, Instant)>, id: &str) {
 fn event(data: &[u8], searches: &mut Vec<(String, Instant)>, on: &mut impl FnMut(Event<'_>)) -> Result<Option<Usage>, Failed> {
     let d: Data = serde_json::from_slice(data).map_err(|_| Error::Bad("an event that is not JSON as the Responses API sends it"))?;
     match &*d.kind {
-        "response.created" | "response.in_progress" | "response.function_call_arguments.delta" => on(Event::RequestState(RequestState::Progress)),
+        "response.created" | "response.in_progress" => on(Event::RequestState(RequestState::Progress)),
+        "response.function_call_arguments.delta" => {
+            on(Event::CallDelta { item: d.item_id.as_deref().unwrap_or_default(), delta: d.delta.as_deref().unwrap_or_default() })
+        }
         "response.output_text.delta" => on(Event::Text(d.delta.as_deref().unwrap_or_default())),
         "response.reasoning_summary_text.delta" => on(Event::Summary(d.delta.as_deref().unwrap_or_default())),
         // codex-api/src/sse/responses.rs: each part of the summary, a
@@ -819,6 +836,14 @@ fn event(data: &[u8], searches: &mut Vec<(String, Instant)>, on: &mut impl FnMut
                     on(Event::Item(item, timing));
                 } else if let Some(remote) = remote {
                     search_began(searches, &remote.id);
+                } else if let Some(call) = item
+                    .get()
+                    .contains("function_call")
+                    .then(|| serde_json::from_str::<CallItem>(item.get()).ok())
+                    .flatten()
+                    .filter(|c| c.kind == "function_call")
+                {
+                    on(Event::CallStart { item: &call.id, call: &call.call_id, name: &call.name });
                 } else {
                     on(Event::RequestState(RequestState::Progress));
                 }
@@ -858,6 +883,19 @@ struct ItemType<'a> {
     kind: Cow<'a, str>,
     #[serde(borrow, default)]
     id: Cow<'a, str>,
+}
+
+/// A function call's output item as it begins, its arguments to come.
+#[derive(Deserialize)]
+struct CallItem<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: Cow<'a, str>,
+    #[serde(borrow, default)]
+    id: Cow<'a, str>,
+    #[serde(borrow, default)]
+    call_id: Cow<'a, str>,
+    #[serde(borrow, default)]
+    name: Cow<'a, str>,
 }
 
 /// The error line of a refused API request; turn::keep ends it with its

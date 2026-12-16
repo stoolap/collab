@@ -22,8 +22,8 @@ use unicode_width::UnicodeWidthChar;
 use tern_sdk::ui::Token;
 
 use super::tsp::{
-    EDIT_LINES, Msg, ToolLine, closing, diff_hunks, done_task, input, loud, measure, notice_note, notice_parts, output, presence, shot_of, thought_head,
-    tool_line,
+    EDIT_LINES, Msg, ToolLine, closing, diff_hunks, done_task, input, loud, measure, notice_note, notice_parts, output, prepared, presence, shot_of,
+    thought_head, tool_line,
 };
 use super::{App, Entry, Kind, Mark, TURN_ENDED, ToolState, cut, elapsed, took};
 
@@ -65,6 +65,9 @@ impl App {
         let mut meta = Vec::new();
         if !size.is_empty() {
             meta.push(Span::styled(format!("  {size}"), dim));
+        }
+        if let Some(lines) = e.preparing.filter(|_| state == ToolState::Running) {
+            meta.extend(prepared(lines).map(|m| Span::styled(format!(" · {m}"), dim)));
         }
         let time = match e.took {
             Some(d) => took(d),
@@ -486,7 +489,10 @@ impl App {
         let last = tool_line(&e.text);
         let head_style = if selected { Style::default().add_modifier(Modifier::REVERSED) } else { dim };
         let who_style = if selected { head_style } else { Style::default().fg(super::name_color(&e.who)).add_modifier(Modifier::BOLD) };
-        let summary = format!("@{} · {} tool calls · {} ", e.who, calls.len(), last.name);
+        // a run that goes on says how many of its calls ended
+        let running = calls.iter().filter(|&&j| self.entries[j].kind == Kind::Tool(ToolState::Running)).count();
+        let done = if running > 0 { format!("{} of {} done · ", calls.len() - running, calls.len()) } else { String::new() };
+        let summary = format!("@{} · {} tool calls · {done}{} ", e.who, calls.len(), last.name);
         let room = body_w.saturating_sub(summary.chars().count() + 3);
         let mut lines = vec![Line::from(vec![
             Span::styled(format!("{} ", e.at), head_style),

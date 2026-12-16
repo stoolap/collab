@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::{Answer, Harness, Launch, McpAsk, Started, Turn, hook_command, own_env, read};
-use crate::runtime::agents::{AgentEvent, Init, Limit, Preview, TurnRetry, allowed, with_rule, workdir};
+use crate::runtime::agents::{AgentEvent, Init, Limit, PartialCall, Preview, RequestState, TurnRetry, allowed, with_rule, workdir};
 use crate::runtime::hub::Hub;
 use crate::store::Paid;
 use crate::trust::{self, Blocked, Snapshot};
@@ -412,9 +412,22 @@ fn process_events(name: String, mcp: Option<std::path::PathBuf>, env: Option<std
     // the Bash calls with no result yet
     let mut bash: Vec<String> = Vec::new();
     let mut held = None;
+    let mut partials = Partials::default();
     move |m| {
         with_summary(&mut held, m, |m| {
+            // a lookup costs: the line's type is read once for both
+            let first = match m["type"].as_str() {
+                Some("stream_event") => partials.read(&m),
+                Some("control_request") => ask_call(&m),
+                _ => None,
+            };
             let mut out = member_events(&name, mcp.as_deref(), m);
+            // a piece's one event takes one event's room
+            match first {
+                Some(e) if out.is_empty() => out = vec![e],
+                Some(e) => out.insert(0, e),
+                None => {}
+            }
             if told {
                 return out;
             }
@@ -441,6 +454,63 @@ fn process_events(name: String, mcp: Option<std::path::PathBuf>, env: Option<std
             out
         })
     }
+}
+
+/// The tool calls the model writes in the message streamed now, by their
+/// block's index. Each one's card shows what is whole of its input.
+#[derive(Default)]
+struct Partials(Vec<(u64, String, String, PartialCall)>);
+
+impl Partials {
+    /// The preview stream line `m` gives, if any. A subagent's calls show
+    /// in its sheet once whole, not here. Each piece of a call comes as a
+    /// line: only the fields it needs are looked up.
+    fn read(&mut self, m: &Value) -> Option<AgentEvent> {
+        let event = &m["event"];
+        let mine = || m["parent_tool_use_id"].is_null();
+        match event["type"].as_str()? {
+            "message_start" if mine() => {
+                self.0.clear();
+                None
+            }
+            "content_block_start" if event["content_block"]["type"] == "tool_use" && mine() => {
+                let (block, index) = (&event["content_block"], event["index"].as_u64()?);
+                let (id, tool) = (block["id"].as_str().filter(|id| !id.is_empty())?, block["name"].as_str()?);
+                self.0.retain(|(i, ..)| *i != index);
+                self.0.push((index, id.to_owned(), tool.to_owned(), PartialCall::default()));
+                Some(AgentEvent::Preview(Preview::Call { id: id.to_owned(), tool: tool.to_owned(), path: None, lines: 0 }))
+            }
+            "content_block_delta" => {
+                let delta = &event["delta"];
+                if delta["type"] != "input_json_delta" || self.0.is_empty() || !mine() {
+                    return None;
+                }
+                let index = event["index"].as_u64();
+                let (_, id, tool, call) = self.0.iter_mut().find(|(i, ..)| Some(*i) == index)?;
+                if !call.feed(delta["partial_json"].as_str().unwrap_or_default()) {
+                    return Some(AgentEvent::RequestState(RequestState::Progress));
+                }
+                Some(AgentEvent::Preview(Preview::Call { id: id.clone(), tool: tool.clone(), path: call.path().map(str::to_owned), lines: call.lines() }))
+            }
+            "content_block_stop" if !self.0.is_empty() && mine() => {
+                let index = event["index"].as_u64();
+                self.0.retain(|(i, ..)| Some(*i) != index);
+                None
+            }
+            _ => None,
+        }
+    }
+}
+
+/// The call a permission request `m`, a control request, is for, where
+/// Claude Code names it.
+fn ask_call(m: &Value) -> Option<AgentEvent> {
+    let r = &m["request"];
+    if r["subtype"] != "can_use_tool" {
+        return None;
+    }
+    let call = r["tool_use_id"].as_str()?.to_owned();
+    Some(AgentEvent::AskCall { request_id: m["request_id"].as_str()?.to_owned(), call })
 }
 
 /// Claude Code's synthetic message after a compaction: this preamble, then
@@ -1027,7 +1097,7 @@ pub(crate) fn events(m: Value) -> Vec<AgentEvent> {
             match delta["type"].as_str() {
                 Some("text_delta") => out.push(AgentEvent::Delta(s(&delta["text"]))),
                 Some("thinking_delta") => out.push(AgentEvent::Preview(Preview::ThoughtDelta(s(&delta["thinking"])))),
-                _ if event["type"] == "message_start" => out.push(AgentEvent::Preview(Preview::ResetThought)),
+                _ if event["type"] == "message_start" => out.push(AgentEvent::Preview(Preview::Reset)),
                 _ => {}
             }
         }
@@ -1323,6 +1393,77 @@ impl Harness for Claude {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Claude Code's partial lines of a message with a thought and two
+    /// calls (docs.anthropic.com streaming: content_block_start,
+    /// input_json_delta): a card a call, by its id, and only what is
+    /// whole of its input; a subagent's calls and a permission request's.
+    #[test]
+    fn streamed_calls_preview_by_id_and_a_request_names_its_call() {
+        let line = |event: Value| json!({"type": "stream_event", "event": event, "parent_tool_use_id": null});
+        let start = |index: u64, id: &str, name: &str| {
+            line(json!({"type": "content_block_start", "index": index, "content_block": {"type": "tool_use", "id": id, "name": name, "input": {}}}))
+        };
+        let piece =
+            |index: u64, json: &str| line(json!({"type": "content_block_delta", "index": index, "delta": {"type": "input_json_delta", "partial_json": json}}));
+        let mut process = process_events("ann".into(), None, None);
+        let mut said = Vec::new();
+        for m in [
+            line(json!({"type": "message_start", "message": {}})),
+            line(json!({"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "hm"}})),
+            start(1, "toolu_w", "Write"),
+            piece(1, r#"{"file_path":"/w/re"#),
+            piece(1, r#"port.txt","content":"a\nb"#),
+            piece(1, r#"\nc"#),
+            piece(1, r#" more"#),
+            line(json!({"type": "content_block_stop", "index": 1})),
+            piece(1, r#"\nlate"#),
+            start(2, "toolu_p", "mcp__collab__post"),
+            piece(2, r#"{"body":"secret plan\n"#),
+        ] {
+            for e in process(m) {
+                said.push(match e {
+                    AgentEvent::Preview(Preview::Call { id, tool, path, lines }) => format!("{id} {tool} {path:?} {lines}"),
+                    AgentEvent::Preview(Preview::ThoughtDelta(_)) => "thought".into(),
+                    AgentEvent::Preview(Preview::Reset) => "reset".into(),
+                    AgentEvent::RequestState(_) => "progress".into(),
+                    _ => "other".into(),
+                });
+            }
+        }
+        assert_eq!(
+            said,
+            [
+                "reset",
+                "thought",
+                "toolu_w Write None 0",
+                "progress",
+                "toolu_w Write Some(\"/w/report.txt\") 2",
+                "toolu_w Write Some(\"/w/report.txt\") 3",
+                "progress",
+                "toolu_p mcp__collab__post None 0",
+                "progress"
+            ]
+        );
+        // a subagent's call shows in its sheet once whole
+        // nor does its block's end end the member's own call of that index
+        let subagent = |mut m: Value| {
+            m["parent_tool_use_id"] = json!("toolu_agent");
+            m
+        };
+        let own = |said: Vec<AgentEvent>| match &said[..] {
+            [AgentEvent::Preview(Preview::Call { id, lines, .. })] => format!("{id} {lines}"),
+            _ => "none".into(),
+        };
+        assert_eq!(own(process(start(3, "toolu_m", "Write"))), "toolu_m 0");
+        assert_eq!(own(process(piece(3, r#"{"file_path":"/w/m.txt","content":"a\nb"#))), "toolu_m 2");
+        assert!(process(subagent(start(3, "toolu_s", "Write"))).is_empty());
+        assert!(process(subagent(piece(3, r#"{"content":"x\ny\nz"#))).is_empty());
+        assert!(process(subagent(line(json!({"type": "content_block_stop", "index": 3})))).is_empty());
+        assert_eq!(own(process(piece(3, r#"\nc"#))), "toolu_m 3");
+        let ask = json!({"type": "control_request", "request_id": "req_1", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": "toolu_b", "input": {"command": "ls"}}});
+        assert!(matches!(&process(ask)[..], [AgentEvent::AskCall { request_id, call }, AgentEvent::Ask { .. }] if request_id == "req_1" && call == "toolu_b"));
+    }
 
     #[cfg(unix)]
     #[test]

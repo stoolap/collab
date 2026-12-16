@@ -11,6 +11,7 @@ mod git;
 mod openai;
 mod panels;
 mod plan;
+mod prepare;
 mod restart;
 mod spend;
 mod stream;

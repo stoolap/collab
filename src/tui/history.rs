@@ -141,6 +141,7 @@ impl App {
             under: String::new(),
             to: Vec::new(),
             code: None,
+            preparing: None,
         })
     }
 
@@ -160,7 +161,8 @@ impl App {
                 said = true;
             }
             let tool = if finished { e.is_tool_step() } else { matches!(e.kind, Kind::Tool(_)) };
-            if !tool {
+            // a call stopped while it was written never ran
+            if !tool || e.preparing.is_some() {
                 continue;
             }
             calls += 1;
@@ -388,8 +390,12 @@ impl App {
         std::fs::write(self.paths.data.join(SENT_FILE), serde_json::to_string(&self.sent)?)?;
         let mut out = String::new();
         // a subagent's steps go with its sheet
-        let kept =
-            |(i, e): &(usize, &Entry)| e.under.is_empty() && e.attempt == AttemptLine::Kept && !e.agent.is_some_and(|a| self.thoughts[a].row == Some(*i));
+        // nor a thought or a call the member still writes
+        let kept = |(i, e): &(usize, &Entry)| {
+            e.under.is_empty() && e.attempt == AttemptLine::Kept && e.preparing.is_none() && !e.agent.is_some_and(|a| self.thoughts[a].row == Some(*i))
+        };
+        // a call hidden only by a card that is not kept shows again
+        let shown = self.shown_without_prepared();
         let from = self.entries.iter().enumerate().rev().filter(kept).nth(KEPT - 1).map_or(0, |(i, _)| i);
         for (i, e) in self.entries.iter().enumerate().skip(from).filter(kept) {
             let kept = Kept {
@@ -400,7 +406,7 @@ impl App {
                 text: e.text.clone(),
                 detail: e.detail.clone(),
                 fold: e.fold,
-                hidden: e.hidden,
+                hidden: e.hidden && !shown.contains(&i),
                 run: e.run,
                 diff: e.diff.clone(),
                 topic: e.topic.clone(),
@@ -495,6 +501,7 @@ impl App {
                 under: String::new(),
                 to: Vec::new(),
                 code: k.code,
+                preparing: None,
             });
             if self.entries[ix].kind == Kind::Mine {
                 self.entries[ix].to = self.addressed(&self.entries[ix].text);

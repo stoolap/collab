@@ -37,6 +37,8 @@ use crate::runtime::hub::Hub;
 
 mod launch;
 pub(crate) use launch::prompt_file;
+mod partial;
+pub use partial::PartialCall;
 mod worktree;
 
 #[cfg(test)]
@@ -199,7 +201,16 @@ pub enum TurnRetry {
 /// Temporary display events. They do not change the conversation or run a tool.
 pub enum Preview {
     ThoughtDelta(String),
-    ResetThought,
+    /// A new attempt began: the last one's thought and unfinished calls go.
+    Reset,
+    /// A tool call the model is writing: its path once whole, the lines of
+    /// its text so far. Its input itself does not come.
+    Call {
+        id: String,
+        tool: String,
+        path: Option<String>,
+        lines: usize,
+    },
 }
 
 pub enum AgentEvent {
@@ -245,6 +256,12 @@ pub enum AgentEvent {
         input: Value,
         suggestions: Value,
         why: String,
+    },
+    /// The tool call of the permission request `request_id` that follows:
+    /// a denied request's call card says so.
+    AskCall {
+        request_id: String,
+        call: String,
     },
     /// A patch approval. The tool names the first edit; the target lists all changes.
     FileChangeAsk {

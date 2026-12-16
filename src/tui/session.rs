@@ -113,6 +113,8 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool, res
         entries: Vec::new(),
         next_entry_serial: 0,
         tools: HashMap::new(),
+        ask_calls: HashMap::new(),
+        denied: HashSet::new(),
         shells: Vec::new(),
         commands: Default::default(),
         asks: VecDeque::new(),

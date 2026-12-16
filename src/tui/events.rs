@@ -358,6 +358,7 @@ impl App {
         if matches!(attempt, ApiAttempt::Discard(_)) {
             self.live_masks[i] = secrets::Stream::default();
             self.discard_thought(i);
+            self.drop_prepared(i);
         }
         let a = &mut self.agents[i];
         a.api_wait = match attempt {
@@ -464,8 +465,9 @@ impl App {
     }
 
     fn agent_event_with_reply(&mut self, i: usize, e: AgentEvent, server_answer: Option<mpsc::Sender<crate::mcp_tools::Approval>>) {
-        if matches!(e, AgentEvent::Preview(agents::Preview::ResetThought)) {
+        if matches!(e, AgentEvent::Preview(agents::Preview::Reset)) {
             self.discard_thought(i);
+            self.drop_prepared(i);
             return;
         }
         if matches!(e, AgentEvent::Preview(_)) && self.agents[i].stopped {
@@ -524,6 +526,7 @@ impl App {
             }
             AgentEvent::RequestRetry(text) => {
                 self.discard_thought(i);
+                self.drop_prepared(i);
                 self.member_notice(i, format!("@{name}: {text}"), "member notice");
             }
             AgentEvent::Notice(text) => self.member_notice(i, format!("@{name}: {text}"), "warned"),
@@ -598,7 +601,11 @@ impl App {
             // a thought between tool calls leaves their run whole
             AgentEvent::Thinking(t) => self.finish_thought(i, &name, t),
             AgentEvent::Preview(agents::Preview::ThoughtDelta(d)) => self.thought_delta(i, &name, d),
-            AgentEvent::Preview(agents::Preview::ResetThought) => (),
+            AgentEvent::Preview(agents::Preview::Reset) => (),
+            AgentEvent::Preview(agents::Preview::Call { id, tool, path, lines }) => self.call_preview(i, id, tool, path, lines),
+            AgentEvent::AskCall { request_id, call } => {
+                self.ask_calls.insert(request_id, call);
+            }
             // Show service-run searches without changing the local tool
             // run or tool counters.
             AgentEvent::RemoteTool { name: tool, input, timing } => {
@@ -1048,6 +1055,11 @@ impl App {
     /// Marks a request answered and puts its member back to work.
     pub(super) fn settle(&mut self, ix: usize, state: AskState) {
         if let Some(req) = &self.entries[ix].ask {
+            if let Some(call) = self.ask_calls.remove(&req.request_id)
+                && state == AskState::Denied
+            {
+                self.denied.insert(call);
+            }
             let outcome = match state {
                 AskState::Allowed if req.always => "always",
                 AskState::Allowed => "allowed",

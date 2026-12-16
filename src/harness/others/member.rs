@@ -610,6 +610,12 @@ impl Turn<'_> {
                     thought.push_str(d);
                     emit(AgentEvent::Preview(Preview::ThoughtDelta(d.to_owned())));
                 }
+                Heard::Event(chat::Event::Call { id, name, call }) => emit(AgentEvent::Preview(Preview::Call {
+                    id: id.to_owned(),
+                    tool: crate::harness::native::run::shown_name(name, call),
+                    path: call.path().map(str::to_owned),
+                    lines: call.lines(),
+                })),
                 Heard::Event(_) => emit(AgentEvent::RequestState(RequestState::Progress)),
             });
             let answer = match got {
@@ -617,7 +623,7 @@ impl Turn<'_> {
                 Err(Failure::Stopped) => return self.end(String::new(), &items[kept..], emit),
                 Err(Failure::Full) if !resent => {
                     resent = true;
-                    emit(AgentEvent::Preview(Preview::ResetThought));
+                    emit(AgentEvent::Preview(Preview::Reset));
                     // the user's message no answer follows yet stays whole after the summary
                     let next = if answered { None } else { items.pop() };
                     if let Err(error) = self.compact(items, true, next.as_deref(), emit) {

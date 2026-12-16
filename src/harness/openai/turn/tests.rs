@@ -2106,6 +2106,46 @@ fn calls_are_shown_as_claude_code_names_them() {
     assert_eq!(names, ["apply_patch", "apply_patch", "post"]);
 }
 
+/// A call's arguments as the service streams them (developers.openai.com
+/// streaming events: output_item.added, function_call_arguments.delta),
+/// a few bytes a piece, then its whole item.
+fn written_call(id: &str, name: &str, args: Value, piece: usize) -> String {
+    let item = |arguments: &str| serde_json::json!({"type": "function_call", "id": "fc_1", "call_id": id, "name": name, "arguments": arguments});
+    let args = args.to_string();
+    let mut events = vec![serde_json::json!({"type": "response.output_item.added", "output_index": 0, "item": item("")})];
+    let bytes: Vec<char> = args.chars().collect();
+    for chunk in bytes.chunks(piece) {
+        let delta: String = chunk.iter().collect();
+        events.push(serde_json::json!({"type": "response.function_call_arguments.delta", "item_id": "fc_1", "output_index": 0, "delta": delta}));
+    }
+    events.push(serde_json::json!({"type": "response.output_item.done", "output_index": 0, "item": item(&args)}));
+    events.push(done(50));
+    sse(&events)
+}
+
+/// A call's card opens at its first piece, by its call id; only the
+/// patch's first path, once whole, and its added lines show before the
+/// call runs, under the name the finished call has.
+#[test]
+fn a_call_written_piece_by_piece_previews_only_its_path_and_lines() {
+    let dir = tempfile::tempdir().unwrap();
+    let add = "*** Begin Patch\n*** Add File: b.txt\n+new\n+file\n*** End Patch";
+    let (url, _got) = server(vec![Some(written_call("c1", "apply_patch", serde_json::json!({"patch": add}), 3)), Some(answer("ok"))]);
+    let r = turn(&url, dir.path(), &db(), "auto", &AtomicBool::new(false), |_| {});
+    let shown: Vec<_> = r
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            AgentEvent::Preview(Preview::Call { id, tool, path, lines }) => Some(format!("{id} {tool} {path:?} {lines}")),
+            AgentEvent::ToolUse { id, name, .. } => Some(format!("{id} {name} used")),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(shown, ["c1 Edit None 0", "c1 Write Some(\"b.txt\") 0", "c1 Write Some(\"b.txt\") 1", "c1 Write Some(\"b.txt\") 2", "c1 Write used"]);
+    // no piece shows the patch's text
+    assert!(!r.events.iter().any(|e| matches!(e, AgentEvent::Preview(Preview::Call { path: Some(p), .. }) if p.contains("new"))));
+}
+
 #[test]
 fn a_patch_asked_shows_each_file_it_changes() {
     // an approval runs the whole patch, so its card
@@ -2417,10 +2457,12 @@ fn screen_progress_before_any_output_does_not_prevent_a_resend() {
                 State(Response),
                 State(FirstEvent),
                 AgentEvent::ApiAttempt(ApiAttempt::Begin),
-                // Four stream events, then the end of the first attempt.
+                // Four stream events, then the end of the first attempt:
+                // the call's card opens at its first piece, and goes with
+                // the attempt.
                 State(Progress),
                 State(Progress),
-                State(Progress),
+                AgentEvent::Preview(Preview::Call { .. }),
                 State(Progress),
                 State(Progress),
                 AgentEvent::ApiAttempt(ApiAttempt::Discard(None)),
@@ -2428,7 +2470,7 @@ fn screen_progress_before_any_output_does_not_prevent_a_resend() {
                 ..
             ]
         ),
-        "each stream event must advance the screen timer without a visible item"
+        "each stream event must advance the screen timer, a call's first piece by its card"
     );
     assert_eq!(resends(&r.events), [true, false]);
     assert!(r.ran.is_empty(), "partial arguments must not start a tool");

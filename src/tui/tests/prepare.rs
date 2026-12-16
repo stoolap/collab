@@ -1,0 +1,300 @@
+//! A tool call's card while the model writes it: one card a call, from
+//! its first piece to its result.
+
+use super::*;
+use agents::Preview;
+use serde_json::json;
+
+fn written(id: &str, tool: &str, path: Option<&std::path::Path>, lines: usize) -> AgentEvent {
+    AgentEvent::Preview(Preview::Call { id: id.into(), tool: tool.into(), path: path.map(|p| p.display().to_string()), lines })
+}
+
+fn tool_rows(app: &App) -> Vec<usize> {
+    (0..app.entries.len()).filter(|&i| matches!(app.entries[i].kind, Kind::Tool(_)) && app.visible(&app.entries[i])).collect()
+}
+
+/// The card's lines in the terminal stream.
+fn term(app: &App, ix: usize) -> Vec<String> {
+    let Kind::Tool(state) = app.entries[ix].kind else { panic!("not a tool card") };
+    app.tool_lines(ix, &app.entries[ix], state, false, 6, 120).iter().map(|l| l.to_string()).collect()
+}
+
+fn head(app: &App, ix: usize) -> String {
+    term(app, ix).swap_remove(0)
+}
+
+/// The one line the terminal shows for the run whose latest call is `ix`.
+fn run_head(app: &App, ix: usize) -> String {
+    let Kind::Tool(state) = app.entries[ix].kind else { panic!("not a tool card") };
+    app.run_lines(ix, &app.entries[ix], state, false, 6, 120).swap_remove(0).to_string()
+}
+
+fn tern_tools(app: &App) -> Vec<serde_json::Map<String, Value>> {
+    let view = app.view();
+    view.regions()[0].unwrap().child_nodes().iter().filter(|n| n.kind() == "tool").map(|n| n.props().clone()).collect()
+}
+
+fn end_turn(app: &mut App) {
+    app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: Never });
+}
+
+/// Its path once whole, its lines as they come, then the call itself in
+/// the same card: one card, in both front ends, its diff folded in Tern.
+#[test]
+fn a_written_call_opens_one_card_that_runs_and_ends_as_the_call() {
+    let mut app = app();
+    let file = app.agents[0].dir.join("report.txt");
+    app.agent_event(0, written("w1", "Write", None, 0));
+    let ix = app.tools["w1"];
+    let serial = app.entries[ix].serial;
+    assert_eq!((app.entries[ix].text.as_str(), app.entries[ix].preparing), ("Write", Some(0)));
+    assert!(head(&app, ix).contains("⚙ Write  · Preparing"), "{}", head(&app, ix));
+    app.agent_event(0, written("w1", "Write", Some(&file), 42));
+    assert_eq!(tool_rows(&app), [ix]);
+    assert!(head(&app, ix).contains("Write report.txt · 42 lines · Preparing"), "{}", head(&app, ix));
+    let card = &tern_tools(&app)[0];
+    assert_eq!((&card["target"], &card["meta"], &card["status"]), (&json!("report.txt"), &json!(["@alice", "42 lines", "Preparing"]), &json!("running")));
+
+    let content: String = (0..120).map(|n| format!("line {n}\n")).collect();
+    app.agent_event(0, AgentEvent::ToolUse { id: "w1".into(), name: "Write".into(), input: json!({ "file_path": file, "content": content }) });
+    assert_eq!(tool_rows(&app), [ix]);
+    let e = &app.entries[ix];
+    assert!(e.serial == serial && e.preparing.is_none() && e.text == "Write report.txt  +120", "{}", e.text);
+    assert!(!head(&app, ix).contains("Preparing"));
+    // the terminal shows the diff's start; Tern a head the person opens
+    assert!(term(&app, ix).len() > 10, "{:?}", term(&app, ix));
+    let card = &tern_tools(&app)[0];
+    assert!(card["collapsed"] == json!(true) && card.get("preview").is_none(), "{card:?}");
+    app.agent_event(0, AgentEvent::ToolResult { id: "w1".into(), is_error: false, text: "written".into() });
+    assert_eq!(tool_rows(&app), [ix]);
+    assert!(app.entries[ix].kind == Kind::Tool(ToolState::Ok));
+}
+
+/// Reads written one after another stand in one run from their first
+/// piece: the rows the screen shows neither grow nor shrink.
+#[test]
+fn reads_written_one_after_another_stay_in_one_run() {
+    let mut app = app();
+    let dir = app.agents[0].dir.clone();
+    let mut seen = Vec::new();
+    for n in 0..3 {
+        let (id, file) = (format!("r{n}"), dir.join(format!("input{n}.txt")));
+        app.agent_event(0, written(&id, "Read", None, 0));
+        seen.push((tool_rows(&app).len(), tern_tools(&app).len()));
+        app.agent_event(0, written(&id, "Read", Some(&file), 0));
+        seen.push((tool_rows(&app).len(), tern_tools(&app).len()));
+        app.agent_event(0, AgentEvent::ToolUse { id: id.clone(), name: "Read".into(), input: json!({ "file_path": file }) });
+        seen.push((tool_rows(&app).len(), tern_tools(&app).len()));
+    }
+    assert!(seen.iter().all(|&n| n == (1, 1)), "{seen:?}");
+    assert_eq!(tern_tools(&app)[0]["title"], json!("Read (3)"));
+    let last = app.tools["r2"];
+    assert_eq!((app.entries[last].run, tool_rows(&app)), (2, vec![last]));
+    // each result moves the one card on, in both front ends
+    assert_eq!(tern_tools(&app)[0]["meta"], json!(["@alice", "0 of 3 done"]));
+    assert!(run_head(&app, last).contains("3 tool calls · 0 of 3 done · Read"), "{}", run_head(&app, last));
+    for n in 0..3 {
+        app.agent_event(0, AgentEvent::ToolResult { id: format!("r{n}"), is_error: false, text: "text".into() });
+        let tern = tern_tools(&app);
+        assert_eq!((tool_rows(&app), tern.len()), (vec![last], 1));
+        if n < 2 {
+            assert_eq!(tern[0]["meta"], json!(["@alice", format!("{} of 3 done", n + 1)]));
+            assert!(run_head(&app, last).contains(&format!("3 tool calls · {} of 3 done · Read", n + 1)), "{}", run_head(&app, last));
+        } else {
+            assert_eq!(tern[0]["meta"], json!(["@alice"]));
+            assert!(!run_head(&app, last).contains("done"), "{}", run_head(&app, last));
+        }
+    }
+    // a fourth dropped with its attempt: the third shows again
+    app.agent_event(0, written("r3", "Read", None, 0));
+    assert_eq!(tool_rows(&app).len(), 1);
+    app.agent_event(0, AgentEvent::Preview(Preview::Reset));
+    assert_eq!(tool_rows(&app), [last]);
+    assert!(!app.tools.contains_key("r3"));
+}
+
+/// A post shows its name while written, never its text; its card goes
+/// once the call comes, as the post shows in its own place. Other collab
+/// calls open no card.
+#[test]
+fn a_post_shows_only_its_name_while_written_and_other_collab_calls_none() {
+    let mut app = app();
+    for quiet in ["mcp__collab__claim", "mcp__collab__read", "ToolSearch", "TodoWrite", "ExitPlanMode"] {
+        app.agent_event(0, written(quiet, quiet, None, 0));
+    }
+    assert!(tool_rows(&app).is_empty() && app.tools.is_empty());
+    app.agent_event(0, written("p1", "mcp__collab__post", None, 0));
+    let ix = app.tools["p1"];
+    assert!(head(&app, ix).contains("⚙ Post  · Preparing"), "{}", head(&app, ix));
+    assert_eq!(tern_tools(&app)[0]["meta"], json!(["@alice", "Preparing"]));
+    app.agent_event(0, AgentEvent::ToolUse { id: "p1".into(), name: "mcp__collab__post".into(), input: json!({ "kind": "finding", "body": "Long text" }) });
+    assert!(tool_rows(&app).is_empty() && app.tools.is_empty());
+    assert!(!app.entries.iter().any(|e| e.text.contains("Long text")));
+}
+
+/// A stop while a call is written ends its card Interrupted; the call
+/// that comes late opens no second card, nor runs the first again, and
+/// the turn's receipt does not count it.
+#[test]
+fn a_stop_while_written_ends_the_card_interrupted_and_a_late_call_opens_none() {
+    let mut app = app();
+    app.agents[0].run_on(Box::new(super::asks::Answers(Arc::new(std::sync::Mutex::new(Vec::new())))));
+    app.agents[0].status = Status::Idle;
+    let file = app.agents[0].dir.join("a.rs");
+    app.agent_event(0, written("e1", "Edit", Some(&file), 3));
+    app.agent_event(0, AgentEvent::ToolUse { id: "b1".into(), name: "Bash".into(), input: json!({ "command": "sleep 9" }) });
+    app.agent_event(0, written("e2", "Write", None, 0));
+    let (e1, b1, e2) = (app.tools["e1"], app.tools["b1"], app.tools["e2"]);
+    app.submit("/stop @alice");
+    assert!(app.agents[0].stopped);
+    for ix in [e1, b1, e2] {
+        assert!(app.entries[ix].kind == Kind::Tool(ToolState::Interrupted), "{}", app.entries[ix].text);
+    }
+    assert!(!head(&app, e1).contains("Preparing"));
+    let late = json!({ "file_path": file, "old_string": "a", "new_string": "b" });
+    app.agent_event(0, AgentEvent::ToolUse { id: "e1".into(), name: "Edit".into(), input: late });
+    app.agent_event(0, written("e3", "Write", None, 0));
+    assert!(app.entries[e1].kind == Kind::Tool(ToolState::Interrupted));
+    assert_eq!(app.entries.iter().filter(|e| matches!(e.kind, Kind::Tool(_))).count(), 3);
+    end_turn(&mut app);
+    let receipt = app.entries.iter().rev().find(|e| e.topic.starts_with("receipt")).map(|e| e.detail.clone()).unwrap_or_default();
+    assert!(receipt.contains("1 tool call") && !receipt.contains("3 tool calls"), "{receipt}");
+}
+
+/// A card whose call never came goes with its attempt: an API retry, an
+/// endpoint's retry, a restarted message, a turn that ends.
+#[test]
+fn a_dropped_attempt_takes_its_written_cards_away() {
+    use agents::ApiAttempt;
+    for case in ["api retry", "other retry", "claude restart", "turn end", "broken"] {
+        let mut app = app();
+        app.agents[0].status = Status::Idle;
+        if case == "api retry" {
+            app.agent_event(0, AgentEvent::ApiAttempt(ApiAttempt::Begin));
+        }
+        app.agent_event(0, written("w1", "Write", None, 0));
+        app.agent_event(0, written("b1", "Bash", None, 0));
+        match case {
+            "api retry" => app.agent_event(0, AgentEvent::ApiAttempt(ApiAttempt::Discard(None))),
+            "other retry" => app.agent_event(0, AgentEvent::RequestRetry("Retrying".into())),
+            "claude restart" => app.agent_event(0, AgentEvent::Preview(Preview::Reset)),
+            // its JSON never whole: no call comes, the turn fails
+            "broken" => app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: None, window: 0, error: "bad JSON".into(), retry: Never }),
+            _ => end_turn(&mut app),
+        }
+        assert!(tool_rows(&app).is_empty() && app.tools.is_empty(), "{case}");
+        assert!(tern_tools(&app).is_empty(), "{case}");
+    }
+}
+
+/// A card being written is not kept for the next start; a trim of the
+/// stream moves it, and its call comes to it there.
+#[test]
+fn a_written_card_is_not_kept_and_a_trim_moves_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app();
+    app.paths.data = dir.path().into();
+    app.info("An old entry.".into());
+    app.agent_event(0, written("g1", "Grep", None, 0));
+    let serial = app.entries[app.tools["g1"]].serial;
+    app.keep().unwrap();
+    let mut reopened = super::app();
+    reopened.paths.data = dir.path().into();
+    reopened.restore();
+    assert!(!reopened.entries.iter().any(|e| matches!(e.kind, Kind::Tool(_))));
+    app.drop_oldest(1);
+    app.agent_event(0, AgentEvent::ToolUse { id: "g1".into(), name: "Grep".into(), input: json!({ "pattern": "fn main" }) });
+    let ix = app.tools["g1"];
+    assert_eq!((app.entries[ix].serial, app.entries[ix].text.as_str()), (serial, "Grep fn main"));
+    assert_eq!(tool_rows(&app), [ix]);
+}
+
+/// A call that ended stays as it was across a restart and after a dropped
+/// attempt, though a card of a call still written hid it in its run: also
+/// when a later written card that joins no run ended that run.
+#[test]
+fn a_call_a_written_card_hides_shows_again_after_a_restart() {
+    for then in ["Read", "Write", "Read Write"] {
+        for restart in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut app = app();
+            app.paths.data = dir.path().into();
+            let file = app.agents[0].dir.join("input0.txt");
+            app.agent_event(0, AgentEvent::ToolUse { id: "r0".into(), name: "Read".into(), input: json!({ "file_path": file }) });
+            let r0 = app.tools["r0"];
+            app.agent_event(0, AgentEvent::ToolResult { id: "r0".into(), is_error: false, text: "text".into() });
+            app.agent_event(0, written("r1", "Read", None, 0));
+            for (n, tool) in then.split(' ').enumerate() {
+                app.agent_event(0, written(&format!("c{n}"), tool, None, 0));
+            }
+            assert!(!tool_rows(&app).contains(&r0), "{then}");
+            let rows = if restart {
+                app.keep().unwrap();
+                let mut reopened = super::app();
+                reopened.paths.data = dir.path().into();
+                reopened.restore();
+                assert_eq!(tern_tools(&reopened).len(), 1, "{then}");
+                tool_rows(&reopened).iter().map(|&i| reopened.entries[i].text.clone()).collect::<Vec<_>>()
+            } else {
+                app.agent_event(0, AgentEvent::Preview(Preview::Reset));
+                assert_eq!(tern_tools(&app).len(), 1, "{then}");
+                tool_rows(&app).iter().map(|&i| app.entries[i].text.clone()).collect()
+            };
+            assert_eq!(rows, ["Read input0.txt"], "{then} restart={restart}");
+        }
+    }
+}
+
+/// A written path shows only inside the member's directory, and masked:
+/// one outside it, or one that climbs out, shows the tool alone.
+#[test]
+fn a_written_path_shows_only_inside_the_directory_and_masked() {
+    let mut app = app();
+    let dir = app.agents[0].dir.clone();
+    let key = "sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    for (n, path) in [std::path::PathBuf::from("/etc/collab/secret.txt"), dir.join("../other/a.txt"), "../b.txt".into()].iter().enumerate() {
+        let id = format!("w{n}");
+        app.agent_event(0, written(&id, "Write", Some(path), 4));
+        let ix = app.tools[&id];
+        assert_eq!(app.entries[ix].text, "Write", "{path:?}");
+        assert!(head(&app, ix).contains("⚙ Write  · 4 lines · Preparing"), "{}", head(&app, ix));
+        let tern = tern_tools(&app);
+        let card = tern.last().unwrap();
+        assert!(!card.values().any(|v| v.to_string().contains("secret") || v.to_string().contains("..")), "{card:?}");
+    }
+    app.agent_event(0, written("w3", "Write", Some(&dir.join(format!("{key}.txt"))), 1));
+    let ix = app.tools["w3"];
+    assert!(!app.entries[ix].text.contains(key) && app.entries[ix].text.contains("[secret]"), "{}", app.entries[ix].text);
+    assert!(!head(&app, ix).contains(key));
+    assert!(!serde_json::to_string(&tern_tools(&app)).unwrap().contains(key));
+}
+
+/// The person's no shows on the call's card as Denied; a rule's refusal
+/// keeps its own reason.
+#[test]
+fn a_denied_call_says_denied_and_a_rule_refusal_its_reason() {
+    let mut app = app();
+    app.agents[0].run_on(Box::new(super::asks::Answers(Arc::new(std::sync::Mutex::new(Vec::new())))));
+    app.agent_event(0, AgentEvent::ToolUse { id: "c1".into(), name: "Bash".into(), input: json!({ "command": "rm -rf build" }) });
+    app.agent_event(0, AgentEvent::AskCall { request_id: "r1".into(), call: "c1".into() });
+    app.agent_event(
+        0,
+        AgentEvent::Ask {
+            request_id: "r1".into(),
+            tool: "Bash".into(),
+            input: json!({ "command": "rm -rf build" }),
+            suggestions: Value::Null,
+            why: String::new(),
+        },
+    );
+    app.answer(false, false);
+    app.agent_event(0, AgentEvent::ToolResult { id: "c1".into(), is_error: true, text: "The user doesn't want to proceed with this tool use.".into() });
+    let ix = tool_rows(&app)[0];
+    assert!(app.entries[ix].text.ends_with("→ Denied"), "{}", app.entries[ix].text);
+    assert!(app.entries[ix].kind == Kind::Tool(ToolState::Failed));
+    app.agent_event(0, AgentEvent::ToolUse { id: "c2".into(), name: "Bash".into(), input: json!({ "command": "cat .env" }) });
+    app.agent_event(0, AgentEvent::ToolResult { id: "c2".into(), is_error: true, text: "collab's rule: .env is private".into() });
+    let ix = app.entries.iter().rposition(|e| e.text.starts_with("Bash cat")).unwrap();
+    assert!(app.entries[ix].text.contains("collab's rule") && !app.entries[ix].text.contains("Denied"), "{}", app.entries[ix].text);
+    assert!(app.ask_calls.is_empty() && app.denied.is_empty());
+}

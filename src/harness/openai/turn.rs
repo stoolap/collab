@@ -33,7 +33,7 @@ use super::auth::{Login, Route};
 use super::responses::{self, Event};
 use super::{Output, Tools};
 use crate::harness::http::{self, Error};
-use crate::runtime::agents::{AgentEvent, ApiAttempt, Preview, TurnRetry};
+use crate::runtime::agents::{AgentEvent, ApiAttempt, PartialCall, Preview, TurnRetry};
 use crate::store::{self, Session};
 
 mod compact;
@@ -552,6 +552,9 @@ impl Member<'_> {
             // in plan mode, the bytes of `said` read line by line for the
             // stream, and whether they end in a plan block
             let (mut scanned, mut open) = (0, false);
+            // the calls this request writes, by output item: their cards
+            // show what is whole of their arguments
+            let mut writing: Vec<(String, String, String, PartialCall)> = Vec::new();
             // in plan mode, the last message: its plan block goes to the
             // group; a plan approved during the turn ends it
             let planning = self.mode(set.mode) == "plan";
@@ -584,9 +587,29 @@ impl Member<'_> {
                         said.clear();
                         thought.clear();
                         last.clear();
+                        writing.clear();
                         (scanned, open) = (0, false);
                     }
                     emit(AgentEvent::ApiAttempt(attempt));
+                }
+                Event::CallStart { item, call, name } if !call.is_empty() => {
+                    let shown = crate::harness::native::run::shown_name(name, &PartialCall::default());
+                    writing.push((item.to_owned(), call.to_owned(), name.to_owned(), PartialCall::default()));
+                    emit(AgentEvent::Preview(Preview::Call { id: call.to_owned(), tool: shown, path: None, lines: 0 }));
+                }
+                Event::CallStart { .. } => emit(AgentEvent::RequestState(crate::runtime::agents::RequestState::Progress)),
+                Event::CallDelta { item, delta } => {
+                    let mut changed = writing.iter_mut().find(|(i, ..)| i == item);
+                    if changed.as_mut().is_some_and(|(.., args)| !args.feed(delta)) {
+                        changed = None;
+                    }
+                    match changed {
+                        Some((_, id, name, args)) => {
+                            let tool = crate::harness::native::run::shown_name(name, args);
+                            emit(AgentEvent::Preview(Preview::Call { id: id.clone(), tool, path: args.path().map(str::to_owned), lines: args.lines() }));
+                        }
+                        None => emit(AgentEvent::RequestState(crate::runtime::agents::RequestState::Progress)),
+                    }
                 }
                 Event::Resending(on) => emit(AgentEvent::Resending(on)),
                 Event::Retrying(text) => emit(AgentEvent::RequestRetry(text)),

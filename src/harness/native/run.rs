@@ -160,6 +160,18 @@ fn shown(name: &str, args: &Value, dir: &Path) -> (String, Value) {
     }
 }
 
+/// The tool `shown` names call `name` by, while its arguments are still
+/// written: a patch's from its first file header, once that is whole.
+pub(crate) fn shown_name(name: &str, call: &crate::runtime::agents::PartialCall) -> String {
+    match name {
+        "shell" => "Bash".into(),
+        "apply_patch" => call.patch_tool().unwrap_or("Edit").into(),
+        "view_image" => "Read".into(),
+        name if name.starts_with("mcp__") => name.into(),
+        _ => crate::harness::mcp("collab", name, Value::Null).0,
+    }
+}
+
 impl Runner<'_> {
     /// Call `p`, its use and result told: a command or patch through
     /// `permit` and `calls`, an image read, any other tool collab's. With
@@ -366,6 +378,8 @@ impl Runner<'_> {
             let (tool, input) = shown(&p.name, args, self.dir);
             AgentEvent::Ask { request_id, tool, input, suggestions: Value::Null, why: String::new() }
         };
+        // the request is the call's own: a no shows on its card
+        emit(AgentEvent::AskCall { request_id: p.id.clone(), call: p.id.clone() });
         match self.card(p, event, emit) {
             Ok(a) => a.refused,
             Err(why) => Some(why),

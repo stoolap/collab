@@ -3220,12 +3220,13 @@ fn a_tool_card_is_folded_so_a_long_command_is_one_line() {
     let mut app = app();
     // running, nothing in it yet: folded all the same
     let run = app.entry("alice", Some(0), Kind::Tool(ToolState::Running), "Bash cd /a; git show x | grep -n key; cargo test".into(), String::new());
-    // an edit's diff stays open
+    // an edit's head is one line too: the person opens its diff
     let edit = app.entry("alice", Some(0), Kind::Tool(ToolState::Ok), "Edit src/lib.rs".into(), String::new());
     app.entries[edit].diff = vec![(Mark::Del, "a".into()), (Mark::Add, "b".into())];
     let card = |i: usize| app.node(i, false, false).to_json();
-    assert_eq!((&card(run)["p"]["collapsible"], &card(run)["p"]["collapsed"]), (&serde_json::json!(true), &serde_json::json!(true)));
-    assert!(card(edit)["p"].get("collapsed").is_none());
+    let folded = (&serde_json::json!(true), &serde_json::json!(true));
+    assert_eq!((&card(run)["p"]["collapsible"], &card(run)["p"]["collapsed"]), folded);
+    assert_eq!((&card(edit)["p"]["collapsible"], &card(edit)["p"]["collapsed"]), folded);
 }
 
 #[test]
@@ -3254,11 +3255,12 @@ fn an_edit_is_a_numbered_diff_and_a_long_one_folds() {
     assert_eq!(c["p"]["target"], "src/lib.rs:5");
     // its head is laid out as Tern lays out a tool's (1692)
     assert!(!SHEET.contains(".sf-tool-head"));
-    assert!(c["p"].get("collapsed").is_none());
-    // past EDIT_LINES it folds to them, "N more lines" under
-    app.entries[edit].diff = (0..30).map(|n| s(Mark::Add, &n.to_string())).collect();
-    let c = app.node(edit, false, false).to_json();
-    assert_eq!((&c["p"]["collapsed"], &c["p"]["preview"]["lines"]), (&serde_json::json!(true), &serde_json::json!(EDIT_LINES)));
+    // short or long, its head is one line: the person opens the diff
+    for len in [1, 30] {
+        app.entries[edit].diff = (0..len).map(|n| s(Mark::Add, &n.to_string())).collect();
+        let c = app.node(edit, false, false).to_json();
+        assert!(c["p"]["collapsed"] == serde_json::json!(true) && c["p"].get("preview").is_none(), "{len}: {c}");
+    }
 }
 
 #[test]

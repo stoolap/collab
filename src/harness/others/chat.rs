@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 
 use super::endpoint::{self, Endpoint};
 use crate::harness::http;
+use crate::runtime::agents::PartialCall;
 
 /// The most bytes of one event of the stream, or of an answer that is not
 /// a stream.
@@ -45,6 +46,9 @@ pub enum Event<'a> {
     Thinking(&'a str),
     /// Something came: no text to show.
     Progress,
+    /// A tool call the model writes, by the id the endpoint gave it: what
+    /// is whole of its arguments changed.
+    Call { id: &'a str, name: &'a str, call: &'a PartialCall },
     /// The endpoint refused the request with this HTTP status.
     Status(u16),
 }
@@ -143,12 +147,12 @@ pub fn stream(
     });
     let mut state = StreamState::default();
     let mut on = |e: Event<'_>| on(e);
-    let read = |state: &mut StreamState, data: &[u8], on: &mut dyn FnMut(Event<'_>)| sse_payload(data, endpoint, state, on);
+    let read = |state: &mut StreamState, data: &[u8], on: &mut dyn FnMut(Event<'_>)| sse_payload(data, endpoint, taken, state, on);
     if json {
         let body = res.text(EVENT_MAX).map_err(failed)?;
         let trimmed = body.trim();
         if !trimmed.starts_with("data:") {
-            chunk(trimmed.as_bytes(), endpoint, &mut state, &mut on)?;
+            chunk(trimmed.as_bytes(), endpoint, taken, &mut state, &mut on)?;
             return finish(state, name, taken);
         }
         for line in trimmed.lines() {
@@ -319,6 +323,12 @@ struct AccumulatedCall {
     id: String,
     name: String,
     arguments: String,
+    /// What its card shows while the arguments come.
+    partial: PartialCall,
+    /// Whether its card is open, set once the call has its id and name:
+    /// a call whose id `finish` changes opens none, as its card would
+    /// not be the finished call's.
+    shown: Option<bool>,
 }
 
 #[derive(Default)]
@@ -417,7 +427,13 @@ impl ChatUsage {
 }
 
 /// One event's data; true at `[DONE]`.
-fn sse_payload(data: &[u8], endpoint: &Endpoint, state: &mut StreamState, on: &mut dyn FnMut(Event<'_>)) -> Result<bool, Failure> {
+fn sse_payload(
+    data: &[u8],
+    endpoint: &Endpoint,
+    taken: &dyn Fn(&str) -> bool,
+    state: &mut StreamState,
+    on: &mut dyn FnMut(Event<'_>),
+) -> Result<bool, Failure> {
     let trimmed = data.trim_ascii();
     if trimmed.is_empty() {
         return Ok(false);
@@ -427,11 +443,11 @@ fn sse_payload(data: &[u8], endpoint: &Endpoint, state: &mut StreamState, on: &m
         state.saw_chunk = true;
         return Ok(true);
     }
-    chunk(trimmed, endpoint, state, on)?;
+    chunk(trimmed, endpoint, taken, state, on)?;
     Ok(false)
 }
 
-fn chunk(data: &[u8], endpoint: &Endpoint, state: &mut StreamState, on: &mut dyn FnMut(Event<'_>)) -> Result<(), Failure> {
+fn chunk(data: &[u8], endpoint: &Endpoint, taken: &dyn Fn(&str) -> bool, state: &mut StreamState, on: &mut dyn FnMut(Event<'_>)) -> Result<(), Failure> {
     let name = &endpoint.name;
     let chunk: Chunk = serde_json::from_slice(data).map_err(|_| Failure::Other(format!("{name}: the endpoint sent an event that is not valid JSON.")))?;
     state.saw_chunk = true;
@@ -478,9 +494,19 @@ fn chunk(data: &[u8], endpoint: &Endpoint, state: &mut StreamState, on: &mut dyn
                 if whole {
                     let f = tc.function.as_ref();
                     let (name, arguments) = (f.and_then(|f| f.name.clone()).unwrap_or_default(), f.and_then(|f| f.arguments.clone()).unwrap_or_default());
-                    state.calls.push(AccumulatedCall { index: Some(n), id: tc.id.clone().unwrap_or_default(), name, arguments });
-                } else {
-                    accumulate_tool_call(&mut state.calls, tc.index, tc.id.as_deref(), tc.function.as_ref());
+                    state.calls.push(AccumulatedCall { index: Some(n), id: tc.id.clone().unwrap_or_default(), name, arguments, ..Default::default() });
+                    continue;
+                }
+                let at = accumulate_tool_call(&mut state.calls, tc.index, tc.id.as_deref(), tc.function.as_ref());
+                // an id a later piece gives is the call's: its card waits for it
+                let first = state.calls[at].shown.is_none() && !state.calls[at].id.is_empty() && !state.calls[at].name.is_empty();
+                if first {
+                    state.calls[at].shown = Some(id_kept(&state.calls[..=at], taken));
+                }
+                let c = &mut state.calls[at];
+                let changed = c.partial.feed(tc.function.as_ref().and_then(|f| f.arguments.as_deref()).unwrap_or_default());
+                if c.shown == Some(true) && (changed || first) {
+                    on(Event::Call { id: &c.id, name: &c.name, call: &c.partial });
                 }
             }
         }
@@ -495,7 +521,8 @@ fn chunk(data: &[u8], endpoint: &Endpoint, state: &mut StreamState, on: &mut dyn
     Ok(())
 }
 
-fn accumulate_tool_call(calls: &mut Vec<AccumulatedCall>, index: Option<usize>, id: Option<&str>, function: Option<&FunctionDelta>) {
+/// Adds a piece of a call to `calls`; the place of its call.
+fn accumulate_tool_call(calls: &mut Vec<AccumulatedCall>, index: Option<usize>, id: Option<&str>, function: Option<&FunctionDelta>) -> usize {
     let clean_id = id.map(str::trim).filter(|s| !s.is_empty());
     let pos = match index {
         Some(idx) => calls.iter().position(|c| c.index == Some(idx) && (clean_id.is_none() || c.id.is_empty() || Some(c.id.as_str()) == clean_id)),
@@ -529,6 +556,30 @@ fn accumulate_tool_call(calls: &mut Vec<AccumulatedCall>, index: Option<usize>, 
             entry.arguments.push_str(args);
         }
     }
+    at
+}
+
+/// The id `finish` gives call `n`, whose model id is `given`, when `used`
+/// says which ids the session and the calls before it hold.
+fn call_id(given: &str, n: usize, used: &dyn Fn(&str) -> bool) -> String {
+    let given = given.trim();
+    let base = if given.is_empty() { format!("call_{}", n + 1) } else { given.to_owned() };
+    if used(&base) { (2..).map(|k| format!("{base}_{k}")).find(|id| !used(id)).unwrap_or(base) } else { base }
+}
+
+/// Whether the last of `calls` keeps the id the model gave it: `finish`
+/// changes it when the session or a call before it holds it. A call
+/// before it with no id yet makes it unsure.
+fn id_kept(calls: &[AccumulatedCall], taken: &dyn Fn(&str) -> bool) -> bool {
+    let mut ids: Vec<String> = Vec::with_capacity(calls.len());
+    for (n, c) in calls.iter().enumerate() {
+        if c.id.is_empty() {
+            return false;
+        }
+        let id = call_id(&c.id, n, &|id| taken(id) || ids.iter().any(|i| i == id));
+        ids.push(id);
+    }
+    ids.last().is_some_and(|id| calls.last().is_some_and(|c| *id == c.id))
 }
 
 /// The answer the stream held, once it ended as an answer ends.
@@ -552,10 +603,7 @@ fn finish(state: StreamState, name: &str, taken: &dyn Fn(&str) -> bool) -> Resul
         if tool.is_empty() {
             return failed("the model sent a tool call with no name.");
         }
-        let given = call.id.trim();
-        let base = if given.is_empty() { format!("call_{}", n + 1) } else { given.to_owned() };
-        let used = |id: &str| taken(id) || calls.iter().any(|c| c.id == id);
-        let id = if used(&base) { (2..).map(|k| format!("{base}_{k}")).find(|id| !used(id)).unwrap_or(base) } else { base };
+        let id = call_id(&call.id, n, &|id| taken(id) || calls.iter().any(|c| c.id == id));
         // empty arguments are no arguments; any others go as the model wrote them
         let args = if call.arguments.trim().is_empty() { "{}".to_owned() } else { call.arguments };
         calls.push(Call { id, name: tool.to_owned(), args });
