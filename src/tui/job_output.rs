@@ -352,8 +352,14 @@ pub(super) fn source(command: &str, output: &Path) -> Option<Source> {
                 && matches!(op.as_str(), ">" | "&>" | ">>" | "&>>" | ">&" | ">|")
             {
                 redirects += 1;
-                // An old complete block can survive in an append log.
-                if !matches!(op.as_str(), ">" | "&>" | ">|") || path.starts_with("/dev/") || path.contains(['$', '`', '*', '?', '[', '{', '}', '~']) {
+                // An old complete block can survive in an append log. The
+                // shell expands only a `~` that starts the word; one inside
+                // is kept, as in Windows' short names (RUNNER~1).
+                if !matches!(op.as_str(), ">" | "&>" | ">|")
+                    || path.starts_with('~')
+                    || path.starts_with("/dev/")
+                    || path.contains(['$', '`', '*', '?', '[', '{', '}'])
+                {
                     return None;
                 }
                 target = Some(PathBuf::from(path));
@@ -489,10 +495,16 @@ mod tests {
         let named = work.join("two words");
         let command = format!(r#"id=$(gh run list -q '.[0].databaseId'); gh run watch "$id" --exit-status > '{}' 2>&1"#, named.display());
         assert_eq!(found(&command), watch(named));
+        // a `~` the shell keeps, as in Windows' short names (RUNNER~1)
+        let short = work.join("RUNNER~1").join("ci~log");
+        let command = format!("gh run watch 5 > '{}'", short.display());
+        assert_eq!(found(&command), watch(short));
         assert_eq!(found("gh run watch 5"), watch(own.clone()));
         assert_eq!(found("cargo nextest run"), Some(Source { runner: Some(Runner::Nextest), path: own.clone() }));
         for command in [
             "gh run watch $id > $LOG",
+            "gh run watch $id > ~/log",
+            "gh run watch $id > ~robin/log",
             "gh run watch $id >> old-log",
             "gh run watch $id | tail -10",
             "gh run watch $id > /dev/null",
