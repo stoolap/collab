@@ -129,6 +129,65 @@ fn doctor_names_the_startup_blocker_apart_from_warnings() {
     assert!(out.ends_with("No startup blocker found. 6 warnings above.\n") && !out.contains("Others"), "{out}");
 }
 
+/// In a saved group doctor says for each member whether it can start, from
+/// a subdirectory too; an unused provider hides no blocker.
+#[cfg(unix)]
+#[test]
+fn doctor_says_which_members_can_start() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = tempfile::tempdir().unwrap();
+    let bin = tempfile::tempdir().unwrap();
+    let repo = tempfile::tempdir().unwrap();
+    let collab_home = home.path().join(".collab");
+    // nextest runs each test in its own process
+    unsafe { std::env::set_var("COLLAB_HOME", &collab_home) };
+    let paths = collab::platform::paths::Paths::for_dir(repo.path()).unwrap();
+    std::fs::create_dir_all(paths.data.join("db")).unwrap();
+    paths.keep_members(&["ann".into(), "ben".into()]).unwrap();
+    let sub = repo.path().join("src/deep");
+    std::fs::create_dir_all(&sub).unwrap();
+    for (name, body) in [
+        ("git", "[ \"$1\" = --version ] && { echo 'git version 2.53.0'; exit 0; }; exit 1"),
+        ("claude", "[ \"$1\" = --version ] && { echo '2.1.0 (Claude Code)'; exit 0; }; echo '{\"loggedIn\": false}'; exit 1"),
+    ] {
+        let path = bin.path().join(name);
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let doctor = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_collab"))
+            .env_clear()
+            .env("PATH", bin.path())
+            .env("HOME", home.path())
+            .env("COLLAB_HOME", &collab_home)
+            .env("COLLAB_NO_UPDATE", "1")
+            // a fake service's token: OpenAI is ready, and no member uses it
+            .env("COLLAB_OPENAI_URL", "http://127.0.0.1:9/v1")
+            .env("COLLAB_OPENAI_TOKEN", "fake-token")
+            .args(["doctor", sub.to_str().unwrap()])
+            .output()
+            .unwrap();
+        let last = |b: Vec<u8>| String::from_utf8(b).unwrap().lines().last().unwrap_or_default().to_owned();
+        (out.status.code().unwrap(), String::from_utf8(out.stdout).unwrap(), last(out.stderr))
+    };
+    let (code, out, err) = doctor();
+    assert_eq!((code, err.as_str()), (1, "collab: No member can start. Fix a line marked ✗ above."), "{out}");
+    assert!(out.contains("! claude: not signed in → claude auth login\n✓ ChatGPT: signed in\n"), "{out}");
+    assert!(out.contains("✗ @ann (Claude Code): cannot start → claude auth login\n✗ @ben (Claude Code): cannot start → claude auth login\n"), "{out}");
+    // ben on an endpoint saved for Others: one member starts
+    paths.keep_picks([("ben", Some("others/local/m"), None)].into_iter()).unwrap();
+    let saved = collab_home.join("others/local.json");
+    std::fs::create_dir_all(saved.parent().unwrap()).unwrap();
+    std::fs::write(&saved, r#"{"v":1,"url":"https://fake-host.example/v1","key":"fake-key","models":[{"id":"m","name":"M"}]}"#).unwrap();
+    let (code, out, err) = doctor();
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert!(out.contains("✓ @ben (Others, local): ready\n"), "{out}");
+    let last = out.lines().last().unwrap();
+    assert!(last.starts_with("1 of 2 members cannot start: @ann.") && !out.contains("✗ claude"), "{out}");
+    assert!(!out.contains("fake-") && !out.contains("127.0.0.1"), "{out}");
+}
+
 #[test]
 fn mcp_server_ignores_repository_settings_and_refuses_unattended_mutations() {
     let home = tempfile::tempdir().unwrap();

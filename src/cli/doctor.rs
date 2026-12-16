@@ -41,10 +41,102 @@ struct Line {
     mark: Mark,
     what: String,
     fix: String,
+    /// The member a member's line is about.
+    who: Option<String>,
 }
 
 fn line(mark: Mark, what: impl Into<String>, fix: impl Into<String>) -> Line {
-    Line { mark, what: what.into(), fix: fix.into() }
+    Line { mark, what: what.into(), fix: fix.into(), who: None }
+}
+
+/// Whether a provider can start a member, from local state only: Ready
+/// checks no key, quota or endpoint over the network. The others carry
+/// the fix.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Start {
+    Ready,
+    Cannot(&'static str),
+    Unknown(&'static str),
+}
+
+const INSTALL_CLAUDE: &str = "install Claude Code: npm install -g @anthropic-ai/claude-code";
+const LOGIN_OPENAI: &str = "collab login openai";
+const LOGIN_OTHERS: &str = "/login others";
+
+/// What each provider can start, read once for every member.
+struct Starts {
+    claude: Start,
+    openai: Start,
+    agy: Start,
+    /// The Others endpoints collab can read.
+    others: Vec<String>,
+}
+
+/// Member `name`'s line: whether the provider its model `model` picks, as
+/// a start picks it, can start it.
+fn member(name: &str, model: Option<&str>, starts: &Starts) -> Line {
+    use crate::harness::Kind;
+    let (provider, start) = match Kind::of(model) {
+        Kind::Claude => ("Claude Code".to_owned(), starts.claude),
+        // a start moves a wrapper's member to OpenAI once OpenAI is ready
+        Kind::OpenAi | Kind::Wrapper => ("OpenAI".to_owned(), starts.openai),
+        Kind::Antigravity => ("Antigravity".to_owned(), starts.agy),
+        Kind::Others => match model.and_then(others::endpoint::split_model) {
+            // its turn reads the same file: one collab cannot read fails it
+            Some((e, _)) => (format!("Others, {e}"), if starts.others.iter().any(|s| s == e) { Start::Ready } else { Start::Cannot(LOGIN_OTHERS) }),
+            None => ("Others".to_owned(), Start::Cannot(LOGIN_OTHERS)),
+        },
+    };
+    let (mark, said, fix) = match start {
+        Start::Ready => (Mark::Ok, "ready", ""),
+        Start::Cannot(fix) => (Mark::Bad, "cannot start", fix),
+        Start::Unknown(fix) => (Mark::Warn, "cannot tell", fix),
+    };
+    Line { who: Some(name.to_owned()), ..line(mark, format!("@{name} ({provider}): {said}"), fix) }
+}
+
+/// A line for each member of the group saved at `paths`, none with no
+/// group. A start without --members runs these members on these models.
+fn members(paths: &Paths, starts: &Starts) -> Vec<Line> {
+    if !paths.has_group() {
+        return Vec::new();
+    }
+    paths.members().iter().map(|n| member(n, paths.picks(n).0.as_deref(), starts)).collect()
+}
+
+/// The provider lines, then the members' lines under them. In a group the
+/// members' lines say what stops a start: a provider no member uses only
+/// takes something from collab.
+fn with_members(mut providers: Vec<Line>, members: Vec<Line>) -> Vec<Line> {
+    if !members.is_empty() {
+        for l in providers.iter_mut().filter(|l| l.mark == Mark::Bad) {
+            l.mark = Mark::Warn;
+        }
+    }
+    providers.extend(members);
+    providers
+}
+
+fn claude_start(status: ClaudeStatus) -> Start {
+    match status {
+        ClaudeStatus::Ready => Start::Ready,
+        ClaudeStatus::Missing => Start::Cannot(INSTALL_CLAUDE),
+        ClaudeStatus::SignInRequired => Start::Cannot("claude auth login"),
+        ClaudeStatus::Unknown => Start::Unknown("claude auth status"),
+    }
+}
+
+/// OpenAI's start by the credential its members would use; `given`: a
+/// fake service's token, which needs none.
+fn openai_start(given: bool, access: impl FnOnce() -> provider::Access) -> Start {
+    if given {
+        return Start::Ready;
+    }
+    match access() {
+        provider::Access::Plan | provider::Access::Api(_) => Start::Ready,
+        provider::Access::Missing => Start::Cannot(LOGIN_OPENAI),
+        provider::Access::Unavailable => Start::Unknown(LOGIN_OPENAI),
+    }
 }
 
 /// Checks the project in `dir` and prints a line a check; then the summary
@@ -57,12 +149,22 @@ pub fn run(dir: &Path) -> std::io::Result<Result<String, String>> {
     let exe = crate::platform::paths::claude();
     let off_path = exe.as_os_str() != "claude";
     let v = output(&exe, &["--version"], None).map(|(ok, v)| if off_path { (ok, format!("{} at {}", first(&v), exe.display())) } else { (ok, v) });
-    let claude = claude(v, output(&exe, &["auth", "status"], None), key);
+    let auth = output(&exe, &["auth", "status"], None);
+    let claude_status = if v.is_some() { signed(auth.as_ref().map(|(_, a)| a.as_str()), key) } else { ClaudeStatus::Missing };
+    let claude = claude(v, auth, key);
     let account = provider::Provider::group_account();
     let openai = [chatgpt(account.ready()), openai_key(account.key_configured())];
     let agy = std::env::var_os("PATH").and_then(|path| agy_on_path(&path));
-    let others = others_checks(crate::platform::paths::collab_home().as_deref());
-    let mut lines = provider_checks(claude, openai, agy_checks(agy.as_deref(), Duration::from_secs(5)), others);
+    let (agy, agy_start) = agy_checks(agy.as_deref(), Duration::from_secs(5));
+    let (others, saved) = others_checks(crate::platform::paths::collab_home().as_deref());
+    let starts = Starts {
+        claude: claude_start(claude_status),
+        openai: openai_start(crate::harness::openai::auth::token_given(), || provider::Provider::Codex.access()),
+        agy: agy_start,
+        others: saved,
+    };
+    let providers = provider_checks(claude, openai, (agy, agy_start == Start::Ready), (others, !starts.others.is_empty()));
+    let mut lines = with_members(providers, members(&paths, &starts));
     lines.push(session_env(&claude::session_env::configs(&paths)));
     lines.push(repository_trust(&paths));
     lines.extend(submodule_skills(root));
@@ -104,17 +206,27 @@ fn build_bytes(root: &Path, until: std::time::Instant) -> u64 {
         .sum()
 }
 
-/// The line under the checks. Only the provider checks give ✗: no provider
-/// can start a member. A warning (!) stops nothing, so it stays on its line
-/// and the summary only counts it.
+/// The line under the checks. In a group only a member's line gives ✗: it
+/// fails the command when no member can start. With no group only the
+/// provider checks give it: no provider can start a member. A warning (!)
+/// stops nothing, so it stays on its line and the summary only counts it.
 fn summary(lines: &[Line]) -> Result<String, String> {
-    if lines.iter().any(|l| l.mark == Mark::Bad) {
+    let members = lines.iter().filter(|l| l.who.is_some()).count();
+    let cannot: Vec<String> = lines.iter().filter(|l| l.mark == Mark::Bad).filter_map(|l| Some(format!("@{}", l.who.as_ref()?))).collect();
+    if members == 0 && lines.iter().any(|l| l.mark == Mark::Bad) {
         return Err("no provider is ready, so no member can start. Fix one provider above.".into());
     }
-    Ok(match lines.iter().filter(|l| l.mark == Mark::Warn).count() {
-        0 => "No startup blocker found.".into(),
-        1 => "No startup blocker found. 1 warning above.".into(),
-        n => format!("No startup blocker found. {n} warnings above."),
+    if members > 0 && cannot.len() == members {
+        return Err("No member can start. Fix a line marked ✗ above.".into());
+    }
+    let warnings = match lines.iter().filter(|l| l.mark == Mark::Warn).count() {
+        0 => String::new(),
+        1 => " 1 warning above.".into(),
+        n => format!(" {n} warnings above."),
+    };
+    Ok(match cannot.len() {
+        0 => format!("No startup blocker found.{warnings}"),
+        n => format!("{n} of {members} members cannot start: {}.{warnings}", cannot.join(", ")),
     })
 }
 
@@ -221,27 +333,28 @@ fn provider_checks(mut claude: Vec<Line>, openai: [Line; 2], (agy, agy_ready): (
 }
 
 /// A line for each endpoint saved for Others (`/login others`), from its
-/// file only: no request goes to it, and no URL or key is shown. Whether
-/// one can start a member.
-fn others_checks(home: Result<&Path, &io::Error>) -> (Vec<Line>, bool) {
-    let Ok(home) = home else { return (Vec::new(), false) };
-    let mut ready = false;
+/// file only: no request goes to it, and no URL or key is shown. The
+/// endpoints collab can read, each of which can start a member.
+fn others_checks(home: Result<&Path, &io::Error>) -> (Vec<Line>, Vec<String>) {
+    let Ok(home) = home else { return (Vec::new(), Vec::new()) };
+    let mut saved = Vec::new();
     let lines = others::endpoint::list(home)
         .into_iter()
         .map(|(name, got)| match got {
             Ok(e) => {
-                ready = true;
                 let models = match e.models.len() {
                     1 => "1 model".to_owned(),
                     n => format!("{n} models"),
                 };
-                line(Mark::Ok, format!("Others {name}: saved, {models} (not checked)"), "")
+                let said = line(Mark::Ok, format!("Others {name}: saved, {models} (not checked)"), "");
+                saved.push(name);
+                said
             }
             // the cause names the endpoint and no value in its file
-            Err(cause) => line(Mark::Warn, format!("Others {cause}"), "/login others"),
+            Err(cause) => line(Mark::Warn, format!("Others {cause}"), LOGIN_OTHERS),
         })
         .collect();
-    (lines, ready)
+    (lines, saved)
 }
 
 /// "✓ what", or "✗ what → fix".
@@ -294,13 +407,19 @@ fn probe(exe: &Path, key: bool, timeout: Duration, stop: &AtomicBool) -> ClaudeS
         return ClaudeStatus::Unknown;
     }
     match claude::auth_status(Command::new(exe), Instant::now() + timeout, stop) {
-        Ok(Some(status)) => match (claude_auth(Some(&status)), key) {
-            (Some((true, _)), _) | (_, true) => ClaudeStatus::Ready,
-            (Some((false, _)), false) => ClaudeStatus::SignInRequired,
-            (None, false) => ClaudeStatus::Unknown,
-        },
+        Ok(Some(status)) => signed(Some(&status), key),
         Ok(None) => ClaudeStatus::Missing,
         Err(_) => ClaudeStatus::Unknown,
+    }
+}
+
+/// An installed Claude Code's status by `claude auth status`'s output;
+/// `key`: ANTHROPIC_API_KEY is set, which it runs on signed out.
+fn signed(auth: Option<&str>, key: bool) -> ClaudeStatus {
+    match (claude_auth(auth), key) {
+        (Some((true, _)), _) | (_, true) => ClaudeStatus::Ready,
+        (Some((false, _)), false) => ClaudeStatus::SignInRequired,
+        (None, false) => ClaudeStatus::Unknown,
     }
 }
 
@@ -313,7 +432,7 @@ fn claude_auth(auth: Option<&str>) -> Option<(bool, Option<String>)> {
 /// set, it runs signed out too.
 fn claude(version: Option<(bool, String)>, auth: Option<(bool, String)>, key: bool) -> Vec<Line> {
     let Some((_, v)) = version else {
-        return vec![line(Mark::Bad, "claude: not found", "install Claude Code: npm install -g @anthropic-ai/claude-code")];
+        return vec![line(Mark::Bad, "claude: not found", INSTALL_CLAUDE)];
     };
     let auth = match claude_auth(auth.as_ref().map(|(_, a)| a.as_str())) {
         Some((true, method)) => line(Mark::Ok, format!("claude: signed in ({})", method.as_deref().unwrap_or("?")), ""),
@@ -357,11 +476,11 @@ fn agy_on_path(path: &std::ffi::OsStr) -> Option<PathBuf> {
     })
 }
 
-fn agy_checks(exe: Option<&Path>, limit: Duration) -> (Vec<Line>, bool) {
+fn agy_checks(exe: Option<&Path>, limit: Duration) -> (Vec<Line>, Start) {
     let mut lines = Vec::new();
     let Some(exe) = exe else {
         lines.push(line(Mark::Warn, "agy: not found on PATH", antigravity::INSTALL_URL));
-        return (lines, false);
+        return (lines, Start::Cannot(antigravity::INSTALL_URL));
     };
     let stop = AtomicBool::new(false);
     let version = provider::external_output(Command::new(exe).arg("--version"), &stop, limit)
@@ -373,13 +492,13 @@ fn agy_checks(exe: Option<&Path>, limit: Duration) -> (Vec<Line>, bool) {
         None => line(Mark::Warn, format!("agy at {}: could not read its version", exe.display()), "agy --version"),
     });
     let sign_in = provider::antigravity_sign_in(exe, &stop, limit);
-    let ready = matches!(sign_in, Ok(true));
-    lines.push(match sign_in {
-        Ok(true) => line(Mark::Ok, "Antigravity: signed in", ""),
-        Ok(false) => line(Mark::Warn, "Antigravity: not signed in", "agy login"),
-        Err(_) => line(Mark::Warn, "Antigravity: could not check sign-in", "agy login --status"),
-    });
-    (lines, ready)
+    let (said, start) = match sign_in {
+        Ok(true) => (line(Mark::Ok, "Antigravity: signed in", ""), Start::Ready),
+        Ok(false) => (line(Mark::Warn, "Antigravity: not signed in", "agy login"), Start::Cannot("agy login")),
+        Err(_) => (line(Mark::Warn, "Antigravity: could not check sign-in", "agy login --status"), Start::Unknown("agy login --status")),
+    };
+    lines.push(said);
+    (lines, start)
 }
 
 /// git, and whether the project is a repository with a commit: each
@@ -814,9 +933,14 @@ mod tests {
         let missing = tempfile::tempdir().unwrap();
         std::fs::write(missing.path().join("agy"), "not executable").unwrap();
         assert!(agy_on_path(missing.path().as_os_str()).is_none());
-        let without_agy = agy_checks(None, Duration::ZERO);
-        assert_eq!(without_agy, (vec![line(Mark::Warn, "agy: not found on PATH", antigravity::INSTALL_URL)], false));
-        assert!(summary(&provider_checks(claude(None, None, false), [chatgpt(Ok(true)), openai_key(Ok(false))], without_agy, (Vec::new(), false))).is_ok());
+        let (without_agy, start) = agy_checks(None, Duration::ZERO);
+        assert_eq!(
+            (&without_agy[..], start),
+            (&[line(Mark::Warn, "agy: not found on PATH", antigravity::INSTALL_URL)][..], Start::Cannot(antigravity::INSTALL_URL))
+        );
+        assert!(
+            summary(&provider_checks(claude(None, None, false), [chatgpt(Ok(true)), openai_key(Ok(false))], (without_agy, false), (Vec::new(), false))).is_ok()
+        );
         let without_others = |agy| provider_checks(claude(None, None, false), [chatgpt(Ok(false)), openai_key(Ok(false))], agy, (Vec::new(), false));
 
         let dir = tempfile::tempdir().unwrap();
@@ -831,18 +955,19 @@ mod tests {
                 ),
             );
             assert_eq!(agy_on_path(&path).as_deref(), Some(exe.as_path()));
-            let (checks, ready) = agy_checks(Some(&exe), limit);
+            let (checks, start) = agy_checks(Some(&exe), limit);
             assert_eq!(checks[0], line(Mark::Ok, format!("agy: 1.2.3 at {}", exe.display()), ""));
             assert_eq!(checks[1], if status == 0 { line(Mark::Ok, login, "") } else { line(Mark::Warn, login, "agy login") });
+            assert_eq!(start, if status == 0 { Start::Ready } else { Start::Cannot("agy login") });
             assert!(!format!("{checks:?}").contains("PRIVATE_ACCOUNT"));
-            let unix = without_others((checks, ready));
+            let unix = without_others((checks, start == Start::Ready));
             assert_eq!(unix[0].mark, if status == 0 { Mark::Warn } else { Mark::Bad });
             assert_eq!(summary(&unix).is_ok(), status == 0);
         }
         let exe = fake_cli(dir.path(), "agy", "[ \"$*\" = '--version' ] && { printf '1.2.3\\n'; exit; }; exec /bin/sleep 30");
-        let (checks, ready) = agy_checks(Some(&exe), Duration::from_millis(250));
+        let (checks, start) = agy_checks(Some(&exe), Duration::from_millis(250));
         assert_eq!(checks[1], line(Mark::Warn, "Antigravity: could not check sign-in", "agy login --status"));
-        assert!(!ready);
+        assert_eq!(start, Start::Unknown("agy login --status"));
     }
 
     #[test]
@@ -930,23 +1055,25 @@ mod tests {
     fn a_readable_others_endpoint_is_a_ready_provider_and_shows_no_secret() {
         let home = tempfile::tempdir().unwrap();
         let dir = home.path().join("others");
-        let none =
-            || provider_checks(claude(None, None, false), [chatgpt(Ok(false)), openai_key(Ok(false))], (Vec::new(), false), others_checks(Ok(home.path())));
+        let none = || {
+            let (lines, saved) = others_checks(Ok(home.path()));
+            provider_checks(claude(None, None, false), [chatgpt(Ok(false)), openai_key(Ok(false))], (Vec::new(), false), (lines, !saved.is_empty()))
+        };
         // nothing saved: no line, and today's blocker
         assert!(others_checks(Ok(home.path())).0.is_empty());
         assert_eq!(summary(&none()), Err("no provider is ready, so no member can start. Fix one provider above.".into()));
         // a file collab cannot read starts no member
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("broken.json"), r#"{"v":1,"url":"https://fake-host.example/v1","key":"fake-key-broken","models":[{"id":"m"#).unwrap();
-        let (lines, ready) = others_checks(Ok(home.path()));
-        assert!(!ready);
+        let (lines, saved) = others_checks(Ok(home.path()));
+        assert!(saved.is_empty());
         assert_eq!(lines, [line(Mark::Warn, "Others broken: the endpoint's file is not valid (line 1, column 86).", "/login others")]);
         assert!(summary(&none()).is_err());
         // a readable one starts a member: Claude Code's ✗ becomes a warning
         let file = r#"{"v":1,"url":"https://fake-host.example/v1","key":"fake-key-local","models":[{"id":"m1","name":"M1"},{"id":"m2","name":"M2"}]}"#;
         std::fs::write(dir.join("local.json"), file).unwrap();
-        let (lines, ready) = others_checks(Ok(home.path()));
-        assert!(ready);
+        let (lines, saved) = others_checks(Ok(home.path()));
+        assert_eq!(saved, ["local"]);
         assert_eq!(lines[1], line(Mark::Ok, "Others local: saved, 2 models (not checked)", ""));
         let all = none();
         assert!(all.iter().all(|l| l.mark != Mark::Bad), "{all:?}");
@@ -956,7 +1083,128 @@ mod tests {
             assert!(!shown.contains(secret), "{secret} in {shown}");
         }
         // no home: no line, no provider
-        assert_eq!(others_checks(Err(&io::Error::other("no HOME"))), (Vec::new(), false));
+        assert_eq!(others_checks(Err(&io::Error::other("no HOME"))), (Vec::new(), Vec::new()));
+    }
+
+    /// A group saved at a new temporary root, with these members and picks.
+    fn group(members: Option<&[&str]>, picks: &[(&str, &str)]) -> (tempfile::TempDir, Paths) {
+        let root = tempfile::tempdir().unwrap();
+        let paths = Paths::new(root.path().to_owned(), root.path().join("sock"));
+        std::fs::create_dir_all(&paths.data).unwrap();
+        if let Some(m) = members {
+            paths.keep_members(&m.iter().map(|n| n.to_string()).collect::<Vec<_>>()).unwrap();
+        }
+        paths.keep_picks(picks.iter().map(|&(n, m)| (n, Some(m), None))).unwrap();
+        (root, paths)
+    }
+
+    fn starts(claude: Start, openai: Start, agy: Start, others: &[&str]) -> Starts {
+        Starts { claude, openai, agy, others: others.iter().map(|s| s.to_string()).collect() }
+    }
+
+    #[test]
+    fn a_group_of_signed_out_claude_members_cannot_start_though_openai_is_ready() {
+        let (_root, paths) = group(Some(&["ann", "ben"]), &[]);
+        let signed_out = || claude(Some((true, "2.1.0".into())), Some((false, r#"{"loggedIn": false}"#.into())), false);
+        let providers = || provider_checks(signed_out(), [chatgpt(Ok(true)), openai_key(Ok(false))], (Vec::new(), false), (Vec::new(), false));
+        // the providers alone: the unused OpenAI sign-in hid the blocker
+        assert_eq!(summary(&providers()), Ok("No startup blocker found. 2 warnings above.".into()));
+        let s = starts(claude_start(signed(Some(r#"{"loggedIn": false}"#), false)), Start::Ready, Start::Cannot("agy login"), &[]);
+        let lines = with_members(providers(), members(&paths, &s));
+        let shown: Vec<String> = lines.iter().map(shown).collect();
+        assert_eq!(
+            shown,
+            [
+                "✓ claude 2.1.0",
+                "! claude: not signed in → claude auth login",
+                "✓ ChatGPT: signed in",
+                "! OpenAI API key: not configured → collab login openai --api-key or set OPENAI_API_KEY",
+                "✗ @ann (Claude Code): cannot start → claude auth login",
+                "✗ @ben (Claude Code): cannot start → claude auth login",
+            ]
+        );
+        assert_eq!(summary(&lines), Err("No member can start. Fix a line marked ✗ above.".into()));
+    }
+
+    #[test]
+    fn each_member_runs_on_the_provider_its_pick_names() {
+        let (_root, paths) = group(
+            Some(&["ann", "ben", "cem", "dan", "eve", "fay", "gus"]),
+            &[
+                ("ben", "openai/gpt-5.5"),
+                ("cem", "google/gemini-3-pro"),
+                ("dan", "others/local/m"),
+                ("eve", "others/gone/m"),
+                ("fay", "codex/gpt-5"),
+                ("gus", "others/local/unlisted"),
+            ],
+        );
+        let names = |s: &Starts| members(&paths, s).iter().map(shown).collect::<Vec<_>>();
+        // every provider ready; a model the endpoint does not list goes on
+        let ready = starts(Start::Ready, Start::Ready, Start::Ready, &["local"]);
+        assert_eq!(
+            names(&ready),
+            [
+                "✓ @ann (Claude Code): ready",
+                "✓ @ben (OpenAI): ready",
+                "✓ @cem (Antigravity): ready",
+                "✓ @dan (Others, local): ready",
+                "✗ @eve (Others, gone): cannot start → /login others",
+                "✓ @fay (OpenAI): ready",
+                "✓ @gus (Others, local): ready",
+            ]
+        );
+        // each provider's other states, with the provider line's fix
+        let cannot = starts(Start::Cannot(INSTALL_CLAUDE), Start::Cannot(LOGIN_OPENAI), Start::Cannot(antigravity::INSTALL_URL), &[]);
+        let n = names(&cannot);
+        assert_eq!(n[0], format!("✗ @ann (Claude Code): cannot start → {INSTALL_CLAUDE}"));
+        assert_eq!(n[1], "✗ @ben (OpenAI): cannot start → collab login openai");
+        assert_eq!(n[2], format!("✗ @cem (Antigravity): cannot start → {}", antigravity::INSTALL_URL));
+        assert_eq!(n[3], "✗ @dan (Others, local): cannot start → /login others");
+        let unknown = starts(Start::Unknown("claude auth status"), Start::Unknown(LOGIN_OPENAI), Start::Unknown("agy login --status"), &["local"]);
+        let n = names(&unknown);
+        assert_eq!(
+            &n[..3],
+            [
+                "! @ann (Claude Code): cannot tell → claude auth status",
+                "! @ben (OpenAI): cannot tell → collab login openai",
+                "! @cem (Antigravity): cannot tell → agy login --status"
+            ]
+        );
+        assert!(n.iter().all(|l| !l.contains("doctor")), "{n:?}");
+    }
+
+    #[test]
+    fn each_provider_state_maps_to_a_start() {
+        assert_eq!(claude_start(ClaudeStatus::Missing), Start::Cannot(INSTALL_CLAUDE));
+        assert_eq!(claude_start(signed(Some(r#"{"loggedIn": false}"#), false)), Start::Cannot("claude auth login"));
+        assert_eq!(claude_start(signed(Some(r#"{"loggedIn": false}"#), true)), Start::Ready);
+        assert_eq!(claude_start(signed(Some(r#"{"loggedIn": true}"#), false)), Start::Ready);
+        assert_eq!(claude_start(signed(None, false)), Start::Unknown("claude auth status"));
+        use provider::Access;
+        assert_eq!(openai_start(false, || Access::Plan), Start::Ready);
+        assert_eq!(openai_start(false, || Access::Api(None)), Start::Ready);
+        assert_eq!(openai_start(false, || Access::Missing), Start::Cannot(LOGIN_OPENAI));
+        assert_eq!(openai_start(false, || Access::Unavailable), Start::Unknown(LOGIN_OPENAI));
+        assert_eq!(openai_start(true, || unreachable!("a fake service's token needs no sign-in")), Start::Ready);
+    }
+
+    #[test]
+    fn the_last_line_follows_from_the_members() {
+        let ready = starts(Start::Ready, Start::Cannot(LOGIN_OPENAI), Start::Unknown("agy login --status"), &[]);
+        // no members file: the members a start runs, on Claude Code
+        let (_root, paths) = group(None, &[("bob", "openai/gpt-5.5"), ("carol", "google/gemini-3-pro")]);
+        let lines = with_members(vec![line(Mark::Warn, "gh: not found", "")], members(&paths, &ready));
+        assert_eq!(lines.iter().filter_map(|l| l.who.as_deref()).collect::<Vec<_>>(), ["alice", "bob", "carol"]);
+        assert_eq!(summary(&lines), Ok("1 of 3 members cannot start: @bob. 2 warnings above.".into()));
+        // no state read: warnings, and no blocker
+        let unknown = starts(Start::Unknown("claude auth status"), Start::Unknown(LOGIN_OPENAI), Start::Unknown("agy login --status"), &[]);
+        let lines = with_members(Vec::new(), members(&paths, &unknown));
+        assert_eq!(summary(&lines), Ok("No startup blocker found. 3 warnings above.".into()));
+        // no group: no member line, and the providers decide
+        let (_root, none) = group(None, &[]);
+        std::fs::remove_dir_all(&none.data).unwrap();
+        assert!(members(&none, &ready).is_empty());
     }
 
     #[test]

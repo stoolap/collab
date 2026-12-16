@@ -223,11 +223,17 @@ or COLLAB_NO_UPDATE is set.",
 usage: collab doctor [DIR]
 
 Checks what collab needs for the project in DIR (default .), a line each:
-Claude Code, OpenAI and Antigravity sign-in; the agy path and version;
-git and whether DIR is a repository; gh and its sign-in; the release, data
-and whether collab runs there. What is missing
-comes with its fix after →; ✗ stops collab and fails the command, ! only
-takes something from it.
+Claude Code, OpenAI and Antigravity sign-in; the endpoints saved for
+Others; the agy path and version; git and whether DIR is a repository; gh
+and its sign-in; the release, data and whether collab runs there. What is
+missing comes with its fix after →; ✗ stops something and ! only takes
+something from it.
+
+In a saved group, a line for each member says whether its provider can
+start it: ready, cannot start, or cannot tell. ready reads local state
+only: it does not check the key, the quota or the endpoint over the
+network. The command fails only when no member can start. With no group,
+it fails when no provider is ready.
 
 example:
   collab doctor ~/src/app",
@@ -620,8 +626,10 @@ fn up(args: &[String], resume: Option<&tui::ResumeToken>) -> std::io::Result<()>
     let paths = Paths::for_dir(Path::new(dir))?;
     let setup = members.is_none() && opts.model.is_none() && opts.resume.is_empty() && !paths.has_group();
     // without --members, the group goes on with the members it last ran with here
-    let members = members.or_else(|| paths.last_members()).unwrap_or_else(|| "alice,bob,carol".into());
-    let mut names: Vec<String> = members.split(',').map(|n| n.trim().to_owned()).filter(|n| !n.is_empty()).collect();
+    let mut names = match members {
+        Some(m) => collab::platform::paths::names(&m),
+        None => paths.members(),
+    };
     for (n, _) in &opts.resume {
         if !names.contains(n) {
             names.insert(0, n.clone());

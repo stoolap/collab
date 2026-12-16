@@ -85,8 +85,11 @@ the current shell and the file that keeps it. To build from source, use
 An installed collab updates itself every hour and offers a restart.
 `collab update` updates at once, and `COLLAB_NO_UPDATE=1` stops the
 automatic update. `collab doctor` checks what collab needs in a
-directory and gives the fix for each missing item. Its last line names
-what stops a member's start, or counts the warnings above it.
+directory and gives the fix for each missing item. In a saved group it
+gives a line for each member: `ready`, `cannot start` or `cannot tell`.
+`ready` reads local state only; it does not check the key, the quota or
+the endpoint over the network. Its last line names the members that
+cannot start, or counts the warnings above it.
 
 ## First run
 

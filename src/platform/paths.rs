@@ -87,6 +87,12 @@ impl Paths {
         (!names.is_empty()).then(|| names.to_owned())
     }
 
+    /// The members `collab` alone starts here: the ones it last ran with,
+    /// else alice, bob and carol.
+    pub fn members(&self) -> Vec<String> {
+        names(self.last_members().as_deref().unwrap_or("alice,bob,carol"))
+    }
+
     /// Setup only applies to a new group, even if an older group has no roster.
     pub fn has_group(&self) -> bool {
         ["db", MEMBERS, PICKS, OLD_PICKS, ROLES].iter().any(|file| self.data.join(file).exists())
@@ -248,6 +254,11 @@ const RENAME: &str = "rename";
 
 /// The file in a project's data that holds its members.
 const MEMBERS: &str = "members";
+
+/// The names in a member list, "alice, bob,claude".
+pub fn names(list: &str) -> Vec<String> {
+    list.split(',').map(|n| n.trim().to_owned()).filter(|n| !n.is_empty()).collect()
+}
 
 /// The file in a project's data that holds the members' models and efforts.
 pub(crate) const PICKS: &str = "models";
