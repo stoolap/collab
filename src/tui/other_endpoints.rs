@@ -360,23 +360,9 @@ impl Window {
         self.pick = 0;
     }
 
-    /// The field the keys edit: the form's picked one, or the context
-    /// window's.
-    fn field(&self) -> Option<&Prompt> {
-        match &self.page {
-            Page::Add { fields, .. } => fields.get(self.pick),
-            Page::Window { input, .. } => Some(input),
-            _ => None,
-        }
-    }
-
-    /// Whether `more` bytes still fit in the field the keys edit.
-    fn fits(&self, more: usize) -> bool {
-        self.field().is_some_and(|f| f.text().len() + more <= MAX_FIELD)
-    }
-
-    /// Changes the field the keys edit. A new address suggests a name
-    /// until the name is changed by hand.
+    /// Changes the field the keys edit. A change that leaves more than
+    /// `MAX_FIELD` bytes or a control character is undone. A new address
+    /// suggests a name until the name is changed by hand.
     fn edit(&mut self, change: impl FnOnce(&mut Prompt)) {
         if self.busy() {
             return;
@@ -387,9 +373,13 @@ impl Window {
             Page::Window { input, .. } => input,
             _ => return,
         };
-        let before = field.text().to_owned();
+        let before = field.clone();
         change(field);
-        if field.text() == before {
+        if field.text().len() > MAX_FIELD || field.text().chars().any(char::is_control) {
+            *field = before;
+            return;
+        }
+        if field.text() == before.text() {
             return;
         }
         if let Page::Add { fields, name_set } = &mut self.page {
@@ -406,12 +396,10 @@ impl Window {
 
     pub(super) fn paste(&mut self, text: &str) {
         let text = text.trim();
-        if self.fits(text.len()) && !text.chars().any(char::is_control) {
-            self.edit(|field| {
-                field.clear_selected();
-                field.insert_str(text);
-            });
-        }
+        self.edit(|field| {
+            field.clear_selected();
+            field.insert_str(text);
+        });
     }
 
     /// A field of the page Tern drew as `page` got the keys (`edit` none)
@@ -428,7 +416,7 @@ impl Window {
         };
         match edit {
             None if field < fields => self.pick = field,
-            Some(e) if field == self.pick && (fields == 1 || field != KEY_FIELD) && self.fits(e.text.len()) && !e.text.chars().any(char::is_control) => {
+            Some(e) if field == self.pick && (fields == 1 || field != KEY_FIELD) => {
                 self.edit(|f| f.edit(e.from, e.to, &e.text, e.cursor));
             }
             _ => {}
@@ -454,10 +442,12 @@ impl Window {
             KeyCode::Enter => self.row(self.pick).map_or(Action::Add, |r| r.action),
             KeyCode::Up | KeyCode::Down | KeyCode::Tab | KeyCode::BackTab => {
                 let count = self.rows().max(1);
-                self.pick = if matches!(key.code, KeyCode::Up | KeyCode::BackTab) { (self.pick + count - 1) % count } else { (self.pick + 1) % count };
+                // Tern sends Shift+Tab as Tab with Shift, a terminal as BackTab
+                let back = matches!(key.code, KeyCode::Up | KeyCode::BackTab) || key.code == KeyCode::Tab && key.modifiers.contains(KeyModifiers::SHIFT);
+                self.pick = if back { (self.pick + count - 1) % count } else { (self.pick + 1) % count };
                 return false;
             }
-            KeyCode::Char(c) if !self.fits(c.len_utf8()) => return false,
+            KeyCode::Char(c) if c.is_control() => return false,
             _ => {
                 self.edit(|field| {
                     field.edit_key(key);

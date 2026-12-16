@@ -9255,6 +9255,21 @@ fn tern_keys_reach_the_app_as_its_own() {
 }
 
 #[test]
+fn tern_shift_tab_moves_back_through_the_endpoint_fields() {
+    use super::super::other_endpoints::{Action, Window};
+    let home = tempfile::tempdir().unwrap();
+    let mut w = Window::new(home.path().into(), false);
+    assert!(!w.act(Action::Add));
+    let tab = key_event(&Key::named("tab")).unwrap();
+    let back = key_event(&Key { shift: true, ..Key::named("tab") }).unwrap();
+    assert!(!w.key(tab));
+    let name = w.focus();
+    assert!(!w.key(tab));
+    assert!(!w.key(back));
+    assert_eq!(w.focus(), name, "Shift+Tab from Tern goes back one field");
+}
+
+#[test]
 fn times_follow_the_clock_tern_reports() {
     let mut app = app();
     app.tern = true;

@@ -105,6 +105,11 @@ fn drawn(w: &Window, i: usize) -> (serde_json::Value, serde_json::Value) {
     (field, input)
 }
 
+fn set_field(w: &mut Window, i: usize, text: &str) {
+    let Page::Add { fields, .. } = &mut w.page else { panic!("not the form") };
+    fields[i].set(text.into());
+}
+
 fn texts(w: &Window) -> [String; 3] {
     let Page::Add { fields, .. } = &w.page else { panic!("not the form") };
     fields.each_ref().map(|f| f.text().to_owned())
@@ -204,6 +209,39 @@ fn the_api_key_reaches_the_tree_only_as_dots_in_a_readonly_field() {
     let page = w.shown;
     w.field_event(page, KEY_FIELD, Some(Edit { from: 0, to: 0, text: "x".into(), cursor: 1 }));
     assert_eq!(texts(&w)[KEY_FIELD], secret);
+}
+
+#[test]
+fn a_full_field_takes_a_shorter_text_over_its_selection() {
+    let home = tempfile::tempdir().unwrap();
+    let mut w = Window::new(home.path().to_owned(), false);
+    act(&mut w, Action::Add);
+    let ctrl_a = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL);
+    let full = "é".repeat(MAX_FIELD / 2);
+    w.paste(&full);
+    assert_eq!(texts(&w)[0], full);
+    typed(&mut w, "x");
+    assert_eq!(texts(&w)[0], full, "one more byte does not fit");
+    // typed over the selection
+    assert!(!w.key(ctrl_a));
+    typed(&mut w, "h");
+    assert_eq!(texts(&w)[0], "h");
+    // pasted over the selection
+    w.paste(&full);
+    assert!(!w.key(ctrl_a));
+    w.paste("http://localhost:1/v1");
+    assert_eq!(texts(&w)[0], "http://localhost:1/v1");
+    // Tern's native edit over a UTF-16 range: "é" is one unit, two bytes
+    set_field(&mut w, 0, &full);
+    let page = w.shown;
+    w.field_event(page, 0, Some(Edit { from: 1, to: 3, text: "ab".into(), cursor: 3 }));
+    assert_eq!(texts(&w)[0], format!("éab{}", "é".repeat(MAX_FIELD / 2 - 3)));
+    w.field_event(page, 0, Some(Edit { from: 0, to: 1, text: "abcde".into(), cursor: 5 }));
+    assert_eq!(texts(&w)[0].len(), MAX_FIELD - 2, "a longer text that does not fit is dropped");
+    // a control character never goes in by a key
+    set_field(&mut w, 0, "");
+    key(&mut w, KeyCode::Char('\u{1b}'));
+    assert_eq!(texts(&w)[0], "");
 }
 
 #[test]

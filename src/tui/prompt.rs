@@ -19,7 +19,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use unicode_segmentation::{GraphemeCursor, UnicodeSegmentation};
 use unicode_width::UnicodeWidthStr;
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Prompt {
     text: String,
     /// The cursor, a byte offset into `text` at a grapheme boundary.
@@ -66,7 +66,13 @@ impl Prompt {
 
     /// Drops the selection. Returns true if deleting the selection handled the key.
     pub(super) fn consume_key_selection(&mut self, key: KeyEvent) -> bool {
-        let typed = matches!(key.code, KeyCode::Char(_)) && typed(key.modifiers);
+        let typed = matches!(key.code, KeyCode::Char(_)) && !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        self.cut_selection(key, typed)
+    }
+
+    /// Drops the selection, clearing the text when the key types (`typed`)
+    /// or deletes. True when it was a delete, which the cut handled.
+    fn cut_selection(&mut self, key: KeyEvent, typed: bool) -> bool {
         let deleted = matches!(key.code, KeyCode::Backspace | KeyCode::Delete);
         let cut = self.take_all() && (typed || deleted);
         if cut {
@@ -75,11 +81,11 @@ impl Prompt {
         cut && deleted
     }
 
-    /// A text field's editing keys: a typed character, Backspace, Delete,
-    /// the arrows along the line, Home, End and Ctrl+A. False for any
-    /// other key, which the field's owner handles.
+    /// A text field's editing keys: a typed character (with Windows'
+    /// AltGr too), Backspace, Delete, the arrows along the line, Home, End
+    /// and Ctrl+A. False for any other key, which the field's owner handles.
     pub(super) fn edit_key(&mut self, key: KeyEvent) -> bool {
-        if self.consume_key_selection(key) {
+        if self.cut_selection(key, matches!(key.code, KeyCode::Char(_)) && typed(key.modifiers)) {
             return true;
         }
         match key.code {
@@ -368,6 +374,22 @@ pub(super) fn typed(m: KeyModifiers) -> bool {
 #[cfg(test)]
 mod tests {
     use super::Prompt;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    #[test]
+    fn ctrl_alt_types_over_a_selection_only_in_a_field() {
+        let altgr_q = KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL | KeyModifiers::ALT);
+        // the main box: a chord it does not type keeps the draft
+        let mut p = Prompt::default();
+        p.set("draft".into());
+        p.select_all();
+        assert!(!p.consume_key_selection(altgr_q));
+        assert_eq!(p.text(), "draft");
+        // a field: Windows' AltGr types over the selection
+        p.select_all();
+        assert!(p.edit_key(altgr_q));
+        assert_eq!(p.text(), "q");
+    }
 
     fn p(s: &str) -> Prompt {
         let mut p = Prompt::default();
