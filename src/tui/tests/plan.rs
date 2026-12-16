@@ -106,6 +106,38 @@ fn cancellation_after_the_marker_was_removed_can_finish_without_stopping_unrelat
 }
 
 #[test]
+fn a_replacement_closes_the_previous_plans_cancel_confirmation() {
+    use crate::store::{About, PlanStep};
+
+    let mut app = App::offline(&["alice"]);
+    app.hub.set_person("robin");
+    app.agents[0].planning = true;
+    let (tx, rx) = mpsc::channel();
+    app.hub.set_listener(tx);
+    let old = app.hub.post_about("alice", "plan", "First plan.", &About::of("alice", None, Some("plan.user"))).unwrap();
+    app.posted(rx.recv().unwrap());
+    let row = app.entries.iter().position(|e| e.post == old).unwrap();
+    app.open_plan(row);
+    app.plan_cancel_action(old, None);
+    assert_eq!(app.review.cancel_plan, Some(old));
+
+    crate::runtime::server::plan(&app.hub, "alice", "Replacement plan.").unwrap();
+    let replacement = rx.recv().unwrap();
+    let new = replacement.id;
+    assert_eq!(replacement.kind, "plan");
+    app.posted(replacement);
+    assert_eq!(app.review.cancel_plan, None);
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let text = buffer_text(term.backend().buffer(), false);
+    assert!(text.contains(&format!("Replaced by plan #{new}.")), "{text}");
+
+    app.plan_cancel_action(old, Some(true));
+    assert_eq!(app.hub.read(|s| s.plan_step(new)).unwrap(), Some(PlanStep::User));
+    assert!(app.agents[0].planning);
+}
+
+#[test]
 fn a_new_plan_closes_the_previous_plan_waiting_for_the_user() {
     use crate::runtime::server::{plan, review_plan};
 

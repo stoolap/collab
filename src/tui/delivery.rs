@@ -103,6 +103,9 @@ impl App {
     pub(super) fn show_closed_plan(&mut self, post: i64, step: crate::store::PlanStep) {
         self.review.closed_plans.insert(post, step);
         self.review.cancellable_plans.remove(&post);
+        if self.review.cancel_plan == Some(post) {
+            self.review.cancel_plan = None;
+        }
         if let Some(e) = self.entries.iter_mut().rev().find(|e| e.post == post) {
             e.kind = Kind::Post { to_me: false };
         }
