@@ -49,6 +49,9 @@ impl App {
         self.record_submission(text);
         let human = self.opts.human.clone();
         let (cmd, rest) = text.split_once(' ').map_or((text, ""), |(c, r)| (c, r.trim()));
+        if !self.tern && rest.is_empty() && self.open_member_command(cmd) {
+            return;
+        }
         match cmd {
             "/quit" | "/exit" => {
                 self.logout_stop.store(true, Ordering::Relaxed);

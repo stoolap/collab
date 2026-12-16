@@ -599,7 +599,7 @@ impl App {
                 layer.push(sheet("steps", &head, vec![stream.into()]));
             }
             Some((Panel::Context, _)) => layer.push(self.context_picker()),
-            None => {}
+            Some((Panel::MemberCommand, _)) | None => {}
         }
     }
 

@@ -8,6 +8,7 @@ mod close;
 mod composer;
 mod context;
 mod git;
+mod member_command;
 mod openai;
 mod panels;
 mod plan;

@@ -113,7 +113,9 @@ impl App {
     pub(super) fn draw_at(&self, f: &mut Frame, now: Instant) {
         self.layout.hits.borrow_mut().clear();
         self.draw_main(f, now);
-        self.draw_question(f);
+        if !matches!(self.panel, Some((Panel::MemberCommand, _))) {
+            self.draw_question(f);
+        }
         if let Some(group) = &self.sign_in {
             self.layout.hits.borrow_mut().retain(|(_, msg)| matches!(msg, tsp::Msg::StopAll));
             group.window.terminal(&self.sign_in_waiting(), f, |area, act| self.hit(area, tsp::Msg::SignInAction(act)));
@@ -313,6 +315,9 @@ impl App {
         }
         if let Some((Panel::Members, at)) = self.panel.filter(|_| !self.tern) {
             return self.draw_members(f, room, at as usize);
+        }
+        if let Some((Panel::MemberCommand, at)) = self.panel {
+            return self.draw_member_command(f, room, at as usize);
         }
         if let Some((open @ (Panel::Model(_) | Panel::Effort(_) | Panel::Rewind(_)), at)) = self.panel.filter(|_| !self.tern) {
             return self.draw_pick(f, room, open, at as usize);

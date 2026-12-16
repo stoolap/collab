@@ -59,6 +59,7 @@ mod job_output;
 mod keys;
 mod layout;
 mod matches;
+mod member_command;
 mod members;
 mod model_picker;
 pub mod nocommit;
@@ -132,6 +133,8 @@ enum Panel {
     Model(usize),
     /// The effort levels a member can think at (tern only: /effort @name).
     Effort(usize),
+    /// Terminal target for a command that needs a member.
+    MemberCommand,
     /// A plan post line by line, to note and answer (tern only: Review on
     /// its card); which and its notes are in `App::plan`.
     Plan,
@@ -793,6 +796,7 @@ struct App {
     /// the member it shows.
     usages: HashMap<String, Usage>,
     context_pick: String,
+    member_command: Option<member_command::Pick>,
     /// Each Claude member's MCP calls a restart cut, (call, full name),
     /// while the word about them is not yet sent to it.
     mcp_cut: HashMap<String, Vec<(String, String)>>,

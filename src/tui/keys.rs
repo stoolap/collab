@@ -61,7 +61,7 @@ impl App {
             }
             return;
         }
-        if self.close_key(k) || self.question_key(k) {
+        if self.close_key(k) || self.member_command_key(k) || self.question_key(k) {
             return;
         }
         if self.check_key(k) {
@@ -352,6 +352,10 @@ impl App {
         if input == "/review" || input.starts_with("/review ") {
             return self.submit_review_draft();
         }
+        if self.keeps_member_command(input) {
+            let input = input.to_owned();
+            return self.submit_text(&input, reply_in_inbox);
+        }
         // An emoticon last, with no space after it, is an emoji too.
         self.input.emoji_word();
         let draft = self.input.take();
@@ -542,6 +546,9 @@ impl App {
     /// A click on the terminal screen: the button drawn last under it
     /// does what tern's click on it does.
     pub(super) fn click(&mut self, at: Position) {
+        if matches!(self.panel, Some((Panel::MemberCommand, _))) {
+            return;
+        }
         let Some(m) = self.hit_at(at) else { return };
         if let Some(name) = tsp::button(&m) {
             self.used(&name);
@@ -725,7 +732,9 @@ impl App {
         if item.starts_with('/') {
             let name = item.split(' ').next().unwrap_or(item);
             if enter && (!item.contains(' ') || self.input.text() == name) {
-                self.input.set(name.to_owned());
+                if self.input.text() != name {
+                    self.input.set(name.to_owned());
+                }
                 return false;
             }
             self.input.set(format!("{name} "));

@@ -54,6 +54,7 @@ impl App {
                 | Panel::Plan
                 | Panel::Model(_)
                 | Panel::Effort(_)
+                | Panel::MemberCommand
                 | Panel::Branch
                 | Panel::Copy
                 | Panel::Context

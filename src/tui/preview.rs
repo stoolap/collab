@@ -100,6 +100,7 @@ impl App {
             copy_pick: String::new(),
             usages: HashMap::new(),
             context_pick: String::new(),
+            member_command: None,
             mcp_cut: HashMap::new(),
             merges: None,
             events: Default::default(),

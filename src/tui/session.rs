@@ -164,6 +164,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool, res
         copy_pick: String::new(),
         usages,
         context_pick: String::new(),
+        member_command: None,
         mcp_cut: HashMap::new(),
         merges: Some(merges),
         events: Default::default(),
