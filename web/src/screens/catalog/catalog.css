@@ -1,0 +1,20 @@
+/* The catalog page's own layout. It is not part of the core, so it may use plain numbers. */
+html, body { margin: 0; background: var(--surface); }
+.cat { background: var(--surface); min-height: 100vh; padding: var(--space-4) var(--space-5) var(--space-6); }
+.cat-head { display: flex; align-items: baseline; gap: var(--space-3); flex-wrap: wrap; margin-bottom: var(--space-4); }
+.cat-head h1 { margin: 0; font-size: var(--size-heading); font-weight: var(--weight-title); }
+.cat-pick { margin-left: auto; display: inline-flex; gap: var(--space-2); align-items: center; color: var(--muted); }
+.cat-pick select { font: inherit; color: var(--text); background: var(--bg); border: 0; border-radius: var(--radius-control); box-shadow: var(--shadow-rest); padding: var(--space-1) var(--space-2); }
+.cat-section { margin-bottom: var(--space-5); }
+.cat-section h2 { margin: 0 0 var(--space-2); font-size: var(--size-title); font-weight: var(--weight-medium); }
+.cat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--space-3); }
+.cat-state { background: var(--bg); border-radius: var(--radius-card); padding: var(--space-3); display: grid; gap: var(--space-2); align-content: start; min-width: 0; }
+.cat-name { color: var(--muted); font-size: var(--size-meta); }
+.cat-show { min-width: 0; }
+.cat-row { display: inline-flex; gap: var(--space-3); flex-wrap: wrap; }
+.cat-narrow { display: block; max-width: 200px; }
+.cat-list { display: grid; gap: var(--space-1); }
+.cat-stack { display: grid; gap: var(--space-2); }
+.cat-note { color: var(--muted); font-size: var(--size-meta); }
+.cat-phone { width: 360px; max-width: 100%; display: grid; gap: var(--space-3); background: var(--bg); border-radius: var(--radius-pane); padding: var(--space-3); }
+@media (max-width: 480px) { .cat { padding: var(--space-3) var(--space-2); } }

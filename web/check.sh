@@ -30,7 +30,7 @@ work=$(mktemp -d "$cache/run.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 
-cp package.json package-lock.json tsconfig.json vite.config.ts index.html "$work/"
+cp package.json package-lock.json tsconfig.json vite.config.ts index.html catalog.html "$work/"
 cp -R src "$work/"
 cd "$work"
 key=$(node -e 'const hash = require("node:crypto").createHash("sha256"); const fs = require("node:fs"); for (const file of process.argv.slice(1)) hash.update(fs.readFileSync(file)); console.log(hash.update(process.version).digest("hex"))' package.json package-lock.json)
