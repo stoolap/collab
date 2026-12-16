@@ -84,6 +84,8 @@ pub(super) struct State {
     pub(super) codex: String,
     /// How long one read may take: 20 s, a test's shorter.
     pub(super) codex_wait: Duration,
+    /// The read running now, which `/stop @all` and quitting end.
+    codex_stop: Option<Arc<AtomicBool>>,
     pub(super) agy: String,
     pub(super) quota_read: Option<Instant>,
     quota: Quota,
@@ -108,6 +110,7 @@ impl State {
             codex_missing: false,
             codex: "codex".into(),
             codex_wait: Duration::from_secs(20),
+            codex_stop: None,
             agy: "agy".into(),
             quota_read: None,
             quota: Quota::Idle,
@@ -762,7 +765,10 @@ impl App {
         if !self.plan_signed_in() || !self.agents.iter().any(|a| !a.removed && a.harness.features().plan_price.is_some()) {
             return;
         }
-        if self.spend.codex_missing || self.spend.codex_read.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
+        if self.spend.codex_missing || self.spend.codex_stop.is_some() || self.spend.codex_read.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
+            return;
+        }
+        if self.hub.is_stopping() {
             return;
         }
         let Some(tx) = self.tx.clone() else { return };
@@ -771,9 +777,11 @@ impl App {
         let (account, email) = Provider::group_account().account_and_email();
         let Some(email) = email else { return self.take_codex_limits(account, None) };
         let (codex, wait) = (self.spend.codex.clone(), self.spend.codex_wait);
-        let _ = thread::Builder::new().name("codex-limits".into()).spawn(move || {
+        let stop = Arc::new(AtomicBool::new(false));
+        self.spend.codex_stop = Some(stop.clone());
+        let read = thread::Builder::new().name("codex-limits".into()).spawn(move || {
             // a read that fails shows no limits: the ones before can be stale
-            let limits = Provider::group_account().read_limits(&codex, &email, wait).unwrap_or_else(|e| {
+            let limits = Provider::group_account().read_limits(&codex, &email, &stop, wait).unwrap_or_else(|e| {
                 // no error names the program's account (limits.rs)
                 crate::log!("collab: reading codex's rate limits: {e}");
                 if e.kind() == io::ErrorKind::NotFound {
@@ -781,8 +789,29 @@ impl App {
                 }
                 None
             });
-            let _ = tx.send(Ev::CodexLimits(account, limits));
+            let _ = tx.send(Ev::CodexLimits(stop, account, limits));
         });
+        if read.is_err() {
+            self.spend.codex_stop = None;
+        }
+    }
+
+    /// `/stop @all` or quitting: the codex read running ends, and its
+    /// answer is dropped. The next /spend reads again.
+    pub(super) fn stop_codex_limits(&mut self) {
+        if let Some(stop) = self.spend.codex_stop.take() {
+            stop.store(true, Ordering::Release);
+            self.spend.codex_read = None;
+        }
+    }
+
+    /// A codex read ended: its limits are taken unless it was stopped.
+    pub(super) fn end_codex_read(&mut self, stop: &Arc<AtomicBool>, account: Option<String>, limits: Option<Vec<agents::Limit>>) {
+        if !self.spend.codex_stop.as_ref().is_some_and(|current| Arc::ptr_eq(current, stop)) {
+            return;
+        }
+        self.spend.codex_stop = None;
+        self.take_codex_limits(account, limits);
     }
 
     /// No codex program to ask: /spend asks it no more.

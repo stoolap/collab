@@ -197,6 +197,7 @@ impl App {
         self.logout_stop.store(true, Ordering::Relaxed);
         self.picker.stop_external_models();
         self.stop_antigravity_quota();
+        self.stop_codex_limits();
         let mut members = 0;
         let mut present = 0;
         let mut processes = Vec::new();

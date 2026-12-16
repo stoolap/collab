@@ -399,10 +399,10 @@ impl Provider {
 
     /// The plan's limits now, for /spend, asked of `program` until `wait`:
     /// None when `program`'s account is not the one signed in as `email`.
-    /// Run off the UI thread.
-    pub fn read_limits(self, program: &str, email: &str, wait: Duration) -> io::Result<Option<Vec<Limit>>> {
+    /// `stop` ends it (Interrupted). Run off the UI thread.
+    pub fn read_limits(self, program: &str, email: &str, stop: &AtomicBool, wait: Duration) -> io::Result<Option<Vec<Limit>>> {
         match self {
-            Self::Codex => openai::limits::read_limits(program, email, wait),
+            Self::Codex => openai::limits::read_limits(program, email, stop, wait),
         }
     }
 }

@@ -104,24 +104,28 @@ fn spend_shows_the_codex_program_s_limits_only_for_the_same_account() {
     app.spend.codex_read = None;
     app.submit("/spend");
     let ev = rx.recv_timeout(Duration::from_secs(10)).unwrap();
-    assert!(matches!(&ev, Ev::CodexLimits(_, None)));
+    assert!(matches!(&ev, Ev::CodexLimits(_, _, None)));
     app.handle(ev);
     assert_eq!(codex_limits(&app), 0);
     assert_usage_link(&app);
     app.spend.codex = codex;
-    // a sign-in with no email: nothing to compare, codex is not started,
-    // and the limits read before go
-    std::fs::write(&account, r#"{"type":"chatgpt","email":"ann@example.test","planType":"pro"}"#).unwrap();
-    read_codex(&mut app, &rx);
-    assert_eq!(codex_limits(&app), 1);
-    sign_in_fake_with(home.path(), "acct-a", None);
-    let started = std::fs::read_to_string(&starts).unwrap().lines().count();
-    app.spend.codex_read = None;
-    app.submit("/spend");
-    thread::sleep(Duration::from_millis(200));
-    assert_eq!(codex_limits(&app), 0);
-    assert_usage_link(&app);
-    assert_eq!(std::fs::read_to_string(&starts).unwrap().lines().count(), started);
+    // a sign-in with no email, or a blank one: nothing to compare, codex
+    // is not started, and the limits read before go
+    for email in [None, Some("  ")] {
+        sign_in_fake_with(home.path(), "acct-a", Some("ann@example.test"));
+        app.sign_stamp.0 = None;
+        std::fs::write(&account, r#"{"type":"chatgpt","email":"ann@example.test","planType":"pro"}"#).unwrap();
+        read_codex(&mut app, &rx);
+        assert_eq!(codex_limits(&app), 1);
+        sign_in_fake_with(home.path(), "acct-a", email);
+        let started = std::fs::read_to_string(&starts).unwrap().lines().count();
+        app.spend.codex_read = None;
+        app.submit("/spend");
+        thread::sleep(Duration::from_millis(200));
+        assert_eq!(codex_limits(&app), 0, "{email:?}");
+        assert_usage_link(&app);
+        assert_eq!(std::fs::read_to_string(&starts).unwrap().lines().count(), started, "{email:?}");
+    }
     // no email is written where the person or a log could see it
     let shown = format!("{:?}", app.entries.iter().map(|e| &e.text).collect::<Vec<_>>());
     assert!(!shown.contains("example.test"), "{shown}");
@@ -151,11 +155,43 @@ fn a_codex_read_for_an_account_signed_out_of_meanwhile_is_dropped() {
     app.spend.codex_read = None;
     app.submit("/spend");
     let late = rx.recv_timeout(Duration::from_secs(10)).unwrap();
-    assert!(matches!(&late, Ev::CodexLimits(Some(a), Some(l)) if a == "acct-a" && l.len() == 1));
+    assert!(matches!(&late, Ev::CodexLimits(_, Some(a), Some(l)) if a == "acct-a" && l.len() == 1));
     sign_in_fake_with(home.path(), "acct-b", Some("bob@example.test"));
     app.sign_stamp.0 = None;
     app.handle(late);
     assert!(app.limits.is_empty(), "{:?}", app.limits);
+    harness::openai::models::HOME.set(None);
+}
+
+/// `/stop @all` while codex is read: the read ends, its late answer is
+/// dropped, and the next /spend reads again.
+#[cfg(unix)]
+#[test]
+fn stop_all_ends_a_codex_read_and_drops_its_answer() {
+    let home = tempfile::tempdir().unwrap();
+    harness::openai::models::HOME.set(Some(home.path().to_owned()));
+    harness::openai::oauth::sign_in_fake_with(home.path(), "acct-a", Some("ann@example.test"));
+    let mute = home.path().join("mute");
+    std::fs::write(&mute, "#!/bin/sh\nexec sleep 30\n").unwrap();
+    std::fs::set_permissions(&mute, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let mut app = app();
+    let (tx, rx) = mpsc::channel();
+    app.tx = Some(tx);
+    app.spend.codex = mute.display().to_string();
+    app.agents[0].harness = harness::Kind::OpenAi;
+    app.sign_read();
+    let week = agents::Limit { name: "codex_seven_day".into(), used: 0.85, resets: 0, status: "allowed".into() };
+    app.limits.push(week);
+    app.submit("/spend");
+    assert!(app.spend.codex_read.is_some());
+    app.submit("/stop @all");
+    assert_eq!(app.spend.codex_read, None);
+    // the read ends long before its 20 s, and what it sends changes nothing
+    let at = Instant::now();
+    let ev = rx.iter().find(|ev| matches!(ev, Ev::CodexLimits(..))).unwrap();
+    assert!(at.elapsed() < Duration::from_secs(5), "{:?}", at.elapsed());
+    app.handle(ev);
+    assert_eq!(app.limits.len(), 1);
     harness::openai::models::HOME.set(None);
 }
 
@@ -219,12 +255,13 @@ fn spend_asks_the_codex_program_only_for_a_plan_member() {
     app.submit("/spend");
     assert_eq!(app.spend.codex_read, None);
     assert!(app.limits.is_empty() && !app.entries.iter().any(|e| e.kind == Kind::Error));
+    assert_usage_link(&app);
     app.spend.codex_missing = false;
     app.agents[0].removed = true;
     app.submit("/spend");
     assert_eq!(app.spend.codex_read, None);
     let week = agents::Limit { name: "codex_seven_day".into(), used: 0.85, resets: 0, status: "allowed".into() };
-    app.handle(Ev::CodexLimits(app.picker.sign_who.clone(), Some(vec![week])));
+    app.take_codex_limits(app.picker.sign_who.clone(), Some(vec![week]));
     assert_eq!(limit_name(&app.limits[0].name), "OpenAI 7-day");
     // Spend shows it alone; with a OpenAI answer's, that one only
     assert_eq!(shown_limits(&app.limits).count(), 1);

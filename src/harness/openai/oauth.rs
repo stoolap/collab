@@ -663,10 +663,10 @@ pub(in crate::harness) fn account() -> Option<String> {
 
 /// The kept sign-in's subject and email, from one read: /spend's codex
 /// reader compares the email and drops a result whose subject is no
-/// longer the kept one's.
+/// longer the kept one's. A blank email is none.
 pub(in crate::harness) fn account_and_email() -> (Option<String>, Option<String>) {
     match kept().and_then(|s| s.read()) {
-        Ok(Some(r)) => (r.subject, r.email),
+        Ok(Some(r)) => (r.subject, r.email.filter(|e| !e.trim().is_empty())),
         _ => (None, None),
     }
 }
