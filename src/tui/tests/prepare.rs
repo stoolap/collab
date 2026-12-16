@@ -250,7 +250,11 @@ fn live_edit_hides_every_line_its_finished_card_hides() {
         assert!(live.contains("[secret]") && !live.contains('Q'), "{live}");
         let asked = render::rule_change(&shown, &finished);
         app.agent_event(0, AgentEvent::ToolUse { id: "live".into(), name: shown, input: finished });
-        let tern = diff_lines(&app, ix).unwrap_or_default().join("\n");
+        app.agent_event(0, AgentEvent::ToolResult { id: "live".into(), is_error: false, text: "done".into() });
+        // the whole finished Tern card, its output carried: a NotebookEdit
+        // has no diff node
+        let tern = app.transcript_node(ix, false, false, false).to_json().to_string();
+        assert!(tern.contains(r#""status":"done""#) && !tern.contains('Q'), "{tern}");
         let card = format!("{}\n{}\n{}\n{tern}\n{asked}", app.entries[ix].text, app.entries[ix].detail, term(&app, ix).join("\n"));
         assert!(card.contains("[secret]") && !card.contains('Q'), "{card}");
     }

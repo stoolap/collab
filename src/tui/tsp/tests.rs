@@ -804,6 +804,34 @@ fn live_edit_fixture() {
         app.agent_event(0, AgentEvent::ToolUse { id: "e1".into(), name: "Edit".into(), input });
         app.agent_event(0, AgentEvent::ToolResult { id: "e1".into(), is_error: false, text: "ok".into() });
     }
+    show_edit(app);
+}
+
+/// Two finished edit cards that hide a fake key's body (1963): an Edit
+/// whose key keeps its BEGIN line, and a notebook cell with a key after
+/// its first line. COLLAB_EDIT_TERM draws the terminal instead of Tern.
+#[test]
+#[ignore = "capture in Tern or a terminal"]
+fn hidden_key_edit_fixture() {
+    use serde_json::json;
+
+    let mut app = App::offline(&["ann"]);
+    app.entry("robin", None, Kind::Mine, "Rotate the test key.".into(), String::new());
+    let pem = |body: &str| format!("-----BEGIN PRIVATE KEY-----\n{body}\n-----END PRIVATE KEY-----\n");
+    let calls = [
+        ("Edit", json!({ "file_path": "tests/fake.pem", "old_string": pem("FAKEOLDBODYFAKEOLDBODY"), "new_string": pem("FAKENEWBODYFAKENEWBODY") })),
+        ("NotebookEdit", json!({ "notebook_path": "tests/fake.ipynb", "new_source": format!("key = '''\n{}'''\n", pem("FAKECELLBODYFAKECELL")) })),
+    ];
+    for (n, (name, input)) in calls.into_iter().enumerate() {
+        let id = format!("e{n}");
+        app.agent_event(0, AgentEvent::ToolUse { id: id.clone(), name: name.into(), input });
+        app.agent_event(0, AgentEvent::ToolResult { id, is_error: false, text: "ok".into() });
+    }
+    show_edit(app);
+}
+
+/// Shows `app` in Tern, or in the terminal for 12 s with COLLAB_EDIT_TERM.
+fn show_edit(mut app: App) {
     if std::env::var_os("COLLAB_EDIT_TERM").is_some() {
         crossterm::execute!(std::io::stdout(), crossterm::terminal::EnterAlternateScreen).unwrap();
         let mut term = ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(std::io::stdout())).unwrap();

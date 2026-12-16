@@ -102,20 +102,11 @@ pub(super) struct LineMask {
 
 impl LineMask {
     pub(super) fn line(&mut self, l: &str) -> String {
-        let t = l.trim();
-        if self.key && t.starts_with("-----END ") {
-            self.key = false;
-            return mask(l);
-        }
-        if self.key {
-            return HIDDEN.into();
-        }
-        self.key = t.starts_with("-----BEGIN ") && t.ends_with("PRIVATE KEY-----");
-        mask(l)
+        if self.pass(l) { HIDDEN.into() } else { mask(l) }
     }
 
-    /// Moves past `l` as `line` does, without masking it: whether `line`
-    /// would hide it whole as a key's body line.
+    /// Moves past `l` without masking it: whether it is a key's body line,
+    /// which `line` hides whole.
     pub(super) fn pass(&mut self, l: &str) -> bool {
         let t = l.trim();
         if self.key {
