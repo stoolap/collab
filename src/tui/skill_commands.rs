@@ -60,32 +60,27 @@ impl App {
         if !valid_name(name) || collab_command(name) {
             return None;
         }
-        let leading = args.trim_start().strip_prefix('@').map(|tail| &tail[..tail.bytes().take_while(|&b| hub::is_name_byte(b)).count()]);
+        let bare_address = args.trim_start().strip_prefix('@').is_some_and(|tail| !tail.bytes().next().is_some_and(hub::is_name_byte));
         let text = self.prepare_input(text);
         // Keep the request whole. Use the same address or reply prefix as an ordinary message.
-        let named = self.hub.addresses(&text);
+        let active = |target: &str| self.agents.iter().any(|member| member.name == target && !member.removed);
+        let mut named = false;
+        let mut unknown = None;
+        hub::for_each_addressed(&text, |target| {
+            named = true;
+            if target != "all" && unknown.is_none() && !active(target) {
+                unknown = Some(target.to_owned());
+            }
+        });
         let reply = (!named && reply).then(|| self.replying()).flatten();
         let implicit = (!named).then(|| reply.map(|entry| entry.who.as_str()).or(watched)).flatten();
-        let active = |target: &str| self.agents.iter().any(|member| member.name == target && !member.removed);
-        if let Some(target) = leading.or(implicit)
-            && target != "all"
-            && !active(target)
-        {
-            self.info(if target.is_empty() {
-                "Put a member name after @. No message sent.".into()
-            } else {
-                format!("No member named @{target}. No message sent.")
-            });
+        if bare_address {
+            self.info("Put a member name after @. No message sent.".into());
             return Some(Submission::Keep);
         }
-        if named {
-            // The hub can still recognize a removed member. Never use that address to fall back to the group.
-            let mut live = false;
-            hub::for_each_addressed(&text, |target| live |= target == "all" || active(target));
-            if !live {
-                self.info("No addressed member is in the group. No message sent.".into());
-                return Some(Submission::Keep);
-            }
+        if let Some(target) = unknown.as_deref().or_else(|| implicit.filter(|&target| !active(target))) {
+            self.info(format!("No member named @{target}. No message sent."));
+            return Some(Submission::Keep);
         }
         let (sent, replied) = if named {
             (text, false)
@@ -97,7 +92,7 @@ impl App {
             (text, false)
         };
         let mut targets = self.addressed(&sent);
-        if !self.hub.addresses(&sent) && targets.iter().any(|&i| self.plans(&self.agents[i])) {
+        if !named && implicit.is_none() && targets.iter().any(|&i| self.plans(&self.agents[i])) {
             targets.retain(|&i| self.plans(&self.agents[i]));
         }
         let listed = |i: usize| self.agents[i].skills.as_ref()?.iter().find(|(skill, _)| skill == name).map(|(skill, _)| skill);
@@ -297,6 +292,31 @@ mod tests {
         assert!(rx.try_recv().is_err());
         assert_eq!(app.input.text(), typed);
         assert!(app.entries.last().unwrap().text.contains("No member named @nobody."));
+    }
+
+    #[test]
+    fn an_unknown_recipient_later_in_a_skill_request_never_sends_it() {
+        let (mut app, rx) = group();
+        app.agents[1].skills = app.agents[0].skills.clone();
+        for typed in ["/dataviz sales @nobody", "/dataviz @ann sales @nobody."] {
+            send(&mut app, typed);
+            assert!(rx.try_recv().is_err(), "sent {typed}");
+            assert_eq!(app.input.text(), typed);
+            assert!(app.entries.last().unwrap().text.contains("No member named @nobody."));
+        }
+        send(&mut app, "/dataviz sales @ann.");
+        assert_eq!(rx.try_recv().unwrap().mentions, ["ann"]);
+    }
+
+    #[test]
+    fn a_skill_request_does_not_treat_email_or_quoted_names_as_addresses() {
+        let (mut app, rx) = group();
+        app.agents[1].skills = app.agents[0].skills.clone();
+        let typed = "/dataviz sales@example.test and `@nobody` and \"@unknown\"";
+        send(&mut app, typed);
+        let post = rx.try_recv().unwrap();
+        assert_eq!(post.body, typed);
+        assert_eq!(post.mentions, ["all"]);
     }
 
     #[test]
