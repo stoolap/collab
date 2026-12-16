@@ -1,7 +1,7 @@
 name: Release
 
-# a v* tag builds collab for each platform and publishes the archives as
-# the tag's release, which install.sh downloads. Started by hand, it is a
+# a v* tag builds collab for each platform and puts the archives in a draft.
+# The maintainer signs and publishes the draft outside CI. Started by hand, it is a
 # rehearsal: the same builds, checks and archives, kept as the run's
 # artifacts, with no tag and no release
 on:
@@ -10,10 +10,20 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
+  release-key:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - if: github.event_name == 'push'
+        uses: actions/checkout@v7
+      - if: github.event_name == 'push'
+        run: python3 release/publish.py check-keys
+
   build:
+    needs: release-key
     strategy:
       matrix:
         include:
@@ -192,6 +202,8 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: write
     steps:
       # the history and tags, for the notes
       - uses: actions/checkout@v7
@@ -202,7 +214,7 @@ jobs:
           merge-multiple: true
       # the notes: each commit since the previous release, which collab
       # shows on its first start after an update
-      # only a pushed tag releases: a rehearsal started on a tag does not
+      # only a pushed tag makes a draft: a rehearsal started on a tag does not
       - if: github.event_name == 'push'
         run: |
           prev=$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_REF_NAME^" 2>/dev/null || true)
@@ -239,6 +251,6 @@ jobs:
             collab-*.zip
             SHA256SUMS
       - if: github.event_name == 'push'
-        run: gh release create "$GITHUB_REF_NAME" collab-*.tar.gz collab-*.zip SHA256SUMS --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file notes.md
+        run: gh release create "$GITHUB_REF_NAME" collab-*.tar.gz collab-*.zip SHA256SUMS --draft --verify-tag --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}

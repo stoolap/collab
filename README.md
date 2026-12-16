@@ -817,13 +817,60 @@ status is 0 when all passed, 1 when a stage failed and 2 when the check
 did not complete. It installs nothing and changes no settings there.
 
 The release workflow builds each target, runs each binary that its
-runner can run with `--version` and `tests/release-smoke.sh`, and
-releases only on a pushed `v*` tag. Start it by hand for a rehearsal:
+runner can run with `--version` and `tests/release-smoke.sh`, and makes a
+draft only on a pushed `v*` tag. Start it by hand for a rehearsal:
 the same builds and checks, with the archives kept as the run's
 artifacts. `tests/remote-check.sh` does not run the Linux ARM64 binary;
 the release workflow checks it on an ARM64 runner.
 
 The workflow signs and notarizes both macOS binaries; Apple does not support stapling a ticket to a standalone executable.
+
+### Sign an update
+
+The maintainer creates a password-protected Minisign key outside the checkout
+and CI. Keep the private file in `~/.minisign/minisign.key`, its password in a
+password manager, and a copy of the encrypted file on a separate device. Keep
+only the base64 line of the public key in `release/update-keys`. A pushed tag
+without a valid release public key stops before building.
+
+To make the key once, install Minisign (on Debian or Ubuntu: `sudo apt install
+minisign`) and run these commands in your own terminal. Do not use `-W`, which
+would generate an unencrypted key.
+
+```sh
+umask 077
+mkdir -p ~/.minisign
+minisign -G -p ~/.minisign/minisign.pub -s ~/.minisign/minisign.key
+```
+
+After the tag build makes its draft, run this from a trusted checkout in your
+own terminal, with Minisign, Python 3.9 or newer and an authenticated `gh`:
+
+```sh
+python3 release/publish.py publish vX.Y.Z FULL_COMMIT_ID
+```
+
+The command checks the remote tag and main branch, downloads and hashes all six
+archives, and signs `SHA256SUMS` with a comment that names this repository and
+release. Enter the password only at Minisign's prompt. The command verifies and
+uploads the signature, then asks whether to publish. If you stop after upload,
+run the same command to continue. Do not change the draft in another terminal
+while signing or publishing it.
+
+Both `collab update` and the background updater verify the signature and the
+platform archive before replacing the binary. They refuse releases older than
+the running version. The previous release stays public while a draft is being
+signed. The first-install scripts and clients through 0.7.1 do not verify the
+update signature; they can still install the first signed release. To check the
+first signed binary independently, get the public key from a trusted source
+outside the release and verify its checksum list before installing. Signing
+does not protect against compromised builds or changes to first-install scripts.
+
+To change keys, ship a transition release that embeds both public keys and sign
+it with the old key. Sign later releases with the new key. If a client misses
+the transition, verify that release with its old trusted key before installing
+it by hand. Keep the transition release available. If the old key is lost or
+compromised, install a new release by hand after verifying it independently.
 
 ## License
 
