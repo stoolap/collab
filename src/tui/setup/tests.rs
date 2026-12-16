@@ -96,7 +96,7 @@ fn no_provider_is_chosen_unless_exactly_one_is_ready() {
     assert_eq!(checked(&two_ready()).chosen, None);
     let (rows, _) = screen(&two_ready(), &checked(&two_ready()), 80, 24);
     assert!(rows.iter().all(|row| !row.contains('❯')), "{rows:#?}");
-    assert!(rows.iter().any(|row| row.trim() == "↑↓ choose · R check again · Esc exit"), "{rows:#?}");
+    assert!(rows.iter().any(|row| row.trim() == "↑↓ pick · R check again · Esc exit"), "{rows:#?}");
     // Enter with no row chosen says what to do
     let mut list = checked(&two_ready());
     let later = list.quiet + GUARD;
@@ -119,8 +119,8 @@ fn no_provider_is_chosen_unless_exactly_one_is_ready() {
     assert_eq!((list.chosen, list.note.as_deref()), (None, Some("Checked: none ready.")));
     list.checked(&one_ready(), true, now);
     assert_eq!(list.chosen, Some(1));
-    assert_eq!(list.keys(&one_ready()), "↑↓ choose · Enter start");
-    assert_eq!(list.keys(&routes(AgyStatus::Missing, ClaudeStatus::SignInRequired, Access::Missing)), "↑↓ choose · Enter set up");
+    assert_eq!(list.keys(&one_ready()), "↑↓ pick · Enter starts");
+    assert_eq!(list.keys(&routes(AgyStatus::Missing, ClaudeStatus::SignInRequired, Access::Missing)), "↑↓ pick · Enter sets up");
 }
 
 #[test]
@@ -234,7 +234,7 @@ fn is_exit(start: &Start) -> bool {
 fn first_start_with_no_provider_ready_asks_to_choose() {
     let (start, shown) = drive(|_| none_ready(), vec![Action::Enter]);
     assert!(is_exit(&start));
-    assert_eq!(shown, ["routes None None", "routes None Some(\"Choose a provider with ↑↓.\")"]);
+    assert_eq!(shown, ["routes None None", "routes None Some(\"Pick a provider with ↑↓.\")"]);
 }
 
 #[test]

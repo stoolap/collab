@@ -45,7 +45,7 @@ const TITLE: &str = "Set up collab";
 const QUESTION: &str = "Which provider do you want to start with?";
 /// Under the routes: the choice is not final.
 const START_NOTE: &str = "3 members. Change or mix models with /model.";
-const CHOOSE: &str = "Choose a provider with ↑↓.";
+const CHOOSE: &str = "Pick a provider with ↑↓.";
 /// Under a step that needs work outside collab.
 const NEXT_KEYS: &str = "R check again · Esc back";
 /// How long Enter and the letters wait for no press after the rows
@@ -270,9 +270,9 @@ impl List {
     /// shows the other keys on its buttons.
     fn keys(&self, routes: &[Route]) -> &'static str {
         match self.chosen.and_then(|i| routes.get(i)).map(Route::ready) {
-            Some(true) => "↑↓ choose · Enter start",
-            Some(false) => "↑↓ choose · Enter set up",
-            None => "↑↓ choose",
+            Some(true) => "↑↓ pick · Enter starts",
+            Some(false) => "↑↓ pick · Enter sets up",
+            None => "↑↓ pick",
         }
     }
 }
