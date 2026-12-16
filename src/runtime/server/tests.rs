@@ -1802,6 +1802,106 @@ fn a_refused_done_says_why_records_done_refused_and_wakes_no_reviewer() {
     assert!(text.contains("claimed | NULL"), "{text}");
 }
 
+/// A done is refused before its check while tracked files are not
+/// committed, or while the branch has all unmerged commits of the member's
+/// other task that was sent back, also rebased. Untracked files, a task in
+/// review, the task's parent, merged work, a sent-back task taken out from
+/// above the task's commits, no_commit and a PR do not stop it.
+#[cfg(unix)]
+#[test]
+fn a_done_with_uncommitted_files_or_another_task_s_commit_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let paths = Paths::new(root.to_owned(), root.join("sock"));
+    paths.make_data().unwrap();
+    let tree = paths.data.join("worktrees/ann");
+    let git_in =
+        |dir: &Path, args: &[&str]| git(dir, &[&["-c", "user.name=t", "-c", "user.email=t@t"][..], args].concat()).unwrap_or_else(|| panic!("git {args:?}"));
+    let commit = |file: &str| {
+        std::fs::write(tree.join(file), file).unwrap();
+        git_in(&tree, &["add", file]);
+        git_in(&tree, &["commit", "-q", "-m", file]);
+        git_in(&tree, &["rev-parse", "HEAD"])
+    };
+    git_in(root, &["init", "-q", "-b", "main"]);
+    std::fs::write(root.join("f"), "base").unwrap();
+    git_in(root, &["add", "f"]);
+    git_in(root, &["commit", "-q", "-m", "base"]);
+    git_in(root, &["worktree", "add", "-q", "-b", "collab/ann", tree.to_str().unwrap()]);
+    let db = Database::open(&paths.dsn).unwrap();
+    store::init_schema(&db).unwrap();
+    let hub = Arc::new(Hub::new(Session::new(db).unwrap()).unwrap());
+    // sent back: 4, merged into main as a rebase does (a new commit); 1;
+    // 3, the parent of 2; 7, written on top of 2. 6 is in review.
+    let (merged, other, part, rev, _own, above) = (commit("merged"), commit("other"), commit("part"), commit("rev"), commit("own"), commit("above"));
+    // on a main that moved on: a commit of its own, not merged's
+    git_in(root, &["commit", "-q", "--allow-empty", "-m", "moved"]);
+    git_in(root, &["cherry-pick", &merged]);
+    let done_at = [(1, &other), (3, &part), (4, &merged), (6, &rev), (7, &above)];
+    hub.write(|s| {
+        let mut title = String::new();
+        for (id, parent) in [(1, None), (3, None), (2, Some(3)), (4, None), (5, None), (6, None), (7, None)] {
+            s.add_task(id, "x", "sam", parent, None)?;
+            s.claim(id, "ann", &mut title)?;
+            if let Some((_, sha)) = done_at.iter().find(|d| d.0 == id) {
+                s.done_as(id, "ann", Some("n"), Some("bob"), false, Some(sha), &mut title)?;
+                if id != 6 {
+                    s.review(id, false, "fix it")?;
+                }
+            }
+        }
+        stoolap::Result::Ok(())
+    })
+    .unwrap();
+    for (id, sha) in done_at {
+        hub.kept_done_at(id, sha);
+    }
+    let mut ann = Local::join(hub, &paths, "ann").unwrap();
+    let go = AtomicBool::new(false);
+    let done = |ann: &mut Local, args: &str| {
+        let args = RawValue::from_string(args.into()).unwrap();
+        ann.call("done", Some(&args), "c", &go).0
+    };
+    std::fs::write(tree.join("f"), "changed").unwrap();
+    std::fs::write(tree.join("new"), "untracked").unwrap();
+    let said = done(&mut ann, r#"{"id":2,"note":"n"}"#);
+    assert_eq!(
+        said,
+        "Task 2 has uncommitted changes in tracked files: f. The check and the review read only commits. \
+         Commit or restore these files, then call done again."
+    );
+    git_in(&tree, &["checkout", "-q", "f"]);
+    let refused = format!(
+        "Branch collab/ann contains task 1 ({}), which was sent back. An approval would merge it too. \
+         Keep its commits on another branch, rebase collab/ann on main with only the commits of task 2, then call done again.",
+        &other[..7]
+    );
+    assert_eq!(done(&mut ann, r#"{"id":2,"note":"n"}"#), refused);
+    // with no commit or as a PR: neither is read
+    std::fs::write(tree.join("f"), "changed").unwrap();
+    assert!(done(&mut ann, r#"{"id":5,"note":"n","pr":7}"#).starts_with("PR #7: git fetch"));
+    assert!(done(&mut ann, r#"{"id":5,"note":"n","no_commit":true}"#).starts_with("finished task 5"));
+    git_in(&tree, &["checkout", "-q", "f"]);
+    // rebased on main, 1 under 2: each commit new, the same patches
+    git_in(&tree, &["reset", "-q", "--hard", "main"]);
+    git_in(&tree, &["cherry-pick", &other, &part, &rev]);
+    assert_ne!(git_in(&tree, &["rev-parse", "HEAD~2"]), other);
+    commit("own");
+    assert_eq!(done(&mut ann, r#"{"id":2,"note":"n"}"#), refused);
+    // a stop reads nothing, the dirty tree too, and the done is not refused for it
+    std::fs::write(tree.join("f"), "changed").unwrap();
+    let others = [SentBack { id: 1, sha: other.clone() }];
+    assert_eq!(wrong_delivery(root, &tree, "collab/ann", 2, &others, &|| true), None);
+    git_in(&tree, &["checkout", "-q", "f"]);
+    // 1 taken out; 4's commit as it was before its merge rebased it, its
+    // parent 3's, 6's in review and its own, with 7 taken out from above
+    // them: 7's commits are there in part only. It goes on.
+    git_in(&tree, &["reset", "-q", "--hard", &merged]);
+    git_in(&tree, &["cherry-pick", &part, &rev]);
+    commit("own");
+    assert!(done(&mut ann, r#"{"id":2,"note":"n"}"#).starts_with("finished task 2"));
+}
+
 /// A member in its turn when the person cleared the board: its done of the
 /// task it held is refused with the note that says why.
 #[test]

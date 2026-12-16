@@ -35,7 +35,97 @@ fn open_parts(s: &Session, id: i64) -> stoolap::Result<Option<String>> {
     Ok(Some(format!("task {id} is not finished: its subtasks {} are still on the board", ids.join(", "))))
 }
 
+/// The most each git read of wrong_delivery takes.
+const GUARD_GIT_TIME: Duration = Duration::from_secs(5);
+
+/// The most uncommitted files a refused done names.
+const FILES_SHOWN: usize = 5;
+
+/// Another task of a done's owner that was sent back: done last at `sha`.
+#[derive(Debug)]
+pub(in crate::runtime::server) struct SentBack {
+    pub id: i64,
+    pub sha: String,
+}
+
+/// Why task `id`'s done is refused before its check and review start:
+/// tracked files in `tree` that are not committed, or an `others` task in
+/// `branch`: all its commits main has not, as they are or rebased. One
+/// only partly there is not refused: its owner may have taken it out from
+/// above this task's commits. None when there is neither, or when git does
+/// not answer in time: the done goes on as before. A rebase whose
+/// conflicts were resolved by hand changes the patch: it is not seen.
+pub(in crate::runtime::server) fn wrong_delivery(
+    root: &Path,
+    tree: &Path,
+    branch: &str,
+    id: i64,
+    others: &[SentBack],
+    stop: &dyn Fn() -> bool,
+) -> Option<String> {
+    if tree.is_dir()
+        && let Some(out) = hub::git_out_within(tree, &["diff", "--name-only", "HEAD"], GUARD_GIT_TIME, stop)
+        && !out.is_empty()
+    {
+        let files: Vec<&str> = out.lines().collect();
+        let mut said = files[..files.len().min(FILES_SHOWN)].join(", ");
+        if files.len() > FILES_SHOWN {
+            let _ = write!(said, " and {} more", files.len() - FILES_SHOWN);
+        }
+        return Some(format!(
+            "Task {id} has uncommitted changes in tracked files: {said}. The check and the review read only commits. \
+             Commit or restore these files, then call done again."
+        ));
+    }
+    if others.is_empty() {
+        return None;
+    }
+    let main = git(root, &["rev-parse", "HEAD"])?;
+    for o in others {
+        // o's commits whose patch main has not ("+"): a merge may have
+        // rebased the rest
+        let Some(unmerged) = hub::git_out_within(root, &["cherry", &main, &o.sha], GUARD_GIT_TIME, stop) else { continue };
+        let unmerged: Vec<&str> = unmerged.lines().filter_map(|l| l.strip_prefix("+ ")).collect();
+        if unmerged.is_empty() {
+            continue;
+        }
+        // those of them branch has not, as they are (left out) or as a
+        // patch ("-"): "+"
+        let Some(missing) = hub::git_out_within(root, &["cherry", branch, &o.sha, &main], GUARD_GIT_TIME, stop) else { continue };
+        if missing.lines().filter_map(|l| l.strip_prefix("+ ")).any(|c| unmerged.contains(&c)) {
+            continue;
+        }
+        return Some(format!(
+            "Branch {branch} contains task {} ({}), which was sent back. An approval would merge it too. \
+             Keep its commits on another branch, rebase {branch} on main with only the commits of task {id}, then call done again.",
+            o.id,
+            &o.sha[..o.sha.len().min(7)]
+        ));
+    }
+    None
+}
+
 impl Conn {
+    /// The tasks of this member, other than `id`, its parent and its
+    /// parts, that it holds again with a done commit: sent back. One in
+    /// review is not: an approval of it keeps a later one on top of it.
+    fn sent_back(&self, id: i64) -> stoolap::Result<Vec<SentBack>> {
+        let held = self.hub.write(|s| {
+            let mut held = Vec::new();
+            s.held(&mut held)?;
+            let parent = s.task(id)?.and_then(|t| t.3);
+            let mut own = Vec::new();
+            for h in held.into_iter().filter(|h| h.owner == self.name && !h.review && h.id != id && !h.no_commit && Some(h.id) != parent) {
+                if s.task(h.id)?.and_then(|t| t.3) != Some(id) {
+                    own.push(h.id);
+                }
+            }
+            stoolap::Result::Ok(own)
+        })?;
+        // done_at takes the hub's lock, which write holds
+        Ok(held.into_iter().filter_map(|id| self.hub.done_at(id).map(|sha| SentBack { id, sha })).collect())
+    }
+
     fn copy_delivery_shot(&self, id: i64, label: &str, from: &Path) -> Result<PathBuf, String> {
         // a copy, as the branch's file may change before the review
         let dir = self.data.join("shots");
@@ -124,6 +214,17 @@ impl Conn {
             (false, Some(n)) => Some(n),
             (false, None) => self.hub.write(|s| s.pr(a.id)).map_err(db)?,
         };
+        // what the check and the review would read wrong: refused before
+        // they start
+        if !claim && !none && pr.is_none() {
+            let others = self.sent_back(a.id).map_err(db)?;
+            let tree = self.data.join("worktrees").join(&self.name);
+            let stopped = || stop.is_some_and(|s| s.load(Ordering::Relaxed)) || self.hub.is_stopping();
+            if let Some(why) = wrong_delivery(&self.root, &tree, &format!("collab/{}", self.name), a.id, &others, &stopped) {
+                b.text.push_str(&why);
+                return Ok(Some(false));
+            }
+        }
         let Some(branch) = self.delivery_branch(pr, stop, &mut b.text) else { return Ok(Some(false)) };
         // done again on a done task: the branch changed after its
         // approval, and the reviewer sees only what changed since
