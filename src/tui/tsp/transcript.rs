@@ -317,11 +317,14 @@ impl App {
                     let path = tool_line(&e.text).target;
                     let lang = std::path::Path::new(path).extension().and_then(|s| s.to_str()).unwrap_or_default();
                     let t = t.prop("collapsible", true).prop("collapsed", true).prop("preview", serde_json::json!({ "tail": super::super::CODE_TAIL }));
-                    // an edit's signed lines in the diff grammar, with no
-                    // numbers yet: the text only grows, so a frame sends only
-                    // its new lines
-                    let (lang, numbers) = if code.diff.is_some() { ("diff", false) } else { (lang, true) };
-                    return t.child(ui::code(code.text.clone()).lang(lang.to_owned()).numbers(numbers).key("live-code"));
+                    // an edit's signed lines as the finished card's diff, on
+                    // their red and green grounds; with no start yet, tern
+                    // numbers each side from 1
+                    if code.diff.is_some() {
+                        let hunk = ui::Hunk { lines: code.text.lines().map(str::to_owned).collect(), ..Default::default() };
+                        return t.child(ui::diff().hunks(vec![hunk]).path(path.to_owned()).key("live-diff"));
+                    }
+                    return t.child(ui::code(code.text.clone()).lang(lang.to_owned()).numbers(true).key("live-code"));
                 }
                 // a search's head says what it found: "5 matches in 4 files"
                 if let Some(m) = &e.matches {

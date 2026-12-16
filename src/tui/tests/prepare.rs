@@ -49,6 +49,12 @@ fn code_node(app: &App, ix: usize) -> Option<Value> {
     app.transcript_node(ix, false, false, false).child_nodes().iter().find(|n| n.kind() == "code").map(|n| n.to_json())
 }
 
+/// The lines of card `ix`'s diff node in Tern.
+fn diff_lines(app: &App, ix: usize) -> Option<Vec<String>> {
+    let node = app.transcript_node(ix, false, false, false).child_nodes().iter().find(|n| n.kind() == "diff")?.to_json();
+    Some(node["p"]["hunks"].as_array()?.iter().flat_map(|h| h["lines"].as_array().unwrap()).map(|l| l.as_str().unwrap().to_owned()).collect())
+}
+
 #[test]
 fn live_write_code_appends_in_tern_and_shows_only_eight_wrapped_terminal_rows() {
     use tern_sdk::reconcile::Doc;
@@ -249,6 +255,8 @@ fn live_edit_shows_no_half_line_and_no_empty_side() {
         let mut app = app();
         let ix = edit_bytes(&mut app, "Edit", input);
         assert_eq!(app.entries[ix].live_code.as_ref().map(|c| c.text.as_str()), Some(shown), "{input}");
+        assert_eq!(diff_lines(&app, ix).unwrap(), [shown], "{input}");
+        assert!(!term(&app, ix).join("\n").contains("hal"), "{input}");
     }
 }
 
@@ -266,10 +274,10 @@ fn live_edit_shows_its_last_eight_lines_signed_and_its_finished_diff_takes_the_c
     assert!(lines[1].spans.iter().any(|s| s.style.bg.is_some()), "a removed line on its ground");
     // the card counts the lines the edit adds
     assert!(lines[0].to_string().contains("6 lines"), "{}", lines[0]);
-    let node = code_node(&app, ix).unwrap();
-    assert_eq!(node["p"]["text"].as_str().unwrap().lines().count(), 9);
-    assert!(node["p"]["text"].as_str().unwrap().starts_with("-old1\n"));
-    assert_eq!(node["p"]["lang"], "diff");
+    // Tern: the finished card's diff node, its lines signed, unnumbered
+    let lines = diff_lines(&app, ix).unwrap();
+    assert_eq!((lines.len(), lines[0].as_str(), lines[8].as_str()), (9, "-old1", "+new6"));
+    assert!(code_node(&app, ix).is_none());
     assert_eq!(tern_tools(&app)[0]["preview"], json!({ "tail": 8 }));
     assert!(tern_tools(&app)[0]["meta"].to_string().contains("6 lines"));
 
@@ -278,29 +286,7 @@ fn live_edit_shows_its_last_eight_lines_signed_and_its_finished_diff_takes_the_c
         AgentEvent::ToolUse { id: "live".into(), name: "Edit".into(), input: json!({ "file_path": "src/a.rs", "old_string": "x", "new_string": "y" }) },
     );
     assert!(app.entries[ix].live_code.is_none());
-    assert!(code_node(&app, ix).is_none());
-}
-
-/// Each new line of an edit goes to Tern as an append to its code node:
-/// the lines before it are not sent again.
-#[test]
-fn live_edit_sends_tern_only_its_new_lines() {
-    use tern_sdk::reconcile::Doc;
-    use tern_sdk::wire::{Op, TextMode};
-    let mut app = app();
-    let mut call = agents::PartialCall::new("Edit");
-    call.feed(r#"{"file_path":"src/a.rs","old_string":"one\ntwo\n","new_string":"ONE\n"#);
-    app.agent_event(0, call.preview("live", "Edit".into(), true));
-    let ix = app.tools["live"];
-    // no break after the last line: Tern draws no empty row under it
-    assert_eq!(code_node(&app, ix).unwrap()["p"]["text"], "-one\n-two\n+ONE");
-    let before = Doc::from_view(app.view()).unwrap();
-    call.feed(r#"TWO\n"}"#);
-    app.agent_event(0, call.preview("live", "Edit".into(), false));
-    let ops = before.ops(&Doc::from_view(app.view()).unwrap(), "s1");
-    let texts: Vec<_> =
-        ops.iter().filter_map(|op| if let Op::Text { id, mode, text } = op { Some((id.as_str(), mode, text.as_str())) } else { None }).collect();
-    assert!(matches!(texts[..], [(id, TextMode::Append, "\n+TWO")] if id.ends_with(".live-code")), "{ops:?}");
+    assert_eq!(diff_lines(&app, ix).unwrap(), ["-x", "+y"]);
 }
 
 /// A live edit leaves its card at a denial, /stop, a dropped attempt and a
@@ -319,7 +305,7 @@ fn live_edit_goes_at_a_denial_a_stop_and_a_dropped_attempt() {
         call.feed(start);
         app.agent_event(0, call.preview("live", "Edit".into(), true));
         let ix = app.tools["live"];
-        assert!(code_node(&app, ix).is_some(), "{case}");
+        assert!(diff_lines(&app, ix).is_some(), "{case}");
         match case {
             "denied" => app.agent_event(0, AgentEvent::ToolResult { id: "live".into(), is_error: true, text: "Denied".into() }),
             "stop" => app.submit("/stop @alice"),
@@ -327,7 +313,7 @@ fn live_edit_goes_at_a_denial_a_stop_and_a_dropped_attempt() {
             _ => app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: None, window: 0, error: "bad JSON".into(), retry: Never }),
         }
         assert!(app.entries[ix].live_code.is_none(), "{case}");
-        assert!(code_node(&app, ix).is_none() && !term(&app, ix).join("\n").contains("+ new"), "{case}");
+        assert!(diff_lines(&app, ix).is_none() && !term(&app, ix).join("\n").contains("+ new"), "{case}");
         call.feed(r#"late\n"}"#);
         app.agent_event(0, call.preview("live", "Edit".into(), false));
         assert!(app.entries[ix].live_code.is_none(), "{case}");
