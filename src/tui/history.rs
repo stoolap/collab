@@ -328,6 +328,17 @@ impl App {
                 self.replayed(p);
             }
         }
+        // what waits for the person's decision stays in My messages, though
+        // the kept stream or the replay no longer holds its post
+        let mut waiting = Vec::new();
+        if let Err(e) = self.hub.write(|s| s.waiting_for(&self.opts.human, &mut waiting)) {
+            crate::log!("collab: the posts that wait for a decision: {e}");
+        }
+        for p in waiting {
+            if !self.entries.iter().any(|e| e.post == p.id) {
+                self.replayed(p);
+            }
+        }
         // A kept stream restores the plan and notice without replaying the
         // notice. Load the verdict state once, not while drawing a card.
         let mut approved = Vec::new();

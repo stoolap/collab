@@ -181,7 +181,7 @@ fn my_messages_opens_on_ctrl_p_and_a_conversation_is_read_and_answered_there() {
     let answer = |id: i64, to: i64| Posted { mentions: Vec::new(), ..post(id, &format!("re://{to} it reads well")) };
     app.posted(answer(mine + 1, mine));
     app.posted(answer(mine + 2, 1));
-    let inbox: Vec<String> = app.inbox().into_iter().map(|(_, _, first, _)| first).collect();
+    let inbox: Vec<String> = app.inbox().into_iter().map(|(_, _, first, ..)| first).collect();
     assert_eq!(inbox.iter().filter(|f| f.contains("it reads well")).count(), 1, "{inbox:?}");
 }
 

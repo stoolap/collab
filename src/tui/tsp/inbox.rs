@@ -58,35 +58,58 @@ impl App {
         Some((i, head.to_owned(), title.to_owned(), tone, false))
     }
 
-    /// My messages' rows, newest first: a row a conversation, its newest
-    /// post to the person, who wrote it with its kind and how many posts it
-    /// holds, its first line, and whether any of them is unread.
-    pub(in crate::tui) fn inbox(&self) -> Vec<(usize, String, String, bool)> {
+    /// My messages' rows: a row a conversation, its post to the person, who
+    /// wrote it with its kind and how many posts it holds, its first line,
+    /// whether any of them is unread, and what it waits for from the
+    /// person. Rows that wait for a decision come first, newest first,
+    /// until the person decides; the other rows follow, newest first.
+    pub(in crate::tui) fn inbox(&self) -> Vec<(usize, String, String, bool, Option<&'static str>)> {
         let me = format!("@{}", self.opts.human);
         let roots = self.threads();
         let root = |j: usize| roots[j].unwrap_or(j);
         let mut seen = std::collections::HashSet::new();
-        let mut rows: Vec<_> =
-            self.unseen_failures().map(|(member, i, why)| (i, format!("@{} · turn failed", self.agents[member].name), why.to_owned(), true)).collect();
-        rows.sort_unstable_by_key(|r| std::cmp::Reverse(r.0));
+        let row = |i: usize, waits: Option<&'static str>| {
+            let e = &self.entries[i];
+            let thread: Vec<usize> = (0..roots.len()).filter(|&j| root(j) == root(i)).collect();
+            let (kind, body) = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).unwrap_or(("", &e.text));
+            let first = text::unheaded(body).lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
+            // all of them are to the person: its name leading one says nothing
+            let first = first.strip_prefix(&me).map_or(first, |r| r.trim_start_matches([' ', ',', ':']));
+            let mut who = if kind.is_empty() { format!("@{}", e.who) } else { format!("@{} · {kind}", e.who) };
+            if thread.len() > 1 {
+                who.push_str(&format!(" · {} messages", thread.len()));
+            }
+            // plain text: no markdown marks in a one-line glimpse
+            (i, who, first.replace(['*', '`'], ""), thread.iter().any(|j| self.unread.contains(j)), waits)
+        };
+        // the board is the hub's copy, read again only after a change
+        let mut board = String::new();
+        let _ = self.hub.board(&mut board);
+        let asked: std::collections::HashSet<i64> =
+            board.lines().filter_map(board_item).filter_map(|(_, _, title)| super::super::task_wait_question(title)).collect();
+        let waits = |i: usize| {
+            let e = &self.entries[i];
+            if self.plan_waiting(i) {
+                Some("waiting for approval")
+            } else if self.review_for_me(e) {
+                Some("waiting for review")
+            } else {
+                (e.post > 0 && asked.contains(&e.post)).then_some("waiting for your answer")
+            }
+        };
+        let mut waiting: Vec<(usize, &'static str)> = (0..self.entries.len()).rev().filter_map(|i| Some((i, waits(i)?))).collect();
+        // a post brought back after a restart comes last in the stream
+        waiting.sort_by_key(|&(i, _)| std::cmp::Reverse(self.entries[i].post));
+        let mut rows: Vec<_> = waiting.into_iter().filter(|&(i, _)| seen.insert(root(i))).map(|(i, waits)| row(i, Some(waits))).collect();
+        let mut failed: Vec<_> =
+            self.unseen_failures().map(|(member, i, why)| (i, format!("@{} · turn failed", self.agents[member].name), why.to_owned(), true, None)).collect();
+        failed.sort_unstable_by_key(|r| std::cmp::Reverse(r.0));
+        rows.extend(failed);
         let more = (0..self.entries.len())
             .rev()
             .filter(|&i| (self.entries[i].kind == (Kind::Post { to_me: true }) || self.review_for_me(&self.entries[i])) && seen.insert(root(i)))
             .take(MEMBER_SHOWN.saturating_sub(rows.len()))
-            .map(|i| {
-                let e = &self.entries[i];
-                let thread: Vec<usize> = (0..roots.len()).filter(|&j| root(j) == root(i)).collect();
-                let (kind, body) = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).unwrap_or(("", &e.text));
-                let first = text::unheaded(body).lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
-                // all of them are to the person: its name leading one says nothing
-                let first = first.strip_prefix(&me).map_or(first, |r| r.trim_start_matches([' ', ',', ':']));
-                let mut who = if kind.is_empty() { format!("@{}", e.who) } else { format!("@{} · {kind}", e.who) };
-                if thread.len() > 1 {
-                    who.push_str(&format!(" · {} messages", thread.len()));
-                }
-                // plain text: no markdown marks in a one-line glimpse
-                (i, who, first.replace(['*', '`'], ""), thread.iter().any(|j| self.unread.contains(j)))
-            });
+            .map(|i| row(i, None));
         rows.extend(more);
         rows
     }

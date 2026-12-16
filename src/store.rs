@@ -856,17 +856,26 @@ impl Session {
     pub fn recent(&self, limit: i64, out: &mut Vec<Recent>) -> Result<()> {
         let mut rows = self.recent_msgs.query((limit,))?;
         while rows.advance() {
-            let r = rows.current_row();
-            out.push(Recent {
-                id: int(r, 0),
-                author: text(r, 1).to_owned(),
-                kind: text(r, 2).to_owned(),
-                body: text(r, 3).to_owned(),
-                at: r.get(4).and_then(Value::as_timestamp),
-                about: about(r, 5),
-            });
+            out.push(recent(rows.current_row()));
         }
         out.reverse();
+        rows.error().map_or(Ok(()), Err)
+    }
+
+    /// The messages that wait for `person`'s decision, oldest first: a plan
+    /// for their approval, the last done notice of a task only they review,
+    /// and a question a task waits on. Read once at a start.
+    pub fn waiting_for(&self, person: &str, out: &mut Vec<Recent>) -> Result<()> {
+        let mut rows = self.db.query(
+            "SELECT id, author, kind, body, at, actor, task, sha, step, whom FROM messages WHERE (kind = 'plan' AND step = 'plan.user') \
+             OR id IN (SELECT question FROM task_waits WHERE question IS NOT NULL) \
+             OR id IN (SELECT MAX(m.id) FROM messages m JOIN tasks t ON t.id = m.task WHERE m.kind = 'done' AND t.status = 'review' AND t.reviewer = $1 GROUP BY m.task) \
+             ORDER BY id",
+            (person,),
+        )?;
+        while rows.advance() {
+            out.push(recent(rows.current_row()));
+        }
         rows.error().map_or(Ok(()), Err)
     }
 
@@ -1584,6 +1593,18 @@ fn text(r: &Row, i: usize) -> &str {
 }
 
 /// The actor, task, sha, step and whom columns from `i` on.
+/// A row of id, author, kind, body, at and the About columns.
+fn recent(r: &Row) -> Recent {
+    Recent {
+        id: int(r, 0),
+        author: text(r, 1).to_owned(),
+        kind: text(r, 2).to_owned(),
+        body: text(r, 3).to_owned(),
+        at: r.get(4).and_then(Value::as_timestamp),
+        about: about(r, 5),
+    }
+}
+
 fn about(r: &Row, i: usize) -> About {
     let text = |at: usize| r.get(at).and_then(Value::as_str).map(str::to_owned);
     About { actor: text(i), task: r.get(i + 1).and_then(Value::as_int64), sha: text(i + 2), step: text(i + 3), whom: text(i + 4) }

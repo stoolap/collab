@@ -5,6 +5,8 @@ use super::*;
 use crate::runtime::agents::TurnRetry::{Never, ProviderText};
 use crate::tui::{AgentEvent, Value};
 
+mod waiting;
+
 fn tray_card(a: &Agent, role: Option<crate::runtime::hub::Role>, board: &str) -> Node<Msg> {
     super::cards::tray_card(a, role, board, None)
 }
@@ -2618,7 +2620,10 @@ fn task_waits_answer_the_old_question_from_both_inboxes() {
         app.submit(&format!("@alice re://{posted} Noted"));
         assert!(app.hub.read(|s| s.task_wait(1)).unwrap().is_some());
         app.panel = Some((Panel::Inbox, 0));
-        assert_eq!(app.inbox()[0].0, i);
+        // one row for the conversation: the question it waits on
+        let rows = app.inbox();
+        assert_eq!(app.entries[rows[0].0].post, question);
+        assert!(rows.iter().all(|r| r.0 != i));
         if tern {
             app.on_msg(Msg::Entry(app.entries[i].serial, EntryAction::Read));
         } else {

@@ -528,16 +528,20 @@ impl App {
                 let picked = rows.get(row as usize).or(rows.last()).map(|r| format!("layer.inbox.posts.{}", self.entries[r.0].serial)).unwrap_or_default();
                 let mine: Vec<Node<Msg>> = rows
                     .into_iter()
-                    .map(|(i, who, first, unread)| {
+                    .map(|(i, who, first, unread, waits)| {
                         let e = &self.entries[i];
                         // unread with a dot, in bold and "new" in the seg's
-                        // color, as a mail list's; read ones quiet
-                        let (who, when) = match unread {
-                            true => (
-                                vec![ui::span("● ").style(ui::Token::Accent), ui::span(who).style(ui::Token::Strong)],
-                                vec![ui::span("new").style(ui::Token::Warning), ui::span(format!(" · {}", self.surface.clock(&e.at)))],
-                            ),
-                            false => (vec![ui::span(who).style(ui::Token::Muted)], vec![ui::span(self.surface.clock(&e.at))]),
+                        // color, as a mail list's; read ones quiet; a
+                        // decision says what it waits for until it is made
+                        let at = self.surface.clock(&e.at);
+                        let when = match (waits, unread) {
+                            (Some(w), _) => vec![ui::span(w).style(ui::Token::Warning), ui::span(format!(" · {at}"))],
+                            (None, true) => vec![ui::span("new").style(ui::Token::Warning), ui::span(format!(" · {at}"))],
+                            (None, false) => vec![ui::span(at)],
+                        };
+                        let who = match unread {
+                            true => vec![ui::span("● ").style(ui::Token::Accent), ui::span(who).style(ui::Token::Strong)],
+                            false => vec![ui::span(who).style(ui::Token::Muted)],
                         };
                         let serial = e.serial;
                         ui::item(who).key(serial).detail(first).value(when).on_select(move |_| Msg::Entry(serial, EntryAction::Read)).into()

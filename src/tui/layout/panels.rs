@@ -309,18 +309,23 @@ impl App {
     fn inbox_panel_lines(&self, area: Rect, scroll: u16, lines: &mut Vec<Line<'_>>) -> &'static str {
         let rows = self.inbox();
         let dim = Style::default().fg(Color::DarkGray);
-        for (n, (i, who, first, unread)) in rows.into_iter().enumerate() {
+        for (n, (i, who, first, unread, waits)) in rows.into_iter().enumerate() {
             let mut head = vec![Span::styled(if n == scroll as usize { "› " } else { "  " }, Style::default().fg(Color::Cyan))];
             // unread with a dot, in bold and "new", as a mail
-            // list's; read ones quiet
+            // list's; read ones quiet; a decision says what it waits
+            // for until it is made
             if unread {
                 head.push(Span::styled("● ", Style::default().fg(Color::Cyan)));
                 head.push(Span::styled(who, Style::default().add_modifier(Modifier::BOLD)));
-                head.push(Span::styled("  new", Style::default().fg(Color::Yellow)));
-                head.push(Span::styled(format!(" · {}", self.entries[i].at), dim));
             } else {
                 head.push(Span::styled(who, Style::default().fg(Color::Gray)));
-                head.push(Span::styled(format!("  {}", self.entries[i].at), dim));
+            }
+            match waits.or(unread.then_some("new")) {
+                Some(w) => {
+                    head.push(Span::styled(format!("  {w}"), Style::default().fg(Color::Yellow)));
+                    head.push(Span::styled(format!(" · {}", self.entries[i].at), dim));
+                }
+                None => head.push(Span::styled(format!("  {}", self.entries[i].at), dim)),
             }
             lines.push(Line::from(head));
             lines.push(Line::styled(format!("    {}", cut(&first, area.width.saturating_sub(8) as usize)), dim));

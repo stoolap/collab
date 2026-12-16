@@ -1,0 +1,282 @@
+//! My messages keeps what waits for the person's decision on top: a plan
+//! to approve, a task only they review and a question a task waits on.
+
+use super::*;
+use crate::runtime::hub::SYSTEM;
+use crate::store::{About, TaskWait};
+
+/// Posts `body` as `author` through the hub and draws it: its entry.
+fn post(app: &mut App, author: &str, kind: &str, body: &str, about: About) -> usize {
+    let id = app.hub.post_about(author, kind, body, &about).unwrap();
+    let mentions = vec![app.opts.human.clone()];
+    app.posted(crate::tui::Posted { id, author: author.into(), kind: kind.into(), body: body.into(), mentions, about });
+    app.entries.iter().rposition(|e| e.post == id).unwrap()
+}
+
+/// A plan that waits for approval, a task only the person reviews and a
+/// question task 8 waits on, oldest first, then `more` ordinary
+/// conversations: the entries of the three, in that order. The task ids
+/// are apart from the posts', which /review would take first.
+fn waiting_scene(more: usize) -> (App, [usize; 3]) {
+    let (mut app, id) = reviewed_plan();
+    let human = app.opts.human.clone();
+    app.hub.set_person(&human);
+    let plan = app.entries.iter().position(|e| e.post == id).unwrap();
+    app.hub
+        .write(|s| {
+            let mut t = String::new();
+            s.add_task(7, "Lexer", "alice", None, None)?;
+            s.claim(7, "alice", &mut t)?;
+            s.done(7, "alice", Some("x"), Some(&human), &mut t).map(drop)
+        })
+        .unwrap();
+    let about = About { whom: Some(human.clone()), ..About::of("alice", Some(7), Some("done.review")) };
+    let review = post(&mut app, SYSTEM, "done", &format!("@alice finished task 7 (x); @{human} reviews it"), about);
+    app.reviews = in_review(&app.hub, &app.paths.root);
+    let question = post(&mut app, "bob", "question", &format!("@{human} Should the check run first?"), About::default());
+    let asked = app.entries[question].post;
+    app.hub
+        .write(|s| {
+            s.add_task(8, "Check", "bob", None, None)?;
+            s.set_task_wait(8, TaskWait::Reply(asked))
+        })
+        .unwrap();
+    for n in 0..more {
+        post(&mut app, "bob", "say", &format!("@{human} Note {n}."), About::default());
+    }
+    (app, [plan, review, question])
+}
+
+#[test]
+fn decisions_that_wait_for_the_person_stay_on_top_of_my_messages() {
+    let (mut app, [plan, review, question]) = waiting_scene(60);
+    // a later post in the plan's conversation keeps one row, the plan's
+    let human = app.opts.human.clone();
+    let id = app.entries[plan].post;
+    post(&mut app, "bob", "say", &format!("@{human} re://{id} One more detail."), About::default());
+    let top = |app: &App| app.inbox().into_iter().take(4).map(|r| (r.0, r.2, r.3, r.4)).collect::<Vec<_>>();
+    let before = top(&app);
+    let waits: Vec<_> = before.iter().map(|r| (r.0, r.3)).collect();
+    assert_eq!(
+        waits[..3],
+        [(question, Some("waiting for your answer")), (review, Some("waiting for review")), (plan, Some("waiting for approval"))],
+        "{before:?}"
+    );
+    assert_eq!(waits[3].1, None, "{before:?}");
+    assert_eq!(before[2].1, "1. Test the lexer.");
+    assert_eq!(app.inbox().iter().filter(|r| app.thread(plan).contains(&r.0)).count(), 1);
+    assert_eq!(app.inbox().len(), MEMBER_SHOWN);
+    // opened and left, each keeps its place and its wait; only the dot goes
+    for i in [plan, review, question] {
+        app.panel = Some((Panel::Inbox, 0));
+        app.read(Some(i));
+        app.read(None);
+    }
+    let after = top(&app);
+    assert_eq!(after.iter().map(|r| (r.0, r.3)).collect::<Vec<_>>(), waits);
+    assert!(after[..3].iter().all(|r| !r.2), "{after:?}");
+}
+
+#[test]
+fn both_lists_say_what_a_row_waits_for_in_place_of_new() {
+    let (mut app, [plan, ..]) = waiting_scene(1);
+    app.panel = Some((Panel::Inbox, 0));
+    app.read(Some(plan));
+    app.read(None);
+    let list = app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
+    for wait in ["waiting for your answer", "waiting for review", "waiting for approval"] {
+        assert_eq!(list.matches(&format!(r#"{{"t":"{wait}","s":"warning"}}"#)).count(), 1, "{wait}: {list}");
+    }
+    // the one ordinary row unread, as before
+    assert_eq!(list.matches(r#"{"t":"new","s":"warning"}"#).count(), 1, "{list}");
+    app.tern = false;
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let text = super::super::super::buffer_text(term.backend().buffer(), false);
+    let heads: Vec<&str> = text.lines().filter(|l| l.contains("waiting for") || l.contains("  new ·")).map(str::trim).collect();
+    assert_eq!(heads.len(), 4, "{text}");
+    assert!(heads[0].contains("@bob · question  waiting for your answer · "), "{heads:?}");
+    assert!(heads[1].contains("waiting for review · "), "{heads:?}");
+    // read now, its dot gone, and still waiting
+    assert!(heads[2].contains("@alice · plan") && heads[2].contains("waiting for approval · ") && !heads[2].contains('●'), "{heads:?}");
+    assert!(heads[3].contains("● @bob · say  new · "), "{heads:?}");
+}
+
+/// The entries of the rows that wait for a decision, in their order.
+fn waiting(app: &App) -> Vec<usize> {
+    app.inbox().into_iter().filter(|r| r.4.is_some()).map(|r| r.0).collect()
+}
+
+#[test]
+fn a_decision_leaves_the_top_once_made_on_each_path() {
+    for path in [
+        "approve plan",
+        "send back plan",
+        "cancel plan",
+        "new plan",
+        "plan in another window",
+        "approve review",
+        "send back review",
+        "review in another window",
+        "answer",
+        "answer in another window",
+        "wait cleared",
+        "task dropped",
+    ] {
+        let (mut app, [plan, review, question]) = waiting_scene(0);
+        let human = app.opts.human.clone();
+        let (id, asked) = (app.entries[plan].post, app.entries[question].post);
+        let gone = match path {
+            "approve plan" => {
+                app.on_msg(Msg::PlanApprove(app.entries[plan].serial));
+                plan
+            }
+            "send back plan" => {
+                app.tern = false;
+                app.submit(&format!("/review {id} back Split the parser first."));
+                app.tern = true;
+                plan
+            }
+            "cancel plan" => {
+                app.on_msg(Msg::Plan(plan));
+                app.on_msg(Msg::PlanCancel(id, None));
+                app.on_msg(Msg::PlanCancel(id, Some(true)));
+                plan
+            }
+            "new plan" => {
+                let about = About { step: Some("plan.review".into()), whom: Some("bob".into()), ..Default::default() };
+                let new = app.hub.post_about("alice", "plan", "1. Split the parser.", &about).unwrap();
+                assert!(crate::runtime::server::review_plan(&app.hub, "bob", new, true, false, "Smaller.", &[], &[], None, &mut String::new()).unwrap());
+                draw_plan_posts(&mut app, 2);
+                let new = app.entries.iter().rposition(|e| e.post == new).unwrap();
+                assert_eq!(waiting(&app), [new, question, review], "{path}");
+                assert!(!app.inbox().iter().any(|r| app.thread(plan).contains(&r.0)), "{path}: the old plan stays listed");
+                plan
+            }
+            "plan in another window" => {
+                app.hub.write(|s| s.set_plan(id, "plan.approved")).unwrap();
+                app.hub.post(&human, "say", &format!("@alice re://{id} approved.")).unwrap();
+                draw_plan_posts(&mut app, 1);
+                plan
+            }
+            "approve review" | "send back review" => {
+                app.tern = false;
+                app.submit(if path == "approve review" { "/review 7 ok good" } else { "/review 7 back Test the EOF case." });
+                app.tern = true;
+                app.reviews = in_review(&app.hub, &app.paths.root);
+                review
+            }
+            "review in another window" => {
+                assert!(app.hub.write(|s| s.review(7, true, "good")).unwrap());
+                app.reviews = in_review(&app.hub, &app.paths.root);
+                review
+            }
+            "answer" => {
+                assert!(app.open_task_question(8, asked));
+                app.submit_text("Yes, first.", true);
+                question
+            }
+            "answer in another window" => {
+                let body = format!("@bob re://{asked} Yes, first.");
+                let reply = app.hub.post(&human, "say", &body).unwrap();
+                crate::runtime::server::wait_answered(&app.hub, &human, reply, &body).unwrap();
+                question
+            }
+            "wait cleared" => {
+                assert_eq!(app.hub.change_task_wait(8, "bob", None, 0, None, || false).unwrap(), Ok(true));
+                question
+            }
+            "task dropped" => {
+                assert!(app.hub.write(|s| s.drop_task(8, "bob", "Not needed", &mut String::new())).unwrap().is_none());
+                question
+            }
+            _ => unreachable!(),
+        };
+        let left: Vec<usize> = [question, review, plan].into_iter().filter(|&i| i != gone).collect();
+        let now = waiting(&app);
+        assert!(now.ends_with(&left) && !now.contains(&gone), "{path}: {now:?}");
+    }
+}
+
+/// A new question task `task` waits on, posted while the list is open.
+fn ask(app: &mut App, task: i64) -> usize {
+    let human = app.opts.human.clone();
+    let question = post(app, "bob", "question", &format!("@{human} Question for task {task}?"), About::default());
+    let asked = app.entries[question].post;
+    app.hub
+        .write(|s| {
+            s.add_task(task, "Wait", "bob", None, None)?;
+            s.set_task_wait(task, TaskWait::Reply(asked))
+        })
+        .unwrap();
+    question
+}
+
+#[test]
+fn the_picked_row_follows_the_new_order_by_keys_clicks_and_back() {
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    for tern in [true, false] {
+        let (mut app, [plan, review, _]) = waiting_scene(2);
+        app.tern = tern;
+        let key = |app: &mut App, code: KeyCode| app.key(KeyEvent::from(code));
+        // the row the screen shows picked: Tern's selected key, the
+        // terminal's › line
+        let picked = |app: &App| -> usize {
+            let rows = app.inbox();
+            let Some((Panel::Inbox, n)) = app.panel else { panic!("no list") };
+            if app.tern {
+                let view = app.view().regions()[2].unwrap().child_nodes()[0].to_json();
+                let key = view["c"][0]["p"]["selected"].as_str().unwrap().to_owned();
+                rows.iter().find(|r| key == format!("layer.inbox.posts.{}", app.entries[r.0].serial)).unwrap().0
+            } else {
+                rows[n as usize].0
+            }
+        };
+        app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+        key(&mut app, KeyCode::Down);
+        assert_eq!(picked(&app), review, "tern {tern}");
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(app.reading, Some(review), "tern {tern}");
+        // a decision comes while it is open: Back picks it in its new place
+        ask(&mut app, 9);
+        key(&mut app, KeyCode::Esc);
+        assert!(app.panel == Some((Panel::Inbox, 2)), "tern {tern}");
+        assert_eq!(picked(&app), review, "tern {tern}");
+        // another while the list shows: Enter opens the row shown picked
+        key(&mut app, KeyCode::Down);
+        assert_eq!(picked(&app), plan, "tern {tern}");
+        ask(&mut app, 10);
+        let shown = picked(&app);
+        key(&mut app, KeyCode::Enter);
+        assert_eq!(app.reading, Some(shown), "tern {tern}");
+        key(&mut app, KeyCode::Esc);
+        // a click opens its row; Back picks it where it is now
+        app.on_msg(Msg::Entry(app.entries[plan].serial, EntryAction::Read));
+        assert_eq!(app.reading, Some(plan), "tern {tern}");
+        ask(&mut app, 11);
+        app.on_msg(Msg::Read(None));
+        assert_eq!(picked(&app), plan, "tern {tern}");
+    }
+}
+
+#[test]
+fn decisions_stay_on_top_after_a_restart_even_when_the_stream_dropped_them() {
+    // 60 conversations after them, and more than the kept stream holds
+    for more in [60, crate::tui::KEPT] {
+        let (mut app, entries) = waiting_scene(more);
+        let posts = entries.map(|i| app.entries[i].post);
+        app.keep().unwrap();
+        let mut resumed = App::offline(&["alice", "bob"]);
+        resumed.tern = true;
+        std::mem::swap(&mut app.paths, &mut resumed.paths);
+        resumed.hub = app.hub.clone();
+        assert!(resumed.replay());
+        resumed.reviews = in_review(&resumed.hub, &resumed.paths.root);
+        let top: Vec<(i64, Option<&str>)> = resumed.inbox().into_iter().take(4).map(|r| (resumed.entries[r.0].post, r.4)).collect();
+        assert_eq!(
+            top,
+            [(posts[2], Some("waiting for your answer")), (posts[1], Some("waiting for review")), (posts[0], Some("waiting for approval")), (top[3].0, None)],
+            "{more}"
+        );
+    }
+}
