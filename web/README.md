@@ -42,3 +42,22 @@ Use `replay.html?bench=full` or `replay.html?bench=window` for the same 20,000
 synthetic rows and scroll path, with all rows mounted or with a fixed-height
 window. The result is JSON below the controls. This measures browser scrolling;
 it does not extend the real recording's 300-row render window.
+
+## Component replay
+
+Open `tsp.html` to replay the same records through the core components.
+Switch between the light and dark themes. **Review** logs the action ID
+locally; nothing connects to a group. The recorded draft is read only.
+Tool confirmation modes and scoped approvals are not implemented.
+
+For an integrated screen, create one `TspStore` per surface and feed it
+each `Replay` update. Clear the store when the surface closes. Place
+`TspRegion` with a root node ID (such as `main`, `dock`, or `layer`) in each
+slot. Keep scrolling and placement in the surrounding screen. Do not mount
+the same region twice. `registry.json` lists what the binder renders and
+why the other entries are still pending. `key` has already been resolved
+into the node ID in the recording.
+
+Open `tsp.html?bench`, select the long record, and replay it. The JSON
+reports model application and synchronous DOM update time in milliseconds
+per frame. It does not measure browser layout or paint.

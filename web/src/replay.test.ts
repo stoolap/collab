@@ -121,8 +121,3 @@ test.skipIf(!longFixture)("the SDK long exchange evicts the first row in frame 1
 test("bad recorder envelopes identify the line", () => {
   expect(() => [...parseRecording('\n{"dir":"out"}')]).toThrow("TSP recording line 2");
 });
-
-test("the plain playground does not claim support for production kinds or roles", () => {
-  expect(registry.kinds).toEqual({});
-  expect(registry.roles).toEqual([]);
-});
