@@ -102,6 +102,42 @@ fn both_lists_say_what_a_row_waits_for_in_place_of_new() {
     assert!(heads[3].contains("● @bob · say  new · "), "{heads:?}");
 }
 
+/// My messages with the three decisions on top, then one unread and one
+/// read conversation: in a Tern pane, or with COLLAB_INBOX_TERM in a
+/// terminal, for 12 s.
+#[test]
+#[ignore = "capture in Tern or a terminal"]
+fn waiting_inbox_fixture() {
+    let (mut app, _) = waiting_scene(2);
+    let read = app.entries.len() - 2;
+    app.panel = Some((Panel::Inbox, 0));
+    app.read(Some(read));
+    app.read(None);
+    app.panel = Some((Panel::Inbox, 0));
+    if std::env::var_os("COLLAB_INBOX_TERM").is_some() {
+        app.tern = false;
+        crossterm::execute!(std::io::stdout(), crossterm::terminal::EnterAlternateScreen).unwrap();
+        let mut term = ratatui::Terminal::new(ratatui::backend::CrosstermBackend::new(std::io::stdout())).unwrap();
+        term.clear().unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        std::thread::sleep(Duration::from_secs(12));
+        crossterm::execute!(std::io::stdout(), crossterm::terminal::LeaveAlternateScreen).unwrap();
+        return;
+    }
+    let mut session = connect().expect("run in a Tern pane");
+    let sf = session.open(SurfaceOptions::inline().title("My messages").role("omp.session")).unwrap();
+    session.stylesheet(sf, "collab", Some(SHEET)).unwrap();
+    app.surface.cols = session.caps().cols;
+    session.render(sf, app.view()).unwrap();
+    while let Ok(Some(event)) = session.next(Some(Duration::from_secs(12))) {
+        if let Input::Msg(msg, _) = event {
+            app.on_msg(msg);
+        }
+        app.surface.cols = session.caps().cols;
+        session.render(sf, app.view()).unwrap();
+    }
+}
+
 /// The entries of the rows that wait for a decision, in their order.
 fn waiting(app: &App) -> Vec<usize> {
     app.inbox().into_iter().filter(|r| r.4.is_some()).map(|r| r.0).collect()
