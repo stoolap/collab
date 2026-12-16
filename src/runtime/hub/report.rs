@@ -308,11 +308,28 @@ fn one_line(s: &str, limit: usize) -> String {
 /// None once `limit` passes or `stop` says so, its process group ended.
 /// For short output only: one past the pipe's buffer waits until `limit`.
 pub(crate) fn git_out_within(root: &Path, args: &[&str], limit: Duration, stopped: &dyn Fn() -> bool) -> Option<String> {
-    if stopped() {
+    let output = git_within(root, args, Stdio::piped(), limit, stopped)?;
+    Some(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+/// Read an immutable blob whose size the caller checked. Spool the output
+/// while Git runs, so it does not stop at the capacity of a pipe.
+pub(crate) fn git_blob_within(root: &Path, oid: &str, size: u64, limit: Duration, stopped: &dyn Fn() -> bool) -> Option<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut out = tempfile::tempfile().ok()?;
+    git_within(root, &["--no-replace-objects", "cat-file", "blob", oid], out.try_clone().ok()?.into(), limit, stopped)?;
+    out.seek(SeekFrom::Start(0)).ok()?;
+    let mut text = String::new();
+    out.take(size + 1).read_to_string(&mut text).ok()?;
+    (text.len() as u64 == size && !stopped()).then_some(text)
+}
+
+fn git_within(root: &Path, args: &[&str], stdout: Stdio, limit: Duration, stopped: &dyn Fn() -> bool) -> Option<std::process::Output> {
+    if stopped() || limit.is_zero() {
         return None;
     }
     let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(root).args(args).env("GIT_TERMINAL_PROMPT", "0").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    cmd.arg("-C").arg(root).args(args).env("GIT_TERMINAL_PROMPT", "0").stdin(Stdio::null()).stdout(stdout).stderr(Stdio::null());
     let mut child = crate::platform::proc::spawn_tied(&mut cmd).ok()?;
     let pid = child.id();
     let deadline = Instant::now() + limit;
@@ -329,7 +346,7 @@ pub(crate) fn git_out_within(root: &Path, args: &[&str], limit: Duration, stoppe
     let output = child.wait_with_output();
     crate::platform::proc::ended(pid);
     let output = output.ok()?;
-    (output.status.success() && !stopped()).then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    (output.status.success() && !stopped()).then_some(output)
 }
 
 /// Whether commit `sha`'s change is in `root`'s HEAD: there as it is, or as

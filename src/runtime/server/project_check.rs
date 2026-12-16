@@ -5,11 +5,13 @@ use std::io::{self, Read, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use crate::runtime::hub::{Hub, git_out_within};
+use super::checks::Checks;
+use crate::runtime::hub::{Hub, git_blob_within, git_out_within};
 use crate::store::{CheckOffer, Session};
 
 const LIMIT: u64 = 64 * 1024;
 const WAIT: Duration = Duration::from_secs(5);
+pub(crate) const OFFER_CHANGED: &str = "This offer changed. Type /check to open it again";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum CheckFile {
@@ -56,8 +58,7 @@ pub(crate) fn settle_configured(hub: &Hub, data: &Path, stopped: impl Fn() -> bo
     let Some(_guard) = hub.lock_check_result(stop) else { return };
     if matches!(hub.read_until(stop, Session::check_offer), Some(Ok(Some(CheckOffer::Pending(_)))))
         && matches!(inspect(data), Ok(CheckFile::Configured(_)))
-        && !stop()
-        && let Err(e) = hub.write(|s| s.answer_check_offer(true, None))
+        && let Some(Err(e)) = hub.write_until(stop, |s| s.answer_check_offer(true, None))
     {
         crate::log!("collab: could not close the project check offer: {e}");
     }
@@ -69,7 +70,7 @@ pub(crate) fn answer(hub: &Hub, data: &Path, expected: Option<&CheckOffer>, comm
     let _guard = hub.lock_check_result(stop).ok_or("Stopped while waiting to save the project check")?;
     let current = hub.read_until(stop, Session::check_offer).ok_or("Stopped while reading the offer")?.map_err(|e| e.to_string())?;
     if current.as_ref() != expected {
-        return Err("This offer changed. Type /check to open it again".into());
+        return Err(OFFER_CHANGED.into());
     }
     let applicable = |state| match state {
         CheckFile::Configured(_) => Err(format!("A project check is already configured at {}. No changes were made.", data.join("check").display())),
@@ -81,6 +82,7 @@ pub(crate) fn answer(hub: &Hub, data: &Path, expected: Option<&CheckOffer>, comm
         if !valid_command(line) {
             return Err("Enter one nonempty line shorter than 64 KiB with no control characters".into());
         }
+        Checks::Commands { project: Some(line.trim().into()), accept: String::new() }.record(false)?;
         let write = |f: &mut File| -> io::Result<()> {
             writeln!(f, "{line}")?;
             f.sync_all()
@@ -102,19 +104,37 @@ pub(crate) fn answer(hub: &Hub, data: &Path, expected: Option<&CheckOffer>, comm
         Some(CheckOffer::Declined(sha)) => sha.as_deref(),
         _ => None,
     };
-    match hub.write(|s| s.answer_check_offer(command.is_some(), if command.is_some() { None } else { sha })) {
-        Err(e) if command.is_some() => {
+    #[cfg(test)]
+    BEFORE_ANSWER_WRITE.with(|hook| hook.borrow_mut().take().map(|f| f()));
+    let wrote = hub.write_until(stop, |s| s.answer_check_offer(command.is_some(), if command.is_some() { None } else { sha }));
+    match wrote {
+        Some(Ok(())) => Ok(()),
+        Some(Err(e)) if command.is_some() => {
             crate::log!("collab: project check saved, but its offer could not be closed: {e}");
             Ok(())
         }
-        other => other.map_err(|e| e.to_string()),
+        None if command.is_some() => Ok(()),
+        None => Err("Stopped before answering the offer".into()),
+        Some(Err(e)) => Err(e.to_string()),
     }
 }
 
 pub(crate) fn suggestion(root: &Path, sha: &str, stopped: impl Fn() -> bool) -> Option<&'static str> {
     let end = Instant::now() + WAIT;
     let git = |args: &[&str]| git_out_within(root, args, end.saturating_duration_since(Instant::now()), &stopped);
-    let tree = git(&["ls-tree", sha, "--", "Cargo.toml", "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb"])?;
+    let tree = git(&[
+        "--no-replace-objects",
+        "ls-tree",
+        sha,
+        "--",
+        "Cargo.toml",
+        "package.json",
+        "package-lock.json",
+        "pnpm-lock.yaml",
+        "yarn.lock",
+        "bun.lock",
+        "bun.lockb",
+    ])?;
     let regular = |name: &str| {
         tree.lines().filter_map(|l| l.split_once('\t')).find(|(_, path)| *path == name).and_then(|(meta, _)| {
             let (mode, rest) = meta.split_once(' ')?;
@@ -123,8 +143,11 @@ pub(crate) fn suggestion(root: &Path, sha: &str, stopped: impl Fn() -> bool) -> 
     };
     let has = |name: &str| tree.lines().any(|l| l.split_once('\t').is_some_and(|(_, path)| path == name));
     let read = |oid| {
-        let size: u64 = git(&["cat-file", "-s", oid])?.trim().parse().ok()?;
-        (size <= LIMIT).then(|| git(&["cat-file", "blob", oid])).flatten()
+        let size: u64 = git(&["--no-replace-objects", "cat-file", "-s", oid])?.trim().parse().ok()?;
+        if size > LIMIT {
+            return None;
+        }
+        git_blob_within(root, oid, size, end.saturating_duration_since(Instant::now()), &stopped)
     };
     match (regular("Cargo.toml"), regular("package.json")) {
         (Some(cargo), None) if !has("package.json") => {
@@ -160,6 +183,11 @@ pub(crate) fn suggestion(root: &Path, sha: &str, stopped: impl Fn() -> bool) -> 
         }
         _ => None,
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    static BEFORE_ANSWER_WRITE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = std::cell::RefCell::new(None);
 }
 
 #[cfg(test)]
@@ -211,6 +239,76 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "echo already saved\n");
         fs::write(&path, "").unwrap();
         assert_eq!(hub.read(Session::check_offer).unwrap(), Some(CheckOffer::Saved));
+    }
+
+    #[test]
+    fn project_check_command_fits_the_deliveries_record_after_json_escaping() {
+        let dir = tempfile::tempdir().unwrap();
+        let hub = hub();
+        let base = Checks::Commands { project: Some(String::new()), accept: String::new() }.record(false).unwrap().len();
+        let remaining = LIMIT as usize - base;
+        for invalid in ["x".repeat(remaining + 1), "\\".repeat(remaining / 2 + 1)] {
+            assert!(valid_command(&invalid));
+            assert!(answer(&hub, dir.path(), None, Some(&invalid), || false).unwrap_err().contains("Check commands exceed 64 KiB"));
+            assert_eq!(inspect(dir.path()).unwrap(), CheckFile::Missing);
+            assert_eq!(hub.read(Session::check_offer).unwrap(), None);
+        }
+        let max = "x".repeat(remaining);
+        answer(&hub, dir.path(), None, Some(&max), || false).unwrap();
+        assert_eq!(inspect(dir.path()).unwrap(), CheckFile::Configured(max));
+    }
+
+    #[test]
+    fn project_check_stops_waiting_for_the_final_write_without_repeating_the_effect() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        };
+        for command in [None, Some("echo saved")] {
+            let dir = tempfile::tempdir().unwrap();
+            let data = dir.path();
+            let hub = hub();
+            let stop = AtomicBool::new(false);
+            std::thread::scope(|s| {
+                let (reached_tx, reached) = mpsc::channel();
+                let (resume_tx, resume) = mpsc::channel();
+                let (waiting_tx, waiting) = mpsc::channel();
+                let (hub, stop) = (&hub, &stop);
+                let writer = s.spawn(move || {
+                    let final_phase = Arc::new(AtomicBool::new(false));
+                    let phase = final_phase.clone();
+                    BEFORE_ANSWER_WRITE.with(|hook| {
+                        *hook.borrow_mut() = Some(Box::new(move || {
+                            reached_tx.send(()).unwrap();
+                            resume.recv_timeout(WAIT).unwrap();
+                            phase.store(true, Ordering::Release);
+                        }))
+                    });
+                    let told = AtomicBool::new(false);
+                    answer(hub, data, None, command, || {
+                        if final_phase.load(Ordering::Acquire) && !told.swap(true, Ordering::Relaxed) {
+                            waiting_tx.send(()).unwrap();
+                        }
+                        stop.load(Ordering::Acquire)
+                    })
+                });
+                reached.recv_timeout(WAIT).unwrap();
+                hub.read(|session| {
+                    resume_tx.send(()).unwrap();
+                    waiting.recv_timeout(WAIT).unwrap();
+                    stop.store(true, Ordering::Release);
+                    let result = writer.join().unwrap();
+                    assert_eq!(result.is_ok(), command.is_some());
+                    assert_eq!(session.check_offer().unwrap(), None);
+                });
+            });
+            if let Some(command) = command {
+                assert_eq!(inspect(data).unwrap(), CheckFile::Configured(command.into()));
+            } else {
+                assert_eq!(inspect(data).unwrap(), CheckFile::Missing);
+            }
+        }
     }
 
     #[test]
@@ -282,6 +380,12 @@ mod tests {
             git(&["reset", "--hard", &base]);
             assert_eq!(suggestion(root, &sha, || false), want);
         }
+        let manifest = |n| format!(r#"{{"description":"{}","scripts":{{"test":"node tests.js"}}}}"#, "a".repeat(n));
+        fs::write(root.join("package-lock.json"), "{}").unwrap();
+        fs::write(root.join("package.json"), manifest(60_000)).unwrap();
+        assert_eq!(suggestion(root, &commit(), || false), Some("npm ci && npm test"));
+        fs::write(root.join("package.json"), manifest(66_000)).unwrap();
+        assert_eq!(suggestion(root, &commit(), || false), None);
         assert_eq!(suggestion(root, &base, || false), None);
         assert_eq!(suggestion(root, "missing", || false), None);
         assert_eq!(suggestion(root, &base, || true), None);

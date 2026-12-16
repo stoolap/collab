@@ -20,9 +20,11 @@ pub(super) struct State {
     work: Option<Arc<AtomicBool>>,
     next_probe: Option<Instant>,
     id: u64,
+    editor_id: u64,
     visible: bool,
     terminal_open: bool,
     editing: bool,
+    answering: bool,
     automatic_done: bool,
     refresh_again: bool,
     scroll: u16,
@@ -74,6 +76,7 @@ impl App {
         }
         let work = Arc::new(AtomicBool::new(false));
         check.work = Some(work.clone());
+        check.answering = false;
         let hub = self.hub.clone();
         let paths = self.paths.clone();
         std::thread::spawn(move || {
@@ -137,24 +140,33 @@ impl App {
                         }
                     }
                     Ok(Some(Loaded { offer, suggestion, .. })) => {
-                        let was_open = check.visible && check.offer == offer;
-                        if !was_open {
+                        let was_open = check.visible;
+                        let changed = check.offer != offer;
+                        if !was_open || changed {
                             check.id += 1;
                             check.proposed = suggestion;
-                            check.draft.set(suggestion.unwrap_or_default().into());
-                            check.editing = suggestion.is_none();
-                            check.scroll = 0;
-                            check.error = None;
+                            if !was_open || !check.editing {
+                                check.draft.set(suggestion.unwrap_or_default().into());
+                                check.editing = suggestion.is_none();
+                                check.scroll = 0;
+                            }
+                            if !was_open {
+                                check.editor_id = check.id;
+                                check.error = None;
+                            }
                         }
-                        check.automatic_done = true;
+                        check.automatic_done = offer.is_some();
                         check.visible = true;
-                        check.terminal_open = manual && !self.tern;
+                        check.terminal_open |= manual && !self.tern;
                         if check.terminal_open {
                             self.panel = None;
                             self.detail = None;
                         }
                         check.offer = offer;
                         check.next_probe = Some(Instant::now() + Duration::from_secs(1));
+                        if !check.automatic_done && std::mem::take(&mut check.refresh_again) {
+                            self.load_project_check(false);
+                        }
                     }
                     Err(why) if manual => self.error(format!("Could not read project check at {}: {why}", path.display())),
                     _ => {
@@ -167,6 +179,7 @@ impl App {
             }
             Reply::Answer(work, saved, result) if same(&work) => {
                 check.work = None;
+                check.answering = false;
                 match result {
                     Ok(()) => {
                         self.close_project_check();
@@ -177,6 +190,7 @@ impl App {
                         }
                     }
                     Err(why) => {
+                        let refresh = std::mem::take(&mut check.refresh_again) || why == service::OFFER_CHANGED;
                         check.error = Some(if why.starts_with("A project check is already configured") {
                             why
                         } else if saved {
@@ -184,6 +198,9 @@ impl App {
                         } else {
                             format!("Could not dismiss project check setup: {why}.")
                         });
+                        if refresh {
+                            self.load_project_check(false);
+                        }
                     }
                 }
             }
@@ -209,16 +226,25 @@ impl App {
             work.store(true, Ordering::Release);
         }
         check.id += 1;
+        check.answering = false;
         check.visible = false;
         check.terminal_open = false;
+        check.automatic_done = true;
     }
 
     pub(in crate::tui) fn project_check_action(&mut self, id: u64, action: Action) {
-        let check = &mut self.project_check;
-        if id != check.id || !check.visible || self.secret_window() {
+        let check = &self.project_check;
+        let expected = if matches!(action, Action::Change(..)) { check.editor_id } else { check.id };
+        if id != expected || !check.visible || self.secret_window() {
             return;
         }
         let check = &mut self.project_check;
+        if let Action::Change(from, to, text, cursor) = action {
+            if check.editing && !check.answering {
+                check.draft.edit(from, to, &text, cursor);
+            }
+            return;
+        }
         if matches!(action, Action::Close) {
             return self.close_project_check();
         }
@@ -233,7 +259,6 @@ impl App {
                 check.error = None;
                 return check.editing = check.proposed.is_none();
             }
-            Action::Change(from, to, text, cursor) if check.editing => return check.draft.edit(from, to, &text, cursor),
             Action::Change(..) => return,
             Action::Save(command) if check.draft.text() == command => Some(command),
             Action::Save(_) => return,
@@ -243,6 +268,7 @@ impl App {
         let work = Arc::new(AtomicBool::new(false));
         let offer = check.offer.clone();
         check.work = Some(work.clone());
+        check.answering = true;
         check.error = None;
         let data = self.paths.data.clone();
         let hub = self.hub.clone();
@@ -290,7 +316,7 @@ impl App {
         };
         if let Some(action) = action {
             self.project_check_action(id, action);
-        } else if check.work.is_none() && check.editing {
+        } else if !check.answering && check.editing {
             match k.code {
                 KeyCode::Char('a') if ctrl => check.draft.select_all(),
                 KeyCode::Char(c) if !ctrl && !k.modifiers.contains(KeyModifiers::ALT) => {
@@ -318,7 +344,7 @@ impl App {
 
     pub(super) fn check_paste(&mut self, text: &str) {
         let check = &mut self.project_check;
-        if check.editing && check.work.is_none() {
+        if check.editing && !check.answering {
             check.draft.clear_selected();
             check.draft.insert_str(text);
         }
@@ -421,7 +447,7 @@ impl App {
         }
         let command = check.draft.text();
         if check.editing {
-            let id = check.id;
+            let id = check.editor_id;
             card = card.child(
                 ui::editor()
                     .key("command")
@@ -432,7 +458,7 @@ impl App {
                     .variant(ui::InputVariant::Field)
                     .max_lines(4u32)
                     .sendable(false)
-                    .readonly(busy)
+                    .readonly(check.answering)
                     .on_edit(move |e| tsp::Msg::ProjectCheck(id, Action::Change(e.from, e.to, e.text.clone(), e.cursor))),
             );
         } else {
@@ -515,6 +541,60 @@ mod tests {
             app.submit("/check");
             answer_event(&mut app, &rx);
             assert!(app.entries.iter().any(|e| e.text.contains("Project check:") && e.text.contains("echo current")));
+        }
+    }
+
+    #[test]
+    fn project_check_first_delivery_rebinds_an_open_manual_draft_without_using_old_save() {
+        for tern in [false, true] {
+            for early_click in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("check");
+                let (mut app, rx) = app(tern, dir.path());
+                app.submit("/check");
+                answer_event(&mut app, &rx);
+                let old = app.project_check.id;
+                let command = "echo edited";
+                app.project_check_action(old, Action::Change(0, 0, command.into(), command.len()));
+
+                app.hub
+                    .write(|s| {
+                        let mut title = String::new();
+                        s.add_task(1, "first work", "ann", None, None)?;
+                        s.claim(1, "ann", &mut title)?;
+                        assert!(s.done_delivery(1, "ann", None, None, false, Some("fixture"), Some(None), None, true, &mut title)?.is_none());
+                        Ok::<_, stoolap::Error>(())
+                    })
+                    .unwrap();
+                if early_click {
+                    app.project_check_action(old, Action::Save(command.into()));
+                    answer_event(&mut app, &rx);
+                    assert!(!path.exists());
+                } else {
+                    app.handle(Ev::Post(Posted {
+                        id: 1,
+                        author: "collab".into(),
+                        kind: "done".into(),
+                        body: "@ann finished task 1".into(),
+                        mentions: vec![],
+                        about: crate::store::About { sha: Some("fixture".into()), ..crate::store::About::of("ann", Some(1), Some("done.alone")) },
+                    }));
+                }
+                // An edit already sent by the old field remains valid; its Save does not.
+                app.project_check_action(old, Action::Change(command.len(), command.len(), " draft".into(), command.len() + 6));
+                answer_event(&mut app, &rx);
+                let new = app.project_check.id;
+                assert_ne!(new, old);
+                assert_eq!(app.project_check.offer, Some(CheckOffer::Pending("fixture".into())));
+                assert_eq!(app.project_check.draft.text(), "echo edited draft");
+                assert_eq!(app.project_check.terminal_open, !tern);
+                app.project_check_action(old, Action::Save("echo edited draft".into()));
+                assert!(app.project_check.work.is_none());
+                assert!(!path.exists());
+                app.project_check_action(new, Action::Save("echo edited draft".into()));
+                answer_event(&mut app, &rx);
+                assert_eq!(std::fs::read_to_string(path).unwrap(), "echo edited draft\n");
+            }
         }
     }
 

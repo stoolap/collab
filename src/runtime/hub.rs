@@ -47,6 +47,7 @@ use polls::poll_voters;
 pub(crate) use questions::Ask;
 #[cfg(all(test, unix))]
 pub(crate) use report::INSTRUCTION as REPORT_INSTRUCTION;
+pub(crate) use report::git_blob_within;
 pub(crate) use report::{ReportWake, busy, git_out_within, in_head, report_notice};
 pub(crate) use review::Check;
 
@@ -606,6 +607,12 @@ impl Hub {
         let mut st = self.lock();
         st.board_ok = false;
         f(&st.session)
+    }
+
+    pub(crate) fn write_until<T>(&self, stop: impl Fn() -> bool, f: impl FnOnce(&Session) -> T) -> Option<T> {
+        let mut st = self.lock_until(&self.state, stop)?;
+        st.board_ok = false;
+        Some(f(&st.session))
     }
 
     /// Read before starting any OpenAI members in this app.
