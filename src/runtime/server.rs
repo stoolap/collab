@@ -851,8 +851,28 @@ pub fn status_offline(paths: &Paths) -> io::Result<String> {
         let _ = write!(out, "\nMembers when it last ran: {m}");
     }
     out.push_str("\n\nTasks:\n");
-    let db = Database::open(&paths.dsn).map_err(other)?;
-    Hub::new(Session::new(db).map_err(other)?).map_err(other)?.board(&mut out).map_err(other)?;
+    let log_error = |e: &stoolap::Error| {
+        if let Ok(mut log) = OpenOptions::new().create(true).append(true).open(paths.data.join("collab.log")) {
+            use std::io::Write as _;
+            let _ = writeln!(log, "collab: reading the stopped group's board: {e}");
+        }
+    };
+    let read_error = |e| {
+        log_error(&e);
+        match e {
+            stoolap::Error::DatabaseLocked => io::Error::other("The group database is locked. Try again when it is free."),
+            _ => io::Error::other("Cannot read the stopped group's board."),
+        }
+    };
+    let db = Database::open(&paths.dsn).map_err(read_error)?;
+    match Session::offline_board(&db, &mut out) {
+        Ok(()) => {}
+        Err(e @ (stoolap::Error::TableNotFound(_) | stoolap::Error::TableOrViewNotFound(_) | stoolap::Error::ColumnNotFound(_))) => {
+            log_error(&e);
+            out.push_str("The board needs a newer data format. Start `collab` here once to update it.\n");
+        }
+        Err(e) => return Err(read_error(e)),
+    }
     Ok(out)
 }
 

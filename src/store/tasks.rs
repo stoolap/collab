@@ -453,7 +453,34 @@ impl Session {
     }
 
     pub(crate) fn board_for_person(&self, out: &mut String, person: &str) -> Result<usize> {
-        let mut rows = self.board.query(())?;
+        Self::write_board(self.board.query(())?, out, person)
+    }
+
+    /// Appends the stopped group's board without initializing a session.
+    pub(crate) fn offline_board(db: &Database, out: &mut String) -> Result<()> {
+        // A join on a missing table need not return TableNotFound.
+        if !db.table_exists("task_waits")? {
+            return Err(stoolap::Error::TableNotFound("task_waits".into()));
+        }
+        let mut board = String::new();
+        Self::write_board(db.query(BOARD, ())?, &mut board, "the user")?;
+        let mut polls = db.query("SELECT id, question FROM polls WHERE status = 'open' ORDER BY id", ())?;
+        while polls.advance() {
+            let row = polls.current_row();
+            // No voter is configured on the stopped group's board.
+            let _ = writeln!(board, "poll {} (open, 0 of 0 voted) {}", int(row, 0), text(row, 1));
+        }
+        if let Some(e) = polls.error() {
+            return Err(e);
+        }
+        if board.is_empty() {
+            board.push_str("(none)\n");
+        }
+        out.push_str(&board);
+        Ok(())
+    }
+
+    fn write_board(mut rows: Rows, out: &mut String, person: &str) -> Result<usize> {
         let mut n = 0;
         while rows.advance() {
             let r = rows.current_row();

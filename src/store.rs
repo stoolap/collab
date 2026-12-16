@@ -59,6 +59,9 @@ pub(crate) use tasks::{PlanState, PlanStep};
 pub use tasks::{TaskState, task_states};
 pub(crate) use tasks::{TaskWait, WAIT_RELEASE, WaitTarget};
 
+const BOARD: &str = "SELECT id, status, owner, title, reviewer, parent, pr, due, w.target_task, w.question FROM tasks LEFT JOIN task_waits w ON w.task = tasks.id \
+    WHERE status = 'open' OR status = 'claimed' OR status = 'review' OR status = 'scheduled' ORDER BY COALESCE(parent, id), id";
+
 /// The author of the messages collab writes itself.
 pub const SYSTEM: &str = "collab";
 
@@ -604,10 +607,7 @@ impl Session {
             // one scheduled for it still waits, then comes on open
             release_scheduled: db.prepare("UPDATE tasks SET owner = NULL WHERE owner = $1 AND status = 'scheduled'")?,
             scheduled_for: db.prepare("SELECT owner FROM tasks WHERE status = 'scheduled' AND owner IS NOT NULL ORDER BY id")?,
-            board: db.prepare(
-                "SELECT id, status, owner, title, reviewer, parent, pr, due, w.target_task, w.question FROM tasks LEFT JOIN task_waits w ON w.task = tasks.id \
-                 WHERE status = 'open' OR status = 'claimed' OR status = 'review' OR status = 'scheduled' ORDER BY COALESCE(parent, id), id",
-            )?,
+            board: db.prepare(BOARD)?,
             held: db.prepare("SELECT id, status, owner, reviewer, title, no_commit FROM tasks WHERE status = 'claimed' OR status = 'review' ORDER BY id")?,
             // approved: done; returned: back to its owner
             review: db.prepare(

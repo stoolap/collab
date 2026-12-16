@@ -59,6 +59,48 @@ fn help_lists_the_commands_and_shows_each() {
     assert!(collab(&["help", "mcp-server"]).1.starts_with("usage: collab mcp-server add NAME URL"));
 }
 
+#[test]
+fn offline_status_reads_the_board_without_updating_old_data() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("home");
+    // Nextest runs this test in its own process.
+    unsafe { std::env::set_var("COLLAB_HOME", &home) };
+    let paths = collab::platform::paths::Paths::for_dir(temp.path()).unwrap();
+    paths.make_data().unwrap();
+    paths.keep_members(&["ann".into(), "bob".into()]).unwrap();
+    let db = stoolap::Database::open(&paths.dsn).unwrap();
+    collab::store::init_schema(&db).unwrap();
+    db.execute("INSERT INTO tasks (id, title, author) VALUES (1, 'Fix the parser', 'ann')", ()).unwrap();
+    db.execute("INSERT INTO polls (id, author, question, options) VALUES (1, 'ann', 'Which parser?', '[]')", ()).unwrap();
+    let tables = |db: &stoolap::Database| collab::store::table_rows(db).unwrap();
+    let status = || {
+        let out = Command::new(env!("CARGO_BIN_EXE_collab")).current_dir(temp.path()).env("COLLAB_HOME", &home).arg("status").output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(out.stderr.is_empty(), "{out:?}");
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert!(text.starts_with("collab is not running for "), "{text}");
+        assert!(text.contains("\nMembers when it last ran: ann,bob\n\nTasks:\n"), "{text}");
+        text
+    };
+    db.execute("DROP TABLE task_waits", ()).unwrap();
+    let before = tables(&db);
+    db.close().unwrap();
+    let out = status();
+    assert!(out.ends_with("The board needs a newer data format. Start `collab` here once to update it.\n"), "{out}");
+    assert!(std::fs::read_to_string(paths.data.join("collab.log")).unwrap().contains("task_waits"));
+    let db = stoolap::Database::open(&paths.dsn).unwrap();
+    assert_eq!(tables(&db), before);
+
+    collab::store::init_schema(&db).unwrap();
+    let before = tables(&db);
+    db.close().unwrap();
+    let out = status();
+    assert!(out.ends_with("Tasks:\ntask 1 (open) Fix the parser\npoll 1 (open, 0 of 0 voted) Which parser?\n"), "{out}");
+    let db = stoolap::Database::open(&paths.dsn).unwrap();
+    assert_eq!(tables(&db), before);
+    db.close().unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn program_resume_token_does_not_reach_a_child_or_change_non_tern_output() {
