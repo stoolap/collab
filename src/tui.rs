@@ -1203,6 +1203,7 @@ const ROLES: [Option<Role>; 4] = [None, Some(Role::Writer), Some(Role::Reviewer)
 
 const COMMANDS: &[(&str, &str)] = &[
     ("/help", "show commands and keys"),
+    ("/status", "show each member's state, model and context"),
     ("/model @name M", "switch a member's model; /model @name lists its choices"),
     ("/login [platform]", "sign-in help for Antigravity, Claude Code, or OpenAI"),
     ("/stop @name", "stop a member's turn (@all: everyone; $: your own running $ commands)"),

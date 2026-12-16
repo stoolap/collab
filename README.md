@@ -231,6 +231,7 @@ compact between turns to limit context growth.
 | `/copy`, `/uses` | copy from a message or show command use |
 | `/recap` | write one line on the current work, its progress and the next step |
 | `/help` | open this command and key reference |
+| `/status` | open Members to see each member's state, model and context |
 | `/quit` | stop all members and leave, without asking |
 
 | Key | What it does |

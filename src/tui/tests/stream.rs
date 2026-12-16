@@ -1068,9 +1068,11 @@ fn a_post_has_no_line_of_whom_it_reached_and_a_done_task_says_what_it_took() {
 fn command_menu_starts_with_everyday_commands() {
     let mut app = App::offline(&["alice"]);
     app.input.insert_str("/");
-    let names: Vec<_> = app.commands().iter().take(8).map(|(name, _)| name.split_whitespace().next().unwrap()).collect();
-    assert_eq!(names, ["/help", "/model", "/login", "/stop", "/copy", "/recap", "/check", "/quit"]);
-    for (prefix, name) in [("/", "/help"), ("/st", "/stop "), ("/mo", "/model "), ("/m", "/model "), ("/re", "/recap"), ("/c", "/copy")] {
+    let names: Vec<_> = app.commands().iter().take(9).map(|(name, _)| name.split_whitespace().next().unwrap()).collect();
+    assert_eq!(names, ["/help", "/status", "/model", "/login", "/stop", "/copy", "/recap", "/check", "/quit"]);
+    for (prefix, name) in
+        [("/", "/help"), ("/sta", "/status"), ("/st", "/status"), ("/sto", "/stop "), ("/mo", "/model "), ("/m", "/model "), ("/re", "/recap"), ("/c", "/copy")]
+    {
         app.input.set(prefix.to_owned());
         app.complete(true);
         assert_eq!(app.input.text(), name, "{prefix}");

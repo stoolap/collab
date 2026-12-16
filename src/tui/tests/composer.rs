@@ -133,6 +133,67 @@ fn a_reply_in_my_messages_keeps_its_own_recipient_while_watching() {
 }
 
 #[test]
+fn status_and_spend_aliases_open_panels_without_posting() {
+    use tsp::Msg;
+
+    for tern in [false, true] {
+        let mut app = App::offline(&["alice"]);
+        app.tern = tern;
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.hub.set_listener(tx);
+        app.agent_event(0, AgentEvent::Skills(vec![("usage".into(), "Skill with a reserved name".into())]));
+        if tern {
+            app.on_msg(Msg::Members);
+        } else {
+            app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+        }
+        let members = app.panel.take();
+        assert!(matches!(members, Some((Panel::Members, _))));
+        let send = |app: &mut App, cmd: &str| {
+            app.panel = None;
+            if tern {
+                app.on_msg(Msg::ComposerSend(cmd.into(), None));
+            } else {
+                app.input.set(cmd.into());
+                app.key(KeyEvent::from(KeyCode::Enter));
+            }
+        };
+        for (cmd, panel) in [("/sta", members), ("/status", members), ("/usage", Some((Panel::Spend, 0))), ("/cost", Some((Panel::Spend, 0)))] {
+            send(&mut app, cmd);
+            assert!(app.panel == panel, "tern={tern}, {cmd}");
+            assert!(app.input.is_empty(), "tern={tern}, {cmd}");
+        }
+        send(&mut app, "/staus");
+        assert!(app.entries.last().is_some_and(|e| e.text.starts_with("unknown command /staus")));
+        assert!(rx.try_recv().is_err());
+        app.input.set("/".into());
+        assert!(app.list().iter().all(|(name, _)| !matches!(name.trim_end(), "/usage" | "/cost")));
+    }
+}
+
+#[test]
+fn status_from_a_stale_tern_composer_send_does_not_submit_an_attached_reply() {
+    use tsp::Msg;
+
+    let mut app = App::offline(&["alice"]);
+    app.tern = true;
+    let ix = app.entry("alice", None, Kind::Post { to_me: true }, "[say] which branch?".into(), "which branch?".into());
+    app.entries[ix].post = 7;
+    app.panel = Some((Panel::Inbox, 0));
+    app.read(Some(ix));
+    app.input.set("An unsent reply".into());
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.hub.set_listener(tx);
+
+    app.on_msg(Msg::ComposerSend("/status".into(), None));
+
+    assert!(app.panel == Some((Panel::Members, 0)));
+    assert_eq!(app.reading, Some(ix));
+    assert_eq!(app.input.text(), "An unsent reply");
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
 fn uses_lists_the_commands_used_most_first_then_those_never_used() {
     let mut app = app();
     app.submit("/context @nobody");
@@ -144,7 +205,7 @@ fn uses_lists_the_commands_used_most_first_then_those_never_used() {
     let said = shown(&app).last().cloned().unwrap_or_default();
     let (used, never) = said.split_once("\nNever used: ").unwrap();
     assert_eq!(used, "Used: /context 2 · /uses 1");
-    assert!(never.starts_with("/help, /model, "), "{never}");
+    assert!(never.starts_with("/help, /status, /model, "), "{never}");
     assert!(!never.contains("/context") && !never.contains("/uses"), "{never}");
 }
 

@@ -604,7 +604,7 @@ fn help_is_terns_keys_panel_in_the_terminal_too() {
     let mut app = app();
     app.submit("/help");
     assert!(app.panel == Some((Panel::Keys, 0)));
-    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(150, 80)).unwrap();
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(150, 90)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
     let s = buffer_text(term.backend().buffer(), false);
     // tern's groups, the terminal's own, the rules, and the commands two a row
@@ -613,7 +613,9 @@ fn help_is_terns_keys_panel_in_the_terminal_too() {
         assert!(s.contains(want), "{want}: {s}");
     }
     assert!(s.contains("always allow, if the card offers it") && s.contains("Antigravity has no category"), "{s}");
-    assert!(s.lines().any(|l| l.contains("/help") && l.contains("show commands and keys") && l.contains("/merge @name")), "{s}");
+    let mut commands = s.lines().filter(|l| l.trim_start().starts_with("│/"));
+    assert!(commands.next().is_some_and(|l| l.contains("/help") && l.contains("show commands and keys") && l.contains("/merge @name")), "{s}");
+    assert!(commands.next().is_some_and(|l| l.contains("/status") && l.contains("show each member's state, model and context")), "{s}");
     // a long one wraps under its words, not under its key
     assert!(s.lines().any(|l| l.contains(&format!("│{}all members voted", " ".repeat(23)))), "{s}");
     // longer than the screen, it ends over the composer, never on it

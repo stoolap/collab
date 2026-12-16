@@ -27,7 +27,7 @@ pub(super) enum Submission {
 }
 
 fn collab_command(name: &str) -> bool {
-    name == "exit" || COMMANDS.iter().any(|(command, _)| command[1..].split(' ').next() == Some(name))
+    matches!(name, "exit" | "usage" | "cost") || COMMANDS.iter().any(|(command, _)| command[1..].split(' ').next() == Some(name))
 }
 
 #[derive(Default)]

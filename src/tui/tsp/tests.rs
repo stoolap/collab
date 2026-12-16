@@ -2834,6 +2834,8 @@ fn help_opens_the_keys_panel() {
     let count = |g: &serde_json::Value| g["c"][0]["c"].as_array().unwrap().len();
     assert_eq!(count(&groups[4]) + count(&groups[5]), crate::tui::COMMANDS.len());
     assert!(count(&groups[4]) - count(&groups[5]) <= 1);
+    let rows = groups[4]["c"][0]["c"].as_array().unwrap();
+    assert!(rows[0].to_string().contains("/help") && rows[1].to_string().contains("/status"), "{rows:?}");
     // each group's keys start under its head by their own role, not tern's inner section body
     assert!(groups.iter().all(|g| g["c"][0]["p"]["role"] == "collab.keys"));
     assert!(SHEET.contains("[data-role='collab.keys'] { margin-top: 8px; }") && !SHEET.contains(".sf-section-body"));
