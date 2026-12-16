@@ -429,9 +429,12 @@ fn put_parts<W: Write>(conn: &mut W, parts: &[&[u8]], clock: &Clock, pending_tls
     for mut buf in parts.iter().copied() {
         while !buf.is_empty() {
             clock.check()?;
+            let pending_before = pending_tls(conn);
             match conn.write(&buf[..buf.len().min(WRITE_MAX)]) {
                 // A partial TLS record write can leave the plaintext buffer full.
                 Ok(0) if pending_tls(conn) => wait(io::ErrorKind::WouldBlock.into(), moved)?,
+                // The same call can then drain the records without accepting this slice.
+                Ok(0) if pending_before => moved = Instant::now(),
                 Ok(0) => return Err(io::Error::from(io::ErrorKind::WriteZero).into()),
                 Ok(n) => {
                     buf = &buf[n..];
@@ -782,6 +785,7 @@ mod tests {
     fn tls_put_continues_when_a_partial_record_leaves_the_send_buffer_full() {
         struct Burst {
             writes: usize,
+            block_until: usize,
             wire: Vec<u8>,
         }
         impl Read for Burst {
@@ -794,8 +798,7 @@ mod tests {
                 self.writes += 1;
                 let bytes = match self.writes {
                     1 => &bytes[..1],
-                    // Block both the rest of the prior write and rustls's post-write attempt.
-                    2 | 3 => return Err(io::ErrorKind::WouldBlock.into()),
+                    n if n <= self.block_until => return Err(io::ErrorKind::WouldBlock.into()),
                     _ => bytes,
                 };
                 self.wire.write(bytes)
@@ -805,26 +808,30 @@ mod tests {
                 Ok(())
             }
         }
-        let (mut client, mut server) = memory_tls();
-        let prefix = [b'H'; 32];
-        client.set_buffer_limit(Some(prefix.len()));
-        client.writer().write_all(&prefix).unwrap();
-        let mut stream = rustls::StreamOwned::new(client, Burst { writes: 0, wire: Vec::new() });
         let stop = AtomicBool::new(false);
         let clock = Clock { stop: &stop, idle: CONNECT, heard: Instant::now(), until: None };
         let body: Vec<_> = (0..1000).map(|i| (i % 251) as u8).collect();
-        put_parts(&mut stream, &[&body[..83], &body[83..]], &clock, |s| s.conn.wants_write()).unwrap();
-        assert!(!stream.conn.wants_write());
-        let mut wire = stream.sock.wire.as_slice();
-        let mut received = Vec::new();
-        while !wire.is_empty() {
-            assert_ne!(server.read_tls(&mut wire).unwrap(), 0);
-            let count = server.process_new_packets().unwrap().plaintext_bytes_to_read();
-            let at = received.len();
-            received.resize(at + count, 0);
-            server.reader().read_exact(&mut received[at..]).unwrap();
+        let prefix = [b'H'; 32];
+        // Allow rustls's post-write attempt to drain the record, then test it blocked too.
+        for block_until in [2, 3] {
+            let (mut client, mut server) = memory_tls();
+            client.set_buffer_limit(Some(prefix.len()));
+            client.writer().write_all(&prefix).unwrap();
+            let mut stream = rustls::StreamOwned::new(client, Burst { writes: 0, block_until, wire: Vec::new() });
+            put_parts(&mut stream, &[&body[..83], &body[83..]], &clock, |s| s.conn.wants_write())
+                .unwrap_or_else(|err| panic!("blocked through write {block_until}: {err:?}"));
+            assert!(!stream.conn.wants_write());
+            let mut wire = stream.sock.wire.as_slice();
+            let mut received = Vec::new();
+            while !wire.is_empty() {
+                assert_ne!(server.read_tls(&mut wire).unwrap(), 0);
+                let count = server.process_new_packets().unwrap().plaintext_bytes_to_read();
+                let at = received.len();
+                received.resize(at + count, 0);
+                server.reader().read_exact(&mut received[at..]).unwrap();
+            }
+            assert_eq!(received, [prefix.as_slice(), &body].concat());
         }
-        assert_eq!(received, [prefix.as_slice(), &body].concat());
     }
 
     #[test]
