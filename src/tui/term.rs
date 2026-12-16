@@ -141,6 +141,10 @@ impl App {
         let mut lines = vec![Line::from(head)];
         let indent = " ".repeat(6 + who_w + 3);
         let body = |l: Vec<Span<'static>>| Line::from([vec![Span::raw(indent.clone())], l].concat());
+        if let Some(code) = e.live_code.as_ref().filter(|c| !c.text.is_empty()) {
+            lines.extend(code.rows(body_w, lang).into_iter().map(body));
+            return lines;
+        }
         // a member's plan, as a checklist: its items, not its output
         if let Some(items) = todos {
             for (status, text) in items {
@@ -766,21 +770,7 @@ pub(super) fn edit_lines(diff: &[(Mark, String)], w: usize, lang: Option<crate::
         // break cuts keeps its colour, a wide character takes two
         let mut spans = super::diff_line(mark, text.to_owned(), 0, lang).spans.into_iter();
         let sign = spans.next().unwrap_or_default();
-        let mut pieces: Vec<(Vec<Span<'static>>, usize)> = vec![(Vec::new(), 0)];
-        for s in spans {
-            for c in s.content.chars() {
-                let cw = c.width().unwrap_or(0);
-                if pieces.last().is_some_and(|&(_, used)| used > 0 && used + cw > room) {
-                    pieces.push((Vec::new(), 0));
-                }
-                let (row, used) = pieces.last_mut().expect("a row");
-                match row.last_mut() {
-                    Some(last) if last.style == s.style => last.content.to_mut().push(c),
-                    _ => row.push(Span::styled(c.to_string(), s.style)),
-                }
-                *used += cw;
-            }
-        }
+        let mut pieces = wrapped(spans, room);
         if !whole {
             pieces.truncate(1);
         }
@@ -801,6 +791,54 @@ pub(super) fn edit_lines(diff: &[(Mark, String)], w: usize, lang: Option<crate::
         }
     }
     (lines, rows.len())
+}
+
+fn wrapped(spans: impl IntoIterator<Item = Span<'static>>, room: usize) -> Vec<(Vec<Span<'static>>, usize)> {
+    let mut pieces = Vec::new();
+    let (mut row, mut used) = (Vec::<Span<'static>>::new(), 0);
+    for s in spans {
+        for c in s.content.chars() {
+            let cw = c.width().unwrap_or(0);
+            if used > 0 && used + cw > room {
+                pieces.push((std::mem::take(&mut row), used));
+                used = 0;
+            }
+            match row.last_mut() {
+                Some(last) if last.style == s.style => last.content.to_mut().push(c),
+                _ => row.push(Span::styled(c.to_string(), s.style)),
+            }
+            used += cw;
+        }
+    }
+    pieces.push((row, used));
+    pieces
+}
+
+impl super::LiveCode {
+    fn rows(&self, width: usize, lang: Option<crate::text::syntax::Lang>) -> Vec<Vec<Span<'static>>> {
+        let mut rows = Vec::with_capacity(super::CODE_TAIL);
+        let count = self.newlines + usize::from(!self.text.ends_with('\n'));
+        let digits = count.to_string().len();
+        let room = width.saturating_sub(digits + 1).max(1);
+        for (offset, line) in self.text.lines().rev().enumerate() {
+            let text = line.replace('\t', "    ");
+            let spans = match lang {
+                Some(lang) => crate::text::syntax::highlight(lang, &text, Style::default()),
+                None => vec![Span::raw(text)],
+            };
+            for (i, (mut row, _)) in wrapped(spans, room).into_iter().enumerate().rev() {
+                let label = if i == 0 { format!("{:>digits$} ", count - offset) } else { " ".repeat(digits + 1) };
+                row.insert(0, Span::styled(label, Style::default().fg(Color::DarkGray)));
+                rows.push(row);
+                if rows.len() == super::CODE_TAIL {
+                    rows.reverse();
+                    return rows;
+                }
+            }
+        }
+        rows.reverse();
+        rows
+    }
 }
 
 /// The numbers' column of hunks, as wide as the largest number in them.

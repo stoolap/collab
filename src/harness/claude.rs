@@ -505,8 +505,10 @@ impl Partials {
                 let (block, index) = (&event["content_block"], event["index"].as_u64()?);
                 let (id, tool) = (block["id"].as_str().filter(|id| !id.is_empty())?, block["name"].as_str()?);
                 self.0.retain(|(i, ..)| *i != index);
-                self.0.push((index, id.to_owned(), tool.to_owned(), PartialCall::default()));
-                Some(AgentEvent::Preview(Preview::Call { id: id.to_owned(), tool: tool.to_owned(), path: None, lines: 0 }))
+                let mut call = PartialCall::new(tool);
+                let event = call.preview(id, tool.into(), true);
+                self.0.push((index, id.to_owned(), tool.to_owned(), call));
+                Some(event)
             }
             "content_block_delta" => {
                 let delta = &event["delta"];
@@ -518,7 +520,7 @@ impl Partials {
                 if !call.feed(delta["partial_json"].as_str().unwrap_or_default()) {
                     return Some(AgentEvent::RequestState(RequestState::Progress));
                 }
-                Some(AgentEvent::Preview(Preview::Call { id: id.clone(), tool: tool.clone(), path: call.path().map(str::to_owned), lines: call.lines() }))
+                Some(call.preview(id, tool.clone(), false))
             }
             "content_block_stop" if !self.0.is_empty() && mine() => {
                 let index = event["index"].as_u64();
@@ -1423,9 +1425,8 @@ mod tests {
     use super::*;
 
     /// Claude Code's partial lines of a message with a thought and two
-    /// calls (docs.anthropic.com streaming: content_block_start,
-    /// input_json_delta): a card a call, by its id, and only what is
-    /// whole of its input; a subagent's calls and a permission request's.
+    /// calls (content_block_start, input_json_delta): one card per call,
+    /// by its id, with Write text but no other tool input.
     #[test]
     fn streamed_calls_preview_by_id_and_a_request_names_its_call() {
         let line = |event: Value| json!({"type": "stream_event", "event": event, "parent_tool_use_id": null});
@@ -1436,6 +1437,7 @@ mod tests {
             |index: u64, json: &str| line(json!({"type": "content_block_delta", "index": index, "delta": {"type": "input_json_delta", "partial_json": json}}));
         let mut process = process_events("ann".into(), None, None);
         let mut said = Vec::new();
+        let mut source = String::new();
         for m in [
             line(json!({"type": "message_start", "message": {}})),
             line(json!({"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "hm"}})),
@@ -1451,7 +1453,10 @@ mod tests {
         ] {
             for e in process(m) {
                 said.push(match e {
-                    AgentEvent::Preview(Preview::Call { id, tool, path, lines }) => format!("{id} {tool} {path:?} {lines}"),
+                    AgentEvent::Preview(Preview::Call { id, tool, path, lines, text }) => {
+                        source.push_str(&text.text);
+                        format!("{id} {tool} {path:?} {lines}")
+                    }
                     AgentEvent::Preview(Preview::ThoughtDelta(_)) => "thought".into(),
                     AgentEvent::Preview(Preview::Reset) => "reset".into(),
                     AgentEvent::RequestState(_) => "progress".into(),
@@ -1468,11 +1473,12 @@ mod tests {
                 "progress",
                 "toolu_w Write Some(\"/w/report.txt\") 2",
                 "toolu_w Write Some(\"/w/report.txt\") 3",
-                "progress",
+                "toolu_w Write Some(\"/w/report.txt\") 3",
                 "toolu_p mcp__collab__post None 0",
                 "progress"
             ]
         );
+        assert_eq!(source, "a\nb\nc more");
         // a subagent's call shows in its sheet once whole
         // nor does its block's end end the member's own call of that index
         let subagent = |mut m: Value| {

@@ -593,9 +593,11 @@ impl Member<'_> {
                     emit(AgentEvent::ApiAttempt(attempt));
                 }
                 Event::CallStart { item, call, name } if !call.is_empty() => {
-                    let shown = crate::harness::native::run::shown_name(name, &PartialCall::default());
-                    writing.push((item.to_owned(), call.to_owned(), name.to_owned(), PartialCall::default()));
-                    emit(AgentEvent::Preview(Preview::Call { id: call.to_owned(), tool: shown, path: None, lines: 0 }));
+                    let mut partial = PartialCall::new(name);
+                    let shown = crate::harness::native::run::shown_name(name, &partial);
+                    emit(partial.preview(call, shown, true));
+                    writing.retain(|(seen, ..)| seen != item);
+                    writing.push((item.to_owned(), call.to_owned(), name.to_owned(), partial));
                 }
                 Event::CallStart { .. } => emit(AgentEvent::RequestState(crate::runtime::agents::RequestState::Progress)),
                 Event::CallDelta { item, delta } => {
@@ -606,7 +608,7 @@ impl Member<'_> {
                     match changed {
                         Some((_, id, name, args)) => {
                             let tool = crate::harness::native::run::shown_name(name, args);
-                            emit(AgentEvent::Preview(Preview::Call { id: id.clone(), tool, path: args.path().map(str::to_owned), lines: args.lines() }));
+                            emit(args.preview(id, tool, false));
                         }
                         None => emit(AgentEvent::RequestState(crate::runtime::agents::RequestState::Progress)),
                     }

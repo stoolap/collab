@@ -313,6 +313,15 @@ impl App {
                 if let Some(lines) = e.preparing.filter(|_| state == ToolState::Running) {
                     t = t.prop("meta", (!named).then(|| format!("@{}", e.who)).into_iter().chain(prepared(lines)).collect::<Vec<_>>());
                 }
+                if let Some(code) = e.live_code.as_ref().filter(|c| !c.text.is_empty()) {
+                    let path = tool_line(&e.text).target;
+                    let lang = std::path::Path::new(path).extension().and_then(|s| s.to_str()).unwrap_or_default();
+                    return t
+                        .prop("collapsible", true)
+                        .prop("collapsed", true)
+                        .prop("preview", serde_json::json!({ "tail": super::super::CODE_TAIL }))
+                        .child(ui::code(code.text.clone()).lang(lang.to_owned()).numbers(true).key("live-code"));
+                }
                 // a search's head says what it found: "5 matches in 4 files"
                 if let Some(m) = &e.matches {
                     t = t.prop("note", m.summary());

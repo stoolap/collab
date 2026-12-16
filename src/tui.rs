@@ -371,7 +371,18 @@ struct Entry {
     /// A tool call the model still writes: the lines its text has so far.
     /// The call's input comes with its `ToolUse`.
     preparing: Option<usize>,
+    /// Display only. The pending mask and its masked text leave together.
+    live_code: Option<Box<LiveCode>>,
 }
+
+#[derive(Default)]
+struct LiveCode {
+    text: String,
+    mask: secrets::Stream,
+    newlines: usize,
+}
+
+const CODE_TAIL: usize = 8;
 
 const TURN_ENDED: &str = "· turn ended";
 

@@ -2123,27 +2123,33 @@ fn written_call(id: &str, name: &str, args: Value, piece: usize) -> String {
     sse(&events)
 }
 
-/// A call's card opens at its first piece, by its call id; only the
-/// patch's first path, once whole, and its added lines show before the
-/// call runs, under the name the finished call has.
+/// A new file's content comes in pieces under the finished call's id.
 #[test]
-fn a_call_written_piece_by_piece_previews_only_its_path_and_lines() {
+fn an_added_file_previews_its_new_source_as_openai_writes_it() {
     let dir = tempfile::tempdir().unwrap();
     let add = "*** Begin Patch\n*** Add File: b.txt\n+new\n+file\n*** End Patch";
     let (url, _got) = server(vec![Some(written_call("c1", "apply_patch", serde_json::json!({"patch": add}), 3)), Some(answer("ok"))]);
     let r = turn(&url, dir.path(), &db(), "auto", &AtomicBool::new(false), |_| {});
-    let shown: Vec<_> = r
+    let mut shown: Vec<_> = r
         .events
         .iter()
         .filter_map(|e| match e {
-            AgentEvent::Preview(Preview::Call { id, tool, path, lines }) => Some(format!("{id} {tool} {path:?} {lines}")),
+            AgentEvent::Preview(Preview::Call { id, tool, path, lines, .. }) => Some(format!("{id} {tool} {path:?} {lines}")),
             AgentEvent::ToolUse { id, name, .. } => Some(format!("{id} {name} used")),
             _ => None,
         })
         .collect();
+    shown.dedup();
     assert_eq!(shown, ["c1 Edit None 0", "c1 Write Some(\"b.txt\") 0", "c1 Write Some(\"b.txt\") 1", "c1 Write Some(\"b.txt\") 2", "c1 Write used"]);
-    // no piece shows the patch's text
-    assert!(!r.events.iter().any(|e| matches!(e, AgentEvent::Preview(Preview::Call { path: Some(p), .. }) if p.contains("new"))));
+    let source: String = r
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            AgentEvent::Preview(Preview::Call { text, .. }) => Some(text.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(source, "new\nfile\n");
 }
 
 #[test]

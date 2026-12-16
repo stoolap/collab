@@ -603,7 +603,7 @@ impl App {
             AgentEvent::Thinking(t) => self.finish_thought(i, &name, t),
             AgentEvent::Preview(agents::Preview::ThoughtDelta(d)) => self.thought_delta(i, &name, d),
             AgentEvent::Preview(agents::Preview::Reset) => (),
-            AgentEvent::Preview(agents::Preview::Call { id, tool, path, lines }) => self.call_preview(i, id, tool, path, lines),
+            AgentEvent::Preview(agents::Preview::Call { id, tool, path, lines, text }) => self.call_preview(i, id, tool, path, lines, text),
             AgentEvent::AskCall { request_id, call } => {
                 self.ask_calls.insert(request_id, call);
             }

@@ -13,8 +13,15 @@
 // limitations under the License.
 
 //! What a tool call's card shows while the model writes the call's input:
-//! its path once the path is whole, and the lines it adds so far. Nothing
-//! else of the input leaves this reader.
+//! its path once the path is whole, the lines it adds so far, and the
+//! new source text of a Write. Nothing else leaves this reader.
+
+use std::time::{Duration, Instant};
+
+use super::{AgentEvent, CallText, Preview};
+
+mod string;
+use string::Decoder;
 
 /// The keys of a path the card names.
 const PATH_KEYS: [&str; 2] = ["file_path", "notebook_path"];
@@ -56,9 +63,63 @@ pub struct PartialCall {
     key: Vec<u8>,
     /// A path's value, or the patch's line, as JSON writes it.
     raw: Vec<u8>,
+    source: Source,
+    decoder: Decoder,
+    text: Vec<u8>,
+    end: bool,
+    patch_line: PatchLine,
+    stats: Stats,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Source {
+    #[default]
+    None,
+    Write,
+    Patch,
+}
+
+#[derive(Default)]
+enum PatchLine {
+    #[default]
+    Start,
+    Header,
+    Added,
+    Skip,
+}
+
+#[derive(Default)]
+struct Stats {
+    times: Option<(Instant, Instant)>,
+    bytes: usize,
+    pieces: usize,
+    gap: Duration,
 }
 
 impl PartialCall {
+    pub fn new(tool: &str) -> Self {
+        let mut call = Self::default();
+        call.name(tool);
+        call
+    }
+
+    pub fn name(&mut self, tool: &str) {
+        if self.stats.pieces != 0 {
+            return;
+        }
+        self.source = match tool {
+            "Write" => Source::Write,
+            "apply_patch" => Source::Patch,
+            _ => Source::None,
+        };
+    }
+
+    pub fn preview(&mut self, id: &str, tool: String, first: bool) -> AgentEvent {
+        let text = String::from_utf8(std::mem::take(&mut self.text)).unwrap_or_default();
+        let end = std::mem::take(&mut self.end);
+        AgentEvent::Preview(Preview::Call { id: id.into(), tool, path: self.path.clone(), lines: self.lines(), text: CallText { first, text, end } })
+    }
+
     /// The path, once its value is whole.
     pub fn path(&self) -> Option<&str> {
         self.path.as_deref()
@@ -74,32 +135,37 @@ impl PartialCall {
         self.newlines + usize::from(self.open_line) + self.added
     }
 
-    /// Reads the next piece. Returns true when the path or the line count
-    /// changed.
+    /// Reads the next piece. Returns true when there is a display update.
     pub fn feed(&mut self, piece: &str) -> bool {
+        self.stats.piece(piece.len());
+        self.text.clear();
+        self.end = false;
         let before = (self.path.is_some(), self.lines());
         for &b in piece.as_bytes() {
             self.byte(b);
         }
-        before != (self.path.is_some(), self.lines())
+        before != (self.path.is_some(), self.lines()) || !self.text.is_empty() || self.end
     }
 
     fn byte(&mut self, b: u8) {
         let Some(field) = self.string else { return self.structure(b) };
-        if std::mem::take(&mut self.escape) {
-            match field {
-                Field::Text if b == b'n' => {
-                    self.newlines += 1;
-                    self.open_line = false;
+        if matches!(field, Field::Text | Field::Patch) {
+            let mut decoder = std::mem::take(&mut self.decoder);
+            let closed = decoder.byte(b, |d| self.decoded(field, d));
+            self.decoder = decoder;
+            if closed {
+                if field == Field::Patch {
+                    self.end_patch_line();
                 }
-                Field::Text => self.open_line = true,
-                Field::Patch if b == b'n' => {
-                    // the line break's backslash is not the line's
-                    self.raw.pop();
-                    return self.patch_line();
+                if self.shows(field) {
+                    self.end = true;
+                    self.source = Source::None;
                 }
-                _ => {}
+                self.close(field);
             }
+            return;
+        }
+        if std::mem::take(&mut self.escape) {
             return self.keep(field, b);
         }
         match b {
@@ -108,15 +174,7 @@ impl PartialCall {
                 self.escape = true;
                 self.keep(field, b);
             }
-            _ => {
-                match field {
-                    Field::Text => self.open_line = true,
-                    // a line the patch adds counts from its first character
-                    Field::Patch if b == b'+' && self.raw.is_empty() => self.added += 1,
-                    _ => {}
-                }
-                self.keep(field, b);
-            }
+            _ => self.keep(field, b),
         }
     }
 
@@ -148,7 +206,10 @@ impl PartialCall {
         match std::str::from_utf8(&self.key).unwrap_or_default() {
             key if PATH_KEYS.contains(&key) && self.path.is_none() => Field::Path,
             TEXT_KEY => Field::Text,
-            PATCH_KEY => Field::Patch,
+            PATCH_KEY => {
+                self.patch_line = PatchLine::Start;
+                Field::Patch
+            }
             _ => Field::Other,
         }
     }
@@ -156,34 +217,100 @@ impl PartialCall {
     fn keep(&mut self, field: Field, b: u8) {
         match field {
             Field::Key if self.key.len() <= MAX_KEY => self.key.push(b),
-            Field::Path | Field::Patch if self.raw.len() <= MAX_PATH => self.raw.push(b),
+            Field::Path if self.raw.len() <= MAX_PATH => self.raw.push(b),
             _ => {}
         }
     }
 
     fn close(&mut self, field: Field) {
         self.string = None;
-        match field {
-            Field::Path => self.path = decode(&self.raw).filter(|p| !p.is_empty()),
-            // its last line ends with the string
-            Field::Patch => self.patch_line(),
+        if field == Field::Path {
+            self.path = (self.raw.len() <= MAX_PATH).then(|| decode(&self.raw)).flatten().filter(|p| !p.is_empty());
+        }
+        self.raw.clear();
+    }
+
+    fn shows(&self, field: Field) -> bool {
+        matches!((self.source, field), (Source::Write, Field::Text))
+            || self.source == Source::Patch && self.patch_tool == Some("Write") && field == Field::Patch
+    }
+
+    fn decoded(&mut self, field: Field, byte: u8) {
+        if field == Field::Text {
+            self.open_line = byte != b'\n';
+            self.newlines += usize::from(!self.open_line);
+            if self.shows(field) {
+                self.text.push(byte);
+            }
+            return;
+        }
+        if byte == b'\n' {
+            if matches!(self.patch_line, PatchLine::Added) && self.shows(field) {
+                self.text.push(byte);
+            }
+            self.end_patch_line();
+            return;
+        }
+        match self.patch_line {
+            PatchLine::Start if byte == b'+' => {
+                self.added += 1;
+                self.patch_line = PatchLine::Added;
+            }
+            PatchLine::Start if byte == b'*' => {
+                self.patch_line = PatchLine::Header;
+                self.raw.push(byte);
+            }
+            PatchLine::Start => self.patch_line = PatchLine::Skip,
+            PatchLine::Added if self.shows(field) => self.text.push(byte),
+            PatchLine::Header if self.raw.len() <= MAX_PATH => {
+                self.raw.push(byte);
+                if self.raw == b"*** " && self.path.is_some() && self.shows(field) {
+                    self.end = true;
+                    self.source = Source::None;
+                }
+            }
             _ => {}
         }
-        self.raw = Vec::new();
     }
 
     /// A whole line of the patch: its first file header names the call's
     /// path and tool, as `patch::shown` names the finished call's.
-    fn patch_line(&mut self) {
-        let line = std::mem::take(&mut self.raw);
-        if self.path.is_some() || line.len() > MAX_PATH {
+    fn end_patch_line(&mut self) {
+        self.patch_line = PatchLine::Start;
+        let Some(line) = std::str::from_utf8(&self.raw).ok().filter(|s| self.path.is_none() && s.len() <= MAX_PATH) else {
+            self.raw.clear();
             return;
-        }
-        let Some(line) = decode(&line) else { return };
+        };
         let headers = [("*** Add File: ", "Write"), ("*** Update File: ", "Edit"), ("*** Delete File: ", "Edit")];
         if let Some((path, tool)) = headers.iter().find_map(|(h, tool)| Some((line.strip_prefix(h)?.trim(), *tool))) {
             self.path = Some(path.to_owned()).filter(|p| !p.is_empty());
             self.patch_tool = self.path.is_some().then_some(tool);
+        }
+        self.raw.clear();
+    }
+}
+
+impl Stats {
+    fn piece(&mut self, bytes: usize) {
+        if bytes == 0 {
+            return;
+        }
+        let now = Instant::now();
+        let (_, last) = self.times.get_or_insert((now, now));
+        self.gap = self.gap.max(now.saturating_duration_since(*last));
+        *last = now;
+        self.pieces += 1;
+        self.bytes += bytes;
+    }
+}
+
+impl Drop for Stats {
+    fn drop(&mut self) {
+        if let Some((first, last)) = self.times {
+            let elapsed = last.saturating_duration_since(first);
+            if elapsed > Duration::from_secs(2) {
+                crate::log!("tool input: {} ms, {} bytes, {} pieces, max gap {} ms", elapsed.as_millis(), self.bytes, self.pieces, self.gap.as_millis());
+            }
         }
     }
 }

@@ -51,7 +51,7 @@ fn ask(endpoint: &Endpoint, taken: &dyn Fn(&str) -> bool) -> (Result<Answer, Fai
         Event::Thinking(t) => heard.push(format!("thinking:{t}")),
         Event::Progress => {}
         Event::Status(s) => heard.push(format!("status:{s}")),
-        Event::Call { id, name, call } => heard.push(format!("call:{id} {name} {:?} {}", call.path(), call.lines())),
+        Event::Call { id, name, call, .. } => heard.push(format!("call:{id} {name} {:?} {}", call.path(), call.lines())),
     });
     (got, heard)
 }
@@ -112,6 +112,33 @@ fn a_call_id_the_session_has_or_the_answer_repeats_is_made_new() {
     assert_eq!(answer.usage, None);
     let message: Value = serde_json::from_str(answer.message.get()).unwrap();
     assert_eq!(message["content"], Value::Null);
+}
+
+#[test]
+fn an_added_file_previews_its_source_only_if_its_id_arrives_first() {
+    for late in [false, true] {
+        let first = r#"{"patch":"*** Begin Patch\n*** Add File: f.txt\n+hello "#;
+        let second = r#"world\n*** End Patch"}"#;
+        let call = |function: Value, id: Option<&str>| json!({"choices":[{"delta":{"tool_calls":[{"index":0,"id":id,"function":function}]}}]});
+        let (e, _, server) = fake(vec![sse(&[
+            call(json!({"name":"apply_patch","arguments":first}), (!late).then_some("c1")),
+            call(json!({"arguments":second}), late.then_some("c1")),
+        ])]);
+        let mut source = String::new();
+        let answer = stream(&e, body().as_bytes(), true, &none, &AtomicBool::new(false), Duration::from_secs(5), |e| {
+            if let Event::Call { id, name, call, first } = e {
+                let crate::runtime::agents::AgentEvent::Preview(crate::runtime::agents::Preview::Call { text, .. }) = call.preview(id, name.into(), first)
+                else {
+                    unreachable!()
+                };
+                source.push_str(&text.text);
+            }
+        })
+        .unwrap();
+        server.join().unwrap();
+        assert_eq!(answer.calls[0].args, format!("{first}{second}"));
+        assert_eq!(source, if late { "" } else { "hello world\n" });
+    }
 }
 
 #[test]

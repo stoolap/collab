@@ -203,14 +203,22 @@ pub enum Preview {
     ThoughtDelta(String),
     /// A new attempt began: the last one's thought and unfinished calls go.
     Reset,
-    /// A tool call the model is writing: its path once whole, the lines of
-    /// its text so far. Its input itself does not come.
+    /// A tool call the model is writing. Only Write previews carry text;
+    /// the screen masks it before storing or displaying it.
     Call {
         id: String,
         tool: String,
         path: Option<String>,
         lines: usize,
+        text: CallText,
     },
+}
+
+#[derive(Default)]
+pub struct CallText {
+    pub first: bool,
+    pub text: String,
+    pub end: bool,
 }
 
 pub enum AgentEvent {

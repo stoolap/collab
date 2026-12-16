@@ -612,12 +612,10 @@ impl Turn<'_> {
                     thought.push_str(d);
                     emit(AgentEvent::Preview(Preview::ThoughtDelta(d.to_owned())));
                 }
-                Heard::Event(chat::Event::Call { id, name, call }) => emit(AgentEvent::Preview(Preview::Call {
-                    id: id.to_owned(),
-                    tool: crate::harness::native::run::shown_name(name, call),
-                    path: call.path().map(str::to_owned),
-                    lines: call.lines(),
-                })),
+                Heard::Event(chat::Event::Call { id, name, call, first }) => {
+                    let tool = crate::harness::native::run::shown_name(name, call);
+                    emit(call.preview(id, tool, first));
+                }
                 Heard::Event(_) => emit(AgentEvent::RequestState(RequestState::Progress)),
             });
             let answer = match got {

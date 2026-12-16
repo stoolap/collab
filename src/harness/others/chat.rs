@@ -48,7 +48,7 @@ pub enum Event<'a> {
     Progress,
     /// A tool call the model writes, by the id the endpoint gave it: what
     /// is whole of its arguments changed.
-    Call { id: &'a str, name: &'a str, call: &'a PartialCall },
+    Call { id: &'a str, name: &'a str, call: &'a mut PartialCall, first: bool },
     /// The endpoint refused the request with this HTTP status.
     Status(u16),
 }
@@ -504,9 +504,14 @@ fn chunk(data: &[u8], endpoint: &Endpoint, taken: &dyn Fn(&str) -> bool, state: 
                     state.calls[at].shown = Some(id_kept(&state.calls[..=at], taken));
                 }
                 let c = &mut state.calls[at];
+                // Do not start in the middle of a content stream: the
+                // missing prefix can be the start of a credential.
+                if first && c.shown == Some(true) {
+                    c.partial.name(&c.name);
+                }
                 let changed = c.partial.feed(tc.function.as_ref().and_then(|f| f.arguments.as_deref()).unwrap_or_default());
                 if c.shown == Some(true) && (changed || first) {
-                    on(Event::Call { id: &c.id, name: &c.name, call: &c.partial });
+                    on(Event::Call { id: &c.id, name: &c.name, call: &mut c.partial, first });
                 }
             }
         }

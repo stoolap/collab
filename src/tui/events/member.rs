@@ -50,27 +50,38 @@ impl App {
     /// piece, where the finished call stands, with only what is whole of
     /// it; the same card goes on with the call. A post shows only its
     /// name, and the other collab calls no card, as their calls do.
-    pub(super) fn call_preview(&mut self, i: usize, id: String, tool: String, path: Option<String>, lines: usize) {
+    pub(super) fn call_preview(&mut self, i: usize, id: String, tool: String, path: Option<String>, lines: usize, text: agents::CallText) {
         if matches!(tool.as_str(), "TodoWrite" | "ExitPlanMode" | "EnterPlanMode") || (agents::is_quiet_tool(&tool) && tool != "mcp__collab__post") {
             return;
         }
         if let Some(&ix) = self.tools.get(&id) {
             let e = &mut self.entries[ix];
-            if e.preparing.is_none() || e.kind != Kind::Tool(ToolState::Running) {
+            if e.agent != Some(i) || e.preparing.is_none() || e.kind != Kind::Tool(ToolState::Running) {
                 return;
             }
             e.preparing = Some(lines);
+            if text.first {
+                e.live_code = None;
+                e.text = prepared_head(&tool, path.as_deref(), &self.agents[i].dir);
+            }
             // a path, once whole, stays: the head changes once, as its
             // path comes (a head with no path is the tool's one word)
             if path.is_some() && !e.text.contains(' ') {
                 e.text = prepared_head(&tool, path.as_deref(), &self.agents[i].dir);
             }
+            e.code_piece(text);
+            return;
+        }
+        // A trimmed or dropped card cannot resume without its earlier
+        // mask state. The missing prefix can be the start of a secret.
+        if !text.first {
             return;
         }
         let head = prepared_head(&tool, path.as_deref(), &self.agents[i].dir);
         let name = self.agents[i].name.clone();
         let ix = self.entry(&name, Some(i), Kind::Tool(ToolState::Running), head, String::new());
         self.entries[ix].preparing = Some(lines);
+        self.entries[ix].code_piece(text);
         self.tools.insert(id, ix);
         if joins_run(&tool) {
             self.join_run(i, ix);
@@ -106,6 +117,7 @@ impl App {
         let e = &mut self.entries[ix];
         e.attempt = AttemptLine::Discarded;
         e.text.clear();
+        e.live_code = None;
         let shown = !e.hidden;
         if self.sel == Some(ix) {
             self.sel = None;

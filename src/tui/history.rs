@@ -142,6 +142,7 @@ impl App {
             to: Vec::new(),
             code: None,
             preparing: None,
+            live_code: None,
         })
     }
 
@@ -502,6 +503,7 @@ impl App {
                 to: Vec::new(),
                 code: k.code,
                 preparing: None,
+                live_code: None,
             });
             if self.entries[ix].kind == Kind::Mine {
                 self.entries[ix].to = self.addressed(&self.entries[ix].text);

@@ -6,7 +6,8 @@ use agents::Preview;
 use serde_json::json;
 
 fn written(id: &str, tool: &str, path: Option<&std::path::Path>, lines: usize) -> AgentEvent {
-    AgentEvent::Preview(Preview::Call { id: id.into(), tool: tool.into(), path: path.map(|p| p.display().to_string()), lines })
+    let text = agents::CallText { first: path.is_none(), ..Default::default() };
+    AgentEvent::Preview(Preview::Call { id: id.into(), tool: tool.into(), path: path.map(|p| p.display().to_string()), lines, text })
 }
 
 fn tool_rows(app: &App) -> Vec<usize> {
@@ -36,6 +37,109 @@ fn tern_tools(app: &App) -> Vec<serde_json::Map<String, Value>> {
 
 fn end_turn(app: &mut App) {
     app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: Never });
+}
+
+fn write_piece(app: &mut App, call: &mut agents::PartialCall, piece: &str, first: bool) {
+    if call.feed(piece) || first {
+        app.agent_event(0, call.preview("live", "Write".into(), first));
+    }
+}
+
+fn code_node(app: &App, ix: usize) -> Option<Value> {
+    app.transcript_node(ix, false, false, false).child_nodes().iter().find(|n| n.kind() == "code").map(|n| n.to_json())
+}
+
+#[test]
+fn live_write_code_appends_in_tern_and_shows_only_eight_wrapped_terminal_rows() {
+    use tern_sdk::reconcile::Doc;
+    use tern_sdk::wire::{Op, TextMode};
+
+    let mut app = app();
+    let mut call = agents::PartialCall::new("Write");
+    write_piece(&mut app, &mut call, r#"{"file_path":"src/new.rs","content":"fn z"#, true);
+    let ix = app.tools["live"];
+    let serial = app.entries[ix].serial;
+    let first = code_node(&app, ix).unwrap();
+    assert_eq!(first["p"]["text"], "fn z");
+    assert_eq!(first["p"]["lang"], "rs");
+    assert_eq!(first["p"]["numbers"], true);
+    assert_eq!(tern_tools(&app)[0]["preview"], json!({ "tail": 8 }));
+    let before = Doc::from_view(app.view()).unwrap();
+    write_piece(&mut app, &mut call, "() {}", false);
+    let after = Doc::from_view(app.view()).unwrap();
+    let ops = before.ops(&after, "s1");
+    assert!(ops.iter().any(|op| matches!(op, Op::Text { id, mode: TextMode::Append, text } if id.ends_with(".live-code") && text == "() {}")), "{ops:?}");
+
+    let lines = (1..=12).map(|n| format!("\\nfn line{n}() {{}}")).collect::<String>();
+    write_piece(&mut app, &mut call, &lines, false);
+    write_piece(&mut app, &mut call, r#"\nfinal-tail"}"#, false);
+    let narrow = app.tool_lines(ix, &app.entries[ix], ToolState::Running, false, 6, 8);
+    assert_eq!(narrow.len(), 9);
+    assert!(narrow.last().unwrap().to_string().ends_with("-tail"), "{narrow:?}");
+    assert!(narrow.iter().skip(1).any(|l| l.spans.iter().any(|s| s.style.fg == Some(Color::LightMagenta))));
+    assert!(!narrow.iter().any(|l| l.to_string().contains("line1()")));
+    assert!(term(&app, ix).last().unwrap().ends_with("14 final-tail"));
+
+    app.agent_event(0, AgentEvent::ToolUse { id: "live".into(), name: "Write".into(), input: json!({ "file_path": "src/new.rs", "content": "finished" }) });
+    assert_eq!(app.entries[ix].serial, serial);
+    assert!(app.entries[ix].live_code.is_none());
+    assert!(code_node(&app, ix).is_none());
+    app.agent_event(
+        0,
+        AgentEvent::Preview(Preview::Call {
+            id: "live".into(),
+            tool: "Write".into(),
+            path: None,
+            lines: 3,
+            text: agents::CallText { text: "late tail".into(), ..Default::default() },
+        }),
+    );
+    assert!(app.entries[ix].live_code.is_none());
+}
+
+#[test]
+fn live_write_masks_json_decoded_credentials_at_every_cut() {
+    use tern_sdk::reconcile::Doc;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app();
+    app.paths = Paths::new(dir.path().into(), dir.path().join("unused.sock"));
+    for source in [
+        r#"ghp_QQQQQQQQ0QQQQQQQQ "#,
+        r#"\u0067hp_QQQQQQQQ0QQQQQQQQ "#,
+        r#"Bearer QQQQQQQQQQQQQQQQ "#,
+        r#"db://user:QQQQQQQQQQQQQQQQ@host/ "#,
+        r#"-----BEGIN PRIVATE KEY-----\nQQQQQQQQQQQQQQQQ\n-----END PRIVATE KEY-----\n"#,
+    ] {
+        let input = format!(r#"{{"file_path":"safe.txt","content":"checking\n{source}after"}}"#);
+        for at in 0..=input.len() {
+            let mut call = agents::PartialCall::new("Write");
+            let mut before = Doc::new();
+            for (part, first) in [(&input[..at], true), (&input[at..], false)] {
+                write_piece(&mut app, &mut call, part, first);
+                let ix = app.tools["live"];
+                let after = Doc::from_view(app.view()).unwrap();
+                assert!(!serde_json::to_string(&before.ops(&after, "s1")).unwrap().contains('Q'), "{source} at {at}");
+                assert!(!term(&app, ix).join("\n").contains('Q'), "{source} at {at}");
+                before = after;
+            }
+            let ix = app.tools["live"];
+            let code = code_node(&app, ix).unwrap();
+            assert!(code["p"]["text"].as_str().unwrap().contains("[secret]"), "{code}");
+            app.agent_event(0, AgentEvent::Preview(Preview::Reset));
+            assert!(app.entries[ix].live_code.is_none());
+            app.drop_oldest(app.entries.len());
+        }
+    }
+    let mut call = agents::PartialCall::new("Write");
+    write_piece(&mut app, &mut call, r#"{"content":"never export this preview"#, true);
+    app.submit("/export");
+    let md = std::fs::read_to_string(std::fs::read_dir(app.paths.data.join("exports")).unwrap().next().unwrap().unwrap().path()).unwrap();
+    assert!(!md.contains("never export this preview"));
+    app.keep().unwrap();
+    let mut reopened = super::app();
+    reopened.paths.data = app.paths.data.clone();
+    assert!(reopened.restore());
+    assert!(reopened.entries.iter().all(|e| e.live_code.is_none() && !e.text.contains("never export this preview")));
 }
 
 /// Its path once whole, its lines as they come, then the call itself in
@@ -141,6 +245,7 @@ fn a_stop_while_written_ends_the_card_interrupted_and_a_late_call_opens_none() {
     app.agents[0].run_on(Box::new(super::asks::Answers(Arc::new(std::sync::Mutex::new(Vec::new())))));
     app.agents[0].status = Status::Idle;
     let file = app.agents[0].dir.join("a.rs");
+    app.agent_event(0, written("e1", "Edit", None, 0));
     app.agent_event(0, written("e1", "Edit", Some(&file), 3));
     app.agent_event(0, AgentEvent::ToolUse { id: "b1".into(), name: "Bash".into(), input: json!({ "command": "sleep 9" }) });
     app.agent_event(0, written("e2", "Write", None, 0));
@@ -172,7 +277,10 @@ fn a_dropped_attempt_takes_its_written_cards_away() {
         if case == "api retry" {
             app.agent_event(0, AgentEvent::ApiAttempt(ApiAttempt::Begin));
         }
-        app.agent_event(0, written("w1", "Write", None, 0));
+        let mut call = agents::PartialCall::new("Write");
+        write_piece(&mut app, &mut call, r#"{"content":"start ghp_0123"#, true);
+        let row = app.tools["live"];
+        assert!(code_node(&app, row).is_some());
         app.agent_event(0, written("b1", "Bash", None, 0));
         match case {
             "api retry" => app.agent_event(0, AgentEvent::ApiAttempt(ApiAttempt::Discard(None))),
@@ -184,7 +292,41 @@ fn a_dropped_attempt_takes_its_written_cards_away() {
         }
         assert!(tool_rows(&app).is_empty() && app.tools.is_empty(), "{case}");
         assert!(tern_tools(&app).is_empty(), "{case}");
+        assert!(app.entries[row].live_code.is_none(), "{case}");
+        write_piece(&mut app, &mut call, r#"4567abcdef"}"#, false);
+        assert!(!app.tools.contains_key("live"), "{case}");
     }
+}
+
+#[test]
+fn live_write_restarts_its_mask_and_drops_code_on_stop_denial_and_trim() {
+    let mut app = app();
+    app.agents[0].run_on(Box::new(super::asks::Answers(Arc::new(std::sync::Mutex::new(Vec::new())))));
+    app.agents[0].status = Status::Idle;
+    let mut call = agents::PartialCall::new("Write");
+    write_piece(&mut app, &mut call, r#"{"content":"old words ghp_0123"#, true);
+    let ix = app.tools["live"];
+    assert!(term(&app, ix).join("\n").contains("old words"));
+    let mut call = agents::PartialCall::new("Write");
+    write_piece(&mut app, &mut call, r#"{"content":"new words"#, true);
+    assert_eq!(code_node(&app, ix).unwrap()["p"]["text"], "new words");
+    app.submit("/stop @alice");
+    assert!(app.entries[ix].live_code.is_none());
+    assert!(code_node(&app, ix).is_none());
+
+    let mut app = super::app();
+    let mut call = agents::PartialCall::new("Write");
+    write_piece(&mut app, &mut call, r#"{"content":"denied code"#, true);
+    let ix = app.tools["live"];
+    app.agent_event(0, AgentEvent::ToolResult { id: "live".into(), is_error: true, text: "Denied".into() });
+    assert!(app.entries[ix].live_code.is_none());
+
+    let mut app = super::app();
+    let mut call = agents::PartialCall::new("Write");
+    write_piece(&mut app, &mut call, r#"{"content":"ghp_0123"#, true);
+    app.drop_oldest(app.entries.len());
+    write_piece(&mut app, &mut call, r#"4567abcdef"}"#, false);
+    assert!(!app.tools.contains_key("live"));
 }
 
 /// A card being written is not kept for the next start; a trim of the
@@ -254,6 +396,7 @@ fn a_written_path_shows_only_inside_the_directory_and_masked() {
     let key = "sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
     for (n, path) in [std::path::PathBuf::from("/etc/collab/secret.txt"), dir.join("../other/a.txt"), "../b.txt".into()].iter().enumerate() {
         let id = format!("w{n}");
+        app.agent_event(0, written(&id, "Write", None, 0));
         app.agent_event(0, written(&id, "Write", Some(path), 4));
         let ix = app.tools[&id];
         assert_eq!(app.entries[ix].text, "Write", "{path:?}");
@@ -262,6 +405,7 @@ fn a_written_path_shows_only_inside_the_directory_and_masked() {
         let card = tern.last().unwrap();
         assert!(!card.values().any(|v| v.to_string().contains("secret") || v.to_string().contains("..")), "{card:?}");
     }
+    app.agent_event(0, written("w3", "Write", None, 0));
     app.agent_event(0, written("w3", "Write", Some(&dir.join(format!("{key}.txt"))), 1));
     let ix = app.tools["w3"];
     assert!(!app.entries[ix].text.contains(key) && app.entries[ix].text.contains("[secret]"), "{}", app.entries[ix].text);

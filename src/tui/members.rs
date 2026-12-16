@@ -18,11 +18,27 @@ use super::*;
 use crate::runtime::forward;
 
 impl Entry {
+    pub(super) fn code_piece(&mut self, mut piece: agents::CallText) {
+        if piece.text.is_empty() && !(piece.end && self.live_code.is_some()) {
+            return;
+        }
+        let code = self.live_code.get_or_insert_with(Default::default);
+        // Strip controls before masking so they cannot separate a prefix.
+        piece.text.retain(|c| !c.is_control() || c == '\n' || c == '\t');
+        let before = code.text.len();
+        code.text.push_str(&code.mask.push_owned(piece.text));
+        if piece.end {
+            code.text.push_str(&code.mask.finish());
+        }
+        code.newlines += code.text.as_bytes()[before..].iter().filter(|&&b| b == b'\n').count();
+    }
+
     pub(super) fn interrupt_tool(&mut self, now: Instant) -> bool {
         if self.kind != Kind::Tool(ToolState::Running) {
             return false;
         }
         self.kind = Kind::Tool(ToolState::Interrupted);
+        self.live_code = None;
         self.took = Some(now.saturating_duration_since(self.since));
         self.bg = None;
         true
@@ -151,6 +167,7 @@ impl App {
     pub(super) fn tool_ended(&mut self, ix: usize, is_error: bool, text: &str) {
         let text = &secrets::mask(text);
         let e = &mut self.entries[ix];
+        e.live_code = None;
         e.kind = Kind::Tool(if is_error { ToolState::Failed } else { ToolState::Ok });
         // a failure is worth seeing even after later calls
         e.hidden &= !is_error;
@@ -320,6 +337,7 @@ impl App {
         let detail = if diff.is_empty() && tool != "mcp__collab__move_lines" { serde_json::to_string_pretty(input).unwrap_or_default() } else { String::new() };
         let e = &mut self.entries[ix];
         (e.text, e.detail, e.diff, e.preparing) = (s, secrets::mask(&detail), diff, None);
+        e.live_code = None;
     }
 
     /// /role @name ROLE: a member's role, set as the Members window's r
