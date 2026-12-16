@@ -1,3 +1,39 @@
+#[test]
+fn task_wait_cleanup_and_task_state_commit_together() {
+    let dir = tempfile::tempdir().unwrap();
+    let dsn = format!("file://{}", dir.path().join("project").display());
+    let db = Database::open(&dsn).unwrap();
+    init_schema(&db).unwrap();
+    let s = Session::new(db.clone()).unwrap();
+    let mut title = String::new();
+    for id in [1, 2] {
+        s.add_task(id, "Waiting", "ann", None, None).unwrap();
+        s.claim(id, "ann", &mut title).unwrap();
+        s.set_task_wait(id, TaskWait::Reply(10)).unwrap();
+    }
+    // Make cleanup fail after the task update; returning an error must
+    // roll back the new state, not expose an open task in between.
+    db.execute("ALTER TABLE task_waits RENAME TO held_waits", ()).unwrap();
+    assert!(s.hand_off(1, "ann", "handoff", &mut title).is_err());
+    assert!(s.release("ann", &mut Vec::new()).is_err());
+    db.execute("ALTER TABLE held_waits RENAME TO task_waits", ()).unwrap();
+    drop((s, db));
+    let s = Session::new(Database::open(&dsn).unwrap()).unwrap();
+    for id in [1, 2] {
+        let (status, owner, ..) = s.task(id).unwrap().unwrap();
+        assert_eq!((status.as_str(), owner.as_deref()), ("claimed", Some("ann")));
+        assert_eq!(s.task_wait(id).unwrap(), Some(TaskWait::Reply(10)));
+    }
+    s.hand_off(1, "ann", "handoff", &mut title).unwrap();
+    s.release("ann", &mut Vec::new()).unwrap();
+    drop(s);
+    let s = Session::new(Database::open(&dsn).unwrap()).unwrap();
+    for id in [1, 2] {
+        assert_eq!(s.task(id).unwrap().unwrap().0, "open");
+        assert_eq!(s.task_wait(id).unwrap(), None);
+    }
+}
+
 use super::*;
 
 #[test]

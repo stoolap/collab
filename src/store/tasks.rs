@@ -613,11 +613,7 @@ impl Session {
     ) -> Result<Option<Refusal>> {
         let status = if reviewer.is_some() { "review" } else { "done" };
         let (sha, commands) = delivery.flatten().unzip();
-        let changed = self.done.execute((note, id, owner, status, reviewer, no_commit, at, delivery.is_some(), sha, commands, pr))?;
-        if changed == 1 {
-            self.clear_task_wait(id)?;
-        }
-        self.describe(id, title, changed == 1)
+        self.task_change_without_wait(&self.done, (note, id, owner, status, reviewer, no_commit, at, delivery.is_some(), sha, commands, pr), id, title)
     }
 
     /// Task `id`'s subtasks still on the board, appended to `out`.
@@ -765,21 +761,23 @@ impl Session {
 
     /// Drops task `id`: `who` holds it, or wrote it and no one took it.
     pub fn drop_task(&self, id: i64, who: &str, reason: &str, title: &mut String) -> Result<Option<Refusal>> {
-        let changed = self.drop_task.execute((reason, id, who))?;
-        if changed == 1 {
-            self.clear_task_wait(id)?;
-        }
-        self.describe(id, title, changed == 1)
+        self.task_change_without_wait(&self.drop_task, (reason, id, who), id, title)
     }
 
     /// Gives task `id`, which `who` holds, back to the board with `note`
     /// for whoever claims it next.
     pub fn hand_off(&self, id: i64, who: &str, note: &str, title: &mut String) -> Result<Option<Refusal>> {
-        let changed = self.hand_off.execute((note, id, who))?;
-        if changed == 1 {
-            self.clear_task_wait(id)?;
+        self.task_change_without_wait(&self.hand_off, (note, id, who), id, title)
+    }
+
+    fn task_change_without_wait(&self, statement: &Statement, args: impl stoolap::Params, id: i64, title: &mut String) -> Result<Option<Refusal>> {
+        let mut tx = self.db.begin()?;
+        let changed = statement.execute_in(&mut tx, args)? == 1;
+        if changed {
+            tx.execute("DELETE FROM task_waits WHERE task = $1", (id,))?;
         }
-        self.describe(id, title, changed == 1)
+        tx.commit()?;
+        self.describe(id, title, changed)
     }
 
     /// The tasks `reviewer` is to review: id, owner and the commit done, if any.
@@ -896,39 +894,37 @@ impl Session {
     /// scheduled) with `note`; appends their ids to `ids`. The rows stay;
     /// one in review is finished work and stays on the board.
     pub fn drop_unfinished(&self, note: &str, ids: &mut Vec<i64>) -> Result<()> {
-        let mut rows = self.drop_unfinished.query((note,))?;
-        while rows.advance() {
-            ids.push(int(rows.current_row(), 0));
-        }
-        if let Some(e) = rows.error() {
-            return Err(e);
-        }
-        drop(rows);
-        self.db.execute("DELETE FROM task_waits WHERE task IN (SELECT id FROM tasks WHERE status = 'dropped')", ())?;
+        let mut tx = self.db.begin()?;
+        let changed = changed_tasks(self.drop_unfinished.query_in(&mut tx, (note,))?)?;
+        tx.execute("DELETE FROM task_waits WHERE task IN (SELECT id FROM tasks WHERE status = 'dropped')", ())?;
+        tx.commit()?;
+        ids.extend(changed);
         Ok(())
     }
 
     /// Reopens every task `owner` holds; appends their ids to `ids`. One
     /// scheduled for it is no one's: it comes on open when due.
     pub fn release(&self, owner: &str, ids: &mut Vec<i64>) -> Result<()> {
-        self.release_scheduled.execute((owner,))?;
-        let mut rows = self.release.query((owner,))?;
-        while rows.advance() {
-            ids.push(int(rows.current_row(), 0));
+        let mut tx = self.db.begin()?;
+        self.release_scheduled.execute_in(&mut tx, (owner,))?;
+        let changed = changed_tasks(self.release.query_in(&mut tx, (owner,))?)?;
+        for &id in &changed {
+            tx.execute("DELETE FROM task_waits WHERE task = $1", (id,))?;
         }
-        match rows.error() {
-            Some(e) => Err(e),
-            None => {
-                drop(rows);
-                for &id in ids.iter() {
-                    self.clear_task_wait(id)?;
-                }
-                Ok(())
-            }
-        }
+        tx.commit()?;
+        ids.extend(changed);
+        Ok(())
     }
 }
 
 fn wait_from(target: Option<i64>, question: Option<i64>) -> Option<TaskWait> {
     target.map(TaskWait::Task).or_else(|| question.map(TaskWait::Reply))
+}
+
+fn changed_tasks(mut rows: Rows) -> Result<Vec<i64>> {
+    let mut ids = Vec::new();
+    while rows.advance() {
+        ids.push(int(rows.current_row(), 0));
+    }
+    rows.error().map_or(Ok(ids), Err)
 }

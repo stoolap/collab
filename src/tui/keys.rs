@@ -753,8 +753,10 @@ impl App {
             return None;
         }
         let i = self.reading.filter(|&i| i < self.entries.len())?;
-        if self.surface.task_wait_reply == Some(self.entries[i].post) {
-            return self.entries.get(i);
+        if let Some(question) = self.surface.task_wait_reply
+            && let Some(e) = self.entries.iter().rev().find(|e| e.post == question)
+        {
+            return Some(e);
         }
         let newest = self.thread(i).into_iter().rev().find(|&j| self.entries[j].kind != Kind::Mine);
         self.entries.get(newest.unwrap_or(i)).filter(|e| e.post > 0)

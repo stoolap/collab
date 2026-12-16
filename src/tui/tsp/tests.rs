@@ -2607,6 +2607,30 @@ fn task_waits_show_on_both_boards_and_disappear_only_for_the_right_reply() {
 }
 
 #[test]
+fn task_waits_answer_the_old_question_from_both_inboxes() {
+    for tern in [false, true] {
+        let (mut app, question) = task_wait_scene();
+        app.tern = tern;
+        let later = format!("re://{question} @robin Another detail about the layout");
+        let posted = app.hub.post("alice", "finding", &later).unwrap();
+        let i = app.entry("alice", None, Kind::Post { to_me: true }, format!("[finding] {later}"), later);
+        app.entries[i].post = posted;
+        app.submit(&format!("@alice re://{posted} Noted"));
+        assert!(app.hub.read(|s| s.task_wait(1)).unwrap().is_some());
+        app.panel = Some((Panel::Inbox, 0));
+        assert_eq!(app.inbox()[0].0, i);
+        if tern {
+            app.on_msg(Msg::Entry(app.entries[i].serial, EntryAction::Read));
+        } else {
+            app.key(crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Enter));
+        }
+        assert_eq!(app.replying().map(|e| e.post), Some(question));
+        app.submit_text("Please move the check down.", true);
+        assert!(app.hub.read(|s| s.task_wait(1)).unwrap().is_none());
+    }
+}
+
+#[test]
 #[ignore = "capture in Tern or a terminal"]
 fn task_wait_fixture() {
     let (mut app, question) = task_wait_scene();

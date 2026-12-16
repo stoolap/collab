@@ -478,7 +478,7 @@ impl App {
                 let posts = ui::scroll().key("thread").prop("stick", "end").prop("grow", true).children(posts);
                 let waiting = board.lines().filter_map(board_item).filter_map(|(id, _, title)| {
                     let question = super::super::task_wait_question(title)?;
-                    (question == self.entries[i].post).then(|| {
+                    (question == self.surface.task_wait_reply.unwrap_or(self.entries[i].post)).then(|| {
                         ui::text(format!("Task {id} · {}", super::super::task_title_wait(title).1.unwrap_or_default())).key(format!("wait-{id}")).into()
                     })
                 });

@@ -124,6 +124,13 @@ impl App {
             }
             // the whole conversation shows, so all of it is read
             let thread = self.thread(i);
+            if let Ok(waiting) = self.hub.read(crate::store::Session::waiting_questions) {
+                if waiting.contains(&self.entries[i].post) {
+                    self.surface.task_wait_reply = Some(self.entries[i].post);
+                } else {
+                    self.surface.task_wait_reply = thread.iter().rev().map(|&j| self.entries[j].post).find(|post| waiting.contains(post));
+                }
+            }
             let had = self.unread.len();
             self.unread.retain(|u| !thread.contains(u));
             // Tern's middle window waits for the reply, not the first look;

@@ -433,6 +433,7 @@ impl Conn {
                     self.news(&mut b.text, &mut b.read).map_err(db)?;
                     return Ok(Some(false));
                 };
+                super::task_waits::wait_saved(&self.hub, &self.root, wait, &cancelled).map_err(db)?;
                 let _ = write!(b.text, "added task {n}");
                 if let Some((at, _)) = due {
                     let _ = write!(b.text, ", scheduled for {}: collab wakes you then", crate::text::local_time(at));
@@ -466,6 +467,7 @@ impl Conn {
                 }
                 let writer = wait.is_none().then(|| taker(&self.hub, SYSTEM, true)).flatten();
                 if self.hub.change_task_wait(a.id, &self.name, wait, self.seen(), writer.as_deref(), cancelled).map_err(db)?? {
+                    super::task_waits::wait_saved(&self.hub, &self.root, wait, &cancelled).map_err(db)?;
                     let _ = write!(b.text, "Changed the wait for task {}.", a.id);
                 } else {
                     let _ = write!(b.text, "The wait for task {} is unchanged.", a.id);

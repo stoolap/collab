@@ -386,8 +386,8 @@ impl App {
     /// runs is not owed yet: collab wakes its reviewer once it passes.
     pub(super) fn compacted_note(&self, name: &str) -> Option<String> {
         let mut held = Vec::new();
-        self.hub.write(|s| s.held(&mut held)).ok()?;
-        held.retain(|h| !(h.review && h.reviewer.as_deref() == Some(name) && self.hub.checking(h.id)));
+        let waits = self.hub.read(|s| s.held(&mut held).and_then(|()| s.waiting_holders())).ok()?;
+        held.retain(|h| !waits.contains(&h.id) && !(h.review && h.reviewer.as_deref() == Some(name) && self.hub.checking(h.id)));
         if !held.iter().any(|h| (h.owner == name && !h.review) || (h.review && h.reviewer.as_deref() == Some(name))) {
             return None;
         }

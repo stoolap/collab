@@ -415,7 +415,7 @@ impl App {
                 Panel::Inbox if let Some(i) = self.reading.filter(|&i| i < self.entries.len()) => {
                     let w = area.width.saturating_sub(4) as usize;
                     for (id, _, title) in board.lines().filter_map(board_item) {
-                        if task_wait_question(title) == Some(self.entries[i].post)
+                        if task_wait_question(title) == self.surface.task_wait_reply.or(Some(self.entries[i].post))
                             && let Some(reason) = task_title_wait(title).1
                         {
                             lines.push(Line::styled(format!("Task {id} · {reason}"), Style::default().fg(Color::DarkGray)));

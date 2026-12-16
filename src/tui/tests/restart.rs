@@ -357,6 +357,25 @@ fn after_a_restart_every_member_goes_on() {
 }
 
 #[test]
+fn a_waiting_owner_gets_no_compaction_or_restart_reminder() {
+    let mut app = App::offline(&["alice", "bob"]);
+    app.waiting = true;
+    app.hub.write(|s| {
+        let mut title = String::new();
+        s.add_task(1, "Waiting task", "alice", None, None).unwrap();
+        s.add_task(2, "Target", "bob", None, None).unwrap();
+        s.claim(1, "alice", &mut title).unwrap();
+        s.claim(2, "bob", &mut title).unwrap();
+        s.set_task_wait(1, crate::store::TaskWait::Task(2)).unwrap();
+    });
+    assert!(!app.works_on("alice"));
+    assert!(app.compacted_note("alice").is_none());
+    assert!(app.compacted_note("bob").unwrap().contains("task 2 is yours"));
+    app.resume_held(Some(""), &[]);
+    assert_eq!(app.held.iter().map(|(name, ..)| name.as_str()).collect::<Vec<_>>(), ["bob"]);
+}
+
+#[test]
 fn after_a_restart_one_with_nothing_goes_toward_what_the_person_keeps() {
     let mut app = App::offline(&["alice"]);
     app.waiting = true;
