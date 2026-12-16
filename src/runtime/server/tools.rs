@@ -18,7 +18,9 @@ use super::*;
 
 mod task_delivery;
 #[cfg(test)]
-pub(super) use task_delivery::{BEFORE_DONE_WRITE, CUT_AFTER_DONE_WRITE, SentBack, wrong_delivery};
+pub(super) use task_delivery::{BEFORE_DONE_WRITE, CUT_AFTER_DONE_WRITE};
+#[cfg(all(test, unix))]
+pub(super) use task_delivery::{SentBack, wrong_delivery};
 
 pub(super) fn args<'a, T: Deserialize<'a>>(raw: Option<&'a RawValue>) -> Result<T, serde_json::Error> {
     serde_json::from_str(raw.map_or("{}", RawValue::get))

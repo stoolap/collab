@@ -1870,7 +1870,11 @@ fn a_done_with_uncommitted_files_or_another_task_s_commit_is_refused() {
         "Task 2 has uncommitted changes in tracked files: f. The check and the review read only commits. \
          Commit or restore these files, then call done again."
     );
-    git_in(&tree, &["checkout", "-q", "f"]);
+    // staged, then undone in the work tree: still not committed
+    git_in(&tree, &["add", "f"]);
+    std::fs::write(tree.join("f"), "base").unwrap();
+    assert_eq!(done(&mut ann, r#"{"id":2,"note":"n"}"#), said);
+    git_in(&tree, &["reset", "-q"]);
     let refused = format!(
         "Branch collab/ann contains task 1 ({}), which was sent back. An approval would merge it too. \
          Keep its commits on another branch, rebase collab/ann on main with only the commits of task 2, then call done again.",
@@ -1888,10 +1892,20 @@ fn a_done_with_uncommitted_files_or_another_task_s_commit_is_refused() {
     assert_ne!(git_in(&tree, &["rev-parse", "HEAD~2"]), other);
     commit("own");
     assert_eq!(done(&mut ann, r#"{"id":2,"note":"n"}"#), refused);
-    // a stop reads nothing, the dirty tree too, and the done is not refused for it
+    // a stop before it starts git, and one while git runs: the done is not
+    // refused for the dirty tree. The hook that git's diff runs holds it.
     std::fs::write(tree.join("f"), "changed").unwrap();
+    let ran = root.join("ran");
+    std::fs::write(root.join("hold.sh"), format!("#!/bin/sh\ntouch '{}'\nsleep 30\n", ran.display())).unwrap();
+    std::fs::set_permissions(root.join("hold.sh"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    git_in(root, &["config", "core.fsmonitor", root.join("hold.sh").to_str().unwrap()]);
     let others = [SentBack { id: 1, sha: other.clone() }];
     assert_eq!(wrong_delivery(root, &tree, "collab/ann", 2, &others, &|| true), None);
+    assert!(!ran.exists(), "git ran after the stop");
+    let started = std::time::Instant::now();
+    assert_eq!(wrong_delivery(root, &tree, "collab/ann", 2, &others, &|| ran.exists()), None);
+    assert!(started.elapsed() < Duration::from_secs(4), "{:?}", started.elapsed());
+    git_in(root, &["config", "--unset", "core.fsmonitor"]);
     git_in(&tree, &["checkout", "-q", "f"]);
     // 1 taken out; 4's commit as it was before its merge rebased it, its
     // parent 3's, 6's in review and its own, with 7 taken out from above

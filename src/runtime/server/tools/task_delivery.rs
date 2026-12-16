@@ -63,11 +63,20 @@ pub(in crate::runtime::server) fn wrong_delivery(
     others: &[SentBack],
     stop: &dyn Fn() -> bool,
 ) -> Option<String> {
-    if tree.is_dir()
-        && let Some(out) = hub::git_out_within(tree, &["diff", "--name-only", "HEAD"], GUARD_GIT_TIME, stop)
-        && !out.is_empty()
-    {
-        let files: Vec<&str> = out.lines().collect();
+    // the index against HEAD, then the work tree against HEAD: a staged
+    // change undone in the work tree is only in the first
+    let changed: Vec<String> = if tree.is_dir() {
+        ["--cached", "HEAD"].iter().filter_map(|to| hub::git_out_within(tree, &["diff", "--name-only", to], GUARD_GIT_TIME, stop)).collect()
+    } else {
+        Vec::new()
+    };
+    let mut files: Vec<&str> = Vec::new();
+    for f in changed.iter().flat_map(|out| out.lines()) {
+        if !files.contains(&f) {
+            files.push(f);
+        }
+    }
+    if !files.is_empty() {
         let mut said = files[..files.len().min(FILES_SHOWN)].join(", ");
         if files.len() > FILES_SHOWN {
             let _ = write!(said, " and {} more", files.len() - FILES_SHOWN);
@@ -80,7 +89,7 @@ pub(in crate::runtime::server) fn wrong_delivery(
     if others.is_empty() {
         return None;
     }
-    let main = git(root, &["rev-parse", "HEAD"])?;
+    let main = hub::git_out_within(root, &["rev-parse", "HEAD"], GUARD_GIT_TIME, stop)?;
     for o in others {
         // o's commits whose patch main has not ("+"): a merge may have
         // rebased the rest
