@@ -300,11 +300,55 @@ fn secret_file(dir: &Path, file: &str, value: &impl serde::Serialize, replace: b
     tmp.flush()?;
     tmp.as_file().sync_all()?;
     if replace {
-        tmp.persist(dir.join(file)).map_err(|e| e.error)?;
+        replace_kept(tmp, &dir.join(file))?;
     } else {
         tmp.persist_noclobber(dir.join(file)).map_err(|e| e.error)?;
     }
     Ok(())
+}
+
+#[cfg(not(windows))]
+pub(crate) fn replace_kept(tmp: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
+    tmp.persist(path).map(|_| ()).map_err(|e| e.error)
+}
+
+#[cfg(windows)]
+pub(crate) fn replace_kept(tmp: tempfile::NamedTempFile, path: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_NORMAL, SetFileAttributesW};
+
+    let mut tmp = tmp.into_temp_path();
+    let name: Vec<u16> = tmp.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: the path is NUL-terminated and lives through the call.
+    if unsafe { SetFileAttributesW(name.as_ptr(), FILE_ATTRIBUTE_NORMAL) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // Unlike tempfile's MoveFileExW-only replace, std also tries POSIX
+    // rename semantics. A reader with delete sharing can keep its old handle.
+    retry_replace(|| std::fs::rename(&tmp, path))?;
+    tmp.disable_cleanup(true);
+    Ok(())
+}
+
+#[cfg(windows)]
+fn retry_replace(mut replace: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
+
+    let deadline = Instant::now() + Duration::from_millis(100);
+    loop {
+        let err = match replace() {
+            Err(err) if matches!(err.raw_os_error().map(|code| code as u32), Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)) => err,
+            result => return result,
+        };
+        let wait = deadline.saturating_duration_since(Instant::now()).min(Duration::from_millis(10));
+        if !wait.is_zero() {
+            std::thread::sleep(wait);
+        }
+        if Instant::now() >= deadline {
+            return Err(err);
+        }
+    }
 }
 
 /// A directory of collab's home, made its owner's alone when it is new.
@@ -372,6 +416,90 @@ pub fn exe() -> std::io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn a_secret_can_be_replaced_while_a_reader_shares_delete_access() {
+        use std::{io::Read, os::windows::fs::MetadataExt};
+        use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_TEMPORARY;
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = "secret.json";
+        let path = dir.path().join(file);
+        write_secret(dir.path(), file, &"before").unwrap();
+        let mut reader = std::fs::File::open(&path).unwrap();
+        write_secret(dir.path(), file, &"after").unwrap();
+        let mut old = String::new();
+        reader.read_to_string(&mut old).unwrap();
+        assert_eq!(old, "\"before\"");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "\"after\"");
+        assert_eq!(std::fs::metadata(path).unwrap().file_attributes() & FILE_ATTRIBUTE_TEMPORARY, 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_reader_that_does_not_share_delete_access_cannot_hold_the_writer_forever() {
+        use std::{
+            os::windows::fs::OpenOptionsExt,
+            time::{Duration, Instant},
+        };
+        use windows_sys::Win32::{
+            Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION},
+            Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE},
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = "secret.json";
+        let path = dir.path().join(file);
+        write_secret(dir.path(), file, &"before").unwrap();
+        let reader = std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE).open(&path).unwrap();
+        let start = Instant::now();
+        let error = write_secret(dir.path(), file, &"after").unwrap_err();
+        assert!(matches!(error.raw_os_error().map(|code| code as u32), Some(ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION)), "{error}");
+        assert!(start.elapsed() >= Duration::from_millis(100));
+        assert!(start.elapsed() < Duration::from_secs(3));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "\"before\"");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        drop(reader);
+        write_secret(dir.path(), file, &"after").unwrap();
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "\"after\"");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_rename_retries_after_a_reader_closes_but_not_for_an_unrelated_error() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::{
+            Foundation::ERROR_FILE_NOT_FOUND,
+            Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE},
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("new");
+        let dst = dir.path().join("old");
+        std::fs::write(&src, "after").unwrap();
+        std::fs::write(&dst, "before").unwrap();
+        let mut reader = Some(std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE).open(&dst).unwrap());
+        retry_replace(|| {
+            let result = std::fs::rename(&src, &dst);
+            if let Some(reader) = reader.take() {
+                assert!(result.is_err());
+                drop(reader);
+            }
+            result
+        })
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(dst).unwrap(), "after");
+
+        let mut attempts = 0;
+        let err = retry_replace(|| {
+            attempts += 1;
+            Err(io::Error::from_raw_os_error(ERROR_FILE_NOT_FOUND as i32))
+        })
+        .unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(ERROR_FILE_NOT_FOUND as i32));
+        assert_eq!(attempts, 1);
+    }
 
     /// The old picks file is read with its models as they are
     /// now until the new one is kept; a cut between the new one's write

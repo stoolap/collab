@@ -172,8 +172,7 @@ pub(super) fn refresh_in(home: &Path, url: &str, login: &mut dyn Login, stop: &A
         std::fs::create_dir_all(home)?;
         let mut tmp = tempfile::NamedTempFile::new_in(home)?;
         serde_json::to_writer(&mut tmp, &*list).map_err(std::io::Error::from)?;
-        tmp.persist(home.join(FILE)).map_err(|e| e.error)?;
-        Ok(())
+        crate::platform::paths::replace_kept(tmp, &home.join(FILE))
     };
     login.keep(stop, &mut || write().map_err(|e| format!("{FILE}: {e}")))?;
     Ok(list)

@@ -421,7 +421,8 @@ fn rewrite(dir: &Path, name: &str, server: &Server) -> io::Result<()> {
     protect(pending.path())?;
     pending.write_all(&bytes)?;
     pending.as_file().sync_all()?;
-    pending.persist(dir.join(format!("{name}.json"))).map_err(|_| io::Error::other(format!("Cannot save MCP server {name}.")))?;
+    crate::platform::paths::replace_kept(pending, &dir.join(format!("{name}.json")))
+        .map_err(|_| io::Error::other(format!("Cannot save MCP server {name}.")))?;
     // a revoked approval does not come back after a power loss
     crate::platform::paths::sync_dir(dir)
 }
