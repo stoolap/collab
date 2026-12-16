@@ -13,8 +13,10 @@
 // limitations under the License.
 
 //! What a tool call's card shows while the model writes the call's input:
-//! its path once the path is whole, the lines it adds so far, and the
-//! new source text of a Write. Nothing else leaves this reader.
+//! its path once the path is whole, the lines it adds so far, the new
+//! source text of a Write, and an edit's lines, each after its sign (`-`
+//! removed, `+` added, a space around the change). Nothing else leaves
+//! this reader; the screen masks the text.
 
 use std::time::{Duration, Instant};
 
@@ -29,6 +31,12 @@ const PATH_KEYS: [&str; 2] = ["file_path", "notebook_path"];
 const TEXT_KEY: &str = "content";
 /// The key of an `apply_patch` call's patch.
 const PATCH_KEY: &str = "patch";
+/// The keys of an Edit's text it replaces and its new text.
+const OLD_KEY: &str = "old_string";
+const NEW_KEY: &str = "new_string";
+/// The patch lines after the first file's header that end its preview:
+/// a `*** Move to:` or `*** End of File` line is still the first file's.
+const PATCH_ENDS: [&[u8]; 4] = [b"*** Add File: ", b"*** Update File: ", b"*** Delete File: ", b"*** End Patch"];
 /// A longer key is none of the keys above.
 const MAX_KEY: usize = 16;
 /// A longer path, or patch line, is not read.
@@ -40,6 +48,8 @@ enum Field {
     Path,
     Text,
     Patch,
+    Old,
+    New,
     Other,
 }
 
@@ -68,6 +78,10 @@ pub struct PartialCall {
     text: Vec<u8>,
     end: bool,
     patch_line: PatchLine,
+    /// An Edit's sides whose strings have closed: its preview ends with both.
+    sides: [bool; 2],
+    /// The next byte of an Edit's side starts a line: its sign goes first.
+    line_start: bool,
     stats: Stats,
 }
 
@@ -76,6 +90,7 @@ enum Source {
     #[default]
     None,
     Write,
+    Edit,
     Patch,
 }
 
@@ -84,7 +99,9 @@ enum PatchLine {
     #[default]
     Start,
     Header,
-    Added,
+    /// A line the card shows: an added one, or any changed or context
+    /// line of an update.
+    Shown,
     Skip,
 }
 
@@ -109,6 +126,7 @@ impl PartialCall {
         }
         self.source = match tool {
             "Write" => Source::Write,
+            "Edit" => Source::Edit,
             "apply_patch" => Source::Patch,
             _ => Source::None,
         };
@@ -149,7 +167,7 @@ impl PartialCall {
 
     fn byte(&mut self, b: u8) {
         let Some(field) = self.string else { return self.structure(b) };
-        if matches!(field, Field::Text | Field::Patch) {
+        if matches!(field, Field::Text | Field::Patch | Field::Old | Field::New) {
             let mut decoder = std::mem::take(&mut self.decoder);
             let closed = decoder.byte(b, |d| self.decoded(field, d));
             self.decoder = decoder;
@@ -158,8 +176,7 @@ impl PartialCall {
                     self.end_patch_line();
                 }
                 if self.shows(field) {
-                    self.end = true;
-                    self.source = Source::None;
+                    self.ended(field);
                 }
                 self.close(field);
             }
@@ -206,6 +223,10 @@ impl PartialCall {
         match std::str::from_utf8(&self.key).unwrap_or_default() {
             key if PATH_KEYS.contains(&key) && self.path.is_none() => Field::Path,
             TEXT_KEY => Field::Text,
+            key @ (OLD_KEY | NEW_KEY) => {
+                self.line_start = true;
+                if key == OLD_KEY { Field::Old } else { Field::New }
+            }
             PATCH_KEY => {
                 self.patch_line = PatchLine::Start;
                 Field::Patch
@@ -231,8 +252,32 @@ impl PartialCall {
     }
 
     fn shows(&self, field: Field) -> bool {
-        matches!((self.source, field), (Source::Write, Field::Text))
-            || self.source == Source::Patch && self.patch_tool == Some("Write") && field == Field::Patch
+        match (self.source, field) {
+            (Source::Write, Field::Text) | (Source::Edit, Field::Old | Field::New) => true,
+            (Source::Patch, Field::Patch) => self.patch_tool.is_some(),
+            _ => false,
+        }
+    }
+
+    /// The shown patch updates a file: its lines go with their signs.
+    fn signed(&self) -> bool {
+        self.source == Source::Patch && self.patch_tool == Some("Edit")
+    }
+
+    /// A shown string closed: the preview ends, an Edit's once both its
+    /// sides have, in either order. A side's last line ends here.
+    fn ended(&mut self, field: Field) {
+        if matches!(field, Field::Old | Field::New) {
+            if !self.line_start {
+                self.text.push(b'\n');
+            }
+            self.sides[usize::from(field == Field::New)] = true;
+            if !self.sides.iter().all(|&closed| closed) {
+                return;
+            }
+        }
+        self.end = true;
+        self.source = Source::None;
     }
 
     fn decoded(&mut self, field: Field, byte: u8) {
@@ -244,9 +289,23 @@ impl PartialCall {
             }
             return;
         }
-        if byte == b'\n' {
-            if matches!(self.patch_line, PatchLine::Added) && self.shows(field) {
+        if matches!(field, Field::Old | Field::New) {
+            if self.shows(field) {
+                if std::mem::take(&mut self.line_start) {
+                    self.text.push(if field == Field::Old { b'-' } else { b'+' });
+                }
                 self.text.push(byte);
+                self.line_start = byte == b'\n';
+            }
+            return;
+        }
+        let signed = self.signed();
+        if byte == b'\n' {
+            match self.patch_line {
+                PatchLine::Shown if self.shows(field) => self.text.push(byte),
+                // an update's empty line is a line around the change
+                PatchLine::Start if signed => self.text.extend_from_slice(b" \n"),
+                _ => {}
             }
             self.end_patch_line();
             return;
@@ -254,17 +313,24 @@ impl PartialCall {
         match self.patch_line {
             PatchLine::Start if byte == b'+' => {
                 self.added += 1;
-                self.patch_line = PatchLine::Added;
+                if signed {
+                    self.text.push(byte);
+                }
+                self.patch_line = PatchLine::Shown;
+            }
+            PatchLine::Start if signed && matches!(byte, b'-' | b' ') => {
+                self.text.push(byte);
+                self.patch_line = PatchLine::Shown;
             }
             PatchLine::Start if byte == b'*' => {
                 self.patch_line = PatchLine::Header;
                 self.raw.push(byte);
             }
             PatchLine::Start => self.patch_line = PatchLine::Skip,
-            PatchLine::Added if self.shows(field) => self.text.push(byte),
+            PatchLine::Shown if self.shows(field) => self.text.push(byte),
             PatchLine::Header if self.raw.len() <= MAX_PATH => {
                 self.raw.push(byte);
-                if self.raw == b"*** " && self.path.is_some() && self.shows(field) {
+                if self.path.is_some() && self.shows(field) && PATCH_ENDS.contains(&self.raw.as_slice()) {
                     self.end = true;
                     self.source = Source::None;
                 }

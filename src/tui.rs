@@ -385,6 +385,19 @@ struct LiveCode {
     text: String,
     mask: secrets::Stream,
     newlines: usize,
+    /// An edit's: its text is whole lines, each after its sign (`-`, `+`).
+    diff: Option<Box<DiffMask>>,
+}
+
+/// An edit's lines as they come, masked a whole line at a time without
+/// its sign. Each side sees its own lines and those around the change, in
+/// order, as `secrets::mask_lines` reads the finished diff: a PEM key's
+/// lines stay hidden on the side whose BEGIN line it saw.
+#[derive(Default)]
+struct DiffMask {
+    line: String,
+    old: secrets::LineMask,
+    new: secrets::LineMask,
 }
 
 const CODE_TAIL: usize = 8;

@@ -316,11 +316,13 @@ impl App {
                 if let Some(code) = e.live_code.as_ref().filter(|c| !c.text.is_empty()) {
                     let path = tool_line(&e.text).target;
                     let lang = std::path::Path::new(path).extension().and_then(|s| s.to_str()).unwrap_or_default();
-                    return t
-                        .prop("collapsible", true)
-                        .prop("collapsed", true)
-                        .prop("preview", serde_json::json!({ "tail": super::super::CODE_TAIL }))
-                        .child(ui::code(code.text.clone()).lang(lang.to_owned()).numbers(true).key("live-code"));
+                    let t = t.prop("collapsible", true).prop("collapsed", true).prop("preview", serde_json::json!({ "tail": super::super::CODE_TAIL }));
+                    // an edit's signed lines, as its finished diff, with no numbers yet
+                    if code.diff.is_some() {
+                        let lines = code.text.lines().map(str::to_owned).collect();
+                        return t.child(ui::diff().hunks(vec![ui::Hunk { old_start: None, new_start: None, lines }]).path(path.to_owned()).key("live-diff"));
+                    }
+                    return t.child(ui::code(code.text.clone()).lang(lang.to_owned()).numbers(true).key("live-code"));
                 }
                 // a search's head says what it found: "5 matches in 4 files"
                 if let Some(m) = &e.matches {

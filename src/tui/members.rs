@@ -18,21 +18,68 @@ use super::*;
 use crate::runtime::forward;
 
 impl Entry {
-    pub(super) fn code_piece(&mut self, mut piece: agents::CallText) {
+    /// A piece of the text a call the model writes shows: a Write's, or
+    /// an edit's (`diff`) signed lines.
+    pub(super) fn code_piece(&mut self, mut piece: agents::CallText, diff: bool) {
         if piece.text.is_empty() && !(piece.end && self.live_code.is_some()) {
             return;
         }
-        let code = self.live_code.get_or_insert_with(Default::default);
+        let code = self.live_code.get_or_insert_with(|| Box::new(LiveCode { diff: diff.then(Default::default), ..Default::default() }));
         // Strip controls before masking so they cannot separate a prefix.
         piece.text.retain(|c| !c.is_control() || c == '\n' || c == '\t');
         let before = code.text.len();
-        code.text.push_str(&code.mask.push_owned(piece.text));
-        if piece.end {
-            code.text.push_str(&code.mask.finish());
+        if let Some(lines) = &mut code.diff {
+            lines.push(&piece.text, piece.end, &mut code.text);
+        } else {
+            code.text.push_str(&code.mask.push_owned(piece.text));
+            if piece.end {
+                code.text.push_str(&code.mask.finish());
+            }
         }
         code.newlines += code.text.as_bytes()[before..].iter().filter(|&&b| b == b'\n').count();
     }
+}
 
+impl DiffMask {
+    /// Adds a piece to `out`: each line once whole, or at the end. A line
+    /// around the change only moves the masks on; it is not shown.
+    fn push(&mut self, piece: &str, end: bool, out: &mut String) {
+        let mut rest = piece;
+        while let Some(n) = rest.find('\n') {
+            self.line.push_str(&rest[..n]);
+            self.whole(out);
+            rest = &rest[n + 1..];
+        }
+        self.line.push_str(rest);
+        if end && !self.line.is_empty() {
+            self.whole(out);
+        }
+    }
+
+    fn whole(&mut self, out: &mut String) {
+        let line = std::mem::take(&mut self.line);
+        // the reader writes the sign, one ASCII byte
+        let (sign, text) = line.split_at_checked(1).unwrap_or((&line, ""));
+        let masked = match sign {
+            "-" => Some(self.old.line(text)),
+            "+" => Some(self.new.line(text)),
+            _ => {
+                self.old.line(text);
+                self.new.line(text);
+                None
+            }
+        };
+        if let Some(masked) = masked {
+            out.push_str(sign);
+            out.push_str(&masked);
+            out.push('\n');
+        }
+        self.line = line;
+        self.line.clear();
+    }
+}
+
+impl Entry {
     pub(super) fn interrupt_tool(&mut self, now: Instant) -> bool {
         if self.kind != Kind::Tool(ToolState::Running) {
             return false;

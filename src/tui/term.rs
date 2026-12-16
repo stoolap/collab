@@ -816,6 +816,21 @@ fn wrapped(spans: impl IntoIterator<Item = Span<'static>>, room: usize) -> Vec<(
 
 impl super::LiveCode {
     fn rows(&self, width: usize, lang: Option<crate::text::syntax::Lang>) -> Vec<Vec<Span<'static>>> {
+        // an edit's last lines as its finished card draws them, with no
+        // numbers yet
+        if self.diff.is_some() {
+            let mut diff: Vec<(Mark, String)> = self
+                .text
+                .lines()
+                .rev()
+                .take(super::CODE_TAIL)
+                .map(|l| (Mark::of(l.chars().next().unwrap_or(' ')), l.get(1..).unwrap_or_default().to_owned()))
+                .collect();
+            diff.reverse();
+            let mut lines = edit_lines(&diff, width, lang, usize::MAX, true).0;
+            lines.drain(..lines.len().saturating_sub(super::CODE_TAIL));
+            return lines.into_iter().map(|l| l.spans).collect();
+        }
         let mut rows = Vec::with_capacity(super::CODE_TAIL);
         let count = self.newlines + usize::from(!self.text.ends_with('\n'));
         let digits = count.to_string().len();

@@ -126,6 +126,42 @@ fn source_decodes_escapes_even_when_split_into_single_bytes() {
     assert_eq!(decoded("Write", [r#"{"content":"before \ud800"#]), ("before ".into(), 0));
 }
 
+fn bytes(s: &str) -> impl Iterator<Item = &str> {
+    (0..s.len()).map(move |i| &s[i..i + 1])
+}
+
+#[test]
+fn an_edits_lines_leave_with_their_signs_and_end_once_both_sides_closed() {
+    let edit = serde_json::json!({ "file_path": "a.rs", "old_string": "a\nb", "new_string": "c\n", "replace_all": false }).to_string();
+    assert_eq!(decoded("Edit", bytes(&edit)), ("-a\n-b\n+c\n".into(), 1));
+    assert_eq!(decoded("Edit", [edit.as_str()]), ("-a\n-b\n+c\n".into(), 1));
+    // the model may write the new text first: the old one still shows
+    let mut call = PartialCall::new("Edit");
+    let mut text = String::new();
+    for piece in [r#"{"new_string":"x","#, r#""file_path":"a.rs","old_string":"y\n"}"#] {
+        call.feed(piece);
+        let AgentEvent::Preview(Preview::Call { text: t, .. }) = call.preview("e", "Edit".into(), false) else { unreachable!() };
+        assert_eq!(t.end, piece.contains("old_string"), "{piece}");
+        text.push_str(&t.text);
+    }
+    assert_eq!(text, "+x\n-y\n");
+    // a pure deletion ends with its removed lines
+    let delete = r#"{"file_path":"a.rs","old_string":"gone\n","new_string":""}"#;
+    assert_eq!(decoded("Edit", bytes(delete)), ("-gone\n".into(), 1));
+    assert_eq!(decoded("Edit", [r#"{"old_string":"a\u000Ab"}"#]), ("-a\n-b\n".into(), 0));
+}
+
+#[test]
+fn an_updates_lines_leave_signed_and_its_preview_ends_at_the_next_file() {
+    let patch = |body: &str| serde_json::json!({ "patch": format!("*** Begin Patch\n*** Update File: a.rs\n{body}") }).to_string();
+    let update = patch("*** Move to: b.rs\n@@ fn a()\n keep\n-old\n\n+new\n*** End of File\n-last\n*** Update File: c.rs\n-hidden\n*** End Patch\n");
+    assert_eq!(decoded("apply_patch", bytes(&update)), (" keep\n-old\n \n+new\n-last\n".into(), 1));
+    let ends = patch("-x\n*** End Patch\n");
+    assert_eq!(decoded("apply_patch", bytes(&ends)), ("-x\n".into(), 1));
+    let delete = r#"{"patch":"*** Begin Patch\n*** Delete File: a.rs\n*** End Patch\n"}"#;
+    assert_eq!(decoded("apply_patch", bytes(delete)), (String::new(), 1));
+}
+
 #[test]
 fn only_write_content_and_an_add_files_first_source_leave_the_reader() {
     assert_eq!(decoded("mcp__example__anything", [r#"{"content":"hidden"}"#]), (String::new(), 0));
@@ -134,6 +170,6 @@ fn only_write_content_and_an_add_files_first_source_leave_the_reader() {
     let patch = r#"{"patch":"*** Begin Patch\n*** Add File: first.rs\n+first\n+\n+line\n*** Add File: later.rs\n+hidden\n*** End Patch"}"#;
     assert_eq!(decoded("apply_patch", (0..patch.len()).map(|i| &patch[i..i + 1])), ("first\n\nline\n".into(), 1));
     assert_eq!(decoded("mcp__example__anything", [patch]), (String::new(), 0));
-    let update = r#"{"patch":"*** Begin Patch\n*** Update File: first.rs\n+hidden\n*** Add File: later.rs\n+also hidden\n*** End Patch"}"#;
-    assert_eq!(decoded("apply_patch", [update]), (String::new(), 0));
+    let update = r#"{"patch":"*** Begin Patch\n*** Update File: first.rs\n+shown\n*** Add File: later.rs\n+hidden\n*** End Patch"}"#;
+    assert_eq!(decoded("apply_patch", [update]), ("+shown\n".into(), 1));
 }

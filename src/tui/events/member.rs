@@ -69,7 +69,7 @@ impl App {
             if path.is_some() && !e.text.contains(' ') {
                 e.text = prepared_head(&tool, path.as_deref(), &self.agents[i].dir);
             }
-            e.code_piece(text);
+            e.code_piece(text, tool == "Edit");
             return;
         }
         // A trimmed or dropped card cannot resume without its earlier
@@ -81,7 +81,7 @@ impl App {
         let name = self.agents[i].name.clone();
         let ix = self.entry(&name, Some(i), Kind::Tool(ToolState::Running), head, String::new());
         self.entries[ix].preparing = Some(lines);
-        self.entries[ix].code_piece(text);
+        self.entries[ix].code_piece(text, tool == "Edit");
         self.tools.insert(id, ix);
         if joins_run(&tool) {
             self.join_run(i, ix);

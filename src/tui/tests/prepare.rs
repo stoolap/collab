@@ -142,6 +142,73 @@ fn live_write_masks_json_decoded_credentials_at_every_cut() {
     assert!(reopened.entries.iter().all(|e| e.live_code.is_none() && !e.text.contains("never export this preview")));
 }
 
+/// Feeds `input` to a call of `tool` a byte at a time, as the screen gets
+/// it: after each byte neither front end shows a `Q`.
+fn edit_bytes(app: &mut App, tool: &str, input: &str) -> usize {
+    use tern_sdk::reconcile::Doc;
+    let mut call = agents::PartialCall::new(tool);
+    let mut before = Doc::new();
+    for at in 0..input.len() {
+        if call.feed(&input[at..at + 1]) || at == 0 {
+            let shown = crate::harness::native::run::shown_name(tool, &call);
+            let shown = if tool == "Edit" { tool.to_owned() } else { shown };
+            app.agent_event(0, call.preview("live", shown, at == 0));
+        }
+        let ix = app.tools["live"];
+        let after = Doc::from_view(app.view()).unwrap();
+        assert!(!serde_json::to_string(&before.ops(&after, "s1")).unwrap().contains('Q'), "{input} at {at}");
+        assert!(!term(app, ix).join("\n").contains('Q'), "{input} at {at}");
+        before = after;
+    }
+    app.tools["live"]
+}
+
+fn diff_node(app: &App, ix: usize) -> Option<Value> {
+    app.transcript_node(ix, false, false, false).child_nodes().iter().find(|n| n.kind() == "diff").map(|n| n.to_json())
+}
+
+#[test]
+fn live_edit_masks_a_key_at_a_lines_start_and_a_pem_key_on_either_side() {
+    let pem = "-----BEGIN PRIVATE KEY-----\nQQQQQQQQQQQQQQQQ\n-----END PRIVATE KEY-----\n";
+    for (old, new) in [("sk-ant-api03-QQQQQQQQ0QQQQQQQQQQQQ\n", "ok\n"), ("ok\n", "ghp_QQQQQQQQ0QQQQQQQQ\n"), (pem, "gone\n"), ("was\n", pem)] {
+        let mut app = app();
+        let input = json!({ "file_path": "k.txt", "old_string": old, "new_string": new }).to_string();
+        let ix = edit_bytes(&mut app, "Edit", &input);
+        let shown = app.entries[ix].live_code.as_ref().unwrap().text.clone();
+        assert!(shown.contains("[secret]") && shown.lines().all(|l| l.starts_with(['-', '+'])), "{shown}");
+    }
+    // only the key's body changes: its BEGIN line around the change hides it on both sides
+    let mut app = app();
+    let patch = "*** Begin Patch\n*** Update File: k.pem\n@@\n -----BEGIN PRIVATE KEY-----\n-QQQQQQQQQQQQQQQQ\n+QQQQQQQQQQQQQQQQQQ\n -----END PRIVATE KEY-----\n*** End Patch\n";
+    let ix = edit_bytes(&mut app, "apply_patch", &json!({ "patch": patch }).to_string());
+    assert_eq!(app.entries[ix].live_code.as_ref().unwrap().text, "-…[secret]\n+…[secret]\n");
+}
+
+#[test]
+fn live_edit_shows_its_last_eight_lines_signed_and_its_finished_diff_takes_the_card() {
+    let mut app = app();
+    let old = (1..=3).map(|n| format!("old{n}\n")).collect::<String>();
+    let new = (1..=6).map(|n| format!("new{n}\n")).collect::<String>();
+    let ix = edit_bytes(&mut app, "Edit", &json!({ "file_path": "src/a.rs", "old_string": old, "new_string": new }).to_string());
+    let lines = app.tool_lines(ix, &app.entries[ix], ToolState::Running, false, 6, 60);
+    let rows: Vec<String> = lines.iter().skip(1).map(|l| l.to_string()).collect();
+    assert_eq!(rows.len(), 8, "{rows:?}");
+    // the last eight of nine: the first removed line has gone up
+    assert!(rows[0].contains("- old2") && rows[2].contains("+ new1") && rows[7].contains("+ new6"), "{rows:?}");
+    assert!(lines[1].spans.iter().any(|s| s.style.bg.is_some()), "a removed line on its ground");
+    let node = diff_node(&app, ix).unwrap();
+    assert_eq!(node["p"]["hunks"][0]["lines"][0], "-old1");
+    assert_eq!(node["p"]["hunks"][0]["lines"].as_array().unwrap().len(), 9);
+    assert_eq!(tern_tools(&app)[0]["preview"], json!({ "tail": 8 }));
+
+    app.agent_event(
+        0,
+        AgentEvent::ToolUse { id: "live".into(), name: "Edit".into(), input: json!({ "file_path": "src/a.rs", "old_string": "x", "new_string": "y" }) },
+    );
+    assert!(app.entries[ix].live_code.is_none());
+    assert!(!diff_node(&app, ix).is_some_and(|n| n["p"]["hunks"][0]["lines"][0] == "-old1"));
+}
+
 /// Its path once whole, its lines as they come, then the call itself in
 /// the same card: one card, in both front ends, its diff folded in Tern.
 #[test]
