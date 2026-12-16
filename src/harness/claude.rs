@@ -15,7 +15,7 @@
 //! A Claude Code member: `claude -p` in stream-json, its messages a JSON
 //! line each on its stdin.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
@@ -35,6 +35,8 @@ use crate::store::Paid;
 use crate::trust::{self, Blocked, Snapshot};
 
 pub(crate) mod session_env;
+
+const SKILL_INVENTORY: &str = "collab-skill-inventory";
 
 /// What `claude auth status` says, run as `cmd` (Claude Code's program, its
 /// directory and environment set), at most 8 KB of it; None when the
@@ -378,6 +380,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     let (name, mcp) = (l.name.to_owned(), l.hub.and_then(|h| h.mcp()).map(std::path::Path::to_owned));
     proc.mcp = mcp.clone().map(|dir| McpNotice { dir, ix, tx: tx.clone() });
     proc.listen(stdout, ix, tx, process_events(name, mcp, env))?;
+    proc.write(&json!({"type":"control_request", "request_id":SKILL_INVENTORY, "request":{"subtype":"initialize"}})).inspect_err(|_| proc.kill())?;
     Ok(Started { proc: Box::new(proc), prompt: Some(prompt), resuming: l.session.is_some() })
 }
 
@@ -413,12 +416,37 @@ fn process_events(name: String, mcp: Option<std::path::PathBuf>, env: Option<std
     let mut bash: Vec<String> = Vec::new();
     let mut held = None;
     let mut partials = Partials::default();
+    let mut descriptions = BTreeMap::new();
     move |m| {
         with_summary(&mut held, m, |m| {
             // a lookup costs: the line's type is read once for both
             let first = match m["type"].as_str() {
                 Some("stream_event") => partials.read(&m),
                 Some("control_request") => ask_call(&m),
+                Some("control_response") if m["response"]["request_id"] == SKILL_INVENTORY => {
+                    descriptions = m["response"]["response"]["commands"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|cmd| {
+                            let name = cmd["name"].as_str()?;
+                            let description = cmd["menuDescription"].as_str().or_else(|| cmd["description"].as_str()).unwrap_or_default();
+                            Some((name.to_owned(), description.to_owned()))
+                        })
+                        .collect();
+                    return Vec::new();
+                }
+                // initialize lists application commands as well. Only init identifies skills.
+                Some("system") if m["subtype"] == "init" && m["parent_tool_use_id"].is_null() => m["skills"].as_array().map(|names| {
+                    AgentEvent::Skills(
+                        names
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .filter(|name| super::native::skills::valid_name(name))
+                            .map(|name| (name.to_owned(), descriptions.get(name).cloned().unwrap_or_default()))
+                            .collect(),
+                    )
+                }),
                 _ => None,
             };
             let mut out = member_events(&name, mcp.as_deref(), m);
@@ -2466,4 +2494,32 @@ mod tests {
         assert!(!ran.exists(), "the old check ran on after its process ended");
         assert!(!begun.exists(), "a check stopped before it started ran its command");
     }
+}
+#[test]
+fn only_init_can_name_claude_skills() {
+    let mut events = process_events("ann".into(), None, None);
+    // A projection of the Claude Code 2.1.348 exchange. Both dataviz and
+    // clear are builtin commands; that flag does not identify skills.
+    let initialize = json!({"type":"control_response", "response":{
+    "subtype":"success", "request_id":SKILL_INVENTORY, "response":{"commands":[
+        {"name":"dataviz", "builtin":true, "description":"Long instructions", "menuDescription":"Chart and dashboard design guidance"},
+        {"name":"clear", "builtin":true, "description":"Start a new session"},
+        {"name":"user-probe", "description":"Probe a user skill. (user)"},
+        {"name":"project-probe", "description":"Probe a project skill. (project)"},
+        {"name":"collab-probe:chart", "description":"(collab-probe) Probe a plugin skill."}
+    ]}}});
+    assert!(events(initialize).is_empty());
+    let init = json!({"type":"system", "subtype":"init", "session_id":"test", "skills":["user-probe","project-probe","collab-probe:chart","dataviz"],
+                          "slash_commands":["clear","config","dataviz"]});
+    assert!(matches!(&events(init)[..], [AgentEvent::Skills(skills), AgentEvent::Session(_), AgentEvent::Init(_)] if skills == &[
+        ("user-probe".into(), "Probe a user skill. (user)".into()),
+        ("project-probe".into(), "Probe a project skill. (project)".into()),
+        ("collab-probe:chart".into(), "(collab-probe) Probe a plugin skill.".into()),
+        ("dataviz".into(), "Chart and dashboard design guidance".into()),
+    ]));
+    let nested = json!({"type":"system", "subtype":"init", "session_id":"child", "parent_tool_use_id":"toolu_child", "skills":["child-only"]});
+    assert!(!events(nested).iter().any(|e| matches!(e, AgentEvent::Skills(_))));
+    let mut restarted = process_events("ann".into(), None, None);
+    assert!(matches!(&restarted(json!({"type":"system", "subtype":"init", "session_id":"test", "skills":["other"]}))[0],
+            AgentEvent::Skills(skills) if skills == &[("other".into(), String::new())]));
 }

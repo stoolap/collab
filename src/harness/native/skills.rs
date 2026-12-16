@@ -33,6 +33,15 @@ const LIST_MAX: usize = 4096;
 
 pub(in crate::harness) const INTRO: &str = "Skills: a skill is a file of instructions for one type of work. When your work is that type, read the skill's file with the shell before you start. Then obey it. The rules of collab and of AGENTS.md apply first. If the skill names a tool that you do not have, do the same work with the shell.";
 
+pub(crate) fn valid_name(name: &str) -> bool {
+    name.as_bytes().first().is_some_and(u8::is_ascii_alphanumeric) && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b':'))
+}
+
+pub(in crate::harness) struct Catalog {
+    bases: Vec<&'static str>,
+    found: BTreeMap<String, (Option<String>, PathBuf, usize)>,
+}
+
 /// The skills under `home`'s `.claude/skills` and the project's (its
 /// worktree `dir`'s, else the main checkout `root`'s), as the
 /// instructions tell them: sorted by name, so the same files make the
@@ -40,6 +49,10 @@ pub(in crate::harness) const INTRO: &str = "Skills: a skill is a file of instruc
 /// when there is no skill; a missing or unreadable directory or file
 /// adds nothing.
 pub fn list(home: Option<&Path>, dir: &Path, root: &Path) -> Option<String> {
+    discover(home, dir, root).prompt()
+}
+
+pub(in crate::harness) fn discover(home: Option<&Path>, dir: &Path, root: &Path) -> Catalog {
     // each directory, with a short name for the count of the skills left
     // out: a long path must not take the room
     let user = home.map(|h| (h.join(".claude/skills"), "~/.claude/skills"));
@@ -58,38 +71,53 @@ pub fn list(home: Option<&Path>, dir: &Path, root: &Path) -> Option<String> {
             }
         }
     }
-    if found.is_empty() {
-        return None;
+    Catalog { bases: bases.into_iter().map(|(_, name)| name).collect(), found }
+}
+
+impl Catalog {
+    pub(in crate::harness) fn names(&self) -> Vec<(String, String)> {
+        self.found
+            .iter()
+            .filter(|(name, _)| valid_name(name))
+            .map(|(name, (description, _, _))| (name.clone(), description.clone().unwrap_or_default()))
+            .collect()
     }
-    let more = |left: &[usize], out: &mut String| {
-        for (n, (_, name)) in left.iter().zip(&bases).filter(|(n, _)| **n > 0) {
-            let _ = write!(out, "\n{n} more {} in {name}.", if *n == 1 { "skill is" } else { "skills are" });
+
+    pub(in crate::harness) fn prompt(&self) -> Option<String> {
+        let Self { bases, found } = self;
+        if found.is_empty() {
+            return None;
         }
-    };
-    let mut left = vec![0; bases.len()];
-    for (_, _, at) in found.values() {
-        left[*at] += 1;
-    }
-    // the most skills, in name order, whose text with the count of the
-    // rest is within the limit, in one pass
-    let (mut out, mut line, mut rest) = (String::from(INTRO), String::new(), String::new());
-    for (name, (description, file, at)) in &found {
-        line.clear();
-        let _ = match description {
-            Some(d) => write!(line, "\n- {name}: {d} ({})", file.display()),
-            None => write!(line, "\n- {name} ({})", file.display()),
+        let more = |left: &[usize], out: &mut String| {
+            for (n, name) in left.iter().zip(bases).filter(|(n, _)| **n > 0) {
+                let _ = write!(out, "\n{n} more {} in {name}.", if *n == 1 { "skill is" } else { "skills are" });
+            }
         };
-        left[*at] -= 1;
-        rest.clear();
-        more(&left, &mut rest);
-        if out.len() + line.len() + rest.len() > LIST_MAX {
+        let mut left = vec![0; bases.len()];
+        for (_, _, at) in found.values() {
             left[*at] += 1;
-            break;
         }
-        out.push_str(&line);
+        // the most skills, in name order, whose text with the count of the
+        // rest is within the limit, in one pass
+        let (mut out, mut line, mut rest) = (String::from(INTRO), String::new(), String::new());
+        for (name, (description, file, at)) in found {
+            line.clear();
+            let _ = match description {
+                Some(d) => write!(line, "\n- {name}: {d} ({})", file.display()),
+                None => write!(line, "\n- {name} ({})", file.display()),
+            };
+            left[*at] -= 1;
+            rest.clear();
+            more(&left, &mut rest);
+            if out.len() + line.len() + rest.len() > LIST_MAX {
+                left[*at] += 1;
+                break;
+            }
+            out.push_str(&line);
+        }
+        more(&left, &mut out);
+        Some(out)
     }
-    more(&left, &mut out);
-    Some(out)
 }
 
 /// The name and description in the frontmatter of the SKILL.md at
@@ -225,6 +253,7 @@ mod tests {
         assert_eq!(said, want);
         let own = skill(dir, "alpha", "---\nname: alpha\ndescription: The worktree's.\n---\n");
         assert!(list(Some(home), dir, root).unwrap().contains(&format!("- alpha: The worktree's. ({})", own.display())));
+        assert_eq!(discover(Some(home), dir, root).names(), [("alpha".into(), "The worktree's.".into()), ("zeta".into(), "Last one.".into())]);
         // the same files, the same bytes
         assert_eq!(list(Some(home), dir, root), list(Some(home), dir, root));
     }

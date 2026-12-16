@@ -201,9 +201,10 @@ fn start_in(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>, home: PathB
         }
         None => new_session(name),
     };
+    let user = crate::platform::paths::user_home();
+    let skills = crate::harness::native::skills::discover(user.as_deref(), l.dir, &l.paths.root);
     let (instructions, specs) = prompt_kept(&store, &session, || {
-        let user = crate::platform::paths::user_home();
-        let fresh = prompt::instructions_at(BASE, l.name, l.place, l.dir, &l.paths.root, user.as_deref());
+        let fresh = prompt::instructions_with_skills(BASE, l.name, l.place, l.dir, &l.paths.root, skills.prompt());
         Ok((fresh, tools(items.is_empty() && l.hub.is_some())?))
     })?;
     let questions = has_questions(&specs);
@@ -244,6 +245,7 @@ fn start_in(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>, home: PathB
             },
             None => None,
         };
+        let _ = tx.send((ix, AgentEvent::Skills(skills.names())));
         // the use Spend reads as its session starts is its endpoint's
         if let Some((name, _)) = own.model.as_deref().and_then(endpoint::split_model) {
             let _ = tx.send((ix, AgentEvent::Provider(endpoint::provider(name))));

@@ -359,9 +359,12 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         (Some(s), Some(at)) => fork(&store, s, at, new_session)?,
         _ => resume(&store, &home, l.session, new_session)?,
     };
+    let user = crate::platform::paths::user_home();
+    let skills = super::skills::discover(user.as_deref(), l.dir, &l.paths.root);
     let (instructions, specs, mcp_due) = prompt(&store, &session, &items, || {
         let web = super::turn::web_offer(&store, login.as_ref().ok().and_then(|l| l.sign_in()).as_deref(), &session);
-        (instructions(l.name, l.place, l.dir, &l.paths.root, web), tools_with(true, web, &[], items.is_empty() && l.hub.is_some()))
+        let instructions = prompt::instructions_with_skills(&instruction_base(web), l.name, l.place, l.dir, &l.paths.root, skills.prompt());
+        (instructions, tools_with(true, web, &[], items.is_empty() && l.hub.is_some()))
     })?;
     let (cmds, rx) = mpsc::channel();
     let (answers, answered) = mpsc::channel();
@@ -419,6 +422,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
             },
             None => None,
         };
+        let _ = tx.send((ix, AgentEvent::Skills(skills.names())));
         // the models the plan lists, once as it starts: a
         // failure keeps the list before; a login's or the service's shows
         // in its first turn
@@ -458,8 +462,11 @@ fn instructions(name: &str, place: &str, dir: &Path, root: &Path, web: bool) -> 
 /// [`instructions`], with the user's skills under `home`: native's, with
 /// the web's line after BASE when it has the web search.
 fn instructions_at(name: &str, place: &str, dir: &Path, root: &Path, web: bool, home: Option<&Path>) -> String {
-    let base = if web { Cow::Owned(format!("{BASE}{WEB}")) } else { Cow::Borrowed(BASE) };
-    prompt::instructions_at(&base, name, place, dir, root, home)
+    prompt::instructions_at(&instruction_base(web), name, place, dir, root, home)
+}
+
+fn instruction_base(web: bool) -> Cow<'static, str> {
+    if web { Cow::Owned(format!("{BASE}{WEB}")) } else { Cow::Borrowed(BASE) }
 }
 
 /// The tokens a session's kept prompt takes, estimated from its size: its

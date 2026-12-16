@@ -184,6 +184,9 @@ mod unix {
         let old = args.windows(2).any(|a| a == ["--resume", "old"]);
         assert_eq!(args.windows(2).any(|a| a == ["--disallowedTools", "AskUserQuestion"]), !old);
         let mut input = io::stdin().lock();
+        let init = read(&mut input);
+        assert_eq!(init["request"]["subtype"], "initialize");
+        println!("{}", json!({"type":"control_response","response":{"subtype":"success","request_id":init["request_id"],"response":{"commands":[]}}}));
         assert_eq!(read(&mut input)["type"], "user");
         if old {
             println!("{}", json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"used-before","name":"AskUserQuestion","input":{}}]}}));

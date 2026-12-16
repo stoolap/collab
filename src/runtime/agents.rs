@@ -215,6 +215,7 @@ pub enum Preview {
 
 pub enum AgentEvent {
     Text(String),
+    Skills(Vec<(String, String)>),
     /// An MCP recovery notice written with this member's ACP prompt.
     McpNotice(String),
     /// A line for the person that the member's harness wrote, shown as it
@@ -519,6 +520,8 @@ pub struct Agent {
     pub plan: Option<String>,
     /// What its process said of itself as it started.
     pub init: Option<Init>,
+    /// Skill names and descriptions from this process. None until it reports.
+    pub skills: Option<Vec<(String, String)>>,
     /// How its process's login pays, as `claude auth status` said; Unknown
     /// until it says.
     pub login: crate::store::Paid,
@@ -733,6 +736,7 @@ impl Agent {
             jobs: Vec::new(),
             plan: None,
             init: None,
+            skills: None,
             login: crate::store::Paid::Unknown,
             queue: Vec::new(),
             tokens: [0; 4],
@@ -1278,6 +1282,7 @@ impl Agent {
     }
 
     pub fn on_exit(&mut self) {
+        self.skills = None;
         // a process collab stopped (kill) has no proc here: one still
         // here ended on its own
         self.crashed = self.proc.is_some();

@@ -70,12 +70,16 @@ user approves it, and collab takes you out of plan mode.",
 /// AGENTS.md (else `root`'s) and the skills of the user (under `home`) and
 /// of the project.
 pub fn instructions_at(base: &str, name: &str, place: &str, dir: &Path, root: &Path, home: Option<&Path>) -> String {
+    instructions_with_skills(base, name, place, dir, root, super::skills::list(home, dir, root))
+}
+
+pub(in crate::harness) fn instructions_with_skills(base: &str, name: &str, place: &str, dir: &Path, root: &Path, skills: Option<String>) -> String {
     let mut instructions = format!("{base}\n\n{}", with_users(&brief(name), place, users().as_deref()));
     if let Some(doc) = project_doc(dir, root) {
         instructions.push_str(AGENTS_HEAD);
         instructions.push_str(&doc);
     }
-    if let Some(skills) = super::skills::list(home, dir, root) {
+    if let Some(skills) = skills {
         instructions.push_str("\n\n");
         instructions.push_str(&skills);
     }
