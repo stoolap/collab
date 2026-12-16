@@ -27,9 +27,9 @@ export const bindings: Readonly<Record<string, Binding>> = {
   status: binding(["key", "role"], (_, children) => children),
   text: binding(["key", "role", "text", "title"], ({ props }, children) => <span title={text(props.title)}>{text(props.text)}{children}</span>),
   toast: binding(["key", "label", "sub", "text"], ({ props }, children) => <><Card kind={text(props.label)} title={text(props.text)}>{text(props.sub)}</Card>{children}</>),
-  tool: binding(["ask", "collapsed", "collapsible", "key", "name", "preview", "role", "status", "title"], ({ props, children: ids }, children, controls) => <>
+  tool: binding(["ask", "collapsed", "collapsible", "key", "name", "role", "status", "title"], ({ props, children: ids }, children, controls) => <>
     <Card kind={text(props.name)} title={text(props.title)} end={status(props.status)} actions={controls}>
-      {text(props.preview)}{object(props.ask) && text(props.ask.text) ? <p>{text(props.ask.text)}</p> : null}
+      {object(props.ask) && text(props.ask.text) ? <p>{text(props.ask.text)}</p> : null}
     </Card>
     {ids.length ? props.collapsible ? <Group summary="Tool output" defaultOpen={!props.collapsed}>{children}</Group> : children : null}
   </>),
@@ -46,8 +46,8 @@ function Controls({ store, node, choices }: { store: TspStore; node: Node; choic
   const pending = store.pendingControls(node);
   return <>{choices.map(({ action, label }) => <Button key={action} disabled={!enabled} size={node.props.size === "sm" ? "small" : "normal"}
     onPointerDown={event => { if (event.button === 0) store.press(node.id, action, label, event.currentTarget); }}
-    onPointerCancel={() => store.cancel()}
-    onBlur={() => store.cancel()}
+    onPointerCancel={event => store.cancel(event.currentTarget)}
+    onBlur={event => store.cancel(event.currentTarget)}
     onKeyDown={event => {
       if (event.key !== "Enter" && event.key !== " ") return;
       event.preventDefault();

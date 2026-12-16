@@ -116,7 +116,9 @@ export class TspStore {
     this.#press = press;
   }
 
-  cancel() { if (this.#press) this.#press.cancelled = true; }
+  cancel(target: HTMLElement) {
+    if (this.#press?.target === target) this.#press.cancelled = true;
+  }
 
   activate(node: string, action: string, label: string, target: HTMLElement, key?: string, direct = false) {
     const press = this.#press;

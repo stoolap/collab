@@ -12,7 +12,7 @@
     "status": ["key","role"],
     "text": ["key","role","text","title"],
     "toast": ["key","label","sub","text"],
-    "tool": ["ask","collapsed","collapsible","key","name","preview","role","status","title"]
+    "tool": ["ask","collapsed","collapsible","key","name","role","status","title"]
   },
   "roles": ["collab.for-me","collab.step.waits"],
   "pending": {
@@ -23,7 +23,8 @@
       "overrides": {
         "editor": "The recorded draft is read only; editing, selection and sending belong to integration task 1957.",
         "md.stream": "Markdown uses its incremental append path for any growing source; the recording's stream hint is not needed.",
-        "tool.confirm": "The replay does not implement confirmation modes or scoped and persistent ask options. Those tool actions stay disabled."
+        "tool.confirm": "The replay does not implement confirmation modes or scoped and persistent ask options. Those tool actions stay disabled.",
+        "tool.preview": "The SDK sends a lines or tail count. The replay shows the output only when expanded; it does not show a truncated preview."
       }
     },
     "kinds": {
@@ -68,7 +69,7 @@
       "suggestions": ["items","key"],
       "text": ["actions","chatPart","grow","lines","max","min","shrink","spans","status","tone","truncate","wrap"],
       "toast": ["action","tone"],
-      "tool": ["age","at","badges","command","confirm","exit","frame","meta","note","target","targetKind","took"]
+      "tool": ["age","at","badges","command","confirm","exit","frame","meta","note","preview","target","targetKind","took"]
     },
     "roles": [
       "collab.ballot.why", "collab.brand.body", "collab.checks", "collab.choice", "collab.choice.body", "collab.choice.tag",

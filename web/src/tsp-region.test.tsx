@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import registry from "../registry.json";
 import { Surface } from "./engine";
@@ -39,7 +40,7 @@ test("all claimed kinds and roles have a renderer and emit usable DOM", () => {
     add("status", "status", {}, [{ id: "status.child", k: "text", p: { text: "Status content" } }]),
     add("text", "text", { text: "Text node", title: "Text label" }),
     add("toast", "toast", { label: "Notice", text: "Toast", sub: "Detail" }),
-    add("tool", "tool", { role: "collab.step.waits", title: "Tool", name: "write", status: "ask", preview: "Preview", ask: { allow: "Accept" }, collapsible: true, collapsed: true },
+    add("tool", "tool", { role: "collab.step.waits", title: "Tool", name: "write", status: "ask", ask: { allow: "Accept" }, collapsible: true, collapsed: true },
       [{ id: "tool.child", k: "text", p: { text: "Folded output" } }]),
   ]);
   expect([...container.querySelectorAll<HTMLElement>(":scope > [data-kind]")].map(item => item.dataset.kind).sort()).toEqual(Object.keys(bindings).sort());
@@ -49,7 +50,7 @@ test("all claimed kinds and roles have a renderer and emit usable DOM", () => {
   expect(screen.getByText("Bold").closest("strong")).toBeTruthy();
   expect(screen.getByText("Segment").title).toBe("Segment label");
   expect(screen.getByText("Text node").title).toBe("Text label");
-  for (const label of ["For you", "Waiting", "Writer", "12:00", "Author", "Notice", "Detail", "Preview", "Column content", "Row content", "Status content"])
+  for (const label of ["For you", "Waiting", "Writer", "12:00", "Author", "Notice", "Detail", "Column content", "Row content", "Status content"])
     expect(screen.getByText(label)).toBeTruthy();
   expect(screen.queryByText("Folded output")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Tool output" }));
@@ -77,11 +78,12 @@ test("pending and unknown kinds show children but disable their actions; pending
     add("unknown", "future", {}, [{ id: "unknown.child", k: "button", p: { text: "Unknown child", actions: { click: "bad" } } }]),
     add("tool", "tool", { ask: { allow: "Confirm" }, confirm: "card" }),
     add("scopes", "tool", { status: "ask", ask: { allow: "Scoped", text: "Choose a scope", scope: "always" } }),
+    add("preview", "tool", { title: "Previewed command", status: "ask", ask: { allow: "Allow previewed" }, preview: { tail: 8 } }),
     button("disabled", "bad", "Disabled", { disabled: true }),
     button("bad", "bad", "Unknown property", { future: true }),
     button("good", "good", "Appearance only", { tone: "quiet", role: "future-role" }),
   ]);
-  for (const label of ["Pending child", "Unknown child", "Confirm", "Scoped", "Disabled", "Unknown property"]) {
+  for (const label of ["Pending child", "Unknown child", "Confirm", "Scoped", "Allow previewed", "Disabled", "Unknown property"]) {
     const control = screen.getByRole("button", { name: label });
     expect(control.hasAttribute("disabled")).toBe(true);
     fireEvent.click(control);
@@ -91,10 +93,21 @@ test("pending and unknown kinds show children but disable their actions; pending
   expect(screen.getByText("Unknown kind: future")).toBeTruthy();
   expect(screen.getByText("Choose a scope")).toBeTruthy();
   expect(screen.getByText("Actions disabled: unsupported ask options.")).toBeTruthy();
+  expect(screen.getByText("Actions disabled: unsupported preview.")).toBeTruthy();
   expect(screen.getByText("Unknown property: button.future")).toBeTruthy();
   expect(screen.getByText("Unknown role: future-role")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Appearance only" }));
   expect(send).toHaveBeenCalledWith({ surface: "s1", node: "good", action: "good" });
+});
+
+test("clicking B from focused A sends B on the first press", async () => {
+  const user = userEvent.setup();
+  const { apply, send } = setup();
+  apply([button(), button("b", "approve-b", "Approve B")]);
+  await user.tab();
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Approve A" }));
+  await user.click(screen.getByRole("button", { name: "Approve B" }));
+  expect(send).toHaveBeenCalledExactlyOnceWith({ surface: "s1", node: "b", action: "approve-b" });
 });
 
 test.each(["pointer", "Enter", " "])("%s does not send a replaced action and sends at most once per frame", input => {
