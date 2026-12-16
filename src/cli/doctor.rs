@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use super::{mcp_server, update};
-use crate::harness::{antigravity, claude, provider};
+use crate::harness::{antigravity, claude, others, provider};
 use crate::platform::paths::Paths;
 use crate::{mcp, mcp_config, mcp_tools, trust};
 
@@ -61,7 +61,8 @@ pub fn run(dir: &Path) -> std::io::Result<Result<String, String>> {
     let account = provider::Provider::group_account();
     let openai = [chatgpt(account.ready()), openai_key(account.key_configured())];
     let agy = std::env::var_os("PATH").and_then(|path| agy_on_path(&path));
-    let mut lines = provider_checks(claude, openai, agy_checks(agy.as_deref(), Duration::from_secs(5)));
+    let others = others_checks(crate::platform::paths::collab_home().as_deref());
+    let mut lines = provider_checks(claude, openai, agy_checks(agy.as_deref(), Duration::from_secs(5)), others);
     lines.push(session_env(&claude::session_env::configs(&paths)));
     lines.push(repository_trust(&paths));
     lines.extend(submodule_skills(root));
@@ -206,16 +207,41 @@ fn checked(name: &str, status: &str, tools: &[mcp::Tool]) -> Vec<Line> {
         .collect()
 }
 
-fn provider_checks(mut claude: Vec<Line>, openai: [Line; 2], (agy, agy_ready): (Vec<Line>, bool)) -> Vec<Line> {
+fn provider_checks(mut claude: Vec<Line>, openai: [Line; 2], (agy, agy_ready): (Vec<Line>, bool), (others, others_ready): (Vec<Line>, bool)) -> Vec<Line> {
     // Claude Code is optional when another provider can start a member.
-    if agy_ready || openai.iter().any(|l| l.mark == Mark::Ok) {
+    if agy_ready || others_ready || openai.iter().any(|l| l.mark == Mark::Ok) {
         for l in claude.iter_mut().filter(|l| l.mark == Mark::Bad) {
             l.mark = Mark::Warn;
         }
     }
     claude.extend(openai);
     claude.extend(agy);
+    claude.extend(others);
     claude
+}
+
+/// A line for each endpoint saved for Others (`/login others`), from its
+/// file only: no request goes to it, and no URL or key is shown. Whether
+/// one can start a member.
+fn others_checks(home: Result<&Path, &io::Error>) -> (Vec<Line>, bool) {
+    let Ok(home) = home else { return (Vec::new(), false) };
+    let mut ready = false;
+    let lines = others::endpoint::list(home)
+        .into_iter()
+        .map(|(name, got)| match got {
+            Ok(e) => {
+                ready = true;
+                let models = match e.models.len() {
+                    1 => "1 model".to_owned(),
+                    n => format!("{n} models"),
+                };
+                line(Mark::Ok, format!("Others {name}: saved, {models} (not checked)"), "")
+            }
+            // the cause names the endpoint and no value in its file
+            Err(cause) => line(Mark::Warn, format!("Others {cause}"), "/login others"),
+        })
+        .collect();
+    (lines, ready)
 }
 
 /// "✓ what", or "✗ what → fix".
@@ -790,8 +816,8 @@ mod tests {
         assert!(agy_on_path(missing.path().as_os_str()).is_none());
         let without_agy = agy_checks(None, Duration::ZERO);
         assert_eq!(without_agy, (vec![line(Mark::Warn, "agy: not found on PATH", antigravity::INSTALL_URL)], false));
-        assert!(summary(&provider_checks(claude(None, None, false), [chatgpt(Ok(true)), openai_key(Ok(false))], without_agy)).is_ok());
-        let without_others = |agy| provider_checks(claude(None, None, false), [chatgpt(Ok(false)), openai_key(Ok(false))], agy);
+        assert!(summary(&provider_checks(claude(None, None, false), [chatgpt(Ok(true)), openai_key(Ok(false))], without_agy, (Vec::new(), false))).is_ok());
+        let without_others = |agy| provider_checks(claude(None, None, false), [chatgpt(Ok(false)), openai_key(Ok(false))], agy, (Vec::new(), false));
 
         let dir = tempfile::tempdir().unwrap();
         let path = std::env::join_paths([missing.path(), dir.path()]).unwrap();
@@ -884,7 +910,7 @@ mod tests {
         let dir = Path::new("/repo");
         // the lines a run gives: providers, then git and gh
         let run = |claude: Vec<Line>, committed: bool, gh_signed: Option<bool>| {
-            let mut lines = provider_checks(claude, openai(), agy());
+            let mut lines = provider_checks(claude, openai(), agy(), (Vec::new(), false));
             lines.extend(git(ok("git version 2.53.0"), committed, dir));
             lines.extend(gh(gh_signed.map(|_| (true, "gh version 2.80.0".to_owned())), gh_signed == Some(true)));
             summary(&lines)
@@ -898,6 +924,39 @@ mod tests {
         assert_eq!(run(claude(ok("2.1.0"), signed(), false), true, Some(false)), Ok("No startup blocker found. 4 warnings above.".into()));
         assert_eq!(summary(&[line(Mark::Ok, "git", ""), line(Mark::Warn, "gh: not found", "")]), Ok("No startup blocker found. 1 warning above.".into()));
         assert_eq!(summary(&[line(Mark::Ok, "git", "")]), Ok("No startup blocker found.".into()));
+    }
+
+    #[test]
+    fn a_readable_others_endpoint_is_a_ready_provider_and_shows_no_secret() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("others");
+        let none =
+            || provider_checks(claude(None, None, false), [chatgpt(Ok(false)), openai_key(Ok(false))], (Vec::new(), false), others_checks(Ok(home.path())));
+        // nothing saved: no line, and today's blocker
+        assert!(others_checks(Ok(home.path())).0.is_empty());
+        assert_eq!(summary(&none()), Err("no provider is ready, so no member can start. Fix one provider above.".into()));
+        // a file collab cannot read starts no member
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("broken.json"), r#"{"v":1,"url":"https://fake-host.example/v1","key":"fake-key-broken","models":[{"id":"m"#).unwrap();
+        let (lines, ready) = others_checks(Ok(home.path()));
+        assert!(!ready);
+        assert_eq!(lines, [line(Mark::Warn, "Others broken: the endpoint's file is not valid (line 1, column 86).", "/login others")]);
+        assert!(summary(&none()).is_err());
+        // a readable one starts a member: Claude Code's ✗ becomes a warning
+        let file = r#"{"v":1,"url":"https://fake-host.example/v1","key":"fake-key-local","models":[{"id":"m1","name":"M1"},{"id":"m2","name":"M2"}]}"#;
+        std::fs::write(dir.join("local.json"), file).unwrap();
+        let (lines, ready) = others_checks(Ok(home.path()));
+        assert!(ready);
+        assert_eq!(lines[1], line(Mark::Ok, "Others local: saved, 2 models (not checked)", ""));
+        let all = none();
+        assert!(all.iter().all(|l| l.mark != Mark::Bad), "{all:?}");
+        assert!(summary(&all).is_ok());
+        let shown: String = all.iter().map(shown).collect();
+        for secret in ["fake-key", "fake-host", "m1", "M1"] {
+            assert!(!shown.contains(secret), "{secret} in {shown}");
+        }
+        // no home: no line, no provider
+        assert_eq!(others_checks(Err(&io::Error::other("no HOME"))), (Vec::new(), false));
     }
 
     #[test]
