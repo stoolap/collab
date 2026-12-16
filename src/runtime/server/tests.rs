@@ -1058,6 +1058,20 @@ fn a_claim_gives_its_scratch_and_a_merge_tells_its_size_without_waiting() {
 }
 
 #[test]
+fn a_zero_size_scratch_notice_is_omitted_only_if_the_directory_is_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    assert_eq!(scratch_body(path, Some(0)), None);
+    assert!(scratch_body(path, None).is_some_and(|body| body.starts_with(&format!("scratch {}.", path.display()))));
+    let file = path.join("empty-file");
+    std::fs::write(&file, []).unwrap();
+    // A zero-byte file is still an entry. A failed read_dir is not proof of emptiness either.
+    for path in [path, &file] {
+        assert!(scratch_body(path, Some(0)).is_some_and(|body| body.starts_with(&format!("scratch {}: 0 B.", path.display()))));
+    }
+}
+
+#[test]
 fn a_git_whose_group_cannot_be_ended_is_left_with_its_group_named() {
     let dir = tempfile::tempdir().unwrap();
     // the group kill (on Windows the job's) fails: git alone is killed,

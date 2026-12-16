@@ -350,16 +350,20 @@ pub(super) fn scratch_notice(hub: Arc<Hub>, data: &Path, who: &str, task: i64, s
     let who = who.to_owned();
     let _ = thread::Builder::new().name("scratch".into()).spawn(move || {
         let size = crate::platform::scratch::size(&dir, false, std::time::Instant::now() + SCRATCH_TIME, stopped);
+        let Some(body) = scratch_body(&dir, size) else { return };
         let Some(_work) = hub.admit() else { return };
-        let body = scratch_body(&dir, size);
         let about = About { whom: Some(who.clone()), ..About::of(&who, Some(task), None) };
         let _ = hub.notice_to("scratch", &body, None, about);
     });
 }
 
-fn scratch_body(dir: &Path, size: Option<u64>) -> String {
+pub(super) fn scratch_body(dir: &Path, size: Option<u64>) -> Option<String> {
+    // A count of zero can also mean entries the counter could not read.
+    if size == Some(0) && std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_none()) {
+        return None;
+    }
     let size = size.map_or_else(String::new, |n| format!(": {}", crate::platform::scratch::bytes(n)));
-    format!("scratch {}{size}. `collab scratch --clean` deletes the scratch of every finished task.", dir.display())
+    Some(format!("scratch {}{size}. `collab scratch --clean` deletes the scratch of every finished task.", dir.display()))
 }
 
 /// Why member `who`'s merge, running or waiting, did not merge: /stop.
