@@ -5802,6 +5802,39 @@ fn a_tasks_way_to_master_is_one_kind_of_step() {
     assert_eq!(subject("review", "@bob approved task 165 by @alice", &about), Some("task 12".into()));
 }
 
+/// Restarts give a review no member can take to no one else, and say
+/// nothing: it stays the person's, with its card's buttons.
+#[test]
+fn after_restarts_a_review_no_member_can_take_stays_the_person_s_card() {
+    let mut app = App::offline(&["ann"]);
+    app.hub.set_person("robin");
+    app.hub.set_roster(vec!["ann".into()]);
+    let mut t = String::new();
+    app.hub.add_task("parser", "robin", None, &[], i64::MAX, &mut t).unwrap();
+    app.hub.write(|s| s.claim(1, "ann", &mut t)).unwrap();
+    app.hub.write(|s| s.done(1, "ann", Some("x"), Some("robin"), &mut t)).unwrap();
+    app.posted(super::super::Posted {
+        id: 9,
+        author: crate::runtime::hub::SYSTEM.into(),
+        kind: "done".into(),
+        body: "@ann finished task 1 (x); @robin reviews it, as no other member can".into(),
+        mentions: Vec::new(),
+        about: crate::runtime::hub::About { whom: Some("robin".into()), ..Default::default() },
+    });
+    let ix = app.entries.len() - 1;
+    app.resume_held(Some(""), &[]);
+    app.resume_held(Some(""), &[]);
+    let mut said = Vec::new();
+    app.hub.read(|s| s.recent(50, &mut said)).unwrap();
+    assert!(!said.iter().any(|m| m.body.contains("cannot review")), "{:?}", said.iter().map(|m| &m.body).collect::<Vec<_>>());
+    app.reviews = in_review(&app.hub, &app.paths.root);
+    assert!(app.review_for_me(&app.entries[ix]));
+    let c = app.node(ix, false, false).to_json().to_string();
+    for label in ["Diff", "Approve", "Send back"] {
+        assert!(c.contains(&format!(r#""text":"{label}""#)), "{c}");
+    }
+}
+
 #[test]
 fn a_task_in_review_is_a_card_the_person_approves_or_sends_back() {
     let mut app = app();

@@ -132,6 +132,10 @@ pub fn hand_over_reviews(hub: &Hub, gone: &str) -> stoolap::Result<Vec<i64>> {
         s.reviews_of(gone, &mut tasks)?;
         for (id, owner, done) in tasks {
             let to = pick_reviewer(s, &crew, Role::Reviewer, &owner, gone)?.or_else(|| person.clone());
+            // the person reviews when no member can, and keeps it then
+            if to.as_deref() == Some(gone) {
+                continue;
+            }
             s.set_reviewer(id, to.as_deref())?;
             // a fix after a send-back: the new reviewer is told where the
             // findings are and what changed since

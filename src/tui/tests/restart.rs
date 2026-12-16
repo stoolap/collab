@@ -439,6 +439,58 @@ fn a_review_whose_check_runs_again_wakes_its_reviewer_by_the_pass() {
     assert!(!app.held.iter().any(|(n, ..)| n == "bob"), "{:?}", app.held);
 }
 
+/// The notices a restart posted of reviews handed over, and who reviews task 1.
+fn handed(app: &App) -> (Vec<String>, Vec<String>) {
+    let mut said = Vec::new();
+    app.hub.read(|s| s.recent(50, &mut said)).unwrap();
+    let notices = said.into_iter().filter(|m| m.body.contains("cannot review")).map(|m| m.body).collect();
+    let mut by = Vec::new();
+    for name in ["robin", "bob", "carol"] {
+        let mut ids = Vec::new();
+        app.hub.read(|s| s.reviews_of(name, &mut ids)).unwrap();
+        if ids.iter().any(|(id, ..)| *id == 1) {
+            by.push(name.to_owned());
+        }
+    }
+    (notices, by)
+}
+
+/// Task 1 by ann, done, and in review by `reviewer`.
+fn in_review(app: &App, reviewer: &str) {
+    let mut t = String::new();
+    app.hub.set_person("robin");
+    app.hub.set_roster(app.agents.iter().map(|a| a.name.clone()).collect());
+    app.hub.add_task("parser", "robin", None, &[], i64::MAX, &mut t).unwrap();
+    app.hub.write(|s| s.claim(1, "ann", &mut t)).unwrap();
+    app.hub.write(|s| s.done(1, "ann", Some("x"), Some(reviewer), &mut t)).unwrap();
+}
+
+#[test]
+fn a_restart_gives_the_person_s_review_to_a_member_that_can_take_it_once() {
+    let mut app = App::offline(&["ann", "bob"]);
+    in_review(&app, "robin");
+    app.resume_held(Some(""), &[]);
+    app.resume_held(Some(""), &[]);
+    let (notices, by) = handed(&app);
+    assert_eq!(by, ["bob"]);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(notices[0].starts_with("@robin cannot review task 1 by @ann; @bob reviews it: look at the change"), "{notices:?}");
+}
+
+#[test]
+fn a_restart_gives_a_removed_member_s_review_to_the_person_once() {
+    let mut app = App::offline(&["ann", "carol"]);
+    in_review(&app, "carol");
+    app.agents[1].removed = true;
+    app.hub.set_roster(vec!["ann".into()]);
+    app.resume_held(Some(""), &[]);
+    app.resume_held(Some(""), &[]);
+    let (notices, by) = handed(&app);
+    assert_eq!(by, ["robin"]);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert!(notices[0].starts_with("@carol cannot review task 1 by @ann; @robin reviews it, as no other member can"), "{notices:?}");
+}
+
 #[test]
 fn the_person_opens_votes_on_and_closes_a_poll() {
     let mut app = app();
