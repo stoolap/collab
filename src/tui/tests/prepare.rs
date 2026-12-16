@@ -184,10 +184,10 @@ fn live_edit_masks_a_key_at_a_lines_start_and_a_pem_key_on_either_side() {
     // only the key's body changes: its BEGIN line around the change hides
     // it on both sides; a body split over two added lines stays hidden
     for (patch, shown) in [
-        (" -----BEGIN PRIVATE KEY-----\n-QQQQQQQQQQQQQQQQ\n+QQQQQQQQQQQQQQQQQQ\n -----END PRIVATE KEY-----\n", "-…[secret]\n+…[secret]\n"),
+        (" -----BEGIN PRIVATE KEY-----\n-QQQQQQQQQQQQQQQQ\n+QQQQQQQQQQQQQQQQQQ\n -----END PRIVATE KEY-----\n", "-…[secret]\n+…[secret]"),
         (
             "+-----BEGIN PRIVATE KEY-----\n+QQQQQQQQ\n+QQQQQQQQ\n+-----END PRIVATE KEY-----\n",
-            "+-----BEGIN PRIVATE KEY-----\n+…[secret]\n+…[secret]\n+-----END PRIVATE KEY-----\n",
+            "+-----BEGIN PRIVATE KEY-----\n+…[secret]\n+…[secret]\n+-----END PRIVATE KEY-----",
         ),
     ] {
         let mut app = super::app();
@@ -237,14 +237,15 @@ fn live_edit_sends_tern_only_its_new_lines() {
     call.feed(r#"{"file_path":"src/a.rs","old_string":"one\ntwo\n","new_string":"ONE\n"#);
     app.agent_event(0, call.preview("live", "Edit".into(), true));
     let ix = app.tools["live"];
-    assert_eq!(code_node(&app, ix).unwrap()["p"]["text"], "-one\n-two\n+ONE\n");
+    // no break after the last line: Tern draws no empty row under it
+    assert_eq!(code_node(&app, ix).unwrap()["p"]["text"], "-one\n-two\n+ONE");
     let before = Doc::from_view(app.view()).unwrap();
     call.feed(r#"TWO\n"}"#);
     app.agent_event(0, call.preview("live", "Edit".into(), false));
     let ops = before.ops(&Doc::from_view(app.view()).unwrap(), "s1");
     let texts: Vec<_> =
         ops.iter().filter_map(|op| if let Op::Text { id, mode, text } = op { Some((id.as_str(), mode, text.as_str())) } else { None }).collect();
-    assert!(matches!(texts[..], [(id, TextMode::Append, "+TWO\n")] if id.ends_with(".live-code")), "{ops:?}");
+    assert!(matches!(texts[..], [(id, TextMode::Append, "\n+TWO")] if id.ends_with(".live-code")), "{ops:?}");
 }
 
 /// A live edit leaves its card at a denial, /stop, a dropped attempt and a

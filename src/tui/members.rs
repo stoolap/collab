@@ -61,10 +61,14 @@ impl DiffMask {
         // the reader writes the sign, one ASCII byte
         let (sign, text) = line.split_at_checked(1).unwrap_or((&line, ""));
         let masked = self.mask.line(text);
+        // the break goes before a line, not after: Tern draws no empty
+        // last row, and the text still only grows
         if matches!(sign, "-" | "+") {
+            if !out.is_empty() {
+                out.push('\n');
+            }
             out.push_str(sign);
             out.push_str(&masked);
-            out.push('\n');
         }
         self.line = line;
         self.line.clear();
