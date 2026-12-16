@@ -222,7 +222,7 @@ impl App {
                 }
             }
             if let Some(groups) = reads.as_mut() {
-                groups.boundary(e);
+                groups.boundary(e, self.joins_work(e));
             }
             main.push(self.transcript_node(i, continued, Some(i) == latest, named));
         }

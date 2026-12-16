@@ -730,6 +730,63 @@ fn tern_read_groups_stop_at_a_members_work_boundaries() {
     assert_eq!(targets, ["a.rs", "git status", "b.rs", "c.rs", "d.rs", "e.rs"]);
 }
 
+/// Tern's work folds for 1944: ann reads and runs a command, bob replies,
+/// then ann reads again and thinks, all while ann works.
+#[test]
+#[ignore = "run in a Tern pane"]
+fn work_fold_fixture() {
+    use serde_json::json;
+
+    let mut app = App::offline(&["ann", "bob"]);
+    file_call(&mut app, 0, "r1", "Read", json!({"file_path":"src/lexer.rs"}));
+    app.agent_event(0, AgentEvent::ToolResult { id: "r1".into(), is_error: false, text: "fn lex() {}".into() });
+    app.agent_event(0, AgentEvent::Thinking("The parser needs the tokens first.".into()));
+    file_call(&mut app, 0, "r2", "Read", json!({"file_path":"src/token.rs"}));
+    app.agent_event(0, AgentEvent::ToolResult { id: "r2".into(), is_error: false, text: "enum Token {}".into() });
+    app.agent_event(1, AgentEvent::Text("Done with the docs.".into()));
+    file_call(&mut app, 0, "r3", "Read", json!({"file_path":"src/parser.rs"}));
+    app.agent_event(0, AgentEvent::ToolResult { id: "r3".into(), is_error: false, text: "fn parse() {}".into() });
+    file_call(&mut app, 0, "sh", "Bash", json!({"command":"cargo test"}));
+    let session = connect().expect("run in a Tern pane");
+    let (_tx, rx) = std::sync::mpsc::channel();
+    app.run_tsp(session, rx, &mut None, &mut false, None).unwrap();
+}
+
+/// Another member's reply or post ends Tern's work fold: a read after it
+/// opens a group in the new fold, not one in the fold above (#24547).
+#[test]
+fn tern_read_groups_end_where_tern_s_work_fold_ends() {
+    use serde_json::json;
+
+    for between in ["reply", "post"] {
+        let mut app = App::offline(&["ann", "bob"]);
+        let read = |app: &mut App, id: &str, path: &str| file_call(app, 0, id, "Read", json!({"file_path":path}));
+        read(&mut app, "1", "a.rs");
+        match between {
+            "reply" => app.agent_event(1, AgentEvent::Text("Done with the lexer.".into())),
+            _ => {
+                let id = app.hub.post("bob", "finding", "The lexer is done.").unwrap();
+                app.posted(crate::tui::Posted {
+                    id,
+                    author: "bob".into(),
+                    kind: "finding".into(),
+                    body: "The lexer is done.".into(),
+                    mentions: Vec::new(),
+                    about: Default::default(),
+                });
+            }
+        }
+        read(&mut app, "2", "b.rs");
+        let view = app.view();
+        let nodes = view.regions()[0].unwrap().child_nodes();
+        let at = |f: &dyn Fn(&Node<Msg>) -> bool| nodes.iter().position(f).unwrap_or_else(|| panic!("{between}: {nodes:?}"));
+        let read = |path: &'static str| move |n: &Node<Msg>| n.kind() == "tool" && n.props().get("target").is_some_and(|t| t == path);
+        let (a, b) = (at(&read("a.rs")), at(&read("b.rs")));
+        let said = at(&|n| n.to_json().to_string().contains("lexer"));
+        assert!(a < said && said < b, "{between}: a.rs {a}, bob {said}, b.rs {b}");
+    }
+}
+
 #[test]
 fn tern_read_group_count_and_key_follow_the_drawn_window() {
     use serde_json::json;

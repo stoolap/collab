@@ -84,13 +84,13 @@ impl<'a> ReadGroups<'a> {
         self.groups[group].named |= named;
     }
 
-    pub(super) fn boundary(&mut self, e: &Entry) {
+    /// `e` drawn after the reads: a step of the same member's ends its group.
+    /// What is no step (`joins_work` false) ends Tern's work fold and so
+    /// every group, which a later read must not join from the fold above.
+    pub(super) fn boundary(&mut self, e: &Entry, joins_work: bool) {
         match e.kind {
-            Kind::Tool(_) | Kind::Thinking | Kind::Post { .. } | Kind::Text => {
-                self.open.remove(e.who.as_str());
-            }
-            Kind::Mine => self.open.clear(),
-            Kind::Info if e.topic.starts_with("receipt") => {
+            _ if !joins_work => self.open.clear(),
+            Kind::Tool(_) | Kind::Thinking => {
                 self.open.remove(e.who.as_str());
             }
             Kind::Info if matches!(e.topic.as_str(), "restarted" | "cleared") => self.open.clear(),
