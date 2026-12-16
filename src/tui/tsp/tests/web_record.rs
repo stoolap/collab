@@ -6,6 +6,9 @@ use crate::store::{About, PlanStep};
 use crate::tui::agents::PartialCall;
 use serde_json::{Value, json};
 
+#[path = "web_day.rs"]
+mod day;
+
 const HELLO: &[u8] = b"\x1b_tsp;r;{\"r\":\"hello\",\"v\":1,\"term\":\"tern\",\"apc\":65536,\"credits\":1000,\"cols\":100}\x1b\\";
 
 fn plan(app: &mut App, id: i64, body: &str) {

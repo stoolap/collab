@@ -22,6 +22,23 @@ only. The export command also writes `short.jsonl` for fixture updates. The
 short recording is checked for these behaviors, not for byte equality with the
 current output of the Rust view.
 
+## Paper Kite demo day
+
+Generate a 98-second SDK recording with the same group and tasks as the
+decision-desk sample. The test starts no members and writes no file in the
+checkout. It verifies the recorded cards, streamed text, and decision holds.
+
+```sh
+dir=$(mktemp -d /tmp/collab-web-day.XXXXXX)
+COLLAB_WEB_DAY_DIR="$dir" cargo nextest run --locked -E 'test(sdk_web_day_fixture)'
+printf '%s\n' "$dir/paper-kite.jsonl"
+```
+
+Use each JSONL line's `t` in milliseconds from playback start. The old plan,
+question, poll, and permission each stay open for at least ten seconds. The
+replacement plan is still open in the last view; the final `x` closes the SDK
+surface, not the plan. Only clock values are normalized after recording.
+
 `../registry.json` lists the node kinds, properties, and roles from the Rust
 view tests. A `pending` entry records an emitted feature without claiming the
 web client supports it yet.

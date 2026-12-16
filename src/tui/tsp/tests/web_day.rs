@@ -1,0 +1,370 @@
+//! One made-up day in Paper Kite, played through the live view and SDK recorder.
+
+use super::*;
+use crate::runtime::agents::Preview;
+use crate::runtime::hub::SYSTEM;
+use crate::store::questions::{Answer, OptionItem, Question};
+use crate::tui::AgentEvent;
+use std::collections::HashMap;
+use std::fmt::Write as _;
+
+const PEOPLE: [&str; 7] = ["cedar", "finch", "moss", "pebble", "juniper", "reed", "wren"];
+const TASKS: [(i64, &str, &str); 3] =
+    [(41, "Keep the export headers stable", "cedar"), (42, "Verify the offline queue", "pebble"), (43, "Preview the saved report", "cedar")];
+const PLAN: &str = "Verify the offline queue without changing it";
+const CHECK: &str = "fixture-check demo/fixtures/queue.json";
+const QUESTION: &str = "Should the empty preview keep its header?";
+const POLL: &str = "Which report should open first?";
+
+fn notice(app: &App, kind: &str, body: &str, actor: &str, task: i64, step: Option<&str>) {
+    app.hub.post_about(SYSTEM, kind, body, &About::of(actor, Some(task), step)).unwrap();
+}
+
+fn call(app: &mut App, member: usize, id: &str, name: &str, input: Value) {
+    app.agent_event(member, AgentEvent::ToolUse { id: id.into(), name: name.into(), input });
+}
+
+fn result(app: &mut App, member: usize, id: &str, is_error: bool, text: &str) {
+    app.agent_event(member, AgentEvent::ToolResult { id: id.into(), is_error, text: text.into() });
+}
+
+fn waiting_plan(app: &App, body: &str) -> i64 {
+    let id = app.hub.post("moss", "plan", body).unwrap();
+    let about = About { step: Some(crate::runtime::server::PLAN_WAITS.into()), ..About::default() };
+    app.hub.post_about(SYSTEM, "review", &format!("@moss's plan #{id} waits for your approval"), &about).unwrap();
+    id
+}
+
+fn record_day(path: &std::path::Path) -> String {
+    let peer = Rc::new(RefCell::new(Peer { input: [HELLO.to_vec()].into(), ..Peer::default() }));
+    let (tx, _rx) = mpsc::sync_channel(0);
+    let mut session = Session::with_terminal(Fake(peer.clone(), tx, None), options().version("fixture").record(Some(path.into()))).unwrap().unwrap();
+    let surface = session.open(SurfaceOptions::screen()).unwrap();
+    let mut app = App::offline(&PEOPLE);
+    app.tern = true;
+    for member in &mut app.agents {
+        // As in the offline screen, a wake can queue but cannot start a member.
+        member.status = crate::runtime::agents::Status::Working;
+    }
+    let (tx, rx) = mpsc::channel();
+    app.hub.set_listener(tx);
+    let mut stamps = Vec::new();
+    let mut seen_rows = 0;
+    let start = Instant::now();
+    // The story spans ten minutes. Play it in under two, with real pauses for choices.
+    let mut draw = |app: &mut App, ms: u64, hm: &str| {
+        for post in rx.try_iter() {
+            app.posted(post);
+        }
+        for row in &mut app.entries[seen_rows..] {
+            row.at = format!("{hm}:00");
+        }
+        seen_rows = app.entries.len();
+        let before = peer.borrow().writes.len();
+        session.render(surface, app.view_at(start + Duration::from_millis(ms))).unwrap();
+        if peer.borrow().writes.len() != before {
+            stamps.push(ms);
+        }
+    };
+
+    app.hub.post("robin", "say", "**Paper Kite · 2030-04-06 UTC**\n\nKeep the queue comparison separate from deployment.").unwrap();
+    for (id, title, owner) in TASKS {
+        app.hub.write(|s| {
+            s.add_task(id, title, "robin", None, None).unwrap();
+            assert!(s.claim(id, owner, &mut String::new()).unwrap().is_none());
+        });
+        notice(&app, "task", &format!("@robin added task {id}: {title}"), "robin", id, None);
+        notice(&app, "claim", &format!("@{owner} claimed task {id}: {title}"), owner, id, None);
+    }
+    draw(&mut app, 0, "09:05");
+    app.hub.post("cedar", "say", "I’ll compare the saved report against the export headers before I change the preview.").unwrap();
+    draw(&mut app, 2_400, "09:05");
+
+    let thought = ["**Checking the export**\n", "The empty fixture has a header. ", "The preview must keep it."];
+    for (i, text) in thought.into_iter().enumerate() {
+        app.agent_event(0, AgentEvent::Preview(Preview::ThoughtDelta(text.into())));
+        draw(&mut app, 3_200 + i as u64 * 720, "09:05");
+    }
+    app.agent_event(0, AgentEvent::Thinking(thought.concat()));
+    call(&mut app, 0, "read", "Read", json!({"file_path":"demo/report.ts"}));
+    draw(&mut app, 5_400, "09:05");
+    result(&mut app, 0, "read", false, "export const columns = ['Date', 'Amount'];");
+    call(&mut app, 3, "compare", "Bash", json!({"command":"fixture-check demo/fixtures/empty.json"}));
+    draw(&mut app, 6_400, "09:05");
+    result(&mut app, 3, "compare", true, "Exit code 1: the empty preview has no visible header.");
+    let old = waiting_plan(&app, "Verify the offline queue after reconnect");
+    draw(&mut app, 8_000, "09:06");
+    let new = waiting_plan(&app, &format!("{PLAN}\n\n1. Compare the two saved batches.\n2. Simulate reconnect offline.\n3. Leave the queue intact."));
+    app.show_closed_plan(old, PlanStep::Replaced(new));
+    draw(&mut app, 19_000, "09:06");
+
+    call(
+        &mut app,
+        0,
+        "edit",
+        "Edit",
+        json!({"file_path":"demo/report.ts", "old_string":"  return rows.map(format);", "new_string":"  if (opts.preview && rows.length === 0) return header(report);\n  return rows.map(format);"}),
+    );
+    draw(&mut app, 21_000, "09:07");
+    result(&mut app, 0, "edit", false, "Updated the empty preview.");
+    app.hub.write(|s| {
+        assert!(s.done(41, "cedar", Some("The export columns are unchanged."), Some("finch"), &mut String::new()).unwrap().is_none());
+    });
+    notice(&app, "done", "@cedar finished task 41: The export columns are unchanged.", "cedar", 41, Some("done.review"));
+    draw(&mut app, 25_000, "09:08");
+    assert!(app.hub.write(|s| s.review(41, true, "Compared the saved headers.")).unwrap());
+    notice(&app, "review", "@finch approved task 41: Compared the saved headers.", "finch", 41, Some("review.approve"));
+    notice(&app, "merge", "merged collab/cedar into main (demo-40..demo-41): 1 file changed", "cedar", 41, Some("merge.ok"));
+    draw(&mut app, 31_000, "09:09");
+
+    let question = Question {
+        header: "Preview".into(),
+        question: QUESTION.into(),
+        multi: false,
+        options: vec![
+            OptionItem { label: "Keep it".into(), description: "Match the saved report.".into() },
+            OptionItem { label: "Hide it".into(), description: "Show only the empty state.".into() },
+        ],
+    };
+    let crate::runtime::hub::Ask::Sent(question_id) = app.hub.open_question("finch", &[question], || false).unwrap() else { panic!("question not sent") };
+    draw(&mut app, 34_000, "09:10");
+    let answer = Answer { selected: vec![0], other: String::new() };
+    assert!(app.hub.answer_question(question_id, "robin", Some(&[answer]), true).unwrap());
+    app.refresh_questions();
+    draw(&mut app, 45_000, "09:10");
+
+    let poll_id = app.hub.open_poll("robin", POLL, &["Empty report", "Report with rows"], i64::MAX, &mut String::new()).unwrap().unwrap();
+    draw(&mut app, 47_000, "09:11");
+    app.submit(&format!("/vote {poll_id} 1 Show the case that used to hide the header."));
+    draw(&mut app, 58_000, "09:11");
+
+    let mut write = PartialCall::new("Write");
+    for (i, text) in [
+        r#"{"file_path":"demo/fixtures/preview.txt","content":"Date · Amount"#,
+        r#"\n2029-03-09 · 12.00"#,
+        r#"\n2029-04-10 · 18.00"#,
+        r#"\n2029-05-11 · 20.00"#,
+        r#"\nTotal · 50.00"#,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(write.feed(text));
+        app.agent_event(0, write.preview("write", "Write".into(), i == 0));
+        draw(&mut app, 60_000 + i as u64 * 700, "09:12");
+    }
+
+    let reply = [
+        "The preview now keeps the header even when there are no rows. ",
+        "I left the saved report and the export generator alone.\n\n",
+        "| Fixture | Preview |\n| --- | --- |\n| Empty | Header only |\n| Saved | Header and rows |\n\n",
+        "```text\nDate · Amount\n(no rows)\n```\n\n",
+        "The remaining queue comparison can run without network access.",
+    ];
+    for (i, text) in reply.into_iter().enumerate() {
+        app.agent_event(1, AgentEvent::Delta(text.into()));
+        draw(&mut app, 64_000 + i as u64 * 850, "09:13");
+    }
+    app.agent_event(1, AgentEvent::Text(reply.concat()));
+    app.hub.write(|s| {
+        assert!(
+            s.done(43, "cedar", Some("Added a preview for both sample reports. The generator is unchanged."), Some("finch"), &mut String::new())
+                .unwrap()
+                .is_none()
+        );
+    });
+    notice(&app, "done", "@cedar finished task 43: Added a preview for both sample reports. The generator is unchanged.", "cedar", 43, Some("done.review"));
+    draw(&mut app, 68_200, "09:13");
+    app.hub
+        .post("finch", "review", "The saved report is byte-for-byte unchanged. The new title is unrelated to the preview; the operator can judge it.")
+        .unwrap();
+    draw(&mut app, 71_000, "09:13");
+
+    app.agent_event(
+        0,
+        AgentEvent::Ask {
+            request_id: "permit".into(),
+            tool: "Bash".into(),
+            input: json!({"command":CHECK}),
+            suggestions: Value::Null,
+            why: "The comparison tool needs permission to run.".into(),
+        },
+    );
+    draw(&mut app, 74_000, "09:14");
+    app.agent_event(0, AgentEvent::AskWithdrawn { request_id: "permit".into() });
+    app.agents[3].stopped = true;
+    // The fake process has no queued input to resend on exit.
+    app.agents[3].queue.clear();
+    app.agent_event(3, AgentEvent::Exited);
+    draw(&mut app, 86_000, "09:15");
+    // Leave the replacement plan open, and give the reader time to try it.
+    session.close_surface(surface, false).unwrap();
+    session.close().unwrap();
+
+    let raw = std::fs::read_to_string(path).unwrap();
+    let mut log = String::new();
+    let mut stamps = stamps.into_iter();
+    let mut started = HashMap::new();
+    for line in raw.lines() {
+        let mut message: Value = serde_json::from_str(line).unwrap();
+        let at = match message["verb"].as_str().unwrap() {
+            "f" => stamps.next().expect("one SDK frame per recorded draw"),
+            "x" => 98_000,
+            _ => 0,
+        };
+        message["t"] = json!(at);
+        if let Some(ops) = message["body"].get_mut("ops").and_then(Value::as_array_mut) {
+            for op in ops.iter_mut() {
+                match op[0].as_str().unwrap() {
+                    "add" => stamp_node(&mut op[4], at, &mut started),
+                    "set" => {
+                        let id = op[1].as_str().unwrap().to_owned();
+                        let props = op[2].as_object_mut().unwrap();
+                        // The client advances an elapsed timer from its first appearance.
+                        // Discard wall-clock-only refreshes of an already running timer.
+                        if props.get("age").is_some_and(Value::is_number) {
+                            props.remove("age");
+                        }
+                        stamp_props(props, at, *started.entry(id).or_insert(at));
+                    }
+                    _ => {}
+                }
+            }
+            ops.retain(|op| op[0] != "set" || !op[2].as_object().unwrap().is_empty());
+        }
+        writeln!(log, "{message}").unwrap();
+    }
+    assert!(stamps.next().is_none());
+    log
+}
+
+fn stamp_props(props: &mut serde_json::Map<String, Value>, now: u64, start: u64) {
+    for (key, ms) in [("at", start), ("age", now - start), ("took", now - start)] {
+        if let Some(value) = props.get_mut(key).filter(|value| value.is_number()) {
+            *value = json!(ms);
+        }
+    }
+}
+
+fn stamp_node(node: &mut Value, at: u64, started: &mut HashMap<String, u64>) {
+    if let Some(id) = node["id"].as_str() {
+        started.insert(id.to_owned(), at);
+    }
+    if let Some(props) = node.get_mut("p").and_then(Value::as_object_mut) {
+        stamp_props(props, at, at);
+    }
+    if let Some(children) = node.get_mut("c").and_then(Value::as_array_mut) {
+        for child in children {
+            stamp_node(child, at, started);
+        }
+    }
+}
+
+fn nodes<'a>(node: &'a Value, out: &mut Vec<&'a Value>) {
+    out.push(node);
+    if let Some(children) = node.get("c").and_then(Value::as_array) {
+        for child in children {
+            nodes(child, out);
+        }
+    }
+}
+
+fn validate_day(log: &str) {
+    let messages: Vec<Value> = log.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    assert_eq!(messages[0]["body"], json!({"q":"hello","v":[1],"app":"collab","ver":"fixture","features":["send","edit"]}));
+    let hello = messages.iter().find(|m| m["verb"] == "r").unwrap();
+    assert_eq!(hello["body"], json!({"r":"hello","v":1,"term":"tern","apc":65536,"credits":1000,"cols":100}));
+    for marker in ["/home/", "/Users/", "/tmp/", "https://", "accountId", "api_key", "unit test starts no", "database error:"] {
+        assert!(!log.contains(marker), "Unexpected fixture content: {marker}");
+    }
+    let sample = include_str!("../../../../web/src/screens/frame/sample.ts");
+    for name in PEOPLE {
+        assert!(sample.contains(&format!("{{ name: \"{name}\"")) && log.contains(&format!("\"dock.tray.{name}\"")), "missing member {name}");
+    }
+    for (id, title, _) in TASKS {
+        assert!(sample.contains(&format!("{{ id: {id}, title: \"{title}\"")) && log.contains(&format!("task {id}: {title}")), "missing task {id}");
+    }
+    for marker in ["Paper Kite", "2030-04-06", PLAN, CHECK] {
+        assert!(sample.contains(marker) && log.contains(marker), "missing sample detail {marker}");
+    }
+
+    let frames: Vec<_> = messages.iter().filter(|m| m["verb"] == "f").collect();
+    assert!(frames.iter().enumerate().all(|(i, m)| m["body"]["s"] == i as u64 + 1));
+    let closed = messages.last().unwrap();
+    assert_eq!(closed["verb"], "x");
+    let end = closed["t"].as_u64().unwrap();
+    assert!((60_000..=120_000).contains(&end));
+    assert!(messages.windows(2).all(|p| p[0]["t"].as_u64() <= p[1]["t"].as_u64()));
+    let ops: Vec<_> = frames.iter().flat_map(|m| m["body"]["ops"].as_array().unwrap().iter().map(|op| (m["t"].as_u64().unwrap(), op))).collect();
+    let mut added = Vec::new();
+    for (at, op) in &ops {
+        if op[0] == "add" {
+            let mut subtree = Vec::new();
+            nodes(&op[4], &mut subtree);
+            added.extend(subtree.into_iter().map(|node| (*at, node)));
+        }
+    }
+    let find = |predicate: &dyn Fn(&Value) -> bool| added.iter().copied().find(|(_, n)| predicate(n)).expect("fixture node missing");
+    assert_eq!(find(&|n| n["p"]["author"] == "@robin").1["p"]["chatPart"], "prompt");
+    assert_eq!(find(&|n| n["p"]["author"] == "@finch" && n["k"] == "message").1["p"]["chatPart"], "reply");
+    for name in ["read", "bash", "edit", "write"] {
+        let (_, tool) = find(&|n| n["k"] == "tool" && n["p"]["name"] == name);
+        assert_eq!(tool["p"]["status"], "running", "{name}");
+        let finished = ops.iter().find(|(_, op)| op[0] == "set" && op[1] == tool["id"] && op[2].get("status").is_some());
+        match name {
+            "write" => assert!(finished.is_none()),
+            "bash" => assert_eq!(finished.unwrap().1[2]["status"], "error"),
+            _ => assert_eq!(finished.unwrap().1[2]["status"], "done"),
+        }
+    }
+    assert_eq!(find(&|n| n["k"] == "diff").1["p"]["path"], "demo/report.ts");
+    for phrase in ["finished task 41", "approved task 41", "merged collab/cedar into main", "finished task 43", "saved report is byte-for-byte unchanged"] {
+        assert!(log.contains(phrase), "missing {phrase}");
+    }
+    assert!(ops.iter().any(|(_, op)| op[0] == "set" && op[1] == "dock.tray.pebble" && op[2]["status"] == "stopped"));
+    for (key, expected) in [(".thought.body", 2), (".live-code", 4), (".t", 4)] {
+        let chunks: Vec<_> = ops.iter().filter(|(_, op)| op[0] == "text" && op[1].as_str().unwrap().ends_with(key) && op[2] == "append").collect();
+        assert_eq!(chunks.len(), expected, "{key}");
+        assert!(chunks.windows(2).all(|p| (500..=1_500).contains(&(p[1].0 - p[0].0))), "{key}");
+    }
+    assert!(log.contains("| Fixture | Preview |") && log.contains("```text"));
+
+    let removed = |id: &str| ops.iter().find(|(_, op)| op[0] == "del" && op[1] == id).map(|(at, _)| *at);
+    for id in ["dock.question", "dock.ballot"] {
+        let (opened, _) = find(&|n| n["id"] == id);
+        assert!(removed(id).unwrap() - opened >= 10_000, "{id}");
+    }
+    for phrase in [QUESTION, "Keep it", POLL, "poll 1 closed", "Show the case that used to hide the header."] {
+        assert!(log.contains(phrase), "missing decision content: {phrase}");
+    }
+    let (opened, ask) = find(&|n| n["p"]["status"] == "ask" && n["p"]["command"] == CHECK);
+    assert!(removed(ask["id"].as_str().unwrap()).unwrap() - opened >= 10_000);
+    let plans: Vec<_> = added.iter().filter(|(_, n)| n["p"]["name"] == "plan" && n["p"]["confirm"] == "card").collect();
+    assert_eq!(plans.len(), 2);
+    let (first, old) = *plans[0];
+    let (replaced, new) = *plans[1];
+    let card = |n: &Value| n["id"].as_str().unwrap().rsplit_once('.').unwrap().0.to_owned();
+    assert_eq!(removed(&card(old)), Some(replaced));
+    assert!(replaced - first >= 10_000 && end - replaced >= 10_000);
+    assert_eq!(removed(&card(new)), None);
+}
+
+#[test]
+fn sdk_web_day_fixture() {
+    let temp = tempfile::tempdir().unwrap();
+    let log = record_day(&temp.path().join("raw.jsonl"));
+    validate_day(&log);
+    // A different real clock and private group root must produce the same file.
+    std::thread::sleep(Duration::from_millis(30));
+    let next = tempfile::tempdir().unwrap();
+    let again = record_day(&next.path().join("raw.jsonl"));
+    for (first, second) in log.lines().zip(&mut again.lines()) {
+        assert_eq!(first, second);
+    }
+    assert_eq!(log.lines().count(), again.lines().count());
+    if let Some(dir) = std::env::var_os("COLLAB_WEB_DAY_DIR") {
+        let dir = std::path::PathBuf::from(dir).canonicalize().unwrap();
+        assert!(dir.starts_with(std::env::temp_dir().canonicalize().unwrap()));
+        std::fs::write(dir.join("paper-kite.jsonl"), log).unwrap();
+    }
+}
