@@ -3482,9 +3482,46 @@ fn the_ask_card_counts_the_asks_behind_it() {
         let ix = app.entry(who, None, Kind::Ask(AskState::Pending), what.into(), String::new());
         app.asks.push_back(ix);
     }
-    assert_eq!(note(&app), "+1 more · Ctrl+Y allow · Ctrl+A always, every member · Ctrl+N deny");
+    assert_eq!(note(&app), "+1 more · Ctrl+Y allow · Ctrl+A always · Ctrl+N deny");
     app.asks.pop_back();
-    assert_eq!(note(&app), "Ctrl+Y allow · Ctrl+A always, every member · Ctrl+N deny");
+    assert_eq!(note(&app), "Ctrl+Y allow · Ctrl+A always · Ctrl+N deny");
+}
+
+#[test]
+fn tern_approval_labels_match_the_terminal_choices() {
+    use crate::tui::{AGY_COMMAND_ANSWERS, ANSWERS, MCP_ANSWERS, RULE_ANSWERS};
+    use serde_json::json;
+
+    for (case, choices) in
+        [("default", ANSWERS.as_slice()), ("rule", RULE_ANSWERS.as_slice()), ("antigravity", AGY_COMMAND_ANSWERS.as_slice()), ("mcp", MCP_ANSWERS.as_slice())]
+    {
+        let mut app = app();
+        match case {
+            "default" => show_approval(&mut app, &approval_cases()[0]),
+            "rule" => app.agent_event(
+                0,
+                AgentEvent::RuleAsk { request_id: "r1".into(), tool: "Bash".into(), input: json!({"command":"git status"}), rule: "rule".into() },
+            ),
+            "antigravity" => {
+                app.agents[0].harness = crate::harness::Kind::Antigravity;
+                app.agent_event(
+                    0,
+                    AgentEvent::GroupCommandAsk { request_id: "r1".into(), tool: "run_command".into(), input: json!({"CommandLine":"git status"}) },
+                );
+            }
+            "mcp" => {
+                let _answer = decision_ask(&mut app, "r1");
+            }
+            _ => unreachable!(),
+        }
+        let view = app.view();
+        let card = view.regions()[1].unwrap().child_nodes().iter().find(|n| n.kind() == "tool").unwrap();
+        let ask = &card.props()["ask"];
+        assert_eq!(app.answers(), choices, "{case}");
+        assert_eq!(ask["allow"], choices[0].0, "{case}");
+        assert_eq!(ask["deny"], choices.last().unwrap().0, "{case}");
+        assert_eq!(ask["always"], choices.iter().find(|c| c.2).map_or(json!(false), |c| json!(c.0)), "{case}");
+    }
 }
 
 #[test]

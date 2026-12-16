@@ -17,7 +17,7 @@
 
 use super::*;
 use crate::tui::layout::{Decision, DecisionFrame};
-use crate::tui::{AGY_COMMAND_ANSWERS, AGY_COMMAND_WARNING, MCP_ANSWERS, RULE_ANSWERS, VISIBLE_SUGGESTIONS, suggestion_label, suggestion_placeholder};
+use crate::tui::{AGY_COMMAND_WARNING, RULE_ANSWERS, VISIBLE_SUGGESTIONS, suggestion_label, suggestion_placeholder};
 
 impl App {
     /// The terminal summarizes runs in their last row. Tern folds the
@@ -284,20 +284,21 @@ impl App {
                     ask = ask.child(ui::md(body.to_owned()).key("body"));
                 }
             }
-            let (mut panel, keys) = if e.ask.as_ref().is_some_and(|a| a.group_commands) {
-                (
-                    serde_json::json!({ "text": AGY_COMMAND_WARNING, "allow": "Allow once", "deny": "Deny", "always": AGY_COMMAND_ANSWERS[1].0 }),
-                    "Ctrl+A saves approval",
-                )
+            let answers = self.answers();
+            let mut panel = serde_json::json!({ "allow": answers[0].0, "deny": answers[answers.len() - 1].0, "always": false });
+            let once_only = answers.len() == RULE_ANSWERS.len();
+            if !once_only {
+                panel["always"] = answers[1].0.into();
+            }
+            let keys = if e.ask.as_ref().is_some_and(|a| a.group_commands) {
+                panel["text"] = AGY_COMMAND_WARNING.into();
+                "Ctrl+A saves approval"
             } else if e.ask.as_ref().is_some_and(|a| a.mcp) {
-                (
-                    serde_json::json!({ "allow": MCP_ANSWERS[0].0, "always": MCP_ANSWERS[1].0, "deny": MCP_ANSWERS[2].0 }),
-                    "Ctrl+Y allow once · Ctrl+A saves approval · Ctrl+N deny",
-                )
-            } else if self.answers().len() == RULE_ANSWERS.len() {
-                (serde_json::json!({ "allow": "Allow once", "deny": "Deny", "always": false }), "Ctrl+Y allow once · Ctrl+N deny")
+                "Ctrl+Y allow once · Ctrl+A saves approval · Ctrl+N deny"
+            } else if once_only {
+                "Ctrl+Y allow once · Ctrl+N deny"
             } else {
-                (serde_json::Value::Null, "Ctrl+Y allow · Ctrl+A always, every member · Ctrl+N deny")
+                "Ctrl+Y allow · Ctrl+A always · Ctrl+N deny"
             };
             // Give the command its own row above the choices. In the tool head
             // the shortcut hint and approval chip can squeeze it to one glyph.
@@ -312,11 +313,9 @@ impl App {
                 let command = command.to_owned();
                 ask = ask.prop("target", "").prop("command", command);
             }
-            if !panel.is_null() {
-                ask = ask.prop("ask", panel);
-            }
             dock.push(
                 ask.key(format!("ask{}", e.serial))
+                    .prop("ask", panel)
                     .prop("note", format!("{more}{keys}"))
                     .on_action("allow", Msg::Answer(e.serial, true, false))
                     .on_action("always", Msg::Answer(e.serial, true, true))

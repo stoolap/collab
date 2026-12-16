@@ -378,6 +378,7 @@ fn validate_day(log: &str) {
         assert!(log.contains(phrase), "missing decision content: {phrase}");
     }
     let (opened, ask) = find(&|n| n["p"]["status"] == "ask" && n["p"]["command"] == CHECK);
+    assert_eq!(ask["p"]["ask"]["always"], "Always allow, every member");
     assert!(removed(ask["id"].as_str().unwrap()).unwrap() - opened >= 10_000);
     let plans: Vec<_> = added.iter().filter(|(_, n)| n["p"]["name"] == "plan" && n["p"]["confirm"] == "card").collect();
     assert_eq!(plans.len(), 2);
