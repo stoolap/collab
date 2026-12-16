@@ -406,9 +406,14 @@ fn open(host: &str, port: u16, gone: &AtomicBool) -> Result<TcpStream, Error> {
 /// Writes `parts` whole on a nonblocking socket. A blocking write can
 /// outlast its timeout while the peer reads a little at a time.
 fn put(conn: &mut Conn<'_>, parts: &[&[u8]], clock: &Clock) -> Result<(), Error> {
+    conn.socket().set_nonblocking(true)?;
+    put_parts(conn, parts, clock, |conn| matches!(conn, Conn::Tls(s) if s.conn.wants_write()))?;
+    conn.socket().set_nonblocking(false).map_err(Error::from)
+}
+
+fn put_parts<W: Write>(conn: &mut W, parts: &[&[u8]], clock: &Clock, pending_tls: impl Fn(&W) -> bool) -> Result<(), Error> {
     // Bound the work between stop checks to the TLS stream's 64 KiB buffer.
     const WRITE_MAX: usize = 64 << 10;
-    conn.socket().set_nonblocking(true)?;
     let mut moved = Instant::now();
     let wait = |e: io::Error, moved: Instant| {
         clock.check()?;
@@ -425,6 +430,8 @@ fn put(conn: &mut Conn<'_>, parts: &[&[u8]], clock: &Clock) -> Result<(), Error>
         while !buf.is_empty() {
             clock.check()?;
             match conn.write(&buf[..buf.len().min(WRITE_MAX)]) {
+                // A partial TLS record write can leave the plaintext buffer full.
+                Ok(0) if pending_tls(conn) => wait(io::ErrorKind::WouldBlock.into(), moved)?,
                 Ok(0) => return Err(io::Error::from(io::ErrorKind::WriteZero).into()),
                 Ok(n) => {
                     buf = &buf[n..];
@@ -437,9 +444,8 @@ fn put(conn: &mut Conn<'_>, parts: &[&[u8]], clock: &Clock) -> Result<(), Error>
     loop {
         clock.check()?;
         // Rustls can accept plaintext before the socket takes its records.
-        // Flush the remaining records before restoring blocking reads.
         match conn.flush() {
-            Ok(()) => return conn.socket().set_nonblocking(false).map_err(Error::from),
+            Ok(()) => return Ok(()),
             Err(e) => wait(e, moved)?,
         }
     }
@@ -750,6 +756,124 @@ mod tests {
         let client = rustls::ClientConfig::builder().with_root_certificates(roots).with_no_client_auth();
         let server = rustls::ServerConfig::builder().with_no_client_auth().with_single_cert(vec![cert], key).unwrap();
         (Arc::new(client), Arc::new(server))
+    }
+
+    fn memory_tls() -> (rustls::ClientConnection, rustls::ServerConnection) {
+        let (client, server) = loopback_tls();
+        let mut client = rustls::ClientConnection::new(client, "localhost".try_into().unwrap()).unwrap();
+        let mut server = rustls::ServerConnection::new(server).unwrap();
+        for _ in 0..8 {
+            let mut records = Vec::new();
+            client.write_tls(&mut records).unwrap();
+            server.read_tls(&mut records.as_slice()).unwrap();
+            server.process_new_packets().unwrap();
+            records.clear();
+            server.write_tls(&mut records).unwrap();
+            client.read_tls(&mut records.as_slice()).unwrap();
+            client.process_new_packets().unwrap();
+            if !client.is_handshaking() && !server.is_handshaking() {
+                return (client, server);
+            }
+        }
+        panic!("in-memory handshake did not finish");
+    }
+
+    #[test]
+    fn tls_put_continues_when_a_partial_record_leaves_the_send_buffer_full() {
+        struct Burst {
+            writes: usize,
+            wire: Vec<u8>,
+        }
+        impl Read for Burst {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::WouldBlock.into())
+            }
+        }
+        impl Write for Burst {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                self.writes += 1;
+                let bytes = match self.writes {
+                    1 => &bytes[..1],
+                    // Block both the rest of the prior write and rustls's post-write attempt.
+                    2 | 3 => return Err(io::ErrorKind::WouldBlock.into()),
+                    _ => bytes,
+                };
+                self.wire.write(bytes)
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let (mut client, mut server) = memory_tls();
+        let prefix = [b'H'; 32];
+        client.set_buffer_limit(Some(prefix.len()));
+        client.writer().write_all(&prefix).unwrap();
+        let mut stream = rustls::StreamOwned::new(client, Burst { writes: 0, wire: Vec::new() });
+        let stop = AtomicBool::new(false);
+        let clock = Clock { stop: &stop, idle: CONNECT, heard: Instant::now(), until: None };
+        let body: Vec<_> = (0..1000).map(|i| (i % 251) as u8).collect();
+        put_parts(&mut stream, &[&body[..83], &body[83..]], &clock, |s| s.conn.wants_write()).unwrap();
+        assert!(!stream.conn.wants_write());
+        let mut wire = stream.sock.wire.as_slice();
+        let mut received = Vec::new();
+        while !wire.is_empty() {
+            assert_ne!(server.read_tls(&mut wire).unwrap(), 0);
+            let count = server.process_new_packets().unwrap().plaintext_bytes_to_read();
+            let at = received.len();
+            received.resize(at + count, 0);
+            server.reader().read_exact(&mut received[at..]).unwrap();
+        }
+        assert_eq!(received, [prefix.as_slice(), &body].concat());
+    }
+
+    #[test]
+    fn zero_write_without_pending_tls_remains_an_error() {
+        let stop = AtomicBool::new(false);
+        let clock = Clock { stop: &stop, idle: CONNECT, heard: Instant::now(), until: None };
+        let mut conn = io::Cursor::new(&mut [][..]);
+        assert!(matches!(put_parts(&mut conn, &[b"body"], &clock, |_| false), Err(Error::Io(e)) if e.kind() == io::ErrorKind::WriteZero));
+    }
+
+    #[test]
+    fn a_tls_write_without_socket_progress_checks_stop_and_both_deadlines() {
+        struct Blocked<'a>(Option<&'a AtomicBool>);
+        impl Read for Blocked<'_> {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::WouldBlock.into())
+            }
+        }
+        impl Write for Blocked<'_> {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                if let Some(stop) = self.0 {
+                    stop.store(true, Ordering::Relaxed);
+                }
+                Err(io::ErrorKind::WouldBlock.into())
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        for mode in ["stop", "late", "connect"] {
+            let stop = AtomicBool::new(false);
+            let (mut client, _) = memory_tls();
+            client.writer().write_all(b"pending").unwrap();
+            let mut stream = rustls::StreamOwned::new(client, Blocked((mode == "stop").then_some(&stop)));
+            let at = Instant::now();
+            let until = (mode == "late").then(|| at + TICK);
+            let clock = Clock { stop: &stop, idle: CONNECT, heard: at, until };
+            let result = put_parts(&mut stream, &[b"body"], &clock, |s| s.conn.wants_write());
+            assert!(stream.conn.wants_write());
+            match mode {
+                "stop" => assert!(matches!(result, Err(Error::Stopped)) && at.elapsed() < 3 * TICK, "{result:?}"),
+                "late" => assert!(matches!(result, Err(Error::Late)), "{result:?}"),
+                _ => {
+                    assert!(matches!(result, Err(Error::Io(e)) if e.kind() == io::ErrorKind::WouldBlock));
+                    assert!(at.elapsed() >= CONNECT);
+                }
+            }
+        }
     }
 
     #[test]
