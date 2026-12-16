@@ -94,6 +94,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn plan_refusal_names_the_non_reading_command_in_a_chain() {
+        let data = tempfile::tempdir().unwrap();
+        let cwd = data.path().join("worktrees/ann");
+        let shell = |command| decide(data.path(), "ann", &cwd, "plan", "shell", &json!({"command": command}));
+        for (command, want) in [
+            ("git status --short && node -v", "this `node` command is not a read"),
+            ("node --version; git status --short", "this `node` command is not a read"),
+            ("ls && git commit -m private", "this `git` command is not a read"),
+            ("ls && cargo publish", "this `cargo` command is not a read"),
+            ("ls && cat $(echo f)", "only a command that reads can run"),
+            ("ls && cat f > /tmp/out", "only a command that reads can run"),
+        ] {
+            assert_eq!(shell(command), Decision::Deny(format!("you are planning: {want}")), "{command}");
+        }
+        assert_eq!(shell("ls && git status --short"), Decision::Allow);
+    }
+
+    #[test]
     fn plan_refuses_cargo_builds_without_adding_default_prompts() {
         let data = tempfile::tempdir().unwrap();
         let cwd = data.path().join("worktrees/ann");
