@@ -78,8 +78,13 @@ fn member(name: &str, model: Option<&str>, starts: &Starts) -> Line {
     use crate::harness::Kind;
     let (provider, start) = match Kind::of(model) {
         Kind::Claude => ("Claude Code".to_owned(), starts.claude),
-        // a start moves a wrapper's member to OpenAI once OpenAI is ready
-        Kind::OpenAi | Kind::Wrapper => ("OpenAI".to_owned(), starts.openai),
+        Kind::OpenAi => ("OpenAI".to_owned(), starts.openai),
+        // a start moves it to OpenAI once OpenAI is ready, but a move it
+        // cannot keep leaves it on the wrapper, which starts not
+        Kind::Wrapper => {
+            let fix = if starts.openai == Start::Ready { "restart collab" } else { LOGIN_OPENAI };
+            ("Codex wrapper".to_owned(), Start::Unknown(fix))
+        }
         Kind::Antigravity => ("Antigravity".to_owned(), starts.agy),
         Kind::Others => match model.and_then(others::endpoint::split_model) {
             // its turn reads the same file: one collab cannot read fails it
@@ -1150,7 +1155,7 @@ mod tests {
                 "✓ @cem (Antigravity): ready",
                 "✓ @dan (Others, local): ready",
                 "✗ @eve (Others, gone): cannot start → /login others",
-                "✓ @fay (OpenAI): ready",
+                "! @fay (Codex wrapper): cannot tell → restart collab",
                 "✓ @gus (Others, local): ready",
             ]
         );
@@ -1161,6 +1166,7 @@ mod tests {
         assert_eq!(n[1], "✗ @ben (OpenAI): cannot start → collab login openai");
         assert_eq!(n[2], format!("✗ @cem (Antigravity): cannot start → {}", antigravity::INSTALL_URL));
         assert_eq!(n[3], "✗ @dan (Others, local): cannot start → /login others");
+        assert_eq!(n[5], "! @fay (Codex wrapper): cannot tell → collab login openai");
         let unknown = starts(Start::Unknown("claude auth status"), Start::Unknown(LOGIN_OPENAI), Start::Unknown("agy login --status"), &["local"]);
         let n = names(&unknown);
         assert_eq!(
@@ -1201,6 +1207,13 @@ mod tests {
         let unknown = starts(Start::Unknown("claude auth status"), Start::Unknown(LOGIN_OPENAI), Start::Unknown("agy login --status"), &[]);
         let lines = with_members(Vec::new(), members(&paths, &unknown));
         assert_eq!(summary(&lines), Ok("No startup blocker found. 3 warnings above.".into()));
+        // a lone member left on the codex wrapper: OpenAI ready or not, no
+        // start is sure, and none is ruled out
+        let (_root, fay) = group(Some(&["fay"]), &[("fay", "codex/gpt-5")]);
+        for openai in [Start::Ready, Start::Cannot(LOGIN_OPENAI)] {
+            let s = starts(Start::Ready, openai, Start::Ready, &[]);
+            assert_eq!(summary(&with_members(Vec::new(), members(&fay, &s))), Ok("No startup blocker found. 1 warning above.".into()));
+        }
         // no group: no member line, and the providers decide
         let (_root, none) = group(None, &[]);
         std::fs::remove_dir_all(&none.data).unwrap();
