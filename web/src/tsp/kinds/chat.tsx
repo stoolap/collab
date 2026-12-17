@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { object, type Node } from "../../engine";
 import { classes, number, ownClick, pick, text, type NodeView } from "../common";
+import { useClipboard } from "./clipboard";
 import { Icon, Keys } from "./symbols";
 import { visibleText } from "./text";
 
@@ -15,6 +16,22 @@ function messageText(node: Node, lookup: (id: string) => Node | undefined): stri
     const child = lookup(id);
     return child ? messageText(child, lookup) : "";
   }).filter(Boolean).join("\n");
+}
+
+function MessageCopy({ id, label, icon, press, lookup }: {
+  id: string; label: string; icon?: string; press: NodeView["press"]; lookup: (id: string) => Node | undefined;
+}) {
+  const { copy, label: result, write } = useClipboard();
+  const handlers = press(current => records(current.props.actions).some(item => item.act === "copy") ? "copy" : undefined, () => {
+    const current = lookup(id);
+    if (current) write(messageText(current, lookup));
+  });
+  return <>
+    <button type="button" className="sf-msg-act" data-act="copy" title={result ?? label} aria-label={label} {...ownClick(handlers)}>
+      <span className="sf-msg-act-ic" aria-hidden="true"><Icon name={copy === "copied" ? "check" : copy === "failed" ? "x" : icon} /></span>
+    </button>
+    <span className="sf-msg-copy-result" role="status">{result}</span>
+  </>;
 }
 
 export function Message(view: NodeView) {
@@ -69,11 +86,9 @@ export function Message(view: NodeView) {
         if (!act) return null;
         const label = text(action.title) ?? nameOf(act);
         const icon = text(action.icon) ?? (Object.hasOwn(actionIcons, act) ? actionIcons[act] : undefined);
+        if (act === "copy") return <MessageCopy key={act} id={node.id} label={label} icon={icon} press={press} lookup={lookup} />;
         const handlers = press(current => records(current.props.actions).some(item => item.act === act) ? act : undefined, name => {
-          if (name === "copy") {
-            const current = lookup(node.id);
-            if (current) navigator.clipboard?.writeText(messageText(current, lookup)).catch(() => {});
-          } else if (name === "activate" || name === "select") emit({ ev: name, item: node.id });
+          if (name === "activate" || name === "select") emit({ ev: name, item: node.id });
           else if (name !== "open" && name !== "zoom" && name !== "toggle") emit({ ev: "action", act: name });
         });
         return <button type="button" key={act} className="sf-msg-act" data-act={act} title={label} aria-label={label} {...ownClick(handlers)}>

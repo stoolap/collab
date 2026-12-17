@@ -11,6 +11,7 @@ import { verifyCursors } from "./cursor-browser.mjs";
 import { verifyComposerActions, verifyEditing, verifyFlow } from "./input-browser.mjs";
 import { installKindPage } from "./kind-browser.mjs";
 import { verifyComposerLayout, verifyReaderLayout, verifySpendLayout } from "./layout-browser.mjs";
+import { verifyMessageActions } from "./message-actions-browser.mjs";
 import { ownedCwd } from "./owned-directory.mjs";
 import { pageFault } from "./page-faults.mjs";
 import { captureField, capturePreview, captureRecordings, installRecordingPage, verifyContent,
@@ -116,6 +117,7 @@ try {
     if (run("recordings")) await verifyGestures(ctx, gestures, corpusRecords);
     if (run("input")) await verifyComposerActions(ctx);
     if (run("layout")) {
+      await verifyMessageActions(ctx, gestures);
       await verifyThoughtSteps(ctx);
       await verifyWorkRows(ctx);
       await verifyTaskList(ctx);

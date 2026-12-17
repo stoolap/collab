@@ -1,8 +1,9 @@
 import type { Token, Tokens } from "marked";
-import { Fragment, memo, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { Fragment, memo, useRef, type MouseEvent, type ReactNode } from "react";
 import { splitBlocks, type Split } from "../content/markdown-tokens";
 import { classes, ownClick, text, type NodeView } from "../common";
 import { HighlightedFence } from "../content/highlight";
+import { useClipboard } from "./clipboard";
 import { ProseLink } from "./text";
 
 function inline(tokens?: Token[]): ReactNode {
@@ -41,27 +42,16 @@ function nested(parts: Token[], showHead: boolean): ReactNode {
   return parts.map((part, i) => <Fragment key={i}>{block(part, showHead)}</Fragment>);
 }
 
-const COPY_SHOWN_MS = 1500;
-const copyLabel = { copied: "Copied", failed: "Copy failed" } as const;
-
 // A streamed fence draws on every chunk; its head draws only when the language changes.
 const CodeHead = memo(function CodeHead({ lang }: { lang: string }) {
   // The result stays on the button a moment; CSS keeps the head shown while it does.
-  const [copy, setCopy] = useState<keyof typeof copyLabel>();
-  useEffect(() => {
-    if (!copy) return;
-    const timer = setTimeout(() => setCopy(undefined), COPY_SHOWN_MS);
-    return () => clearTimeout(timer);
-  }, [copy]);
-  const write = (e: MouseEvent<HTMLButtonElement>) => {
+  const { copy, label, write } = useClipboard();
+  const onClick = (e: MouseEvent<HTMLButtonElement>) => {
     // The block draws its source verbatim, so the code it shows is the code it copies.
-    const source = e.currentTarget.closest(".code")?.querySelector("pre code")?.textContent ?? "";
-    const done = navigator.clipboard?.writeText(source);
-    if (!done) return setCopy("failed");
-    done.then(() => setCopy("copied"), () => setCopy("failed"));
+    write(e.currentTarget.closest(".code")?.querySelector("pre code")?.textContent ?? "");
   };
   return <div className="code-head"><span>{lang}</span><button className={classes("code-copy", copy)} type="button" aria-live="polite"
-    {...ownClick({ onPointerDown: e => e.preventDefault(), onClick: write })}>{copy ? copyLabel[copy] : "Copy"}</button></div>;
+    {...ownClick({ onPointerDown: e => e.preventDefault(), onClick })}>{label ?? "Copy"}</button></div>;
 });
 
 function Fence({ part, showHead }: { part: Tokens.Code; showHead: boolean }) {
