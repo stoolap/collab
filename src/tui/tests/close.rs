@@ -1,5 +1,17 @@
 use super::*;
 
+#[cfg(unix)]
+fn process_state(pid: &str) -> Option<String> {
+    let out = std::process::Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap();
+    let state = String::from_utf8(out.stdout).unwrap();
+    let state = state.trim();
+    if state.is_empty() && out.stderr.is_empty() && matches!(out.status.code(), Some(0 | 1)) {
+        return None;
+    }
+    assert!(out.status.success() && !state.is_empty(), "ps for {pid}: {}: {}", out.status, String::from_utf8_lossy(&out.stderr));
+    Some(state.into())
+}
+
 #[test]
 fn close_releases_the_disk_lock_before_the_process_exits() {
     const PROBE: &str = "COLLAB_TEST_SHUTDOWN_DSN";
@@ -403,8 +415,7 @@ fn force_exit_kills_children_and_recovers_commits() {
             let pids = std::fs::read_to_string(dir.path().join(file)).unwrap();
             for pid in pids.split_whitespace() {
                 let gone = (0..50).any(|_| {
-                    let state = Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap();
-                    if state.stdout.is_empty() || state.stdout.starts_with(b"Z") {
+                    if process_state(pid).is_none_or(|state| state.starts_with('Z')) {
                         return true;
                     }
                     thread::sleep(Duration::from_millis(20));
@@ -520,7 +531,6 @@ fn a_terminal_input_failure_wakes_the_screen() {
 #[cfg(unix)]
 #[test]
 fn a_side_question_running_at_close_ends_with_its_processes() {
-    let alive = |pid: &str| std::process::Command::new("kill").args(["-0", pid]).stderr(std::process::Stdio::null()).status().unwrap().success();
     // its command waits for its sleep; or it ends first and the sleep keeps
     // its stdout open
     for wait in ["wait", ""] {
@@ -547,17 +557,19 @@ fn a_side_question_running_at_close_ends_with_its_processes() {
         let (parent, grandchild) = pids.trim().split_once(' ').unwrap();
         if wait.is_empty() {
             // the command has ended and is reaped before the close
-            while alive(parent) {
+            while process_state(parent).is_some() {
                 assert!(started.elapsed() < Duration::from_secs(5), "the side question's command did not end");
                 thread::sleep(Duration::from_millis(10));
             }
-            assert!(alive(grandchild));
         }
+        assert!(process_state(grandchild).is_some_and(|state| !state.starts_with('Z')), "the sleep stopped before close ({wait:?})");
         let closing = app.begin_close(server).unwrap();
         closing.result.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
-        // its process and what that started are gone when the close is done
         assert!(app.commands.side_runs.is_empty());
-        assert!(!alive(grandchild), "the side question's sleep {grandchild} outlived the close ({wait:?})");
+        assert!(process_state(parent).is_none(), "the command {parent} was not reaped ({wait:?})");
+        // The orphan may still have a PID until its adoptive parent reaps it.
+        let state = process_state(grandchild);
+        assert!(state.as_ref().is_none_or(|state| state.starts_with('Z')), "the sleep {grandchild} outlived the close ({wait:?}): {state:?}");
         // one asked as collab closes does not start
         let late = app.paths.data.join("late.pid");
         assert_eq!(side(&late).run(hub.stop_flag(), &AtomicBool::new(false)).unwrap_err().kind(), io::ErrorKind::Interrupted);
