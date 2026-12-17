@@ -114,7 +114,7 @@ export function Waits({ items, open, onOpen }: { items: WaitItem[]; open: string
   }, [hidden]);
   const item = (d: WaitItem, then?: () => void) => (
     <button type="button" aria-current={d.key === open || undefined} onClick={() => { then?.(); onOpen(d.key); }}>
-      <span className="f-muted">{d.kind}</span> {d.title}{d.sample ? <SampleMark /> : null}
+      <span className="f-muted">{d.kind}</span>{" "}<span className="f-wait-title">{d.title}</span>{d.sample ? <SampleMark /> : null}
     </button>
   );
   return (

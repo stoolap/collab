@@ -25,6 +25,7 @@ export class DayStore extends TspStore {
   readonly #decided = new Set<() => void>();
   readonly #dock = new Map<string, Set<() => void>>();
   readonly #touched = new Set<string>();
+  readonly #toastAt = new Map<string, number>();
 
   constructor(registry: Registry, end: FakeEnd) {
     let self: DayStore | undefined;
@@ -53,13 +54,14 @@ export class DayStore extends TspStore {
   }
 
   override sent(id: string) { return this.#sent.get(id); }
+  toastAt(id: string) { return this.#toastAt.get(id) ?? 0; }
 
   override canAct(id: string) {
     for (let node = this.node(id); node; node = this.node(node.parent)) if (this.#sent.has(node.id)) return false;
     return super.canAct(id);
   }
 
-  override update(surface?: Surface, delta?: Delta) {
+  override update(surface?: Surface, delta?: Delta, at = 0) {
     super.update(surface, delta);
     let open = this.#open;
     const consider = (id: string) => {
@@ -69,7 +71,9 @@ export class DayStore extends TspStore {
     };
     const walk = (id: string) => {
       consider(id);
-      for (const child of this.node(id)?.children ?? none) walk(child);
+      const node = this.node(id);
+      if (node?.kind === "toast") this.#toastAt.set(id, at);
+      for (const child of node?.children ?? none) walk(child);
     };
     const touched = this.#touched;
     touched.clear();
@@ -81,7 +85,10 @@ export class DayStore extends TspStore {
       for (const change of delta.changes) {
         if (change.type === "add") walk(change.id);
         else if (change.type === "set") consider(change.id);
-        else if (change.type === "del") open = open.filter(id => this.node(id));
+        else if (change.type === "del") {
+          this.#toastAt.delete(change.id);
+          open = open.filter(id => this.node(id));
+        }
         // the dock's part it changed: a new or gone part tells every part
         let node = this.node(change.id);
         if (change.type !== "text" && change.type !== "splice" && change.type !== "set") touched.add("dock");
@@ -157,7 +164,7 @@ export class Player {
     this.end = new FakeEnd(() => this.#state.playing ? Math.min(performance.now() - this.#from, this.total) : this.#state.at);
     this.store = new DayStore(registry, this.end);
     this.#replay = new Replay(registry, {
-      update: (surface, delta) => this.store.update(surface, delta),
+      update: (surface, delta) => this.store.update(surface, delta, this.messages[this.#next - 1].t),
       close: () => {}, // the SDK's close at the end leaves the last view, and the plan still open, in place
       warn: failed => this.#set({ failed }),
     });
@@ -186,7 +193,10 @@ export class Player {
     const { messages } = this;
     while (this.#next < messages.length && messages[this.#next].t <= now) this.#replay.accept(messages[this.#next++]);
     const more = this.#next < messages.length;
-    if (more) this.#timer = window.setTimeout(this.#tick, Math.max(0, messages[this.#next].t - now));
+    if (more) {
+      const second = (Math.floor(now / 1000) + 1) * 1000;
+      this.#timer = window.setTimeout(this.#tick, Math.min(messages[this.#next].t, second) - now);
+    }
     const at = Math.min(now, this.total);
     // the clock shows whole seconds: a frame within the same second redraws nothing
     if (!more || Math.floor(at / 1000) !== Math.floor(this.#state.at / 1000)) this.#set({ at, playing: more });

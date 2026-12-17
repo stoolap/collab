@@ -156,13 +156,13 @@ export function TspStream({ store, id, onDraw }: { store: TspStore; id: string; 
         // closing the fold by hand folds what was kept open in it too
         if (shown) setKept(new Set([...kept].filter(child => !run.includes(child))));
       }} />);
-      for (const child of run) out.push(<div key={child} className="t-item" data-child={child} data-folded={!shown || undefined} hidden={!shown && !kept.has(child)}
+      for (const child of run) out.push(<div key={child} className="t-item" data-scroll-row="" data-child={child} data-folded={!shown || undefined} hidden={!shown && !kept.has(child)}
         onFocusCapture={() => keep(child)}><Tile store={store} id={child} onDraw={onDraw} /></div>);
       i = end;
     } else {
       // one child that stands alone, or a run of one: no fold line for a single call
       const child = layout[i][0];
-      out.push(<div key={child} className="t-item" data-child={child} onFocusCapture={() => keep(child)}><Tile store={store} id={child} onDraw={onDraw} /></div>);
+      out.push(<div key={child} className="t-item" data-scroll-row="" data-child={child} onFocusCapture={() => keep(child)}><Tile store={store} id={child} onDraw={onDraw} /></div>);
       i++;
     }
   }

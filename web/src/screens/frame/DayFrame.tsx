@@ -153,6 +153,7 @@ function DayRail({ store, waiting, open, onOpen, reviewed }: { store: DayStore; 
 }
 
 const TOAST_TONE: Record<string, Tone> = { success: "ok", error: "bad", warning: "wait" };
+const TOAST_MS = 5_000;
 
 /** The talk played at the recording's pace, then the dock's decisions, which Tern keeps over the composer. */
 function DayStream({ player, again }: { player: Player; again: () => void }) {
@@ -161,29 +162,58 @@ function DayStream({ player, again }: { player: Player; again: () => void }) {
   return <div className="f-col f-replay">
     <ReplayBar player={player} again={again} />
     <TspStream store={store} id="main" />
-    {decisions.filter(id => store.node(id)?.parent === "dock").map(id => <div key={id} className="t-item"><DecisionView store={store} id={id} /></div>)}
+    {decisions.filter(id => store.node(id)?.parent === "dock").map(id => <div key={id} className="t-item" data-scroll-row=""><DecisionView store={store} id={id} /></div>)}
   </div>;
 }
 
 /** Pause, Start again, the clock, what was sent and the toasts: the clock's tick draws this bar only. */
 function ReplayBar({ player, again }: { player: Player; again: () => void }) {
-  const { store, end } = player;
-  const state = useSyncExternalStore(player.subscribe, player.state);
+  const mode = useSyncExternalStore(player.subscribe, () => {
+    const { at, playing } = player.state();
+    return playing ? "playing" : at >= player.total ? "ended" : "paused";
+  });
+  const failed = useSyncExternalStore(player.subscribe, () => player.state().failed);
+  return <div className="f-replay-bar" role="group" aria-label="Replay of the Paper Kite day">
+    <Button size="small" variant="quiet" disabled={mode === "ended"} onClick={() => mode === "playing" ? player.pause() : player.play()}>{mode === "playing" ? "Pause" : "Play"}</Button>
+    <Button size="small" variant="quiet" onClick={again}>Start again</Button>
+    <ReplayClock player={player} />
+    {failed ? <Status tone="bad">{failed}</Status> : null}
+    <SentLog end={player.end} />
+    <Toasts player={player} />
+  </div>;
+}
+
+function ReplayClock({ player }: { player: Player }) {
+  const display = useRef<HTMLSpanElement>(null);
+  const total = clock(player.total);
+  useEffect(() => {
+    const mark = display.current;
+    if (!mark) return;
+    const update = () => { mark.textContent = `${clock(player.state().at)} / ${total}`; };
+    update();
+    return player.subscribe(update);
+  }, [player, total]);
+  return <span ref={display} className="c-mono" />;
+}
+
+function Toasts({ player }: { player: Player }) {
+  const { store } = player;
   // a toast comes and goes as a whole part of the dock
   const toasts = useDock(store, "dock", () => (store.node("dock")?.children ?? []).flatMap(id => {
     const node = store.node(id);
-    return node?.kind === "toast" ? [{ id, text: text(node.props.text) ?? "", sub: text(node.props.sub), tone: text(node.props.tone) ?? "" }] : [];
+    return node?.kind === "toast" ? [{ id, at: store.toastAt(id), text: text(node.props.text) ?? "", sub: text(node.props.sub), tone: text(node.props.tone) ?? "" }] : [];
   }));
-  return <div className="f-replay-bar" role="group" aria-label="Replay of the Paper Kite day">
-    <Button size="small" variant="quiet" disabled={!state.playing && state.at >= player.total} onClick={() => state.playing ? player.pause() : player.play()}>{state.playing ? "Pause" : "Play"}</Button>
-    <Button size="small" variant="quiet" onClick={again}>Start again</Button>
-    <span className="c-mono">{clock(state.at)} / {clock(player.total)}</span>
-    {state.failed ? <Status tone="bad">{state.failed}</Status> : null}
-    <SentLog end={end} />
-    <span className="f-toasts" role="status">
-      {toasts.map(t => <span key={t.id} className="f-toast"><Status tone={TOAST_TONE[t.tone] ?? "idle"}>{t.text}</Status>{t.sub ? <span>{t.sub}</span> : null}</span>)}
-    </span>
-  </div>;
+  useSyncExternalStore(player.subscribe, () => {
+    const at = player.state().at;
+    let visible = 0;
+    for (const t of toasts) if (at - t.at < TOAST_MS) visible++;
+    return visible;
+  });
+  return <span className="f-toasts" role="status">
+    {toasts.filter(t => player.state().at - t.at < TOAST_MS).map(t => <span key={t.id} className="f-toast">
+      <Status tone={TOAST_TONE[t.tone] ?? "idle"}>{t.text}</Status>{t.sub ? <span>{t.sub}</span> : null}
+    </span>)}
+  </span>;
 }
 
 /** What the draft sent, newest last; nothing leaves the page. */

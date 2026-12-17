@@ -39,7 +39,8 @@ html, body { margin: 0; height: 100%; background: var(--surface); }
 /* ---- rail · talk · desk ---- */
 .f-app { display: grid; grid-template-columns: var(--frame-rail) minmax(0, 1fr); min-height: 0; padding: 0 var(--space-2) 0 0; }
 .f-frame[data-desk="open"] .f-app { grid-template-columns: var(--frame-rail) minmax(0, 1fr) var(--frame-desk); }
-.f-rail { display: grid; align-content: start; gap: var(--space-5); min-height: 0; overflow-y: auto; padding: 0 var(--space-3) var(--space-5); background: var(--surface); }
+.f-rail, .f-stream, .f-db { position: relative; }
+.f-rail { display: grid; align-content: start; gap: var(--space-5); min-height: 0; overflow-y: auto; padding: var(--space-3) var(--space-3) var(--space-5); background: var(--surface); }
 .f-away { display: grid; gap: var(--space-2); padding: var(--space-3); border-radius: var(--radius-card); background: var(--bg); box-shadow: var(--shadow-rest); }
 [data-mode="dark"] .f-away { background: var(--l1); }
 .f-away-hd { display: flex; justify-content: space-between; align-items: baseline; gap: var(--space-2); }
@@ -50,9 +51,10 @@ html, body { margin: 0; height: 100%; background: var(--surface); }
 .f-tasks { display: grid; gap: var(--space-1); }
 .f-rail-h { display: flex; justify-content: space-between; margin: 0; padding: 0 var(--space-3); color: var(--muted); font-size: var(--size-meta); font-weight: var(--weight-regular); }
 .f-rail .c-row-title { white-space: normal; }
+.f-away-hd > :last-child, .f-tasks .c-status { white-space: nowrap; }
 
 .f-talk { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; min-height: 0; overflow: hidden; border-radius: var(--radius-pane); background: var(--bg); box-shadow: var(--shadow-rest); }
-.f-stream { min-height: 0; overflow-y: auto; padding: var(--space-5) var(--space-5) var(--space-6); }
+.f-stream { min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding: var(--space-5) var(--space-5) var(--space-6); }
 .f-stream:focus-visible { outline-offset: calc(-1 * var(--line-focus)); }
 /* one column for the talk and the dock: a card is the measure wide after the avatar's indent, so the
    cards, the folded rows, what waits and the composer all end at the same right edge */
@@ -80,6 +82,7 @@ html, body { margin: 0; height: 100%; background: var(--surface); }
   transition: background-color var(--motion-fast) var(--motion-ease);
 }
 .f-waits-in li > button { max-width: 100%; }
+.f-wait-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .f-waits-in button:hover, .f-more-list button:hover { background: var(--l3); }
 .f-waits-in button[aria-current="true"], .f-more-list button[aria-current="true"] { box-shadow: inset 0 0 0 var(--line-mark) var(--accent); }
 .f-waits-in .f-more { flex: none; font-weight: var(--weight-medium); }
@@ -91,7 +94,7 @@ html, body { margin: 0; height: 100%; background: var(--surface); }
 }
 
 /* ---- the day: the replay's bar, what the draft sent, the queue, collab's choices ---- */
-.f-replay-bar { position: sticky; top: calc(-1 * var(--space-5)); z-index: 2; margin: calc(-1 * var(--space-2)) 0 0; padding: var(--space-2) 0; background: var(--bg); }
+.f-replay-bar { position: sticky; top: calc(-1 * var(--space-5)); z-index: 2; margin: calc(-1 * var(--space-2)) 0 0; padding: var(--space-2) 0; background: var(--bg); box-shadow: 0 0 0 var(--space-2) var(--bg); }
 .f-toasts { display: inline-flex; flex-wrap: wrap; gap: var(--space-2); margin-left: auto; }
 .f-toast { display: inline-flex; align-items: center; gap: var(--space-2); }
 .f-sent { max-width: 100%; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-pill); background: var(--l1); color: var(--text); font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -203,6 +206,7 @@ html, body { margin: 0; height: 100%; background: var(--surface); }
   .f-kind { order: 3; flex-basis: 100%; }
   .f-stream { padding: var(--space-4) var(--space-3) var(--space-5); }
   .f-dock { padding: var(--space-2) var(--space-3) var(--space-3); }
+  .f-replay-bar { top: calc(-1 * var(--space-4)); }
   .f-dh, .f-df { padding-left: var(--space-3); padding-right: var(--space-3); }
   .f-db { padding: var(--space-2) var(--space-3) var(--space-3); }
   .f-sys { padding-left: 0; }

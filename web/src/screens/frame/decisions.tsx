@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
-import { Button, Choices, Status } from "../../core";
+import { Button, Choices, Markdown, Status } from "../../core";
 import { object, type Node } from "../../engine";
 import { Tile, who } from "../tsp-region";
 import { actions } from "../tsp-store";
@@ -44,8 +44,8 @@ export function about(store: DayStore, id: string): About | undefined {
       let message = store.node(node.parent);
       while (message && message.kind !== "message") message = store.node(message.parent);
       const md = message ? find(store, message.id, n => n.kind === "md") : undefined;
-      const title = (text(md?.props.text) ?? text(node.props.title) ?? "Plan").split("\n")[0];
-      return { kind: "Plan", icon: "plan", title, by: message ? who(message.props.author) : undefined, when: text(message?.props.time), body: md?.id };
+      const [title, ...body] = (text(md?.props.text) ?? text(node.props.title) ?? "Plan").split("\n");
+      return { kind: "Plan", icon: "plan", title, by: message ? who(message.props.author) : undefined, when: text(message?.props.time), body: body.join("\n").trimStart() };
     }
     const meta = Array.isArray(node.props.meta) ? node.props.meta : [];
     return { kind: "Permission", icon: "lock", title: text(node.props.command) || text(node.props.target) || text(node.props.title) || "Permission", by: text(meta[0]) ? who(meta[0]) : undefined };
@@ -105,10 +105,14 @@ function Part({ store, decision, id }: { store: DayStore; decision: string; id: 
   return <Tile store={store} id={id} />;
 }
 
+function useSent(store: DayStore, id: string) {
+  return useSyncExternalStore(useCallback((notify: () => void) => store.subscribe(id, notify), [store, id]), () => store.sent(id));
+}
+
 /** A decision as the talk and the desk draw it: an approval card, or collab's question or poll, answerable. */
 export function DecisionView({ store, id }: { store: DayStore; id: string }) {
   const node = useNode(store, id);
-  const sent = useSyncExternalStore(useCallback((notify: () => void) => store.subscribe(id, notify), [store, id]), () => store.sent(id));
+  const sent = useSent(store, id);
   if (!node) return null;
   if (node.kind === "tool") return <Tile store={store} id={id} />;
   return <div className="f-choice" data-node={id}>
@@ -118,13 +122,14 @@ export function DecisionView({ store, id }: { store: DayStore; id: string }) {
 }
 
 /** What the desk keeps of a decision, so it still says what it was once the recording closes it. */
-interface Kept { about: About; labels: string[] }
+interface Kept { about: About; labels: string[]; sent?: string }
 
 /** A decision of the recording on the desk. Closed by the recording, it stays here and says so; its buttons go off. */
 export function DayDesk({ store, id, at, of, onPrev, onNext, onClose, colourOf }: {
   store: DayStore; id: string; at: number; of: number; onPrev: () => void; onNext: () => void; onClose: () => void; colourOf: (n: string) => number;
 }) {
   const node = useNode(store, id);
+  const sent = useSent(store, id);
   const kept = useRef<Kept | undefined>(undefined);
   const now = node ? about(store, id) : undefined;
   if (node && now) {
@@ -135,15 +140,16 @@ export function DayDesk({ store, id, at, of, onPrev, onNext, onClose, colourOf }
       n.children.forEach(child => walk(store.node(child)));
     };
     walk(node);
-    kept.current = { about: now, labels: buttons };
+    kept.current = { about: now, labels: buttons, sent };
   }
   const k = kept.current;
   if (!k) return null;
   const body = node ? <>
-    {k.about.body ? <Tile store={store} id={k.about.body} /> : null}
+    {k.about.body ? <Markdown source={k.about.body} /> : null}
     <DecisionView store={store} id={id} />
   </> : <div className="f-closed">
     <Status tone="idle">Closed in the recording: it waits for no answer now.</Status>
+    {k.sent ? <Status tone="ok">{k.sent}</Status> : null}
     <div className="f-acts">{k.labels.map(label => <Button key={label} disabled>{label}</Button>)}</div>
   </div>;
   return <DeskShell kind={<><Icon name={k.about.icon} />{k.about.kind}</>} at={at} of={of} onPrev={onPrev} onNext={onNext} onClose={onClose}

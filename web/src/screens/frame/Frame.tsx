@@ -84,7 +84,7 @@ export function Frame({ brand, crew, tools, rail, stream, waits, composer, desk,
       const live = all.filter((b) => !b.closest("[inert]"));
       const same = (b: HTMLButtonElement) => b.textContent === was.textContent;
       const again = was.isConnected ? was : live.find(same) ?? (all.some(same) ? live[live.length - 1] : undefined);
-      (again ?? streamRef.current)?.focus();
+      (again ?? streamRef.current)?.focus({ preventScroll: true });
     }
   }, [open, deskKey]);
 
@@ -96,12 +96,55 @@ export function Frame({ brand, crew, tools, rail, stream, waits, composer, desk,
     if (!s || !talk) return;
     s.scrollTop = s.scrollHeight;
     let atEnd = true;
-    // a scroll the talk makes itself is at the end too; a pixel of rounding is still the end
-    const onScroll = () => { atEnd = s.scrollHeight - s.scrollTop - s.clientHeight <= 2; };
-    const follow = new ResizeObserver(() => { if (atEnd) s.scrollTop = s.scrollHeight; });
+    s.style.overflowAnchor = "none";
+    let width = s.clientWidth, height = s.clientHeight, content = s.scrollHeight;
+    let anchor: { row: HTMLElement; top: number } | undefined;
+    const noteScroll = () => {
+      const wasAtEnd = atEnd;
+      atEnd = content - s.scrollTop - height <= 2;
+      if (wasAtEnd !== atEnd) s.style.overflowAnchor = atEnd ? "none" : "";
+      anchor = undefined;
+      if (!atEnd) {
+        const box = s.getBoundingClientRect();
+        const row = document.elementsFromPoint?.(box.left + width / 2, box.top + height / 4)
+          .map(el => el.closest<HTMLElement>("[data-scroll-row]"))
+          .find(el => el && talk.contains(el));
+        if (row) anchor = { row, top: row.getBoundingClientRect().top - box.top };
+      }
+    };
+    const onScroll = () => {
+      if (atEnd && Math.abs(content - height - s.scrollTop) <= 2) return;
+      // A resize can clamp the scroll position before the observer sees the new layout.
+      if (width === s.clientWidth && height === s.clientHeight && content === s.scrollHeight) noteScroll();
+    };
+    const onWheel = (event: WheelEvent) => {
+      // A new frame may resize the talk before the wheel's scroll event arrives.
+      if (!atEnd || event.deltaY >= 0 || !s.scrollTop || event.ctrlKey) return;
+      atEnd = false;
+      s.style.overflowAnchor = "";
+    };
+    let gutter = -1;
+    const dock = s.nextElementSibling as HTMLElement | null;
+    const follow = new ResizeObserver(() => {
+      const prevWidth = width;
+      width = s.clientWidth;
+      height = s.clientHeight;
+      content = s.scrollHeight;
+      if (gutter < 0 || prevWidth !== width) {
+        const nextGutter = s.offsetWidth - width;
+        if (dock && gutter !== nextGutter) dock.style.marginInlineEnd = `${nextGutter}px`;
+        gutter = nextGutter;
+      }
+      if (atEnd) s.scrollTop = content;
+      else if (width !== prevWidth && anchor?.row.isConnected && !anchor.row.hidden) {
+        s.scrollTop += anchor.row.getBoundingClientRect().top - s.getBoundingClientRect().top - anchor.top;
+      }
+    });
     s.addEventListener("scroll", onScroll);
+    s.addEventListener("wheel", onWheel, { passive: true });
+    follow.observe(s);
     follow.observe(talk);
-    return () => { s.removeEventListener("scroll", onScroll); follow.disconnect(); };
+    return () => { s.removeEventListener("scroll", onScroll); s.removeEventListener("wheel", onWheel); follow.disconnect(); };
   }, []);
 
   // an answer swaps the desk's decision and takes its buttons with it: the focus stays on the desk

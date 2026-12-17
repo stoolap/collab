@@ -68,7 +68,7 @@ test("at 80 s the members, what waits, the tasks and the desk all come from the 
     expect.stringContaining("#42Verify the offline queue"),
     expect.stringContaining("#41Keep the export headers stable"),
   ]);
-  expect(screen.getByText("merged collab/cedar into main")).toBeTruthy();
+  expect(screen.queryByText("merged collab/cedar into main")).toBeNull();
 
   await user.click(waits().getByRole("button", { name: /^Permission/ }));
   expect(desk().getByRole("heading", { level: 2 }).textContent).toBe("fixture-check demo/fixtures/queue.json");
@@ -98,13 +98,43 @@ test("the permission on the desk closes in the recording: the desk keeps it, say
   const { user, to } = day();
   to(80);
   await user.click(waits().getByRole("button", { name: /^Permission/ }));
+  await user.click(desk().getByRole("button", { name: "Allow" }));
   to(87);
   expect(desk().getByRole("heading", { level: 2 }).textContent).toBe("fixture-check demo/fixtures/queue.json");
   expect(desk().getByText(/Closed in the recording/)).toBeTruthy();
+  expect(desk().getByText("Sent: Allow")).toBeTruthy();
   for (const name of ["Allow", "Deny"]) expect((desk().getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
   expect(desk().getByText("2 waiting")).toBeTruthy();
   expect(waitsSay().some((s) => s?.startsWith("Permission"))).toBe(false);
   expect(crew().getByText("stopped").closest("li")?.textContent).toContain("pebble");
+});
+
+test("the clock advances between frames and the toast ages only while playing", async () => {
+  const { user, to } = day();
+  const bar = within(screen.getByRole("group", { name: "Replay of the Paper Kite day" }));
+  const toast = "merged collab/cedar into main";
+  to(32);
+  expect(bar.getByText("0:32 / 1:38")).toBeTruthy();
+  expect(bar.getByText(toast)).toBeTruthy();
+  await user.click(bar.getByRole("button", { name: "Pause" }));
+  to(42);
+  expect(bar.getByText("0:32 / 1:38")).toBeTruthy();
+  expect(bar.getByText(toast)).toBeTruthy();
+  await user.click(bar.getByRole("button", { name: "Play" }));
+  to(45);
+  expect(bar.getByText("0:35 / 1:38")).toBeTruthy();
+  expect(bar.getByText(toast)).toBeTruthy();
+  to(46);
+  expect(bar.getByText("0:36 / 1:38")).toBeTruthy();
+  expect(bar.queryByText(toast)).toBeNull();
+});
+
+test("the plan title is not repeated in the body of the desk", async () => {
+  const { user, to } = day();
+  to(23);
+  await user.click(waits().getByRole("button", { name: /^Plan/ }));
+  expect(desk().getAllByText("Verify the offline queue without changing it")).toHaveLength(1);
+  expect(desk().getByText("Compare the two saved batches.")).toBeTruthy();
 });
 
 test("a question answers on the desk; a poll's pick is sent and its Vote, off as recorded, says why", async () => {
