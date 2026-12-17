@@ -11,7 +11,7 @@ const placed = (el: HTMLElement, top: number) => {
 };
 
 /** Apply a frame's effects to the drawn surface. Call it after the frame's changes are in the DOM. */
-export function applyEffects(root: ShadowRoot, effects: readonly Effect[]) {
+export function applyEffects(root: ShadowRoot, effects: readonly Effect[], beforeReveal?: (id: string) => void) {
   // Only the latest `reveal` applies.
   const reveal = effects.filter(effect => effect.type === "reveal").at(-1);
   for (const effect of effects) {
@@ -23,7 +23,10 @@ export function applyEffects(root: ShadowRoot, effects: readonly Effect[]) {
         scroll(root, effect.id, effect.direction);
         break;
       case "reveal":
-        if (effect === reveal) revealNode(root, effect.id, effect.direction);
+        if (effect === reveal) {
+          beforeReveal?.(effect.id);
+          revealNode(root, effect.id, effect.direction);
+        }
         break;
     }
   }

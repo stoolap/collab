@@ -1,0 +1,137 @@
+import type { Node } from "../../engine";
+import { number, text } from "../common";
+import { chatPart, liveThought } from "../parts";
+
+type Lookup = (id: string) => Node | undefined;
+export type Step = {
+  id: string;
+  members: string[];
+  label: string;
+  detail?: string;
+  icon?: string;
+  access?: string;
+  at?: number;
+  took: number;
+  added: number;
+  removed: number;
+  status?: string;
+};
+
+export type Run = { steps: Step[]; working: boolean; took: number; added: number; removed: number; before: string };
+export type FoldLayout = { runs: Run[]; chains: string[][] };
+
+function isTool(node: Node) {
+  return node.kind === "tool" || node.kind === "card" && text(node.props.role)?.startsWith("omp.tool.") === true && node.props.role !== "omp.tool.spotlight";
+}
+
+const isReply = (node: Node) => (node.kind === "col" || node.kind === "message") && chatPart(node.props) === "reply";
+export const mayFoldChildren = (node: Node) => isTool(node) || isReply(node);
+
+function countDiff(node: Node, lookup: Lookup): [number, number] {
+  let added = 0, removed = 0;
+  if (isTool(node)) {
+    const meta = Array.isArray(node.props.meta) ? node.props.meta : [node.props.meta];
+    for (const value of meta) {
+      const m = typeof value === "string" ? /^\s*\+(\d+)\s+[−-](\d+)\s*$/.exec(value) : null;
+      if (m) { added += Number(m[1]); removed += Number(m[2]); }
+    }
+  }
+  for (const id of node.children) {
+    const child = lookup(id);
+    if (!child) continue;
+    const [plus, minus] = countDiff(child, lookup);
+    added += plus;
+    removed += minus;
+  }
+  return [added, removed];
+}
+
+export function seconds(ms: number) {
+  return `${Number((ms / 1000).toFixed(1))}s`;
+}
+
+function toolStep(node: Node, lookup: Lookup): Step {
+  const p = node.props;
+  const [added, removed] = countDiff(node, lookup);
+  const name = text(p.name);
+  const target = text(p.command) ?? text(p.target);
+  const intent = text(p.intent);
+  return { id: node.id, members: [node.id], label: intent ?? text(p.title) ?? name ?? "Tool", detail: intent ? undefined : target,
+    icon: text(p.icon) ?? (p.targetKind === "command" ? "terminal" : p.targetKind === "path" ? "file" : "cpu"), access: text(p.access),
+    at: number(p.at), took: number(p.took) ?? 0, added, removed, status: text(p.status) };
+}
+
+const thoughtTime = (nodes: Node[]) => nodes.reduce((sum, item) => sum + (number(item.props.took) ?? 0), 0);
+const thoughtLabel = (took: number) => took ? `Thought for ${seconds(took)}` : "Thought";
+
+function childrenOf(node: Node, lookup: Lookup) {
+  return node.children.flatMap(id => {
+    const child = lookup(id);
+    return child && child.props.hidden !== true ? [child] : [];
+  });
+}
+
+function streaming(node: Node, lookup: Lookup): boolean {
+  return liveThought(node.props) || node.props.stream === true || node.children.some(id => {
+    const child = lookup(id);
+    return child && streaming(child, lookup);
+  });
+}
+
+/** Derive presentation only. Members always keep their original parent and order. */
+export function foldLayout(ids: readonly string[], lookup: Lookup, foldWork: boolean): FoldLayout {
+  const runs: Run[] = [], chains: string[][] = [];
+  let steps: Step[] = [], chain: string[] = [], lastWasThought = false;
+  const flushChain = () => { if (chain.length) chains.push(chain); chain = []; };
+  const end = (working: boolean, next?: Node, thoughts: Node[] = []) => {
+    const last = steps.at(-1);
+    const before = steps[0]?.id ?? (thoughts.length ? next?.id : undefined);
+    if (!before) return;
+    const firstAt = steps[0]?.at, endAt = last?.at === undefined ? undefined : last.at + last.took;
+    const nextAt = number(next?.props.at);
+    const stopAt = nextAt === undefined ? endAt : endAt === undefined ? nextAt : Math.max(nextAt, endAt);
+    const took = (firstAt !== undefined && stopAt !== undefined && stopAt >= firstAt
+      ? stopAt - firstAt : steps.reduce((sum, step) => sum + step.took, 0)) + thoughtTime(thoughts);
+    runs.push({ steps, before, working: working && last?.status !== "cancelled" && last?.status !== "error", took,
+      added: steps.reduce((total, step) => total + step.added, 0), removed: steps.reduce((total, step) => total + step.removed, 0) });
+    steps = [];
+    lastWasThought = false;
+  };
+  for (const id of ids) {
+    const node = lookup(id);
+    if (!node || node.props.hidden === true || node.kind === "toast") continue;
+    const part = chatPart(node.props);
+    const reply = isReply(node);
+    const kids = reply ? childrenOf(node, lookup) : [];
+    const leading = kids.findIndex(child => chatPart(child.props) !== "thought");
+    const thoughts = leading < 0 ? kids : kids.slice(0, leading);
+    if (!reply) flushChain();
+    else for (const child of kids) {
+      if (child.kind === "section" && chatPart(child.props) === "thought" && !streaming(child, lookup)) chain.push(child.id);
+      else flushChain();
+    }
+    if (!foldWork) continue;
+    if (isTool(node)) {
+      steps.push(toolStep(node, lookup));
+      lastWasThought = false;
+    } else if (part === "notice" || part === "note" || reply && !kids.length) {
+      steps.at(-1)?.members.push(id);
+    } else if (reply && thoughts.length && leading < 0) {
+      const took = thoughtTime(thoughts);
+      const prior = lastWasThought ? steps.at(-1) : undefined;
+      if (prior) {
+        prior.members.push(id);
+        prior.took += took;
+        prior.label = thoughtLabel(prior.took);
+      } else steps.push({ id, members: [id], label: thoughtLabel(took), icon: "brain", at: number(node.props.at), took, added: 0, removed: 0 });
+      lastWasThought = true;
+    } else {
+      const interrupted = reply && node.props.interrupted === true;
+      if (interrupted) { steps = []; lastWasThought = false; }
+      else end(reply && id === ids.at(-1) && streaming(node, lookup), node, thoughts);
+    }
+  }
+  end(true);
+  flushChain();
+  return { runs, chains };
+}

@@ -1,0 +1,199 @@
+import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import type { Node } from "../../engine";
+import { classes, ownClick } from "../common";
+import { foldLayout, mayFoldChildren, seconds, type Step } from "./fold-model";
+import type { ViewStore } from "../store";
+import { Icon } from "./symbols";
+
+export type FoldOptions = { foldWork: boolean; foldThinking: boolean };
+export type FoldSlot = { mark?: string; before?: ReactNode };
+export type FoldSlots = ReadonlyMap<string, FoldSlot>;
+export type RevealFold = (id: string) => void;
+type Mark = (id: string, mark?: string, children?: FoldSlots) => ReactNode;
+type Anchor = { item: HTMLElement; top: number; viewport: HTMLElement };
+const empty: readonly string[] = [];
+
+const foldProps = ["chatPart", "role", "live", "interrupted", "hidden", "stream", "at", "took", "name", "icon", "access", "command", "target", "targetKind", "status", "title", "intent", "meta"];
+const same = (before: Node | undefined, next: Node | undefined) => before === next || !!before && !!next && before.kind === next.kind &&
+  before.children === next.children && foldProps.every(key => before.props[key] === next.props[key]);
+
+function observe(store: ViewStore, options: FoldOptions, before: () => void) {
+  const collect = () => {
+    const ids = store.node("main")?.children ?? empty;
+    return { ids, ...foldLayout(ids, store.node, options.foldWork) };
+  };
+  let snapshot = collect();
+  return {
+    get: () => snapshot,
+    subscribe(notify: () => void) {
+      const watched = new Map<string, { node: Node; off: () => void }>();
+      const sync = () => {
+        const seen = new Set<string>();
+        const listen = (id: string, deep: boolean) => {
+          const node = store.node(id);
+          if (!node) return;
+          seen.add(id);
+          if (!watched.has(id)) watched.set(id, { node, off: store.subscribe(id, () => changed(id)) });
+          else watched.get(id)!.node = node;
+          if (deep || mayFoldChildren(node)) for (const child of node.children) listen(child, true);
+        };
+        for (const id of snapshot.ids) listen(id, false);
+        for (const [id, entry] of watched) if (!seen.has(id)) { entry.off(); watched.delete(id); }
+      };
+      function changed(id: string) {
+        if (id === "main" ? snapshot.ids === (store.node("main")?.children ?? empty) : same(watched.get(id)?.node, store.node(id))) return;
+        before();
+        snapshot = collect();
+        sync();
+        notify();
+      }
+      const off = store.subscribe("main", () => changed("main"));
+      sync();
+      changed("main");
+      return () => { off(); watched.forEach(entry => entry.off()); };
+    },
+  };
+}
+
+function selected(root: HTMLElement) {
+  const shadow = root.getRootNode() as ShadowRoot;
+  // Document ranges in Chromium can retarget across a shadow boundary.
+  const local = (shadow as ShadowRoot & { getSelection?: () => Selection | null }).getSelection?.();
+  if (local?.rangeCount && !local.isCollapsed) return local.getRangeAt(0);
+  const selection = root.ownerDocument.getSelection();
+  if (selection?.rangeCount && !selection.isCollapsed) return selection.getRangeAt(0);
+}
+
+function reading(root: HTMLElement): Anchor | undefined {
+  const viewport = root.closest<HTMLElement>(".sf-main-viewport");
+  if (!viewport?.clientHeight) return;
+  const range = selected(root);
+  const focus = (root.getRootNode() as ShadowRoot).activeElement;
+  const point = range?.startContainer;
+  const box = (point instanceof Element ? point : point?.parentElement ?? focus)?.closest<HTMLElement>("[data-id]");
+  if (box && root.contains(box)) return { viewport, item: box, top: box.getBoundingClientRect().top };
+  if (viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 2) return;
+  const top = viewport.getBoundingClientRect().top;
+  for (const child of root.children) {
+    if (!(child instanceof HTMLElement) || !child.dataset.id) continue;
+    const rect = child.getBoundingClientRect();
+    if (rect.bottom > top && rect.height) return { viewport, item: child, top: rect.top };
+  }
+}
+
+function Stat({ added, removed }: { added: number; removed: number }) {
+  if (!added && !removed) return null;
+  return <span className="sf-fold-stat"><span>+{added}</span>{" "}<span>−{removed}</span></span>;
+}
+
+function localButton(onClick: () => void) {
+  return {
+    ...ownClick({ onClick }),
+    // Do not hand focus to the program's IME field after opening a local fold.
+    onPointerUp: (event: React.PointerEvent) => event.stopPropagation(),
+    onKeyDown: (event: KeyboardEvent) => {
+      if (event.key === "Enter" || event.key === " " || event.key === "Tab") event.stopPropagation();
+    },
+  };
+}
+
+function StepLine({ step, open, toggle }: { step: Step; open: boolean; toggle: () => void }) {
+  return <button type="button" className="sf-work-line" aria-expanded={open} title={step.took ? seconds(step.took) : undefined}
+    {...localButton(toggle)}>
+    <span className="sf-fold-icon" data-access={step.access} data-status={step.status}><Icon name={step.icon} /></span>
+    <span>{step.label}</span><Stat added={step.added} removed={step.removed} />{step.detail && <span className="sf-fold-detail">{step.detail}</span>}
+  </button>;
+}
+
+export const FoldedMain = memo(function FoldedMain({ store, root, options, reveal, render }: {
+  store: ViewStore; root: RefObject<HTMLElement | null>; options: FoldOptions; reveal?: RefObject<RevealFold | null>; render: Mark;
+}) {
+  const anchor = useRef<Anchor | undefined>(undefined);
+  const read = useMemo(() => () => { if (root.current) anchor.current ??= reading(root.current); }, [root]);
+  const source = useMemo(() => observe(store, options, read), [store, options, read]);
+  const layout = useSyncExternalStore(source.subscribe, source.get);
+  const [rows, setRows] = useState<ReadonlySet<string>>(() => new Set());
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+  const change = (set: typeof setOpen, keys: readonly string[], show: boolean) => {
+    read();
+    set(old => {
+      if (keys.every(id => old.has(id) === show)) return old;
+      const next = new Set(old);
+      for (const id of keys) if (show) next.add(id); else next.delete(id);
+      return next;
+    });
+  };
+  const area = root.current;
+  const range = area && selected(area);
+  const focus = area && (area.getRootNode() as ShadowRoot).activeElement;
+  const protectedIds = new Set<string>();
+  for (let here = focus; here && here !== area; here = here.parentElement) {
+    if (here instanceof HTMLElement && here.dataset.id) protectedIds.add(here.dataset.id);
+  }
+  if (area && range) for (const part of area.querySelectorAll<HTMLElement>("[data-id]")) {
+    if (range.intersectsNode(part)) protectedIds.add(part.dataset.id!);
+  }
+  const protectedStep = (ids: readonly string[]) => ids.some(id => protectedIds.has(id));
+  const main = new Map<string, FoldSlot>();
+  const nested = new Map<string, FoldSlots>();
+  const opening = new Map<string, string[]>();
+  const mark = (id: string, slot: FoldSlot, owner?: string) => {
+    let slots = owner ? nested.get(owner) as Map<string, FoldSlot> | undefined : main;
+    if (!slots && owner) { slots = new Map(); nested.set(owner, slots); }
+    if (slots) slots.set(id, { ...slots.get(id), ...slot });
+  };
+  for (const chain of layout.chains) {
+    const shown = !options.foldThinking || chain.some(id => open.has(id)) || protectedStep(chain);
+    for (const [i, id] of chain.entries()) {
+      const owner = store.node(id)?.parent;
+      if (!owner) continue;
+      if (options.foldThinking) opening.set(id, chain);
+      mark(id, { mark: classes("sf-thinking", !shown && "sf-folded", chain.length > 1 && "sf-thinking-rail", !i && "sf-thinking-first"), before: options.foldThinking && !i &&
+        <button type="button" className="sf-thinking-head" aria-expanded={shown} {...localButton(() => change(setOpen, chain, !shown))}>
+          <Icon name="brain" /> Thought{chain.length > 1 ? `s · ${chain.length}` : ""}
+        </button> }, owner);
+    }
+  }
+  for (const run of layout.runs) {
+    const keys = run.steps.map(step => step.id);
+    const all = keys.some(id => rows.has(id));
+    const earlier = Math.max(0, run.steps.length - 5);
+    mark(run.before, { before: <button type="button" className="sf-work-head" aria-expanded={all}
+      {...localButton(() => change(setRows, keys, !all))}>
+      <span className={run.working ? "sf-fx-shimmer" : undefined}>{run.working ? "Working" : run.took ? `Worked for ${seconds(run.took)}` : "Worked"}</span>
+      <Stat added={run.added} removed={run.removed} />
+      {!all && earlier > 0 && <span className="sf-fold-older"><Icon name={run.steps[0].icon} />+{earlier}</span>}<span aria-hidden="true">{all ? "⌄" : "›"}</span>
+    </button> });
+    for (const [i, step] of run.steps.entries()) {
+      const now = run.working && i === run.steps.length - 1;
+      const shown = now || step.members.some(id => open.has(id)) || protectedStep(step.members);
+      const line = !now && (shown || all || i >= earlier) && <StepLine step={step} open={shown} toggle={() => change(setOpen, step.members, !shown)} />;
+      if (line) mark(step.id, { before: <>{main.get(step.id)?.before}{line}</> });
+      for (const id of step.members) {
+        opening.set(id, step.members);
+        mark(id, { mark: classes("sf-work", now && "sf-work-now", shown ? !now && "sf-work-open" : "sf-folded") });
+      }
+    }
+  }
+  useLayoutEffect(() => {
+    const was = anchor.current;
+    anchor.current = undefined;
+    if (was?.item.isConnected && was.item.getClientRects().length) was.viewport.scrollTop += was.item.getBoundingClientRect().top - was.top;
+    if (!reveal) return;
+    reveal.current = (id: string) => {
+      const show = new Set<string>();
+      for (let node = store.node(id); node; node = store.node(node.parent)) {
+        for (const member of opening.get(node.id) ?? []) show.add(member);
+      }
+      if (show.size) change(setOpen, [...show], true);
+    };
+    return () => { reveal.current = null; };
+  });
+  const children: ReactNode[] = [];
+  for (const id of layout.ids) {
+    const slot = main.get(id);
+    if (slot?.before) children.push(<Fragment key={`fold:${id}`}>{slot.before}</Fragment>);
+    children.push(render(id, slot?.mark, nested.get(id)));
+  }
+  return children;
+});

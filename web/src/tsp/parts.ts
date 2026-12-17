@@ -20,10 +20,17 @@ function part(explicit: unknown, known: ReadonlySet<string>, fallback: string | 
   return typeof explicit === "string" && known.has(explicit) ? explicit : undefined;
 }
 
+export function chatPart(p: Props) {
+  const role = typeof p.role === "string" ? p.role : "";
+  return part(p.chatPart, chatParts, role.startsWith("omp.notice.") ? "notice" : Object.hasOwn(chatRoles, role) ? chatRoles[role] : undefined);
+}
+
+export const liveThought = (p: Props, chat = chatPart(p)) => chat === "thought" && (p.live === true || p.live === undefined && p.role === "omp.thinking.live");
+
 export function partsFor(p: Props) {
   const role = typeof p.role === "string" ? p.role : "";
   const composer = part(p.composerPart, composerParts, Object.hasOwn(composerRoles, role) ? composerRoles[role] : undefined);
-  const chat = part(p.chatPart, chatParts, role.startsWith("omp.notice.") ? "notice" : Object.hasOwn(chatRoles, role) ? chatRoles[role] : undefined);
+  const chat = chatPart(p);
   if (!composer && !chat) return noParts;
   const hostChips = composer === "bar" && Array.isArray(p.hostChips) ? p.hostChips.filter(v => v === "place" || v === "git" || v === "pull").join(" ") : undefined;
   return {
@@ -33,7 +40,7 @@ export function partsFor(p: Props) {
     "data-composer-stay": composer === "composer" && p.stay === true ? true : undefined,
     "data-composer-host-chips": hostChips,
     "data-chat-part": chat,
-    "data-live": chat === "thought" && (p.live === true || p.live === undefined && role === "omp.thinking.live") ? true : undefined,
+    "data-live": chat !== undefined && liveThought(p, chat) ? true : undefined,
     "data-interrupted": chat === "reply" && p.interrupted === true ? true : undefined,
   };
 }

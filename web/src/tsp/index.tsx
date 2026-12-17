@@ -15,6 +15,7 @@ import { editor } from "./kinds/editor";
 import { applyEffects } from "./effects";
 import { elements } from "./kinds/el";
 import { send as sendText } from "./input/fields";
+import type { FoldOptions, RevealFold } from "./kinds/fold";
 import { images } from "./kinds/image";
 import type { KeyModes } from "./input/keys";
 import { layout } from "./kinds/layout";
@@ -49,10 +50,11 @@ import trayCss from "./kinds/tray.css?raw";
 import tapeCss from "./kinds/tape.css?raw";
 import motionCss from "./kinds/motion.css?raw";
 import chartCss from "./kinds/chart.css?raw";
+import foldCss from "./kinds/fold.css?raw";
 
 // Each family of kinds brings its own sheet.
 const css = layoutCss + symbolsCss + controlsCss + textCss + codeCss + workCss + imageCss + chatCss + editorCss + elCss + sheetsCss
-  + trayCss + tapeCss + motionCss + chartCss;
+  + trayCss + tapeCss + motionCss + chartCss + foldCss;
 // The documented roles drawn by their own views: the tray and the Work Tape.
 const roleProps = { ...trayRoleProps, ...tapeRoleProps };
 const roleViews = { ...trayRoles, ...tapeRoles };
@@ -94,6 +96,8 @@ interface Options {
   dark?: boolean;
   /** How keys and pastes are written: kitty keys (flag 1) and bracketed paste, as the TSP SDK asks for. Both default on. */
   keys?: Partial<KeyModes>;
+  foldWork?: boolean;
+  foldThinking?: boolean;
 }
 
 interface Mounted {
@@ -104,6 +108,7 @@ interface Mounted {
   scope: string;
   sheets: Map<string, { css: string; identity: number; sheet: CSSStyleSheet }>;
   receipt?: ReturnType<typeof frameReceipt>;
+  reveal: { current: RevealFold | null };
 }
 
 let nextScope = 0;
@@ -112,6 +117,7 @@ let nextScope = 0;
 export function mountTsp(host: HTMLElement, options: Options) {
   const doc = host.ownerDocument;
   const mounted = new Map<string, Mounted>();
+  const fold: FoldOptions = { foldWork: options.foldWork ?? true, foldThinking: options.foldThinking ?? false };
   const blobs = new Blobs();
   const renderers = { ...builtInRenderers, ...options.renderers };
   const kinds = Object.keys(renderers);
@@ -135,7 +141,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
   };
   const error = (msg: string, sf?: string, sheet?: string) => options.send({ verb: "e", body: { ev: "error", msg, sf, sheet } });
   const render = (view: Mounted) => view.root.render(<BlobContext.Provider value={blobs}>
-    <SurfaceView store={view.store} scope={view.scope} dark={dark} app={app} />
+    <SurfaceView store={view.store} scope={view.scope} dark={dark} app={app} fold={fold} reveal={view.reveal} />
     {view.receipt && <FrameCommit receipt={view.receipt} />}
   </BlobContext.Provider>);
   const theme = (value: boolean) => {
@@ -188,7 +194,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
       content.className = "sf-host";
       shadow.append(style, content);
       const store = new ViewStore(surface, renderers, send, program, roleViews);
-      view = { host: container, shadow, store, root: createRoot(content), scope: `sf${++nextScope}`, sheets: new Map() };
+      view = { host: container, shadow, store, root: createRoot(content), scope: `sf${++nextScope}`, sheets: new Map(), reveal: { current: null } };
       mounted.set(surface.id, view);
       host.append(container);
       render(view);
@@ -208,7 +214,10 @@ export function mountTsp(host: HTMLElement, options: Options) {
         store.update(delta);
         if (sequence !== undefined) receipt?.accept(sequence);
       });
-      applyEffects(view.shadow, delta.effects);
+      applyEffects(view.shadow, delta.effects, id => {
+        const open = drawn.reveal.current;
+        if (open) flushSync(() => open(id));
+      });
     } else {
       store.update(delta);
       if (sequence !== undefined) receipt?.accept(sequence);

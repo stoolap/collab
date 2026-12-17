@@ -12,9 +12,13 @@ child. Copy in this block uses the recorded text instead of reconstructing a
 terminal at its capture width. The browser does not use Tern's global
 Native command output preference or restore its choice across sessions.
 
-The work-kind renderers handle a node's own collapse and timers. Grouping a
-transcript's work (and using `at` to time a run) belongs to the chat-lane
-rendering, not an individual tool card. Tern's host-level copy flash, file
+The work-kind renderers handle a node's own collapse and timers. The main
+region groups consecutive work and uses `at` and `took` to time the run.
+`mountTsp` defaults to `foldWork: true` and `foldThinking: false`. Work and
+thought controls stay in the browser; they do not send program events.
+The browser does not copy Tern's read gallery, Spotlight comparisons, or
+the combined diff review. The fold uses only supplied metadata and does not
+open host files or synthesize changes. Tern's host-level copy flash, file
 opener, image viewer and window shortcuts are not implemented by these cards.
 The previews clamp their rendered body; an embedded output kind still owns
 its own controls and preview. Local collapse follows the mounted node; a

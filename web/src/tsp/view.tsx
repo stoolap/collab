@@ -1,8 +1,9 @@
-import { createContext, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, Fragment, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import type { Node } from "../engine";
 import { ToastLayer, ToastProvider } from "./kinds/chrome";
 import { attrsFor, classes, text, type Renderer } from "./common";
 import { attach } from "./input/fields";
+import { FoldedMain, type FoldOptions, type FoldSlots, type RevealFold } from "./kinds/fold";
 import type { ViewStore } from "./store";
 
 const regionIds = ["main", "dock", "layer"] as const;
@@ -22,9 +23,11 @@ function useNodeValue<T>(id: string, select: (node: Node | undefined, lookup: Vi
   return useSelection(useContext(StoreContext)!, id, select);
 }
 
-const Item = memo(function Item({ store, id }: { store: ViewStore; id: string }) {
+const Item = memo(function Item({ store, id, mark, slots }: { store: ViewStore; id: string; mark?: string; slots?: FoldSlots }) {
   const node = useSelection(store, id, identity);
-  const child = useCallback((childId: string): ReactNode => <Item key={childId} id={childId} store={store} />, [store]);
+  const child = useCallback((childId: string): ReactNode => <Fragment key={childId}>
+    {slots?.get(childId)?.before}<Item id={childId} store={store} mark={slots?.get(childId)?.mark} />
+  </Fragment>, [store, slots]);
   const ids = node?.children ?? noChildren;
   const children = useMemo(() => ids.map(child), [ids, child]);
   if (!node) return null;
@@ -32,6 +35,7 @@ const Item = memo(function Item({ store, id }: { store: ViewStore; id: string })
   const kind: Renderer | undefined = Object.hasOwn(store.kinds, node.kind) ? store.kinds[node.kind] : undefined;
   const renderer = kind && role && Object.hasOwn(store.roles, role) ? store.roles[role] : kind;
   const attrs = attrsFor(node, !!renderer);
+  if (mark) attrs.className += ` ${mark}`;
   if (!renderer) return <div {...attrs} data-kind={node.kind}><div className="sf-unsupported-label">Unsupported: {node.kind}{
     (text(node.props.head) || text(node.props.title)) && <> — {text(node.props.head) || text(node.props.title)}</>}</div>{children}</div>;
   const action = (current: typeof node) => {
@@ -55,19 +59,27 @@ const Item = memo(function Item({ store, id }: { store: ViewStore; id: string })
     emit={emit} canAct={() => store.canAct(id)} press={press} />;
 });
 
-function Region({ store, id, scope, app }: { store: ViewStore; id: typeof regionIds[number]; scope: string; app?: string }) {
+function Region({ store, id, scope, app, fold, reveal }: {
+  store: ViewStore; id: typeof regionIds[number]; scope: string; app?: string; fold?: FoldOptions; reveal?: RefObject<RevealFold | null>;
+}) {
   const node = useSelection(store, id, identity);
+  const region = useRef<HTMLDivElement>(null);
+  const render = useCallback((child: string, mark?: string, slots?: FoldSlots) => <Item key={`item:${child}`} id={child} store={store} mark={mark} slots={slots} />, [store]);
   const rootId = store.surface.id;
   const subscribe = useCallback((notify: () => void) => store.subscribe(rootId, notify), [store, rootId]);
   const roots = useSyncExternalStore(subscribe, store.roots);
-  return <div className={classes("sf-region", `sf-${id}`, store.surface.options.font === "sans" && "sf-sans")}
+  return <div ref={region} className={classes("sf-region", `sf-${id}`, store.surface.options.font === "sans" && "sf-sans")}
     data-scope={scope} data-surface={text(store.surface.options.role)} data-role={text(node?.props.role)} data-app={app}>
-    {node?.children.map(child => <Item key={child} id={child} store={store} />)}
+    {id === "main" && fold && (fold.foldWork || fold.foldThinking)
+      ? <FoldedMain store={store} root={region} options={fold} reveal={reveal} render={render} />
+      : node?.children.map(child => <Item key={child} id={child} store={store} />)}
     {id === "main" && roots.filter(child => !regionIds.some(region => region === child)).map(child => <Item key={child} id={child} store={store} />)}
   </div>;
 }
 
-export function SurfaceView({ store, scope, app, dark }: { store: ViewStore; scope: string; app?: string; dark: boolean }) {
+export function SurfaceView({ store, scope, app, dark, fold, reveal }: {
+  store: ViewStore; scope: string; app?: string; dark: boolean; fold?: FoldOptions; reveal?: RefObject<RevealFold | null>;
+}) {
   const scroller = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
@@ -102,7 +114,7 @@ export function SurfaceView({ store, scope, app, dark }: { store: ViewStore; sco
       const view = e.currentTarget;
       pinned.current = view.scrollHeight - view.clientHeight - view.scrollTop < 2;
     }}>
-      <div className="sf-main-content" ref={body}><Region store={store} id="main" scope={scope} app={app} /></div>
+      <div className="sf-main-content" ref={body}><Region store={store} id="main" scope={scope} app={app} fold={fold} reveal={reveal} /></div>
     </div>
     <ToastLayer />
     <Region store={store} id="dock" scope={scope} app={app} />
