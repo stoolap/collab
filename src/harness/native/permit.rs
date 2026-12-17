@@ -39,7 +39,7 @@ pub enum Decision {
 ///   `acceptEdits` runs a patch and Asks for any other command;
 /// - auto (the members' mode) and `bypassPermissions`: it runs, as a Codex
 ///   member's does;
-/// - any other mode: a command that only reads runs, anything else Asks.
+/// - any other mode: every shell, patch and image read Asks.
 ///
 /// `view_image` with `{"path"}`, a file outside the worktrees and shots
 /// (a person's attachment), is a read: it opens in auto, `bypassPermissions`
@@ -79,7 +79,8 @@ pub fn decide(data: &Path, name: &str, cwd: &Path, mode: &str, tool: &str, input
             None => Decision::Deny("you are planning: only a command that reads runs until your plan is approved".into()),
         };
     }
-    let reads = command.is_some_and(|command| crate::rules::read_exception(command, mode).is_none());
+    // only a mode collab knows has a read exception: in any other, even a read asks
+    let reads = matches!(mode, "default" | "acceptEdits") && command.is_some_and(|command| crate::rules::read_exception(command, mode).is_none());
     match mode {
         _ if reads => Decision::Allow,
         "auto" | "bypassPermissions" => Decision::Allow,
@@ -236,7 +237,9 @@ mod tests {
             assert_eq!(d(mode, "shell", touch.clone()), Decision::Ask, "{mode}");
             assert_eq!(d(mode, "apply_patch", patch.clone()), Decision::Ask, "{mode}");
             assert_eq!(d(mode, "view_image", image.clone()), Decision::Ask, "{mode}");
-            assert_eq!(d(mode, "shell", json!({"command": "cat a"})), Decision::Allow, "{mode}");
+            for command in ["cat a", "cargo run", "cargo build"] {
+                assert_eq!(d(mode, "shell", json!({ "command": command })), Decision::Ask, "{mode} {command}");
+            }
         }
         // the project's test run asks in neither default nor acceptEdits
         for mode in ["default", "acceptEdits"] {
