@@ -28,6 +28,7 @@ const status = (value: unknown): Status => statuses.find(s => s === value) ?? "s
 // Tern lets the tray settle before it switches: the cards come in a quarter second after the
 // tray stops being quiet and fold nearly a second after it turns quiet.
 const comeInMs = 250, foldMs = 950;
+const returnMs = 2000;
 /** A Kill waits this long for its second press. */
 export const killMs = 3000;
 // The compact row and the closer look, in px; the transcript keeps 200 px.
@@ -194,6 +195,74 @@ function Lane({ cards, selected, viewed, first, end, readonly, tape }: {
   </div>;
 }
 
+function useStripReturn(root: React.RefObject<HTMLDivElement | null>, strip: React.RefObject<HTMLDivElement | null>, open: boolean, held: boolean) {
+  const sync = useRef<(held: boolean) => void>(null);
+  useLayoutEffect(() => {
+    const tray = root.current, el = strip.current;
+    if (!open || !tray || !el) return;
+    const listeners = new AbortController();
+    const options = { signal: listeners.signal, passive: true };
+    const hasScrollEnd = "onscrollend" in el;
+    let hovered = tray.matches(":hover"), touching = false, touchScroll = false;
+    let blocked = false, scrolling = false, returning = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const clear = () => { clearTimeout(timer); timer = undefined; };
+    const interrupt = () => {
+      clear();
+      if (returning) {
+        returning = false;
+        el.scrollTo({ left: el.scrollLeft, behavior: "instant" });
+      }
+    };
+    // A portal can cover the tray and swallow its pointer leave.
+    const busy = () => blocked || touching || (hovered && tray.matches(":hover")) || !!tray.querySelector(":focus-visible");
+    const schedule = () => {
+      if (busy()) { interrupt(); return; }
+      if (el.scrollLeft <= 1) { clear(); return; }
+      if (timer !== undefined || returning || (touchScroll && scrolling)) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        touchScroll = false;
+        if (busy() || el.scrollLeft <= 1) return;
+        returning = !matchMedia("(prefers-reduced-motion: reduce)").matches;
+        el.scrollTo({ left: 0, behavior: returning ? "smooth" : "instant" });
+      }, returnMs);
+    };
+    sync.current = held => { blocked = held; schedule(); };
+    tray.addEventListener("pointerenter", event => {
+      if (event.pointerType !== "touch") { hovered = true; interrupt(); }
+    }, options);
+    tray.addEventListener("pointerleave", event => {
+      if (event.pointerType !== "touch") { hovered = false; schedule(); }
+    }, options);
+    const input = () => { interrupt(); schedule(); };
+    tray.addEventListener("wheel", input, options);
+    tray.addEventListener("pointerdown", input, options);
+    tray.addEventListener("keydown", input, options);
+    tray.addEventListener("focusin", schedule, options);
+    tray.addEventListener("focusout", () => queueMicrotask(() => {
+      if (!listeners.signal.aborted) schedule();
+    }), options);
+    // A native pan can cancel the pointer before the finger lifts. Keep waiting for touchend.
+    tray.addEventListener("touchstart", () => { hovered = false; touching = touchScroll = true; interrupt(); }, options);
+    const release = (event: TouchEvent) => { touching = event.targetTouches.length > 0; schedule(); };
+    tray.addEventListener("touchend", release, options);
+    tray.addEventListener("touchcancel", release, options);
+    el.addEventListener("scroll", () => {
+      scrolling = hasScrollEnd;
+      if (el.scrollLeft <= 1) { clear(); returning = false; }
+      else if (touchScroll) {
+        clear();
+        // Older browsers have no scrollend. Start the delay at the last pan event instead.
+        if (!hasScrollEnd) schedule();
+      }
+    }, options);
+    el.addEventListener("scrollend", () => { scrolling = returning = false; schedule(); }, options);
+    return () => { listeners.abort(); interrupt(); sync.current = null; };
+  }, [root, strip, open]);
+  useLayoutEffect(() => sync.current?.(held), [open, held]);
+}
+
 function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
   const store = useStore();
   const p = node.props;
@@ -282,6 +351,7 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
   }, [lane]);
   const mode = inTray && tier.tier === "dots" ? "row" : tier.tier;
   const open = cards.length > 0 && (shown || summoned || inTray) && mode !== "dots";
+  useStripReturn(root, strip, open && mode === "full", inTray || !!(looking && tier.peek) || !!entries.length || !!armed);
   // With cards out of view, the faded edges show only those cards: the whole ones fit between the edges.
   const fits = (room: number) => Math.max(1, Math.min(cards.length, Math.floor(room / min)));
   const room = fade && cards.length > fits(width) ? Math.max(1, width - 2 * fade) : width;

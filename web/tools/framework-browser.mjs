@@ -19,6 +19,7 @@ import { verifySheetMotion } from "./sheet-browser.mjs";
 import { verifyWorkRows } from "./work-browser.mjs";
 import { capturePalette, verifyKindStyles, verifyRichSpans, verifyStyles } from "./style-browser.mjs";
 import { verifyThemeMeasures } from "./theme-browser.mjs";
+import { verifyTrayReturn } from "./tray-return-browser.mjs";
 
 const args = process.argv.slice(2);
 const families = ["styles", "layout", "input", "recordings"];
@@ -90,7 +91,10 @@ try {
   if (palette) await capturePalette(ctx);
   else {
     if (run("styles")) await verifyContent(evaluate);
-    if (run("layout")) await verifyReaderLayout(ctx);
+    if (run("layout")) {
+      await verifyTrayReturn(ctx);
+      await verifyReaderLayout(ctx);
+    }
     const corpusRecords = run("recordings") ? await captureRecordings(ctx) : undefined;
     if (run("input")) await verifyFlow(evaluate);
     const gestures = await installKindPage(ctx);
