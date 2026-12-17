@@ -485,6 +485,38 @@ fn held(f: &Fixture, call: &str, command: &str, after: Duration) -> Held {
     ran.held.unwrap()
 }
 
+/// A command that has ended when its move is asked: its exit and the move
+/// are both ready at the first look. It gives its usual result only: no
+/// job, no job end, no file.
+#[test]
+fn a_command_ended_as_its_move_is_asked_gives_its_usual_result_only() {
+    use super::super::shell;
+    let f = fixture();
+    let s = f.store();
+    s.call_started("s", "c1", "shell").unwrap();
+    let asked = AtomicBool::new(true);
+    let moving = shell::Move { asked: &asked, open: f.jobs.open() };
+    // the hook below waits before the reader starts: the output fits the pipe
+    let command = "printf done";
+    let ran = shell::run_moving(command, f.work.path(), None, Duration::from_secs(60), &AtomicBool::new(false), Some(moving), |pid| {
+        // waits for its exit without taking it, so the watch sees it first
+        // SAFETY: a zeroed siginfo_t is valid for waitid to fill
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        // SAFETY: pid is this process's child; WNOWAIT leaves it to reap
+        if unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        s.call_group("s", "c1", i64::from(pid), 0).map_err(|e| io::Error::other(e.to_string()))
+    })
+    .unwrap();
+    assert_eq!(ran.end, shell::End::Exited(Some(0)));
+    assert!(ran.held.is_none());
+    assert_eq!(ran.output, "done");
+    assert!(f.jobs.take().is_empty());
+    assert!(f.rx.recv_timeout(Duration::from_millis(300)).is_err(), "a job event came");
+    assert_eq!(std::fs::read_dir(f.out.path()).unwrap().count(), 0, "a file was left");
+}
+
 fn adopt(f: &Fixture, call: &str, command: &str, held: Held) -> (String, PathBuf) {
     f.jobs.adopt(call, command, held, Instant::now(), Duration::from_secs(60), &AtomicBool::new(false)).map_err(|(why, _)| why).unwrap()
 }

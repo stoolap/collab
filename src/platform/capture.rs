@@ -77,19 +77,32 @@ pub(crate) struct Written {
     written: u64,
     max: u64,
     tail: Tail,
+    /// The first write that failed: the file stops there.
+    failed: Option<String>,
 }
 
 impl Written {
     pub(crate) fn new(file: File, path: PathBuf, max: u64) -> Self {
-        Self { file, path, written: 0, max, tail: Tail::default() }
+        Self { file, path, written: 0, max, tail: Tail::default(), failed: None }
     }
 
     fn write(&mut self, bytes: &[u8]) {
         let room = usize::try_from(self.max.saturating_sub(self.written)).unwrap_or(usize::MAX).min(bytes.len());
-        if room > 0 && self.file.write_all(&bytes[..room]).is_ok() {
-            self.written += room as u64;
+        if room > 0 && self.failed.is_none() {
+            match self.file.write_all(&bytes[..room]) {
+                Ok(()) => self.written += room as u64,
+                Err(e) => self.failed = Some(format!("could not write {}: {e}", self.path.display())),
+            }
         }
         self.tail.push(bytes);
+    }
+
+    /// Its path, if it holds every byte written to it so far.
+    fn whole(&self) -> io::Result<PathBuf> {
+        match &self.failed {
+            Some(why) => Err(io::Error::other(why.clone())),
+            None => Ok(self.path.clone()),
+        }
     }
 }
 
@@ -136,10 +149,10 @@ impl Sink {
 
     /// Gives a foreground sink its file, if it has none, with every byte
     /// so far: each byte after goes to it too. Why not if a byte would be
-    /// lost. Its file's path.
+    /// lost or its file could not be written. Its file's path.
     fn prepare(&mut self) -> io::Result<PathBuf> {
         match self {
-            Self::File(file) => Ok(file.path.clone()),
+            Self::File(file) => file.whole(),
             Self::Memory { kept, more, open, spill, .. } => {
                 let file = match spill {
                     Some(file) => file,
@@ -151,15 +164,15 @@ impl Sink {
                     }
                     None => return Err(io::Error::other("the output past its first bytes has no file")),
                 };
-                Ok(file.path.clone())
+                file.whole()
             }
         }
     }
 
-    /// Makes a prepared foreground sink a file sink.
+    /// Makes a prepared foreground sink a file sink, if its file is whole.
     fn hand(&mut self) {
         if let Self::Memory { spill, .. } = self
-            && let Some(file) = spill.take()
+            && let Some(file) = spill.take_if(|file| file.failed.is_none())
         {
             *self = Self::File(file);
         }
@@ -348,6 +361,26 @@ mod tests {
         assert!(sink.prepare().is_err());
         let Sink::Memory { kept, more, .. } = &sink else { panic!("handed") };
         assert_eq!((kept.as_slice(), *more), (&b"0123"[..], 6));
+    }
+
+    /// A file that cannot be written gives no move, whether it opened when
+    /// the output passed its limit or at the move: the bytes stay kept.
+    #[test]
+    fn a_file_that_cannot_be_written_does_not_hand_over() {
+        let dir = tempfile::tempdir().unwrap();
+        for (bytes, name) in [(&b"0123456789"[..], "spilled"), (&b"01"[..], "prepared")] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, b"").unwrap();
+            let open = path.clone();
+            // opened to read only, so its first write fails
+            let mut sink = Sink::memory(4, Some(Box::new(move || Ok(Written::new(File::open(&open)?, open, 1 << 20)))));
+            sink.write(bytes);
+            let why = sink.prepare().unwrap_err().to_string();
+            assert!(why.contains("could not write") && why.contains(name), "{why}");
+            sink.hand();
+            let Sink::Memory { kept, .. } = &sink else { panic!("{name} handed over") };
+            assert_eq!(kept.as_slice(), &bytes[..bytes.len().min(4)], "{name}");
+        }
     }
 
     /// A move that is prepared and not made leaves the foreground output
