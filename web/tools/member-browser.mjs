@@ -55,6 +55,7 @@ async function panel({ id, stream, gap, size, task, font, recorded }) {
   const space = rect(view.children[1]).top - rect(view.children[0]).bottom;
   await waitFor(() => gapBelow() <= 1 && !jumpButton(), "the panel to start at the end");
   view.scrollTop = 0;
+  view.dispatchEvent(new Event("scroll"));
   const jump = await waitFor(jumpButton, "the panel jump after scrolling up");
   const clear = rect(jump).top >= rect(view).bottom;
   jump.click();

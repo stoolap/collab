@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { object } from "../../engine";
 import { classes, number, text, type NodeView } from "../common";
+import { pinToEnd, updateScrollPin, useScrollIntent } from "../input/scroll-intent";
 import { More, previewLines } from "./code";
 
 type Paint = { fg?: string; bg?: string; bold?: boolean; dim?: boolean; italic?: boolean; underline?: boolean; inverse?: boolean; strike?: boolean; href?: string };
@@ -108,7 +109,8 @@ export function AnsiView({ node: { props: p }, attrs }: NodeView) {
   const follow = p.follow === true;
   const scroll = !!attrs.style?.maxHeight;
   const scroller = useRef<HTMLDivElement>(null);
-  const bottom = useRef(true);
+  const pin = useRef({ active: true, top: 0 });
+  const userScroll = useScrollIntent(scroller, scroll && follow);
   const cols = Math.floor(number(p.cols) ?? 0);
   const wrapped = useMemo(() => cols < 1 ? lines : lines.flatMap(line => line.length <= cols ? [line]
     : Array.from({ length: Math.ceil(line.length / cols) }, (_, i) => line.slice(i * cols, (i + 1) * cols))), [cols, lines]);
@@ -117,13 +119,16 @@ export function AnsiView({ node: { props: p }, attrs }: NodeView) {
   const visible = clamped ? (follow ? wrapped.slice(-limit) : wrapped.slice(0, limit)) : wrapped;
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el && scroll && follow && bottom.current) el.scrollTop = el.scrollHeight;
+    if (el && scroll && follow && pin.current.active) pinToEnd(el, pin.current);
   }, [scroll, follow, wrapped, open]);
   const button = more && <More count={wrapped.length - limit} open={open} tail={follow} kind="ansi"
     toggle={() => setExpanded(open || !object(p.preview) ? undefined : p.preview)} />;
   return <div {...attrs} ref={scroller} className={classes(attrs.className, scroll && "scroll")} onScroll={e => {
-    const { scrollHeight, clientHeight, scrollTop } = e.currentTarget;
-    bottom.current = scrollHeight - clientHeight - scrollTop < 2;
+    if (scroll && follow) updateScrollPin(e.currentTarget, pin.current, e.nativeEvent, userScroll.current);
+    else {
+      const { scrollHeight, clientHeight, scrollTop } = e.currentTarget;
+      pin.current.active = scrollHeight - clientHeight - scrollTop < 2;
+    }
   }}>
     {follow && button}
     <div className={classes("sf-term-clip", clamped && "clamped", clamped && (follow ? "fade-top" : "fade-bottom"))}>

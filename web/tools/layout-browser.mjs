@@ -436,8 +436,8 @@ export async function verifyComposerLayout({ evaluate, send, shots, capture }, {
       const view = root.querySelector('[data-id="${thread}"] .sf-scroll-view');
       ${body}
     })()`);
-    // The scroll event comes a frame later: the reply after it arrives once the reader has left the end.
-    await inside("view.scrollTop -= 52; await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));");
+    // Place the viewport before adding the reply, as the TSP scroll effect does.
+    await inside("view.scrollTop -= 52; view.dispatchEvent(new Event('scroll'));");
     const newer = message(10, true);
     await evaluate(`window.kind.accept(${JSON.stringify(frame(2, [["add", newer.id, thread, null, newer]]))})`);
     const reading = await inside(`

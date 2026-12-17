@@ -1,6 +1,44 @@
+import { useLayoutEffect, useRef, type RefObject } from "react";
+
+export const followSlop = 12;
+type ScrollIntent = (event: Event) => boolean;
+
+export function useScrollIntent(view: RefObject<HTMLElement | null>, enabled = true) {
+  const intent = useRef<ScrollIntent>(null);
+  useLayoutEffect(() => {
+    if (!enabled || !view.current) return;
+    const input = new AbortController();
+    intent.current = watchScrollIntent(view.current, input.signal);
+    return () => { input.abort(); intent.current = null; };
+  }, [view, enabled]);
+  return intent;
+}
+
+type ScrollPin = { active: boolean; top: number };
+
+export function pinToEnd(view: HTMLElement, pin: ScrollPin) {
+  view.scrollTop = view.scrollHeight;
+  pin.top = view.scrollTop;
+}
+
+export function updateScrollPin(view: HTMLElement, pin: ScrollPin, event: Event, intent: ScrollIntent | null) {
+  const top = view.scrollTop;
+  const end = view.scrollHeight - view.clientHeight;
+  if (!event.isTrusted || !pin.active) {
+    pin.active = end - top <= 1;
+    pin.top = top;
+    return;
+  }
+  const up = Math.min(pin.top, end) - top;
+  if (up > 1 && intent?.(event)) {
+    if (up > followSlop) pin.active = false;
+  } else if (end - top > 1) pinToEnd(view, pin);
+  else pin.top = top;
+}
+
 // A native scroll event does not say why it moved. A layout clamp can be
 // reported after the old range has already returned.
-export function watchScrollIntent(view: HTMLElement, signal: AbortSignal) {
+function watchScrollIntent(view: HTMLElement, signal: AbortSignal) {
   let recent = -Infinity;
   let pointer: number | undefined;
   let dragging = false;

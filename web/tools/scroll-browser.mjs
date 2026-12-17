@@ -384,8 +384,79 @@ async function verifyFollowNavigation({ evaluate, send, shots, capture }) {
   console.log("Chromium: a heading link and Tab keep their destinations in view without following them back down");
 }
 
+async function verifyNestedFollowing({ evaluate, send, shots, capture }) {
+  const out = (verb, body) => ({ dir: "out", verb, body });
+  let s = 0;
+  const frame = ops => out("f", { sf: "nested-follow", s: ++s, ops });
+  const row = i => ({ id: `log${i}`, k: "text", p: { text: `Panel row ${i}` } });
+  await evaluate(`window.drawKind(${JSON.stringify([out("o", { id: "nested-follow", mode: "inline" }), frame([
+    ["add", "main", "nested-follow", null, { id: "main", k: "col", c: [
+      { id: "log", k: "scroll", p: { stick: "end", max: { h: "6lines" } }, c: Array.from({ length: 100 }, (_, i) => row(i)) },
+      { id: "ansi", k: "ansi", p: { follow: true, max: { h: "6lines" }, text: Array.from({ length: 100 }, (_, i) => `Output row ${i}`).join("\n") } },
+    ] }],
+  ])])}, false)`);
+  await evaluate(`(() => {
+    const root = document.querySelector('.tsp-surface').shadowRoot;
+    window.nestedViews = ['.sf-scroll-view', '[data-id=ansi]'].map(sel => root.querySelector(sel));
+  })()`);
+  const tick = () => evaluate(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+  const positions = () => evaluate(`nestedViews.map(v => ({ top: v.scrollTop, end: v.scrollHeight - v.clientHeight }))`);
+  const append = async i => {
+    await evaluate(`window.kind.accept(${JSON.stringify(frame([
+      ["add", `log${i}`, "log", null, row(i)], ["text", "ansi", "append", `\nOutput row ${i}`],
+    ]))})`);
+    await tick();
+  };
+  await tick();
+  const before = await positions();
+  assert.ok(before.every(({ top, end }) => top > 100 && end - top <= 2));
+  const transient = await evaluate(`nestedViews.map(v => {
+    const old = v.style.maxHeight;
+    v.style.maxHeight = '300px';
+    const clamped = v.scrollTop;
+    v.style.maxHeight = old;
+    return { clamped, end: v.scrollHeight - v.clientHeight };
+  })`);
+  assert.ok(transient.every(({ clamped, end }, i) => end === before[i].end && end - clamped > 12), JSON.stringify(transient));
+  await tick();
+  await append(100);
+  if (shots) await capture("nested-follow-after-clamp");
+  const recovered = await positions();
+  assert.ok(recovered.every(({ top, end }) => end - top <= 2), `panel and ANSI follow after a clamp: ${JSON.stringify(recovered)}`);
+
+  const wheel = async (i, deltaY) => {
+    const { x, y } = await evaluate(`(() => {
+      const rect = nestedViews[${i}].getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    })()`);
+    await send("Input.dispatchMouseEvent", { type: "mouseWheel", x, y, deltaX: 0, deltaY });
+    await tick();
+  };
+  for (const i of [0, 1]) await wheel(i, -72);
+  const reading = await positions();
+  assert.ok(reading.every(({ top, end }) => end - top > 12), JSON.stringify(reading));
+  await append(101);
+  assert.deepEqual((await positions()).map(p => p.top), reading.map(p => p.top), "new output keeps both reading positions");
+  assert.equal(await evaluate(`nestedViews[0].parentElement.querySelector('.sf-scroll-jump')?.getAttribute('aria-label')`), "Jump to end, 1 new");
+  if (shots) await capture("nested-follow-while-reading");
+  for (const i of [0, 1]) await wheel(i, 1000);
+  await append(102);
+  assert.ok((await positions()).every(({ top, end }) => end - top <= 2), "scrolling down resumes both streams");
+  for (const i of [0, 1]) await wheel(i, -8);
+  assert.ok((await positions()).every(({ top, end }) => end - top > 2 && end - top <= 12), "both wheels move within the follow tolerance");
+  await append(103);
+  assert.ok((await positions()).every(({ top, end }) => end - top <= 2), "an eight-pixel movement keeps both streams following");
+  await evaluate(`window.kind.accept(${JSON.stringify(frame([
+    ["scroll", "log0", "start"], ["scroll", "ansi", "start"],
+  ]))})`);
+  await append(104);
+  assert.ok((await positions()).every(({ top }) => top === 0), "an explicit scroll to start keeps both positions while output grows");
+  console.log("Chromium: panel and ANSI follow after a clamp, keep the reading position and resume at the end");
+}
+
 export async function verifyScrolling({ evaluate, send, shots, capture }) {
   await verifyFollowNavigation({ evaluate, send, shots, capture });
+  await verifyNestedFollowing({ evaluate, send, shots, capture });
   await verifySteps({ evaluate, send, shots, capture });
   await verifyScrollJump({ evaluate, send, shots, capture });
   await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
