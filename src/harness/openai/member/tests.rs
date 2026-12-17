@@ -84,6 +84,11 @@ fn member_on_session(
     // its jobs, as start() makes them: a connection of their own
     let jobs = native::jobs::Jobs::new(0, tx.clone(), Session::new(db.clone()).unwrap(), session, Some(dir.path().to_path_buf()));
     let (own, items) = own_of(url, model, db, login, session, dir.path(), &tx);
+    let (handle, go) = spawn_member(own, items, jobs, tx);
+    (handle, events, dir, go)
+}
+
+fn spawn_member(own: Own, items: Vec<Box<RawValue>>, jobs: native::jobs::Jobs, tx: Sender<(usize, AgentEvent)>) -> (OpenAi, Sender<()>) {
     let _ = own.live.jobs.set(jobs);
     let live = own.live.clone();
     let (cmds, rx) = mpsc::channel();
@@ -99,7 +104,7 @@ fn member_on_session(
         });
         let _ = tx.send((0, AgentEvent::Exited));
     });
-    (OpenAi::new(cmds, answers, stop, hint, cut, live, thread), events, dir, go)
+    (OpenAi::new(cmds, answers, stop, hint, cut, live, thread), go)
 }
 
 /// What member "ann"'s thread works with in `dir`, on `session` of
@@ -366,19 +371,39 @@ fn a_background_job_s_end_wakes_the_member_once() {
 /// nothing.
 #[test]
 fn a_job_that_ends_in_a_turn_goes_with_its_next_request() {
-    use super::super::turn::tests::{answer, calls, server};
+    use super::super::turn::tests::{answer, calls, output, server};
     let db = stoolap::Database::open_in_memory().unwrap();
     crate::store::init_schema(&db).unwrap();
-    let job = serde_json::json!({"command": "echo quick", "run_in_background": true});
-    let (url, got) = server(vec![Some(calls("c1", "shell", job)), Some(calls("c2", "shell", serde_json::json!({"command": "sleep 1"}))), Some(answer("done"))]);
-    let (mut n, events, _dir, go) = member_at(&url, Some("openai/gpt-test"), db.clone());
+    let shell =
+        |id, command, background| Some(calls(id, "shell", serde_json::json!({"command": command, "run_in_background": background, "timeout_ms": 10000})));
+    let quick = "while [ ! -f finish-quick ]; do sleep 0.02; done; echo quick";
+    let hold = "while [ ! -f finish-hold ]; do sleep 0.02; done";
+    let (url, got) = server(vec![shell("c1", quick, true), shell("c2", hold, false), Some(answer("done"))]);
+    let dir = tempfile::tempdir().unwrap();
+    let tree = dir.path().join("worktrees/ann");
+    std::fs::create_dir_all(&tree).unwrap();
+    let (tx, events) = mpsc::channel();
+    let jobs = native::jobs::Jobs::new(0, tx.clone(), Session::new(db.clone()).unwrap(), "s1", Some(dir.path().to_path_buf()));
+    let (mut own, items) = own_of(&url, Some("openai/gpt-test"), db.clone(), Box::new(auth::Token("sk-test".into())), "s1", &tree, &tx);
+    own.data = dir.path().into();
+    let (mut n, go) = spawn_member(own, items, jobs, tx);
     drop(go);
     n.send("build it", &NO_MODEL).unwrap();
+    asked(&got, 2);
+    let started = output(&got.lock().unwrap()[1], "c1");
+    assert!(started.starts_with("Command running in background with ID: b"), "{started}");
+    std::fs::write(tree.join("finish-quick"), "").unwrap();
+    // JobEnded follows the write to the store and the push to the inbox.
+    job_ended(&events);
+    std::fs::write(tree.join("finish-hold"), "").unwrap();
     assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
+    assert_eq!(output(&got.lock().unwrap()[2], "c2"), "exit code: 0\n");
     let input = got.lock().unwrap()[2]["input"].as_array().unwrap().clone();
     let last = &input[input.len() - 1];
     assert_eq!((&last["role"], &input[input.len() - 2]["call_id"]), (&Value::from("user"), &Value::from("c2")));
-    assert!(last["content"][0]["text"].as_str().unwrap().contains("ended with exit code 0"), "{last}");
+    let read = last["content"][0]["text"].as_str().unwrap();
+    assert!(read.contains("ended with exit code 0") && read.ends_with(":\nquick"), "{read}");
+    assert_eq!(input.iter().filter(|i| i["content"][0]["text"].as_str().is_some_and(|text| text.starts_with("[collab] Background job "))).count(), 1);
     n.wake_jobs(&NO_MODEL).unwrap();
     assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
     assert_eq!(got.lock().unwrap().len(), 3);
