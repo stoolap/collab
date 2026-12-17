@@ -40,7 +40,6 @@
   --border: var(--theme-border);
   --accent: var(--theme-accent);
   --on-accent: var(--theme-on-accent);
-  --code-size: 1.25rem;
   background: var(--page);
   color: var(--ink);
   font: 15px/1.5 var(--tsp-sans);
@@ -51,26 +50,67 @@
 body { margin: 0; }
 #surface { --collab-brand: var(--theme-brand); height: 100dvh; }
 #connection {
-  width: min(29rem, calc(100% - 2rem));
-  margin: min(18vh, 9rem) auto 2rem;
-  padding: clamp(1rem, 6vw, 2rem);
+  --connection-gutter: 1rem;
+  --connection-width: 384px;
+  --connection-padding: clamp(1rem, 5vw, 1.5rem);
+  --connection-top: min(10vh, 4.5rem);
+  --connection-space: 1.25rem;
+  --connection-gap: .5rem;
+  --connection-round: .75rem;
+  --connection-title-size: 1.35rem;
+  --connection-weight: 600;
+  --code-gap: .375rem;
+  --code-round: .4rem;
+  --code-height: clamp(48px, 16vw, 64px);
+  --code-size: clamp(24px, 7vw, 32px);
+  --code-focus: 2px;
+  --code-caret-height: 1em;
+  width: min(var(--connection-width), calc(100% - 2 * var(--connection-gutter)));
+  margin: var(--connection-top) auto var(--connection-space);
+  text-align: center;
+}
+.connection-card {
+  padding: var(--connection-padding);
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: .75rem;
+  border-radius: var(--connection-round);
 }
-.connection-logo svg { display: block; margin-block-end: .75rem; color: var(--theme-brand); }
-h1 { margin: 0; font-size: 1.35rem; }
-#status { color: var(--muted); margin: .5rem 0 0; }
-form { display: grid; gap: .5rem; margin-top: 1.25rem; }
-label { font-weight: 600; }
-.code-entry { position: relative; width: min(100%, 20rem); }
-.code-slots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto repeat(3, minmax(0, 1fr)); gap: .25rem; align-items: center; text-align: center; }
-.code-slots span { display: grid; place-items: center; height: 2.75rem; border: 1px solid var(--border); border-radius: .4rem; background: var(--page); font-size: var(--code-size); font-variant-numeric: tabular-nums; }
+.connection-logo svg { display: block; margin: 0 auto var(--connection-space); color: var(--theme-brand); }
+#title { margin: 0; font-size: var(--connection-title-size); }
+#status { color: var(--muted); margin: var(--connection-gap) 0 0; }
+#pair { display: grid; gap: var(--connection-gap); margin-top: var(--connection-space); }
+#pair label, .code-slots span { font-weight: var(--connection-weight); }
+.code-entry { position: relative; }
+.code-slots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto repeat(3, minmax(0, 1fr)); gap: var(--code-gap); align-items: center; }
+.code-slots span {
+  display: grid;
+  place-items: center;
+  height: var(--code-height);
+  border: 1px solid var(--border);
+  border-radius: var(--code-round);
+  background: var(--page);
+  font-size: var(--code-size);
+  font-variant-numeric: tabular-nums;
+}
 .code-slots b { color: var(--muted); }
-.code-entry:focus-within [data-current] { outline: 2px solid var(--accent); outline-offset: -2px; }
+.code-entry:focus-within [data-current] { outline: var(--code-focus) solid var(--accent); outline-offset: calc(-1 * var(--code-focus)); }
+.code-entry:focus-within [data-current]:empty::after {
+  content: "";
+  height: var(--code-caret-height);
+  border-inline-start: 1px solid currentColor;
+}
 #code { position: absolute; inset: 0; width: 100%; opacity: 0; font: inherit; font-size: var(--code-size); cursor: text; }
-button { justify-self: start; margin-block-start: .4rem; font: inherit; border-radius: .4rem; padding: .55rem .7rem; color: var(--on-accent); background: var(--accent); border: 0; cursor: pointer; }
-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#pair button {
+  margin-block-start: var(--connection-gap);
+  padding: var(--connection-gap) var(--connection-gutter);
+  border: 0;
+  border-radius: var(--code-round);
+  font: inherit;
+  color: var(--on-accent);
+  background: var(--accent);
+  cursor: pointer;
+}
+#pair button:focus-visible { outline: var(--code-focus) solid var(--accent); outline-offset: var(--code-focus); }
 #notice {
   position: fixed;
   inset: auto 1rem 1rem auto;

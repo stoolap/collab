@@ -82,7 +82,7 @@ function visibleContrast(root) {
   }
   const slot = root.querySelector('.code-entry:focus-within [data-current]');
   const focus = slot && (() => {
-    const style = getComputedStyle(slot), panel = getComputedStyle(root.querySelector('#connection'));
+    const style = getComputedStyle(slot), panel = getComputedStyle(slot.closest('.connection-card'));
     return style.outlineStyle === 'none' ? 0 : Math.min(...[style, panel].map(back => ratio(rgba(style.outlineColor), rgba(back.backgroundColor).slice(0, 3))));
   })();
   return { checked, low, focus };
