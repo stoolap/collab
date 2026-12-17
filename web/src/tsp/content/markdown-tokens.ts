@@ -12,6 +12,28 @@ export interface Split {
 
 const rawLength = (ts: Token[]) => ts.reduce((n, t) => n + t.raw.length, 0);
 
+/** Read a bold title paragraph. Reuse the parsed title as the body grows. */
+export function thoughtTitle() {
+  let previous: string | undefined;
+  let title: string | undefined;
+  return (source: string, live: boolean): string | undefined => {
+    if (!source.startsWith("**")) return;
+    const first = /^([^\r\n]*)(?:\r?\n[ \t]*\r?\n|\r?\n?$)/.exec(source)?.[1];
+    const line = first?.trimEnd();
+    if (line === undefined) return;
+    // A streamed Markdown marker is not a paragraph until the first line settles.
+    if (line.length < 4 || !line.endsWith("**")) return live && first === source ? "" : undefined;
+    if (line !== previous) {
+      previous = line;
+      const tokens = Lexer.lexInline(line, OPTIONS);
+      title = tokens.length === 1 && tokens[0].type === "strong" ? line : undefined;
+    }
+    return title;
+  };
+}
+
+export const inlineTokens = (source: string) => Lexer.lexInline(source, OPTIONS);
+
 /**
  * Splits text into blocks; when the text only grew, it splits again from the last block on and keeps
  * the rest. A link definition ([r]: url) changes how blocks before it read, so text from the last

@@ -9851,13 +9851,20 @@ fn browser_marks_an_active_thought_without_advertising_pace() {
     app.tern = true;
     app.agent_event(0, AgentEvent::Preview(Preview::ThoughtDelta("Check the parser.".into())));
     let row = app.thoughts[0].row.unwrap();
-    let thought = |app: &App| app.transcript_node(row, false, false, false).to_json()["c"][0].clone();
-    assert!(thought(&app)["p"]["live"].is_null());
+    let thought = |app: &App| app.transcript_node(row, false, false, true).to_json()["c"][0].clone();
+    let tern = thought(&app);
+    assert!(tern["p"]["live"].is_null());
+    assert_eq!(tern["c"][0]["p"]["text"], "@alice · Check the parser.");
     app.surface.browser = true;
     assert_eq!(thought(&app)["p"]["live"], true);
+    assert_eq!(thought(&app)["c"][0]["p"]["text"], "Check the parser.");
     assert!(thought(&app)["c"][0]["p"]["stream"].is_null());
-    app.agent_event(0, AgentEvent::Thinking("Check the parser and lexer.".into()));
+    app.surface.browser = false;
+    assert_eq!(thought(&app), tern);
+    app.surface.browser = true;
+    app.agent_event(0, AgentEvent::Thinking("**Compare headers**\n\nCheck the parser and lexer.".into()));
     assert!(thought(&app)["p"]["live"].is_null());
+    assert_eq!(thought(&app)["c"][0]["p"]["text"], "**@alice · Compare headers**\n\nCheck the parser and lexer.");
 }
 
 #[test]

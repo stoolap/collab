@@ -1,6 +1,6 @@
 import type { Token, Tokens } from "marked";
 import { Fragment, memo, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { splitBlocks, type Split } from "../content/markdown-tokens";
+import { inlineTokens, splitBlocks, type Split } from "../content/markdown-tokens";
 import { classes, ownClick, text, type NodeView } from "../common";
 import { HighlightedFence } from "../content/highlight";
 import { ProseLink } from "./text";
@@ -8,6 +8,10 @@ import { ProseLink } from "./text";
 function inline(tokens?: Token[]): ReactNode {
   return tokens?.map((part, i) => <Fragment key={i}>{phrase(part)}</Fragment>);
 }
+
+export const MarkdownTitle = memo(function MarkdownTitle({ source }: { source: string }) {
+  return inline(inlineTokens(source));
+});
 
 function phrase(part: Token): ReactNode {
   switch (part.type) {

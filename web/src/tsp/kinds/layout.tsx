@@ -1,7 +1,9 @@
-import { type CSSProperties, useLayoutEffect, useRef, useState } from "react";
+import { type CSSProperties, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { object } from "../../engine";
 import { classes, extent, number, pick, text, token, type NodeView, type Renderers } from "../common";
-import { chatPart } from "../parts";
+import { thoughtTitle } from "../content/markdown-tokens";
+import { chatPart, liveThought } from "../parts";
+import { MarkdownTitle } from "./markdown";
 import { spans } from "./text";
 import { Icon } from "./symbols";
 
@@ -14,10 +16,23 @@ function Stack({ node: { props: p, kind }, attrs, children }: NodeView) {
     p.wrap === true && "wrap", kind === "col" && "sf-stack", number(p.grow) ? "sf-growing" : !children.length && "sf-void")}>{children}</div>;
 }
 
-function Disclosure({ node, attrs, child, canAct, emit, press }: NodeView) {
+function Section(view: NodeView) {
+  return chatPart(view.node.props) === "thought" ? <ThoughtSection {...view} /> : <Disclosure {...view} />;
+}
+
+function ThoughtSection(view: NodeView) {
+  const { node, useNodeValue } = view;
+  const body = node.children.find(id => id !== node.props.head) ?? "";
+  const live = liveThought(node.props, "thought");
+  const selectTitle = useMemo(thoughtTitle, []);
+  const title = useNodeValue(body, child => child?.kind === "md"
+    ? selectTitle(text(child.props.text) ?? "", live || child.props.stream === true) : undefined);
+  return <Disclosure {...view} thought titleSource={title} />;
+}
+
+function Disclosure({ node, attrs, child, canAct, emit, press, thought = false, titleSource }: NodeView & { thought?: boolean; titleSource?: string }) {
   const { kind, props: p } = node;
   const card = kind === "card";
-  const thought = kind === "section" && chatPart(p) === "thought";
   const initial = !thought && p.collapsed === true;
   const [fold, setFold] = useState({ initial, closed: initial });
   if (fold.initial !== initial) setFold({ initial, closed: initial });
@@ -47,14 +62,14 @@ function Disclosure({ node, attrs, child, canAct, emit, press }: NodeView) {
     emit({ ev: "toggle", collapsed: !closed, ...(typeof p.key === "string" ? { key: p.key } : {}) });
   };
   const handlers = press(current => current.props.collapsible === true ? "toggle" : undefined, toggle);
-  const head = headId ? child(headId) : spans(p.head);
+  const head = titleSource ? <MarkdownTitle source={titleSource} /> : headId ? child(headId) : spans(p.head);
   const icon = card && text(p.icon);
   const hasHead = head != null || collapsible || !!(card && (status || p.meta || endId));
   const bodyAction = ({ props }: typeof node) => props.collapsible === true && object(props.actions) && props.actions.click === "toggle" ? "toggle" : undefined;
   const bodyPress = card && bodyAction(node) ? press(bodyAction, toggle) : undefined;
   const isControl = (target: EventTarget) => target instanceof Element && target.closest("button, a, input, select, textarea, [role=button], [contenteditable]");
   return <div {...attrs} style={{ ...attrs.style, ...(lines ? { "--sf-clamp": `calc(${lines} * var(--sf-lh))` } : {}) } as CSSProperties}
-    className={classes(attrs.className, collapsible && "collapsible", closed && "collapsed", closed && (lines ? "clamped" : "nopreview"),
+    className={classes(attrs.className, titleSource !== undefined && "sf-thought-title", collapsible && "collapsible", closed && "collapsed", closed && (lines ? "clamped" : "nopreview"),
       card && p.inset === true && "inset", card && p.variant === "bare" && "bare", card && p.selected === true && "selected",
       card && !hasHead && "nohead", card && !icon && "noic")}>
     {hasHead && <div
@@ -118,7 +133,7 @@ const stackProps = ["gap", "align", "justify", "wrap"];
 const foldProps = ["head", "collapsible", "collapsed"];
 export const layout = {
   col: { props: stackProps, View: Stack }, row: { props: stackProps, View: Stack },
-  section: { props: foldProps, View: Disclosure },
+  section: { props: [...foldProps, "took"], View: Section },
   card: { props: [...foldProps, "end", "icon", "meta", "status", "preview", "selected", "inset", "variant"], View: Disclosure },
   rule: { props: ["variant", "label", "time", "icon", "end"], View: Rule },
   spacer: { props: ["size"], View: Spacer },

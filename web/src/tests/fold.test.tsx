@@ -106,6 +106,38 @@ test("open thoughts stay visible without taking slots from the five work steps",
   expect(lines()).toEqual(["Work 0", "Work 1", "Work 2", "Work 3", "Work 4", "Work 5"]);
 });
 
+test("a standalone bold thought title becomes the toggle label without duplicating the paragraph", async () => {
+  const { node, frame } = fixture(recording);
+  const title = () => node("thought").querySelector<HTMLElement>(".sf-section-head")!;
+  frame(2, [["set", "thought", { live: true, head: "@cedar · Thinking" }],
+    ["set", "thought-body", { text: "First plain chunk." }]]);
+  expect(title().textContent).toBe("@cedar · Thinking");
+  expect(node("thought-body").textContent).toBe("First plain chunk.");
+  const user = userEvent.setup();
+  title().focus();
+  await user.keyboard("{Enter}");
+  expect(title().getAttribute("aria-expanded")).toBe("false");
+  frame(3, [["set", "thought-body", { text: "**@cedar · Compar" }]]);
+  expect(title().textContent).toBe("@cedar · Thinking");
+  expect(node("thought").classList.contains("sf-thought-title")).toBe(true);
+  frame(4, [["set", "thought-body", { text: "**@cedar · Compare headers**\n\nKeep this paragraph.\n\n**Then check the parser**" }]]);
+  expect(title().textContent).toBe("@cedar · Compare headers");
+  expect(title().getAttribute("aria-expanded")).toBe("false");
+  await user.keyboard("{Enter}");
+  expect(title().getAttribute("aria-expanded")).toBe("true");
+  expect(node("thought").classList.contains("sf-thought-title")).toBe(true);
+  expect(node("thought-body").textContent).toContain("Keep this paragraph.");
+  expect(node("thought-body").textContent).toContain("Then check the parser");
+  for (const [i, source] of ["```text\n**code**\n```", "- **List item**"].entries()) {
+    frame(5 + i, [["set", "thought-body", { text: source }]]);
+    expect(title().textContent).toBe("@cedar · Thinking");
+    expect(node("thought").classList.contains("sf-thought-title")).toBe(false);
+  }
+  frame(7, [["set", "thought-body", { text: "**The only title**" }]]);
+  expect(title().textContent).toBe("The only title");
+  expect(node("thought").classList.contains("sf-thought-title")).toBe(true);
+});
+
 test("toasts stay above the run and an unknown explicit part takes precedence over a reply role", () => {
   const { frame, node, shadow } = fixture(recording, undefined, { foldThinking: true });
   expect(node("first-thought").classList.contains("sf-thinking")).toBe(true);

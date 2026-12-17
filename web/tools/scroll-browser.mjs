@@ -257,13 +257,21 @@ export async function verifyThoughtScrolling({ evaluate }) {
       grow(3, 'The next thought');
       frame(4, [['set', 'thought', { live: false }], ['add', 'next', 'main', null, { id: 'next', k: 'tool', p: { title: 'Read', status: 'running' } }]]);
       await draw();
-      return { first, grew, gap, before, after: pane.scrollTop, settled: height() };
+      const after = pane.scrollTop, settled = height();
+      frame(5, [['set', 'body', { text: '**Compare headers**\\n\\nKeep this text.' }]]);
+      await draw();
+      const section = root.querySelector('[data-id="thought"]');
+      const title = section.querySelector('.sf-section-head').textContent;
+      const leadHidden = getComputedStyle(section.querySelector('.sf-md > .md:first-child')).display === 'none';
+      return { first, grew, gap, before, after, settled, title, leadHidden };
     } finally {
       tsp.dispose(); host.remove();
     }
   })()`);
   assert.ok(result.first > 0 && result.grew && result.settled > result.first, JSON.stringify(result));
   assert.ok(Math.abs(result.gap) < 2 && result.before > 0 && Math.abs(result.before - result.after) < 2, JSON.stringify(result));
+  assert.equal(result.title, "Compare headers");
+  assert.ok(result.leadHidden);
   console.log("Chromium: thought chunks grow in place, follow the end and leave the reading position alone");
 }
 
