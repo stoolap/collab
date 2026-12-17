@@ -382,16 +382,23 @@ fn a_job_a_compaction_moved_ends_once_in_the_new_session() {
     let told = f.jobs.take();
     assert_eq!(told.iter().map(|e| &*e.id).collect::<Vec<_>>(), [&*early]);
     s.items_add_told("s", &[item()], &ids(&told)).unwrap();
+    // one ended, not yet read
+    let (unread, _) = f.start("echo unread", Duration::from_secs(30));
+    f.ended();
     let (late, _) = f.start("sleep 0.5; echo late", Duration::from_secs(30));
     let (running, _) = f.start(GROUP, Duration::from_secs(300));
     let summary = [item()];
     f.jobs.moving("s2", || s.rotate_openai_session("ann", "s", "s2", &summary, ("Work.", "[]"), row, Route::Api, &AtomicBool::new(false))).unwrap();
+    // each job is in the new session as it was: leaving the old one told
+    // none of them
+    assert_eq!(s.jobs_untold("s2").unwrap().iter().map(|(id, _)| &**id).collect::<Vec<_>>(), [&*unread]);
+    assert!(s.calls_started_in("s2").unwrap().iter().any(|(id, _)| *id == running));
+    assert!(s.calls_started_in("s").unwrap().is_empty() && s.jobs_untold("s").unwrap().is_empty());
     f.jobs.settle(told);
-    assert!(f.jobs.take().is_empty(), "the end told before the move waits again");
     f.ended();
     let ended = f.jobs.take();
-    assert_eq!(ended.iter().map(|e| &*e.id).collect::<Vec<_>>(), [&*late]);
-    assert_eq!(s.jobs_untold("s2").unwrap().len(), 1);
+    assert_eq!(ended.iter().map(|e| &*e.id).collect::<Vec<_>>(), [&*unread, &*late], "the end told before the move waits again");
+    assert_eq!(s.jobs_untold("s2").unwrap().len(), 2);
     s.items_add_told("s2", &[item()], &ids(&ended)).unwrap();
     f.jobs.settle(ended);
     assert!(f.jobs.take().is_empty());

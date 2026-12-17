@@ -514,3 +514,53 @@ fn the_group_check_says_once_why_the_rules_file_cannot_be_read_and_when_it_can()
     app.check_rules();
     assert_eq!(said(&app)[2..], ["info: collab reads its rules file again.".to_owned()]);
 }
+
+/// A member that leaves its conversation, by /clear, a move to another
+/// endpoint or a rewind's copy, leaves no job unread there: no turn would
+/// read it and the cleanup would keep the session for it. Another
+/// session's jobs, and a start that goes on with the same one, stay.
+#[test]
+fn a_member_leaving_its_conversation_leaves_no_job_unread_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::offline(&["alice"]);
+    app.paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
+    app.paths.make_data().unwrap();
+    let unread = |app: &App, session: &str| app.hub.read(|s| (s.calls_started_in(session).unwrap().len(), s.jobs_untold(session).unwrap().len()));
+    // ended with the member, one kept closed and one the store could not
+    let jobs = |app: &mut App, session: &str| {
+        app.hub.write(|s| {
+            for id in ["b1", "b2"] {
+                s.job_started(session, id, "cargo nextest run", "/tmp/x/b.log").unwrap();
+            }
+            assert!(s.call_done(session, "b2", "[collab] Background job b2 ended", false).unwrap());
+        });
+        assert_eq!(unread(app, session), (1, 1));
+    };
+    let on = |app: &mut App, session: &str| {
+        let a = &mut app.agents[0];
+        (a.model, a.harness, a.session) = (Some("others/a/m".into()), harness::Kind::Others, Some(session.into()));
+        app.hub.write(|s| s.save_session("alice", session, None)).unwrap();
+    };
+    jobs(&mut app, "bob-1");
+    // /clear
+    on(&mut app, "s-1");
+    jobs(&mut app, "s-1");
+    app.submit("/clear");
+    assert_eq!(app.agents[0].session, None);
+    assert_eq!(unread(&app, "s-1"), (0, 0));
+    // another endpoint
+    on(&mut app, "s-2");
+    jobs(&mut app, "s-2");
+    app.set_model(0, "others/b/m");
+    assert_eq!(app.hub.read(|s| s.saved_session("alice")).unwrap(), None);
+    assert_eq!(unread(&app, "s-2"), (0, 0));
+    // a rewind's copy: the new member says its session
+    on(&mut app, "s-3");
+    jobs(&mut app, "s-3");
+    app.agent_event(0, AgentEvent::Session("s-3".into()));
+    assert_eq!(unread(&app, "s-3"), (1, 1), "the same session goes on");
+    app.agent_event(0, AgentEvent::Session("s-4".into()));
+    assert_eq!(app.hub.read(|s| s.saved_session("alice")).unwrap(), Some(("s-4".into(), None)));
+    assert_eq!(unread(&app, "s-3"), (0, 0));
+    assert_eq!(unread(&app, "bob-1"), (1, 1), "another member's jobs stay");
+}

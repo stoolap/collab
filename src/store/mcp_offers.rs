@@ -223,6 +223,7 @@ impl Session {
         let calls = mcp_calls(name);
         db.execute("BEGIN", ())?;
         let deleted = (|| {
+            self.leave_session(name, None)?;
             db.execute("DELETE FROM sessions WHERE name = $1", (name,))?;
             db.execute("DELETE FROM mcp_offers WHERE name = $1", (name,))?;
             db.execute("DELETE FROM calls WHERE session = $1", (calls.as_str(),))?;

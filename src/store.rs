@@ -332,6 +332,7 @@ pub struct Session {
     job_start: Statement,
     job_told: Statement,
     jobs_move: Statement,
+    jobs_left: Statement,
     jobs_untold: Statement,
     item_add: Statement,
     items_get: Statement,
@@ -651,6 +652,7 @@ impl Session {
             // from started: no restart's sweep says it ended again
             job_told: db.prepare("UPDATE calls SET status = 'told' WHERE session = $1 AND call = $2 AND tool = 'job' AND status IN ('started', 'done')")?,
             jobs_move: db.prepare("UPDATE calls SET session = $1 WHERE session = $2 AND tool = 'job'")?,
+            jobs_left: db.prepare("UPDATE calls SET status = 'told' WHERE session = $1 AND tool = 'job' AND status IN ('started', 'done')")?,
             jobs_untold: db.prepare("SELECT call, result FROM calls WHERE session = $1 AND tool = 'job' AND status = 'done' ORDER BY id")?,
             item_add: db.prepare("INSERT INTO openai_items (session, item) VALUES ($1, $2)")?,
             items_get: db.prepare("SELECT item FROM openai_items WHERE session = $1 ORDER BY id")?,
@@ -1082,7 +1084,34 @@ impl Session {
     }
 
     pub(crate) fn save_session_at(&self, name: &str, session: &str, origin: Option<&str>, cwd: Option<&str>) -> Result<()> {
+        self.db.execute("BEGIN", ())?;
+        let write = (|| {
+            self.keep_session(name, session, origin, cwd)?;
+            self.db.execute("COMMIT", ()).map(drop)
+        })();
+        if write.is_err() {
+            let _ = self.db.execute("ROLLBACK", ());
+        }
+        write
+    }
+
+    /// `save_session_at`, inside a transaction its caller holds.
+    pub(crate) fn keep_session(&self, name: &str, session: &str, origin: Option<&str>, cwd: Option<&str>) -> Result<()> {
+        self.leave_session(name, Some(session))?;
         self.session_set.execute((name, session, origin, cwd, cwd.map(|_| session)))?;
+        Ok(())
+    }
+
+    /// Member `name` leaves its saved session for `to` (none: it forgets
+    /// it): the jobs that session kept unread are told, as no turn reads
+    /// them. Their processes ended with the member that ran them; a
+    /// cleanup removes the session.
+    pub(crate) fn leave_session(&self, name: &str, to: Option<&str>) -> Result<()> {
+        if let Some((old, _)) = self.saved_session(name)?
+            && to != Some(&*old)
+        {
+            self.jobs_left.execute((old.as_str(),))?;
+        }
         Ok(())
     }
 

@@ -210,7 +210,7 @@ fn antigravity_session_directory_migrates_and_cannot_be_paired_with_the_wrong_id
     // Interruption after the proof but before commit must not persist either
     // half of the new association or set a directory on the old session.
     store.db.execute("BEGIN", ()).unwrap();
-    store.save_session_at("ann", "proved", None, Some("/repo/ann")).unwrap();
+    store.keep_session("ann", "proved", None, Some("/repo/ann")).unwrap();
     store.db.execute("ROLLBACK", ()).unwrap();
     assert_eq!(store.saved_session("ann").unwrap(), Some(("original".into(), None)));
     assert_eq!(store.session_cwd("ann", "proved").unwrap(), None);

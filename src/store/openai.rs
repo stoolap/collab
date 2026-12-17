@@ -271,11 +271,12 @@ impl Session {
             for item in items {
                 self.item_add.execute((new, item.get()))?;
             }
-            self.save_session(name, new, origin.as_deref())?;
             // the jobs go on in the new session: their ends are its. Told
             // rows go too: a turn that told one before the move settles it
-            // in the new session, and no new job takes its id
+            // in the new session, and no new job takes its id. They move
+            // first: leaving the old session tells what it still holds
             self.jobs_move.execute((new, old))?;
+            self.keep_session(name, new, origin.as_deref(), None)?;
             if stop.load(std::sync::atomic::Ordering::Relaxed) {
                 return Err(stoolap::Error::internal("stopped"));
             }
