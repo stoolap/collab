@@ -1,25 +1,53 @@
 import type { Token, Tokens } from "marked";
-import { Fragment, memo, useRef, type MouseEvent, type ReactNode } from "react";
-import { splitBlocks, type Split } from "../content/markdown-tokens";
+import { Fragment, memo, useContext, useRef, type MouseEvent, type ReactNode } from "react";
+import { imagePaths, isImagePath, splitBlocks, type Split } from "../content/markdown-tokens";
 import { classes, ownClick, text, type NodeView } from "../common";
 import { HighlightedFence } from "../content/highlight";
 import { useClipboard } from "./clipboard";
+import { OpenPathPreview } from "./image-preview";
+import { Icon } from "./symbols";
 import { ProseLink } from "./text";
 
-function inline(tokens?: Token[]): ReactNode {
-  return tokens?.map((part, i) => <Fragment key={i}>{phrase(part)}</Fragment>);
+function PathLink({ path }: { path: string }) {
+  const open = useContext(OpenPathPreview);
+  const name = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1;
+  return <span className="sf-link sf-t-path sf-path-image" role="link" tabIndex={0} title={path} onPointerDown={e => e.stopPropagation()}
+    onClick={e => { e.stopPropagation(); open?.(path, e.currentTarget); }} onKeyDown={e => {
+      if (e.key !== "Enter") return;
+      e.stopPropagation();
+      e.preventDefault();
+      open?.(path, e.currentTarget);
+    }}><Icon name="image" /><span className="dir">{path.slice(0, name)}</span><strong>{path.slice(name)}</strong></span>;
+}
+
+function pathText(value: string) {
+  const paths = imagePaths(value);
+  if (!paths) return value;
+  let from = 0;
+  return <>{paths.map(({ at, path }) => {
+    const before = value.slice(from, at);
+    from = at + path.length;
+    return <Fragment key={at}>{before}<PathLink path={path} /></Fragment>;
+  })}{value.slice(from)}</>;
+}
+
+function inline(tokens?: Token[], paths = false): ReactNode {
+  return tokens?.map((part, i) => <Fragment key={i}>{phrase(part, paths)}</Fragment>);
 }
 
 export const MarkdownTitle = memo(function MarkdownTitle({ title }: { title: Tokens.Strong }) {
   return phrase(title);
 });
 
-function phrase(part: Token): ReactNode {
+function phrase(part: Token, paths = false): ReactNode {
   switch (part.type) {
-    case "strong": return <strong>{inline((part as Tokens.Strong).tokens)}</strong>;
-    case "em": return <em>{inline((part as Tokens.Em).tokens)}</em>;
-    case "del": return <del>{inline((part as Tokens.Del).tokens)}</del>;
-    case "codespan": return <code>{(part as Tokens.Codespan).text}</code>;
+    case "strong": return <strong>{inline((part as Tokens.Strong).tokens, paths)}</strong>;
+    case "em": return <em>{inline((part as Tokens.Em).tokens, paths)}</em>;
+    case "del": return <del>{inline((part as Tokens.Del).tokens, paths)}</del>;
+    case "codespan": {
+      const { text } = part as Tokens.Codespan;
+      return <code>{paths && isImagePath(text) ? <PathLink path={text} /> : text}</code>;
+    }
     case "br": return <span className="br"><br /></span>;
     case "escape": return (part as Tokens.Escape).text;
     case "link": {
@@ -32,14 +60,14 @@ function phrase(part: Token): ReactNode {
     }
     case "text": {
       const { text, tokens } = part as Tokens.Text;
-      return tokens ? inline(tokens) : text;
+      return tokens ? inline(tokens, paths) : paths ? pathText(text) : text;
     }
     default: return part.raw; // Raw HTML and unsupported inline syntax are inert text.
   }
 }
 
-function nested(parts: Token[], showHead: boolean): ReactNode {
-  return parts.map((part, i) => <Fragment key={i}>{block(part, showHead)}</Fragment>);
+function nested(parts: Token[], showHead: boolean, paths: boolean): ReactNode {
+  return parts.map((part, i) => <Fragment key={i}>{block(part, showHead, paths)}</Fragment>);
 }
 
 // A streamed fence draws on every chunk; its head draws only when the language changes.
@@ -63,10 +91,10 @@ function Fence({ part, showHead }: { part: Tokens.Code; showHead: boolean }) {
 }
 
 const severity = /^(?:high|medium|low)$/i;
-function Table({ table }: { table: Tokens.Table }) {
+function Table({ table, paths }: { table: Tokens.Table; paths: boolean }) {
   const cell = (value: Tokens.TableCell) => {
     const label = value.text;
-    return severity.test(label) ? <span className={`sev ${label.toLowerCase()}`}><i />{label}</span> : inline(value.tokens);
+    return severity.test(label) ? <span className={`sev ${label.toLowerCase()}`}><i />{label}</span> : inline(value.tokens, paths);
   };
   return <div className="tbl"><table>
     <thead><tr>{table.header.map((c, i) => <th key={i} style={{ textAlign: c.align ?? undefined }}>{cell(c)}</th>)}</tr></thead>
@@ -74,42 +102,42 @@ function Table({ table }: { table: Tokens.Table }) {
   </table></div>;
 }
 
-function List({ list, showHead }: { list: Tokens.List; showHead: boolean }) {
+function List({ list, showHead, paths }: { list: Tokens.List; showHead: boolean; paths: boolean }) {
   const Tag = list.ordered ? "ol" : "ul";
   return <Tag start={typeof list.start === "number" ? list.start : undefined} className={list.items.some(item => item.task) ? "tasks" : undefined}>
     {list.items.map((item, i) => <li key={i} className={item.task ? classes("task", !!item.checked && "done") : undefined}>
       {item.task && <span className={classes("cb", !!item.checked && "on")} role="checkbox" aria-checked={!!item.checked} aria-readonly="true" />}
-      <div className="li-t">{nested(item.tokens.filter(token => token.type !== "checkbox"), showHead)}</div>
+      <div className="li-t">{nested(item.tokens.filter(token => token.type !== "checkbox"), showHead, paths)}</div>
     </li>)}
   </Tag>;
 }
 
-function block(part: Token, showHead: boolean, headingId?: string, prefix?: string): ReactNode {
+function block(part: Token, showHead: boolean, paths: boolean, headingId?: string, prefix?: string): ReactNode {
   switch (part.type) {
     case "space": case "def": return null;
     case "heading": {
       const { depth, tokens } = part as Tokens.Heading;
       const Heading = `h${Math.min(4, depth)}` as "h1" | "h2" | "h3" | "h4";
-      return <Heading id={headingId} className={depth > 4 ? `h${depth}` : undefined} data-rank={depth}>{inline(tokens)}</Heading>;
+      return <Heading id={headingId} className={depth > 4 ? `h${depth}` : undefined} data-rank={depth}>{inline(tokens, paths)}</Heading>;
     }
     case "paragraph": {
       const { tokens } = part as Tokens.Paragraph;
-      return <p className={tokens.length === 1 && tokens[0].type === "strong" ? "strong-line" : undefined}>{prefix}{inline(tokens)}</p>;
+      return <p className={tokens.length === 1 && tokens[0].type === "strong" ? "strong-line" : undefined}>{prefix}{inline(tokens, paths)}</p>;
     }
-    case "text": return phrase(part);
+    case "text": return phrase(part, paths);
     case "code": return <Fence part={part as Tokens.Code} showHead={showHead} />;
     case "blockquote": {
       const quote = part as Tokens.Blockquote;
       const callout = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION|INSIGHT)\][ \t]*([^\n]*)\n?/i.exec(quote.text);
-      if (!callout) return <blockquote>{nested(quote.tokens, showHead)}</blockquote>;
+      if (!callout) return <blockquote>{nested(quote.tokens, showHead, paths)}</blockquote>;
       const kind = callout[1].toLowerCase();
       return <div className={`callout ${kind}`}><span className="co-ic" aria-hidden="true">{kind === "warning" || kind === "caution" ? "△" : "•"}</span>
         <div className="co-body"><div className="co-title">{callout[2] || `${kind[0].toUpperCase()}${kind.slice(1)}`}</div>
-          {nested(splitBlocks(quote.text.slice(callout[0].length)).tokens, showHead)}</div>
+          {nested(splitBlocks(quote.text.slice(callout[0].length)).tokens, showHead, paths)}</div>
       </div>;
     }
-    case "list": return <List list={part as Tokens.List} showHead={showHead} />;
-    case "table": return <Table table={part as Tokens.Table} />;
+    case "list": return <List list={part as Tokens.List} showHead={showHead} paths={paths} />;
+    case "table": return <Table table={part as Tokens.Table} paths={paths} />;
     case "hr": return <hr />;
     case "html": return <div className="md-html">{part.raw}</div>;
     default: return part.raw;
@@ -117,7 +145,8 @@ function block(part: Token, showHead: boolean, headingId?: string, prefix?: stri
 }
 
 const Block = memo(function Block({ part, streaming, showHead, headingId, prefix }: { part: Token; streaming: boolean; showHead: boolean; headingId?: string; prefix?: string }) {
-  const body = block(part, showHead, headingId, prefix);
+  const paths = useContext(OpenPathPreview) !== undefined;
+  const body = block(part, showHead, paths, headingId, prefix);
   return body === null ? null : <div className={classes("md", streaming && "streaming")}>{body}</div>;
 });
 

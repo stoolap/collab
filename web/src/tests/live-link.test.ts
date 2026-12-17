@@ -83,6 +83,16 @@ test("an unavailable code reports no usable tries and asks for a new code", () =
   expect(socket.sent).toEqual([{ t: "code", code: "123456" }, { t: "code", code: "654321" }]);
 });
 
+test("local image previews require a negotiated grant independent of uploads", () => {
+  const { client, sockets: [socket], events } = fixture(null);
+  socket.receive({ t: "hello", page: vector.page, attachments: true, image_preview: true });
+  client.pair("123456");
+  expect(socket.sent).toEqual([{ t: "code", code: "123456", image_preview: true }]);
+  const preview = { token: "a".repeat(64), max_bytes: 2 << 20 };
+  socket.receive({ t: "open", key: vector.key, image_preview: preview });
+  expect(events.open).toHaveBeenCalledExactlyOnceWith(undefined, preview);
+});
+
 test("a dropped code is not replayed, and takeover stops both retries and sends", () => {
   vi.useFakeTimers();
   const { client, sockets, events } = fixture(null);

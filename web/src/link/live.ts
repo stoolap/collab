@@ -4,7 +4,7 @@ export type AttachmentAccess = { token: string; max_bytes: number };
 
 type Events = {
   status(message: string, code?: boolean): void;
-  open(attachment?: AttachmentAccess): void;
+  open(attachment?: AttachmentAccess, preview?: AttachmentAccess): void;
   bytes(bytes: Uint8Array): void;
   attachmentStopped?(): void;
   closed(): void;
@@ -38,7 +38,8 @@ export class LiveLink {
     socket.binaryType = "arraybuffer";
     this.#socket = socket;
     let stage: Stage = "hello", page = "", c = "";
-    let offer = false, attachment: AttachmentAccess | undefined;
+    let offer = false, offerPreview = false, attachment: AttachmentAccess | undefined;
+    const files = () => ({ ...(offer ? { attachments: true } : {}), ...(offerPreview ? { image_preview: true } : {}) });
     const write = (value: object) => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(value)); };
     const stop = (code: number) => {
       if (this.#socket !== socket) return;
@@ -64,7 +65,7 @@ export class LiveLink {
       this.#pair = code => {
         stage = "pairing";
         this.#pair = undefined;
-        write({ t: "code", code, ...(offer ? { attachments: true } : {}) });
+        write({ t: "code", code, ...files() });
       };
       this.events.status(status, true);
     };
@@ -85,8 +86,9 @@ export class LiveLink {
       if (stage === "hello" && message.t === "hello" && proofHex(message.page)) {
         page = message.page;
         offer = message.attachments === true && this.events.attachmentStopped !== undefined;
+        offerPreview = message.image_preview === true;
         if (!key) pair("Enter the six-digit code shown in Tern or in the terminal that runs collab web serve.");
-        else { c = nonce(); stage = "proof"; write({ t: "resume", c, ...(offer ? { attachments: true } : {}) }); }
+        else { c = nonce(); stage = "proof"; write({ t: "resume", c, ...files() }); }
       } else if (stage === "proof" && key && message.t === "proof" && proofHex(message.s) && proofHex(message.mac)) {
         stage = "checking";
         const mac = await answerProof(key, c, message.s, this.url.host, page, message.mac);
@@ -102,12 +104,15 @@ export class LiveLink {
       } else if (message.t === "open" && (stage === "pairing" && proofHex(message.key) || stage === "answer" && message.key === undefined)) {
         if (proofHex(message.key)) { this.#key = message.key; this.events.key(message.key); }
         if (this.#page !== undefined && this.#page !== page) { this.dispose(); this.events.reload(); return; }
-        if (offer) {
-          const grant = message.attachment as Partial<AttachmentAccess> | undefined;
-          if (!grant || !proofHex(grant.token) || typeof grant.max_bytes !== "number" ||
-            !Number.isSafeInteger(grant.max_bytes) || grant.max_bytes <= 0) return stop(4003);
-          attachment = { token: grant.token, max_bytes: grant.max_bytes };
-        }
+        const grant = (value: unknown) => {
+          const access = value as Partial<AttachmentAccess> | undefined;
+          if (proofHex(access?.token) && typeof access.max_bytes === "number" && Number.isSafeInteger(access.max_bytes) && access.max_bytes > 0) {
+            return { token: access.token, max_bytes: access.max_bytes };
+          }
+        };
+        attachment = offer ? grant(message.attachment) : undefined;
+        const preview = offerPreview ? grant(message.image_preview) : undefined;
+        if (offer && !attachment || offerPreview && !preview) return stop(4003);
         this.#page = page;
         this.#opened = true;
         stage = "open";
@@ -115,7 +120,7 @@ export class LiveLink {
         socket.addEventListener("message", event => {
           if (this.#socket === socket && event.data instanceof ArrayBuffer) this.#retry = 250;
         }, { once: true });
-        this.events.open(attachment);
+        this.events.open(attachment, preview);
       } else stop(4003);
     };
     socket.addEventListener("open", () => { if (socket.protocol !== protocol) stop(4003); });

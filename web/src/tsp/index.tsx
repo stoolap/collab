@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { object, type Delta, type Registry, type Surface } from "../engine";
 import { Replay, type Message } from "../engine/replay";
 import { AnsiView } from "./kinds/ansi";
-import { BlobContext, Blobs } from "./content/blobs";
+import { BlobContext, Blobs, ImagePathLoader, type LoadImagePath } from "./content/blobs";
 import { chart } from "./kinds/chart";
 import { Message as MessageView, Suggestions } from "./kinds/chat";
 import { Segment, Status, Toast } from "./kinds/chrome";
@@ -107,6 +107,8 @@ interface Options {
   /** How keys and pastes are written: kitty keys (flag 1) and bracketed paste, as the TSP SDK asks for. Both default on. */
   keys?: Partial<KeyModes>;
   files?: import("./input/fields").FieldFiles;
+  /** Open a local image on user activation. Without this, paths remain text. */
+  imagePath?: LoadImagePath;
   foldWork?: boolean;
   foldThinking?: boolean;
   position?: Position;
@@ -159,7 +161,9 @@ export function mountTsp(host: HTMLElement, options: Options) {
   };
   const error = (msg: string, sf?: string, sheet?: string) => options.send({ verb: "e", body: { ev: "error", msg, sf, sheet } });
   const render = (view: Mounted) => view.root.render(<BlobContext.Provider value={blobs}>
-    <SurfaceView store={view.store} scope={view.scope} dark={dark} app={app} fold={fold} reveal={view.reveal} reader={options.reader} />
+    <ImagePathLoader.Provider value={options.imagePath}>
+      <SurfaceView store={view.store} scope={view.scope} dark={dark} app={app} fold={fold} reveal={view.reveal} reader={options.reader} />
+    </ImagePathLoader.Provider>
     {view.receipt && <FrameCommit receipt={view.receipt} onDraw={position?.surface === view.store.surface.id ? () => {
       if (!position || !view.host.isConnected) return;
       const saved = position;

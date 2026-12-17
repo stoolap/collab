@@ -12,6 +12,8 @@ const blobId = /^[a-f0-9]{64}$/;
 type Dimensions = { width: number; height: number };
 type Mime = "image/png" | "image/gif" | "image/jpeg" | "image/webp";
 export type Asset = Dimensions & { src: string; svg?: Element };
+export type LoadImagePath = (path: string, signal: AbortSignal) => Promise<Uint8Array<ArrayBuffer>>;
+export const ImagePathLoader = createContext<LoadImagePath | undefined>(undefined);
 
 function raster(bytes: Uint8Array): (Dimensions & { mime: Mime }) | undefined {
   const view = new DataView(bytes.buffer);
@@ -49,6 +51,20 @@ function raster(bytes: Uint8Array): (Dimensions & { mime: Mime }) | undefined {
 const validRaster = (w: number, h: number) => w > 0 && h > 0 && w <= maxSide && h <= maxSide;
 // Content images use blob addresses; the store revokes each address on close.
 const source = (mime: string, bytes: Uint8Array<ArrayBuffer>) => URL.createObjectURL(new Blob([bytes], { type: mime }));
+
+export async function decodeRaster(bytes: Uint8Array<ArrayBuffer>, bitmap = raster(bytes)): Promise<Asset | undefined> {
+  if (!bitmap || !validRaster(bitmap.width, bitmap.height)) return;
+  const src = source(bitmap.mime, bytes);
+  try {
+    const image = new Image();
+    image.src = src;
+    await image.decode();
+    if (validRaster(image.naturalWidth, image.naturalHeight)) return { src, width: image.naturalWidth, height: image.naturalHeight };
+  } catch {
+    // Invalid image bytes.
+  }
+  URL.revokeObjectURL(src);
+}
 
 /** Blob IDs and subscriptions are shared by surfaces of one mounted program. */
 export class Blobs {
@@ -89,13 +105,10 @@ export class Blobs {
       this.#pending.add(key);
       id = key;
       const bitmap = raster(bytes);
-      if (bitmap && validRaster(bitmap.width, bitmap.height)) {
-        src = source(bitmap.mime, bytes);
-        const image = new Image();
-        image.src = src;
-        await image.decode();
-        if (validRaster(image.naturalWidth, image.naturalHeight)) entry = { src, width: image.naturalWidth, height: image.naturalHeight };
-      } else if (!bitmap && size <= maxSvg && (!object(params) || params.mime == null || params.mime === "image/svg+xml")) {
+      if (bitmap) {
+        entry = await decodeRaster(bytes, bitmap) ?? null;
+        src = entry?.src;
+      } else if (size <= maxSvg && (!object(params) || params.mime == null || params.mime === "image/svg+xml")) {
         const vector = parseSvg(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
         if (vector) {
           const { svg, width, height, styled } = vector;

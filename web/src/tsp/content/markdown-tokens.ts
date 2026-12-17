@@ -93,3 +93,22 @@ export function linkKind(href: string): "web" | "path" | "none" {
   if (/^[a-z][a-z0-9+.-]*:/i.test(bare) || bare.startsWith("//") || bare === "") return "none";
   return "path";
 }
+
+const imageStart = /^(?:\/(?!\/)|~\/|[a-z]:[/\\])/i;
+const imageEnd = /\.(?:png|jpe?g|gif|webp)$/i;
+const nearbyImage = /\.(?:png|jpe?g|gif|webp)/i;
+const pathInText = /\[image: ([^\r\n]+?) \(open it with [^\r\n)]+\)\]|(^|[\s([{"'])(\/(?!\/)[^\s<>"'()[\]]+?|~\/[^\s<>"'()[\]]+?|[a-z]:[/\\][^\s<>"'()[\]]+?)\.(png|jpe?g|gif|webp)(?=$|[\s),!?;:\]}"']|\.(?!\w))/gi;
+
+export const isImagePath = (value: string) => imageStart.test(value) && imageEnd.test(value) && !/[\r\n\t]/.test(value);
+
+/** Keep the exact spelling and range, including spaces in an attachment's path. */
+export function imagePaths(value: string): { at: number; path: string }[] | undefined {
+  if (!nearbyImage.test(value)) return;
+  let paths: { at: number; path: string }[] | undefined;
+  for (const match of value.matchAll(pathInText)) {
+    const path = match[1] ?? `${match[3]}.${match[4]}`;
+    if (!isImagePath(path)) continue;
+    (paths ??= []).push({ at: match.index + (match[1] === undefined ? match[2].length : "[image: ".length), path });
+  }
+  return paths;
+}

@@ -32,6 +32,125 @@ const ready = `(async (selector, count) => {
 
 export const imagesReady = (evaluate, selector, count) => evaluate(`${ready}(${JSON.stringify(selector)}, ${count})`);
 
+const attachedPath = "/home/member/.cache/attachments/Screenshot at 01.15.08.png";
+const notePath = "~/shots/changes.webp";
+const missingPath = "/tmp/missing.png";
+const waitPath = "/tmp/wait.png";
+const pathText = `[image: ${attachedPath} (open it with Read)] Screenshot from the review.\n\nAlso see \`${notePath}\`, ${missingPath}, and ${waitPath}.\n\nKeep src/web.rs, /tmp/vector.svg, and [/tmp/link.png](https://example.com).`;
+
+export function pathRecording(panel) {
+  const message = (id, who) => ({ id, k: "message", p: who ? { author: "@member" } : { side: "end", variant: "bubble" },
+    c: [{ id: `${id}.body`, k: "md", p: { text: pathText } }] });
+  const main = { id: "main", k: "col", c: [message("mine"), message("member", true)] };
+  const layer = { id: "layer", k: "col", c: [{ id: "messages", k: "overlay", p: { side: "right", head: "Messages", size: "md" }, c: [message("reply", true)] }] };
+  return [out("q", { q: "hello", v: [1], app: "test" }), out("o", { id: "paths", mode: "inline" }), out("f", { sf: "paths", s: 1,
+    ops: (panel ? [main, layer] : [main]).map(node => ["add", node.id, "paths", null, node]) })];
+}
+
+export async function verifyPathPreview({ evaluate, send, harness, capture }) {
+  const root = "document.querySelector('.tsp-surface').shadowRoot";
+  const query = selector => `${root}.querySelector(${JSON.stringify(selector)})`;
+  const attachment = id => `[data-id=${id}] .sf-path-image`;
+  const selector = id => `${attachment(id)} strong`;
+  await evaluate(`(async () => {
+    const { readImagePreview } = await import('/src/link/image-preview.ts');
+    const fetchOriginal = window.fetch;
+    window.pathRequests = [];
+    const canvas = document.createElement('canvas');
+    canvas.width = 860; canvas.height = 480;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#142235'; ctx.fillRect(0, 0, 860, 480);
+    ctx.fillStyle = '#e0e9f3'; ctx.font = '25px sans-serif';
+    ctx.fillText('Review screenshot', 36, 64);
+    ctx.fillStyle = '#0073a3'; ctx.fillRect(36, 120, 350, 20);
+    ctx.fillStyle = '#99b1c9'; ctx.fillRect(36, 155, 450, 12);
+    const png = await new Promise(resolve => canvas.toBlob(resolve));
+    window.fetch = (url, init) => {
+      if (url !== '/image-preview') return fetchOriginal(url, init);
+      const { path } = JSON.parse(init.body);
+      const call = { url, method: init.method, token: init.headers['X-Collab-Image-Preview'], path, aborted: false };
+      window.pathRequests.push(call);
+      if (path === ${JSON.stringify(missingPath)}) return Promise.resolve(new Response(null, { status: 404 }));
+      if (path === ${JSON.stringify(waitPath)}) return new Promise((resolve, reject) => {
+        init.signal.addEventListener('abort', () => { call.aborted = true; reject(init.signal.reason); }, { once: true });
+      });
+      return Promise.resolve(new Response(png, { headers: { 'Content-Length': String(png.size), 'Content-Type': png.type } }));
+    };
+    window.loadExampleImage = (path, signal) => readImagePreview({ token: 'a'.repeat(64), max_bytes: 2097152 }, path, signal);
+    window.resetPathFixture = () => { window.fetch = fetchOriginal; delete window.loadExampleImage; };
+  })()`);
+  const draw = (panel, dark, enabled = true) => evaluate(`drawKind(${JSON.stringify(pathRecording(panel))}, ${dark}, 0,
+    { height: 715, reader: true, imagePath: ${enabled ? "window.loadExampleImage" : "undefined"} })`);
+  const requestCount = () => evaluate("window.pathRequests.length");
+  try {
+    await draw(false, false, false);
+    assert.equal(await evaluate(`${root}.querySelectorAll('.sf-path-image').length`), 0);
+    for (const [width, dark] of [[1100, false], [360, true], ...(capture ? [[360, false], [1100, true]] : [])]) {
+      await send("Emulation.setDeviceMetricsOverride", { width, height: 715, deviceScaleFactor: 1, mobile: false });
+      const stem = `image-path-${width}-${dark ? "dark" : "light"}`;
+      const requests = await requestCount();
+      await draw(false, dark);
+      assert.equal(await requestCount(), requests, "drawing the stream requests no image");
+      const links = await evaluate(`Array.from(${root}.querySelectorAll('[data-id=mine] .sf-path-image'), node => node.textContent)`);
+      assert.deepEqual(links, [attachedPath, notePath, missingPath, waitPath]);
+      assert.equal(await evaluate(`${query("[data-id=member] a")}?.href`), "https://example.com/");
+      const { x, y } = await evaluate(`(() => {
+        const name = ${query(selector("mine"))};
+        const root = name.getRootNode();
+        name.scrollIntoView({ block: 'nearest' });
+        for (const rect of name.getClientRects()) {
+          const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
+          if (name.contains(root.elementFromPoint(x, y))) return { x, y };
+        }
+        throw Error('The image path is not visible');
+      })()`);
+      await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+      assert.equal(await requestCount(), requests, "hover in the stream requests no image");
+      if (capture) await capture(`${stem}-stream`);
+      await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
+      await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+      assert.equal(await requestCount(), requests + 1, `click requests the image at ${width}px`);
+      await imagesReady(evaluate, "dialog[open] img", 1);
+      assert.deepEqual(await evaluate("window.pathRequests.at(-1)"), { url: "/image-preview", method: "POST", token: "a".repeat(64), path: attachedPath, aborted: false });
+      if (capture) await capture(`${stem}-open`);
+      await harness("key", "Escape");
+      await imagesReady(evaluate, "dialog[open]", 0);
+      assert.equal(await evaluate(`${root}.activeElement?.textContent`), attachedPath);
+      const beforeReply = await requestCount();
+      await draw(true, dark);
+      await imagesReady(evaluate, "[data-id=reply] .sf-path-image", 4);
+      assert.equal(await requestCount(), beforeReply, "drawing the reply panel requests no image");
+      const replyPoint = await evaluate(`window.centerOf(${JSON.stringify("[data-id=reply] code .sf-path-image")})`);
+      await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...replyPoint });
+      assert.equal(await requestCount(), beforeReply, "hover in the reply panel requests no image");
+      if (capture) await capture(`${stem}-reply`);
+      await evaluate(`${query("[data-id=reply] code .sf-path-image")}.focus()`);
+      await harness("key", "Enter");
+      await imagesReady(evaluate, "dialog[open] img", 1);
+      assert.equal(await evaluate("window.pathRequests.at(-1).path"), notePath);
+      await harness("key", "Escape");
+      await imagesReady(evaluate, "dialog[open]", 0);
+      assert.equal(await evaluate(`${root}.activeElement?.textContent`), notePath);
+      assert.deepEqual(await evaluate("window.kindEvents"), [], "the image link sends nothing to the program");
+    }
+    await evaluate(`${query(`[title=${JSON.stringify(missingPath)}]`)}.focus()`);
+    await harness("key", "Enter");
+    await imagesReady(evaluate, 'dialog[open] [role="alert"]', 1);
+    assert.equal(await evaluate(`${query(".sf-img-status")}.textContent`), "Image not found or not readable.");
+    await harness("key", "Escape");
+    await imagesReady(evaluate, "dialog[open]", 0);
+    await evaluate(`${query(`[title=${JSON.stringify(waitPath)}]`)}.focus()`);
+    await harness("key", "Enter");
+    await imagesReady(evaluate, "dialog[open] .sf-img-status", 1);
+    await harness("key", "Escape");
+    await imagesReady(evaluate, "dialog[open]", 0);
+    assert.equal(await evaluate("window.pathRequests.at(-1).aborted"), true);
+    console.log("Chromium: local image paths in the stream and reply panel preserve their spelling; click, Enter, Esc, focus, error and cancellation passed");
+  } finally {
+    await evaluate("window.resetPathFixture()");
+  }
+}
+
 export async function verifyImages(evaluate, capture, requests) {
   assert.equal(await evaluate(`(async () => {
     const icon = document.querySelector('link[rel="icon"][type="image/svg+xml"]');

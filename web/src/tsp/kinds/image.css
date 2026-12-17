@@ -28,6 +28,7 @@
 .sf-img-toolbar { display: flex; align-items: center; gap: var(--img-preview-control-gap); min-width: 0; }
 .sf-img-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .sf-img-count { white-space: nowrap; color: var(--theme-muted); }
+.sf-img-status { place-self: center; margin: 0; padding: var(--theme-space-10); color: var(--theme-text); background: var(--theme-floating); border-radius: var(--theme-radius-small); }
 .sf-img-preview button {
   flex: none; display: grid; place-items: center; min-width: var(--img-preview-control); height: var(--img-preview-control);
   padding-inline: var(--img-preview-control-gap); color: var(--theme-text); background: var(--theme-floating);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { imagesReady, verifyImages, verifyPreview } from "./image-browser.mjs";
+import { imagesReady, verifyImages, verifyPathPreview, verifyPreview } from "./image-browser.mjs";
 import { fixtures, joinKeys, readJsonl, readKind, readLines } from "./kind-browser.mjs";
 import { verifyRoleLayouts } from "./role-browser.mjs";
 
@@ -17,8 +17,9 @@ export async function captureField({ evaluate, send, shots, capture }) {
   }
 }
 
-export async function capturePreview({ kinds, evaluate, send, capture }, { clickKind, harness }) {
+export async function capturePreview({ kinds, evaluate, send, capture, shots }, { clickKind, harness }) {
   if (kinds.includes("image")) await verifyPreview({ evaluate, send, click: clickKind, harness, capture });
+  await verifyPathPreview({ evaluate, send, harness, capture: shots ? capture : undefined });
 }
 
 export async function verifyGestures({ corpus, shots, capture, evaluate, send }, { makeGesture, clickKind }, corpusRecords) {

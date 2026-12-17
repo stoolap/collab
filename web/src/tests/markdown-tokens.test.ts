@@ -1,11 +1,21 @@
 import { expect, test } from "vitest";
-import { linkKind, splitBlocks, thoughtBlocks, type ThoughtSplit } from "../tsp/content/markdown-tokens";
+import { imagePaths, isImagePath, linkKind, splitBlocks, thoughtBlocks, type ThoughtSplit } from "../tsp/content/markdown-tokens";
 
 test("the tokenizer distinguishes web links, local paths and unsupported schemes", () => {
   expect(linkKind(" javascript:x")).toBe("none");
   expect(linkKind("mailto:a@b.c")).toBe("web");
   expect(linkKind("src/main.rs")).toBe("path");
   expect(linkKind("//evil.example")).toBe("none");
+});
+
+test("local image candidates preserve attachment spaces, spelling and punctuation", () => {
+  const paths = ["/cache/Screenshot at 01.15.08.png", "~/shots/graph.webp", "C:\\shots\\picture.JPEG"];
+  const line = `See [image: ${paths[0]} (open it with Read)] or (${paths[1]}), then ${paths[2]}.`;
+  expect(imagePaths(line)).toEqual(paths.map(path => ({ at: line.indexOf(path), path })));
+  for (const plain of ["files/a.png", "//host/a.png", "/a.svg", "/a.png.txt", "https://host/a.png"]) {
+    expect(imagePaths(plain)).toBeUndefined();
+    expect(isImagePath(plain)).toBe(false);
+  }
 });
 const SAMPLE = [
   "# Plan\n\nThe **header** test is missing; see `report.ts` and [the plan](https://example.com) or [ref][r].\n",

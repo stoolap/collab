@@ -3,6 +3,7 @@ import { TerminalWire, terminalInput } from "../link/terminal";
 import { asPosition, mountTsp, type Position } from "../tsp";
 import { passiveImage } from "../tsp/kinds/image";
 import { Attachments } from "./attachments";
+import { readImagePreview } from "../link/image-preview";
 import { SystemNotices, texts } from "./notify";
 import { notifySwitch } from "./notify-switch";
 
@@ -187,7 +188,7 @@ const link = new LiveLink(endpoint, saved, {
     clearCode();
     if (ask) code.focus();
   },
-  open(access) {
+  open(access, preview) {
     panel.hidden = true;
     form.hidden = true;
     clearCode();
@@ -198,6 +199,7 @@ const link = new LiveLink(endpoint, saved, {
     const images = attachments = new Attachments(access, showNotice);
     drawLogo();
     const term = mountTsp(surface, { position, reader: true, roles: { "collab.spin": passiveImage, "collab.notify": notifySwitch(notices, hideOffer) },
+      imagePath: preview ? (path, signal) => readImagePreview(preview, path, signal) : undefined,
       files: {
         accepts: (field, ref) => (!access || typeof ref === "string") && (field === composer || field === reply || field === answer),
         add(target, files) {
