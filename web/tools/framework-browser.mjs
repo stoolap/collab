@@ -190,6 +190,17 @@ try {
       const dom = new Map(nodes.map((element, index) => [element.dataset.id, { element, index }]));
       const errors = [];
       const tidy = value => value.replace(/\\s+/g, ' ').trim();
+      const visibility = { opacityProperty: true, visibilityProperty: true };
+      function drawnText(element) {
+        // Scrolling renders content-visibility:auto rows on demand. Check their
+        // text too, but do not count hidden descendants as drawn text.
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+        let value = '';
+        for (let node; (node = walker.nextNode());) {
+          if (node.parentElement?.checkVisibility(visibility)) value += node.data;
+        }
+        return tidy(value);
+      }
       function plain(value) {
         if (typeof value === 'string') return value;
         if (!Array.isArray(value)) return '';
@@ -200,11 +211,19 @@ try {
         const node = surface.node(id);
         if (!node || node.props.hidden) return;
         const { element, index } = dom.get(id) ?? {};
+        // These wrappers deliberately hide content without removing it from the tree.
+        if (element?.closest('.sf-folded, .sf-tool-body[hidden], .sf-agent-kids[hidden], .sf-toast')) return;
+        // The compact tray omits its preview, other cards or extra card detail.
+        if (element?.closest('.sf-tray.tier-dots .sf-tray-peek, .sf-tray.tier-row :is(.sf-tray-card:not(.line), [data-role="omp.tray.meta"])')) return;
+        // The composer shows its viewing label only when the tray cannot show it.
+        if (element?.closest('[data-role="omp.composer.focus"]') && root.querySelector('.sf-tray.viewing:not(.crumb, .tier-dots) .sf-tray-card.viewed')) return;
         const label = plain(node.kind === 'button' || node.kind === 'text' ? node.props.text : node.kind === 'item' ? node.props.label : '');
         if (label.trim() && !node.props.truncate && !node.props.clip) {
           if (!element) errors.push({ id, kind: node.kind, missing: true, label });
-          else if (element.checkVisibility()) {
-            if (!tidy(element.textContent).includes(tidy(label))) errors.push({ id, kind: node.kind, label, rendered: tidy(element.textContent) });
+          else if (!element.checkVisibility(visibility)) errors.push({ id, kind: node.kind, hidden: true, label });
+          else {
+            const rendered = drawnText(element);
+            if (!rendered.includes(tidy(label))) errors.push({ id, kind: node.kind, label, rendered });
             if (node.kind === 'button' && !element.matches('button, [role="button"]')) errors.push({ id, kind: node.kind, notAButton: true });
           }
         }
@@ -276,6 +295,27 @@ try {
   assert.equal(result.rejected.length, 1);
   for (const reason of ["@import", "@font-face", "position", "background-image", "--unsafe", "--images"]) assert.ok(result.rejected[0].includes(reason), reason);
   assert.deepEqual(requests.filter(url => url.includes("tsp-test-load")), []);
+  const contentProbe = async css => {
+    const records = [
+      { dir: "out", verb: "o", body: { id: "test" } },
+      { dir: "out", verb: "s", body: { sf: "test", name: "test", css } },
+      { dir: "out", verb: "f", body: { sf: "test", s: 1, ops: [["add", "main", "test", null, {
+        id: "main", k: "col", c: [
+          { id: "probe", k: "button", p: { text: "Visible button" } },
+          { id: "hidden", k: "button", p: { text: "Intentionally hidden", hidden: true } },
+        ],
+      }]] } },
+    ];
+    const drawn = await evaluate(`window.drawRecording(${JSON.stringify(records)}, ${JSON.stringify(css)})`);
+    return drawn.content;
+  };
+  assert.deepEqual(await contentProbe(""), []);
+  assert.deepEqual(await contentProbe('[data-id="probe"] { display: none }'), [
+    { id: "probe", kind: "button", hidden: true, label: "Visible button" },
+  ]);
+  assert.deepEqual(await contentProbe('[data-id="probe"] .sf-btn-label { display: none }'), [
+    { id: "probe", kind: "button", label: "Visible button", rendered: "" },
+  ]);
   console.log("Chromium: scope, nested styles, animation names, CSS rejection, visibility, deletion and close/reopen passed");
   console.log("Chromium: screen split, dock, padding and gaps passed", result.dimensions);
 
@@ -283,6 +323,7 @@ try {
     // Capture the settled frame, not an animation a headless browser just started.
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
     const used = new Map();
+    const contentErrors = [];
     const files = readdirSync(corpus).filter(file => file.endsWith(".jsonl")).sort();
     for (const name of [...files.map(file => file.slice(0, -6)), ...Object.keys(corpusGestures).filter(name => corpusGestures[name].frame)]) {
       const { source = name, frame } = corpusGestures[name] ?? {};
@@ -303,7 +344,7 @@ try {
       }
       assert.deepEqual(result.dropped, [], `${file}: rejected stylesheet rules`);
       assert.deepEqual(result.unsupported, [], `${file}: unsupported nodes`);
-      assert.deepEqual(result.content, [], `${name}: text, buttons and child order`);
+      if (result.content.length) contentErrors.push({ name, width: 1000, content: result.content });
       await capture(name);
       if (!Object.hasOwn(corpusGestures, name)) continue;
       corpusRecords.set(name, records);
@@ -312,12 +353,13 @@ try {
       await send("Emulation.setDeviceMetricsOverride", { width: 360, height: 700, deviceScaleFactor: 1, mobile: false });
       for (const dark of [false, true]) {
         const narrow = await draw(dark);
-        assert.deepEqual(narrow.content, [], `${name}: text, buttons and child order at 360px`);
+        if (narrow.content.length) contentErrors.push({ name, width: 360, dark, content: narrow.content });
         await capture(`${name}-narrow${dark ? "-dark" : ""}`);
       }
       await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
     }
     await send("Emulation.setEmulatedMedia", { features: [] });
+    assert.deepEqual(contentErrors, [], "SDK corpus: visible text, buttons and child order");
     console.log(JSON.stringify({
       matched: [...used.values()].filter(value => value === 2).length,
       missingKindClass: [...used].filter(([, value]) => value === 1).map(([selector]) => selector),
