@@ -21,7 +21,7 @@
 //! that turn: `AgentEvent::JobEnded` tells the screen.
 
 use std::collections::VecDeque;
-use std::io::{self, Read, Write};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,6 +29,10 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use super::shell::Held;
+#[cfg(test)]
+use crate::platform::capture::TAIL;
+use crate::platform::capture::{self, Capture, Open, Sink, Tail, Written};
 use crate::platform::proc;
 use crate::runtime::agents::AgentEvent;
 use crate::store::Session;
@@ -43,9 +47,8 @@ pub const TIME_MAX: u64 = 7_200_000;
 /// The most a job's output file holds; past it the output is counted,
 /// and the last bytes still come from the command's real end.
 const FILE_MAX: u64 = 64 << 20;
-/// The end of the output a member reads: its last lines, in at most this
-/// many bytes.
-const TAIL: usize = 4 << 10;
+/// The end of the output a member reads: its last lines, in at most
+/// `capture::TAIL` bytes.
 const LINES: usize = 40;
 /// The most of a command its end names: its first line, cut.
 const SHOWN: usize = 200;
@@ -78,21 +81,16 @@ pub struct Ended {
     path: PathBuf,
 }
 
-/// The last bytes of a job's output, and how many it wrote in all.
-#[derive(Default)]
-struct Tail {
-    last: VecDeque<u8>,
-    total: u64,
-}
-
 struct Running {
     id: String,
     command: String,
     path: PathBuf,
+    /// Its command's start: a moved one's is its foreground start.
     since: Instant,
     pid: u32,
     stop: Arc<Mutex<Option<Why>>>,
-    tail: Arc<Mutex<Tail>>,
+    /// Its output file, and its end.
+    sink: Arc<Mutex<Sink>>,
 }
 
 /// The jobs' rows: their connection, and the session that keeps them, the
@@ -189,7 +187,7 @@ impl Jobs {
     /// CARGO_TARGET_DIR. None starts once `stop` (the turn's /stop) is set
     /// or the member ends. Its id and output file, or why not.
     pub fn start(&self, command: &str, dir: &Path, target: Option<&Path>, limit: Duration, stop: &AtomicBool) -> Result<(String, PathBuf), String> {
-        let mut running = lock(&self.0.running);
+        let running = lock(&self.0.running);
         if self.0.closed.load(Ordering::SeqCst) {
             return Err("collab is ending this member, so the job did not start.".into());
         }
@@ -202,19 +200,7 @@ impl Jobs {
         let out = self.0.dir.as_ref().ok_or("collab has no scratch directory for the job's output.")?;
         let kept = lock(&self.0.store);
         let (store, session) = (&kept.db, kept.session.as_str());
-        let id = loop {
-            let id = new_id();
-            if running.iter().any(|r| r.id == id) || out.join(format!("{id}.log")).exists() {
-                continue;
-            }
-            match store.call_of(session, &id) {
-                Ok(None) => break id,
-                Ok(Some(_)) => {}
-                Err(e) => return Err(format!("collab cannot read its calls: {e}")),
-            }
-        };
-        let path = out.join(format!("{id}.log"));
-        let file = std::fs::File::create(&path).map_err(|e| format!("collab cannot make the output file {}: {e}", path.display()))?;
+        let (id, path, file) = new_file(out, Some((store, session)))?;
         store.job_started(session, &id, command, &path.to_string_lossy()).map_err(|e| format!("collab cannot keep the job: {e}"))?;
         let failed = |why: String| {
             let _ = store.call_done(session, &id, &not_started(&id, &why), true);
@@ -237,30 +223,126 @@ impl Jobs {
             proc::ended(pid);
             return Err(failed(format!("collab cannot keep its process group: {e}")));
         }
+        let capture = match Capture::into(read, Sink::File(Written::new(file, path.clone(), FILE_MAX))) {
+            Ok(capture) => capture,
+            Err(e) => {
+                let _ = proc::kill_groups(&[pid], false);
+                let _ = child.wait();
+                proc::ended(pid);
+                return Err(failed(format!("collab cannot read its output: {e}")));
+            }
+        };
         drop(kept);
-        let job =
-            Running { id: id.clone(), command: command.to_owned(), path: path.clone(), since: Instant::now(), pid, stop: Arc::default(), tail: Arc::default() };
-        let (stop, tail) = (job.stop.clone(), job.tail.clone());
+        match self.watch(running, &id, command, &path, child, capture, Instant::now(), limit) {
+            Ok(()) => Ok((id, path)),
+            Err(why) => {
+                let kept = lock(&self.0.store);
+                let _ = kept.db.call_done(&kept.session, &id, &not_started(&id, &why), true);
+                Err(why)
+            }
+        }
+    }
+
+    /// Opens the file a foreground command's output moves to: a new job's,
+    /// which `adopt` takes. Its reader opens it, so it reads no store: an
+    /// id an old job kept fails the move's transaction.
+    pub(crate) fn open(&self) -> Open {
+        let inner = self.0.clone();
+        Box::new(move || {
+            let out = inner.dir.as_ref().ok_or_else(|| io::Error::other("collab has no scratch directory for the output"))?;
+            let (_, path, file) = new_file(out, None).map_err(io::Error::other)?;
+            Ok(Written::new(file, path, FILE_MAX))
+        })
+    }
+
+    /// Makes `held`, the command of call `call` that runs since `since`, a
+    /// job ended `limit` after `since`: the call kept done with `moved`'s
+    /// text, in one transaction with the job. It counts to no limit of
+    /// jobs: it is no new work. None is made once `stop` (the turn's /stop)
+    /// is set or the member ends. Its id and output file; or why not, with
+    /// the command, which the caller ends.
+    pub fn adopt(
+        &self,
+        call: &str,
+        command: &str,
+        held: Held,
+        since: Instant,
+        limit: Duration,
+        stop: &AtomicBool,
+    ) -> Result<(String, PathBuf), (String, Held)> {
+        let running = lock(&self.0.running);
+        if self.0.closed.load(Ordering::SeqCst) {
+            return Err(("collab is ending this member".into(), held));
+        }
+        if stop.load(Ordering::SeqCst) {
+            return Err(("the person stopped the turn".into(), held));
+        }
+        // the file first, then the rows, then the reader's target: a
+        // failure before the last leaves the call's output as it was
+        let path = match held.capture.prepare() {
+            Ok(path) => path,
+            Err(e) => return Err((format!("collab cannot write its output to a file: {e}"), held)),
+        };
+        let id = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let pid = held.child.id();
+        let started = super::group::started_at(pid).unwrap_or(0);
+        {
+            let kept = lock(&self.0.store);
+            let output = path.to_string_lossy();
+            if let Err(e) = kept.db.job_adopted(&kept.session, call, &id, command, &output, i64::from(pid), started, &moved(&id, &path)) {
+                return Err((format!("collab cannot keep the job: {e}"), held));
+            }
+        }
+        held.capture.hand();
+        let Held { child, capture } = held;
+        if let Err(why) = self.watch(running, &id, command, &path, child, capture, since, limit) {
+            // the call says the job runs: its end says why it does not
+            let text = not_started(&id, &why);
+            let kept = lock(&self.0.store);
+            let _ = kept.db.call_done(&kept.session, &id, &text, true);
+            drop(kept);
+            lock(&self.0.inbox).push(Ended { id: id.clone(), text, path: path.clone() });
+            let _ = self.0.tx.send((self.0.ix, AgentEvent::JobEnded));
+        }
+        Ok((id, path))
+    }
+
+    /// Lists job `id` with the jobs `running` and watches it on a thread of
+    /// its own; why not, its group ended.
+    #[allow(clippy::too_many_arguments)]
+    fn watch(
+        &self,
+        mut running: MutexGuard<'_, Vec<Running>>,
+        id: &str,
+        command: &str,
+        path: &Path,
+        child: Child,
+        capture: Capture,
+        since: Instant,
+        limit: Duration,
+    ) -> Result<(), String> {
+        let pid = child.id();
+        let job = Running { id: id.to_owned(), command: command.to_owned(), path: path.to_owned(), since, pid, stop: Arc::default(), sink: capture.sink() };
+        let stop = job.stop.clone();
         running.push(job);
         let list = listed(&running);
         drop(running);
         let _ = self.0.tx.send((self.0.ix, AgentEvent::Jobs(list)));
         let inner = self.0.clone();
-        let copier = std::thread::spawn(move || copy(read, file, &tail));
-        let name = format!("job-{id}");
-        let watched = id.clone();
-        let spawned = std::thread::Builder::new().name(name).spawn(move || watch(&inner, &watched, child, limit, &stop, copier));
+        let watched = id.to_owned();
+        let spawned = std::thread::Builder::new().name(format!("job-{id}")).spawn(move || watch(&inner, &watched, child, since, limit, &stop, capture));
         if let Err(e) = spawned {
             // the thread holds the child: none, the group is ended here
             let _ = proc::kill_groups(&[pid], false);
             proc::ended(pid);
-            lock(&self.0.running).retain(|r| r.id != id);
-            let why = format!("collab cannot watch it: {e}");
-            let kept = lock(&self.0.store);
-            let _ = kept.db.call_done(&kept.session, &id, &not_started(&id, &why), true);
-            return Err(why);
+            let mut running = lock(&self.0.running);
+            running.retain(|r| r.id != id);
+            let list = listed(&running);
+            drop(running);
+            let _ = self.0.tx.send((self.0.ix, AgentEvent::Jobs(list)));
+            return Err(format!("collab cannot watch it: {e}"));
         }
-        Ok((id, path))
+        Ok(())
     }
 
     /// Stops job `id`, `why` names who; why not if no such job runs.
@@ -283,7 +365,7 @@ impl Jobs {
         let kept = lock(&self.0.store);
         for job in running.iter() {
             lock(&job.stop).get_or_insert(Why::Closed);
-            let text = said(&job.id, &job.command, &job.path, End::Stopped(Why::Closed), job.since.elapsed(), &lock(&job.tail));
+            let text = said(&job.id, &job.command, &job.path, End::Stopped(Why::Closed), job.since.elapsed(), capture::lock(&job.sink).tail());
             let _ = kept.db.call_done(&kept.session, &job.id, &text, true);
         }
         drop(kept);
@@ -379,33 +461,40 @@ fn new_id() -> String {
     format!("b{:06x}", h.finish() & 0xff_ffff)
 }
 
-/// Copies the output to `file` up to its limit and keeps its last bytes,
-/// until no process holds the pipe.
-fn copy(mut read: io::PipeReader, mut file: std::fs::File, tail: &Mutex<Tail>) {
-    let mut buf = vec![0u8; 64 << 10];
-    let mut written = 0u64;
+/// A new job id with no file in `out`, and no call of the session in
+/// `store`, if given: its file, made.
+fn new_file(out: &Path, store: Option<(&Session, &str)>) -> Result<(String, PathBuf, std::fs::File), String> {
     loop {
-        let n = match read.read(&mut buf) {
-            Ok(0) | Err(_) => return,
-            Ok(n) => n,
-        };
-        let room = usize::try_from(FILE_MAX.saturating_sub(written)).unwrap_or(usize::MAX).min(n);
-        if room > 0 && file.write_all(&buf[..room]).is_ok() {
-            written += room as u64;
+        let id = new_id();
+        match store.map(|(store, session)| store.call_of(session, &id)) {
+            None | Some(Ok(None)) => {}
+            Some(Ok(Some(_))) => continue,
+            Some(Err(e)) => return Err(format!("collab cannot read its calls: {e}")),
         }
-        let mut t = lock(tail);
-        t.total += n as u64;
-        let bytes = &buf[n.saturating_sub(TAIL)..n];
-        let over = (t.last.len() + bytes.len()).saturating_sub(TAIL);
-        t.last.drain(..over);
-        t.last.extend(bytes);
+        let path = out.join(format!("{id}.log"));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => return Ok((id, path, file)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("collab cannot make the output file {}: {e}", path.display())),
+        }
     }
 }
 
-/// Waits for job `id`'s end, its time or a stop; ends its group, and
-/// keeps and tells its end.
-fn watch(inner: &Arc<Inner>, id: &str, mut child: Child, limit: Duration, stop: &Mutex<Option<Why>>, copier: std::thread::JoinHandle<()>) {
-    let start = Instant::now();
+/// What a call reads of a command that runs as job `id`, its output in
+/// `path`: as Claude Code says it, so the screen reads the job's file.
+pub fn running(id: &str, path: &Path) -> String {
+    format!("Command running in background with ID: {id}. Output is being written to: {}", path.display())
+}
+
+/// What a call reads of its command that a Steer message moved to job
+/// `id`.
+pub fn moved(id: &str, path: &Path) -> String {
+    format!("{}. collab moved this command to the background because the person sent you a message.", running(id, path))
+}
+
+/// Waits for job `id`'s end, its time from `start` or a stop; ends its
+/// group, and keeps and tells its end.
+fn watch(inner: &Arc<Inner>, id: &str, mut child: Child, start: Instant, limit: Duration, stop: &Mutex<Option<Why>>, capture: Capture) {
     let end = loop {
         match child.try_wait() {
             Ok(Some(status)) => break End::Exited(status.code()),
@@ -425,10 +514,14 @@ fn watch(inner: &Arc<Inner>, id: &str, mut child: Child, limit: Duration, stop: 
     let _ = child.wait();
     proc::ended(pid);
     // the pipe closes with the group; a process that left the group may
-    // hold it: then the output so far
+    // hold it: then the output so far. On Unix the reader stops at once
+    // when told; on Windows one still held is left to end alone.
     let deadline = Instant::now() + Duration::from_secs(1);
-    while !copier.is_finished() && Instant::now() < deadline {
+    while !capture.is_finished() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
+    }
+    if cfg!(unix) || capture.is_finished() {
+        let _ = capture.finish();
     }
     let mut running = lock(&inner.running);
     let Some(at) = running.iter().position(|r| r.id == id) else { return };
@@ -440,7 +533,7 @@ fn watch(inner: &Arc<Inner>, id: &str, mut child: Child, limit: Duration, stop: 
     if end == End::Stopped(Why::Closed) {
         return;
     }
-    let text = said(id, &job.command, &job.path, end, start.elapsed(), &lock(&job.tail));
+    let text = said(id, &job.command, &job.path, end, start.elapsed(), capture::lock(&job.sink).tail());
     let is_error = end != End::Exited(Some(0));
     // one the store cannot keep done is still read: its row is told from
     // started, and a restart before that says its end is unknown

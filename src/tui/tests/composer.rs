@@ -193,7 +193,9 @@ fn steer_all_does_not_stop_idle_members_or_bypass_permission() {
     assert_eq!(bob.lock().unwrap().stops, 0);
     assert_eq!(cara.lock().unwrap().stops, 1);
     assert!(cara.lock().unwrap().posts.is_empty());
-    assert_eq!(dan.lock().unwrap().stops, 1);
+    // an OpenAI member's harness says whether it takes it (`Live::steer`)
+    assert_eq!(dan.lock().unwrap().posts.len(), 1);
+    assert_eq!(dan.lock().unwrap().stops, 0);
     app.on_msg(tsp::Msg::Stop("alice".into()));
     assert_eq!(alice.lock().unwrap().stops, 1);
 }

@@ -382,6 +382,9 @@ pub enum AgentEvent {
     SteerTaken(i64),
     /// Stop withdrew this Steer post from the provider's queue.
     SteerCancelled(i64),
+    /// The turn ended without this Steer post: it waits in the queue as
+    /// any other.
+    SteerReturned(i64),
     /// The next result ends a turn, but a written Steer post still waits.
     SteerContinues,
     /// A queued Steer post ended after the previous result, without a turn.

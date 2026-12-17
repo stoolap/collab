@@ -385,6 +385,69 @@ fn a_job_that_ends_in_a_turn_goes_with_its_next_request() {
     assert!(Session::new(db).unwrap().jobs_untold("s1").unwrap().is_empty());
 }
 
+/// A Steer message while a command runs moves the command to a background
+/// job and goes in the same turn: the call's one result names the job, a
+/// call after it does not run, and the next request adds both after the
+/// items sent before, on the same cache key. A second message goes with
+/// the first; none is taken when no command runs.
+#[test]
+fn a_steer_message_moves_the_running_command_and_goes_in_the_same_turn() {
+    use super::super::turn::fake::{answer, done, sse};
+    use super::super::turn::tests::server;
+    let db = stoolap::Database::open_in_memory().unwrap();
+    crate::store::init_schema(&db).unwrap();
+    let call = |id: &str, command: &str| {
+        let args = serde_json::json!({ "command": command }).to_string();
+        serde_json::json!({"type": "response.output_item.done", "item": {"type": "function_call", "call_id": id, "name": "shell", "arguments": args}})
+    };
+    let two = sse(&[call("c1", "echo started; sleep 1; echo finished"), call("c2", "touch ran"), done(50)]);
+    let (url, got) = server(vec![Some(two), Some(answer("seen"))]);
+    let (mut n, events, dir, go) = member_at(&url, Some("openai/gpt-test"), db.clone());
+    drop(go);
+    assert!(!n.steer(41, "no command runs").unwrap());
+    n.send("build it", &NO_MODEL).unwrap();
+    while !matches!(events.recv_timeout(Duration::from_secs(5)).unwrap().1, AgentEvent::ToolUse { ref id, .. } if id == "c1") {}
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(n.steer(42, "#42 robin: look at this").unwrap());
+    assert!(n.steer(43, "#43 robin: and this").unwrap());
+    let mut taken = Vec::new();
+    loop {
+        match events.recv_timeout(Duration::from_secs(5)).unwrap().1 {
+            AgentEvent::SteerTaken(post) => taken.push(post),
+            AgentEvent::SteerReturned(_) | AgentEvent::SteerCancelled(_) => panic!("a message was not taken"),
+            AgentEvent::TurnEnd { is_error, .. } => {
+                assert!(!is_error);
+                break;
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(taken, [42, 43]);
+    assert!(!n.steer(44, "the turn ended").unwrap());
+    let bodies = got.lock().unwrap().clone();
+    assert_eq!(bodies.len(), 2);
+    assert_eq!(bodies[0]["prompt_cache_key"], bodies[1]["prompt_cache_key"]);
+    let (first, second) = (bodies[0]["input"].as_array().unwrap(), bodies[1]["input"].as_array().unwrap());
+    assert_eq!(second[..first.len()], first[..]);
+    // each call has one result, and the message comes after them all
+    let kinds: Vec<&str> = second[first.len()..].iter().map(|i| i["type"].as_str().unwrap_or("message")).collect();
+    assert_eq!(kinds, ["function_call", "function_call", "function_call_output", "function_call_output", "message"]);
+    let output = |id: &str| second.iter().find(|i| i["type"] == "function_call_output" && i["call_id"] == id).unwrap()["output"].as_str().unwrap().to_owned();
+    let moved = output("c1");
+    assert!(moved.starts_with("Command running in background with ID: b"), "{moved}");
+    assert!(moved.ends_with(". collab moved this command to the background because the person sent you a message."), "{moved}");
+    assert_eq!(output("c2"), crate::harness::native::run::steered_out("shell"));
+    assert_eq!(texts(&bodies[1]).pop().unwrap(), "#42 robin: look at this\n\n#43 robin: and this");
+    assert!(!dir.path().join("ran").exists());
+    // the call keeps the one result; the job ends with all its output
+    let store = Session::new(db).unwrap();
+    assert!(matches!(store.call_of("s1", "c1").unwrap(), Some(crate::store::Call::Done { text, is_error: false }) if text == moved));
+    job_ended(&events);
+    let ended = store.jobs_untold("s1").unwrap();
+    assert_eq!(ended.len(), 1);
+    assert!(ended[0].1.contains("ended with exit code 0") && ended[0].1.ends_with(":\nstarted\nfinished"), "{}", ended[0].1);
+}
+
 /// A session kept from before background jobs offers no such option: a
 /// command asked to run in the background runs as before.
 #[test]

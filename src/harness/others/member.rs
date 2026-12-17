@@ -59,7 +59,7 @@ pub(crate) const FEATURES: Features = Features {
     context_total_only: None,
     rewind: false,
     jobs: true,
-    steer_jobs: false,
+    steer_jobs: true,
     suggestions: false,
     side_chat: None,
     recap: None,
@@ -377,6 +377,14 @@ fn run(
     cut: &AtomicU64,
     emit: &mut dyn FnMut(AgentEvent),
 ) {
+    // a turn's end tells the Steer messages it did not keep first
+    let live = own.live.clone();
+    let emit = &mut |e: AgentEvent| {
+        for before in live.steer_before(&e, stop) {
+            emit(before);
+        }
+        emit(e);
+    };
     while let Ok(cmd) = rx.recv() {
         if cut.load(Ordering::SeqCst) == ENDED {
             return;
@@ -701,6 +709,10 @@ impl Turn<'_> {
                 let p = Pending { id: c.id, name: c.name, args: c.args };
                 let out = if self.stop.load(Ordering::Relaxed) {
                     error(format!("{} not run: the turn stopped before the call.", p.name))
+                } else if self.own.live.steered() {
+                    // the person's message goes first: a call after it may
+                    // rest on what it says
+                    error(crate::harness::native::run::steered_out(&p.name))
                 } else {
                     let mode = self.own.live.mode(&self.own.mode);
                     self.run(&p, &mode, emit)
@@ -720,17 +732,28 @@ impl Turn<'_> {
                     why: String::new(),
                 });
             }
-            if !called || self.stop.load(Ordering::Relaxed) {
+            // a move a Steer message asked for failed: the turn ends, and
+            // the message goes as any other
+            if !called || self.stop.load(Ordering::Relaxed) || self.own.live.steer_broke() {
                 return self.end(String::new(), &items[kept..], emit);
             }
-            // the ends of background jobs since, before the next request
+            // the ends of background jobs since, before the next request,
+            // and then the person's Steer messages
             let ended = jobs::waiting(&self.own.live);
             if !ended.is_empty() {
                 items.push(message(&json!({"role": "user", "content": jobs::message(&ended)})));
             }
+            let steered = self.own.live.steer_take();
+            if !steered.is_empty() {
+                items.push(message(&json!({"role": "user", "content": crate::harness::native::run::steer_text(&steered)})));
+            }
             // the calls ran: their kept results answer them on a read again
             let added = self.own.store.items_add_told(&self.own.session, &items[kept..], &jobs::ids(&ended));
             jobs::settle(&self.own.live, ended);
+            match &added {
+                Ok(()) => steered.iter().for_each(|(post, _)| emit(AgentEvent::SteerTaken(*post))),
+                Err(_) => self.own.live.steer_put_back(steered),
+            }
             if let Err(e) = added {
                 self.end(format!("collab cannot keep the conversation: {e}"), &[], emit);
                 return false;

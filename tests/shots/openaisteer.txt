@@ -1,0 +1,16 @@
+# MODEL=openai/gpt-6.2-sol MEMBERS=ann: Steer while an OpenAI member's
+# command runs. ann runs a fake `cargo nextest run` in the foreground
+# through openaisteer.py's fake service; the person's Steer message moves
+# it to a background job, and ann answers in the same turn. The job's card
+# and its Nextest counter stay.
+type "@ann run the tests"
+key Return
+split down
+run "sleep 3" done
+close
+type "!@ann Give me a progress update"
+key Return
+split down
+run "sleep 4" done
+shot openaisteer
+close

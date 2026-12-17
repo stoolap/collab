@@ -55,6 +55,102 @@ pub struct Live {
     /// Its background jobs, which its turns start and collab's thread
     /// stops (the card's Stop, the member's end); set once as it starts.
     pub jobs: std::sync::OnceLock<super::jobs::Jobs>,
+    /// The person's Steer messages for the running turn.
+    pub(crate) steer: std::sync::Mutex<Steer>,
+    /// A Steer message asks the running command to move to the
+    /// background.
+    pub(crate) hand: AtomicBool,
+}
+
+/// The Steer messages of a running turn (`Live::steer`).
+#[derive(Default)]
+pub(crate) struct Steer {
+    /// A foreground command runs that a message moves to the background.
+    open: bool,
+    /// The messages the turn has not kept yet: (post, text).
+    waiting: Vec<(i64, String)>,
+    /// A move failed: the turn ends, and its messages go as any other.
+    failed: bool,
+}
+
+/// What a call reads that the turn did not run because a Steer message
+/// waits.
+pub fn steered_out(name: &str) -> String {
+    format!("{name} not run: the person sent a message before the call. Call it again if you still need it.")
+}
+
+impl Live {
+    fn steer_state(&self) -> std::sync::MutexGuard<'_, Steer> {
+        self.steer.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Takes the person's message `post` into the running turn: true if a
+    /// command runs that it moves to the background, or messages wait
+    /// already; false and nothing kept otherwise.
+    pub fn steer(&self, post: i64, text: &str) -> bool {
+        let mut s = self.steer_state();
+        if s.failed || !(s.open || !s.waiting.is_empty()) {
+            return false;
+        }
+        if s.open {
+            self.hand.store(true, Ordering::SeqCst);
+        }
+        s.waiting.push((post, text.to_owned()));
+        true
+    }
+
+    /// A foreground command that a message may move runs (true) or ended.
+    fn steer_open(&self, open: bool) {
+        let mut s = self.steer_state();
+        s.open = open;
+        if open {
+            self.hand.store(false, Ordering::SeqCst);
+        }
+    }
+
+    fn steer_failed(&self) {
+        self.steer_state().failed = true;
+    }
+
+    /// Whether a Steer message waits: the turn runs no other call.
+    pub fn steered(&self) -> bool {
+        !self.steer_state().waiting.is_empty()
+    }
+
+    /// Whether a move failed: the turn ends.
+    pub fn steer_broke(&self) -> bool {
+        self.steer_state().failed
+    }
+
+    /// The Steer messages waiting, taken for the turn to keep.
+    pub fn steer_take(&self) -> Vec<(i64, String)> {
+        std::mem::take(&mut self.steer_state().waiting)
+    }
+
+    /// Messages a turn took and could not keep: they wait again, first.
+    pub fn steer_put_back(&self, mut taken: Vec<(i64, String)>) {
+        let mut s = self.steer_state();
+        taken.append(&mut s.waiting);
+        s.waiting = taken;
+    }
+
+    /// The events that go before `e`: as a turn ends (`TurnEnd`), those of
+    /// the Steer messages it did not keep, each cancelled after the
+    /// person's /stop (`stop`), else returned to its queue.
+    pub fn steer_before(&self, e: &AgentEvent, stop: &AtomicBool) -> Vec<AgentEvent> {
+        if !matches!(e, AgentEvent::TurnEnd { .. }) {
+            return Vec::new();
+        }
+        let stopped = stop.load(Ordering::SeqCst);
+        let mut s = self.steer_state();
+        s.failed = false;
+        s.waiting.drain(..).map(|(post, _)| if stopped { AgentEvent::SteerCancelled(post) } else { AgentEvent::SteerReturned(post) }).collect()
+    }
+}
+
+/// The user item of the Steer messages `steered`, as its turn keeps it.
+pub fn steer_text(steered: &[(i64, String)]) -> String {
+    steered.iter().map(|(_, text)| text.as_str()).collect::<Vec<_>>().join("\n\n")
 }
 
 impl Live {
@@ -445,26 +541,43 @@ impl Runner<'_> {
         if let Some(jobs) = self.jobs.filter(|_| args["run_in_background"] == true) {
             let ms = args["timeout_ms"].as_u64().unwrap_or(super::jobs::TIME).min(super::jobs::TIME_MAX);
             return match jobs.start(cmd, self.dir, target.as_deref(), Duration::from_millis(ms), self.stop) {
-                // as Claude Code says it: the screen reads the job's file from it
-                Ok((id, path)) => {
-                    Output { text: format!("Command running in background with ID: {id}. Output is being written to: {}", path.display()), is_error: false }
-                }
+                Ok((id, path)) => Output { text: super::jobs::running(&id, &path), is_error: false },
                 Err(why) => error(format!("shell refused: {why}")),
             };
         }
         let ms = args["timeout_ms"].as_u64().unwrap_or(SHELL_TIME).min(SHELL_TIME_MAX);
-        let ran = shell::run(cmd, self.dir, target.as_deref(), Duration::from_millis(ms), self.stop, |pid| {
+        // a Steer message moves it to the background, where the member has
+        // jobs, even in a session whose tools offer none
+        let jobs = self.live.jobs.get();
+        let moving = jobs.map(|jobs| shell::Move { asked: &self.live.hand, open: jobs.open() });
+        let since = std::time::Instant::now();
+        self.live.steer_open(moving.is_some());
+        let ran = shell::run_moving(cmd, self.dir, target.as_deref(), Duration::from_millis(ms), self.stop, moving, |pid| {
             // a start this system cannot say is kept as 0: never proven, never killed
             let started = group::started_at(pid).unwrap_or(0);
             self.store.call_group(self.session, &p.id, i64::from(pid), started).map_err(|e| std::io::Error::other(e.to_string()))
         });
+        self.live.steer_open(false);
         match ran {
+            Ok(shell::Ran { held: Some(held), .. }) => {
+                let Some(jobs) = jobs else { return error("shell failed: the command moved to no background job".into()) };
+                // a job's time, counted from the command's start
+                let limit = args["timeout_ms"].as_u64().unwrap_or(0).clamp(super::jobs::TIME, super::jobs::TIME_MAX);
+                match jobs.adopt(&p.id, cmd, held, since, Duration::from_millis(limit), self.stop) {
+                    Ok((id, path)) => Output { text: super::jobs::moved(&id, &path), is_error: false },
+                    Err((why, held)) => {
+                        self.live.steer_failed();
+                        let output = shell::end(held).unwrap_or_else(|e| format!("[collab cannot read the output: {e}]"));
+                        error(format!("stopped: collab could not move the command to the background: {why}\n{output}"))
+                    }
+                }
+            }
             Ok(r) => {
                 let (head, is_error) = match r.end {
                     shell::End::Exited(Some(c)) => (format!("exit code: {c}\n"), c != 0),
                     shell::End::Exited(None) => ("exit code: none, a signal ended the command\n".into(), true),
                     shell::End::TimedOut => (format!("timed out: the command ran {ms} ms and was ended\n"), true),
-                    shell::End::Stopped => ("stopped: the person stopped the turn\n".into(), true),
+                    shell::End::Stopped | shell::End::Handed => ("stopped: the person stopped the turn\n".into(), true),
                 };
                 let mut text = head;
                 text.push_str(&r.output);

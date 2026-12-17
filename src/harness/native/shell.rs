@@ -19,12 +19,12 @@
 
 use std::io::{self, PipeReader};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::platform::{
-    capture::{Capture, Output},
+    capture::{Capture, Open, Output, Sink},
     proc,
 };
 
@@ -38,12 +38,35 @@ pub enum End {
     Exited(Option<i32>),
     TimedOut,
     Stopped,
+    /// Its move was asked (`Move`): it runs on, `Ran::held`.
+    Handed,
 }
 
 #[derive(Debug)]
 pub struct Ran {
     pub output: String,
     pub end: End,
+    /// A command handed over: it runs, and its reader with it.
+    pub held: Option<Held>,
+}
+
+/// A command still running, and the reader of its output.
+pub struct Held {
+    pub child: Child,
+    pub(crate) capture: Capture,
+}
+
+impl std::fmt::Debug for Held {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Held").field("pid", &self.child.id()).finish()
+    }
+}
+
+/// How a running command may move to the background: `asked` once the
+/// person asks for it; `open` opens its output file.
+pub struct Move<'a> {
+    pub asked: &'a AtomicBool,
+    pub(crate) open: Open,
 }
 
 /// Runs `cmd` in the shell in `dir` until it exits, `timeout` passes or
@@ -52,8 +75,22 @@ pub struct Ran {
 /// command is ended and that is the error. Stopped before it starts, it
 /// never starts. `target`, when given, is its CARGO_TARGET_DIR.
 pub fn run(cmd: &str, dir: &Path, target: Option<&Path>, timeout: Duration, stop: &AtomicBool, started: impl FnOnce(u32) -> io::Result<()>) -> io::Result<Ran> {
+    run_moving(cmd, dir, target, timeout, stop, None, started)
+}
+
+/// `run`; with `moving`, a move asked while it runs returns it running
+/// (`End::Handed`). A stop or its end comes first.
+pub fn run_moving(
+    cmd: &str,
+    dir: &Path,
+    target: Option<&Path>,
+    timeout: Duration,
+    stop: &AtomicBool,
+    moving: Option<Move>,
+    started: impl FnOnce(u32) -> io::Result<()>,
+) -> io::Result<Ran> {
     if stop.load(Ordering::Relaxed) {
-        return Ok(Ran { output: String::new(), end: End::Stopped });
+        return Ok(Ran { output: String::new(), end: End::Stopped, held: None });
     }
     let (out, write) = io::pipe()?;
     let mut cmd = crate::platform::command_shell::merged(cmd);
@@ -61,25 +98,51 @@ pub fn run(cmd: &str, dir: &Path, target: Option<&Path>, timeout: Duration, stop
     if let Some(target) = target {
         cmd.env(crate::harness::TARGET_VAR, target);
     }
-    run_piped(cmd, out, timeout, stop, started)
+    run_piped(cmd, out, timeout, stop, moving, started)
 }
 
-fn run_piped(mut cmd: Command, out: PipeReader, timeout: Duration, stop: &AtomicBool, started: impl FnOnce(u32) -> io::Result<()>) -> io::Result<Ran> {
+fn run_piped(
+    mut cmd: Command,
+    out: PipeReader,
+    timeout: Duration,
+    stop: &AtomicBool,
+    moving: Option<Move>,
+    started: impl FnOnce(u32) -> io::Result<()>,
+) -> io::Result<Ran> {
     if stop.load(Ordering::Relaxed) {
-        return Ok(Ran { output: String::new(), end: End::Stopped });
+        return Ok(Ran { output: String::new(), end: End::Stopped, held: None });
     }
     let mut child = proc::spawn_tied(&mut cmd)?;
     drop(cmd);
     let pid = child.id();
+    let (asked, open) = moving.map_or((None, None), |m| (Some(m.asked), Some(m.open)));
     let watched = started(pid).and_then(|()| {
-        let capture = Capture::start(out, KEEP)?;
-        Ok((watch(&mut child, timeout, stop), capture))
+        let capture = Capture::into(out, Sink::memory(KEEP, open))?;
+        Ok((watch(&mut child, timeout, stop, asked), capture))
     });
+    let watched = match watched {
+        Ok((Ok(End::Handed), capture)) => return Ok(Ran { output: String::new(), end: End::Handed, held: Some(Held { child, capture }) }),
+        watched => watched,
+    };
     // End the group even when setup or the wait fails.
     let _ = proc::kill_groups(&[pid], false);
     let _ = child.wait();
     proc::ended(pid);
     let (end, capture) = watched?;
+    Ok(Ran { output: output(capture)?, end: end?, held: None })
+}
+
+/// Ends a held command's group: its output so far, as a call keeps it.
+pub fn end(mut held: Held) -> io::Result<String> {
+    let pid = held.child.id();
+    let _ = proc::kill_groups(&[pid], false);
+    let _ = held.child.wait();
+    proc::ended(pid);
+    output(held.capture)
+}
+
+/// The output a call keeps: what the reader kept, and what it did not.
+fn output(capture: Capture) -> io::Result<String> {
     let Output { kept, more, cut } = capture.finish()?;
     // valid UTF-8, the usual case, is taken as it is, not copied
     let mut output = String::from_utf8(kept).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
@@ -90,12 +153,12 @@ fn run_piped(mut cmd: Command, out: PipeReader, timeout: Duration, stop: &Atomic
         output.push('\n');
         output.push_str(CUT);
     }
-    Ok(Ran { output, end: end? })
+    Ok(output)
 }
 
-/// Wait for the child, the deadline or cancellation. `run_piped` ends
-/// the group on every return.
-fn watch(child: &mut std::process::Child, timeout: Duration, stop: &AtomicBool) -> io::Result<End> {
+/// Wait for the child, the deadline, cancellation or a move. `run_piped`
+/// ends the group on every return but a move.
+fn watch(child: &mut Child, timeout: Duration, stop: &AtomicBool, asked: Option<&AtomicBool>) -> io::Result<End> {
     let start = Instant::now();
     loop {
         if let Some(status) = child.try_wait()? {
@@ -103,6 +166,9 @@ fn watch(child: &mut std::process::Child, timeout: Duration, stop: &AtomicBool) 
         }
         if stop.load(Ordering::Relaxed) {
             return Ok(End::Stopped);
+        }
+        if asked.is_some_and(|asked| asked.load(Ordering::SeqCst)) {
+            return Ok(End::Handed);
         }
         if start.elapsed() >= timeout {
             return Ok(End::TimedOut);
@@ -237,7 +303,7 @@ mod tests {
             let (begun, started) = mpsc::channel();
             let (done, result) = mpsc::channel();
             let worker = std::thread::spawn(move || {
-                let ran = run_piped(command, read, limit, &worker_stop, |_| begun.send(()).map_err(io::Error::other));
+                let ran = run_piped(command, read, limit, &worker_stop, None, |_| begun.send(()).map_err(io::Error::other));
                 let _ = done.send(ran);
             });
             started.recv_timeout(Duration::from_secs(5)).unwrap();

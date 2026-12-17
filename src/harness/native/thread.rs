@@ -154,6 +154,13 @@ impl Harness for Handle {
         jobs.stop(id, super::jobs::Why::Person).map_err(io::Error::other)
     }
 
+    /// Takes `text` into the running turn when a command runs that it
+    /// moves to the background, or messages wait already; false: the turn
+    /// is stopped as before.
+    fn steer(&mut self, post: i64, text: &str) -> io::Result<bool> {
+        Ok(self.live.steer(post, text))
+    }
+
     fn compact(&mut self) -> io::Result<()> {
         self.sent += 1;
         self.hint.store(true, Ordering::SeqCst);

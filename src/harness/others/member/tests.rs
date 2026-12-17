@@ -409,6 +409,96 @@ fn a_background_job_s_end_reaches_another_endpoint_s_member_once() {
     assert!(r.store.jobs_untold("others-s1").unwrap().is_empty());
 }
 
+/// The events up to the turn's end: the Steer events among them, and its
+/// error, if any.
+fn steer_events(events: &Receiver<(usize, AgentEvent)>) -> (Vec<String>, Option<String>) {
+    let (seen, error) = turn_end(events);
+    let steer = seen
+        .iter()
+        .filter_map(|e| match e {
+            AgentEvent::SteerTaken(p) => Some(format!("taken {p}")),
+            AgentEvent::SteerReturned(p) => Some(format!("returned {p}")),
+            AgentEvent::SteerCancelled(p) => Some(format!("cancelled {p}")),
+            _ => None,
+        })
+        .collect();
+    (steer, error)
+}
+
+/// Starts a turn whose first round runs `command`, then a call that
+/// makes `ran`; returns once the command runs.
+fn steer_round(command: &str, replies: Vec<Reply>) -> (Run, Receiver<Took>, std::thread::JoinHandle<()>) {
+    let mut all = vec![calls(&[call("c1", "shell", &json!({"command": command}).to_string()), call("c2", "shell", r#"{"command":"touch ran"}"#)], None)];
+    all.extend(replies);
+    let (url, took, server) = serve(all);
+    let mut r = member(Some(&url), None, 0, QUICK);
+    r.member.send("build it", &NO_MODEL).unwrap();
+    wait_for(&r.events, |e| matches!(e, AgentEvent::ToolUse { id, .. } if id == "c1"));
+    std::thread::sleep(Duration::from_millis(300));
+    (r, took, server)
+}
+
+/// Another endpoint's member moves its running command as an OpenAI one:
+/// one result, the call after it not run, the message in the same turn.
+#[test]
+fn a_steer_message_moves_another_endpoint_s_command_and_goes_in_the_same_turn() {
+    let (mut r, took, server) = steer_round("sleep 0.5; echo finished", vec![said("seen", None)]);
+    assert!(r.member.steer(42, "#42 robin: look at this").unwrap());
+    assert_eq!(steer_events(&r.events), (vec!["taken 42".into()], None));
+    server.join().unwrap();
+    let first = sent(&took);
+    let second = sent(&took);
+    let (old, new) = (first["messages"].as_array().unwrap(), second["messages"].as_array().unwrap());
+    assert_eq!(new[..old.len()], old[..]);
+    let n = new.len();
+    assert!(new[n - 3]["content"].as_str().unwrap().ends_with("because the person sent you a message."), "{}", new[n - 3]);
+    assert_eq!(new[n - 2]["content"], crate::harness::native::run::steered_out("shell"));
+    assert_eq!((&new[n - 1]["role"], &new[n - 1]["content"]), (&json!("user"), &json!("#42 robin: look at this")));
+    assert!(!r._dir.path().join("ran").exists());
+    let until = Instant::now() + Duration::from_secs(10);
+    while r.store.jobs_untold("others-s1").unwrap().is_empty() {
+        assert!(Instant::now() < until, "the job never ended");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(r.store.jobs_untold("others-s1").unwrap()[0].1.ends_with(":\nfinished"));
+}
+
+/// /stop after a Steer message: the turn ends, the message not taken is
+/// cancelled as a Claude member's is, and no request follows.
+#[test]
+fn stop_cancels_a_steer_message_the_turn_did_not_take() {
+    let (mut r, took, server) = steer_round("sleep 30", Vec::new());
+    assert!(r.member.steer(42, "#42 robin: look").unwrap());
+    r.member.interrupt().unwrap();
+    assert_eq!(steer_events(&r.events), (vec!["cancelled 42".into()], None));
+    server.join().unwrap();
+    let _ = sent(&took);
+    assert!(took.recv_timeout(Duration::from_millis(200)).is_err());
+    assert!(!r.member.steer(43, "after").unwrap());
+}
+
+/// A move that cannot keep its output ends the command as before; the
+/// turn ends and its message goes back to the queue, to go once as any
+/// other; the next Steer stops the turn.
+#[test]
+fn a_move_that_fails_ends_the_command_and_returns_the_message() {
+    let (mut r, took, server) = steer_round("echo begun; sleep 30", Vec::new());
+    std::fs::remove_dir_all(r._dir.path().join("jobs")).unwrap();
+    assert!(r.member.steer(42, "#42 robin: look").unwrap());
+    let begun = Instant::now();
+    assert_eq!(steer_events(&r.events), (vec!["returned 42".into()], None));
+    assert!(begun.elapsed() < Duration::from_secs(5));
+    server.join().unwrap();
+    let _ = sent(&took);
+    assert!(took.recv_timeout(Duration::from_millis(200)).is_err());
+    let kept = kept(&r.store);
+    let n = kept.len();
+    let out = kept[n - 2]["content"].as_str().unwrap();
+    assert!(out.starts_with("stopped: collab could not move the command to the background: collab cannot write its output to a file:"), "{out}");
+    assert!(out.ends_with("\nbegun\n"), "{out}");
+    assert_eq!(kept[n - 1]["content"], crate::harness::native::run::steered_out("shell"));
+}
+
 #[test]
 fn a_model_that_refuses_tools_ends_the_turn_with_why_and_is_saved_so() {
     let (url, took, server) = serve(vec![json_reply(400, r#"{"error":{"message":"tools are not supported for this model"}}"#)]);

@@ -1,0 +1,14 @@
+# UI=terminal MODEL=openai/gpt-6.2-sol MEMBERS=ann: openaisteer in the
+# terminal, the same scene: the moved command's job row, its Nextest
+# counter and ann's answer.
+type "@ann run the tests"
+key Return
+split down
+run "sleep 3" done
+close
+type "!@ann Give me a progress update"
+key Return
+split down
+run "sleep 4" done
+shot openaisteerterm
+close

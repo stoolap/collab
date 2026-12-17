@@ -103,6 +103,28 @@ impl Session {
         Ok(())
     }
 
+    /// Keeps `session`'s running call `call` moved to background job
+    /// `job`, all or none: the job started, with its command, output file
+    /// and the call's group (`pgid` from `started`); the call done with
+    /// `result`. A call not kept as started is an error: nothing is kept.
+    #[allow(clippy::too_many_arguments)]
+    pub fn job_adopted(&self, session: &str, call: &str, job: &str, command: &str, output: &str, pgid: i64, started: i64, result: &str) -> Result<()> {
+        self.db.execute("BEGIN", ())?;
+        let kept = self.job_started(session, job, command, output).and_then(|()| self.call_group(session, job, pgid, started)).and_then(|()| {
+            match self.call_done(session, call, result, false)? {
+                true => Ok(()),
+                false => Err(stoolap::Error::internal(format!("call {call} is not kept as running in session {session}"))),
+            }
+        });
+        match kept {
+            Ok(()) => self.db.execute("COMMIT", ()).map(drop),
+            Err(e) => {
+                let _ = self.db.execute("ROLLBACK", ());
+                Err(e)
+            }
+        }
+    }
+
     /// The command and output file job `call` of `session` started with;
     /// none if it was not kept or its row has no such JSON.
     pub fn job_of(&self, session: &str, call: &str) -> Result<Option<(String, String)>> {

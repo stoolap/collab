@@ -459,3 +459,145 @@ fn a_line_longer_than_the_kept_end_shows_its_end_marked_cut() {
     let text = f.one().text;
     assert!(text.ends_with(&format!("…{}", "a".repeat(TAIL))), "{}", &text[..300]);
 }
+
+/// Runs `command` in the foreground as call `call` of session "s", as a
+/// member's turn does, its move asked `after` it starts: the command
+/// still running.
+fn held(f: &Fixture, call: &str, command: &str, after: Duration) -> Held {
+    use super::super::shell;
+    let s = f.store();
+    s.call_started("s", call, "shell").unwrap();
+    let asked = Arc::new(AtomicBool::new(false));
+    let setter = {
+        let asked = asked.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(after);
+            asked.store(true, Ordering::SeqCst);
+        })
+    };
+    let moving = shell::Move { asked: &asked, open: f.jobs.open() };
+    let ran = shell::run_moving(command, f.work.path(), None, Duration::from_secs(60), &AtomicBool::new(false), Some(moving), |pid| {
+        s.call_group("s", call, i64::from(pid), super::super::group::started_at(pid).unwrap()).map_err(|e| io::Error::other(e.to_string()))
+    })
+    .unwrap();
+    setter.join().unwrap();
+    assert_eq!(ran.end, shell::End::Handed, "{}", ran.output);
+    ran.held.unwrap()
+}
+
+fn adopt(f: &Fixture, call: &str, command: &str, held: Held) -> (String, PathBuf) {
+    f.jobs.adopt(call, command, held, Instant::now(), Duration::from_secs(60), &AtomicBool::new(false)).map_err(|(why, _)| why).unwrap()
+}
+
+/// A command that writes all the time, moved before its first byte, near
+/// and well past the 64 KB a foreground call keeps: its job's file holds
+/// each line once, in order, from the first; the call keeps one result.
+#[test]
+fn a_moved_command_s_file_holds_every_byte_once_from_its_start() {
+    // about 7 MB, written in about a second: 64 KB is past in about 10 ms
+    const LINES: usize = 1_000_000;
+    let writer = format!("i=0; while [ $i -lt {LINES} ]; do i=$((i+1)); echo $i; done");
+    let expected: String = (1..=LINES).map(|i| format!("{i}\n")).collect();
+    for after in [0, 8, 300] {
+        let f = fixture();
+        let held = held(&f, "c1", &writer, Duration::from_millis(after));
+        let pid = held.child.id();
+        let (id, path) = adopt(&f, "c1", &writer, held);
+        let s = f.store();
+        assert!(matches!(s.call_of("s", "c1").unwrap(), Some(crate::store::Call::Done { text, is_error: false }) if text == moved(&id, &path)));
+        // the job's group is the command's, kept for a start after a crash
+        assert!(matches!(s.call_of("s", &id).unwrap(), Some(crate::store::Call::Started(Some((pgid, _)))) if pgid == i64::from(pid)));
+        f.ended();
+        let end = f.one();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), expected, "moved after {after} ms");
+        assert!(end.text.contains("ended with exit code 0") && end.text.ends_with(&format!("\n{LINES}")), "{}", end.text);
+    }
+}
+
+/// A command that writes nothing after its move: its end shows the lines
+/// it wrote before.
+#[test]
+fn a_moved_command_that_writes_no_more_ends_with_its_last_lines() {
+    let f = fixture();
+    let held = held(&f, "c1", "echo a; echo b; sleep 1", Duration::from_millis(300));
+    let (_, path) = adopt(&f, "c1", "echo a; echo b; sleep 1", held);
+    f.ended();
+    let text = f.one().text;
+    assert!(text.contains("ended with exit code 0") && text.ends_with(&format!("The last lines of {}:\na\nb", path.display())), "{text}");
+}
+
+/// A move adds no work: it goes past four jobs, and a fifth new one is
+/// still refused. Its time counts from the command's first start.
+#[test]
+fn a_move_goes_past_four_jobs_and_its_time_counts_from_the_command_s_start() {
+    let f = fixture();
+    for _ in 0..MOST {
+        f.start("sleep 300", Duration::from_secs(300));
+    }
+    let held = held(&f, "c1", "sleep 300", Duration::ZERO);
+    let since = Instant::now() - Duration::from_secs(2);
+    f.jobs.adopt("c1", "sleep 300", held, since, Duration::from_millis(2500), &AtomicBool::new(false)).map_err(|(why, _)| why).unwrap();
+    assert!(f.try_start(false).unwrap_err().contains("background jobs run already"));
+    let begun = Instant::now();
+    f.ended();
+    assert!(begun.elapsed() < Duration::from_secs(2), "{:?}", begun.elapsed());
+    assert!(f.one().text.contains("it reached its time limit"));
+    f.jobs.stop_all();
+}
+
+/// A move after the turn's /stop or the member's end makes no job: the
+/// caller ends the command and the call keeps no job.
+#[test]
+fn a_move_after_a_stop_or_the_member_s_end_makes_no_job() {
+    let f = fixture();
+    for (call, stopped, why) in [("c1", true, "the person stopped the turn"), ("c2", false, "collab is ending this member")] {
+        if !stopped {
+            f.jobs.stop_all();
+        }
+        let held = held(&f, call, "sleep 300", Duration::ZERO);
+        let pid = held.child.id() as i32;
+        let (said, held) = f.jobs.adopt(call, "sleep 300", held, Instant::now(), Duration::from_secs(60), &AtomicBool::new(stopped)).unwrap_err();
+        assert_eq!(said, why);
+        super::super::shell::end(held).unwrap();
+        assert!(!alive(-pid), "group {pid} lives on");
+        assert!(matches!(f.store().call_of("s", call).unwrap(), Some(crate::store::Call::Started(_))));
+    }
+}
+
+/// A move the store cannot keep leaves the call's output as it was and
+/// removes the job's file.
+#[test]
+fn a_move_the_store_cannot_keep_leaves_the_output_as_it_was() {
+    let f = fixture();
+    let held = held(&f, "c1", "echo kept; sleep 300", Duration::from_millis(300));
+    // the call's row is gone: the transaction fails after the file is made
+    f.db.execute("DELETE FROM calls WHERE call = 'c1'", ()).unwrap();
+    let (why, held) = f.jobs.adopt("c1", "sleep 300", held, Instant::now(), Duration::from_secs(60), &AtomicBool::new(false)).unwrap_err();
+    assert!(why.starts_with("collab cannot keep the job:"), "{why}");
+    assert_eq!(super::super::shell::end(held).unwrap(), "kept\n");
+    assert_eq!(std::fs::read_dir(f.out.path()).unwrap().count(), 0);
+}
+
+/// The call and its job are kept in one transaction: a call not running
+/// keeps no job. After a crash, collab's start stops the moved command
+/// and its member reads the job's note once.
+#[test]
+fn a_moved_job_is_kept_whole_and_a_crash_after_it_leaves_one_note() {
+    let f = fixture();
+    let s = f.store();
+    assert!(s.job_adopted("s", "c0", "b000001", "make", "/tmp/x/b000001.log", 1, 1, "moved").is_err());
+    assert!(s.call_of("s", "b000001").unwrap().is_none());
+    let held = held(&f, "c1", "sleep 300", Duration::ZERO);
+    let pid = held.child.id() as i32;
+    let (id, _) = adopt(&f, "c1", "sleep 300", held);
+    // collab dies here: its next start finds the job's group
+    assert_eq!(super::super::group::sweep(&s).unwrap(), 1);
+    assert!(!alive(-pid), "group {pid} lives on");
+    let (restarted, _rx) = on(&f.db, f.out.path(), "s");
+    assert!(restarted.load());
+    let ended = restarted.take();
+    assert_eq!((ended.len(), ended[0].id.as_str()), (1, id.as_str()));
+    assert!(ended[0].text.contains("was stopped: collab ended unexpectedly while it ran"), "{}", ended[0].text);
+    // the call keeps the result it had
+    assert!(matches!(s.call_of("s", "c1").unwrap(), Some(crate::store::Call::Done { is_error: false, .. })));
+}

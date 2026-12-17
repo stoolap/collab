@@ -3280,7 +3280,8 @@ fn the_persons_posts_a_member_has_not_got_wait_in_the_queue() {
     app.agents[0].status = Status::Working;
     app.agents[1].status = Status::Working;
     app.agents[0].harness = crate::harness::Kind::Claude;
-    app.agents[1].harness = crate::harness::Kind::OpenAi;
+    // an OpenAI member moves its command too (`Live::steer`); Antigravity's does not
+    app.agents[1].harness = crate::harness::Kind::Antigravity;
     let post = |id: i64, author: &str, body: &str| crate::runtime::hub::Posted {
         id,
         author: author.into(),

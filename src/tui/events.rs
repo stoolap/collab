@@ -837,6 +837,7 @@ impl App {
                 self.agents[i].queue.retain(|(id, _)| *id != post);
                 self.agents[i].asked.retain(|(id, _)| *id != post);
             }
+            AgentEvent::SteerReturned(post) => self.agents[i].steering.retain(|id| *id != post),
             AgentEvent::SteerContinues => self.agents[i].steer_continues = true,
             AgentEvent::SteerDrained => {
                 let a = &mut self.agents[i];

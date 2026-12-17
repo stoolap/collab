@@ -802,6 +802,10 @@ impl Member<'_> {
             for p in pending.drain(..) {
                 let (out, image) = if failed.is_some() || self.stop.load(Ordering::Relaxed) {
                     (error(format!("{} not run: the turn stopped before the call.", p.name)), None)
+                } else if self.live.steered() {
+                    // the person's message goes first: a call after it may
+                    // rest on what it says
+                    (error(crate::harness::native::run::steered_out(&p.name)), None)
                 } else {
                     let mode = self.mode(set.mode);
                     self.run(&p, &mode, emit)
@@ -829,18 +833,30 @@ impl Member<'_> {
                     why: String::new(),
                 });
             }
-            if let Some(error) = failed.or_else(|| (!called || self.stop.load(Ordering::Relaxed)).then(String::new)) {
+            // a move a Steer message asked for failed: the turn ends, and
+            // the message goes as any other
+            if let Some(error) = failed.or_else(|| (!called || self.stop.load(Ordering::Relaxed) || self.live.steer_broke()).then(String::new)) {
                 return self.end(error, &items[kept..], emit);
             }
-            // the ends of background jobs since, before the next request
+            // the ends of background jobs since, before the next request,
+            // and then the person's Steer messages
             let ended = crate::harness::native::jobs::waiting(self.live);
             if !ended.is_empty() {
                 let text = crate::harness::native::jobs::message(&ended);
                 items.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]})));
             }
+            let steered = self.live.steer_take();
+            if !steered.is_empty() {
+                let text = crate::harness::native::run::steer_text(&steered);
+                items.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]})));
+            }
             // the calls ran: their kept results answer them on a read again
             let added = self.store.items_add_told(&self.session, &items[kept..], &crate::harness::native::jobs::ids(&ended));
             crate::harness::native::jobs::settle(self.live, ended);
+            match &added {
+                Ok(()) => steered.iter().for_each(|(post, _)| emit(AgentEvent::SteerTaken(*post))),
+                Err(_) => self.live.steer_put_back(steered),
+            }
             if let Err(e) = added {
                 emit(AgentEvent::TurnEnd {
                     is_error: true,

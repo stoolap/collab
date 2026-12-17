@@ -59,7 +59,7 @@ pub(crate) const FEATURES: Features = Features {
     context_total_only: None,
     rewind: true,
     jobs: true,
-    steer_jobs: false,
+    steer_jobs: true,
     suggestions: true,
     side_chat: Some(&crate::harness::SideChat { prepare: btw }),
     recap: Some(recap),
@@ -767,6 +767,14 @@ fn run(
     cut: &AtomicU64,
     emit: &mut dyn FnMut(AgentEvent),
 ) {
+    // a turn's end tells the Steer messages it did not keep first
+    let live = own.live.clone();
+    let emit = &mut |e: AgentEvent| {
+        for before in live.steer_before(&e, stop) {
+            emit(before);
+        }
+        emit(e);
+    };
     while let Ok(cmd) = rx.recv() {
         if cut.load(Ordering::SeqCst) == ENDED {
             return;
