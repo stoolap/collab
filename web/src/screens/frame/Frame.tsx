@@ -78,8 +78,12 @@ export function Frame({ brand, crew, tools, rail, stream, waits, composer, desk,
     } else if (back.current) {
       const was = back.current;
       back.current = null;
-      // what waits came back from the desk as new buttons: the same item takes the focus
-      const again = was.isConnected ? was : [...(waitsRef.current?.querySelectorAll("button") ?? [])].find((b) => b.textContent === was.textContent);
+      // what waits came back from the desk as new buttons: the same item takes the focus; an item
+      // out of reach in the strip gives it to the strip's last button within reach, its "+N"
+      const all = [...(waitsRef.current?.querySelectorAll("button") ?? [])];
+      const live = all.filter((b) => !b.closest("[inert]"));
+      const same = (b: HTMLButtonElement) => b.textContent === was.textContent;
+      const again = was.isConnected ? was : live.find(same) ?? (all.some(same) ? live[live.length - 1] : undefined);
       (again ?? streamRef.current)?.focus();
     }
   }, [open, deskKey]);

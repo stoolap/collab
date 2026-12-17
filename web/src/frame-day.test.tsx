@@ -231,6 +231,17 @@ test("what waits keeps one line: what does not fit goes whole behind +N, out of 
     await user.click(within(list).getByRole("button", { name: /Preview the saved report/ }));
     expect(desk().getByRole("heading", { level: 2 }).textContent).toBe("Preview the saved report");
     expect(desk().getByText("Sample")).toBeTruthy();
+    // its item is out of reach in the strip: Esc gives the focus to +1, not to the page
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("complementary", { name: "Decision desk" })).toBeNull();
+    expect(document.activeElement).toBe(within(screen.getByRole("group", { name: "What waits for you" })).getByRole("button", { name: "1 more waiting" }));
+    // narrow: the strip moves onto the desk and back, and marks the item out of reach only once back
+    setWidth(360);
+    await user.click(within(screen.getByRole("group", { name: "What waits for you" })).getByRole("button", { name: "1 more waiting" }));
+    await user.click(within(screen.getByRole("dialog", { name: "More that waits for you" })).getByRole("button", { name: /Preview the saved report/ }));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("complementary", { name: "Decision desk" })).toBeNull();
+    expect(document.activeElement).toBe(within(screen.getByRole("group", { name: "What waits for you" })).getByRole("button", { name: "1 more waiting" }));
   } finally {
     top.mockRestore();
   }

@@ -106,6 +106,12 @@ export function Waits({ items, open, onOpen }: { items: WaitItem[]; open: string
     return () => watch.disconnect();
   }, [items]);
   const shown = items.length - hidden;
+  // an item that held the focus went out of sight: +N, which now holds it, takes the focus
+  const moreRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const at = document.activeElement;
+    if (at && list.current?.contains(at) && at.closest("[inert]")) moreRef.current?.focus();
+  }, [hidden]);
   const item = (d: WaitItem, then?: () => void) => (
     <button type="button" aria-current={d.key === open || undefined} onClick={() => { then?.(); onOpen(d.key); }}>
       <span className="f-muted">{d.kind}</span> {d.title}{d.sample ? <SampleMark /> : null}
@@ -120,7 +126,7 @@ export function Waits({ items, open, onOpen }: { items: WaitItem[]; open: string
       </ul>
       {hidden ? (
         <Popover label="More that waits for you" open={more} onOpenChange={setMore}
-          trigger={<button type="button" className="f-more" aria-label={`${hidden} more waiting`}>+{hidden}</button>}>
+          trigger={<button ref={moreRef} type="button" className="f-more" aria-label={`${hidden} more waiting`}>+{hidden}</button>}>
           <ul className="f-more-list">{items.slice(shown).map((d) => <li key={d.key}>{item(d, () => setMore(false))}</li>)}</ul>
         </Popover>
       ) : null}
