@@ -207,11 +207,22 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
   const [width, setWidth] = useState(0);
   const [more, setMore] = useState({ l: false, r: false });
   const act = (name: string, value: string) => emit({ ev: "action", act: name, value });
+  // A menu and a kill confirm hold only while their card is there and still offers them: a frame
+  // that drops the card, settles it or makes the tray read-only disarms them.
+  const current = (ref?: string) => ref === undefined ? undefined : cards.find(card => card.ref === ref);
+  const menuCard = current(menu?.card.ref);
+  const entries = menuCard ? menuFor(menuCard, readonly) : [];
+  const killCard = current(kill);
+  const armed = killCard && menuFor(killCard, readonly).some(entry => entry.act === "tray.kill") ? kill : undefined;
+  useEffect(() => {
+    if (menu && !entries.length) setMenu(undefined);
+    if (kill && !armed) setKill(undefined);
+  }, [menu, entries.length, kill, armed]);
 
   // While the composer views an agent, the tray holds its cards up and marks that agent's card.
   const live = cards.length > 0 && (p.quiet !== true || !!viewed.name);
   const [shown, setShown] = useState(live);
-  const held = inside || summoned || !!menu || !!kill;
+  const held = inside || summoned || !!entries.length || !!armed;
   useEffect(() => {
     if (live === shown || (!live && held)) return;
     const timer = setTimeout(() => setShown(live), live ? comeInMs : foldMs);
@@ -252,14 +263,6 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
     setMore(was => was.l === l && was.r === r ? was : { l, r });
   }, []);
   useLayoutEffect(scrolled, [scrolled, cards.length, width, shown, tier.tier]);
-  // The viewed agent's card comes into the strip's view.
-  const viewedId = cards.find(card => card.ref === viewed.name)?.id;
-  useLayoutEffect(() => {
-    const el = strip.current;
-    const card = [...el?.children ?? []].find(child => child instanceof HTMLElement && child.dataset.id === viewedId) as HTMLElement | undefined;
-    if (!el || !card) return;
-    if (card.offsetLeft < el.scrollLeft || card.offsetLeft + card.offsetWidth > el.scrollLeft + el.clientWidth) el.scrollLeft = card.offsetLeft;
-  }, [viewedId, shown, tier.tier]);
 
   const open = cards.length > 0 && (shown || summoned) && tier.tier !== "dots";
   // The one-line tier shows the selected card, the viewed one, at rest the first.
@@ -279,14 +282,14 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
     }
   };
   const press = (card: Card) => {
-    if (kill === card.ref) {
+    if (armed === card.ref) {
       setKill(undefined);
       act("tray.kill", card.ref);
     } else setKill(card.ref);
   };
   const surface = root.current?.closest<HTMLElement>(".sf-surface");
   const pick = (entry: Entry) => {
-    const card = menu!.card;
+    const card = menuCard!;
     setMenu(undefined);
     if (entry.act === "tray.kill") press(card);
     else act(entry.act, entry.act === "tray.dismiss_all" ? "" : card.ref);
@@ -308,7 +311,7 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
         title={viewed.exit ? "Main session" : undefined}><span className="sf-tray-main-label">Main</span></button>
       <div className="sf-tray-strip" ref={strip} onScroll={scrolled} style={cardWidth ? { "--sf-tray-cw": `${cardWidth}px` } as CSSProperties : undefined}>
         {cards.map(card => <TrayCard key={card.id} card={card} selected={card.ref === selected} viewed={card.ref === viewed.name} line={card.ref === line}
-          kill={card.ref === kill} onClick={click} onOpen={card => act("tray.open", card.ref)} onKill={press} useNodeValue={useNodeValue} child={child}
+          kill={card.ref === armed} onClick={click} onOpen={card => act("tray.open", card.ref)} onKill={press} useNodeValue={useNodeValue} child={child}
           onMenu={(card, e) => {
             e.preventDefault();
             if (!menuFor(card, readonly).length) return;
@@ -332,7 +335,7 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
     onPointerEnter={() => setInside(true)} onPointerLeave={() => { setInside(false); setSummoned(false); }}>
     <div className="sf-tray-peek">{peek && child(peek.id)}</div>
     {body}
-    {menu && surface && createPortal(<Menu at={menu} entries={menuFor(menu.card, readonly)} pick={pick} close={() => setMenu(undefined)} />, surface)}
+    {menu && entries.length > 0 && surface && createPortal(<Menu at={menu} entries={entries} pick={pick} close={() => setMenu(undefined)} />, surface)}
   </div>;
 }
 

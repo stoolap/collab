@@ -5,6 +5,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { parseRecording } from "../link";
 import { mountTsp } from "../tsp";
 import { killMs } from "../tsp/tray";
+import { isPaneReport } from "./tsp-fixture";
 
 const fixture = [...parseRecording(readFileSync("fixtures/kinds/tray.jsonl", "utf8"))].filter(message => message.dir === "out");
 /** The room the transcript keeps, in px. */
@@ -14,7 +15,7 @@ function mount() {
   const host = document.createElement("main");
   document.body.append(host);
   const sent: Record<string, unknown>[] = [];
-  const tsp = mountTsp(host, { send: message => { if (message.verb === "e") sent.push(message.body); } });
+  const tsp = mountTsp(host, { send: message => { if (message.verb === "e" && !isPaneReport(message)) sent.push(message.body); } });
   act(() => { for (const message of fixture) tsp.accept(message); });
   let sequence = 1;
   const frame = (...ops: unknown[][]) => act(() => tsp.accept({ dir: "out", verb: "f", body: { sf: "s1", s: ++sequence, ops } }));
@@ -47,6 +48,36 @@ test("Kill goes only on a second press within three seconds", () => {
   kill();
   expect(view.sent).toEqual([{ ev: "action", id: "dock.tray", act: "tray.kill", value: "cedar", sf: "s1" }]);
   expect(view.$(".sf-tray-kill")).toBeNull();
+  view.done();
+});
+
+test("a frame that makes the tray read-only, stops the agent or drops its card disarms Kill and the menu", () => {
+  const view = mount();
+  const arm = () => {
+    view.menu("cedar");
+    act(() => { fireEvent.click(view.$(".pop > .mi.danger")!); });
+    expect(view.$(".sf-tray-kill")).not.toBeNull();
+  };
+  arm();
+  view.frame(["set", "dock.tray", { readonly: true }]);
+  expect(view.$(".sf-tray-kill")).toBeNull();
+  view.frame(["set", "dock.tray", { readonly: false }]);
+  // The confirm does not come back with the right to kill.
+  expect(view.$(".sf-tray-kill")).toBeNull();
+  arm();
+  view.frame(["set", "dock.tray.cedar", { status: "stopped" }]);
+  expect(view.$(".sf-tray-kill")).toBeNull();
+  view.frame(["set", "dock.tray.cedar", { status: "running" }]);
+  arm();
+  view.frame(["del", "dock.tray.cedar"]);
+  expect(view.$(".sf-tray-kill")).toBeNull();
+  // An open menu goes with its card's offer: a stopped job's menu loses Cancel, a dropped card's menu closes.
+  view.menu("cedar/b1");
+  view.frame(["set", "dock.tray.cedar/b1", { status: "stopped" }]);
+  expect(view.rows()).toEqual(["Open", "Dismiss", "Dismiss All Finished"]);
+  view.frame(["del", "dock.tray.cedar/b1"]);
+  expect(view.$(".pop")).toBeNull();
+  expect(view.sent).toEqual([]);
   view.done();
 });
 
