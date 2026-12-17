@@ -49,14 +49,14 @@ function flip(store: ViewStore, control: Node) {
   store.emit({ ev: "change", id: control.id, ...name && { name }, value: valueOf(control), checked: store.controls.checked(control) });
 }
 
-function El({ node, attrs, children, emit }: NodeView) {
+function El({ node, attrs, children }: NodeView) {
   const store = useStore();
   const p = node.props;
   const tag = text(p.tag) ?? "div";
   const control: boolean = isControl(node);
   const problem = unknownTag(p);
-  // Once per version of the node: a redraw sends nothing, a change sends it again.
-  useEffect(() => { if (problem) emit({ ev: "error", msg: problem }); }, [node]);
+  // Once per version of the node: a redraw or a remount sends nothing, a change sends it again.
+  useEffect(() => { if (problem) store.report(node, problem); }, [store, node, problem]);
   const subscribe = useCallback((notify: () => void) => store.subscribe(node.id, notify), [store, node.id]);
   const checked = useSyncExternalStore(subscribe, () => control && store.controls.checked(node));
   const off = control && disabled(node);

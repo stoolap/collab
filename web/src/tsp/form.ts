@@ -93,9 +93,12 @@ export class Controls {
     for (const control of this.#walk([form.id], false)) {
       const name = nameOf(control);
       if (!name || disabled(control)) continue;
-      groups.set(name, [...groups.get(name) ?? [], control]);
+      const group = groups.get(name);
+      if (group) group.push(control);
+      else groups.set(name, [control]);
     }
-    const values: Record<string, Value> = {};
+    // No prototype: a control named `__proto__` or `constructor` keeps its value.
+    const values: Record<string, Value> = Object.create(null);
     for (const [name, members] of groups) {
       const radios = members.filter(isRadio);
       const picked = radios.find(radio => this.checked(radio));

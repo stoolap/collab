@@ -10,5 +10,7 @@ click main.form.b
 click main.form.inner.go
 click main.form.inner.s
 click main.form.again
+click main.form.pick
+click main.form.open
 click main.table.b.0.1
 click main.click

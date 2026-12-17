@@ -42,7 +42,8 @@ const Item = memo(function Item({ store, id }: { store: ViewStore; id: string })
   const click = action(node);
   if (click && click !== "toggle" && !renderer.ownClick) {
     attrs.className += " sf-act";
-    const events = press(action, act => emit({ ev: "action", act }));
+    // Tern sends `select` and `activate` as their own events, naming the node as the item.
+    const events = press(action, act => emit(act === "select" || act === "activate" ? { ev: act, item: id } : { ev: "action", act }));
     // A child's own interaction does not activate its ancestors.
     attrs.onPointerDown = e => { e.stopPropagation(); events.onPointerDown(e); };
     attrs.onPointerCancel = events.onPointerCancel;

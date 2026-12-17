@@ -6,5 +6,7 @@
 {"ev":"change","id":"main.form.b","value":"b","checked":true,"name":"tags","values":{"size":"l","notify":true,"tags":["a","b"]},"sf":"s1"}
 {"ev":"action","id":"main.form.inner.go","act":"inner","values":{"size":"inner"},"sf":"s1"}
 {"ev":"action","id":"main.form.again","act":"again","values":{"size":"l","notify":true,"tags":["a","b"]},"sf":"s1"}
+{"ev":"select","id":"main.form.pick","item":"main.form.pick","values":{"size":"l","notify":true,"tags":["a","b"]},"sf":"s1"}
+{"ev":"activate","id":"main.form.open","item":"main.form.open","values":{"size":"l","notify":true,"tags":["a","b"]},"sf":"s1"}
 {"ev":"action","id":"main.table.b.0","act":"row","sf":"s1"}
 {"ev":"action","id":"main.click","act":"open","sf":"s1"}

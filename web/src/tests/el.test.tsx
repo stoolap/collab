@@ -61,6 +61,38 @@ test("an el draws only documented tags, attributes and classes, and reports an u
   view.done();
 });
 
+test("an unknown tag's error is protocol traffic: hidden, not listening or remounted, it goes once per version", () => {
+  const view = mount([
+    el("wrap", { tag: "div" }, [el("bad", { tag: "script" })]),
+    el("hid", { tag: "marquee", hidden: true }),
+  ], { listen: false });
+  const errors = () => view.sent.filter(e => e.ev === "error").map(e => e.id);
+  expect(errors()).toEqual(["bad", "hid"]);
+  // A new parent tag draws a new element and remounts the child: its version is the same.
+  view.frame([["set", "wrap", { tag: "section" }]]);
+  expect(view.node("wrap").tagName).toBe("SECTION");
+  expect(errors()).toEqual(["bad", "hid"]);
+  view.frame([["set", "bad", { text: "x" }]]);
+  expect(errors()).toEqual(["bad", "hid", "bad"]);
+  view.done();
+});
+
+test("select and activate actions go as their own events with the form's values", () => {
+  const view = mount([el("f", { tag: "form" }, [
+    box("f.a", { name: "__proto__", checked: true }),
+    el("f.pick", { tag: "span", text: "Pick", actions: { click: "select" } }),
+    el("f.open", { tag: "span", text: "Open", actions: { click: "activate" } }),
+  ])]);
+  view.click("f.pick");
+  view.click("f.open");
+  // As JSON: a `__proto__` key is kept as data.
+  expect(view.sent.map(e => JSON.stringify(e))).toEqual([
+    '{"id":"f.pick","ev":"select","item":"f.pick","values":{"__proto__":true},"sf":"s"}',
+    '{"id":"f.open","ev":"activate","item":"f.open","values":{"__proto__":true},"sf":"s"}',
+  ]);
+  view.done();
+});
+
 test("controls flip on a click, a label flips its first control, and disabled ones never flip", () => {
   const view = mount([
     el("l1", { tag: "label" }, [box("l1.a", { name: "a" }), el("l1.t", { tag: "span", text: "A" }), box("l1.b", { name: "b" })]),

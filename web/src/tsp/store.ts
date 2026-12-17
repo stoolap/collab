@@ -52,6 +52,8 @@ type Press = { id: string; element: HTMLElement; branch: string[]; action: strin
 export class ViewStore {
   readonly #listeners = new Map<string, Set<() => void>>();
   readonly #spent = new Set<string>();
+  /** The node versions a protocol error was sent for. */
+  readonly #reported = new WeakSet<Node>();
   readonly #local = new Map<string, FieldLocal>();
   readonly fields = new Map<string, FieldDom>();
   #press?: Press;
@@ -212,6 +214,13 @@ export class ViewStore {
       if (!Object.hasOwn(this.kinds, node.kind) || node.props.hidden === true || node.props.disabled === true) return false;
     }
     return true;
+  }
+
+  /** A protocol `error` about `node`, once per version of it: it is no user action, so a surface that hides or does not listen still sends it. */
+  report(node: Node, msg: string) {
+    if (!this.#live || this.#reported.has(node)) return;
+    this.#reported.add(node);
+    this.send({ ev: "error", id: node.id, msg, sf: this.surface.id });
   }
 
   emit(event: EventBody) {
