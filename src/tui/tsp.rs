@@ -108,6 +108,10 @@ pub(super) struct ScreenState {
     /// message from then on opens when Tern shows the pane again. None
     /// once the person's own input showed it.
     hidden_from: Option<u64>,
+    /// A message opened itself when the person came back. Until they type
+    /// in its reply, the keys Tern still sends to the main editor go into
+    /// the reply, and that editor's Enter sends nothing (#26533).
+    returned: bool,
     /// The serial of the conversation opened on an unread message. While it
     /// stays open, Tern is told collab still waits, so the window Tern
     /// brought to the middle stays (#22912). None once the person replies

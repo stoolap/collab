@@ -262,6 +262,7 @@ impl App {
         let i = self.unread.iter().copied().filter(|&i| self.entries[i].serial >= from && preview.is_none_or(|s| self.entries[i].serial == s)).max();
         let i = i.filter(|_| self.can_open_returned())?;
         self.open_message(i);
+        self.surface.returned = true;
         Some(self.editor_focus())
     }
 

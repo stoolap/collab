@@ -1214,6 +1214,7 @@ impl App {
 
     pub(super) fn tsp_input(&mut self, input: Input<Msg>, surface: &str, visible: &mut bool) -> Effect {
         let mut effect = Effect::default();
+        self.surface.returned &= self.reply_editor_open();
         match input {
             Input::Event(event) => self.terminal_event(event, surface, visible),
             Input::Key(k) if self.close_screen.confirming => {
@@ -1268,7 +1269,25 @@ impl App {
             // acks them. A stale reply must never go to the group.
             Input::Msg(Msg::Edit(..), Event::Edit(edit)) if edit.id == REPLY && !self.reply_editor_open() => {}
             Input::Msg(Msg::Send(_), Event::Send(send)) if send.id == REPLY && !self.reply_editor_open() => {}
-            Input::Msg(m, _) => effect = self.on_msg(m),
+            // Keys typed before Tern moved the caret to the reply that
+            // opened itself: in the reply, in order; Enter sends nothing.
+            Input::Msg(Msg::Edit(..), Event::Edit(edit)) if edit.id == EDITOR && self.surface.returned && self.reply_editor_open() => {
+                if edit.text.is_empty() {
+                    (edit.from..edit.to).for_each(|_| self.input.backspace());
+                } else {
+                    self.input.insert_str(&edit.text);
+                }
+                effect.caret = Some(REPLY);
+            }
+            Input::Msg(Msg::ComposerSend(..), Event::Send(send)) if send.id == EDITOR && self.surface.returned && self.reply_editor_open() => {
+                effect.caret = Some(REPLY);
+            }
+            Input::Msg(m, event) => {
+                if matches!(&event, Event::Edit(e) if e.id == REPLY) || matches!(&event, Event::Send(s) if s.id == REPLY) {
+                    self.surface.returned = false;
+                }
+                effect = self.on_msg(m);
+            }
             Input::Clipboard(_) => {}
         }
         effect

@@ -285,6 +285,34 @@ fn a_hidden_message_is_drawn_before_the_pane_is_shown() {
     }
 }
 
+/// Back on the pane, the keys Tern still sends to the main editor before
+/// it moves the caret go into the reply that opened itself, in order; the
+/// main editor's Enter sends nothing to the group (#26533).
+#[test]
+fn keys_to_the_main_editor_go_into_the_reply_that_opened_itself() {
+    use serde_json::json;
+    let edit =
+        |id: &str, at: usize, text: &str, len: usize| json!({"ev":"edit","sf":"s1","id":id,"from":at,"to":at,"text":text,"cursor":at + text.len(),"len":len});
+    let mut app = conversation();
+    let events = vec![
+        json!({"ev":"visible","sf":"s1","visible":false}),
+        json!({"ev":"focus","sf":"s1","id":EDITOR}),
+        json!({"ev":"visible","sf":"s1","visible":true}),
+        // Tern redrew the main editor empty between the two letters
+        edit(EDITOR, 0, "o", 0),
+        edit(EDITOR, 0, "k", 0),
+        json!({"ev":"send","sf":"s1","id":EDITOR,"text":"ok"}),
+        edit(REPLY, 2, "!", 2),
+    ];
+    let output = run_with_member_event(&mut app, true, events, Some((1, hidden_question(1, "bob", "which way?")))).concat();
+    let message = app.entries.iter().rposition(|e| e.kind == (Kind::Post { to_me: true })).unwrap();
+    assert_eq!(app.reading, Some(message));
+    assert_eq!(app.input.text(), "ok!");
+    assert!(!app.entries.iter().any(|e| e.kind == Kind::Mine), "nothing went to the group");
+    assert!(output.matches(&format!(r#"["focus","{REPLY}"]"#)).count() >= 1);
+    assert!(!app.surface.returned, "typing in the reply ends it");
+}
+
 #[test]
 fn hidden_frames_replace_a_message_but_do_not_draw_member_work() {
     use crate::runtime::agents::AgentEvent;
