@@ -133,8 +133,16 @@ impl Client {
     }
 
     fn answer(&mut self, credential: [u8; 32]) -> String {
+        self.answer_with_preview(credential, false)
+    }
+
+    fn answer_with_preview(&mut self, credential: [u8; 32], preview: bool) -> String {
         let c = [9; 32];
-        self.message(json!({ "t": "resume", "c": hex(&c) }));
+        let mut request = json!({ "t": "resume", "c": hex(&c) });
+        if preview {
+            request["image_preview"] = json!(true);
+        }
+        self.message(request);
         let proof = self.json();
         assert_eq!(proof["t"], "proof");
         let s = unhex(proof["s"].as_str().unwrap()).unwrap();
@@ -305,6 +313,152 @@ fn stop_replacement_and_shutdown_cancel_partial_uploads() {
     assert!(at.elapsed() < Duration::from_secs(1));
     assert_eq!(closing.read(&mut [0]).unwrap(), 0);
     assert_eq!(std::fs::read_dir(data.path().join("attachments")).unwrap().count(), 0);
+}
+
+fn preview_access(tab: &mut Client, server: &Server) -> (String, String) {
+    tab.message(json!({ "t": "code", "code": server.pairing_code().unwrap(), "attachments": true, "image_preview": true }));
+    let opened = tab.json();
+    assert_eq!(opened["image_preview"]["max_bytes"], crate::harness::native::image::IMAGE_MAX);
+    let access = |key| opened[key]["token"].as_str().unwrap().to_owned();
+    (access("attachment"), access("image_preview"))
+}
+
+fn request_preview(port: u16, origin: &str, token: &str, length: usize, body: &[u8]) -> TcpStream {
+    let mut socket = tcp(port);
+    write!(
+        socket,
+        "POST /image-preview HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: {origin}\r\nX-Collab-Image-Preview: {token}\r\nContent-Length: {length}\r\n\r\n"
+    )
+    .unwrap();
+    socket.write_all(body).unwrap();
+    socket
+}
+
+#[test]
+fn a_resumed_tab_can_request_preview_without_upload_access() {
+    let (server, inbox) = test_server();
+    let port = server.port().unwrap();
+    let mut original = Client::connect(port);
+    let key = original.code(&server.pairing_code().unwrap());
+    let mut tab = Client::connect(port);
+    let mac = tab.answer_with_preview(key, true);
+    tab.message(json!({ "t": "answer", "mac": mac }));
+    let opened = tab.json();
+    assert!(opened.get("attachment").is_none());
+    let token = opened["image_preview"]["token"].as_str().unwrap();
+    tab.send(BINARY, FIRST);
+    let _terminal = inbox.recv_timeout(Duration::from_secs(2)).unwrap();
+    let origin = format!("http://127.0.0.1:{port}");
+    let body = br#"{"path":"relative.png"}"#;
+    assert_eq!(uploaded(request_preview(port, &origin, token, body.len(), body), "400")["error"], "path");
+}
+
+#[test]
+fn only_the_ready_tab_can_preview_a_local_raster_image() {
+    let data = tempfile::tempdir().unwrap();
+    let (server, inbox) = server_with_data(Some(data.path()));
+    let port = server.port().unwrap();
+    let origin = format!("http://127.0.0.1:{port}");
+    let preview = |origin: &str, token: &str, path: &Path| {
+        let body = serde_json::to_vec(&json!({ "path": path })).unwrap();
+        request_preview(port, origin, token, body.len(), &body)
+    };
+    let image = data.path().join("Screenshot with spaces.png");
+    fs::write(&image, IMAGE_BYTES).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&image, fs::Permissions::from_mode(0o664)).unwrap();
+    }
+    assert_eq!(uploaded(preview(&origin, "", &image), "403")["error"], "forbidden");
+    let mut tab = Client::connect(port);
+    let (upload_token, read_token) = preview_access(&mut tab, &server);
+    assert_eq!(uploaded(preview(&origin, &read_token, &image), "403")["error"], "forbidden");
+    tab.send(BINARY, FIRST);
+    let _terminal = inbox.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(uploaded(preview("http://elsewhere.invalid", &read_token, &image), "403")["error"], "forbidden");
+    assert_eq!(uploaded(preview(&origin, &upload_token, &image), "403")["error"], "forbidden");
+    assert_eq!(uploaded(upload(port, &origin, &read_token, IMAGE_BYTES.len(), IMAGE_BYTES), "403")["error"], "forbidden");
+    for (name, mime, bytes) in [
+        ("Screenshot with spaces.png", "image/png", IMAGE_BYTES),
+        ("jpeg.png", "image/jpeg", b"\xff\xd8\xff\xe0"),
+        ("gif.png", "image/gif", b"GIF89a\x01\x00\x01\x00"),
+        ("webp.png", "image/webp", b"RIFF\x04\x00\x00\x00WEBP"),
+    ] {
+        let path = data.path().join(name);
+        fs::write(&path, bytes).unwrap();
+        let mut response = Vec::new();
+        preview(&origin, &read_token, &path).read_to_end(&mut response).unwrap();
+        let end = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        let header = std::str::from_utf8(&response[..end]).unwrap();
+        assert!(header.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(header.contains(&format!("\r\nContent-Type: {mime}\r\n")));
+        assert!(header.contains("\r\nCache-Control: no-store\r\n"));
+        assert!(header.contains("\r\nX-Content-Type-Options: nosniff\r\n"));
+        assert_eq!(&response[end + 4..], bytes);
+    }
+    let text = data.path().join("text.png");
+    fs::write(&text, "<svg/>").unwrap();
+    let large = data.path().join("large.png");
+    fs::File::create(&large).unwrap().set_len(crate::harness::native::image::IMAGE_MAX + 1).unwrap();
+    assert_eq!(uploaded(preview(&origin, &read_token, &text), "415")["error"], "type");
+    assert_eq!(uploaded(preview(&origin, &read_token, &large), "413")["error"], "size");
+    assert_eq!(uploaded(preview(&origin, &read_token, &data.path().join("missing.png")), "404")["error"], "unavailable");
+    assert_eq!(uploaded(preview(&origin, &read_token, data.path()), "404")["error"], "unavailable");
+    assert_eq!(uploaded(preview(&origin, &read_token, Path::new("relative.png")), "400")["error"], "path");
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let fifo = data.path().join("fifo.png");
+        let c_path = std::ffi::CString::new(fifo.as_os_str().as_bytes()).unwrap();
+        // SAFETY: c_path is terminated and lives through the call.
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+        assert_eq!(uploaded(preview(&origin, &read_token, &fifo), "404")["error"], "unavailable");
+        assert_eq!(uploaded(preview(&origin, &read_token, Path::new("/dev/null")), "404")["error"], "unavailable");
+    }
+}
+
+#[test]
+fn preview_cancels_only_its_previous_read_and_stops_with_the_tab() {
+    let data = tempfile::tempdir().unwrap();
+    let (server, inbox) = server_with_data(Some(data.path()));
+    let port = server.port().unwrap();
+    let origin = format!("http://127.0.0.1:{port}");
+    let mut tab = Client::connect(port);
+    let (upload_token, read_token) = preview_access(&mut tab, &server);
+    tab.send(BINARY, FIRST);
+    let _terminal = inbox.recv_timeout(Duration::from_secs(2)).unwrap();
+    let reading = || server.shared.lock().active.as_ref().and_then(|a| a.attachment.as_ref()?.reading.as_ref().map(|(id, _)| *id));
+    let slow_preview = |token: &str| {
+        let old = reading();
+        let socket = request_preview(port, &origin, token, 100, b"{");
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while reading().is_none_or(|id| Some(id) == old) {
+            assert!(Instant::now() < deadline, "the server did not accept the preview");
+            thread::sleep(Duration::from_millis(5));
+        }
+        socket
+    };
+    let mut upload_socket = upload(port, &origin, &upload_token, IMAGE_BYTES.len(), &IMAGE_BYTES[..1]);
+    wait_for_upload(&server);
+    let mut superseded = slow_preview(&read_token);
+    let mut stopped = slow_preview(&read_token);
+    assert_eq!(superseded.read(&mut [0]).unwrap(), 0);
+    upload_socket.write_all(&IMAGE_BYTES[1..]).unwrap();
+    assert!(uploaded(upload_socket, "201")["path"].is_string());
+    server.stop_attachment();
+    assert_eq!(tab.json(), json!({ "t": "attachment_stopped" }));
+    assert_eq!(stopped.read(&mut [0]).unwrap(), 0);
+    let mut replaced = slow_preview(&read_token);
+    let mut new_tab = Client::connect(port);
+    let (_, new_token) = preview_access(&mut new_tab, &server);
+    assert_eq!(tab.recv(CLOSE), REPLACED.to_be_bytes());
+    assert_eq!(replaced.read(&mut [0]).unwrap(), 0);
+    new_tab.send(BINARY, FIRST);
+    let _terminal = inbox.recv_timeout(Duration::from_secs(2)).unwrap();
+    let mut closing = slow_preview(&new_token);
+    server.group_closing(false);
+    assert_eq!(closing.read(&mut [0]).unwrap(), 0);
 }
 
 #[test]

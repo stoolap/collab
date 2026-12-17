@@ -13,6 +13,7 @@ use super::{Shared, auth, wire};
 use crate::harness::native::image::{IMAGE_MAX, kind};
 
 const LABEL: &[u8] = b"collab-web.1 attachment";
+const PREVIEW_LABEL: &[u8] = b"collab-web.1 image preview";
 const IDLE_LIMIT: Duration = Duration::from_secs(10);
 const TOTAL_LIMIT: Duration = Duration::from_secs(90);
 const PREFIX: &str = ".collab-upload-";
@@ -22,20 +23,54 @@ pub(super) struct Tab {
     host: String,
     key: hmac::Key,
     pub ready: bool,
+    upload: bool,
+    preview: bool,
     transfer: Option<(u64, TcpStream)>,
+    pub(super) reading: Option<(u64, TcpStream)>,
 }
 
 impl Tab {
-    pub fn new(host: &str) -> io::Result<(Self, serde_json::Value)> {
+    pub fn new(host: &str, upload: bool, preview: bool, reply: &mut serde_json::Value) -> io::Result<Option<Self>> {
+        if !upload && !preview {
+            return Ok(None);
+        }
         let key = hmac::Key::new(hmac::HMAC_SHA256, &auth::random::<32>()?);
-        let token = auth::hex(hmac::sign(&key, LABEL).as_ref());
-        Ok((Self { host: host.into(), key, ready: false, transfer: None }, json!({ "token": token, "max_bytes": IMAGE_MAX })))
+        let token = |label| auth::hex(hmac::sign(&key, label).as_ref());
+        if upload {
+            reply["attachment"] = json!({ "token": token(LABEL), "max_bytes": IMAGE_MAX });
+        }
+        if preview {
+            reply["image_preview"] = json!({ "token": token(PREVIEW_LABEL), "max_bytes": IMAGE_MAX });
+        }
+        Ok(Some(Self { host: host.into(), key, ready: false, upload, preview, transfer: None, reading: None }))
     }
 
     pub fn cancel(&mut self) {
         if let Some((_, socket)) = self.transfer.take() {
             let _ = socket.shutdown(Shutdown::Both);
         }
+        self.cancel_preview();
+    }
+
+    pub fn cancel_preview(&mut self) {
+        if let Some((_, socket)) = self.reading.take() {
+            let _ = socket.shutdown(Shutdown::Both);
+        }
+    }
+
+    pub fn upload_enabled(&self) -> bool {
+        self.upload
+    }
+
+    pub fn permits_preview(&self, request: &wire::Request) -> bool {
+        self.preview && self.permits(request, "x-collab-image-preview", PREVIEW_LABEL)
+    }
+
+    fn permits(&self, request: &wire::Request, header: &str, label: &[u8]) -> bool {
+        self.ready
+            && self.host == request.host
+            && request.header("origin") == format!("http://{}", request.host)
+            && auth::unhex(request.header(header)).is_some_and(|token| hmac::verify(&self.key, label, &token).is_ok())
     }
 
     #[cfg(test)]
@@ -74,7 +109,7 @@ pub(super) fn upload_folder(name: &str) -> bool {
     name.len() == 24 && name.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn reject(input: &mut BufReader<TcpStream>, request: &wire::Request, status: &str, reason: &str) -> io::Result<()> {
+pub(super) fn reject(input: &mut BufReader<TcpStream>, request: &wire::Request, status: &str, reason: &str) -> io::Result<()> {
     let body = serde_json::to_vec(&json!({ "error": reason }))?;
     wire::response(input.get_mut(), status, "application/json", &request.host, &body)
 }
@@ -169,18 +204,13 @@ impl Drop for Upload<'_> {
 
 pub(super) fn receive(input: &mut BufReader<TcpStream>, shared: &Shared, id: u64, request: &wire::Request, length: usize) -> io::Result<()> {
     let Some(dir) = &shared.attachments else { return reject(input, request, "404 Not Found", "unavailable") };
-    let token = auth::unhex(request.header("x-collab-attachment"));
-    if request.header("origin") != format!("http://{}", request.host) || token.is_none() {
-        return reject(input, request, "403 Forbidden", "forbidden");
-    }
     {
         let mut state = shared.lock();
         if !state.waiting.iter().any(|(waiting, _)| *waiting == id) {
             return Ok(());
         }
         let tab = state.active.as_mut().filter(|active| !active.peer.is_closed()).and_then(|active| active.attachment.as_mut());
-        let Some(tab) = tab.filter(|tab| tab.ready && tab.host == request.host && token.is_some_and(|token| hmac::verify(&tab.key, LABEL, &token).is_ok()))
-        else {
+        let Some(tab) = tab.filter(|tab| tab.upload && tab.permits(request, "x-collab-attachment", LABEL)) else {
             drop(state);
             return reject(input, request, "403 Forbidden", "forbidden");
         };

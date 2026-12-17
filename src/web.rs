@@ -18,6 +18,7 @@ mod attachment;
 mod auth;
 #[cfg(unix)]
 mod files;
+mod preview;
 mod restart;
 mod terminal;
 #[cfg(test)]
@@ -79,14 +80,8 @@ impl Shared {
     }
 
     /// Call under the same lock that checks the current credential.
-    fn open(&self, state: &mut State, id: u64, peer: Arc<Peer>, host: &str, attachments: bool, reply: &mut serde_json::Value) -> io::Result<u64> {
-        let attachment = if attachments && self.attachments.is_some() {
-            let (tab, capability) = attachment::Tab::new(host)?;
-            reply["attachment"] = capability;
-            Some(tab)
-        } else {
-            None
-        };
+    fn open(&self, state: &mut State, id: u64, peer: Arc<Peer>, host: &str, files: FileAccess, reply: &mut serde_json::Value) -> io::Result<u64> {
+        let attachment = attachment::Tab::new(host, files.upload && self.attachments.is_some(), files.preview, reply)?;
         if let Some(old) = state.active.replace(Active { id, peer, attachment }) {
             old.peer.close(REPLACED);
         }
@@ -197,7 +192,9 @@ impl Server {
             && tab.ready
         {
             tab.cancel();
-            let _ = active.peer.send(TEXT, br#"{"t":"attachment_stopped"}"#);
+            if tab.upload_enabled() {
+                let _ = active.peer.send(TEXT, br#"{"t":"attachment_stopped"}"#);
+            }
         }
     }
 
@@ -316,8 +313,12 @@ fn handle(socket: TcpStream, shared: &Shared, id: u64) -> io::Result<()> {
     let Ok(request) = wire::read_request(&mut input) else {
         return wire::response(input.get_mut(), "400 Bad Request", "text/plain; charset=utf-8", "127.0.0.1", b"Invalid local request.");
     };
-    if let Some(length) = request.upload_length {
-        return attachment::receive(&mut input, shared, id, &request, length);
+    if let Some(length) = request.body_length {
+        return if request.path == "/attachment" {
+            attachment::receive(&mut input, shared, id, &request, length)
+        } else {
+            preview::receive(&mut input, shared, id, &request, length)
+        };
     }
     let assets = shared.lock().assets.clone();
     if request.path != "/live" {
@@ -358,6 +359,11 @@ fn handle(socket: TcpStream, shared: &Shared, id: u64) -> io::Result<()> {
     result
 }
 
+struct FileAccess {
+    upload: bool,
+    preview: bool,
+}
+
 #[derive(Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case", deny_unknown_fields)]
 enum ProofMessage {
@@ -365,11 +371,15 @@ enum ProofMessage {
         code: String,
         #[serde(default)]
         attachments: bool,
+        #[serde(default)]
+        image_preview: bool,
     },
     Resume {
         c: String,
         #[serde(default)]
         attachments: bool,
+        #[serde(default)]
+        image_preview: bool,
     },
     Answer {
         mac: String,
@@ -417,11 +427,11 @@ fn authenticate(
     id: u64,
     peer: &Arc<Peer>,
 ) -> io::Result<Option<(u64, serde_json::Value)>> {
-    control(input, json!({ "t": "hello", "page": assets.hash(), "attachments": shared.attachments.is_some() }))?;
+    control(input, json!({ "t": "hello", "page": assets.hash(), "attachments": shared.attachments.is_some(), "image_preview": true }))?;
     let until = Instant::now() + Duration::from_secs(180);
     while let Some(message) = proof_message(input, shared, until)? {
         match message {
-            ProofMessage::Code { code, attachments } => {
+            ProofMessage::Code { code, attachments, image_preview } => {
                 if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
                     return Err(wire::invalid("Invalid local pairing code format."));
                 }
@@ -437,7 +447,8 @@ fn authenticate(
                     match state.auth.pair(&code, host, Instant::now())? {
                         Pair::Open(key) => {
                             let mut reply = json!({ "t": "open", "key": hex(&key) });
-                            let generation = shared.open(&mut state, id, peer.clone(), host, attachments, &mut reply)?;
+                            let files = FileAccess { upload: attachments, preview: image_preview };
+                            let generation = shared.open(&mut state, id, peer.clone(), host, files, &mut reply)?;
                             return Ok(Some((generation, reply)));
                         }
                         Pair::Wrong(left) => json!({ "t": "no", "why": "wrong", "left": left }),
@@ -446,7 +457,7 @@ fn authenticate(
                 };
                 control(input, result)?;
             }
-            ProofMessage::Resume { c, attachments } => {
+            ProofMessage::Resume { c, attachments, image_preview } => {
                 let Some(c) = unhex(&c) else {
                     return Err(wire::invalid("Invalid local proof nonce."));
                 };
@@ -473,7 +484,8 @@ fn authenticate(
                     }
                     if state.auth.answer(proof, &mac, host, &assets.page, now) {
                         let mut reply = json!({ "t": "open" });
-                        let generation = shared.open(&mut state, id, peer.clone(), host, attachments, &mut reply)?;
+                        let files = FileAccess { upload: attachments, preview: image_preview };
+                        let generation = shared.open(&mut state, id, peer.clone(), host, files, &mut reply)?;
                         return Ok(Some((generation, reply)));
                     }
                 }

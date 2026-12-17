@@ -22,7 +22,7 @@ const HEAD_LIMIT: usize = 16 << 10;
 pub(super) struct Request {
     pub path: String,
     pub host: String,
-    pub upload_length: Option<usize>,
+    pub body_length: Option<usize>,
     headers: BTreeMap<String, String>,
 }
 
@@ -51,8 +51,8 @@ fn request(head: &[u8]) -> io::Result<Request> {
     let mut first = lines.next().unwrap_or_default().split(' ');
     let method = first.next();
     let path = first.next().unwrap_or_default();
-    let upload = method == Some("POST") && path == "/attachment";
-    if (method != Some("GET") && !upload)
+    let post = method == Some("POST") && matches!(path, "/attachment" | "/image-preview");
+    if (method != Some("GET") && !post)
         || first.next() != Some("HTTP/1.1")
         || first.next().is_some()
         || !path.starts_with('/')
@@ -75,20 +75,20 @@ fn request(head: &[u8]) -> io::Result<Request> {
     }
     let host = headers.get("host").filter(|host| loopback_host(host)).ok_or_else(|| invalid("Only loopback hosts are accepted."))?;
     let length = headers.get("content-length");
-    if headers.contains_key("transfer-encoding") || (!upload && length.is_some_and(|length| length != "0")) {
+    if headers.contains_key("transfer-encoding") || (!post && length.is_some_and(|length| length != "0")) {
         return Err(invalid("Invalid HTTP body framing."));
     }
-    let upload_length = if upload {
+    let body_length = if post {
         Some(
             length
                 .filter(|length| !length.is_empty() && length.bytes().all(|b| b.is_ascii_digit()))
                 .and_then(|length| length.parse().ok())
-                .ok_or_else(|| invalid("Expected an upload length."))?,
+                .ok_or_else(|| invalid("Expected a request body length."))?,
         )
     } else {
         None
     };
-    Ok(Request { path: path.into(), host: host.clone(), upload_length, headers })
+    Ok(Request { path: path.into(), host: host.clone(), body_length, headers })
 }
 
 pub(super) fn read_request(reader: &mut BufReader<TcpStream>) -> io::Result<Request> {
@@ -182,6 +182,10 @@ fn exact(input: &mut impl Read, mut out: &mut [u8], until: Instant) -> io::Resul
         }
     }
     Ok(())
+}
+
+pub(super) fn read_body(input: &mut impl Read, out: &mut [u8]) -> io::Result<()> {
+    exact(input, out, Instant::now() + IO_LIMIT)
 }
 
 /// A read timeout before a frame is normal. After its first byte, the entire

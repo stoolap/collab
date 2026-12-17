@@ -1,0 +1,218 @@
+//! Serve one bounded raster image to the authenticated browser tab.
+
+use std::fs::{self, File};
+use std::io::{self, BufReader, Read};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+
+use super::attachment::{Tab, reject};
+use super::{Shared, wire};
+use crate::harness::native::image::{IMAGE_MAX, kind};
+
+const REQUEST_MAX: usize = 16 << 10;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Location {
+    path: String,
+}
+
+struct Preview<'a> {
+    shared: &'a Shared,
+    id: u64,
+}
+
+impl Preview<'_> {
+    fn current(&self, tab: &Tab) -> bool {
+        tab.reading.as_ref().is_some_and(|(id, _)| *id == self.id)
+    }
+
+    fn active(&self) -> bool {
+        self.shared.lock().active.as_ref().is_some_and(|active| !active.peer.is_closed() && active.attachment.as_ref().is_some_and(|tab| self.current(tab)))
+    }
+}
+
+impl Drop for Preview<'_> {
+    fn drop(&mut self) {
+        if let Some(tab) = self.shared.lock().active.as_mut().and_then(|active| active.attachment.as_mut()).filter(|tab| self.current(tab)) {
+            tab.reading.take();
+        }
+    }
+}
+
+pub(super) fn receive(input: &mut BufReader<TcpStream>, shared: &Shared, id: u64, request: &wire::Request, length: usize) -> io::Result<()> {
+    {
+        let mut state = shared.lock();
+        if !state.waiting.iter().any(|(waiting, _)| *waiting == id) {
+            return Ok(());
+        }
+        let tab = state.active.as_mut().filter(|active| !active.peer.is_closed()).and_then(|active| active.attachment.as_mut());
+        let Some(tab) = tab.filter(|tab| tab.permits_preview(request)) else {
+            drop(state);
+            return reject(input, request, "403 Forbidden", "forbidden");
+        };
+        if length == 0 || length > REQUEST_MAX {
+            drop(state);
+            return reject(input, request, "413 Content Too Large", "request");
+        }
+        let socket = input.get_ref().try_clone()?;
+        tab.cancel_preview();
+        tab.reading = Some((id, socket));
+        state.waiting.retain(|(n, _)| *n != id);
+    }
+    let preview = Preview { shared, id };
+    let mut body = vec![0; length];
+    if wire::read_body(input, &mut body).is_err() {
+        return if preview.active() { reject(input, request, "400 Bad Request", "request") } else { Ok(()) };
+    }
+    let Some(path) = serde_json::from_slice::<Location>(&body).ok().and_then(|value| resolve(&value.path)) else {
+        return reject(input, request, "400 Bad Request", "path");
+    };
+    let result = read_image(&path, || preview.active());
+    if !preview.active() {
+        return Ok(());
+    }
+    match result {
+        Ok(bytes) => match mime(&bytes) {
+            Some(mime) => wire::response(input.get_mut(), "200 OK", mime, &request.host, &bytes),
+            None => reject(input, request, "415 Unsupported Media Type", "type"),
+        },
+        Err(ReadError::Size) => reject(input, request, "413 Content Too Large", "size"),
+        Err(ReadError::Unavailable) => reject(input, request, "404 Not Found", "unavailable"),
+    }
+}
+
+fn resolve(value: &str) -> Option<PathBuf> {
+    if value.contains('\0') || value.starts_with("//") {
+        return None;
+    }
+    let path = if let Some(rest) = value.strip_prefix("~/") {
+        if Path::new(rest).has_root() || rest.contains(':') && cfg!(windows) {
+            return None;
+        }
+        crate::platform::paths::account_home()?.join(rest)
+    } else {
+        PathBuf::from(value)
+    };
+    if !path.is_absolute() {
+        return None;
+    }
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        let mut parts = path.components();
+        if !matches!(parts.next(), Some(Component::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_)))
+            || parts.any(|part| part.as_os_str().to_string_lossy().contains(':'))
+        {
+            return None;
+        }
+    }
+    Some(path)
+}
+
+fn open(path: &Path) -> io::Result<File> {
+    let before = fs::metadata(path)?;
+    if !before.is_file() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    let after = file.metadata()?;
+    if !after.is_file() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (before.dev(), before.ino()) != (after.dev(), after.ino()) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_TYPE_DISK, GetFileType};
+        // SAFETY: the File keeps this handle open during the call.
+        if unsafe { GetFileType(file.as_raw_handle()) } != FILE_TYPE_DISK {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+    }
+    Ok(file)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ReadError {
+    Size,
+    Unavailable,
+}
+
+fn read_image(path: &Path, active: impl Fn() -> bool) -> Result<Vec<u8>, ReadError> {
+    if !active() {
+        return Err(ReadError::Unavailable);
+    }
+    let file = open(path).map_err(|_| ReadError::Unavailable)?;
+    let size = file.metadata().map_err(|_| ReadError::Unavailable)?.len();
+    if size > IMAGE_MAX {
+        return Err(ReadError::Size);
+    }
+    read_bytes(file, size as usize, active)
+}
+
+fn read_bytes(mut file: impl Read, size: usize, active: impl Fn() -> bool) -> Result<Vec<u8>, ReadError> {
+    let mut bytes = Vec::with_capacity(size);
+    let mut chunk = [0; 64 << 10];
+    while active() {
+        match file.read(&mut chunk) {
+            Ok(0) => return Ok(bytes),
+            Ok(n) if (bytes.len() + n) as u64 > IMAGE_MAX => return Err(ReadError::Size),
+            Ok(n) => bytes.extend_from_slice(&chunk[..n]),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => break,
+        }
+    }
+    Err(ReadError::Unavailable)
+}
+
+fn mime(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        b if b.starts_with(b"\x89PNG\r\n\x1a\n") => Some("image/png"),
+        b if kind(b) == Some("jpeg") => Some("image/jpeg"),
+        [b'G', b'I', b'F', b'8', b'7' | b'9', b'a', ..] => Some("image/gif"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::io::{self, Read};
+
+    use super::{IMAGE_MAX, ReadError, read_bytes};
+
+    #[test]
+    fn preview_counts_bytes_beyond_the_opening_size() {
+        let grew = io::repeat(0).take(IMAGE_MAX + 1);
+        assert_eq!(read_bytes(grew, 2, || true), Err(ReadError::Size));
+    }
+
+    #[test]
+    fn preview_checks_stop_before_and_between_chunks() {
+        let checks = Cell::new(0);
+        let active = || {
+            checks.set(checks.get() + 1);
+            checks.get() == 1
+        };
+        assert_eq!(read_bytes(io::repeat(0), 2, active), Err(ReadError::Unavailable));
+        assert_eq!(checks.get(), 2);
+        assert_eq!(read_bytes(io::empty(), 0, || false), Err(ReadError::Unavailable));
+    }
+}
