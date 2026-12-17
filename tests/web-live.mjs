@@ -470,7 +470,7 @@ async function manualUpdates(baseline, live) {
     return;
   }
   if (notify) {
-    await verifyNotifications({ root, send, dom, click, until, shot,
+    await verifyNotifications({ root, send, dom, click, key, until, shot,
       post: body => execFileSync("sh", [join(fixtures, "mcp.sh"), "cam", "post", JSON.stringify({ kind: "answer", body })],
         { cwd: repo, env: { ...env, COLLAB: collab }, timeout: 12000 }) });
     return;

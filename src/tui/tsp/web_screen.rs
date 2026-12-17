@@ -433,7 +433,8 @@ impl Browser {
                     .prop("title", format!("Copy path: {path}"))
                     .on_click(Msg::CopyProjectPath)
                     .into(),
-                ui::seg("notifications").key("notify").role("collab.notify").prop("icon", "bell").prop("priority", -1).into(),
+                // after the folder, before the rest
+                ui::seg("notifications").key("notify").role("collab.notify").prop("icon", "bell").prop("priority", -0.5).into(),
             ],
             worker: None,
             state: ScreenState::default(),

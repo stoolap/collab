@@ -4,8 +4,8 @@ import { Icon } from "../tsp/kinds/symbols";
 import { texts, type SystemNotices } from "./notify";
 
 /**
- * The composer bar's switch for system notifications (role `collab.notify`). The page works it: collab sends no
- * action, and the browser asks for permission only inside this click.
+ * The composer bar's switch for system notifications (role `collab.notify`), a bell in the accent color while on. The
+ * page works it: collab sends no action, and the browser asks for permission only inside this click.
  */
 export function notifySwitch(notices: SystemNotices, say: (text: string) => void): Renderer {
   function NotifySwitch({ attrs, node }: NodeView) {
@@ -18,8 +18,7 @@ export function notifySwitch(notices: SystemNotices, say: (text: string) => void
     };
     return <button type="button" {...attrs} className={classes(attrs.className, "sf-act")} data-priority={priority}
       aria-pressed={on} aria-label={label} title={label} {...ownClick({ onClick: press })}>
-      <span className="sf-seg-ic"><Icon name="bell" /></span>
-      <span className="sf-seg-t">{on ? "notifications on" : "notifications off"}</span>
+      <Icon name="bell" />
     </button>;
   }
   return { props: ["text", "icon", "priority"], View: NotifySwitch, ownClick: true };

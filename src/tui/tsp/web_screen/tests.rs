@@ -594,6 +594,43 @@ fn tern_browser_frame_cost() {
     println!("COLLAB_BENCH {} {} {}", crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes, elapsed.as_nanos());
 }
 
+/// What a loop pays for the tab's status when it did not change: the
+/// compare in `Browser::status`; with `COLLAB_MEASURE_PROGRAM` also
+/// `program_status`, which a loop with no Tern now runs for the tab.
+#[test]
+#[ignore = "measure on a quiet core"]
+fn web_status_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+
+    let mut app = app();
+    for (id, body) in [(7, "@robin the **lexer** is done"), (8, "@robin re #7 (\"the lexer\"): and `parse` too")] {
+        let i = app.entry("luna", None, crate::tui::Kind::Post { to_me: true }, format!("[answer] {body}"), body.into());
+        app.entries[i].post = id;
+        app.unread.push(i);
+    }
+    let inbox = WebScreenInbox::default();
+    let (mut browser, events) = browser(&inbox);
+    let (tab, terminal, wake) = Tab::new("collab-web", 8, 100);
+    assert!(inbox.attach(inbox.reserve(), Box::new(terminal), wake));
+    wake_loop(&mut browser, &mut app, &events, |b, _| b.wants_ticks());
+    let program = std::env::var_os("COLLAB_MEASURE_PROGRAM").is_some();
+    let (mut status, mut scratch) = (String::new(), crate::tui::startup::StatusMsg::default());
+    app.program_status(&mut status, &mut scratch);
+    browser.status(&status, false);
+    tab.until(|s| s.starts_with(QUESTION));
+    let count: usize = std::env::var("COLLAB_BENCH_LOOPS").unwrap().parse().unwrap();
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = Instant::now();
+    for _ in 0..count {
+        if program {
+            app.program_status(&mut status, &mut scratch);
+        }
+        browser.status(std::hint::black_box(&status), false);
+    }
+    let elapsed = start.elapsed();
+    println!("COLLAB_BENCH {} {} {}", crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes, elapsed.as_nanos());
+}
+
 /// One browser key handed to the loop through a queue with room: the cost
 /// every typed character pays in `Drive::notice`.
 #[test]

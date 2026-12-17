@@ -32,7 +32,7 @@ export const fakeNotifications = `(() => {
   };
 })();`;
 
-export async function verifyNotifications({ root, send, dom, click, until, shot, post }) {
+export async function verifyNotifications({ root, send, dom, click, key, until, shot, post }) {
   const bell = `${root}?.querySelector('[data-role="collab.notify"]')`;
   const notes = () => dom("JSON.parse(sessionStorage.getItem('fake notes') ?? '[]')");
   const seen = text => until(`the tab saw "${text}"`, async () => (await dom("sessionStorage.getItem('collab-web.1 status') ?? ''")).includes(text));
@@ -44,7 +44,23 @@ export async function verifyNotifications({ root, send, dom, click, until, shot,
 
   await until("the notifications switch in the composer bar", () => dom(`${bell}?.getAttribute('aria-pressed') === 'false'`));
   assert.equal(await dom(`${bell}.title`), "Notifications: off");
+  const bellColor = () => dom(`getComputedStyle(${bell}.querySelector('svg')).color`);
+  const off = await bellColor();
   await shot("notify-switch-1120");
+
+  // Tern shows the surface and the person last pressed there: the tab keeps quiet.
+  await dom("setView(true, false), null");
+  post("@robin Quiet notice fixture");
+  await seen("Quiet notice fixture");
+  await dom("setView(false, true), null");
+  assert.equal(await dom("document.querySelector('#offer').hidden"), true, "an event seen in Tern was not missed");
+  // Typing in the tab makes it the person's screen.
+  const composer = `${root}?.querySelector('[data-id="dock.line.ed"]')`;
+  await click(composer);
+  await send("Input.insertText", { text: "x" });
+  await until("the tab's key reaches collab", () => dom(`${composer}.textContent.includes('x')`));
+  await key("Backspace", 8);
+  await until("the draft is empty again", () => dom(`!${composer}.textContent.includes('x')`));
 
   // A message while the tab is hidden: notifications are off, so the offer comes on return.
   await dom("setView(true, false), null");
@@ -60,8 +76,35 @@ export async function verifyNotifications({ root, send, dom, click, until, shot,
   await clearOfComposer("the offer above the narrow composer");
   await shot("notify-offer-360");
   await send("Emulation.setDeviceMetricsOverride", { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false });
+  // The wide window places the offer again before the click.
+  await clearOfComposer("the offer above the composer again");
+  let last = "";
+  await until("the offer stays in place", async () => {
+    const now = await dom("JSON.stringify(document.querySelector('#offer-on').getBoundingClientRect())");
+    const steady = now === last;
+    last = now;
+    await new Promise(resolve => setTimeout(resolve, 100));
+    return steady;
+  });
   await click("document.querySelector('#offer-on')");
   await until("the switch on and the offer gone", () => dom(`${bell}?.getAttribute('aria-pressed') === 'true' && document.querySelector('#offer').hidden`));
+  assert.equal(await dom(`${bell}.title`), "Notifications: on");
+  assert.notEqual(await bellColor(), off, "the bell takes the accent color while on");
+  // With unread messages the bar is full: the folder gives way first, the switch stays.
+  for (const dark of [false, true]) {
+    await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: dark ? "dark" : "light" }] });
+    await until("the switch shows in a full bar", () => dom(`(() => { const r = ${bell}?.getBoundingClientRect(); return !!r && r.width > 0 && r.right <= innerWidth; })()`));
+    await shot(`notify-switch-on-1120${dark ? "-dark" : ""}`);
+  }
+  // Narrow, it gives way before Help, after the folder.
+  await send("Emulation.setDeviceMetricsOverride", { width: 360, height: 640, deviceScaleFactor: 1, mobile: false });
+  await until("Help stays in the narrow bar", () => dom(`(() => {
+    const help = [...${root}.querySelectorAll('.sf-seg')].find(seg => seg.textContent.includes('Help'));
+    return !!help && help.getBoundingClientRect().width > 0;
+  })()`));
+  await shot("notify-switch-on-360-dark");
+  await send("Emulation.setEmulatedMedia", { features: [] });
+  await send("Emulation.setDeviceMetricsOverride", { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false });
 
   // A new message while hidden: one notification, with the logo.
   await dom("setView(true, false), null");
@@ -74,9 +117,10 @@ export async function verifyNotifications({ root, send, dom, click, until, shot,
 
   // A reload, still hidden: the same event is not told again.
   await send("Page.reload");
-  await until("the reloaded tab", () => dom(`Boolean(${bell})`), 20000);
+  // Hidden, the tab connects but gets no frame; the status comes right after the connection.
+  await until("the reloaded tab connects", () => dom("!document.querySelector('#surface').hidden"), 20000);
+  await new Promise(resolve => setTimeout(resolve, 1500));
   await seen("Second notice fixture");
-  await new Promise(resolve => setTimeout(resolve, 500));
   assert.equal((await notes()).length, 1, "a reload must not notify of the same event again");
 
   // Another app in front: the tab stays visible and the click still opens the message.
@@ -87,10 +131,4 @@ export async function verifyNotifications({ root, send, dom, click, until, shot,
   await until("the clicked notice opens its message", () => dom(`${root}?.querySelector('[data-id^="layer.inbox"]')?.textContent.includes('Third notice fixture') ?? false`));
   await shot("notify-opened-1120");
 
-  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
-  await shot("notify-opened-1120-dark");
-  await send("Emulation.setDeviceMetricsOverride", { width: 360, height: 640, deviceScaleFactor: 1, mobile: false });
-  await shot("notify-switch-360-dark");
-  await send("Emulation.setEmulatedMedia", { features: [] });
-  await shot("notify-switch-360");
 }
