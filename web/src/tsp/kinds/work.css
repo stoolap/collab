@@ -38,7 +38,7 @@
 .sf-tool.card:is(.st-running, .st-error, .ask-card) { border-inline-start: 3px solid var(--work-state, var(--sf-c-accent)); }
 .sf-tool.st-error { --work-state: var(--work-bad); }
 .sf-tool.st-ask { --work-state: var(--work-warn); }
-.sf-tool-head, .sf-agent-row, .sf-agent-stats, .sf-agent-now, .sf-block-bar, .sf-block-foot {
+.sf-tool-head, .sf-agent-row, .sf-agent-stats, .sf-agent-summary, .sf-agent-now, .sf-block-bar, .sf-block-foot {
   display: flex; align-items: center; gap: 6px; min-width: 0;
 }
 .sf-tool-head { flex-wrap: wrap; padding: 5px 9px; }
@@ -85,8 +85,11 @@
 .sf-agent-name, .sf-agent-task, .sf-agent-now .intent { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
 .sf-agent-task { flex: 1 1 1em; }
 .sf-agent-task:empty { display: none; }
-/* If space runs out, move the stats as one group. Do not split a time or meter. */
-.sf-agent-stats { flex: none; margin-inline-start: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+/* Let secondary stats wrap without separating the percentage, meter and time. */
+.sf-agent-stats { flex: none; max-inline-size: 100%; flex-wrap: wrap; justify-content: end; margin-inline-start: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sf-agent-summary { flex: none; }
+.sf-agent-summary:empty { display: none; }
+.sf-agent-stats .model { max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; }
 .sf-agent-stats .dot { display: inline-block; width: .45em; height: .45em; border-radius: 50%; background: var(--sf-c-accent); margin-inline-end: 4px; }
 .sf-agent-meter { display: inline-block; width: 2.4em; height: 4px; background: var(--outline); border-radius: 4px; overflow: hidden; }
 .sf-agent-meter .fill { display: block; height: 100%; background: var(--sf-c-accent); }

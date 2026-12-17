@@ -224,13 +224,15 @@ function Agent(view: NodeView) {
         {model && <span className="model" title={model}>{typeof p.thinking === "string" && <i className="dot" data-span={p.thinking} />}{model.split("/").at(-1)}</span>}
         {!!number(stats.tools) && <span className="tools">{number(stats.tools)} tools</span>}
         {!!number(stats.requests) && <span className="req">{number(stats.requests)} req</span>}
-        {running && number(stats.done) !== undefined && <span className="done">{Math.round((number(stats.done) ?? 0) * 100)}%</span>}
-        {percent !== undefined ? <span className={classes("sf-agent-meter", percent >= 90 ? "bad" : percent >= 75 && "warn")}
-          title={text(stats.contextLabel) ?? `${percent}% context`} role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, percent)}>
-          <i className="fill" style={{ width: `${Math.min(100, percent)}%` }} />
-        </span> : tokens !== undefined && <span className="tok">{compact.format(tokens)}</span>}
         {cost > 0 && <span className="cost">{cost < 0.01 ? "<$0.01" : `$${cost.toFixed(2)}`}</span>}
-        <Clock className="time" age={number(stats.age)} took={number(stats.took)} live={live} />
+        <span className="sf-agent-summary">
+          {running && number(stats.done) !== undefined && <span className="done">{Math.round((number(stats.done) ?? 0) * 100)}%</span>}
+          {percent !== undefined ? <span className={classes("sf-agent-meter", percent >= 90 ? "bad" : percent >= 75 && "warn")}
+            title={text(stats.contextLabel) ?? `${percent}% context`} role="meter" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, percent)}>
+            <i className="fill" style={{ width: `${Math.min(100, percent)}%` }} />
+          </span> : tokens !== undefined && <span className="tok">{compact.format(tokens)}</span>}
+          <Clock className="time" age={number(stats.age)} took={number(stats.took)} live={live} />
+        </span>
       </span>
     </div>
     {retry ? <div className="sf-agent-now" title={text(retry.error)}>↻ retry {number(retry.attempt)}/{number(retry.max)} in <Clock className="time" age={number(retry.age) ?? 0} countdown={number(retry.delay) ?? 0} live /></div>

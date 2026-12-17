@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
-async function panel({ id, stream, gap, size, task, font }) {
+async function panel({ id, stream, gap, size, task, font, recorded }) {
   const out = (verb, body) => ({ dir: "out", verb, body });
   const overlay = { id, k: "overlay", p: { side: "right", head: "Member activity", size }, c: [
     { id: stream, k: "scroll", p: { stick: "end", gap, max: { h: "8lines" } }, c: Array.from({ length: 12 }, (_, i) =>
       i % 2 === 0 ? { id: `${stream}.${i}`, k: "text", p: { text: "Inspecting the saved report" } }
         : { id: `${stream}.${i}`, k: "tool", p: { name: "bash", title: "Read the report", status: "done" } }) },
   ] };
-  if (task) overlay.c.unshift({ id: `${id}.agent`, k: "agent", p: {
+  if (task) overlay.c.unshift({ id: `${id}.agent`, k: "agent", p: recorded ?? {
     name: "@member", agent: "writer", status: "running", task, badges: [{ text: "loop", tone: "warning" }],
     stats: { context: 0.41, done: 0.64, age: 519000, cost: 0.25 },
   } });
@@ -22,6 +23,7 @@ async function panel({ id, stream, gap, size, task, font }) {
     const stats = row.querySelector(".sf-agent-stats");
     const elapsed = stats.querySelector(".time");
     const title = row.querySelector(".sf-agent-task");
+    const critical = [stats.querySelector(".done"), stats.querySelector(".sf-agent-meter"), elapsed];
     const range = document.createRange();
     range.selectNodeContents(elapsed);
     const center = el => (rect(el).top + rect(el).bottom) / 2;
@@ -29,7 +31,7 @@ async function panel({ id, stream, gap, size, task, font }) {
     return {
       width: rect(root.querySelector(".sf-ov-card")).width,
       lines: range.getClientRects().length,
-      aligned: [...stats.children].every(el => Math.abs(center(el) - center(elapsed)) < 1),
+      aligned: critical.every(el => Math.abs(center(el) - center(elapsed)) < 1),
       contained: row.scrollWidth === row.clientWidth && (taskBox.right <= statsBox.left || taskBox.bottom <= statsBox.top),
       truncated: title.clientWidth > 0 && title.scrollWidth > title.clientWidth && getComputedStyle(title).textOverflow === "ellipsis",
       title: title.title,
@@ -63,4 +65,11 @@ export async function verifyMemberHeader(evaluate) {
     assert.deepEqual(actual, { width, lines: 1, aligned: true, contained: true, truncated: true, title: task },
       `${width}px, ${font ?? "default font"}: ${JSON.stringify(boxes)}`);
   }
+  const fixture = readFileSync(new URL("../fixtures/kinds/agent.jsonl", import.meta.url), "utf8").trim().split("\n").map(JSON.parse);
+  const recorded = fixture.flatMap(record => record.body?.ops ?? []).find(op => op[0] === "add" && op[1] === "main")[4].c
+    .find(node => node.id === "main.running").p;
+  const args = { id: "layer.member", stream: "layer.member.stream", gap: "sm", size: "sm", task: recorded.task, recorded };
+  const { boxes, ...actual } = await evaluate(`(${panel})(${JSON.stringify(args)})`);
+  assert.deepEqual(actual, { width: 320, lines: 1, aligned: true, contained: true, truncated: true, title: recorded.task },
+    `320px, complete agent fixture: ${JSON.stringify(boxes)}`);
 }
