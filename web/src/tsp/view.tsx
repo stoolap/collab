@@ -274,6 +274,7 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader }: {
     <div className="sf-main-area">
       <div className="sf-main-viewport" ref={scroller} tabIndex={0} data-following="" onScroll={onScroll}>
         <div className="sf-main-content" ref={body}><Region store={store} id="main" scope={scope} app={app} fold={fold} reveal={reveal} /></div>
+        {reading && <div className="sf-main-fade" aria-hidden="true" />}
       </div>
       <div className="sf-main-floats">
         <ScrollJump className="sf-main-jump" ref={jump} hidden aria-label={jumpName}

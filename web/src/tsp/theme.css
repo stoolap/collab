@@ -152,6 +152,8 @@
   --theme-jump-size: 34px;
   --theme-jump-inset: var(--theme-space-20);
   --theme-jump-label-size: 20ch;
+  --theme-transcript-fade: 64px;
+  --theme-transcript-blur: 4px;
   --theme-orbit-size: 12px;
   --theme-orbit-size-small: 10px;
   --theme-orbit-dot-size: 3px;

@@ -56,6 +56,26 @@
 :where(.sf-surface button) { font-weight: var(--theme-medium); }
 .sf-reader > :is(.sf-main-area, .sf-dock) { margin-left: var(--sf-reader-left, 0px); margin-right: var(--sf-reader-right, 0px); }
 .sf-reader .sf-main-viewport { scrollbar-gutter: stable both-edges; }
+/* The jump is visible only with more content below. Keep the fade inside the scrollbar gutters and out of the scroll range. */
+.sf-main-fade {
+  display: none; position: sticky; inset-block-end: 0; z-index: 1;
+  block-size: var(--theme-transcript-fade); margin-block-start: calc(-1 * var(--theme-transcript-fade));
+  pointer-events: none; overflow-anchor: none;
+}
+.sf-main-viewport:has(+ .sf-main-floats > .sf-main-jump:not([hidden])) > .sf-main-fade { display: block; }
+.sf-main-fade::before, .sf-main-fade::after { position: absolute; inset: 0; }
+.sf-main-fade::after {
+  content: "";
+  background: linear-gradient(transparent, color-mix(in srgb, var(--page) 10%, transparent) 30%,
+    color-mix(in srgb, var(--page) 55%, transparent) 65%, var(--page));
+}
+@supports (backdrop-filter: blur(1px)) {
+  .sf-main-fade::before {
+    content: "";
+    backdrop-filter: blur(var(--theme-transcript-blur));
+    mask-image: linear-gradient(transparent, rgb(0 0 0 / 15%) 24%, rgb(0 0 0 / 80%) 58%, black 84%);
+  }
+}
 .sf-reader .sf-main { --sf-block-gap: var(--theme-space-20); width: min(880px, calc(100% - var(--theme-space-12))); margin-inline: auto; padding-block: var(--theme-space-24) var(--theme-space-20); }
 .sf-reader .sf-main > * { min-width: 0; }
 .sf-reader .sf-dock { flex: 0 1 auto; min-height: 0; max-height: calc(100% - min(25%, 108px)); overflow: clip; }

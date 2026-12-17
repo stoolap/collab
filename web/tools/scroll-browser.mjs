@@ -149,16 +149,70 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
   const rect = selector => evaluate(`(() => { const r = ${selector}.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right }; })()`);
   const outside = async (upper, lower) => assert.ok((await rect(upper)).bottom <= (await rect(lower)).top, "vertical bounds do not overlap");
   const layouts = shots ? [[1100, false], [1100, true], [360, false], [360, true], [1440, false]] : [[360, false], [1440, true]];
+  const fade = () => evaluate(`(() => {
+    const view = ${view}, band = view.querySelector('.sf-main-fade');
+    const r = band?.getBoundingClientRect(), blur = band && getComputedStyle(band, '::before');
+    return { height: r?.height ?? 0, bottom: r?.bottom, pageEnd: view.scrollHeight,
+      pointer: band && getComputedStyle(band).pointerEvents,
+      background: band && getComputedStyle(band, '::after').backgroundImage,
+      blur: blur?.backdropFilter, mask: blur?.maskImage };
+  })()`);
   for (const [width, dark] of layouts) {
     sequence = 1;
     await resize(width);
-    await draw(scrollScene(), dark, true);
+    const scene = scrollScene();
+    scene[1].body.ops[0][4].c[295] = { id: "fade-button", k: "button", p: { text: "Open this step" } };
+    await draw(scene, dark, true);
     await move({ x: 10, y: 10 });
+    await end();
+    const tail = await fade();
+    assert.equal(tail.height, 0, "the tail does not fade while following");
+    const name = `jump-${width}-${dark ? "dark" : "light"}`;
+    if (shots) await capture(`${name}-tail`);
     await wheel(-400);
     const dock = get(".sf-dock");
     await checkPaint(jump);
-    const name = `jump-${width}-${dark ? "dark" : "light"}`;
+    const gradient = await fade();
+    assert.match(gradient.background, /^linear-gradient\(/, "the clipped transcript fades when more content is below");
+    assert.deepEqual([gradient.height, gradient.pointer, gradient.pageEnd], [64, "none", tail.pageEnd]);
+    assert.ok(Math.abs(gradient.bottom - (await rect(view)).bottom) < 1, "the effect stops at the bottom of the transcript");
+    assert.equal(gradient.blur, "blur(4px)");
+    assert.match(gradient.mask, /^linear-gradient\(/);
     if (shots) await capture(`${name}-round`);
+    const underFade = await evaluate(`(async () => {
+      const view = ${view}, button = ${get('[data-id="fade-button"]')};
+      const bottom = view.getBoundingClientRect().bottom;
+      const r = button.getBoundingClientRect();
+      view.scrollTop += r.top + r.height / 2 - bottom + 24;
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const b = button.getBoundingClientRect();
+      return { x: b.left + 20, y: b.top + b.height / 2 };
+    })()`);
+    assert.ok(Math.abs((await rect(view)).bottom - underFade.y - 24) < 1, "the click is in the faded band");
+    for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, ...underFade, button: "left", clickCount: 1 });
+    assert.deepEqual(await evaluate("kindEvents.splice(0)"), [{ ev: "action", id: "fade-button", act: "click", sf: "scroll-scene" }]);
+    const [start, stop] = await evaluate(`(async () => {
+      const view = ${view}, text = ${get('[data-id="row.296"]')}.firstChild;
+      const range = document.createRange();
+      range.setStart(text, 0); range.setEnd(text, 12);
+      const first = range.getBoundingClientRect();
+      view.scrollTop += first.top + first.height / 2 - view.getBoundingClientRect().bottom + 24;
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const r = range.getBoundingClientRect(), y = Math.round(r.top + r.height / 2);
+      return [{ x: Math.round(r.left + 1), y }, { x: Math.round(r.right - 1), y }];
+    })()`);
+    assert.equal(await evaluate(`${root}.elementFromPoint(${start.x}, ${start.y}).dataset.id`), "row.296");
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", ...start, button: "left", buttons: 1, clickCount: 1 });
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...stop, button: "left", buttons: 1 });
+    await ticks();
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...stop, button: "left", clickCount: 1 });
+    await ticks();
+    assert.match(await evaluate(`${root}.getSelection().toString()`), /A line/);
+    await evaluate(`${root}.getSelection().removeAllRanges()`);
+    const selectedAt = (await state()).top;
+    await send("Input.dispatchMouseEvent", { type: "mouseWheel", ...start, deltaX: 0, deltaY: -96 });
+    await ticks();
+    assert.ok((await state()).top < selectedAt, "the wheel scrolls through the faded band");
     await move(await point(jump));
     await ticks();
     await checkPaint(jump, "hover");
@@ -178,6 +232,7 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
       const xy = await point(jump);
       for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, ...xy, button: "left", clickCount: 1 });
       await end();
+      assert.equal((await fade()).height, 0, "returning to the tail clears the fade");
     } else {
       const { x, y } = await point(jump);
       assert.equal(await evaluate(`!!${root}.elementFromPoint(${x}, ${y})?.closest('.sf-ov-card')`), true, "covering panel owns the point");
