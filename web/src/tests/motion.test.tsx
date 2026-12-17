@@ -39,6 +39,25 @@ test("elapsed reads as Tern's short and clock formats", () => {
   expect([12000, 245000, 3723000].map(ms => formatElapsed(ms, "clock"))).toEqual(["0:12", "4:05", "1:02:03"]);
 });
 
+test("only the member card timer drops seconds at the minute boundary", () => {
+  vi.useFakeTimers();
+  const v = mount();
+  const time = (id: string) => node(id, "elapsed", { role: "omp.tray.time", age: 59_900 });
+  const card = (id: string, item: string) => ({ ...node(id, "col", { item }), c: [
+    { ...node(`${id}.head`, "row", { role: "omp.tray.head" }), c: [time(`${id}.time`)] },
+  ] });
+  v.draw([card("member", "agent"), card("job", "job"),
+    { ...node("peek", "row", { role: "omp.tray.peek.head" }), c: [time("peek.time")] }]);
+  const times = () => ["member.time", "job.time", "peek.time"].map(id => v.node(id).textContent);
+  expect(times()).toEqual(["59.9s", "59.9s", "59.9s"]);
+  tick(100);
+  expect(times()).toEqual(["1m", "1m 00s", "1m 00s"]);
+  tick(59_000);
+  expect(times()).toEqual(["1m", "1m 59s", "1m 59s"]);
+  tick(1000);
+  expect(times()).toEqual(["2m", "2m 00s", "2m 00s"]);
+});
+
 test("elapsed ticks from the age it got, counts down to zero, and waits while the document is hidden", () => {
   vi.useFakeTimers();
   const v = mount();

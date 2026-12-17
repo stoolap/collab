@@ -34,12 +34,12 @@ function Shimmer({ node: { props: p }, attrs }: NodeView) {
 
 const pad = (n: number) => String(n).padStart(2, "0");
 /** Tern's elapsed text: `short` is `12.3s`, `4m 05s`, `1h 02m`; `clock` is `0:12`, `4:05`, `1:02:03`. */
-export function formatElapsed(ms: number, format: "short" | "clock") {
+export function formatElapsed(ms: number, format: "short" | "clock" | "compact") {
   const tenths = Math.floor(Math.max(0, ms) / 100);
   const s = Math.floor(tenths / 10);
   const [h, m, sec] = [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60];
   if (format === "clock") return h ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
-  return s < 60 ? `${s}.${tenths % 10}s` : h ? `${h}h ${pad(m)}m` : `${m}m ${pad(sec)}s`;
+  return s < 60 ? `${s}.${tenths % 10}s` : h ? `${h}h ${pad(m)}m` : format === "compact" ? `${m}m` : `${m}m ${pad(sec)}s`;
 }
 
 // The view's own clock: it waits while the document is hidden and reads the time again when it shows.
@@ -62,8 +62,8 @@ function useNow(next: (now: number) => number | undefined) {
   return now;
 }
 
-function Elapsed({ node: { props: p }, attrs }: NodeView) {
-  const format = p.format === "clock" ? "clock" : "short";
+function Elapsed({ node: { props: p }, attrs, compact }: NodeView & { compact?: boolean }) {
+  const format = p.format === "clock" ? "clock" : compact ? "compact" : "short";
   const stopped = finite(p.stopped);
   const age = finite(p.age) ?? 0;
   // A new age value starts the count again; a set of other props leaves it running.
@@ -76,11 +76,15 @@ function Elapsed({ node: { props: p }, attrs }: NodeView) {
     if (stopped !== undefined) return;
     const ms = shown(clock(at));
     if (age < 0 && ms <= 0) return;
-    // Wait for the next change of the text: tenths below a minute in short format, else seconds.
-    const step = format === "short" && ms < 60000 ? 100 : 1000;
+    const step = format === "clock" ? 1000 : ms < 60000 ? 100 : format === "compact" ? 60000 : 1000;
     return age < 0 ? (ms % step || step) : step - (ms % step);
   }));
   return <span {...attrs} role="timer">{formatElapsed(shown(now), format)}</span>;
+}
+
+export function TrayElapsed(view: NodeView) {
+  const compact = view.useNodeValue(view.node.parent, (head, node) => head?.props.role === "omp.tray.head" && node(head.parent)?.props.item === "agent");
+  return <Elapsed {...view} compact={compact} />;
 }
 
 function Progress({ node: { props: p }, attrs }: NodeView) {

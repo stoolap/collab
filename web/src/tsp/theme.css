@@ -33,6 +33,11 @@
   --theme-composer-shadow: 0 4px 12px var(--theme-shadow-raised);
   --theme-composer-inset: 8px;
   --theme-composer-bottom: 20px;
+  --theme-tray-card-min: 180px;
+  --theme-tray-card-end: 12px;
+  --theme-tray-meter-track: 40px;
+  --theme-tray-selection: color-mix(in srgb, var(--theme-text) 8%, transparent);
+  --theme-tray-offscreen-strength: 45%;
   --theme-chart-earth: light-dark(#8a5a2b, #d9a873);
   --theme-chart-teal: light-dark(#2f6f6a, #7fc9c1);
   --theme-chart-berry: light-dark(#7a3d6b, #d59cc8);

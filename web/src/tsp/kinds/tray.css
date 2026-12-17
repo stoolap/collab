@@ -130,13 +130,14 @@
 
 .sf-tray .sf-tray-card {
   position: relative; flex: none; display: flex; flex-direction: column; gap: 2px;
-  width: var(--sf-tray-cw, 220px); height: 64px; padding: 9px 12px 0 13px; overflow: hidden;
+  width: var(--sf-tray-cw, var(--theme-tray-card-min)); height: 64px; padding: 9px var(--theme-tray-card-end) 0 13px; overflow: hidden;
   scroll-snap-align: start; white-space: nowrap; cursor: default;
 }
 .sf-tray .sf-tray-card + .sf-tray-card::before { content: ""; position: absolute; left: 0; top: 12px; bottom: 8px; width: 1px; background: var(--l1); }
 .sf-tray .sf-tray-card:hover { background-color: var(--fill-2); }
 .sf-tray .sf-tray-card:active { background-color: var(--fill-3); }
-.sf-tray .sf-tray-card[aria-selected="true"] { background-color: var(--row-cur); outline: 1px solid var(--accent-ring); outline-offset: -1px; }
+.sf-tray .sf-tray-card[aria-selected="true"] { background-color: var(--theme-tray-selection); }
+.sf-tray[data-keyboard] .sf-tray-card[aria-selected="true"] { outline: 1px solid var(--accent-ring); outline-offset: -1px; }
 .sf-tray .sf-tray-card[aria-selected="true"]::before, .sf-tray .sf-tray-card[aria-selected="true"] + .sf-tray-card::before { opacity: 0; }
 .sf-tray .sf-tray-card.viewed { background-color: var(--warn-tint); box-shadow: inset 0 0 0 1px var(--warn-border); }
 .sf-tray .sf-tray-card.viewed:hover { background-color: var(--warn-tint-strong); }
@@ -175,6 +176,9 @@
 .sf-tray [data-role="omp.tray.meta"] { flex: none; gap: 8px; min-width: 0; font: 12px/15px var(--tray-sans); font-variant-numeric: tabular-nums; color: var(--t3); }
 .sf-tray [data-role="omp.tray.model"] { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sf-tray [data-role="omp.tray.stats"] { flex: none; margin-left: auto; color: var(--t4); }
+.sf-tray .sf-tray-card [data-role="omp.tray.stats"].sf-meter[data-style="bar"] { flex: 0 1 auto; min-width: min-content; }
+.sf-tray .sf-tray-card [data-role="omp.tray.stats"] .sf-mt-track { min-width: 0; width: var(--theme-tray-meter-track); }
+.sf-tray [data-role="omp.tray.runs"] { min-width: 0; overflow: hidden; }
 .sf-tray [data-role="omp.tray.glance"] { flex-wrap: wrap; align-items: center; column-gap: 6px; row-gap: 0; min-width: 0; height: 32px; overflow: hidden; font: 12px/17px var(--tray-sans); color: var(--t2); }
 .sf-tray [data-role="omp.tray.stage"] { flex: 1 0 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 12px/15px var(--tray-sans); color: var(--t3); }
 .sf-tray [data-role="omp.tray.out"] { flex: none; min-width: 0; overflow: hidden; white-space: pre; text-overflow: ellipsis; font: 11px/16px var(--sf-mono); color: var(--t3); }
@@ -202,8 +206,9 @@
 .sf-tray .sf-tray-lane { position: absolute; left: calc(var(--sf-tray-main-w) + 13px); right: 8px; bottom: 0; display: flex; align-items: center; gap: 10px; height: 14px; }
 .sf-tray .sf-tray-scrub { position: relative; flex: 1 1 0; min-width: 0; height: 14px; }
 .sf-tray .sf-tray-segs { position: absolute; left: 0; right: 0; top: 6px; height: 3px; display: flex; align-items: flex-end; gap: 1px; }
-.sf-tray .sf-tray-segs > i { position: relative; flex: 1 1 0; min-width: 0; height: 3px; border-radius: 1px; background: var(--fleet-c); }
-.sf-tray .sf-tray-segs > i[data-status="queued"] { background: var(--fill-4); }
+.sf-tray .sf-tray-segs > i { --lane-ink: var(--fleet-c); position: relative; flex: 1 1 0; min-width: 0; height: 3px; border-radius: 1px; background: var(--lane-ink); }
+.sf-tray .sf-tray-segs > i[data-status="queued"] { --lane-ink: var(--fill-4); }
+.sf-tray .sf-tray-segs > i.out:not(.sel, .viewed) { background: color-mix(in srgb, var(--lane-ink) var(--theme-tray-offscreen-strength), transparent); }
 .sf-tray .sf-tray-segs > i > .sf-fg { position: absolute; left: calc(50% - 4px); bottom: 5px; scale: 0.7; }
 .sf-tray .sf-tray-segs > i:is(.sel, .viewed) > .sf-fg { display: none; }
 .sf-tray .sf-tray-segs > i.viewed::before { content: ""; position: absolute; left: 50%; bottom: 5px; width: 7px; height: 3px; margin-left: -3.5px; border-radius: 1.5px; background: var(--warn); }

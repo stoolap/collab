@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import type { Node } from "../../engine";
 import { classes, number, plain, text, type NodeAttrs, type NodeView, type Renderers } from "../common";
 import { layout } from "./layout";
+import { TrayElapsed } from "./motion";
 import type { ViewStore } from "../store";
 import { Icon } from "./symbols";
 import { useStore } from "../view";
@@ -30,7 +31,7 @@ const comeInMs = 250, foldMs = 950;
 /** A Kill waits this long for its second press. */
 export const killMs = 3000;
 // The cards' row and the closer look, in px; the transcript keeps 200 px.
-const cardsPx = 78, rowPx = 28, peekPx = 152, transcriptPx = 200, cardMinPx = 220;
+const cardsPx = 78, rowPx = 28, peekPx = 152, transcriptPx = 200;
 
 interface Card { id: string; ref: string; status: Status; item: string; look: boolean; count: number; waiting: boolean }
 type Tier = "full" | "row" | "dots";
@@ -174,12 +175,15 @@ function TrayCard({ card, selected, viewed, line, kill, onClick, onOpen, onMenu,
   </div>;
 }
 
-function Lane({ cards, selected, viewed, readonly, tape }: { cards: Card[]; selected?: string; viewed: string; readonly: boolean; tape(): void }) {
+function Lane({ cards, selected, viewed, first, end, readonly, tape }: {
+  cards: Card[]; selected?: string; viewed: string; first: number; end: number; readonly: boolean; tape(): void;
+}) {
   const counts = new Map<Status, number>();
   for (const card of cards) counts.set(card.status, (counts.get(card.status) ?? 0) + (card.item === "done" ? card.count : 1));
   return <div className="sf-tray-lane">
     <div className="sf-tray-scrub"><div className="sf-tray-segs">
-      {cards.map(card => <i key={card.id} data-status={card.status} className={classes(card.ref === selected && "sel", card.ref === viewed && "viewed")}>
+      {cards.map((card, i) => <i key={card.id} data-status={card.status}
+        className={classes(card.ref === selected && "sel", card.ref === viewed && "viewed", (i < first || i >= end) && "out")}>
         {card.status === "failed" && <i className="sf-fg" data-g="failed" />}
       </i>)}
     </div></div>
@@ -212,9 +216,8 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
   const [inside, setInside] = useState(false);
   const [summoned, setSummoned] = useState(false);
   const [tier, setTier] = useState<{ tier: Tier; peek: boolean }>({ tier: "full", peek: true });
-  const [width, setWidth] = useState(0);
-  const [fade, setFade] = useState(0);
-  const [more, setMore] = useState({ l: false, r: false });
+  const [{ width, fade, min }, setStripSize] = useState({ width: 0, fade: 0, min: 180 });
+  const [visible, setVisible] = useState({ l: false, r: false, first: 0, end: 0 });
   const act = (name: string, value: string) => emit({ ev: "action", act: name, value });
   // A menu and a kill confirm hold only while their card is there and still offers them: a frame
   // that drops the card, settles it or makes the tray read-only disarms them.
@@ -245,10 +248,13 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
 
   // The strip's width and its faded edges (--sf-tray-fade) set the cards' width.
   const lane = useCallback(() => {
-    const across = strip.current?.clientWidth ?? 0;
-    setWidth(was => was === across ? was : across);
-    const edge = strip.current ? parseFloat(getComputedStyle(strip.current).getPropertyValue("--sf-tray-fade")) || 0 : 0;
-    setFade(was => was === edge ? was : edge);
+    const el = strip.current;
+    if (!el) return;
+    const style = getComputedStyle(el);
+    const across = el.clientWidth;
+    const edge = parseFloat(style.getPropertyValue("--sf-tray-fade")) || 0;
+    const card = parseFloat(style.getPropertyValue("--theme-tray-card-min")) || 180;
+    setStripSize(was => was.width === across && was.fade === edge && was.min === card ? was : { width: across, fade: edge, min: card });
   }, []);
   // A short pane shrinks the cards to one line, then to the dots, so the transcript keeps its room.
   useLayoutEffect(() => {
@@ -271,14 +277,21 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
     measure();
     return () => observer.disconnect();
   }, [lane]);
+  const mode = inTray && tier.tier === "dots" ? "row" : tier.tier;
+  const open = cards.length > 0 && (shown || summoned || inTray) && mode !== "dots";
+  // With cards out of view, the faded edges show only those cards: the whole ones fit between the edges.
+  const fits = (room: number) => Math.max(1, Math.min(cards.length, Math.floor(room / min)));
+  const room = fade && cards.length > fits(width) ? Math.max(1, width - 2 * fade) : width;
+  const cardWidth = width ? Math.floor(room / fits(room)) : undefined;
   const scrolled = useCallback(() => {
     const el = strip.current;
     if (!el) return;
-    const l = el.scrollLeft > 1, r = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
-    setMore(was => was.l === l && was.r === r ? was : { l, r });
-  }, []);
-  const mode = inTray && tier.tier === "dots" ? "row" : tier.tier;
-  const open = cards.length > 0 && (shown || summoned || inTray) && mode !== "dots";
+    const start = el.scrollLeft, finish = start + el.clientWidth;
+    const l = start > 1, r = finish < el.scrollWidth - 1;
+    const first = cardWidth ? Math.max(0, Math.ceil((start - 1) / cardWidth)) : 0;
+    const end = cardWidth ? Math.floor((finish + 1) / cardWidth) : 0;
+    setVisible(was => was.l === l && was.r === r && was.first === first && was.end === end ? was : { l, r, first, end });
+  }, [cardWidth]);
   // The strip narrows on its own when the Main column shows or hides: the cards fit it again.
   useLayoutEffect(() => {
     const el = strip.current;
@@ -304,10 +317,7 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
 
   // The one-line tier shows the selected card, the viewed one, at rest the first.
   const line = [selected, viewed.name].find(ref => cards.some(card => card.ref === ref)) ?? cards[0]?.ref;
-  // With cards out of view, the faded edges (--sf-tray-fade) show only those cards: the whole ones fit between them.
-  const fits = (room: number) => Math.max(1, Math.min(cards.length, Math.floor(room / cardMinPx)));
-  const room = fade && cards.length > fits(width) ? width - 2 * fade : width;
-  const cardWidth = width ? Math.floor(room / fits(room)) : undefined;
+  const rowIndex = mode === "row" ? cards.findIndex(card => card.ref === line) : -1;
 
   // The card whose closer look shows: a click on it closes the look.
   const openCard = (card: Card) => {
@@ -360,9 +370,10 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
             setMenu({ card, x: e.clientX - (box?.left ?? 0), y: e.clientY - (box?.top ?? 0) });
           }} />)}
       </div>
-      <button type="button" className="sf-tray-chev prev" aria-label="Previous" onClick={() => strip.current?.scrollBy({ left: -(cardWidth ?? cardMinPx) })}><Icon name="chev" /></button>
-      <button type="button" className="sf-tray-chev next" aria-label="Next" onClick={() => strip.current?.scrollBy({ left: cardWidth ?? cardMinPx })}><Icon name="chev" /></button>
-      <Lane cards={cards} selected={selected} viewed={viewed.name} readonly={readonly} tape={() => act("fleet.tape", "on")} />
+      <button type="button" className="sf-tray-chev prev" aria-label="Previous" onClick={() => strip.current?.scrollBy({ left: -(cardWidth ?? min) })}><Icon name="chev" /></button>
+      <button type="button" className="sf-tray-chev next" aria-label="Next" onClick={() => strip.current?.scrollBy({ left: cardWidth ?? min })}><Icon name="chev" /></button>
+      <Lane cards={cards} selected={selected} viewed={viewed.name} first={rowIndex < 0 ? visible.first : rowIndex}
+        end={rowIndex < 0 ? visible.end : rowIndex + 1} readonly={readonly} tape={() => act("fleet.tape", "on")} />
     </div>;
   } else if (cards.length) {
     body = <div className="sf-deco sf-tray-dots">
@@ -372,7 +383,7 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
   }
   return <div {...attrs} ref={root} data-keyboard={inTray ? "" : undefined}
     className={classes(attrs.className, "sf-tray", `tier-${open ? mode : "dots"}`, open && !!peek && tier.peek && "peek",
-      more.l && "more-l", more.r && "more-r", !!viewed.name && "viewing", viewed.crumb && "crumb", !cards.length && "sf-void")}
+      visible.l && "more-l", visible.r && "more-r", !!viewed.name && "viewing", viewed.crumb && "crumb", !cards.length && "sf-void")}
     onPointerEnter={() => setInside(true)} onPointerLeave={() => { setInside(false); setSummoned(false); }}>
     <div className="sf-tray-peek">{peek && child(peek.id)}</div>
     {body}
@@ -395,6 +406,7 @@ function DoneRow({ attrs, ...view }: NodeView) {
 
 export const trayRoles = {
   "omp.tray": { View: Tray, props: [] },
+  "omp.tray.time": { View: TrayElapsed, props: [] },
   "omp.tray.ev": { View: Stated, props: [] },
   "omp.tray.done.item": { View: DoneRow, props: [] },
 } satisfies Renderers;

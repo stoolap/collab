@@ -457,6 +457,9 @@ run: try {
     if (!node || typeof node !== "object") return;
     const check = /^dock\.checks\.(c\d+)\.time$/.exec(node.id ?? "");
     if (check) node.p.stopped = ages[check[1]];
+    const member = /^dock\.tray\.(fable|web1|opus)\.head\.time$/.exec(node.id ?? "");
+    if (member) node.p.stopped = { fable: 59_900, web1: 85_000, opus: 3_723_000 }[member[1]];
+    if (node.id === "dock.tray.fable.meta.stats") Object.assign(node.p, { value: 1, label: "100%" });
     Object.values(node).forEach(aged);
   };
   const dockRecords = readFileSync(new URL("../fixtures/dock.jsonl", import.meta.url), "utf8").trim().split("\n").map(JSON.parse)
@@ -530,6 +533,29 @@ run: try {
     })()`);
     assert.deepEqual(colors, { neutral: true, semantic: true }, `composer bar in ${dark ? "dark" : "light"} mode`);
   }
+  await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
+  for (const dark of [false, true]) {
+    await evaluate(`window.drawRecording(${JSON.stringify(dockRecords)}, null, ${dark}, true)`);
+    const point = await evaluate(`(() => {
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      const b = root.querySelector('.sf-tray-card').getBoundingClientRect();
+      return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+    })()`);
+    if (shots) await capture(`tray-start-${dark ? "dark" : "light"}`);
+    for (const type of ["mousePressed", "mouseReleased"])
+      await send("Input.dispatchMouseEvent", { ...point, type, button: "left", clickCount: 1 });
+    const selected = await evaluate(`(() => {
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      const card = root.querySelector('.sf-tray-card[aria-selected="true"]');
+      const meter = card?.querySelector('.sf-mt-lbl');
+      return { card: card?.dataset.id, fill: card && getComputedStyle(card).backgroundColor,
+        meter: meter?.textContent, inset: meter && Math.round(card.getBoundingClientRect().right - meter.getBoundingClientRect().right) };
+    })()`);
+    assert.equal(selected.card, "dock.tray.fable");
+    assert.notEqual(selected.fill, "rgba(0, 0, 0, 0)");
+    assert.deepEqual([selected.meter, selected.inset], ["100%", 12], "the whole label sits 12 px inside the separator");
+    if (shots) await capture(`tray-selected-${dark ? "dark" : "light"}`);
+  }
   async function dockAt(width, member, at) {
       const dock = await evaluate(`(async () => {
         const root = document.querySelector('.tsp-surface').shadowRoot;
@@ -565,9 +591,20 @@ run: try {
         const padded = whole.flatMap(([card, b]) => {
           const pad = getComputedStyle(card);
           const room = { left: b.left + parseFloat(pad.paddingLeft), right: b.right - parseFloat(pad.paddingRight) };
-          return [...card.querySelectorAll('[data-role^="omp.tray."]')].filter(el => box(el).width > 0 && !inside(room, box(el)))
-            .map(el => el.dataset.role);
+          return [...card.querySelectorAll('[data-role^="omp.tray."], .sf-mt-lbl')].filter(el => box(el).width > 0 && !inside(room, box(el)))
+            .map(el => el.dataset.role ?? el.textContent);
         });
+        const segments = [...tray.querySelectorAll('.sf-tray-segs > i')];
+        const wrongShade = cards.flatMap(([card, b], i) => {
+          const segment = segments[i];
+          const out = segment.classList.contains('out');
+          const color = getComputedStyle(segment).backgroundColor;
+          segment.classList.remove('out');
+          const dimmed = color !== getComputedStyle(segment).backgroundColor;
+          segment.classList.toggle('out', out);
+          return dimmed === (!inside(lane, b) && !segment.matches('.sel, .viewed')) ? [] : [card.dataset.id];
+        });
+        const time = id => root.querySelector('[data-id="dock.tray.' + id + '.head.time"]').textContent;
         // A card's tone colors its chrome, as in Tern; its untoned texts keep their own color. The muted tone is
         // the grey those texts take anyway.
         const tinted = [...strip.querySelectorAll('.sf-tray-card[data-tone]:not([data-tone="neutral"], [data-tone="muted"])')].flatMap(card => {
@@ -583,7 +620,7 @@ run: try {
         return { edges, gaps: new Set(gaps).size === 1 && gaps[0] > 0, shown, cut: pill.querySelector('.t').title,
           inRow: [...activity.querySelectorAll('[data-role="omp.working"] > *, .sf-ck-pill, .sf-ck-pill > *')].every(el => box(el).width === 0 || inside(row, box(el))),
           bars: new Set(bars.map(b => Math.round(b.left) + ':' + Math.round(b.right))).size, whole: whole.length > 0, faded, padded,
-          times, tinted, main: ${member} ? box(root.querySelector('.sf-tray-main')).width > 0 && lane.left > box(tray).left + 1
+          times, memberTimes: ['fable', 'web1', 'opus'].map(time), wrongShade, tinted, main: ${member} ? box(root.querySelector('.sf-tray-main')).width > 0 && lane.left > box(tray).left + 1
             : getComputedStyle(root.querySelector('.sf-tray-main')).display === 'none' && Math.round(lane.left) === Math.round(box(tray).left) + 1,
           layered: Math.abs(trayBox.left - composer.left - 8) <= 1 && Math.abs(composer.right - trayBox.right - 8) <= 1
             && parseFloat(getComputedStyle(root.querySelector('[data-composer-part="composer"]')).borderTopLeftRadius) > 10
@@ -596,6 +633,7 @@ run: try {
       assert.deepEqual(dock, { edges: [], gaps: true, shown: true, inRow: true,
         cut: "1 · Canlı web sayfasında mesajlardaki görseller yüklenmiyor: sayfa kuralı (CSP) data: adreslerini reddediyor (from #26771)",
         bars: 1, times: ["51.7s", "1m 20s", "10m 20s", "12h 05m"], tinted: [], whole: true, faded: 0, padded: [], main: true, layered: true,
+        memberTimes: ["59.9s", "1m", "1h 02m"], wrongShade: [],
         bottom: width === 360 ? 10 : 20, stop: "50%",
         well: "rgba(0, 0, 0, 0)", caret: true, spill: false },
         `dock at ${width}px, ${member ? "viewing a member" : "main"}, tray at its ${at}`);
