@@ -56,13 +56,17 @@ fn record(path: &Path, app: &mut App) -> String {
 
 /// The web page's own surface is inline (`web_screen.rs`): its Reader draws only that.
 fn record_as(path: &Path, app: &mut App, options: SurfaceOptions) -> String {
-    let mut session = session(path, peer());
-    let surface = session.open(options).unwrap();
-    session.stylesheet(surface, "collab", Some(SHEET)).unwrap();
     app.tern = true;
     // Help includes the paths of its two config files. The view does not read them.
     app.paths.data = "demo/.collab".into();
-    session.render(surface, app.view()).unwrap();
+    record_view(path, options, app.view())
+}
+
+fn record_view(path: &Path, options: SurfaceOptions, view: View<Msg>) -> String {
+    let mut session = session(path, peer());
+    let surface = session.open(options).unwrap();
+    session.stylesheet(surface, "collab", Some(SHEET)).unwrap();
+    session.render(surface, view).unwrap();
     session.close_surface(surface, false).unwrap();
     session.close().unwrap();
     normalized(path)
@@ -114,8 +118,7 @@ impl Inventory {
         let lines: Vec<Value> = log.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
         let first = |verb| lines.iter().position(|line| line["dir"] == "out" && line["verb"] == verb).unwrap_or_else(|| panic!("{name}: no {verb}"));
         assert!(first("o") < first("s") && first("s") < first("f") && first("f") < first("x"), "{name}: message order");
-        let sheet = if name == "setup" { crate::tui::setup::SETUP_SHEET } else { SHEET };
-        assert_eq!(lines[first("s")]["body"]["css"], sheet, "{name}");
+        assert_eq!(lines[first("s")]["body"]["css"], SHEET, "{name}");
         assert!(log.contains(marker), "{name}: missing {marker}");
         for private in ["/home/", "/Users/", "/tmp/", "file://", "sk-proj-", "eyJhbGci", "access_token", "refresh_token"] {
             assert!(!log.contains(private), "{name}: recording contains {private}");
@@ -216,8 +219,17 @@ fn sdk_web_screen_corpus() {
     app.close_screen.confirming = true;
     save("close", record(&temp.path().join("close"), &mut app), "collab.close");
 
+    use crate::tui::close_screen::{LogSize, Outcome, Progress, Step};
+    let steps = [(Step::OpenAi, Outcome::Members { stopped: 1, all_stopped: true }), (Step::Database, Outcome::Database(Duration::ZERO))];
+    let size = LogSize::new(steps, Vec::new());
+    let mut progress = Progress::new(&[Step::OpenAi, Step::Database]);
+    progress.set(steps[0].0, steps[0].1);
+    let closing = app.close_log_view(None, "Closing Collab…", &progress, Some(1), false, &size);
+    save("closing", record_view(&temp.path().join("closing"), SurfaceOptions::screen(), closing), "collab.close.pending");
+
     use crate::tui::AgentEvent;
     let mut app = App::offline(&["cedar", "finch"]);
+    save("welcome", record(&temp.path().join("welcome"), &mut app), "collab.tip");
     app.panel = Some((Panel::Inbox, 0));
     save("empty-inbox", record(&temp.path().join("empty-inbox"), &mut app), "Nothing for you yet");
     app.panel = None;

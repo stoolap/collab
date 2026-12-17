@@ -879,10 +879,8 @@ fn render(
     Ok(())
 }
 
-pub(super) const SETUP_SHEET: &str = concat!(include_str!("collab.css"), include_str!("setup.css"));
-
 fn tern(session: &mut Session<Msg>, check: fn(&AtomicBool) -> Vec<Route>, recording: bool) -> io::Result<Start> {
-    use super::tsp::{brand, buttons_row, keyed, logo_blob};
+    use super::tsp::{SHEET, brand, buttons_row, keyed, logo_blob};
     let logo = logo_blob(session);
     let session = std::cell::RefCell::new(session);
     let surface = std::cell::Cell::new(None);
@@ -899,7 +897,7 @@ fn tern(session: &mut Session<Msg>, check: fn(&AtomicBool) -> Vec<Route>, record
                     // A screen fills the pane; an inline surface only grows to its content.
                     let sf = session.open(SurfaceOptions::screen().title(TITLE).role("omp.session")).map_err(io::Error::other)?;
                     surface.set(Some(sf));
-                    session.stylesheet(sf, "collab", Some(SETUP_SHEET)).map_err(io::Error::other)?;
+                    session.stylesheet(sf, "collab", Some(SHEET)).map_err(io::Error::other)?;
                     sf
                 }
             };

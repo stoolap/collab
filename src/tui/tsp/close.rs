@@ -67,7 +67,15 @@ impl App {
         View::new().main(ui::col().child(card))
     }
 
-    fn close_log_view(&self, logo: Option<&String>, title: &str, progress: &Progress, visible: Option<usize>, done: bool, size: &LogSize) -> View<Msg> {
+    pub(super) fn close_log_view(
+        &self,
+        logo: Option<&String>,
+        title: &str,
+        progress: &Progress,
+        visible: Option<usize>,
+        done: bool,
+        size: &LogSize,
+    ) -> View<Msg> {
         let mut log = ui::col().key("lines").role("collab.close.lines").gap(ui::Gap::Sm);
         if let Some(visible) = visible {
             log = log.children(progress.lines(visible).enumerate().map(|(i, (line, pending))| {

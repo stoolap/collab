@@ -1,5 +1,0 @@
-[data-role='collab.setup.note'] { --collab-setup-dark-ink: 60%; }
-[data-role='collab.setup'] :is([data-role='collab.version'], [data-role='collab.setup.note']) {
-  color: light-dark(rgb(from var(--t1) r g b / 65%), rgb(from var(--t1) r g b / var(--collab-setup-dark-ink, 50%)));
-  opacity: 1;
-}

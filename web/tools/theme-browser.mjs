@@ -4,6 +4,11 @@ import { join } from "node:path";
 import { brandRecording, imagesReady } from "./image-browser.mjs";
 
 const panelFill = dark => dark ? "rgb(21, 27, 35)" : "rgb(255, 255, 255)";
+const lifecycleText = {
+  welcome: ["collab.version", "collab.tip"],
+  setup: ["collab.version", "collab.setup.note"],
+  closing: ["collab.version", "collab.close.pending"],
+};
 
 export async function verifyThemeMeasures(evaluate) {
   const result = await evaluate(`(async () => {
@@ -41,7 +46,7 @@ export async function verifyThemeMeasures(evaluate) {
 }
 
 // Run in Chromium. Check text nodes, form text and placeholders, not just a sample of CSS variables.
-export function visibleContrast(root) {
+export function visibleContrast(root, selector = "*") {
   const context = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true });
   const rgba = color => {
     context.clearRect(0, 0, 1, 1);
@@ -66,7 +71,7 @@ export function visibleContrast(root) {
   const range = document.createRange();
   const low = [];
   let checked = 0;
-  for (const element of root.querySelectorAll("*")) {
+  for (const element of root.querySelectorAll(selector)) {
     const select = element instanceof HTMLSelectElement;
     const placeholder = element instanceof HTMLInputElement && !element.value && element.placeholder;
     if (element.closest(`${disabled}, option, .sf-ansi`) ||
@@ -134,13 +139,14 @@ export async function verifyPairingContrast(evaluate) {
 export async function verifyPalette({ corpus, base, capture, evaluate, send }) {
   const contrast = `(${visibleContrast})`;
   const resize = width => send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
-  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  const motion = value => send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value }] });
+  await motion("reduce");
   await resize(1100);
   const cases = [];
   for (const [scene, floating] of [
     ["help", ".sf-ov-card"], ["members", ".pk-sheet"], ["member", ".sf-ov-card"],
     ["tasks", ".sf-ov-card"], ["spend", ".sf-ov-card"], ["plan", ".sf-ov-card"],
-    ["model", ".pk-sheet"], ["group", ".sf-tray"], ["setup"],
+    ["model", ".pk-sheet"], ["group", ".sf-tray"], ["welcome"], ["setup"], ["closing"],
     ["paper-kite-permission"], ["diff"],
   ]) {
     const records = readFileSync(join(corpus, `${scene}.jsonl`), "utf8").trim().split("\n").map(JSON.parse)
@@ -171,18 +177,33 @@ export async function verifyPalette({ corpus, base, capture, evaluate, send }) {
             panelFill(false), "the light reader tray uses the same white fill");
         }
       }
-      if (scene === "setup") {
-        const setup = await evaluate(`(() => {
-          const root = ${root};
-          const visible = role => root.querySelector('[data-role="' + role + '"]')?.checkVisibility();
-          return { version: visible('collab.version'), note: visible('collab.setup.note') };
-        })()`);
-        assert.deepEqual(setup, { version: true, note: true }, name);
+      if (lifecycleText[scene]) {
+        const selector = lifecycleText[scene].map(role => `[data-role="${role}"]`).join(",");
+        const result = await evaluate(`(${contrast})(${root}, ${JSON.stringify(selector)})`);
+        assert.equal(result.checked, lifecycleText[scene].length, `${name}: each lifecycle label is visible`);
       }
       const result = await evaluate(`(${contrast})(${root})`);
       assert.ok(result.checked > 0, `${name}: no visible text checked`);
       cases.push({ name, ...result });
       await capture(`palette-${name}`);
+      if (scene === "welcome") {
+        const selector = lifecycleText.welcome.map(role => `[data-role="${role}"]`).join(",");
+        const labels = `[...${root}.querySelectorAll(${JSON.stringify(selector)})]`;
+        const resting = await evaluate(`${labels}.map(node => Number(getComputedStyle(node).opacity))`);
+        await motion("no-preference");
+        const rises = await evaluate(`${labels}.map(node => {
+          const [rise] = node.getAnimations();
+          const { delay, duration } = rise.effect.getTiming();
+          rise.pause();
+          rise.currentTime = delay + duration / 2;
+          const middle = Number(getComputedStyle(node).opacity);
+          rise.finish();
+          return { middle, end: Number(getComputedStyle(node).opacity) };
+        })`);
+        assert.deepEqual(rises.map(rise => rise.end), resting, `${name}: fade ends at the same opacity as reduced motion`);
+        assert.ok(rises.every(({ middle, end }) => 0 < middle && middle < end), `${name}: labels fade in before settling`);
+        await motion("reduce");
+      }
       if (scene === "members") {
         await resize(680);
         const menu = await evaluate(`(async () => {
