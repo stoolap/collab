@@ -201,7 +201,7 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
     const earlier = earlierSteps.length;
     const all = earlier > 0 && keys.some(id => rows.has(id));
     const label = <span className="sf-work-head-line">
-      <span>{run.working ? "Working" : run.took ? `Worked for ${seconds(run.took)}` : "Worked"}</span>
+      <span className={classes(run.working && "sf-fx-shimmer")}>{run.working ? "Working" : run.took ? `Worked for ${seconds(run.took)}` : "Worked"}</span>
       <Stat added={run.added} removed={run.removed} />
       {earlier > 0 && <span aria-hidden="true">{all ? "⌄" : "›"}</span>}
     </span>;

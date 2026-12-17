@@ -29,6 +29,8 @@ export async function verifyWorkRows({ evaluate, send }) {
         color: getComputedStyle(row).color })),
       running: box(head), clock: visible(head.querySelector('.sf-tool-time')), output: visible(card.querySelector('.sf-tool-body')),
       exit: visible(head.querySelector('.sf-tool-exit')), heading: root.querySelector('.sf-work-head').textContent,
+      shimmer: [...root.querySelectorAll('.sf-work-head-line .sf-fx-shimmer')].map(el =>
+        `${el.textContent}:${el.getAnimations().some(a => a.playState === 'running')}`).join(),
       cmdTone: getComputedStyle(head.querySelector('.cmd')).color, flagsTone: getComputedStyle(head.querySelector('.flag')).color,
     };
   };
@@ -79,6 +81,7 @@ export async function verifyWorkRows({ evaluate, send }) {
     assert.equal(active.rail, "0px", `${width}px: the active command has no rail`);
     assert.equal(active.fill, "rgba(0, 0, 0, 0)");
     assert.ok(active.output && active.clock);
+    assert.equal(active.shimmer, "Working:true", `${width}px: a running group's "Working" shimmers, and nothing else in its head`);
     assert.notEqual(active.cmdTone, active.rows[2].color);
     assert.notEqual(active.flagsTone, active.rows[2].color);
     assert.notEqual(active.rows[0].color, active.rows[2].color);
@@ -96,6 +99,7 @@ export async function verifyWorkRows({ evaluate, send }) {
     await apply(frame(3, [["add", "reply", "main", null, { id: "reply", k: "col", p: { chatPart: "reply" }, c: [{ id: "answer", k: "md", p: { text: "The report failed." } }] }]]));
     const settled = await snapshot();
     assert.ok(!settled.output && !settled.exit);
+    assert.equal(settled.shimmer, "", `${width}px: a finished group's head is plain text`);
     assert.equal(settled.rows[2].icon.x, active.rows[2].icon.x);
     assert.equal(settled.rows[2].label.x, active.rows[2].label.x);
     assert.equal(settled.rows[2].box.y, active.rows[2].box.y);

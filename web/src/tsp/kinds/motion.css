@@ -38,11 +38,11 @@
 .sf-shimmer { white-space: pre; }
 /* One band of light crosses the text in 2 s, from a band's width before it to as far past it. */
 .sf-fx-shimmer {
-  /* Opaque, as the band is drawn over the low color. */
-  --sh-lo: var(--theme-muted); --sh-mid: var(--theme-muted); --sh-hi: var(--t1); --sh-band: 5em;
+  /* Opaque, as the band is drawn over the low color. The program's palette, set on the shimmer, wins over these defaults. */
+  --sh-band: 5em;
   color: transparent;
-  background: linear-gradient(90deg, var(--sh-lo), var(--sh-mid) 25%, var(--sh-hi) 50%, var(--sh-mid) 75%, var(--sh-lo))
-    no-repeat var(--sh-lo);
+  background: linear-gradient(90deg, var(--sh-lo, var(--theme-muted)), var(--sh-mid, var(--theme-muted)) 25%, var(--sh-hi, var(--t1)) 50%,
+    var(--sh-mid, var(--theme-muted)) 75%, var(--sh-lo, var(--theme-muted))) no-repeat var(--sh-lo, var(--theme-muted));
   background-size: var(--sh-band) 100%;
   -webkit-background-clip: text; background-clip: text;
   animation: sf-sh var(--theme-motion-shimmer) linear infinite;

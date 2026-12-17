@@ -98,7 +98,8 @@ async function verifyToastLayout({ evaluate, send, shots, capture }, { clickKind
       node("dock.activity", "row", { role: "omp.hud.activity" }, [
         node("dock.activity.status", "col", { role: "omp.hud.status" }, [node("dock.activity.status.working", "row", { role: "omp.working" }, [
           node("dock.spin", "spinner", { style: "orbit" }), node("dock.time", "elapsed", { stopped: 72000 }),
-          node("dock.sep", "text", { text: "|", role: "omp.working.sep" }), node("dock.label", "shimmer", { text: status, role: "omp.working.label" }),
+          node("dock.sep", "text", { text: "|", role: "omp.working.sep" }), node("dock.label", "shimmer", { text: status, role: "omp.working.label",
+            palette: { low: "dim", mid: "muted", high: "accent" } }),
         ])]), node("dock.hud", "checklist", { role: "omp.hud.todo", mode: "hud", phases: [{ id: "tasks", items: [
           { id: "task-2165", text: "2165 · A long title for the remaining notification task", status: "active" },
         ] }] }),
@@ -113,7 +114,14 @@ async function verifyToastLayout({ evaluate, send, shots, capture }, { clickKind
     const notice = get('.toast'), [icon, head, sub, action] = notice.children;
     const dock = get('.sf-dock'), row = get('[data-role="omp.hud.activity"]'), label = get('[data-role="omp.working.label"]');
     const pill = get('.sf-ck-pill'), count = pill.querySelector('.n');
-    return { clear: box(notice).bottom <= box(dock).top, width: box(notice).width, height: box(notice).height,
+    // The band's light is the palette's high color, as collab sends it ("accent"), not the default text color.
+    const probe = label.appendChild(document.createElement('span'));
+    probe.style.color = 'var(--sf-ink-accent)';
+    const accent = getComputedStyle(probe).color;
+    probe.remove();
+    const band = getComputedStyle(label.querySelector('.sf-fx-shimmer')).backgroundImage;
+    return { light: band.includes(accent) ? 'accent' : band,
+      clear: box(notice).bottom <= box(dock).top, width: box(notice).width, height: box(notice).height,
       oneLine: !!action && [head, sub, action].every(el => Math.abs((box(el).top + box(el).bottom - box(icon).top - box(icon).bottom) / 2) <= 1),
       stacked: !!action && box(head).bottom <= box(sub).top && box(sub).bottom <= box(action).top,
       cut: sub?.scrollWidth > sub?.clientWidth, tip: sub?.title,
@@ -134,6 +142,7 @@ async function verifyToastLayout({ evaluate, send, shots, capture }, { clickKind
       } else assert.ok(notice.stacked, `notice title, text and Open stack at ${width}px`);
       assert.ok(notice.clear && !notice.spill && notice.status && notice.ring, `notice and status fit at ${width}px`);
       assert.equal(notice.statusTip, status);
+      assert.equal(notice.light, "accent", `the working label's light is the palette's accent at ${width}px`);
       assert.equal(notice.time, "1m 12s");
       assert.equal(notice.count, "0/1");
       assert.equal(notice.role, "status");
