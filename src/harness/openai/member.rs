@@ -206,6 +206,7 @@ enum Reply {
 }
 
 const SIGN_IN_TIME: Duration = Duration::from_secs(600);
+const SIGN_IN_STOPPED: &str = "OpenAI: sign-in stopped; run `collab login openai`";
 
 impl SignIn {
     fn load(&self) -> auth::Loaded {
@@ -246,8 +247,19 @@ impl SignIn {
         }
     }
 
+    /// Closes a window the start opened that no turn waited on yet: a
+    /// /stop can end the turn before its request asks for access. True if
+    /// one was open.
+    fn close(&mut self) -> bool {
+        let open = matches!(self.reply, Reply::Waiting(..));
+        if open {
+            self.reply = Reply::Cancelled;
+        }
+        open
+    }
+
     fn recover(&mut self, why: &Failure, stop: &AtomicBool) -> Result<(), Failure> {
-        let stopped = || Failure::SignIn("OpenAI: sign-in stopped; run `collab login openai`".into());
+        let stopped = || Failure::SignIn(SIGN_IN_STOPPED.into());
         if stop.load(Ordering::Acquire) {
             self.reply = Reply::Cancelled;
             return Err(stopped());
@@ -1012,6 +1024,14 @@ fn turn(
         && let Some(id) = reply_id(items)
     {
         emit(AgentEvent::Reply(id));
+    }
+    // a /stop that ended the turn before it waited on the start's window
+    // closes the window and ends as that wait does
+    if stop.load(Ordering::Acquire)
+        && own.login.close()
+        && let Some(AgentEvent::TurnEnd { is_error: is_error @ false, error, .. }) = &mut end
+    {
+        (*is_error, *error) = (true, SIGN_IN_STOPPED.into());
     }
     let ended = matches!(end, Some(AgentEvent::TurnEnd { is_error: false, .. }));
     // once a turn, before its end: its requests Spend does not count
