@@ -84,7 +84,78 @@ export async function verifySpendLayout({ evaluate, send, shots, capture }, { cl
   console.log("Chromium: capped lists, growing lists and split review panes scroll without hiding the note hint");
 }
 
+async function verifyToastLayout({ evaluate, send, shots, capture }, { clickKind }) {
+  const status = `2 working · ${Array.from({ length: 5 }, (_, i) => `@long-waiting-member-${i + 1}`).join(", ")} wait for you`;
+  const preview = "#2162 — Web akışına otomatik ‘sona dön’ düğmesi. ".repeat(4).trimEnd();
+  const longWord = "attachment-without-spaces-" + "x".repeat(180) + "\nThe whole warning stays visible.";
+  const node = (id, k, p, c) => ({ id, k, p, c });
+  const toast = (p) => node("dock.notice", "toast", { ttl: 6000, ...p });
+  const draw = (p, dark) => evaluate(`window.drawKind(${JSON.stringify([
+    { dir: "out", verb: "o", body: { id: "s1", mode: "inline" } },
+    { dir: "out", verb: "f", body: { sf: "s1", s: 1, ops: [["add", "dock", "s1", null, node("dock", "col", {}, [
+      node("dock.activity", "row", { role: "omp.hud.activity" }, [
+        node("dock.activity.status", "col", { role: "omp.hud.status" }, [node("dock.activity.status.working", "row", { role: "omp.working" }, [
+          node("dock.spin", "spinner", { style: "orbit" }), node("dock.time", "elapsed", { stopped: 72000 }),
+          node("dock.sep", "text", { text: "|", role: "omp.working.sep" }), node("dock.label", "shimmer", { text: status, role: "omp.working.label" }),
+        ])]), node("dock.hud", "checklist", { role: "omp.hud.todo", mode: "hud", phases: [{ id: "tasks", items: [
+          { id: "task-2165", text: "2165 · A long title for the remaining notification task", status: "active" },
+        ] }] }),
+      ]), node("dock.composer", "col", { role: "omp.editor", composerPart: "composer" },
+        [node("dock.composer.ed", "editor", { text: "Keep this draft", cursor: 15, sendable: true })]), toast(p),
+    ])]] } },
+  ])}, ${dark}, 0, { height: 700, reader: true })`);
+  const layout = () => evaluate(`(() => {
+    const root = document.querySelector('.tsp-surface').shadowRoot;
+    const get = s => root.querySelector(s);
+    const box = el => el.getBoundingClientRect();
+    const notice = get('.toast'), [icon, head, sub, action] = notice.children;
+    const dock = get('.sf-dock'), row = get('[data-role="omp.hud.activity"]'), label = get('[data-role="omp.working.label"]');
+    const pill = get('.sf-ck-pill'), count = pill.querySelector('.n');
+    return { clear: box(notice).bottom <= box(dock).top, width: box(notice).width, height: box(notice).height,
+      oneLine: !!action && [head, sub, action].every(el => Math.abs((box(el).top + box(el).bottom - box(icon).top - box(icon).bottom) / 2) <= 1),
+      stacked: !!action && box(head).bottom <= box(sub).top && box(sub).bottom <= box(action).top,
+      cut: sub?.scrollWidth > sub?.clientWidth, tip: sub?.title,
+      status: row.scrollWidth <= row.clientWidth && box(pill).right <= box(row).right + 1,
+      statusTip: label.title, time: get('[data-id="dock.time"]').textContent,
+      count: count.textContent, ring: box(pill.firstElementChild).width > 0,
+      role: notice.getAttribute('role'), action: notice.querySelector('button')?.textContent,
+      spill: notice.scrollWidth > notice.clientWidth, shown: notice.textContent };
+  })()`);
+  for (const width of [360, 480, 1100]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    for (const dark of shots ? [false, true] : [false]) {
+      await draw({ text: "@sol wrote to you", sub: preview, tone: "info", action: "open" }, dark);
+      const notice = await layout();
+      if (width === 1100) {
+        assert.ok(notice.oneLine && notice.cut, "wide notice fits in one line and truncates only its preview");
+        assert.equal(notice.tip, preview, "the uncut preview is in the tooltip");
+      } else assert.ok(notice.stacked, `notice title, text and Open stack at ${width}px`);
+      assert.ok(notice.clear && !notice.spill && notice.status && notice.ring, `notice and status fit at ${width}px`);
+      assert.equal(notice.statusTip, status);
+      assert.equal(notice.time, "1m 12s");
+      assert.equal(notice.count, "0/1");
+      assert.equal(notice.role, "status");
+      if (shots) await capture(`notice-status-${width}-${dark ? "dark" : "light"}`);
+      await clickKind(".toast button");
+      assert.deepEqual((await evaluate("window.kindEvents")).at(-1), { ev: "action", id: "dock.notice", act: "open", sf: "s1" });
+    }
+  }
+  for (const width of [360, 1100]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    for (const tone of ["warn", "error"]) {
+      await draw({ sub: longWord, tone }, false);
+      const notice = await layout();
+      assert.ok(notice.clear && !notice.spill && !notice.cut, `untitled ${tone} wraps without losing text at ${width}px`);
+      assert.equal(notice.shown, longWord);
+      assert.equal(notice.action, undefined);
+      assert.equal(notice.role, tone === "error" ? "alert" : "status");
+    }
+  }
+  console.log("Chromium: notices wrap at 360 and 480px, truncate only the preview at 1100px, and leave room for the task count");
+}
+
 export async function verifyComposerLayout({ evaluate, send, shots, capture }, { clickKind, harness }) {
+  await verifyToastLayout({ evaluate, send, shots, capture }, { clickKind });
   await verifyTurnReceipts({ evaluate, send, shots, capture });
   for (const width of [360, 1000, 1920]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });

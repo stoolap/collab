@@ -26,7 +26,9 @@ function Shimmer({ node: { props: p }, attrs }: NodeView) {
   const value = Array.isArray(p.spans) ? p.spans : text(p.text) ?? "";
   const palette = object(p.palette) ? p.palette : {};
   const colors = { "--sh-lo": ink(palette.low), "--sh-mid": ink(palette.mid), "--sh-hi": ink(palette.high) };
-  return <span {...attrs} className={classes(attrs.className, p.mode === "kitt" && "kitt")} aria-label={attrs["aria-label"] ?? plain(value)}
+  const label = attrs["aria-label"] ?? plain(value);
+  return <span {...attrs} className={classes(attrs.className, p.mode === "kitt" && "kitt")} aria-label={label}
+    title={attrs.title ?? (p.role === "omp.working.label" ? label : undefined)}
     style={{ ...attrs.style, ...colors } as CSSProperties}>
     <span className="sf-fx-shimmer">{spans(value)}</span>
   </span>;

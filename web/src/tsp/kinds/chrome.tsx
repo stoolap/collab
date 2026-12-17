@@ -132,24 +132,26 @@ export function Toast({ node, attrs, press, emit }: NodeView) {
   const p = node.props;
   const host = useContext(Notices);
   const body = text(p.text) ?? "";
-  const sub = text(p.sub)?.split("\n", 1)[0]?.slice(0, 120);
   const action = text(p.action);
   const label = text(p.label) ?? action?.replace(/[._=-].*$/, "").replace(/^./, ch => ch.toUpperCase());
   const tone = p.tone === "warn" ? "warning" : pick(p.tone, ["error", "warning", "info", "accent", "neutral", "pending", "muted", "success"]) ?? "success";
+  const urgent = tone === "warning" || tone === "error";
+  const sub = urgent ? text(p.sub) : text(p.sub)?.split("\n", 1)[0];
   const ttl = Math.min(number(p.ttl) ?? Infinity, action ? 6000 : tone === "success" ? 2200 : 5200);
   useEffect(() => {
-    if (!host || !body || !ttl || document.hidden) return;
+    if (!host || !(body || sub) || !ttl || document.hidden) return;
     const token = Symbol();
     const dismiss = () => host.hide(token);
     const handlers = ownClick(press(current => text(current.props.action), act => { dismiss(); emit({ ev: "action", act }); }));
-    host.show({ token, remaining: ttl, important: !!action || tone === "warning" || tone === "error", body:
+    host.show({ token, remaining: ttl, important: !!action || urgent, body:
       <div className={classes("toast", tone === "error" ? "err" : tone === "warning" ? "warn" : tone !== "success" && "info")}
         role={tone === "error" ? "alert" : "status"} aria-live={tone === "error" ? "assertive" : "polite"}>
         <Icon name={tone === "success" ? "check" : tone === "warning" ? "warn" : tone === "error" ? "x-circle" : "info"} />
-        <span>{body}</span>{sub && <span className="toast-sub">{sub}</span>}
+        {body && <span className="toast-head" title={body}>{body}</span>}
+        {sub && <span className="toast-sub" title={sub}>{sub}</span>}
         {action && <button type="button" className="sf-button" {...handlers}>{label}</button>}
       </div> });
     return dismiss;
-  }, [host, body, sub, tone, ttl, label, action]);
+  }, [host, body, sub, tone, ttl, label, action, urgent]);
   return <div {...attrs} aria-hidden="true" />;
 }
