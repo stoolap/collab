@@ -270,6 +270,30 @@ impl App {
         Some(self.editor_focus())
     }
 
+    /// The tab's system notice clicked: show what the OSC 7501 status
+    /// told of, in its order. A permission ask or plan is in the dock, so
+    /// a side sheet that `covered` it closes; a turn failure's line is
+    /// revealed; the newest message opens, its draft set aside. Nothing is
+    /// allowed, approved or sent.
+    pub(super) fn return_to_status(&mut self, covered: bool) -> Effect {
+        let mut effect = Effect::default();
+        if self.close_screen.confirming || self.secret_window() {
+            return effect;
+        }
+        if !self.asks.is_empty() || (0..self.entries.len()).rev().any(|p| self.plan_waiting(p)) {
+            if covered && self.panel.is_some() {
+                effect = self.on_msg(Msg::ClosePanel);
+            }
+        } else if let Some((_, entry, _)) = self.unseen_failures().max_by_key(|&(_, entry, _)| entry) {
+            effect.reveal = Some(self.entries[entry].serial);
+        } else if let Some(&i) = self.unread.iter().max() {
+            self.open_message(i);
+            self.surface.returned = true;
+            effect.caret = Some(self.editor_focus());
+        }
+        effect
+    }
+
     /// The post read whole is left: the draft it set aside is back, an
     /// unsent reply gone with it.
     pub(in crate::tui) fn left_post(&mut self) {

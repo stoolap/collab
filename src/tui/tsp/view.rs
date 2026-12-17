@@ -131,7 +131,7 @@ impl App {
         self.screen_view(before, now, None, None)
     }
 
-    pub(super) fn view_for_web(&self, before: Option<super::frames::Seen>, now: Instant, folder: &Node<Msg>) -> View<Msg> {
+    pub(super) fn view_for_web(&self, before: Option<super::frames::Seen>, now: Instant, folder: &[Node<Msg>]) -> View<Msg> {
         self.screen_view(before, now, None, Some(folder))
     }
 
@@ -144,7 +144,7 @@ impl App {
         before: Option<super::frames::Seen>,
         now: Instant,
         link: Option<&super::super::browser_link::Link>,
-        folder: Option<&Node<Msg>>,
+        folder: Option<&[Node<Msg>]>,
     ) -> View<Msg> {
         // The SDK puts the pending view into the next frame, even if it
         // cannot send that frame until an ack releases credit.
@@ -171,7 +171,7 @@ impl App {
         self.screen(frame, None, None)
     }
 
-    fn screen(&self, frame: DecisionFrame, link: Option<&super::super::browser_link::Link>, folder: Option<&Node<Msg>>) -> View<Msg> {
+    fn screen(&self, frame: DecisionFrame, link: Option<&super::super::browser_link::Link>, folder: Option<&[Node<Msg>]>) -> View<Msg> {
         // Leave room for the icon and Tab hint. The composer stops growing
         // before a wide pane does.
         let suggestion_width = if self.surface.cols == 0 { 64 } else { self.surface.cols.saturating_sub(12).min(72) as usize };
@@ -861,7 +861,7 @@ impl App {
         }
     }
 
-    fn dock_composer(&self, dock: &mut Vec<Node<Msg>>, board: &str, why_shown: bool, suggestion_width: usize, folder: Option<&Node<Msg>>) -> bool {
+    fn dock_composer(&self, dock: &mut Vec<Node<Msg>>, board: &str, why_shown: bool, suggestion_width: usize, folder: Option<&[Node<Msg>]>) -> bool {
         let mut composer = ui::col().key("line").role("omp.editor");
         // nothing said yet: collab's welcome in place of its intro; any
         // other line, as /help's answer, ends it. It names the members, so
@@ -1146,8 +1146,9 @@ impl App {
         .into()
     }
 
-    pub(super) fn composer_bar(&self, show_recipients: bool, facts: Vec<Node<Msg>>, folder: Option<&Node<Msg>>) -> Node<Msg> {
-        let mut place = ui::status().key("extras").role("omp.composer.extras").prop("transparent", true).prop("grow", 1).children(folder.cloned());
+    pub(super) fn composer_bar(&self, show_recipients: bool, facts: Vec<Node<Msg>>, folder: Option<&[Node<Msg>]>) -> Node<Msg> {
+        let mut place =
+            ui::status().key("extras").role("omp.composer.extras").prop("transparent", true).prop("grow", 1).children(folder.into_iter().flatten().cloned());
         // the person's inbox follows the folder, as the ratatui rule
         // has it: what is unread in the warning tone (it shows on the
         // text, as its span's color; tern 0.9.55 leaves the icon gray in

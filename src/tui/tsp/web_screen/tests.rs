@@ -156,7 +156,10 @@ fn the_project_folder_is_first_only_on_the_browser_bar_and_copies_the_full_path(
     let segments = find(&frame["ops"], EXTRAS).unwrap()["c"].as_array().unwrap();
     let folder = &segments[0];
     assert_eq!(folder["id"], FOLDER);
-    assert!(segments.iter().take(5).map(|seg| seg["id"].as_str().unwrap().rsplit('.').next().unwrap()).eq(["folder", "unread", "head", "crew", "spend"]));
+    assert!(segments.iter().take(5).map(|seg| seg["id"].as_str().unwrap().rsplit('.').next().unwrap()).eq(["folder", "notify", "unread", "head", "crew"]));
+    // the page draws and works the notifications switch; collab sends no action for it
+    assert_eq!(segments[1]["p"]["role"], "collab.notify");
+    assert!(segments[1]["p"].get("actions").is_none());
     assert_eq!(folder["p"]["text"], PROJECT);
     assert_eq!(folder["p"]["icon"], "folder");
     assert_eq!(folder["p"]["title"], format!("Copy path: {PROJECT}"));
@@ -439,6 +442,106 @@ fn a_reply_completed_while_tern_is_hidden_does_not_stream_on_return() {
     app.run_tsp_screens(Some(session), Some(inbox), rx, &mut Some(server), &mut false, None).unwrap();
     driver.join().unwrap().unwrap();
     assert!(app.surface.pace);
+}
+
+fn post_to_person(id: i64, body: &str) -> Ev {
+    Ev::Post(crate::runtime::hub::Posted {
+        id,
+        author: "alice".into(),
+        kind: "question".into(),
+        body: format!("@robin {body}"),
+        mentions: vec!["robin".into()],
+        about: Default::default(),
+    })
+}
+
+const QUESTION: &str = "\x1b]7501;state=blocked:kind=question";
+
+/// A hidden tab gets collab's status with no frame; a new tab the current
+/// status, not the old one-time records.
+#[test]
+fn a_web_only_tab_gets_the_status_at_once_and_a_new_tab_the_current_one() {
+    let mut app = app();
+    let (hub, server) = crate::runtime::server::start(&app.paths).unwrap();
+    app.hub = hub;
+    let inbox = WebScreenInbox::default();
+    let (tx, rx) = mpsc::channel();
+    let attach = inbox.clone();
+    let driver = thread::spawn(move || {
+        std::panic::catch_unwind(|| {
+            let (tab, terminal, wake) = Tab::new("collab-web", 8, 70);
+            assert!(attach.attach(attach.reserve(), Box::new(terminal), wake));
+            tab.until(|s| s.starts_with("\x1b]7501;state=idle"));
+            // hidden, the tab gets no frame, but the status at once
+            tab.event(json!({"ev":"visible","sf":"s1","visible":false}));
+            tx.send(post_to_person(7, "Can you look at the report?")).unwrap();
+            let status = tab.until(|s| s.starts_with(QUESTION));
+            assert!(!status.contains("quiet") && status.ends_with("\x1b\\"));
+            let (second, terminal, wake) = Tab::new("collab-web", 8, 70);
+            assert!(attach.attach(attach.reserve(), Box::new(terminal), wake));
+            assert_eq!(second.until(|s| s.starts_with("\x1b]7501;")), status);
+            second.frame_with(EDITOR);
+            second.send("/quit");
+            second.frame_with("Collab closed.");
+        })
+        .inspect_err(|_| {
+            let _ = tx.send(Ev::KeyReadFailed(io::Error::other("web status test failed")));
+        })
+    });
+    app.run_tsp_screens(None, Some(inbox), rx, &mut Some(server), &mut false, None).unwrap();
+    driver.join().unwrap().unwrap();
+}
+
+/// With Tern showing the surface and the person's last input there, the
+/// tab's copy says `quiet=1`; once they use the tab, it does not. Tern's
+/// record never has it.
+#[test]
+fn the_tab_keeps_quiet_only_while_the_person_works_in_tern() {
+    let mut app = app();
+    let (hub, server) = crate::runtime::server::start(&app.paths).unwrap();
+    app.hub = hub;
+    app.tern = true;
+    let (tern, terminal, _) = Tab::new("tern", 128, 100);
+    let session = Session::with_terminal(frames::Counted::new(terminal, app.surface.wire.clone()), super::super::options().record(None)).unwrap().unwrap();
+    let inbox = WebScreenInbox::default();
+    let (web, terminal, wake) = Tab::new("collab-web", 128, 62);
+    assert!(inbox.attach(inbox.reserve(), Box::new(terminal), wake));
+    let (tx, rx) = mpsc::channel();
+    let driver = thread::spawn(move || {
+        std::panic::catch_unwind(|| {
+            tern.frame_with(EDITOR);
+            web.frame_with(EDITOR);
+            tx.send(post_to_person(8, "Is the plan ready?")).unwrap();
+            let quiet = web.until(|s| s.starts_with(QUESTION));
+            assert!(quiet.ends_with(":quiet=1\x1b\\"), "{quiet:?}");
+            assert!(!tern.until(|s| s.starts_with(QUESTION)).contains("quiet"));
+            web.event(json!({"ev":"action","sf":"s1","id":"dock.line.bar.extras.spend","act":"click"}));
+            assert_eq!(web.until(|s| s.starts_with(QUESTION)), quiet.replace(":quiet=1", ""));
+            tern.send("/quit");
+        })
+        .inspect_err(|_| {
+            let _ = tx.send(Ev::KeyReadFailed(io::Error::other("quiet status test failed")));
+        })
+    });
+    app.run_tsp_screens(Some(session), Some(inbox), rx, &mut Some(server), &mut false, None).unwrap();
+    driver.join().unwrap().unwrap();
+}
+
+/// A one-time record (all work finished) goes to the tab connected then.
+#[test]
+fn a_finished_record_goes_once_to_the_connected_tab() {
+    let mut app = app();
+    let inbox = WebScreenInbox::default();
+    let (mut browser, events) = browser(&inbox);
+    let done = "\x1b]7501;state=done:app=collab:msg=QWxs\x1b\\";
+    browser.once(done);
+    let (tab, terminal, wake) = Tab::new("collab-web", 8, 70);
+    assert!(inbox.attach(inbox.reserve(), Box::new(terminal), wake));
+    wake_loop(&mut browser, &mut app, &events, |b, _| b.wants_ticks());
+    browser.status("\x1b]7501;state=idle:app=collab\x1b\\", false);
+    assert_eq!(tab.until(|s| s.starts_with("\x1b]7501;")), "\x1b]7501;state=idle:app=collab\x1b\\");
+    browser.once(done);
+    assert_eq!(tab.until(|s| s.starts_with("\x1b]7501;")), done);
 }
 
 #[test]

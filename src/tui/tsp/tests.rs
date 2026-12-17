@@ -4087,6 +4087,43 @@ fn a_message_while_hidden_opens_when_the_pane_shows_again() {
     }
 }
 
+/// The tab's system notice clicked: what its status told of shows, in the
+/// status's order, with a draft or a panel open too; nothing is answered.
+#[test]
+fn a_clicked_system_notice_shows_what_the_status_told_of() {
+    let returned = |app: &mut App, covered: bool| {
+        let event = serde_json::json!({"ev":"returned","covered":covered});
+        app.tsp_input(Input::Event(tern_sdk::Event::decode(event.as_object().unwrap().clone())), "s1", &mut true)
+    };
+    // a message opens over a draft, the draft set aside
+    let mut app = app();
+    let message = question_for_me(&mut app, 1, "the report?");
+    app.input.set("half a draft".into());
+    let fx = returned(&mut app, false);
+    assert!(app.panel == Some((Panel::Inbox, 0)) && app.reading == Some(message) && fx.caret.is_some());
+    app.on_msg(Msg::Read(None));
+    assert_eq!(app.input.text(), "half a draft");
+
+    // a turn failure before the message: its line is revealed
+    let mut app = self::app();
+    question_for_me(&mut app, 2, "the report?");
+    let failure = app.entry("alice", Some(0), Kind::Info, "@alice's turn failed".into(), "This local fixture failed.".into());
+    app.surface.unseen_failures.insert(0, (failure, "See the error in the transcript."));
+    let fx = returned(&mut app, false);
+    assert_eq!(fx.reveal, Some(app.entries[failure].serial));
+    assert!(app.reading.is_none());
+
+    // an ask is in the dock: a covering side sheet closes, one beside stays
+    for covered in [false, true] {
+        let mut app = self::app();
+        let answer = decision_ask(&mut app, "ask");
+        app.panel = Some((Panel::Tasks, 0));
+        returned(&mut app, covered);
+        assert_eq!(app.panel.is_none(), covered);
+        assert!(answer.try_recv().is_err() && !app.asks.is_empty());
+    }
+}
+
 /// Tern brings a waiting program to the middle of the tab the person is in
 /// and takes it back once it no longer waits (#22912). A message read
 /// there keeps collab's wait, with the same text, while its conversation

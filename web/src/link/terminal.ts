@@ -1,11 +1,13 @@
 import type { RecordedMessage } from "./index";
 
 type Message = Omit<RecordedMessage, "t">;
-type Events = { message(message: Message): void; clipboard(text: string): void; error(message: string): void };
+/** A program's OSC 7501 status, as Tern reads it: `state` such as `blocked`, its `kind`, and the base64 `title` and `msg` decoded. */
+export type ProgramStatus = { state: string; kind?: string; title?: string; msg?: string; quiet: boolean };
+type Events = { message(message: Message): void; clipboard(text: string): void; error(message: string): void; status?(status: ProgramStatus): void };
 type Chunks = { verb: string; id: string; params: Record<string, string>; parts: Uint8Array[]; length: number };
 
 const ESC = 27, BEL = 7, ST = 92, APC = 95, OSC = 93, SEMI = 59;
-const apcLimit = 262_144, otherLimit = 24 * 1024 * 1024, frameLimit = 400_000_000;
+const apcLimit = 262_144, otherLimit = 24 * 1024 * 1024, frameLimit = 400_000_000, statusLimit = 2048;
 const encoder = new TextEncoder(), decoder = new TextDecoder("utf-8", { fatal: true });
 
 /** The terminal input path takes APC replies and events, and raw bytes for keys and pastes. */
@@ -94,6 +96,10 @@ export class TerminalWire {
     const kind = this.#kind;
     this.#kind = this.#length = 0;
     if (this.#discard) return;
+    if (kind === OSC && bytes[0] === 55 && bytes[1] === 53 && bytes[2] === 48 && bytes[3] === 49 && bytes[4] === SEMI) {
+      this.#status(bytes.subarray(5));
+      return;
+    }
     try {
       if (kind === APC) this.#apc(bytes);
       else if (bytes[0] === 53 && bytes[1] === 50 && bytes[2] === SEMI) {
@@ -106,6 +112,22 @@ export class TerminalWire {
     } catch {
       this.events.error("Malformed terminal packet.");
     }
+  }
+
+  /** Tern's `key=value` fields split by `:`. Unknown keys are ignored; an oversized or malformed record is dropped silently. */
+  #status(bytes: Uint8Array) {
+    if (!this.events.status || bytes.length > statusLimit) return;
+    const fields: Record<string, string> = Object.create(null);
+    const text = (value?: string) => value === undefined ? undefined : decoder.decode(Uint8Array.from(atob(value), c => c.charCodeAt(0)));
+    let status: ProgramStatus;
+    try {
+      for (const field of decoder.decode(bytes).split(":")) {
+        const equal = field.indexOf("=");
+        if (equal > 0) fields[field.slice(0, equal)] = field.slice(equal + 1);
+      }
+      status = { state: fields.state, kind: fields.kind, title: text(fields.title), msg: text(fields.msg), quiet: fields.quiet === "1" };
+    } catch { return; }
+    if (status.state) this.events.status(status);
   }
 
   #apc(bytes: Uint8Array) {

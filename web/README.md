@@ -16,6 +16,23 @@ view. `src/tsp` renders that tree. Tests live outside the layers.
 
 See [fixtures/README.md](fixtures/README.md) to export SDK recordings.
 
+## System notifications
+
+Collab writes its OSC 7501 status to the tab, the same record Tern gets.
+`src/link/terminal.ts` reads it as Tern does. It ignores unknown keys and
+drops a malformed or oversized record without an error. The `quiet=1` field
+is collab's addition for the web and is not part of Tern's protocol. It
+means the person sees the event in Tern, so the tab shows no notification.
+
+`src/pages/notify.ts` shows a browser notification for an ask, a plan, a
+message, a failed turn and finished work. It does so only while the tab is
+hidden or its window has no focus, and once per event. The person turns
+notifications on with the composer bar's switch or the offer, and the
+browser asks for permission only inside that click. There is no service
+worker and no push service: with the page closed, no notification comes.
+Collab keeps the group's last port in `web-port` in its data folder, because
+a browser keeps the permission per address and port.
+
 ## Structure rules
 
 1. `engine` maintains the tree, `link` decodes the transport, and `tsp` draws

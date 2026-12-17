@@ -1,0 +1,122 @@
+import type { ProgramStatus } from "../link/terminal";
+
+/** The person's choice: "on", "off", or "never" (Not now). It outlives the tab, per address and port. */
+const choiceKey = "collab-web.1 notifications";
+/** The last status this tab saw, so a reconnect, reload or restart does not notify of it again. */
+const seenKey = "collab-web.1 status";
+const loud = new Set(["blocked", "error", "done"]);
+const bodyLimit = 120;
+
+export const texts = {
+  offer: "Get a notification when a member needs you and this tab is in the background.",
+  on: "Notifications: on",
+  off: "Notifications: off",
+  denied: "Notifications are blocked. Allow them in this site's browser settings.",
+  unsupported: "This browser does not support notifications.",
+};
+
+type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+export type NotifyEnv = {
+  Notification?: Pick<typeof Notification, "permission" | "requestPermission"> & (new (title: string, options?: NotificationOptions) => Notification);
+  document: Pick<Document, "hidden" | "hasFocus">;
+  local?: Store;
+  session?: Store;
+  /** Brings this tab forward. */
+  focus(): void;
+  /** Tells collab the notice was clicked, so it opens what the notice told of. */
+  returned(): void;
+  icon?(): string | undefined;
+};
+
+const read = (store: Store | undefined, key: string) => { try { return store?.getItem(key) ?? null; } catch { return null; } };
+const write = (store: Store | undefined, key: string, value: string | null) => {
+  try { if (value === null) store?.removeItem(key); else store?.setItem(key, value); } catch { /* The choice holds for this page only. */ }
+};
+const cut = (text: string) => text.length > bodyLimit ? `${text.slice(0, bodyLimit - 1)}…` : text;
+
+/**
+ * The system notification for collab's status (OSC 7501, as Tern gets it). It notifies of a permission ask,
+ * plan, message, failed turn or finished work while the tab is hidden or the window unfocused, once per event.
+ */
+export class SystemNotices {
+  #open?: { note: Notification; done: boolean };
+  #missed = false;
+  #listeners = new Set<() => void>();
+
+  constructor(private readonly env: NotifyEnv) {}
+
+  get supported() { return !!this.env.Notification; }
+  get on() { return this.supported && this.env.Notification!.permission === "granted" && read(this.env.local, choiceKey) === "on"; }
+
+  subscribe(listener: () => void) {
+    this.#listeners.add(listener);
+    return () => { this.#listeners.delete(listener); };
+  }
+
+  status(status: ProgramStatus) {
+    if (!loud.has(status.state)) {
+      // Working or idle: the event is over, and the same text later is a new one. All work finished stays until read.
+      write(this.env.session, seenKey, null);
+      if (!this.#open?.done) this.close();
+      return;
+    }
+    const key = `${status.state}:${status.kind ?? ""}:${status.msg ?? ""}`;
+    if (read(this.env.session, seenKey) === key) return;
+    write(this.env.session, seenKey, key);
+    this.close();
+    // Seen in Tern.
+    if (status.quiet || !this.#away()) return;
+    this.#missed = true;
+    if (!this.on) return;
+    try {
+      const note = new this.env.Notification!(status.title || "Collab", { body: cut(status.msg ?? ""), tag: "collab", icon: this.env.icon?.() });
+      note.onclick = () => {
+        this.env.focus();
+        this.close();
+        this.env.returned();
+      };
+      this.#open = { note, done: status.state === "done" };
+    } catch { /* A browser that refuses a page notification still shows the page. */ }
+  }
+
+  /** The person is back on the tab. True once, when a notice was missed and the offer may show. */
+  back() {
+    if (this.#away()) return false;
+    this.close();
+    const missed = this.#missed;
+    this.#missed = false;
+    return missed && this.supported && this.env.Notification!.permission === "default" && read(this.env.local, choiceKey) === null;
+  }
+
+  close() {
+    this.#open?.note.close();
+    this.#open = undefined;
+  }
+
+  /** Turns notifications on from the person's click. Returns why they stay off. */
+  async turnOn(): Promise<string | undefined> {
+    const N = this.env.Notification;
+    if (!N) return texts.unsupported;
+    let permission = N.permission;
+    if (permission === "default") {
+      try { permission = await N.requestPermission(); } catch { permission = "denied"; }
+    }
+    if (permission === "granted") write(this.env.local, choiceKey, "on");
+    this.#changed();
+    return permission === "granted" ? undefined : permission === "denied" ? texts.denied : undefined;
+  }
+
+  turnOff() {
+    write(this.env.local, choiceKey, "off");
+    this.close();
+    this.#changed();
+  }
+
+  notNow() {
+    write(this.env.local, choiceKey, "never");
+    this.#changed();
+  }
+
+  #away() { return this.env.document.hidden || !this.env.document.hasFocus(); }
+  #changed() { for (const listener of this.#listeners) listener(); }
+}

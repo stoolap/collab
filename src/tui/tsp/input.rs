@@ -872,6 +872,9 @@ impl App {
         let mut scanned = 0;
         let mut gone = false;
         let mut visible = tern.is_some();
+        // when the person last pressed or typed in Tern: with Tern showing
+        // the surface and its input the newest, the tab's notice keeps quiet
+        let mut tern_pressed_at: Option<Instant> = None;
         let mut stop_return_until = None;
         let mut group_visible = visible;
         // Last preview submitted to the SDK, and the frame that carries it.
@@ -938,6 +941,9 @@ impl App {
                 if let Some((s, _)) = &mut tern {
                     let _ = s.write_raw(status.as_bytes());
                 }
+                if let Some(web) = &web {
+                    web.once(&status);
+                }
                 reported.clear();
             }
             // the Diff sheet closed, however: its change is not kept;
@@ -970,8 +976,13 @@ impl App {
             let replies_expired = self.surface.replies.tick(now);
             skip &= !expired && !replies_expired;
             // A recap can trim the stream and move the question's entry.
-            if tern.is_some() {
+            let web_status = web.as_ref().is_some_and(web_screen::Browser::connected);
+            if tern.is_some() || web_status {
                 self.program_status(&mut status, &mut scratch);
+            }
+            if let Some(web) = web.as_mut().filter(|_| web_status) {
+                let quiet = tern.is_some() && visible && tern_pressed_at >= web.pressed_at;
+                web.status(&status, quiet);
             }
             let hidden_question = if visible { None } else { self.hidden_question(scratch.question_entry()) };
             let hidden_serial = hidden_question.map(|i| self.entries[i].serial);
@@ -1125,6 +1136,7 @@ impl App {
                 && (super::frames::shown_by(input)
                     || matches!(input, Input::Msg(Msg::Edit(..), Event::Edit(edit)) if edit.id == REPLY && (edit.from != edit.to || !edit.text.is_empty())))
             {
+                tern_pressed_at = Some(Instant::now());
                 if !visible {
                     if let Some((serial, _)) = preview.filter(|&(_, seq)| seen.is_some_and(|frames| frames.acked >= seq)) {
                         caret = self.open_returned(Some(serial)).or(caret);
@@ -1180,7 +1192,8 @@ impl App {
                 drawn |= self.handle_drawn(ev);
             }
             self.restart_if_idle();
-            self.prepare_report(tern.is_some());
+            // all work finished is told to Tern and to a connected tab
+            self.prepare_report(tern.is_some() || web.as_ref().is_some_and(web_screen::Browser::connected));
             if self.checked.is_none_or(|t| t.elapsed() > Duration::from_secs(15)) {
                 self.announce_update();
                 self.refresh_git();
@@ -1250,6 +1263,10 @@ impl App {
         let mut effect = Effect::default();
         self.surface.returned &= self.reply_editor_open();
         match input {
+            // the tab's system notice clicked (collab's page, not Tern)
+            Input::Event(Event::Unknown(raw)) if raw.get("ev").and_then(serde_json::Value::as_str) == Some("returned") => {
+                effect = self.return_to_status(raw.get("covered").and_then(serde_json::Value::as_bool).unwrap_or(false));
+            }
             Input::Event(event) => self.terminal_event(event, surface, visible),
             Input::Key(k) if self.close_screen.confirming => {
                 if let Some(k) = key_event(&k) {

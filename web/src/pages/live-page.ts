@@ -3,6 +3,8 @@ import { TerminalWire, terminalInput } from "../link/terminal";
 import { asPosition, mountTsp, type Position } from "../tsp";
 import { passiveImage } from "../tsp/kinds/image";
 import { Attachments } from "./attachments";
+import { SystemNotices, texts } from "./notify";
+import { notifySwitch } from "./notify-switch";
 
 const surface = document.querySelector<HTMLElement>("#surface")!;
 const panel = document.querySelector<HTMLElement>("#connection")!;
@@ -11,6 +13,10 @@ const form = document.querySelector<HTMLFormElement>("#pair")!;
 const code = document.querySelector<HTMLInputElement>("#code")!;
 const slots = [...form.querySelectorAll(".code-slots span")];
 const notice = document.querySelector<HTMLElement>("#notice")!;
+const offer = document.querySelector<HTMLElement>("#offer")!;
+const offerText = document.querySelector<HTMLElement>("#offer-text")!;
+const offerOn = document.querySelector<HTMLButtonElement>("#offer-on")!;
+const offerLater = document.querySelector<HTMLButtonElement>("#offer-later")!;
 const storage = "collab-web.1 key";
 const viewStorage = "collab-web.1 position";
 const composer = "dock.line.ed", reply = "layer.inbox.foot", answer = "dock.question.body.other";
@@ -33,18 +39,24 @@ const clearOf = () => surface.hidden ? [] : [...surface.querySelectorAll(".tsp-s
 // A panel without a foot can hold the focused field low on the screen. The keys go to a hidden 1 px box; this is the drawn field.
 const focusedField = () => surface.hidden ? undefined : [...surface.querySelectorAll(".tsp-surface")]
   .map(host => host.shadowRoot?.querySelector(".sf-editor.focused, .sf-input.focused")).find(Boolean);
+// The notifications offer stacks above a notice shown with it.
 function liftNotice() {
+  let stacked = 0;
+  for (const box of [notice, offer]) if (!box.hidden) stacked += lift(box, stacked) + 8;
+}
+function lift(box: HTMLElement, stacked: number) {
   const tops = clearOf().map(element => element.getBoundingClientRect()).filter(box => box.height > 0).map(box => box.top);
-  let bottom = tops.length ? innerHeight - Math.min(...tops) + 8 : 16;
+  let bottom = (tops.length ? innerHeight - Math.min(...tops) + 8 : 16) + stacked;
   const field = focusedField()?.getBoundingClientRect();
-  const { offsetWidth: width, offsetHeight: height } = notice;
+  const { offsetWidth: width, offsetHeight: height } = box;
   if (field && field.top < innerHeight - bottom && field.bottom > innerHeight - bottom - height && field.right > innerWidth - 16 - width) {
-    bottom = innerHeight - field.top + 8;
+    bottom = innerHeight - field.top + 8 + stacked;
   }
   // With no room above them, the notice moves to the top edge.
   const top = bottom + height > innerHeight - 8;
-  notice.style.top = top ? "8px" : "";
-  notice.style.bottom = top ? "auto" : `${bottom}px`;
+  box.style.top = top ? `${8 + stacked}px` : "";
+  box.style.bottom = top ? "auto" : `${bottom}px`;
+  return height;
 }
 const keepClear = new ResizeObserver(liftNotice);
 function placeNotice() {
@@ -52,17 +64,79 @@ function placeNotice() {
   for (const element of [...clearOf(), focusedField()]) if (element) keepClear.observe(element);
   liftNotice();
 }
-addEventListener("resize", () => { if (!notice.hidden) placeNotice(); });
+const shown = () => !notice.hidden || !offer.hidden;
+addEventListener("resize", () => { if (shown()) placeNotice(); });
 // The field draws its focus after the event.
-addEventListener("focusin", () => requestAnimationFrame(() => { if (!notice.hidden) placeNotice(); }));
+addEventListener("focusin", () => requestAnimationFrame(() => { if (shown()) placeNotice(); }));
 
 function showNotice(text: string) {
   clearTimeout(noticeTimer);
   notice.textContent = text;
   notice.hidden = false;
   placeNotice();
-  noticeTimer = setTimeout(() => { notice.hidden = true; keepClear.disconnect(); }, 5500);
+  noticeTimer = setTimeout(() => {
+    notice.hidden = true;
+    if (offer.hidden) keepClear.disconnect();
+    else liftNotice();
+  }, 5500);
 }
+
+function showOffer() {
+  offerText.textContent = texts.offer;
+  offer.hidden = false;
+  placeNotice();
+}
+
+function hideOffer() {
+  offer.hidden = true;
+  if (notice.hidden) keepClear.disconnect();
+  else liftNotice();
+}
+
+// A side sheet or window over the dock hides a permission card there.
+const dockCovered = () => [...surface.querySelectorAll(".tsp-surface")].some(host => {
+  const root = host.shadowRoot;
+  return !!root && (!!root.querySelector(".sf-dock.sf-covered") ||
+    !root.querySelector('[data-sheet="beside"]') && !!root.querySelector(".sf-layer > .sf-overlay:not(.sf-hidden)"));
+});
+
+// The Collab logo for system notifications: a PNG, as some systems draw no SVG there.
+let logo: string | undefined;
+function drawLogo() {
+  if (logo !== undefined) return;
+  logo = "";
+  const image = new Image();
+  image.onload = () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 128;
+    canvas.getContext("2d")?.drawImage(image, 0, 0, 128, 128);
+    canvas.toBlob(png => { if (png) logo = URL.createObjectURL(png); }, "image/png");
+  };
+  image.src = "/assets/favicon.svg";
+}
+
+const store = (get: () => Storage) => { try { return get(); } catch { return undefined; } };
+const notices = new SystemNotices({
+  Notification: "Notification" in window ? Notification : undefined,
+  document,
+  local: store(() => localStorage),
+  session: store(() => sessionStorage),
+  focus: () => window.focus(),
+  returned: () => link.send(terminalInput({ verb: "e", body: { ev: "returned", covered: dockCovered() } })),
+  icon: () => logo || undefined,
+});
+offerOn.addEventListener("click", () => {
+  void notices.turnOn().then(why => {
+    hideOffer();
+    if (why) showNotice(why);
+  });
+});
+offerLater.addEventListener("click", () => {
+  notices.notNow();
+  hideOffer();
+});
+const back = () => { if (!surface.hidden && notices.back()) showOffer(); };
+addEventListener("focus", back);
 
 function closeSurface() {
   const interrupted = attachments?.cancel();
@@ -72,7 +146,9 @@ function closeSurface() {
   view = undefined;
   clearTimeout(noticeTimer);
   notice.hidden = true;
+  offer.hidden = true;
   keepClear.disconnect();
+  notices.close();
   surface.hidden = true;
   panel.hidden = false;
   if (interrupted) showNotice("Image upload canceled. Your draft is unchanged.");
@@ -120,7 +196,8 @@ const link = new LiveLink(endpoint, saved, {
     initialPosition = disconnectedPosition = undefined;
     let greeted = false;
     const images = attachments = new Attachments(access, showNotice);
-    const term = mountTsp(surface, { position, reader: true, roles: { "collab.spin": passiveImage },
+    drawLogo();
+    const term = mountTsp(surface, { position, reader: true, roles: { "collab.spin": passiveImage, "collab.notify": notifySwitch(notices, showNotice) },
       files: {
         accepts: (field, ref) => (!access || typeof ref === "string") && (field === composer || field === reply || field === answer),
         add(target, files) {
@@ -155,6 +232,7 @@ const link = new LiveLink(endpoint, saved, {
         catch { if (view === term) showNotice("Could not copy to the clipboard. Check browser permissions."); }
       },
       error: showNotice,
+      status: status => notices.status(status),
     });
     // The server needs these capabilities before its SDK session can send its own query.
     term.accept({ dir: "out", verb: "q", body: { q: "hello", v: [1] } });
@@ -181,6 +259,7 @@ const link = new LiveLink(endpoint, saved, {
 
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) attachments?.cancel("Image upload canceled when you left the tab.");
+  else back();
 });
 for (const type of ["dragover", "drop"] as const) {
   window.addEventListener(type, event => {

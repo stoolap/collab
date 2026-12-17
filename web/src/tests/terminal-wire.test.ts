@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import blob from "../../fixtures/kinds/image.jsonl?raw";
 import day from "../../fixtures/paper-kite.jsonl?raw";
 import { parseRecording } from "../link";
-import { TerminalWire, terminalInput } from "../link/terminal";
+import { type ProgramStatus, TerminalWire, terminalInput } from "../link/terminal";
 
 const apc = (verb: string, body: string, params = "") => `\x1b_tsp;${verb};${params}${body}\x1b\\`;
 const bytes = (value: string) => Buffer.from(value);
@@ -44,6 +44,29 @@ test("a bad or interrupted packet does not eat the next frame", () => {
   const { feed, errors, messages } = wire();
   feed(bytes(apc("f", "{", "c=1;m=1;") + apc("f", "?") + apc("x", '{"id":"s1"}')));
   expect(errors).toEqual(["Interrupted chunked terminal packet.", "Malformed terminal packet."]);
+  expect(messages).toEqual([{ dir: "out", verb: "x", body: { id: "s1" } }]);
+});
+
+test("a program's OSC 7501 status is read as Tern reads it and a bad one is dropped silently", () => {
+  const statuses: ProgramStatus[] = [], errors: string[] = [], messages: unknown[] = [];
+  const decoder = new TerminalWire({ message: m => messages.push(m), error: e => errors.push(e), clipboard: () => {}, status: s => statuses.push(s) });
+  const b64 = (text: string) => bytes(text).toString("base64");
+  const stream = bytes([
+    `\x1b]7501;state=blocked:kind=permission:app=collab:title=${b64("Göl")}:msg=${b64("@alice asks: Bash ls")}:future=1\x1b\\`,
+    `\x1b]7501;state=blocked:kind=question:app=collab:msg=${b64("@bob: hi")}:quiet=1\x07`,
+    "\x1b]7501;state=idle:app=collab:msg=@@@\x1b\\",
+    `\x1b]7501;state=error:msg=${b64("x".repeat(2100))}\x1b\\`,
+    "\x1b]7501;app=collab\x1b\\",
+    "\x1b]7501;state=done:app=collab\x1b\\",
+    apc("x", '{"id":"s1"}'),
+  ].join(""));
+  for (let i = 0; i < stream.length; i += 5) decoder.feed(stream.subarray(i, i + 5));
+  expect(statuses).toEqual([
+    { state: "blocked", kind: "permission", title: "Göl", msg: "@alice asks: Bash ls", quiet: false },
+    { state: "blocked", kind: "question", title: undefined, msg: "@bob: hi", quiet: true },
+    { state: "done", kind: undefined, title: undefined, msg: undefined, quiet: false },
+  ]);
+  expect(errors).toEqual([]);
   expect(messages).toEqual([{ dir: "out", verb: "x", body: { id: "s1" } }]);
 });
 

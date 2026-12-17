@@ -510,3 +510,30 @@ fn the_updated_package_keeps_the_port_and_requires_proof_of_the_new_page() {
     assert_eq!(new.recv(BINARY), b"last frame");
     assert_eq!(new.recv(CLOSE), 1000u16.to_be_bytes());
 }
+
+/// The browser keeps notification permission per port: the group's next
+/// start takes its last port, but not the last start's tab.
+#[test]
+fn a_new_start_takes_the_last_port_and_refuses_the_old_tab() {
+    let data = tempfile::tempdir().unwrap();
+    let (server, _inbox) = server_with_data(Some(data.path()));
+    let port = server.port().unwrap();
+    assert_eq!(std::fs::read_to_string(data.path().join(PORT_FILE)).unwrap(), port.to_string());
+    let mut old = Client::connect(port);
+    old.code(&server.pairing_code().unwrap());
+    drop(server);
+    assert_eq!(old.recv(CLOSE), ENDED.to_be_bytes());
+
+    let (server, inbox) = server_with_data(Some(data.path()));
+    assert_eq!(server.port().unwrap(), port);
+    let mut stale = Client::connect(port);
+    stale.message(json!({ "t": "resume", "c": hex(&[9; 32]) }));
+    assert_eq!(stale.recv(CLOSE), REFUSED.to_be_bytes());
+    assert!(inbox.try_recv().is_err());
+
+    // the port is taken: a new one, kept for the next start
+    let (other, _inbox) = server_with_data(Some(data.path()));
+    let moved = other.port().unwrap();
+    assert_ne!(moved, port);
+    assert_eq!(std::fs::read_to_string(data.path().join(PORT_FILE)).unwrap(), moved.to_string());
+}

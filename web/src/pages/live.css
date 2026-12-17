@@ -74,8 +74,8 @@ body { margin: 0; }
   background: var(--accent);
   cursor: pointer;
 }
-#pair button:focus-visible { outline: var(--code-focus) solid var(--accent); outline-offset: var(--code-focus); }
-#notice {
+#pair button:focus-visible, #offer button:focus-visible { outline: var(--code-focus) solid var(--accent); outline-offset: var(--code-focus); }
+#notice, #offer {
   position: fixed;
   inset: auto var(--theme-connection-gutter) var(--theme-connection-gutter) auto;
   max-width: calc(100% - 2rem);
@@ -86,3 +86,16 @@ body { margin: 0; }
   background: var(--floating);
   z-index: 1;
 }
+#offer { display: grid; gap: var(--theme-space-6); }
+#offer p { margin: 0; }
+.offer-actions { display: flex; flex-wrap: wrap; gap: var(--theme-space-6); justify-content: flex-end; }
+#offer button {
+  padding: var(--theme-space-4) var(--theme-space-8);
+  border: 1px solid var(--border);
+  border-radius: var(--theme-radius-small);
+  font: inherit;
+  color: var(--ink);
+  background: transparent;
+  cursor: pointer;
+}
+#offer #offer-on { border-color: transparent; color: var(--on-accent); background: var(--accent); font-weight: var(--theme-medium); }

@@ -116,7 +116,7 @@
       "row": ["actions","align","chatPart","gap","justify","label","min","ref","shrink","state","status","t0","t1","target","title","tone","tool","wrap"],
       "rule": ["chatPart","key","label","time"],
       "scroll": ["gap","grow","key","stick"],
-      "seg": ["actions","icon","priority","side","tone"],
+      "seg": ["actions","icon","priority","role","side","tone"],
       "shimmer": ["key","mode","palette","role","text"],
       "spacer": ["grow"],
       "spinner": ["key","style"],
@@ -131,7 +131,7 @@
     "roles": [
       "collab.ballot.why", "collab.branch", "collab.brand.body", "collab.checks", "collab.choice", "collab.choice.body", "collab.choice.tag",
       "collab.close", "collab.context", "collab.context-chart", "collab.effort-step", "collab.inbox", "collab.keys", "collab.logo",
-      "collab.members", "collab.news", "collab.plans", "collab.question.heading", "collab.reviews", "collab.rewind",
+      "collab.members", "collab.news", "collab.notify", "collab.plans", "collab.question.heading", "collab.reviews", "collab.rewind",
       "collab.setup", "collab.setup.actions", "collab.setup.brand", "collab.setup.note", "collab.setup.rows", "collab.setup.title", "collab.shot", "collab.spin", "collab.stale",
       "collab.tip", "collab.version", "collab.warning", "collab.welcome", "collab.word", "omp.app.screen", "omp.autocomplete", "omp.composer.agent",
       "omp.composer.bar", "omp.composer.exit", "omp.composer.extras", "omp.composer.focus", "omp.composer.send", "omp.composer.stop",

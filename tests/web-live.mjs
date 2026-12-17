@@ -2,6 +2,7 @@
 // Set COLLAB_WEB_TEST_AUTO=1 to test updates in the binary's own source repo.
 // Set COLLAB_WEB_TEST_ATTACHMENTS=1 to test image attachments on the packaged page.
 // Set COLLAB_WEB_TEST_THOUGHT=1 to test thought streaming on the packaged page.
+// Set COLLAB_WEB_TEST_NOTIFY=1 to test system notifications with a fake browser Notification.
 // Uses a private Tern daemon, disposable repository and a scripted Claude member.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -12,6 +13,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { launchChromium, onInterrupt } from "../web/tools/chromium.mjs";
 import { pageFault } from "../web/tools/page-faults.mjs";
 import { verifyAttachments } from "./web-attachments.mjs";
+import { fakeNotifications, verifyNotifications } from "./web-notify.mjs";
 
 const [exe, output] = process.argv.slice(2);
 assert(exe, "Pass the Collab executable.");
@@ -20,6 +22,7 @@ const source = join(dir, "source"), collab = join(source, "target", "debug", "co
 const automatic = process.env.COLLAB_WEB_TEST_AUTO === "1";
 const attachments = process.env.COLLAB_WEB_TEST_ATTACHMENTS === "1";
 const thoughtOnly = process.env.COLLAB_WEB_TEST_THOUGHT === "1";
+const notify = process.env.COLLAB_WEB_TEST_NOTIFY === "1";
 const repo = automatic ? source : join(dir, "project-with-a-long-directory-name", "repo"), home = join(dir, "collab"), control = join(dir, "control.sock");
 const shots = output ? resolve(output) : join(dir, "shots");
 const fixtures = join(import.meta.dirname, "shots");
@@ -466,6 +469,12 @@ async function manualUpdates(baseline, live) {
     });
     return;
   }
+  if (notify) {
+    await verifyNotifications({ root, send, dom, click, until, shot,
+      post: body => execFileSync("sh", [join(fixtures, "mcp.sh"), "cam", "post", JSON.stringify({ kind: "answer", body })],
+        { cwd: repo, env: { ...env, COLLAB: collab }, timeout: 12000 }) });
+    return;
+  }
   await send("Browser.grantPermissions", { origin: new URL(url).origin, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
   await verifyProjectFolder();
   // Tasks sits beside the conversation only where the composer's 720px column still fits next to it.
@@ -682,6 +691,7 @@ try {
       }
     };
   ` });
+  if (notify) await send("Page.addScriptToEvaluateOnNewDocument", { source: fakeNotifications });
   await send("Emulation.setDeviceMetricsOverride", { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false });
 
   if (automatic) await automaticUpdates();

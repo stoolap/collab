@@ -107,6 +107,28 @@ impl Shared {
     }
 }
 
+/// The group's last port, in its data folder: the port number only.
+const PORT_FILE: &str = "web-port";
+
+/// Binds the group's last port, else a new one, which is kept for the
+/// next start. A browser keeps a site's notification permission and
+/// storage per address and port.
+fn bind_saved(data: Option<&Path>) -> io::Result<TcpListener> {
+    let file = data.map(|data| data.join(PORT_FILE));
+    let saved = file.as_ref().and_then(|file| fs::read_to_string(file).ok()).and_then(|text| text.trim().parse::<u16>().ok()).filter(|&port| port != 0);
+    if let Some(port) = saved
+        && let Ok(listener) = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, port))
+    {
+        return Ok(listener);
+    }
+    let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))?;
+    if let Some(file) = file {
+        // a later start on a new port is all that is lost
+        let _ = fs::write(file, listener.local_addr()?.port().to_string());
+    }
+    Ok(listener)
+}
+
 pub struct Server {
     listener: TcpListener,
     shared: Arc<Shared>,
@@ -115,7 +137,7 @@ pub struct Server {
 
 impl Server {
     pub fn start(assets: Assets, inbox: Arc<dyn Inbox>, data: Option<&Path>) -> io::Result<Self> {
-        let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))?;
+        let listener = bind_saved(data)?;
         Self::listen(listener, None, assets, inbox, data)
     }
 

@@ -164,7 +164,8 @@ pub(super) struct Scene {
 
 pub(super) enum Command {
     Scene(Box<Scene>),
-    Copy(String),
+    /// Bytes for the tab as they are: an OSC 52 copy or an OSC 7501 status.
+    Raw(String),
     Close(Box<View<Msg>>),
 }
 
@@ -347,7 +348,7 @@ impl Drive {
                         }
                         grant = true;
                     }
-                    Command::Copy(osc) => session.write_raw(osc.as_bytes())?,
+                    Command::Raw(bytes) => session.write_raw(bytes.as_bytes())?,
                     Command::Close(view) => {
                         let until = Instant::now() + CLOSE_WAIT / 2;
                         while self.active() && frames.seen(&surface).is_some_and(|s| s.written.saturating_sub(s.acked) >= credits) {
@@ -398,7 +399,9 @@ impl Drive {
 pub(super) struct Browser {
     inbox: WebScreenInbox,
     notify: Wake,
-    folder: Node<Msg>,
+    /// The browser's own segs in the composer bar: the folder and the
+    /// switch for system notifications, which the page draws and works.
+    bar: [Node<Msg>; 2],
     worker: Option<Worker>,
     state: ScreenState,
     surface: String,
@@ -408,6 +411,10 @@ pub(super) struct Browser {
     scanned: usize,
     caret: Option<&'static str>,
     reveal: Option<u64>,
+    /// The OSC 7501 status this tab has, as sent: empty for a new tab.
+    status: String,
+    /// When the person last pressed or typed in this tab.
+    pub(super) pressed_at: Option<Instant>,
 }
 
 impl Browser {
@@ -417,14 +424,17 @@ impl Browser {
         Self {
             inbox,
             notify,
-            folder: ui::seg(path.clone())
-                .key("folder")
-                .prop("icon", "folder")
-                .prop("priority", -1)
-                .prop("max", serde_json::json!({"w": "28ch"}))
-                .prop("title", format!("Copy path: {path}"))
-                .on_click(Msg::CopyProjectPath)
-                .into(),
+            bar: [
+                ui::seg(path.clone())
+                    .key("folder")
+                    .prop("icon", "folder")
+                    .prop("priority", -1)
+                    .prop("max", serde_json::json!({"w": "28ch"}))
+                    .prop("title", format!("Copy path: {path}"))
+                    .on_click(Msg::CopyProjectPath)
+                    .into(),
+                ui::seg("notifications").key("notify").role("collab.notify").prop("icon", "bell").prop("priority", -1).into(),
+            ],
             worker: None,
             state: ScreenState::default(),
             surface: String::new(),
@@ -434,6 +444,37 @@ impl Browser {
             scanned: 0,
             caret: None,
             reveal: None,
+            status: String::new(),
+            pressed_at: None,
+        }
+    }
+
+    /// A tab is connected, whether it shows the surface or not.
+    pub(super) fn connected(&self) -> bool {
+        self.worker.as_ref().is_some_and(|worker| worker.current(&self.inbox) && !worker.ended())
+    }
+
+    /// Sends collab's OSC 7501 `record` to the tab when it changed, at
+    /// once, frame or no frame. With `quiet` the person sees it in Tern:
+    /// the copy says so, and the page counts it seen without a notice.
+    pub(super) fn status(&mut self, record: &str, quiet: bool) {
+        let Some(worker) = self.worker.as_ref().filter(|_| self.connected()) else { return };
+        let body = record.strip_suffix("\x1b\\").unwrap_or(record);
+        let tail = if quiet { ":quiet=1\x1b\\" } else { "\x1b\\" };
+        if self.status.strip_suffix(tail) == Some(body) {
+            return;
+        }
+        self.status.clear();
+        self.status.push_str(body);
+        self.status.push_str(tail);
+        worker.send(Command::Raw(self.status.clone()));
+    }
+
+    /// Sends a one-time record (all work finished) to a connected tab. A
+    /// tab that connects later never gets it.
+    pub(super) fn once(&self, record: &str) {
+        if let Some(worker) = self.worker.as_ref().filter(|_| self.connected()) {
+            worker.send(Command::Raw(record.to_owned()));
         }
     }
 
@@ -473,6 +514,7 @@ impl Browser {
             self.scanned = 0;
             self.caret = app.window_field().or_else(|| Some(app.editor_focus()));
             self.reveal = None;
+            self.status.clear();
         }
         let Some(worker) = &self.worker else { return false };
         let mut changed = false;
@@ -500,6 +542,9 @@ impl Browser {
                         break;
                     }
                     Self::ack(app, &self.surface, &mut self.last_ack);
+                    if frames::shown_by(&input) {
+                        self.pressed_at = Some(Instant::now());
+                    }
                     if frames::shown_by(&input) && !self.visible {
                         app.surface.hidden_from = None;
                         app.surface.hidden = false;
@@ -514,7 +559,7 @@ impl Browser {
                     let previous = app.window_field();
                     let fx = app.tsp_input(*input, &self.surface, &mut self.visible);
                     if let Some(copy) = fx.copy {
-                        worker.send(Command::Copy(copy));
+                        worker.send(Command::Raw(copy));
                     }
                     let field = app.window_field().filter(|field| Some(*field) != previous);
                     self.caret = field.or(fx.caret).or(self.caret);
@@ -557,7 +602,7 @@ impl Browser {
         self.caret = app.check_caret(self.caret);
         let blobs = self.shots(app);
         let before = app.surface.wire.seen(&self.surface);
-        let view = app.view_for_web(before, now, &self.folder);
+        let view = app.view_for_web(before, now, &self.bar);
         app.surface.replies.submitted(Instant::now(), Some(before.map_or(1, |s| s.written + 1)));
         let (reveal, focus) = if app.close_screen.confirming {
             (None, None)
