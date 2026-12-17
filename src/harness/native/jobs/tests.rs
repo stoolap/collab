@@ -464,6 +464,11 @@ fn a_line_longer_than_the_kept_end_shows_its_end_marked_cut() {
 /// member's turn does, its move asked `after` it starts: the command
 /// still running.
 fn held(f: &Fixture, call: &str, command: &str, after: Duration) -> Held {
+    held_to(f, call, command, after, f.jobs.open())
+}
+
+/// `held`, its output's file opened by `open`.
+fn held_to(f: &Fixture, call: &str, command: &str, after: Duration, open: crate::platform::capture::Open) -> Held {
     use super::super::shell;
     let s = f.store();
     s.call_started("s", call, "shell").unwrap();
@@ -475,7 +480,7 @@ fn held(f: &Fixture, call: &str, command: &str, after: Duration) -> Held {
             asked.store(true, Ordering::SeqCst);
         })
     };
-    let moving = shell::Move { asked: &asked, open: f.jobs.open() };
+    let moving = shell::Move { asked: &asked, open };
     let ran = shell::run_moving(command, f.work.path(), None, Duration::from_secs(60), &AtomicBool::new(false), Some(moving), |pid| {
         s.call_group("s", call, i64::from(pid), super::super::group::started_at(pid).unwrap()).map_err(|e| io::Error::other(e.to_string()))
     })
@@ -515,6 +520,30 @@ fn a_command_ended_as_its_move_is_asked_gives_its_usual_result_only() {
     assert!(f.jobs.take().is_empty());
     assert!(f.rx.recv_timeout(Duration::from_millis(300)).is_err(), "a job event came");
     assert_eq!(std::fs::read_dir(f.out.path()).unwrap().count(), 0, "a file was left");
+}
+
+/// A file that fails its first write after the job is kept: the job keeps
+/// its file, and its end tells the error and shows the command's last
+/// lines.
+#[test]
+fn a_moved_job_whose_file_fails_a_write_keeps_it_and_tells_why() {
+    let f = fixture();
+    let path = f.out.path().join("b00000a.log");
+    let at = path.clone();
+    let open: crate::platform::capture::Open = Box::new(move || {
+        std::fs::write(&at, b"")?;
+        // opened to read only: the write after the move fails
+        Ok(crate::platform::capture::Written::new(std::fs::File::open(&at)?, at, 1 << 20))
+    });
+    let command = "sleep 0.3; echo late";
+    let held = held_to(&f, "c1", command, Duration::ZERO, open);
+    let (id, moved_to) = adopt(&f, "c1", command, held);
+    assert_eq!((id.as_str(), &moved_to), ("b00000a", &path));
+    f.ended();
+    let end = f.one();
+    assert!(path.exists(), "the job's file was removed");
+    assert!(end.text.contains("ended with exit code 0") && end.text.contains("late"), "{}", end.text);
+    assert!(end.text.contains("could not write") && end.text.contains("b00000a.log"), "{}", end.text);
 }
 
 fn adopt(f: &Fixture, call: &str, command: &str, held: Held) -> (String, PathBuf) {

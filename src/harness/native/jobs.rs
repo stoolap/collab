@@ -362,11 +362,18 @@ impl Jobs {
         if running.is_empty() {
             return;
         }
+        // each end is read before the store is locked: no sink is held
+        // while it writes
+        let ends: Vec<String> = running
+            .iter()
+            .map(|job| {
+                lock(&job.stop).get_or_insert(Why::Closed);
+                ended(job, End::Stopped(Why::Closed), job.since.elapsed())
+            })
+            .collect();
         let kept = lock(&self.0.store);
-        for job in running.iter() {
-            lock(&job.stop).get_or_insert(Why::Closed);
-            let text = said(&job.id, &job.command, &job.path, End::Stopped(Why::Closed), job.since.elapsed(), capture::lock(&job.sink).tail());
-            let _ = kept.db.call_done(&kept.session, &job.id, &text, true);
+        for (job, text) in running.iter().zip(&ends) {
+            let _ = kept.db.call_done(&kept.session, &job.id, text, true);
         }
         drop(kept);
         let pids: Vec<u32> = running.iter().map(|r| r.pid).collect();
@@ -533,7 +540,7 @@ fn watch(inner: &Arc<Inner>, id: &str, mut child: Child, start: Instant, limit: 
     if end == End::Stopped(Why::Closed) {
         return;
     }
-    let text = said(id, &job.command, &job.path, end, start.elapsed(), capture::lock(&job.sink).tail());
+    let text = ended(&job, end, start.elapsed());
     let is_error = end != End::Exited(Some(0));
     // one the store cannot keep done is still read: its row is told from
     // started, and a restart before that says its end is unknown
@@ -552,6 +559,16 @@ fn took(d: Duration) -> String {
         (0, m, s) => format!("{m}m{s:02}s"),
         (h, m, _) => format!("{h}h{m:02}m"),
     }
+}
+
+/// What the member reads of `job`'s end, told if its file stopped short.
+fn ended(job: &Running, end: End, ran: Duration) -> String {
+    let sink = capture::lock(&job.sink);
+    let mut text = said(&job.id, &job.command, &job.path, end, ran, sink.tail());
+    if let Some(why) = sink.failed() {
+        text.push_str(&format!("\n[The file misses the output after this error: {why}. The lines above are the command's last.]"));
+    }
+    text
 }
 
 /// What the member reads of job `id`'s end.

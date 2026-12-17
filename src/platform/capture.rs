@@ -169,10 +169,11 @@ impl Sink {
         }
     }
 
-    /// Makes a prepared foreground sink a file sink, if its file is whole.
+    /// Makes a prepared foreground sink a file sink. The job is kept by
+    /// then: a write that failed since `prepare` is told at its end.
     fn hand(&mut self) {
         if let Self::Memory { spill, .. } = self
-            && let Some(file) = spill.take_if(|file| file.failed.is_none())
+            && let Some(file) = spill.take()
         {
             *self = Self::File(file);
         }
@@ -183,6 +184,14 @@ impl Sink {
         match self {
             Self::File(file) => &file.tail,
             Self::Memory { .. } => &NO_TAIL,
+        }
+    }
+
+    /// Why a file sink's file stopped short, if a write failed.
+    pub(crate) fn failed(&self) -> Option<&str> {
+        match self {
+            Self::File(file) => file.failed.as_deref(),
+            Self::Memory { .. } => None,
         }
     }
 }
@@ -377,7 +386,6 @@ mod tests {
             sink.write(bytes);
             let why = sink.prepare().unwrap_err().to_string();
             assert!(why.contains("could not write") && why.contains(name), "{why}");
-            sink.hand();
             let Sink::Memory { kept, .. } = &sink else { panic!("{name} handed over") };
             assert_eq!(kept.as_slice(), &bytes[..bytes.len().min(4)], "{name}");
         }
