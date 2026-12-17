@@ -124,6 +124,9 @@
 [data-composer-part="composer"] { border: 1px solid var(--outline); border-radius: 10px; background: var(--card); padding: 4px 8px; }
 [data-composer-part="bar"] { min-height: 24px; align-items: center; }
 [data-composer-part="extras"] { margin-inline-start: auto; }
+.sf-reader [data-composer-part="extras"] { color: var(--theme-muted); border-block-start: 0; }
+.sf-reader [data-composer-part="extras"] :is(.sf-seg:not([data-tone]), .sf-seg[data-id$=".restart"]) { --tc: var(--theme-muted); }
+.sf-reader [data-composer-part="extras"] .sf-seg-ic { color: var(--theme-muted); }
 [data-composer-folded="true"] > :is([data-composer-part="fold-row"], [data-composer-part="attachments"]) { display: none; }
 [data-chat-part="notice"]:not(.sf-msg-act) { color: var(--work-dim); }
 [data-chat-part="thought"] { border-inline-start: 1px solid var(--outline); padding-inline-start: 8px; }

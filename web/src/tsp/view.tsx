@@ -1,4 +1,4 @@
-import { createContext, Fragment, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { createContext, Fragment, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
 import type { Node } from "../engine";
 import { ToastLayer, ToastProvider } from "./kinds/chrome";
 import { attrsFor, classes, text, type Renderer } from "./common";
@@ -10,6 +10,11 @@ const regionIds = ["main", "dock", "layer"] as const;
 const noChildren: readonly string[] = [];
 const StoreContext = createContext<ViewStore | null>(null);
 const identity = (node: Node | undefined) => node;
+// Native text fields match :focus-visible after a pointer click too.
+const showTabFocus = (event: KeyboardEvent<HTMLDivElement>) => {
+  if (event.key === "Tab") event.currentTarget.setAttribute("data-tab-focus", "");
+};
+const hideTabFocus = (event: PointerEvent<HTMLDivElement>) => event.currentTarget.removeAttribute("data-tab-focus");
 
 function useSelection<T>(store: ViewStore, id: string, select: (node: Node | undefined, lookup: ViewStore["node"]) => T) {
   const subscribe = useCallback((notify: () => void) => store.subscribe(id, notify), [store, id]);
@@ -188,7 +193,9 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader }: {
     const layer = reader && mode === "inline" && el.querySelector<HTMLElement>(":scope > .sf-layer");
     if (layer) return fitReaderPanels(el, layer);
   }, [reader, mode]);
-  return <StoreContext.Provider value={store}><ToastProvider><div className={classes("sf-surface", reader && mode === "inline" && "sf-reader")} ref={surface} tabIndex={-1} data-theme={dark ? "dark" : "light"} data-mode={text(store.surface.options.mode)}>
+  const reading = reader && mode === "inline";
+  return <StoreContext.Provider value={store}><ToastProvider><div className={classes("sf-surface", reading && "sf-reader")} ref={surface} tabIndex={-1} data-theme={dark ? "dark" : "light"} data-mode={text(store.surface.options.mode)}
+    onKeyDownCapture={reading ? showTabFocus : undefined} onPointerDownCapture={reading ? hideTabFocus : undefined}>
     <textarea className="sf-ime" ref={imeRef} tabIndex={-1} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} />
     <input className="sf-ime" type="password" ref={secretRef} tabIndex={-1} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} />
     <div className="sf-main-viewport" ref={scroller} tabIndex={0} data-following="" onScroll={e => {

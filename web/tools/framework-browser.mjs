@@ -407,7 +407,8 @@ run: try {
             { id: 'source', k: 'code', p: { text: 'fn main() {}' } }]),
           region('dock', [
             { id: 'permission', k: 'tool', p: { title: 'Run', status: 'ask', ask: { text: 'A long permission\\n'.repeat(80) } } },
-            { id: 'composer', k: 'col', c: [{ id: 'entry', k: 'editor', p: { text: 'My draft' } }, text('bar', 'Status bar')] },
+            { id: 'composer', k: 'col', p: { role: 'omp.editor' }, c: [
+              { id: 'entry', k: 'editor', p: { text: 'A long draft\\n'.repeat(40), maxLines: 8 } }, text('bar', 'Status bar')] },
           ]),
         ] } },
       ];
@@ -421,15 +422,22 @@ run: try {
       const main = rect('.sf-main'), editor = rect('[data-id="entry"]'), bar = rect('[data-id="bar"]');
       const dock = rect('.sf-dock'), button = rect('.sf-tool-ask-btn'), summary = item('.sf-tool-ask-text');
       return { width: main.width, aligned: Math.abs(main.left + main.right - editor.left - editor.right) <= 2,
-        gap: getComputedStyle(item('.sf-main')).rowGap, bottom: Math.floor(dock.bottom),
-        bar: Math.floor(bar.bottom), editor: editor.height, scroll: summary.scrollHeight > summary.clientHeight && summary.clientHeight > 0,
+        gap: getComputedStyle(item('.sf-main')).rowGap,
+        barBottom: bar.bottom <= dock.bottom, bottomGap: rect('.sf-surface').bottom - rect('[data-composer-part="composer"]').bottom,
+        editor: editor.height, scroll: summary.scrollHeight > summary.clientHeight && summary.clientHeight > 0,
         allow: button.height > 0 && button.bottom < editor.top,
         spill: item('.sf-main-viewport').scrollWidth > item('.sf-main-viewport').clientWidth,
         prose: font('[data-id="prose"]'), input: font('[data-id="entry"]'), code: font('[data-id="source"]') };
     })()`);
     assert.equal(reader.gap, "20px");
     assert.ok(width >= 1100 ? reader.width === 880 : reader.width < width);
-    assert.ok(reader.aligned && reader.editor > 0 && reader.bar === reader.bottom && reader.scroll && reader.allow && !reader.spill, JSON.stringify(reader));
+    assert.ok(reader.aligned && reader.editor > 0 && reader.barBottom && reader.scroll && reader.allow && !reader.spill, JSON.stringify(reader));
+    assert.equal(reader.bottomGap, 10, "short window keeps room for the permission and draft");
+    if (shots && (width === 360 || width === 1100)) {
+      await capture(`composer-permission-${width}-light`);
+      await evaluate(`(() => { document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-surface').dataset.theme = 'dark'; })()`);
+      await capture(`composer-permission-${width}-dark`);
+    }
     assert.equal(reader.prose, reader.input);
     assert.match(reader.prose, /system-ui/);
     assert.match(reader.code, /monospace/);
@@ -452,6 +460,12 @@ run: try {
   const dockRecords = readFileSync(new URL("../fixtures/dock.jsonl", import.meta.url), "utf8").trim().split("\n").map(JSON.parse)
     .filter(record => record.verb !== "x");
   dockRecords.forEach(aged);
+  dockRecords.find(record => record.verb === "f").body.ops.push(["focus", "dock.line.ed"]);
+  const composerFocus = `(() => {
+    const root = document.querySelector('.tsp-surface').shadowRoot;
+    const composer = root.querySelector('[data-composer-part="composer"]');
+    return [root.activeElement?.matches('textarea.sf-ime'), getComputedStyle(composer).outlineStyle];
+  })()`;
   const viewing = (s, on) => JSON.stringify({ dir: "out", verb: "f", body: { sf: "s1", s, ops: [on
     ? ["add", "dock.focus", "dock.line", null, { id: "dock.focus", k: "row", p: { role: "omp.composer.focus" }, c: [
       { id: "dock.focus.agent", k: "text", p: { role: "omp.composer.agent", text: "@luna" } },
@@ -460,6 +474,25 @@ run: try {
   for (const width of [360, 768, 1100, 1920]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
     await evaluate(`window.drawRecording(${JSON.stringify(dockRecords)}, null, false, true)`);
+    if (width === 1100) {
+      const point = await evaluate(`(() => {
+        const root = document.querySelector('.tsp-surface').shadowRoot;
+        const editor = root.querySelector('.sf-editor').getBoundingClientRect();
+        return { x: editor.left + editor.width / 2, y: editor.top + editor.height / 2 };
+      })()`);
+      const click = async () => {
+        for (const type of ["mousePressed", "mouseReleased"])
+          await send("Input.dispatchMouseEvent", { ...point, type, button: "left", clickCount: 1 });
+        await evaluate(`new Promise(r => requestAnimationFrame(r))`);
+      };
+      await click();
+      assert.deepEqual(await evaluate(composerFocus), [true, "none"], "mouse focus shows only the caret");
+      for (const type of ["keyDown", "keyUp"])
+        await send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+      assert.deepEqual(await evaluate(composerFocus), [true, "solid"], "Tab shows a focus ring on the active composer");
+      await click();
+      assert.deepEqual(await evaluate(composerFocus), [true, "none"], "a click removes the keyboard ring");
+    }
     for (const [s, member] of [[1, false], [2, true], [3, false]]) {
       // The viewing header stays hidden, so only the Main column changes the strip's width: the dock keeps its size.
       if (s > 1) await evaluate(`(() => {
@@ -477,6 +510,24 @@ run: try {
       await capture(`dock-${width}-dark`);
     }
   }
+  for (const dark of [false, true]) {
+    await evaluate(`window.drawRecording(${JSON.stringify(dockRecords)}, null, ${dark}, true)`);
+    const colors = await evaluate(`(async () => {
+      const extras = 'dock.line.bar.extras';
+      window.recording.accept({ dir: 'out', verb: 'f', body: { sf: 's1', s: 2, ops: [
+        ['set', extras + '.unread', { text: [{ t: 'messages · 1 new', s: 'warning' }], tone: 'warning' }],
+        ['add', extras + '.restart', extras, null, { id: extras + '.restart', k: 'seg',
+          p: { text: 'Code is newer', icon: 'repeat', tone: 'success', side: 'right' } }],
+      ] } });
+      await new Promise(r => requestAnimationFrame(r));
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      const color = (suffix, part) => getComputedStyle(root.querySelector('[data-id="' + extras + suffix + '"] ' + part)).color;
+      const gray = color('.crew', '.sf-seg-t');
+      return { neutral: ['.sf-seg-t', '.sf-seg-ic'].every(part => color('.restart', part) === gray),
+        semantic: color('.unread', '.sf-seg-ic') === gray && color('.unread', '.sf-run') !== gray };
+    })()`);
+    assert.deepEqual(colors, { neutral: true, semantic: true }, `composer bar in ${dark ? "dark" : "light"} mode`);
+  }
   async function dockAt(width, member, at) {
       const dock = await evaluate(`(async () => {
         const root = document.querySelector('.tsp-surface').shadowRoot;
@@ -489,7 +540,7 @@ run: try {
         for (let i = 0; i < 3; i++) await new Promise(r => requestAnimationFrame(r));
         await new Promise(r => setTimeout(r, 100));
         const composer = box(root.querySelector('[data-composer-part="composer"]'));
-        const edges = [...root.querySelector('.sf-dock').children].filter(el => box(el).width > 0)
+        const edges = [...root.querySelector('.sf-dock').children].filter(el => box(el).width > 0 && !el.matches('.sf-tray:not(.tier-dots)'))
           .map(el => [el.dataset.role, Math.round(box(el).left - composer.left), Math.round(box(el).right - composer.right)])
           .filter(([, l, r]) => Math.abs(l) > 1 || Math.abs(r) > 1);
         const activity = role('omp.hud.activity');
@@ -502,7 +553,7 @@ run: try {
         const checks = [...root.querySelectorAll('[data-role="omp.hud.progress"]')];
         const bars = checks.map(check => box(check.children[1]));
         const times = checks.map(check => check.lastElementChild).map(el => el.scrollWidth > el.clientWidth ? 'cut ' + el.textContent : el.textContent);
-        const tray = root.querySelector('.sf-tray');
+        const tray = root.querySelector('.sf-tray'), trayBox = box(tray);
         const lane = box(strip);
         const fade = parseFloat(getComputedStyle(strip).getPropertyValue('--sf-tray-fade'));
         const cards = [...strip.children].map(card => [card, box(card)]);
@@ -532,19 +583,24 @@ run: try {
           bars: new Set(bars.map(b => Math.round(b.left) + ':' + Math.round(b.right))).size, whole: whole.length > 0, faded, padded,
           times, tinted, main: ${member} ? box(root.querySelector('.sf-tray-main')).width > 0 && lane.left > box(tray).left + 1
             : getComputedStyle(root.querySelector('.sf-tray-main')).display === 'none' && Math.round(lane.left) === Math.round(box(tray).left) + 1,
-          joined: getComputedStyle(tray).boxShadow === 'none' && getComputedStyle(root.querySelector('[data-composer-part="composer"]')).borderTopLeftRadius === '0px',
+          layered: Math.abs(trayBox.left - composer.left - 8) <= 1 && Math.abs(composer.right - trayBox.right - 8) <= 1
+            && parseFloat(getComputedStyle(root.querySelector('[data-composer-part="composer"]')).borderTopLeftRadius) > 10
+            && trayBox.bottom > composer.top,
+          bottom: Math.round(box(root.querySelector('.sf-surface')).bottom - composer.bottom),
+          stop: getComputedStyle(role('omp.composer.stop')).borderRadius,
           well: getComputedStyle(root.querySelector('.sf-editor')).backgroundColor, caret: box(caret).right <= box(hint).left,
           spill: view.scrollWidth > view.clientWidth || dockEl.scrollWidth > dockEl.clientWidth || document.documentElement.scrollWidth > innerWidth };
       })()`);
       assert.deepEqual(dock, { edges: [], gaps: true, shown: true, inRow: true,
         cut: "1 · Canlı web sayfasında mesajlardaki görseller yüklenmiyor: sayfa kuralı (CSP) data: adreslerini reddediyor (from #26771)",
-        bars: 1, times: ["51.7s", "1m 20s", "10m 20s", "12h 05m"], tinted: [], whole: true, faded: 0, padded: [], main: true, joined: true,
+        bars: 1, times: ["51.7s", "1m 20s", "10m 20s", "12h 05m"], tinted: [], whole: true, faded: 0, padded: [], main: true, layered: true,
+        bottom: width === 360 ? 10 : 20, stop: "50%",
         well: "rgba(0, 0, 0, 0)", caret: true, spill: false },
         `dock at ${width}px, ${member ? "viewing a member" : "main"}, tray at its ${at}`);
   }
   await evaluate(`window.recording.dispose()`);
   await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
-  console.log("Chromium: the dock's rows share the composer's edges; status, checks, tray and composer fit at four widths");
+  console.log("Chromium: the raised composer, inset tray, status and checks fit at four widths; Tab and mouse focus differ");
 
   if (corpus && shots && process.env.READER_SHOTS === "1") {
     for (const name of ["group", "mcp-ask", "paper-kite-permission"]) {

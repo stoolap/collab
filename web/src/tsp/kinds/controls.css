@@ -49,6 +49,9 @@
 /* An unknown icon name draws nothing and keeps no slot. */
 .sf-btn-ic:empty, .sf-item-ic:empty { display: none; }
 .sf-button[data-variant="primary"] .sf-kbd { color: inherit; }
+.sf-reader .sf-button[data-role="omp.composer.stop"] { color: var(--theme-page); background: var(--theme-text); border-radius: 50%; }
+.sf-reader .sf-button[data-role="omp.composer.stop"]:hover { background: color-mix(in srgb, var(--theme-text) 85%, var(--theme-page)); }
+.sf-reader .sf-button[data-role="omp.composer.stop"] .ico { fill: currentColor; }
 
 .sf-buttons { flex: none; align-self: flex-start; display: inline-flex; align-items: stretch; border-radius: 8px; }
 .sf-row > .sf-buttons { align-self: center; }

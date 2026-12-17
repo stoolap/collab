@@ -27,6 +27,12 @@
   --theme-hatch: rgb(255 255 255 / 45%);
   --theme-stripe: rgb(255 255 255 / 22%);
   --theme-highlight: rgb(255 255 255 / 20%);
+  --theme-composer-fill: light-dark(var(--theme-page), var(--theme-panel));
+  --theme-composer-tray: light-dark(var(--theme-panel), color-mix(in srgb, var(--theme-page) 55%, var(--theme-panel)));
+  --theme-composer-radius: 24px;
+  --theme-composer-shadow: 0 4px 12px var(--theme-shadow-raised);
+  --theme-composer-inset: 8px;
+  --theme-composer-bottom: 20px;
   --theme-chart-earth: light-dark(#8a5a2b, #d9a873);
   --theme-chart-teal: light-dark(#2f6f6a, #7fc9c1);
   --theme-chart-berry: light-dark(#7a3d6b, #d59cc8);

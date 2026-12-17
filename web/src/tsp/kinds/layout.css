@@ -54,6 +54,12 @@
 .sf-reader .sf-dock { --sf-dock-w: min(720px, 100%); }
 .sf-reader .sf-dock > * { width: var(--sf-dock-w); align-self: center; }
 .sf-reader .sf-dock > :is(.sf-tray, .sf-editor, :has(> .sf-editor)) { flex-shrink: 0; }
+.sf-reader .sf-dock:has(> [data-composer-part="composer"]) {
+  padding-block-end: calc(var(--theme-composer-bottom) - var(--sf-pane-inset) + env(safe-area-inset-bottom, 0px));
+}
+@media (max-width: 480px), (max-height: 480px) {
+  .sf-reader .sf-dock:has(> [data-composer-part="composer"]) { --theme-composer-bottom: var(--sf-pane-inset); }
+}
 /* The status row: the time, '|' and the count evenly spaced at the left; the board's pill at the right, its task's name
    cut first (whole in its tooltip), its ring and count always shown. */
 .sf-reader [data-role="omp.hud.activity"] { gap: 8px; }
@@ -70,16 +76,20 @@
 .sf-reader [data-role="omp.hud.progress"] > :first-child { flex: 1 1 0; text-align: end; overflow: hidden; text-overflow: ellipsis; }
 .sf-reader [data-role="omp.hud.progress"] > :nth-child(2) { flex: none; }
 .sf-reader [data-role="omp.hud.progress"] > :last-child { flex: none; width: 8ch; white-space: nowrap; text-align: end; font-variant-numeric: tabular-nums; }
-/* One frame: the composer's. Its field draws no well of its own, and keyboard focus rings the frame. */
+/* The editor and its controls share one raised surface. The tray sits behind its top edge. */
+.sf-reader [data-composer-part="composer"] {
+  border-radius: var(--theme-composer-radius); background: var(--theme-composer-fill); box-shadow: var(--theme-composer-shadow);
+}
 .sf-reader [data-composer-part="composer"] .sf-editor { background: none; }
 .sf-reader [data-composer-part="composer"] .sf-editor.focused { box-shadow: none; }
-.sf-reader [data-composer-part="composer"]:has(.sf-editor.focused) { box-shadow: 0 0 0 1px var(--sf-c-accent); }
-.sf-reader .sf-tray[data-keyboard] ~ [data-composer-part="composer"] { box-shadow: none; }
+.sf-reader[data-tab-focus] > .sf-ime:focus ~ .sf-dock > [data-composer-part="composer"]:has(.sf-editor.focused):not(.sf-tray[data-keyboard] ~ *) {
+  outline: 2px solid var(--sf-c-accent); outline-offset: -2px;
+}
 .sf-reader .sf-caret ~ .sf-ed-ph { margin-inline-start: 4px; }
-/* The tray and the composer are one surface: one line on the same two edges, the composer's top corners square under
-   the tray, so no side line or corner of the tray shows past the composer. */
-.sf-reader .sf-dock > .sf-tray:not(.tier-dots) { border: 1px solid var(--outline); border-bottom: 0; box-shadow: none; }
-.sf-reader .sf-dock > .sf-tray:not(.tier-dots) ~ [data-composer-part="composer"] { border-start-start-radius: 0; border-start-end-radius: 0; }
+.sf-reader .sf-dock:has(> [data-composer-part="composer"]) > .sf-tray:not(.tier-dots) {
+  width: calc(var(--sf-dock-w) - 2 * var(--theme-composer-inset)); background-color: var(--theme-composer-tray);
+  border: 1px solid var(--outline); border-bottom: 0; box-shadow: none;
+}
 .sf-reader .sf-dock > :not(.sf-tray, .sf-editor, :has(> .sf-editor)) { min-height: 0; overflow: auto; }
 .sf-reader .sf-dock > .sf-tool.st-ask { display: flex; flex-direction: column; }
 .sf-reader .sf-dock > .sf-tool.st-ask > :is(.sf-tool-body, .sf-tool-ask.card) { min-height: 0; overflow: auto; }
