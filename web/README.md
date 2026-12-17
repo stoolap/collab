@@ -174,6 +174,8 @@ previews to a parent disclosure are not implemented. Preview counts source
 lines, not soft-wrapped screen rows. Diff supports both explicit modes and
 defaults to unified; it does not read Tern's Edits setting. Word emphasis
 uses the common prefix and suffix rather than Tern's full comparison.
+On a `section` with `chatPart: "thought"`, `author` is optional display text
+(for example `"@cedar"`). Its `md` child contains the thought without that label.
 The ANSI view handles SGR, carriage returns, backspace, tabs, erase-line and
 OSC 8 labels. It does not run a terminal, open links, implement terminal cell
 selection or execute cursor commands. It uses CSS wrapping at pane width and

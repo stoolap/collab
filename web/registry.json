@@ -14,7 +14,7 @@
     "message": ["author","avatar","chatPart","continued","key","side","status","time"],
     "questions": ["items","key"],
     "row": ["key","role"],
-    "section": ["chatPart","collapsed","collapsible","head","key","role","took"],
+    "section": ["author","chatPart","collapsed","collapsible","head","key","live","role","took"],
     "seg": ["key","max","spans","text","title"],
     "status": ["key","role"],
     "text": ["chatPart","key","role","spans","text","title"],

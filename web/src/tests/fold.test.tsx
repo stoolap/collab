@@ -78,8 +78,8 @@ test.each([false, true])("a live thought can close locally and settles according
   expect(node("next-reason-thought").querySelector(".sf-section-head")?.getAttribute("aria-expanded")).toBe("true");
   frame(5, [["set", "next-reason-thought", { live: false }],
     ["add", "command", "main", null, { id: "command", k: "tool", p: { title: "Command", status: "running" } }]]);
-  expect(node("reason").classList.contains("sf-folded")).toBe(foldThinking);
-  expect(node("next-reason").classList.contains("sf-folded")).toBe(foldThinking);
+  expect(node("reason-thought").classList.contains("sf-folded")).toBe(foldThinking);
+  expect(node("next-reason-thought").classList.contains("sf-folded")).toBe(foldThinking);
   expect(shadow.textContent?.includes("First chunk and more")).toBe(true);
   frame(6, [["add", "response", "main", null, { id: "response", k: "col", p: { chatPart: "reply" }, c: [
     { id: "response-md", k: "md", p: { text: "Answer" } },
@@ -90,58 +90,75 @@ test.each([false, true])("a live thought can close locally and settles according
   }
 });
 
-test("open thoughts stay visible without taking slots from the five work steps", async () => {
+test("thoughts take work slots; a manually opened older thought stays visible after focus leaves it", async () => {
   const { node, shadow, frame } = fixture(recording);
-  frame(2, [
-    ...Array.from({ length: 2 }, (_, i) => ["add", `think-${i}`, "main", null, { id: `think-${i}`, k: "col", p: { chatPart: "reply" }, c: [
-      { id: `thought-${i}`, k: "section", p: { chatPart: "thought", head: `Thought ${i}`, collapsible: true, collapsed: true } },
-    ] }]),
-    ...Array.from({ length: 6 }, (_, i) => ["add", `last-${i}`, "main", null, { id: `last-${i}`, k: "tool", p: { title: `Work ${i}`, status: "done" } }]),
+  frame(2, [["add", "think", "main", null, { id: "think", k: "col", p: { chatPart: "reply" }, c: [
+    { id: "thoughts", k: "section", p: { chatPart: "thought", collapsible: true, live: true }, c: [
+      { id: "chunk", k: "md", p: { text: "**First**\n\nOne." } },
+    ] },
+  ] }]]);
+  const first = node("thoughts").querySelector<HTMLElement>(".sf-section-head")!;
+  const user = userEvent.setup();
+  await user.click(first);
+  expect(first.getAttribute("aria-expanded")).toBe("false");
+  frame(3, [["text", "chunk", "append", "\n\n**Second**\n\nTwo."]]);
+  expect(first.getAttribute("aria-expanded")).toBe("false");
+  expect(node("thoughts").querySelectorAll(".sf-section-head")).toHaveLength(2);
+  await user.click(first);
+  first.blur();
+  frame(4, [
+    ...Array.from({ length: 5 }, (_, i) => ["add", `last-${i}`, "main", null, { id: `last-${i}`, k: "tool", p: { title: `Work ${i}`, status: "done" } }]),
     ["add", "boundary", "main", null, { id: "boundary", k: "text", p: { text: "Answer" } }],
   ]);
   const lines = () => [...shadow.querySelectorAll(".sf-work-line")].map(line => line.textContent).filter(label => label?.startsWith("Work "));
-  expect(lines()).toEqual(["Work 1", "Work 2", "Work 3", "Work 4", "Work 5"]);
-  for (let i = 0; i < 2; i++) expect(node(`think-${i}`).classList.contains("sf-folded")).toBe(false);
-  await userEvent.setup().click(shadow.querySelector("button.sf-work-head")!);
-  expect(lines()).toEqual(["Work 0", "Work 1", "Work 2", "Work 3", "Work 4", "Work 5"]);
+  expect(lines()).toEqual(["Work 0", "Work 1", "Work 2", "Work 3", "Work 4"]);
+  const steps = [...node("thoughts").querySelectorAll<HTMLElement>("[data-thought-step]")];
+  expect(steps.map(step => step.hidden)).toEqual([false, false]);
+  frame(5, [["set", "thoughts", { live: false }]]);
+  expect(steps.map(step => step.hidden)).toEqual([false, true]);
+  const head = shadow.querySelector<HTMLButtonElement>("button.sf-work-head")!;
+  expect(head.querySelector(".sf-fold-older")?.textContent).toBe("+1");
+  await user.click(head);
+  expect(steps.map(step => step.hidden)).toEqual([false, false]);
 });
 
-test("a standalone bold thought title becomes the toggle label without duplicating the paragraph", async () => {
+test("thought headings come from top-level bold paragraphs; legacy labels and plain body text draw once", async () => {
   const { node, frame } = fixture(recording);
   const title = () => node("thought").querySelector<HTMLElement>(".sf-section-head")!;
   frame(2, [["set", "thought", { live: true, head: "@cedar · Thinking" }],
     ["set", "thought-body", { text: "First plain chunk." }]]);
-  expect(title().textContent).toBe("@cedar · Thinking");
+  expect(title().textContent).toBe("");
   expect(node("thought-body").textContent).toBe("First plain chunk.");
   const user = userEvent.setup();
   title().focus();
   await user.keyboard("{Enter}");
   expect(title().getAttribute("aria-expanded")).toBe("false");
   frame(3, [["set", "thought-body", { text: "**@cedar · Compar" }]]);
-  expect(title().textContent).toBe("@cedar · Thinking");
-  expect(node("thought").classList.contains("sf-thought-title")).toBe(true);
+  expect(title().textContent).toBe("");
+  expect(node("thought-body").textContent).toBe("");
   frame(4, [["set", "thought-body", { text: "**@cedar · Compare headers**\n\nKeep this paragraph.\n\n**Then check the parser**" }]]);
   expect(title().textContent).toBe("@cedar · Compare headers");
   expect(title().getAttribute("aria-expanded")).toBe("false");
   await user.keyboard("{Enter}");
   expect(title().getAttribute("aria-expanded")).toBe("true");
-  expect(node("thought").classList.contains("sf-thought-title")).toBe(true);
   expect(node("thought-body").textContent).toContain("Keep this paragraph.");
-  expect(node("thought-body").textContent).toContain("Then check the parser");
+  const heads = () => [...node("thought").querySelectorAll(".sf-section-head .sf-head")].map(head => head.textContent);
+  expect(heads()).toEqual(["@cedar · Compare headers", "Then check the parser"]);
   for (const [i, source] of ["```text\n**code**\n```", "- **List item**"].entries()) {
     frame(5 + i, [["set", "thought-body", { text: source }]]);
-    expect(title().textContent).toBe("@cedar · Thinking");
-    expect(node("thought").classList.contains("sf-thought-title")).toBe(false);
+    expect(heads()).toEqual([]);
   }
   frame(7, [["set", "thought-body", { text: "**The only title**" }]]);
-  expect(title().textContent).toBe("The only title");
-  expect(node("thought").classList.contains("sf-thought-title")).toBe(true);
+  expect(heads()).toEqual(["The only title"]);
   frame(8, [["text", "thought-body", "append", " is now part of a paragraph"]]);
-  expect(title().textContent).toBe("@cedar · Thinking");
-  expect(node("thought").classList.contains("sf-thought-title")).toBe(false);
+  expect(heads()).toEqual([]);
   expect(node("thought-body").textContent).toBe("The only title is now part of a paragraph");
   frame(9, [["set", "thought-body", { text: "**First** and **last**" }]]);
-  expect(node("thought").classList.contains("sf-thought-title")).toBe(false);
+  expect(heads()).toEqual([]);
+  frame(10, [["set", "thought", { author: "@cedar" }], ["set", "thought-body", { text: "**First**\n\n**Second**" }]]);
+  expect(heads()).toEqual(["@cedar · First", "@cedar · Second"]);
+  frame(11, [["set", "thought-body", { text: "Paragraph one.\n\nParagraph two." }]]);
+  expect(node("thought-body").textContent).toBe("@cedar · Paragraph one.Paragraph two.");
 });
 
 test("toasts stay above the run and an unknown explicit part takes precedence over a reply role", () => {

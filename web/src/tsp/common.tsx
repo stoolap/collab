@@ -19,6 +19,7 @@ export function ownClick<T extends ClickHandlers>(handlers: T): T & Required<Cli
 export interface NodeView {
   node: Node;
   attrs: NodeAttrs;
+  thought?: { hidden?: ReadonlySet<number>; pin(index: number, open: boolean): void };
   // Call unconditionally at the top of a renderer. Return a stable value, not a new object.
   // `lookup` reads other nodes, but only a change of node `id` runs `select` again.
   useNodeValue<T>(id: string, select: (node: Node | undefined, lookup: (id: string) => Node | undefined) => T): T;

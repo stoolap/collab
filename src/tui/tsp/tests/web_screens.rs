@@ -146,6 +146,36 @@ fn normalized(path: &Path) -> String {
     log
 }
 
+fn record_browser_thought(path: &Path) -> String {
+    use crate::runtime::agents::Preview;
+    use crate::tui::AgentEvent;
+
+    let mut session = session(path, peer());
+    let surface = session.open(SurfaceOptions::inline()).unwrap();
+    session.stylesheet(surface, "collab", Some(SHEET)).unwrap();
+    let mut app = App::offline(&["cedar", "pebble"]);
+    app.tern = true;
+    app.surface.browser = true;
+    app.agent_event(0, AgentEvent::Preview(Preview::ThoughtDelta("**Checking".into())));
+    session.render(surface, app.view()).unwrap();
+    let chunk = " the guard**";
+    app.agent_event(0, AgentEvent::Preview(Preview::ThoughtDelta(chunk.into())));
+    session.render(surface, app.view()).unwrap();
+    session.close_surface(surface, false).unwrap();
+    session.close().unwrap();
+
+    let log = normalized(path);
+    assert!(log.contains(r#""author":"@cedar""#));
+    let frame = log.lines().rev().map(|line| serde_json::from_str::<Value>(line).unwrap()).find(|line| line["verb"] == "f").unwrap();
+    let ops = frame["body"]["ops"].as_array().unwrap();
+    let thought_ops: Vec<_> = ops.iter().filter(|op| op[1].as_str().is_some_and(|id| id.contains(".thought"))).collect();
+    let [append] = thought_ops.as_slice() else { panic!("expected one thought append: {thought_ops:?}") };
+    let id = append[1].as_str().unwrap();
+    assert!(id.ends_with(".thought.body"));
+    assert_eq!(thought_ops, [&json!(["text", id, "append", chunk])]);
+    log
+}
+
 #[derive(Default, serde::Serialize)]
 struct Inventory {
     kinds: BTreeMap<String, u64>,
@@ -241,6 +271,7 @@ fn sdk_web_screen_corpus() {
     let mut browser = staged("message").unwrap();
     browser.surface.browser = true;
     save("browser-reply", record_as(&temp.path().join("browser-reply"), &mut browser, SurfaceOptions::inline()), "\"ref\":\"reply:");
+    save("browser-thought", record_browser_thought(&temp.path().join("browser-thought")), "the guard");
 
     let mut app = staged("group").unwrap();
     app.input.clear();

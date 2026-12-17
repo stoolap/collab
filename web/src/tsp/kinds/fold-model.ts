@@ -1,6 +1,7 @@
 import type { Node } from "../../engine";
 import { number, text } from "../common";
 import { chatPart, liveThought } from "../parts";
+import { readThought, thoughtBody, thoughtLive, thoughtSection } from "./thought-model";
 import { toolIcon } from "./symbols";
 import { changeCount, preparingWrite } from "./work-meta";
 
@@ -17,7 +18,7 @@ export type Step = {
   added: number;
   removed: number;
   status?: string;
-  inlineThought?: boolean;
+  thought?: { section: string; index: number; live: boolean };
 };
 
 export type Run = { steps: Step[]; working: boolean; took: number; added: number; removed: number; before: string };
@@ -66,7 +67,6 @@ function toolStep(node: Node, lookup: Lookup): Step {
 }
 
 const thoughtTime = (nodes: Node[]) => nodes.reduce((sum, item) => sum + (number(item.props.took) ?? 0), 0);
-const thoughtLabel = (took: number) => took ? `Thought for ${seconds(took)}` : "Thought";
 
 function childrenOf(node: Node, lookup: Lookup) {
   return node.children.flatMap(id => {
@@ -85,7 +85,7 @@ function streaming(node: Node, lookup: Lookup): boolean {
 /** Derive presentation only. Members always keep their original parent and order. */
 export function foldLayout(ids: readonly string[], lookup: Lookup, foldWork: boolean, foldThinking: boolean): FoldLayout {
   const runs: Run[] = [], chains: string[][] = [];
-  let steps: Step[] = [], chain: string[] = [], lastWasThought = false;
+  let steps: Step[] = [], chain: string[] = [];
   const flushChain = () => { if (chain.length) chains.push(chain); chain = []; };
   const end = (working: boolean, next?: Node, thoughts: Node[] = []) => {
     const last = steps.at(-1);
@@ -99,7 +99,6 @@ export function foldLayout(ids: readonly string[], lookup: Lookup, foldWork: boo
     runs.push({ steps, before, working: working && last?.status !== "cancelled" && !(next && last?.status === "error"), took,
       added: steps.reduce((total, step) => total + step.added, 0), removed: steps.reduce((total, step) => total + step.removed, 0) });
     steps = [];
-    lastWasThought = false;
   };
   for (const id of ids) {
     const node = lookup(id);
@@ -119,22 +118,22 @@ export function foldLayout(ids: readonly string[], lookup: Lookup, foldWork: boo
     if (!foldWork) continue;
     if (isTool(node)) {
       steps.push(toolStep(node, lookup));
-      lastWasThought = false;
     } else if (part === "notice" || part === "note" || reply && !kids.length) {
       steps.at(-1)?.members.push(id);
     } else if (reply && thoughts.length && leading < 0) {
-      const took = thoughtTime(thoughts);
-      const inlineThought = !foldThinking || thoughts.some(child => streaming(child, lookup));
-      const prior = !inlineThought && lastWasThought ? steps.at(-1) : undefined;
-      if (prior) {
-        prior.members.push(id);
-        prior.took += took;
-        prior.label = thoughtLabel(prior.took);
-      } else steps.push({ id, members: [id], label: thoughtLabel(took), icon: "brain", at: number(node.props.at), took, added: 0, removed: 0, inlineThought });
-      lastWasThought = !inlineThought;
+      for (const section of thoughts) {
+        const body = thoughtBody(section, lookup);
+        const live = thoughtLive(section, body);
+        const count = body?.kind === "md" ? readThought(body, live).steps.length : 1;
+        for (let index = 0; index < count; index++) steps.push({
+          id, members: [], label: "Thought", icon: "brain", at: number(node.props.at),
+          took: index === count - 1 ? number(section.props.took) ?? 0 : 0, added: 0, removed: 0,
+          thought: { section: section.id, index, live: live && index === count - 1 },
+        });
+      }
     } else {
       const interrupted = reply && node.props.interrupted === true;
-      if (interrupted) { steps = []; lastWasThought = false; }
+      if (interrupted) steps = [];
       else end(reply && id === ids.at(-1) && streaming(node, lookup), node, thoughts);
     }
   }

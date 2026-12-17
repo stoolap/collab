@@ -1,7 +1,7 @@
 import { createContext, Fragment, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject, type UIEvent } from "react";
 import type { Node } from "../engine";
 import { ToastLayer, ToastProvider } from "./kinds/chrome";
-import { attrsFor, classes, text, type Renderer } from "./common";
+import { attrsFor, classes, text, type NodeView, type Renderer } from "./common";
 import { attach, describe } from "./input/fields";
 import { watchScrollIntent } from "./input/scroll-intent";
 import { FoldedMain, type FoldOptions, type FoldSlots, type RevealFold } from "./kinds/fold";
@@ -42,10 +42,10 @@ function useNodeValue<T>(id: string, select: (node: Node | undefined, lookup: Vi
   return useSelection(useContext(StoreContext)!, id, select);
 }
 
-const Item = memo(function Item({ store, id, mark, slots }: { store: ViewStore; id: string; mark?: string; slots?: FoldSlots }) {
+const Item = memo(function Item({ store, id, mark, slots, thought }: { store: ViewStore; id: string; mark?: string; slots?: FoldSlots; thought?: NodeView["thought"] }) {
   const node = useSelection(store, id, identity);
   const child = useCallback((childId: string): ReactNode => <Fragment key={childId}>
-    {slots?.get(childId)?.before}<Item id={childId} store={store} mark={slots?.get(childId)?.mark} />
+    {slots?.get(childId)?.before}<Item id={childId} store={store} mark={slots?.get(childId)?.mark} thought={slots?.get(childId)?.thought} />
   </Fragment>, [store, slots]);
   const ids = node?.children ?? noChildren;
   const children = useMemo(() => ids.map(child), [ids, child]);
@@ -74,7 +74,7 @@ const Item = memo(function Item({ store, id, mark, slots }: { store: ViewStore; 
     attrs.onPointerCancel = events.onPointerCancel;
     attrs.onClick = e => { e.stopPropagation(); events.onClick(e); };
   }
-  return <renderer.View node={node} attrs={attrs} useNodeValue={useNodeValue} child={child} children={children}
+  return <renderer.View node={node} attrs={attrs} thought={thought} useNodeValue={useNodeValue} child={child} children={children}
     emit={emit} canAct={() => store.canAct(id)} press={press} />;
 });
 

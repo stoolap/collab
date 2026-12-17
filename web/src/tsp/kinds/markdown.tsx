@@ -1,6 +1,6 @@
 import type { Token, Tokens } from "marked";
 import { Fragment, memo, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
-import { inlineTokens, splitBlocks, type Split } from "../content/markdown-tokens";
+import { splitBlocks, type Split } from "../content/markdown-tokens";
 import { classes, ownClick, text, type NodeView } from "../common";
 import { HighlightedFence } from "../content/highlight";
 import { ProseLink } from "./text";
@@ -9,8 +9,8 @@ function inline(tokens?: Token[]): ReactNode {
   return tokens?.map((part, i) => <Fragment key={i}>{phrase(part)}</Fragment>);
 }
 
-export const MarkdownTitle = memo(function MarkdownTitle({ source }: { source: string }) {
-  return inline(inlineTokens(source));
+export const MarkdownTitle = memo(function MarkdownTitle({ title }: { title: Tokens.Strong }) {
+  return phrase(title);
 });
 
 function phrase(part: Token): ReactNode {
@@ -94,7 +94,7 @@ function List({ list, showHead }: { list: Tokens.List; showHead: boolean }) {
   </Tag>;
 }
 
-function block(part: Token, showHead: boolean, headingId?: string): ReactNode {
+function block(part: Token, showHead: boolean, headingId?: string, prefix?: string): ReactNode {
   switch (part.type) {
     case "space": case "def": return null;
     case "heading": {
@@ -104,7 +104,7 @@ function block(part: Token, showHead: boolean, headingId?: string): ReactNode {
     }
     case "paragraph": {
       const { tokens } = part as Tokens.Paragraph;
-      return <p className={tokens.length === 1 && tokens[0].type === "strong" ? "strong-line" : undefined}>{inline(tokens)}</p>;
+      return <p className={tokens.length === 1 && tokens[0].type === "strong" ? "strong-line" : undefined}>{prefix}{inline(tokens)}</p>;
     }
     case "text": return phrase(part);
     case "code": return <Fence part={part as Tokens.Code} showHead={showHead} />;
@@ -126,8 +126,8 @@ function block(part: Token, showHead: boolean, headingId?: string): ReactNode {
   }
 }
 
-const Block = memo(function Block({ part, streaming, showHead, headingId }: { part: Token; streaming: boolean; showHead: boolean; headingId?: string }) {
-  const body = block(part, showHead, headingId);
+const Block = memo(function Block({ part, streaming, showHead, headingId, prefix }: { part: Token; streaming: boolean; showHead: boolean; headingId?: string; prefix?: string }) {
+  const body = block(part, showHead, headingId, prefix);
   return body === null ? null : <div className={classes("md", streaming && "streaming")}>{body}</div>;
 });
 
@@ -135,24 +135,31 @@ function headingKey(part: Token) {
   return (part as Tokens.Heading).text.toLowerCase().replace(/[\p{P}\p{S}]/gu, char => char === "-" || char === "_" ? char : "").trim().replace(/\s/g, "-");
 }
 
+export function markdownBlocks(parts: Token[], streaming: boolean, showHead: boolean, prefix?: string) {
+  let headings: Map<string, number> | undefined;
+  let tail = parts.length - 1;
+  if (parts[tail]?.type === "space") tail--;
+  const blocks: ReactNode[] = [];
+  if (prefix && parts[0]?.type !== "paragraph") blocks.push(<span key="author">{prefix.trimEnd()}</span>);
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    let headingId;
+    if (part.type === "heading") {
+      headings ??= new Map();
+      const slug = headingKey(part);
+      const repeats = headings.get(slug) ?? 0;
+      headings.set(slug, repeats + 1);
+      headingId = `h-${slug}${repeats ? `-${repeats}` : ""}`;
+    }
+    blocks.push(<Block key={i} part={part} streaming={streaming && i === tail} showHead={showHead} headingId={headingId}
+      prefix={i === 0 && part.type === "paragraph" ? prefix : undefined} />);
+  }
+  return blocks;
+}
+
 export function MarkdownView({ node: { props: p }, attrs }: NodeView) {
   const source = text(p.text) ?? "";
   const prior = useRef<Split | undefined>(undefined);
   if (prior.current?.source !== source) prior.current = splitBlocks(source, prior.current);
-  const parts = prior.current.tokens;
-  const headings = new Map<string, number>();
-  let tail = parts.length - 1;
-  if (parts[tail]?.type === "space") tail--;
-  return <div {...attrs}>
-    {parts.map((part, i) => {
-      let headingId;
-      if (part.type === "heading") {
-        const slug = headingKey(part);
-        const repeats = headings.get(slug) ?? 0;
-        headings.set(slug, repeats + 1);
-        headingId = `h-${slug}${repeats ? `-${repeats}` : ""}`;
-      }
-      return <Block key={i} part={part} streaming={p.stream === true && i === tail} showHead={p.head === "always"} headingId={headingId} />;
-    })}
-  </div>;
+  return <div {...attrs}>{markdownBlocks(prior.current.tokens, p.stream === true, p.head === "always")}</div>;
 }

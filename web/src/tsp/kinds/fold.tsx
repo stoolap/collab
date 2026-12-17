@@ -1,13 +1,14 @@
 import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import type { Node } from "../../engine";
-import { classes, ownClick } from "../common";
+import { classes, ownClick, type NodeView } from "../common";
+import { readThought, thoughtLive, thoughtSection } from "./thought-model";
 import { foldLayout, mayFoldChildren, seconds, type Step } from "./fold-model";
 import type { ViewStore } from "../store";
 import { Icon } from "./symbols";
 import { ChangeCounts } from "./work-meta";
 
 export type FoldOptions = { foldWork: boolean; foldThinking: boolean };
-export type FoldSlot = { mark?: string; before?: ReactNode };
+export type FoldSlot = { mark?: string; before?: ReactNode; thought?: NodeView["thought"] };
 export type FoldSlots = ReadonlyMap<string, FoldSlot>;
 export type RevealFold = (id: string) => void;
 type Mark = (id: string, mark?: string, children?: FoldSlots) => ReactNode;
@@ -42,7 +43,20 @@ function observe(store: ViewStore, options: FoldOptions, before: () => void) {
         for (const [id, entry] of watched) if (!seen.has(id)) { entry.off(); watched.delete(id); }
       };
       function changed(id: string) {
-        if (id === "main" ? snapshot.ids === (store.node("main")?.children ?? empty) : same(watched.get(id)?.node, store.node(id))) return;
+        if (id === "main") {
+          if (snapshot.ids === (store.node("main")?.children ?? empty)) return;
+        } else {
+          const entry = watched.get(id), node = store.node(id);
+          if (same(entry?.node, node)) {
+            if (!options.foldWork || !entry || node?.kind !== "md" || entry.node === node || entry.node.props.text === node.props.text) return;
+            const section = store.node(node.parent);
+            if (!section || !thoughtSection(section)) return;
+            const live = thoughtLive(section, node);
+            const prior = readThought(entry.node, live);
+            entry.node = node;
+            if (readThought(node, live, prior).steps.length === prior.steps.length) return;
+          }
+        }
         before();
         snapshot = collect();
         sync();
@@ -115,6 +129,16 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
   const layout = useSyncExternalStore(source.subscribe, source.get);
   const [rows, setRows] = useState<ReadonlySet<string>>(() => new Set());
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+  const [pins, setPins] = useState<ReadonlyMap<string, ReadonlySet<number>>>(() => new Map());
+  const pin = (section: string, indices: readonly number[], show: boolean) => {
+    read();
+    setPins(old => {
+      const next = new Map(old), picked = new Set(old.get(section));
+      for (const index of indices) if (show) picked.add(index); else picked.delete(index);
+      if (picked.size) next.set(section, picked); else next.delete(section);
+      return next;
+    });
+  };
   const change = (set: typeof setOpen, keys: readonly string[], show: boolean) => {
     read();
     set(old => {
@@ -128,36 +152,43 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
   const range = area && selected(area);
   const focus = area && (area.getRootNode() as ShadowRoot).activeElement;
   const protectedIds = new Set<string>();
+  const protectedThoughts = new Set<HTMLElement>();
+  const focusedThought = focus?.closest<HTMLElement>("[data-thought-step]");
+  if (focusedThought) protectedThoughts.add(focusedThought);
   for (let here = focus; here && here !== area; here = here.parentElement) {
     if (here instanceof HTMLElement && here.dataset.id) protectedIds.add(here.dataset.id);
   }
   if (area && range) for (const part of area.querySelectorAll<HTMLElement>("[data-id]")) {
     if (range.intersectsNode(part)) protectedIds.add(part.dataset.id!);
   }
+  if (area && range) for (const step of area.querySelectorAll<HTMLElement>("[data-thought-step]")) {
+    if (range.intersectsNode(step)) protectedThoughts.add(step);
+  }
+  const keepThought = (id: string, index: number) => {
+    if (open.has(id) || pins.get(id)?.has(index)) return true;
+    for (const step of protectedThoughts) if (step.dataset.thoughtStep === String(index) && step.closest(".sf-section")?.getAttribute("data-id") === id) return true;
+    return false;
+  };
   const protectedStep = (ids: readonly string[]) => ids.some(id => protectedIds.has(id));
   const main = new Map<string, FoldSlot>();
   const nested = new Map<string, FoldSlots>();
   const opening = new Map<string, string[]>();
+  const thoughtSlots = new Map<string, { reply: string; count: number; hidden: Set<number> }>();
   const mark = (id: string, slot: FoldSlot, owner?: string) => {
     let slots = owner ? nested.get(owner) as Map<string, FoldSlot> | undefined : main;
     if (!slots && owner) { slots = new Map(); nested.set(owner, slots); }
-    if (slots) slots.set(id, { ...slots.get(id), ...slot });
-  };
-  for (const chain of layout.chains) {
-    const shown = chain.some(id => open.has(id)) || protectedStep(chain);
-    for (const [i, id] of chain.entries()) {
-      const owner = store.node(id)?.parent;
-      if (!owner) continue;
-      opening.set(id, chain);
-      mark(id, { mark: classes("sf-thinking", !shown && "sf-folded"), before: !i &&
-        <button type="button" className="sf-thinking-head" aria-expanded={shown} {...localButton(() => change(setOpen, chain, !shown))}>
-          <Icon name="brain" /> Thought{chain.length > 1 ? `s · ${chain.length}` : ""}
-        </button> }, owner);
+    if (slots) {
+      const prior = slots.get(id);
+      slots.set(id, { ...prior, ...slot, mark: classes(prior?.mark, slot.mark) });
     }
-  }
+  };
   for (const run of layout.runs) {
     const keys = run.steps.map(step => step.id);
-    const earlier = Math.max(0, run.steps.reduce((count, step) => count + (step.inlineThought ? 0 : 1), 0) - 5);
+    const start = Math.max(0, run.steps.length - 5);
+    const keep = (step: Step) => step.thought ? step.thought.live || keepThought(step.thought.section, step.thought.index)
+      : step.members.some(id => open.has(id)) || protectedStep(step.members);
+    const earlierSteps = run.steps.slice(0, start).filter(step => !keep(step));
+    const earlier = earlierSteps.length;
     const all = earlier > 0 && keys.some(id => rows.has(id));
     const label = <>
       <span className={run.working ? "sf-fx-shimmer" : undefined}>{run.working ? "Working" : run.took ? `Worked for ${seconds(run.took)}` : "Worked"}</span>
@@ -165,19 +196,51 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
     </>;
     mark(run.before, { before: earlier ? <button type="button" className="sf-work-head" aria-expanded={all}
       {...localButton(() => change(setRows, keys, !all))}>
-      {label}{!all && <span className="sf-fold-older"><Icon name={run.steps.find(step => !step.inlineThought)?.icon} />+{earlier}</span>}<span aria-hidden="true">{all ? "⌄" : "›"}</span>
+      {label}{!all && <span className="sf-fold-older"><Icon name={earlierSteps[0]?.icon} />+{earlier}</span>}<span aria-hidden="true">{all ? "⌄" : "›"}</span>
     </button> : <div className="sf-work-head">{label}</div> });
-    let skip = earlier;
+    const replies = new Map<string, boolean>();
     for (const [i, step] of run.steps.entries()) {
+      const inWindow = all || i >= start;
+      if (step.thought) {
+        const { section, index } = step.thought;
+        let slot = thoughtSlots.get(section);
+        if (!slot) thoughtSlots.set(section, slot = { reply: step.id, count: 0, hidden: new Set() });
+        slot.count++;
+        const shown = inWindow || keep(step);
+        if (!shown) slot.hidden.add(index);
+        replies.set(step.id, shown || replies.get(step.id) === true);
+        for (const id of step.members) mark(id, { mark: shown ? "sf-work" : "sf-folded" });
+        continue;
+      }
       const now = run.working && i === run.steps.length - 1;
-      const inWindow = all || step.inlineThought || skip-- <= 0;
-      const shown = now || step.inlineThought || step.members.some(id => open.has(id)) || protectedStep(step.members);
-      const line = !now && !step.inlineThought && (shown || inWindow) && <StepLine step={step} open={shown} toggle={() => change(setOpen, step.members, !shown)} />;
+      const shown = now || keep(step);
+      const line = !now && (shown || inWindow) && <StepLine step={step} open={shown} toggle={() => change(setOpen, step.members, !shown)} />;
       if (line) mark(step.id, { before: <>{main.get(step.id)?.before}{line}</> });
       for (const id of step.members) {
         opening.set(id, step.members);
         mark(id, { mark: classes("sf-work", now && "sf-work-now", shown ? !now && "sf-work-open" : "sf-folded") });
       }
+    }
+    for (const [id, shown] of replies) mark(id, { mark: shown ? "sf-work" : "sf-folded" });
+  }
+  for (const [id, slot] of thoughtSlots) {
+    mark(id, { mark: slot.hidden.size === slot.count ? "sf-folded" : undefined,
+      thought: { hidden: slot.hidden, pin: (index, show) => pin(id, [index], show) } }, slot.reply);
+  }
+  for (const chain of layout.chains) {
+    const shown = chain.some(id => open.has(id)) || protectedStep(chain);
+    const first = chain.find(id => {
+      const slot = thoughtSlots.get(id);
+      return !slot || slot.hidden.size < slot.count;
+    });
+    for (const id of chain) {
+      const owner = store.node(id)?.parent;
+      if (!owner) continue;
+      opening.set(id, chain);
+      mark(id, { mark: classes("sf-thinking", !shown && "sf-folded"), before: first === id &&
+        <button type="button" className="sf-thinking-head" aria-expanded={shown} {...localButton(() => change(setOpen, chain, !shown))}>
+          <Icon name="brain" /> Thought{chain.length > 1 ? `s · ${chain.length}` : ""}
+        </button> }, owner);
     }
   }
   useLayoutEffect(() => {
@@ -189,6 +252,8 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
       const show = new Set<string>();
       for (let node = store.node(id); node; node = store.node(node.parent)) {
         for (const member of opening.get(node.id) ?? []) show.add(member);
+        const thought = thoughtSlots.get(node.id);
+        if (thought) pin(node.id, Array.from({ length: thought.count }, (_, index) => index), true);
       }
       if (show.size) change(setOpen, [...show], true);
     };

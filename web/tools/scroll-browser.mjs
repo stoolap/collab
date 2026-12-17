@@ -221,6 +221,66 @@ async function verifySteps({ evaluate, send, shots, capture }) {
   console.log("Chromium: Steps follows on open and growth, keeps approval buttons clickable, and preserves manual scroll");
 }
 
+export async function verifyThoughtSteps({ evaluate, send }) {
+  for (const width of [1100, 360]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    const result = await evaluate(`(async () => {
+      const { mountTsp } = await import('/src/tsp/index.tsx');
+      const host = document.createElement('main');
+      host.style.cssText = 'position:fixed;inset:0';
+      document.body.append(host);
+      const tsp = mountTsp(host, { reader: true, send() {} });
+      const out = (verb, body) => tsp.accept({ dir: 'out', verb, body });
+      const frame = (s, ops) => out('f', { sf: 'thought-steps', s, ops });
+      const draw = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const thought = (id, head, text) => ({ id, k: 'col', p: { chatPart: 'reply' }, c: [
+        { id: id + '.section', k: 'section', p: { chatPart: 'thought', head, collapsible: true, collapsed: true }, c: [
+          { id: id + '.body', k: 'md', p: { text } },
+        ] },
+      ] });
+      const tool = i => ({ id: 'tool.' + i, k: 'tool', p: { title: 'Call ' + i, status: 'done' } });
+      const plain = 'A long plain paragraph from an older recording.';
+      try {
+        out('o', { id: 'thought-steps', mode: 'inline' });
+        frame(1, [['add', 'main', 'thought-steps', null, { id: 'main', k: 'col', c: [
+          thought('plain', plain, plain + '\\n\\nStill plain.'),
+          thought('titled', 'Legacy label', '**First**\\n\\nDetails\\n\\n**Second**\\n\\n**Third**'),
+          tool(0), { id: 'answer', k: 'text', p: { text: 'Answer' } },
+        ] }]]);
+        await draw();
+        const root = host.querySelector('.tsp-surface').shadowRoot;
+        const item = id => root.querySelector('[data-id="' + id + '"]');
+        const heads = () => [...item('titled').querySelectorAll('.sf-section-head .sf-head')].map(n => n.textContent);
+        const titles = heads();
+        const copies = item('plain').innerText.split(plain).length - 1;
+        frame(2, Array.from({ length: 4 }, (_, i) => {
+          const node = tool(i + 1);
+          return ['add', node.id, 'main', 'answer', node];
+        }));
+        await draw();
+        const older = root.querySelector('.sf-fold-older')?.textContent;
+        root.querySelector('.sf-work-head').click();
+        await draw();
+        const oldHead = item('titled').querySelector('.sf-section-head');
+        oldHead.click();
+        await draw();
+        oldHead.click();
+        await draw();
+        root.querySelector('.sf-work-head').click();
+        await draw();
+        frame(3, [['add', 'tool.5', 'main', 'answer', tool(5)]]);
+        await draw();
+        const pinned = oldHead.checkVisibility() && oldHead.getAttribute('aria-expanded') === 'true';
+        return { titles, copies, older, pinned };
+      } finally { tsp.dispose(); host.remove(); }
+    })()`);
+    assert.deepEqual(result, { titles: ["First", "Second", "Third"], copies: 1, older: "+4", pinned: true },
+      `${width}px: each thought heading takes one work slot and an opened step stays visible`);
+  }
+  await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+  console.log("Chromium: distinct thoughts share the five-step window and an opened older step stays visible");
+}
+
 export async function verifyThoughtScrolling({ evaluate }) {
   const result = await evaluate(`(async () => {
     const { mountTsp } = await import('/src/tsp/index.tsx');
@@ -263,14 +323,14 @@ export async function verifyThoughtScrolling({ evaluate }) {
       await draw();
       const section = root.querySelector('[data-id="thought"]');
       const title = section.querySelector('.sf-section-head').textContent;
-      const leadHidden = getComputedStyle(section.querySelector('.sf-md > .md:first-child')).display === 'none';
+      const once = section.textContent.split('Compare headers').length === 2;
       frame(6, [['set', 'thought', { live: true }], ['set', 'body', { text: '**Check**' }]]);
       await draw();
       frame(7, [['text', 'body', 'append', ' the parser']]);
       await draw();
-      const lead = section.querySelector('.sf-md > .md:first-child');
+      const lead = section.querySelector('.sf-section-body .md:first-child');
       const visible = lead.getBoundingClientRect().height > 0 && lead.textContent === 'Check the parser';
-      return { first, grew, gap, before, after, settled, title, leadHidden, visible };
+      return { first, grew, gap, before, after, settled, title, once, visible };
     } finally {
       tsp.dispose(); host.remove();
     }
@@ -278,7 +338,7 @@ export async function verifyThoughtScrolling({ evaluate }) {
   assert.ok(result.first > 0 && result.grew && result.settled > result.first, JSON.stringify(result));
   assert.ok(Math.abs(result.gap) < 2 && result.before === 200 && Math.abs(result.before - result.after) < 2, JSON.stringify(result));
   assert.equal(result.title, "Compare headers");
-  assert.ok(result.leadHidden && result.visible);
+  assert.ok(result.once && result.visible);
   console.log("Chromium: thought chunks grow in place, follow the end and leave the reading position alone");
 }
 

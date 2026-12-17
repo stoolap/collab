@@ -10014,11 +10014,15 @@ fn browser_marks_an_active_thought_without_advertising_pace() {
     let thought = |app: &App| app.transcript_node(row, false, false, true).to_json()["c"][0].clone();
     let tern = thought(&app);
     assert!(tern["p"]["live"].is_null());
+    assert!(tern["p"]["author"].is_null());
     assert_eq!(tern["c"][0]["p"]["text"], "@alice · Check the parser.");
     app.surface.browser = true;
     assert_eq!(thought(&app)["p"]["live"], true);
+    assert_eq!(thought(&app)["p"]["author"], "@alice");
     assert_eq!(thought(&app)["c"][0]["p"]["text"], "Check the parser.");
     assert!(thought(&app)["c"][0]["p"]["stream"].is_null());
+    let unnamed = app.transcript_node(row, false, false, false).to_json();
+    assert!(unnamed["c"][0]["p"]["author"].is_null());
     app.surface.browser = false;
     assert_eq!(thought(&app), tern);
     app.surface.browser = true;
@@ -10026,6 +10030,8 @@ fn browser_marks_an_active_thought_without_advertising_pace() {
     assert_eq!(thought(&app)["c"][0]["p"]["text"], "**First** and **last**");
     app.agent_event(0, AgentEvent::Thinking("**Compare headers**\n\nCheck the parser and lexer.".into()));
     assert!(thought(&app)["p"]["live"].is_null());
+    assert_eq!(thought(&app)["c"][0]["p"]["text"], "**Compare headers**\n\nCheck the parser and lexer.");
+    app.surface.browser = false;
     assert_eq!(thought(&app)["c"][0]["p"]["text"], "**@alice · Compare headers**\n\nCheck the parser and lexer.");
 }
 

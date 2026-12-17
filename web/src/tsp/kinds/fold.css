@@ -57,9 +57,10 @@ button:is(.sf-work-head, .sf-work-line, .sf-thinking-head):focus-visible { outli
   font-style: italic;
 }
 .sf-reader .sf-section[data-chat-part="thought"] .sf-md { font: inherit; }
-.sf-thought-title > .sf-section-body > .sf-md:first-child > .md:first-child { display: none; }
-.sf-section[data-chat-part="thought"] > .sf-section-head > .sf-head,
-.sf-section[data-chat-part="thought"] > .sf-section-head > .sf-head strong,
-.sf-section[data-chat-part="thought"] > .sf-section-body > .sf-md > .md > .strong-line > strong {
+.sf-thought-step { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; }
+.sf-thought-step[hidden], .sf-thought-step > .sf-section-body[hidden] { display: none; }
+.sf-thought-step.titled > .sf-section-head { grid-column: 1 / -1; }
+.sf-thought-step.titled > .sf-section-body { grid-column: 2; }
+.sf-thought-step .sf-head, .sf-thought-step .sf-head strong {
   font-weight: var(--theme-regular);
 }

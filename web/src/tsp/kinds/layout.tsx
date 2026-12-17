@@ -1,9 +1,9 @@
-import { type CSSProperties, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, type CSSProperties, useLayoutEffect, useRef, useState } from "react";
 import { object } from "../../engine";
-import { classes, extent, number, pick, text, token, type NodeView, type Renderers } from "../common";
-import { thoughtTitle } from "../content/markdown-tokens";
-import { chatPart, liveThought } from "../parts";
-import { MarkdownTitle } from "./markdown";
+import { attrsFor, classes, extent, number, pick, text, token, type NodeView, type Renderers } from "../common";
+import type { ThoughtBlock, ThoughtSplit } from "../content/markdown-tokens";
+import { readThought, thoughtLive, thoughtSection } from "./thought-model";
+import { markdownBlocks, MarkdownTitle } from "./markdown";
 import { spans } from "./text";
 import { Icon } from "./symbols";
 
@@ -50,23 +50,53 @@ export function textLines(el: Element): Line[] {
 }
 
 function Section(view: NodeView) {
-  return chatPart(view.node.props) === "thought" ? <ThoughtSection {...view} /> : <Disclosure {...view} />;
+  return thoughtSection(view.node) ? <ThoughtSection {...view} /> : <Disclosure {...view} />;
 }
 
-function ThoughtSection(view: NodeView) {
-  const { node, useNodeValue } = view;
-  const body = node.children.find(id => id !== node.props.head) ?? "";
-  const live = liveThought(node.props, "thought");
-  const selectTitle = useMemo(thoughtTitle, []);
-  const title = useNodeValue(body, child => child?.kind === "md"
-    ? selectTitle(text(child.props.text) ?? "", live || child.props.stream === true) : undefined);
-  return <Disclosure {...view} thought titleSource={title} />;
+const ThoughtLine = memo(function ThoughtLine({ step, index, windowHidden, streaming, showHead, author, collapsible, press, emit, sectionKey, pin }: {
+  step: ThoughtBlock; index: number; windowHidden: boolean; streaming: boolean; showHead: boolean; author?: string;
+  collapsible: boolean; sectionKey?: string; pin?: NonNullable<NodeView["thought"]>["pin"];
+} & Pick<NodeView, "press" | "emit">) {
+  const [closed, setClosed] = useState(false);
+  const hidden = collapsible && closed;
+  const toggle = () => {
+    setClosed(!hidden);
+    pin?.(index, hidden);
+    emit({ ev: "toggle", collapsed: !hidden, ...(sectionKey !== undefined ? { key: sectionKey } : {}) });
+  };
+  return <div className={classes("sf-thought-step", !!step.title && "titled")} data-thought-step={index} hidden={windowHidden}>
+    <div className="sf-section-head" role={collapsible ? "button" : undefined} tabIndex={collapsible ? 0 : undefined}
+      aria-expanded={collapsible ? !hidden : undefined} aria-label={collapsible && !step.title ? "Thought details" : undefined}
+      {...(collapsible ? press(current => current.props.collapsible === true ? "toggle" : undefined, toggle) : {})}>
+      <Icon name="brain" />
+      {step.title && <div className="sf-head">{author && `${author} · `}<MarkdownTitle title={step.title} /></div>}
+    </div>
+    <div className="sf-section-body sf-stack" hidden={hidden}>
+      {!step.pending && markdownBlocks(step.parts, streaming, showHead, !step.title && author ? `${author} · ` : undefined)}
+    </div>
+  </div>;
+});
+
+function ThoughtSection({ node, attrs, child, useNodeValue, thought, press, emit }: NodeView) {
+  const p = node.props;
+  const body = useNodeValue(node.children.find(id => id !== p.head) ?? "", item => item);
+  const prior = useRef<ThoughtSplit | undefined>(undefined);
+  const collapsible = p.collapsible === true;
+  const live = thoughtLive(node, body);
+  const author = text(p.author);
+  if (body?.kind !== "md") return <div {...attrs}>{node.children.filter(id => id !== p.head).map(child)}</div>;
+  const parsed = prior.current = readThought(body, live, prior.current);
+  return <div {...attrs}><div {...attrsFor(body, true)}>
+    {parsed.steps.map((step, index) => <ThoughtLine key={index} step={step} index={index} windowHidden={thought?.hidden?.has(index) === true}
+      streaming={live && index === parsed.steps.length - 1} showHead={body.props.head === "always"}
+      collapsible={collapsible} author={author} press={press} emit={emit} sectionKey={text(p.key)} pin={thought?.pin} />)}
+  </div></div>;
 }
 
-function Disclosure({ node, attrs, child, canAct, emit, press, thought = false, titleSource }: NodeView & { thought?: boolean; titleSource?: string }) {
+function Disclosure({ node, attrs, child, canAct, emit, press }: NodeView) {
   const { kind, props: p } = node;
   const card = kind === "card";
-  const initial = !thought && p.collapsed === true;
+  const initial = p.collapsed === true;
   const [fold, setFold] = useState({ initial, closed: initial });
   if (fold.initial !== initial) setFold({ initial, closed: initial });
   const collapsible = p.collapsible === true;
@@ -100,21 +130,21 @@ function Disclosure({ node, attrs, child, canAct, emit, press, thought = false, 
     emit({ ev: "toggle", collapsed: !closed, ...(typeof p.key === "string" ? { key: p.key } : {}) });
   };
   const handlers = press(current => current.props.collapsible === true ? "toggle" : undefined, toggle);
-  const head = titleSource ? <MarkdownTitle source={titleSource} /> : headId ? child(headId) : spans(p.head);
+  const head = headId ? child(headId) : spans(p.head);
   const icon = card && text(p.icon);
   const hasHead = head != null || collapsible || !!(card && (status || p.meta || endId));
   const bodyAction = ({ props }: typeof node) => props.collapsible === true && object(props.actions) && props.actions.click === "toggle" ? "toggle" : undefined;
   const bodyPress = card && bodyAction(node) ? press(bodyAction, toggle) : undefined;
   const isControl = (target: EventTarget) => target instanceof Element && target.closest("button, a, input, select, textarea, [role=button], [contenteditable]");
   return <div {...attrs} style={{ ...attrs.style, ...(lines && (!clip || clip.height) ? { "--sf-clamp": clip?.height ? `${clip.height}px` : `calc(${lines} * var(--sf-lh))` } : {}) } as CSSProperties}
-    className={classes(attrs.className, titleSource !== undefined && "sf-thought-title", collapsible && "collapsible", closed && "collapsed", closed && (lines ? "clamped" : "nopreview"),
+    className={classes(attrs.className, collapsible && "collapsible", closed && "collapsed", closed && (lines ? "clamped" : "nopreview"),
       card && p.inset === true && "inset", card && p.variant === "bare" && "bare", card && p.selected === true && "selected",
       card && !hasHead && "nohead", card && !icon && "noic")}>
     {hasHead && <div
       className={classes(`sf-${kind}-head`, card && !!p.meta && "meta")}
       role={collapsible ? "button" : undefined} tabIndex={collapsible ? 0 : undefined} aria-expanded={collapsible ? !closed : undefined}
       {...(collapsible ? handlers : {})}>
-      {thought ? <Icon name="brain" /> : !card && collapsible && <span className="sf-chev" aria-hidden="true" />}
+      {!card && collapsible && <span className="sf-chev" aria-hidden="true" />}
       {icon && <span className="sf-card-ic" aria-hidden="true"><Icon name={icon} /></span>}
       <div className="sf-head">{head}</div>
       {card && p.meta != null && <span className="sf-card-meta">{spans(p.meta)}</span>}
@@ -171,7 +201,7 @@ const stackProps = ["gap", "align", "justify", "wrap"];
 const foldProps = ["head", "collapsible", "collapsed"];
 export const layout = {
   col: { props: stackProps, View: Stack }, row: { props: stackProps, View: Stack },
-  section: { props: [...foldProps, "took"], View: Section },
+  section: { props: [...foldProps, "took", "author"], View: Section },
   card: { props: [...foldProps, "end", "icon", "meta", "status", "preview", "selected", "inset", "variant"], View: Disclosure },
   rule: { props: ["variant", "label", "time", "icon", "end"], View: Rule },
   spacer: { props: ["size"], View: Spacer },
