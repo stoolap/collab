@@ -214,8 +214,8 @@ fn cloexec(fd: i32, on: bool) -> io::Result<()> {
 fn is_listener(fd: i32, port: u16) -> bool {
     let mut accept = 0i32;
     let mut size = std::mem::size_of_val(&accept) as libc::socklen_t;
-    // SAFETY: accepts writes to the integer and the length supplied.
-    if unsafe { libc::getsockopt(fd, libc::SOL_SOCKET, libc::SO_ACCEPTCONN, (&mut accept as *mut i32).cast(), &mut size) } != 0 || accept != 1 {
+    // SAFETY: getsockopt writes to the integer and length supplied.
+    if unsafe { libc::getsockopt(fd, libc::SOL_SOCKET, libc::SO_ACCEPTCONN, (&mut accept as *mut i32).cast(), &mut size) } != 0 || accept == 0 {
         return false;
     }
     // SAFETY: a zeroed C socket address is valid storage for getsockname.
@@ -229,7 +229,7 @@ fn is_listener(fd: i32, port: u16) -> bool {
         && u16::from_be(addr.sin_port) == port
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::os::fd::AsRawFd as _;
@@ -248,14 +248,22 @@ mod tests {
         assert!(take_restart(dir.path(), true).unwrap().is_none());
         // Model exec: the old Rust owner does not drop; the process and fd survive.
         let fd = guard.listener.as_raw_fd();
+        #[cfg(target_os = "linux")]
         let socket = fs::read_link(format!("/proc/self/fd/{fd}")).unwrap();
         std::mem::forget(guard);
         ARMED_HERE.store(false, Ordering::Release);
         let inherited = take_restart(dir.path(), true).unwrap().unwrap();
         assert!(!dir.path().join(FILE).exists());
         assert_eq!(inherited.listener.local_addr().unwrap().port(), port);
-        let child = std::process::Command::new("readlink").arg(format!("/proc/self/fd/{fd}")).output().unwrap();
-        assert_ne!(String::from_utf8_lossy(&child.stdout).trim(), socket.to_str().unwrap());
+        assert_eq!(inherited.listener.as_raw_fd(), fd);
+        // SAFETY: this only reads the flags of the still-owned listener.
+        let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+        assert!(flags >= 0 && flags & libc::FD_CLOEXEC != 0);
+        #[cfg(target_os = "linux")]
+        {
+            let child = std::process::Command::new("readlink").arg(format!("/proc/self/fd/{fd}")).output().unwrap();
+            assert_ne!(String::from_utf8_lossy(&child.stdout).trim(), socket.to_str().unwrap());
+        }
     }
 
     #[test]

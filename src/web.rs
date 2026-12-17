@@ -281,6 +281,9 @@ fn control(input: &mut BufReader<TcpStream>, value: serde_json::Value) -> io::Re
 fn proof_message(input: &mut BufReader<TcpStream>, until: Instant) -> io::Result<Option<ProofMessage>> {
     while Instant::now() < until {
         let Some(Frame { opcode, data }) = wire::read_frame(input, AUTH_LIMIT, until)? else { continue };
+        if Instant::now() >= until {
+            break;
+        }
         match opcode {
             TEXT => return serde_json::from_slice(&data).map(Some).map_err(|_| wire::invalid("Invalid web handshake message.")),
             CLOSE => {
@@ -292,7 +295,7 @@ fn proof_message(input: &mut BufReader<TcpStream>, until: Instant) -> io::Result
             _ => return Err(wire::invalid("Expected a web handshake message.")),
         }
     }
-    Err(wire::invalid("The web handshake timed out."))
+    Err(io::ErrorKind::TimedOut.into())
 }
 
 fn authenticate(
@@ -334,22 +337,23 @@ fn authenticate(
                 let proof = shared.lock().auth.prove(c, host, &assets.page, Instant::now())?;
                 if let Some(proof) = proof {
                     control(input, json!({ "t": "proof", "s": hex(&proof.s), "mac": proof.mac }))?;
-                    let message = match proof_message(input, proof.until.min(until)) {
-                        // An unanswered challenge does not consume or refresh the key.
-                        Err(e) if e.kind() == io::ErrorKind::InvalidData => None,
-                        result => result?,
+                    let deadline = proof.until.min(until);
+                    let mac = match proof_message(input, deadline)? {
+                        None => return Ok(None),
+                        Some(ProofMessage::Answer { mac }) => unhex(&mac).ok_or_else(|| wire::invalid("Invalid local proof answer."))?,
+                        Some(_) => return Err(wire::invalid("Expected a proof answer.")),
                     };
-                    if let Some(ProofMessage::Answer { mac }) = message
-                        && let Some(mac) = unhex(&mac)
-                    {
-                        let mut state = shared.lock();
-                        if state.stopped || !state.waiting.iter().any(|(n, _)| *n == id) {
-                            return Ok(None);
-                        }
-                        if state.auth.answer(proof, &mac, host, &assets.page, Instant::now()) {
-                            let generation = shared.open(&mut state, id, peer.clone());
-                            return Ok(Some((generation, json!({ "t": "open" }))));
-                        }
+                    let mut state = shared.lock();
+                    if state.stopped || !state.waiting.iter().any(|(n, _)| *n == id) {
+                        return Ok(None);
+                    }
+                    let now = Instant::now();
+                    if now >= deadline {
+                        return Err(io::ErrorKind::TimedOut.into());
+                    }
+                    if state.auth.answer(proof, &mac, host, &assets.page, now) {
+                        let generation = shared.open(&mut state, id, peer.clone());
+                        return Ok(Some((generation, json!({ "t": "open" }))));
                     }
                 }
                 wire::write_frame(input.get_mut(), CLOSE, &REFUSED.to_be_bytes())?;
@@ -374,9 +378,12 @@ fn session(input: &mut BufReader<TcpStream>, shared: &Shared, generation: u64, p
             return Ok(());
         }
         if Instant::now() >= until {
-            return Err(wire::invalid("The web screen did not send its TSP hello."));
+            return Err(io::ErrorKind::TimedOut.into());
         }
         let Some(frame) = wire::read_frame(input, HELLO_LIMIT, until)? else { continue };
+        if Instant::now() >= until {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
         match frame.opcode {
             BINARY if first_hello(&frame.data) => {
                 if !peer.receive(frame.data) {

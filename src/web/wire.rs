@@ -149,7 +149,7 @@ pub(super) fn response(stream: &mut impl Write, status: &str, mime: &str, host: 
 fn exact(input: &mut impl Read, mut out: &mut [u8], until: Instant) -> io::Result<()> {
     while !out.is_empty() {
         if Instant::now() >= until {
-            return Err(invalid("WebSocket frame timed out."));
+            return Err(io::ErrorKind::TimedOut.into());
         }
         match input.read(out) {
             Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),

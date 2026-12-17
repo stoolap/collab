@@ -94,8 +94,11 @@ export class LiveLink {
         if (this.#page !== undefined && this.#page !== page) { this.dispose(); this.events.reload(); return; }
         this.#page = page;
         this.#opened = true;
-        this.#retry = 250;
         stage = "open";
+        // An accepted key does not mean the browser has a working terminal yet.
+        socket.addEventListener("message", event => {
+          if (this.#socket === socket && event.data instanceof ArrayBuffer) this.#retry = 250;
+        }, { once: true });
         this.events.open();
       } else stop(4003);
     };

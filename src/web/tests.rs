@@ -189,6 +189,61 @@ fn shutdown_cancels_an_incomplete_http_request_and_bad_hello_only_closes_its_tab
 }
 
 #[test]
+fn an_unanswered_proof_closes_without_refusing_the_key() {
+    let (server, _) = test_server();
+    let port = server.port().unwrap();
+    let key = Client::connect(port).code(&server.pairing_code().unwrap());
+    let next_code = server.pairing_code().unwrap();
+    let mut slow = Client::connect(port);
+    slow.answer(key);
+    slow.wire.get_mut().set_read_timeout(Some(Duration::from_secs(7))).unwrap();
+    assert_eq!(slow.wire.read(&mut [0; 1]).unwrap(), 0);
+
+    let mut current = Client::connect(port);
+    let answer = current.answer(key);
+    current.message(json!({ "t": "answer", "mac": answer }));
+    assert_eq!(current.json(), json!({ "t": "open" }));
+    let wrong = if next_code == "000000" { "123456" } else { "000000" };
+    let mut pairing = Client::connect(port);
+    pairing.message(json!({ "t": "code", "code": wrong }));
+    assert_eq!(pairing.json(), json!({ "t": "no", "why": "wrong", "left": 4 }));
+}
+
+#[test]
+fn missing_first_hello_allows_the_same_key_to_reconnect() {
+    let (server, inbox) = test_server();
+    let port = server.port().unwrap();
+    let mut slow = Client::connect(port);
+    let key = slow.code(&server.pairing_code().unwrap());
+    slow.wire.get_mut().set_read_timeout(Some(Duration::from_secs(7))).unwrap();
+    assert_eq!(slow.recv(CLOSE), 1000u16.to_be_bytes());
+    assert!(inbox.try_recv().is_err());
+
+    let mut current = Client::connect(port);
+    let answer = current.answer(key);
+    current.message(json!({ "t": "answer", "mac": answer }));
+    assert_eq!(current.json(), json!({ "t": "open" }));
+    current.send(BINARY, FIRST);
+    assert!(inbox.recv_timeout(Duration::from_secs(1)).is_ok());
+}
+
+#[test]
+fn a_fresh_challenge_rejects_an_old_answer_from_the_same_key() {
+    let (server, _) = test_server();
+    let port = server.port().unwrap();
+    let key = Client::connect(port).code(&server.pairing_code().unwrap());
+    let mut previous = Client::connect(port);
+    let old_answer = previous.answer(key);
+    previous.message(json!({ "t": "answer", "mac": old_answer }));
+    assert_eq!(previous.json(), json!({ "t": "open" }));
+
+    let mut replay = Client::connect(port);
+    assert_ne!(replay.answer(key), old_answer);
+    replay.message(json!({ "t": "answer", "mac": old_answer }));
+    assert_eq!(replay.recv(CLOSE), REFUSED.to_be_bytes());
+}
+
+#[test]
 fn the_updated_package_keeps_the_port_and_requires_proof_of_the_new_page() {
     let (server, inbox) = test_server();
     let port = server.port().unwrap();

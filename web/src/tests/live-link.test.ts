@@ -104,6 +104,35 @@ test("reloading a replaced tab starts a fresh proof with its stored key", async 
   expect(events.status).not.toHaveBeenCalledWith(expect.any(String), true);
 });
 
+test("proof and terminal timeouts keep the stored key and back off until terminal bytes arrive", async () => {
+  vi.useFakeTimers();
+  const { sockets, events } = fixture(vector.key);
+  const prove = async (socket: Socket) => {
+    socket.receive({ t: "hello", page: vector.page });
+    const [{ c }] = socket.sent as { c: string }[];
+    expect(c).toMatch(/^[0-9a-f]{64}$/);
+    socket.receive({ t: "proof", s: vector.s, mac: hash(c, "server") });
+    await vi.waitFor(() => expect(socket.sent.at(-1)).toEqual({ t: "answer", mac: hash(c, "tab") }));
+  };
+  sockets[0].receive({ t: "hello", page: vector.page });
+  sockets[0].disconnect(1006);
+  vi.advanceTimersByTime(250);
+  await prove(sockets[1]);
+  sockets[1].receive({ t: "open" });
+  sockets[1].disconnect(1000);
+  vi.advanceTimersByTime(499);
+  expect(sockets).toHaveLength(2);
+  vi.advanceTimersByTime(1);
+  await prove(sockets[2]);
+  sockets[2].receive({ t: "open" });
+  sockets[2].receive(Uint8Array.of(27, 95).buffer);
+  sockets[2].disconnect(1006);
+  vi.advanceTimersByTime(250);
+  expect(sockets).toHaveLength(4);
+  expect(events.key).not.toHaveBeenCalled();
+  expect(events.status).not.toHaveBeenCalledWith(expect.any(String), true);
+});
+
 test("a different page needs a fresh valid server proof and an open before it can reload", async () => {
   const { sockets, events } = fixture(vector.key);
   const authenticate = async (socket: Socket, page: string) => {
