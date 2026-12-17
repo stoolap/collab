@@ -235,10 +235,12 @@ try {
       // Entry fades (a field's note) end before a shot.
       await new Promise(r => setTimeout(r, 300));
     };
+    const element = id => [...host.querySelector('.tsp-surface').shadowRoot.querySelectorAll('[data-id]')].find(el => el.dataset.id === id);
     window.centerOf = id => {
-      const rect = [...host.querySelector('.tsp-surface').shadowRoot.querySelectorAll('[data-id]')].find(el => el.dataset.id === id).getBoundingClientRect();
+      const rect = element(id).getBoundingClientRect();
       return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
     };
+    window.focusOn = id => element(id).focus();
   })()`);
   for (const file of readdirSync(new URL("events/", fixtures)).filter(name => name.endsWith(".gestures"))) {
     const kind = file.slice(0, -".gestures".length);
@@ -262,6 +264,28 @@ try {
     }
   }
   console.log("Chromium: the mouse sends Tern's recorded events for each kind fixture with gestures");
+  // The real keyboard on a focused button: Enter and Space each send its action once; a busy or disabled button sends nothing.
+  // Each press gets a new mount, as an action goes once per frame.
+  {
+    const records = readFileSync(new URL("button.jsonl", fixtures), "utf8").trim().split("\n").map(JSON.parse).filter(record => record.dir === "out");
+    const keys = [
+      { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" },
+      { key: " ", code: "Space", windowsVirtualKeyCode: 32, text: " " },
+    ];
+    const sent = [];
+    for (const id of ["main.variants.default", "main.extras.busy", "main.disabled.0", "main.disabled.1"]) {
+      for (const key of keys) {
+        await evaluate(`window.drawKind(${JSON.stringify(records)}, false)`);
+        await evaluate(`window.focusOn(${JSON.stringify(id)})`);
+        await send("Input.dispatchKeyEvent", { type: "keyDown", ...key });
+        await send("Input.dispatchKeyEvent", { type: "keyUp", ...key, text: undefined });
+        sent.push(...await evaluate("window.kindEvents"));
+      }
+    }
+    const action = { ev: "action", id: "main.variants.default", act: "default", sf: "s1" };
+    assert.deepEqual(sent, [action, action], "keyboard");
+  }
+  console.log("Chromium: Enter and Space on a focused button send one event each; busy and disabled buttons send none");
   // A field sends no events of its own: only its look is compared.
   for (const kind of shots ? ["field"] : []) {
     const records = readFileSync(new URL(`${kind}.jsonl`, fixtures), "utf8").trim().split("\n").map(JSON.parse).filter(record => record.dir === "out");

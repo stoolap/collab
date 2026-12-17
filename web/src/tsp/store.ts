@@ -65,9 +65,11 @@ export class ViewStore {
 
   emit(event: EventBody) {
     if (!this.canAct(event.id)) return;
+    // Each action of a node goes once per frame: an item's click and dblclick actions both go.
     if (event.ev === "action" && event.id) {
-      if (this.#spent.has(event.id)) return;
-      this.#spent.add(event.id);
+      const spent = `${event.id}\n${String(event.act)}`;
+      if (this.#spent.has(spent)) return;
+      this.#spent.add(spent);
     }
     // An action named `name=value` goes as `act` and `value`.
     const act = event.ev === "action" && typeof event.act === "string" ? event.act : "";

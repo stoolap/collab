@@ -1,9 +1,15 @@
-import { type CSSProperties, useId, useLayoutEffect, useRef } from "react";
+import { createContext, type CSSProperties, useContext, useId, useLayoutEffect, useRef } from "react";
 import { object, type Node } from "../engine";
 import { classes, extent, number, pick, plain, spans, text, type NodeView, type Renderers } from "./common";
 
 const sizes = ["sm", "md"];
-const action = (node: Node, gesture: "click" | "dblclick") => object(node.props.actions) ? text(node.props.actions[gesture]) : undefined;
+const action = (node: Node, gesture: "click" | "dblclick") => object(node.props.actions) ? text(node.props.actions[gesture]) || undefined : undefined;
+// A control's press is its own: it neither starts nor ends a press of an ancestor with `actions.click`.
+const own = (handlers: ReturnType<NodeView["press"]>): ReturnType<NodeView["press"]> => ({
+  ...handlers,
+  onPointerDown: e => { e.stopPropagation(); handlers.onPointerDown(e); },
+  onClick: e => { e.stopPropagation(); handlers.onClick(e); },
+});
 // Icons and keycaps are the `icon` and `kbd` kinds' (task 1980); until then a mark holds their place.
 const Icon = ({ className }: { className: string }) => <span className={className} aria-hidden="true">·</span>;
 const Keys = ({ keys, className }: { keys: unknown; className: string }) => Array.isArray(keys) && keys.length
@@ -18,8 +24,8 @@ function Button({ node, attrs, useNodeValue, press, emit }: NodeView) {
   const reason = text(p.disabled);
   const disabled = p.disabled === true || !!reason;
   const busy = p.busy === true;
-  const handlers = press(current => current.props.disabled === true || text(current.props.disabled) || current.props.busy === true
-    ? undefined : action(current, "click") ?? "click", act => emit({ ev: "action", act }));
+  const handlers = own(press(current => current.props.disabled === true || text(current.props.disabled) || current.props.busy === true
+    ? undefined : action(current, "click") ?? "click", act => emit({ ev: "action", act })));
   const keys = Array.isArray(p.keys) ? p.keys.map(text).filter(Boolean) : [];
   return <button type="button" {...attrs} {...handlers}
     className={classes(attrs.className, p.on === true && "on", disabled && "disabled", busy && "busy", !label && !!icon && "only-ic")}
@@ -38,9 +44,14 @@ function Buttons({ node: { props: p }, attrs, children }: NodeView) {
     role={variant === "toolbar" ? "toolbar" : "group"} aria-label={text(p.label) ?? attrs["aria-label"]}>{children}</div>;
 }
 
-// `virtual` is taken but every row stays mounted: no program sends a list long enough to need it yet.
-function List({ node, attrs, children }: NodeView) {
+// A virtual list's rows only select and activate (Tern elements/lists): their own actions are not wired.
+// Rows are not virtualized here: every row stays mounted, as no program sends a list long enough to need it yet.
+const Virtual = createContext(false);
+
+function List({ node, attrs, children, useNodeValue }: NodeView) {
   const p = node.props;
+  const virtual = useNodeValue(node.id, (self, lookup) => self?.props.virtual === true ||
+    (self ? self.children.length > 200 && self.children.every(id => lookup(id)?.kind === "item") : false));
   const scroller = useRef<HTMLDivElement>(null);
   const lines = object(p.max) ? number(p.max.lines) : undefined;
   const share = typeof p.max === "number" && p.max > 0 ? p.max : undefined;
@@ -58,7 +69,7 @@ function List({ node, attrs, children }: NodeView) {
   const empty = !node.children.length;
   return <div {...attrs} role="listbox">
     <div ref={scroller} className={classes("sf-list-scroll", !!max && "max", empty && "sf-hidden")} style={{ maxHeight: max }}>
-      <div className="sf-list-slot">{children}</div>
+      <div className="sf-list-slot"><Virtual.Provider value={virtual}>{children}</Virtual.Provider></div>
     </div>
     <div className={classes("sf-list-empty", (!empty || p.empty == null) && "sf-hidden")}>{spans(p.empty)}</div>
   </div>;
@@ -90,19 +101,22 @@ function Item({ node, attrs, children, useNodeValue, canAct, emit, press }: Node
   const list = useNodeValue(node.parent, parent => parent?.kind === "list" ? parent.id : undefined);
   const selected = useNodeValue(node.parent, parent => parent?.kind === "list" && parent.props.selected === node.id);
   const filter = useNodeValue(node.parent, parent => parent?.kind === "list" ? text(parent.props.filter) : undefined);
+  const virtual = useContext(Virtual) && list !== undefined;
   const disabled = p.disabled === true;
-  const send = (gesture: string) => {
-    if (gesture === "select" || gesture === "activate") emit({ ev: gesture, id: list ?? node.id, item: node.id });
-    else emit({ ev: "action", act: gesture });
-  };
-  const click = press(current => current.props.disabled === true ? undefined : action(current, "click") ?? "select", send);
+  // The item's own action, or undefined for the row's default gesture.
+  const itemAction = (current: Node, gesture: "click" | "dblclick") => virtual ? undefined : action(current, gesture);
+  const send = (act: string | undefined, gesture: "select" | "activate") =>
+    emit(act === undefined ? { ev: gesture, id: list ?? node.id, item: node.id } : { ev: "action", act });
+  // "" marks the default gesture: an action name is never empty.
+  const click = own(press(current => current.props.disabled === true ? undefined : itemAction(current, "click") ?? "",
+    act => send(act || undefined, "select")));
   const label = plain(p.label);
   const icon = text(p.icon);
   return <div {...attrs} {...click} role={list ? "option" : undefined} aria-selected={list ? selected : undefined}
-    aria-disabled={disabled || undefined} className={classes(attrs.className, selected && "sel", disabled && "off", !!action(node, "click") && "sf-act")}
+    aria-disabled={disabled || undefined} className={classes(attrs.className, selected && "sel", disabled && "off", !!itemAction(node, "click") && "sf-act")}
     // As Tern does: each click of a double click selects, but an item's own action runs once.
-    onClick={e => { if (e.detail <= 1 || !action(node, "click")) click.onClick(e); }}
-    onDoubleClick={() => { if (!disabled && canAct()) send(action(node, "dblclick") ?? "activate"); }}>
+    onClick={e => { if (e.detail <= 1 || !itemAction(node, "click")) click.onClick(e); else e.stopPropagation(); }}
+    onDoubleClick={e => { e.stopPropagation(); if (!disabled && canAct()) send(itemAction(node, "dblclick"), "activate"); }}>
     <Icon className={classes("sf-item-ic", !icon && "sf-hidden")} />
     {children.length ? <span className="sf-item-field">{children}</span>
       : <span className="sf-item-label">{spans(p.label, filter ? hits(label, filter) : [])}</span>}

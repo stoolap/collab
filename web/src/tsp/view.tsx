@@ -8,12 +8,12 @@ const noChildren: readonly string[] = [];
 const StoreContext = createContext<ViewStore | null>(null);
 const identity = (node: Node | undefined) => node;
 
-function useSelection<T>(store: ViewStore, id: string, select: (node: Node | undefined) => T) {
+function useSelection<T>(store: ViewStore, id: string, select: (node: Node | undefined, lookup: ViewStore["node"]) => T) {
   const subscribe = useCallback((notify: () => void) => store.subscribe(id, notify), [store, id]);
-  return useSyncExternalStore(subscribe, () => select(store.node(id)));
+  return useSyncExternalStore(subscribe, () => select(store.node(id), store.node));
 }
 
-function useNodeValue<T>(id: string, select: (node: Node | undefined) => T) {
+function useNodeValue<T>(id: string, select: (node: Node | undefined, lookup: ViewStore["node"]) => T) {
   return useSelection(useContext(StoreContext)!, id, select);
 }
 

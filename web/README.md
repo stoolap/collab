@@ -119,9 +119,11 @@ DOM attributes, and its children. Use `press(resolve, activate)` for an action
 whose target can change while pressed; `resolve` checks the current node on
 both press and release. `emit` adds the surface ID and the current node's ID,
 unless the event names another node (a list item's `select` names its list).
-An action named `name=value` goes as `act` and `value`. A kind that sends its
+An action named `name=value` goes as `act` and `value`. Each action of a node
+goes once per frame. A kind that sends its
 own click event sets `ownClick`, so the common `actions.click` handler stays
-off. The
+off; its press stops at its own element, so an ancestor's action does not run.
+A virtual list's rows only select and activate, as in Tern. The
 `hello` reply describes only registered renderers; a placeholder is not a
 capability. `registry.json` remains the corpus and prototype vocabulary, not
 the new library's capability list.

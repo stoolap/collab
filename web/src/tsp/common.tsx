@@ -8,7 +8,8 @@ export interface NodeView {
   node: Node;
   attrs: NodeAttrs;
   // Call unconditionally at the top of a renderer. Return a stable value, not a new object.
-  useNodeValue<T>(id: string, select: (node: Node | undefined) => T): T;
+  // `lookup` reads other nodes, but only a change of node `id` runs `select` again.
+  useNodeValue<T>(id: string, select: (node: Node | undefined, lookup: (id: string) => Node | undefined) => T): T;
   child(id: string): ReactNode;
   children: ReactNode[];
   canAct(): boolean;

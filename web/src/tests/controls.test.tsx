@@ -63,6 +63,83 @@ test("an item's own actions replace select and activate, and a double click runs
   view.done();
 });
 
+test("an own action named select or activate goes out as an action, not as the row's gesture", async () => {
+  const view = mount();
+  act(() => {
+    view.tsp.accept(out("o", { id: "s" }));
+    view.tsp.accept(out("f", { sf: "s", s: 1, ops: [add("main", "s", "list", {}, [
+      { id: "a", k: "item", p: { label: "a", actions: { click: "select", dblclick: "activate" } } },
+    ])] }));
+  });
+  await userEvent.setup().dblClick(view.node("a"));
+  expect(view.sent).toEqual([
+    { ev: "action", id: "a", act: "select", sf: "s" },
+    { ev: "action", id: "a", act: "activate", sf: "s" },
+  ]);
+  view.done();
+});
+
+test("a virtual list's rows only select and activate: their own actions are not wired", async () => {
+  const view = mount();
+  const row = (id: string) => ({ id, k: "item", p: { label: id, actions: { click: "open", dblclick: "edit" } } });
+  const many = (prefix: string) => Array.from({ length: 201 }, (_, i) => row(`${prefix}${i}`));
+  act(() => {
+    view.tsp.accept(out("o", { id: "s" }));
+    view.tsp.accept(out("f", { sf: "s", s: 1, ops: [add("main", "s", "col", {}, [
+      { id: "flag", k: "list", p: { virtual: true }, c: [row("v")] },
+      { id: "long", k: "list", c: many("l") },
+      // A long list with another kind among its rows stays mounted, and its rows keep their actions.
+      { id: "mixed", k: "list", c: [...many("m"), { id: "head", k: "text", p: { text: "More" } }] },
+    ])] }));
+  });
+  const user = userEvent.setup();
+  await user.dblClick(view.node("v"));
+  await user.click(view.node("l0"));
+  await user.click(view.node("m0"));
+  expect(view.sent).toEqual([
+    { ev: "select", id: "flag", item: "v", sf: "s" },
+    { ev: "select", id: "flag", item: "v", sf: "s" },
+    { ev: "activate", id: "flag", item: "v", sf: "s" },
+    { ev: "select", id: "long", item: "l0", sf: "s" },
+    { ev: "action", id: "m0", act: "open", sf: "s" },
+  ]);
+  view.done();
+});
+
+test("a control inside a row with an action sends only its own event, by mouse, keys or a direct click", async () => {
+  const view = mount();
+  act(() => {
+    view.tsp.accept(out("o", { id: "s" }));
+    view.tsp.accept(out("f", { sf: "s", s: 1, ops: [add("main", "s", "col", {}, [{ id: "row", k: "row", p: { actions: { click: "row" } }, c: [
+      { id: "ok", k: "button", p: { text: "OK", actions: { click: "approve" } } },
+      { id: "no", k: "button", p: { text: "No", disabled: true } },
+      { id: "wait", k: "button", p: { text: "Wait", busy: true } },
+      { id: "it", k: "item", p: { label: "Item" } },
+    ] }])] }));
+  });
+  // An action goes once per frame: each gesture gets a new one.
+  let sequence = 1;
+  const frame = () => act(() => view.tsp.accept(out("f", { sf: "s", s: ++sequence, ops: [] })));
+  const user = userEvent.setup();
+  for (const id of ["ok", "no", "wait", "it"]) await user.click(view.node(id));
+  for (const id of ["ok", "no", "wait"]) {
+    act(() => view.node(id).focus());
+    frame();
+    await user.keyboard("{Enter}");
+    frame();
+    await user.keyboard(" ");
+    frame();
+    act(() => view.node(id).click());
+  }
+  act(() => view.node("it").click());
+  frame();
+  await user.click(view.node("row"));
+  const approve = { ev: "action", id: "ok", act: "approve", sf: "s" };
+  const select = { ev: "select", id: "it", item: "it", sf: "s" };
+  expect(view.sent).toEqual([approve, select, approve, approve, approve, select, { ev: "action", id: "row", act: "row", sf: "s" }]);
+  view.done();
+});
+
 test("buttons draw their documented parts and states, and a group's size wins", () => {
   const view = mount();
   act(() => {
