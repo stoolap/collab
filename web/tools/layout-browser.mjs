@@ -692,6 +692,8 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
         for (let i = 0; i < 3; i++) await new Promise(r => requestAnimationFrame(r));
         await new Promise(r => setTimeout(r, 100));
         const composer = box(root.querySelector('[data-composer-part="composer"]'));
+        const editor = box(root.querySelector('.sf-editor'));
+        const bar = box(role('omp.composer.bar'));
         const edges = [...root.querySelector('.sf-dock').children].filter(el => box(el).width > 0 && !el.matches('.sf-tray:not(.tier-dots)'))
           .map(el => [el.dataset.role, Math.round(box(el).left - composer.left), Math.round(box(el).right - composer.right)])
           .filter(([, l, r]) => Math.abs(l) > 1 || Math.abs(r) > 1);
@@ -755,6 +757,9 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
           layered: Math.abs(trayBox.left - composer.left - 8) <= 1 && Math.abs(composer.right - trayBox.right - 8) <= 1
             && parseFloat(getComputedStyle(root.querySelector('[data-composer-part="composer"]')).borderTopLeftRadius) > 10
             && trayBox.bottom > composer.top,
+          trayOverlap: Math.round(trayBox.bottom - composer.top),
+          barGap: Math.round(bar.top - editor.bottom),
+          barInset: Math.round(composer.bottom - bar.bottom),
           bottom: Math.round(box(root.querySelector('.sf-surface')).bottom - composer.bottom),
           stop: getComputedStyle(role('omp.composer.stop')).borderRadius,
           well: getComputedStyle(root.querySelector('.sf-editor')).backgroundColor, caret: box(caret).right <= box(hint).left,
@@ -765,7 +770,8 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
         bars: 1, times: ["51.7s", "1m 20s", "10m 20s", "12h 05m"], tinted: [], whole: true, faded: 0, padded: [], main: true, layered: true,
         memberTimes: ["59.9s", "1m", "1h 02m"], wrongShade: [],
         task: { wide: true, clear: true, frame: "0px rgba(0, 0, 0, 0)", name: true, count: true },
-        bottom: width === 360 ? 10 : 20, stop: "50%",
+        trayOverlap: 8, barGap: 8, barInset: 9,
+        bottom: width === 360 ? 16 : 24, stop: "50%",
         well: "rgba(0, 0, 0, 0)", caret: true, spill: false },
         `dock at ${width}px, ${member ? "viewing a member" : "main"}, tray at its ${at}`);
   }

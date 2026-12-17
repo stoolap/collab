@@ -158,7 +158,7 @@
   --theme-composer-radius: var(--theme-radius-raised);
   --theme-composer-shadow: var(--theme-elevation-raised);
   --theme-composer-inset: var(--theme-space-8);
-  --theme-composer-bottom: var(--theme-space-20);
+  --theme-composer-bottom: var(--theme-space-24);
   --theme-tray-card-min: 180px;
   --theme-tray-card-end: 12px;
   --theme-tray-card-top: 9px;

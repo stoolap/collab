@@ -63,7 +63,10 @@
 .sf-reader .sf-dock:has(> [data-composer-part="composer"]) {
   padding-block-end: calc(var(--theme-composer-bottom) - var(--sf-pane-inset) + env(safe-area-inset-bottom, 0px));
 }
-@media (max-width: 480px), (max-height: 480px) {
+@media (max-width: 480px) {
+  .sf-reader .sf-dock:has(> [data-composer-part="composer"]) { --theme-composer-bottom: var(--theme-space-16); }
+}
+@media (max-height: 480px) {
   .sf-reader .sf-dock:has(> [data-composer-part="composer"]) { --theme-composer-bottom: var(--sf-pane-inset); }
 }
 /* The status row: the time, '|' and the count evenly spaced at the left, in grey; the board's pill at the right, at
@@ -103,6 +106,13 @@
 .sf-reader .sf-dock:has(> [data-composer-part="composer"]) > .sf-tray:not(.tier-dots) {
   width: calc(var(--sf-dock-w) - 2 * var(--theme-composer-inset)); background-color: var(--theme-composer-tray);
   border: 1px solid var(--outline); border-bottom: 0; box-shadow: none;
+}
+@media (height > 480px) {
+  .sf-reader [data-composer-part="composer"] { padding-block: var(--theme-composer-inset); }
+  .sf-reader [data-composer-part="composer"] > .sf-editor + [data-composer-part="bar"] { margin-block-start: var(--theme-space-8); }
+  .sf-reader .sf-dock:has(> [data-composer-part="composer"]) > .sf-tray:not(.tier-dots) {
+    margin-block-end: calc(-1 * var(--theme-space-12));
+  }
 }
 .sf-reader .sf-dock > :not(.sf-tray, .sf-editor, :has(> .sf-editor)) { min-height: 0; overflow: auto; }
 .sf-reader .sf-dock > .sf-tool.st-ask { display: flex; flex-direction: column; }
