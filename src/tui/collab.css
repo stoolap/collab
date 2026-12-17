@@ -58,7 +58,7 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--bg-2, var(--page)))
 [data-role='collab.setup.actions'] { margin-top: 10px; }
 /* the trust list: where an entry is, apart from its command below it */
 [data-role='collab.trust.place'] { margin-top: 6px; font-weight: 600; }
-[data-role='collab.setup.note'] { margin-top: 6px; font-size: 13px; }
+[data-role='collab.setup.note'] { margin-top: 6px; font-size: var(--theme-detail-size, 13px); line-height: var(--theme-detail-line, inherit); }
 [data-role='collab.setup'] :is([data-role='collab.word'], [data-role='collab.version'], [data-role='collab.logo'], [data-role='collab.logo'] *) { animation: none; }
 [data-role='collab.close'] { margin-block: auto; padding: 18vh 0 24px; text-align: center; }
 /* A usage limit past its reset: its share is from before it. */
@@ -133,7 +133,7 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--bg-2, var(--page)))
 [data-role='collab.logo'] circle:nth-child(n+29) { animation-delay: 980ms; }
 /* a line as tall as its letters: the inherited 16.5px one let them spill out, and a fade clips them to it; 48px, as big as the logo is wide */
 [data-role='collab.word'] { font-size: 48px; line-height: 1.15; font-weight: 700; letter-spacing: -0.02em; }
-[data-role='collab.version'] { font-size: 12px; font-variant-numeric: tabular-nums; }
+[data-role='collab.version'] { font-size: var(--theme-badge-size, 12px); line-height: var(--theme-badge-line, inherit); font-variant-numeric: tabular-nums; }
 [data-role='collab.members'] { margin-top: 14px; color: var(--sf-c-accent); font-weight: 500; }
 [data-role='collab.tip'] { font-size: 13px; }
 :is([data-role='collab.version'], [data-role='collab.tip'], [data-role='collab.setup.note'], [data-role='collab.close.pending']) { opacity: 0.65; }

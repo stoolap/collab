@@ -120,7 +120,7 @@
 .sf-tray .sf-tray-main {
   position: absolute; left: 0; top: 0; z-index: 2; display: grid; place-content: center; place-items: center;
   width: var(--sf-tray-main-w); height: var(--theme-tray-card-height); padding: 0; border: 0; border-radius: 0; background: none;
-  box-shadow: inset -1px 0 0 var(--l1); font: var(--theme-medium) var(--theme-badge-size)/var(--theme-lh-tight) var(--tray-sans); color: var(--t3);
+  box-shadow: inset -1px 0 0 var(--l1); font: var(--theme-medium) var(--theme-badge-size)/var(--theme-badge-line) var(--tray-sans); color: var(--t3);
 }
 .sf-tray .sf-tray-main:not(.live) .sf-tray-main-label { visibility: hidden; }
 .sf-tray .sf-tray-main-label { display: block; white-space: nowrap; transform: rotate(-90deg); }

@@ -130,6 +130,9 @@
 .sf-reader .sf-tool-ask.card > .sf-tool-ask-foot { flex-shrink: 0; }
 /* Queued messages keep one row even when the dock is narrow. */
 .sf-reader .sf-dock > [data-role="omp.queue"] { overflow-x: hidden; }
+.sf-reader .sf-msg-body > .sf-row[data-id$=".plan"] > .sf-text {
+  font-size: var(--theme-detail-size); line-height: var(--theme-detail-line);
+}
 .sf-reader .sf-dock [data-role="omp.queue.item"] > .sf-text {
   flex-shrink: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }

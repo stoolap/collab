@@ -18,7 +18,7 @@ button:is(.sf-work-head, .sf-work-line, .sf-thinking-head):hover { background: v
 button:is(.sf-work-head, .sf-work-line, .sf-thinking-head):focus-visible { outline: 2px solid var(--sf-c-accent); }
 .sf-work-head { flex-direction: column; align-items: flex-start; gap: 0; color: var(--theme-muted); }
 .sf-work-head-line { display: inline-flex; align-items: center; gap: var(--theme-space-6); }
-.sf-fold-older { min-height: var(--theme-ui-line); font-size: var(--theme-detail-size); }
+.sf-fold-older { min-height: var(--theme-ui-line); font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); }
 .sf-main > :is(.sf-work-line, .sf-work-open, .sf-work-now, .sf-work-thought) { margin-block-start: calc(-1 * var(--sf-block-gap, var(--theme-space-16))); }
 .sf-work-line, .sf-tool.sf-work-now:not(.st-ask) > .sf-tool-head {
   align-self: stretch;

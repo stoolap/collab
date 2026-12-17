@@ -51,7 +51,7 @@
 .sf-shimmer.kitt .sf-fx-shimmer { animation-direction: alternate; }
 @keyframes sf-sh { from { background-position-x: calc(-1 * var(--sh-band)); } to { background-position-x: calc(100% + var(--sh-band)); } }
 
-.sf-elapsed { flex: none; font-variant-numeric: var(--theme-numbers); color: var(--sf-t3); white-space: nowrap; }
+.sf-elapsed { flex: none; font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); font-variant-numeric: var(--theme-numbers); color: var(--sf-t3); white-space: nowrap; }
 
 .sf-progress { display: flex; align-items: center; gap: var(--theme-space-10); min-width: 0; }
 .sf-progress .track { position: relative; flex: 1; min-width: 40px; height: 4px; border-radius: var(--theme-radius-round); overflow: hidden; background: var(--sf-track); }
@@ -135,7 +135,7 @@
 .sf-mt-wave { display: block; flex: 1 1 60px; min-width: 40px; height: 16px; color: var(--mt); }
 .sf-meter[data-size="md"] .sf-mt-wave { height: 28px; }
 .sf-meter[data-size="lg"] .sf-mt-wave { height: 44px; }
-.sf-mt-lbl, .sf-mt-total { flex: none; font: var(--theme-detail-size) / var(--theme-lh-tight) var(--sf-sans); font-variant-numeric: var(--theme-numbers); color: var(--sf-t3); }
+.sf-mt-lbl, .sf-mt-total { flex: none; font: var(--theme-detail-size) / var(--theme-detail-line) var(--sf-sans); font-variant-numeric: var(--theme-numbers); color: var(--sf-t3); }
 .sf-mt-total { color: var(--sf-t4); }
 /* Bars paint their value on arrival and ease only subsequent changes. */
 @media (prefers-reduced-motion: no-preference) {

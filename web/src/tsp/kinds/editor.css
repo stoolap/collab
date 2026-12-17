@@ -86,7 +86,7 @@
 .sf-in-keys { flex: none; }
 .sf-in-well {
   flex: none; align-self: stretch; display: flex; align-items: center; padding: 0 var(--theme-space-8); color: var(--sf-faint);
-  font: var(--theme-detail-size) var(--sf-sans); background: color-mix(in srgb, var(--t1) 5%, transparent);
+  font: var(--theme-detail-size)/var(--theme-detail-line) var(--sf-sans); background: color-mix(in srgb, var(--t1) 5%, transparent);
 }
 .sf-in-pre { margin-left: calc(-1 * var(--theme-space-10)); border-radius: var(--theme-radius-small) 0 0 var(--theme-radius-small); box-shadow: inset -1px 0 0 var(--sf-ring); }
 .sf-in-suf { box-shadow: inset 1px 0 0 var(--sf-ring); }
