@@ -217,6 +217,59 @@ try {
       }
     }
   }
+
+  // Each kind fixture with recorded Tern gestures: the real mouse makes them and the web sends what Tern sent.
+  const fixtures = new URL("fixtures/kinds/", import.meta.url);
+  await evaluate(`(async () => {
+    const { mountTsp } = await import('/src/tsp/index.tsx');
+    const host = document.createElement('main');
+    host.style.height = '700px';
+    document.body.replaceChildren(host);
+    const tick = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    window.drawKind = async (records, dark) => {
+      window.kind?.dispose();
+      window.kindEvents = [];
+      window.kind = mountTsp(host, { dark, send: msg => { if (msg.verb === 'e') window.kindEvents.push(msg.body); } });
+      for (const record of records) window.kind.accept(record);
+      await tick();
+      // Entry fades (a field's note) end before a shot.
+      await new Promise(r => setTimeout(r, 300));
+    };
+    window.centerOf = id => {
+      const rect = [...host.querySelector('.tsp-surface').shadowRoot.querySelectorAll('[data-id]')].find(el => el.dataset.id === id).getBoundingClientRect();
+      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    };
+  })()`);
+  for (const file of readdirSync(new URL("events/", fixtures)).filter(name => name.endsWith(".gestures"))) {
+    const kind = file.slice(0, -".gestures".length);
+    const records = readFileSync(new URL(`${kind}.jsonl`, fixtures), "utf8").trim().split("\n").map(JSON.parse).filter(record => record.dir === "out");
+    await evaluate(`window.drawKind(${JSON.stringify(records)}, false)`);
+    if (shots) await capture(`kind-${kind}`);
+    for (const line of readFileSync(new URL(`events/${file}`, fixtures), "utf8").trim().split("\n")) {
+      const [gesture, id] = line.split(" ");
+      const { x, y } = await evaluate(`window.centerOf(${JSON.stringify(id)})`);
+      await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+      for (let clickCount = 1; clickCount <= (gesture === "dblclick" ? 2 : 1); clickCount++) {
+        await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount });
+        await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount });
+      }
+    }
+    const tern = readFileSync(new URL(`events/${kind}.events`, fixtures), "utf8").trim().split("\n").map(JSON.parse);
+    assert.deepEqual(await evaluate("window.kindEvents"), tern, kind);
+    if (shots) {
+      await evaluate(`window.drawKind(${JSON.stringify(records)}, true)`);
+      await capture(`kind-${kind}-dark`);
+    }
+  }
+  console.log("Chromium: the mouse sends Tern's recorded events for each kind fixture with gestures");
+  // A field sends no events of its own: only its look is compared.
+  for (const kind of shots ? ["field"] : []) {
+    const records = readFileSync(new URL(`${kind}.jsonl`, fixtures), "utf8").trim().split("\n").map(JSON.parse).filter(record => record.dir === "out");
+    for (const dark of [false, true]) {
+      await evaluate(`window.drawKind(${JSON.stringify(records)}, ${dark})`);
+      await capture(`kind-${kind}${dark ? "-dark" : ""}`);
+    }
+  }
 } finally {
   socket?.close();
   chrome.kill();

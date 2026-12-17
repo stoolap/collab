@@ -31,10 +31,11 @@ const Item = memo(function Item({ store, id }: { store: ViewStore; id: string })
     const actions = current.props.actions;
     return typeof actions === "object" && actions && "click" in actions ? text(actions.click) : undefined;
   };
-  const emit = (event: Parameters<ViewStore["emit"]>[0]) => store.emit({ ...event, id });
+  // An event names its own node unless it names another: a list item's `select` names its list.
+  const emit = (event: Parameters<ViewStore["emit"]>[0]) => store.emit({ id, ...event });
   const press = (resolve: typeof action, activate: (action: string) => void) => store.press(id, resolve, activate);
   const click = action(node);
-  if (click && click !== "toggle") {
+  if (click && click !== "toggle" && !renderer.ownClick) {
     attrs.className += " sf-act";
     const events = press(action, act => emit({ ev: "action", act }));
     // A child's own interaction does not activate its ancestors.

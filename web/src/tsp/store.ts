@@ -69,6 +69,10 @@ export class ViewStore {
       if (this.#spent.has(event.id)) return;
       this.#spent.add(event.id);
     }
+    // An action named `name=value` goes as `act` and `value`.
+    const act = event.ev === "action" && typeof event.act === "string" ? event.act : "";
+    const split = act.indexOf("=");
+    if (split >= 0) event = { ...event, act: act.slice(0, split), value: act.slice(split + 1) };
     this.send({ ...event, sf: this.surface.id });
   }
 

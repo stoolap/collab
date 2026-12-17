@@ -1,0 +1,152 @@
+// @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { act, fireEvent } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expect, test } from "vitest";
+import { parseRecording } from "../link";
+import { mountTsp } from "../tsp";
+import { hits } from "../tsp/controls";
+
+const kinds = "fixtures/kinds/";
+const out = (verb: string, body: unknown) => ({ dir: "out" as const, verb, body });
+const add = (id: string, parent: string, k: string, p = {}, c: unknown[] = []) => ["add", id, parent, null, { id, k, p, c }];
+
+function mount() {
+  const host = document.createElement("main");
+  document.body.append(host);
+  const sent: Record<string, unknown>[] = [];
+  const tsp = mountTsp(host, { send: message => { if (message.verb === "e") sent.push(message.body); } });
+  const shadow = () => host.firstElementChild!.shadowRoot!;
+  const node = (id: string) => shadow().querySelector<HTMLElement>(`[data-id="${id}"]`)!;
+  const done = () => { act(() => tsp.dispose()); host.remove(); };
+  return { tsp, sent, shadow, node, done };
+}
+
+test.each(["button", "buttons", "list", "item"])("%s sends the events Tern recorded for the same gestures", async kind => {
+  const view = mount();
+  act(() => { for (const message of parseRecording(readFileSync(`${kinds}${kind}.jsonl`, "utf8"))) if (message.dir === "out") view.tsp.accept(message); });
+  const user = userEvent.setup();
+  for (const line of readFileSync(`${kinds}events/${kind}.gestures`, "utf8").trim().split("\n")) {
+    const [gesture, id] = line.split(" ");
+    await user[gesture === "dblclick" ? "dblClick" : "click"](view.node(id));
+  }
+  const tern = readFileSync(`${kinds}events/${kind}.events`, "utf8").trim().split("\n").map(line => JSON.parse(line));
+  expect(view.sent).toEqual(tern);
+  view.done();
+});
+
+test("an item's own actions replace select and activate, and a double click runs its click once", async () => {
+  const view = mount();
+  act(() => {
+    view.tsp.accept(out("o", { id: "s" }));
+    view.tsp.accept(out("f", { sf: "s", s: 1, ops: [add("main", "s", "col", {}, [
+      { id: "files", k: "list", c: [
+        { id: "a", k: "item", p: { label: "a", actions: { dblclick: "edit=1" } } },
+        { id: "b", k: "item", p: { label: "b", actions: { click: "open" } } },
+      ] },
+      { id: "lone", k: "item", p: { label: "Outside a list" } },
+    ])] }));
+  });
+  const user = userEvent.setup();
+  await user.dblClick(view.node("a"));
+  // Tern 0.9.59 sends this double click's `activate` before the click's `action`; a browser clicks first.
+  await user.dblClick(view.node("b"));
+  await user.click(view.node("lone"));
+  expect(view.sent).toEqual([
+    { ev: "select", id: "files", item: "a", sf: "s" },
+    { ev: "select", id: "files", item: "a", sf: "s" },
+    { ev: "action", id: "a", act: "edit", value: "1", sf: "s" },
+    { ev: "action", id: "b", act: "open", sf: "s" },
+    { ev: "activate", id: "files", item: "b", sf: "s" },
+    { ev: "select", id: "lone", item: "lone", sf: "s" },
+  ]);
+  view.done();
+});
+
+test("buttons draw their documented parts and states, and a group's size wins", () => {
+  const view = mount();
+  act(() => {
+    view.tsp.accept(out("o", { id: "s" }));
+    view.tsp.accept(out("f", { sf: "s", s: 1, ops: [add("main", "s", "col", {}, [
+      { id: "go", k: "button", p: { text: "Deploy", variant: "primary", keys: ["cmd", "enter"], icon: "rocket" } },
+      { id: "why", k: "button", p: { text: "Publish", disabled: "Sign in to publish", title: "Ignored" } },
+      { id: "more", k: "button", p: { icon: "more", title: "More", variant: "odd" } },
+      { id: "group", k: "buttons", p: { variant: "toolbar", size: "sm", label: "View" }, c: [
+        { id: "find", k: "button", p: { icon: "search", size: "md", on: true } },
+      ] },
+    ])] }));
+  });
+  const go = view.node("go");
+  expect(go.tagName).toBe("BUTTON");
+  expect(go.className).toBe("sf sf-button");
+  expect(go.dataset).toMatchObject({ variant: "primary", size: "md" });
+  expect(go.title).toBe("Deploy  cmd enter");
+  expect([...go.children].map(child => child.className)).toEqual(["sf-btn-ic", "sf-btn-label", "sf-kbd kbds"]);
+  expect(view.node("why").title).toBe("Sign in to publish");
+  expect(view.node("why").getAttribute("aria-disabled")).toBe("true");
+  expect(view.node("more").className).toContain("only-ic");
+  expect(view.node("more").dataset.variant).toBe("default");
+  expect(view.node("group").getAttribute("role")).toBe("toolbar");
+  expect(view.node("group").getAttribute("aria-label")).toBe("View");
+  expect(view.node("find").dataset.size).toBe("sm");
+  expect(view.node("find").getAttribute("aria-pressed")).toBe("true");
+  view.done();
+});
+
+test("a list marks its filter, shows its empty line and keeps the selection in its capped view", () => {
+  expect(hits("Session Lifecycle", " LIFE ")).toEqual([[8, 12]]);
+  expect(hits("session-lifecycle", "sl")).toEqual([[0, 1], [8, 9]]);
+  expect(hits("abc", "abd")).toEqual([]);
+  const view = mount();
+  act(() => {
+    view.tsp.accept(out("o", { id: "s" }));
+    view.tsp.accept(out("f", { sf: "s", s: 1, ops: [add("main", "s", "col", {}, [
+      { id: "files", k: "list", p: { filter: "rs", max: { lines: 2 }, selected: "c" }, c: [
+        { id: "a", k: "item", p: { label: [{ t: "ma" }, { t: "in.rs", s: "strong" }], tone: "warning", icon: "file" } },
+        { id: "b", k: "item", p: { label: "b", value: "3 KB", hint: ["cmd"] } },
+        { id: "c", k: "item", p: { label: "c", disabled: true } },
+      ] },
+      { id: "none", k: "list", p: { empty: [{ t: "No files", s: "muted" }] } },
+    ])] }));
+  });
+  const a = view.node("a");
+  expect(a.querySelector(".sf-item-label")!.innerHTML).toBe('<span>ma</span><span data-span="strong">in.<mark class="sf-mark">rs</mark></span>');
+  expect(a.querySelector(".sf-item-value")!.className).toContain("sf-hidden");
+  expect(view.node("b").querySelector(".sf-item-hint")!.textContent).toBe("cmd");
+  expect(view.node("c").className).toContain("sel");
+  expect(view.node("c").className).toContain("off");
+  expect(view.node("c").getAttribute("aria-selected")).toBe("true");
+  expect(view.node("files").querySelector(".sf-list-scroll")!.className).toBe("sf-list-scroll max");
+  expect(view.node("files").querySelector<HTMLElement>(".sf-list-scroll")!.style.maxHeight).toBe("calc(2 * var(--sf-row))");
+  expect(view.node("files").querySelector(".sf-list-empty")!.className).toContain("sf-hidden");
+  expect(view.node("none").querySelector(".sf-list-empty")!.textContent).toBe("No files");
+  expect(view.node("none").querySelector(".sf-list-scroll")!.className).toContain("sf-hidden");
+  view.done();
+});
+
+test("a field names its control, shows the note its state picks and sends nothing of its own", () => {
+  const view = mount();
+  act(() => {
+    view.tsp.accept(out("o", { id: "s" }));
+    view.tsp.accept(out("f", { sf: "s", s: 1, ops: [add("main", "s", "col", {}, [
+      { id: "port", k: "field", p: { label: "Port", hint: "Help", error: "Must be 1–65535", warning: "Ignored", required: true }, c: [{ id: "x", k: "button", p: { text: "x" } }] },
+      { id: "plain", k: "field", p: { variant: "grid", error: true } },
+    ])] }));
+  });
+  const port = view.node("port");
+  expect(port.className).toBe("sf sf-field bad req");
+  expect(port.dataset.variant).toBe("stacked");
+  const byId = (id: string | null) => [...port.querySelectorAll("[id]")].find(el => el.id === id)!;
+  expect(byId(port.getAttribute("aria-labelledby")).textContent).toBe("Port*");
+  const note = byId(port.getAttribute("aria-describedby"));
+  expect(note.getAttribute("role")).toBe("alert");
+  expect(note.textContent).toBe("·Must be 1–65535");
+  const plain = view.node("plain");
+  expect(plain.className).toBe("sf sf-field bad nolbl nonote");
+  expect(plain.getAttribute("aria-describedby")).toBeNull();
+  expect(plain.style.getPropertyValue("--sf-field-lw")).toBe("calc(12 * var(--sf-cw))");
+  fireEvent.click(port.querySelector(".sf-field-lbl")!);
+  fireEvent.click(note);
+  expect(view.sent).toEqual([]);
+  view.done();
+});

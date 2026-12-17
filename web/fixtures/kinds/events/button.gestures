@@ -1,0 +1,6 @@
+click main.variants.default
+click main.variants.primary
+click main.extras.busy
+click main.disabled.0
+click main.disabled.1
+click main.extras.only

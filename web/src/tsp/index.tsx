@@ -2,6 +2,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { object, type Delta, type Registry, type Surface } from "../engine";
 import { Replay, type Message } from "../engine/replay";
 import { commonProps, text, type Renderers } from "./common";
+import { controls } from "./controls";
 import { layout } from "./layout";
 import { panes } from "./panes";
 import { scopeSheet } from "./sheet";
@@ -10,8 +11,10 @@ import { symbols } from "./symbols";
 import { SurfaceView } from "./view";
 import layoutCss from "./layout.css?raw";
 import symbolsCss from "./symbols.css?raw";
+import controlsCss from "./controls.css?raw";
 
-const css = layoutCss + symbolsCss;
+// Each family of kinds brings its own sheet.
+const css = layoutCss + symbolsCss + controlsCss;
 
 export type { Message, Renderers, SurfaceEvent };
 export type { NodeView, Renderer } from "./common";
@@ -38,7 +41,7 @@ let nextScope = 0;
 export function mountTsp(host: HTMLElement, options: Options) {
   const doc = host.ownerDocument;
   const mounted = new Map<string, Mounted>();
-  const renderers = { ...layout, ...panes, ...symbols, ...options.renderers };
+  const renderers = { ...layout, ...panes, ...symbols, ...controls, ...options.renderers };
   const kinds = Object.keys(renderers);
   const registry: Registry = {
     kinds: Object.fromEntries(Object.entries(renderers).map(([kind, { props }]) => [kind, [...commonProps, ...props]])),

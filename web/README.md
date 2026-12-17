@@ -111,11 +111,17 @@ Use `theme(dark)` to change appearance and `dispose()` to remove the view.
 recording to inspect its last drawn frame. The library itself processes `x`
 and closes the surface; only the inspection page holds the last frame.
 
-The first nine renderers implement the layout family. Add a renderer with
+The first nine renderers implement the layout family; `controls.tsx` adds
+`button`, `buttons`, `list`, `item` and `field`. Each family brings its own
+sheet, which `index.tsx` adds to every surface. Add a renderer with
 `renderers: { kind: { View, props } }`. `View` receives the node, its common
 DOM attributes, and its children. Use `press(resolve, activate)` for an action
 whose target can change while pressed; `resolve` checks the current node on
-both press and release. `emit` adds the current node and surface IDs. The
+both press and release. `emit` adds the surface ID and the current node's ID,
+unless the event names another node (a list item's `select` names its list).
+An action named `name=value` goes as `act` and `value`. A kind that sends its
+own click event sets `ownClick`, so the common `actions.click` handler stays
+off. The
 `hello` reply describes only registered renderers; a placeholder is not a
 capability. `registry.json` remains the corpus and prototype vocabulary, not
 the new library's capability list.
@@ -152,6 +158,10 @@ loopback, run the CSS and layout checks in Chromium:
 ```sh
 CHROMIUM=/path/to/chrome node web/framework-browser.mjs http://127.0.0.1:5173
 ```
+
+The same run draws each kind fixture that has a gesture file in
+`fixtures/kinds/events/`, makes those gestures with the real mouse and checks
+that the web sends the events Tern sent for them.
 
 Pass the exported SDK corpus directory and an existing output directory as the
 last two arguments to capture the independent demo, conversation, permission

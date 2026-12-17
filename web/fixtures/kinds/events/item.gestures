@@ -1,0 +1,4 @@
+click main.plain
+dblclick main.spans
+click main.disabled
+click main.action

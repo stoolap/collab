@@ -16,7 +16,10 @@ const out = lines.map((line) => JSON.parse(line)).filter((m) => m.dir === 'out')
 
 // The terminal's replies arrive on stdin: raw mode keeps them from echoing.
 // With KINDS_ERRORS set, each `error` event Tern sends (a malformed body, an
-// unknown kind) is appended to that file as one JSON line.
+// unknown kind) is appended to that file as one JSON line. With KINDS_EVENTS
+// set, each user event (a click's `action`, `select`, …) is appended to that
+// file the same way; the terminal's own reports (`ack`, `resize`, …) are not.
+const reports = new Set(['ack', 'resize', 'theme', 'motion', 'features', 'visible', 'checkout', 'gone', 'error']);
 if (process.stdin.isTTY) process.stdin.setRawMode(true);
 process.stdin.resume();
 let input = '';
@@ -27,9 +30,10 @@ process.stdin.on('data', (chunk) => {
     const string = input.slice(0, end);
     input = input.slice(end + 2);
     const at = string.indexOf('\x1b_tsp;e;');
-    if (at < 0 || !process.env.KINDS_ERRORS) continue;
+    if (at < 0) continue;
     const event = JSON.parse(string.slice(at + 8));
-    if (event.ev === 'error') appendFileSync(process.env.KINDS_ERRORS, `${JSON.stringify(event)}\n`);
+    if (event.ev === 'error' && process.env.KINDS_ERRORS) appendFileSync(process.env.KINDS_ERRORS, `${JSON.stringify(event)}\n`);
+    if (!reports.has(event.ev) && process.env.KINDS_EVENTS) appendFileSync(process.env.KINDS_EVENTS, `${JSON.stringify(event)}\n`);
   }
 });
 

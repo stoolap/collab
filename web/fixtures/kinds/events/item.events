@@ -1,0 +1,5 @@
+{"ev":"select","id":"main","item":"main.plain","sf":"s1"}
+{"ev":"select","id":"main","item":"main.spans","sf":"s1"}
+{"ev":"select","id":"main","item":"main.spans","sf":"s1"}
+{"ev":"activate","id":"main","item":"main.spans","sf":"s1"}
+{"ev":"action","id":"main.action","act":"open","sf":"s1"}

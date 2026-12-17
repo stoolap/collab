@@ -33,6 +33,19 @@ The run fails when Tern answers a fixture with an `error` event.
 `tern 0.9.59 (121fc3e)` (`tern docs elements/...`) and shot with that build.
 When Tern updates, shoot them again and compare.
 
+## Record Tern's events
+
+```sh
+sh web/fixtures/kinds/events/record.sh [KIND...]
+```
+
+`events/KIND.gestures` lists clicks and double clicks on nodes of
+`KIND.jsonl`, one `click ID` or `dblclick ID` per line. The script makes them
+in the same kind of offscreen Tern session and writes the events Tern sent to
+`events/KIND.events` (`play.mjs` appends them to the file in
+`KINDS_EVENTS`). `src/tests/controls.test.tsx` and `framework-browser.mjs`
+make the same gestures in the web and compare the events field by field.
+
 ## What Tern does that the files do not say
 
 - **`tool`:** Tern folds a run of calls under one line: "Worked for 4.2s"
@@ -45,6 +58,10 @@ When Tern updates, shoot them again and compare.
 - **`el`:** an unknown tag gets an `error` event (`unknown el tag script`).
   The fixture sends `<script>` as text and forbidden attributes
   (`onclick`, `style` with `url()`) on an allowed tag.
+- **`item`:** each click of a double click sends `select` (the docs say only
+  the first does), then `activate`. An item with its own `click` action sends
+  that action once for a double click, after the `activate`; the web sends
+  it before, as the browser's first click comes first.
 - **`toast`:** a toast leaves after 2.2 s (5.2 s for an error, 6 s with an
   action). The shot waits 1.5 s after the last frame.
 - **`overlay`, `picker`:** these are in the `layer` region.

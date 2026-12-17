@@ -1,0 +1,3 @@
+{"ev":"action","id":"main.variants.default","act":"default","sf":"s1"}
+{"ev":"action","id":"main.variants.primary","act":"click","sf":"s1"}
+{"ev":"action","id":"main.extras.only","act":"click","sf":"s1"}
