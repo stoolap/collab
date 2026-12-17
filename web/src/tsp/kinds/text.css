@@ -97,11 +97,14 @@
 .sf-md .sev.low { color: var(--sf-ink-success); }
 .sf-md .code { position: relative; background: var(--card); border-radius: var(--theme-radius-small); }
 .sf-md pre { padding: var(--theme-space-8) var(--theme-space-10); white-space: pre-wrap; font-size: var(--theme-code-size); line-height: var(--theme-code-line); }
-.sf-md .code-head { position: absolute; inset-block-start: 0; inset-inline-end: 0; opacity: 0; display: flex; align-items: center; gap: var(--theme-space-6); padding: var(--theme-space-3) var(--theme-space-6); background: var(--card); }
-.sf-md .code-head button { font: var(--theme-medium) var(--theme-detail-size)/var(--theme-detail-line) var(--sf-sans); }
-.sf-md .code:hover > .code-head, .sf-md .code:focus-within > .code-head, .sf-md .head-shown > .code-head { opacity: 1; }
-.sf-md .head-shown > .code-head { position: static; }
-@media (hover: none) { .sf-md .code-head { position: static; opacity: 1; } }
+.sf-md .code-head { position: absolute; inset-block-start: 0; inset-inline-end: 0; opacity: 0; display: flex; align-items: center; justify-content: space-between; gap: var(--theme-space-6); padding: var(--theme-space-3) var(--theme-space-6); background: var(--card); color: var(--sf-ink-muted); font: var(--theme-medium) var(--theme-detail-size)/var(--theme-detail-line) var(--sf-sans); }
+.sf-md .code-head button { border: 0; padding: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.sf-md .code-head button:hover { color: var(--t1); }
+.sf-md .code:hover > .code-head, .sf-md .code:focus-within > .code-head, .sf-md .head-shown > .code-head, .sf-md .code-head:has(> .code-copy:is(.copied, .failed)) { opacity: 1; }
+.sf-md .code-head .code-copy.copied { color: var(--sf-ink-success); }
+.sf-md .code-head .code-copy.failed { color: var(--sf-ink-error); }
+.sf-md .head-shown > .code-head { position: static; border-bottom: 1px solid var(--l1, var(--outline)); }
+@media (hover: none) { .sf-md .code-head { position: static; opacity: 1; border-bottom: 1px solid var(--l1, var(--outline)); } }
 .sf-md .callout { display: flex; gap: var(--theme-space-6); background: var(--card); border-inline-start: 2px solid var(--sf-c-accent); padding: var(--theme-space-6) var(--theme-space-10); }
 .sf-md .co-title { font-weight: var(--theme-semibold); }
 .sf-md .md-html { white-space: pre-wrap; }

@@ -1,7 +1,7 @@
 import type { Token, Tokens } from "marked";
-import { Fragment, memo, useRef, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { splitBlocks, type Split } from "../content/markdown-tokens";
-import { classes, text, type NodeView } from "../common";
+import { classes, ownClick, text, type NodeView } from "../common";
 import { HighlightedFence } from "../content/highlight";
 import { ProseLink } from "./text";
 
@@ -37,13 +37,34 @@ function nested(parts: Token[], showHead: boolean): ReactNode {
   return parts.map((part, i) => <Fragment key={i}>{block(part, showHead)}</Fragment>);
 }
 
+const COPY_SHOWN_MS = 1500;
+const copyLabel = { copied: "Copied", failed: "Copy failed" } as const;
+
+// A streamed fence draws on every chunk; its head draws only when the language changes.
+const CodeHead = memo(function CodeHead({ lang }: { lang: string }) {
+  // The result stays on the button a moment; CSS keeps the head shown while it does.
+  const [copy, setCopy] = useState<keyof typeof copyLabel>();
+  useEffect(() => {
+    if (!copy) return;
+    const timer = setTimeout(() => setCopy(undefined), COPY_SHOWN_MS);
+    return () => clearTimeout(timer);
+  }, [copy]);
+  const write = (e: MouseEvent<HTMLButtonElement>) => {
+    // The block draws its source verbatim, so the code it shows is the code it copies.
+    const source = e.currentTarget.closest(".code")?.querySelector("pre code")?.textContent ?? "";
+    const done = navigator.clipboard?.writeText(source);
+    if (!done) return setCopy("failed");
+    done.then(() => setCopy("copied"), () => setCopy("failed"));
+  };
+  return <div className="code-head"><span>{lang}</span><button className={classes("code-copy", copy)} type="button" aria-live="polite"
+    onKeyDown={e => { if (e.key === "Enter" || e.key === " ") e.stopPropagation(); }}
+    {...ownClick({ onPointerDown: e => e.preventDefault(), onClick: write })}>{copy ? copyLabel[copy] : "Copy"}</button></div>;
+});
+
 function Fence({ part, showHead }: { part: Tokens.Code; showHead: boolean }) {
   const lang = part.lang?.split(/\s+/, 1)[0].toLowerCase();
   return <div className={classes("code", showHead && "head-shown")}>
-    <div className="code-head"><span>{lang || "text"}</span><button className="code-copy" type="button" onClick={e => {
-      e.stopPropagation();
-      void navigator.clipboard?.writeText(part.text).catch(() => {});
-    }}>Copy</button></div>
+    <CodeHead lang={lang || "text"} />
     <pre><HighlightedFence source={part.text} lang={lang} /></pre>
   </div>;
 }

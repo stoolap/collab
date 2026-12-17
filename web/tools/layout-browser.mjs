@@ -621,9 +621,85 @@ async function verifyTurnReceipts({ evaluate, send, shots, capture }) {
   console.log("Chromium: turn receipts align, wrap and use accessible status colors; Show works by keyboard and touch");
 }
 
+async function verifyCodeFence({ evaluate, send, shots, capture }) {
+  const source = "if (!rows.length) return header(report);\nconst columns = report.columns.map(column => column.title).filter(Boolean).join(\", \");";
+  const records = [
+    { dir: "out", verb: "o", body: { id: "fence", role: "demo.chat" } },
+    { dir: "out", verb: "f", body: { sf: "fence", s: 1, ops: [
+      ["add", "main", "fence", null, { id: "main", k: "col", c: [
+        { id: "reply", k: "md", p: { text: "The preview kept its header only when there was a row.\n\n```ts\n" + source + "\n```\n\nAll five tests pass." } }] }],
+      ["add", "dock", "fence", null, { id: "dock", k: "col", c: [
+        { id: "composer", k: "col", p: { role: "omp.editor" }, c: [{ id: "entry", k: "editor", p: { text: "Draft" } }] }] }],
+      ["focus", "entry"],
+    ] } },
+  ];
+  const state = `(() => {
+    const root = document.querySelector('main .tsp-surface').shadowRoot;
+    const code = root.querySelector('.sf-md .code'), head = code.querySelector('.code-head'), copy = head.querySelector('.code-copy');
+    const box = el => el.getBoundingClientRect().toJSON();
+    const viewport = root.querySelector('.sf-main-viewport');
+    return { opacity: getComputedStyle(head).opacity, position: getComputedStyle(head).position, label: head.textContent,
+      code: box(code), head: box(head), pre: box(code.querySelector('pre')), copy: box(copy),
+      composer: !!root.activeElement?.matches('textarea.sf-ime'), spill: viewport.scrollWidth > viewport.clientWidth };
+  })()`;
+  const mouse = async (x, y, ...types) => {
+    for (const type of types) await send("Input.dispatchMouseEvent", { type, x, y, button: types.length > 1 ? "left" : "none", clickCount: 1 });
+    await evaluate(`new Promise(r => requestAnimationFrame(r))`);
+  };
+  const draw = dark => evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true)`);
+  await send("Browser.grantPermissions", { origin: await evaluate("location.origin"), permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
+  for (const dark of [false, true]) {
+    const name = dark ? "dark" : "light";
+    await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 520, deviceScaleFactor: 1, mobile: false });
+    await draw(dark);
+    await mouse(2, 2, "mouseMoved");
+    const away = await evaluate(state);
+    assert.ok(away.opacity === "0" && away.position === "absolute" && away.composer, `${name}: the head waits for hover: ${JSON.stringify(away)}`);
+    await mouse(away.pre.left + away.pre.width / 2, away.pre.top + away.pre.height / 2, "mouseMoved");
+    const over = await evaluate(state);
+    assert.ok(over.opacity === "1" && over.label === "tsCopy" && over.head.right <= over.code.right + 1 && over.head.top >= over.code.top - 1,
+      `${name}: hover shows the language and Copy at the block's top right: ${JSON.stringify(over)}`);
+    if (shots) await capture(`code-fence-hover-${name}`);
+    await mouse(over.copy.left + over.copy.width / 2, over.copy.top + over.copy.height / 2, "mouseMoved", "mousePressed", "mouseReleased");
+    await evaluate(`new Promise(r => setTimeout(r, 50))`);
+    const copied = await evaluate(state);
+    assert.ok(copied.label === "tsCopied" && copied.composer, `${name}: Copy says Copied and leaves the caret in the draft: ${JSON.stringify(copied)}`);
+    assert.equal(await evaluate("navigator.clipboard.readText()"), source);
+    const contrast = `(${visibleContrast})(document.querySelector('main .tsp-surface').shadowRoot)`;
+    assert.deepEqual((await evaluate(contrast)).low, [], `${name}: Copied keeps 4.5:1 contrast`);
+    if (shots) await capture(`code-fence-copied-${name}`);
+    await evaluate(`(async () => {
+      navigator.clipboard.writeText = () => Promise.reject(new Error('denied'));
+      await new Promise(r => setTimeout(r, 1600));
+    })()`);
+    assert.equal((await evaluate(state)).label, "tsCopy", `${name}: the result clears`);
+    await mouse(over.copy.left + over.copy.width / 2, over.copy.top + over.copy.height / 2, "mousePressed", "mouseReleased");
+    await evaluate(`new Promise(r => setTimeout(r, 50))`);
+    const refused = await evaluate(state);
+    await evaluate("delete navigator.clipboard.writeText");
+    assert.ok(refused.label === "tsCopy failed" && refused.composer, `${name}: a refused copy says so: ${JSON.stringify(refused)}`);
+    assert.deepEqual((await evaluate(contrast)).low, [], `${name}: Copy failed keeps 4.5:1 contrast`);
+    if (shots) await capture(`code-fence-failed-${name}`);
+    // Chromium ignores an emulated `hover` media feature; touch emulation makes `(hover: none)` match.
+    await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+    assert.ok(await evaluate("matchMedia('(hover: none)').matches"), "touch emulation turns hover off");
+    for (const width of [1100, 360]) {
+      await send("Emulation.setDeviceMetricsOverride", { width, height: 520, deviceScaleFactor: 1, mobile: false });
+      await draw(dark);
+      const touch = await evaluate(state);
+      assert.ok(touch.opacity === "1" && touch.position === "static" && touch.head.bottom <= touch.pre.top + 1 && touch.head.right <= touch.code.right + 1 && !touch.spill,
+        `${name} ${width}px without hover: the head sits in the flow above the code: ${JSON.stringify(touch)}`);
+      if (shots) await capture(`code-fence-no-hover-${width}-${name}`);
+    }
+    await send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  }
+  console.log("Chromium: code block head on hover, Copied with the draft's caret kept, in the flow without hover at 1100 and 360 pixels");
+}
+
 export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
   await verifyPanelStreams(evaluate);
   await verifyMemberHeader(evaluate);
+  await verifyCodeFence({ evaluate, send, shots, capture });
   for (const width of [360, 768, 1100, 1920]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 440, deviceScaleFactor: 1, mobile: false });
     const reader = await evaluate(`(async () => {

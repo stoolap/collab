@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
-import { act } from "@testing-library/react";
-import { expect, test } from "vitest";
+import { act, fireEvent } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expect, test, vi } from "vitest";
 import { mountTsp, type NodeView } from "../tsp";
 import { MarkdownView } from "../tsp/kinds/markdown";
 import { TextView } from "../tsp/kinds/text";
+import { isPaneReport } from "./tsp-fixture";
 
 test("streaming text and Markdown keep their neighbors and finished blocks", () => {
   const host = document.createElement("main");
@@ -65,5 +67,64 @@ test("prose renders only safe links and never loads an image or inserts supplied
   expect(shadow.querySelector(".task.done .cb")?.getAttribute("aria-checked")).toBe("true");
   expect(shadow.querySelector(".tbl tr td:last-child")?.getAttribute("style")).toContain("text-align: right");
   expect(shadow.querySelector(".sev.high")?.textContent).toBe("high");
+  act(() => tsp.dispose());
+});
+
+test("a code block's Copy puts the raw code on the clipboard, says so, and sends the program nothing", async () => {
+  const host = document.createElement("main");
+  document.body.append(host);
+  const sent: unknown[] = [];
+  const tsp = mountTsp(host, { send: message => { if (message.verb === "e" && !isPaneReport(message)) sent.push(message.body); } });
+  const user = userEvent.setup();
+  const source = "  if (!rows.length) {\n\treturn header(report);\n  }";
+  act(() => {
+    tsp.accept({ dir: "out", verb: "o", body: { id: "s" } });
+    tsp.accept({ dir: "out", verb: "f", body: { sf: "s", s: 1, ops: [["add", "main", "s", null, { id: "main", k: "col", c: [
+      { id: "reply", k: "md", p: { text: "Fixed:\n\n```TS title=a.ts\n" + source + "\n```\n\n```\nplain\n```" } },
+    ] }]] } });
+  });
+  const shadow = host.firstElementChild!.shadowRoot!;
+  const [first, plain] = [...shadow.querySelectorAll<HTMLElement>(".code")];
+  expect([...shadow.querySelectorAll(".code-head > span")].map(label => label.textContent)).toEqual(["ts", "text"]);
+  const copy = first.querySelector<HTMLButtonElement>(".code-copy")!;
+  expect(fireEvent.pointerDown(copy)).toBe(false);
+  await user.click(copy);
+  expect(await navigator.clipboard.readText()).toBe(source);
+  expect(copy.textContent).toBe("Copied");
+  expect(copy.classList.contains("copied")).toBe(true);
+  expect(sent).toEqual([]);
+
+  await act(() => new Promise(resolve => setTimeout(resolve, 1600)));
+  expect(copy.textContent).toBe("Copy");
+  expect(copy.classList.contains("copied")).toBe(false);
+
+  const refuse = vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
+  const other = plain.querySelector<HTMLButtonElement>(".code-copy")!;
+  other.focus();
+  await user.keyboard("{Enter}");
+  expect(refuse).toHaveBeenCalledWith("plain");
+  expect(other.textContent).toBe("Copy failed");
+  expect(other.classList.contains("failed")).toBe(true);
+  expect(sent).toEqual([]);
+  refuse.mockRestore();
+  act(() => tsp.dispose());
+  host.remove();
+});
+
+test("a streamed code block keeps its head and button while code arrives", () => {
+  const host = document.createElement("main");
+  const tsp = mountTsp(host, { send() {} });
+  act(() => {
+    tsp.accept({ dir: "out", verb: "o", body: { id: "s" } });
+    tsp.accept({ dir: "out", verb: "f", body: { sf: "s", s: 1, ops: [["add", "main", "s", null, { id: "main", k: "col", c: [
+      { id: "md", k: "md", p: { text: "```ts\nconst a", stream: true } },
+    ] }]] } });
+  });
+  const shadow = host.firstElementChild!.shadowRoot!;
+  const button = shadow.querySelector(".code-copy");
+  act(() => tsp.accept({ dir: "out", verb: "f", body: { sf: "s", s: 2, ops: [["text", "md", "append", " = 1;\nconst b = 2;"]] } }));
+  expect(shadow.querySelector(".code-copy")).toBe(button);
+  expect(shadow.querySelector(".code-head > span")?.textContent).toBe("ts");
+  expect(shadow.querySelector("pre code")?.textContent).toBe("const a = 1;\nconst b = 2;");
   act(() => tsp.dispose());
 });
