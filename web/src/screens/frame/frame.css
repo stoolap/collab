@@ -175,7 +175,8 @@ html, body { margin: 0; height: 100%; background: var(--surface); }
 
 .f-scrim { position: fixed; inset: var(--frame-bar) 0 0; z-index: 6; background: color-mix(in srgb, var(--text) 28%, transparent); }
 
-@keyframes f-desk-in { from { opacity: 0; transform: translateX(var(--space-3)); } }
+/* Keep the entrance within the right gutter without clipping the desk shadow. */
+@keyframes f-desk-in { from { opacity: 0; transform: translateX(var(--space-1)); } }
 
 /* Below the wide layout: the rail is a drawer; the desk keeps its column */
 @media (max-width: 1199px) {

@@ -21,6 +21,7 @@
 .t-fold { width: auto; max-width: 100%; font-size: var(--size-meta); }
 .t-fold .c-group-count { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+[data-kind="button"]:has(> .c-btn + .c-status) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .t-warning { margin: 0; }
 .t-note { margin: 0; color: var(--muted); font-size: var(--size-meta); }
 .t-kbd { font-family: var(--font-mono); font-size: var(--size-meta); }
