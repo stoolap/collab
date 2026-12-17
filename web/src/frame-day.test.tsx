@@ -130,6 +130,33 @@ test("a question answers on the desk; a poll's pick is sent and its Vote, off as
   expect(vote.closest(".f-choice-row")?.textContent).toContain("Off as recorded");
 });
 
+test("the sample review answered from the tasks is sent once; the task then says what went", async () => {
+  const { user, to } = day();
+  to(40);
+  const task = () => within(screen.getByRole("region", { name: "Tasks" })).getByRole("button", { name: /#43/ });
+  await user.click(task());
+  await user.click(desk().getByRole("button", { name: "Approve" }));
+  await user.click(task());
+  expect(screen.queryByRole("complementary", { name: "Decision desk" })).toBeNull();
+  expect(sent()).toBe("Sent 1: sample.review.43 · Approve");
+  expect(task().textContent).toContain("Sent: Approve");
+  expect(waitsSay().some((s) => s?.startsWith("Review"))).toBe(false);
+});
+
+test("a pick shows in the talk and on the desk alike, and stays when the desk closes and opens again", async () => {
+  const { user, to } = day();
+  to(40);
+  const talk = () => within(screen.getByLabelText("The group's talk"));
+  await user.click(waits().getByRole("button", { name: /^Question/ }));
+  await user.click(desk().getByRole("radio", { name: /Keep it/ }));
+  expect((talk().getByRole("radio", { name: /Keep it/ }) as HTMLElement).getAttribute("aria-checked")).toBe("true");
+  await user.click(desk().getByRole("button", { name: "Close the desk" }));
+  await user.click(waits().getByRole("button", { name: /^Question/ }));
+  expect(desk().getByRole("radio", { name: /Keep it/ }).getAttribute("aria-checked")).toBe("true");
+  expect((desk().getByRole("button", { name: "Send answers" }) as HTMLButtonElement).disabled).toBe(false);
+  expect(sent()).toBe("Sent 1: dock.question.body.options0 · pick · 0=0");
+});
+
 test("the end of the recording keeps its last view and the plan; Start again plays the day from nothing", async () => {
   const { user, to } = day();
   to(100);

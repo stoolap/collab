@@ -9,6 +9,7 @@ export const deciding = (node: Node) =>
   node.kind === "tool" ? object(node.props.ask) && node.props.status === "ask" : node.props.role === "collab.choice";
 
 const none: readonly string[] = [];
+const noPicks: Readonly<Record<string, string>> = {};
 
 /**
  * The day's store. It keeps the decisions that wait, in the order they came, and what the page sent
@@ -20,6 +21,7 @@ export class DayStore extends TspStore {
   #open: readonly string[] = none;
   #waiting: readonly string[] = none;
   readonly #sent = new Map<string, string>();
+  readonly #picks = new Map<string, Readonly<Record<string, string>>>();
   readonly #decided = new Set<() => void>();
   readonly #dock = new Map<string, Set<() => void>>();
   readonly #touched = new Set<string>();
@@ -92,16 +94,27 @@ export class DayStore extends TspStore {
     // the recording closed a decision the page had answered: its answer goes with it
     let sentChanged = false;
     for (const id of this.#sent.keys()) if (!open.includes(id)) { this.#sent.delete(id); sentChanged = true; }
+    for (const id of this.#picks.keys()) if (!open.includes(id)) this.#picks.delete(id);
     if (open !== this.#open || sentChanged) {
       this.#open = open;
       this.#emit();
     }
   }
 
-  /** An answer picked in a question; `close` sends it, which closes the question as a button would. */
-  answer(decision: string, node: string, action: string, value: string, label: string, close: boolean) {
-    this.end.record(node, action, value);
-    if (close) this.#close(decision, label);
+  /** The answers picked in a decision's questions, by question; the talk and the desk show the same. */
+  picked(decision: string) { return this.#picks.get(decision) ?? noPicks; }
+
+  /** Picks an answer: it goes to the fake end at once, and every view of the decision shows it. */
+  pick(decision: string, node: string, question: string, value: string) {
+    this.#picks.set(decision, { ...this.picked(decision), [question]: value });
+    this.end.record(node, "pick", `${question}=${value}`);
+    this.redraw(decision);
+  }
+
+  /** Sends the picked answers, which closes the question as a button would. */
+  submit(decision: string, node: string, value: string, label: string) {
+    this.end.record(node, "submit", value);
+    this.#close(decision, label);
   }
 
   #acted({ node, action }: ReplayAction) {

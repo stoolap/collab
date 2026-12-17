@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useRef, useSyncExternalStore } from "react";
 import { Button, Choices, Status } from "../../core";
 import { object, type Node } from "../../engine";
 import { Tile, who } from "../tsp-region";
@@ -61,8 +61,9 @@ const OFF = "Off as recorded: collab turns it on after a pick, and this draft ha
 
 /** A question's or a poll's choices: a pick goes to the fake end at once; a question's submit sends the answers and closes it. */
 function Questions({ store, decision, node }: { store: DayStore; decision: string; node: Node }) {
-  const [picked, setPicked] = useState<Record<string, string>>({});
-  const sent = useSyncExternalStore(useCallback((notify: () => void) => store.subscribe(node.id, notify), [store, node.id]), () => store.sent(decision));
+  const subscribe = useCallback((notify: () => void) => store.subscribe(node.id, notify), [store, node.id]);
+  const picked = useSyncExternalStore(subscribe, () => store.picked(decision));
+  const sent = useSyncExternalStore(subscribe, () => store.sent(decision));
   const items = (Array.isArray(node.props.items) ? node.props.items : []).filter(object).map((item, i) => ({
     id: text(item.id) ?? String(i),
     prompt: text(item.prompt) ?? "Question",
@@ -73,13 +74,10 @@ function Questions({ store, decision, node }: { store: DayStore; decision: strin
   const all = items.every(item => picked[item.id] !== undefined);
   return <>
     {items.map(item => <Choices key={item.id} label={item.prompt} choices={item.choices} value={picked[item.id] ?? ""} disabled={!!sent}
-      onValueChange={value => {
-        setPicked(p => ({ ...p, [item.id]: value }));
-        store.answer(decision, node.id, "pick", `${item.id}=${value}`, labelOf(item, value), false);
-      }} />)}
+      onValueChange={value => store.pick(decision, node.id, item.id, value)} />)}
     {submit ? <div className="f-acts">
-      <Button variant="primary" disabled={!!sent || !all} onClick={() => store.answer(decision, node.id, "submit",
-        items.map(item => `${item.id}=${picked[item.id]}`).join(" "), items.map(item => labelOf(item, picked[item.id])).join(", "), true)}>{submit}</Button>
+      <Button variant="primary" disabled={!!sent || !all} onClick={() => store.submit(decision, node.id,
+        items.map(item => `${item.id}=${picked[item.id]}`).join(" "), items.map(item => labelOf(item, picked[item.id])).join(", "))}>{submit}</Button>
       {!all && !sent ? <span className="f-muted">Pick an answer first.</span> : null}
     </div> : null}
   </>;

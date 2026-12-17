@@ -53,7 +53,8 @@ interface DayViewProps { player: Player; again: () => void; theme: string; onThe
 function DayView({ player, again, theme, onTheme, draft, onDraft }: DayViewProps) {
   const { store, end } = player;
   const [open, setOpen] = useState<string | null>(null);
-  const [reviewed, setReviewed] = useState(false);
+  // what was sent for the sample's review: it waits no more, and the rail says what went
+  const [reviewed, setReviewed] = useState<string | null>(null);
   const waiting = useSyncExternalStore(store.onDecisions, store.waiting);
   const items: WaitItem[] = waiting.flatMap(id => {
     const a = about(store, id);
@@ -75,7 +76,7 @@ function DayView({ player, again, theme, onTheme, draft, onDraft }: DayViewProps
       brand={<><span className="f-grp">{sample.group}</span><span className="f-day">{sample.day}</span></>}
       crew={<Crew people={people} colourOf={colourOf} />}
       tools={<Appearance theme={theme} onTheme={onTheme} />}
-      rail={<DayRail store={store} waiting={items.length} open={open} onOpen={setOpen} />}
+      rail={<DayRail store={store} waiting={items.length} open={open} onOpen={setOpen} reviewed={reviewed} />}
       stream={<DayStream player={player} again={again} />}
       waits={<Waits items={items} open={open} onOpen={setOpen} />}
       composer={<>
@@ -87,7 +88,7 @@ function DayView({ player, again, theme, onTheme, draft, onDraft }: DayViewProps
       desk={open === REVIEW_KEY
         ? <Desk decision={REVIEW} sample {...nav} onAct={(action, note) => {
           end.record(REVIEW_KEY, action, note.trim() || undefined);
-          setReviewed(true);
+          setReviewed(action);
           setOpen(null);
         }} />
         : open ? <DayDesk key={open} store={store} id={open} {...nav} /> : null}
@@ -130,7 +131,7 @@ function hud(store: DayStore): TaskOfDay[] {
 }
 
 /** The rail: what happened while the person was away (the sample's), then the recording's tasks. */
-function DayRail({ store, waiting, open, onOpen }: { store: DayStore; waiting: number; open: string | null; onOpen: (key: string) => void }) {
+function DayRail({ store, waiting, open, onOpen, reviewed }: { store: DayStore; waiting: number; open: string | null; onOpen: (key: string) => void; reviewed: string | null }) {
   const tasks = useDock(store, "dock.activity", () => hud(store));
   return (
     <>
@@ -138,10 +139,12 @@ function DayRail({ store, waiting, open, onOpen }: { store: DayStore; waiting: n
       <section className="f-tasks" aria-label="Tasks">
         <h2 className="f-rail-h"><span>Tasks</span><span>{tasks.length}</span></h2>
         {tasks.map(t => {
-          // the review that waits for this task is the sample's
-          const review = String(REVIEW.task) === t.id;
+          // the review that waits for this task is the sample's; once answered, it opens no more
+          const ours = String(REVIEW.task) === t.id;
+          const review = ours && !reviewed;
           return <Row key={t.id} lead={<span className="f-muted">#{t.id}</span>} title={t.title} meta={t.note}
-            metaEnd={t.done ? <Status tone="ok">finished</Status> : review ? <Status tone="wait">review for you</Status> : null}
+            metaEnd={t.done ? <Status tone="ok">finished</Status> : review ? <Status tone="wait">review for you</Status>
+              : ours ? <Status tone="ok">Sent: {reviewed}</Status> : null}
             selected={review && open === REVIEW_KEY} onSelect={review ? () => onOpen(REVIEW_KEY) : undefined} />;
         })}
       </section>
