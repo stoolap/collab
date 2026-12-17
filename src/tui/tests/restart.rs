@@ -1,6 +1,42 @@
 use super::*;
 
 #[test]
+fn idle_tasks_reach_a_member_after_the_last_background_job_ends() {
+    let mut app = app();
+    app.hub.set_person(&app.opts.human);
+    app.hub.set_role("alice", Some(Role::Writer));
+    let turns = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    app.agents[0].run_on(Box::new(Suggests(turns.clone())));
+    app.agents[0].harness = harness::Kind::Claude;
+    app.agents[0].status = Status::Idle;
+    app.events.context_auto.insert("alice".into());
+    let (tx, rx) = mpsc::channel();
+    app.tx = Some(tx);
+    let (post_tx, post_rx) = mpsc::channel();
+    app.hub.set_listener(post_tx);
+    app.hub.write(|s| s.add_task(1, "Writer task", "alice", None, None)).unwrap();
+    app.hub.post(SYSTEM, "task", "Alice added task 1.").unwrap();
+    app.handle(Ev::Post(post_rx.try_recv().unwrap()));
+    app.agents[0].jobs.push(agents::Job { id: "job".into(), what: "Work".into(), since: Instant::now(), show_progress: false });
+    app.prepare_report(false);
+    assert!(rx.try_recv().is_err());
+
+    app.handle(Ev::Agent(0, AgentEvent::Jobs(Vec::new())));
+    app.prepare_report(false);
+    let event = rx.try_recv().unwrap();
+    assert!(matches!(event, Ev::IdleTasks(_)));
+    app.handle(event);
+    let post = post_rx.try_recv().unwrap();
+    assert_eq!(post.mentions, ["alice"]);
+    assert!(post.body.contains("#1 Writer task"));
+    app.handle(Ev::Post(post));
+    assert_eq!(*turns.lock().unwrap(), [None]);
+    app.handle(Ev::Agent(0, AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: Never }));
+    app.prepare_report(false);
+    assert!(rx.try_recv().is_err());
+}
+
+#[test]
 fn antigravity_stop_during_join_does_not_send_a_late_wake() {
     let mut app = app();
     let at = Instant::now();

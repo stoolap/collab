@@ -31,10 +31,11 @@ pub(crate) struct QuestionDelivery {
     pub author: String,
     pub body: String,
     pub writing: bool,
+    pub step: Option<String>,
 }
 
 const DELIVERY_TABLE: &str = "CREATE TABLE ask_delivery (answer_id INTEGER PRIMARY KEY, writing BOOLEAN NOT NULL DEFAULT FALSE)";
-const DELIVERIES: &str = "SELECT a.answer_id, m.whom, m.author, m.body, a.writing FROM ask_delivery a \
+const DELIVERIES: &str = "SELECT a.answer_id, m.whom, m.author, m.body, a.writing, m.step FROM ask_delivery a \
                           LEFT JOIN messages m ON m.id = a.answer_id ORDER BY a.answer_id";
 const COMPLETE_PENDING: &str = "DELETE FROM ask_delivery WHERE answer_id = $1 AND writing = FALSE";
 const COMPLETE_WRITE: &str = "DELETE FROM ask_delivery WHERE answer_id = $1 AND writing = TRUE";
@@ -159,7 +160,7 @@ impl Session {
             .query(DELIVERIES, ())?
             .map(|row| {
                 let row = row?;
-                Ok(QuestionDelivery { id: row.get(0)?, member: row.get(1)?, author: row.get(2)?, body: row.get(3)?, writing: row.get(4)? })
+                Ok(QuestionDelivery { id: row.get(0)?, member: row.get(1)?, author: row.get(2)?, body: row.get(3)?, writing: row.get(4)?, step: row.get(5)? })
             })
             .collect()
     }

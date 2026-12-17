@@ -804,6 +804,23 @@ fn the_spend_kept_before_the_base_loses_its_restart_jumps_once() {
 }
 
 #[test]
+fn idle_tasks_migrate_an_existing_open_task() {
+    let db = Database::open_in_memory().unwrap();
+    for sql in SCHEMA {
+        db.execute(sql, ()).unwrap();
+    }
+    db.execute("INSERT INTO tasks (id, title, author) VALUES (5, 'Open before upgrade', 'alice')", ()).unwrap();
+    init_schema(&db).unwrap();
+    let session = Session::new(db.clone()).unwrap();
+    session.init_question_deliveries().unwrap();
+    let tasks = session.idle_tasks(0).unwrap();
+    assert_eq!(tasks, [(5, "Open before upgrade".into(), false)]);
+    session.save_idle_task_wakes(&tasks, 20, "Open task #5", &["alice"], IDLE_TASK_WAKE).unwrap();
+    init_schema(&db).unwrap();
+    assert!(Session::new(db).unwrap().idle_tasks(0).unwrap().is_empty());
+}
+
+#[test]
 fn antigravity_turn_tokens_migrate_from_old_schema_and_commit_atomically() {
     use crate::harness::Kind;
 

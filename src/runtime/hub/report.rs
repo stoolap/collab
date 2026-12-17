@@ -59,6 +59,10 @@ impl Reports {
         Self { notified_through, ..Self::default() }
     }
 
+    pub(super) fn in_flight(&self) -> bool {
+        self.flight.is_some()
+    }
+
     pub(super) fn posted_by(&self, name: &str, kind: &str) -> Option<i64> {
         match self.flight.as_ref().filter(|f| f.advisor == name && kind == "answer")?.phase {
             Phase::Running { post } => post,

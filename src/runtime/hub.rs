@@ -37,6 +37,7 @@ mod questions;
 pub use questions::QuestionWake;
 #[cfg(test)]
 pub(crate) use questions::saved_test_answer;
+mod idle_tasks;
 mod report;
 mod review;
 mod task_waits;
@@ -70,6 +71,7 @@ pub struct Hub {
     stopping: AtomicBool,
     /// A lifecycle event made the advisor report worth checking.
     report_due: AtomicBool,
+    idle_tasks_due: AtomicBool,
     /// Admission for work that can run after the screen stops.
     work: Mutex<WorkState>,
     drained: Condvar,
@@ -151,6 +153,7 @@ struct State {
     /// The members collab runs, started or not; none when members join on
     /// their own (`collab serve`).
     roster: Option<Vec<String>>,
+    idle_tasks: idle_tasks::IdleTasks,
     /// The members' roles the person set; one with none has none.
     roles: Vec<(String, Role)>,
     /// How the members' turns are paid, started or not, as the TUI said it
@@ -425,6 +428,7 @@ impl Hub {
         let (mut approved, mut done_at) = (Vec::new(), Vec::new());
         session.commits(&mut approved, &mut done_at)?;
         let report = report::Reports::new(session.last_report_seq()?);
+        let idle_tasks = idle_tasks::IdleTasks::recover(&session)?;
         Ok(Hub {
             api_spend: Default::default(),
             openai_selection: Default::default(),
@@ -446,6 +450,7 @@ impl Hub {
                 checking: Vec::new(),
                 changes: Vec::new(),
                 roster: None,
+                idle_tasks,
                 roles: Vec::new(),
                 pays: Vec::new(),
                 signed_out: Vec::new(),
@@ -464,6 +469,7 @@ impl Hub {
             mcp: std::sync::OnceLock::new(),
             stopping: AtomicBool::new(false),
             report_due: AtomicBool::new(true),
+            idle_tasks_due: AtomicBool::new(true),
             work: Mutex::new(WorkState::default()),
             drained: Condvar::new(),
             check_worker: Mutex::new(()),
@@ -1063,7 +1069,7 @@ impl Hub {
         report: bool,
     ) {
         let listener = self.listener.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let (woke, post) = Self::published(&mut st, author, kind, body, actor, wake, about, report, listener.is_some());
+        let (woke, post) = self.published(&mut st, author, kind, body, actor, wake, about, report, listener.is_some());
         drop(st);
         if woke {
             self.wake.notify_all();
@@ -1075,6 +1081,7 @@ impl Hub {
 
     #[allow(clippy::too_many_arguments)]
     fn published(
+        &self,
         st: &mut State,
         author: &str,
         kind: &str,
@@ -1087,6 +1094,15 @@ impl Hub {
     ) -> (bool, Option<Posted>) {
         let id = st.next_msg;
         st.next_msg += 1;
+        if author == SYSTEM
+            && matches!(kind, "task" | "done" | "review" | "check" | "merge" | "drop" | "leave")
+            && !matches!(about.step.as_deref(), Some(crate::store::IDLE_TASK_WAKE | crate::store::IDLE_TASK_ADVISOR))
+        {
+            self.idle_tasks_due.store(true, Ordering::Release);
+        }
+        if listening && author == SYSTEM && kind == "task" && wake.is_some() {
+            st.idle_tasks.pending_posts.push(id);
+        }
         if let Some(said_by) = if author == SYSTEM { actor } else { Some(author) } {
             st.last_said = id;
             st.last_said_by.clear();

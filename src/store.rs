@@ -55,9 +55,9 @@ pub use report::{ReportBatch, ReportTask};
 #[cfg(test)]
 use schema::SCHEMA;
 pub use schema::{MESSAGES_WARN, init_schema, table_rows};
+pub(crate) use tasks::{IDLE_TASK_ADVISOR, IDLE_TASK_WAKE, TaskWait, WAIT_RELEASE, WaitTarget};
 pub(crate) use tasks::{PlanState, PlanStep};
 pub use tasks::{TaskState, task_states};
-pub(crate) use tasks::{TaskWait, WAIT_RELEASE, WaitTarget};
 
 const BOARD: &str = "SELECT id, status, owner, title, reviewer, parent, pr, due, w.target_task, w.question FROM tasks LEFT JOIN task_waits w ON w.task = tasks.id \
     WHERE status = 'open' OR status = 'claimed' OR status = 'review' OR status = 'scheduled' ORDER BY COALESCE(parent, id), id";
@@ -573,7 +573,7 @@ impl Session {
             task_pr: db.prepare("SELECT pr FROM tasks WHERE id = $1")?,
             task_author: db.prepare("SELECT author FROM tasks WHERE id = $1")?,
             last_pr: db.prepare("SELECT id, pr FROM tasks WHERE owner = $1 AND pr IS NOT NULL ORDER BY id DESC LIMIT 1")?,
-            claim: db.prepare("UPDATE tasks SET status = 'claimed', owner = $1 WHERE id = $2 AND status = 'open' AND id NOT IN (SELECT task FROM task_waits)")?,
+            claim: db.prepare("UPDATE tasks SET status = 'claimed', owner = $1, idle_wake = NULL WHERE id = $2 AND status = 'open' AND id NOT IN (SELECT task FROM task_waits)")?,
             task_get: db.prepare("SELECT status, owner, title, reviewer, parent, note FROM tasks WHERE id = $1")?,
             // to review when there is a reviewer, else done; a done task
             // goes to review again when its branch changed after approval,

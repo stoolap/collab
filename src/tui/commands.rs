@@ -649,6 +649,7 @@ impl App {
         }
         self.hub.stop_checks(named);
         self.hub.stop_report(named);
+        self.hub.stop_idle_tasks(named);
         self.interrupt(named);
     }
 
@@ -786,6 +787,7 @@ impl App {
     pub(super) fn pause(&mut self, on: bool) {
         if !on {
             self.hub.report_changed();
+            self.hub.resume_idle_tasks();
         }
         match (on, self.paused) {
             (true, true) => self.info("/pause: already paused; /resume sends the members what waits".into()),

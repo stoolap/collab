@@ -306,7 +306,11 @@ impl App {
                     self.load_project_check(false);
                 }
                 let report = hub::report_notice(&p);
+                let task_post = (p.author == SYSTEM && p.kind == "task" && !p.mentions.is_empty()).then_some(p.id);
                 self.posted(p);
+                if let Some(id) = task_post {
+                    self.hub.task_post_delivered(id);
+                }
                 if report {
                     self.hub.report_changed();
                 }
@@ -314,6 +318,7 @@ impl App {
             Ev::Agent(i, e) => self.agent_event(i, e),
             Ev::Forwarded(name, card) => self.forwarded_card(&name, card),
             Ev::Report(wake) => self.send_report(wake),
+            Ev::IdleTasks(ticket) => self.send_idle_tasks(ticket),
             // as Retry, unless the person pressed it or a turn ended since
             Ev::Retry(name, n) => {
                 if self.events.retries.get(&name) == Some(&n)

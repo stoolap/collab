@@ -95,7 +95,7 @@ impl Hub {
             to.retain(|to| to != who);
             let body = format!("@{who} cleared the wait for task {id}.");
             let notices = wait_notices(id, who, to);
-            self.publish_wait(st, id, old, &body, &notices, true)?;
+            self.publish_wait(st, id, old, &body, &notices, true, status == "open")?;
         }
         Ok(Ok(true))
     }
@@ -138,18 +138,28 @@ impl Hub {
         let to = recipients(&st, owner.as_deref(), &title, &author, open_writer);
         let body = format!("Task {id} is no longer waiting. {outcome}");
         let notices = wait_notices(id, SYSTEM, to);
-        self.publish_wait(st, id, wait, &body, &notices, live)
+        self.publish_wait(st, id, wait, &body, &notices, live, status == "open")
     }
 
-    fn publish_wait(&self, mut st: MutexGuard<'_, State>, id: i64, wait: TaskWait, body: &str, notices: &[About], live: bool) -> stoolap::Result<()> {
-        if st.session.finish_task_wait(id, wait, st.next_msg, body, notices)? {
+    #[allow(clippy::too_many_arguments)]
+    fn publish_wait(
+        &self,
+        mut st: MutexGuard<'_, State>,
+        id: i64,
+        wait: TaskWait,
+        body: &str,
+        notices: &[About],
+        live: bool,
+        reopen: bool,
+    ) -> stoolap::Result<()> {
+        if st.session.finish_task_wait(id, wait, st.next_msg, body, notices, reopen)? {
             st.board_ok = false;
             self.publish_task_wakes(st, body, notices, live);
         }
         Ok(())
     }
 
-    fn publish_task_wakes(&self, mut st: MutexGuard<'_, State>, body: &str, notices: &[About], live: bool) {
+    pub(super) fn publish_task_wakes(&self, mut st: MutexGuard<'_, State>, body: &str, notices: &[About], live: bool) {
         if let [about] = notices {
             let wake = if live { about.whom.as_deref() } else { None };
             self.publish_locked(st, SYSTEM, "task", body, None, wake, about, false);
@@ -160,7 +170,7 @@ impl Hub {
         let mut woke = false;
         for about in notices {
             let wake = if live { about.whom.as_deref() } else { None };
-            let (addressed, post) = Self::published(&mut st, SYSTEM, "task", body, None, wake, about, false, listener.is_some());
+            let (addressed, post) = self.published(&mut st, SYSTEM, "task", body, None, wake, about, false, listener.is_some());
             woke |= addressed;
             posts.extend(post);
         }

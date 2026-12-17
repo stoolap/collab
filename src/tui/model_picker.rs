@@ -754,6 +754,7 @@ impl App {
         }
         self.hub.set_signed_out(names);
         for name in newly {
+            self.idle_advisor_ended(&name, true);
             if let Err(e) = server::hand_over_reviews(&self.hub, &name) {
                 self.error(format!("could not give @{name}'s reviews to others: {e}"));
             }

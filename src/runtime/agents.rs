@@ -1512,13 +1512,16 @@ pub const FOR_PLAN: &str = "everyone, for you to plan";
 pub const PLAN_IT: &str = "\n\nPlan it and add its tasks; the writer claims them.";
 pub(crate) const QUESTION_REPLY: &str = " replied to your question";
 pub(crate) const TASK_WAIT_ENDED: &str = " ended a task wait";
+pub(crate) const OPEN_TASKS: &str = " has open tasks";
 pub(crate) const SKILL_HINT_START: &str = " (use the ";
 pub(crate) const SKILL_HINT_END: &str = " skill for this request)";
 
+fn saved_wake_header(head: &str) -> bool {
+    head.ends_with(QUESTION_REPLY) || head.ends_with(TASK_WAIT_ENDED) || head.ends_with(OPEN_TASKS)
+}
+
 pub(crate) fn is_question_reply(id: i64, text: &str) -> bool {
-    id > 0
-        && text.starts_with("[collab] #")
-        && text.split_once(":\n").is_some_and(|(head, _)| head.ends_with(QUESTION_REPLY) || head.ends_with(TASK_WAIT_ENDED))
+    id > 0 && text.starts_with("[collab] #") && text.split_once(":\n").is_some_and(|(head, _)| saved_wake_header(head))
 }
 
 /// What a member is told with its read: each message's wake ("[collab] #7
@@ -1530,9 +1533,7 @@ pub fn woken(items: &[(i64, String)], read: &str) -> String {
     let mut out = String::new();
     for (about, t) in items {
         match t.split_once(":\n").filter(|_| *about > 0) {
-            Some((head, body))
-                if (head.ends_with(QUESTION_REPLY) || head.ends_with(TASK_WAIT_ENDED)) && !read.contains(body.strip_suffix(READ_FIRST).unwrap_or(body)) =>
-            {
+            Some((head, body)) if saved_wake_header(head) && !read.contains(body.strip_suffix(READ_FIRST).unwrap_or(body)) => {
                 // A catch-up can omit or cut a saved delivery. Keep it if
                 // the read did not carry its exact text.
                 out.push_str(t.strip_suffix(READ_FIRST).unwrap_or(t));

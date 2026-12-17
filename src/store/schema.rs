@@ -168,6 +168,8 @@ pub fn init_schema(db: &Database) -> Result<()> {
         "ALTER TABLE tasks ADD COLUMN check_sha TEXT",
         "ALTER TABLE tasks ADD COLUMN check_commands TEXT",
         "ALTER TABLE tasks ADD COLUMN check_passed BOOLEAN",
+        // The group has already been told about this opening of the task.
+        "ALTER TABLE tasks ADD COLUMN idle_wake INTEGER",
         // NULL identifies an older request made with a ChatGPT plan.
         "ALTER TABLE openai_requests ADD COLUMN api BOOLEAN",
         "ALTER TABLE openai_prompts ADD COLUMN api BOOLEAN",

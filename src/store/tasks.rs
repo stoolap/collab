@@ -74,6 +74,8 @@ pub(crate) enum TaskWait {
 }
 
 pub(crate) const WAIT_RELEASE: &str = "task.wait.release";
+pub(crate) const IDLE_TASK_WAKE: &str = "task.idle.wake";
+pub(crate) const IDLE_TASK_ADVISOR: &str = "task.idle.advisor";
 
 #[derive(Debug)]
 pub(crate) struct WaitTarget {
@@ -261,7 +263,7 @@ impl Session {
     }
 
     /// Clear one specific wait, recording its notices and transport deliveries together.
-    pub(crate) fn finish_task_wait(&self, task: i64, wait: TaskWait, msg: i64, body: &str, notices: &[About]) -> Result<bool> {
+    pub(crate) fn finish_task_wait(&self, task: i64, wait: TaskWait, msg: i64, body: &str, notices: &[About], reopen: bool) -> Result<bool> {
         let mut tx = self.db.begin()?;
         let (query, target) = match wait {
             TaskWait::Task(n) => ("DELETE FROM task_waits WHERE task = $1 AND target_task = $2", n),
@@ -269,6 +271,9 @@ impl Session {
         };
         if tx.execute(query, (task, target))? == 0 {
             return Ok(false);
+        }
+        if reopen {
+            tx.execute("UPDATE tasks SET idle_wake = NULL WHERE id = $1 AND idle_wake IS NOT NULL", (task,))?;
         }
         for (i, about) in notices.iter().enumerate() {
             let msg = msg + i as i64;
@@ -282,6 +287,77 @@ impl Session {
         }
         tx.commit()?;
         Ok(true)
+    }
+
+    /// Only tasks a member can take now. A completed part does not hold its parent.
+    pub(crate) fn idle_tasks(&self, now: i64) -> Result<Vec<(i64, String, bool)>> {
+        let mut tasks = Vec::new();
+        let candidates = self.db.query(
+            "SELECT id, title, idle_wake FROM tasks WHERE status = 'open' AND owner IS NULL AND (idle_wake IS NULL OR idle_wake < 0) \
+             AND (due IS NULL OR due <= $1) ORDER BY id",
+            (now,),
+        )?;
+        // Do not run wait and part lookups for an empty candidate set.
+        for row in candidates {
+            let row = row?;
+            let id = row.get::<i64>(0)?;
+            if self.task_wait(id)?.is_some()
+                || self
+                    .db
+                    .query("SELECT id FROM tasks WHERE parent = $1 AND status IN ('open', 'claimed', 'review', 'scheduled') LIMIT 1", (id,))?
+                    .next()
+                    .transpose()?
+                    .is_some()
+            {
+                continue;
+            }
+            tasks.push((id, row.get(1)?, row.get::<Option<i64>>(2)?.is_some()));
+        }
+        Ok(tasks)
+    }
+
+    /// The hub holds the task lock from selection through this transaction.
+    pub(crate) fn save_idle_task_wakes(&self, tasks: &[(i64, String, bool)], msg: i64, body: &str, members: &[&str], step: &str) -> Result<()> {
+        let mut tx = self.db.begin()?;
+        for (id, _, _) in tasks {
+            tx.execute("UPDATE tasks SET idle_wake = $1 WHERE id = $2", (msg, *id))?;
+        }
+        for (i, member) in members.iter().enumerate() {
+            let msg = msg + i as i64;
+            tx.execute(INSERT_MESSAGE, (msg, SYSTEM, "task", body, Some(SYSTEM), None::<i64>, None::<&str>, Some(step), Some(*member)))?;
+            tx.execute("INSERT INTO ask_delivery (answer_id) VALUES ($1)", (msg,))?;
+        }
+        tx.commit()
+    }
+
+    pub(crate) fn retry_idle_task_wake(&self, batch: i64) -> Result<()> {
+        let mut tx = self.db.begin()?;
+        tx.execute("UPDATE tasks SET idle_wake = -idle_wake WHERE idle_wake = $1 AND status = 'open'", (batch,))?;
+        tx.execute("DELETE FROM ask_delivery WHERE answer_id = $1 AND writing = FALSE", (batch,))?;
+        tx.commit()
+    }
+
+    pub(crate) fn idle_wake_pending(&self, id: i64) -> Result<bool> {
+        Ok(self.db.query_one::<i64, _>("SELECT COUNT(*) FROM ask_delivery WHERE answer_id = $1 AND writing = FALSE", (id,))? != 0)
+    }
+
+    pub(crate) fn cancel_pending_idle_wake(&self, id: i64) -> Result<()> {
+        self.db.execute("DELETE FROM ask_delivery WHERE answer_id = $1 AND writing = FALSE", (id,)).map(drop)
+    }
+
+    pub(crate) fn pending_idle_advisor(&self) -> Result<Option<(String, i64)>> {
+        let mut rows = self.db.query(
+            "SELECT m.whom, m.id FROM messages m JOIN ask_delivery d ON d.answer_id = m.id \
+             WHERE m.step = $1 AND d.writing = FALSE AND EXISTS (SELECT 1 FROM tasks t WHERE t.idle_wake = m.id AND t.status = 'open') \
+             ORDER BY m.id DESC LIMIT 1",
+            (IDLE_TASK_ADVISOR,),
+        )?;
+        rows.next()
+            .map(|row| {
+                let row = row?;
+                Ok((row.get(0)?, row.get(1)?))
+            })
+            .transpose()
     }
 
     /// Task notices in a catch-up's older page, newest first. The message gives

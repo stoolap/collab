@@ -398,6 +398,7 @@ impl App {
             if let Some(marker) = match p.about.step.as_deref() {
                 Some(crate::store::questions::ANSWER) => Some(agents::QUESTION_REPLY),
                 Some(crate::store::WAIT_RELEASE) => Some(agents::TASK_WAIT_ENDED),
+                Some(crate::store::IDLE_TASK_WAKE | crate::store::IDLE_TASK_ADVISOR) => Some(agents::OPEN_TASKS),
                 _ => None,
             } {
                 let _ = writeln!(text, "{marker}:");
@@ -1169,13 +1170,17 @@ impl App {
         match self.hub.read(|s| s.question_deliveries()) {
             Ok(answers) => {
                 for answer in answers {
-                    let crate::store::QuestionDelivery { id, member, author, body, writing } = answer;
+                    let crate::store::QuestionDelivery { id, member, author, body, writing, step } = answer;
                     if writing {
                         if let Err(e) = self.hub.report_uncertain_question_delivery(id, &member) {
                             self.error(format!("could not report delivery of answer #{id}: {e}"));
                         }
                     } else {
-                        let marker = if author == SYSTEM { agents::TASK_WAIT_ENDED } else { agents::QUESTION_REPLY };
+                        let marker = match step.as_deref() {
+                            Some(crate::store::IDLE_TASK_WAKE | crate::store::IDLE_TASK_ADVISOR) => agents::OPEN_TASKS,
+                            _ if author == SYSTEM => agents::TASK_WAIT_ENDED,
+                            _ => agents::QUESTION_REPLY,
+                        };
                         told.push((member, id, format!("[collab] #{id} @{author}{marker}:\n{body}{}", agents::READ_FIRST)));
                     }
                 }
@@ -1391,6 +1396,19 @@ impl App {
         if provider.is_some() {
             self.sign_state();
         }
+        if about > 0 && text.starts_with("[collab] #") && text.split_once(":\n").is_some_and(|(head, _)| head.ends_with(agents::OPEN_TASKS)) {
+            if !self.hub.idle_task_recipient_allowed(&self.agents[i]) {
+                if let Err(e) = self.hub.write(|s| s.cancel_pending_idle_wake(about)) {
+                    self.error(format!("could not cancel open task notice: {e}"));
+                }
+                return;
+            }
+            match self.hub.read(|s| s.idle_wake_pending(about)) {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(e) => return self.error(format!("could not read open task notice: {e}")),
+            }
+        }
         if let Some(provider) = provider
             && self.signed_out
         {
@@ -1531,6 +1549,43 @@ impl App {
             }
             Ok(None) => {}
             Err(e) => self.error(format!("could not read tasks for the advisor report: {e}")),
+        }
+        if self.hub.idle_tasks_due() && self.idle_tasks_enabled() {
+            match self.hub.prepare_idle_tasks(&self.agents) {
+                Ok(Some(ticket)) => {
+                    if let Some(tx) = &self.tx {
+                        let _ = tx.send(Ev::IdleTasks(ticket));
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => self.error(format!("could not read open tasks: {e}")),
+            }
+        }
+    }
+
+    fn idle_tasks_enabled(&self) -> bool {
+        self.reports_enabled()
+            && self.shells.is_empty()
+            && self.commands.side_runs.is_empty()
+            && !self.held.iter().any(|(name, _, _)| self.agents.iter().any(|a| a.name == *name && !a.removed && !a.signed_out && !a.stopped && !a.limited))
+    }
+
+    pub(super) fn idle_advisor_ended(&mut self, name: &str, unavailable: bool) {
+        match self.hub.idle_advisor_ended(name, unavailable) {
+            Ok(Some(batch)) => {
+                self.held.retain(|(_, id, _)| *id != batch);
+                for a in &mut self.agents {
+                    a.queue.retain(|(id, _)| *id != batch);
+                }
+            }
+            Ok(None) => {}
+            Err(e) => self.error(format!("could not hand off open tasks: {e}")),
+        }
+    }
+
+    pub(super) fn send_idle_tasks(&mut self, ticket: u64) {
+        if let Err(e) = self.hub.dispatch_idle_tasks(ticket, &self.agents, self.idle_tasks_enabled()) {
+            self.error(format!("could not notify members of open tasks: {e}"));
         }
     }
 

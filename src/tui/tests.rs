@@ -481,7 +481,7 @@ impl crate::harness::Harness for Suggests {
         Ok(())
     }
     fn send_question(&mut self, text: &str, turn: &crate::harness::Turn, wake: crate::runtime::hub::QuestionWake) -> std::io::Result<()> {
-        assert!(text.contains("The user answered question #"));
+        assert!(text.contains("The user answered question #") || text.contains("Open tasks you can claim:"));
         wake.write_local(|| self.send(text, turn))
     }
     fn compact(&mut self) -> std::io::Result<()> {

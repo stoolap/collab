@@ -464,6 +464,7 @@ impl App {
             self.unanswered_designs(i);
         }
         let report = self.report_turn_ended(&name, !is_error && !self.agents[i].stopped);
+        self.idle_advisor_ended(&name, is_error && !stopped && retry == agents::TurnRetry::PlanLimit);
         self.recap_turn_ended(report);
         self.remove_sign_in_waiter(i);
         // how it paid, before its end sends what waits and so
@@ -748,6 +749,7 @@ impl App {
         let stopped = self.agents[i].stopped;
         let active = self.agents[i].since.is_some() || self.agents[i].joining.is_some();
         let report = self.report_turn_ended(&name, false);
+        self.idle_advisor_ended(&name, false);
         self.remove_sign_in_waiter(i);
         let launch_failed = if let AgentEvent::LaunchFailed(why) = e {
             let ix = self.entry("collab", self.tern.then_some(i), Kind::Error, format!("@{name} did not start: {why}"), String::new());
