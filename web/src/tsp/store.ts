@@ -176,9 +176,8 @@ export class ViewStore {
     const value = text(node), cursor = clamp(value, node?.props.cursor);
     const matches = (field: FieldValue) => field.text === value && field.cursor === cursor;
     if (matches(model.base)) return;
-    // A frame can confirm more than one edit, or replace the draft independently.
-    let echoed = model.pending.length - 1;
-    while (echoed >= 0 && !matches(model.pending[echoed])) echoed--;
+    // A repeated value can be the first echo, with later edits still in flight.
+    const echoed = model.pending.findIndex(matches);
     this.#local.set(id, { ...local, model: echoed >= 0 && echoed < model.pending.length - 1
       ? { base: { text: value, cursor }, pending: model.pending.slice(echoed + 1) } : undefined });
   }

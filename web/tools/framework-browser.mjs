@@ -864,6 +864,15 @@ run: try {
       await harness("key", "Enter");
       assert.deepEqual(await evaluate(`window.kindEvents.filter(e => e.ev === "send").map(e => e.text)`), ["abc"],
         "a cleared draft cannot resurrect a previously echoed edit");
+      seq = 1;
+      await render("");
+      await harness("type", "ab");
+      await harness("key", "Backspace");
+      await echo("a");
+      await echo("ab");
+      await harness("key", "Enter");
+      assert.deepEqual(await evaluate(`window.kindEvents.filter(e => e.ev === "send").map(e => e.text)`), ["a"],
+        "a repeated echo cannot acknowledge the later Backspace before its turn");
     }
     for (const [count, draft] of [[1, ""], [3, "a\nb\nc"], [40, Array.from({ length: 40 }, () => "Line").join("\n")]]) {
       await render(draft);
