@@ -440,7 +440,8 @@ impl App {
                 if len == self.input.text().encode_utf16().count() {
                     if self.surface.browser && text.len() >= 33 && self.commands.web.as_ref().is_some_and(|web| web.is_attachment(std::path::Path::new(&text)))
                     {
-                        let mark = self.mark_image(&text);
+                        // A space after each mark keeps the next image apart from it.
+                        let mark = self.mark_image(&text) + " ";
                         self.input.edit(from, to, &mark, from + mark.encode_utf16().count());
                         return fx;
                     }

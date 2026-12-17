@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export async function verifyAttachments({ url, root, dir, group, send, dom, key, click, until, shot, post, ask, read }) {
   const mainId = "dock.line.ed", replyId = "layer.inbox.foot", answerId = "dock.question.body.other";
   const field = id => `${root}?.querySelector('[data-id="${id}"]')`;
   const text = id => dom(`${field(id)}?.querySelector('.sf-ed-text')?.textContent ?? ''`);
-  const attached = id => until(`image in ${id}`, async () => (await text(id)).includes("[image image-"));
+  const attached = id => until(`image in ${id}`, async () => (await text(id)).includes("[image image.png"));
+  // Each upload is `attachments/<24 hex>/image.<kind>`; the mark shows only `image.png`, so the paths come from the posts.
+  const saved = /[a-f0-9]{24}\/image\.(?:png|jpeg)/g;
+  const posted = () => [...read().matchAll(/([a-f0-9]{24}\/image\.(?:png|jpeg)) \(open it with Read\)/g)].map(match => match[1]);
+  const file = path => readFileSync(join(group, "attachments", path));
   const fromBase64 = url => Buffer.from(url.split(",")[1], "base64");
   const uri = await dom(`(() => {
     const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 180;
@@ -92,28 +96,49 @@ export async function verifyAttachments({ url, root, dir, group, send, dom, key,
   assert(!read().includes("Main attachment message"));
   const draft = await until("two accepted images with a rejected image between them", async () => {
     const value = await text(mainId);
-    return value.match(/\[image image-[a-f0-9]+\.png\]/g)?.length === 2 && value;
+    return value.match(/\[image image\.png(?: #\d+)?\]/g)?.length === 2 && value;
   }).catch(async error => {
     throw new Error(`${error.message}; draft ${JSON.stringify(await text(mainId))}; notice ${await dom("document.querySelector('#notice').textContent")}`);
   });
   assert.match(await notice(), /broken\.png: Could not decode/);
+  // The notice stays above the dock: the composer, Send and Stop remain uncovered.
+  const noticeClear = () => dom(`(() => {
+    const note = document.querySelector('#notice').getBoundingClientRect();
+    const dock = ${root}.querySelector('.sf-dock').getBoundingClientRect();
+    return note.bottom <= dock.top;
+  })()`);
+  // The notice moves before the next paint; a check in the same frame as the draft's new line would see the old place.
+  await until("notice stays above the dock at 360px", noticeClear, 1000).catch(async error => {
+    throw new Error(`${error.message}: ${await dom(`JSON.stringify({ note: document.querySelector('#notice').getBoundingClientRect(),
+      docks: [...${root}.querySelectorAll('.sf-dock')].map(dock => dock.getBoundingClientRect()), height: innerHeight })`)}`);
+  });
   await shot("attachment-two-and-reject-light");
   await theme("dark");
   await dark();
   await shot("attachment-two-and-reject-dark");
+  await dimensions(1100, 700);
+  await until("notice stays above the dock at 1100px", noticeClear);
+  await shot("attachment-two-and-reject-dark-1100");
+  await theme("light");
+  await until("light 1100 attachments", () => dom(`${root}.querySelector('.sf-surface').dataset.theme === 'light'`));
+  await shot("attachment-two-and-reject-light-1100");
+  await dimensions(360, 740);
+  await theme("dark");
+  await dark();
   await until("refusal notice expires", () => dom("document.querySelector('#notice').hidden"));
   await shot("attachment-two-dark");
   await theme("light");
   await until("light attachments", () => dom(`${root}.querySelector('.sf-surface').dataset.theme === 'light'`));
   await shot("attachment-two-light");
-  const names = [...draft.matchAll(/\[image (image-[a-f0-9]+\.png)\]/g)].map(match => match[1]);
-  assert.equal(new Set(names).size, 2);
-  for (const name of names) assert.deepEqual(readFileSync(join(group, "attachments", name)), original);
+  assert.match(draft, /\[image image\.png\] \[image image\.png #2\] /, "two image marks stay apart");
+  const before = new Set(posted());
   await key("Enter", 13);
-  await until("posted attachment paths", () => {
-    const messages = read();
-    return messages.includes("Main attachment message") && names.every(name => messages.includes(`${name} (open it with Read)`));
+  const names = await until("posted attachment paths", () => {
+    const fresh = posted().filter(path => !before.has(path));
+    return read().includes("Main attachment message") && fresh.length === 2 && fresh;
   });
+  assert.equal(new Set(names).size, 2);
+  for (const name of names) assert.deepEqual(file(name), original);
 
   await dimensions(1120, 700);
   await theme();
@@ -126,10 +151,20 @@ export async function verifyAttachments({ url, root, dir, group, send, dom, key,
   await until("reply editor", () => dom(`Boolean(${field(replyId)})`));
   const pasted = await paste(replyId, "text/html", '<img alt="Attachment fixture">');
   await attached(replyId);
-  const replyName = (await text(replyId)).match(/image-[a-f0-9]+\.png/)[0];
-  assert.deepEqual(readFileSync(join(group, "attachments", replyName)), pasted);
+  await drop(replyId, [invalid]);
+  await until("refusal in Messages", async () => /broken\.png: Could not decode/.test(await notice()));
+  assert(await dom(`(() => {
+    const note = document.querySelector('#notice').getBoundingClientRect();
+    return [...${root}.querySelectorAll('.sf-dock, .sf-ov-foot')].every(part => note.bottom <= part.getBoundingClientRect().top);
+  })()`), "notice stays above the open panel's reply and the dock");
+  await shot("attachment-reject-in-messages");
+  const replied = new Set(posted());
   await key("Enter", 13);
-  await until("sent reply attachment", () => read().includes(`${replyName} (open it with Read)`));
+  const [replyName] = await until("sent reply attachment", () => {
+    const fresh = posted().filter(path => !replied.has(path));
+    return fresh.length === 1 && fresh;
+  });
+  assert.deepEqual(file(replyName), pasted);
   await key("Escape", 27);
   await key("Escape", 27);
   await until("Messages closed", () => dom(`!${inbox}`));
@@ -158,13 +193,12 @@ export async function verifyAttachments({ url, root, dir, group, send, dom, key,
   writeFileSync(jpeg, jpegBytes);
   await drop(answerId, [fixture, gif, webp, jpeg]);
   const answerNames = await until("four image paths in free answer", async () => {
-    const matches = (await text(answerId)).match(/image-[a-f0-9]+\.(?:png|jpeg)/g);
+    const matches = (await text(answerId)).match(saved);
     return matches?.length === 4 && matches;
   });
-  const saved = name => readFileSync(join(group, "attachments", name));
-  assert.deepEqual(saved(answerNames[0]), original);
-  for (const name of answerNames.slice(1, 3)) assert.deepEqual(saved(name).subarray(0, 8), original.subarray(0, 8));
-  assert.deepEqual(saved(answerNames[3]), jpegBytes);
+  assert.deepEqual(file(answerNames[0]), original);
+  for (const name of answerNames.slice(1, 3)) assert.deepEqual(file(name).subarray(0, 8), original.subarray(0, 8));
+  assert.deepEqual(file(answerNames[3]), jpegBytes);
   await click(`${root}.querySelector('[data-id="dock.question.foot.save"]')`);
   const submit = `[...${question}.querySelectorAll('button')].find(n => n.textContent.trim() === 'Send answers')`;
   await until("saved image answer", () => dom(`Boolean((${submit}) && (${submit}).getAttribute('aria-disabled') !== 'true')`));
@@ -226,8 +260,11 @@ export async function verifyAttachments({ url, root, dir, group, send, dom, key,
         }
         await until("large image in flight", () => dom("window.uploadStage === 'upload'"));
         uploading.push(await measure("Second keystroke"));
-        const name = await until("large image was converted", async () => (await text(mainId)).match(/image-[a-f0-9]+\.(?:png|jpeg)/)?.[0]);
-        const image = readFileSync(join(group, "attachments", name));
+        await until("large image was converted", async () => (await text(mainId)).includes("[image image."));
+        const folders = readdirSync(join(group, "attachments")).filter(name => /^[a-f0-9]{24}$/.test(name))
+          .map(name => ({ name, at: statSync(join(group, "attachments", name)).mtimeMs })).sort((a, b) => b.at - a.at);
+        const latest = readdirSync(join(group, "attachments", folders[0].name))[0];
+        const image = file(`${folders[0].name}/${latest}`);
         assert(image.length <= 2 ** 21 && image.length < largeBytes.length);
         if (i === 0) {
           const size = await dom(`(async () => {

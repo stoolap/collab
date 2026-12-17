@@ -200,14 +200,24 @@ fn only_the_ready_tab_can_upload_an_image_to_the_private_data_directory() {
     assert_eq!(uploaded(partial, "400")["error"], "incomplete");
     let path = PathBuf::from(uploaded(upload(&origin, &token, IMAGE_BYTES.len(), IMAGE_BYTES), "201")["path"].as_str().unwrap());
     let dir = data.path().canonicalize().unwrap().join("attachments");
-    assert_eq!(path.parent(), Some(dir.as_path()));
+    assert_eq!(path.parent().and_then(Path::parent), Some(dir.as_path()));
+    assert_eq!(path.file_name().unwrap(), "image.png");
     assert_eq!(std::fs::read(&path).unwrap(), IMAGE_BYTES);
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    assert!(server.is_attachment(&path));
+    let flat = dir.join("image-0123456789abcdef01234567.png");
+    std::fs::write(&flat, IMAGE_BYTES).unwrap();
+    assert!(server.is_attachment(&flat), "an upload from an older version still opens");
+    let other = path.with_file_name("screen.png");
+    std::fs::write(&other, IMAGE_BYTES).unwrap();
+    assert!(!server.is_attachment(&other));
+    std::fs::remove_file(&other).unwrap();
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(std::fs::metadata(path.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
     }
     drop(server);
     let stale = dir.join(".collab-upload-test.part");

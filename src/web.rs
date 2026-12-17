@@ -179,9 +179,16 @@ impl Server {
     }
 
     pub(crate) fn is_attachment(&self, path: &Path) -> bool {
-        self.shared.attachments.as_deref().is_some_and(|dir| path.parent() == Some(dir))
-            && path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("image-"))
-            && path.is_file()
+        let Some(dir) = self.shared.attachments.as_deref() else { return false };
+        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+        // An upload is `<random hex>/image.<kind>`; older ones lie flat as `image-<random hex>.<kind>`.
+        let current = matches!(name, "image.png" | "image.jpeg")
+            && path.parent().is_some_and(|folder| {
+                folder.parent() == Some(dir)
+                    && folder.file_name().and_then(|f| f.to_str()).is_some_and(|f| f.len() == 24 && f.bytes().all(|b| b.is_ascii_hexdigit()))
+            });
+        let flat = path.parent() == Some(dir) && name.starts_with("image-");
+        (current || flat) && path.is_file()
     }
 
     /// A new package keeps the port and credential. A validated reconnect sees

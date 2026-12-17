@@ -120,14 +120,19 @@ impl Upload<'_> {
         if !self.active() {
             return Err(io::ErrorKind::ConnectionAborted.into());
         }
-        let nonce = auth::hex(&auth::random::<12>()?);
-        let path = dir.join(format!("image-{nonce}.{kind}"));
+        // Each image has its own folder, so its name stays short in the composer's mark.
+        let folder = dir.join(auth::hex(&auth::random::<12>()?));
+        let path = folder.join(format!("image.{kind}"));
         if path.to_str().is_none() {
             return Err(io::ErrorKind::InvalidData.into());
         }
-        pending.persist_noclobber(&path).map_err(|e| e.error)?;
+        crate::mcp_config::private_dir(&folder)?;
+        if let Err(e) = pending.persist_noclobber(&path) {
+            let _ = fs::remove_dir(&folder);
+            return Err(e.error);
+        }
         if !self.release() {
-            fs::remove_file(&path)?;
+            fs::remove_dir_all(&folder)?;
             return Err(io::ErrorKind::ConnectionAborted.into());
         }
         Ok(path)

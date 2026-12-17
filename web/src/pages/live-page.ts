@@ -27,11 +27,27 @@ try {
   if (value) initialPosition = asPosition(JSON.parse(value));
 } catch { /* Position restoration is optional. */ }
 
+// The notice sits above the dock and an open panel's foot, so it covers no field, Send or Stop.
+const clearOf = () => surface.hidden ? [] : [...surface.querySelectorAll(".tsp-surface")]
+  .flatMap(host => [...host.shadowRoot?.querySelectorAll(".sf-dock, .sf-ov-foot") ?? []]);
+function liftNotice() {
+  const tops = clearOf().map(element => element.getBoundingClientRect()).filter(box => box.height > 0).map(box => box.top);
+  notice.style.bottom = tops.length ? `${innerHeight - Math.min(...tops) + 8}px` : "";
+}
+const keepClear = new ResizeObserver(liftNotice);
+function placeNotice() {
+  keepClear.disconnect();
+  for (const element of clearOf()) keepClear.observe(element);
+  liftNotice();
+}
+addEventListener("resize", () => { if (!notice.hidden) placeNotice(); });
+
 function showNotice(text: string) {
   clearTimeout(noticeTimer);
   notice.textContent = text;
   notice.hidden = false;
-  noticeTimer = setTimeout(() => { notice.hidden = true; }, 5500);
+  placeNotice();
+  noticeTimer = setTimeout(() => { notice.hidden = true; keepClear.disconnect(); }, 5500);
 }
 
 function closeSurface() {
@@ -42,6 +58,7 @@ function closeSurface() {
   view = undefined;
   clearTimeout(noticeTimer);
   notice.hidden = true;
+  keepClear.disconnect();
   surface.hidden = true;
   panel.hidden = false;
   if (interrupted) showNotice("Image upload canceled. Your draft is unchanged.");
@@ -96,7 +113,7 @@ const link = new LiveLink(endpoint, saved, {
           void images.add(target.id, files, target.current, path => {
             if (target.id === answer) return target.insert(` ${path.replaceAll(" ", "\\ ")} `);
             const name = path.split(/[/\\]/).at(-1);
-            return target.insert(path, `[image ${name}]`);
+            return target.insert(path, `[image ${name}] `);
           });
         },
         wait: id => images.wait(id),
