@@ -1,16 +1,17 @@
-# One TSP fixture per kind
+# TSP kind and gesture fixtures
 
 Each `KIND.jsonl` here is a small TSP program that shows one node kind, in
 the recording format of `../README.md`. It does not name collab or use
 collab's roles. The fixtures cover the 47 kinds that collab sends. A
 fixture shows the documented props of its kind, the props that collab sends
-and the edge cases (unknown values, empty content, streamed text).
+and edge cases (unknown values, empty content, streamed text). The synthetic
+`work-fold.jsonl` scene tests web transcript folding; it has no Tern events.
 
 The same file goes to both clients:
 
 - **Web:** `parseRecording` and `Replay` read it like any recording.
-  `src/kind-fixtures.test.ts` plays every fixture. It also checks that each
-  kind that collab sends has a fixture.
+  `src/tests/kind-fixtures.test.ts` plays every fixture. It requires a fixture
+  for each kind and reports orphan recordings and unpaired event files by name.
 - **Tern:** `play.mjs` writes the file's `out` lines to its terminal as TSP
   APC strings at their `t` (ms). `in` lines are what Tern answered when
   the fixture was written; they are not sent.
@@ -39,15 +40,17 @@ When Tern updates, shoot them again and compare.
 sh web/fixtures/kinds/events/record.sh [KIND...]
 ```
 
-`events/KIND.gestures` lists clicks and double clicks on nodes of
-`KIND.jsonl`, one `click ID` or `dblclick ID` per line. The script makes them
-in the same kind of offscreen Tern session and writes the events Tern sent to
-`events/KIND.events` (`play.mjs` appends them to the file in
-`KINDS_EVENTS`). `src/tests/controls.test.tsx` and `framework-browser.mjs`
-make the same gestures in the web and compare the events field by field.
+`events/KIND.gestures` lists pointer or keyboard actions on `KIND.jsonl`, one
+per line. In an offscreen session, `play.mjs` writes the Tern replies to
+`events/KIND.events`. Web tests make the same gestures and compare the replies.
+Record `tray-keyboard` with this same command. It keeps a 90 ms gap between keys
+so two Left presses can enter the tray. Adjacent `k` entries can be grouped.
 
 ## What Tern does that the files do not say
 
+- **`tray-keyboard`:** `tray.peek` does not change the visible peek until the
+  program sends a frame. Enter on a finished row sends `tray.open` from the tray,
+  not the row's pointer action. The events came from Tern 0.9.59 (`121fc3e`).
 - **`tool`:** Tern folds a run of calls under one line: "Worked for 4.2s"
   for settled calls (a single call too), "Working" while one runs or asks.
   Only an asking call in `scopes` look shows whole. The fixture splits the

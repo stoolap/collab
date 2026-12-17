@@ -22,6 +22,9 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/sc" "$tmp/out" "$tmp/config" "$tmp/cache" "$tmp/state" "$tmp/data"
 for kind do
   [ -f "$here/$kind.gestures" ] || { echo "record.sh: no $kind.gestures" >&2; exit 2; }
+  pause=400
+  # Two Left keys must arrive within 500 ms to enter the tray.
+  [ "$kind" != tray-keyboard ] || pause=90
   : > "$tmp/$kind.events"
   {
     echo ready
@@ -35,7 +38,7 @@ for kind do
         menu:*) echo "click [data-id=\"$id\"] right" ;;
         *) echo "$gesture $id" ;;
       esac
-      echo 'wait 400'
+      echo "wait $pause"
     done < "$here/$kind.gestures"
     echo 'wait 800'
     echo "shot $kind"

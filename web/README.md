@@ -271,9 +271,9 @@ act. Every action goes on the `omp.tray` node, as Tern sends it:
   the header hides unless it has a crumb, and MAIN sends the header's exit
   action.
 
-`events/tray.gestures` replays Tern's recorded clicks and menu picks in
-jsdom and Chromium. `fixtures/tray-keyboard/` checks the same key path as the
-composer: ←← enters the tray on a blank draft, arrow keys move between MAIN,
+`fixtures/kinds/events/tray.gestures` replays Tern's clicks and menu picks in
+jsdom and Chromium. The `tray-keyboard` recording checks the composer key path:
+←← enters the tray on a blank draft, arrow keys move between MAIN,
 cards and finished rows, and Escape closes the peek. The selection ring is
 only visible while the tray has the keyboard.
 

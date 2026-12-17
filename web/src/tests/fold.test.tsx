@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import userEvent from "@testing-library/user-event";
 import { expect, test } from "vitest";
-import recording from "../../fixtures/work-fold.jsonl?raw";
+import recording from "../../fixtures/kinds/work-fold.jsonl?raw";
 import { fixture } from "./tsp-fixture";
 
 test("a work run times the answer, adds the lines and leaves its opening thoughts inside it", async () => {

@@ -1461,17 +1461,28 @@ run: try {
   for (const file of readdirSync(new URL("events/", fixtures)).filter(name => name.endsWith(".gestures"))) {
     const kind = file.slice(0, -".gestures".length);
     const records = readKind(kind);
+    const gestures = readFileSync(new URL(`events/${file}`, fixtures), "utf8").trim().split("\n");
+    const keyboardTray = kind === "tray-keyboard";
     await evaluate(`window.drawKind(${JSON.stringify(records)}, false)`);
-    if (shots) await capture(`kind-${kind}`);
-    for (const line of readFileSync(new URL(`events/${file}`, fixtures), "utf8").trim().split("\n")) {
-      await makeGesture(line);
-    }
+    if (shots && !keyboardTray) await capture(`kind-${kind}`);
+    for (const line of gestures) await makeGesture(line);
     const tern = readFileSync(new URL(`events/${kind}.events`, fixtures), "utf8").trim().split("\n").map(JSON.parse);
     assert.deepEqual(joinKeys(await evaluate("window.kindEvents")), joinKeys(tern), kind);
     checked.push(`${kind} ${tern.length}`);
+    if (keyboardTray) {
+      const selection = await evaluate(`(() => {
+        const root = document.querySelector('.tsp-surface').shadowRoot;
+        return [root.querySelector('.sf-tray-card[aria-selected=true]')?.dataset.id,
+          root.querySelector('[data-key-selected]')?.dataset.id];
+      })()`);
+      assert.deepEqual(selection, ["done", "wren"]);
+      if (shots) await capture("tray-keyboard");
+      console.log("Chromium: tray keyboard navigation and finished rows match Tern");
+    }
     if (shots) {
       await evaluate(`window.drawKind(${JSON.stringify(records)}, true)`);
-      await capture(`kind-${kind}-dark`);
+      if (keyboardTray) for (const line of gestures) await makeGesture(line);
+      await capture(`${keyboardTray ? kind : `kind-${kind}`}-dark`);
     }
   }
   console.log(`Chromium: the real mouse and keyboard send Tern's recorded events and key bytes (${checked.join(", ")})`);
@@ -1505,28 +1516,6 @@ run: try {
       assert.deepEqual(joinKeys(await evaluate("window.kindEvents")), joinKeys(events), name);
     }
     console.log("Chromium: the SDK screen corpus matches Tern's recorded mouse and keyboard events");
-  }
-  {
-    const folder = new URL("../fixtures/tray-keyboard/", import.meta.url);
-    const read = name => readFileSync(new URL(name, folder), "utf8").trim().split("\n");
-    const records = read("tray.jsonl").map(JSON.parse);
-    const keys = read("keys.txt");
-    await evaluate(`window.drawKind(${JSON.stringify(records)}, false)`);
-    for (const line of keys) await harness("key", line.slice(4));
-    assert.deepEqual(joinKeys(await evaluate("window.kindEvents")), read("keys.events").map(JSON.parse), "tray keyboard");
-    const selection = await evaluate(`(() => {
-      const root = document.querySelector('.tsp-surface').shadowRoot;
-      return [root.querySelector('.sf-tray-card[aria-selected=true]')?.dataset.id,
-        root.querySelector('[data-key-selected]')?.dataset.id];
-    })()`);
-    assert.deepEqual(selection, ["done", "wren"]);
-    if (shots) {
-      await capture("tray-keyboard");
-      await evaluate(`window.drawKind(${JSON.stringify(records)}, true)`);
-      for (const line of keys) await harness("key", line.slice(4));
-      await capture("tray-keyboard-dark");
-    }
-    console.log("Chromium: tray keyboard navigation and finished rows match Tern");
   }
   // The two composer roles send the same action Tern records, even when Stop has no text.
   for (const width of [360, 1000]) {

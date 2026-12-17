@@ -4,7 +4,7 @@ import { act, fireEvent } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { fixture } from "./tsp-fixture";
 
-const read = (name: string) => readFileSync(`fixtures/tray-keyboard/${name}`, "utf8").trim();
+const read = (name: string) => readFileSync(`fixtures/kinds/${name}`, "utf8").trim();
 type Input = { k: string } | Record<string, unknown>;
 const join = (entries: Input[]) => entries.reduce<Input[]>((all, entry) => {
   const last = all.at(-1);
@@ -14,7 +14,7 @@ const join = (entries: Input[]) => entries.reduce<Input[]>((all, entry) => {
 }, []);
 
 function setup() {
-  const view = fixture(read("tray.jsonl"));
+  const view = fixture(read("tray-keyboard.jsonl"));
   const ime = view.shadow.querySelector<HTMLTextAreaElement>(".sf-ime")!;
   let time = 0;
   const key = (key: string, advance = 90, init: KeyboardEventInit = {}) => {
@@ -33,8 +33,8 @@ function setup() {
 test("the shared key path sends the exact actions and key bytes Tern recorded", () => {
   const view = setup();
   expect(view.card("cedar")).toBe("false");
-  for (const line of read("keys.txt").split("\n")) view.key(line.slice(4));
-  expect(view.inputs()).toEqual(read("keys.events").split("\n").map(line => JSON.parse(line)));
+  for (const line of read("events/tray-keyboard.gestures").split("\n")) view.key(line.slice(4));
+  expect(view.inputs()).toEqual(join(read("events/tray-keyboard.events").split("\n").map(line => JSON.parse(line))));
   expect(view.card("done")).toBe("true");
   expect(view.node("wren").hasAttribute("data-key-selected")).toBe(true);
 });
