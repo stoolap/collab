@@ -16,7 +16,7 @@ import { verifyMessageActions } from "./message-actions-browser.mjs";
 import { ownedCwd } from "./owned-directory.mjs";
 import { pageFault } from "./page-faults.mjs";
 import { captureField, capturePreview, captureRecordings, installRecordingPage, verifyContent,
-  verifyGestures, verifyReaderTypography, verifyStandalone } from "./recording-browser.mjs";
+  verifyGestures, verifyReaderTypography, verifyReplyRhythm, verifyStandalone } from "./recording-browser.mjs";
 import { verifyScrolling, verifyThoughtScrolling, verifyThoughtSteps } from "./scroll-browser.mjs";
 import { verifySheetMotion } from "./sheet-browser.mjs";
 import { verifyTaskList, verifyWorkRows } from "./work-browser.mjs";
@@ -101,6 +101,7 @@ try {
     if (run("layout")) {
       await verifyTrayReturn(ctx);
       await verifyReaderLayout(ctx);
+      await verifyReplyRhythm(ctx);
     }
     const corpusRecords = run("recordings") ? await captureRecordings(ctx) : undefined;
     if (run("input")) await verifyFlow(evaluate);

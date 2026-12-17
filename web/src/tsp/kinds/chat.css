@@ -9,6 +9,10 @@
 .sf-message.continued { margin-block-start: var(--theme-space-2); }
 /* In the reader the conversation's own gap is the whole space between items. */
 .sf-reader .sf-main > .sf-message { margin-block-start: 0; }
+/* An outgoing reply bubble has no author row to put a gap after. */
+.sf-reader .sf-overlay.at-side .sf-message[data-chat-part="reply"][data-side="end"]:not([data-variant="flat"]) {
+  grid-template-areas: "body" "reacts" "foot";
+}
 .sf-message[data-variant="auto"].has-av { grid-template-columns: var(--msg-av) minmax(0, 1fr); grid-template-areas: "avatar head" "body body" "reacts reacts" "foot foot"; }
 .sf-message[data-variant="flat"], .sf-message[data-variant="bubble"][data-side="start"] {
   grid-template-columns: var(--msg-av) minmax(0, 1fr); grid-template-areas: "avatar head" "avatar body" "avatar reacts" "avatar foot";

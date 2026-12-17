@@ -145,6 +145,51 @@ export async function verifyReaderTypography({ corpus, shots, capture, evaluate,
   console.log("Chromium: main conversation, composer, member panel and reply use their text roles");
 }
 
+export async function verifyReplyRhythm({ corpus, shots, capture, evaluate, send }) {
+  if (!corpus) return;
+  const records = withoutClose(join(corpus, "browser-reply.jsonl"));
+  const layer = records.flatMap(r => r.verb === "f" ? r.body.ops : []).find(op => op[0] === "add" && op[1] === "layer")[4];
+  const panel = layer.c.find(n => n.id === "layer.inbox");
+  const thread = panel.c.find(n => n.id === "layer.inbox.thread");
+  const path = "/fixtures/attachments/" + "a79d".repeat(20) + "/Screenshot 2026-12-17 at 22.05.48.png";
+  const own = (key, text) => {
+    const id = `${thread.id}.${key}`;
+    return { id, k: "message", p: { key, author: "you", side: "end", chatPart: "reply", time: "21:08" },
+      c: [{ id: `${id}.t`, k: "md", p: { text } }] };
+  };
+  thread.c[0].c.find(n => n.k === "md").p.text = `> ${path}\n\nI checked the alignment. The message below is the next reply.`;
+  thread.c.unshift(own("before", `Check the alignment in ${path}.`));
+  thread.c.push(own("after", "The next message uses the same reply composer."));
+  try {
+    for (const width of [360, 1440]) {
+      await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+      for (const dark of [false, true]) {
+        await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true)`);
+        if (shots) await capture(`reply-rhythm-${width}-${dark ? "dark" : "light"}`);
+        const actual = await evaluate(`(() => {
+          const root = document.querySelector('.tsp-surface').shadowRoot;
+          const panel = root.querySelector('[data-id="layer.inbox"]');
+          const view = panel.querySelector('.sf-scroll-view');
+          const port = view.getBoundingClientRect();
+          const [, member, next] = view.querySelectorAll('.sf-msg-body');
+          const range = document.createRange();
+          range.selectNodeContents(member.querySelector('blockquote p'));
+          const lines = [...range.getClientRects()];
+          const box = el => el.getBoundingClientRect();
+          const editor = box(panel.querySelector('.sf-ov-foot .sf-editor'));
+          return { quoteFits: lines.length > 1 && lines.every(line => line.left >= port.left && line.right <= port.right),
+            overflow: view.scrollWidth - view.clientWidth, gap: box(next).top - box(member).bottom,
+            composerFits: editor.height > 0 && editor.top >= port.bottom && editor.bottom <= box(panel.querySelector('.sf-ov-card')).bottom };
+        })()`);
+        // The same member reply and next bubble are 46 px apart in Tern.
+        assert.deepEqual(actual, { quoteFits: true, overflow: 0, gap: 46, composerFits: true }, `reply rhythm at ${width}px, ${dark ? "dark" : "light"}`);
+      }
+    }
+  } finally {
+    await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+  }
+}
+
 export async function captureRecordings({ corpus, shots, kinds, capture, evaluate, send, requests }) {
   const corpusRecords = new Map();
   if (corpus && shots && process.env.READER_SHOTS === "1") {
