@@ -1,6 +1,6 @@
 import type { Token, Tokens } from "marked";
 import { Fragment, memo, useRef, type ReactNode } from "react";
-import { splitBlocks, type Split } from "../markdown/tokens";
+import { splitBlocks, type Split } from "./markdown-tokens";
 import { classes, text, type NodeView } from "./common";
 import { ProseLink } from "./text";
 

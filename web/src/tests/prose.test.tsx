@@ -47,12 +47,17 @@ test("prose renders only safe links and never loads an image or inserts supplied
     tsp.accept({ dir: "out", verb: "o", body: { id: "s" } });
     tsp.accept({ dir: "out", verb: "f", body: { sf: "s", s: 1, ops: [["add", "main", "s", null, { id: "main", k: "col", c: [
       { id: "one", k: "text", p: { text: "ignored", wrap: "none", spans: ["Words ", { t: "src/ui.ts", s: "path muted" }, { t: "No", href: "java\tscript:alert(0)" }, { t: "Safe", href: "https://example.invalid/" }] } },
+      { id: "end", k: "text", p: { truncate: "end", spans: ["Full ", { t: "span", s: "strong" }, { t: "hidden", s: "hide" }] } },
+      { id: "named", k: "text", p: { wrap: "none", title: "Explicit title", spans: ["Other text"] } },
       { id: "two", k: "md", p: { text: "![cover](https://example.invalid/external.png)\n\n<script>alert(1)</script>\n\n- [x] ready\n\n| Name | Risk |\n| --- | ---: |\n| A | high |" } },
     ] }]] } });
   });
   const shadow = host.firstElementChild!.shadowRoot!;
   expect(shadow.querySelector(".sf-text.nowrap .sf-t-path .dir")?.textContent).toBe("src/");
   expect(shadow.querySelector(".sf-text")?.textContent).not.toContain("ignored");
+  expect(shadow.querySelector('[data-id="one"]')?.getAttribute("title")).toBe("Words src/ui.tsNoSafe");
+  expect(shadow.querySelector('[data-id="end"]')?.getAttribute("title")).toBe("Full span");
+  expect(shadow.querySelector('[data-id="named"]')?.getAttribute("title")).toBe("Explicit title");
   expect([...shadow.querySelectorAll("a[href]")].map(a => a.getAttribute("href"))).toEqual(["https://example.invalid/"]);
   expect(shadow.querySelector("img, script")).toBeNull();
   expect(shadow.querySelector(".md-html")?.textContent).toContain("<script>");

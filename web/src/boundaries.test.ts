@@ -8,9 +8,8 @@ const root = fileURLToPath(new URL("./", import.meta.url));
 const layers = {
   engine: ["engine"],
   link: ["link"],
-  markdown: ["markdown"],
-  core: ["core", "markdown"],
-  tsp: ["tsp", "engine", "markdown"],
+  core: ["core"],
+  tsp: ["tsp", "engine"],
   screens: ["screens", "core", "engine", "link"],
 };
 type Layer = keyof typeof layers;
@@ -18,10 +17,12 @@ type Layer = keyof typeof layers;
 function canImport(layer: Layer, file: string, name: string) {
   if (name.startsWith(".")) {
     const path = relative(root, resolve(dirname(file), name));
+    // Remove this exception with the prototype Markdown view.
+    if (relative(root, file) === ["core", "Markdown.tsx"].join(sep) && path === ["tsp", "markdown-tokens"].join(sep)) return true;
     return layers[layer].includes(path.split(sep)[0]);
   }
   if (isAbsolute(name) || name.startsWith("#")) return false;
-  return layer === "screens" || (layer === "markdown" && name === "marked") ||
+  return layer === "screens" ||
     ((layer === "core" || layer === "tsp") && !/(?:^|[\/@_-])(?:collab|tern|tsp)(?:$|[\/@_-])/i.test(name));
 }
 
@@ -63,6 +64,9 @@ test("engine cannot import a view, and core cannot import Collab or TSP", () => 
   expect(canImport("engine", resolve(root, "engine/index.ts"), "../screens/main")).toBe(false);
   expect(canImport("core", resolve(root, "core/index.ts"), "@tern/tsp")).toBe(false);
   expect(canImport("core", resolve(root, "core/index.ts"), "../engine")).toBe(false);
+  expect(canImport("core", resolve(root, "core/index.ts"), "../tsp/markdown-tokens")).toBe(false);
+  expect(canImport("core", resolve(root, "core/Markdown.tsx"), "../tsp/markdown")).toBe(false);
+  expect(canImport("tsp", resolve(root, "tsp/index.tsx"), "../core/Markdown")).toBe(false);
   expect(canImport("core", resolve(root, "core/index.ts"), "react")).toBe(true);
   expect(canImport("screens", resolve(root, "screens/main.tsx"), "../engine")).toBe(true);
 });

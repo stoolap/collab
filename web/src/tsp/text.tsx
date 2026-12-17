@@ -1,7 +1,7 @@
 import { Fragment, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { object } from "../engine";
-import { linkKind } from "../markdown/tokens";
 import { classes, number, pick, text, type NodeView } from "./common";
+import { linkKind } from "./markdown-tokens";
 import { KeyChord } from "./symbols";
 
 type Run = { t: string; s?: string; href?: string; title?: string; fx?: string };
@@ -26,10 +26,6 @@ function readRuns(value: unknown): Run[] {
     if (!object(run) || typeof run.t !== "string" || !run.t) return [];
     return [{ t: run.t, s: text(run.s), href: text(run.href), title: text(run.title), fx: pick(run.fx, ["pulse", "shimmer"]) }];
   });
-}
-
-export function TextRuns({ value }: { value: unknown }) {
-  return typeof value === "string" ? value : <>{readRuns(value).map((run, i) => <Fragment key={i}>{paint(run)}</Fragment>)}</>;
 }
 
 export function ProseLink({ href, children, className }: { href: string; children: ReactNode; className?: string }) {
@@ -60,6 +56,7 @@ function paint(run: Run): ReactNode {
   return href ? <ProseLink href={href}>{span}</ProseLink> : span;
 }
 
+const paintRuns = (runs: Run[]) => runs.map((run, i) => <Fragment key={i}>{paint(run)}</Fragment>);
 const visible = (runs: Run[]) => runs.filter(run => !has(run, "hide"));
 const size = (value: string) => Array.from(value).length;
 const fits = (runs: Run[], max: number) => runs.reduce((sum, run) => sum + size(run.t), 0) <= max;
@@ -110,19 +107,21 @@ function FitText({ runs, mode }: { runs: Run[]; mode: "start" | "middle" }) {
     observer.observe(mark);
     return () => observer.disconnect();
   }, []);
-  return <><span className="sf-text-ruler" aria-hidden="true" ref={ruler} />{fit(visible(runs), columns, mode).map((run, i) => <Fragment key={i}>{paint(run)}</Fragment>)}</>;
+  return <><span className="sf-text-ruler" aria-hidden="true" ref={ruler} />{paintRuns(fit(visible(runs), columns, mode))}</>;
 }
 
 export function TextView({ node: { props: p }, attrs }: NodeView) {
   const clamp = Math.floor(number(p.lines) ?? 0);
   const cut = pick(p.truncate, ["end", "start", "middle"]);
   const single = p.wrap === "none" || clamp === 1 || (p.wrap == null && p.lines == null && !!cut);
-  const value = Array.isArray(p.spans) ? p.spans : text(p.text);
+  const spans = Array.isArray(p.spans) ? p.spans : undefined;
+  const plain = spans ? undefined : text(p.text);
   const edge = cut === "start" || cut === "middle" ? cut : undefined;
-  const runs = single && edge ? readRuns(value) : undefined;
+  const runs = spans || (single && edge) ? readRuns(spans ?? plain) : undefined;
+  const title = attrs.title ?? (single && (runs ? visible(runs).map(run => run.t).join("") : plain) || undefined);
   const style = (clamp > 1 ? { ...attrs.style, "--sf-lines": clamp } : attrs.style) as CSSProperties;
   return <div {...attrs} style={style} className={classes(attrs.className, single && "nowrap", !single && p.wrap === "char" && "char", p.measure === "prose" && "prose", clamp > 1 && "sf-text-clamp")}
-    title={attrs.title ?? ((single && (runs?.map(run => run.t).join("") ?? text(p.text))) || undefined)}>
-    {runs && edge ? <FitText runs={runs} mode={edge} /> : <TextRuns value={value} />}
+    title={title}>
+    {runs && single && edge ? <FitText runs={runs} mode={edge} /> : runs ? paintRuns(runs) : plain}
   </div>;
 }
