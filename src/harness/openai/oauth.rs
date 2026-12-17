@@ -509,7 +509,8 @@ fn state_matches(query: &str, state: &str) -> bool {
 /// The page has Tern's setup screen look: the bloom logo (the same
 /// logo.svg, inline, as the page loads nothing), the word mark as in
 /// collab.css `collab.word`, a centred title and a note in a narrow column,
-/// left-aligned.
+/// left-aligned. Its colors are the web palette, web/src/tsp/theme.css, and
+/// its logo has the web code screen's size.
 const CALLBACK_PAGE: &str = concat!(
     r#"<!doctype html>
 <html lang="en">
@@ -518,39 +519,28 @@ const CALLBACK_PAGE: &str = concat!(
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>collab sign-in</title>
 <style>
-:root {
-    color-scheme: light dark;
-    --background: #f6f8fa;
-    --ink: #1f2630;
-    --muted: #5a6676;
-    --accent: #2f6fd6;
-}
-@media (prefers-color-scheme: dark) {
-    :root {
-        --background: #141a21;
-        --ink: #d3dae3;
-        --muted: #8e9aab;
-        --accent: #5b95ee;
-    }
-}
+"#,
+    include_str!("../../../web/src/tsp/theme.css"),
+    r#"
+:root { color-scheme: light dark; }
 body {
     margin: 0;
     min-height: 100vh;
     display: grid;
     place-items: center;
-    background: var(--background);
-    color: var(--ink);
+    background: var(--theme-page);
+    color: var(--theme-text);
     font: 15px/1.5 "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, "SF Pro Text", Inter, Cantarell, Roboto, system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
     text-align: center;
 }
 main { margin: 24px; display: flex; flex-direction: column; align-items: center; }
-.logo { width: 72px; height: 68px; margin-bottom: 8px; color: var(--accent); }
-.logo svg { display: block; }
+.logo { width: clamp(64px, min(30vw, 18vh), 120px); margin-bottom: 8px; color: var(--theme-brand); }
+.logo svg { display: block; width: 100%; height: auto; }
 h1 { margin: 0; font-size: 48px; line-height: 1.15; font-weight: 700; letter-spacing: -0.02em; }
 p { margin: 0; }
 .title { margin-top: 28px; font-size: 16px; font-weight: 600; }
-.note { margin-top: 4px; max-width: 36ch; text-align: left; color: var(--muted); }
+.note { margin-top: 4px; max-width: 36ch; text-align: left; color: var(--theme-muted); }
 </style>
 </head>
 <body>

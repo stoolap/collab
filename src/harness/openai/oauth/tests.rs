@@ -435,7 +435,9 @@ fn the_listener_answers_only_its_callback_and_shows_no_code() {
                 "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'",
             ]
         );
-        assert!(body.contains("<h1>collab</h1>") && body.contains("prefers-color-scheme: dark"));
+        // the web palette, so the page matches the web code screen in light and dark
+        assert!(body.contains("<h1>collab</h1>") && body.contains(include_str!("../../../../web/src/tsp/theme.css")));
+        assert!(body.contains("color: var(--theme-brand)") && body.contains("color-scheme: light dark"));
         // the bloom logo is inline and every platform's interface font is named
         assert_eq!(body.matches("<circle").count(), include_str!("../../../tui/logo.svg").matches("<circle").count());
         assert!(["\"Segoe UI\"", "-apple-system", "Inter", "Cantarell", "Roboto", "system-ui"].iter().all(|f| body.contains(f)));

@@ -55,6 +55,9 @@ body { margin: 0; }
   --connection-padding: clamp(1rem, 5vw, 1.5rem);
   --connection-top: min(10vh, 4.5rem);
   --connection-space: 1.25rem;
+  /* 120px wide, smaller in a narrow or short window so the card stays in view. */
+  --connection-logo: clamp(64px, min(30vw, 18vh), 120px);
+  --connection-logo-space: 1.5rem;
   --connection-gap: .5rem;
   --connection-round: .75rem;
   --connection-title-size: 1.35rem;
@@ -75,7 +78,7 @@ body { margin: 0; }
   border: 1px solid var(--border);
   border-radius: var(--connection-round);
 }
-.connection-logo svg { display: block; margin: 0 auto var(--connection-space); color: var(--theme-brand); }
+.connection-logo svg { display: block; width: var(--connection-logo); height: auto; margin: 0 auto var(--connection-logo-space); color: var(--theme-brand); }
 #title { margin: 0; font-size: var(--connection-title-size); }
 #status { color: var(--muted); margin: var(--connection-gap) 0 0; }
 #pair { display: grid; gap: var(--connection-gap); margin-top: var(--connection-space); }

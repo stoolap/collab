@@ -178,6 +178,15 @@ export async function verifyPalette({ corpus, base, capture, evaluate, send }) {
     cases.push({ name: `connection-${scheme}`, ...result });
     await capture(`palette-connection-${scheme}`);
   }
+  // The logo is 120px wide, smaller in a narrow or short window, and the card stays in view.
+  for (const [width, height, logo] of [[1000, 700, 120], [320, 640, 96], [1000, 560, 101], [320, 560, 96]]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    const fit = await evaluate(`(() => ({ logo: Math.round(document.querySelector('.connection-logo svg').getBoundingClientRect().width),
+      button: document.querySelector('#pair button').getBoundingClientRect().bottom <= innerHeight,
+      scroll: document.documentElement.scrollHeight > innerHeight }))()`);
+    assert.deepEqual(fit, { logo, button: true, scroll: false }, `connection ${width}x${height}`);
+  }
+  await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
   for (const { name, checked, low } of cases) console.log(`${name}: ${checked} text samples, ${low.length} below 4.5:1`);
   assert.deepEqual(cases.filter(result => result.low.length), [], "visible text must have 4.5:1 contrast");
   assert.deepEqual(changed, { changed: 2, outside: true });
