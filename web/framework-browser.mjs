@@ -708,13 +708,34 @@ try {
     const running = [];
     for (const kind of kinds) running.push(await moving(kind));
     assert.ok(running.slice(0, 3).every(n => n > 0), `animations with motion: ${running}`);
+    // A value set after the first draw: with motion it eases to the new value, under reduced motion it is there at once.
+    const updates = async () => {
+      const changes = [["meter", "main.shapes.blocks", { value: 0.9 }], ["meter", "main.bars.md.m", { value: 0.2 }],
+        ["chart", "main.bars", { series: [{ value: 9 }, { value: 1 }, { value: 4 }, { value: 2 }, { value: 6 }] }], ["progress", "main.part", { value: 0.9 }]];
+      const found = [];
+      for (const [kind, id, props] of changes) {
+        await sizes(kind, "*");
+        // the arrival animations end first: only what the update starts is counted
+        await new Promise(r => setTimeout(r, 1500));
+        found.push(await evaluate(`(async () => {
+          window.kind.accept({ dir: "out", verb: "f", params: {}, body: { sf: "s1", s: 99, ops: [["set", ${JSON.stringify(id)}, ${JSON.stringify(props)}]] } });
+          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+          return document.querySelector('main .tsp-surface').shadowRoot.getAnimations().filter(a => a.playState === 'running').length;
+        })()`));
+      }
+      return found;
+    };
+    const eased = await updates();
+    assert.ok(eased.every(n => n > 0), `transitions after an update with motion: ${eased}`);
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
     const still = [];
     for (const kind of kinds) still.push(await moving(kind));
+    const updated = await updates();
     await send("Emulation.setEmulatedMedia", { features: [] });
     assert.deepEqual(still, [0, 0, 0, 0, 0, 0], "reduced motion");
+    assert.deepEqual(updated, [0, 0, 0, 0], "reduced motion after an update");
   }
-  console.log("Chromium: meter, chart, progress, stats and effort sizes match Tern's layout at 1000 and 420 px; reduced motion stills every kind");
+  console.log("Chromium: meter, chart, progress, stats and effort sizes match Tern's layout at 1000 and 420 px; reduced motion stills every kind, also after an update");
   // A field sends no events of its own: only its look is compared.
   for (const kind of shots ? ["field"] : []) {
     const records = readFileSync(new URL(`${kind}.jsonl`, fixtures), "utf8").trim().split("\n").map(JSON.parse).filter(record => record.dir === "out");

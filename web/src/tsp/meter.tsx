@@ -84,7 +84,7 @@ function Blocks({ parts, value, cells }: { parts?: Part[]; value?: number; cells
 }
 
 // A live level: round bars mirrored about the middle that swing with the value. Still at zero, under
-// reduced motion, and while the document is hidden.
+// reduced motion (also once it is turned on), and while the document is hidden.
 function Wave({ value }: { value: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const level = useRef(value);
@@ -93,7 +93,8 @@ function Wave({ value }: { value: number }) {
     const element = canvas.current;
     const context = element?.getContext("2d");
     if (!element || !context) return;
-    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+    let still = reduce.matches;
     let shown = still ? level.current : 0;
     let frame = 0;
     let last = 0;
@@ -129,8 +130,22 @@ function Wave({ value }: { value: number }) {
     };
     tick();
     const show = () => { if (!document.hidden && timer === undefined) { cancelAnimationFrame(frame); tick(); } };
+    // A changed preference drops the pending repaint and draws once as it now says.
+    const prefer = () => {
+      still = reduce.matches;
+      clearTimeout(timer);
+      cancelAnimationFrame(frame);
+      timer = undefined;
+      if (!document.hidden) tick();
+    };
     document.addEventListener("visibilitychange", show);
-    return () => { clearTimeout(timer); cancelAnimationFrame(frame); document.removeEventListener("visibilitychange", show); };
+    reduce.addEventListener("change", prefer);
+    return () => {
+      clearTimeout(timer);
+      cancelAnimationFrame(frame);
+      document.removeEventListener("visibilitychange", show);
+      reduce.removeEventListener("change", prefer);
+    };
   }, [value]);
   return <canvas ref={canvas} className="sf-mt-wave" aria-hidden="true" />;
 }

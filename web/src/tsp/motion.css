@@ -151,6 +151,5 @@
   .sf-fx-shimmer { background: none; color: inherit; }
   .sf-shimmer .sf-fx-shimmer > * { color: var(--sf-ink, inherit); }
   .sf-progress.indeterminate .fill { animation: none; width: 100%; opacity: .35; }
-  :is(.sf-progress .fill, .sf-mt-fill, .sf-mt-part, .sf-mt-ring .arc, .sf-eff *) { transition: none !important; }
-  .sf-mt-blocks i { transition-duration: .15s; }
+  :is(.sf-progress .fill, .sf-mt-fill, .sf-mt-part, .sf-mt-ring .arc, .sf-mt-blocks i, .sf-eff *) { transition: none !important; }
 }

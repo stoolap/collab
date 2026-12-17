@@ -70,14 +70,16 @@ function Elapsed({ node: { props: p }, attrs }: NodeView) {
   const [anchor, setAnchor] = useState(() => ({ age, at: Date.now() }));
   if (anchor.age !== age) setAnchor({ age, at: Date.now() });
   const shown = (now: number) => stopped ?? (age < 0 ? Math.max(0, -age - (now - anchor.at)) : age + now - anchor.at);
-  const now = useNow(at => {
+  // The clock's last tick may be older than a new anchor: then the anchor's time is now.
+  const clock = (at: number) => Math.max(at, anchor.at);
+  const now = clock(useNow(at => {
     if (stopped !== undefined) return;
-    const ms = shown(at);
+    const ms = shown(clock(at));
     if (age < 0 && ms <= 0) return;
     // Wait for the next change of the text: tenths below a minute in short format, else seconds.
     const step = format === "short" && ms < 60000 ? 100 : 1000;
     return age < 0 ? (ms % step || step) : step - (ms % step);
-  });
+  }));
   return <span {...attrs} role="timer">{formatElapsed(shown(now), format)}</span>;
 }
 

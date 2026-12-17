@@ -27,7 +27,7 @@ function mount() {
     tsp.accept(out("o", { id: "s" }));
     tsp.accept(out("f", { sf: "s", s: 1, ops: [["add", "main", "s", null, { id: "main", k: "col", p: {}, c: nodes }]] }));
   });
-  const set = (id: string, props: object, s: number) => act(() => { tsp.accept(out("f", { sf: "s1", s, ops: [["set", id, props]] })); });
+  const set = (id: string, props: object, s: number, sf = "s1") => act(() => { tsp.accept(out("f", { sf, s, ops: [["set", id, props]] })); });
   view = { done: () => { act(() => tsp.dispose()); host.remove(); } };
   return { sent, $, $$, node, play, draw, set };
 }
@@ -68,6 +68,52 @@ test("elapsed ticks from the age it got, counts down to zero, and waits while th
   expect(read("main.countdown.e")).toBe("0:00");
   expect(vi.getTimerCount()).toBe(1);
   hidden.mockRestore();
+});
+
+test("a new age long after the last tick counts from now, not from that tick", () => {
+  vi.useFakeTimers();
+  const v = mount();
+  v.draw([node("e", "elapsed", { age: -1000 })]);
+  tick(1100);
+  expect(v.node("e").textContent).toBe("0.0s");
+  // at zero the clock stops; ten seconds later a new countdown comes
+  act(() => { vi.advanceTimersByTime(10000); });
+  v.set("e", { age: -5000 }, 2, "s");
+  expect(v.node("e").textContent).toBe("5.0s");
+  tick(1000);
+  expect(v.node("e").textContent).toBe("4.0s");
+});
+
+test("an open wave stops moving once reduced motion is turned on", () => {
+  vi.useFakeTimers();
+  const changed = new Set<() => void>();
+  const reduce = {
+    matches: false,
+    addEventListener: (_: string, f: () => void) => changed.add(f),
+    removeEventListener: (_: string, f: () => void) => changed.delete(f),
+  };
+  const other = { matches: false, addEventListener() {}, removeEventListener() {} };
+  vi.stubGlobal("matchMedia", vi.fn((query: string) => query.includes("reduced-motion") ? reduce : other));
+  let paints = 0;
+  const context = { setTransform() {}, clearRect() { paints++; }, beginPath() {}, roundRect() {}, fill() {}, fillStyle: "" };
+  const canvas = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as never);
+  try {
+    const v = mount();
+    v.draw([node("w", "meter", { style: "wave", value: 0.6 })]);
+    tick(500);
+    const moving = paints;
+    expect(moving).toBeGreaterThan(5);
+    reduce.matches = true;
+    act(() => changed.forEach(f => f()));
+    tick(100);
+    // one still frame as it changed, then none
+    expect(paints).toBe(moving + 1);
+    tick(1000);
+    expect(paints).toBe(moving + 1);
+  } finally {
+    canvas.mockRestore();
+    vi.unstubAllGlobals();
+  }
 });
 
 test("progress clamps and rounds its value and is indeterminate without one", () => {

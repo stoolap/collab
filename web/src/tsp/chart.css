@@ -125,6 +125,8 @@
   .sf-chart .sg { animation: sf-chart-fade .5s ease-out backwards; animation-delay: calc(var(--i) * 60ms); }
   .sf-chart .lr { animation: sf-chart-fade .32s ease-out backwards; animation-delay: calc(120ms + var(--i) * 50ms); }
 }
+/* Reduced motion: a new value or a hover changes at once. */
+@media (prefers-reduced-motion: reduce) { .sf-chart * { transition: none !important; } }
 @keyframes sf-chart-cell { from { opacity: 0; } }
 @keyframes sf-chart-bar { from { transform: scaleY(0); } }
 @keyframes sf-chart-draw { from { stroke-dasharray: 1 1; stroke-dashoffset: 1; } to { stroke-dasharray: 1 1; stroke-dashoffset: 0; } }
