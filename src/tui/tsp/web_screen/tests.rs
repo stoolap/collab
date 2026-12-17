@@ -490,3 +490,29 @@ fn tern_browser_frame_cost() {
     let elapsed = start.elapsed();
     println!("COLLAB_BENCH {} {} {}", crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes, elapsed.as_nanos());
 }
+
+/// One browser key handed to the loop through a queue with room: the cost
+/// every typed character pays in `Drive::notice`.
+#[test]
+#[ignore = "measure on a quiet core"]
+fn browser_key_notice_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+
+    let inbox = WebScreenInbox::default();
+    let generation = inbox.reserve();
+    let (send, notices) = mpsc::sync_channel(32);
+    let (_commands, receive) = mpsc::sync_channel(16);
+    let notify: Wake = Arc::new(|| {});
+    let drive = Drive { inbox, generation, control: Arc::default(), notify, send, receive };
+    let count: usize = std::env::var("COLLAB_BENCH_LOOPS").unwrap().parse().unwrap();
+    let key = tern_sdk::keys::Key { name: "a".into(), text: Some("a".into()), ..Default::default() };
+    let mut keys: Vec<_> = (0..count).map(|_| Notice::Input(Box::new(Input::Key(key.clone())), 0)).collect();
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = Instant::now();
+    for notice in keys.drain(..) {
+        assert!(drive.notice(notice));
+        drop(notices.try_recv().unwrap());
+    }
+    let elapsed = start.elapsed();
+    println!("COLLAB_BENCH {} {} {}", crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes, elapsed.as_nanos());
+}
