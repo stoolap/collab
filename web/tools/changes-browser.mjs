@@ -130,6 +130,13 @@ export async function verifyRecordedChanges({ evaluate, send }, { harness }) {
   // Narrow: the files over the diff; only the diff scrolls sideways.
   await viewport(360);
   await draw(scene(), true);
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
+  await mouse(".sf-changes-stat", false);
+  await new Promise(r => setTimeout(r, 450));
+  assert.equal(await evaluate(`(() => {
+    const view = ${root}.querySelector('.sf-main-viewport'), tip = ${root}.querySelector('.sf-changes-tip').getBoundingClientRect();
+    return tip.right <= view.getBoundingClientRect().left + view.clientWidth && tip.left >= 0;
+  })()`), true, "360 px: the hover list stays inside the conversation");
   await mouse(".sf-changes-stat");
   await settle();
   await evaluate(`${root}.querySelectorAll('.sf-changes-file')[2].click()`);

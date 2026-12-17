@@ -73,7 +73,15 @@ function Counts({ added, removed }: { added: number; removed: number }) {
 
 function FileTip({ id, steps, store }: { id: string; steps: readonly Step[]; store: ViewStore }) {
   const { files } = recordedChanges(steps, store.node);
-  return <span role="tooltip" id={id} className="sf-changes-tip">
+  const tip = useRef<HTMLSpanElement>(null);
+  // Near the right edge the list moves left, so it stays inside the conversation.
+  useLayoutEffect(() => {
+    const el = tip.current, area = el?.closest(".sf-main-viewport") ?? el?.ownerDocument.documentElement;
+    if (!el || !area) return;
+    const over = el.getBoundingClientRect().right - area.getBoundingClientRect().left - area.clientWidth;
+    if (over > 0) el.style.translate = `${-Math.ceil(over)}px 0`;
+  }, []);
+  return <span ref={tip} role="tooltip" id={id} className="sf-changes-tip">
     {files.length ? folders(files).map(group => <Fragment key={group.dir}>
       {group.dir && <span className="sf-changes-dir"><Icon name="folder" />{group.dir}</span>}
       {group.files.map(file => <span key={file.path} className="sf-changes-tip-file" data-nested={group.dir ? "" : undefined}>
