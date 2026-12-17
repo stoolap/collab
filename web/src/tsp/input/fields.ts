@@ -297,6 +297,10 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     const primary = program.mac ? e.metaKey : e.ctrlKey;
     const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
     if (e.key === "Enter" && plain && store.files && local(node) && store.files.wait(node.id)) return e.preventDefault();
+    // Let Tab enter and leave the receipt actions without changing composer Tab keys.
+    if (e.key === "Tab" && !e.metaKey && !e.ctrlKey && !e.altKey &&
+      (target.closest('[data-role="omp.fleet.receipt.acts"]') ||
+        target === page() && target.querySelector('[data-role="omp.fleet.receipt.acts"] button'))) return;
     if (target === page() && (plain || e.key === " " && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) &&
       ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key)) return;
     // Copy a selection of the page in the browser; paste goes as a paste, not as a key.

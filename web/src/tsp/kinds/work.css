@@ -10,7 +10,7 @@
 [data-role="omp.fleet.receipt"] {
   --receipt-ink: var(--work-dim);
   flex-flow: row wrap;
-  align-items: baseline;
+  align-items: center;
   gap: var(--theme-space-2) var(--theme-space-8);
 }
 [data-role="omp.fleet.receipt"][data-status="done"] { --receipt-ink: var(--work-good); }
@@ -40,6 +40,14 @@
 [data-role="omp.fleet.receipt.meta"] { font-variant-numeric: var(--theme-numbers); }
 [data-role="omp.fleet.receipt.line"]:empty { display: none; }
 [data-role="omp.fleet.receipt.acts"] { margin-inline-start: auto; }
+@media (hover: hover) {
+  [data-role="omp.fleet.receipt"]:not(:hover, :focus-within, [data-status="failed"]) [data-role="omp.fleet.receipt.acts"] {
+    opacity: 0;
+  }
+}
+@media (hover: hover) and (not (any-pointer: coarse)) {
+  [data-role="omp.fleet.receipt.acts"] > .sf-button { height: var(--theme-ui-line); }
+}
 
 .sf-tool, .sf-agent, .sf-checklist, .sf-block { position: relative; min-width: 0; }
 .sf-tool :is(button), .sf-checklist :is(button), .sf-block :is(button) {
