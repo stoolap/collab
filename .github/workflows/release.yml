@@ -22,8 +22,23 @@ jobs:
       - if: github.event_name == 'push'
         run: python3 release/publish.py check-keys
 
+  web-page:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - run: sh web/build.sh "$PWD/release-web"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-page
+          path: release-web/
+          if-no-files-found: error
+
   build:
-    needs: release-key
+    needs: [release-key, web-page]
     strategy:
       matrix:
         include:
@@ -52,11 +67,17 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-page
+          path: release-web
       - name: Build
         shell: bash
+        env:
+          COLLAB_WEB_PACKAGE: release-web
         run: |
           for t in $(echo "${{ matrix.target }}" | tr , ' '); do
-            cargo build --profile dist --locked --target "$t"
+            cargo build --profile dist --locked --target "$t" --features embedded-web
           done
       - name: Sign macOS binaries
         if: runner.os == 'macOS'
@@ -162,7 +183,6 @@ jobs:
       - name: Smoke test and archive
         shell: bash
         run: |
-          host=$(rustc -vV | sed -n 's/^host: //p')
           # a pushed tag names the version; a rehearsal, on any branch or
           # tag, checks Cargo.toml's
           case $GITHUB_EVENT_NAME in
@@ -170,25 +190,23 @@ jobs:
             *) want="collab $(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)" ;;
           esac
           for t in $(echo "${{ matrix.target }}" | tr , ' '); do
-            # run each binary the runner can run (its own target, and
-            # macOS x86_64 under Rosetta): one that does not start, names
-            # another version or fails the smoke test stops the release
-            bin="target/$t/dist/collab"
+            dist="target/$t/dist"
+            bin="$dist/collab"
             case $t in *windows*) bin="$bin.exe" ;; esac
-            if [ "$t" = "$host" ] || { [ "$t" = x86_64-apple-darwin ] && arch -x86_64 /usr/bin/true 2>/dev/null; }; then
-              got=$("./$bin" --version)
-              if [ "$got" != "$want" ]; then
-                echo "::error::$t prints '$got', not '$want'"
-                exit 1
-              fi
-              echo "$t: $got"
-              tests/release-smoke.sh "$bin"
-            else
-              echo "$t: skipped, this runner cannot run it"
+            if [ "$t" = x86_64-apple-darwin ] && ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+              sudo softwareupdate --install-rosetta --agree-to-license
             fi
+            got=$("./$bin" --version)
+            if [ "$got" != "$want" ]; then
+              echo "::error::$t prints '$got', not '$want'"
+              exit 1
+            fi
+            echo "$t: $got"
+            tests/release-smoke.sh "$bin" release-web
+            cp release-web/licenses.txt "$dist/web-licenses.txt"
             case $t in
-              *windows*) 7z a -tzip "collab-$t.zip" "./target/$t/dist/collab.exe" ;;
-              *) tar -czf "collab-$t.tar.gz" -C "target/$t/dist" collab ;;
+              *windows*) (cd "$dist" && 7z a -tzip "$GITHUB_WORKSPACE/collab-$t.zip" collab.exe web-licenses.txt) ;;
+              *) tar -czf "collab-$t.tar.gz" -C "$dist" collab web-licenses.txt ;;
             esac
           done
       - uses: actions/upload-artifact@v7
@@ -211,6 +229,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@v8
         with:
+          pattern: collab-*
           merge-multiple: true
       # the notes: each commit since the previous release, which collab
       # shows on its first start after an update

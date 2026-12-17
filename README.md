@@ -376,6 +376,10 @@ endpoint keeps unrelated websites, remote machines and other local users
 out; it does **not** protect against a program running as you that
 deliberately targets Collab or the browser.
 
+Release binaries include the browser page on Linux, macOS, and Windows.
+They do not need Node.js or read the page from disk. The release archives
+include `web-licenses.txt` for the page's third-party licenses.
+
 On Linux and macOS, a source build under its repository's `target/` builds
 the page from that repository's committed `main`, not the current checkout.
 It uses Node.js 22.12 or later in 22.x, 24.x, or 26 and later, plus npm

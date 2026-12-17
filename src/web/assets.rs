@@ -11,6 +11,9 @@ const MAX_FILES: usize = 256;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 const MAX_MANIFEST: usize = 65536;
 
+#[cfg(feature = "embedded-web")]
+include!(concat!(env!("OUT_DIR"), "/web_assets.rs"));
+
 pub struct Assets {
     pub(super) page: [u8; 32],
     files: BTreeMap<String, Vec<u8>>,
@@ -55,6 +58,11 @@ fn entries(manifest: &[u8]) -> io::Result<BTreeMap<&str, [u8; 32]>> {
 }
 
 impl Assets {
+    #[cfg(feature = "embedded-web")]
+    pub(crate) fn published() -> io::Result<Self> {
+        Self::embedded(MANIFEST, FILES)
+    }
+
     /// Load compiled-in assets. This path cannot read a disk package.
     pub fn embedded(manifest: &[u8], files: &[(&str, &[u8])]) -> io::Result<Self> {
         let expected = entries(manifest)?;

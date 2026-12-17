@@ -2,15 +2,17 @@
 # The release's smoke test of one collab binary (release.yml), with no
 # account, provider or network: in a new HOME and repository, `collab
 # doctor` answers, and `collab serve` starts, keeps what the person says,
-# and stops.
+# and stops. For an embedded build, compare all files over loopback.
 #
-# Usage: tests/release-smoke.sh BINARY
+# Usage: tests/release-smoke.sh BINARY [WEB_PACKAGE]
 set -eu
-[ "$#" -eq 1 ] || {
-  echo 'usage: tests/release-smoke.sh BINARY' >&2
+[ "$#" -ge 1 ] && [ "$#" -le 2 ] || {
+  echo 'usage: tests/release-smoke.sh BINARY [WEB_PACKAGE]' >&2
   exit 2
 }
 bin=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+package=
+if [ "$#" -eq 2 ]; then package=$(cd "$2" && pwd); fi
 work=$(mktemp -d)
 serve=
 cleanup() {
@@ -21,6 +23,12 @@ trap cleanup EXIT
 fail() {
   echo "release smoke: $*" >&2
   exit 1
+}
+stop_serve() {
+  kill "$serve"
+  wait "$serve" 2>/dev/null || true
+  serve=
+  (collab status) | grep -q '^collab is not running for ' || fail 'status still finds the group after serve ended'
 }
 
 mkdir "$work/home" "$work/repo"
@@ -71,8 +79,27 @@ until (collab status) 2>/dev/null | grep -q '^collab runs for '; do
 done
 (collab say 'release smoke') >/dev/null
 (collab read) | grep -q 'release smoke' || fail 'read does not show what was said'
-kill "$serve"
-wait "$serve" 2>/dev/null || true
-serve=
-(collab status) | grep -q '^collab is not running for ' || fail 'status still finds the group after serve ended'
+stop_serve
+
+if [ -n "$package" ]; then
+  (collab web serve) </dev/null >"$work/web.txt" 2>&1 &
+  serve=$!
+  tries=0
+  until grep -Eq '^Pairing code: [0-9]{3} [0-9]{3}' "$work/web.txt"; do
+    tries=$((tries + 1))
+    if ! kill -0 "$serve" 2>/dev/null || [ "$tries" -ge 60 ]; then
+      cat "$work/web.txt"
+      fail 'web serve did not print a pairing code'
+    fi
+    sleep 0.5
+  done
+  address=$(grep -Eo 'http://127\.0\.0\.1:[0-9]+/' "$work/web.txt" | tail -n 1)
+  [ -n "$address" ] || fail 'web serve did not print a loopback address'
+  while read -r _hash asset; do
+    case $asset in live.html) asset_url= ;; *) asset_url=$asset ;; esac
+    curl -qfsS --noproxy '*' --max-time 5 "$address$asset_url" -o "$work/asset" || fail "cannot fetch $asset"
+    cmp -s "$package/$asset" "$work/asset" || fail "wrong bytes for $asset"
+  done <"$package/SHA256SUMS"
+  stop_serve
+fi
 echo "release smoke: $(collab --version) passed"

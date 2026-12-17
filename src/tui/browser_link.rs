@@ -281,7 +281,26 @@ fn load(data: &Path, stopped: &dyn Fn() -> bool) -> io::Result<Assets> {
     super::web_package::load(data, stopped)
 }
 
-#[cfg(not(all(any(target_os = "linux", target_os = "macos"), not(feature = "embedded-web"))))]
+#[cfg(feature = "embedded-web")]
+fn load(_: &Path, stopped: &dyn Fn() -> bool) -> io::Result<Assets> {
+    if stopped() {
+        return Err(io::Error::new(io::ErrorKind::Interrupted, "Web page load stopped."));
+    }
+    Assets::published()
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", feature = "embedded-web")))]
 fn load(_: &Path, _: &dyn Fn() -> bool) -> io::Result<Assets> {
     Err(io::Error::other("This build does not include a browser page. A Linux or macOS source build can build the page."))
+}
+
+#[cfg(all(test, feature = "embedded-web"))]
+mod tests {
+    #[test]
+    fn published_page_ignores_disk_and_can_stop_before_loading() {
+        let data = tempfile::tempdir().unwrap();
+        std::fs::write(data.path().join("web"), "Not a package directory").unwrap();
+        assert!(super::load(data.path(), &|| false).is_ok());
+        assert!(matches!(super::load(data.path(), &|| true), Err(e) if e.kind() == std::io::ErrorKind::Interrupted));
+    }
 }
