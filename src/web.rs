@@ -251,6 +251,8 @@ fn handle(socket: TcpStream, shared: &Shared, id: u64) -> io::Result<()> {
     if request.path != "/live" {
         return if let Some((mime, bytes)) = assets.serve(&request.path) {
             wire::response(input.get_mut(), "200 OK", mime, &request.host, bytes)
+        } else if request.path == "/favicon.ico" {
+            wire::response(input.get_mut(), "204 No Content", "image/svg+xml", &request.host, b"")
         } else {
             wire::response(input.get_mut(), "404 Not Found", "text/plain; charset=utf-8", &request.host, b"Not found.")
         };

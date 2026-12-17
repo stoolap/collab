@@ -47,7 +47,7 @@ function raster(bytes: Uint8Array): (Dimensions & { mime: Mime }) | undefined {
 }
 
 const validRaster = (w: number, h: number) => w > 0 && h > 0 && w <= maxSide && h <= maxSide;
-// The live page allows `img-src blob:` only; the store revokes each address on close.
+// Content images use blob addresses; the store revokes each address on close.
 const source = (mime: string, bytes: Uint8Array<ArrayBuffer>) => URL.createObjectURL(new Blob([bytes], { type: mime }));
 
 /** Blob IDs and subscriptions are shared by surfaces of one mounted program. */

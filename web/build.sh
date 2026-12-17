@@ -28,7 +28,7 @@ for (const item of readdirSync(stage, { withFileTypes: true })) {
     }
   } else throw new Error('Unexpected file in the web build');
 }
-if (!files.includes('live.html') || !files.includes('licenses.txt')) throw new Error('Incomplete web build');
+if (!['live.html', 'licenses.txt', 'assets/favicon.svg'].every(path => files.includes(path))) throw new Error('Incomplete web build');
 const html = readFileSync(join(stage, 'live.html'), 'utf8');
 if ([...html.matchAll(/<script\b[^>]*>/gi)].some(([tag]) => !/\bsrc=/.test(tag)) || /\b(?:src|href)=["']data:/i.test(html)) {
   throw new Error('The web page must use external scripts and assets');

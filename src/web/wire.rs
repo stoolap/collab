@@ -138,10 +138,16 @@ pub(super) fn response(stream: &mut impl Write, status: &str, mime: &str, host: 
     write!(
         stream,
         "HTTP/1.1 {status}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\
-        Content-Type: {mime}\r\nContent-Length: {}\r\n\
-        Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src blob:; font-src 'self'; \
-        connect-src ws://{host}; base-uri 'none'; frame-ancestors 'none'; form-action 'none'\r\n\r\n",
-        body.len()
+        Content-Type: {mime}\r\n",
+    )?;
+    if status != "204 No Content" {
+        write!(stream, "Content-Length: {}\r\n", body.len())?;
+    }
+    write!(
+        stream,
+        "\
+        Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; font-src 'self'; \
+        connect-src ws://{host}; base-uri 'none'; frame-ancestors 'none'; form-action 'none'\r\n\r\n"
     )?;
     stream.write_all(body)
 }
@@ -283,7 +289,7 @@ mod tests {
         response(&mut head, "200 OK", "text/html", "127.0.0.1:1", b"").unwrap();
         let img_src = |s: &str| s.split("img-src ").nth(1).and_then(|r| r.split(';').next()).map(str::to_owned);
         let live = img_src(std::str::from_utf8(&head).unwrap());
-        assert_eq!(live.as_deref(), Some("blob:"));
+        assert_eq!(live.as_deref(), Some("'self' blob:"));
         assert_eq!(img_src(include_str!("../../web/framework.html")), live);
     }
 }

@@ -144,7 +144,11 @@ impl Assets {
     }
 
     pub(super) fn serve(&self, url: &str) -> Option<(&'static str, &[u8])> {
-        let path = if url == "/" { "live.html" } else { url.strip_prefix('/')? };
+        let path = match url {
+            "/" => "live.html",
+            "/favicon.ico" => "assets/favicon.svg",
+            _ => url.strip_prefix('/')?,
+        };
         let bytes = self.files.get(path)?;
         let mime = match path.rsplit_once('.')?.1 {
             "html" => "text/html; charset=utf-8",
@@ -152,6 +156,7 @@ impl Assets {
             "css" => "text/css; charset=utf-8",
             "txt" => "text/plain; charset=utf-8",
             "woff2" => "font/woff2",
+            "svg" => "image/svg+xml",
             _ => "application/octet-stream",
         };
         Some((mime, bytes))
@@ -175,6 +180,17 @@ pub(super) mod tests {
         assert!(assets.serve("/SHA256SUMS").is_none());
         for bad in [manifest.replace('\n', "\r\n"), format!("{manifest}{manifest}"), manifest.replace("live.html", "assets/../live.html")] {
             assert!(Assets::embedded(bad.as_bytes(), &files).is_err());
+        }
+    }
+
+    #[test]
+    fn the_favicon_alias_serves_the_verified_svg() {
+        let (manifest, files) = fixture();
+        let icon: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg"/>"#;
+        let manifest = format!("{}  assets/favicon.svg\n{manifest}", hex(&sha(icon)));
+        let assets = Assets::embedded(manifest.as_bytes(), &[("assets/favicon.svg", icon), files[0], files[1]]).unwrap();
+        for path in ["/assets/favicon.svg", "/favicon.ico"] {
+            assert_eq!(assets.serve(path), Some(("image/svg+xml", icon)));
         }
     }
 

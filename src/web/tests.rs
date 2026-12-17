@@ -41,6 +41,20 @@ fn tcp(port: u16) -> TcpStream {
     socket
 }
 
+#[test]
+fn an_old_package_returns_no_content_for_the_favicon_fallback() {
+    let (server, _) = test_server();
+    let port = server.port().unwrap();
+    let mut stream = tcp(port);
+    write!(stream, "GET /favicon.ico HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").unwrap();
+    let mut response = String::new();
+    stream.read_to_string(&mut response).unwrap();
+    let (headers, body) = response.split_once("\r\n\r\n").unwrap();
+    assert!(headers.starts_with("HTTP/1.1 204 No Content\r\n"));
+    assert!(!headers.contains("Content-Length:"));
+    assert!(body.is_empty());
+}
+
 impl Client {
     fn connect(port: u16) -> Self {
         let host = format!("127.0.0.1:{port}");
