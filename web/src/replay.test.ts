@@ -21,25 +21,50 @@ test("applies tree order, deletion, props and Unicode text atomically", () => {
   expect(surface.node("a")).toBeUndefined();
 });
 
-test("a broken frame rolls back its whole tree and disables actions on that surface", () => {
+test("only a rejected operation is rolled back; later operations and actions still work", () => {
   const surface = new Surface("s1", registry);
   surface.apply(1, [add("main", "s1", "col"), add("button", "main", "button")]);
-  const main = surface.node("main");
   const button = surface.node("button");
-  expect(surface.mayAct("button")).toBe(true);
-  const result = surface.apply(2, [["del", "button"], add("bad", "main"), ["set", "missing", { text: "no" }]]);
-  expect(result).toEqual({ changes: [], effects: [], error: "Unknown ID: missing" });
-  expect(surface.node("main")).toBe(main);
+  const result = surface.apply(7, [
+    ["add", "broken", "main", null, { id: "broken", k: "col", c: [{ id: "reused", k: "text" }, { id: "button", k: "text" }] }],
+    ["move", "button", "s1", "missing"],
+    ["set", "broken", { text: "not applied" }],
+    add("reused", "main", "text", { text: "works" }),
+    ["del", "reused"],
+    ["focus", "reused"],
+    add("tail", "main"),
+  ]);
+  expect(result.rejected).toEqual([
+    { op: 0, msg: "Duplicate or empty ID: button" }, { op: 1, msg: "Invalid sibling" },
+    { op: 2, msg: "Unknown ID: broken" }, { op: 5, msg: "Unknown ID: reused" },
+  ]);
+  expect(result.effects).toEqual([]);
+  expect(result.error).toBeUndefined();
+  expect(surface.sequence).toBe(7);
+  expect(surface.node("main")?.children).toEqual(["button", "tail"]);
   expect(surface.node("button")).toBe(button);
-  expect(surface.node("bad")).toBeUndefined();
-  expect(surface.mayAct("button")).toBe(false);
-  expect(surface.apply(2, []).error).toBe(result.error);
+  expect(surface.node("broken")).toBeUndefined();
+  expect(surface.mayAct("button")).toBe(true);
+  expect(surface.apply(8, false).error).toBe("Expected frame operations");
+  expect(surface.sequence).toBe(7);
+  expect(surface.apply(2, [["set", "tail", { text: "live" }]]).rejected).toBeUndefined();
+  expect(surface.sequence).toBe(2);
+  expect(surface.node("tail")?.props.text).toBe("live");
+});
 
-  const gap = new Surface("s2", registry);
-  expect(gap.apply(2, []).error).toBe("Expected frame 1, got 2");
-  const cycle = new Surface("s3", registry);
-  expect(cycle.apply(1, [add("a", "s3", "col"), add("b", "a"), ["move", "a", "b", null]]).error).toBe("Move would create a cycle");
-  expect(cycle.roots).toEqual([]);
+test("rejects cycles, excess depth and invalid UTF-16 splice boundaries", () => {
+  const surface = new Surface("s", registry);
+  const chain = Array.from({ length: 64 }, (_, i) => add(`d${i}`, i ? `d${i - 1}` : "s", "col"));
+  const { rejected } = surface.apply(1, [...chain, add("code", "s", "code", { text: "a😀b" }),
+    ["move", "d0", "d1", null], add("too-deep", "d63"), ["move", "d0", "code", null],
+    ["splice", "code", 2, 1, "SECRET"], ["splice", "code", 1, 1, "SECRET"], ["splice", "code", 4, 1, "SECRET"]]);
+  expect(rejected).toEqual([
+    { op: 65, msg: "Move would create a cycle" }, { op: 66, msg: "Node depth limit exceeded" },
+    { op: 67, msg: "Node depth limit exceeded" }, { op: 68, msg: "Invalid splice" },
+    { op: 69, msg: "Invalid splice" }, { op: 70, msg: "Invalid splice" },
+  ]);
+  expect(surface.roots).toEqual(["d0", "code"]);
+  expect(surface.node("code")?.props.text).toBe("a😀b");
 });
 
 test("unknown kinds block descendants, unknown props block only their node, and roles only warn", () => {
@@ -58,15 +83,19 @@ test("when shown, a hidden replay publishes only the last tree and last focus", 
   const updates: Parameters<Notices["update"]>[1][] = [];
   const closed: string[] = [];
   const warnings: string[] = [];
-  const replay = new Replay(registry, { update: (_, delta) => updates.push(delta), close: id => closed.push(id), warn: message => warnings.push(message) });
+  const errors: Parameters<NonNullable<Notices["frameError"]>>[] = [];
+  const replay = new Replay(registry, { update: (_, delta) => updates.push(delta), close: id => closed.push(id),
+    warn: message => warnings.push(message), frameError: (...error) => errors.push(error) });
   replay.accept(open);
   replay.accept(frame(1, [add("main", "s1", "col"), add("a", "main"), add("b", "main")]));
   updates.length = 0;
   replay.visibility(true);
   replay.accept(frame(2, [["focus", "a"], ["reveal", "a", "start"]]));
-  replay.accept(frame(3, [["focus", "b"], ["scroll", "b", "end"], ["del", "a"]]));
+  replay.accept(frame(3, [["focus", "b"], ["scroll", "b", "end"], ["del", "a"], ["focus", "a"], add("c", "main")]));
+  expect(errors).toEqual([["Unknown ID: a", "s1", 3, 3]]);
   expect(updates).toEqual([]);
   expect(replay.surface("s1")?.node("a")).toBeUndefined();
+  expect(replay.surface("s1")?.node("c")).toBeDefined();
   replay.visibility(false);
   expect(updates).toEqual([{ reset: true, changes: [], effects: [{ type: "focus", id: "b" }] }]);
   replay.accept({ dir: "out", verb: "s", body: {} });
@@ -99,7 +128,6 @@ test("a replay retains a row across 200 additions and removes it when the 300-ro
     const evicted = Array.from({ length: end - first }, (_, n) => ["del", `row${first + n}`]);
     replay.accept(frame(i + 6, [...evicted, ...rows(start, 50)]));
   }
-  expect(surface.error).toBeUndefined();
   expect(surface.node("row20")).toBeUndefined();
   expect(surface.node("main")?.children).toHaveLength(300);
   expect(surface.node("main")?.children[0]).toBe("row280");
@@ -107,10 +135,8 @@ test("a replay retains a row across 200 additions and removes it when the 300-ro
 
 function play(source: string, update: Notices["update"]) {
   const replay = new Replay(registry, {
-    update: (surface, delta) => {
-      expect(surface.error).toBeUndefined();
-      update(surface, delta);
-    },
+    update,
+    frameError: msg => { throw new Error(msg); },
     close: () => {},
     warn: message => { throw new Error(message); },
   });

@@ -36,6 +36,7 @@ export interface Delta {
   readonly effects: readonly Effect[];
   readonly reset?: true;
   readonly error?: string;
+  readonly rejected?: readonly { op: number; msg: string }[];
 }
 
 function requireValue(ok: unknown, message: string): asserts ok {
@@ -50,10 +51,18 @@ function lookup(vocabulary: Vocabulary, kind: string) {
   return Object.hasOwn(vocabulary.kinds, kind) ? vocabulary.kinds[kind] : undefined;
 }
 
+export const frameSequence = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : 0;
+const maxNodes = 200_000;
+const maxDepth = 64;
+
+function splitsPair(text: string, at: number) {
+  const previous = text.charCodeAt(at - 1), next = text.charCodeAt(at);
+  return previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff;
+}
+
 export class Surface {
   readonly #nodes = new Map<string, Node>();
   #sequence = 0;
-  #error?: string;
 
   constructor(readonly id: string, private readonly registry: Registry, readonly options: Props = {}) {
     this.#nodes.set(id, { id, parent: "", kind: "", props: {}, children: [] });
@@ -61,7 +70,6 @@ export class Surface {
 
   get roots() { return this.#nodes.get(this.id)!.children; }
   get sequence() { return this.#sequence; }
-  get error() { return this.#error; }
 
   node(id: string): Node | undefined {
     return id === this.id ? undefined : this.#nodes.get(id);
@@ -87,7 +95,7 @@ export class Surface {
 
   mayAct(id: string): boolean {
     let node = this.node(id);
-    if (this.error || !node || !this.inspect(node).ownActionAllowed) return false;
+    if (!node || !this.inspect(node).ownActionAllowed) return false;
     while ((node = this.node(node.parent))) {
       if (!lookup(this.registry, node.kind) && !lookup(this.registry.pending, node.kind)) return false;
     }
@@ -95,20 +103,17 @@ export class Surface {
   }
 
   apply(sequence: unknown, operations: unknown): Delta {
-    if (this.error) return { changes: [], effects: [], error: this.error };
-    // Keep only the original values of nodes changed in this frame. No view
-    // reads the tree until the frame commits, and rollback restores all IDs.
-    const undo = new Map<string, Node | undefined>();
+    if (!Array.isArray(operations)) return { changes: [], effects: [], error: "Expected frame operations" };
     const changes: Change[] = [];
     const effects: Effect[] = [];
-    const write = (id: string, node?: Node) => {
-      if (!undo.has(id)) undo.set(id, this.#nodes.get(id));
-      if (node) this.#nodes.set(id, node);
-      else this.#nodes.delete(id);
-    };
+    let rejected: { op: number; msg: string }[] | undefined;
+    // Only add can fail halfway through a write. Its new IDs are not linked
+    // to the existing tree until the whole subtree validates.
+    const added: string[] = [];
+    const write = (id: string, node: Node) => this.#nodes.set(id, node);
     const get = (id: unknown): Node => {
       const node = typeof id === "string" ? this.#nodes.get(id) : undefined;
-      requireValue(node, `Unknown ID: ${String(id)}`);
+      if (!node) throw new Error(typeof id === "string" ? `Unknown ID: ${id}` : "Invalid node ID");
       return node;
     };
     const target = (id: unknown) => {
@@ -116,10 +121,14 @@ export class Surface {
       requireValue(node.id !== this.id, "Expected a node ID, got the surface ID");
       return node;
     };
+    const depth = (node: Node) => {
+      let count = 0;
+      for (; node.id !== this.id; node = get(node.parent)) count++;
+      return count;
+    };
     const place = (parent: Node, id: string, before: string | null) => {
       const children = [...parent.children];
       const index = before === null ? children.length : children.indexOf(before);
-      requireValue(index >= 0, `Unknown sibling: ${before}`);
       children.splice(index, 0, id);
       write(parent.id, { ...parent, children });
     };
@@ -127,25 +136,32 @@ export class Surface {
       const parent = get(node.parent);
       write(parent.id, { ...parent, children: parent.children.filter(id => id !== node.id) });
     };
-    const add = (raw: unknown, parent: string): string => {
+    const add = (raw: unknown, parent: string, level: number): string => {
+      requireValue(level <= maxDepth, "Node depth limit exceeded");
+      requireValue(this.#nodes.size < maxNodes, "Surface node limit exceeded");
       requireValue(object(raw) && typeof raw.id === "string" && typeof raw.k === "string", "Invalid node");
       const { id, k, p = {}, c = [] } = raw;
-      requireValue(id && k && !this.#nodes.has(id), `Duplicate or empty ID: ${id}`);
-      requireValue(object(p) && Array.isArray(c), `Invalid node: ${id}`);
-      write(id, { id, parent, kind: k, props: p, children: [] });
-      const children: string[] = c.map(child => add(child, id));
-      if (children.length) write(id, { ...get(id), children });
+      if (!id || !k || this.#nodes.has(id)) throw new Error(`Duplicate or empty ID: ${id}`);
+      if (!object(p) || !Array.isArray(c)) throw new Error(`Invalid node: ${id}`);
+      const children: string[] = [];
+      write(id, { id, parent, kind: k, props: p, children });
+      added.push(id);
+      for (const child of c) children.push(add(child, id, level + 1));
       return id;
     };
     const del = (node: Node) => {
       for (const child of node.children) del(get(child));
-      write(node.id);
+      this.#nodes.delete(node.id);
     };
 
-    try {
-      requireValue(sequence === this.sequence + 1, `Expected frame ${this.sequence + 1}, got ${String(sequence)}`);
-      requireValue(Array.isArray(operations), "Invalid frame operations");
-      for (const op of operations) {
+    const checkDepth = (node: Node, level: number) => {
+      requireValue(level <= maxDepth, "Node depth limit exceeded");
+      for (const child of node.children) checkDepth(get(child), level + 1);
+    };
+
+    for (let index = 0; index < operations.length; index++) {
+      try {
+        const op: unknown = operations[index];
         requireValue(Array.isArray(op), "Invalid operation");
         const [type, id, a, b, c] = op as unknown[];
         switch (type) {
@@ -153,16 +169,20 @@ export class Surface {
           case "move": {
             requireValue(typeof id === "string" && (b === null || typeof b === "string"), "Invalid placement");
             const parent = get(a);
+            requireValue(b === null || (b !== id && parent.children.includes(b)), "Invalid sibling");
             if (type === "add") {
               requireValue(object(c) && c.id === id, "Conflicting add IDs");
-              add(c, parent.id);
+              add(c, parent.id, depth(parent) + 1);
+              added.length = 0;
               changes.push({ type, id, parent: parent.id, before: b });
             } else {
               const node = target(id);
+              let parentDepth = 0;
               for (let ancestor = parent; ancestor.id !== this.id; ancestor = get(ancestor.parent)) {
                 requireValue(ancestor.id !== id, "Move would create a cycle");
+                parentDepth++;
               }
-              if (node.parent === parent.id && b === node.id) break;
+              if (parentDepth + 1 > depth(node)) checkDepth(node, parentDepth + 1);
               remove(node);
               write(id, { ...node, parent: parent.id });
               changes.push({ type, id, parent: parent.id, from: node.parent, before: b });
@@ -194,7 +214,8 @@ export class Surface {
               changes.push({ type, id: node.id, mode: a, text: b });
             } else {
               requireValue(typeof previous === "string" && typeof c === "string" && typeof a === "number" && typeof b === "number" &&
-                Number.isSafeInteger(a) && Number.isSafeInteger(b) && a >= 0 && b >= 0 && a + b <= previous.length, "Invalid splice");
+                Number.isSafeInteger(a) && Number.isSafeInteger(b) && a >= 0 && b >= 0 && a + b <= previous.length &&
+                !splitsPair(previous, a) && !splitsPair(previous, a + b), "Invalid splice");
               text = previous.slice(0, a) + c + previous.slice(a + b);
               changes.push({ type, id: node.id, offset: a, count: b, text: c });
             }
@@ -223,18 +244,15 @@ export class Surface {
           case "resume":
             break;
           default:
-            throw new Error(`Unknown operation: ${String(type)}`);
+            throw new Error("Unknown operation");
         }
+      } catch (error) {
+        for (const id of added) this.#nodes.delete(id);
+        added.length = 0;
+        (rejected ??= []).push({ op: index, msg: error instanceof Error ? error.message : "Invalid operation" });
       }
-      this.#sequence++;
-      return { changes, effects };
-    } catch (error) {
-      for (const [id, node] of undo) {
-        if (node) this.#nodes.set(id, node);
-        else this.#nodes.delete(id);
-      }
-      this.#error = error instanceof Error ? error.message : String(error);
-      return { changes: [], effects: [], error: this.error };
     }
+    this.#sequence = frameSequence(sequence);
+    return rejected ? { changes, effects, rejected } : { changes, effects };
   }
 }

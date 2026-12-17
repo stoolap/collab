@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { act } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, expect, test, vi } from "vitest";
 import { parseRecording } from "../link";
 import { mountTsp, type Message } from "../tsp";
@@ -15,7 +16,8 @@ function client(initiallyHidden = false) {
   let hidden = initiallyHidden;
   vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
   const host = document.createElement("main");
-  const content = () => host.firstElementChild?.shadowRoot?.querySelector('[data-id="line"]')?.textContent;
+  const node = (id: string) => host.firstElementChild?.shadowRoot?.querySelector<HTMLElement>(`[data-id="${id}"]`);
+  const content = () => node("line")?.textContent;
   const sent: unknown[] = [];
   const receipts: { sf: string; s: number; drawn?: string | null }[] = [];
   let credits = 0;
@@ -26,7 +28,7 @@ function client(initiallyHidden = false) {
       receipts.push({ sf: message.body.sf, s: message.body.s, drawn: content() });
     }
   } });
-  return { tsp, content, sent, receipts,
+  return { tsp, node, content, sent, receipts,
     open(sf = "s", listen = true) { tsp.accept(out("o", { id: sf, listen })); },
     hello() { tsp.accept(out("q", { q: "hello", v: [1] })); },
     hidden(value: boolean) { hidden = value; show(); },
@@ -95,13 +97,60 @@ test("operation errors return credit; discarded envelopes and non-listening surf
   act(() => { view.hello(); view.open(); view.open("passive", false); });
   const invalid = (s: number) => frame(s, [["set", "missing", { text: "no" }]]);
   await view.play([first, invalid(2), invalid(3), invalid(4), text(5)], "s");
-  expect(view.sent).toContainEqual(expect.objectContaining({ ev: "error", sf: "s" }));
+  expect(view.content()).toBe("5");
+  expect(view.sent.filter(event => (event as { ev?: string }).ev === "error")).toEqual([2, 3, 4].map(s =>
+    ({ ev: "error", sf: "s", s, op: 0, msg: "Unknown ID: missing" })));
   const latest = view.receipts.length;
   await act(async () => {
-    view.tsp.accept(frame(1, [], "passive"));
+    view.tsp.accept(frame(1, [["focus", "passive-missing"]], "passive"));
     view.tsp.accept(frame(6, "invalid envelope"));
     view.tsp.accept(frame(1, [], "not-open"));
   });
   expect(view.receipts).toHaveLength(latest);
+  expect(view.sent).not.toContainEqual(expect.objectContaining({ ev: "error", sf: "passive" }));
+  expect(view.sent).toContainEqual({ ev: "error", sf: "s", s: 6, msg: "Expected frame operations" });
+  expect(view.sent).toContainEqual({ ev: "error", sf: "not-open", s: 1, msg: "Frame surface is not open" });
+  await act(async () => view.tsp.accept(text(7)));
+  expect(view.content()).toBe("7");
+  view.dispose();
+});
+
+test("startup focus on the not-yet-drawn editor does not suppress the first frame or its button", async () => {
+  const view = client();
+  await act(async () => {
+    view.hello(); view.open();
+    // Before task 1870 the SDK sent this focus in a frame before the first draw.
+    view.tsp.accept(frame(1, [["focus", "dock.line.ed"]]));
+  });
+  expect(view.sent.slice(-2)).toEqual([
+    { ev: "error", sf: "s", s: 1, op: 0, msg: "Unknown ID: dock.line.ed" },
+    { ev: "ack", sf: "s", s: 1 },
+  ]);
+  await act(async () => view.tsp.accept(frame(2, [
+    ["add", "dock.line.ed", "s", null, { id: "dock.line.ed", k: "editor" }],
+    ["set", "missing", { text: "not logged" }],
+    ["add", "open", "s", null, { id: "open", k: "button", p: { text: "Open", actions: { click: "open" } } }],
+  ])));
+  expect(view.sent.slice(-2)).toEqual([
+    { ev: "error", sf: "s", s: 2, op: 1, msg: "Unknown ID: missing" },
+    { ev: "ack", sf: "s", s: 2 },
+  ]);
+  expect(view.node("dock.line.ed")).toBeTruthy();
+  await userEvent.setup().click(view.node("open")!);
+  expect(view.sent.at(-1)).toEqual({ ev: "action", sf: "s", id: "open", act: "open" });
+  view.dispose();
+});
+
+test("sequence-free frames apply without credit, and separate commits echo repeated or decreasing sequence tags", async () => {
+  const view = client();
+  await act(async () => { view.hello(); view.open(); view.tsp.accept(first); });
+  for (const [s, label] of [[undefined, "no s"], ["bad", "string s"], [-1, "negative s"]] as const) {
+    await act(async () => view.tsp.accept(out("f", { sf: "s", s, ops: [["focus", "missing"], ["set", "line", { text: label }]] })));
+    expect(view.sent.at(-1)).toEqual({ ev: "error", sf: "s", s: 0, op: 0, msg: "Unknown ID: missing" });
+    expect(view.content()).toBe(label);
+  }
+  expect(view.receipts.map(receipt => receipt.s)).toEqual([1]);
+  for (const s of [7, 7, 3]) await act(async () => view.tsp.accept(text(s)));
+  expect(view.receipts).toEqual([1, 7, 7, 3].map(s => ({ sf: "s", s, drawn: String(s) })));
   view.dispose();
 });

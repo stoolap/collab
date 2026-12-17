@@ -1,4 +1,4 @@
-import { type Delta, type Effect, type Registry, Surface, object } from "./index";
+import { type Delta, type Effect, type Registry, Surface, frameSequence, object } from "./index";
 
 export type Notices = {
   update(surface: Surface, delta?: Delta, sequence?: number): void;
@@ -6,6 +6,7 @@ export type Notices = {
   warn(message: string): void;
   style?(surface: Surface): void;
   styleError?(id: string | undefined, name: string, message: string): void;
+  frameError?(msg: string, sf?: string, s?: number, op?: number): void;
   hello?(body: unknown): void;
   listening?(surface: Surface, open: boolean): void;
   hiddenFrame?(surface: Surface, sequence: number): void;
@@ -67,8 +68,8 @@ export class Replay {
     for (const [id, state] of this.#dirty) {
       const surface = this.#surfaces.get(id)!;
       const focus = state.focus;
-      const effects = !surface.error && focus && (focus.id === null || surface.node(focus.id)) ? [focus] : [];
-      this.view.update(surface, { reset: true, changes: [], effects, error: surface.error });
+      const effects = focus && (focus.id === null || surface.node(focus.id)) ? [focus] : [];
+      this.view.update(surface, { reset: true, changes: [], effects });
     }
     this.#dirty.clear();
   }
@@ -85,7 +86,8 @@ export class Replay {
     }
     const id = object(body) ? body[verb === "f" ? "sf" : "id"] : undefined;
     if (!object(body) || typeof id !== "string" || !id) {
-      this.view.warn(`Invalid recorded message: ${verb}`);
+      if (verb === "f") this.view.frameError?.("Invalid frame surface", undefined, object(body) ? frameSequence(body.s) : undefined);
+      else this.view.warn(`Invalid recorded message: ${verb}`);
       return;
     }
 
@@ -101,7 +103,8 @@ export class Replay {
       else this.view.update(opened);
       if (body.listen !== false) this.view.listening?.(opened, true);
     } else if (!surface) {
-      this.view.warn(`Surface is not open: ${id}`);
+      if (verb === "f") this.view.frameError?.("Frame surface is not open", id, frameSequence(body.s));
+      else this.view.warn(`Surface is not open: ${id}`);
     } else if (verb === "x") {
       this.#surfaces.delete(id);
       this.#dirty.delete(id);
@@ -110,8 +113,17 @@ export class Replay {
       if (surface.options.listen !== false) this.view.listening?.(surface, false);
     } else {
       const { s, ops } = body;
-      const sequence = surface.options.listen !== false && typeof s === "number" && Number.isSafeInteger(s) && s >= 0 && Array.isArray(ops) ? s : undefined;
       const delta = surface.apply(s, ops);
+      const listening = surface.options.listen !== false;
+      const applied = surface.sequence;
+      if (delta.error) {
+        if (listening) this.view.frameError?.(delta.error, id, frameSequence(s));
+        return;
+      }
+      if (listening && delta.rejected) {
+        for (const { op, msg } of delta.rejected) this.view.frameError?.(msg, id, applied, op);
+      }
+      const sequence = listening && applied > 0 ? applied : undefined;
       if (this.#hidden) {
         const state = this.#dirty.get(id) ?? {};
         for (const effect of delta.effects) if (effect.type === "focus") state.focus = effect;

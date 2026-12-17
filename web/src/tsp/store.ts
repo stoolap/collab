@@ -206,7 +206,7 @@ export class ViewStore {
   }
 
   canAct(id?: string) {
-    if (!this.#live || this.surface.error || this.surface.options.listen === false) return false;
+    if (!this.#live || this.surface.options.listen === false) return false;
     if (!id) return true;
     if (!this.surface.mayAct(id)) return false;
     for (let node = this.node(id); node; node = this.node(node.parent)) {

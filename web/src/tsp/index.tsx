@@ -199,10 +199,11 @@ export function mountTsp(host: HTMLElement, options: Options) {
       if (sequence !== undefined) receipt?.accept(sequence);
     }
     if (opened || delta?.reset) styles(surface);
-    if (delta?.error) error(delta.error, surface.id);
   };
   const replay = new Replay(registry, {
     update, close, warn: error, style: styles, styleError: (sf, sheet, msg) => error(msg, sf, sheet),
+    frameError: (msg, sf, s, op) => options.send({ verb: "e", body: { ev: "error", msg,
+      ...(sf !== undefined && { sf }), ...(s !== undefined && { s }), ...(op !== undefined && { op }) } }),
     listening: (surface, open) => {
       if (open) {
         listening++;

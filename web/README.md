@@ -28,6 +28,7 @@ Use `theme(dark)` to change appearance and `dispose()` to remove the view.
 `framework.html` starts with an independent layout demo. Pick an SDK JSONL
 recording to inspect its last drawn frame. The library itself processes `x`
 and closes the surface; only the inspection page holds the last frame.
+Unlike Tern, the web draws a placeholder for a kind outside its vocabulary.
 
 The first nine renderers implement the layout family; `controls.tsx` adds
 `button`, `buttons`, `list`, `item` and `field`. Each family brings its own

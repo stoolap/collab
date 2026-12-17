@@ -32,9 +32,8 @@ test("every kind, property and role still pending in the registry says why", () 
 test.each(fixtures)("%s.jsonl plays in the web's replay without a surface error and holds its kind", name => {
   const kinds = new Set<string>(), roles = new Set<string>();
   const replay = new Replay(registry, {
-    update: surface => {
-      expect(surface.error).toBeUndefined();
-    },
+    update: () => {},
+    frameError: msg => { throw new Error(msg); },
     close: () => {},
     warn: message => { throw new Error(message); },
   });

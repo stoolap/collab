@@ -90,23 +90,25 @@ export function terminalReports(host: HTMLElement, send: (event: TerminalEvent) 
 }
 
 export function frameReceipt(send: (sequence: number) => void) {
-  let sequence: number | undefined;
+  let version = 0;
   let pending: number | undefined;
   let notify: (() => void) | undefined;
   return {
     accept(value: number) {
-      sequence = pending = pending === undefined ? value : Math.max(pending, value);
+      pending = value;
+      version++;
       notify?.();
     },
     subscribe(listener: () => void) {
       notify = listener;
       return () => { notify = undefined; };
     },
-    current: () => sequence,
-    flush(drawn = sequence) {
-      if (drawn === undefined || drawn !== pending) return;
+    current: () => version,
+    flush(drawn = version) {
+      if (pending === undefined || drawn !== version) return;
+      const sequence = pending;
       pending = undefined;
-      send(drawn);
+      send(sequence);
     },
     cancel() { pending = undefined; },
   };
@@ -116,7 +118,7 @@ export function frameReceipt(send: (sequence: number) => void) {
 export function FrameCommit({ receipt }: { receipt: ReturnType<typeof frameReceipt> }) {
   const drawn = useSyncExternalStore(receipt.subscribe, receipt.current);
   useLayoutEffect(() => {
-    if (drawn === undefined) return;
+    if (drawn === 0) return;
     // Let synchronous frame effects finish before releasing credit. Do not reenter render from send.
     queueMicrotask(() => receipt.flush(drawn));
   }, [drawn, receipt]);
