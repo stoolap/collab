@@ -338,7 +338,7 @@ export async function verifyThoughtSteps({ evaluate, send }) {
       try {
         out('o', { id: 'thought-steps', mode: 'inline' });
         frame(1, [['add', 'main', 'thought-steps', null, { id: 'main', k: 'col', c: [
-          thought('plain', plain, plain + '\\n\\nStill plain.'),
+          thought('plain', plain, plain),
           thought('titled', 'Legacy label', '**First**\\n\\nDetails\\n\\n**Second**\\n\\n**Third**'),
           tool(0), { id: 'answer', k: 'text', p: { text: 'Answer' } },
         ] }]]);
@@ -374,6 +374,51 @@ export async function verifyThoughtSteps({ evaluate, send }) {
   }
   await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
   console.log("Chromium: distinct thoughts share the five-step window and an opened older step stays visible");
+  await verifyPlainThoughtSteps(evaluate);
+}
+
+// Tern's steps for untitled thoughts (#29101): before the first title each paragraph is a step, named by the
+// thought's author; a list keeps the paragraph after it, a code block does not. Same records as Tern's shots in #2245.
+async function verifyPlainThoughtSteps(evaluate) {
+  const result = await evaluate(`(async () => {
+    const { mountTsp } = await import('/src/tsp/index.tsx');
+    const host = document.createElement('main');
+    host.style.cssText = 'position:fixed;inset:0';
+    document.body.append(host);
+    const tsp = mountTsp(host, { reader: true, send() {} });
+    const out = (verb, body) => tsp.accept({ dir: 'out', verb, body });
+    const draw = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const thought = (id, text, author) => ({ id, k: 'col', p: { chatPart: 'reply', at: 4000 }, c: [
+      { id: id + '.section', k: 'section', p: { role: 'omp.thinking', chatPart: 'thought', head: 'Thinking', collapsible: true, collapsed: true, took: 900,
+        ...(author && { author }) }, c: [
+        { id: id + '.body', k: 'md', p: { text } },
+      ] },
+    ] });
+    const scenes = {
+      duz: thought('duz', 'first plain paragraph\\n\\nsecond plain paragraph', '@opus'),
+      duzbaslik: thought('duzbaslik', '**One title**\\n\\nfirst under the title\\n\\nsecond under the title', '@cedar'),
+      duzliste: thought('duzliste', 'before a list\\n\\n- item one\\n- item two\\n\\nafter the list\\n\\n\\x60\\x60\\x60\\ncode\\n\\x60\\x60\\x60\\n\\nafter code'),
+    };
+    const got = {};
+    try {
+      for (const [name, node] of Object.entries(scenes)) {
+        const sf = 'steps-' + name;
+        out('o', { id: sf, mode: 'inline' });
+        out('f', { sf, s: 1, ops: [['add', 'main', sf, null, { id: 'main', k: 'col', c: [node] }]] });
+        await draw();
+        const root = host.querySelector('.tsp-surface').shadowRoot;
+        got[name] = [...root.querySelectorAll('.sf-thought-step')].filter(el => el.checkVisibility()).map(el => el.innerText.replace(/\\s+/g, ' ').trim());
+        out('x', { id: sf, keep: false });
+      }
+      return got;
+    } finally { tsp.dispose(); host.remove(); }
+  })()`);
+  assert.deepEqual(result, {
+    duz: ["@opus · first plain paragraph", "@opus · second plain paragraph"],
+    duzbaslik: ["@cedar · One title first under the title second under the title"],
+    duzliste: ["before a list item one item two after the list text Copy code", "after code"],
+  }, `untitled thoughts split into Tern's steps: ${JSON.stringify(result)}`);
+  console.log("Chromium: before a title each thought paragraph is its own named step; a list keeps the next paragraph, code does not");
 }
 
 export async function verifyThoughtScrolling({ evaluate }) {
@@ -399,7 +444,8 @@ export async function verifyThoughtScrolling({ evaluate }) {
       await draw();
       const root = host.querySelector('.tsp-surface').shadowRoot;
       const pane = root.querySelector('.sf-main-viewport');
-      const height = () => root.querySelector('.sf-section-body').getBoundingClientRect().height;
+      // The whole thought: each new paragraph is its own step (#2245).
+      const height = () => root.querySelector('[data-id="thought"]').getBoundingClientRect().height;
       const first = height();
       const grow = (s, text) => frame(s, [['text', 'body', 'append', ('\\n\\n' + text).repeat(12)]]);
       grow(2, 'More thought');

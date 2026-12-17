@@ -159,7 +159,8 @@ test("thought headings come from top-level bold paragraphs; legacy labels and pl
   frame(10, [["set", "thought", { author: "@cedar" }], ["set", "thought-body", { text: "**First**\n\n**Second**" }]]);
   expect(heads()).toEqual(["@cedar · First", "@cedar · Second"]);
   frame(11, [["set", "thought-body", { text: "Paragraph one.\n\nParagraph two." }]]);
-  expect(node("thought-body").textContent).toBe("@cedar · Paragraph one.Paragraph two.");
+  // Before a title each paragraph is its own step, named as Tern names it.
+  expect(node("thought-body").textContent).toBe("@cedar · Paragraph one.@cedar · Paragraph two.");
 });
 
 test.each([false, true])("a legacy thought with a non-Markdown child keeps its head and all children (has Markdown: %s)", async hasMarkdown => {

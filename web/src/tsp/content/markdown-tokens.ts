@@ -40,7 +40,15 @@ type ThoughtRange = { start: number; end: number; title?: Tokens.Strong; pending
 export type ThoughtBlock = ThoughtRange & { parts: Token[] };
 export type ThoughtSplit = { split: Split; steps: ThoughtBlock[] };
 
-/** Split only at a top-level paragraph that consists of one strong token. */
+/** The block before `parts[i]`, past blank lines and link definitions. */
+function blockBefore(parts: Token[], i: number) {
+  while (--i >= 0) if (parts[i].type !== "space" && parts[i].type !== "def") return parts[i];
+}
+
+/**
+ * Split at a top-level paragraph that consists of one strong token (a title), and, as Tern does, at each
+ * paragraph before the first title, unless it follows a list: a list and the paragraph after it are one step.
+ */
 export function thoughtBlocks(source: string, live: boolean, previous?: ThoughtSplit): ThoughtSplit {
   const split = previous?.split.source === source ? previous.split : splitBlocks(source, previous?.split);
   const parts = split.tokens;
@@ -66,7 +74,8 @@ export function thoughtBlocks(source: string, live: boolean, previous?: ThoughtS
     // Do not draw a partially streamed title as literal Markdown punctuation.
     const pending = !title && live && i === parts.length - 1 && tokens?.length === 1 && tokens[0].type === "text" &&
       /^\*{1,2}(?:[^\s*][^\r\n]*)?$/.test(part.raw) && !part.raw.includes("**", 2);
-    if (!step || title || pending) {
+    const plain = !!step && !step.title && !step.pending && part.type === "paragraph" && blockBefore(parts, i)?.type !== "list";
+    if (!step || title || pending || plain) {
       finish();
       step = { start: title || pending ? i + 1 : i, end: i + 1, title, pending };
     } else step.end = i + 1;
