@@ -88,9 +88,10 @@ Defects and reports from the recordings or live web view:
 
 | Scene | Difference and follow-up |
 | --- | --- |
-| Conversation | Reading width, typeface, and dock layout (#2054, #2055); uneven gaps and heavy borders around work and decision cards (#2057, #2061); long work labels wrap, and a live report shows a clipped last message (#2072). Loss of follow mode was fixed in #2051. |
-| Dock | Crowded status and permission rows, the task label alignment, and narrow queued text (#2057, #2062); task menu does not close from its label (#2065); composer growth and side-panel overlap (#2066). Missing Stop and Send buttons were fixed in #2070. Empty meter fills are tracked in #2071. |
-| Panels | Notices cover controls in Model, Spend, and setup (#2065); a Spend member checkbox can hit the underlying Unread action (#2066); panel, Help, and Tasks spacing and chart sizing (#2063). Spend chart values and order matched Tern after the animation settled. |
+| Conversation | Reader width and dock layout were added in #2054, and local Geist fonts in #2055. Uneven gaps and heavy borders around work and decision cards (#2057, #2061); long work labels wrap, and a live report shows a clipped last message (#2072). Follow mode still stops at the bottom after text selection or a fast update on arrival (#2074). Live message images can be blocked by CSP (#2080). |
+| Dock | Crowded status and permission rows, the task label alignment, and narrow queued text (#2057, #2062); composer growth and side-panel overlap (#2066). The task menu close path (#2065), missing Stop and Send buttons (#2070), and empty meter fills (#2071) were fixed. |
+| Panels | Panel, Help, and Tasks spacing and chart sizing (#2063). Notice overlap and the Spend member checkbox hitting the underlying Unread action were fixed in #2065. Spend chart values and order matched Tern after the animation settled. |
+| Both themes | Low-contrast text and inconsistent colors (#2081); web icons do not all match Tern's drawings (#2082). |
 
 The first nine renderers implement the layout family; `controls.tsx` adds
 `button`, `buttons`, `list`, `item` and `field`. Each family brings its own
