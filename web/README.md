@@ -35,8 +35,7 @@ See [fixtures/README.md](fixtures/README.md) to export SDK recordings.
    dependencies. ([Boundary tests][boundaries].)
 7. Each runtime source file must be reachable from the live page or the framework
    page. Keep unfinished source files off `main`. ([Boundary tests][boundaries].)
-8. The only runtime packages are `lucide`, `marked`, `react`, `react-dom`, and the
-   `@fontsource-variable/geist` and `@fontsource-variable/geist-mono` font files.
+8. The only runtime packages are `lucide`, `marked`, `react` and `react-dom`.
    Import only named Lucide icons. Do not import the catalog or load icons at runtime.
    Post a design note before adding a package. (Package list:
    [boundary tests][boundaries]; design note is checked in review.)
@@ -56,10 +55,10 @@ happened. The caller owns the transport.
 Set `reader: true` for a centered inline transcript and a dock that keeps the
 editor in view. Screen and flow surfaces keep their ordinary layout.
 Set `--tsp-sans` and `--tsp-mono` on the mount element to supply the page's
-fonts; the defaults are `system-ui, sans-serif` and `ui-monospace, monospace`.
-The live page serves Geist for prose and Geist Mono for code, diff, terminal
-output, and Markdown code. The four upright Latin and Latin Extended faces
-are local WOFF2 files; the browser may synthesize italics.
+fonts; the defaults are the platform's system UI and monospace fonts.
+The live page and recording inspector use the system UI font for prose and
+controls and the system monospace font for code, diffs and terminal output.
+Both pages take their type scale from `src/tsp/theme.css`. Neither downloads fonts.
 Use `theme(dark)` to change appearance and `dispose()` to remove the view.
 `framework.html` starts with an independent layout demo. Pick an SDK JSONL
 recording to inspect its last drawn frame. Move the **Frame** slider, or focus
@@ -90,7 +89,7 @@ Defects and reports from the recordings or live web view:
 
 | Scene | Difference and follow-up |
 | --- | --- |
-| Conversation | Reader width and dock layout were added in #2054, and local Geist fonts in #2055. Uneven gaps and heavy borders around work and decision cards (#2057, #2061); long work labels and layout jumps around collapsed previews (#2072). Chromium tests cover keeping the last line visible as the dock grows, following with selected text, and returning to the end during a stream (#2051, #2074). Live message images load from `blob:` addresses under the live page's rule (#2080). |
+| Conversation | Reader width and dock layout were added in #2054; the system font scale is shared with the recording inspector (#2097). Uneven gaps and heavy borders around work and decision cards (#2057, #2061); long work labels and layout jumps around collapsed previews (#2072). Chromium tests cover keeping the last line visible as the dock grows, following with selected text, and returning to the end during a stream (#2051, #2074). Live message images load from `blob:` addresses under the live page's rule (#2080). |
 | Dock | Crowded status and permission rows, the task label alignment, and narrow queued text (#2057, #2062); composer growth and side-panel overlap (#2066). The task menu close path (#2065), missing Stop and Send buttons (#2070), and empty meter fills (#2071) were fixed. |
 | Panels | Panel, Help, and Tasks spacing and chart sizing (#2063). Notice overlap and the Spend member checkbox hitting the underlying Unread action were fixed in #2065. Spend chart values and order matched Tern after the animation settled. |
 | Both themes | Low-contrast text and inconsistent colors (#2081); web icons do not all match Tern's drawings (#2082). |

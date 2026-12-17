@@ -19,12 +19,13 @@
 .sf-message[data-variant="flat"]:hover { background: color-mix(in srgb, var(--t1) 5%, transparent); }
 .sf-msg-av { grid-area: avatar; align-self: start; }
 .sf-msg-pic, .sf-msg-pic > .sf { height: var(--msg-av); width: var(--msg-av); }
-.sf-msg-stamp { opacity: 0; font-size: 10px; }
+.sf-msg-stamp { opacity: 0; font-size: var(--theme-detail-size); }
 .sf-message:hover .sf-msg-stamp { opacity: 1; }
 .sf-msg-head { grid-area: head; display: flex; align-items: center; gap: 8px; }
-.sf-msg-author { font-weight: 550; }
-.sf-msg-time, .sf-msg-status { color: var(--work-dim); font-size: .9em; font-variant-numeric: tabular-nums; }
+.sf-msg-author { font-weight: var(--theme-semibold); }
+.sf-msg-time, .sf-msg-status { color: var(--work-dim); font-size: var(--theme-detail-size); font-variant-numeric: var(--theme-numbers); }
 .sf-msg-body { grid-area: body; display: flex; flex-direction: column; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.sf-reader .sf-msg-body { font-size: var(--theme-prose-size); line-height: var(--theme-prose-line); }
 .sf-message:is([data-variant="auto"], [data-variant="bubble"])[data-side="end"] > .sf-msg-body {
   justify-self: end; max-width: min(78%, 560px); padding: 6px 12px; border-radius: 18px 18px 6px 18px; background: var(--msg-bubble);
 }
@@ -37,12 +38,12 @@
 .sf-msg-foot { grid-area: foot; }
 .sf-msg-foot, .sf-msg-reacts, .sf-msg-acts { display: flex; align-items: center; gap: 4px; }
 .sf-msg-act, .sf-msg-react, .sf-sug-hit, .q-choice, button.q-head {
-  border: 1px solid var(--outline); background: var(--page); color: inherit; font: inherit; cursor: pointer; min-width: 0;
+  border: 1px solid var(--outline); background: var(--page); color: inherit; font: inherit; font-weight: var(--theme-medium); cursor: pointer; min-width: 0;
 }
 .sf-msg-act { height: 24px; min-width: 24px; padding: 0 5px; border-radius: 5px; }
 .sf-msg-act-ic:empty::before { content: "⋯"; }
 .sf-msg-react { padding: 0 6px; border-radius: 1em; display: flex; align-items: center; gap: 4px; }
-.sf-msg-emoji { font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", emoji, sans-serif; }
+.sf-msg-emoji { font-family: var(--theme-emoji); }
 .sf-msg-react.on, .q-choice.on { color: var(--sf-c-accent); border-color: currentColor; background: color-mix(in srgb, var(--sf-c-accent) 9%, var(--page)); }
 .sf-message:not(.reveal, :hover, :focus-within) .sf-msg-acts { opacity: 0; }
 .sf-message[data-side="end"]:not([data-variant="flat"]) > :is(.sf-msg-foot, .sf-msg-reacts) { justify-self: end; }
@@ -70,7 +71,7 @@
 .q-fill, .q-progress { flex: 1; }
 .q-progress .q-seg { flex: 1; height: 3px; border-radius: 3px; background: var(--outline); }
 .q-progress .q-seg.on { background: var(--sf-c-accent); }
-.q-prompt { font-weight: 600; overflow-wrap: anywhere; }
+.q-prompt { font-weight: var(--theme-semibold); overflow-wrap: anywhere; }
 .q-req { color: var(--work-bad); }
 .q-desc { display: block; }
 .q-choice { display: flex; align-items: center; text-align: start; gap: 6px; border-radius: 7px; padding: 5px 8px; }
@@ -90,7 +91,8 @@
 .q-hint:empty, .q-other:empty { display: none; }
 .q-foot [aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
 
-.sf-status { height: 24px; min-height: 24px; padding: 1px 4px; border-block-start: 1px solid var(--outline); background: var(--page); font-size: 11.5px; }
+.sf-status { height: auto; min-height: calc(var(--theme-detail-line) + 6px); padding: 1px 4px; border-block-start: 1px solid var(--outline); background: var(--page); font-size: var(--theme-detail-size); }
+.sf-reader .sf-status { font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); }
 .sf-status.transparent { background: transparent; }
 .sf-st-row, .sf-st-l, .sf-st-r { display: flex; align-items: center; min-width: 0; }
 .sf-st-row { position: relative; justify-content: space-between; overflow: hidden; }
@@ -104,7 +106,7 @@
 .sf-seg-ic { color: var(--tc); flex: none; }
 .sf-seg-ic .ico { width: 12px; height: 12px; }
 .sf-seg-k { display: flex; align-items: center; flex: none; }
-.sf-seg-t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.sf-seg-t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: var(--theme-numbers); }
 .sf-seg :is(.sf-seg-k, .sf-seg-t):empty, .sf-seg-ic:not(:has(svg)) { display: none; }
 
 .sf-toast { display: none; }

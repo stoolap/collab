@@ -95,7 +95,7 @@ function runs(cells: Cell[]) {
   }
   return parts.map(({ value, paint: p }, i) => <span key={i} title={p.href} data-href={p.href} className={p.href ? "sf-link" : undefined}
     style={{ color: p.inverse ? p.bg ?? "var(--page)" : p.fg, backgroundColor: p.inverse ? p.fg ?? "var(--t1)" : p.bg,
-      fontWeight: p.bold ? 700 : undefined, opacity: p.dim ? .65 : undefined, fontStyle: p.italic ? "italic" : undefined,
+      fontWeight: p.bold ? "var(--theme-semibold)" : undefined, opacity: p.dim ? .65 : undefined, fontStyle: p.italic ? "italic" : undefined,
       textDecoration: [p.underline && "underline", p.strike && "line-through"].filter(Boolean).join(" ") || undefined }}>{value}</span>);
 }
 

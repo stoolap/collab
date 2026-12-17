@@ -168,6 +168,40 @@ test("family and connection CSS use the palette and keep readable text opaque", 
   ]);
 });
 
+function typographyViolations(css: string, file: string) {
+  const violations: string[] = [];
+  parse(css, { from: file }).walkDecls(({ prop, value, source }) => {
+    if (!/^(?:font(?:-family|-size|-weight|-variant-numeric)?|line-height|letter-spacing)$/.test(prop)) return;
+    if (/^(inherit|initial|unset|revert(?:-layer)?|normal)$/.test(value)) return;
+    const literals = value.replace(/var\(--[\w-]+(?:,\s*var\(--[\w-]+\))?\)/g, "").replace(/[\s/]/g, "");
+    if (literals) violations.push(`${file}:${source?.start?.line}: use the type scale (${prop})`);
+  });
+  return violations;
+}
+
+test("page and surface CSS use the theme's type scale", () => {
+  const files = [...pageSources()].filter(([file]) => file.endsWith(".css") && file !== "tsp/theme.css");
+  for (const page of ["framework.html", "live.html"]) {
+    const source = readFileSync(page, "utf8");
+    for (const block of source.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)) {
+      const line = source.slice(0, block.index).split("\n").length;
+      files.push([page, "\n".repeat(line - 1) + block[1]]);
+    }
+  }
+  expect(files.flatMap(([file, css]) => typographyViolations(css, file))).toEqual([]);
+  expect(typographyViolations(`.sample {
+    font: 500 var(--theme-ui-size)/var(--theme-ui-line) var(--theme-sans);
+    font-family: Arial;
+    font-size: var(--local, 14px);
+    font-weight: var(--theme-medium);
+    line-height: inherit;
+    letter-spacing: -.01em;
+  }`, "sample.css")).toEqual([
+    "sample.css:2: use the type scale (font)", "sample.css:3: use the type scale (font-family)",
+    "sample.css:4: use the type scale (font-size)", "sample.css:7: use the type scale (letter-spacing)",
+  ]);
+});
+
 function runtimeImports(file: string, source: string): string[] {
   const imports: string[] = [];
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
@@ -241,7 +275,7 @@ function structureViolations(files: ReadonlyMap<string, string>, entries: string
 }
 
 function runtimeDependencyViolations(dependencies: Record<string, string>): string[] {
-  const allowed = ["@fontsource-variable/geist", "@fontsource-variable/geist-mono", "lucide", "marked", "react", "react-dom"];
+  const allowed = ["lucide", "marked", "react", "react-dom"];
   return [
     ...Object.keys(dependencies).filter(name => !allowed.includes(name)).map(name => `package.json: unexpected runtime dependency ${name}`),
     ...allowed.filter(name => !Object.hasOwn(dependencies, name)).map(name => `package.json: missing runtime dependency ${name}`),

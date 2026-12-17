@@ -1,3 +1,4 @@
+import { object } from "../engine";
 import { parseRecording, type RecordedMessage } from "../link";
 import { mountTsp, type Message } from "../tsp";
 
@@ -15,16 +16,22 @@ let records: RecordedMessage[] = [];
 type Frame = { end: number; at: number };
 let frames: Frame[] = [];
 let loadId = 0;
+let reader = false;
 
 function show(messages: Iterable<Message>) {
   surface?.dispose();
   // The log shows what was sent, never what was typed: keys and an edit's text (a secret's too) show as their length.
-  surface = mountTsp(host, { dark, send: message => {
+  surface = mountTsp(host, { dark, reader, send: message => {
     const body = message.verb === "k" ? { k: `${message.body.data.length} units` }
       : message.verb === "e" && message.body.ev === "edit" ? { ...message.body, text: `${String(message.body.text).length} units` } : message.body;
     events.value = JSON.stringify(body);
   } });
-  for (const msg of messages) surface.accept(msg);
+  for (const msg of messages) {
+    // SDK screen recordings keep their tree; Collab's browser uses the inline Reader layout.
+    if (reader && msg.dir === "out" && msg.verb === "o" && object(msg.body) && msg.body.mode === "screen") {
+      surface.accept({ ...msg, body: { ...msg.body, mode: "inline" } });
+    } else surface.accept(msg);
+  }
 }
 
 document.querySelector("#theme")!.addEventListener("click", () => surface.theme(dark = !dark));
@@ -54,6 +61,7 @@ async function load(source: () => Promise<string>) {
       else if (stop && (record.verb === "b" || record.verb === "s")) stop.end = i;
     });
     if (!stops.length) throw new Error("This recording has no drawn frame.");
+    reader = next.some(({ dir, verb, body }) => dir === "out" && verb === "q" && object(body) && body.q === "hello" && body.app === "collab");
     records = next;
     frames = stops;
     frame.max = String(frames.length);

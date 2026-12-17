@@ -17,7 +17,7 @@
   background: var(--theme-accent);
   border-radius: 50%;
 }
-[data-role="omp.hud.job.time"] { flex: none; color: var(--theme-muted); font-variant-numeric: tabular-nums; }
+[data-role="omp.hud.job.time"] { flex: none; color: var(--theme-muted); font-variant-numeric: var(--theme-numbers); }
 [data-role="omp.hud.job.more"] > :last-child { padding-inline-start: calc(var(--omp-jobs-dot) + var(--omp-role-gap)); }
 
 [data-role="omp.autocomplete"].at-caret > .sf-ov-card { width: var(--omp-completion-width); }

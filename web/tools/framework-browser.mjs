@@ -72,6 +72,7 @@ run: try {
     return Array.from(root.querySelectorAll('[data-id]')).filter(node => Object.hasOwn(labels, node.dataset.id))
       .filter(node => node.textContent.includes(labels[node.dataset.id])).map(node => node.dataset.id);
   })()`), ["station", "instruments", "log", "footer"], "the independent program keeps its text and order");
+  assert.equal(await evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-surface').dataset.mode`), "screen");
   if (shots) await capture("standalone");
 
   if (process.env.COLLAB_WEB_INSPECTOR === "1") {
@@ -83,6 +84,12 @@ run: try {
       const scenes = document.querySelector('#scenes');
       return [scenes.options.length - 1, scenes.value];
     })()`), [31, "group.jsonl"]);
+    assert.deepEqual(await evaluate(`(async () => {
+      await document.fonts.ready;
+      const reader = document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-reader');
+      const style = getComputedStyle(reader);
+      return [reader.dataset.mode, style.fontSize, style.lineHeight, style.fontFamily === getComputedStyle(document.body).fontFamily, document.fonts.size];
+    })()`), ["inline", "14px", "20px", true, 0], "Collab recordings use local system fonts and the live Reader layout");
     await evaluate(`(() => {
       const scenes = document.querySelector('#scenes');
       scenes.value = 'paper-kite.jsonl';
@@ -2083,15 +2090,24 @@ run: try {
         .map(el => { const r = el.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height), Math.round(r.y)]; })`);
     };
     const near = (got, want, slack, what) => assert.ok(got.length === want.length && got.every((v, i) => Math.abs(v - want[i]) <= slack), `${what}: ${got} vs ${want}`);
-    for (const [width, tern] of [[1000, { tracks: [384, 406, 412, 406, 432, 426], wave: 589, plots: [924, 978, 702], fill: 237, rows: 1 }],
-      [420, { tracks: [314, 336, 342, 336, 362, 356], wave: 40, plots: [344, 398, 122], fill: 63, rows: 2 }]]) {
+    for (const [width, tern] of [[1000, { plots: [924, 978, 702], fill: 237, rows: 1 }],
+      [420, { plots: [344, 398, 122], fill: 63, rows: 2 }]]) {
       await send("Emulation.setDeviceMetricsOverride", { width, height: 1000, deviceScaleFactor: 1, mobile: false });
       const tracks = await sizes("meter", ".sf-mt-track");
       near(tracks.map(t => t[1]), [4, 6, 10, 4, 6, 6], 0, "meter track heights");
-      near(tracks.map(t => t[0]), tern.tracks, 6, `meter track widths at ${width}`);
-      near((await sizes("meter", ".sf-mt-ring, .sf-mt-blocks, .sf-mt-wave")).flatMap(s => s.slice(0, 2)), [24, 24, 98, 18, 38, 10, tern.wave, 16], 12, `meter shapes at ${width}`);
+      const trackRoom = await evaluate(`Array.from(document.querySelector('main .tsp-surface').shadowRoot.querySelectorAll('.sf-mt-track, .sf-mt-wave'), track => {
+        const meter = track.parentElement;
+        const gap = parseFloat(getComputedStyle(meter).columnGap);
+        const labels = [...meter.children].filter(child => child !== track);
+        return Math.max(40, meter.getBoundingClientRect().width - labels.reduce((sum, child) => sum + child.getBoundingClientRect().width + gap, 0));
+      })`);
+      const shapes = await sizes("meter", ".sf-mt-ring, .sf-mt-blocks, .sf-mt-wave");
+      near([...tracks.map(t => t[0]), shapes.at(-1)[0]], trackRoom, 1, `meter tracks and wave fit the room left by the current font at ${width}`);
+      near([...shapes.slice(0, -1).flatMap(s => s.slice(0, 2)), shapes.at(-1)[1]], [24, 24, 98, 18, 38, 10, 16], 0, `meter shapes at ${width}`);
       const chart = await sizes("chart", ".c, .plot, .ring");
-      near([...chart[0].slice(0, 2), ...chart.slice(-4).flatMap(s => s.slice(0, 2))], [8, 8, ...tern.plots.flatMap(w => [w, 60]), 76, 76], 3, `chart at ${width}`);
+      const [line, area, steps, ring] = chart.slice(-4);
+      near([...chart[0].slice(0, 2), line[1], area[1], steps[1], ...ring.slice(0, 2)], [8, 8, 60, 60, 60, 76, 76], 0, `chart shapes at ${width}`);
+      near([line[0], area[0], steps[0]], tern.plots, 6, `chart widths beside labels at ${width}`);
       const progress = await sizes("progress", ".fill");
       near([progress[5][0], progress[5][1]], [tern.fill, 4], 2, `indeterminate fill at ${width}`);
       const tiles = await sizes("stats", '[data-id="main.four"] .sf-stat');

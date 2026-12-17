@@ -30,7 +30,12 @@ export function terminalReports(host: HTMLElement, send: (event: TerminalEvent) 
   let cols = 1;
   let active = false;
   let visible = !doc.hidden;
-  const monoFont = () => `13px ${win?.getComputedStyle(host).getPropertyValue("--tsp-mono").trim() || "ui-monospace, monospace"}`;
+  const monoFont = () => {
+    const style = win?.getComputedStyle(host);
+    const size = style?.getPropertyValue("--theme-cell-size").trim() || "13px";
+    const font = style?.getPropertyValue("--tsp-mono").trim() || style?.getPropertyValue("--theme-mono").trim() || "ui-monospace, monospace";
+    return `${size} ${font}`;
+  };
   const measure = () => {
     const width = host.clientWidth;
     if (width <= 0) return cols;

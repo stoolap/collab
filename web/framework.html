@@ -4,9 +4,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none'">
 <title>TSP web components</title>
+<link rel="stylesheet" href="/src/tsp/theme.css">
 <style>
-  body { margin: 0; height: 100dvh; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); font: 14px system-ui, sans-serif; }
+  body { margin: 0; height: 100dvh; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); font: var(--theme-ui-size)/var(--theme-ui-line) var(--theme-sans); }
   header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px; }
+  header :is(button, input, select) { font: inherit; }
   header button { white-space: nowrap; }
   #frame { vertical-align: middle; }
   #events { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }

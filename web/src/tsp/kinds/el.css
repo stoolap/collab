@@ -27,10 +27,10 @@
 :where(.sf-el[aria-disabled="true"]) { opacity: .45; cursor: default; }
 @keyframes sf-el-in { from { scale: .4; opacity: 0; } }
 
-:where(table.sf-el) { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+:where(table.sf-el) { border-collapse: collapse; font-variant-numeric: var(--theme-numbers); }
 :where(th.sf-el) {
   padding: 0 7px;
-  font: 500 11.5px / 24px var(--sf-sans);
+  font: var(--theme-medium) var(--theme-ui-size) / var(--theme-ui-line) var(--sf-sans);
   text-align: left;
   color: var(--theme-muted);
   border-bottom: 1px solid color-mix(in srgb, var(--t1) 14%, transparent);

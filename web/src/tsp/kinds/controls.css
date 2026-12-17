@@ -18,7 +18,7 @@
   padding: 0 10px;
   border: 0;
   border-radius: 8px;
-  font: 500 13px / 1.4 var(--sf-sans);
+  font: var(--theme-medium) var(--theme-ui-size) / var(--theme-ui-line) var(--sf-sans);
   white-space: nowrap;
   color: var(--t1);
   background: color-mix(in srgb, var(--t1) 6%, transparent);
@@ -27,7 +27,7 @@
   transition: scale .3s, background-color .15s;
 }
 .sf-row > .sf-button { align-self: center; }
-.sf-button[data-size="sm"], :where(button.sf-el.sm) { height: 22px; padding: 0 8px; gap: 5px; border-radius: 6px; font-size: 12px; }
+.sf-button[data-size="sm"], :where(button.sf-el.sm) { min-height: calc(var(--theme-detail-line) + 4px); padding: 0 8px; gap: 5px; border-radius: 6px; font-size: var(--theme-detail-size); }
 .sf-button:hover, :where(button.sf-el:hover) { color: var(--t1); background: color-mix(in srgb, var(--t1) 10%, transparent); }
 .sf-button:active:not(.disabled, .busy) { scale: .98; transition: none; }
 .sf-button[data-variant="primary"], :where(button.sf-el.primary) { color: var(--theme-on-accent); background: var(--sf-c-accent); box-shadow: none; }
@@ -43,7 +43,7 @@
 .sf-button.disabled { opacity: .45; }
 .sf-btn-ic { display: grid; place-items: center; width: 14px; height: 14px; flex: none; }
 .sf-button[data-size="sm"] .sf-btn-ic { width: 12px; height: 12px; }
-.sf-button .sf-kbd { display: inline-flex; gap: 2px; font: 500 11.5px var(--sf-sans); color: var(--theme-muted); }
+.sf-button .sf-kbd { display: inline-flex; gap: 2px; font: var(--theme-medium) var(--theme-badge-size) var(--sf-sans); color: var(--theme-muted); }
 /* In a button, keycaps are plain faint text, as in Tern. */
 .sf-button .sf-kbd .kbd { height: auto; min-width: 0; padding: 0; background: none; box-shadow: none; font: inherit; }
 /* An unknown icon name draws nothing and keeps no slot. */
@@ -93,34 +93,34 @@
 .sf-item-field { flex: 1; display: flex; }
 .sf-item-detail { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sf-item-detail, .sf-item-value { color: var(--theme-muted); }
-.sf-item-value { flex: none; margin-inline-start: auto; max-width: 40%; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.sf-item-value { flex: none; margin-inline-start: auto; max-width: 40%; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: var(--theme-numbers); }
 /* The whole chord sits in one cap, as in Tern. */
-.sf-item-hint { display: inline-flex; gap: 0; flex: none; margin-inline-start: auto; padding: 0 4px; border-radius: 4px; font: 500 11px / 16px var(--sf-sans); background: color-mix(in srgb, var(--t1) 6%, transparent); }
+.sf-item-hint { display: inline-flex; gap: 0; flex: none; margin-inline-start: auto; padding: 0 4px; border-radius: 4px; font: var(--theme-medium) var(--theme-badge-size) / var(--theme-badge-line) var(--sf-sans); background: color-mix(in srgb, var(--t1) 6%, transparent); }
 .sf-item-value:not(.sf-hidden) ~ .sf-item-hint { margin-inline-start: 0; }
 .sf-item-hint .kbd { height: auto; min-width: 0; padding: 0; background: none; box-shadow: none; font: inherit; }
 .sf-item.off { color: var(--theme-muted); opacity: .65; pointer-events: none; }
 .sf-mark { color: inherit; background: color-mix(in srgb, var(--sf-c-accent) 16%, transparent); border-radius: 2px; }
 
-.sf-field { --sf-field-tc: var(--sf-c-accent); display: flex; flex-direction: column; gap: 6px; min-width: 0; font: 400 13px / 16px var(--sf-sans); }
+.sf-field { --sf-field-tc: var(--sf-c-accent); display: flex; flex-direction: column; gap: 6px; min-width: 0; font: var(--theme-ui-size) / var(--theme-ui-line) var(--sf-sans); }
 .sf-field.bad { --sf-field-tc: var(--bad); }
 .sf-field.warn { --sf-field-tc: var(--warn); }
-.sf-field-lbl { display: flex; align-items: center; gap: 4px; font-weight: 500; }
+.sf-field-lbl { display: flex; align-items: center; gap: 4px; font-weight: var(--theme-medium); }
 .sf-field-req { color: var(--bad); }
 .sf-field-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .sf-field-ctl > :is(.sf-input, .sf-editor) { flex: 1 1 140px; }
-.sf-field-note { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--theme-muted); }
+.sf-field-note { display: flex; align-items: center; gap: 5px; font-size: var(--theme-detail-size); color: var(--theme-muted); }
 .sf-field:is(.bad, .warn) > .sf-field-note { color: var(--sf-field-tc); }
 .sf-field-ic { display: grid; place-items: center; width: 14px; flex: none; }
 .sf-field:is(.bad, .warn) > .sf-field-ctl :is(.sf-input, .sf-editor, .sf-button) { box-shadow: inset 0 0 0 1px var(--sf-field-tc); }
 .sf-field.nolbl:not([data-variant="grid"]) > .sf-field-lbl, .sf-field.nonote > .sf-field-note { display: none; }
 .sf-field[data-variant="row"] { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 24px; row-gap: 2px; min-height: 52px; padding: 10px 0; }
-.sf-field[data-variant="row"] > .sf-field-lbl { grid-column: 1; font-size: 13px; }
+.sf-field[data-variant="row"] > .sf-field-lbl { grid-column: 1; }
 .sf-field[data-variant="row"] > .sf-field-note { grid-column: 1; }
 .sf-field[data-variant="row"] > .sf-field-ctl { grid-column: 2; grid-row: 1 / span 2; }
 .sf-field[data-variant="row"] > .sf-field-ctl > :is(.sf-input, .sf-editor) { flex: none; width: 180px; }
 .sf-field[data-variant="row"] + .sf-field[data-variant="row"] { border-top: 1px solid color-mix(in srgb, var(--t1) 7%, transparent); }
 .sf-field[data-variant="grid"] { display: grid; grid-template-columns: var(--sf-field-lw) 1fr; align-items: center; column-gap: 14px; row-gap: 4px; }
-.sf-field[data-variant="grid"] > .sf-field-lbl { justify-content: end; font-weight: 400; color: var(--t1); min-height: 28px; }
+.sf-field[data-variant="grid"] > .sf-field-lbl { justify-content: end; font-weight: var(--theme-regular); color: var(--t1); min-height: 28px; }
 .sf-field[data-variant="grid"].nolbl > .sf-field-lbl { visibility: hidden; }
 .sf-field[data-variant="grid"] > :is(.sf-field-ctl, .sf-field-note) { grid-column: 2; }
 @media (prefers-reduced-motion: no-preference) { .sf-field:is(.bad, .warn) > .sf-field-note { animation: sf-note .22s ease-out; } }

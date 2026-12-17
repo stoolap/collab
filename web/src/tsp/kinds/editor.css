@@ -9,7 +9,7 @@
 /* The text area that holds the keys: unseen, at the focused caret so the IME composes there. */
 .sf-ime {
   position: fixed; left: 0; top: 0; width: 1px; height: 1px; padding: 0; border: 0; margin: 0;
-  opacity: 0; resize: none; overflow: hidden; pointer-events: none; font-size: 13px; color: transparent; background: none;
+  opacity: 0; resize: none; overflow: hidden; pointer-events: none; color: transparent; background: none;
 }
 .sf-surface:focus { outline: none; }
 
@@ -18,6 +18,8 @@
   color: var(--t1); background: var(--sf-well); border-radius: 6px; cursor: text;
 }
 .sf-editor { padding: 6px 10px; }
+.sf-reader .sf-editor { --sf-lh: var(--theme-compose-line); font-size: var(--theme-prose-size); line-height: var(--sf-lh); }
+.sf-surface :is(.sf-editor, .sf-input).mono { font-family: var(--sf-mono); letter-spacing: var(--theme-tracking); }
 .sf-input { align-items: center; height: calc(var(--sf-lh) + 8px); padding: 0 8px; }
 .sf-editor.focused, .sf-input.focused { box-shadow: 0 0 0 1px var(--sf-c-accent); }
 .sf-input.focused:not([data-variant="field"]) { background: none; }
@@ -55,7 +57,7 @@
 .sf-ed-text :where([class*="sf-t-"]) { color: var(--sf-ink, inherit); }
 .sf-ed-mode {
   flex: none; align-self: center; margin-left: 8px; padding: 0 6px; border-radius: 9px;
-  font: 500 10.5px / 16px var(--sf-sans); color: var(--sf-faint); background: color-mix(in srgb, var(--t1) 8%, transparent);
+  font: var(--theme-medium) var(--theme-badge-size) / var(--theme-badge-line) var(--sf-sans); color: var(--sf-faint); background: color-mix(in srgb, var(--t1) 8%, transparent);
 }
 .sf-ed-mode[data-mode="insert"] { color: var(--sf-c-accent); background: color-mix(in srgb, var(--sf-c-accent) 12%, transparent); }
 
@@ -67,7 +69,7 @@
 .sf-input[data-variant="field"].focused, .sf-editor[data-variant="field"].focused {
   box-shadow: inset 0 0 0 1px var(--sf-c-accent), 0 0 0 3px color-mix(in srgb, var(--sf-c-accent) 18%, transparent);
 }
-.sf-sans .sf-input[data-variant="field"]:not(.mono) .sf-ed-text, .sf-sans .sf-editor[data-variant="field"]:not(.mono) .sf-ed-text { font: 13px / var(--sf-lh) var(--sf-sans); }
+.sf-sans .sf-input[data-variant="field"]:not(.mono) .sf-ed-text, .sf-sans .sf-editor[data-variant="field"]:not(.mono) .sf-ed-text { font: var(--theme-ui-size) / var(--sf-lh) var(--sf-sans); }
 .sf-input[data-variant="field"] .sf-ed-scroll { align-self: center; }
 .sf-in-ic { display: grid; place-items: center; width: 14px; height: 14px; flex: none; color: var(--sf-faint); }
 .sf-input.focused .sf-in-ic { color: var(--t1); }
@@ -75,7 +77,7 @@
 .sf-in-keys { flex: none; }
 .sf-in-well {
   flex: none; align-self: stretch; display: flex; align-items: center; padding: 0 8px; color: var(--sf-faint);
-  font: 12.5px var(--sf-sans); background: color-mix(in srgb, var(--t1) 5%, transparent);
+  font: var(--theme-detail-size) var(--sf-sans); background: color-mix(in srgb, var(--t1) 5%, transparent);
 }
 .sf-in-pre { margin-left: -10px; border-radius: 8px 0 0 8px; box-shadow: inset -1px 0 0 var(--sf-ring); }
 .sf-in-suf { box-shadow: inset 1px 0 0 var(--sf-ring); }
@@ -89,7 +91,7 @@
 .sf-in-seg.on { color: var(--sf-c-accent); }
 .sf-in-btn { margin: 0 4px; }
 .sf-in-step { align-self: stretch; display: flex; flex-direction: column; box-shadow: inset 1px 0 0 var(--sf-ring); }
-.sf-in-stepb { flex: 1; width: 22px; font-size: 9px; line-height: 1; }
+.sf-in-stepb { flex: 1; width: 22px; font-size: var(--theme-badge-size); line-height: var(--theme-lh-tight); }
 .sf-ed-btns { position: absolute; right: 6px; bottom: 6px; display: flex; gap: 4px; }
 .sf-editor:has(.sf-ed-btns) { padding-bottom: 36px; }
 .sf-ed-btns .sf-in-seg { box-shadow: none; padding: 0 6px; height: 24px; border-radius: 6px; }
