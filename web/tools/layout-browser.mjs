@@ -5,6 +5,56 @@ import { readJsonl, readKind } from "./kind-browser.mjs";
 import { verifyMemberHeader, verifyPanelStreams } from "./member-browser.mjs";
 import { visibleContrast } from "./theme-browser.mjs";
 
+export async function verifyReviewHeader({ evaluate, send, shots, capture }, { clickKind }) {
+  const title = "@web2 finished task 2286; @astra reviews it once its check passes";
+  const summary = "web.rs +28 −16 · attachment.rs +40 −10 · preview.rs +218 −0 · tests.rs +155 −1 · wire.rs +11 −7";
+  const labels = ["Diff", "Approve", "Send back"];
+  const card = { id: "review", k: "card", p: { head: title, meta: summary, end: "actions", collapsible: true, collapsed: true }, c: [
+    { id: "actions", k: "row", p: { gap: "sm" }, c: labels.map((text, i) => ({
+      id: `review-action-${i}`, k: "button", p: { text, size: "sm", actions: { click: "activate" } },
+    })) },
+    { id: "review-body", k: "text", p: { text: "Ready for review." } },
+  ] };
+  const records = [
+    { dir: "out", verb: "o", body: { id: "s1", mode: "inline" } },
+    { dir: "out", verb: "f", body: { sf: "s1", s: 1, ops: [["add", "main", "s1", null,
+      { id: "main", k: "col", c: [{ id: "notice", k: "message", c: [card] }] }]] } },
+  ];
+  for (const width of [1100, 360]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    for (const dark of [false, true]) {
+      await evaluate(`window.drawKind(${JSON.stringify(records)}, ${dark}, 0, { reader: true, height: 700 })`);
+      if (shots) await capture(`review-header-${width}-${dark ? "dark" : "light"}`);
+      const got = await evaluate(`(() => {
+        const root = document.querySelector('.tsp-surface').shadowRoot;
+        const head = root.querySelector('[data-id="review"] > .sf-card-head');
+        const box = el => el.getBoundingClientRect();
+        const bounds = box(head);
+        const lines = el => {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return [...range.getClientRects()];
+        };
+        const title = lines(head.querySelector('.sf-head'));
+        const summary = lines(head.querySelector('.sf-card-meta'));
+        const buttons = [...head.querySelectorAll('button')];
+        const within = r => r.left >= bounds.left && r.right <= bounds.right && r.top >= bounds.top && r.bottom <= bounds.bottom;
+        return { titleLines: new Set(title.map(r => r.top)).size, summaryFits: summary.length > 0 && summary.every(within),
+          buttons: buttons.filter(el => within(box(el))).map(el => el.textContent.trim()) };
+      })()`);
+      const scene = `${width} px, ${dark ? "dark" : "light"}: ${JSON.stringify(got)}`;
+      assert.ok(got.titleLines > 0 && got.titleLines <= 3, `title wraps by words: ${scene}`);
+      assert.ok(got.summaryFits, `full file summary fits: ${scene}`);
+      assert.deepEqual(got.buttons, labels, `all review buttons fit: ${scene}`);
+      await clickKind("review-action-0");
+      assert.deepEqual(await evaluate("window.kindEvents.map(({ ev, id }) => [ev, id])"), [["action", "review-action-0"]],
+        "Diff does not toggle the card");
+    }
+  }
+  await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+  console.log("Chromium: a long review summary leaves room for the title and all three actions at 360 and 1100 pixels");
+}
+
 export async function verifySpendLayout({ evaluate, send, shots, capture }, { clickKind }) {
   const href = "https://chatgpt.com/settings/usage";
   const members = Array.from({ length: 11 }, (_, i) => ({ id: `member.${i}`, k: "item", p: {

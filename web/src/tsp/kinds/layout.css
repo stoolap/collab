@@ -244,6 +244,9 @@
 .sf-card-head { padding: var(--theme-space-6) var(--theme-space-12); }
 /* A folding card's title is plain text that fills the row, so its arrow ends the row. */
 .sf-card.collapsible > .sf-card-head > .sf-head { flex: 1; min-width: 0; font-weight: inherit; }
+/* Fit the title, metadata and controls on one line only when there is room for all three. */
+.sf-card-head.meta:has(> .sf-card-end) { flex-wrap: wrap; }
+.sf-card-head.meta:has(> .sf-card-end) > .sf-head { flex-basis: auto; }
 .sf-card-body { padding: 0 var(--theme-space-12) var(--theme-space-10) var(--theme-card-icon-indent); }
 .sf-card.noic > .sf-card-body { padding-inline-start: var(--theme-space-12); }
 .sf-card.nohead > .sf-card-body { padding: var(--theme-space-10) var(--theme-space-12); }
