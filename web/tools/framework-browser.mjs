@@ -645,6 +645,38 @@ try {
     }
     console.log("Chromium: tray keyboard navigation and finished rows match Tern");
   }
+  // The two composer roles send the same action Tern records, even when Stop has no text.
+  for (const width of [360, 1000]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    for (const [name, kind, face] of [["Stop", "text", { text: "" }], ["Send", "kbd", { keys: ["enter"] }]]) {
+      const id = `dock.bar.${name.toLowerCase()}`;
+      const records = [
+        { dir: "out", verb: "o", body: { id: "s1", mode: "screen" } },
+        { dir: "out", verb: "f", body: { sf: "s1", s: 1, ops: [["add", "dock", "s1", null,
+          { id: "dock", k: "col", c: [{ id: "dock.bar", k: "row", p: { align: "center" }, c: [
+            { id: "dock.bar.label", k: "text", p: { text: "Group composer", grow: 1 } },
+            { id, k: kind, p: { ...face, role: `omp.composer.${name.toLowerCase()}`, actions: { click: "click" } } },
+          ] }] }]] } },
+      ];
+      await evaluate(`window.drawKind(${JSON.stringify(records)}, false)`);
+      const point = await evaluate(`window.centerOf(${JSON.stringify(id)})`);
+      const button = await evaluate(`(() => {
+        const root = document.querySelector('.tsp-surface').shadowRoot;
+        const target = root.querySelector('[data-id="${id}"]');
+        const rect = target.getBoundingClientRect();
+        const hit = root.elementFromPoint(${point.x}, ${point.y});
+        return [target.tagName, target.getAttribute('aria-label'), rect.width >= 24 && rect.height >= 24, target.contains(hit)];
+      })()`);
+      assert.deepEqual(button, ["BUTTON", name, true, true], `${name} at ${width}px`);
+      for (const type of ["mousePressed", "mouseReleased"])
+        await send("Input.dispatchMouseEvent", { ...point, type, button: "left", clickCount: 1 });
+      await evaluate(`window.focusOn(${JSON.stringify(id)})`);
+      for (const type of ["keyDown", "keyUp"])
+        await send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+      assert.deepEqual(await evaluate("window.kindEvents"), Array(2).fill({ ev: "action", id, act: "click", sf: "s1" }));
+    }
+  }
+  console.log("Chromium: Stop and Send are visible, named and hit-testable at 360 and 1000 px; mouse and Enter send one action each");
   // Overlay placement, a picker window's `range`, and the `reveal` and `scroll` operations on Chromium's layout.
   {
     const open = { dir: "out", verb: "o", params: {}, body: { id: "s1", mode: "screen" } };

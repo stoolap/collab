@@ -9,7 +9,7 @@ import { Message as MessageView, Suggestions } from "./kinds/chat";
 import { Segment, Status, Toast } from "./kinds/chrome";
 import { CodeView } from "./kinds/code";
 import { commonProps, text, type Renderers } from "./common";
-import { controls } from "./kinds/controls";
+import { composerRoles, controls } from "./kinds/controls";
 import { DiffView } from "./kinds/diff";
 import { editor } from "./kinds/editor";
 import { applyEffects } from "./effects";
@@ -55,9 +55,9 @@ import foldCss from "./kinds/fold.css?raw";
 // Each family of kinds brings its own sheet.
 const css = layoutCss + symbolsCss + controlsCss + textCss + codeCss + workCss + imageCss + chatCss + editorCss + elCss + sheetsCss
   + trayCss + tapeCss + motionCss + chartCss + foldCss;
-// The documented roles drawn by their own views: the tray and the Work Tape.
+// Documented roles drawn by their own views.
 const roleProps = { ...trayRoleProps, ...tapeRoleProps };
-const roleViews = { ...trayRoles, ...tapeRoles };
+const roleViews = { ...trayRoles, ...tapeRoles, ...composerRoles };
 const prose = {
   text: { View: TextView, props: ["text", "spans", "wrap", "truncate", "lines", "measure"] },
   md: { View: MarkdownView, props: ["text", "stream", "head"] },

@@ -30,6 +30,24 @@ function Button({ node, attrs, useNodeValue, press, emit }: NodeView) {
   </button>;
 }
 
+function ComposerAction({ node, attrs, press, emit }: NodeView) {
+  const stop = node.props.role === "omp.composer.stop";
+  const click = action(node, "click");
+  const handlers = ownClick(press(current => action(current, "click"), act => emit({ ev: "action", act })));
+  return <button type="button" {...attrs} {...handlers}
+    className={classes(attrs.className, "sf-button only-ic")}
+    data-variant={stop ? "danger" : "primary"}
+    aria-label={attrs["aria-label"] ?? (stop ? "Stop" : "Send")} disabled={!click}>
+    <span aria-hidden="true" className="sf-btn-ic"><Icon name={stop ? "square" : "corner-down-right"} /></span>
+  </button>;
+}
+
+const composerAction = { props: [], View: ComposerAction, ownClick: true };
+export const composerRoles = {
+  "omp.composer.stop": composerAction,
+  "omp.composer.send": composerAction,
+} satisfies Renderers;
+
 function Buttons({ node: { props: p }, attrs, children }: NodeView) {
   const variant = pick(p.variant, ["split", "toolbar"]) ?? "joined";
   return <div {...attrs} data-variant={variant} data-size={pick(p.size, sizes) ?? "md"}
