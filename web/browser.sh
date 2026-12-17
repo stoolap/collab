@@ -6,6 +6,6 @@ cd "$(dirname "$0")"
 . ./deps.sh
 # Keep the PID that the caller can interrupt. Pass only a workspace we made.
 if [ -z "${COLLAB_WEB_BUILD_WORK:-}" ]; then
-    exec node tools/framework-browser.mjs "$@" 7<.
+    exec node tools/framework-browser.mjs "$@" 7<"$run"
 fi
 exec node tools/framework-browser.mjs "$@" 7<&-

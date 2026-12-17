@@ -1,6 +1,6 @@
 # Source this file from the web directory. It copies the web tree to "$work", links the cached
 # node_modules, and leaves the shell in "$work". Descriptor 3 protects the selected dependencies
-# until it closes. "$work" goes on exit.
+# until it closes. Descriptor 6 protects the automatic run directory and passes to its tools.
 
 if ! command -v node >/dev/null || ! command -v npm >/dev/null; then
     echo 'Web checks need Node.js and npm.' >&2
@@ -36,15 +36,25 @@ web_lock() {
 }
 
 work=${COLLAB_WEB_BUILD_WORK:-}
-if [ -z "$work" ]; then
-    work=$(mktemp -d "$cache/run.XXXXXXXX")
-fi
+run=
 web_work_cleanup() {
-    # The source builder owns this directory, including after SIGKILL.
-    [ -n "${COLLAB_WEB_BUILD_WORK:-}" ] || rm -rf "$work"
+    [ -z "$run" ] || rm -rf "$run"
 }
 trap web_work_cleanup EXIT
 trap 'exit 1' HUP INT TERM
+
+if [ -z "$work" ]; then
+    # No pruner can see an unlocked new run until its lease is in place.
+    exec 8>>"$cache/runs.lock"
+    web_lock 8 exclusive
+    perl tools/prune-runs.pl "$cache"
+    run=$(mktemp -d "$cache/run.v2.XXXXXXXX")
+    exec 6<"$run"
+    web_lock 6 shared
+    exec 8>&-
+    work=$run/web
+    mkdir "$work"
+fi
 
 cp package.json package-lock.json tsconfig.json vite.config.ts ./*.html "$work/"
 cp -R src tools "$work/"

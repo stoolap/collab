@@ -19,7 +19,7 @@ const [corpusArg, shotsArg, ...kinds] = args;
 const caller = process.env.COLLAB_WEB_BROWSER_CALLER || process.cwd();
 const corpus = corpusArg && resolve(caller, corpusArg);
 const shots = shotsArg && resolve(caller, shotsArg);
-const ownWork = ownedCwd(7);
+const ownWork = ownedCwd(7, "..");
 const corpusRecords = new Map();
 const requests = [], faults = [];
 let vite, browser, closing;
@@ -40,7 +40,8 @@ run: try {
     console.log(`Vite: ${base}`);
   }
   const corpusGestures = JSON.parse(readFileSync(new URL("../fixtures/corpus-gestures.json", import.meta.url), "utf8"));
-  browser = launchChromium({ timeout: 60000, onEvent(message) {
+  // Keep the profile next to the web root so pruning can recover it after SIGKILL.
+  browser = launchChromium({ profileRoot: ownWork?.path, timeout: 60000, onEvent(message) {
     if (message.method === "Network.requestWillBeSent") requests.push(message.params.request.url);
     const fault = pageFault(message);
     if (fault) faults.push(fault);

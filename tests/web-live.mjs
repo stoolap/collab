@@ -24,7 +24,7 @@ const env = { ...process.env, COLLAB_HOME: home, COLLAB_NO_UPDATE: "1", USER: "r
   XDG_CONFIG_HOME: join(dir, "config"), XDG_STATE_HOME: join(dir, "state"), XDG_CACHE_HOME: join(dir, "cache"),
   COLLAB_WEB_TEST_OWNER: dir };
 for (const name of ["TERN_TSP_RECORD", "COLLAB_TSP", "DISPLAY", "WAYLAND_DISPLAY", "SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT",
-  "COLLAB_OPENAI_TOKEN", "COLLAB_OPENAI_URL"]) delete env[name];
+  "COLLAB_OPENAI_TOKEN", "COLLAB_OPENAI_URL", "COLLAB_WEB_BUILD_WORK"]) delete env[name];
 function startGuard() {
   const fd = openSync(dir, "r");
   try {

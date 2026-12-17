@@ -331,6 +331,9 @@ in Chromium with a Vite server in the same process:
 CHROMIUM=/path/to/chrome sh web/browser.sh
 ```
 
+On Linux, run `node tests/web-lifecycle.mjs /path/to/collab` with the same
+`CHROMIUM` setting to check process and workspace cleanup after `SIGKILL`.
+
 To use a server you already manage, pass its `http://127.0.0.1:PORT` address first.
 The same run draws each kind fixture that has a gesture file in
 `fixtures/kinds/events/`, makes those gestures with the real mouse, keyboard
