@@ -63,12 +63,13 @@
 .sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill { max-width: 100%; }
 .sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill > .t { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill > .n { flex: none; }
-/* The checks share three columns: name, bar and time. A bar does not move when a name or a time changes length.
+/* The checks share three columns: name, bar and time. A bar does not move when a name or a time changes length:
+   the time column holds the longest short time, "59m 59s" or "23h 59m".
    Each row keeps its own fixed columns: a grid shared by the rows laid them all out again on every tick (+15% per frame). */
 .sf-reader .sf-dock > :has(> [data-role="omp.hud.progress"]) { max-width: none; padding-inline: 0; }
 .sf-reader [data-role="omp.hud.progress"] > :first-child { flex: 1 1 0; text-align: end; overflow: hidden; text-overflow: ellipsis; }
 .sf-reader [data-role="omp.hud.progress"] > :nth-child(2) { flex: none; }
-.sf-reader [data-role="omp.hud.progress"] > :last-child { flex: none; min-width: 6ch; text-align: end; font-variant-numeric: tabular-nums; }
+.sf-reader [data-role="omp.hud.progress"] > :last-child { flex: none; width: 8ch; white-space: nowrap; text-align: end; font-variant-numeric: tabular-nums; }
 /* One frame: the composer's. Its field draws no well of its own, and keyboard focus rings the frame. */
 .sf-reader [data-composer-part="composer"] .sf-editor { background: none; }
 .sf-reader [data-composer-part="composer"] .sf-editor.focused { box-shadow: none; }

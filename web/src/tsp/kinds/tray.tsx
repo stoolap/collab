@@ -243,6 +243,13 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
     return () => clearTimeout(timer);
   }, [kill]);
 
+  // The strip's width and its faded edges (--sf-tray-fade) set the cards' width.
+  const lane = useCallback(() => {
+    const across = strip.current?.clientWidth ?? 0;
+    setWidth(was => was === across ? was : across);
+    const edge = strip.current ? parseFloat(getComputedStyle(strip.current).getPropertyValue("--sf-tray-fade")) || 0 : 0;
+    setFade(was => was === edge ? was : edge);
+  }, []);
   // A short pane shrinks the cards to one line, then to the dots, so the transcript keeps its room.
   useLayoutEffect(() => {
     const el = root.current;
@@ -255,10 +262,7 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
       const next: Tier = room >= cardsPx ? "full" : room >= rowPx ? "row" : "dots";
       const look = room >= cardsPx + peekPx;
       setTier(was => was.tier === next && was.peek === look ? was : { tier: next, peek: look });
-      const across = strip.current?.clientWidth ?? 0;
-      setWidth(was => was === across ? was : across);
-      const edge = strip.current ? parseFloat(getComputedStyle(strip.current).getPropertyValue("--sf-tray-fade")) || 0 : 0;
-      setFade(was => was === edge ? was : edge);
+      lane();
     };
     const observer = new ResizeObserver(measure);
     observer.observe(viewport);
@@ -266,7 +270,7 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
     observer.observe(el);
     measure();
     return () => observer.disconnect();
-  }, []);
+  }, [lane]);
   const scrolled = useCallback(() => {
     const el = strip.current;
     if (!el) return;
@@ -275,6 +279,14 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
   }, []);
   const mode = inTray && tier.tier === "dots" ? "row" : tier.tier;
   const open = cards.length > 0 && (shown || summoned || inTray) && mode !== "dots";
+  // The strip narrows on its own when the Main column shows or hides: the cards fit it again.
+  useLayoutEffect(() => {
+    const el = strip.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(lane);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [lane, open]);
   useLayoutEffect(scrolled, [scrolled, cards.length, width, open, mode]);
   // Bring a keyboard selection into view. Viewing alone does not move the strip.
   const selectedId = selected === undefined ? undefined : cards.find(card => card.ref === selected)?.id;

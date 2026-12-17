@@ -443,13 +443,45 @@ run: try {
   console.log("Chromium: Reader alignment, fixed composer, permission scrolling and typography passed at four widths");
 
   // #26916's dock as collab draws it (fixtures/dock.jsonl): four checks, the status row with a long task, eleven
-  // members and a suggestion, with the tray at its start, scrolled into the middle and at its end.
+  // members and a suggestion, with the tray at its start, scrolled into the middle and at its end. The checks
+  // stand at 51.7s, 1m 20s, 10m 20s and 12h 05m. The composer views a member and goes back at the same width:
+  // the Main column narrows the strip, and the cards fit it again.
+  const ages = { c2066: 51_700, c2080: 80_000, c2083: 620_000, c2075: 43_500_000 };
+  const aged = node => {
+    if (!node || typeof node !== "object") return;
+    const check = /^dock\.checks\.(c\d+)\.time$/.exec(node.id ?? "");
+    if (check) node.p.stopped = ages[check[1]];
+    Object.values(node).forEach(aged);
+  };
   const dockRecords = readFileSync(new URL("../fixtures/dock.jsonl", import.meta.url), "utf8").trim().split("\n").map(JSON.parse)
     .filter(record => record.verb !== "x");
+  dockRecords.forEach(aged);
+  const viewing = (s, on) => JSON.stringify({ dir: "out", verb: "f", body: { sf: "s1", s, ops: [on
+    ? ["add", "dock.focus", "dock.line", null, { id: "dock.focus", k: "row", p: { role: "omp.composer.focus" }, c: [
+      { id: "dock.focus.agent", k: "text", p: { role: "omp.composer.agent", text: "@luna" } },
+      { id: "dock.focus.exit", k: "text", p: { role: "omp.composer.exit", text: "Back" } }] }]
+    : ["del", "dock.focus"]] } });
   for (const width of [360, 768, 1100, 1920]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
     await evaluate(`window.drawRecording(${JSON.stringify(dockRecords)}, null, false, true)`);
-    for (const at of ["start", "middle", "end"]) {
+    for (const [s, member] of [[1, false], [2, true], [3, false]]) {
+      // The viewing header stays hidden, so only the Main column changes the strip's width: the dock keeps its size.
+      if (s > 1) await evaluate(`(() => {
+        const root = document.querySelector('.tsp-surface').shadowRoot;
+        if (!root.querySelector('#dock-header-hidden')) root.append(Object.assign(document.createElement('style'),
+          { id: 'dock-header-hidden', textContent: '[data-id="dock.focus"] { display: none }' }));
+        window.recording.accept(${viewing(s, member)});
+      })()`);
+      for (const at of ["end", "middle", "start"]) await dockAt(width, member, at);
+      if (shots && member) await capture(`dock-${width}-member`);
+    }
+    if (shots) {
+      await capture(`dock-${width}`);
+      await evaluate(`window.drawRecording(${JSON.stringify(dockRecords)}, null, true, true)`);
+      await capture(`dock-${width}-dark`);
+    }
+  }
+  async function dockAt(width, member, at) {
       const dock = await evaluate(`(async () => {
         const root = document.querySelector('.tsp-surface').shadowRoot;
         const box = el => el.getBoundingClientRect();
@@ -471,7 +503,9 @@ run: try {
         const pill = activity.querySelector('.sf-ck-pill');
         const shown = [activity.querySelector('.sf-elapsed'), role('omp.working.label'), pill.querySelector('.n')]
           .every(el => box(el).width > 0 && inside(row, box(el)));
-        const bars = [...root.querySelectorAll('[data-role="omp.hud.progress"]')].map(check => box(check.children[1]));
+        const checks = [...root.querySelectorAll('[data-role="omp.hud.progress"]')];
+        const bars = checks.map(check => box(check.children[1]));
+        const times = checks.map(check => check.lastElementChild).map(el => el.scrollWidth > el.clientWidth ? 'cut ' + el.textContent : el.textContent);
         const tray = root.querySelector('.sf-tray');
         const lane = box(strip);
         const fade = parseFloat(getComputedStyle(strip).getPropertyValue('--sf-tray-fade'));
@@ -490,21 +524,17 @@ run: try {
         return { edges, gaps: new Set(gaps).size === 1 && gaps[0] > 0, shown, cut: pill.querySelector('.t').title,
           inRow: [...activity.querySelectorAll('[data-role="omp.working"] > *, .sf-ck-pill, .sf-ck-pill > *')].every(el => box(el).width === 0 || inside(row, box(el))),
           bars: new Set(bars.map(b => Math.round(b.left) + ':' + Math.round(b.right))).size, whole: whole.length > 0, faded, padded,
-          main: getComputedStyle(root.querySelector('.sf-tray-main')).display === 'none' && Math.round(lane.left) === Math.round(box(tray).left) + 1,
+          times, main: ${member} ? box(root.querySelector('.sf-tray-main')).width > 0 && lane.left > box(tray).left + 1
+            : getComputedStyle(root.querySelector('.sf-tray-main')).display === 'none' && Math.round(lane.left) === Math.round(box(tray).left) + 1,
           joined: getComputedStyle(tray).boxShadow === 'none' && getComputedStyle(root.querySelector('[data-composer-part="composer"]')).borderTopLeftRadius === '0px',
           well: getComputedStyle(root.querySelector('.sf-editor')).backgroundColor, caret: box(caret).right <= box(hint).left,
           spill: view.scrollWidth > view.clientWidth || dockEl.scrollWidth > dockEl.clientWidth || document.documentElement.scrollWidth > innerWidth };
       })()`);
       assert.deepEqual(dock, { edges: [], gaps: true, shown: true, inRow: true,
         cut: "1 · Canlı web sayfasında mesajlardaki görseller yüklenmiyor: sayfa kuralı (CSP) data: adreslerini reddediyor (from #26771)",
-        bars: 1, whole: true, faded: 0, padded: [], main: true, joined: true, well: "rgba(0, 0, 0, 0)", caret: true, spill: false },
-        `dock at ${width}px, tray at its ${at}`);
-      if (shots && at === "start") await capture(`dock-${width}`);
-    }
-    if (shots) {
-      await evaluate(`window.drawRecording(${JSON.stringify(dockRecords)}, null, true, true)`);
-      await capture(`dock-${width}-dark`);
-    }
+        bars: 1, times: ["51.7s", "1m 20s", "10m 20s", "12h 05m"], whole: true, faded: 0, padded: [], main: true, joined: true,
+        well: "rgba(0, 0, 0, 0)", caret: true, spill: false },
+        `dock at ${width}px, ${member ? "viewing a member" : "main"}, tray at its ${at}`);
   }
   await evaluate(`window.recording.dispose()`);
   await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
