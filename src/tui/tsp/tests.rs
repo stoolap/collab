@@ -5783,8 +5783,8 @@ fn native_tool_cards_and_folded_words_show_on_the_screen() {
     app.agent_event(0, AgentEvent::ToolResult { id: "2".into(), is_error: false, text: "On branch main".into() });
     app.agent_event(0, call("3", "cargo build"));
     app.entry("alice", Some(0), Kind::Text, "Posted the plan.\nThe next two lines are details.\nNothing else.".into(), String::new());
-    let last = app.entries.len() - 1;
-    app.entries[last].fold = true;
+    let folded = app.entries.len() - 1;
+    app.entries[folded].fold = true;
     app.entry("alice", Some(0), Kind::Text, "And one more thing.".into(), String::new());
     let edit = serde_json::json!({ "file_path": "/x/src/a.rs", "old_string": "a", "new_string": "b\nc" });
     app.agent_event(0, AgentEvent::ToolUse { id: "4".into(), name: "Edit".into(), input: edit });
@@ -5805,17 +5805,22 @@ fn native_tool_cards_and_folded_words_show_on_the_screen() {
     let edit = tools[3];
     assert_eq!(edit.props()["targetKind"], "path");
     assert_eq!(edit.props()["meta"], serde_json::json!(["@alice", "+2 −1"]));
-    // folded words: a collapsed card with a short head, its first lines in the padded body
+    // folded words: a collapsed card that names its member and time in its
+    // head, with no avatar, name or time over it; its first lines in the body
     let msg = nodes.iter().find(|n| n.kind() == "message").unwrap();
-    let card = &msg.child_nodes()[1];
+    assert!(msg.props().get("author").is_none() && msg.props().get("time").is_none());
+    let [card] = msg.child_nodes() else { panic!("the card alone: {:?}", msg.child_nodes()) };
     assert_eq!(card.kind(), "card");
     assert_eq!(card.props()["collapsed"], true);
-    assert_eq!(card.props()["head"], "Closing note");
+    assert_eq!(card.props()["head"], serde_json::json!([{ "t": "@alice", "s": "strong" }]));
+    assert_eq!(card.props()["meta"], format!("Closing note · {}", app.surface.clock(&app.entries[folded].at)));
     assert_eq!(card.props()["preview"]["lines"], 2);
-    // the words after it, by the same member, continue it
+    // the words after it, by the same member, head their own message: the
+    // card has no head of a message for them to continue
     let said: Vec<&Node<Msg>> = nodes.iter().filter(|n| n.kind() == "message").collect();
-    assert_eq!(said[0].props()["continued"], false);
-    assert_eq!(said[1].props()["continued"], true);
+    assert_eq!(said[1].props()["author"], "@alice");
+    assert_eq!(said[1].props()["continued"], false);
+    assert!(said[1].props().get("avatar").is_some() || said[1].child_nodes().iter().any(|n| n.kind() == "avatar"));
 }
 
 #[test]
@@ -5868,6 +5873,21 @@ fn closing_notes_only_fold_when_long_in_both_front_ends() {
     assert!(app.visible(&app.entries[short]));
     let view = app.view().regions()[0].unwrap().to_json().to_string();
     assert!(view.contains("@ann · See") && view.contains("Direct post.") && !view.contains("Other member."));
+}
+
+#[test]
+fn a_closing_note_after_its_members_message_still_names_them_in_its_card() {
+    let mut app = App::offline(&["ann"]);
+    app.entry("ann", Some(0), Kind::Text, "Working on it.".into(), String::new());
+    let i = app.entry("ann", Some(0), Kind::Text, "Done.\nThe check passes.\nNothing else.".into(), String::new());
+    app.entries[i].fold = true;
+    let view = app.view();
+    let said: Vec<_> = view.regions()[0].unwrap().child_nodes().iter().filter(|n| n.kind() == "message").collect();
+    assert_eq!(said.len(), 2);
+    assert!(said[1].props().get("author").is_none());
+    let card = &said[1].child_nodes()[0];
+    assert_eq!(card.props()["head"], serde_json::json!([{ "t": "@ann", "s": "strong" }]));
+    assert!(card.props()["meta"].as_str().unwrap().starts_with("Closing note · "));
 }
 
 #[test]

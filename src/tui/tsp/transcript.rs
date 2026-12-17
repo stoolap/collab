@@ -233,9 +233,22 @@ impl App {
         self.transcript_node(i, continued, latest, false)
     }
 
+    /// Entry `i` is a reply the surface still writes out word by word.
+    fn pacing(&self, i: usize) -> bool {
+        let e = &self.entries[i];
+        e.kind == Kind::Text && self.surface.pace && (self.live.contains(&Some(i)) || self.surface.replies.contains(e.serial))
+    }
+
+    /// Entry `i` is drawn as a closing note: a line or a card that names
+    /// its member itself, with no message head over it.
+    pub(super) fn closing_note(&self, i: usize) -> bool {
+        let e = &self.entries[i];
+        e.kind == Kind::Text && e.fold && !self.pacing(i)
+    }
+
     pub(in crate::tui) fn transcript_node(&self, i: usize, continued: bool, latest: bool, named: bool) -> Node<Msg> {
         let e = &self.entries[i];
-        let pacing = e.kind == Kind::Text && self.surface.pace && (self.live.contains(&Some(i)) || self.surface.replies.contains(e.serial));
+        let pacing = self.pacing(i);
         // each member's own colors, from its name: the same on every message
         let head = |m: ui::Message<Msg>, part: &str| {
             let m = m
@@ -290,18 +303,18 @@ impl App {
                 if super::super::md::inline_fits(&e.text, super::super::CLOSING_NOTE_WIDTH) {
                     recap_row("Closing note", "note").child(ui::md(format!("@{} · {}", e.who, e.text)).key("t")).into()
                 } else {
-                    head(ui::message(), "reply")
-                        .prop("side", "start")
-                        .child(
-                            ui::card()
-                                .key("fold")
-                                .head("Closing note")
-                                .prop("collapsible", true)
-                                .prop("collapsed", true)
-                                .prop("preview", serde_json::json!({ "lines": 2 }))
-                                .child(ui::md(e.text.clone()).key("t")),
-                        )
-                        .into()
+                    // the member and the time in the card's head, as the
+                    // short note's line names them: no message head over it
+                    let card = ui::card()
+                        .key("fold")
+                        .head(ui::span(format!("@{}", e.who)).style(ui::Token::Strong))
+                        .meta(format!("Closing note · {}", self.surface.clock(&e.at)))
+                        .prop("collapsible", true)
+                        .prop("collapsed", true)
+                        .prop("preview", serde_json::json!({ "lines": 2 }))
+                        .child(ui::md(e.text.clone()).key("t"));
+                    let m = with_copy(ui::message().key(e.serial).prop("chatPart", "reply").prop("side", "start").child(card));
+                    if latest { m.prop("reveal", "always") } else { m }.into()
                 }
             }
             Kind::Text => {

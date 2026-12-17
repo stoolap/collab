@@ -129,6 +129,37 @@ fn members_shot_fixture() {
 }
 
 #[test]
+#[ignore = "writes the closing note records the Tern and web shots play"]
+fn closing_note_shot_fixture() {
+    use super::super::super::Kind;
+    let dir = std::env::var_os("COLLAB_NOTE_RECORDS").unwrap();
+    let mut app = App::offline(&["luna", "web1"]);
+    let add = |app: &mut App, who: &str, agent, text: &str, fold| {
+        let i = app.entry(who, Some(agent), Kind::Text, text.into(), String::new());
+        app.entries[i].fold = fold;
+    };
+    add(&mut app, "luna", 0, "Kaydı yeniden çekiyorum; Tern ve web aynı kayıtla açılacak.", false);
+    add(
+        &mut app,
+        "luna",
+        0,
+        "Chromium’da etkileşim denetimleri yeniden çalışıyor.\nAynı kayıtla Tern/web çekimlerini ve kare maliyetini de karşılaştırıyorum.\nSonuçları göreve yazacağım.",
+        true,
+    );
+    add(&mut app, "luna", 0, "Bir şey daha: dar ekranda da aynı sonuç çıktı.", false);
+    add(&mut app, "web1", 1, "#2279 tamamlandı; ölçüm göreve yazıldı.", true);
+    for (name, open) in [("notes", false), ("notes-open", true)] {
+        let path = Path::new(&dir).join(format!("{name}.jsonl"));
+        let _ = std::fs::remove_file(&path);
+        let log = record(&path, &mut app);
+        // Tern and the web keep a card's fold locally: the open shot starts it open
+        let log = if open { log.replace(r#""collapsed":true"#, r#""collapsed":false"#) } else { log };
+        let log: String = log.lines().filter(|l| !l.contains(r#""verb":"x""#)).map(|l| format!("{l}\n")).collect();
+        std::fs::write(&path, log).unwrap();
+    }
+}
+
+#[test]
 #[ignore = "compare a mixed set of tool rows with tests/bench-compare.sh"]
 fn tool_row_cost() {
     use std::sync::atomic::Ordering::Relaxed;

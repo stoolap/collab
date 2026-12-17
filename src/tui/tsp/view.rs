@@ -239,7 +239,9 @@ impl App {
     fn transcript(&self) -> Vec<Node<Msg>> {
         let mut shown: Vec<usize> = self.tern_drawn(false).collect();
         // a message right after another of the same author's continues it
-        let said = |i: usize| matches!(self.entries[i].kind, Kind::Mine | Kind::Post { .. } | Kind::Text);
+        // a closing note names its member in itself: it neither continues
+        // a message nor is continued
+        let said = |i: usize| matches!(self.entries[i].kind, Kind::Mine | Kind::Post { .. } | Kind::Text) && !self.closing_note(i);
         // the latest reply keeps its actions up
         let latest = shown.iter().copied().find(|&i| matches!(self.entries[i].kind, Kind::Post { .. } | Kind::Text));
         let mut prev: Option<usize> = None;

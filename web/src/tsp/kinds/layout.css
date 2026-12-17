@@ -244,6 +244,9 @@
 .sf-card-head { padding: var(--theme-space-6) var(--theme-space-12); }
 /* A folding card's title is plain text that fills the row, so its arrow ends the row. */
 .sf-card.collapsible > .sf-card-head > .sf-head { flex: 1; min-width: 0; font-weight: inherit; }
+/* As in Tern, the metadata follows the title, and the arrow alone ends the row. */
+.sf-card.collapsible > .sf-card-head.meta > .sf-head { flex: 0 1 auto; }
+.sf-card.collapsible > .sf-card-head.meta > .sf-chev { margin-inline-start: auto; }
 /* Fit the title, metadata and controls on one line only when there is room for all three. */
 .sf-card-head.meta:has(> .sf-card-end) { flex-wrap: wrap; }
 .sf-card-head.meta:has(> .sf-card-end) > .sf-head { flex-basis: auto; }

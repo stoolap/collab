@@ -90,7 +90,7 @@
       "block": ["cmd","key","lens","line"],
       "button": ["aria","icon","keys","on","role","shrink","tone","variant"],
       "buttons": ["key","label","size","variant"],
-      "card": ["collapsed","collapsible","end","head","key","preview","tone"],
+      "card": ["collapsed","collapsible","end","head","key","meta","preview","tone"],
       "chart": ["cells","cols","key","kind","last","marks","role","rows","series","size","summary","tips","unit"],
       "checklist": ["mode","role"],
       "code": ["actions","numbers"],
