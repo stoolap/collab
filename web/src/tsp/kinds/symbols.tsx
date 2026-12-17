@@ -1,9 +1,9 @@
 import { createElement, type CSSProperties, type ReactNode } from "react";
 import {
-  Activity, ArrowUpRight, Bell, Bold, Braces, Brain, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleDot, CircleX, Clock, Code, Copy,
-  CornerDownRight, Cpu, Download, Eye, File, FilePlus, FileText, Folder, FunnelX, Gauge, GitBranch, GitCommitHorizontal, GitPullRequest, Globe,
+  Activity, ArrowUpRight, Bell, Bold, Braces, Brain, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleDot, CircleX, Clock, Code, Columns2, Copy,
+  CornerDownRight, Cpu, Diff, Download, Eye, File, FilePlus, FileText, Folder, FunnelX, Gauge, GitBranch, GitCommitHorizontal, GitPullRequest, Globe,
   History, Image, Inbox, Info, Italic, Keyboard, Link, List, ListChecks, Lock, MessageSquare, Minus, Pause, Pen, Plug, Plus, Repeat, Reply, Search,
-  Send, Server, Settings, SlidersHorizontal, Sparkles, Square, SquareTerminal, StickyNote, Terminal, TriangleAlert, User, Users, X, Zap, type IconNode,
+  Send, Server, Settings, SlidersHorizontal, Sparkles, Square, SquareTerminal, StickyNote, Terminal, TextAlignJustify, TriangleAlert, User, Users, X, Zap, type IconNode,
 } from "lucide";
 import { useBlob } from "../content/blobs";
 import { classes, pick, text, type NodeAttrs, type NodeView, type Renderers } from "../common";
@@ -22,10 +22,10 @@ const icons: Record<string, IconNode> = {
   plug: Plug, python, "square-terminal": SquareTerminal, zap: Zap,
   bell: Bell, bold: Bold, brain: Brain, branch: GitBranch, check: Check, chev: ChevronDown, "chevron-down": ChevronDown,
   "chevron-left": ChevronLeft, "chevron-right": ChevronRight, "chevron-up": ChevronUp,
-  "circle-dot": CircleDot, clock: Clock, code: Code, commit: GitCommitHorizontal, copy: Copy, cpu: Cpu,
-  "corner-down-right": CornerDownRight, download: Download, eye: Eye, file: File, folder: Folder, "funnel-x": FunnelX,
+  "circle-dot": CircleDot, clock: Clock, code: Code, columns: Columns2, commit: GitCommitHorizontal, copy: Copy, cpu: Cpu,
+  "corner-down-right": CornerDownRight, diff: Diff, download: Download, eye: Eye, file: File, folder: Folder, "funnel-x": FunnelX,
   gauge: Gauge, "git-branch": GitBranch, "git-commit": GitCommitHorizontal, "git-pull-request": GitPullRequest,
-  history: History, image: Image, inbox: Inbox, info: Info, italic: Italic, keyboard: Keyboard, link: Link,
+  history: History, image: Image, inbox: Inbox, info: Info, italic: Italic, keyboard: Keyboard, lines: TextAlignJustify, link: Link,
   list: List, "list-checks": ListChecks, lock: Lock, message: MessageSquare, minus: Minus, note: StickyNote, open: ArrowUpRight,
   pause: Pause, pen: Pen, plus: Plus, repeat: Repeat, reply: Reply, search: Search, send: Send, server: Server, settings: Settings,
   sliders: SlidersHorizontal, sparkle: Sparkles, sparkles: Sparkles, square: Square, terminal: Terminal, user: User,

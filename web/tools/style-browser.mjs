@@ -135,7 +135,7 @@ async function verifyInteractionFills({ evaluate, send }, { harness }) {
       contrast(pressed, selector);
       await mouse("mouseReleased", point, 0);
     }
-    for (const selector of [".sf-work-head[aria-expanded]", ".sf-work-line", ".sf-thought-step > .sf-section-head"]) {
+    for (const selector of [".sf-work-head.sf-work-toggles", ".sf-work-line", ".sf-thought-step > .sf-section-head"]) {
       await hover(selector);
       const row = await sample(selector);
       assert.equal(row.alpha, 0, `${selector} does not paint a hover background`);

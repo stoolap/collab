@@ -27,7 +27,7 @@ test("every kind collab sends has its own fixture", () => {
 
 const otherFiles = new Set(["README.md", "role-inventory.md", "kinds/README.md", "kinds/play.mjs",
   "kinds/shoot.sh", "kinds/events/record.sh", "corpus-exceptions.json", "corpus-gestures.json",
-  "dock.jsonl", "keys.jsonl", "live-proof.json", "paper-kite.jsonl", "turn-receipt.jsonl"]);
+  "dock.jsonl", "keys.jsonl", "live-proof.json", "paper-kite.jsonl", "recorded-changes.jsonl", "turn-receipt.jsonl"]);
 const kindFiles = new Set([...collabKinds, ...Object.keys(roleFixtures), ...Object.keys(kindFixtures)].map(name => `${name}.jsonl`));
 function unusedFixtures(files: string[]) {
   const names = new Set(files);

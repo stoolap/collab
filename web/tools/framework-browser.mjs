@@ -7,6 +7,7 @@ import { writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { launchChromium, onInterrupt } from "./chromium.mjs";
 import { verifyBranchSplit } from "./branch-browser.mjs";
+import { verifyRecordedChanges } from "./changes-browser.mjs";
 import { verifyCorpusTypography } from "./corpus-type-browser.mjs";
 import { verifyCursors } from "./cursor-browser.mjs";
 import { verifyComposerActions, verifyEditing, verifyFlow } from "./input-browser.mjs";
@@ -129,6 +130,7 @@ try {
       await verifyThoughtSteps(ctx);
       await verifyApprovalLooks(ctx);
       await verifyWorkRows(ctx);
+      await verifyRecordedChanges(ctx, gestures);
       await verifyTaskList(ctx);
       await verifyThoughtScrolling(ctx);
       await verifyScrolling(ctx);

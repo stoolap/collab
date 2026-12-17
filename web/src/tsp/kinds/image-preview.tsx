@@ -5,6 +5,7 @@ import { text } from "../common";
 import { BlobContext, decodeRaster, ImagePathLoader, useBlob, type Asset } from "../content/blobs";
 import { mountSvg } from "../content/svg";
 import type { ViewStore } from "../store";
+import { Modal } from "./modal";
 import { Icon } from "./symbols";
 
 function SvgPicture({ source, alt, w, h }: { source: Element; alt: string; w: number; h: number }) {
@@ -83,12 +84,9 @@ export function ImagePreview({ store, children }: { store: ViewStore; children: 
   const loading = useRef<{ stop: AbortController; src?: string } | undefined>(undefined);
   // Undefined fits the window. 1 shows one decoded pixel per CSS pixel.
   const [scale, setScale] = useState<number>();
-  const dialog = useRef<HTMLDialogElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const photo = useRef<HTMLDivElement>(null);
-  const closeButton = useRef<HTMLButtonElement>(null);
   const previous = useRef<HTMLElement | null>(null);
-  const pressedOutside = useRef(false);
   const drag = useRef<{ id: number; x: number; y: number; left: number; top: number } | undefined>(undefined);
   const titleId = useId();
   const node = usePreviewNode(store, id);
@@ -141,25 +139,13 @@ export function ImagePreview({ store, children }: { store: ViewStore; children: 
     })();
   }, [cancel, load]);
   const close = useCallback(() => {
-    const el = dialog.current;
-    el?.close();
     cancel();
-    if (previous.current?.isConnected) previous.current.focus({ preventScroll: true });
-    const focus = (el?.getRootNode() as ShadowRoot | Document | undefined)?.activeElement;
-    if (!focus || focus === el?.ownerDocument.body) store.keys?.();
-    previous.current = null;
     drag.current = undefined;
     setActive(undefined);
     setLocal(undefined);
-  }, [cancel, store]);
+  }, [cancel]);
   useLayoutEffect(() => {
-    const el = dialog.current;
-    if (!el) return;
-    if (!local && !blob) close();
-    else if (!el.open) {
-      el.showModal();
-      closeButton.current?.focus({ preventScroll: true });
-    }
+    if ((id || local) && !local && !blob) close();
   }, [id, local, blob, close]);
 
   const index = id === undefined ? -1 : gallery.indexOf(id);
@@ -175,32 +161,19 @@ export function ImagePreview({ store, children }: { store: ViewStore; children: 
     if (blob && width) setScale(Math.min(8, Math.max(0.05, width / blob.width * (direction > 0 ? 1.5 : 2 / 3))));
   };
   const toggleSize = () => setScale(scale === undefined ? 1 : undefined);
-  const outside = (target: EventTarget) => target === dialog.current || target === stage.current;
   return <OpenPreview.Provider value={open}><OpenPathPreview.Provider value={load ? openPath : undefined}>{children}
-    {(id || local) && <dialog ref={dialog} className="sf-img-preview" aria-labelledby={titleId}
-      onCancel={e => { e.preventDefault(); close(); }}
-      onKeyDown={e => {
-        e.stopPropagation();
-        if (e.key === "Escape") { e.preventDefault(); close(); }
-        else if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); step(e.key === "ArrowRight" ? 1 : -1); }
-        else if (e.key === "Tab") {
-          const buttons = e.currentTarget.querySelectorAll("button");
-          const first = buttons[0], last = buttons[buttons.length - 1];
-          if (e.target === (e.shiftKey ? first : last)) {
-            e.preventDefault();
-            (e.shiftKey ? last : first)?.focus();
-          }
-        }
-      }} onPaste={e => { e.stopPropagation(); e.preventDefault(); }} onPointerUp={e => e.stopPropagation()}
-      onPointerDown={e => { pressedOutside.current = outside(e.target); }}
-      onClick={e => { if (pressedOutside.current && outside(e.target)) close(); }}>
+    {(id || local) && <Modal store={store} className="sf-img-preview" labelledBy={titleId} close={close} returnTo={previous.current}
+      outside={target => target === stage.current}
+      onKey={e => {
+        if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); step(e.key === "ArrowRight" ? 1 : -1); }
+      }}>
         <header className="sf-img-toolbar">
           <span className="sf-img-title" id={titleId} title={title}>{title}</span>
           {multi && <span className="sf-img-count">{index + 1} / {gallery.length}</span>}
           {blob && <><button type="button" aria-label="Zoom out" title="Zoom out" onClick={() => setZoom(-1)}><Icon name="minus" /></button>
           <button type="button" aria-label="Zoom in" title="Zoom in" onClick={() => setZoom(1)}><Icon name="plus" /></button>
           <button type="button" aria-label={scale === undefined ? "Actual size" : "Fit to window"} onClick={toggleSize}>{scale === undefined ? "1:1" : "Fit"}</button></>}
-          <button type="button" ref={closeButton} aria-label="Close image" title="Close image" onClick={close}><Icon name="x" /></button>
+          <button type="button" data-autofocus aria-label="Close image" title="Close image" onClick={close}><Icon name="x" /></button>
         </header>
         {!blob && local && <p className="sf-img-status" role={local.error ? "alert" : "status"}>{local.error ?? "Opening image…"}</p>}
         {blob && <div ref={stage} className="sf-img-stage" data-scale={scale === undefined ? "fit" : "zoom"}
@@ -223,6 +196,6 @@ export function ImagePreview({ store, children }: { store: ViewStore; children: 
           <button type="button" className="sf-img-prev" aria-label="Previous image" onClick={() => step(-1)}><Icon name="chevron-left" /></button>
           <button type="button" className="sf-img-next" aria-label="Next image" onClick={() => step(1)}><Icon name="chevron-right" /></button>
         </>}
-    </dialog>}
+    </Modal>}
   </OpenPathPreview.Provider></OpenPreview.Provider>;
 }

@@ -221,6 +221,16 @@
   --img-preview-control-gap: 6px;
   --img-preview-control: 36px;
   --img-preview-radius: var(--theme-radius-small);
+  /* Recorded changes: a run head's count as a button, its file list on hover and the window of diffs. */
+  --theme-changes-stat-active: color-mix(in srgb, var(--theme-text) 14%, transparent);
+  --theme-changes-backdrop: var(--theme-dim);
+  --theme-changes-margin: clamp(0px, 3vw, 40px);
+  --theme-changes-width: 1280px;
+  --theme-changes-files: 280px;
+  --theme-changes-control: 28px;
+  --theme-changes-tip-width: min(320px, 80vw);
+  --theme-changes-icon: 14px;
+  --theme-changes-files-narrow: 30dvh;
   --theme-shadow-faint: rgb(0 0 0 / 8%);
   --theme-shadow-strong: rgb(0 0 0 / 25%);
   --theme-shadow-raised: light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 30%));

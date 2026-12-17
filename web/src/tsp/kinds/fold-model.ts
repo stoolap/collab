@@ -25,7 +25,7 @@ export type Step = {
 export type Run = { steps: Step[]; working: boolean; took: number; added: number; removed: number; before: string };
 export type FoldLayout = { runs: Run[]; chains: string[][] };
 
-function isTool(node: Node) {
+export function isTool(node: Node) {
   return node.kind === "tool" || node.kind === "card" && text(node.props.role)?.startsWith("omp.tool.") === true && node.props.role !== "omp.tool.spotlight";
 }
 

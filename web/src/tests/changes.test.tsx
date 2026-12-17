@@ -1,0 +1,97 @@
+// @vitest-environment jsdom
+import userEvent from "@testing-library/user-event";
+import { beforeAll, expect, test } from "vitest";
+import type { Node } from "../engine";
+import recording from "../../fixtures/recorded-changes.jsonl?raw";
+import { recordedChanges } from "../tsp/kinds/changes";
+import { foldLayout } from "../tsp/kinds/fold-model";
+import { fixture } from "./tsp-fixture";
+
+// jsdom has no modal dialogs; Chromium checks the real one (tools/changes-browser.mjs).
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.setAttribute("open", ""); };
+  HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.removeAttribute("open"); };
+});
+
+type Raw = { id: string; k: string; p?: Record<string, unknown>; c?: Raw[] };
+
+function tree() {
+  const nodes = new Map<string, Node>();
+  const add = (raw: Raw, parent: string) => {
+    nodes.set(raw.id, { id: raw.id, kind: raw.k, props: raw.p ?? {}, children: (raw.c ?? []).map(child => child.id), parent });
+    for (const child of raw.c ?? []) add(child, raw.id);
+  };
+  const frame = recording.trim().split("\n").map(line => JSON.parse(line)).find(record => record.verb === "f");
+  add(frame.body.ops[0][4], "s1");
+  const lookup = (id: string) => nodes.get(id);
+  return foldLayout(lookup("main")!.children, lookup, true, false).runs.map(run => ({ run, changes: recordedChanges(run.steps, lookup) }));
+}
+
+test("a run's recorded changes are the diffs its finished tools made, by file", () => {
+  const [first, single, working] = tree();
+  expect([first.run.added, first.run.removed]).toEqual([16, 5]);
+  expect(first.changes.files.map(file => [file.dir, file.name, file.added, file.removed])).toEqual([
+    ["demo", "preview.ts", 4, 0], ["demo", "report.test.ts", 1, 1], ["demo", "report.ts", 6, 2],
+  ]);
+  // Two edits to one file keep their hunks in the order they were made.
+  expect(first.changes.files[2].hunks.map(hunk => hunk.newStart)).toEqual([12, 41, 74]);
+  // The failed and the stopped edit, and the count without a diff, are not recorded changes.
+  expect([first.changes.added, first.changes.removed]).toEqual([11, 3]);
+  expect(single.changes.files.map(file => [file.path, file.added, file.removed])).toEqual([["Cargo.toml", 1, 1]]);
+  expect([working.run.working, working.run.added, working.changes.files]).toEqual([true, 3, []]);
+});
+
+test("the count is its own button: it opens the recorded diffs and leaves the steps folded", async () => {
+  const { shadow, node, frame, sent } = fixture(recording);
+  expect(shadow.querySelectorAll("button button")).toHaveLength(0);
+  const stats = [...shadow.querySelectorAll<HTMLButtonElement>(".sf-work-head .sf-changes-stat")];
+  expect(stats.map(stat => stat.textContent)).toEqual(["+16 −5", "+1 −1", "+3"]);
+  expect(stats[0].getAttribute("aria-label")).toBe("Recorded changes: 16 added, 5 removed");
+  const toggle = shadow.querySelector<HTMLButtonElement>(".sf-work-toggle")!;
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(shadow.querySelector(".sf-changes-tip, dialog")).toBeNull();
+  const user = userEvent.setup();
+  const before = sent.length;
+  await user.click(stats[0]);
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  const dialog = shadow.querySelector<HTMLDialogElement>("dialog.sf-changes")!;
+  expect(dialog.open).toBe(true);
+  expect(dialog.querySelector("h2")?.textContent).toBe("Recorded changes");
+  const files = () => [...dialog.querySelectorAll<HTMLButtonElement>(".sf-changes-file")];
+  expect(files().map(file => file.textContent)).toEqual(["preview.ts+4", "report.test.ts+1 −1", "report.ts+6 −2"]);
+  expect(dialog.querySelector(".sf-changes-files-head")?.textContent).toBe("Files 3+11 −3");
+  expect(dialog.querySelector(".sf-changes-note")?.textContent).toMatch(/^\+5 −2 of the run's lines have no recorded diff/);
+  const count = () => dialog.querySelector(".sf-changes-count")?.textContent;
+  expect([files()[0].getAttribute("aria-current"), count()]).toEqual(["true", "1/1"]);
+  await user.click(files()[2]);
+  expect([dialog.querySelector(".sf-changes-path")?.textContent, count()]).toEqual(["demo/report.ts", "1/3"]);
+  expect(dialog.querySelectorAll(".sf-diff .sf-dl.add")).toHaveLength(6);
+  await user.click(dialog.querySelector<HTMLButtonElement>("[aria-label='Next change']")!);
+  expect(count()).toBe("2/3");
+  await user.click(dialog.querySelector<HTMLButtonElement>("[aria-label='Two columns']")!);
+  expect(dialog.querySelector(".sf-diff.split")).not.toBeNull();
+  // The stream goes on under the window: the picked file and its layout stay.
+  frame(2, [["set", "main.15", { status: "done", took: 900 }]]);
+  expect([dialog.isConnected, dialog.querySelector(".sf-changes-path")?.textContent, count()]).toEqual([true, "demo/report.ts", "2/3"]);
+  await user.keyboard("{Escape}");
+  expect(shadow.querySelector("dialog")).toBeNull();
+  expect(shadow.activeElement).toBe(stats[0]);
+  expect(sent).toHaveLength(before);
+  // The finished edit is now the working run's recorded change.
+  await user.click(shadow.querySelectorAll<HTMLButtonElement>(".sf-changes-stat")[2]);
+  expect([...shadow.querySelectorAll(".sf-changes-file")].map(file => file.textContent)).toEqual(["CHANGELOG.md+3"]);
+  await user.click(shadow.querySelector<HTMLButtonElement>("[aria-label='Close recorded changes']")!);
+  expect(node("main.15")).not.toBeNull();
+});
+
+test("a run with no recorded diff says so, and a run that leaves the view closes its window", async () => {
+  const { shadow, frame } = fixture(recording);
+  const user = userEvent.setup();
+  await user.click(shadow.querySelectorAll<HTMLButtonElement>(".sf-changes-stat")[2]);
+  const dialog = shadow.querySelector("dialog.sf-changes")!;
+  expect(dialog.querySelector(".sf-changes-empty p")?.textContent).toBe("This run has no recorded diffs.");
+  expect(dialog.querySelector(".sf-changes-note")?.textContent).toMatch(/^\+3 of the run's lines have no recorded diff/);
+  frame(2, [["del", "main.14"], ["del", "main.15"]]);
+  expect(shadow.querySelector("dialog")).toBeNull();
+  expect(shadow.querySelectorAll(".sf-changes-stat")).toHaveLength(2);
+});

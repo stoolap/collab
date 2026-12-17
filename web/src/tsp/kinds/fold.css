@@ -13,10 +13,16 @@
   padding: var(--theme-space-2) var(--theme-space-4);
   text-align: start;
 }
-button:is(.sf-work-head, .sf-work-line, .sf-thinking-head) { cursor: pointer; }
+button:is(.sf-work-line, .sf-thinking-head), .sf-work-toggles { cursor: pointer; }
 button.sf-work-line:hover .sf-fold-label { color: var(--t1); }
-button:is(.sf-work-head, .sf-work-line, .sf-thinking-head):focus-visible { outline: 2px solid var(--sf-c-accent); }
+button:is(.sf-work-line, .sf-thinking-head):focus-visible,
+.sf-work-toggles:has(> .sf-work-head-line > .sf-work-toggle:focus-visible) { outline: 2px solid var(--sf-c-accent); }
 .sf-work-head { flex-direction: column; align-items: flex-start; gap: 0; color: var(--theme-muted); }
+/* The toggle's hit area covers the whole head; the change count sits above it. */
+.sf-work-toggles { position: relative; }
+.sf-work-toggle { appearance: none; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.sf-work-toggle:focus-visible { outline: 0; }
+.sf-work-toggle::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
 .sf-work-head-line { display: inline-flex; align-items: center; gap: var(--theme-space-6); }
 .sf-fold-older { min-height: var(--theme-ui-line); font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); }
 .sf-main > :is(.sf-work-line, .sf-work-step, .sf-work-open, .sf-work-now, .sf-work-thought) { margin-block-start: calc(-1 * var(--sf-block-gap, var(--theme-space-16))); }

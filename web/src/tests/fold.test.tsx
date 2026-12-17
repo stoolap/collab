@@ -48,13 +48,13 @@ test("a run shows five lines, then all on request; a nested call is not a step",
     ...Array.from({ length: 7 }, (_, i) => ["add", `extra-${i}`, "main", "answer", { id: `extra-${i}`, k: "tool", p: { title: `Call ${i}`, status: "done" } }]),
     ["add", "nested", "edit", null, { id: "nested", k: "tool", p: { title: "Nested", meta: ["+1 −3"] } }],
   ]);
-  const head = shadow.querySelector<HTMLButtonElement>("button.sf-work-head")!;
+  const head = shadow.querySelector<HTMLElement>(".sf-work-head.sf-work-toggles")!;
   const labels = () => [...shadow.querySelectorAll(".sf-work-line")].map(line => line.textContent);
   expect(head.querySelector(".sf-work-head-line")?.textContent).toContain("+9 −5");
   expect(head.querySelector(".sf-fold-older")?.textContent).toBe("+5");
   expect(labels()).toEqual(["Call 2", "Call 3", "Call 4", "Call 5", "Call 6"]);
   const user = userEvent.setup();
-  await user.click(head);
+  await user.click(head.querySelector(".sf-work-toggle")!);
   expect(labels()).toEqual(["Readsrc/parser.rs", "Edit+9 −5src/parser.rs", "Testcargo nextest run", ...Array.from({ length: 7 }, (_, i) => `Call ${i}`)]);
   await user.keyboard("{Enter}");
   expect(labels()).toEqual(["Call 2", "Call 3", "Call 4", "Call 5", "Call 6"]);
@@ -117,9 +117,9 @@ test("thoughts take work slots; a manually opened older thought stays visible af
   expect(steps.map(step => step.hidden)).toEqual([false, false]);
   frame(5, [["set", "thoughts", { live: false }]]);
   expect(steps.map(step => step.hidden)).toEqual([false, true]);
-  const head = shadow.querySelector<HTMLButtonElement>("button.sf-work-head")!;
+  const head = shadow.querySelector<HTMLElement>(".sf-work-head.sf-work-toggles")!;
   expect(head.querySelector(".sf-fold-older")?.textContent).toBe("+1");
-  await user.click(head);
+  await user.click(head.querySelector(".sf-work-toggle")!);
   expect(steps.map(step => step.hidden)).toEqual([false, false]);
 });
 

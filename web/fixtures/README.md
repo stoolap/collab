@@ -63,3 +63,12 @@ without a recording, any unregistered node vocabulary, and any missing property
 not explained in `corpus-exceptions.json`. An exception describes a sample gap,
 not a claim of web support. The Rust view tests still check the registry when
 they draw variants outside the corpus.
+
+## Recorded changes
+
+`recorded-changes.jsonl` is written by hand in the shape of collab's tool nodes,
+for the Recorded changes window of a run's change count. Three runs: one with two
+edits to one file, a write, a failed and a stopped edit, an edit inside a task
+and a count without a diff; one with a single edit; one still working. The
+web tests and the Chromium check play it, and `tern shot` replays it with
+`surface-play` to compare Tern's window with the web's.

@@ -1,5 +1,5 @@
-import { Fragment, useMemo, type CSSProperties } from "react";
-import { object } from "../../engine";
+import { Fragment, useMemo, type CSSProperties, type HTMLAttributes } from "react";
+import { object, type Props } from "../../engine";
 import { excerpt } from "./code";
 import { classes, number, text, type NodeView } from "../common";
 import { highlight, language } from "../content/highlight";
@@ -7,7 +7,7 @@ import { highlight, language } from "../content/highlight";
 type Hunk = { old: number; next: number; lines: string[]; label?: string };
 type Row = { kind: "ctx" | "add" | "del"; mark: string; old: number; next: number; value: string };
 
-function parse(raw: string, hunks: unknown) {
+export function parse(raw: string, hunks: unknown) {
   if (Array.isArray(hunks)) return { hunks: hunks.flatMap(h => object(h) && Array.isArray(h.lines) ? [{
     old: number(h.oldStart) ?? 1, next: number(h.newStart) ?? 1, lines: h.lines.filter(line => typeof line === "string") as string[],
   }] : []) as Hunk[], path: undefined };
@@ -89,7 +89,12 @@ function draw(lines: Row[], split: boolean, lang: string) {
   return result;
 }
 
-export function DiffView({ node: { props: p }, attrs }: NodeView) {
+export function DiffView({ node: { props }, attrs }: NodeView) {
+  return <Diff props={props} attrs={attrs} />;
+}
+
+/** A diff from its props alone, for a view that draws a diff it made, not a node. */
+export function Diff({ props: p, attrs }: { props: Props; attrs: HTMLAttributes<HTMLElement> }) {
   const patch = useMemo(() => parse(text(p.text) ?? "", p.hunks), [p.text, p.hunks]);
   const split = p.mode === "split";
   const lang = language(text(p.lang), text(p.path) ?? patch.path);

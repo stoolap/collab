@@ -1,0 +1,173 @@
+import assert from "node:assert/strict";
+import { readJsonl } from "./kind-browser.mjs";
+
+const scene = () => readJsonl(new URL("../fixtures/recorded-changes.jsonl", import.meta.url));
+const root = "document.querySelector('.tsp-surface').shadowRoot";
+
+/** A run of one edit with a diff of `rows` changed lines. */
+export function longRecording(rows) {
+  const lines = Array.from({ length: rows / 2 }, (_, i) => [`-  const value${i} = old(${i});`, `+  const value${i} = next(${i}, opts);`]).flat();
+  const records = scene().slice(0, 2);
+  const message = (id, part, text, at) => ({ id, k: "message", p: { author: part === "prompt" ? "@robin" : "@cedar", chatPart: part, at },
+    c: [{ id: `${id}.t`, k: "md", p: { text } }] });
+  records.push({ t: 0, dir: "out", verb: "f", params: {}, body: { sf: "s1", s: 1, ops: [["add", "main", "s1", null, { id: "main", k: "col", c: [
+    message("ask", "prompt", "Rename every value.", 1000),
+    { id: "edit", k: "tool", p: { name: "edit", title: "@cedar · Edit", target: "src/big.ts", targetKind: "path", meta: [`+${rows / 2} −${rows / 2}`],
+      status: "done", at: 2000, took: 900, collapsible: true, collapsed: true },
+    c: [{ id: "edit.diff", k: "diff", p: { path: "src/big.ts", key: "diff", hunks: [{ oldStart: 1, newStart: 1, lines }] } }] },
+    message("done", "reply", "Renamed.", 4000),
+  ] }]] } });
+  return records;
+}
+
+/** Chromium: the run head's count opens Recorded changes by mouse and keys, and the head's toggle is unaffected. */
+export async function verifyRecordedChanges({ evaluate, send }, { harness }) {
+  const viewport = width => send("Emulation.setDeviceMetricsOverride", { width, height: 760, deviceScaleFactor: 1, mobile: false });
+  const draw = (records, dark = false) => evaluate(`window.drawKind(${JSON.stringify(records)}, ${dark}, 100, { height: 760, reader: true })`);
+  const mouse = async (selector, click = true) => {
+    const { x, y } = await evaluate(`window.centerOf(${JSON.stringify(selector)})`);
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+    if (!click) return;
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 });
+  };
+  const settle = () => evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
+  const state = () => evaluate(`(() => {
+    const root = ${root}, dialog = root.querySelector('dialog.sf-changes');
+    const tip = root.querySelector('.sf-changes-tip');
+    return {
+      expanded: root.querySelector('.sf-work-toggle').getAttribute('aria-expanded'),
+      lines: root.querySelectorAll('.sf-work-line').length,
+      tip: tip ? [...tip.querySelectorAll('.sf-changes-tip-file')].map(row => row.textContent) : null,
+      open: !!dialog?.open, focus: root.activeElement?.getAttribute('aria-label') ?? root.activeElement?.className ?? null,
+      file: dialog?.querySelector('.sf-changes-path')?.textContent ?? null,
+      count: dialog?.querySelector('.sf-changes-count')?.textContent ?? null,
+      split: !!dialog?.querySelector('.sf-diff.split'),
+    };
+  })()`);
+  const key = name => harness("key", name);
+
+  await viewport(1100);
+  await draw(scene());
+  const closed = await state();
+  assert.deepEqual([closed.expanded, closed.tip, closed.open], ["false", null, false], "nothing opens before a hover or a click");
+  await mouse(".sf-changes-stat", false);
+  await new Promise(r => setTimeout(r, 450));
+  assert.deepEqual((await state()).tip, ["preview.ts+4", "report.test.ts+1 −1", "report.ts+6 −2"], "a hover lists the recorded files");
+  await mouse(".sf-changes-stat");
+  await settle();
+  let now = await state();
+  assert.deepEqual([now.open, now.focus, now.file, now.count, now.expanded, now.lines],
+    [true, "Close recorded changes", "demo/preview.ts", "1/1", "false", closed.lines], "a click opens the window and leaves the steps alone");
+  await evaluate(`${root}.querySelectorAll('.sf-changes-file')[2].focus()`);
+  await key("Enter");
+  await settle();
+  assert.deepEqual([(await state()).file, (await state()).count], ["demo/report.ts", "1/3"], "Enter picks a file");
+  await mouse("[aria-label='Next change']");
+  await mouse("[aria-label='Next change']");
+  now = await state();
+  assert.equal(now.count, "3/3");
+  await mouse("[aria-label='Previous change']");
+  assert.equal((await state()).count, "2/3");
+  await mouse("[aria-label='Two columns']");
+  assert.equal((await state()).split, true, "two columns");
+  // Tab stays in the window.
+  await evaluate(`${root}.querySelector('.sf-changes-close').focus()`);
+  await key("Shift+Tab");
+  assert.notEqual((await state()).focus, null);
+  for (let i = 0; i < 12; i++) await key("Tab");
+  assert.equal(await evaluate(`${root}.querySelector('dialog.sf-changes').contains(${root}.activeElement)`), true, "Tab stays in the window");
+  // The stream goes on: a conversation read above its end keeps its place and the window its file.
+  await key("Escape");
+  await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 500, y: 300, deltaX: 0, deltaY: -60 });
+  await new Promise(r => setTimeout(r, 300));
+  await evaluate(`(() => { ${root}.querySelector('.sf-changes-stat').click(); })()`);
+  await settle();
+  await evaluate(`${root}.querySelectorAll('.sf-changes-file')[2].click()`);
+  await settle();
+  const reader = await evaluate(`${root}.querySelector('.sf-main-viewport').scrollTop`);
+  assert.equal(await evaluate(`${root}.querySelector('.sf-main-viewport').hasAttribute('data-following')`), false);
+  const stream = s => evaluate(`window.kind.accept(${JSON.stringify({ t: 0, dir: "out", verb: "f", params: {}, body: { sf: "s1", s, ops: [
+    ["add", `more.${s}`, "main", null, { id: `more.${s}`, k: "tool", p: { name: "read", title: "@cedar · Read", target: "README.md", status: "running", at: 19000 + s } }],
+  ] } })})`);
+  await evaluate(`window.kind.accept(${JSON.stringify({ t: 0, dir: "out", verb: "f", params: {}, body: { sf: "s1", s: 2, ops: [
+    ["set", "main.15", { status: "done", took: 900 }]] } })})`);
+  await stream(3);
+  await settle();
+  now = await state();
+  assert.deepEqual([now.open, now.file], [true, "demo/report.ts"], "the stream keeps the window's file");
+  assert.equal(await evaluate(`${root}.querySelector('.sf-main-viewport').scrollTop`), reader, "the conversation keeps its place");
+  await key("Escape");
+  await settle();
+  now = await state();
+  assert.deepEqual([now.open, now.focus], [false, "Recorded changes: 16 added, 5 removed"], "Esc closes and gives the focus back");
+  await key("Shift+Tab");
+  await key("Tab");
+  now = await state();
+  assert.deepEqual([now.focus, now.tip?.length], ["Recorded changes: 16 added, 5 removed", 3], "keyboard focus on the count lists the files");
+  // A press outside the window closes it.
+  await mouse(".sf-changes-stat");
+  await settle();
+  await send("Input.dispatchMouseEvent", { type: "mousePressed", x: 4, y: 4, button: "left", buttons: 1, clickCount: 1 });
+  await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 4, y: 4, button: "left", buttons: 0, clickCount: 1 });
+  await settle();
+  assert.equal((await state()).open, false, "a click outside closes");
+  // The head's toggle still opens the steps.
+  await mouse(".sf-work-toggle");
+  assert.equal((await state()).expanded, "true");
+  // A long diff keeps its scroll while the stream adds a step.
+  await draw(longRecording(400));
+  await mouse(".sf-changes-stat");
+  await settle();
+  await evaluate(`${root}.querySelector('.sf-changes-diff').scrollTop = 500`);
+  await evaluate(`window.kind.accept(${JSON.stringify({ t: 0, dir: "out", verb: "f", params: {}, body: { sf: "s1", s: 2, ops: [
+    ["add", "late", "main", null, { id: "late", k: "tool", p: { name: "read", title: "@cedar · Read", target: "README.md", status: "running", at: 5000 } }],
+  ] } })})`);
+  await settle();
+  assert.equal(await evaluate(`${root}.querySelector('.sf-changes-diff').scrollTop`), 500, "the stream keeps the window's scroll");
+  await key("Escape");
+
+  // Narrow: the files over the diff; only the diff scrolls sideways.
+  await viewport(360);
+  await draw(scene(), true);
+  await mouse(".sf-changes-stat");
+  await settle();
+  await evaluate(`${root}.querySelectorAll('.sf-changes-file')[2].click()`);
+  await mouse("[aria-label='Two columns']");
+  const narrow = await evaluate(`(() => {
+    const d = ${root}.querySelector('dialog.sf-changes');
+    const files = d.querySelector('.sf-changes-files').getBoundingClientRect(), diff = d.querySelector('.sf-changes-diff').getBoundingClientRect();
+    return { stacked: files.bottom <= diff.top + 1, fits: d.scrollWidth <= d.clientWidth && d.querySelector('.sf-changes-view').scrollWidth <= d.clientWidth };
+  })()`);
+  assert.deepEqual(narrow, { stacked: true, fits: true }, "360 px: the files sit over the diff and only the diff scrolls sideways");
+  await key("Escape");
+  await viewport(1000);
+  console.log("Chromium: Recorded changes opens from a run's count by mouse and keys, keeps its file under a stream and fits 360 px");
+}
+
+/** Milliseconds from the click to the drawn window, and the slowest frame while its diff scrolls. */
+export async function measureLongDiff({ evaluate, send }, rows = 2000) {
+  await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false });
+  await evaluate(`window.drawKind(${JSON.stringify(longRecording(rows))}, false, 100, { height: 760, reader: true })`);
+  return evaluate(`(async () => {
+    const root = ${root};
+    const frame = () => new Promise(r => requestAnimationFrame(r));
+    const start = performance.now();
+    root.querySelector('.sf-changes-stat').click();
+    await frame();
+    await frame();
+    const open = performance.now() - start;
+    const pane = root.querySelector('.sf-changes-diff');
+    const lines = pane.querySelectorAll('.sf-dl').length;
+    let last = performance.now(), worst = 0;
+    for (let i = 0; i < 120; i++) {
+      pane.scrollTop += pane.scrollHeight / 120;
+      await frame();
+      const t = performance.now();
+      worst = Math.max(worst, t - last);
+      last = t;
+    }
+    root.querySelector('.sf-changes-close').click();
+    return { open, worst, lines };
+  })()`);
+}

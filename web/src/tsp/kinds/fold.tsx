@@ -6,6 +6,7 @@ import { foldLayout, mayFoldChildren, seconds, type Step } from "./fold-model";
 import type { ViewStore } from "../store";
 import { Icon } from "./symbols";
 import { ChangeCounts } from "./work-meta";
+import { ChangesButton } from "./changes";
 
 export type FoldOptions = { foldWork: boolean; foldThinking: boolean };
 export type FoldSlot = { mark?: string; before?: ReactNode; work?: WorkFold; thought?: NodeView["thought"] };
@@ -197,15 +198,16 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
     const earlierSteps = run.steps.slice(0, start).filter(step => !keep(step));
     const earlier = earlierSteps.length;
     const all = earlier > 0 && keys.some(id => rows.has(id));
-    const label = <span className="sf-work-head-line">
-      <span className={classes(run.working && "sf-fx-shimmer")}>{run.working ? "Working" : run.took ? `Worked for ${seconds(run.took)}` : "Worked"}</span>
-      <Stat added={run.added} removed={run.removed} />
-      {earlier > 0 && <span aria-hidden="true">{all ? "⌄" : "›"}</span>}
-    </span>;
-    mark(run.before, { before: earlier ? <button type="button" className="sf-work-head" aria-expanded={all}
-      {...localButton(() => change(setRows, keys, !all))}>
-      {label}{!all && <OlderSteps steps={earlierSteps} />}
-    </button> : <div className="sf-work-head">{label}</div> });
+    const title = <span className={classes(run.working && "sf-fx-shimmer")}>{run.working ? "Working" : run.took ? `Worked for ${seconds(run.took)}` : "Worked"}</span>;
+    // The toggle covers the head; the count is its own button above it, never inside it.
+    mark(run.before, { before: <div className={classes("sf-work-head", earlier > 0 && "sf-work-toggles")}>
+      <span className="sf-work-head-line">
+        {earlier ? <button type="button" className="sf-work-toggle" aria-expanded={all} {...localButton(() => change(setRows, keys, !all))}>{title}</button> : title}
+        <ChangesButton store={store} steps={run.steps} added={run.added} removed={run.removed} />
+        {earlier > 0 && <span aria-hidden="true">{all ? "⌄" : "›"}</span>}
+      </span>
+      {earlier > 0 && !all && <OlderSteps steps={earlierSteps} />}
+    </div> });
     const replies = new Map<string, boolean>();
     let prevLinks: number[] | undefined, prevIndex = 0;
     for (const [i, step] of run.steps.entries()) {

@@ -488,14 +488,14 @@ export async function verifyThoughtSteps({ evaluate, send }) {
         }));
         await draw();
         const older = root.querySelector('.sf-fold-older')?.textContent;
-        root.querySelector('.sf-work-head').click();
+        root.querySelector('.sf-work-toggle').click();
         await draw();
         const oldHead = item('titled').querySelector('.sf-section-head');
         oldHead.click();
         await draw();
         oldHead.click();
         await draw();
-        root.querySelector('.sf-work-head').click();
+        root.querySelector('.sf-work-toggle').click();
         await draw();
         frame(3, [['add', 'tool.5', 'main', 'answer', tool(5)]]);
         await draw();
