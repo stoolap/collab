@@ -72,6 +72,7 @@ struct Shared {
     state: Mutex<State>,
     inbox: Arc<dyn Inbox>,
     attachments: Option<PathBuf>,
+    app_name: String,
 }
 
 impl Shared {
@@ -131,12 +132,19 @@ pub struct Server {
 }
 
 impl Server {
-    pub fn start(assets: Assets, inbox: Arc<dyn Inbox>, data: Option<&Path>) -> io::Result<Self> {
+    pub fn start(assets: Assets, inbox: Arc<dyn Inbox>, data: Option<&Path>, root: &Path) -> io::Result<Self> {
         let listener = bind_saved(data)?;
-        Self::listen(listener, None, assets, inbox, data)
+        Self::listen(listener, None, assets, inbox, data, root)
     }
 
-    fn listen(listener: TcpListener, credential: Option<Credential>, assets: Assets, inbox: Arc<dyn Inbox>, data: Option<&Path>) -> io::Result<Self> {
+    fn listen(
+        listener: TcpListener,
+        credential: Option<Credential>,
+        assets: Assets,
+        inbox: Arc<dyn Inbox>,
+        data: Option<&Path>,
+        root: &Path,
+    ) -> io::Result<Self> {
         listener.set_nonblocking(true)?;
         let incoming = listener.try_clone()?;
         let shared = Arc::new(Shared {
@@ -150,6 +158,7 @@ impl Server {
             }),
             inbox,
             attachments: data.map(attachment::prepare).transpose()?,
+            app_name: assets::app_name(root),
         });
         let worker = shared.clone();
         let thread = thread::Builder::new().name("web accept".into()).spawn(move || accept(incoming, &worker))?;
@@ -322,13 +331,16 @@ fn handle(socket: TcpStream, shared: &Shared, id: u64) -> io::Result<()> {
     }
     let assets = shared.lock().assets.clone();
     if request.path != "/live" {
-        return if let Some((mime, bytes)) = assets.serve(&request.path) {
-            wire::response(input.get_mut(), "200 OK", mime, &request.host, bytes)
+        if request.path == assets::INSTALL_MANIFEST {
+            if let Some(body) = assets.install_manifest(&shared.app_name) {
+                return wire::response(input.get_mut(), "200 OK", assets::MANIFEST_MIME, &request.host, &body);
+            }
+        } else if let Some((mime, bytes)) = assets.serve(&request.path) {
+            return wire::response(input.get_mut(), "200 OK", mime, &request.host, bytes);
         } else if request.path == "/favicon.ico" {
-            wire::response(input.get_mut(), "204 No Content", "image/svg+xml", &request.host, b"")
-        } else {
-            wire::response(input.get_mut(), "404 Not Found", "text/plain; charset=utf-8", &request.host, b"Not found.")
-        };
+            return wire::response(input.get_mut(), "204 No Content", "image/svg+xml", &request.host, b"");
+        }
+        return wire::response(input.get_mut(), "404 Not Found", "text/plain; charset=utf-8", &request.host, b"Not found.");
     }
     if let Err(e) = request.upgrade(input.get_mut()) {
         if e.kind() == io::ErrorKind::InvalidData {

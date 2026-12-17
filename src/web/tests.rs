@@ -28,8 +28,12 @@ pub(super) fn test_server() -> (Server, mpsc::Receiver<Attached>) {
 fn server_with_data(data: Option<&Path>) -> (Server, mpsc::Receiver<Attached>) {
     let (manifest, files) = assets::tests::fixture();
     let assets = Assets::embedded(manifest.as_bytes(), &files).unwrap();
+    server_with_assets(assets, data, Path::new("/test"))
+}
+
+fn server_with_assets(assets: Assets, data: Option<&Path>, root: &Path) -> (Server, mpsc::Receiver<Attached>) {
     let (send, inbox) = mpsc::channel();
-    (Server::start(assets, Arc::new(TestInbox(Mutex::new(0), send)), data).unwrap(), inbox)
+    (Server::start(assets, Arc::new(TestInbox(Mutex::new(0), send)), data, root).unwrap(), inbox)
 }
 
 struct Client {
@@ -45,18 +49,54 @@ fn tcp(port: u16) -> TcpStream {
     socket
 }
 
+fn get(port: u16, path: &str) -> (String, Vec<u8>) {
+    let mut stream = tcp(port);
+    write!(stream, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").unwrap();
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).unwrap();
+    let end = response.windows(4).position(|part| part == b"\r\n\r\n").unwrap();
+    let body = response.split_off(end + 4);
+    (String::from_utf8(response).unwrap(), body)
+}
+
 #[test]
 fn an_old_package_returns_no_content_for_the_favicon_fallback() {
     let (server, _) = test_server();
     let port = server.port().unwrap();
-    let mut stream = tcp(port);
-    write!(stream, "GET /favicon.ico HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n\r\n").unwrap();
-    let mut response = String::new();
-    stream.read_to_string(&mut response).unwrap();
-    let (headers, body) = response.split_once("\r\n\r\n").unwrap();
+    let (headers, body) = get(port, "/favicon.ico");
     assert!(headers.starts_with("HTTP/1.1 204 No Content\r\n"));
     assert!(!headers.contains("Content-Length:"));
     assert!(body.is_empty());
+    assert!(get(port, assets::INSTALL_MANIFEST).0.starts_with("HTTP/1.1 404 "));
+}
+
+#[test]
+fn the_install_manifest_names_only_the_local_project_before_pairing() {
+    let (hashes, files) = assets::tests::fixture();
+    let template = br#"{"name":"Collab","short_name":"Collab","id":"/","start_url":"/","scope":"/"}"#;
+    let path = assets::INSTALL_MANIFEST.trim_start_matches('/');
+    let hash = auth::hex(ring::digest::digest(&ring::digest::SHA256, template).as_ref());
+    let hashes = format!("{hash}  {path}\n{hashes}");
+    for (root, expected) in [("/private/group \"<one>\"", "Collab · group \"<one>\""), ("/private/group-two", "Collab · group-two")] {
+        let assets = Assets::embedded(hashes.as_bytes(), &[(path, template), files[0], files[1]]).unwrap();
+        let (server, _) = server_with_assets(assets, None, Path::new(root));
+        let port = server.port().unwrap();
+        let (headers, body) = get(port, assets::INSTALL_MANIFEST);
+        assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(headers.contains("Content-Type: application/manifest+json\r\n"));
+        assert!(headers.contains("Cache-Control: no-cache\r\n"));
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            json!({
+                "name": expected, "short_name": expected, "id": "/", "start_url": "/", "scope": "/"
+            })
+        );
+        let (headers, body) = get(port, "/");
+        assert!(headers.contains("manifest-src 'self';"));
+        assert!(headers.contains("Cache-Control: no-store\r\n"));
+        assert_eq!(body, files[1].1);
+        assert!(get(port, "/assets/not-listed.png").0.starts_with("HTTP/1.1 404 "));
+    }
 }
 
 impl Client {

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
+import { installColors, installIcons, installManifest, manifestPath } from "./tools/install.ts";
 import { licenses } from "./tools/licenses.ts";
 
 const liveOnly = process.env.COLLAB_WEB_LIVE === "1";
@@ -7,9 +8,7 @@ const faviconPath = "assets/favicon.svg";
 const logo = () => readFileSync(process.env.COLLAB_WEB_LOGO ?? new URL("../src/tui/logo.svg", import.meta.url), "utf8");
 
 function favicon() {
-  const theme = readFileSync(new URL("./src/tsp/theme.css", import.meta.url), "utf8");
-  const brand = theme.match(/--theme-brand:\s*(#[\da-f]{6})\s*;/i)?.[1];
-  if (!brand) throw new Error("Set the SVG favicon color in --theme-brand.");
+  const { brand } = installColors();
   return logo().replace('fill="currentColor"', `fill="${brand}"`);
 }
 
@@ -35,6 +34,34 @@ export default defineConfig({
       },
       generateBundle() {
         this.emitFile({ type: "asset", fileName: faviconPath, source: favicon() });
+      },
+    },
+    {
+      name: "collab-install",
+      transformIndexHtml(html) {
+        const slot = "<!-- install-theme-colors -->";
+        if (!html.includes(slot)) return html;
+        const { light, dark } = installColors();
+        return html.replace(slot, Object.entries({ light, dark }).map(([scheme, color]) =>
+          `<meta name="theme-color" content="${color}" media="(prefers-color-scheme: ${scheme})">`,
+        ).join("\n"));
+      },
+      configureServer(server) {
+        const icons = new Map(installIcons(logo()).map(({ path, bytes }) => [`/${path}`, bytes]));
+        server.middlewares.use((req, res, next) => {
+          const icon = icons.get(req.url ?? "");
+          if (icon) {
+            res.setHeader("Content-Type", "image/png");
+            return res.end(icon);
+          }
+          if (req.url !== `/${manifestPath}`) return next();
+          res.setHeader("Content-Type", "application/manifest+json");
+          res.end(JSON.stringify(installManifest()));
+        });
+      },
+      generateBundle() {
+        this.emitFile({ type: "asset", fileName: manifestPath, source: JSON.stringify(installManifest()) });
+        for (const { path, bytes } of installIcons(logo())) this.emitFile({ type: "asset", fileName: path, source: bytes });
       },
     },
     {

@@ -33,6 +33,20 @@ worker and no push service: with the page closed, no notification comes.
 Collab keeps the group's last port in `web-port` in its data folder, because
 a browser keeps the permission per address and port.
 
+## App installation
+
+The live build generates the manifest and PNG icons from the Collab logo and
+theme. To check the packaged page, run a disposable group with `collab web
+serve` and pass its port and app name to the Chromium check:
+
+```sh
+CHROMIUM=/path/to/chrome node web/tools/install-browser.mjs 48123 'Collab · example'
+```
+
+The check uses both loopback hostnames and both theme colors. It does not pair
+with the group. For Safari, check the name and icon in **File → Add to Dock**
+on a Mac.
+
 ## Structure rules
 
 1. `engine` maintains the tree, `link` decodes the transport, and `tsp` draws

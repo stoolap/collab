@@ -86,8 +86,8 @@ impl Server {
         })
     }
 
-    pub fn resume(state: RestartState, assets: Assets, inbox: Arc<dyn Inbox>, data: Option<&Path>) -> io::Result<Self> {
-        Self::listen(state.listener, state.credential, assets, inbox, data)
+    pub fn resume(state: RestartState, assets: Assets, inbox: Arc<dyn Inbox>, data: Option<&Path>, root: &Path) -> io::Result<Self> {
+        Self::listen(state.listener, state.credential, assets, inbox, data, root)
     }
 }
 

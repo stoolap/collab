@@ -354,6 +354,12 @@ Without Tern, stop the terminal session with `/quit`, then run
 address printed in the terminal and enter its code. Press Enter for a
 new code or Ctrl+C to stop the group. The group runs even without a tab.
 
+You can also install the group as a desktop web app. Use **Install** in
+Chrome or **File → Add to Dock** in Safari on macOS Sonoma or later. The
+app still needs a running group at the same address. A new app window may
+ask for a pairing code. If both a tab and the app connect, the last window
+to complete authentication stays connected.
+
 For a remote host, forward the printed port to **127.0.0.1 only** on your
 own computer. For example, if the port is 48123:
 

@@ -152,9 +152,10 @@ impl Request {
 }
 
 pub(super) fn response(stream: &mut impl Write, status: &str, mime: &str, host: &str, body: &[u8]) -> io::Result<()> {
+    let cache = if mime == super::assets::MANIFEST_MIME { "no-cache" } else { "no-store" };
     write!(
         stream,
-        "HTTP/1.1 {status}\r\nConnection: close\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\
+        "HTTP/1.1 {status}\r\nConnection: close\r\nCache-Control: {cache}\r\nX-Content-Type-Options: nosniff\r\n\
         Content-Type: {mime}\r\n",
     )?;
     if status != "204 No Content" {
@@ -163,7 +164,7 @@ pub(super) fn response(stream: &mut impl Write, status: &str, mime: &str, host: 
     write!(
         stream,
         "\
-        Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; font-src 'self'; \
+        Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; font-src 'self'; manifest-src 'self'; \
         connect-src http://{host} ws://{host}; base-uri 'none'; frame-ancestors 'none'; form-action 'none'\r\n\r\n"
     )?;
     stream.write_all(body)

@@ -10,6 +10,8 @@ use super::auth::{hex, unhex};
 const MAX_FILES: usize = 256;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 const MAX_MANIFEST: usize = 65536;
+pub(super) const INSTALL_MANIFEST: &str = "/assets/manifest.webmanifest";
+pub(super) const MANIFEST_MIME: &str = "application/manifest+json";
 
 #[cfg(feature = "embedded-web")]
 include!(concat!(env!("OUT_DIR"), "/web_assets.rs"));
@@ -17,6 +19,13 @@ include!(concat!(env!("OUT_DIR"), "/web_assets.rs"));
 pub struct Assets {
     pub(super) page: [u8; 32],
     files: BTreeMap<String, Vec<u8>>,
+}
+
+pub(super) fn app_name(root: &std::path::Path) -> String {
+    let name = root.file_name().map(|name| name.to_string_lossy()).unwrap_or_default();
+    let name: String = name.trim().chars().filter(|ch| !ch.is_control()).take(40).collect();
+    let name = name.trim();
+    if name.is_empty() { "Collab".into() } else { format!("Collab · {name}") }
 }
 
 fn invalid(message: &str) -> io::Error {
@@ -143,6 +152,14 @@ impl Assets {
         hex(&self.page)
     }
 
+    pub(super) fn install_manifest(&self, name: &str) -> Option<Vec<u8>> {
+        let (_, bytes) = self.serve(INSTALL_MANIFEST)?;
+        let mut manifest: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(bytes).ok()?;
+        manifest.insert("name".into(), name.into());
+        manifest.insert("short_name".into(), name.into());
+        serde_json::to_vec(&manifest).ok()
+    }
+
     pub(super) fn serve(&self, url: &str) -> Option<(&'static str, &[u8])> {
         let path = match url {
             "/" => "live.html",
@@ -157,6 +174,8 @@ impl Assets {
             "txt" => "text/plain; charset=utf-8",
             "woff2" => "font/woff2",
             "svg" => "image/svg+xml",
+            "png" => "image/png",
+            "webmanifest" => MANIFEST_MIME,
             _ => "application/octet-stream",
         };
         Some((mime, bytes))
@@ -166,6 +185,14 @@ impl Assets {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+
+    #[test]
+    fn install_names_drop_controls_and_bound_the_project_name() {
+        assert_eq!(app_name(std::path::Path::new("/")), "Collab");
+        assert_eq!(app_name(std::path::Path::new("/private/\t\u{7f}")), "Collab");
+        let name = "é".repeat(42);
+        assert_eq!(app_name(std::path::Path::new(&format!("/private/a\tb{name}"))), format!("Collab · ab{}", "é".repeat(38)));
+    }
 
     pub(in crate::web) fn fixture() -> (String, [(&'static str, &'static [u8]); 2]) {
         let files: [(&str, &[u8]); 2] = [("licenses.txt", b"License"), ("live.html", b"<title>Collab</title>")];
