@@ -1271,8 +1271,14 @@ impl App {
             Input::Msg(Msg::Send(_), Event::Send(send)) if send.id == REPLY && !self.reply_editor_open() => {}
             // Keys typed before Tern moved the caret to the reply that
             // opened itself: in the reply, in order; Enter sends nothing.
-            Input::Msg(Msg::Edit(..), Event::Edit(edit)) if edit.id == EDITOR && self.surface.returned && self.reply_editor_open() => {
-                if edit.text.is_empty() {
+            // One measured on the reply's text is a usual edit; one on the
+            // main editor's empty redraw adds its keys at the reply's end.
+            Input::Msg(m @ Msg::Edit(..), Event::Edit(edit)) if edit.id == EDITOR && self.surface.returned && self.reply_editor_open() => {
+                if edit.len == self.input.text().encode_utf16().count() {
+                    effect = self.on_msg(m);
+                } else if crate::harness::sign_in::Provider::is_return_address(&edit.text) {
+                    self.error(crate::harness::sign_in::CLOSED_ADDRESS.into());
+                } else if edit.text.is_empty() {
                     (edit.from..edit.to).for_each(|_| self.input.backspace());
                 } else {
                     self.input.insert_str(&edit.text);

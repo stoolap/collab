@@ -313,6 +313,31 @@ fn keys_to_the_main_editor_go_into_the_reply_that_opened_itself() {
     assert!(!app.surface.returned, "typing in the reply ends it");
 }
 
+/// An edit to the main editor measured on the reply's text keeps its
+/// selection; a sign-in return address goes into the reply by neither path.
+#[test]
+fn edits_to_the_main_editor_of_a_returned_reply_keep_their_selection() {
+    use serde_json::json;
+    let edit = |from: usize, to: usize, text: &str, len: usize| json!({"ev":"edit","sf":"s1","id":EDITOR,"from":from,"to":to,"text":text,"cursor":from + text.len(),"len":len});
+    let address = "http://127.0.0.1:1455/auth/callback?code=c&state=s";
+    let mut app = conversation();
+    let events = vec![
+        json!({"ev":"visible","sf":"s1","visible":false}),
+        json!({"ev":"focus","sf":"s1","id":EDITOR}),
+        json!({"ev":"visible","sf":"s1","visible":true}),
+        edit(0, 0, "o", 0),
+        edit(1, 1, "k", 1),
+        // the selection [0,1) typed over before a redraw
+        edit(0, 1, "a", 2),
+        // after an empty redraw, then on the reply's text
+        edit(0, 0, address, 0),
+        edit(2, 2, address, 2),
+    ];
+    run_with_member_event(&mut app, true, events, Some((1, hidden_question(1, "bob", "which way?"))));
+    assert!(app.reading.is_some());
+    assert_eq!(app.input.text(), "ak");
+}
+
 /// A question to the person comes 5 s in, while tests/tern-returned-reply.sh
 /// shows another tab; back on this one, its reply has the keys (#26518).
 #[test]
