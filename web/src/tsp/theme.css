@@ -144,6 +144,7 @@
   --theme-faint: light-dark(#687079, #80878f);
   --theme-page: light-dark(#ffffff, #0d1117);
   --theme-panel: light-dark(#f6f8fa, #151b23);
+  --theme-message-bubble-fill: light-dark(color-mix(in srgb, var(--theme-text) 6.5%, var(--theme-page)), color-mix(in srgb, var(--theme-text) 8.5%, var(--theme-page)));
   --theme-floating: light-dark(#ffffff, var(--theme-panel));
   --theme-border: light-dark(#d1d9e0, #3d444d);
   --theme-split-tip-edge: light-dark(var(--theme-border), transparent);

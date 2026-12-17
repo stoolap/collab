@@ -857,6 +857,53 @@ function rhythmScenes() {
   ]]);
 }
 
+async function verifyBubbleFills({ evaluate, send, shots, capture }) {
+  const text = "A [link](https://example.com), `inline code` and @cedar.\n\n> Quoted text\n\n```text\nA sample line\n```";
+  const message = (id, own) => ({ id, k: "message", p: own ? { side: "end" } : { side: "start", variant: "bubble", author: "@cedar" }, c: [
+    { id: `${id}.body`, k: "md", p: { text } },
+  ] });
+  const region = (id, c) => ["add", id, "fills", null, { id, k: "col", c }];
+  for (const width of [1100, 360]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 670, deviceScaleFactor: 1, mobile: false });
+    for (const dark of [false, true]) {
+      for (const panel of [false, true]) {
+        const messages = [message("own", true), message("other", false)];
+        const records = [
+          { dir: "out", verb: "o", body: { id: "fills", mode: "inline" } },
+          { dir: "out", verb: "f", body: { sf: "fills", s: 1, ops: [region("main", panel ? [] : messages), ...(panel ? [region("layer", [
+            { id: "reply", k: "overlay", p: { head: "Reply thread", role: "collab.inbox", side: "right" }, c: messages },
+          ])] : [])] } },
+        ];
+        await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true)`);
+        const sample = await evaluate(`(async () => {
+          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+          const root = document.querySelector('.tsp-surface').shadowRoot;
+          const layout = id => {
+            const message = root.querySelector('[data-id="' + id + '"]');
+            const body = message.querySelector('.sf-msg-body');
+            const style = getComputedStyle(body);
+            const { left, right } = body.getBoundingClientRect(), row = message.getBoundingClientRect();
+            return { fill: style.backgroundColor, pad: style.padding, start: style.borderEndStartRadius,
+              end: style.borderEndEndRadius, left: left - row.left, right: row.right - right };
+          };
+          return { own: layout('own'), other: layout('other'), contrast: (${visibleContrast})(root) };
+        })()`);
+        const name = `bubble-fills-${width}-${dark ? "dark" : "light"}${panel ? "-reply" : ""}`;
+        if (shots) await capture(name);
+        assert.equal(sample.own.fill, sample.other.fill, `${name}: both sides have the same fill`);
+        assert.notEqual(sample.own.fill, "rgba(0, 0, 0, 0)", `${name}: the fill is visible`);
+        assert.deepEqual([sample.own.start, sample.own.end, sample.other.start, sample.other.end], ["24px", "6px", "6px", "24px"], name);
+        assert.equal(sample.own.right, 0, `${name}: own bubble stays at the right edge`);
+        assert.ok(sample.other.left < sample.other.right, `${name}: the other bubble stays at the left`);
+        assert.deepEqual([sample.own.pad, sample.other.pad], ["10px 16px", "10px 16px"], name);
+        assert.ok(sample.contrast.checked >= 10, `${name}: both bubbles' text is visible`);
+        assert.deepEqual(sample.contrast.low, [], `${name}: bubble text meets 4.5:1 contrast`);
+      }
+    }
+  }
+  console.log("Chromium: own and other bubbles share their fill in both themes and in the reply thread");
+}
+
 // The reader's conversation keeps one rhythm: 20 px between items, half a text line between Markdown blocks, and folded notes cut at whole lines.
 async function verifyStreamRhythm({ evaluate, send, shots, capture }) {
   const measure = `(() => {
@@ -961,6 +1008,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
   await verifyMemberHeader(evaluate);
   await verifyCodeFence({ evaluate, send, shots, capture });
   await verifyStreamRhythm({ evaluate, send, shots, capture });
+  await verifyBubbleFills({ evaluate, send, shots, capture });
   for (const width of [360, 768, 1100, 1920]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 440, deviceScaleFactor: 1, mobile: false });
     const reader = await evaluate(`(async () => {

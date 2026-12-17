@@ -2,13 +2,10 @@
  * MIT, Copyright (c) 2026 Stencil Labs, Inc. See TERN-LICENSE.txt. */
 .sf-message {
   --msg-av: 20px;
-  --msg-bubble: color-mix(in srgb, var(--sf-c-accent) 13%, var(--page));
-  --msg-other: color-mix(in srgb, var(--t1) 6.5%, var(--page));
   display: grid; grid-template-columns: minmax(0, 1fr);
   grid-template-areas: "head" "body" "reacts" "foot";
   gap: var(--theme-space-3) var(--theme-space-8); position: relative; min-width: 0; margin-block-start: var(--theme-space-12);
 }
-.sf-surface[data-theme="dark"] .sf-message { --msg-bubble: color-mix(in srgb, var(--sf-c-accent) 24%, var(--page)); --msg-other: color-mix(in srgb, var(--t1) 8.5%, var(--page)); }
 .sf-message.continued { margin-block-start: var(--theme-space-2); }
 /* In the reader the conversation's own gap is the whole space between items. */
 .sf-reader .sf-main > .sf-message { margin-block-start: 0; }
@@ -28,11 +25,14 @@
 .sf-msg-time, .sf-msg-status { color: var(--work-dim); font-size: var(--theme-detail-size); font-variant-numeric: var(--theme-numbers); }
 .sf-msg-body { grid-area: body; display: flex; flex-direction: column; gap: var(--theme-space-8); min-width: 0; overflow-wrap: anywhere; }
 .sf-reader .sf-msg-body { font-size: var(--theme-prose-size); line-height: var(--theme-prose-line); }
+.sf-message:is([data-variant="bubble"], [data-variant="auto"][data-side="end"]) > .sf-msg-body {
+  max-width: min(78%, 560px); padding: var(--theme-message-bubble-padding); background: var(--theme-message-bubble-fill);
+}
 .sf-message:is([data-variant="auto"], [data-variant="bubble"])[data-side="end"] > .sf-msg-body {
-  justify-self: end; max-width: min(78%, 560px); padding: var(--theme-message-bubble-padding); border-radius: var(--theme-radius-raised) var(--theme-radius-raised) var(--theme-radius-small) var(--theme-radius-raised); background: var(--msg-bubble);
+  justify-self: end; border-radius: var(--theme-radius-raised) var(--theme-radius-raised) var(--theme-radius-small) var(--theme-radius-raised);
 }
 .sf-message[data-variant="bubble"][data-side="start"] > .sf-msg-body {
-  justify-self: start; max-width: min(78%, 560px); padding: var(--theme-message-bubble-padding); border-radius: var(--theme-radius-raised) var(--theme-radius-raised) var(--theme-radius-raised) var(--theme-radius-small); background: var(--msg-other);
+  justify-self: start; border-radius: var(--theme-radius-raised) var(--theme-radius-raised) var(--theme-radius-raised) var(--theme-radius-small);
 }
 .sf-message[data-variant="bubble"].continued[data-side="end"] > .sf-msg-body { border-start-end-radius: var(--theme-radius-small); }
 .sf-message[data-variant="bubble"].continued[data-side="start"] > .sf-msg-body { border-start-start-radius: var(--theme-radius-small); }
