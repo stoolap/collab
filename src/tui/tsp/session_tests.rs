@@ -313,12 +313,13 @@ fn keys_to_the_main_editor_go_into_the_reply_that_opened_itself() {
     assert!(!app.surface.returned, "typing in the reply ends it");
 }
 
-/// An edit to the main editor measured on the reply's text keeps its
-/// selection; a sign-in return address goes into the reply by neither path.
+/// An edit to the main editor keeps its selection, on the reply's text or on
+/// what was typed since an empty redraw; a sign-in return address goes into
+/// the reply by neither.
 #[test]
 fn edits_to_the_main_editor_of_a_returned_reply_keep_their_selection() {
     use serde_json::json;
-    let edit = |from: usize, to: usize, text: &str, len: usize| json!({"ev":"edit","sf":"s1","id":EDITOR,"from":from,"to":to,"text":text,"cursor":from + text.len(),"len":len});
+    let edit = |from: usize, to: usize, text: &str, len: usize| json!({"ev":"edit","sf":"s1","id":EDITOR,"from":from,"to":to,"text":text,"cursor":from + text.encode_utf16().count(),"len":len});
     let address = "http://127.0.0.1:1455/auth/callback?code=c&state=s";
     let mut app = conversation();
     let events = vec![
@@ -332,6 +333,9 @@ fn edits_to_the_main_editor_of_a_returned_reply_keep_their_selection() {
         // after an empty redraw, then on the reply's text
         edit(0, 0, address, 0),
         edit(2, 2, address, 2),
+        // a wide letter after an empty redraw, deleted on its own text
+        edit(0, 0, "😀", 0),
+        edit(0, 2, "", 2),
     ];
     run_with_member_event(&mut app, true, events, Some((1, hidden_question(1, "bob", "which way?"))));
     assert!(app.reading.is_some());

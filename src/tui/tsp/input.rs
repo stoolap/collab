@@ -1271,17 +1271,12 @@ impl App {
             Input::Msg(Msg::Send(_), Event::Send(send)) if send.id == REPLY && !self.reply_editor_open() => {}
             // Keys typed before Tern moved the caret to the reply that
             // opened itself: in the reply, in order; Enter sends nothing.
-            // One measured on the reply's text is a usual edit; one on the
-            // main editor's empty redraw adds its keys at the reply's end.
-            Input::Msg(m @ Msg::Edit(..), Event::Edit(edit)) if edit.id == EDITOR && self.surface.returned && self.reply_editor_open() => {
-                if edit.len == self.input.text().encode_utf16().count() {
-                    effect = self.on_msg(m);
-                } else if crate::harness::sign_in::Provider::is_return_address(&edit.text) {
-                    self.error(crate::harness::sign_in::CLOSED_ADDRESS.into());
-                } else if edit.text.is_empty() {
-                    (edit.from..edit.to).for_each(|_| self.input.backspace());
-                } else {
-                    self.input.insert_str(&edit.text);
+            // Since the main editor's last empty redraw, its text is the
+            // reply's end: a usual edit, moved there.
+            Input::Msg(Msg::Edit(from, to, text, cursor, len), Event::Edit(edit)) if edit.id == EDITOR && self.surface.returned && self.reply_editor_open() => {
+                let all = self.input.text().encode_utf16().count();
+                if let Some(at) = all.checked_sub(len) {
+                    effect = self.on_msg(Msg::Edit(from + at, to + at, text, cursor + at, all));
                 }
                 effect.caret = Some(REPLY);
             }
