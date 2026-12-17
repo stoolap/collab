@@ -86,6 +86,14 @@ export async function verifyAttachments({ url, root, dir, group, send, dom, key,
   await click(field(mainId));
   await send("Input.insertText", { text: "@cam Main attachment message " });
   await until("draft before dropping images", async () => (await text(mainId)).includes("Main attachment message"));
+  // A long draft raises the dock. It is typed a word at a time: one long insert is #2146.
+  const dockHeight = () => dom(`${root}.querySelector('.sf-dock').getBoundingClientRect().height`);
+  const shortDock = await dockHeight();
+  for (const word of "with a long draft that wraps over several lines on a narrow screen".split(" ")) {
+    await send("Input.insertText", { text: `${word} ` });
+    await until(`typed ${word}`, async () => (await text(mainId)).endsWith(`${word} `));
+  }
+  assert((await dockHeight()) > shortDock + 20, "the long draft raises the dock");
   const dark = () => until("dark attachment view", () => dom(`${root}.querySelector('.sf-surface').dataset.theme === 'dark'`));
   await drop(mainId, [fixture, invalid, secondFile], async () => {
     await shot("attachment-drag-light");
