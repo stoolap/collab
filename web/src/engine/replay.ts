@@ -12,6 +12,7 @@ export type Notices = {
 export interface Message {
   dir: "in" | "out";
   verb: string;
+  params?: unknown;
   body: unknown;
 }
 

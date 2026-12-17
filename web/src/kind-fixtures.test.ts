@@ -29,9 +29,9 @@ test.each(fixtures)("%s.jsonl plays in the web's replay without a surface error 
   });
   const messages = [...parseRecording(readFileSync(new URL(`${name}.jsonl`, dir), "utf8"))];
   expect(messages[0]).toMatchObject({ dir: "out", verb: "q", body: { q: "hello", app: "kinds" } });
+  if (name === "image") expect(messages.find(message => message.verb === "b")?.params).toEqual({ mime: "image/png" });
   for (const message of messages) {
-    // The replay takes no blobs yet (task 1980 adds them for `image`).
-    if (message.verb === "b") continue;
+    // The engine replays frames. The mounted browser stages and decodes blobs.
     replay.accept(message);
     if (message.verb !== "f") continue;
     for (const op of (message.body as { ops: unknown[][] }).ops) {

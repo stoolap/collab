@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { imagesReady, verifyImages } from "./image-browser.mjs";
 
 const [base, corpus, shots, ...kinds] = process.argv.slice(2);
 assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
@@ -240,9 +241,11 @@ try {
       for (const dark of [false, true]) {
         const unsupported = await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark})`);
         assert.ok(unsupported && !unsupported.includes(kind), `Fixture did not draw ${kind}`);
+        if (kind === "image") await imagesReady(evaluate, ".sf-img-frame, .av-face img", 4);
         await capture(`${kind}${dark ? "-dark" : ""}`);
       }
     }
+    if (kinds.includes("image")) await verifyImages(evaluate, capture, requests);
     if (kinds.includes("ansi") && kinds.includes("code")) {
       const output = await evaluate(`(async () => {
         const url = 'https://tsp-test-load.invalid/ansi';

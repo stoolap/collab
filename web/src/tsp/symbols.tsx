@@ -1,4 +1,5 @@
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
+import { useBlob } from "./blobs";
 import { classes, pick, text, type NodeAttrs, type NodeView, type Renderers } from "./common";
 
 // Web drawings, not Tern assets. Use a 16 × 16 grid and the surrounding ink.
@@ -88,6 +89,11 @@ export function Keys({ keys, attrs }: { keys: unknown; attrs?: Partial<NodeAttrs
   </span>;
 }
 
+function AvatarPicture({ id, fallback }: { id: string; fallback: ReactNode }) {
+  const blob = useBlob(id);
+  return blob ? <img src={blob.src} alt="" draggable={false} /> : fallback;
+}
+
 function Avatar({ node: { props: p }, attrs }: NodeView) {
   const name = text(p.text) ?? "";
   const label = attrs.title ?? name;
@@ -95,13 +101,14 @@ function Avatar({ node: { props: p }, attrs }: NodeView) {
   const square = p.variant === "square";
   const logo = iconPath(p.icon);
   const blank = !initials && !logo;
+  const fallback = logo || blank ? <Glyph path={logo ?? paths.user!} /> : square ? initials : initials.toUpperCase();
   let hash = 0;
   for (const char of text(p.seed) ?? name) hash = Math.imul(hash, 31) + char.codePointAt(0)! | 0;
   const status = pick(p.status, ["neutral", "accent", "info", "success", "warning", "error", "pending", "muted", "user"]);
   return <div {...attrs} className={classes(attrs.className, square ? "square" : "circle", `s-${pick(p.size, ["xs", "sm", "md", "lg"]) ?? "md"}`, !!logo && "logo", blank && "blank")}
     role="img" aria-label={attrs["aria-label"] ?? (label || "Avatar")} title={label || undefined}>
     <span className="av-face" aria-hidden="true" style={{ "--av-h": (hash >>> 0) % 360 } as CSSProperties}>
-      {logo || blank ? <Glyph path={logo ?? paths.user!} /> : square ? initials : initials.toUpperCase()}
+      {typeof p.blob === "string" ? <AvatarPicture id={p.blob} fallback={fallback} /> : fallback}
     </span>
     {status && <span className="av-dot" data-tone={status} aria-hidden="true" />}
   </div>;
@@ -111,5 +118,5 @@ export const symbols = {
   badge: { props: ["text"], View: ({ node, attrs }: NodeView) => <span {...attrs}>{text(node.props.text)}</span> },
   kbd: { props: ["keys"], View: ({ node, attrs }: NodeView) => <Keys keys={Array.isArray(node.props.keys) ? node.props.keys : []} attrs={attrs} /> },
   icon: { props: ["name"], View: ({ node, attrs }: NodeView) => <span {...attrs} aria-hidden={attrs["aria-label"] ? undefined : true}><Icon name={node.props.name} /></span> },
-  avatar: { props: ["text", "seed", "size", "variant", "icon", "status"], View: Avatar },
+  avatar: { props: ["text", "seed", "size", "variant", "icon", "status", "blob"], View: Avatar },
 } satisfies Renderers;

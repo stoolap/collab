@@ -2,10 +2,12 @@ import { createRoot, type Root } from "react-dom/client";
 import { object, type Delta, type Registry, type Surface } from "../engine";
 import { Replay, type Message } from "../engine/replay";
 import { AnsiView } from "./ansi";
+import { BlobContext, Blobs } from "./blobs";
 import { CodeView } from "./code";
 import { commonProps, text, type Renderers } from "./common";
 import { controls } from "./controls";
 import { DiffView } from "./diff";
+import { images } from "./image";
 import { layout } from "./layout";
 import { MarkdownView } from "./markdown";
 import { panes } from "./panes";
@@ -17,13 +19,14 @@ import { SurfaceView } from "./view";
 import { work } from "./work";
 import codeCss from "./code.css?raw";
 import controlsCss from "./controls.css?raw";
+import imageCss from "./image.css?raw";
 import layoutCss from "./layout.css?raw";
 import symbolsCss from "./symbols.css?raw";
 import textCss from "./text.css?raw";
 import workCss from "./work.css?raw";
 
 // Each family of kinds brings its own sheet.
-const css = layoutCss + symbolsCss + controlsCss + textCss + codeCss + workCss;
+const css = layoutCss + symbolsCss + controlsCss + textCss + codeCss + workCss + imageCss;
 const prose = {
   text: { View: TextView, props: ["text", "spans", "wrap", "truncate", "lines", "measure"] },
   md: { View: MarkdownView, props: ["text", "stream", "head"] },
@@ -57,7 +60,8 @@ let nextScope = 0;
 export function mountTsp(host: HTMLElement, options: Options) {
   const doc = host.ownerDocument;
   const mounted = new Map<string, Mounted>();
-  const renderers = { ...layout, ...panes, ...symbols, ...controls, ...prose, ...work, ...options.renderers };
+  const blobs = new Blobs();
+  const renderers = { ...layout, ...panes, ...symbols, ...controls, ...prose, ...work, ...images, ...options.renderers };
   const kinds = Object.keys(renderers);
   const registry: Registry = {
     kinds: Object.fromEntries(Object.entries(renderers).map(([kind, { props }]) => [kind, [...commonProps, ...props]])),
@@ -67,7 +71,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
   let app: string | undefined;
   const send = (body: SurfaceEvent) => options.send({ verb: "e", body });
   const error = (msg: string, sf?: string, sheet?: string) => options.send({ verb: "e", body: { ev: "error", msg, sf, sheet } });
-  const render = (view: Mounted) => view.root.render(<SurfaceView store={view.store} scope={view.scope} dark={dark} app={app} />);
+  const render = (view: Mounted) => view.root.render(<BlobContext.Provider value={blobs}><SurfaceView store={view.store} scope={view.scope} dark={dark} app={app} /></BlobContext.Provider>);
   const close = (id: string) => {
     const view = mounted.get(id);
     if (!view) return;
@@ -134,7 +138,10 @@ export function mountTsp(host: HTMLElement, options: Options) {
   doc.addEventListener("visibilitychange", visibility);
   visibility();
   return {
-    accept(message: Message) { replay.accept(message); },
+    accept(message: Message) {
+      if (message.dir === "out" && message.verb === "b") void blobs.accept(message.body, message.params);
+      else replay.accept(message);
+    },
     theme(value: boolean) {
       if (dark === value) return;
       dark = value;
@@ -146,6 +153,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
     dispose() {
       doc.removeEventListener("visibilitychange", visibility);
       for (const id of mounted.keys()) close(id);
+      blobs.close();
     },
   };
 }

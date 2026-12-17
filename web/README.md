@@ -135,8 +135,25 @@ use browser fonts and web drawings. Other renderers can use `Icon({ name })`
 and `Keys({ keys })` from `src/tsp/symbols.tsx` without creating a TSP node.
 The icon map covers the standalone fixture and current SDK icon nodes, not
 Tern's app, provider and file icon packs. Other names follow the unknown-icon
-fallback. Avatar blob faces await the binary image path; the corpus uses
-seeded initial faces only.
+fallback. Avatars use the same blob store as images and keep their initials
+or icon until the picture is available.
+
+`image` reads Base64 `b` records on a secure origin (including loopback).
+The mount computes the SHA-256 ID from the bytes and shares decoded assets
+between its surfaces until disposal. Raster headers select PNG, JPEG, GIF
+or WebP regardless of the declared MIME, with 16 MiB per blob and 4096 px per
+side. The cache admits up to 512 IDs and 64 MiB of source bytes per mount.
+SVGs require dimensions or a `viewBox` and fit within 256 KiB. The live view
+copies allowed geometry and presentation attributes and prefixes local IDs.
+SVGs with their own styles, and SVG avatars, use the browser's isolated data
+image context. Set `img-src data:` when embedding the view under a CSP.
+
+The web view does not read Tern's disk cache, open `href` or `path`, ship the
+`builtin` image, or offer the zoom and annotation viewers. Live SVG does not
+accept arbitrary paint expressions, external references, embedded images or
+animated SVG elements; surface CSS can animate the allowed shapes. Raster
+animation follows the browser rather than Tern's window clock and frame cap.
+The `blobs` cache query is not advertised; this path only consumes `b` records.
 
 The text and Markdown renderers use the same incremental tokenizer as the
 prototype but draw TSP classes. Text fits end cuts and line clamps with browser
