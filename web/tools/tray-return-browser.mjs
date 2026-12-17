@@ -178,6 +178,8 @@ export async function verifyTrayReturn({ evaluate, send, shots, capture }) {
   })()`);
   await move(outside);
   await left();
+  // The position can update before Chromium dispatches the scroll event.
+  await waitFor(() => evaluate("window.returnOffsets.includes(0)"), "the return records a scroll event at zero");
   assert.deepEqual(await evaluate(`window.returnOffsets.filter(x => x !== ${reduced})`), [0], "reduced motion skips all intermediate offsets");
   await send("Emulation.setEmulatedMedia", { features: [] });
 
