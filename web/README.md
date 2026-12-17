@@ -53,9 +53,14 @@ body })`; `send` receives `r`, `e` and `k` messages, in the order they
 happened. The caller owns the transport.
 Use `theme(dark)` to change appearance and `dispose()` to remove the view.
 `framework.html` starts with an independent layout demo. Pick an SDK JSONL
-recording to inspect its last drawn frame. The library itself processes `x`
-and closes the surface; only the inspection page holds the last frame.
+recording to inspect its last drawn frame. Move the **Frame** slider, or focus
+it and use the arrow keys, to inspect earlier frames. The library itself
+processes `x` and closes the surface; only the inspector holds the last frame.
 Unlike Tern, the web draws a placeholder for a kind outside its vocabulary.
+
+Run `sh web/replay.sh` to open the synthetic Collab screen corpus in the same
+inspector. The command needs Node and `cargo nextest`. It serves on loopback,
+does not start a live group, and removes the exported recordings when it exits.
 
 The first nine renderers implement the layout family; `controls.tsx` adds
 `button`, `buttons`, `list`, `item` and `field`. Each family brings its own

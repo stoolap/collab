@@ -68,6 +68,43 @@ try {
   })()`), ["station", "instruments", "log", "footer"], "the independent program keeps its text and order");
   if (shots) await capture("standalone");
 
+  if (process.env.COLLAB_WEB_INSPECTOR === "1") {
+    await send("Page.navigate", { url: `${base}/framework.html?corpus` });
+    await evaluate(`(async () => {
+      for (let i = 0; i < 100 && document.querySelector('#timeline')?.hidden !== false; i++) await new Promise(r => setTimeout(r, 20));
+    })()`);
+    assert.deepEqual(await evaluate(`(() => {
+      const scenes = document.querySelector('#scenes');
+      return [scenes.options.length - 1, scenes.value];
+    })()`), [30, "group.jsonl"]);
+    await evaluate(`(() => {
+      const scenes = document.querySelector('#scenes');
+      scenes.value = 'paper-kite.jsonl';
+      scenes.dispatchEvent(new Event('change'));
+    })()`);
+    const state = async () => evaluate(`(async () => {
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const frame = document.querySelector('#frame');
+      const root = document.querySelector('.tsp-surface')?.shadowRoot;
+      return [frame.valueAsNumber, Number(frame.max), !!root?.querySelector('[data-id="main.13.plan"]')];
+    })()`);
+    let last;
+    for (let i = 0; i < 50; i++) {
+      last = await state();
+      if (last[1] > 1) break;
+    }
+    assert.ok(last[1] > 1);
+    assert.deepEqual(last, [last[1], last[1], true], "the last drawn frame remains after the close record");
+    await evaluate(`document.querySelector('#frame').focus()`);
+    for (const [key, windowsVirtualKeyCode, expected] of [["Home", 36, [1, last[1], false]], ["End", 35, last]]) {
+      await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key, code: key, windowsVirtualKeyCode });
+      await send("Input.dispatchKeyEvent", { type: "keyUp", key, code: key, windowsVirtualKeyCode });
+      assert.deepEqual(await state(), expected, key);
+    }
+    console.log("Chromium: the SDK inspector lists all recordings and seeks backward and forward through Paper Kite");
+    if (shots) await capture("inspector");
+  }
+
   const result = await evaluate(`(async () => {
     const { mountTsp } = await import('/src/tsp/index.tsx');
     const { Replay } = await import('/src/engine/replay.ts');

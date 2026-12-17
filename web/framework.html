@@ -2,16 +2,23 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'">
 <title>TSP web components</title>
 <style>
   body { margin: 0; height: 100dvh; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); font: 14px system-ui, sans-serif; }
-  header { display: flex; align-items: center; gap: 8px; padding: 8px; }
+  header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px; }
   header button { white-space: nowrap; }
+  #frame { vertical-align: middle; }
   #events { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   #surface { min-height: 0; overflow: hidden; }
 </style>
-<header><label>Recording <input id="recording" type="file" accept=".jsonl"></label><button id="theme" type="button">Toggle theme</button><output id="events"></output></header>
+<header>
+  <label id="catalog" hidden>SDK recording <select id="scenes"></select></label>
+  <label>Open file <input id="recording" type="file" accept=".jsonl"></label>
+  <label id="timeline" hidden>Frame <input id="frame" type="range" min="1" step="1"> <output id="position" for="frame"></output></label>
+  <button id="theme" type="button">Toggle theme</button>
+  <output id="events"></output>
+</header>
 <main id="surface"></main>
 <script type="module" src="/src/pages/framework-page.ts"></script>
 </html>

@@ -1,11 +1,20 @@
-import { parseRecording } from "../link";
+import { parseRecording, type RecordedMessage } from "../link";
 import { mountTsp, type Message } from "../tsp";
 
 const host = document.querySelector<HTMLElement>("#surface")!;
 const events = document.querySelector<HTMLOutputElement>("#events")!;
 const input = document.querySelector<HTMLInputElement>("#recording")!;
+const catalog = document.querySelector<HTMLElement>("#catalog")!;
+const scenes = document.querySelector<HTMLSelectElement>("#scenes")!;
+const timeline = document.querySelector<HTMLElement>("#timeline")!;
+const frame = document.querySelector<HTMLInputElement>("#frame")!;
+const position = document.querySelector<HTMLOutputElement>("#position")!;
 let dark = matchMedia("(prefers-color-scheme: dark)").matches;
 let surface: ReturnType<typeof mountTsp>;
+let records: RecordedMessage[] = [];
+type Frame = { end: number; at: number };
+let frames: Frame[] = [];
+let loadId = 0;
 
 function show(messages: Iterable<Message>) {
   surface?.dispose();
@@ -19,16 +28,63 @@ function show(messages: Iterable<Message>) {
 }
 
 document.querySelector("#theme")!.addEventListener("click", () => surface.theme(dark = !dark));
-input.addEventListener("change", async () => {
+
+function showFrame() {
+  const n = frame.valueAsNumber;
+  const stop = frames[n - 1];
+  if (!stop) return;
+  show(records.slice(0, stop.end + 1));
+  const value = `${n} / ${frames.length} · ${(stop.at / 1000).toFixed(1)} s`;
+  position.value = value;
+  frame.setAttribute("aria-valuetext", value);
+}
+
+async function load(source: () => Promise<string>) {
+  const id = ++loadId;
+  try {
+    const next = [...parseRecording(await source())];
+    if (id !== loadId) return;
+    const stops: Frame[] = [];
+    let stop: Frame | undefined;
+    next.forEach((record, i) => {
+      if (record.dir !== "out") return;
+      if (record.verb === "f") stops.push(stop = { end: i, at: record.t });
+      // Keep late blobs and styles for a still-open frame, but not its close.
+      else if (record.verb === "x") stop = undefined;
+      else if (stop && (record.verb === "b" || record.verb === "s")) stop.end = i;
+    });
+    if (!stops.length) throw new Error("This recording has no drawn frame.");
+    records = next;
+    frames = stops;
+    frame.max = String(frames.length);
+    frame.value = frame.max;
+    timeline.hidden = false;
+    showFrame();
+  } catch (error) {
+    if (id === loadId) events.value = String(error);
+  }
+}
+
+async function readCorpusFile(file: string) {
+  const response = await fetch(`./corpus/${file}`);
+  if (!response.ok) throw new Error(`Could not open ${file} (${response.status}).`);
+  return response.text();
+}
+
+function openScene() {
+  if (!scenes.value) return;
+  input.value = "";
+  const file = scenes.value;
+  void load(() => readCorpusFile(file));
+}
+
+frame.addEventListener("input", showFrame);
+scenes.addEventListener("change", openScene);
+input.addEventListener("change", () => {
   const file = input.files?.[0];
   if (!file) return;
-  try {
-    const records = [...parseRecording(await file.text())];
-    // An inspection of a recording holds the last drawn frame, not the blank screen after exit.
-    show(records.at(-1)?.verb === "x" ? records.slice(0, -1) : records);
-  } catch (error) {
-    events.value = String(error);
-  }
+  scenes.value = "";
+  void load(() => file.text());
 });
 
 // An independent program supplies its own tree and style, not layout code.
@@ -46,3 +102,17 @@ show([
     ["add", "dock", "notes", null, { id: "dock", k: "col", c: [{ id: "footer", k: "rule", p: { label: "Readings saved on this device" } }] }],
   ] } },
 ]);
+
+if (new URLSearchParams(location.search).has("corpus")) {
+  void readCorpusFile("index.json").then(source => {
+    const files: unknown = JSON.parse(source);
+    if (!Array.isArray(files) || files.length === 0 || !files.every(file => typeof file === "string" && /^[\w-]+\.jsonl$/.test(file))) {
+      throw new Error("No SDK recordings found.");
+    }
+    scenes.append(new Option("Choose a recording", ""), ...files.map(file => new Option(file.replace(/\.jsonl$/, ""), file)));
+    catalog.hidden = false;
+    if (loadId !== 0) return;
+    scenes.value = files.includes("group.jsonl") ? "group.jsonl" : files[0];
+    openScene();
+  }).catch(error => { events.value = String(error); });
+}
