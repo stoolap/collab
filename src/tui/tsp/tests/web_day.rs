@@ -58,6 +58,8 @@ pub(super) fn record_day(path: &std::path::Path) -> String {
     let mut stamps = Vec::new();
     let mut seen_rows = 0;
     let start = Instant::now();
+    // Keep receipt text stable without changing the playback timeline.
+    app.delivery.receipt_at = Some(start);
     // The story spans ten minutes. Play it in under two, with real pauses for choices.
     let mut draw = |app: &mut App, ms: u64, hm: &str| {
         for post in rx.try_iter() {
@@ -334,6 +336,8 @@ fn validate_day(log: &str) {
     for phrase in ["finished task 41", "approved task 41", "merged collab/cedar into main", "finished task 43", "saved report is byte-for-byte unchanged"] {
         assert!(log.contains(phrase), "missing {phrase}");
     }
+    let (_, receipt) = find(&|n| n["p"]["title"].as_str().is_some_and(|title| title.contains("finished task 43")));
+    assert!(receipt["c"][0]["p"]["text"].as_str().unwrap().ends_with("\n· 0s"));
     assert!(ops.iter().any(|(_, op)| op[0] == "set" && op[1] == "dock.tray.pebble" && op[2]["status"] == "stopped"));
     for (id, min_appends) in [("main.8.thought.body", 20), ("main.24.live-code", 50), ("main.25.t", 67)] {
         let (opened, node) = find(&|n| n["id"] == id);

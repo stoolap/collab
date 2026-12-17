@@ -39,6 +39,8 @@ pub(super) struct State {
     /// When each task was first claimed, and what its owners spent on it:
     /// the done notice gets how long it took and what it cost.
     pub(super) claims: HashMap<i64, Claim>,
+    #[cfg(test)]
+    pub(super) receipt_at: Option<Instant>,
     /// Dones whose cost waits on their owner's turn end: the owner, the
     /// task, the done's card and its post.
     unpriced: Vec<(String, i64, usize, i64)>,
@@ -71,6 +73,8 @@ impl State {
             assigned: Vec::new(),
             waits: HashMap::new(),
             claims: HashMap::new(),
+            #[cfg(test)]
+            receipt_at: None,
             unpriced: Vec::new(),
             given: Vec::new(),
             due: Vec::new(),
@@ -506,13 +510,22 @@ impl App {
             }
             return;
         }
+        #[cfg(test)]
+        let receipt_at = self.delivery.receipt_at;
+        let now = || {
+            #[cfg(test)]
+            if let Some(at) = receipt_at {
+                return at;
+            }
+            Instant::now()
+        };
         if matches!(p.kind.as_str(), "claim" | "assign") {
             // a task sent back and claimed again keeps its first clock;
             // a new owner's spend counts from its own claim
             let paid = self.paid_now(who);
             self.delivery.works += 1;
             let order = self.delivery.works;
-            let c = self.delivery.claims.entry(id).or_insert_with(|| Claim { at: Some(Instant::now()), ..Claim::default() });
+            let c = self.delivery.claims.entry(id).or_insert_with(|| Claim { at: Some(now()), ..Claim::default() });
             match c.owner.as_mut() {
                 Some(o) if o.who == who => (o.order, o.done) = (order, false),
                 _ => {
@@ -567,7 +580,7 @@ impl App {
             let _ = write!(line, " · {size}");
         }
         if let Some(at) = self.delivery.claims.get(&id).and_then(|c| c.at) {
-            let _ = write!(line, " · {}", elapsed(at.elapsed()));
+            let _ = write!(line, " · {}", elapsed(now().saturating_duration_since(at)));
         }
         if let Some(line) = line.strip_prefix(' ') {
             let _ = write!(self.entries[ix].text, "\n{line}");
