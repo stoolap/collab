@@ -226,6 +226,51 @@ fn browser_never_dispatches_input_from_a_connection_that_lost_its_slot() {
     wake_loop(&mut browser, &mut app, &events, |_, app| app.quit);
 }
 
+/// One long insert from the browser is a key per character, more than the
+/// worker's queue to the loop holds. The worker waits for room: it does not
+/// drop the connection (#2146).
+#[test]
+fn a_long_typed_insert_waits_for_the_loop_and_keeps_the_connection() {
+    let mut app = app();
+    let inbox = WebScreenInbox::default();
+    let (mut browser, events) = browser(&inbox);
+    let (tab, terminal, wake) = Tab::new("collab-web", 8, 80);
+    assert!(inbox.attach(inbox.reserve(), Box::new(terminal), wake));
+    wake_loop(&mut browser, &mut app, &events, |b, _| b.wants_ticks());
+    assert!(browser.draw(&mut app, true, Instant::now()));
+    tab.frame_with(EDITOR);
+    let long = "with a long draft that wraps over several lines on a narrow screen, longer than the queue";
+    tab.input.send(Some(long.as_bytes().to_vec())).unwrap();
+    // the loop is busy while the worker reads every key
+    thread::sleep(Duration::from_millis(300));
+    wake_loop(&mut browser, &mut app, &events, |_, app| app.input.text() == long);
+    assert!(browser.visible(), "the browser is still connected");
+    assert!(browser.wants_ticks());
+}
+
+/// A worker waiting for room in a full queue stops when the screen does.
+#[test]
+fn a_worker_waiting_for_the_loop_stops_with_the_screen() {
+    let mut app = app();
+    let inbox = WebScreenInbox::default();
+    let (mut browser, events) = browser(&inbox);
+    let (tab, terminal, wake) = Tab::new("collab-web", 8, 80);
+    assert!(inbox.attach(inbox.reserve(), Box::new(terminal), wake));
+    wake_loop(&mut browser, &mut app, &events, |b, _| b.wants_ticks());
+    tab.input.send(Some(vec![b'x'; 100])).unwrap();
+    thread::sleep(Duration::from_millis(100));
+    // a new tab takes the slot while the old worker waits
+    inbox.reserve();
+    let until = Instant::now() + WAIT;
+    loop {
+        match tab.output.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            Ok(_) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(e) => panic!("the waiting worker did not stop: {e}"),
+        }
+    }
+}
+
 #[test]
 fn the_browser_does_not_edit_the_draft_after_quit_in_the_same_batch() {
     let mut app = app();

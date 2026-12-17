@@ -86,13 +86,17 @@ export async function verifyAttachments({ url, root, dir, group, send, dom, key,
   await click(field(mainId));
   await send("Input.insertText", { text: "@cam Main attachment message " });
   await until("draft before dropping images", async () => (await text(mainId)).includes("Main attachment message"));
-  // A long draft raises the dock. It is typed a word at a time: one long insert is #2146.
+  // A long draft raises the dock. One insert is a key per character, more than the program's
+  // queue holds at once: the whole draft arrives and the connection stays (#2146).
   const dockHeight = () => dom(`${root}.querySelector('.sf-dock').getBoundingClientRect().height`);
   const shortDock = await dockHeight();
-  for (const word of "with a long draft that wraps over several lines on a narrow screen".split(" ")) {
-    await send("Input.insertText", { text: `${word} ` });
-    await until(`typed ${word}`, async () => (await text(mainId)).endsWith(`${word} `));
-  }
+  const long = "with a long draft that wraps over several lines on a narrow screen ";
+  await send("Input.insertText", { text: long });
+  await until("the long draft", async () => (await text(mainId)).endsWith(long));
+  // The page draws the keys ahead; the program's frames come after them.
+  await new Promise(resolve => setTimeout(resolve, 500));
+  assert((await text(mainId)).endsWith(long), "the program kept the whole long draft");
+  assert(await dom("document.querySelector('#status').offsetParent === null"), "the page is still connected");
   assert((await dockHeight()) > shortDock + 20, "the long draft raises the dock");
   const dark = () => until("dark attachment view", () => dom(`${root}.querySelector('.sf-surface').dataset.theme === 'dark'`));
   await drop(mainId, [fixture, invalid, secondFile], async () => {

@@ -18,7 +18,7 @@
 use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -260,6 +260,8 @@ struct Drive {
 }
 
 const CLOSE_WAIT: Duration = Duration::from_millis(250);
+/// How often a worker with a full queue looks again.
+const NOTICE_RETRY: Duration = Duration::from_millis(2);
 
 impl Drop for Drive {
     fn drop(&mut self) {
@@ -273,12 +275,24 @@ impl Drive {
         self.inbox.current(self.generation) && !self.control.stop.load(Ordering::Acquire)
     }
 
-    fn notice(&self, notice: Notice) -> bool {
-        if self.send.try_send(notice).is_err() {
-            return false;
+    /// Hands a notice to the loop. A full queue is a burst of keys (one long
+    /// insert is a key per character): wait for the loop to take some, until
+    /// the screen stops.
+    fn notice(&self, mut notice: Notice) -> bool {
+        loop {
+            match self.send.try_send(notice) {
+                Ok(()) => {
+                    (self.notify)();
+                    return true;
+                }
+                Err(TrySendError::Full(back)) if self.active() => {
+                    notice = back;
+                    (self.notify)();
+                    thread::sleep(NOTICE_RETRY);
+                }
+                Err(_) => return false,
+            }
         }
-        (self.notify)();
-        true
     }
 
     fn run(&self, terminal: Transport, frames: frames::Frames, title: String) -> Result<(), tern_sdk::Error> {
