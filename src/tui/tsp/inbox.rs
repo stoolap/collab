@@ -15,6 +15,7 @@
 //! The person's messages in tern: the toast, the inbox, conversations and
 //! threads, and the copy and context pickers.
 
+use super::super::startup::{notice_chars, notice_line};
 use super::*;
 
 pub(super) const WIDE_FRACTION: f64 = 0.9;
@@ -53,7 +54,10 @@ impl App {
         if let Some(i) = self.unread.iter().copied().max().filter(|&m| news.is_none_or(|n| m > n)) {
             let e = &self.entries[i];
             let body = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).map_or(e.text.as_str(), |(_, b)| b);
-            return Some((i, format!("@{} wrote to you", e.who), body.lines().next().unwrap_or_default().to_owned(), "info", true));
+            let line = body.lines().map(str::trim_start).map(notice_line).find(|s| !s.is_empty()).unwrap_or_default();
+            let mut preview = String::with_capacity(line.len());
+            preview.extend(notice_chars(line));
+            return Some((i, format!("@{} wrote to you", e.who), preview, "info", true));
         }
         let i = news?;
         let e = &self.entries[i];

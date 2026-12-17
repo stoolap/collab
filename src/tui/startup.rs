@@ -733,7 +733,7 @@ fn unread_line(e: &Entry, n: usize, out: &mut String) {
     const SHOWN: usize = 120;
     let s = e.detail.lines().map(said).find(|s| !s.is_empty()).unwrap_or("");
     let _ = write!(out, "@{}: ", e.who);
-    let mut chars = s.split("**").flat_map(str::chars).filter(|&c| c != '`');
+    let mut chars = notice_chars(s);
     out.extend(chars.by_ref().take(SHOWN));
     if chars.next().is_some() {
         out.push('…');
@@ -762,7 +762,15 @@ fn said(line: &str) -> &str {
     if s.starts_with("re #") && s.ends_with("\"):") {
         return "";
     }
+    notice_line(s)
+}
+
+pub(super) fn notice_line(s: &str) -> &str {
     // "## Result" is a heading, "#1216 is done" a task
     let h = s.trim_start_matches('#');
     if h.len() < s.len() && (h.is_empty() || h.starts_with(' ')) { h.trim_start() } else { s }
+}
+
+pub(super) fn notice_chars(s: &str) -> impl Iterator<Item = char> + '_ {
+    s.split("**").flat_map(str::chars).filter(|&c| c != '`')
 }

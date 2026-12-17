@@ -145,6 +145,24 @@ fn program_status_tells_the_first_line_that_says_something() {
 }
 
 #[test]
+fn an_unread_toast_keeps_the_task_number_without_markdown() {
+    let mut app = app();
+    let body = "## #2162 — **Başlık** ve `kod`\nThe next line";
+    let i = app.entry("sol", None, Kind::Post { to_me: true }, format!("[answer] {body}"), body.into());
+    app.unread.push(i);
+    let view = app.view();
+    let dock = view.regions()[1].expect("the dock");
+    let toast = dock.child_nodes().iter().find(|node| node.kind() == "toast").expect("the unread toast");
+    assert_eq!(toast.props()["sub"], "#2162 — Başlık ve kod");
+    assert_eq!(toast.props()["action"], "open");
+    assert_eq!(app.entries[i].detail, body);
+
+    let (mut out, mut msg) = (String::new(), StatusMsg::default());
+    app.program_status(&mut out, &mut msg);
+    assert_eq!(msg.text, "@sol: #2162 — Başlık ve kod");
+}
+
+#[test]
 fn a_branch_marked_ready_is_merged_at_once() {
     let dir = std::env::temp_dir().join(format!("collab-automerge-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
