@@ -123,6 +123,10 @@ function Tool(view: NodeView) {
   const confirm = pick(p.confirm, ["strip", "scopes"]) ?? "card";
   const target = pick(p.targetKind, ["command", "path", "pattern", "query"]) ?? "text";
   const command = text(p.command) ?? (target === "command" ? text(p.target) : undefined);
+  const targetValue = p.target ?? command;
+  const headCommand = status === "ask" && confirm === "card" && target === "command" && text(targetValue);
+  const summary = headCommand && object(p.ask) ? text(p.ask.text) : undefined;
+  const repeatsCommand = !!headCommand && (summary === headCommand || summary?.startsWith(`${headCommand}\n\n`));
   const approved = pick(p.approved, Object.keys(approvalLabel));
   const inline = p.frame === "inline";
   const preview = object(p.preview) ? p.preview : {};
@@ -169,7 +173,7 @@ function Tool(view: NodeView) {
     <div className="sf-tool-head" {...fold.head}>
       <span className="sf-tool-ic" aria-hidden="true"><Icon name={toolIcon(p.name)} /></span>
       <span className="sf-tool-title">{spans(p.title)}</span>
-      <span className={classes("sf-tool-target", target)} title={text(p.href)}><Target kind={target} value={p.target ?? command} /></span>
+      <span className={classes("sf-tool-target", target, repeatsCommand && "in-ask")} title={text(p.href)}><Target kind={target} value={targetValue} /></span>
       {Array.isArray(p.meta) && p.meta.map((item, i) => {
         const count = changeCount(item, preparing);
         if (count && !count[0] && !count[1]) return null;

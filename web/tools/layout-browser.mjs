@@ -1316,6 +1316,35 @@ async function verifyApprovalCard({ evaluate, send, shots, capture }) {
   console.log("Chromium: a plan's approval card has no frame, a warning line under its head, a quiet Send back, a plain Enter key and a breathing badge, at 1100 and 360 pixels in both themes");
 }
 
+export async function verifyDockPermissionCommand({ evaluate, send, shots, capture }) {
+  const command = "cargo nextest run --workspace --all-features -- --test-threads 4 && cargo clippy --all-targets -- -D warnings && sh web/check.sh";
+  const note = "Ctrl+Y allow · Ctrl+A always · Ctrl+N deny";
+  for (const width of [360, 1100]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    for (const [summary, target, duplicated] of [[command, undefined, true], [`${command}\n\nReview the whole command.`, command, true],
+      ["Review this command.", undefined, false]]) {
+      const tool = { id: "ask", k: "tool", p: { name: "bash", title: "@ann", status: "ask", confirm: "card",
+        targetKind: "command", target, command, note, ask: { text: summary } } };
+      const records = [{ dir: "out", verb: "o", body: { id: "permission", role: "demo.chat" } },
+        { dir: "out", verb: "f", body: { sf: "permission", s: 1, ops: [
+          ["add", "main", "permission", null, { id: "main", k: "col", c: [{ id: "message", k: "md", p: { text: "A message before the permission." } }] }],
+          ["add", "dock", "permission", null, { id: "dock", k: "col", c: [tool] }],
+        ] } }];
+      const got = await evaluate(`(async () => {
+        await window.drawRecording(${JSON.stringify(records)}, null, false, true);
+        const card = document.querySelector('main .tsp-surface').shadowRoot.querySelector('.sf-dock > [data-id="ask"]');
+        const visible = selector => { const node = card.querySelector(selector); return node?.getClientRects().length ? node.textContent : null; };
+        return { target: visible('.sf-tool-target'), body: visible('.sf-tool-ask-text'), title: visible('.sf-tool-title'),
+          badge: visible('.sf-tool-askchip'), note: visible('.sf-tool-note') };
+      })()`);
+      if (shots && summary === command) await capture(`dock-command-${width}`);
+      assert.deepEqual(got, { target: duplicated ? null : command, body: summary, title: "@ann", badge: "Needs your approval", note }, `dock command at ${width}px`);
+    }
+  }
+  await evaluate(`window.recording.dispose()`);
+  console.log("Chromium: a dock permission shows the full command once at 360 and 1100 pixels");
+}
+
 export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
   await verifyPanelStreams(evaluate);
   await verifyMemberHeader(evaluate);
@@ -1325,6 +1354,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
   await verifyMessageAvatars({ evaluate, send, shots, capture });
   await verifyToolPreview({ evaluate, send, shots, capture });
   await verifyApprovalCard({ evaluate, send, shots, capture });
+  await verifyDockPermissionCommand({ evaluate, send, shots, capture });
   for (const width of [360, 768, 1100, 1920]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 440, deviceScaleFactor: 1, mobile: false });
     const reader = await evaluate(`(async () => {
