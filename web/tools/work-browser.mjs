@@ -34,6 +34,44 @@ export async function verifyWorkRows({ evaluate, send }) {
   };
   const snapshot = () => evaluate(`(${inspect})()`);
   const apply = value => evaluate(`(async () => { window.kind.accept(${JSON.stringify(value)}); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); })()`);
+  const thought = (id, author, text) => ({ id, k: "col", p: { chatPart: "reply" }, c: [
+    { id: `${id}.section`, k: "section", p: { chatPart: "thought", author, collapsible: true }, c: [
+      { id: `${id}.md`, k: "md", p: { text } },
+    ] },
+  ] });
+  const mixed = [...["read", "read", "edit", "bash", "ls", "web"].map((name, i) => tool(`old.${i}`, { name, status: "done" })),
+    thought("old.thought", "@cedar", "**Older**"),
+    thought("first", "@cedar", "**Check the input**\n\n**Read the report**\n\nDetails below the heading."),
+    thought("more", "@pebble", "**Verify the result**"),
+    tool("mixed.command", { name: "bash", title: "Bash", target: "cargo check", targetKind: "command", status: "done" }),
+    thought("plain", "@pebble", "This plain thought must wrap on a narrow screen without centering the brain on the entire paragraph."),
+    { id: "boundary", k: "text", p: { text: "Answer" } }];
+  const mixedRecords = [records[0], frame(1, [["add", "main", "work", null, { id: "main", k: "col", c: mixed }]])];
+  const mixedGeometry = () => {
+    const root = document.querySelector('.tsp-surface').shadowRoot;
+    const visible = el => el.getClientRects().length > 0;
+    const rows = [...root.querySelectorAll('.sf-thought-step, .sf-work-line')].filter(visible);
+    const old = root.querySelector('.sf-fold-older');
+    const head = root.querySelector('.sf-work-head');
+    const header = head.querySelector('.sf-work-head-line') ?? head;
+    return {
+      older: old.textContent, icons: old.querySelectorAll('svg').length,
+      secondLine: old.getBoundingClientRect().top >= header.getBoundingClientRect().bottom,
+      rows: rows.map(row => {
+        const marker = row.querySelector('.sf-thought-marker, .sf-fold-icon, svg');
+        const tag = marker.tagName.toLowerCase();
+        const emblem = tag === 'svg' ? marker : marker.querySelector('svg');
+        const icon = marker.getBoundingClientRect();
+        const { height, top, bottom } = row.getBoundingClientRect();
+        const label = row.querySelector('.sf-head, .sf-fold-label, p').getBoundingClientRect();
+        const body = row.querySelector('p')?.getBoundingClientRect();
+        const command = row.querySelector('.sf-fold-detail');
+        return { center: icon.left + icon.width / 2, y: icon.top + icon.height / 2 - top,
+          label: label.x, body: body?.x, top, bottom, height, brain: row.matches('.sf-thought-step') && !!emblem,
+          commandFont: command && getComputedStyle(command).fontFamily, labelFont: getComputedStyle(row).fontFamily };
+      }),
+    };
+  };
   for (const width of [360, 1100]) {
     await dimensions(width);
     await evaluate(`window.drawKind(${JSON.stringify(records)}, false, 200, { reader: true, height: 700 })`);
@@ -66,6 +104,19 @@ export async function verifyWorkRows({ evaluate, send }) {
     await send("Input.dispatchMouseEvent", { type: "mousePressed", ...at, button: "left", buttons: 1, clickCount: 1 });
     await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at, button: "left", clickCount: 1 });
     assert.equal(await evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelectorAll('.sf-work-line')[2].getAttribute('aria-expanded')`), "true");
+    await evaluate(`window.drawKind(${JSON.stringify(mixedRecords)}, false, 200, { reader: true, height: 700 })`);
+    const group = await evaluate(`(${mixedGeometry})()`);
+    const got = `${width}px: ${JSON.stringify(group)}`;
+    assert.ok(group.secondLine && group.older === "+7" && group.icons === 4, `older work has its own row and at most four distinct icons: ${got}`);
+    assert.equal(group.rows.length, 5, got);
+    assert.deepEqual(group.rows.map(row => row.brain), [true, false, false, false, true], `member changes keep the chain; a command breaks it: ${got}`);
+    const [first, , , toolRow, plain] = group.rows;
+    assert.ok(group.rows.every(({ center, label, body }, i) => Math.abs(center - toolRow.center) < 1 && Math.abs(label - toolRow.label) < 1 &&
+      (body === undefined || Math.abs(body - label) < 1) && (!i || Math.abs(group.rows[i - 1].bottom - group.rows[i].top) < 1)), `columns and vertical rhythm: ${got}`);
+    assert.equal(first.height, 26, got);
+    assert.equal(toolRow.height, 26, got);
+    assert.ok(Math.abs(plain.y - toolRow.y) < 1 && (width !== 360 || plain.height > 26), `a wrapped thought places the marker on its first line: ${got}`);
+    assert.ok(toolRow.commandFont.includes("monospace") && toolRow.commandFont !== toolRow.labelFont, got);
   }
   await dimensions(1000);
   console.log("Chromium: work rows align; the failed last step keeps its output and exit code until the reply");

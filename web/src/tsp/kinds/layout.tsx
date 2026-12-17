@@ -2,7 +2,7 @@ import { memo, type CSSProperties, useLayoutEffect, useRef, useState } from "rea
 import { object } from "../../engine";
 import { attrsFor, classes, extent, number, pick, text, token, type NodeView, type Renderers } from "../common";
 import type { ThoughtBlock, ThoughtSplit } from "../content/markdown-tokens";
-import { readThought, thoughtBodyId, thoughtLive, thoughtSection } from "./thought-model";
+import { readThought, thoughtAfter, thoughtBefore, thoughtBodyId, thoughtLive, thoughtSection } from "./thought-model";
 import { markdownBlocks, MarkdownTitle } from "./markdown";
 import { spans } from "./text";
 import { Icon } from "./symbols";
@@ -87,8 +87,8 @@ function Section(view: NodeView) {
   return thoughtSection(view.node) ? <ThoughtSection {...view} /> : <Disclosure {...view} />;
 }
 
-const ThoughtLine = memo(function ThoughtLine({ step, index, windowHidden, streaming, showHead, author, collapsible, press, emit, sectionKey, pin }: {
-  step: ThoughtBlock; index: number; windowHidden: boolean; streaming: boolean; showHead: boolean; author?: string;
+const ThoughtLine = memo(function ThoughtLine({ step, index, links, windowHidden, streaming, showHead, author, collapsible, press, emit, sectionKey, pin }: {
+  step: ThoughtBlock; index: number; links: number; windowHidden: boolean; streaming: boolean; showHead: boolean; author?: string;
   collapsible: boolean; sectionKey?: string; pin?: NonNullable<NodeView["thought"]>["pin"];
 } & Pick<NodeView, "press" | "emit">) {
   const [closed, setClosed] = useState(false);
@@ -98,11 +98,13 @@ const ThoughtLine = memo(function ThoughtLine({ step, index, windowHidden, strea
     pin?.(index, hidden);
     emit({ ev: "toggle", collapsed: !hidden, ...(sectionKey !== undefined ? { key: sectionKey } : {}) });
   };
-  return <div className={classes("sf-thought-step", !!step.title && "titled")} data-thought-step={index} hidden={windowHidden}>
+  const before = !!(links & thoughtBefore), after = !!(links & thoughtAfter);
+  return <div className={classes("sf-thought-step", !!step.title && "titled", before && "links-before", after && "links-after")}
+    data-thought-step={index} hidden={windowHidden}>
     <div className="sf-section-head" role={collapsible ? "button" : undefined} tabIndex={collapsible ? 0 : undefined}
       aria-expanded={collapsible ? !hidden : undefined} aria-label={collapsible && !step.title ? "Thought details" : undefined}
       {...(collapsible ? press(current => current.props.collapsible === true ? "toggle" : undefined, toggle) : {})}>
-      <Icon name="brain" />
+      <span className="sf-thought-marker" aria-hidden="true">{before ? <i /> : <Icon name="brain" />}</span>
       {step.title && <div className="sf-head">{author && `${author} · `}<MarkdownTitle title={step.title} /></div>}
     </div>
     <div className="sf-section-body sf-stack" hidden={hidden}>
@@ -123,6 +125,7 @@ function ThoughtSection(view: NodeView) {
   const parsed = prior.current = readThought(body, live, prior.current);
   return <div {...attrs}><div {...attrsFor(body, true)}>
     {parsed.steps.map((step, index) => <ThoughtLine key={index} step={step} index={index} windowHidden={thought?.hidden?.has(index) === true}
+      links={thought ? thought.links[index] ?? 0 : (index ? thoughtBefore : 0) | (index < parsed.steps.length - 1 ? thoughtAfter : 0)}
       streaming={live && index === parsed.steps.length - 1} showHead={body.props.head === "always"}
       collapsible={collapsible} author={author} press={press} emit={emit} sectionKey={text(p.key)} pin={thought?.pin} />)}
   </div></div>;

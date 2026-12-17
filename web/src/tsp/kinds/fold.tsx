@@ -1,7 +1,7 @@
 import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import type { Node } from "../../engine";
 import { classes, ownClick, type NodeView } from "../common";
-import { readThought, thoughtBodyId, thoughtLive, thoughtSection } from "./thought-model";
+import { readThought, thoughtAfter, thoughtBefore, thoughtBodyId, thoughtLive, thoughtSection } from "./thought-model";
 import { foldLayout, mayFoldChildren, seconds, type Step } from "./fold-model";
 import type { ViewStore } from "../store";
 import { Icon } from "./symbols";
@@ -116,8 +116,18 @@ function StepLine({ step, open, toggle }: { step: Step; open: boolean; toggle: (
   return <button type="button" className="sf-work-line" aria-expanded={open} title={step.took ? seconds(step.took) : undefined}
     {...localButton(toggle)}>
     <span className="sf-fold-icon" data-access={step.access} data-status={step.status}><Icon name={step.icon} /></span>
-    <span className="sf-fold-label">{step.label}</span><Stat added={step.added} removed={step.removed} />{step.detail && <span className="sf-fold-detail">{step.detail}</span>}
+    <span className="sf-fold-label">{step.label}</span><Stat added={step.added} removed={step.removed} />
+    {step.detail && <span className={classes("sf-fold-detail", step.command && "command")}>{step.detail}</span>}
   </button>;
+}
+
+function OlderSteps({ steps }: { steps: readonly Step[] }) {
+  const icons = new Set<string>();
+  for (const step of steps) {
+    if (step.icon) icons.add(step.icon);
+    if (icons.size === 4) break;
+  }
+  return <span className="sf-fold-older">{[...icons].map(name => <Icon key={name} name={name} />)}+{steps.length}</span>;
 }
 
 export const FoldedMain = memo(function FoldedMain({ store, root, options, reveal, render }: {
@@ -173,7 +183,7 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
   const main = new Map<string, FoldSlot>();
   const nested = new Map<string, FoldSlots>();
   const opening = new Map<string, string[]>();
-  const thoughtSlots = new Map<string, { reply: string; count: number; hidden: Set<number> }>();
+  const thoughtSlots = new Map<string, { reply: string; count: number; hidden: Set<number>; links: number[] }>();
   const mark = (id: string, slot: FoldSlot, owner?: string) => {
     let slots = owner ? nested.get(owner) as Map<string, FoldSlot> | undefined : main;
     if (!slots && owner) { slots = new Map(); nested.set(owner, slots); }
@@ -190,28 +200,38 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
     const earlierSteps = run.steps.slice(0, start).filter(step => !keep(step));
     const earlier = earlierSteps.length;
     const all = earlier > 0 && keys.some(id => rows.has(id));
-    const label = <>
-      <span className={run.working ? "sf-fx-shimmer" : undefined}>{run.working ? "Working" : run.took ? `Worked for ${seconds(run.took)}` : "Worked"}</span>
+    const label = <span className="sf-work-head-line">
+      <span>{run.working ? "Working" : run.took ? `Worked for ${seconds(run.took)}` : "Worked"}</span>
       <Stat added={run.added} removed={run.removed} />
-    </>;
+      {earlier > 0 && <span aria-hidden="true">{all ? "⌄" : "›"}</span>}
+    </span>;
     mark(run.before, { before: earlier ? <button type="button" className="sf-work-head" aria-expanded={all}
       {...localButton(() => change(setRows, keys, !all))}>
-      {label}{!all && <span className="sf-fold-older"><Icon name={earlierSteps[0]?.icon} />+{earlier}</span>}<span aria-hidden="true">{all ? "⌄" : "›"}</span>
+      {label}{!all && <OlderSteps steps={earlierSteps} />}
     </button> : <div className="sf-work-head">{label}</div> });
     const replies = new Map<string, boolean>();
+    let prevLinks: number[] | undefined, prevIndex = 0;
     for (const [i, step] of run.steps.entries()) {
       const inWindow = all || i >= start;
       if (step.thought) {
-        const { section, index } = step.thought;
+        const { section, index, segmented } = step.thought;
         let slot = thoughtSlots.get(section);
-        if (!slot) thoughtSlots.set(section, slot = { reply: step.id, count: 0, hidden: new Set() });
+        if (!slot) thoughtSlots.set(section, slot = { reply: step.id, count: 0, hidden: new Set(), links: [] });
         slot.count++;
         const shown = inWindow || keep(step);
         if (!shown) slot.hidden.add(index);
+        if (!segmented) prevLinks = undefined;
+        else if (shown) {
+          slot.links[index] = prevLinks ? thoughtBefore : 0;
+          if (prevLinks) prevLinks[prevIndex] |= thoughtAfter;
+          prevLinks = slot.links;
+          prevIndex = index;
+        }
         replies.set(step.id, shown || replies.get(step.id) === true);
         for (const id of step.members) mark(id, { mark: shown ? "sf-work" : "sf-folded" });
         continue;
       }
+      prevLinks = undefined;
       const now = run.working && i === run.steps.length - 1;
       const shown = now || keep(step);
       const line = !now && (shown || inWindow) && <StepLine step={step} open={shown} toggle={() => change(setOpen, step.members, !shown)} />;
@@ -221,11 +241,11 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
         mark(id, { mark: classes("sf-work", now && "sf-work-now", shown ? !now && "sf-work-open" : "sf-folded") });
       }
     }
-    for (const [id, shown] of replies) mark(id, { mark: shown ? "sf-work" : "sf-folded" });
+    for (const [id, shown] of replies) mark(id, { mark: shown ? "sf-work sf-work-thought" : "sf-folded" });
   }
   for (const [id, slot] of thoughtSlots) {
     mark(id, { mark: slot.hidden.size === slot.count ? "sf-folded" : undefined,
-      thought: { hidden: slot.hidden, pin: (index, show) => pin(id, [index], show) } }, slot.reply);
+      thought: { hidden: slot.hidden, links: slot.links, pin: (index, show) => pin(id, [index], show) } }, slot.reply);
   }
   for (const chain of layout.chains) {
     const shown = chain.some(id => open.has(id)) || protectedStep(chain);

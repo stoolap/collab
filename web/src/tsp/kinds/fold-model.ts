@@ -11,6 +11,7 @@ export type Step = {
   members: string[];
   label: string;
   detail?: string;
+  command?: boolean;
   icon?: string;
   access?: string;
   at?: number;
@@ -18,7 +19,7 @@ export type Step = {
   added: number;
   removed: number;
   status?: string;
-  thought?: { section: string; index: number; live: boolean };
+  thought?: { section: string; index: number; live: boolean; segmented: boolean };
 };
 
 export type Run = { steps: Step[]; working: boolean; took: number; added: number; removed: number; before: string };
@@ -62,6 +63,7 @@ function toolStep(node: Node, lookup: Lookup): Step {
   const target = text(p.command) ?? text(p.target);
   const intent = text(p.intent);
   return { id: node.id, members: [node.id], label: intent ?? text(p.title) ?? name ?? "Tool", detail: intent ? undefined : target,
+    command: p.targetKind === "command" || typeof p.command === "string",
     icon: toolIcon(name), access: text(p.access),
     at: number(p.at), took: number(p.took) ?? 0, added, removed, status: text(p.status) };
 }
@@ -123,12 +125,13 @@ export function foldLayout(ids: readonly string[], lookup: Lookup, foldWork: boo
     } else if (reply && thoughts.length && leading < 0) {
       for (const section of thoughts) {
         const body = lookup(thoughtBodyId(section) ?? "");
-        const live = body?.kind === "md" ? thoughtLive(section, body) : streaming(section, lookup);
-        const count = body?.kind === "md" ? readThought(body, live).steps.length : 1;
+        const segmented = body?.kind === "md";
+        const live = segmented ? thoughtLive(section, body) : streaming(section, lookup);
+        const count = segmented ? readThought(body, live).steps.length : 1;
         for (let index = 0; index < count; index++) steps.push({
           id, members: [], label: "Thought", icon: "brain", at: number(node.props.at),
           took: index === count - 1 ? number(section.props.took) ?? 0 : 0, added: 0, removed: 0,
-          thought: { section: section.id, index, live: live && index === count - 1 },
+          thought: { section: section.id, index, live: live && index === count - 1, segmented },
         });
       }
     } else {

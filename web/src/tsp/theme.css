@@ -80,6 +80,8 @@
   --theme-rule-pill-inline: .6em;
   --theme-fold-mark-end: -2px;
   --theme-fold-mark-bottom: -1px;
+  --theme-fold-icon: var(--theme-space-14);
+  --theme-fold-dot: var(--theme-space-6);
   --theme-connection-gutter: 1rem;
   --theme-connection-padding: clamp(1rem, 5vw, 1.5rem);
   --theme-connection-top: min(10vh, 4.5rem);

@@ -5,6 +5,9 @@ import { thoughtBlocks, type ThoughtSplit } from "../content/markdown-tokens";
 
 const parsed = new WeakMap<Node, { live: boolean; value: ThoughtSplit }>();
 
+export const thoughtBefore = 1;
+export const thoughtAfter = 2;
+
 export function thoughtSection(node?: Node) {
   return node?.kind === "section" && chatPart(node.props) === "thought";
 }

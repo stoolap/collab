@@ -26,23 +26,25 @@ async function verifyThoughtTitles({ evaluate, shots, capture }, { clickKind }) 
         return { color, fontSize, fontWeight };
       };
       const reason = root.querySelector('[data-id="reason"]');
-      const head = root.querySelector('[data-id="thought"] > .sf-section-head');
-      const expanded = head.getAttribute('aria-expanded');
-      const [duplicate, inline, second] = reason.querySelectorAll('strong');
-      const titles = [head.querySelector('.sf-head strong'), second];
+      const heads = [...reason.querySelectorAll('.sf-thought-step > .sf-section-head')];
+      const titles = heads.map(head => head.querySelector('.sf-head strong'));
+      const bodyBold = [...reason.querySelectorAll('.sf-section-body strong')];
+      const [inline] = bodyBold;
       const answer = root.querySelector('[data-id="answer"]');
       const muted = document.createElement('span');
       muted.style.color = 'var(--theme-muted)';
       reason.append(muted);
       const color = style(muted).color;
       muted.remove();
-      return { expanded, titles: titles.map(style), visible: titles.map(el => el.checkVisibility()), duplicate: duplicate.checkVisibility(),
+      return { expanded: heads.map(head => head.getAttribute('aria-expanded')), titles: titles.map(style),
+        visible: titles.map(el => el.checkVisibility()), titleText: titles.map(el => el.textContent), bodyBold: bodyBold.map(el => el.textContent),
         inline: style(inline), body: style(inline.parentElement),
         heading: style(answer.querySelector('h2')), normalBold: style(answer.querySelector('strong')), color };
     })()`);
-    assert.equal(styles.expanded, "true");
+    assert.deepEqual(styles.expanded, ["true", "true"]);
     assert.deepEqual(styles.visible, [true, true]);
-    assert.equal(styles.duplicate, false);
+    assert.deepEqual(styles.titleText, ["@luna · Updating browser smoke flow", "@luna · Extending visible-body check"]);
+    assert.deepEqual(styles.bodyBold, ["bold words"]);
     assert.deepEqual(styles.titles, Array(2).fill({ color: styles.color, fontSize: "14px", fontWeight: "400" }));
     assert.equal(styles.body.fontSize, "14px");
     assert.equal(styles.inline.fontSize, styles.body.fontSize);

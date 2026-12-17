@@ -50,7 +50,8 @@ test("a run shows five lines, then all on request; a nested call is not a step",
   ]);
   const head = shadow.querySelector<HTMLButtonElement>("button.sf-work-head")!;
   const labels = () => [...shadow.querySelectorAll(".sf-work-line")].map(line => line.textContent);
-  expect(head.textContent).toMatch(/\+9 −5\+5/);
+  expect(head.querySelector(".sf-work-head-line")?.textContent).toContain("+9 −5");
+  expect(head.querySelector(".sf-fold-older")?.textContent).toBe("+5");
   expect(labels()).toEqual(["Call 2", "Call 3", "Call 4", "Call 5", "Call 6"]);
   const user = userEvent.setup();
   await user.click(head);
