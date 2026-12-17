@@ -138,12 +138,10 @@
 .sf-meter[data-size="lg"] .sf-mt-wave { height: 44px; }
 .sf-mt-lbl, .sf-mt-total { flex: none; font: 12px / 1 var(--sf-sans); font-variant-numeric: tabular-nums; color: var(--sf-t3); }
 .sf-mt-total { color: var(--sf-t4); }
-/* On first show a bar or ring fill grows from zero over .6 s. */
+/* Bars paint their value on arrival and ease only subsequent changes. */
 @media (prefers-reduced-motion: no-preference) {
-  :is(.sf-mt-fill, .sf-mt-part) { animation: sf-mt-in .6s ease-out backwards; }
   .sf-mt-ring .arc { animation: sf-mt-arc .6s ease-out backwards; }
 }
-@keyframes sf-mt-in { from { clip-path: inset(0 100% 0 0); } }
 @keyframes sf-mt-arc { from { stroke-dasharray: 0 100; } }
 
 @media (prefers-reduced-motion: reduce) {

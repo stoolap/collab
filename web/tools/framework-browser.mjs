@@ -529,7 +529,7 @@ try {
     host.style.height = '700px';
     document.body.replaceChildren(host);
     const tick = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-    window.drawKind = async (records, dark) => {
+    window.drawKind = async (records, dark, settle = 300) => {
       window.kind?.dispose();
       window.kindEvents = [];
       // Key bytes join the events as {k}, in the order they went, as the Tern recorder writes them.
@@ -540,7 +540,7 @@ try {
       for (const record of records) window.kind.accept(record);
       await tick();
       // Entry fades (a field's note) end before a shot.
-      await new Promise(r => setTimeout(r, 300));
+      if (settle) await new Promise(r => setTimeout(r, settle));
     };
     const root = () => host.querySelector('.tsp-surface').shadowRoot;
     const element = id => [...root().querySelectorAll('[data-id]')].find(el => el.dataset.id === id);
@@ -705,12 +705,14 @@ try {
         return [target.tagName, target.getAttribute('aria-label'), rect.width >= 24 && rect.height >= 24, target.contains(hit)];
       })()`);
       assert.deepEqual(button, ["BUTTON", name, true, true], `${name} at ${width}px`);
+      const event = { ev: "action", id, act: "click", sf: "s1" };
       for (const type of ["mousePressed", "mouseReleased"])
         await send("Input.dispatchMouseEvent", { ...point, type, button: "left", clickCount: 1 });
+      assert.deepEqual(await evaluate("window.kindEvents"), [event], `${name} by mouse`);
       await evaluate(`window.focusOn(${JSON.stringify(id)})`);
       for (const type of ["keyDown", "keyUp"])
         await send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
-      assert.deepEqual(await evaluate("window.kindEvents"), Array(2).fill({ ev: "action", id, act: "click", sf: "s1" }));
+      assert.deepEqual(await evaluate("window.kindEvents"), [event, event], `${name} by Enter`);
     }
   }
   console.log("Chromium: Stop and Send are visible, named and hit-testable at 360 and 1000 px; mouse and Enter send one action each");
@@ -1096,6 +1098,39 @@ try {
     assert.deepEqual((await evaluate("window.kindEvents")).map(e => e.act ?? e.id), ["submit", "inner", "main.form.l.in"], "el events");
   }
   console.log("Chromium: el forms submit nothing; its text and dropped attributes run and load nothing");
+  // A newly opened meter already reports its value. Its bar must paint that share on the first draw.
+  {
+    const values = [0, 70, 80, 100];
+    const records = [
+      { dir: "out", verb: "o", body: { id: "meters", mode: "screen" } },
+      { dir: "out", verb: "f", body: { sf: "meters", s: 1, ops: [["add", "main", "meters", null,
+        { id: "main", k: "col", c: values.map(value => ({ id: `meter-${value}`, k: "meter",
+          p: { value: value / 100, thresholds: { warn: 0.7, bad: 0.9 } } })) }]] } },
+    ];
+    for (const dark of [false, true]) {
+      const fills = await evaluate(`(async () => {
+        await window.drawKind(${JSON.stringify(records)}, ${dark}, 0);
+        const root = document.querySelector('.tsp-surface').shadowRoot;
+        return [...root.querySelectorAll('.sf-mt-track')].map(track => {
+          const fill = track.querySelector('.sf-mt-fill');
+          const { width, height } = track.getBoundingClientRect();
+          for (const animation of fill.getAnimations()) { animation.pause(); animation.currentTime = 0; }
+          return { width, height, filled: 100 * fill.getBoundingClientRect().width / width,
+            clip: getComputedStyle(fill).clipPath, ink: getComputedStyle(fill).backgroundColor };
+        });
+      })()`);
+      assert.equal(fills.length, values.length);
+      for (const [i, { width, height, filled, clip, ink }] of fills.entries()) {
+        const label = `${values[i]}% meter on first draw (${dark ? "dark" : "light"})`;
+        assert.ok(width > 0 && height > 0 && Math.abs(filled - values[i]) < 0.1, label);
+        if (values[i] > 0) {
+          assert.equal(clip, "none", label);
+          assert.notEqual(ink, "rgba(0, 0, 0, 0)", label);
+        }
+      }
+    }
+  }
+  console.log("Chromium: 0%, 70%, 80% and 100% meters paint their full share on the first draw in both themes");
   // Measure and motion kinds at a wide and a narrow window: sizes that do not depend on the font, as Tern 0.9.59's
   // layout of the same fixtures gives them. Widths beside text vary with the font, so they get a few pixels.
   {
