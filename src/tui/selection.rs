@@ -1,7 +1,7 @@
 // Copyright 2026 Stoolap Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{Frame, Line, Modifier, MouseEvent, MouseEventKind, Position, Rect, Style};
+use super::{Frame, KeyCode, KeyEvent, KeyModifiers, Line, Modifier, MouseEvent, MouseEventKind, Position, Rect, Style};
 use crate::text::LineBreak;
 use crossterm::event::MouseButton;
 use ratatui::{
@@ -9,8 +9,38 @@ use ratatui::{
     widgets::{Paragraph, Widget, Wrap},
 };
 use std::collections::BTreeMap;
+use std::io::{self, Write};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
+
+pub(super) const SENT: &str = "Selection sent to the terminal clipboard.";
+pub(super) const HELP: &str = "Drag to select text. Release to copy it.";
+
+pub(super) fn recopy(key: KeyEvent) -> bool {
+    key.code == KeyCode::Char('c') && key.modifiers == KeyModifiers::CONTROL
+}
+
+/// Keep OSC output out of input dispatch. The terminal loop sends it before
+/// it draws the confirmation, and tests can receive it in a byte buffer.
+#[derive(Default)]
+pub(super) struct Clipboard(Vec<String>);
+
+impl Clipboard {
+    pub(super) fn push(&mut self, text: String) {
+        self.0.push(text);
+    }
+
+    pub(super) fn write(&mut self, out: &mut impl Write) -> io::Result<bool> {
+        if self.0.is_empty() {
+            return Ok(false);
+        }
+        for text in self.0.drain(..) {
+            out.write_all(super::tsp::osc52(&text).as_bytes())?;
+        }
+        out.flush()?;
+        Ok(true)
+    }
+}
 
 /// A row of displayed text. Columns are relative to the row's origin, before
 /// clipping. The caller omits marks, padding, and suggestions from the range.
@@ -234,7 +264,12 @@ impl Region {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn mouse(&mut self, event: MouseEvent) -> bool {
+        self.mouse_with_copy(event, |_| {})
+    }
+
+    pub(super) fn mouse_with_copy(&mut self, event: MouseEvent, copy: impl FnOnce(String)) -> bool {
         if !event.modifiers.is_empty() {
             let redraw = self.marked();
             self.clear();
@@ -265,7 +300,9 @@ impl Region {
                 drag.end = point.or(drag.end);
                 if matches!(event.kind, MouseEventKind::Up(_)) {
                     drag.released = true;
-                    if self.text().is_none() {
+                    if let Some(text) = self.text() {
+                        copy(text);
+                    } else {
                         self.clear();
                     }
                 }
@@ -340,18 +377,30 @@ impl Regions {
         self.regions.truncate(self.used);
     }
 
-    pub(super) fn mouse(&mut self, event: MouseEvent) -> bool {
+    pub(super) fn contains(&self, at: Position) -> bool {
+        self.regions.iter().any(|r| r.area.contains(at))
+    }
+
+    pub(super) fn mouse_with_copy(&mut self, event: MouseEvent, mut copy: impl FnMut(String)) -> bool {
         if matches!(event.kind, MouseEventKind::Down(MouseButton::Left)) {
             let redraw = self.regions.iter().any(Region::marked);
             self.clear();
             let at = Position::new(event.column, event.row);
-            return self.regions.iter_mut().rev().find(|r| r.area.contains(at)).is_some_and(|r| r.mouse(event)) | redraw;
+            return self.regions.iter_mut().rev().find(|r| r.area.contains(at)).is_some_and(|r| r.mouse_with_copy(event, copy)) | redraw;
         }
-        self.regions.iter_mut().fold(false, |changed, r| r.mouse(event) | changed)
+        self.regions.iter_mut().fold(false, |changed, r| r.mouse_with_copy(event, &mut copy) | changed)
     }
 
     pub(super) fn pressed(&self) -> bool {
         self.regions.iter().any(Region::pressed)
+    }
+
+    pub(super) fn marked(&self) -> bool {
+        self.regions.iter().any(Region::marked)
+    }
+
+    pub(super) fn text(&self) -> Option<String> {
+        self.regions.iter().rev().find_map(Region::text)
     }
 
     pub(super) fn clear(&mut self) {

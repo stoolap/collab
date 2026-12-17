@@ -58,6 +58,7 @@ pub(super) struct State {
     pub(super) stream_selection: std::cell::RefCell<selection::Region>,
     pub(super) stream_ranges: std::cell::RefCell<Vec<selection::Range>>,
     pub(super) overlay_selection: std::cell::RefCell<selection::Regions>,
+    pub(super) selection_clipboard: selection::Clipboard,
     input_breaks: std::cell::RefCell<Vec<crate::text::LineBreak>>,
     /// How far an entry's open box scrolls, as last drawn.
     pub(super) detail_end: std::cell::Cell<u16>,

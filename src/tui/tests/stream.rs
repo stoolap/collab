@@ -31,6 +31,23 @@ fn batched_terminal_selection_starts_in_the_last_drawn_stream() {
     assert_eq!(app.layout.stream_selection.borrow().text().as_deref(), Some(word));
     term.draw(|f| app.draw(f)).unwrap();
     assert_eq!(app.layout.stream_selection.borrow().text().as_deref(), Some(word));
+
+    let mut terminal = Vec::new();
+    app.write_selection(&mut terminal);
+    assert_eq!(terminal, tsp::osc52(word).as_bytes());
+    assert_eq!(app.terminal_hint, Some(selection::SENT));
+    terminal.clear();
+    app.handle_drawn(Ev::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
+    app.write_selection(&mut terminal);
+    assert_eq!(terminal, tsp::osc52(word).as_bytes());
+    assert!(app.layout.stream_selection.borrow().text().is_none());
+    assert!(!app.quit && app.agents.iter().all(|agent| !agent.stopped));
+
+    terminal.clear();
+    app.handle_drawn(Ev::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
+    app.write_selection(&mut terminal);
+    assert!(terminal.is_empty());
+    assert_eq!(app.terminal_hint, Some("Press Ctrl+D to exit."));
 }
 
 #[test]

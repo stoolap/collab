@@ -176,6 +176,15 @@ pub(super) fn staged(scene: &str) -> io::Result<App> {
             app.agents[0].model = Some(model.to_owned());
             app.panel = Some((Panel::Model(0), app.picker_at(model)));
         }
+        "clipboard" => {
+            app.entry(
+                "alice",
+                Some(1),
+                Kind::Text,
+                "Select the wrapped command.\n\n```sh\ncargo nextest run --locked --workspace --all-targets --no-fail-fast --manifest-path demo/fixtures/terminal-selection/very-long-workspace-name-for-the-wrap-test/Cargo.toml\n```".into(),
+                String::new(),
+            );
+        }
         "group" | "commands" | "tasks" | "members" | "messages" | "message" | "spend" | "tape" | "markdown" | "reply" => {
             // an edit is placed by the file it changes
             let dir = tempfile::tempdir()?;

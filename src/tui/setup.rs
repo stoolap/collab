@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Alignment, Margin, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -686,6 +686,7 @@ pub(super) fn run(session: Option<&mut Session<Msg>>) -> io::Result<Start> {
     }
     let hits = std::cell::RefCell::new(Vec::new());
     let selection = std::cell::RefCell::new(super::selection::Region::default());
+    let selection_notice = std::cell::Cell::new(false);
     let mut pointer = mouse::Mouse::default();
     let result = choose(
         false,
@@ -711,6 +712,12 @@ pub(super) fn run(session: Option<&mut Session<Msg>>) -> io::Result<Start> {
                         selection.borrow_mut().record(f, area, displayed);
                     }
                 }
+                let area = f.area();
+                if selection_notice.get() && area.height != 0 {
+                    let foot = Rect { y: area.bottom() - 1, height: 1, ..area };
+                    f.render_widget(ratatui::widgets::Clear, foot);
+                    f.render_widget(Line::styled(super::selection::SENT, Style::default().fg(Color::Yellow)), foot);
+                }
             })?;
             Ok(())
         },
@@ -719,17 +726,24 @@ pub(super) fn run(session: Option<&mut Session<Msg>>) -> io::Result<Start> {
                 return Ok(None);
             }
             let event = event::read()?;
-            let redraw = match event {
-                Event::Mouse(m) => selection.borrow_mut().mouse(m),
-                Event::Key(_) | Event::Paste(_) | Event::Resize(..) => {
-                    let mut selection = selection.borrow_mut();
-                    let redraw = selection.marked();
-                    selection.clear();
-                    redraw
-                }
-                _ => false,
-            };
-            Ok(terminal_action(step, &mut pointer, &hits.borrow(), event, copy_terminal).or(redraw.then_some(Action::Redraw)))
+            let mut clipboard = super::selection::Clipboard::default();
+            let (handled, changed) = selection_event(&mut selection.borrow_mut(), &event, &mut clipboard);
+            let mut redraw = changed;
+            if matches!(event, Event::Key(key) if key.kind != KeyEventKind::Release)
+                || matches!(event, Event::Paste(_) | Event::Mouse(MouseEvent { kind: MouseEventKind::Down(_), .. }))
+            {
+                redraw |= selection_notice.replace(false);
+            }
+            if matches!(clipboard.write(&mut out), Ok(true)) {
+                selection_notice.set(true);
+                redraw = true;
+            }
+            if handled {
+                pointer.clear();
+                Ok(Some(Action::Redraw))
+            } else {
+                Ok(terminal_action(step, &mut pointer, &hits.borrow(), event, copy_terminal).or(redraw.then_some(Action::Redraw)))
+            }
         },
     );
     if capture {
@@ -738,6 +752,31 @@ pub(super) fn run(session: Option<&mut Session<Msg>>) -> io::Result<Start> {
     let _ = crossterm::execute!(out, event::DisableBracketedPaste);
     let restored = ratatui::try_restore();
     result.and_then(|start| restored.map(|()| start))
+}
+
+fn selection_event(selection: &mut super::selection::Region, event: &Event, clipboard: &mut super::selection::Clipboard) -> (bool, bool) {
+    match *event {
+        Event::Mouse(m) => (false, selection.mouse_with_copy(m, |text| clipboard.push(text))),
+        Event::Key(key) if key.kind != KeyEventKind::Release => {
+            let marked = selection.marked();
+            let handled = if super::selection::recopy(key)
+                && let Some(text) = selection.text()
+            {
+                clipboard.push(text);
+                true
+            } else {
+                key.code == KeyCode::Esc && marked
+            };
+            selection.clear();
+            (handled, marked)
+        }
+        Event::Paste(_) | Event::Resize(..) => {
+            let marked = selection.marked();
+            selection.clear();
+            (false, marked)
+        }
+        _ => (false, false),
+    }
 }
 
 fn terminal_action(step: &mut Step, pointer: &mut mouse::Mouse<Action>, hits: &[(Rect, Action)], event: Event, copy: impl FnOnce(&str)) -> Option<Action> {

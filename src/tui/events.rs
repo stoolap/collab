@@ -76,9 +76,17 @@ impl App {
     pub(super) fn handle(&mut self, ev: Ev) {
         if matches!(ev, Ev::Key(_) | Ev::Paste(_) | Ev::TerminalResize) || self.close_screen.confirming {
             self.layout.mouse.clear();
+            let handled_selection = match ev {
+                Ev::Key(k) if !self.tern && !self.close_screen.confirming => self.selection_key(k),
+                _ => false,
+            };
             self.layout.input_selection.get_mut().clear();
             self.layout.stream_selection.get_mut().clear();
             self.layout.overlay_selection.get_mut().clear();
+            if handled_selection {
+                self.terminal_hint = None;
+                return;
+            }
         }
         if self.close_screen.confirming {
             match ev {
@@ -343,6 +351,27 @@ impl App {
                 }
             }
         }
+    }
+
+    fn selection_key(&mut self, key: KeyEvent) -> bool {
+        if key.code == KeyCode::Esc {
+            return self.layout.overlay_selection.get_mut().marked()
+                || self.layout.input_selection.get_mut().marked()
+                || self.layout.stream_selection.get_mut().marked();
+        }
+        if selection::recopy(key)
+            && let Some(text) = self
+                .layout
+                .overlay_selection
+                .get_mut()
+                .text()
+                .or_else(|| self.layout.input_selection.get_mut().text())
+                .or_else(|| self.layout.stream_selection.get_mut().text())
+        {
+            self.layout.selection_clipboard.push(text);
+            return true;
+        }
+        false
     }
 
     fn job_output_is_live(&self, key: &str, begun: Instant) -> bool {

@@ -1,4 +1,36 @@
 use super::*;
+
+#[test]
+fn escape_clears_the_selection_before_it_closes_a_panel() {
+    use crossterm::event::MouseButton::Left;
+    let mut app = app();
+    app.tern = false;
+    app.panel = Some((Panel::Keys, 0));
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(10, 1)).unwrap();
+    let stream = app.layout.stream_selection.get_mut();
+    let region = app.layout.overlay_selection.get_mut().next();
+    term.draw(|f| {
+        let area = f.area();
+        let range = selection::Range { id: Some((1, 0)), left: 0, right: 6, join: crate::text::LineBreak::Hard };
+        stream.draw(f, area, vec![Line::raw("hidden")], &[range]);
+        region.draw(f, area, vec![Line::raw("abcdef")], &[range]);
+    })
+    .unwrap();
+    for (kind, column) in [(MouseEventKind::Down(Left), 0), (MouseEventKind::Drag(Left), 2), (MouseEventKind::Up(Left), 2)] {
+        app.handle_drawn(Ev::Mouse(MouseEvent { kind, column, row: 0, modifiers: KeyModifiers::NONE }));
+    }
+    let mut terminal = Vec::new();
+    app.write_selection(&mut terminal);
+    assert_eq!(terminal, b"\x1b]52;c;YWJj\x1b\\");
+    terminal.clear();
+    app.handle(Ev::Key(KeyEvent::from(KeyCode::Esc)));
+    app.write_selection(&mut terminal);
+    assert!(terminal.is_empty());
+    assert!(app.layout.overlay_selection.borrow().text().is_none());
+    assert!(app.panel.is_some());
+    app.handle(Ev::Key(KeyEvent::from(KeyCode::Esc)));
+    assert!(app.panel.is_none());
+}
 use crossterm::event::MouseButton;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;

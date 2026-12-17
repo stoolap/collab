@@ -1388,7 +1388,10 @@ pub fn try_screen(scene: &str) -> io::Result<()> {
             break;
         }
         match rx.recv_timeout(Duration::from_millis(if app.blooming().is_some() { 34 } else { 100 })) {
-            Ok(ev) => app.handle(ev),
+            Ok(ev) => {
+                app.handle(ev);
+                app.write_selection(term.backend_mut());
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }

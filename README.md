@@ -255,8 +255,21 @@ compact between turns to limit context growth.
 Type `/skill-name` to use a member's skill.
 
 In Tern (`TERM_PROGRAM=tern`), collab uses Tern's own panels. In other
-terminals, collab draws its own panels. Set `COLLAB_MOUSE=0` to disable
-mouse capture in collab's terminal front end.
+terminals, collab draws its own panels.
+
+In collab's terminal front end, drag to select text. Release to send it to
+the terminal clipboard (OSC 52). Press Ctrl+C to copy the selection again
+and clear it. Press Esc to clear it without another action.
+
+- In Tern's plain terminal, enable **Settings → Terminal → Security →
+  Programs copy to the clipboard**. With **Ask**, Tern asks before copying.
+  In iTerm2, enable **Settings → General → Selection → Applications in
+  terminal may access clipboard**. In tmux,
+  set `set -s set-clipboard on` when you want programs in the pane to copy.
+- macOS Terminal does not support OSC 52. Set `COLLAB_MOUSE=0` to use its
+  own selection and Copy command. In terminals that support Shift+drag,
+  it still selects text in the terminal itself. `/copy` is still available
+  for whole messages, commands and links.
 
 - In Tern, **My messages** opens beside the stream. Click **messages**
   or press Ctrl+P. Use **Expand** where there is room. In a narrow

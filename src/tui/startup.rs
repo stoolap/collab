@@ -583,6 +583,7 @@ impl App {
                 ev
             };
             let drawn = self.terminal_batch(ev, rx);
+            self.write_selection(term.backend_mut());
             self.restart_if_idle();
             self.prepare_report(tern);
             // with no tick, nothing would draw what waits
@@ -592,6 +593,12 @@ impl App {
             let _ = io::stdout().write_all(b"\x1b]7501;state=idle:app=collab\x1b\\");
         }
         self.events.key_error.take().map_or(Ok(()), Err)
+    }
+
+    pub(super) fn write_selection(&mut self, out: &mut impl io::Write) {
+        if matches!(self.layout.selection_clipboard.write(out), Ok(true)) {
+            self.terminal_hint = Some(selection::SENT);
+        }
     }
 
     pub(super) fn terminal_batch(&mut self, mut ev: Ev, rx: &Receiver<Ev>) -> bool {

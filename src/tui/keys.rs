@@ -545,6 +545,7 @@ impl App {
             lines.push(Line::default());
         }
         lines.push(head("In a terminal"));
+        lines.extend(rows("Mouse".into(), selection::HELP));
         lines.extend(TERM_KEYS.iter().flat_map(|(k, what)| rows((*k).to_owned(), what)));
         lines.push(Line::default());
         let dim = Style::default().fg(Color::DarkGray);
@@ -595,9 +596,25 @@ impl App {
             self.layout.mouse.clear();
             return false;
         }
-        let selected = self.layout.input_selection.get_mut().mouse(event)
-            | self.layout.stream_selection.get_mut().mouse(event)
-            | self.layout.overlay_selection.get_mut().mouse(event);
+        let clear_notice = matches!(event.kind, MouseEventKind::Down(_)) && self.terminal_hint == Some(selection::SENT);
+        if clear_notice {
+            self.terminal_hint = None;
+        }
+        let clipboard = &mut self.layout.selection_clipboard;
+        let overlay = self.layout.overlay_selection.get_mut();
+        let input = self.layout.input_selection.get_mut();
+        let stream = self.layout.stream_selection.get_mut();
+        let base = if matches!(event.kind, MouseEventKind::Down(_)) && overlay.contains(Position::new(event.column, event.row)) {
+            // A peek can cover just part of the stream. Only the topmost
+            // region starts a selection at that press.
+            let was_marked = input.marked() || stream.marked();
+            input.clear();
+            stream.clear();
+            was_marked
+        } else {
+            input.mouse_with_copy(event, |text| clipboard.push(text)) | stream.mouse_with_copy(event, |text| clipboard.push(text))
+        };
+        let selected = clear_notice | base | overlay.mouse_with_copy(event, |text| clipboard.push(text));
         if matches!(self.panel, Some((Panel::MemberCommand, _))) {
             self.layout.mouse.clear();
             return selected;
