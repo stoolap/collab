@@ -3,6 +3,7 @@ import type { Node } from "../engine";
 import { ToastLayer, ToastProvider } from "./kinds/chrome";
 import { attrsFor, classes, text, type Renderer } from "./common";
 import { attach, describe } from "./input/fields";
+import { watchScrollIntent } from "./input/scroll-intent";
 import { FoldedMain, type FoldOptions, type FoldSlots, type RevealFold } from "./kinds/fold";
 import { ImagePreview } from "./kinds/image-preview";
 import { ScrollJump } from "./kinds/scroll-jump";
@@ -20,6 +21,7 @@ const showTabFocus = (event: KeyboardEvent<HTMLDivElement>) => {
 const hideTabFocus = (event: PointerEvent<HTMLDivElement>) => event.currentTarget.removeAttribute("data-tab-focus");
 
 const jumpName = "Jump to end";
+const followSlop = 12;
 function describeJump(button: HTMLButtonElement, lines?: number) {
   const label = lines === undefined ? "" : `${lines} ${lines === 1 ? "line" : "lines"} below`;
   const name = label || jumpName;
@@ -196,6 +198,7 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader }: {
     describe(el);
   }, [store]);
   const scroll = useRef({ top: 0, end: 0 });
+  const userScroll = useRef<(event: Event) => boolean>(null);
   const updateJump = useCallback((view: HTMLElement, gap: number, resized = false) => {
     const button = jump.current;
     if (!button) return;
@@ -246,17 +249,18 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader }: {
   useLayoutEffect(() => {
     const view = scroller.current!;
     const content = body.current!;
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
+    const input = new AbortController();
+    userScroll.current = watchScrollIntent(view, input.signal);
+    const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => {
       if (view.hasAttribute("data-following")) followEnd();
       else {
         scroll.current.end = Math.max(0, view.scrollHeight - view.clientHeight);
         updateJump(view, scroll.current.end - view.scrollTop, true);
       }
     });
-    observer.observe(content);
-    observer.observe(view);
-    return () => observer.disconnect();
+    observer?.observe(content);
+    observer?.observe(view);
+    return () => { input.abort(); observer?.disconnect(); userScroll.current = null; };
   }, [followEnd, updateJump]);
   const mode = text(store.surface.options.mode) ?? "inline";
   useLayoutEffect(() => {
@@ -302,8 +306,14 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader }: {
       last.end = end;
       view.toggleAttribute("data-following", end - top <= 2);
     } else if (following) {
-      // Reducing the scroll range clamps the last write. Only movement above that point unpins.
-      if (Math.min(last.top, end) - top <= 1) return;
+      const up = Math.min(last.top, end) - top;
+      if (up <= 1) return;
+      if (!userScroll.current?.(e.nativeEvent)) {
+        // The range can shrink and grow before the browser reports its clamp.
+        followEnd();
+        return;
+      }
+      if (up <= followSlop) return;
       last.top = top;
       view.removeAttribute("data-following");
     } else if (top > last.top && Math.min(last.end, end) - top <= 2) {

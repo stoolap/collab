@@ -3,6 +3,7 @@
 // writes them to the pty, and native editing sends `edit` events. Nothing here
 // changes a field's text; a frame does.
 import type { Node } from "../../engine";
+import { placed } from "../effects";
 import { clean, encode, paste } from "./keys";
 import type { FieldLocal, FieldValue, ViewStore } from "../store";
 
@@ -345,7 +346,7 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
       const view = page();
       if (view) {
         e.preventDefault();
-        view.scrollBy({ top: (e.key === "PageUp" ? -1 : 1) * view.clientHeight * 0.9 });
+        placed(view, view.scrollTop + (e.key === "PageUp" ? -1 : 1) * view.clientHeight * 0.9);
         return;
       }
     }

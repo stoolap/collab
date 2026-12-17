@@ -80,7 +80,7 @@ function misplacedFiles(files: string[]): string[] {
   const support = new Set([
     "tsp/index.tsx", "tsp/view.tsx", "tsp/store.ts", "tsp/common.tsx", "tsp/parts.ts", "tsp/effects.ts",
     "tsp/terminal.ts", "tsp/sheet.ts", "tsp/theme.css", "tsp/TERN-LICENSE.txt",
-    "tsp/input/fields.ts", "tsp/input/form.ts", "tsp/input/keys.ts", "tsp/input/position.ts", "tsp/input/tray-keys.ts",
+    "tsp/input/fields.ts", "tsp/input/form.ts", "tsp/input/keys.ts", "tsp/input/position.ts", "tsp/input/scroll-intent.ts", "tsp/input/tray-keys.ts",
     "tsp/content/blobs.ts", "tsp/content/highlight.tsx", "tsp/content/markdown-tokens.ts", "tsp/content/svg.ts",
   ]);
   return files.flatMap(file => {

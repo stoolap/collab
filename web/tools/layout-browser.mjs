@@ -528,11 +528,10 @@ export async function verifyComposerLayout({ evaluate, send, shots, capture }, {
     await apply(["set", "layer.side", { hidden: false, modal: true }]);
     assert.deepEqual((await layout()).view, closed.view, "a modal does not reserve space");
     await apply(["del", "layer.side"]);
-    await evaluate(`(() => {
-      const root = document.querySelector('.tsp-surface').shadowRoot;
-      const view = root.querySelector('.sf-main-viewport');
-      view.scrollTop += root.querySelector('[data-id="main.19"]').getBoundingClientRect().top - view.getBoundingClientRect().top;
-    })()`);
+    const position = await layout();
+    await send("Input.dispatchMouseEvent", { type: "mouseWheel",
+      x: position.view.x + position.view.width / 2, y: position.view.y + position.view.height / 2,
+      deltaX: 0, deltaY: position.row.top - position.view.top });
     const reading = await layout();
     assert.ok(!reading.following);
     await apply(panel("layer.side", { side: "right" }));

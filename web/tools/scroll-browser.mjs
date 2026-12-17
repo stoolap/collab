@@ -252,6 +252,7 @@ export async function verifyThoughtScrolling({ evaluate }) {
       const grew = height() > first;
       const gap = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
       pane.scrollTop = 200;
+      pane.dispatchEvent(new Event('scroll'));
       await draw();
       const before = pane.scrollTop;
       grow(3, 'The next thought');
@@ -275,7 +276,7 @@ export async function verifyThoughtScrolling({ evaluate }) {
     }
   })()`);
   assert.ok(result.first > 0 && result.grew && result.settled > result.first, JSON.stringify(result));
-  assert.ok(Math.abs(result.gap) < 2 && result.before > 0 && Math.abs(result.before - result.after) < 2, JSON.stringify(result));
+  assert.ok(Math.abs(result.gap) < 2 && result.before === 200 && Math.abs(result.before - result.after) < 2, JSON.stringify(result));
   assert.equal(result.title, "Compare headers");
   assert.ok(result.leadHidden && result.visible);
   console.log("Chromium: thought chunks grow in place, follow the end and leave the reading position alone");
@@ -453,11 +454,11 @@ export async function verifyScrolling({ evaluate, send, shots, capture }) {
       await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 400, y: 400, deltaX: 0, deltaY });
       await settle();
     };
-    const preserves = async label => {
+    const preserves = async (label, tail = "row99") => {
       const before = await top();
       assert.ok((await gap()) > 2, `${label} must leave the end`);
       assert.equal(await evaluate("followView.hasAttribute('data-following')"), false, `${label} must stop following`);
-      await apply([["text", "row99", "append", "\nNew line while reading"]]);
+      await apply([["text", tail, "append", "\nNew line while reading"]]);
       assert.equal(await top(), before, `${label} must keep the reading position`);
     };
 
@@ -471,6 +472,22 @@ export async function verifyScrolling({ evaluate, send, shots, capture }) {
     await evaluate(`followView.style.cssText = ''`);
     await tick();
     await end("the viewport follows again after the clamp");
+
+    // Force layout between two size changes in one task. The native scroll event
+    // arrives after the old range has returned, without a ResizeObserver size change.
+    const transient = await evaluate(`(() => {
+      const last = followView.scrollTop;
+      followView.style.cssText = 'height:900px;flex:none';
+      const clamped = followView.scrollTop;
+      followView.style.cssText = '';
+      return { last, clamped, end: followView.scrollHeight - followView.clientHeight };
+    })()`);
+    assert.ok(transient.last - transient.clamped > 12 && transient.end === transient.last,
+      `the browser must clamp and restore the range in one task: ${JSON.stringify(transient)}`);
+    await tick();
+    await end("the delayed native clamp does not unpin the viewport");
+    await apply([["text", "row99", "append", "\nAfter the transient clamp"]]);
+    await end("the next line follows after the delayed clamp");
 
     const selected = await evaluate(`(() => {
       const range = document.createRange();
@@ -525,6 +542,14 @@ export async function verifyScrolling({ evaluate, send, shots, capture }) {
       await send("Target.closeTarget", { targetId });
     }
 
+    await wheel(-8);
+    assert.ok((await gap()) <= 12 && await evaluate("followView.hasAttribute('data-following')"),
+      "a small wheel movement does not unpin the viewport");
+    await wheel(-8);
+    await preserves("cumulative wheel movement");
+    await wheel(10000);
+    await end("a wheel movement to the end restores following");
+
     await wheel(-400);
     await preserves("wheel");
     if (shots) await capture("following-while-reading");
@@ -565,6 +590,43 @@ export async function verifyScrolling({ evaluate, send, shots, capture }) {
     await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: thumb.x, y: thumb.y - 100, button: "left", clickCount: 1 });
     await settle();
     await preserves("scrollbar drag");
+    await wheel(10000);
+
+    const selectionRows = Array.from({ length: 30 }, (_, i) => `select${i}`);
+    await apply(selectionRows.map(id => ["add", id, "main", null,
+      { id, k: "text", p: { text: `Select a few words from row ${id}` } }]));
+    await evaluate("followView.style.marginTop = '48px'");
+    await tick();
+    const selectionDrag = await evaluate(`(() => {
+      const view = followView.getBoundingClientRect();
+      const line = [...followView.querySelectorAll('.sf-text')].find(el => {
+        const rect = el.getBoundingClientRect();
+        return rect.top >= view.top + 30 && rect.bottom < view.bottom;
+      }).getBoundingClientRect();
+      return { x: Math.round(line.left + 35), y: Math.round(line.top + line.height / 2), edge: Math.round(view.top - 12) };
+    })()`);
+    const { x, y, edge } = selectionDrag;
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
+    try {
+      await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y: y - 20, button: "left", buttons: 1 });
+      await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y: edge, button: "left", buttons: 1 });
+      await evaluate(`new Promise((resolve, reject) => {
+        const until = performance.now() + 2000;
+        const check = () => {
+          if (!followView.hasAttribute('data-following')) resolve();
+          else if (performance.now() >= until) reject(new Error('selection edge drag did not stop following'));
+          else requestAnimationFrame(check);
+        };
+        check();
+      })`);
+    } finally {
+      await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y: edge, button: "left", clickCount: 1 });
+    }
+    await tick();
+    assert.ok(await evaluate("followView.getRootNode().getSelection().toString().length"), "edge drag selects text");
+    await preserves("selection edge drag", selectionRows.at(-1));
+    await evaluate("followView.getRootNode().getSelection().removeAllRanges(); followView.style.marginTop = ''");
+    await apply(selectionRows.map(id => ["del", id]));
     await wheel(10000);
 
     await send("Emulation.setTouchEmulationEnabled", { enabled: true });
