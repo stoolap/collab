@@ -26,12 +26,12 @@
    always shown. */
 .sf-reader [data-role="omp.hud.activity"] { gap: var(--theme-space-8); }
 .sf-reader [data-role="omp.hud.status"] { min-width: 0; }
-.sf-reader [data-role="omp.working"] { gap: var(--theme-space-6); white-space: nowrap; color: var(--theme-muted); }
+.sf-reader [data-role="omp.working"] { padding-inline-start: var(--theme-dock-row-inset); gap: var(--theme-space-6); white-space: nowrap; color: var(--theme-muted); }
 .sf-reader [data-role="omp.working.label"] { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sf-reader [data-role="omp.working.sep"] { color: var(--theme-faint); }
 .sf-reader [data-role="omp.hud.todo"] { flex: none; min-width: 0; max-width: min(var(--theme-task-label-width), 50%); margin-inline-start: auto; }
 .sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill { max-width: 100%; min-height: var(--theme-task-label-min-height);
-  padding: 0; padding-inline-start: var(--theme-task-label-inset); gap: var(--theme-task-label-gap); border: 0;
+  padding: 0 var(--theme-dock-row-inset); gap: var(--theme-task-label-gap); border: 0;
   background: none; color: var(--theme-muted); font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); }
 .sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill:hover { background: var(--theme-hover-fill); color: var(--t1); }
 .sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill:active { background: var(--theme-press-fill); }
@@ -40,7 +40,7 @@
 /* The checks share three columns: name, bar and time. A bar does not move when a name or a time changes length:
    the time column holds the longest short time, "59m 59s" or "23h 59m".
    Each row keeps its own fixed columns: a grid shared by the rows laid them all out again on every tick (+15% per frame). */
-.sf-reader .sf-dock > :has(> [data-role="omp.hud.progress"]) { max-width: none; padding-inline: 0; }
+.sf-reader .sf-dock > :has(> [data-role="omp.hud.progress"]) { max-width: none; padding-inline: var(--theme-dock-row-inset); }
 .sf-reader [data-role="omp.hud.progress"] > :first-child {
   flex: 0 1 auto; min-width: 0; margin-inline-start: auto; text-align: end; overflow: hidden; text-overflow: ellipsis;
 }
@@ -85,6 +85,7 @@
 .sf-reader .sf-tool-ask.card > .sf-tool-ask-text { min-height: 0; overflow: auto; }
 /* Queued messages keep one row even when the dock is narrow. */
 .sf-reader .sf-dock > [data-role="omp.queue"] { overflow-x: hidden; }
+.sf-reader .sf-dock [data-role="omp.queue.item"] { padding-inline: var(--theme-dock-row-inset); }
 .sf-reader .sf-dock [data-role="omp.queue.item"] > .sf-text {
   flex-shrink: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }

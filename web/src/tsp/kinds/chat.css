@@ -93,7 +93,7 @@
 .sf-reader .sf-dock > :is(.sf-suggestions[data-variant="chips"], :has(> .sf-suggestions[data-variant="chips"])) { flex-shrink: 0; }
 .sf-reader .sf-dock > * > .sf-suggestions[data-variant="chips"] { align-self: stretch; }
 .sf-reader .sf-dock .sf-suggestions[data-variant="chips"] .sf-sug-hit {
-  height: var(--theme-button-height); padding-block: 0; border: 0; border-radius: var(--theme-radius-small);
+  height: var(--theme-button-height); padding: 0 var(--theme-dock-row-inset); border: 0; border-radius: var(--theme-radius-small);
   background: color-mix(in srgb, var(--theme-hover-fill) 50%, var(--page));
 }
 .sf-reader .sf-dock .sf-suggestions[data-variant="chips"] .sf-sug-hit:hover { background: var(--theme-hover-fill); }

@@ -1723,6 +1723,14 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
   const project = { id: "dock.project", k: "col", c: [
     { id: "dock.project.close", k: "button", p: { text: "Close project check" } },
   ] };
+  const queue = { id: "dock.queue", k: "col", p: { role: "omp.queue" }, c: [
+    { id: "dock.queue.item", k: "row", p: { role: "omp.queue.item", gap: "sm" }, c: [
+      { id: "dock.queue.icon", k: "icon", p: { name: "corner-down-right" } },
+      { id: "dock.queue.text", k: "text", p: { text: "A long queued message waiting on two busy members. ".repeat(10) } },
+      { id: "dock.queue.count", k: "text", p: { role: "omp.queue.count", text: "waits for @luna @opus" } },
+      { id: "dock.queue.steer", k: "button", p: { icon: "send", variant: "quiet", size: "sm", title: "Steer" } },
+    ] },
+  ] };
   dockNode.c.splice(dockNode.c.findIndex(node => node.p?.role === "omp.editor"), 0, suggestion, project);
   const composerFocus = `(() => {
     const root = document.querySelector('.tsp-surface').shadowRoot;
@@ -1948,6 +1956,51 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
     surface.shadow === "none" && surface.width === "1px" && surface.border !== "rgba(0, 0, 0, 0)"),
     `the composer and open tray keep a visible edge in forced colors: ${JSON.stringify(forcedSurfaces)}`);
   console.log("Chromium: thin themed scrollbars with a clear track in light and dark, browser bars under forced colors");
+  const insetRecords = structuredClone(suggestionRecords);
+  const insetDock = insetRecords.flatMap(record => record.body?.ops ?? []).find(op => op[4]?.id === "dock")[4];
+  insetDock.c.splice(insetDock.c.findIndex(node => node.p?.role === "omp.editor"), 0, queue);
+  const insetResults = [];
+  for (const width of [360, 1100]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    for (const dark of [false, true]) {
+      await evaluate(`window.drawRecording(${JSON.stringify(insetRecords)}, null, ${dark}, true)`);
+      const { x, y } = await evaluate(`(() => {
+        const pill = document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-ck-pill').getBoundingClientRect();
+        return { x: (pill.left + pill.right) / 2, y: (pill.top + pill.bottom) / 2 };
+      })()`);
+      await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+      const insets = await evaluate(`(async () => {
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const root = document.querySelector('.tsp-surface').shadowRoot;
+        const get = s => root.querySelector(s), box = el => el.getBoundingClientRect();
+        const pill = get('.sf-ck-pill'), fill = box(pill), tray = box(get('.sf-tray'));
+        const orbit = get('[data-role="omp.working"]').firstElementChild;
+        const queue = get('[data-role="omp.queue.item"]');
+        const suggestions = get('.sf-suggestions');
+        const chips = [...suggestions.querySelectorAll('button')];
+        const left = box(pill.firstElementChild).left - fill.left;
+        const right = fill.right - box(pill.lastElementChild).right;
+        const queueBox = box(queue);
+        const edges = [box(orbit).left - tray.left, box(queue.firstElementChild).left - queueBox.left,
+          queueBox.right - box(queue.lastElementChild).right, right,
+          ...[...root.querySelectorAll('[data-role="omp.hud.progress"]')].map(row => tray.right - box(row.lastElementChild).right),
+          ...chips.flatMap(chip => [getComputedStyle(chip).paddingLeft, getComputedStyle(chip).paddingRight].map(parseFloat))];
+        const dock = get('.sf-dock');
+        return { left, right, edges, hover: pill.matches(':hover') && getComputedStyle(pill).backgroundColor !== 'rgba(0, 0, 0, 0)',
+          outer: [fill.right - tray.right, box(suggestions).left - tray.left, box(suggestions).right - tray.right,
+            queueBox.left - tray.left, box(queue.parentElement).right - tray.right],
+          spill: dock.scrollWidth - dock.clientWidth };
+      })()`);
+      const name = `dock-insets-${width}-${dark ? "dark" : "light"}`;
+      if (shots) await capture(name);
+      insetResults.push([name, insets]);
+    }
+  }
+  for (const [name, { left, edges, hover, outer, spill }] of insetResults)
+    assert.ok(left > 0 && edges.every(edge => Math.abs(edge - left) <= 1) && hover &&
+      outer.every(edge => Math.abs(edge) <= 1) && spill === 0, `${name}: ${JSON.stringify(insetResults)}`);
+  console.log(`Chromium: dock rows keep a shared ${insetResults[0][1].left}px inset with the task label hovered`);
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 100 });
   for (const width of [360, 900, 1440]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
     await evaluate(`window.drawRecording(${JSON.stringify(suggestionRecords)}, null, false, true)`);
@@ -1978,9 +2031,10 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
       const layout = await script(`
         const tray = box(get('dock.tray')), check = box(get('dock.project')), [a, b] = chips().map(box);
         const orbit = box(root.querySelector('[data-role="omp.working"]').firstElementChild);
-        const count = box(root.querySelector('.sf-ck-pill > .n'));
-        const edges = [a.left - tray.left, orbit.left - tray.left, count.right - tray.right,
-          ...[...root.querySelectorAll('[data-role="omp.hud.progress"]')].map(row => box(row.lastElementChild).right - tray.right)];
+        const pill = root.querySelector('.sf-ck-pill'), count = box(pill.lastElementChild);
+        const inset = box(pill.firstElementChild).left - box(pill).left;
+        const edges = [a.left - tray.left, orbit.left - tray.left - inset, count.right - tray.right + inset,
+          ...[...root.querySelectorAll('[data-role="omp.hud.progress"]')].map(row => box(row.lastElementChild).right - tray.right + inset)];
         return { clear: Math.max(a.bottom, b.bottom) <= check.top && check.bottom <= tray.top,
           aligned: edges.every(offset => Math.abs(offset) <= 2), stacked: a.bottom <= b.top, height: a.height };`);
       assert.ok(layout.clear && layout.aligned && layout.height === 28 && (width !== 360 || layout.stacked),

@@ -265,7 +265,7 @@
   --theme-tray-offscreen-strength: 45%;
   --theme-task-label-width: 320px;
   --theme-task-label-min-height: 24px;
-  --theme-task-label-inset: 6px;
+  --theme-dock-row-inset: 6px;
   --theme-task-label-gap: 8px;
   --theme-task-ring-size: 14px;
   --theme-task-list-width: 360px;
