@@ -1001,6 +1001,67 @@ run: try {
       "the side panel does not let addressed editing or sending bypass a modal");
   }
   console.log("Chromium: short and long drafts keep their footer and caret; a side panel stays open while composing");
+  const replyLayouts = [];
+  for (const [width, dark] of [[1440, false], [1440, true], [360, false]]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    const out = (verb, body) => ({ dir: "out", verb, body });
+    const frame = (s, ops) => out("f", { sf: "reply", s, ops });
+    const region = (id, c) => ["add", id, "reply", null, { id, k: "col", c }];
+    const thread = "layer.inbox.thread";
+    const message = (i, panel) => {
+      const id = `${panel ? thread : "main"}.${i}`;
+      return { id, k: "message", p: { author: "@reader", side: "start", ...(panel && { chatPart: "reply" }) }, c: [
+        { id: `${id}.t`, k: "md", p: { text: `**Note ${i}.** ${"This example has enough text to wrap onto another line. ".repeat(3)}\n\nLast line of note ${i}.` } },
+      ] };
+    };
+    const records = [out("o", { id: "reply", mode: "inline" }), frame(1, [
+      region("main", Array.from({ length: 18 }, (_, i) => message(i, false))),
+      region("dock", [{ id: "dock.editor", k: "editor", p: { placeholder: "Message the group" } }]),
+      region("layer", [{ id: "layer.inbox", k: "overlay", p: {
+        head: "@reader", side: "right", role: "collab.inbox", end: "layer.inbox.end", foot: "layer.inbox.foot",
+      }, c: [
+        { id: thread, k: "scroll", p: { stick: "end", grow: true }, c: Array.from({ length: 10 }, (_, i) => message(i, true)) },
+        { id: "layer.inbox.end", k: "row", p: { gap: "sm" }, c: ["Back", "Show in stream", "Expand"].map((text, i) =>
+          ({ id: `layer.inbox.end.${i}`, k: "button", p: { text } })) },
+        { id: "layer.inbox.foot", k: "editor", p: { variant: "field", placeholder: [{ t: "⇥ Tab" }, { t: "  Review the example" }] } },
+      ] }]),
+      ["focus", "layer.inbox.foot"],
+    ])];
+    await evaluate(`window.drawKind(${JSON.stringify(records)}, ${dark}, 0, { height: 700, reader: true })`);
+    const inside = body => evaluate(`(async () => {
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      const view = root.querySelector('[data-id="${thread}"] .sf-scroll-view');
+      ${body}
+    })()`);
+    await inside("view.scrollTop -= 52;");
+    const newer = message(10, true);
+    await evaluate(`window.kind.accept(${JSON.stringify(frame(2, [["add", newer.id, thread, null, newer]]))})`);
+    const reading = await inside(`
+      const jump = root.querySelector('.sf-scroll-jump');
+      const field = root.querySelector('[data-id="layer.inbox.foot"]');
+      return { label: jump.textContent, below: jump.getBoundingClientRect().top >= view.getBoundingClientRect().bottom - 1,
+        caret: field.querySelector('.sf-caret').getBoundingClientRect().right,
+        hint: field.querySelector('.sf-ed-ph').getBoundingClientRect().left };
+    `);
+    if (shots) await capture(`reader-reply-${width}${dark ? "-dark" : ""}`);
+    await clickKind(".sf-scroll-jump");
+    const end = await inside(`
+      const last = view.lastElementChild.getBoundingClientRect();
+      const viewport = view.getBoundingClientRect();
+      return { gap: view.scrollHeight - view.scrollTop - view.clientHeight,
+        lastVisible: last.bottom <= viewport.bottom + 1 && last.bottom > viewport.top,
+        jump: !!root.querySelector('.sf-scroll-jump') };
+    `);
+    replyLayouts.push({ width, reading, end });
+  }
+  for (const { width, reading, end } of replyLayouts) {
+    assert.equal(reading.label, "1 new ↓");
+    assert.ok(reading.below, `the unread button does not cover the reply thread at ${width}px: ${JSON.stringify(reading)}`);
+    assert.ok(reading.caret <= reading.hint, `the caret does not overlap the Tab hint at ${width}px: ${JSON.stringify(reading)}`);
+    assert.ok(end.gap <= 1 && end.lastVisible && !end.jump, `jump shows the whole last line at ${width}px: ${JSON.stringify(end)}`);
+  }
+  console.log("Chromium: the unread button and Tab hint stay clear of the reply thread and caret");
   for (const width of [360, 768, 1100, 1400, 1920]) {
     const resize = width => send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
     await resize(width);

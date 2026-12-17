@@ -64,6 +64,10 @@
 }
 .sf-overlay.at-side.side-bottom .sf-ov-head { min-height: 44px; }
 .sf-overlay.at-side.inset > .sf-ov-card { border-radius: 16px; }
+/* Keep the jump button below the panel's scroll view instead of over its text. */
+.sf-reader .sf-overlay.at-side .sf-scroll.stick > .sf-scroll-dock {
+  position: static; align-self: end; flex: none; margin: 0 6px 4px;
+}
 
 /* picker */
 .sf-picker { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; font: 13px / 1.4 var(--sf-sans); }
