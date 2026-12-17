@@ -22,6 +22,7 @@ const HEAD_LIMIT: usize = 16 << 10;
 pub(super) struct Request {
     pub path: String,
     pub host: String,
+    pub upload_length: Option<usize>,
     headers: BTreeMap<String, String>,
 }
 
@@ -50,7 +51,8 @@ fn request(head: &[u8]) -> io::Result<Request> {
     let mut first = lines.next().unwrap_or_default().split(' ');
     let method = first.next();
     let path = first.next().unwrap_or_default();
-    if method != Some("GET")
+    let upload = method == Some("POST") && path == "/attachment";
+    if (method != Some("GET") && !upload)
         || first.next() != Some("HTTP/1.1")
         || first.next().is_some()
         || !path.starts_with('/')
@@ -72,10 +74,21 @@ fn request(head: &[u8]) -> io::Result<Request> {
         }
     }
     let host = headers.get("host").filter(|host| loopback_host(host)).ok_or_else(|| invalid("Only loopback hosts are accepted."))?;
-    if headers.contains_key("transfer-encoding") || headers.get("content-length").is_some_and(|length| length != "0") {
-        return Err(invalid("A GET request must not contain a body."));
+    let length = headers.get("content-length");
+    if headers.contains_key("transfer-encoding") || (!upload && length.is_some_and(|length| length != "0")) {
+        return Err(invalid("Invalid HTTP body framing."));
     }
-    Ok(Request { path: path.into(), host: host.clone(), headers })
+    let upload_length = if upload {
+        Some(
+            length
+                .filter(|length| !length.is_empty() && length.bytes().all(|b| b.is_ascii_digit()))
+                .and_then(|length| length.parse().ok())
+                .ok_or_else(|| invalid("Expected an upload length."))?,
+        )
+    } else {
+        None
+    };
+    Ok(Request { path: path.into(), host: host.clone(), upload_length, headers })
 }
 
 pub(super) fn read_request(reader: &mut BufReader<TcpStream>) -> io::Result<Request> {
@@ -104,9 +117,13 @@ pub(super) fn read_request(reader: &mut BufReader<TcpStream>) -> io::Result<Requ
 }
 
 impl Request {
+    pub fn header(&self, name: &str) -> &str {
+        self.headers.get(name).map_or("", String::as_str)
+    }
+
     /// Check origin and the client handshake before emitting an upgrade response.
     pub fn upgrade(&self, stream: &mut impl Write) -> io::Result<()> {
-        let header = |name: &str| self.headers.get(name).map_or("", String::as_str);
+        let header = |name: &str| self.header(name);
         let list = |name, value: &str| header(name).split(',').any(|entry| entry.trim().eq_ignore_ascii_case(value));
         let key = header("sec-websocket-key").as_bytes();
         if self.path != "/live"
@@ -147,7 +164,7 @@ pub(super) fn response(stream: &mut impl Write, status: &str, mime: &str, host: 
         stream,
         "\
         Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob:; font-src 'self'; \
-        connect-src ws://{host}; base-uri 'none'; frame-ancestors 'none'; form-action 'none'\r\n\r\n"
+        connect-src http://{host} ws://{host}; base-uri 'none'; frame-ancestors 'none'; form-action 'none'\r\n\r\n"
     )?;
     stream.write_all(body)
 }

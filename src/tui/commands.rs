@@ -640,6 +640,9 @@ impl App {
     }
 
     pub(super) fn stop_named(&mut self, named: &[String]) {
+        if let Some(web) = &self.commands.web {
+            web.stop_attachment();
+        }
         self.hub.stop_question_calls(named);
         if named.iter().any(|n| n == "all") {
             self.stop_branch_read();

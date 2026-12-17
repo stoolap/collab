@@ -1,0 +1,198 @@
+//! A short-lived upload on a separate connection from the terminal bytes.
+
+use std::fs;
+use std::io::{self, BufReader, Read, Write};
+use std::net::{Shutdown, TcpStream};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use ring::hmac;
+use serde_json::json;
+
+use super::{Shared, auth, wire};
+use crate::harness::native::image::{IMAGE_MAX, kind};
+
+const LABEL: &[u8] = b"collab-web.1 attachment";
+const IDLE_LIMIT: Duration = Duration::from_secs(10);
+const TOTAL_LIMIT: Duration = Duration::from_secs(90);
+const PREFIX: &str = ".collab-upload-";
+const SUFFIX: &str = ".part";
+
+pub(super) struct Tab {
+    host: String,
+    key: hmac::Key,
+    pub ready: bool,
+    transfer: Option<(u64, TcpStream)>,
+}
+
+impl Tab {
+    pub fn new(host: &str) -> io::Result<(Self, serde_json::Value)> {
+        let key = hmac::Key::new(hmac::HMAC_SHA256, &auth::random::<32>()?);
+        let token = auth::hex(hmac::sign(&key, LABEL).as_ref());
+        Ok((Self { host: host.into(), key, ready: false, transfer: None }, json!({ "token": token, "max_bytes": IMAGE_MAX })))
+    }
+
+    pub fn cancel(&mut self) {
+        if let Some((_, socket)) = self.transfer.take() {
+            let _ = socket.shutdown(Shutdown::Both);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn receiving(&self) -> bool {
+        self.transfer.is_some()
+    }
+}
+
+impl Drop for Tab {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
+pub(super) fn prepare(data: &Path) -> io::Result<PathBuf> {
+    let dir = data.canonicalize()?.join("attachments");
+    crate::mcp_config::private_dir(&dir)?;
+    #[cfg(unix)]
+    super::check_private_dir(&dir)?;
+    for entry in fs::read_dir(&dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if entry.file_type()?.is_file() && name.to_str().is_some_and(|name| name.starts_with(PREFIX) && name.ends_with(SUFFIX)) {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(dir)
+}
+
+fn reject(input: &mut BufReader<TcpStream>, request: &wire::Request, status: &str, reason: &str) -> io::Result<()> {
+    let body = serde_json::to_vec(&json!({ "error": reason }))?;
+    wire::response(input.get_mut(), status, "application/json", &request.host, &body)
+}
+
+/// Only the current transfer can release its slot. A canceled worker must
+/// not clear a transfer that started after /stop or in a replacement tab.
+struct Upload<'a> {
+    shared: &'a Shared,
+    id: u64,
+}
+
+impl Upload<'_> {
+    fn active(&self) -> bool {
+        self.shared.lock().active.as_ref().is_some_and(|active| {
+            !active.peer.is_closed() && active.attachment.as_ref().and_then(|tab| tab.transfer.as_ref()).is_some_and(|(id, _)| *id == self.id)
+        })
+    }
+
+    fn read(&self, input: &mut impl Read, length: usize) -> io::Result<Vec<u8>> {
+        let mut bytes = vec![0; length];
+        let mut at = 0;
+        let end = Instant::now() + TOTAL_LIMIT;
+        let mut idle = Instant::now() + IDLE_LIMIT;
+        while at < length {
+            if !self.active() {
+                return Err(io::ErrorKind::ConnectionAborted.into());
+            }
+            if Instant::now() >= idle.min(end) {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            match input.read(&mut bytes[at..]) {
+                Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+                Ok(n) => {
+                    at += n;
+                    idle = Instant::now() + IDLE_LIMIT;
+                }
+                Err(e) if matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(bytes)
+    }
+
+    fn store(&self, dir: &Path, bytes: &[u8], kind: &str) -> io::Result<PathBuf> {
+        #[cfg(unix)]
+        super::check_private_dir(dir)?;
+        let mut pending = tempfile::Builder::new().prefix(PREFIX).suffix(SUFFIX).tempfile_in(dir)?;
+        #[cfg(windows)]
+        crate::mcp_config::protect(pending.path())?;
+        pending.write_all(bytes)?;
+        pending.as_file().sync_all()?;
+        if !self.active() {
+            return Err(io::ErrorKind::ConnectionAborted.into());
+        }
+        let nonce = auth::hex(&auth::random::<12>()?);
+        let path = dir.join(format!("image-{nonce}.{kind}"));
+        if path.to_str().is_none() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        pending.persist_noclobber(&path).map_err(|e| e.error)?;
+        if !self.release() {
+            fs::remove_file(&path)?;
+            return Err(io::ErrorKind::ConnectionAborted.into());
+        }
+        Ok(path)
+    }
+
+    fn release(&self) -> bool {
+        if let Some(active) = &mut self.shared.lock().active
+            && let Some(tab) = &mut active.attachment
+            && tab.transfer.as_ref().is_some_and(|(id, _)| *id == self.id)
+        {
+            tab.transfer.take();
+            !active.peer.is_closed()
+        } else {
+            false
+        }
+    }
+}
+
+impl Drop for Upload<'_> {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
+pub(super) fn receive(input: &mut BufReader<TcpStream>, shared: &Shared, id: u64, request: &wire::Request, length: usize) -> io::Result<()> {
+    let Some(dir) = &shared.attachments else { return reject(input, request, "404 Not Found", "unavailable") };
+    let token = auth::unhex(request.header("x-collab-attachment"));
+    if request.header("origin") != format!("http://{}", request.host) || token.is_none() {
+        return reject(input, request, "403 Forbidden", "forbidden");
+    }
+    {
+        let mut state = shared.lock();
+        if !state.waiting.iter().any(|(waiting, _)| *waiting == id) {
+            return Ok(());
+        }
+        let tab = state.active.as_mut().filter(|active| !active.peer.is_closed()).and_then(|active| active.attachment.as_mut());
+        let Some(tab) = tab.filter(|tab| tab.ready && tab.host == request.host && token.is_some_and(|token| hmac::verify(&tab.key, LABEL, &token).is_ok()))
+        else {
+            drop(state);
+            return reject(input, request, "403 Forbidden", "forbidden");
+        };
+        if length == 0 || length as u64 > IMAGE_MAX {
+            drop(state);
+            return reject(input, request, "413 Content Too Large", "size");
+        }
+        if tab.transfer.is_some() {
+            drop(state);
+            return reject(input, request, "409 Conflict", "busy");
+        }
+        tab.transfer = Some((id, input.get_ref().try_clone()?));
+        state.waiting.retain(|(n, _)| *n != id);
+    }
+    let upload = Upload { shared, id };
+    let bytes = match upload.read(input, length) {
+        Ok(bytes) => bytes,
+        Err(_) if !upload.active() => return Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::TimedOut => return reject(input, request, "408 Request Timeout", "timeout"),
+        Err(_) => return reject(input, request, "400 Bad Request", "incomplete"),
+    };
+    let Some(kind) = kind(&bytes) else { return reject(input, request, "415 Unsupported Media Type", "type") };
+    let path = match upload.store(dir, &bytes, kind) {
+        Ok(path) => path,
+        Err(_) if !upload.active() => return Ok(()),
+        Err(_) => return reject(input, request, "500 Internal Server Error", "save"),
+    };
+    let body = serde_json::to_vec(&json!({ "path": path }))?;
+    wire::response(input.get_mut(), "201 Created", "application/json", &request.host, &body)
+}

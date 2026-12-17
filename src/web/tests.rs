@@ -22,10 +22,14 @@ impl Inbox for TestInbox {
 }
 
 pub(super) fn test_server() -> (Server, mpsc::Receiver<Attached>) {
+    server_with_data(None)
+}
+
+fn server_with_data(data: Option<&Path>) -> (Server, mpsc::Receiver<Attached>) {
     let (manifest, files) = assets::tests::fixture();
     let assets = Assets::embedded(manifest.as_bytes(), &files).unwrap();
     let (send, inbox) = mpsc::channel();
-    (Server::start(assets, Arc::new(TestInbox(Mutex::new(0), send))).unwrap(), inbox)
+    (Server::start(assets, Arc::new(TestInbox(Mutex::new(0), send)), data).unwrap(), inbox)
 }
 
 struct Client {
@@ -121,6 +125,13 @@ impl Client {
         unhex(opened["key"].as_str().unwrap()).unwrap()
     }
 
+    fn attachment(&mut self, server: &Server) -> String {
+        self.message(json!({ "t": "code", "code": server.pairing_code().unwrap(), "attachments": true }));
+        let opened = self.json();
+        assert_eq!(opened["attachment"]["max_bytes"], crate::harness::native::image::IMAGE_MAX);
+        opened["attachment"]["token"].as_str().unwrap().into()
+    }
+
     fn answer(&mut self, credential: [u8; 32]) -> String {
         let c = [9; 32];
         self.message(json!({ "t": "resume", "c": hex(&c) }));
@@ -134,6 +145,134 @@ impl Client {
         hmac::verify(&key, &payload(b"collab-web.1 server"), &mac).unwrap();
         hex(hmac::sign(&key, &payload(b"collab-web.1 tab")).as_ref())
     }
+}
+
+const IMAGE_BYTES: &[u8] = b"\x89PNG\r\n\x1a\nfixture pixels";
+
+fn upload(port: u16, origin: &str, token: &str, length: usize, body: &[u8]) -> TcpStream {
+    let mut stream = tcp(port);
+    write!(
+        stream,
+        "POST /attachment HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nOrigin: {origin}\r\nX-Collab-Attachment: {token}\r\nContent-Length: {length}\r\n\r\n"
+    )
+    .unwrap();
+    stream.write_all(body).unwrap();
+    stream
+}
+
+fn uploaded(mut socket: TcpStream, status: &str) -> serde_json::Value {
+    let mut response = String::new();
+    socket.read_to_string(&mut response).unwrap();
+    let (headers, body) = response.split_once("\r\n\r\n").unwrap();
+    assert!(headers.starts_with(&format!("HTTP/1.1 {status}")), "{response}");
+    serde_json::from_str(body).unwrap()
+}
+
+fn wait_for_upload(server: &Server) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        if server.shared.lock().active.as_ref().and_then(|active| active.attachment.as_ref()).is_some_and(attachment::Tab::receiving) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the server did not accept the upload");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn only_the_ready_tab_can_upload_an_image_to_the_private_data_directory() {
+    let data = tempfile::tempdir().unwrap();
+    let (server, inbox) = server_with_data(Some(data.path()));
+    let port = server.port().unwrap();
+    let origin = format!("http://127.0.0.1:{port}");
+    let mut tab = Client::connect(port);
+    let upload = |origin: &str, token: &str, length, body: &[u8]| upload(port, origin, token, length, body);
+    let token = tab.attachment(&server);
+    assert_eq!(uploaded(upload(&origin, &token, 1, b""), "403")["error"], "forbidden");
+    tab.send(BINARY, FIRST);
+    let _terminal = inbox.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(uploaded(upload("http://elsewhere.invalid", &token, 1, b""), "403")["error"], "forbidden");
+    assert_eq!(uploaded(upload(&origin, &hex(&[0; 32]), 1, b""), "403")["error"], "forbidden");
+    assert_eq!(uploaded(upload(&origin, &token, (2 << 20) + 1, b""), "413")["error"], "size");
+    assert_eq!(uploaded(upload(&origin, &token, 3, b"txt"), "415")["error"], "type");
+    let partial = upload(&origin, &token, 9, b"abcd");
+    partial.shutdown(Shutdown::Write).unwrap();
+    assert_eq!(uploaded(partial, "400")["error"], "incomplete");
+    let path = PathBuf::from(uploaded(upload(&origin, &token, IMAGE_BYTES.len(), IMAGE_BYTES), "201")["path"].as_str().unwrap());
+    let dir = data.path().canonicalize().unwrap().join("attachments");
+    assert_eq!(path.parent(), Some(dir.as_path()));
+    assert_eq!(std::fs::read(&path).unwrap(), IMAGE_BYTES);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+    }
+    drop(server);
+    let stale = dir.join(".collab-upload-test.part");
+    std::fs::write(&stale, b"interrupted").unwrap();
+    let (_started_again, _) = server_with_data(Some(data.path()));
+    assert!(!stale.exists());
+    assert_eq!(std::fs::read(path).unwrap(), IMAGE_BYTES);
+}
+
+#[test]
+fn an_active_upload_does_not_block_keys_or_lose_its_slot_to_waiting_connections() {
+    let data = tempfile::tempdir().unwrap();
+    let (server, inbox) = server_with_data(Some(data.path()));
+    let port = server.port().unwrap();
+    let origin = format!("http://127.0.0.1:{port}");
+    let mut tab = Client::connect(port);
+    let token = tab.attachment(&server);
+    tab.send(BINARY, FIRST);
+    let (_, mut terminal) = inbox.recv_timeout(Duration::from_secs(2)).unwrap();
+    let mut slow = upload(port, &origin, &token, IMAGE_BYTES.len(), &IMAGE_BYTES[..4]);
+    wait_for_upload(&server);
+    let pending: Vec<_> = (0..9).map(|_| tcp(port)).collect();
+    tab.send(BINARY, b"still typing");
+    let mut bytes = [0; 64];
+    assert_eq!(terminal.read(&mut bytes, Some(Duration::from_secs(1))).unwrap(), Some(FIRST.len()));
+    assert_eq!(terminal.read(&mut bytes, Some(Duration::from_secs(1))).unwrap(), Some(12));
+    assert_eq!(&bytes[..12], b"still typing");
+    thread::sleep(Duration::from_millis(5100));
+    slow.write_all(&IMAGE_BYTES[4..]).unwrap();
+    assert!(uploaded(slow, "201")["path"].is_string());
+    drop(pending);
+}
+
+#[test]
+fn stop_replacement_and_shutdown_cancel_partial_uploads() {
+    let data = tempfile::tempdir().unwrap();
+    let (server, inbox) = server_with_data(Some(data.path()));
+    let port = server.port().unwrap();
+    let origin = format!("http://127.0.0.1:{port}");
+    let mut tab = Client::connect(port);
+    let token = tab.attachment(&server);
+    tab.send(BINARY, FIRST);
+    let _old_terminal = inbox.recv_timeout(Duration::from_secs(2)).unwrap();
+    let mut stopped = upload(port, &origin, &token, IMAGE_BYTES.len(), &IMAGE_BYTES[..1]);
+    wait_for_upload(&server);
+    server.stop_attachment();
+    assert_eq!(tab.json(), json!({ "t": "attachment_stopped" }));
+    assert_eq!(stopped.read(&mut [0]).unwrap(), 0);
+    let mut replaced = upload(port, &origin, &token, IMAGE_BYTES.len(), &IMAGE_BYTES[..1]);
+    wait_for_upload(&server);
+    let mut new_tab = Client::connect(port);
+    let new_token = new_tab.attachment(&server);
+    assert_ne!(token, new_token);
+    assert_eq!(tab.recv(CLOSE), REPLACED.to_be_bytes());
+    assert_eq!(replaced.read(&mut [0]).unwrap(), 0);
+    new_tab.send(BINARY, FIRST);
+    let _new_terminal = inbox.recv_timeout(Duration::from_secs(2)).unwrap();
+    assert_eq!(uploaded(upload(port, &origin, &token, 1, b""), "403")["error"], "forbidden");
+    let mut closing = upload(port, &origin, &new_token, IMAGE_BYTES.len(), &IMAGE_BYTES[..1]);
+    wait_for_upload(&server);
+    let at = Instant::now();
+    drop(server);
+    assert!(at.elapsed() < Duration::from_secs(1));
+    assert_eq!(closing.read(&mut [0]).unwrap(), 0);
+    assert_eq!(std::fs::read_dir(data.path().join("attachments")).unwrap().count(), 0);
 }
 
 #[test]

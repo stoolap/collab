@@ -22,6 +22,16 @@ use std::path::Path;
 
 /// How much is read between two looks at /stop.
 const CHUNK: usize = 64 << 10;
+/// An image's item goes again in each request until a compaction.
+pub(crate) const IMAGE_MAX: u64 = 2 << 20;
+
+pub(crate) fn kind(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        [0x89, b'P', b'N', b'G', ..] => Some("png"),
+        [0xff, 0xd8, 0xff, ..] => Some("jpeg"),
+        _ => None,
+    }
+}
 
 /// The file at `path` (relative to `dir`, the member's worktree, or
 /// absolute) as a data URL, with what the screen shows of it: its path,
@@ -88,11 +98,7 @@ pub fn view(
             return Err(format!("{path} has more than {max} bytes. The limit is {max} bytes."));
         }
     }
-    let kind = match bytes.as_slice() {
-        [0x89, b'P', b'N', b'G', ..] => "png",
-        [0xff, 0xd8, 0xff, ..] => "jpeg",
-        _ => return Err(format!("{path} is not a PNG or JPEG file.")),
-    };
+    let kind = kind(&bytes).ok_or_else(|| format!("{path} is not a PNG or JPEG file."))?;
     let mut url = String::with_capacity(22 + bytes.len().div_ceil(3) * 4);
     url.push_str("data:image/");
     url.push_str(kind);

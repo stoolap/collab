@@ -314,7 +314,7 @@ impl Runner<'_> {
                     args["path"].as_str().unwrap_or_default(),
                     self.dir,
                     self.data,
-                    IMAGE_MAX,
+                    image::IMAGE_MAX,
                     &|| self.stop.load(Ordering::Relaxed),
                     &mut |at, inside| {
                         // the group's Read rules, by the path given and by
@@ -600,10 +600,6 @@ impl Runner<'_> {
         }
     }
 }
-/// The most bytes an image file may have: its item goes again in each
-/// request until a compaction.
-const IMAGE_MAX: u64 = 2 << 20;
-
 /// A command's time when the call gives none, and the most it may ask.
 const SHELL_TIME: u64 = 120_000;
 const SHELL_TIME_MAX: u64 = 600_000;

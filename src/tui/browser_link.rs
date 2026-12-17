@@ -112,6 +112,12 @@ impl Link {
         self.server.is_some()
     }
 
+    pub(super) fn stop_attachment(&self) {
+        if let Some(server) = &self.server {
+            server.stop_attachment();
+        }
+    }
+
     pub(super) fn group_closing(&self, restart: bool) {
         if let Some(worker) = &self.worker {
             worker.stop.store(true, Ordering::Relaxed);
@@ -188,7 +194,7 @@ impl Link {
                 None => self.stdin_closed = true,
             }
         }
-        let updated = self.finish_build();
+        let updated = self.finish_build(Some(data));
         if self.worker.is_none()
             && std::mem::take(&mut self.refresh_pending)
             && let Err(error) = self.build(data, wake.cloned(), true)
@@ -206,7 +212,7 @@ impl Link {
         Ok(false)
     }
 
-    fn finish_build(&mut self) -> io::Result<bool> {
+    fn finish_build(&mut self, data: Option<&Path>) -> io::Result<bool> {
         if let Some(worker) = &self.worker {
             let result = match worker.result.try_recv() {
                 Ok(result) => Some(result),
@@ -254,14 +260,14 @@ impl Link {
                         return Ok(true);
                     }
                 } else if let Some(restart) = restart {
-                    self.server = Some(Server::resume(restart, assets, Arc::new(self.inbox.clone()))?);
+                    self.server = Some(Server::resume(restart, assets, Arc::new(self.inbox.clone()), data)?);
                     self.window = None;
                     if self.interrupt.is_some() {
                         self.new_code()?;
                     }
                     return Ok(true);
                 } else {
-                    self.server = Some(Server::start(assets, Arc::new(self.inbox.clone()))?);
+                    self.server = Some(Server::start(assets, Arc::new(self.inbox.clone()), data)?);
                     if self.interrupt.is_none() && !self.recording {
                         open(self.server.as_ref().and_then(|server| server.port().ok()));
                     }
@@ -486,13 +492,13 @@ mod refresh_tests {
         let (send, receive) = mpsc::sync_channel(1);
         send.send(Built { tree: tree.map(str::to_owned), result }).unwrap();
         link.worker = Some(Build { stop: Arc::new(AtomicBool::new(false)), result: receive, thread: std::thread::spawn(|| {}), automatic: true });
-        link.finish_build().unwrap()
+        link.finish_build(None).unwrap()
     }
 
     #[test]
     fn refresh_keeps_the_server_and_pending_merge_after_a_failed_build() {
         let mut link = Link::new(false, None);
-        link.server = Some(Server::start(assets("old"), Arc::new(link.inbox.clone())).unwrap());
+        link.server = Some(Server::start(assets("old"), Arc::new(link.inbox.clone()), None).unwrap());
         let port = link.server.as_ref().unwrap().port().unwrap();
         link.served_tree = Some("first".into());
         link.main_merged(tempfile::tempdir().unwrap().path());

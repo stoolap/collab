@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 use std::io::{self, BufReader};
 use std::net::{Ipv4Addr, Shutdown, SocketAddrV4, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -12,6 +13,7 @@ use serde_json::json;
 use tern_sdk::term::Terminal;
 
 mod assets;
+mod attachment;
 mod auth;
 #[cfg(unix)]
 mod files;
@@ -53,14 +55,21 @@ struct State {
     auth: Auth,
     assets: Arc<Assets>,
     waiting: VecDeque<(u64, TcpStream)>,
-    active: Option<(u64, Arc<Peer>)>,
+    active: Option<Active>,
     stopped: bool,
     ending: Option<u16>,
+}
+
+struct Active {
+    id: u64,
+    peer: Arc<Peer>,
+    attachment: Option<attachment::Tab>,
 }
 
 struct Shared {
     state: Mutex<State>,
     inbox: Arc<dyn Inbox>,
+    attachments: Option<PathBuf>,
 }
 
 impl Shared {
@@ -69,13 +78,20 @@ impl Shared {
     }
 
     /// Call under the same lock that checks the current credential.
-    fn open(&self, state: &mut State, id: u64, peer: Arc<Peer>) -> u64 {
-        if let Some((_, old)) = state.active.replace((id, peer)) {
-            old.close(REPLACED);
+    fn open(&self, state: &mut State, id: u64, peer: Arc<Peer>, host: &str, attachments: bool, reply: &mut serde_json::Value) -> io::Result<u64> {
+        let attachment = if attachments && self.attachments.is_some() {
+            let (tab, capability) = attachment::Tab::new(host)?;
+            reply["attachment"] = capability;
+            Some(tab)
+        } else {
+            None
+        };
+        if let Some(old) = state.active.replace(Active { id, peer, attachment }) {
+            old.peer.close(REPLACED);
         }
         let generation = self.inbox.reserve();
         state.waiting.retain(|(n, _)| *n != id);
-        generation
+        Ok(generation)
     }
 
     fn close(&self, code: u16) {
@@ -84,8 +100,8 @@ impl Shared {
         for (_, stream) in state.waiting.drain(..) {
             let _ = stream.shutdown(Shutdown::Both);
         }
-        if let Some((_, peer)) = state.active.take() {
-            peer.finish(code);
+        if let Some(active) = state.active.take() {
+            active.peer.finish(code);
         }
     }
 }
@@ -97,12 +113,12 @@ pub struct Server {
 }
 
 impl Server {
-    pub fn start(assets: Assets, inbox: Arc<dyn Inbox>) -> io::Result<Self> {
+    pub fn start(assets: Assets, inbox: Arc<dyn Inbox>, data: Option<&Path>) -> io::Result<Self> {
         let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))?;
-        Self::listen(listener, None, assets, inbox)
+        Self::listen(listener, None, assets, inbox, data)
     }
 
-    fn listen(listener: TcpListener, credential: Option<Credential>, assets: Assets, inbox: Arc<dyn Inbox>) -> io::Result<Self> {
+    fn listen(listener: TcpListener, credential: Option<Credential>, assets: Assets, inbox: Arc<dyn Inbox>, data: Option<&Path>) -> io::Result<Self> {
         listener.set_nonblocking(true)?;
         let incoming = listener.try_clone()?;
         let shared = Arc::new(Shared {
@@ -115,6 +131,7 @@ impl Server {
                 ending: None,
             }),
             inbox,
+            attachments: data.map(attachment::prepare).transpose()?,
         });
         let worker = shared.clone();
         let thread = thread::Builder::new().name("web accept".into()).spawn(move || accept(incoming, &worker))?;
@@ -145,8 +162,19 @@ impl Server {
     pub(crate) fn group_closing(&self, restart: bool) {
         let mut state = self.shared.lock();
         let code = *state.ending.get_or_insert(if restart { RESTART } else { ENDED });
-        if let Some((_, active)) = &state.active {
-            active.group_closing(code);
+        if let Some(active) = &mut state.active {
+            active.attachment.take();
+            active.peer.group_closing(code);
+        }
+    }
+
+    pub(crate) fn stop_attachment(&self) {
+        if let Some(active) = &mut self.shared.lock().active
+            && let Some(tab) = &mut active.attachment
+            && tab.ready
+        {
+            tab.cancel();
+            let _ = active.peer.send(TEXT, br#"{"t":"attachment_stopped"}"#);
         }
     }
 
@@ -161,8 +189,8 @@ impl Server {
         for (_, stream) in state.waiting.drain(..) {
             let _ = stream.shutdown(Shutdown::Both);
         }
-        if let Some((_, peer)) = state.active.take() {
-            peer.close(RESTART);
+        if let Some(active) = state.active.take() {
+            active.peer.close(RESTART);
             self.shared.inbox.reserve();
         }
         true
@@ -228,7 +256,7 @@ fn accept(listener: TcpListener, shared: &Arc<Shared>) {
             let _ = handle(socket, &connection, id);
             let mut state = connection.lock();
             state.waiting.retain(|(n, _)| *n != id);
-            if state.active.as_ref().is_some_and(|(n, _)| *n == id) {
+            if state.active.as_ref().is_some_and(|active| active.id == id) {
                 state.active.take();
             }
         }) {
@@ -247,6 +275,9 @@ fn handle(socket: TcpStream, shared: &Shared, id: u64) -> io::Result<()> {
     let Ok(request) = wire::read_request(&mut input) else {
         return wire::response(input.get_mut(), "400 Bad Request", "text/plain; charset=utf-8", "127.0.0.1", b"Invalid local request.");
     };
+    if let Some(length) = request.upload_length {
+        return attachment::receive(&mut input, shared, id, &request, length);
+    }
     let assets = shared.lock().assets.clone();
     if request.path != "/live" {
         return if let Some((mime, bytes)) = assets.serve(&request.path) {
@@ -278,7 +309,7 @@ fn handle(socket: TcpStream, shared: &Shared, id: u64) -> io::Result<()> {
     let socket = input.get_ref().try_clone()?;
     let writer = peer.clone();
     let worker = thread::Builder::new().name("web write".into()).spawn(move || writer.write_to(socket))?;
-    let result = peer.send(TEXT, &reply).and_then(|()| session(&mut input, shared, generation, &peer));
+    let result = peer.send(TEXT, &reply).and_then(|()| session(&mut input, shared, id, generation, &peer));
     if !peer.is_closed() {
         peer.close(if result.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::InvalidData) { INVALID } else { 1000 });
     }
@@ -289,9 +320,19 @@ fn handle(socket: TcpStream, shared: &Shared, id: u64) -> io::Result<()> {
 #[derive(Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case", deny_unknown_fields)]
 enum ProofMessage {
-    Code { code: String },
-    Resume { c: String },
-    Answer { mac: String },
+    Code {
+        code: String,
+        #[serde(default)]
+        attachments: bool,
+    },
+    Resume {
+        c: String,
+        #[serde(default)]
+        attachments: bool,
+    },
+    Answer {
+        mac: String,
+    },
 }
 
 fn control(input: &mut BufReader<TcpStream>, value: serde_json::Value) -> io::Result<()> {
@@ -335,11 +376,11 @@ fn authenticate(
     id: u64,
     peer: &Arc<Peer>,
 ) -> io::Result<Option<(u64, serde_json::Value)>> {
-    control(input, json!({ "t": "hello", "page": assets.hash() }))?;
+    control(input, json!({ "t": "hello", "page": assets.hash(), "attachments": shared.attachments.is_some() }))?;
     let until = Instant::now() + Duration::from_secs(180);
     while let Some(message) = proof_message(input, shared, until)? {
         match message {
-            ProofMessage::Code { code } => {
+            ProofMessage::Code { code, attachments } => {
                 if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
                     return Err(wire::invalid("Invalid local pairing code format."));
                 }
@@ -354,8 +395,9 @@ fn authenticate(
                     }
                     match state.auth.pair(&code, host, Instant::now())? {
                         Pair::Open(key) => {
-                            let generation = shared.open(&mut state, id, peer.clone());
-                            return Ok(Some((generation, json!({ "t": "open", "key": hex(&key) }))));
+                            let mut reply = json!({ "t": "open", "key": hex(&key) });
+                            let generation = shared.open(&mut state, id, peer.clone(), host, attachments, &mut reply)?;
+                            return Ok(Some((generation, reply)));
                         }
                         Pair::Wrong(left) => json!({ "t": "no", "why": "wrong", "left": left }),
                         Pair::Expired => json!({ "t": "no", "why": "expired" }),
@@ -363,7 +405,7 @@ fn authenticate(
                 };
                 control(input, result)?;
             }
-            ProofMessage::Resume { c } => {
+            ProofMessage::Resume { c, attachments } => {
                 let Some(c) = unhex(&c) else {
                     return Err(wire::invalid("Invalid local proof nonce."));
                 };
@@ -389,8 +431,9 @@ fn authenticate(
                         return Err(io::ErrorKind::TimedOut.into());
                     }
                     if state.auth.answer(proof, &mac, host, &assets.page, now) {
-                        let generation = shared.open(&mut state, id, peer.clone());
-                        return Ok(Some((generation, json!({ "t": "open" }))));
+                        let mut reply = json!({ "t": "open" });
+                        let generation = shared.open(&mut state, id, peer.clone(), host, attachments, &mut reply)?;
+                        return Ok(Some((generation, reply)));
                     }
                 }
                 wire::write_frame(input.get_mut(), CLOSE, &REFUSED.to_be_bytes())?;
@@ -408,7 +451,7 @@ fn first_hello(data: &[u8]) -> bool {
         .is_some_and(|hello| hello["r"] == "hello" && hello["v"] == 1 && hello["term"] == "collab-web")
 }
 
-fn session(input: &mut BufReader<TcpStream>, shared: &Shared, generation: u64, peer: &Arc<Peer>) -> io::Result<()> {
+fn session(input: &mut BufReader<TcpStream>, shared: &Shared, id: u64, generation: u64, peer: &Arc<Peer>) -> io::Result<()> {
     let until = Instant::now() + HELLO_TIME;
     loop {
         if peer.is_closed() {
@@ -427,7 +470,7 @@ fn session(input: &mut BufReader<TcpStream>, shared: &Shared, generation: u64, p
                     return Ok(());
                 }
                 let (terminal, wake): (Box<dyn Terminal + Send>, Wake) = peer.terminal();
-                let state = shared.lock();
+                let mut state = shared.lock();
                 if let Some(code) = state.ending {
                     peer.finish(code);
                     return Ok(());
@@ -435,6 +478,11 @@ fn session(input: &mut BufReader<TcpStream>, shared: &Shared, generation: u64, p
                 if !shared.inbox.attach(generation, terminal, wake) {
                     peer.close(REPLACED);
                     return Ok(());
+                }
+                if let Some(active) = state.active.as_mut().filter(|active| active.id == id)
+                    && let Some(tab) = &mut active.attachment
+                {
+                    tab.ready = true;
                 }
                 break;
             }
