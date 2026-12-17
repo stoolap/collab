@@ -1447,6 +1447,44 @@ fn tool_icons_keep_provider_and_collab_calls_distinct() {
 }
 
 #[test]
+fn antigravity_collab_tool_icons_survive_a_stream_restart() {
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::offline(&["alice"]);
+    app.paths.data = dir.path().to_path_buf();
+    let cases = [
+        ("call_mcp_tool", json!({"ServerName":"collab","ToolName":"read","Arguments":{}}), "read", "collab", false),
+        ("call_mcp_tool", json!({"ServerName":"collab","ToolName":"task","Arguments":{}}), "task", "collab", false),
+        ("call_mcp_tool", json!({"ServerName":"collab","ToolName":"move_lines","Arguments":{}}), "move_lines", "collab", true),
+        ("call_mcp_tool", json!({"ServerName":"outside","ToolName":"task","Arguments":{}}), "call_mcp_tool outside task", "call_mcp_tool", false),
+        ("Read", json!({"file_path":"notes.md"}), "Read notes.md", "read", false),
+        ("Task", json!({"description":"Inspect tests"}), "Task Inspect tests", "task", false),
+    ];
+    let check = |app: &App, i, heading: &str, name: &str, writes| {
+        let node = app.transcript_node(i, false, false, true);
+        assert_eq!(node.props()["name"], name, "{heading}");
+        assert_eq!(node.props().get("access").and_then(serde_json::Value::as_str), if writes { Some("write") } else { None }, "{heading}");
+    };
+    for (tool, input, heading, name, writes) in &cases {
+        app.agent_event(0, AgentEvent::ToolUse { id: (*heading).into(), name: (*tool).into(), input: input.clone() });
+        let i = app.tools[*heading];
+        app.agent_event(0, AgentEvent::ToolResult { id: (*heading).into(), is_error: false, text: "fixture result".into() });
+        assert_eq!(app.entries[i].text, *heading);
+        check(&app, i, heading, name, *writes);
+    }
+    app.keep().unwrap();
+
+    let mut resumed = App::offline(&["alice"]);
+    resumed.paths.data = dir.path().to_path_buf();
+    assert!(resumed.restore());
+    for (_, _, heading, name, writes) in cases {
+        let i = resumed.entries.iter().position(|e| e.text == heading).unwrap();
+        check(&resumed, i, heading, name, writes);
+    }
+}
+
+#[test]
 #[ignore = "run in a Tern pane"]
 fn approval_card_shot_fixture() {
     use std::io::Write as _;

@@ -460,14 +460,22 @@ impl App {
             let ci = out.filter(|_| k.text.contains("gh ")).and_then(ci::read);
             let diags = out.filter(|_| k.text.contains("cargo ")).and_then(diags::read);
             let matches = out.filter(|_| k.text.strip_prefix("Bash ").is_some_and(matches::search)).and_then(matches::Matches::read);
+            let call_input = || k.detail.split("\n\n── result ──\n").next().and_then(|i| serde_json::from_str::<Value>(i).ok());
+            let is_tool = matches!(kind, Kind::Tool(_));
+            // Antigravity shows only ToolName for a Collab call. Recover its server from the saved input.
+            let tool_style = (is_tool && !k.text.contains(char::is_whitespace))
+                .then(call_input)
+                .flatten()
+                .filter(|input| input["ServerName"] == "collab" && input["ToolName"].as_str() == Some(k.text.as_str()))
+                .map(|input| agents::ToolStyle::for_call("call_mcp_tool", &input));
             // a subagent's type, from its call's input
-            let sub = (matches!(k.kind, Kind::Tool(_)) && (k.text.starts_with("Agent ") || k.text.starts_with("Task ")))
-                .then(|| k.detail.split("\n\n── result ──\n").next().and_then(|i| serde_json::from_str::<Value>(i).ok()))
+            let sub = (is_tool && (k.text.starts_with("Agent ") || k.text.starts_with("Task ")))
+                .then(call_input)
                 .flatten()
                 .map(|i| (i["subagent_type"].as_str().unwrap_or_default().to_owned(), String::new()));
             // a member's plan, as its last TodoWrite left it
             if let Some(a) = agent.filter(|_| k.text.starts_with("TodoWrite"))
-                && let Some(input) = k.detail.split("\n\n── result ──\n").next().and_then(|i| serde_json::from_str::<Value>(i).ok())
+                && let Some(input) = call_input()
             {
                 self.agents[a].plan = agents::plan(&input);
             }
@@ -480,7 +488,7 @@ impl App {
                 text: k.text,
                 wide_table: Default::default(),
                 detail: k.detail,
-                tool_style: None,
+                tool_style,
                 compaction: None,
                 ask: None,
                 fold: k.fold,
