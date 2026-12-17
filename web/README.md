@@ -18,6 +18,35 @@ See [fixtures/README.md](fixtures/README.md) to export the long recording.
 Set `COLLAB_WEB_LONG_FIXTURE` to its path when you run `sh web/check.sh`.
 The check skips that case if the variable is absent.
 
+## Structure rules
+
+1. `engine` maintains the tree, `link` decodes the transport, and `tsp` draws
+   the view. `live-page` and `framework-page` only connect these layers.
+   ([Boundary tests][boundaries]; page scope is checked in review.)
+2. Keep application-specific names, IDs, and roles out of the library.
+   ([Boundary tests][boundaries].)
+3. Give each kind one family. Keep its renderer, props, and CSS in the family
+   files; `index.tsx` collects them. (Duplicate kinds: [boundary tests][boundaries];
+   family ownership is checked in review.)
+4. Give each decision or drawing operation one implementation: action permission,
+   spans, and semantic colors are examples. Call that implementation from each
+   place that needs it. (Checked in review.)
+5. Import library CSS with `?raw` and apply it to the surface. Do not add library
+   styles to the host page. ([Boundary tests][boundaries].)
+6. Do not form cycles with runtime imports. Type-only imports are not runtime
+   dependencies. ([Boundary tests][boundaries].)
+7. Each runtime source file must be reachable from the live page or the framework
+   page. Keep unfinished source files off `main`. ([Boundary tests][boundaries].)
+8. The only runtime packages are `marked`, `react`, and `react-dom`. Post a design
+   note before adding a package. (Package list: [boundary tests][boundaries];
+   design note is checked in review.)
+9. Use Tern recordings to establish behavior. Keep the recordings in `fixtures/`.
+   (Checked in review.)
+10. Add a shared helper or setting only when a second caller needs it.
+    (Checked in review.)
+
+[boundaries]: src/boundaries.test.ts
+
 ## TSP component library
 
 `src/tsp/index.tsx` exports `mountTsp(element, { send, dark })`. Give it a
