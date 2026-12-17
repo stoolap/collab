@@ -32,7 +32,7 @@
 .sf-avatar.s-xs { --av: 16px; --av-fs: var(--theme-avatar-xs); --av-dot: 5px; }
 .sf-avatar.s-sm { --av: 20px; --av-fs: var(--theme-avatar-sm); --av-dot: 6px; }
 .sf-avatar.s-lg { --av: 36px; --av-fs: var(--theme-ui-size); --av-dot: 9px; }
-.av-face { width: 100%; height: 100%; display: grid; place-items: center; overflow: hidden; border-radius: 50%; font: var(--theme-semibold) var(--av-fs) var(--sf-sans); color: var(--theme-white); background: var(--theme-avatar-fill); box-shadow: var(--theme-avatar-edge); }
+.av-face { width: 100%; height: 100%; display: grid; place-items: center; overflow: hidden; border-radius: 50%; font: var(--theme-semibold) var(--av-fs) var(--sf-sans); color: var(--theme-avatar-ink); background: var(--theme-avatar-fill); box-shadow: var(--theme-avatar-edge); }
 .sf-avatar.square > .av-face { border-radius: 30%; color: var(--theme-avatar-tint-ink); background: var(--theme-avatar-tint); box-shadow: none; }
 .sf-avatar:is(.logo, .blank) > .av-face { color: var(--t1); background: var(--card); }
 .sf-avatar .ico { width: calc(var(--av) * .62); height: calc(var(--av) * .62); }

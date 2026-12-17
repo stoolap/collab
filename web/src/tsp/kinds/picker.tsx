@@ -6,7 +6,7 @@ import { useStore } from "../view";
 import { useNoticeCover } from "./chrome";
 import { spans } from "./text";
 import { useCover } from "./overlay";
-import { Icon, initialsOf, seedHue } from "./symbols";
+import { faceStyle, Icon, initialsOf } from "./symbols";
 
 // Not drawn yet, as no recorded program sends them (task 1984 takes the rest of the kind): the props
 // `anchor`, `search`, `density`, `scopeStyle`, `itemsAdd` and `itemsDel` (left unclaimed, so they
@@ -38,7 +38,7 @@ function elapsed(ms: number) {
 function Mark({ mark, className }: { mark: Rec; className?: string }) {
   const name = text(mark.text) ?? "";
   const icon = Icon({ name: text(mark.icon) });
-  return <span className={classes("pk-mark", !!icon && "logo", className)} style={{ "--pk-h": seedHue(text(mark.seed) ?? name) } as CSSProperties}
+  return <span className={classes("pk-mark", !!icon && "logo", className)} style={faceStyle(text(mark.seed) ?? name)}
     aria-hidden="true">{icon ?? initialsOf(name)}</span>;
 }
 

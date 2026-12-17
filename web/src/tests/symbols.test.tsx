@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { act, render } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { mountTsp } from "../tsp";
-import { Icon, initialsOf, Keys, seedHue, toolIcon } from "../tsp/kinds/symbols";
+import { faceStyle, Icon, initialsOf, Keys, seedHue, toolIcon } from "../tsp/kinds/symbols";
 
 test("an avatar takes Tern's hue for its seed and numbered names keep their number", () => {
   // the hues Tern 0.9.60 draws for these seeds
@@ -17,6 +17,13 @@ test("an avatar takes Tern's hue for its seed and numbered names keep their numb
   }
   expect(["web1", "web12", "Robin", " ş u le", "a", "a1", "42", "7up", ""].map(initialsOf))
     .toEqual(["w1", "w2", "Ro", "şu", "a", "a1", "42", "7u", ""]);
+});
+
+test("a face keeps Tern's hue and reads at 4.5:1: light hues take dark ink, the others the smallest shift", () => {
+  // astra 150 is green: dark ink, no shift. web1 280 is violet: neither ink reads on both stops, so white ink takes both stops 5 points darker.
+  expect(faceStyle("astra")).toEqual({ "--av-h": 150, "--av-l": "0%", "--av-ink": "rgb(26 26 26)" });
+  expect(faceStyle("web1")).toEqual({ "--av-h": 280, "--av-l": "-5%" });
+  expect(faceStyle("web1")).toBe(faceStyle("web1"));
 });
 
 test("keycaps and icons work without a TSP node or a platform mapping", () => {

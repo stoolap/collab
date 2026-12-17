@@ -250,11 +250,12 @@
   --theme-syntax-string: light-dark(#854334, #eea68d);
 }
 
-/* Tern's avatar colors: the seed's hue (seedHue) in one bright two-hue gradient, the same in both themes. */
+/* Tern's avatar colors: the seed's hue (seedHue) in one bright two-hue gradient, the same in both themes.
+   faceStyle shifts both stops (--av-l) and picks the ink (--av-ink) so the initials keep 4.5:1. */
 :host .av-face, :host .pk-mark {
-  --theme-avatar-fill: linear-gradient(135deg, hsl(var(--av-h) 70% 62%), hsl(calc(var(--av-h) + 28) 68% 48%));
+  --theme-avatar-fill: linear-gradient(135deg, hsl(var(--av-h, 210) 70% calc(62% + var(--av-l, 0%))), hsl(calc(var(--av-h, 210) + 28) 68% calc(48% + var(--av-l, 0%))));
+  --theme-avatar-ink: var(--av-ink, var(--theme-white));
 }
-:host .pk-mark { --av-h: var(--pk-h, 210); }
 :host .av-face {
   --theme-avatar-edge: inset 0 0 0 1px rgb(0 0 0 / 8%);
   --theme-avatar-tint: hsl(var(--av-h) 70% 55% / 18%);
