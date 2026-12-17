@@ -20,6 +20,7 @@ use std::io;
 use serde_json::{Value, json};
 
 const MOVE: &str = "collab-steer:";
+pub(super) const STOP: &str = "collab-steer-stop:";
 
 pub(super) fn uuid() -> io::Result<String> {
     use ring::rand::SecureRandom as _;
@@ -38,7 +39,8 @@ pub(super) struct State {
     permissions: BTreeSet<String>,
     pending: Vec<Message>,
     moving: bool,
-    fallback: bool,
+    move_id: u64,
+    fallback: Option<Fallback>,
     supported: bool,
     between_turns: bool,
     cancel_queued: bool,
@@ -49,8 +51,23 @@ pub(super) struct State {
 #[derive(Default)]
 struct Bash {
     id: String,
-    ready: bool,
-    requested: bool,
+    transfer: Transfer,
+}
+
+#[derive(Default)]
+enum Transfer {
+    #[default]
+    Unregistered,
+    Ready,
+    Sent(u64),
+    Answered,
+}
+
+#[derive(Default)]
+struct Fallback {
+    generation: Option<u64>,
+    queued: Option<Value>,
+    interrupted: bool,
 }
 
 struct Message {
@@ -60,7 +77,7 @@ struct Message {
     taken: bool,
     retried: bool,
     stopped_before_replay: bool,
-    missing_after_stop: bool,
+    terminal_in_fallback: Option<bool>,
     user_stop: bool,
     stop_on_start: bool,
 }
@@ -77,7 +94,7 @@ pub(super) struct Change {
 
 impl State {
     pub fn can_send(&self) -> bool {
-        self.supported && (self.bash.iter().any(|b| !b.id.is_empty()) || self.has_agent) && self.permissions.is_empty() && !self.fallback
+        self.supported && (self.bash.iter().any(|b| !b.id.is_empty()) || self.has_agent) && self.permissions.is_empty() && self.fallback.is_none()
     }
 
     pub fn continues(&self) -> bool {
@@ -92,7 +109,7 @@ impl State {
             taken: false,
             retried: false,
             stopped_before_replay: false,
-            missing_after_stop: false,
+            terminal_in_fallback: None,
             user_stop: false,
             stop_on_start: false,
         });
@@ -102,29 +119,33 @@ impl State {
         change
     }
 
-    pub fn stop(&mut self, fallback: bool) -> bool {
+    pub fn stop(&mut self) -> bool {
         self.moving = false;
-        self.fallback = fallback;
+        self.fallback = None;
         let mut queued = false;
-        if !fallback {
-            if !self.pending.iter().any(|message| message.user_stop) {
-                self.stop_again_used = false;
-                self.stop_result_seen = false;
-            }
-            for message in &mut self.pending {
-                message.stopped_before_replay = false;
-                message.missing_after_stop = false;
-                if !message.taken {
-                    message.user_stop = true;
-                    queued = true;
-                }
+        if !self.pending.iter().any(|message| message.user_stop) {
+            self.stop_again_used = false;
+            self.stop_result_seen = false;
+        }
+        for message in &mut self.pending {
+            message.stopped_before_replay = false;
+            message.terminal_in_fallback = None;
+            if !message.taken {
+                message.user_stop = true;
+                queued = true;
             }
         }
         queued && self.cancel_queued
     }
 
     pub fn fallback_pending(&self) -> bool {
-        self.fallback
+        self.fallback.as_ref().is_some_and(|f| f.generation.is_none()) && self.pending.iter().any(|m| m.stopped_before_replay && !m.taken)
+    }
+
+    pub fn fallback_sent(&mut self, generation: u64) {
+        if let Some(fallback) = &mut self.fallback {
+            fallback.generation = Some(generation);
+        }
     }
 
     pub fn answered(&mut self, request: &str) {
@@ -137,8 +158,7 @@ impl State {
         }
         if let Some(bash) = self.bash.iter_mut().find(|b| b.id.is_empty()) {
             bash.id.push_str(id);
-            bash.ready = false;
-            bash.requested = false;
+            bash.transfer = Transfer::Unregistered;
         } else {
             self.bash.push(Bash { id: id.into(), ..Bash::default() });
         }
@@ -158,7 +178,7 @@ impl State {
                     self.stop_again_used = true;
                     change.stop_again = true;
                 }
-            } else {
+            } else if !message.stopped_before_replay {
                 change.taken.push(message.post);
             }
             self.between_turns = false;
@@ -170,11 +190,48 @@ impl State {
         if !self.moving {
             return;
         }
-        for bash in self.bash.iter_mut().filter(|b| !b.id.is_empty() && b.ready && !b.requested) {
-            bash.requested = true;
-            change.writes.push(json!({"type":"control_request", "request_id":format!("{MOVE}{}", bash.id),
+        for bash in self.bash.iter_mut().filter(|b| !b.id.is_empty() && matches!(b.transfer, Transfer::Ready)) {
+            self.move_id += 1;
+            bash.transfer = Transfer::Sent(self.move_id);
+            change.writes.push(json!({"type":"control_request", "request_id":format!("{MOVE}{}", self.move_id),
                 "request":{"subtype":"background_tasks", "tool_use_id":bash.id}}));
         }
+    }
+
+    fn finish_fallback(&mut self, change: &mut Change) {
+        let Some(fallback) = &mut self.fallback else { return };
+        if !fallback.interrupted {
+            return;
+        }
+        let Some(queued) = fallback.queued.take() else { return };
+        self.fallback = None;
+        self.pending.retain_mut(|message| {
+            if !std::mem::take(&mut message.stopped_before_replay) {
+                return true;
+            }
+            let terminal = message.terminal_in_fallback.take();
+            if terminal == Some(false) {
+                change.taken.push(message.post);
+                return false;
+            }
+            if queued.as_array().is_some_and(|ids| ids.iter().any(|id| id == &message.uuid)) {
+                if terminal == Some(true) {
+                    change.cancelled.push(message.post);
+                    return false;
+                }
+                if message.taken {
+                    change.taken.push(message.post);
+                }
+            } else if let Ok(new_uuid) = uuid() {
+                message.line["uuid"] = json!(new_uuid);
+                message.uuid = new_uuid;
+                message.taken = false;
+                message.retried = true;
+                change.writes.push(message.line.clone());
+            }
+            true
+        });
+        change.drained |= self.pending.is_empty() && std::mem::take(&mut self.between_turns);
     }
 
     pub fn observe(&mut self, m: &Value) -> Change {
@@ -199,7 +256,11 @@ impl State {
                     match m["state"].as_str() {
                         Some("started") => self.take(uuid, &mut change),
                         Some("completed" | "cancelled") => {
-                            if let Some(i) = self.pending.iter().position(|p| p.uuid == uuid && !p.stopped_before_replay && !p.missing_after_stop) {
+                            if let Some(i) = self.pending.iter().position(|p| p.uuid == uuid) {
+                                if self.pending[i].stopped_before_replay {
+                                    self.pending[i].terminal_in_fallback = Some(m["state"] == "cancelled");
+                                    return change;
+                                }
                                 let message = self.pending.remove(i);
                                 if message.user_stop || m["state"] == "cancelled" {
                                     change.cancelled.push(message.post);
@@ -215,8 +276,10 @@ impl State {
                 }
             }
             (Some("system"), Some("task_started")) if m["task_type"] == "local_bash" && m["is_backgrounded"] == false => {
-                if let Some(bash) = m["tool_use_id"].as_str().filter(|id| !id.is_empty()).and_then(|id| self.bash.iter_mut().find(|b| b.id == id)) {
-                    bash.ready = true;
+                if let Some(bash) = m["tool_use_id"].as_str().filter(|id| !id.is_empty()).and_then(|id| self.bash.iter_mut().find(|b| b.id == id))
+                    && matches!(bash.transfer, Transfer::Unregistered)
+                {
+                    bash.transfer = Transfer::Ready;
                     self.move_ready(&mut change);
                 }
             }
@@ -236,19 +299,26 @@ impl State {
             (Some("control_response"), _) => {
                 let response = &m["response"];
                 let id = response["request_id"].as_str().unwrap_or_default();
-                if self.moving && id.starts_with(MOVE) && response["subtype"] == "error" && self.pending.iter().any(|m| !m.taken) {
-                    self.stop(true);
-                    for message in self.pending.iter_mut().filter(|m| !m.taken && !m.retried) {
-                        message.stopped_before_replay = true;
-                    }
-                    change.refused = true;
-                } else if self.fallback && id == "stop" && response["subtype"] == "success" {
-                    self.fallback = false;
-                    if let Some(queued) = response["response"]["still_queued"].as_array() {
-                        for message in &mut self.pending {
-                            message.missing_after_stop = std::mem::take(&mut message.stopped_before_replay) && !queued.iter().any(|id| id == &message.uuid);
+                if let Some(transfer) = id.strip_prefix(MOVE).and_then(|id| id.parse::<u64>().ok()) {
+                    if let Some(bash) = self.bash.iter_mut().find(|b| !b.id.is_empty() && matches!(b.transfer, Transfer::Sent(id) if id == transfer)) {
+                        bash.transfer = Transfer::Answered;
+                        if self.moving && response["subtype"] == "error" && self.pending.iter().any(|m| !m.taken && !m.retried) {
+                            self.moving = false;
+                            self.fallback = Some(Fallback::default());
+                            for message in self.pending.iter_mut().filter(|m| !m.taken && !m.retried) {
+                                message.stopped_before_replay = true;
+                            }
+                            change.refused = true;
                         }
                     }
+                } else if let Some(generation) = id.strip_prefix(STOP).and_then(|id| id.parse::<u64>().ok())
+                    && let Some(fallback) = &mut self.fallback
+                    && fallback.generation == Some(generation)
+                    && response["subtype"] == "success"
+                    && response["response"]["still_queued"].is_array()
+                {
+                    fallback.queued = Some(response["response"]["still_queued"].clone());
+                    self.finish_fallback(&mut change);
                 } else if id == "stop"
                     && response["subtype"] == "success"
                     && !self.stop_again_used
@@ -269,17 +339,24 @@ impl State {
                 }
                 self.permissions.clear();
                 let done = m["user_message_uuids"].as_array();
+                let interrupted = self.fallback.as_mut().is_some_and(|f| {
+                    if f.generation.is_some() && m["is_error"] == true {
+                        f.interrupted = true;
+                    }
+                    f.interrupted
+                });
                 self.pending.retain_mut(|message| {
-                    if std::mem::take(&mut message.missing_after_stop)
-                        && m["is_error"] == true
-                        && let Ok(new_uuid) = uuid()
-                    {
-                        message.line["uuid"] = json!(new_uuid);
-                        message.uuid = new_uuid;
-                        message.taken = false;
-                        message.retried = true;
-                        change.writes.push(message.line.clone());
+                    if interrupted && message.stopped_before_replay {
                         return true;
+                    }
+                    let fallback_was_pending = std::mem::take(&mut message.stopped_before_replay);
+                    if let Some(cancelled) = message.terminal_in_fallback.take() {
+                        if cancelled {
+                            change.cancelled.push(message.post);
+                        } else {
+                            change.taken.push(message.post);
+                        }
+                        return false;
                     }
                     // A normal user turn has no caller UUID. Its result can
                     // omit the list while a UUID-tagged Steer is still queued.
@@ -288,11 +365,16 @@ impl State {
                     }
                     if message.user_stop {
                         change.cancelled.push(message.post);
-                    } else if !message.taken {
+                    } else if !message.taken || fallback_was_pending {
                         change.taken.push(message.post);
                     }
                     false
                 });
+                if interrupted {
+                    self.finish_fallback(&mut change);
+                } else {
+                    self.fallback = None;
+                }
                 self.moving &= self.pending.iter().any(|m| !m.taken);
                 self.between_turns = !self.pending.is_empty();
                 self.stop_result_seen |= self.pending.iter().any(|m| m.user_stop);
@@ -301,7 +383,7 @@ impl State {
                     change.stop_again = true;
                 }
                 if self.pending.is_empty() {
-                    self.fallback = false;
+                    self.fallback = None;
                 }
             }
             _ => {}
@@ -356,23 +438,56 @@ mod tests {
     }
 
     #[test]
-    fn explicit_failure_resends_only_what_is_missing_and_untaken() {
-        let mut state = state();
-        state.bash_started("one");
-        ready(&mut state, "one");
-        for (n, id) in ["waiting", "missing", "taken"].into_iter().enumerate() {
-            state.sent(id.into(), n as i64, json!({"uuid":id}));
+    fn explicit_failure_resends_only_what_is_missing_in_either_order() {
+        for result_first in [true, false] {
+            let mut state = state();
+            state.bash_started("one");
+            ready(&mut state, "one");
+            for (n, id) in ["waiting", "missing", "taken"].into_iter().enumerate() {
+                state.sent(id.into(), n as i64, json!({"uuid":id}));
+            }
+            state.observe(&json!({"type":"user","isReplay":true,"uuid":"taken"}));
+            assert!(state.observe(&move_error(1)).refused);
+            state.fallback_sent(10);
+            let receipt =
+                json!({"type":"control_response","response":{"subtype":"success","request_id":"collab-steer-stop:10","response":{"still_queued":["waiting"]}}});
+            let result = if result_first {
+                json!({"type":"result","is_error":true})
+            } else {
+                json!({"type":"result","is_error":true,"user_message_uuids":["old","taken","missing"]})
+            };
+            let (first, second) = if result_first { (&result, &receipt) } else { (&receipt, &result) };
+            assert!(state.observe(first).writes.is_empty());
+            assert!(state.observe(&json!({"type":"command_lifecycle","state":"cancelled","command_uuid":"missing"})).cancelled.is_empty());
+            let outcome = state.observe(second);
+            assert_eq!(outcome.writes.len(), 1);
+            let new_id = outcome.writes[0]["uuid"].as_str().unwrap();
+            assert_ne!(new_id, "missing");
+            assert!(state.observe(second).writes.is_empty());
+            assert!(state.continues());
+            assert_eq!(state.observe(&json!({"type":"result","user_message_uuids":["waiting",new_id]})).taken, [0, 1]);
+            assert!(!state.continues());
         }
-        state.observe(&json!({"type":"user","isReplay":true,"uuid":"taken"}));
-        assert!(state.observe(&json!({"type":"control_response","response":{"subtype":"error","request_id":"collab-steer:one"}})).refused);
-        let receipt = json!({"type":"control_response","response":{"subtype":"success","request_id":"stop","response":{"still_queued":["waiting"]}}});
-        assert!(state.observe(&receipt).writes.is_empty());
-        let outcome = state.observe(&json!({"type":"result","is_error":true,"user_message_uuids":["old","taken"]}));
-        let new_id = outcome.writes[0]["uuid"].as_str().unwrap();
-        assert_ne!(new_id, "missing");
-        assert!(state.continues());
-        assert_eq!(state.observe(&json!({"type":"result","user_message_uuids":["waiting",new_id]})).taken, [0, 1]);
-        assert!(!state.continues());
+    }
+
+    fn move_error(id: u64) -> Value {
+        json!({"type":"control_response","response":{"subtype":"error","request_id":format!("{MOVE}{id}")}})
+    }
+
+    #[test]
+    fn a_late_transfer_error_cannot_cancel_the_next_turn() {
+        let mut state = state();
+        state.bash_started("bash");
+        ready(&mut state, "bash");
+        state.sent("a".into(), 1, json!({"uuid":"a"}));
+        state.observe(&json!({"type":"result","user_message_uuids":["a"]}));
+        // Reusing a tool id does not reuse the transfer request id.
+        state.bash_started("bash");
+        ready(&mut state, "bash");
+        state.sent("b".into(), 2, json!({"uuid":"b"}));
+        assert!(!state.observe(&move_error(1)).refused);
+        assert!(state.observe(&move_error(2)).refused);
+        assert!(!state.observe(&move_error(2)).refused);
     }
 
     #[test]
@@ -381,10 +496,13 @@ mod tests {
         state.bash_started("one");
         ready(&mut state, "one");
         state.sent("a".into(), 1, json!({"uuid":"a"}));
-        assert!(state.observe(&json!({"type":"control_response","response":{"subtype":"error","request_id":"collab-steer:one"}})).refused);
+        assert!(state.observe(&move_error(1)).refused);
+        state.fallback_sent(10);
         assert!(
             state
-                .observe(&json!({"type":"control_response","response":{"subtype":"success","request_id":"stop","response":{"still_queued":[]}}}))
+                .observe(
+                    &json!({"type":"control_response","response":{"subtype":"success","request_id":"collab-steer-stop:10","response":{"still_queued":[]}}})
+                )
                 .writes
                 .is_empty()
         );
@@ -401,7 +519,7 @@ mod tests {
         ready(&mut state, "one");
         state.sent("a".into(), 1, json!({"uuid":"a"}));
         assert_eq!(state.observe(&json!({"type":"user","isReplay":true,"uuid":"a"})).taken, [1]);
-        assert!(!state.observe(&json!({"type":"control_response","response":{"subtype":"error","request_id":"collab-steer:one"}})).refused);
+        assert!(!state.observe(&move_error(1)).refused);
         state.sent("b".into(), 2, json!({"uuid":"b"}));
         assert!(state.observe(&Value::Null).taken.is_empty());
         assert!(state.continues());
@@ -413,7 +531,7 @@ mod tests {
         state.observe(&json!({"type":"system","subtype":"background_tasks_changed","tasks":[{"task_type":"local_agent","task_id":"agent"}]}));
         assert!(state.can_send());
         state.sent("a".into(), 1, json!({}));
-        state.stop(false);
+        state.stop();
         state.bash_started("one");
         assert!(ready(&mut state, "one").writes.is_empty());
         assert!(state.observe(&json!({"type":"result"})).taken.is_empty());
@@ -441,7 +559,7 @@ mod tests {
         let mut state = state();
         state.sent("a".into(), 1, json!({}));
         assert!(state.observe(&json!({"type":"result"})).taken.is_empty());
-        state.stop(false);
+        state.stop();
         let event = |state: &str| json!({"type":"command_lifecycle","command_uuid":"a","state":state});
         assert!(!state.observe(&event("unknown")).drained);
         let cancelled = state.observe(&event("cancelled"));
@@ -455,23 +573,22 @@ mod tests {
     fn a_modern_stop_cancels_pending_steer_but_does_not_change_other_stops() {
         let mut state = state();
         state.observe(&json!({"type":"system","subtype":"init","capabilities":["interrupt_receipt_v1","msg_lifecycle_v1","interrupt_cancel_queued_v1"]}));
-        assert!(!state.stop(false));
+        assert!(!state.stop());
         state.sent("a".into(), 1, json!({}));
-        assert!(!state.stop(true));
-        assert!(state.stop(false));
+        assert!(state.stop());
         let cancelled = state.observe(&json!({"type":"command_lifecycle","command_uuid":"a","state":"cancelled"}));
         assert_eq!(cancelled.cancelled, [1]);
         assert!(!cancelled.drained);
         assert!(!cancelled.stop_again);
         assert!(!state.continues());
-        assert!(!state.stop(false));
+        assert!(!state.stop());
     }
 
     #[test]
     fn a_legacy_stop_cuts_at_most_one_more_turn_for_the_still_queued_uuid() {
         let mut state = state();
         state.sent("a".into(), 1, json!({}));
-        assert!(!state.stop(false));
+        assert!(!state.stop());
         let receipt = json!({"type":"control_response","response":{"subtype":"success","request_id":"stop","response":{"still_queued":["a"]}}});
         assert!(!state.observe(&receipt).stop_again);
         assert!(!state.observe(&json!({"type":"result"})).stop_again);
@@ -480,7 +597,7 @@ mod tests {
         let next = state.observe(&start);
         assert!(next.stop_again && next.taken.is_empty());
         assert!(!state.observe(&start).stop_again);
-        assert!(!state.stop(false));
+        assert!(!state.stop());
         assert!(!state.observe(&receipt).stop_again);
         let done = state.observe(&json!({"type":"result","is_error":true,"user_message_uuids":["a"]}));
         assert_eq!(done.cancelled, [1]);

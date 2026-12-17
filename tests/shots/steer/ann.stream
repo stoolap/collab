@@ -11,7 +11,7 @@ case $user in *'Give me a progress update'*) ;; *) exit 1 ;; esac
 IFS= read -r move || exit 1
 case $move in *'"subtype":"background_tasks","tool_use_id":"bash"'*) ;; *) exit 1 ;; esac
 printf '%s\n' '{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"tests","task_type":"local_bash","description":"Run the project tests"}]}'
-printf '%s\n' '{"type":"control_response","response":{"subtype":"success","request_id":"collab-steer:bash","response":{"backgrounded":true}}}'
+printf '%s\n' '{"type":"control_response","response":{"subtype":"success","request_id":"collab-steer:1","response":{"backgrounded":true}}}'
 printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"bash","content":"Command running in background with ID: tests"}]}}'
 printf '{"type":"user","isReplay":true,"uuid":"%s","message":{"content":"Give me a progress update"}}\n' "$uuid"
 printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"The tests are still running in the background. I will report the result when they finish."}]}}'

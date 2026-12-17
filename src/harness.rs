@@ -743,7 +743,7 @@ pub trait Harness: Send {
         Ok(false)
     }
     /// A provider refused a transfer after it received a Steer message.
-    fn interrupt_steer(&mut self) -> io::Result<bool> {
+    fn interrupt_steer(&mut self, _generation: u64) -> io::Result<bool> {
         self.interrupt()?;
         Ok(true)
     }

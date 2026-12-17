@@ -952,9 +952,9 @@ impl Claude {
                         events.extend(change.cancelled.into_iter().map(AgentEvent::SteerCancelled));
                         stop_again = change.stop_again;
                         if change.refused {
-                            events.push(AgentEvent::SteerRefused);
+                            events.push(AgentEvent::SteerRefused(stop.generation));
                         }
-                        if change.drained {
+                        if change.drained && kind != Some("result") {
                             stop.end();
                             events.push(AgentEvent::SteerDrained);
                         }
@@ -1032,15 +1032,15 @@ impl Claude {
         stdin.queue(msg, after, wake)
     }
 
-    fn interrupt_turn(&mut self, steer_fallback: bool) -> io::Result<bool> {
+    fn interrupt_turn(&mut self, steer_fallback: Option<u64>) -> io::Result<bool> {
         if self.stdin.is_none() {
             return Err(io::Error::other("not running"));
         }
         let mut stop = self.stop.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if steer_fallback && !stop.steer.fallback_pending() {
+        if steer_fallback.is_some_and(|generation| generation != stop.generation || !stop.steer.fallback_pending()) {
             return Ok(false);
         }
-        let cancel_queued = stop.steer.stop(steer_fallback);
+        let cancel_queued = steer_fallback.is_none() && stop.steer.stop();
         self.ended.store(true, Ordering::Relaxed);
         crate::runtime::grant::revoke(&self.name);
         if !stop.active || stop.waiter.is_some() {
@@ -1064,7 +1064,10 @@ impl Claude {
         stop.waiter = Some(signal.clone());
         let failed = signal.clone();
         let mut request = interrupt();
-        if cancel_queued {
+        if let Some(generation) = steer_fallback {
+            stop.steer.fallback_sent(generation);
+            request["request_id"] = json!(format!("{}{generation}", steer::STOP));
+        } else if cancel_queued {
             request["request"]["cancel_queued"] = json!(true);
         }
         if self
@@ -1420,11 +1423,11 @@ impl Harness for Claude {
     /// A write is not a turn result. Wait for the result even after the
     /// interrupt was written. A failed write ends the wait immediately.
     fn interrupt(&mut self) -> io::Result<()> {
-        self.interrupt_turn(false).map(drop)
+        self.interrupt_turn(None).map(drop)
     }
 
-    fn interrupt_steer(&mut self) -> io::Result<bool> {
-        self.interrupt_turn(true)
+    fn interrupt_steer(&mut self, generation: u64) -> io::Result<bool> {
+        self.interrupt_turn(Some(generation))
     }
 
     fn steer(&mut self, post: i64, text: &str) -> io::Result<bool> {
@@ -2385,6 +2388,38 @@ mod tests {
         assert!(matches!(receive(), AgentEvent::SteerTaken(42)));
         assert!(matches!(receive(), AgentEvent::TurnEnd { .. }));
         assert!(matches!(receive(), AgentEvent::Exited));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn claude_steer_refusal_waiting_in_ui_cannot_interrupt_the_next_turn() {
+        let mut child = Command::new("cat").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let mut claude = Claude::new(child, stdin, "stale-steer-fixture").unwrap();
+        let refused = |stop: &mut StopTurn, post: i64| {
+            stop.steer.bash_started("bash");
+            stop.steer.observe(&json!({"type":"system","subtype":"task_started","task_type":"local_bash","tool_use_id":"bash","is_backgrounded":false}));
+            let id = post.to_string();
+            let move_request = stop.steer.sent(id.clone(), post, json!({"uuid":id})).writes.pop().unwrap();
+            let error = json!({"type":"control_response","response":{"subtype":"error","request_id":move_request["request_id"]}});
+            assert!(stop.steer.observe(&error).refused);
+            stop.generation
+        };
+        claude.send_user("first", None).unwrap();
+        let old = {
+            let mut stop = claude.stop.lock().unwrap();
+            let old = refused(&mut stop, 1);
+            stop.steer.observe(&json!({"type":"result","user_message_uuids":["1"]}));
+            stop.end();
+            old
+        };
+        claude.send_user("second", None).unwrap();
+        let new = refused(&mut claude.stop.lock().unwrap(), 2);
+        assert_ne!(old, new);
+        assert!(!claude.interrupt_steer(old).unwrap());
+        assert!(claude.stop.lock().unwrap().waiter.is_none());
+        assert!(claude.interrupt_steer(new).unwrap());
+        claude.kill();
     }
 
     #[cfg(unix)]

@@ -815,8 +815,8 @@ impl App {
                     self.flush_member(i);
                 }
             }
-            AgentEvent::SteerRefused => {
-                if let Err(e) = self.agents[i].interrupt_steer() {
+            AgentEvent::SteerRefused(generation) => {
+                if let Err(e) = self.agents[i].interrupt_steer(generation) {
                     self.error(format!("Could not interrupt @{name}: {e}"));
                 }
             }

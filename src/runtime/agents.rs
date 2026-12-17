@@ -387,7 +387,7 @@ pub enum AgentEvent {
     /// A queued Steer post ended after the previous result, without a turn.
     SteerDrained,
     /// The provider refused to move a command after receiving the post.
-    SteerRefused,
+    SteerRefused(u64),
     /// A CLI without queue cancellation started a post Stop had targeted.
     SteerStopAgain,
     /// A compaction began (true) or ended (false), as an OpenAI member
@@ -1241,8 +1241,8 @@ impl Agent {
         Ok(false)
     }
 
-    pub fn interrupt_steer(&mut self) -> io::Result<()> {
-        if self.status == Status::Working && !self.stopped && running(&mut self.proc)?.interrupt_steer()? {
+    pub fn interrupt_steer(&mut self, generation: u64) -> io::Result<()> {
+        if self.status == Status::Working && !self.stopped && running(&mut self.proc)?.interrupt_steer(generation)? {
             self.stopped = true;
         }
         Ok(())
