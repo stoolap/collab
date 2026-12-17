@@ -32,6 +32,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::harness::sign_in::{AUTHORIZE, BadAddress, CALLBACK, PastedAddress, SignInEvent};
+use crate::platform::browser::opener;
 
 use super::auth::{Failure, Login, NOT_SIGNED_IN, local};
 use crate::harness::http;
@@ -1126,24 +1127,6 @@ pub(in crate::harness) fn open(url: &str, stop: &AtomicBool) -> bool {
     let Some(mut cmd) = opener(url) else { return false };
     let null = std::process::Stdio::null;
     open_with(cmd.stdin(null()).stdout(null()).stderr(null()), stop, Duration::from_secs(2))
-}
-
-/// The command that gives `url` to this machine's browser, if it has one.
-/// Windows does not use cmd.exe `start`: cmd splits the address at `&`.
-fn opener(url: &str) -> Option<std::process::Command> {
-    let mut cmd = if cfg!(target_os = "macos") {
-        std::process::Command::new("open")
-    } else if cfg!(windows) {
-        let mut c = std::process::Command::new("rundll32.exe");
-        c.arg("url.dll,FileProtocolHandler");
-        c
-    } else if std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some() {
-        std::process::Command::new("xdg-open")
-    } else {
-        return None;
-    };
-    cmd.arg(url);
-    Some(cmd)
 }
 
 fn open_with(cmd: &mut std::process::Command, stop: &AtomicBool, timeout: Duration) -> bool {

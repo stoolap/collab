@@ -172,7 +172,7 @@ impl Link {
                     return Ok(true);
                 } else {
                     self.server = Some(Server::start(assets, Arc::new(self.inbox.clone()))?);
-                    if self.interrupt.is_none() && !remote() && !self.recording {
+                    if self.interrupt.is_none() && !self.recording {
                         open(self.server.as_ref().and_then(|server| server.port().ok()));
                     }
                 }
@@ -250,7 +250,64 @@ fn pressed_enter() -> Option<bool> {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn pressed_enter() -> Option<bool> {
+    use windows_sys::Win32::System::Console::{GetStdHandle, STD_INPUT_HANDLE};
+
+    // SAFETY: this obtains the console's existing standard input handle.
+    windows_input::pressed_enter(unsafe { GetStdHandle(STD_INPUT_HANDLE) })
+}
+
+#[cfg(windows)]
+mod windows_input {
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::System::Console::{GetNumberOfConsoleInputEvents, INPUT_RECORD, KEY_EVENT, ReadConsoleInputW};
+
+    pub(super) fn pressed_enter(input: HANDLE) -> Option<bool> {
+        let mut pending = 0;
+        // SAFETY: pending points to writable storage. The call fails for a closed or redirected input.
+        if unsafe { GetNumberOfConsoleInputEvents(input, &mut pending) } == 0 {
+            return None;
+        }
+        if pending == 0 {
+            return Some(false);
+        }
+        let mut events = [INPUT_RECORD::default(); 32];
+        let mut read = 0;
+        // SAFETY: only web serve reads this input. There are already pending records.
+        // Read no more than the allocated buffer or the pending count.
+        if unsafe { ReadConsoleInputW(input, events.as_mut_ptr(), pending.min(events.len() as u32), &mut read) } == 0 {
+            return None;
+        }
+        Some(events[..read as usize].iter().any(enter))
+    }
+
+    fn enter(record: &INPUT_RECORD) -> bool {
+        if u32::from(record.EventType) != KEY_EVENT {
+            return false;
+        }
+        // SAFETY: the event tag selects KeyEvent. ReadConsoleInputW sets its Unicode character.
+        let key = unsafe { record.Event.KeyEvent };
+        key.bKeyDown != 0 && unsafe { key.uChar.UnicodeChar } == u16::from(b'\r')
+    }
+
+    #[test]
+    fn only_enter_key_down_counts_and_an_invalid_handle_does_not_wait() {
+        use windows_sys::Win32::System::Console::{INPUT_RECORD_0, KEY_EVENT_RECORD, KEY_EVENT_RECORD_0};
+
+        let key = |down, ch| INPUT_RECORD {
+            EventType: KEY_EVENT as u16,
+            Event: INPUT_RECORD_0 { KeyEvent: KEY_EVENT_RECORD { bKeyDown: down, uChar: KEY_EVENT_RECORD_0 { UnicodeChar: ch }, ..Default::default() } },
+        };
+        assert!(enter(&key(1, u16::from(b'\r'))));
+        assert!(!enter(&key(0, u16::from(b'\r'))));
+        assert!(!enter(&key(1, u16::from(b'a'))));
+        assert!(!enter(&INPUT_RECORD::default()));
+        assert_eq!(pressed_enter(std::ptr::null_mut()), None);
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
 fn pressed_enter() -> Option<bool> {
     None
 }
@@ -259,21 +316,26 @@ fn remote() -> bool {
     ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"].into_iter().any(|key| std::env::var_os(key).is_some())
 }
 
+fn browser_command(port: Option<u16>, remote: bool) -> Option<std::process::Command> {
+    let port = port.filter(|_| !remote)?;
+    crate::platform::browser::opener(&format!("http://127.0.0.1:{port}/"))
+}
+
 fn open(port: Option<u16>) {
-    let Some(port) = port else { return };
-    #[cfg(target_os = "macos")]
-    let program = "open";
-    #[cfg(not(target_os = "macos"))]
-    let program = {
-        if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
-            return;
-        }
-        "xdg-open"
-    };
+    let Some(mut command) = browser_command(port, remote()) else { return };
     let _ = std::thread::Builder::new().name("open web page".into()).spawn(move || {
-        use std::process::{Command, Stdio};
-        let _ = Command::new(program).arg(format!("http://127.0.0.1:{port}/")).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        use std::process::Stdio;
+        let _ = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
     });
+}
+
+#[cfg(windows)]
+#[test]
+fn local_browser_receives_only_the_address_and_ssh_does_not_open_it() {
+    let command = browser_command(Some(48123), false).unwrap();
+    assert_eq!(command.get_args().collect::<Vec<_>>(), ["url.dll,FileProtocolHandler", "http://127.0.0.1:48123/"]);
+    assert!(browser_command(Some(48123), true).is_none());
+    assert!(browser_command(None, false).is_none());
 }
 
 #[cfg(all(any(target_os = "linux", target_os = "macos"), not(feature = "embedded-web")))]

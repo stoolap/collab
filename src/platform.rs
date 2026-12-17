@@ -15,6 +15,7 @@
 //! What collab asks of the machine it runs on: its files' paths, processes
 //! and their groups, the log, and the operating system's shell.
 
+pub(crate) mod browser;
 pub(crate) mod capture;
 pub mod command_shell;
 pub mod log;
