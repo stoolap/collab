@@ -62,6 +62,26 @@ Run `sh web/replay.sh` to open the synthetic Collab screen corpus in the same
 inspector. The command needs Node and `cargo nextest`. It serves on loopback,
 does not start a live group, and removes the exported recordings when it exits.
 
+**Collab screen comparison.** The Chromium corpus check (#2045) checks visible
+content and child order across 30 recordings, including open permission, plan,
+and question cards. It compares eight mouse and keyboard sequences with Tern.
+The final visual pass (#2064) uses the same recordings.
+
+Intentional differences:
+
+- Web panels use solid backgrounds for readability. The web theme supplies its
+  own colors, fonts, and surfaces; it does not copy Tern's glass effect (#26453).
+- A non-modal side panel on a narrow web pane must leave the composer usable.
+  Tern can cover it with the panel. Modal panels still block the composer (#2066).
+
+Defects and reports from the recordings or live web view:
+
+| Scene | Difference and follow-up |
+| --- | --- |
+| Conversation | Reading width, typeface, and dock layout (#2054, #2055); uneven gaps and heavy borders around work and decision cards (#2057, #2061); long work labels wrap, and a live report shows a clipped last message (#2072). Loss of follow mode was fixed in #2051. |
+| Dock | Crowded status and permission rows, the task label alignment, and narrow queued text (#2057, #2062); task menu does not close from its label (#2065); composer growth and side-panel overlap (#2066). Missing Stop and Send buttons were fixed in #2070. Empty meter fills are tracked in #2071. |
+| Panels | Notices cover controls in Model, Spend, and setup (#2065); a Spend member checkbox can hit the underlying Unread action (#2066); panel, Help, and Tasks spacing and chart sizing (#2063). Spend chart values and order matched Tern after the animation settled. |
+
 The first nine renderers implement the layout family; `controls.tsx` adds
 `button`, `buttons`, `list`, `item` and `field`. Each family brings its own
 sheet, which `index.tsx` adds to every surface. Add a renderer with
