@@ -31,11 +31,20 @@ pub(super) struct Range {
 
 impl Row<'_> {
     fn glyphs(&self) -> impl Iterator<Item = (usize, usize, &str)> {
-        self.line.styled_graphemes(Style::default()).scan(0, |col, g| {
-            let start = *col;
-            *col += usize::from(g.symbol.cell_width());
-            Some((start, *col, g.symbol))
-        })
+        let table = self.join == LineBreak::Table;
+        self.line
+            .spans
+            .iter()
+            .flat_map(move |span| {
+                let decoration = table && (span.content == " │ " || span.content.trim().is_empty());
+                span.styled_graphemes(self.line.style).map(move |g| (g.symbol, decoration))
+            })
+            .scan(0, |col, (glyph, decoration)| {
+                let start = *col;
+                *col += usize::from(glyph.cell_width());
+                Some((start, *col, glyph, decoration))
+            })
+            .filter_map(|(start, end, glyph, decoration)| (!decoration).then_some((start, end, glyph)))
     }
 
     fn selected(&self, left: usize, right: usize) -> impl Iterator<Item = (usize, usize, &str)> {
@@ -49,8 +58,13 @@ impl Row<'_> {
     /// Copy every grapheme touched by the cell range, even when the pointer
     /// lands in the second cell of a wide grapheme.
     fn copy(&self, left: usize, right: usize, out: &mut String) {
-        for (_, _, glyph) in self.selected(left, right) {
+        let mut previous = None;
+        for (start, end, glyph) in self.selected(left, right) {
+            if self.join == LineBreak::Table && previous.is_some_and(|end| end < start) {
+                out.push(' ');
+            }
             out.push_str(glyph);
+            previous = Some(end);
         }
     }
 }
@@ -78,7 +92,7 @@ fn join_rows<'a>(rows: impl Iterator<Item = (&'a Row<'a>, usize, usize)>) -> Opt
     for (i, (row, left, right)) in rows.enumerate() {
         if i > 0 {
             match row.join {
-                LineBreak::Hard => {
+                LineBreak::Hard | LineBreak::Table => {
                     out.truncate(out.trim_end_matches([' ', '\t']).len());
                     out.push('\n');
                 }
@@ -174,7 +188,14 @@ impl Region {
         if let Some(drag) = &mut self.drag {
             let (a, b) = drag.ends();
             let contains = |id| a.0 <= id && id <= b.0;
-            let same = |i, line: &Line<'static>, range: Range| ranges[i] == range && text(line).eq(text(&lines[i]));
+            let same = |i: usize, line: &Line<'static>, range: Range| {
+                let id = ranges[i].id;
+                let left = if id == Some(a.0) { a.1 } else { 0 };
+                let right = if id == Some(b.0) { b.1 + 1 } else { usize::from(area.width) };
+                let old = range.row(line);
+                let new = ranges[i].row(&lines[i]);
+                old.join == new.join && old.selected(left, right).eq(new.selected(left, right))
+            };
             let existing = |id| ranges.iter().position(|r| r.id == Some(id));
             let old = self.lines.iter().zip(&self.ranges);
             let overlaps = old.clone().any(|(_, r)| r.id.is_some_and(|id| existing(id).is_some()));
@@ -225,14 +246,14 @@ impl Region {
                 let redraw = self.marked();
                 self.clear();
                 if self.area.contains(at)
-                    && let Some(start) = self.point(at)
+                    && let Some(start) = self.point(at, true)
                 {
                     self.drag = Some(Drag { start, end: None, outside: BTreeMap::new(), released: false });
                 }
                 redraw
             }
             MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left) => {
-                let point = self.point(at);
+                let point = self.point(at, false);
                 let Some(drag) = self.drag.as_mut() else { return false };
                 if drag.released {
                     return false;
@@ -254,11 +275,19 @@ impl Region {
         }
     }
 
-    fn point(&self, at: Position) -> Option<Point> {
-        let row = usize::from(at.y.saturating_sub(self.area.y).min(self.area.height.saturating_sub(1)));
-        let range = self.ranges.get(row).or_else(|| self.ranges.last())?;
+    fn point(&self, at: Position, press: bool) -> Option<Point> {
+        let row = usize::from(at.y.saturating_sub(self.area.y));
+        let visible = &self.ranges[..self.ranges.len().min(usize::from(self.area.height))];
+        let last = visible.iter().rposition(|r| r.id.is_some() && r.left < r.right)?;
+        if row > last {
+            return if press { None } else { Some((visible[last].id?, visible[last].right - 1)) };
+        }
+        let range = visible.get(row)?;
+        if press && range.left >= range.right {
+            return None;
+        }
         let x = usize::from(at.x.saturating_sub(self.area.x).min(self.area.width.saturating_sub(1)));
-        Some((range.id?, x))
+        Some((range.id?, x.min(range.right.saturating_sub(1))))
     }
 
     pub(super) fn text(&self) -> Option<String> {
@@ -451,8 +480,10 @@ impl Displayed {
     }
 }
 
-fn text<'a>(line: &'a Line<'static>) -> impl Iterator<Item = &'a str> {
-    line.spans.iter().map(|s| s.content.as_ref())
+impl Range {
+    fn row<'a>(self, line: &'a Line<'a>) -> Row<'a> {
+        Row { line, left: self.left, right: self.right, join: self.join }
+    }
 }
 
 #[cfg(test)]
@@ -496,6 +527,39 @@ mod tests {
         region.mouse(pointer(MouseEventKind::Up(MouseButton::Left), 1, 6));
         assert_eq!(region.text().as_deref(), Some("Türkçe\n👩‍💻界\nthree"));
         region.check_sources(|id| id != 1);
+        assert!(region.text().is_none());
+    }
+
+    #[test]
+    fn unused_rows_do_not_start_a_selection_and_dragging_below_text_reaches_its_end() {
+        let area = Rect::new(0, 0, 10, 5);
+        let range = Range { id: Some((0, 0)), left: 0, right: 6, join: LineBreak::Hard };
+        let mut region = Region::default();
+        region.replace_frame(area, vec![Line::raw("abcdef")], &[range]);
+        region.mouse(pointer(MouseEventKind::Down(MouseButton::Left), 4, 0));
+        region.mouse(pointer(MouseEventKind::Drag(MouseButton::Left), 4, 2));
+        region.mouse(pointer(MouseEventKind::Up(MouseButton::Left), 4, 2));
+        assert!(region.text().is_none());
+        region.mouse(pointer(MouseEventKind::Down(MouseButton::Left), 0, 1));
+        region.mouse(pointer(MouseEventKind::Drag(MouseButton::Left), 4, 0));
+        region.mouse(pointer(MouseEventKind::Up(MouseButton::Left), 4, 0));
+        assert_eq!(region.text().as_deref(), Some("bcdef"));
+    }
+
+    #[test]
+    fn a_streamed_append_preserves_selected_glyphs_but_a_rewrite_does_not() {
+        let area = Rect::new(0, 0, 20, 1);
+        let mut region = Region::default();
+        let display = |region: &mut Region, s: &'static str| {
+            let range = Range { id: Some((0, 0)), left: 0, right: s.len(), join: LineBreak::Hard };
+            region.replace_frame(area, vec![Line::raw(s)], &[range]);
+        };
+        display(&mut region, "abc def");
+        region.mouse(pointer(MouseEventKind::Down(MouseButton::Left), 0, 0));
+        region.mouse(pointer(MouseEventKind::Drag(MouseButton::Left), 0, 2));
+        display(&mut region, "abc def ghi");
+        assert_eq!(region.text().as_deref(), Some("abc"));
+        display(&mut region, "aXc def ghi");
         assert!(region.text().is_none());
     }
 

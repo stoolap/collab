@@ -34,6 +34,29 @@ fn batched_terminal_selection_starts_in_the_last_drawn_stream() {
 }
 
 #[test]
+fn terminal_selection_copies_rails_and_table_cells_without_decoration() {
+    use crossterm::event::MouseButton::Left;
+    let mut app = app();
+    app.tern = false;
+    app.entry(SYSTEM, None, Kind::Notice, "A quiet notice.".into(), String::new());
+    app.entry("alice", Some(0), Kind::Thinking, "Thinking now.".into(), String::new());
+    app.entry("alice", Some(0), Kind::Text, "| Wide header | Value |\n|---|---|\n| x | answer |".into(), String::new());
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 20)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let buf = term.backend().buffer();
+    for (visible, copy) in [("A quiet notice.", "A quiet notice."), ("Thinking now.", "Thinking now."), ("answer", "x answer")] {
+        let row = (0..buf.area.height)
+            .find(|&y| (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect::<String>().contains(visible))
+            .expect("the text is visible");
+        let mouse = |kind, column| Ev::Mouse(MouseEvent { kind, column, row, modifiers: KeyModifiers::NONE });
+        app.handle_drawn(mouse(MouseEventKind::Down(Left), 0));
+        app.handle_drawn(mouse(MouseEventKind::Drag(Left), 60));
+        app.handle_drawn(mouse(MouseEventKind::Up(Left), 60));
+        assert_eq!(app.layout.stream_selection.borrow().text().as_deref(), Some(copy));
+    }
+}
+
+#[test]
 fn live_thoughts_update_one_row_and_keep_only_the_masked_final_text() {
     use agents::Preview::ThoughtDelta;
     let dir = tempfile::tempdir().unwrap();

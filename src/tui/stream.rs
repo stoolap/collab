@@ -287,7 +287,11 @@ impl App {
             run.push(p);
         }
         run.reverse();
-        if e.kind == Kind::Notice { self.rail_lines(&run, sel, who_w, body_w) } else { self.thought_lines(&run, sel, who_w, body_w) }
+        if e.kind == Kind::Notice {
+            self.rail_lines(&run, sel, who_w, body_w, row_start)
+        } else {
+            self.thought_lines_mapped(&run, sel, who_w, body_w, row_start)
+        }
     }
 
     /// Entry `ix`'s lines and their buttons.

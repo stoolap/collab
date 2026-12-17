@@ -590,7 +590,16 @@ impl App {
     /// for what went through, pending for what waits on someone until a
     /// later notice answers it); joins and leaves next to each other one
     /// line. A line with a note opens to it on a click.
-    pub(super) fn rail_lines(&self, run: &[usize], selected: Option<usize>, who_w: usize, body_w: usize) -> (Vec<Line<'static>>, Vec<Button>) {
+    pub(super) fn rail_lines(
+        &self,
+        run: &[usize],
+        selected: Option<usize>,
+        who_w: usize,
+        body_w: usize,
+        mut row_start: impl FnMut(usize, crate::text::LineBreak, usize),
+    ) -> (Vec<Line<'static>>, Vec<Button>) {
+        use crate::text::LineBreak;
+        let left = 6 + who_w + 3 + 2;
         let dim = Style::default().fg(Color::DarkGray);
         let first = &self.entries[run[0]];
         let rail = |n: usize, at: Option<usize>| -> Vec<Span<'static>> {
@@ -603,8 +612,9 @@ impl App {
         let mut crowd: Vec<(&str, Vec<&str>)> = Vec::new();
         let mut crowd_at = 0;
         let said = |crowd: &[(&str, Vec<&str>)]| crowd.iter().map(|(verb, who)| format!("{} {verb}", who.join(", "))).collect::<Vec<_>>().join("; ");
-        let flush = |crowd: &mut Vec<(&str, Vec<&str>)>, lines: &mut Vec<Line<'static>>, at: usize| {
+        let flush = |crowd: &mut Vec<(&str, Vec<&str>)>, lines: &mut Vec<Line<'static>>, at: usize, start: &mut dyn FnMut(usize, LineBreak, usize)| {
             if !crowd.is_empty() {
+                start(lines.len(), LineBreak::Hard, left);
                 let mut l = rail(lines.len(), Some(at));
                 l.push(Span::styled(format!("· {}", cut(&said(crowd), body_w.saturating_sub(2))), dim));
                 lines.push(Line::from(l));
@@ -623,7 +633,7 @@ impl App {
                 }
                 continue;
             }
-            flush(&mut crowd, &mut lines, crowd_at);
+            flush(&mut crowd, &mut lines, crowd_at, &mut row_start);
             // the head and the task's title; a quiet one as it is
             let (head, title, _) = notice_parts(&e.text);
             let tone = loud(e);
@@ -662,9 +672,13 @@ impl App {
                 l.push(Span::styled(if open { " ▾" } else { " ▸" }, dim));
                 buttons.push((lines.len(), 0, u16::MAX, Msg::Unfold(i, !open)));
             }
+            row_start(lines.len(), LineBreak::Hard, left);
             lines.push(Line::from(l));
             if open && !rest.is_empty() {
-                for md in super::md::render(&rest, body_w.saturating_sub(2), Style::default().fg(Color::Gray)) {
+                let start = lines.len();
+                for md in super::md::render_mapped(&rest, body_w.saturating_sub(2), Style::default().fg(Color::Gray), |row, join, margin| {
+                    row_start(start + row, join, left + margin);
+                }) {
                     let mut l = rail(lines.len(), None);
                     l.push(Span::raw("  "));
                     l.extend(md);
@@ -672,14 +686,28 @@ impl App {
                 }
             }
         }
-        flush(&mut crowd, &mut lines, crowd_at);
+        flush(&mut crowd, &mut lines, crowd_at, &mut row_start);
         (lines, buttons)
     }
 
     /// A member's thoughts in a row as tern's: a line each in italics on a
     /// rail, cut to the line, the first after who thought it; one opens to
     /// the whole of it on a click.
+    #[cfg(test)]
     pub(super) fn thought_lines(&self, run: &[usize], selected: Option<usize>, who_w: usize, body_w: usize) -> (Vec<Line<'static>>, Vec<Button>) {
+        self.thought_lines_mapped(run, selected, who_w, body_w, |_, _, _| {})
+    }
+
+    pub(super) fn thought_lines_mapped(
+        &self,
+        run: &[usize],
+        selected: Option<usize>,
+        who_w: usize,
+        body_w: usize,
+        mut row_start: impl FnMut(usize, crate::text::LineBreak, usize),
+    ) -> (Vec<Line<'static>>, Vec<Button>) {
+        use crate::text::LineBreak;
+        let left = 6 + who_w + 3;
         let dim = Style::default().fg(Color::DarkGray);
         let quiet = dim.add_modifier(Modifier::ITALIC);
         let mut lines: Vec<Line<'static>> = Vec::new();
@@ -696,7 +724,9 @@ impl App {
             let open = self.opened.contains(&i);
             buttons.push((lines.len(), 0, u16::MAX, Msg::Unfold(i, !open)));
             if open {
-                for (n, md) in super::md::render(text, body_w, quiet).into_iter().enumerate() {
+                let start = lines.len();
+                let rows = super::md::render_mapped(text, body_w, quiet, |row, join, margin| row_start(start + row, join, left + margin));
+                for (n, md) in rows.into_iter().enumerate() {
                     if n > 0 {
                         l = vec![Span::raw(" ".repeat(6 + who_w)), Span::styled(" ┊ ", dim)];
                     }
@@ -707,6 +737,7 @@ impl App {
                     lines.push(Line::from(std::mem::take(&mut l)));
                 }
             } else {
+                row_start(lines.len(), LineBreak::Hard, left);
                 // one row; a thought cut to it or of more lines ends in ▸,
                 // which says a click opens the rest
                 let (head, room) = (thought_head(text), body_w.saturating_sub(2));

@@ -23,6 +23,7 @@ pub(crate) enum LineBreak {
     #[default]
     Hard,
     Soft(usize),
+    Table,
 }
 
 /// Appends `s` to `out` in base64 (standard alphabet, padded).

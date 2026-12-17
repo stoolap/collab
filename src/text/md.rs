@@ -83,7 +83,7 @@ pub(crate) fn render_mapped(text: &str, width: usize, base: Style, mut row_start
                 rows.push(cells(row));
                 at += 1;
             }
-            table(&mut out, &rows, width, base);
+            table(&mut out, &rows, width, base, &mut row_start);
             continue;
         }
         // a rule: ---, *** or ___ alone
@@ -333,7 +333,7 @@ pub(crate) fn has_pipe_table(text: &str) -> bool {
 /// A table as columns: each as wide as its widest cell while they fit,
 /// the wide ones sharing what is left and wrapping in it; a rule under the
 /// head, │ between the columns.
-fn table(out: &mut Vec<MdLine>, rows: &[Vec<String>], width: usize, base: Style) {
+fn table(out: &mut Vec<MdLine>, rows: &[Vec<String>], width: usize, base: Style, row_start: &mut impl FnMut(usize, LineBreak, usize)) {
     let quiet = Style::default().fg(Color::DarkGray);
     let n = rows.iter().map(Vec::len).max().unwrap_or(0).max(1);
     let avail = width.saturating_sub(3 * (n - 1));
@@ -341,7 +341,7 @@ fn table(out: &mut Vec<MdLine>, rows: &[Vec<String>], width: usize, base: Style)
         // too narrow for columns: each row a line, its cells apart; no
         // rows × columns grid of runs, which one long row makes huge
         for row in rows {
-            wrap_into(out, &inline(&row.join(" │ "), base), width, ("", ""), |_, _, _| {});
+            wrap_into(out, &inline(&row.join(" │ "), base), width, ("", ""), &mut *row_start);
         }
         return;
     }
@@ -402,6 +402,7 @@ fn table(out: &mut Vec<MdLine>, rows: &[Vec<String>], width: usize, base: Style)
                 }
                 line.pop();
             }
+            row_start(out.len(), LineBreak::Table, 0);
             out.push(line);
         }
         if r == 0 {
