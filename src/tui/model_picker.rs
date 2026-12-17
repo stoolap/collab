@@ -77,7 +77,7 @@ impl App {
         }
     }
 
-    fn read_others(&mut self, home: &Path) {
+    pub(super) fn read_others(&mut self, home: &Path) {
         self.picker.others_home = Some(home.to_owned());
         self.picker.others = endpoint::list(home)
             .into_iter()

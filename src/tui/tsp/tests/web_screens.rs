@@ -93,24 +93,39 @@ fn tool_icon_shot_fixture() {
     let _ = record(&dir.join("tool-icons.jsonl"), &mut app);
 }
 
-/// The Members window of an eleven-member group with models of three
-/// providers, to shoot the same record in Tern and the web.
+/// The Members window and /model picker of an eleven-member group with
+/// models of three providers and two of the user's endpoints, to shoot
+/// the same records in Tern and the web: members.jsonl and model.jsonl.
 #[test]
-#[ignore = "export the Members window record outside the worktree"]
+#[ignore = "export the Members window and /model records outside the worktree"]
 fn members_shot_fixture() {
-    let path = std::env::var_os("COLLAB_MEMBERS_RECORD").unwrap();
+    use crate::harness::others::{endpoint, fake};
+    let dir = std::env::var_os("COLLAB_MEMBERS_RECORDS").unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let list = r#"{"data":[{"id":"qwen3-coder"}]}"#;
+    let (url, _, server) = fake::serve(vec![fake::json_reply(200, list), fake::json_reply(200, list)]);
+    for name in ["local", "openrouter"] {
+        endpoint::add(home.path(), name, &url, "fake-shot-key".into(), &std::sync::atomic::AtomicBool::new(false)).unwrap();
+    }
+    server.join().unwrap();
     let mut app = App::offline(&["claude", "fable", "luna", "opus", "astra", "sol", "carbon", "web1", "web2", "web3", "web4"]);
     for a in &mut app.agents[..4] {
         a.status = Status::Working;
     }
     app.agents[0].model = Some("anthropic/claude-opus-5-5".into());
     app.agents[0].effort = Some("medium".into());
-    app.picker.api_catalog = Some(["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"].map(String::from).to_vec());
-    app.picker.external_models = Some(["google/gemini-4-neon", "google/gemini-4-carbon"].map(String::from).to_vec());
-    app.panel = Some((Panel::Members, 0));
-    // the surface stays open, so the player leaves the window on screen
-    let log: String = record(Path::new(&path), &mut app).lines().filter(|l| !l.contains(r#""verb":"x""#)).map(|l| format!("{l}\n")).collect();
-    std::fs::write(&path, log).unwrap();
+    // one model a provider, so the /model picker shows the endpoints' rows too
+    app.picker.api_catalog = Some(vec!["gpt-6.3-astra".into()]);
+    app.picker.external_models = Some(vec!["google/gemini-4-neon".into()]);
+    app.read_others(home.path());
+    for (panel, name) in [(Panel::Members, "members"), (Panel::Model(0), "model")] {
+        app.panel = Some((panel, 0));
+        let path = Path::new(&dir).join(format!("{name}.jsonl"));
+        let _ = std::fs::remove_file(&path);
+        // the surface stays open, so the player leaves the window on screen
+        let log: String = record(&path, &mut app).lines().filter(|l| !l.contains(r#""verb":"x""#)).map(|l| format!("{l}\n")).collect();
+        std::fs::write(&path, log).unwrap();
+    }
 }
 
 #[test]

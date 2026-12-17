@@ -17,6 +17,17 @@
 
 use super::*;
 
+/// A model row's mark in the /model and Members pickers: the provider's
+/// logo, or for a model on one of the user's endpoints the endpoint
+/// name's initials, its hue from that name.
+pub(super) fn model_mark(m: &str) -> serde_json::Value {
+    // the rows' ids were checked when the endpoint was saved
+    match m.strip_prefix(crate::harness::others::endpoint::PREFIX).and_then(|rest| rest.split_once('/')) {
+        Some((name, _)) => serde_json::json!({ "text": name, "seed": name }),
+        None => serde_json::json!({ "text": m, "icon": crate::harness::Kind::of(Some(m)).features().icon }),
+    }
+}
+
 impl App {
     pub(super) fn job_hud(&self, hangs: bool) -> Option<Node<Msg>> {
         let jobs = self.progress_jobs();
@@ -467,8 +478,7 @@ impl App {
                 self.model_row_detail(i, &mut item, name, m == on);
                 item.icon = Some(if m == on { "check" } else { "cpu" }.into());
                 if m != "default" {
-                    let provider = crate::harness::Kind::of(Some(&m)).features().icon;
-                    item.mark = Some(serde_json::json!({ "text": m, "icon": provider }));
+                    item.mark = Some(model_mark(&m));
                 }
                 item
             })
@@ -542,8 +552,7 @@ impl App {
                 if m == "default" {
                     item.icon = Some("settings".into());
                 } else {
-                    let provider = crate::harness::Kind::of(Some(&m)).features().icon;
-                    item.mark = Some(serde_json::json!({ "text": m, "icon": provider }));
+                    item.mark = Some(model_mark(&m));
                 }
                 item
             })

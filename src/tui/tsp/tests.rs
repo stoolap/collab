@@ -32,6 +32,35 @@ fn tray_card(a: &Agent, role: Option<crate::runtime::hub::Role>, board: &str) ->
     super::cards::tray_card(a, role, board, None)
 }
 
+/// A model on one of the user's endpoints is marked by the endpoint's
+/// initials, the same in both pickers; the providers keep their logos.
+#[test]
+fn both_model_pickers_mark_an_endpoints_models_by_its_name() {
+    use crate::harness::others::{endpoint, fake};
+    let home = tempfile::tempdir().unwrap();
+    let names = ["workstation-ollama-lab-models-32", "b"];
+    let list = r#"{"data":[{"id":"team/tool:1"},{"id":"coder"}]}"#;
+    let (url, _, server) = fake::serve(names.iter().map(|_| fake::json_reply(200, list)).collect());
+    for name in names {
+        endpoint::add(home.path(), name, &url, "fake-mark-key".into(), &std::sync::atomic::AtomicBool::new(false)).unwrap();
+    }
+    server.join().unwrap();
+    let mut app = app();
+    app.read_others(home.path());
+    for picker in [app.model_picker(0), app.members_picker()] {
+        let view = picker.to_json();
+        let marks: std::collections::BTreeMap<_, _> =
+            view["p"]["items"].as_array().unwrap().iter().map(|row| (row["id"].as_str().unwrap().to_owned(), row["mark"].clone())).collect();
+        for name in names {
+            for id in ["team/tool:1", "coder"] {
+                assert_eq!(marks[&endpoint::member_model(name, id)], serde_json::json!({ "text": name, "seed": name }), "{name}/{id}");
+            }
+        }
+        let claude = marks.iter().find(|(id, _)| crate::harness::Kind::of(Some(id)) == crate::harness::Kind::Claude && *id != "default");
+        assert_eq!(claude.unwrap().1["icon"], "provider:anthropic", "{marks:?}");
+    }
+}
+
 #[test]
 fn both_model_pickers_warn_when_default_changes_an_others_endpoint() {
     let mut app = app();
