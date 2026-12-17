@@ -16,8 +16,12 @@
   --accent-fill-hover: color-mix(in srgb, var(--accent) 88%, black);
   --bad-ink: var(--bad);
   --bad-fill: var(--bad);
-  --tc-other: var(--t4);
+  /* The span categories, one set: the overview, the legend, the blocks, the steps and the chip. */
+  --tc-explore: light-dark(#1d87ad, #5bbfe0);
+  --tc-edit: light-dark(#7f8714, #bcc556);
   --tc-run: light-dark(#7a5ccc, #a58cf0);
+  --tc-agents: light-dark(#a24a9e, #da8dd5);
+  --tc-other: var(--t4);
   --row-r: 6px;
   --tape-sans: system-ui, sans-serif;
   --tape-mono: ui-monospace, monospace;
@@ -55,6 +59,36 @@
 .sf-tape .sf-tape-sub > :is(.sf-tape-el, .sf-tape-failed)::before { content: "·"; margin-right: 6px; color: var(--t4); }
 .sf-tape .sf-tape-sub > .sf-tape-failed { color: var(--bad-ink); }
 .sf-tape.follow .sf-tape-follow { background: var(--accent-tint); color: var(--accent-ink); }
+.sf-tape .sf-tape-zoom { display: inline-flex; align-items: center; gap: 2px; height: 24px; padding: 0 2px; border-radius: 7px; box-shadow: inset 0 0 0 1px var(--l1); }
+.sf-tape :is(.sf-tape-zin, .sf-tape-zout, .sf-tape-fit) {
+  display: inline-flex; align-items: center; justify-content: center; height: 24px; min-width: 24px; padding: 0 8px; border-radius: 6px;
+  background: var(--fill-2); color: var(--t2); font: 500 12px/16px var(--tape-sans);
+}
+.sf-tape :is(.sf-tape-zin, .sf-tape-zout) { padding: 0; }
+.sf-tape :is(.sf-tape-zin, .sf-tape-zout, .sf-tape-fit):hover { background: var(--fill-3); color: var(--t1); }
+.sf-tape :is(.sf-tape-zin, .sf-tape-zout).off { background: none; color: var(--t4); }
+.sf-tape .sf-tape-zv { min-width: 58px; text-align: center; color: var(--t2); font: 500 12px/16px var(--tape-sans); }
+
+/* The legend and the overview: a row per category in the order of the legend, failures underneath. */
+.sf-tape [data-cat] { --cat: var(--tc-other); }
+.sf-tape [data-cat="explore"] { --cat: var(--tc-explore); }
+.sf-tape [data-cat="edit"] { --cat: var(--tc-edit); }
+.sf-tape [data-cat="run"] { --cat: var(--tc-run); }
+.sf-tape [data-cat="agents"] { --cat: var(--tc-agents); }
+.sf-tape .sf-tape-sw { flex: none; width: 8px; height: 8px; border-radius: 2px; background: var(--cat); }
+.sf-tape .sf-tape-orow { flex: none; display: grid; grid-template-columns: var(--tape-lbl) 1fr; align-items: center; height: 62px; margin: 0 22px; }
+.sf-tape .sf-tape-legend { display: grid; grid-template-columns: 64px 64px; row-gap: 3px; padding-left: 10px; color: var(--t2); font: 500 11px/14px var(--tape-sans); }
+.sf-tape .sf-tape-lg { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.sf-tape .sf-tape-over {
+  position: relative; height: 46px; display: flex; flex-direction: column; justify-content: space-between; padding: 2px 0;
+  box-sizing: border-box; border-radius: 6px; background: var(--fill-1); box-shadow: inset 0 0 0 1px var(--l1); overflow: hidden;
+}
+.sf-tape .sf-tape-ov-row { position: relative; height: 6px; }
+.sf-tape .sf-tape-ov-row > i { position: absolute; top: 0; bottom: 0; min-width: 1px; background: var(--cat); }
+.sf-tape .sf-tape-ov-err { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; }
+.sf-tape .sf-tape-ov-err > i { position: absolute; top: 0; bottom: 0; min-width: 1px; background: var(--bad-fill); }
+.sf-tape .sf-tape-dim { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--card) 62%, transparent); }
+.sf-tape .sf-tape-win { position: absolute; top: 0; bottom: 0; box-sizing: border-box; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--accent); background: var(--fill-2); }
 
 .sf-tape .sf-tape-axis {
   flex: none; display: grid; grid-template-columns: var(--tape-lbl) 1fr; align-items: center; margin: 0 22px;
@@ -96,7 +130,7 @@
 
 .sf-tape .sf-tape-span {
   position: absolute; top: 11px; min-width: 2px; height: 22px; box-sizing: border-box; display: flex; align-items: center; gap: 5px;
-  padding: 0 6px; border-radius: 4px; background: var(--tc-other); box-shadow: inset -1px 0 0 rgb(0 0 0 / 24%);
+  padding: 0 6px; border-radius: 4px; background: var(--cat); box-shadow: inset -1px 0 0 rgb(0 0 0 / 24%);
   color: light-dark(#fff, #000); font: 560 11px/14px var(--tape-sans); white-space: nowrap; overflow: hidden;
 }
 .sf-tape .sf-tape-span[data-state="err"] { background: var(--bad-fill); }
@@ -116,6 +150,34 @@
 .sf-tape .sf-tape-none { padding: 48px 0; text-align: center; color: var(--t3); font: 400 13px/18px var(--tape-sans); }
 
 .sf-tape .sf-tape-lower { flex: 1 1 0; min-height: 168px; display: flex; flex-direction: row; justify-content: flex-end; box-shadow: 0 -1px 0 var(--l1); }
+
+/* The Steps list: the selected lane's calls, a step's commands under it. */
+.sf-tape .sf-tape-log { flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: 12px 8px 8px 22px; }
+.sf-tape .sf-tape-log-head { flex: none; display: flex; align-items: center; justify-content: space-between; height: 22px; padding: 0 10px; }
+.sf-tape .sf-tape-log-n { color: var(--t3); font: 400 12px/16px var(--tape-sans); }
+.sf-tape .sf-tape-calls { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+.sf-tape :is(.sf-tape-call, .sf-tape-cmd) { display: flex; align-items: center; gap: 8px; border-radius: var(--row-r); white-space: nowrap; }
+.sf-tape .sf-tape-call { height: 24px; padding: 0 10px; color: var(--t1); font: 400 13px/16px var(--tape-sans); }
+.sf-tape :is(.sf-tape-call, .sf-tape-cmd):hover { background: var(--fill-2); }
+.sf-tape :is(.sf-tape-call, .sf-tape-cmd).at { background: var(--fill-3); }
+.sf-tape .sf-tape-call-t { flex: none; width: 44px; color: var(--t3); }
+.sf-tape :is(.sf-tape-call-l, .sf-tape-cmd-l) { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sf-tape :is(.sf-tape-call, .sf-tape-cmd) > .sf-fg { flex: none; }
+.sf-tape :is(.sf-tape-call, .sf-tape-cmd) > .sf-fg[data-state="ok"] { --fg: var(--t3); }
+.sf-tape :is(.sf-tape-call, .sf-tape-cmd) > .sf-fg[data-state="run"] { --fg: var(--accent); }
+.sf-tape :is(.sf-tape-call, .sf-tape-cmd) > .sf-fg[data-state="err"] { --fg: var(--bad); }
+.sf-tape :is(.sf-tape-call-d, .sf-tape-cmd-d) { flex: none; width: 48px; text-align: right; color: var(--t3); font: 400 12px/16px var(--tape-sans); }
+.sf-tape .sf-tape-cmds { margin-left: 58px; padding-left: 6px; box-shadow: inset 1px 0 0 var(--l1); }
+.sf-tape .sf-tape-cmd { height: 20px; padding: 0 10px 0 4px; color: var(--t2); font: 400 12px/16px var(--tape-mono); }
+.sf-tape .sf-tape-cmd:has(> .sf-fg[data-state="err"]) .sf-tape-cmd-l { color: var(--bad-ink); }
+.sf-tape .sf-tape-cmd-r { flex: none; color: var(--t3); font: 400 12px/16px var(--tape-sans); }
+.sf-tape .sf-tape-cmd-w { flex: none; position: relative; width: 64px; height: 4px; border-radius: 2px; background: var(--fill-2); overflow: hidden; }
+.sf-tape .sf-tape-cmd-b { position: absolute; top: 0; bottom: 0; min-width: 1px; border-radius: 2px; background: var(--tc-run); }
+.sf-tape .sf-tape-cmd-b[data-state="err"] { background: var(--bad-fill); }
+.sf-tape .sf-tape-cat {
+  display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 7px; border-radius: 6px; white-space: nowrap;
+  background: var(--fill-2); box-shadow: inset 0 0 0 1px var(--l1); color: var(--t2); font: 600 11px/1 var(--tape-sans);
+}
 .sf-tape .sf-tape-insp {
   flex: none; width: clamp(280px, 32%, 360px); min-height: 0; display: flex; flex-direction: column;
   background: var(--fill-1); box-shadow: -1px 0 0 var(--l1);
@@ -164,7 +226,7 @@
 .sf-tape .sf-tape-keys { display: flex; align-items: center; gap: 10px; min-width: 0; overflow: hidden; color: var(--t3); }
 .sf-tape .sf-tape-key { display: inline-flex; align-items: center; gap: 3px; }
 .sf-tape .sf-tape-key > span:last-child { margin-left: 2px; }
-.sf-tape.empty :is(.sf-tape-axis, .sf-tape-curbox, .sf-tape-lower) { display: none; }
+.sf-tape.empty :is(.sf-tape-orow, .sf-tape-axis, .sf-tape-curbox, .sf-tape-lower) { display: none; }
 
 @keyframes sf-tape-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) {

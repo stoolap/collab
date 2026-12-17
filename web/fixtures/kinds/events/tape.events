@@ -11,3 +11,5 @@
 {"ev":"action","id":"layer.tape.t","act":"fleet.tape","value":"off","sf":"s1"}
 {"ev":"action","id":"layer.tape.t","act":"tray.thread","value":"juniper","sf":"s1"}
 {"ev":"action","id":"layer.tape.t","act":"fleet.tape","value":"off","sf":"s1"}
+{"ev":"action","id":"layer.tape.t","act":"tray.thread","value":"juniper","sf":"s1"}
+{"ev":"action","id":"layer.tape.t","act":"fleet.tape","value":"off","sf":"s1"}

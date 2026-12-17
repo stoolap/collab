@@ -59,6 +59,8 @@ recording to inspect its last drawn frame. Move the **Frame** slider, or focus
 it and use the arrow keys, to inspect earlier frames. The library itself
 processes `x` and closes the surface; only the inspector holds the last frame.
 Unlike Tern, the web draws a placeholder for a kind outside its vocabulary.
+In the Work Tape, O fits the window to the whole Tape, as the Fit button does
+and as the key help says; in Tern 0.9.60 the key changes nothing.
 
 Run `sh web/replay.sh` to open the synthetic Collab screen corpus in the same
 inspector. The command needs Node and `cargo nextest`. It serves on loopback,

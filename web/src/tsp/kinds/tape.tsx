@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import type { Node } from "../../engine";
 import { classes, number, text, type NodeView, type Renderers } from "../common";
@@ -6,11 +6,16 @@ import { linkKind } from "../content/markdown-tokens";
 import type { ViewStore } from "../store";
 import { Icon } from "./symbols";
 import { useStore } from "../view";
+import {
+  categories, category, categoryName, center, focus, merged, pan, panShare, place, shown, stepFrom, zoomBy, zoomTo,
+  narrowest, type Category, type Zoom,
+} from "./tape-view";
 
 // The Work Tape as Tern draws `omp.tape` (protocol/surfaces, Tape): a lane per tray item, its
-// spans along a time axis, a time cursor, and a moment inspector for the selected lane's span at
-// the cursor. Its children are data, none is mounted. While it shows it takes every key, as Tern
-// does. What the user does arrives on the `omp.tape` node, field by field as Tern sends it.
+// spans along a time axis, a time cursor, the steps of the selected lane and a moment inspector
+// for its span at the cursor. Its children are data, none is mounted. While it shows it takes
+// every key, as Tern does. What the user does arrives on the `omp.tape` node, field by field as
+// Tern sends it; zoom, pan and the overview stay in the page, as Tern keeps them in the pane.
 
 /** The props each Tape role takes, on top of its kind's. */
 export const tapeRoleProps = {
@@ -22,15 +27,24 @@ export const tapeRoleProps = {
 
 /** ←/→ move the cursor this far. */
 export const scrubMs = 30_000;
+/** A press on a zoomed track that moves less than this many pixels is a click, not a pan. */
+const slop = 4;
+/** A wheel's pixel of travel zooms by e^this. */
+const wheelZoom = 0.0045;
 const second = 1000, minute = 60 * second, hour = 60 * minute, day = 24 * hour;
-const steps = [1, 2, 5, 10, 15, 30].map(s => s * second).concat([1, 2, 5, 10, 15, 30].map(m => m * minute), [1, 2, 3, 6, 12].map(h => h * hour));
+const steps = [1, 2, 5, 10, 15, 30].map(s => s * second).concat([1, 2, 3, 5, 10, 15, 30].map(m => m * minute), [1, 2, 3, 6, 12].map(h => h * hour));
+// The minor step Tern 0.9.60 draws under the major steps it was seen with; under the others, a fifth.
+const minors = new Map([[second, 200], [30 * second, 5 * second], [minute, 15 * second], [2 * minute, 30 * second], [3 * minute, minute], [5 * minute, minute]]);
 
-/** The axis's major step: the smallest that leaves at most five of them; past a day, 1, 2 or 5 times a power of ten days. */
+/** The axis's major step: the smallest that leaves at most six of them; past a day, 1, 2 or 5 times a power of ten days. */
 export function axisStep(span: number) {
-  const fixed = steps.find(s => span / s <= 5);
+  const fixed = steps.find(s => span / s <= 6);
   if (fixed) return fixed;
-  for (let s = day; ; s *= 10) for (const m of [1, 2, 5]) if (span / (s * m) <= 5) return s * m;
+  for (let s = day; ; s *= 10) for (const m of [1, 2, 5]) if (span / (s * m) <= 6) return s * m;
 }
+
+/** The axis's minor step under the major step `major`. */
+export const minorStep = (major: number) => minors.get(major) ?? major / 5;
 const two = (n: number) => String(n).padStart(2, "0");
 
 /** A time on the axis, from the Tape's start: `04:00`, `1:04:00`. */
@@ -50,7 +64,8 @@ export function duration(ms: number) {
 
 type Lookup = (id: string) => Node | undefined;
 type Timed = { node: Node; from: number; to: number; open: boolean };
-type Lane = { node: Node; ref: string; name: string; kind: string; status: string; meta?: string; spans: Timed[] };
+type Step = Timed & { cat: Category; cmds: Timed[] };
+type Lane = { node: Node; ref: string; name: string; kind: string; status: string; meta?: string; spans: Step[] };
 type Door = { kind: "file" | "agent" | "job" | "url"; value: string; line?: number };
 
 function children(node: Node, role: string, lookup: Lookup) {
@@ -82,8 +97,8 @@ function door(value: unknown): Door | undefined {
 }
 
 /** The selected lane's span at the cursor, else the last one that ended before it. */
-export function stepAt(spans: readonly Timed[], at: number) {
-  let step: Timed | undefined;
+export function stepAt<T extends Timed>(spans: readonly T[], at: number) {
+  let step: T | undefined;
   for (const span of spans) {
     if (span.from > at) continue;
     const covers = span.to >= at;
@@ -95,6 +110,7 @@ export function stepAt(spans: readonly Timed[], at: number) {
 const glyphOf = (state: unknown) => state === "err" ? "failed" : state === "run" ? "running" : "done";
 const doorSub = { agent: "Agent thread", job: "Job output", file: "File", url: "Link" } as const;
 const doorIcon = { agent: "user", job: "terminal", file: "file", url: "link" } as const;
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
 // The Tape's nodes below it, read again when any of them changes: its lanes, spans and commands are
 // data it draws itself, not views of their own. The array stays the same while none changed.
@@ -118,31 +134,60 @@ function useTree(store: ViewStore, id: string) {
     const off = ids.split(" ").map(at => store.subscribe(at, notify));
     return () => off.forEach(stop => stop());
   }, [store, ids]);
-  const now = useSyncExternalStore(subscribe, read).map(node => node.id).join(" ");
+  const nodes = useSyncExternalStore(subscribe, read);
+  const now = nodes.map(node => node.id).join(" ");
   if (now !== ids) setIds(now);
+  return nodes;
+}
+
+// Follows a press until its release: `move` with each pointer move, `up` with the release.
+function follow(e: ReactPointerEvent<HTMLElement>, move: (m: PointerEvent) => void, up?: (m: PointerEvent) => void) {
+  const el = e.currentTarget;
+  el.setPointerCapture?.(e.pointerId);
+  const end = (m: PointerEvent) => {
+    el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", end); el.removeEventListener("pointercancel", end);
+    if (m.type === "pointerup") up?.(m);
+  };
+  el.addEventListener("pointermove", move);
+  el.addEventListener("pointerup", end);
+  el.addEventListener("pointercancel", end);
 }
 
 function Tape({ node, attrs, emit }: NodeView) {
   const store = useStore();
-  useTree(store, node.id);
+  const nodes = useTree(store, node.id);
   const p = node.props;
-  const lookup = (id: string) => store.node(id);
   const start = number(p.start) ?? 0;
   const now = Math.max(start, number(p.now) ?? start);
   const span = now - start;
-  const lanes: Lane[] = children(node, "omp.tape.lane", lookup).map(lane => ({
-    node: lane, ref: text(lane.props.ref) ?? lane.id, name: text(lane.props.name) ?? text(lane.props.ref) ?? lane.id,
-    kind: text(lane.props.kind) ?? "agent", status: text(lane.props.status) ?? "stopped", meta: text(lane.props.meta) || undefined,
-    spans: timed(lane, "omp.tape.span", now, lookup),
-  }));
+  // Rebuilt only when a node below the Tape changed, so a scrub redraws no step or overview row.
+  const lanes: Lane[] = useMemo(() => {
+    const lookup = (id: string) => store.node(id);
+    return children(node, "omp.tape.lane", lookup).map(lane => {
+      const kind = text(lane.props.kind) ?? "agent";
+      const spans = timed(lane, "omp.tape.span", now, lookup).sort((a, b) => a.from - b.from)
+        .map(s => ({ ...s, cat: category(text(s.node.props.tool), kind), cmds: timed(s.node, "omp.tape.cmd", now, lookup) }));
+      return {
+        node: lane, ref: text(lane.props.ref) ?? lane.id, name: text(lane.props.name) ?? text(lane.props.ref) ?? lane.id,
+        kind, status: text(lane.props.status) ?? "stopped", meta: text(lane.props.meta) || undefined, spans,
+      };
+    });
+  }, [nodes, store]); // `nodes` changes with any node below the Tape, `node` and `now` among them
   // The cursor rides the live edge (`undefined`) until the user moves it.
   const [cursor, setCursor] = useState<number | undefined>(p.follow === false ? now : undefined);
   const [pick, setPick] = useState<string>();
+  const [zoom, setZoom] = useState<Zoom>();
   const selected = lanes.find(lane => lane.ref === pick) ?? lanes[0];
-  const follow = cursor === undefined;
-  const at = follow ? now : Math.min(now, Math.max(start, cursor));
+  const following = cursor === undefined;
+  const at = following ? now : clamp(cursor, start, now);
   const step = selected && stepAt(selected.spans, at);
-  const where = (t: number) => span ? 100 * Math.min(1, Math.max(0, (t - start) / span)) : 100;
+  const cmdAt = step?.cmds.find(cmd => cmd.from <= at && cmd.to >= at);
+  const view = shown(zoom, start, now);
+  const len = view.to - view.from;
+  // A window as long as the Tape, or longer once its start moved, shows all of it.
+  const zoomed = zoom && zoom.len < span ? zoom : undefined;
+  const where = (t: number) => len ? 100 * (t - view.from) / len : 100;
+  const inView = (t: number) => t >= view.from && t <= view.to;
   const failed = lanes.filter(lane => lane.status === "failed").length;
 
   const act = (name: string, value: string) => emit({ ev: "action", act: name, value });
@@ -153,21 +198,48 @@ function Tape({ node, attrs, emit }: NodeView) {
     const next = lanes[Math.min(lanes.length - 1, Math.max(0, i + by))];
     if (next) setPick(next.ref);
   };
+  // The cursor put at `t`; a window that no longer shows it comes to it.
+  const moveCursor = (t: number) => {
+    const to = clamp(t, start, now);
+    setCursor(to);
+    setZoom(z => center(z, start, now, to));
+  };
+  const toLive = () => { setCursor(undefined); setZoom(z => z && { len: z.len }); };
+  const zoomIn = () => setZoom(z => zoomTo(z, start, now, len / zoomBy, at));
+  const zoomOut = () => setZoom(z => zoomTo(z, start, now, len * zoomBy, at));
+  const focusOn = (s: Timed) => setZoom(focus(s.from, s.to, start, now));
+  const stepBy = (by: 1 | -1) => {
+    const next = selected && stepFrom(selected.spans, step, by);
+    if (next) moveCursor(next.from);
+  };
 
-  // Every key is the Tape's while it shows: its own move the cursor and the lanes, the rest do nothing.
+  // The Steps list's calls reach the latest state through this, so the list redraws only when its lane or step does.
+  const latest = useRef({ moveCursor, focusOn });
+  latest.current = { moveCursor, focusOn };
+  const stepActs = useMemo(() => ({ cursor: (t: number) => latest.current.moveCursor(t), focus: (s: Timed) => latest.current.focusOn(s) }), []);
+  const setWindow = useCallback((z: Zoom) => setZoom(z), []);
+
+  // Every key is the Tape's while it shows: its own move the cursor, the window and the lanes, the rest do nothing.
   const keys = useRef<(e: KeyboardEvent) => boolean>(() => false);
   keys.current = e => {
     if (e.metaKey || e.ctrlKey || e.altKey) return true;
     // The key comes from the surface's own listener, not React's: draw its move before the next key.
     flushSync(() => {
-      switch (e.key) {
-        case "ArrowLeft": case "ArrowRight": setCursor(Math.min(now, Math.max(start, at + (e.key === "ArrowLeft" ? -scrubMs : scrubMs)))); break;
-        case "Home": setCursor(start); break;
-        case "End": setCursor(undefined); break;
+      switch (e.key.length === 1 ? e.key.toLowerCase() : e.key) {
+        case "ArrowLeft": case "ArrowRight": moveCursor(at + (e.key === "ArrowLeft" ? -scrubMs : scrubMs)); break;
+        case "Home": moveCursor(start); break;
+        case "End": toLive(); break;
         case "ArrowUp": lane(-1); break;
         case "ArrowDown": lane(1); break;
         case "Enter": if (selected) thread(selected.ref); break;
         case "Escape": back(); break;
+        case "w": case "=": case "+": zoomIn(); break;
+        case "s": case "-": zoomOut(); break;
+        case "a": case "d": setZoom(z => pan(z, start, now, (e.key.toLowerCase() === "a" ? -panShare : panShare) * len)); break;
+        case ",": stepBy(-1); break;
+        case ".": stepBy(1); break;
+        case "f": if (step) focusOn(step); break;
+        case "o": setZoom(undefined); break;
       }
     });
     return true;
@@ -180,38 +252,78 @@ function Tape({ node, attrs, emit }: NodeView) {
     return () => { if (store.tape === take) store.tape = undefined; };
   }, [store]);
 
-  // A press or a drag on a track selects its lane and puts the cursor where it is.
-  const scrub = (lane: Lane, e: ReactPointerEvent<HTMLElement>) => {
+  // The wheel over a track zooms about the time under the pointer; sideways, it pans.
+  const body = useRef<HTMLDivElement>(null);
+  const wheel = useRef<(e: WheelEvent) => void>(() => {});
+  wheel.current = e => {
+    const track = (e.target as Element | null)?.closest?.(".sf-tape-track");
+    if (!track) return;
+    e.preventDefault();
+    const box = track.getBoundingClientRect();
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? box.width : 1;
+    const dx = e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX, dy = e.shiftKey ? 0 : e.deltaY;
+    if (Math.abs(dx) > Math.abs(dy)) {
+      setZoom(z => pan(z, start, now, box.width ? dx * unit * len / box.width : 0));
+      return;
+    }
+    const pointer = view.from + len * clamp(box.width ? (e.clientX - box.left) / box.width : 1, 0, 1);
+    setZoom(z => zoomTo(z, start, now, len * Math.exp(dy * unit * wheelZoom), pointer));
+  };
+  useEffect(() => {
+    const el = body.current;
+    if (!el) return;
+    const take = (e: WheelEvent) => wheel.current(e);
+    el.addEventListener("wheel", take, { passive: false });
+    return () => el.removeEventListener("wheel", take);
+  }, []);
+
+  const timeAt = (box: DOMRect, x: number) => view.from + len * clamp(box.width ? (x - box.left) / box.width : 1, 0, 1);
+  // A press or a drag on the axis puts the cursor where it is.
+  const scrubAxis = (e: ReactPointerEvent<HTMLElement>) => {
     if (e.button !== 0) return;
     const box = e.currentTarget.getBoundingClientRect();
-    const place = (x: number) => setCursor(start + span * Math.min(1, Math.max(0, box.width ? (x - box.left) / box.width : 1)));
+    moveCursor(timeAt(box, e.clientX));
+    follow(e, m => moveCursor(timeAt(box, m.clientX)));
+  };
+  // A press on a track selects its lane. Showing all of the Tape, it puts the cursor where it is and
+  // a drag scrubs; zoomed in, a drag moves the window and a press that hardly moves puts the cursor.
+  const press = (lane: Lane, e: ReactPointerEvent<HTMLElement>) => {
+    if (e.button !== 0) return;
+    const box = e.currentTarget.getBoundingClientRect();
     setPick(lane.ref);
-    place(e.clientX);
-    const el = e.currentTarget;
-    el.setPointerCapture?.(e.pointerId);
-    const move = (m: PointerEvent) => place(m.clientX);
-    const up = () => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up); };
-    el.addEventListener("pointermove", move);
-    el.addEventListener("pointerup", up);
-    el.addEventListener("pointercancel", up);
+    if (!zoomed) {
+      moveCursor(timeAt(box, e.clientX));
+      follow(e, m => moveCursor(timeAt(box, m.clientX)));
+      return;
+    }
+    const x0 = e.clientX, z0 = zoomed;
+    let panning = false;
+    follow(e, m => {
+      if (!panning && Math.abs(m.clientX - x0) < slop) return;
+      panning = true;
+      setZoom(pan(z0, start, now, box.width ? -(m.clientX - x0) * len / box.width : 0));
+    }, m => { if (!panning) moveCursor(timeAt(box, m.clientX)); });
   };
 
-  // The axis: major ticks at a round step, minor ones at a fifth of it, the live edge labelled `now`.
-  const major = axisStep(span);
-  const ticks: ReactNode[] = [], minors: ReactNode[] = [], grid: ReactNode[] = [];
-  for (let t = 0; t < span; t += major / 5) {
-    const x = where(start + t), isMajor = t % major === 0;
-    if (!isMajor) { minors.push(<i key={t} className="sf-tape-mt" style={{ left: `${x}%` }} />); continue; }
-    if (t > 0) grid.push(<i key={t} className="sf-tape-gl" style={{ left: `${x}%` }} />);
+  // The axis: major ticks at round times from the Tape's start, minor ones between, the live edge labelled `now`.
+  const major = axisStep(len);
+  const minor = minorStep(major), per = Math.round(major / minor);
+  const ticks: ReactNode[] = [], small: ReactNode[] = [], grid: ReactNode[] = [];
+  const edgeShows = view.to === now;
+  for (let i = Math.ceil((view.from - start) / minor); start + i * minor < view.to; i++) {
+    const t = i * minor, x = where(start + t);
+    if (i % per !== 0) { small.push(<i key={t} className="sf-tape-mt" style={{ left: `${x}%` }} />); continue; }
+    if (start + t > view.from) grid.push(<i key={t} className="sf-tape-gl" style={{ left: `${x}%` }} />);
     // A label too near the live edge's, or the cursor's while it is off the edge, gives way.
-    const crowded = span - t < major * 0.6 || (!follow && Math.abs(start + t - at) < span * 0.06);
+    const crowded = (edgeShows && view.to - (start + t) < major * 0.6) || (!following && Math.abs(start + t - at) < len * 0.06);
     if (!crowded) ticks.push(<span key={t} className={classes("sf-tape-tick", t === 0 && "start")} style={{ left: `${x}%` }}>{clock(t)}</span>);
   }
-  const nowHidden = !follow && now - at < span * 0.08;
+  const nowShows = edgeShows && (following || now - at >= len * 0.08);
 
   const target = step && door(step.node.props.target);
   const stepState = step && text(step.node.props.state);
-  return <div {...attrs} className={classes(attrs.className, "sf-tape", follow && "follow", !lanes.length && "empty")}>
+  const tool = step && text(step.node.props.tool);
+  return <div {...attrs} className={classes(attrs.className, "sf-tape", following && "follow", zoomed && "zoomed", !lanes.length && "empty")}>
     <div className="sf-tape-head">
       <div className="sf-tape-top">
         <h1 className="sf-tape-title">Work Tape</h1>
@@ -224,27 +336,34 @@ function Tape({ node, attrs, emit }: NodeView) {
         <span className="sf-tape-el">{duration(span)} elapsed</span>
         {failed > 0 && <span className="sf-tape-failed">{failed} failed</span>}
         <span className="sf-tape-gap" />
-        <button type="button" className="sf-tape-follow" onClick={() => setCursor(undefined)}><span className="t">Follow live</span></button>
+        <div className="sf-tape-zoom">
+          <button type="button" className={classes("sf-tape-zout", !zoomed && "off")} aria-label="Zoom out" disabled={!zoomed} onClick={zoomOut}><span className="t">−</span></button>
+          <span className="sf-tape-zv">{zoomed ? duration(len) : "All"}</span>
+          <button type="button" className={classes("sf-tape-zin", len <= narrowest && "off")} aria-label="Zoom in" disabled={len <= narrowest} onClick={zoomIn}><span className="t">+</span></button>
+        </div>
+        {zoomed && <button type="button" className="sf-tape-fit" onClick={() => setZoom(undefined)}><span className="t">Fit</span></button>}
+        <button type="button" className="sf-tape-follow" onClick={toLive}><span className="t">Follow live</span></button>
       </div>
     </div>
+    <Overview lanes={lanes} start={start} now={now} from={view.from} to={view.to} zoom={zoomed} setZoom={setWindow} />
     <div className="sf-tape-axis">
       <span className="sf-tape-axis-h">Thread / job</span>
-      <div className="sf-tape-ticks">
+      <div className="sf-tape-ticks" onPointerDown={scrubAxis}>
         <div className="sf-tape-strip">
           {ticks}
-          {!nowHidden && <span className="sf-tape-tick now" style={{ left: "100%" }}>{clock(span)} now</span>}
-          {minors}
-          {!follow && <span className="sf-tape-ph" style={{ left: `${where(at)}%` }}>{clock(at - start)}</span>}
+          {nowShows && <span className="sf-tape-tick now" style={{ left: "100%" }}>{clock(span)} now</span>}
+          {small}
+          {!following && inView(at) && <span className="sf-tape-ph" style={{ left: `${where(at)}%` }}>{clock(at - start)}</span>}
         </div>
       </div>
     </div>
-    <div className="sf-tape-body">
+    <div className="sf-tape-body" ref={body}>
       <div className="sf-tape-grid">
         <div className="sf-tape-curbox">
           <div className="sf-tape-strip">
             {grid}
-            <i className="sf-tape-edge" style={{ left: "100%" }} />
-            <i className="sf-tape-cur" style={{ left: `${where(at)}%` }} />
+            {edgeShows && <i className="sf-tape-edge" style={{ left: "100%" }} />}
+            {inView(at) && <i className="sf-tape-cur" style={{ left: `${where(at)}%` }} />}
           </div>
         </div>
         {lanes.map(lane => <div key={lane.node.id} className="sf-tape-lane" data-lane={lane.ref} data-status={lane.status}
@@ -253,13 +372,15 @@ function Tape({ node, attrs, emit }: NodeView) {
             <div className="sf-tape-name"><i className="sf-fg sf-tape-glyph" data-g={lane.status} /><span className="sf-tape-nm">{lane.name}</span></div>
             <div className="sf-tape-meta">{lane.meta ?? (lane.spans.length ? duration(Math.max(...lane.spans.map(s => s.to)) - Math.min(...lane.spans.map(s => s.from))) : "")}</div>
           </div>
-          <div className="sf-tape-track" onPointerDown={e => scrub(lane, e)}>
+          <div className="sf-tape-track" onPointerDown={e => press(lane, e)}>
             <div className="sf-tape-strip">
               {lane.spans.map(s => {
+                // A span outside the window is not drawn; one partly in it is cut at the track's edge.
+                if (s.to < view.from || s.from > view.to) return null;
                 const left = where(s.from), width = where(s.to) - left;
-                const ticks = timed(s.node, "omp.tape.cmd", now, lookup);
+                const ticks = s.cmds;
                 return <div key={s.node.id} className={classes("sf-tape-span", s.open && "open", lane === selected && s === step && "at")}
-                  data-state={text(s.node.props.state)} title={text(s.node.props.label)} style={{ left: `${left}%`, width: `${width}%` }}>
+                  data-state={text(s.node.props.state)} data-cat={s.cat} title={text(s.node.props.label)} style={{ left: `${left}%`, width: `${width}%` }}>
                   <i className="sf-fg sf-tape-glyph" data-g={glyphOf(s.node.props.state)} />
                   <span className="sf-tape-sl">{text(s.node.props.label)}</span>
                   {ticks.length >= 2 && ticks.map((cmd, i) => <i key={cmd.node.id} className={classes("sf-tape-cmdtick", i % 2 === 1 && "alt")}
@@ -275,12 +396,14 @@ function Tape({ node, attrs, emit }: NodeView) {
       {!lanes.length && <div className="sf-tape-none">Nothing ran yet</div>}
     </div>
     <div className="sf-tape-lower">
+      {selected && <Steps lane={selected} at={step} cmdAt={cmdAt} start={start} acts={stepActs} />}
       <aside className="sf-tape-insp" aria-label="Moment inspector">
         <div className="sf-tape-insp-body">
           <span className="sf-tape-eyebrow">Moment</span>
           {step ? <div className="sf-tape-moment">
             <div className="sf-tape-chips">
               <span className="sf-tape-badge" data-status={glyphOf(stepState)}><i className="sf-fg" data-g={glyphOf(stepState)} />{glyphOf(stepState)}</span>
+              <span className="sf-tape-cat" data-cat={step.cat}><i className="sf-tape-sw" />{categoryName[step.cat]}{tool ? ` · ${tool}` : ""}</span>
             </div>
             <h2 className="sf-tape-insp-title">{text(step.node.props.label)}</h2>
             <div className="sf-tape-insp-meta">{selected!.name} · {clock(step.from - start)} → {step.open ? "now" : clock(step.to - start)} · {duration(step.to - step.from)}</div>
@@ -297,17 +420,116 @@ function Tape({ node, attrs, emit }: NodeView) {
     </div>
     <div className="sf-tape-foot">
       <strong className="sf-tape-time">Time cursor · {clock(at - start)}</strong>
-      <span className="sf-tape-mode">{follow ? "Following live edge" : "Scrubbed into history"}</span>
+      <span className="sf-tape-mode">{following ? "Following live edge" : "Scrubbed into history"}</span>
       <span className="sf-tape-gap" />
       <span className="sf-tape-keys">
         <span className="sf-tape-key"><span className="kbd">←</span><span className="kbd">→</span><span>scrub</span></span>
         <span className="sf-tape-key"><span className="kbd">↑</span><span className="kbd">↓</span><span>lane</span></span>
+        <span className="sf-tape-key"><span className="kbd">,</span><span className="kbd">.</span><span>step to step</span></span>
+        <span className="sf-tape-key"><span className="kbd">W</span><span className="kbd">S</span><span>zoom</span></span>
+        <span className="sf-tape-key"><span className="kbd">A</span><span className="kbd">D</span><span>pan</span></span>
+        <span className="sf-tape-key"><span className="kbd">F</span><span>focus</span></span>
+        <span className="sf-tape-key"><span className="kbd">O</span><span>fit</span></span>
         <span className="sf-tape-key"><span className="kbd">↵</span><span>open</span></span>
         <span className="sf-tape-key"><span className="kbd">Esc</span><span>glance</span></span>
       </span>
     </div>
   </div>;
 }
+
+// The legend and the overview: a row per category over all of `start → now`, where any of its
+// spans ran, failed spans underlined. Zoomed in, a frame shows the window. A press outside the
+// frame brings the window there and a drag there draws a new one; a drag in the frame moves it.
+const Overview = memo(function Overview({ lanes, start, now, from, to, zoom, setZoom }: {
+  lanes: Lane[]; start: number; now: number; from: number; to: number; zoom: Zoom; setZoom(z: Zoom): void;
+}) {
+  const view = zoom && { from, to };
+  const span = now - start;
+  const at = (t: number) => span ? 100 * (t - start) / span : 0;
+  const rows = useMemo(() => {
+    const by = new Map<Category, Timed[]>();
+    const errs: Timed[] = [];
+    for (const lane of lanes) for (const s of lane.spans) {
+      by.set(s.cat, [...by.get(s.cat) ?? [], s]);
+      if (s.node.props.state === "err") errs.push(s);
+    }
+    return { cats: categories.map(cat => ({ cat, runs: merged(by.get(cat) ?? []) })), errs: merged(errs) };
+  }, [lanes]);
+  const bar = (r: { from: number; to: number }, i: number) => <i key={i} style={{ left: `${at(r.from)}%`, width: `${at(r.to) - at(r.from)}%` }} />;
+  const press = (e: ReactPointerEvent<HTMLElement>) => {
+    if (e.button !== 0 || !zoom || !view) return;
+    const box = e.currentTarget.getBoundingClientRect();
+    const timeAt = (x: number) => start + span * clamp(box.width ? (x - box.left) / box.width : 0, 0, 1);
+    const t0 = timeAt(e.clientX), x0 = e.clientX;
+    if (t0 >= view.from && t0 <= view.to) {
+      follow(e, m => setZoom(pan(zoom, start, now, box.width ? (m.clientX - x0) * span / box.width : 0)));
+      return;
+    }
+    let drawn = false;
+    follow(e, m => {
+      if (!drawn && Math.abs(m.clientX - x0) < slop) return;
+      drawn = true;
+      const t = timeAt(m.clientX);
+      setZoom(place(Math.min(t0, t), Math.abs(t - t0), start, now));
+    }, () => { if (!drawn) setZoom(center(zoom, start, now, t0)); });
+  };
+  return <div className="sf-tape-orow">
+    <div className="sf-tape-legend">
+      {categories.map(cat => <span key={cat} className="sf-tape-lg" data-cat={cat}><i className="sf-tape-sw" />{categoryName[cat]}</span>)}
+    </div>
+    <div className="sf-tape-over" onPointerDown={press}>
+      {rows.cats.map(({ cat, runs }) => <div key={cat} className="sf-tape-ov-row" data-cat={cat}>{runs.map(bar)}</div>)}
+      <div className="sf-tape-ov-err">{rows.errs.map(bar)}</div>
+      {view && <>
+        <i className="sf-tape-dim" style={{ left: 0, width: `${at(view.from)}%` }} />
+        <i className="sf-tape-dim" style={{ left: `${at(view.to)}%`, right: 0 }} />
+        <i className="sf-tape-win" style={{ left: `${at(view.from)}%`, width: `${at(view.to) - at(view.from)}%` }} />
+      </>}
+    </div>
+  </div>;
+});
+
+// The selected lane's steps: when each began, its category, what it was, how it ended and how long
+// it ran; a step's commands under it from two on, each placed along the step. A press puts the
+// cursor at a step's or command's start; a double click focuses the step, as F does.
+const Steps = memo(function Steps({ lane, at, cmdAt, start, acts }: {
+  lane: Lane; at?: Step; cmdAt?: Timed; start: number; acts: { cursor(t: number): void; focus(s: Timed): void };
+}) {
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => { list.current?.querySelector(".sf-tape-call.at")?.scrollIntoView?.({ block: "nearest" }); }, [at]);
+  const n = lane.spans.length;
+  return <div className="sf-tape-log">
+    <div className="sf-tape-log-head">
+      <span className="sf-tape-eyebrow">Steps · {lane.name}</span>
+      <span className="sf-tape-log-n">{n} {n === 1 ? "step" : "steps"}</span>
+    </div>
+    <div className="sf-tape-calls" ref={list}>
+      {lane.spans.map(s => <Fragment key={s.node.id}>
+        <div className={classes("sf-tape-call", s === at && "at")} data-cat={s.cat}
+          onClick={() => acts.cursor(s.from)} onDoubleClick={() => { acts.cursor(s.from); acts.focus(s); }}>
+          <span className="sf-tape-call-t">{clock(s.from - start)}</span>
+          <i className="sf-tape-sw" />
+          <span className="sf-tape-call-l">{text(s.node.props.label)}</span>
+          <i className="sf-fg" data-g={glyphOf(s.node.props.state)} data-state={text(s.node.props.state)} />
+          <span className="sf-tape-call-d">{s.open ? "running" : duration(s.to - s.from)}</span>
+        </div>
+        {s.cmds.length >= 2 && <div className="sf-tape-cmds">
+          {s.cmds.map(cmd => {
+            const whole = s.to - s.from, runs = number(cmd.node.props.runs);
+            return <div key={cmd.node.id} className={classes("sf-tape-cmd", cmd === cmdAt && "at")} onClick={() => acts.cursor(cmd.from)}>
+              <i className="sf-fg" data-g={glyphOf(cmd.node.props.state)} data-state={text(cmd.node.props.state)} />
+              <span className="sf-tape-cmd-l">{text(cmd.node.props.label)}</span>
+              {runs !== undefined && runs > 1 && <span className="sf-tape-cmd-r">×{runs}</span>}
+              <span className="sf-tape-cmd-w"><i className="sf-tape-cmd-b" data-state={text(cmd.node.props.state)}
+                style={{ left: `${whole ? 100 * (cmd.from - s.from) / whole : 0}%`, width: `${whole ? 100 * (cmd.to - cmd.from) / whole : 100}%` }} /></span>
+              <span className="sf-tape-cmd-d">{cmd.open ? "running" : duration(cmd.to - cmd.from)}</span>
+            </div>;
+          })}
+        </div>}
+      </Fragment>)}
+    </div>
+  </div>;
+});
 
 // The inspector's door: an agent's or job's thread goes to the program; a link opens in the
 // browser; a file stays where it is, as the browser cannot open the pane's files.

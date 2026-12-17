@@ -25,3 +25,23 @@ key ArrowDown
 key ArrowDown
 key Enter
 dblclick .sf-tape-lane:nth-of-type(6) .sf-tape-label
+key w
+key w
+key a
+key d
+key s
+key ,
+key .
+key f
+key o
+click .sf-tape-zin
+click .sf-tape-zin
+click .sf-tape-zout
+click .sf-tape-fit
+click .sf-tape-follow
+click .sf-tape-call:nth-of-type(1)
+dblclick .sf-tape-call:nth-of-type(1)
+key W
+key =
+key -
+click .sf-tape-open
