@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { object } from "../../engine";
 import { byData, classes, number, pick, plain, text, type NodeView, type Renderers } from "../common";
+import { useNoticeCover } from "./chrome";
 import { spans } from "./text";
 import { useCover } from "./overlay";
 import { Icon } from "./symbols";
@@ -211,6 +212,7 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
   }, [selected, layout]);
 
   useCover(root, true);
+  useNoticeCover(p.hidden !== true);
   const confirm = object(p.confirm) ? p.confirm : undefined;
   const heads = columns.some(column => text(column.head));
   const firstGroup = listed.findIndex(entry => "group" in entry);

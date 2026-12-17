@@ -633,6 +633,102 @@ try {
     }
   };
   const checked = [];
+  const clickKind = async target => {
+    const { x, y } = await evaluate(`window.centerOf(${JSON.stringify(target)})`);
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 });
+  };
+  for (const width of [360, 1000, 1920]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    const records = readKind("checklist");
+    // The live composer and tray sit below the task label. Keep the label away from the window edge.
+    records.push({ dir: "out", verb: "f", body: { sf: "s1", s: 3, ops: [
+      ["add", "dock.footer", "dock", null, { id: "dock.footer", k: "col", c: Array.from({ length: 3 }, (_, i) =>
+        ({ id: `dock.footer.${i}`, k: "text", p: { text: "Editor and status" } })) }],
+      ...(width === 360 ? [["set", "dock.hud", { phases: [{ id: "long", title: "Long task list", items:
+        Array.from({ length: 60 }, (_, i) => ({ id: `task-${i}`, text: `Task ${i}`, status: "pending" })) }] }]] : []),
+    ] } });
+    await evaluate(`window.drawKind(${JSON.stringify(records)}, false)`);
+    const state = () => evaluate(`(async () => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      const pill = root.querySelector('.sf-ck-pill');
+      const pop = root.querySelector('.sf-ck-pop');
+      return { open: pill.getAttribute('aria-expanded') === 'true', above: !!pop &&
+        pop.getBoundingClientRect().bottom <= pill.getBoundingClientRect().top,
+        scrolls: !!pop && pop.scrollHeight > pop.clientHeight };
+    })()`);
+    await clickKind(".sf-ck-pill");
+    if (shots) await capture(`task-hud-${width}`);
+    assert.deepEqual(await state(), { open: true, above: true, scrolls: width === 360 }, `task list stays above its label at ${width}px`);
+    await clickKind(".sf-ck-pill");
+    assert.equal((await state()).open, false, "second click closes the task list");
+    await clickKind(".sf-ck-pill");
+    assert.equal((await state()).open, true, "reopen the task list before Escape");
+    await harness("key", "Escape");
+    assert.equal((await state()).open, false, "Escape closes the task list");
+    await clickKind(".sf-ck-pill");
+    assert.equal((await state()).open, true, "reopen the task list before an outside click");
+    await clickKind("12 51"); // A point just inside the layer, above even the long popup.
+    assert.equal((await state()).open, false, "outside click closes the task list");
+    assert.deepEqual(await evaluate("window.kindEvents"), Array.from({ length: 6 }, () =>
+      ({ ev: "activate", id: "dock.hud", item: "hud", sf: "s1" })), "each open and close sends Tern's HUD event");
+
+    // Model and API key windows can sit over a side panel and receive a notice while open.
+    const layers = [{ id: "layer.side", k: "overlay", p: { side: "right", head: "Spend" } },
+      { id: "layer.form", k: "overlay", p: { anchor: "bottom", modal: true, head: "API key" }, c: [
+        { id: "layer.form.save", k: "button", p: { text: "Save changes", actions: { click: "save" } } },
+      ] }];
+    records.push({ dir: "out", verb: "f", body: { sf: "s1", s: 4, ops: [
+      ["add", "layer", "s1", null, { id: "layer", k: "col", c: layers }],
+    ] } });
+    await evaluate(`window.drawKind(${JSON.stringify(records)}, false)`);
+    await evaluate(`window.focusOn('layer.form.save')`);
+    const frame = (s, ops) => evaluate(`window.kind.accept(${JSON.stringify({ dir: "out", verb: "f", body: { sf: "s1", s, ops } })})`);
+    await frame(5, [
+      ["add", "dock.footer.notice", "dock.footer", null, { id: "dock.footer.notice", k: "toast",
+        p: { text: "A member wrote to you", sub: "A notification with an action", action: "open", ttl: 1000 } }],
+    ]);
+    const noticeState = () => evaluate(`(() => {
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      return { focus: root.activeElement?.dataset.id, notice: !!root.querySelector('.sf-toast-layer .toast') };
+    })()`);
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    assert.deepEqual(await noticeState(), { focus: "layer.form.save", notice: false }, "a deferred notice leaves focus in the form");
+    await clickKind("layer.form.save");
+    assert.deepEqual((await evaluate("window.kindEvents")).at(-1),
+      { ev: "action", act: "save", id: "layer.form.save", sf: "s1" }, "notification cannot intercept the form action");
+    if (shots) await capture(`notice-panel-${width}`);
+    await frame(6, [["del", "layer.form"]]);
+    await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
+    assert.equal((await noticeState()).notice, false, "a second panel still defers the notice");
+    await frame(7, [["del", "layer.side"]]);
+    await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
+    assert.equal((await noticeState()).notice, true, "notice survives longer than its normal display time while a sheet is open");
+    if (shots) await capture(`notice-after-panel-${width}`);
+    await clickKind(".sf-toast-layer .toast button");
+    assert.deepEqual((await evaluate("window.kindEvents")).at(-1),
+      { ev: "action", act: "open", id: "dock.footer.notice", sf: "s1" }, "the preserved notice action still works");
+  }
+  console.log("Chromium: the task HUD closes like Tern; notices retain their action without taking focus from sheets");
+  await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+  if (corpus && shots) {
+    const present = new Set(readdirSync(corpus));
+    for (const [scene, target, expected] of [
+      ["model", ".pk-esc", { ev: "action", id: "layer.model", act: "close", sf: "s1" }],
+      ["spend", "layer.spend.context-menu.context-members.0.0", { ev: "change", id: "layer.spend.context-menu.context-members.0.0", value: "0", checked: true, name: "member", sf: "s1" }],
+      ["endpoint-form", "layer.endpoints.end", { ev: "action", id: "layer.endpoints.end", act: "click", sf: "s1" }],
+    ]) {
+      if (!present.has(`${scene}.jsonl`)) continue;
+      const records = readFileSync(join(corpus, `${scene}.jsonl`), "utf8").trim().split("\n").map(JSON.parse)
+        .filter(record => record.dir === "out" && record.verb !== "x");
+      await evaluate(`window.drawKind(${JSON.stringify(records)}, false)`);
+      await capture(`notice-${scene}`);
+      await clickKind(target);
+      assert.deepEqual((await evaluate("window.kindEvents")).at(-1), expected, `notice over recorded ${scene}`);
+    }
+  }
   for (const file of readdirSync(new URL("events/", fixtures)).filter(name => name.endsWith(".gestures"))) {
     const kind = file.slice(0, -".gestures".length);
     const records = readKind(kind);

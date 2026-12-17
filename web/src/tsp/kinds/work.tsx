@@ -266,12 +266,56 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
   const items = phases.flatMap(phase => itemsOf(phase.items));
   const done = items.filter(settled).length;
   const [open, setOpen] = useState(false);
+  const pill = useRef<HTMLButtonElement>(null);
+  const popup = useRef<HTMLDivElement>(null);
   const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   const current = items.find(item => item.status === "active") ?? items.find(item => (pick(item.status, itemStates) ?? "pending") === "pending");
-  const hud = ownClick(press(currentNode => currentNode.props.mode === "hud" ? "hud" : undefined, () => {
-    setOpen(!open);
+  const activate = () => {
+    setOpen(value => !value);
     emit({ ev: "activate", item: "hud" });
-  }));
+  };
+  const hud = ownClick(press(currentNode => currentNode.props.mode === "hud" ? "hud" : undefined, activate));
+  useLayoutEffect(() => {
+    const button = pill.current, card = popup.current;
+    const surface = button?.closest<HTMLElement>(".sf-surface");
+    if (!button || !card || !surface) return;
+    const scope = surface.getRootNode();
+    const place = () => {
+      const frame = surface.getBoundingClientRect(), anchor = button.getBoundingClientRect();
+      card.style.bottom = `${frame.bottom - anchor.top + 8}px`;
+      card.style.maxHeight = `${Math.max(0, anchor.top - frame.top - 16)}px`;
+      card.style.maxWidth = `${Math.max(0, anchor.right - frame.left - 8)}px`;
+      card.style.right = `${frame.right - anchor.right}px`;
+    };
+    place();
+    const dock = button.closest(".sf-dock");
+    const sizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(place);
+    for (const el of [surface, dock, button]) if (el) sizes?.observe(el);
+    const dismiss = () => {
+      setOpen(false);
+      if (canAct()) emit({ ev: "activate", item: "hud" });
+    };
+    const outside = (event: Event) => {
+      const path = event.composedPath();
+      if (!path.includes(button) && !path.includes(card)) dismiss();
+    };
+    const escape = (event: Event) => {
+      const key = event as KeyboardEvent;
+      if (key.key !== "Escape" || key.isComposing || !key.composedPath().includes(surface)) return;
+      key.preventDefault();
+      dismiss();
+      button.focus();
+    };
+    scope.addEventListener("scroll", place, true);
+    scope.addEventListener("keydown", escape, true);
+    surface.ownerDocument.addEventListener("pointerdown", outside, true);
+    return () => {
+      sizes?.disconnect();
+      scope.removeEventListener("scroll", place, true);
+      scope.removeEventListener("keydown", escape, true);
+      surface.ownerDocument.removeEventListener("pointerdown", outside, true);
+    };
+  }, [open, mode, canAct, emit]);
   const list = () => phases.map((phase, i) => {
     const id = text(phase.id) ?? "";
     const group = itemsOf(phase.items);
@@ -286,9 +330,9 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
     </div>;
   });
   return <div {...attrs} className={classes(attrs.className, mode, open && "open")} role="group" aria-label={attrs["aria-label"] ?? `Todos, ${done} of ${items.length} done`}>
-    {mode === "hud" ? <><button className="sf-ck-pill" type="button" aria-expanded={open} {...hud}>
+    {mode === "hud" ? <><button ref={pill} className="sf-ck-pill" type="button" aria-expanded={open} {...hud}>
       <Ring done={done} total={items.length} /><span className="t">{current ? spans(current.text) : items.length === done && items.length ? "All done" : "Todos"}</span><span className="n">{done}/{items.length}</span></button>
-      {open && <div className="sf-ck-pop">{list()}</div>}</> : mode === "reminder" ? <>
+      {open && <div ref={popup} className="sf-ck-pop">{list()}</div>}</> : mode === "reminder" ? <>
       <button className="sf-ck-rh" type="button" aria-expanded={open} {...ownClick({ onClick: () => { if (canAct()) setOpen(!open); } })}>
         <span className="ic" aria-hidden="true">△</span><span className="t">{items.length - done} todos still open</span><span className="n">{spans(p.note)}</span><span className="sf-chev" /></button>
       {open && <Items items={items.filter(item => !settled(item))} />}</> : list()}

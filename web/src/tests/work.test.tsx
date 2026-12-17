@@ -58,7 +58,8 @@ test("agent collapse, checklist HUD and block tabs only send their documented ev
   const count = c.sent.length;
   await user.click(c.node("main.reminder").querySelector(".sf-ck-rh")!);
   expect(c.node("main.reminder").textContent).toContain("Write the README");
-  expect(c.sent).toHaveLength(count);
+  expect(c.node("dock.hud").classList.contains("open")).toBe(false);
+  expect(c.sent.slice(count)).toEqual([{ verb: "e", body: { ev: "activate", sf: "s1", id: "dock.hud", item: "hud" } }]);
 
   const blockCount = b.sent.length;
   const diff = b.node("main.diff");
@@ -104,6 +105,7 @@ test("work controls keep pointer and keyboard presses out of an actionable paren
   expect(sent.slice(count)).toEqual([
     { verb: "e", body: { ev: "toggle", id: "fold-tool", sf: "s1", collapsed: true } },
     { verb: "e", body: { ev: "toggle", id: "fold-agent", sf: "s1", collapsed: true } },
+    { verb: "e", body: { ev: "activate", id: "todo-hud", sf: "s1", item: "hud" } },
     { verb: "e", body: { ev: "activate", id: "todo-hud", sf: "s1", item: "hud" } },
     { verb: "e", body: { ev: "action", id: "host", sf: "s1", act: "outer" } },
   ]);

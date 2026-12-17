@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type CSSProperties, type RefObject } from "react";
 import { object, type Node } from "../../engine";
 import { byData, classes, pick, plain, text, type NodeView, type Renderers } from "../common";
+import { useNoticeCover } from "./chrome";
 import { spans } from "./text";
 import { Icon } from "./symbols";
 
@@ -68,6 +69,7 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
   // A caret anchor counts only on an editor or input.
   const field = useNodeValue(anchor?.id ?? "", target => target?.kind === "editor" || target?.kind === "input");
   useCover(root, modal || size === "full");
+  useNoticeCover(p.hidden !== true);
   const spot = useRef(() => {});
   spot.current = () => { if (anchor && root.current && card.current) place(root.current, card.current, anchor, field); };
   useLayoutEffect(() => spot.current());

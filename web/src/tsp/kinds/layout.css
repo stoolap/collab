@@ -36,7 +36,8 @@
 .sf-surface[data-mode="screen"] .sf-main-content { display: flex; flex-direction: column; min-height: 100%; }
 .sf-surface[data-mode="screen"] .sf-main { flex: 1; }
 .sf-region.sf-sans { font-family: system-ui, sans-serif; }
-.sf-layer { position: absolute; inset: 0; pointer-events: none; }
+/* Sheets and their controls paint above the dock and its floating notices. */
+.sf-layer { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
 .sf-surface[data-mode="screen"] .sf-layer { inset: var(--sf-pane-inset); }
 .sf-layer > * { pointer-events: auto; }
 .sf-layer > .sf-unsupported { margin: auto; width: min(90%, 38rem); max-height: 85%; overflow: auto; padding: 10px; border: 1px solid var(--outline); background: var(--card); }

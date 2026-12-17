@@ -84,7 +84,7 @@
 .sf-ck-item:is(.st-done, .st-dropped) .sf-ck-t { text-decoration: line-through; color: var(--work-dim); }
 .sf-ck-item.st-active .sf-ck-t { font-weight: 600; }
 .sf-checklist.hud { align-self: end; }
-.sf-ck-pop { position: fixed; inset: auto 4px calc(var(--sf-lh) + 8px) auto; z-index: 1; max-height: 40%; max-width: calc(100% - 8px); overflow: auto; padding: 4px;
+.sf-ck-pop { position: fixed; z-index: 1; width: min(360px, calc(100% - 24px)); overflow: auto; padding: 4px;
   background: var(--card); border: 1px solid var(--outline); border-radius: 6px; }
 .sf-block { border-inline-start: 2px solid var(--outline); padding-inline-start: 8px; }
 .sf-block[data-state="running"] { border-color: var(--sf-c-accent); }
