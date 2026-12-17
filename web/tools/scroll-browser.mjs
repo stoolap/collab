@@ -187,6 +187,11 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
     await end();
     const tail = await fade();
     assert.equal(tail.height, 0, "the tail does not fade while following");
+    const checkInk = () => evaluate(`['check.label', 'check.bar', 'check.time'].map(id => {
+      const { webkitTextStrokeWidth, paintOrder } = getComputedStyle(${dock}.querySelector('[data-id="' + id + '"]'));
+      return [webkitTextStrokeWidth, paintOrder];
+    })`);
+    assert.deepEqual(await checkInk(), Array(3).fill(["0px", "normal"]));
     const name = `jump-${width}-${dark ? "dark" : "light"}`;
     if (shots) await capture(`${name}-tail`);
     await wheel(-400);
@@ -199,8 +204,11 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
     })`);
     assert.deepEqual(paintBehindStatus, ids.map(id => [id, "rgba(0, 0, 0, 0)", "none"]),
       "the dock fade does not give status, check and queue labels separate boxes");
+    assert.deepEqual(await checkInk(), [["1.5px", "stroke"], ["0px", "normal"], ["1.5px", "stroke"]],
+      "only the check text has an outline when the transcript crosses the dock");
     const gradient = await fade();
-    assert.match(gradient.background, /^linear-gradient\(/, "the clipped transcript fades when more content is below");
+    assert.match(gradient.background, /^linear-gradient\(.*\/ 0\.08\) 32px, .*\/ 0\.18\) 64px, .*\/ 0\.52\) .*?, .*\/ 0\.76\)/,
+      "the transcript retains the gradual fade above and behind the dock");
     assert.deepEqual([gradient.pointer, gradient.pageEnd, gradient.viewHeight], ["none", tail.pageEnd, tail.viewHeight]);
     const dockBox = await rect(dock);
     assert.ok(gradient.overlap > 0 && Math.abs(gradient.overlap - (dockBox.bottom - dockBox.top)) < 1);
@@ -209,6 +217,32 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
     assert.equal(gradient.blur, "blur(4px)");
     assert.match(gradient.mask, /^linear-gradient\(/);
     if (shots) await capture(`${name}-round`);
+    const pill = get('[data-id="todo"] > button');
+    const pillFill = tone => evaluate(`(() => {
+      const button = ${pill};
+      const probe = document.createElement('i');
+      probe.style.background = 'var(--theme-${tone}-fill)';
+      button.parentNode.append(probe);
+      const match = getComputedStyle(button).backgroundColor === getComputedStyle(probe).backgroundColor;
+      probe.remove();
+      return match;
+    })()`);
+    assert.equal(await evaluate(`getComputedStyle(${pill}).backgroundColor`), "rgba(0, 0, 0, 0)");
+    const pillPoint = await point(pill);
+    await move(pillPoint);
+    assert.ok(await pillFill("hover"), "the task button keeps its hover fill");
+    if (shots) await capture(`${name}-task-hover`);
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", ...pillPoint, button: "left", buttons: 1, clickCount: 1 });
+    assert.ok(await pillFill("press"), "the task button paints its pressed fill");
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 10, y: 10, button: "left", clickCount: 1 });
+    await move({ x: 10, y: 10 });
+    await evaluate(`${jump}.focus({ preventScroll: true })`);
+    await key("Tab", 9);
+    assert.ok(await evaluate(`(() => {
+      const button = ${pill};
+      const style = getComputedStyle(button);
+      return ${root}.activeElement === button && button.matches(':focus-visible') && style.outlineStyle !== 'none';
+    })()`), "the task button keeps its keyboard focus ring");
     const underFade = await evaluate(`(async () => {
       const view = ${view}, button = ${get('[data-id="fade-button"]')};
       const bottom = ${dock}.getBoundingClientRect().top;

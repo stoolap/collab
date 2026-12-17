@@ -160,9 +160,10 @@
   --theme-jump-label-size: 20ch;
   --theme-transcript-fade: 64px;
   --theme-transcript-blur: 4px;
-  --theme-transcript-fade-mid: 8%;
-  --theme-transcript-fade-at-dock: 96%;
+  --theme-transcript-dock-fade-mid: 34px;
+  --theme-transcript-dock-fade-low: 64px;
   --theme-transcript-dock-fade-end: 96px;
+  --theme-check-text-stroke: 1.5px;
   --theme-orbit-size: 12px;
   --theme-orbit-size-small: 10px;
   --theme-orbit-dot-size: 3px;

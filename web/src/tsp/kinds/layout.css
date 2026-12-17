@@ -98,10 +98,10 @@
 .sf-main-fade::before, .sf-main-fade::after { position: absolute; inset: 0; }
 .sf-main-fade::after {
   content: "";
-  /* One fade keeps the labels readable without adding a box behind each row. */
-  background: linear-gradient(transparent,
-    color-mix(in srgb, var(--page) var(--theme-transcript-fade-mid), transparent) calc(var(--theme-transcript-fade) * .5),
-    color-mix(in srgb, var(--page) var(--theme-transcript-fade-at-dock), transparent) calc(var(--theme-transcript-fade) - var(--theme-space-4)),
+  background: linear-gradient(transparent, color-mix(in srgb, var(--page) 8%, transparent) calc(var(--theme-transcript-fade) * .5),
+    color-mix(in srgb, var(--page) 18%, transparent) var(--theme-transcript-fade),
+    color-mix(in srgb, var(--page) 52%, transparent) calc(var(--theme-transcript-fade) + min(var(--theme-transcript-dock-fade-mid), var(--sf-dock-fade-end) * .4)),
+    color-mix(in srgb, var(--page) 76%, transparent) calc(var(--theme-transcript-fade) + min(var(--theme-transcript-dock-fade-low), var(--sf-dock-fade-end) * .72)),
     var(--page) calc(var(--theme-transcript-fade) + var(--sf-dock-fade-end)));
 }
 @supports (backdrop-filter: blur(1px)) {
@@ -150,6 +150,7 @@
   padding: 0; padding-inline-start: var(--theme-task-label-inset); gap: var(--theme-task-label-gap); border: 0;
   background: none; color: var(--theme-muted); font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); }
 .sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill:hover { background: var(--theme-hover-fill); color: var(--t1); }
+.sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill:active { background: var(--theme-press-fill); }
 .sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill > .t { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill > .n { flex: none; color: var(--theme-faint); }
 /* The checks share three columns: name, bar and time. A bar does not move when a name or a time changes length:
@@ -161,6 +162,12 @@
 }
 .sf-reader [data-role="omp.hud.progress"] > :nth-child(2) { flex: none; }
 .sf-reader [data-role="omp.hud.progress"] > :last-child { flex: none; width: 8ch; white-space: nowrap; text-align: end; font-variant-numeric: var(--theme-numbers); }
+/* Separate check text from the transcript without painting a box behind it. */
+.sf-reader:has(> .sf-main-area > .sf-main-floats > .sf-main-jump:not([hidden])) .sf-dock
+  [data-role="omp.hud.progress"] > :is(:first-child, :last-child) {
+  paint-order: stroke fill;
+  -webkit-text-stroke: var(--theme-check-text-stroke) var(--page);
+}
 /* The editor and its controls share one raised surface. The tray sits behind its top edge. */
 .sf-reader [data-composer-part="composer"] {
   border-color: transparent;
