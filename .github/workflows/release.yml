@@ -180,6 +180,25 @@ jobs:
             exit 1
           fi
           rm -rf "$work"
+      - uses: actions/setup-node@v6
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        with:
+          node-version: '24'
+      - uses: taiki-e/install-action@v2
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        with:
+          tool: nextest
+      - name: Check Windows console pairing in Edge
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        timeout-minutes: 12
+        shell: pwsh
+        env:
+          COLLAB_WEB_PACKAGE: release-web
+          CARGO_PROFILE_DEV_DEBUG: '0'
+        run: |
+          $env:COLLAB_EDGE = Join-Path ${env:ProgramFiles(x86)} 'Microsoft\Edge\Application\msedge.exe'
+          if (!(Test-Path -LiteralPath $env:COLLAB_EDGE)) { throw 'Microsoft Edge is not installed.' }
+          cargo nextest run --locked --features embedded-web --test web_windows --run-ignored only
       - name: Smoke test and archive
         shell: bash
         run: |
