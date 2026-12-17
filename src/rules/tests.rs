@@ -238,6 +238,16 @@ fn a_patch_check_reads_no_credentials_nor_trust_records() {
     assert!(reason("git apply --check ../../trust".into()).is_some());
     assert!(reason("collab mcp-server add test https://example.invalid".into()).is_some());
     assert!(reason("git apply --check /tmp/fix.patch".into()).is_none());
+    // git reads a relative patch from where -C puts it
+    assert!(reason("git -C ../.. apply --check trust".into()).is_some());
+    assert!(reason("cd /tmp && git -C ../.. --no-pager -C main apply --check ../trust".into()).is_none());
+    assert!(reason(format!("git -C '{}' apply --check ../trust", data.join("main").display())).is_some());
+    let mcp = crate::mcp_config::directory().unwrap();
+    assert!(reason(format!("git -C '{}' apply --check mcp/test-patch-rules.json", mcp.parent().unwrap().display())).is_some());
+    // from a -C this cannot follow, the check is no read: refused in main
+    assert!(reason("cd ../../main && git -C \"$X\" apply --check fix.patch".into()).is_some());
+    assert!(reason("cd ../../main && git -C /tmp apply --check fix.patch".into()).is_none());
+    assert!(reason("git -C /tmp apply --check fix.patch".into()).is_none());
 }
 
 #[test]

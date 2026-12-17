@@ -842,7 +842,23 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
         let (prefix, first, rest) = (&args[..start], args[start], &args[start + 1..]);
         step += 1;
         let name = program(first);
-        let read_only = reads(name, rest);
+        // git apply's errors quote the patch it reads, from where -C puts git
+        let patch = name == "git" && git_parts(rest).is_ok_and(|(sub, _)| sub == "apply");
+        let mut patch_here = if patch { here.clone() } else { None };
+        let mut opts = rest;
+        while patch
+            && let [a, more @ ..] = opts
+            && a.starts_with('-')
+        {
+            if *a == "-C" {
+                patch_here = more.first().and_then(|d| at(&patch_here, d, &vars));
+                opts = more.get(1..).unwrap_or_default();
+            } else {
+                opts = more;
+            }
+        }
+        // a patch read from a -C this cannot follow is no read
+        let read_only = reads(name, rest) && (!patch || patch_here.is_some() || here.is_none());
         let written: Vec<&str> = match name {
             "tee" => rest.iter().copied().filter(|t| !t.starts_with('-')).collect(),
             "cp" => copied_to(rest).into_iter().collect(),
@@ -853,16 +869,11 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
         if let Some(t) = written.into_iter().find(|t| blind(&here, t, &vars)) {
             return Some(unplaced(step, name, t));
         }
-        // git apply's errors quote the patch it reads
-        let patch = name == "git" && git_parts(rest).is_ok_and(|(sub, _)| sub == "apply");
         if (matches!(name, "cd" | "cp" | "dd" | "tar" | "zip") || (read_only && (patch || !matches!(name, "cargo" | "git" | "echo" | "printf"))))
-            && let Some(settings) = rest
-                .iter()
-                .copied()
-                .flat_map(paths)
-                .filter(|t| !t.starts_with('-'))
-                .filter_map(|t| at(&here, t, &vars))
-                .find_map(|p| private_settings(data, &p))
+            && let Some(settings) = rest.iter().copied().flat_map(paths).filter(|t| !t.starts_with('-')).find_map(|t| {
+                let settings = |from| at(from, t, &vars).and_then(|p| private_settings(data, &p));
+                settings(&here).or_else(|| if patch { settings(&patch_here) } else { None })
+            })
         {
             return Some(settings.message(false));
         }
@@ -879,7 +890,7 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
                 .flat_map(paths)
                 .chain(implicit_find_root)
                 .filter(|t| !t.starts_with('-') && (deep || named(inside, t)))
-                .find(|t| reaches(&here, t, &vars, deep))
+                .find(|t| reaches(&here, t, &vars, deep) || patch && reaches(&patch_here, t, &vars, deep))
         {
             // a search over a directory that holds one wants a smaller directory
             if deep && !reaches(&here, t, &vars, false) {
