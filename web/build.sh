@@ -10,7 +10,7 @@ parent=$(dirname "$dest")
 cd "$(dirname "$0")"
 . ./deps.sh
 stage=$(mktemp -d "$parent/.collab-live.XXXXXXXX")
-trap 'rm -rf "$work" "$stage"' EXIT
+trap 'web_work_cleanup; rm -rf "$stage"' EXIT
 COLLAB_WEB_LIVE=1 ./node_modules/.bin/vite build --outDir "$stage" --emptyOutDir
 node --input-type=module - "$stage" "$dest" <<'JS'
 import { createHash } from 'node:crypto';

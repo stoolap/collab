@@ -3,13 +3,19 @@
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 use crate::web::{Assets, check_private_dir};
 
-pub(super) fn load(data: &Path, stopped: &dyn Fn() -> bool) -> io::Result<Assets> {
+pub(super) struct Revision {
+    root: PathBuf,
+    commit: String,
+    pub(super) tree: String,
+}
+
+pub(super) fn revision(stopped: &dyn Fn() -> bool) -> io::Result<Revision> {
     let exe = crate::platform::paths::exe()?;
     let root = exe
         .ancestors()
@@ -17,44 +23,104 @@ pub(super) fn load(data: &Path, stopped: &dyn Fn() -> bool) -> io::Result<Assets
         .filter_map(Path::parent)
         .find(|root| super::own_build(root).is_some())
         .ok_or_else(|| io::Error::other("Run Collab from its source build, or use a release with the web page included."))?;
-    load_from(root, data, stopped)
+    Revision::at_main(root, stopped)
 }
 
-fn load_from(root: &Path, data: &Path, stopped: &dyn Fn() -> bool) -> io::Result<Assets> {
-    check_private_dir(data)?;
-    let cache = data.join("web");
-    crate::platform::paths::make_dir(&cache)?;
-    check_private_dir(&cache)?;
-
-    let start = Instant::now();
-    let cancelled = || stopped() || start.elapsed() >= Duration::from_secs(300);
-    let commit = run(git(root).args(["rev-parse", "--verify", "refs/heads/main^{commit}"]), &cancelled)?;
-    let commit = commit.trim();
-    if !matches!(commit.len(), 40 | 64) || !commit.bytes().all(|c| c.is_ascii_hexdigit()) {
-        return Err(io::Error::other("Could not identify the commit on the Collab source repository's main branch."));
-    }
-    let dest = cache.join(commit);
-    match Assets::from_disk(&dest) {
-        Ok(assets) => return Ok(assets),
-        Err(error) if error.kind() == io::ErrorKind::NotFound && dest.symlink_metadata().is_err_and(|meta| meta.kind() == io::ErrorKind::NotFound) => {}
-        Err(error) => return Err(error),
+impl Revision {
+    fn at_main(root: &Path, stopped: &dyn Fn() -> bool) -> io::Result<Self> {
+        let start = Instant::now();
+        let stopped = || stopped() || start.elapsed() >= Duration::from_secs(5);
+        let commit = oid(run(git(root).args(["rev-parse", "--verify", "refs/heads/main^{commit}"]), &stopped)?)?;
+        let tree = oid(run(git(root).args(["rev-parse", "--verify", &format!("{commit}:web")]), &stopped)?)?;
+        Ok(Self { root: root.to_owned(), commit, tree })
     }
 
-    let scratch = tempfile::Builder::new().permissions(fs::Permissions::from_mode(0o700)).tempdir_in(&cache)?;
-    let archive = scratch.path().join("web.tar");
-    run(git(root).args(["archive", "--format=tar", "--output"]).arg(&archive).args([commit, "web"]), &cancelled)?;
-    run(Command::new("tar").arg("-xf").arg(&archive).current_dir(scratch.path()), &cancelled)?;
-
-    let page = scratch.path().join("page");
-    run(Command::new("sh").arg("web/build.sh").arg(&page).current_dir(scratch.path()), &cancelled)?;
-    let assets = Assets::from_disk(&page)?;
-    if cancelled() {
-        return Err(io::Error::new(io::ErrorKind::Interrupted, "Web page build stopped or timed out."));
+    pub(super) fn load(&self, data: &Path, stopped: &dyn Fn() -> bool) -> io::Result<Assets> {
+        let assets = self.install(data, stopped)?;
+        if !stopped() {
+            prune(&data.join("web"), &self.commit, stopped);
+        }
+        Ok(assets)
     }
-    match fs::rename(&page, &dest) {
-        Ok(()) => Ok(assets),
-        Err(_) if dest.symlink_metadata().is_ok() => Assets::from_disk(&dest),
-        Err(error) => Err(error),
+
+    fn install(&self, data: &Path, stopped: &dyn Fn() -> bool) -> io::Result<Assets> {
+        check_private_dir(data)?;
+        let cache = data.join("web");
+        crate::platform::paths::make_dir(&cache)?;
+        check_private_dir(&cache)?;
+
+        let start = Instant::now();
+        let cancelled = || stopped() || start.elapsed() >= Duration::from_secs(300);
+        let dest = cache.join(&self.commit);
+        match Assets::from_disk(&dest) {
+            Ok(assets) => return Ok(assets),
+            Err(error) if error.kind() == io::ErrorKind::NotFound && dest.symlink_metadata().is_err_and(|meta| meta.kind() == io::ErrorKind::NotFound) => {}
+            Err(error) => return Err(error),
+        }
+
+        let scratch = work_dir(data)?;
+        let archive = scratch.path().join("web.tar");
+        run(git(&self.root).args(["archive", "--format=tar", "--output"]).arg(&archive).args([&self.commit, "web"]), &cancelled)?;
+        run(Command::new("tar").arg("-xf").arg(&archive).current_dir(scratch.path()), &cancelled)?;
+
+        let page = scratch.path().join("page");
+        // deps.sh publishes dependencies by rename into its cache in /tmp.
+        // Own the working copy there so it is removed even if the shell dies.
+        let work = tempfile::Builder::new().permissions(fs::Permissions::from_mode(0o700)).tempdir_in("/tmp")?;
+        run(Command::new("sh").arg("web/build.sh").arg(&page).env("COLLAB_WEB_BUILD_WORK", work.path()).current_dir(scratch.path()), &cancelled)?;
+        // Stage the finished package on the cache filesystem for atomic install.
+        // Validate the copy that will actually be loaded, not just its source.
+        let stage = tempfile::Builder::new().permissions(fs::Permissions::from_mode(0o700)).tempdir_in(&cache)?;
+        let install = stage.path().join("page");
+        run(Command::new("cp").arg("-RP").arg(&page).arg(&install), &cancelled)?;
+        let assets = Assets::from_disk(&install)?;
+        if cancelled() {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "Web page build stopped or timed out."));
+        }
+        match fs::rename(&install, &dest) {
+            Ok(()) => Ok(assets),
+            Err(_) if dest.symlink_metadata().is_ok() => Assets::from_disk(&dest),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+fn is_oid(oid: &str) -> bool {
+    matches!(oid.len(), 40 | 64) && oid.bytes().all(|c| c.is_ascii_hexdigit())
+}
+
+fn oid(output: String) -> io::Result<String> {
+    let id = output.trim();
+    if !is_oid(id) {
+        return Err(io::Error::other("Could not identify the Collab source repository's main revision."));
+    }
+    Ok(id.to_owned())
+}
+
+fn work_dir(data: &Path) -> io::Result<tempfile::TempDir> {
+    let mut builder = tempfile::Builder::new();
+    builder.permissions(fs::Permissions::from_mode(0o700));
+    if let Some(root) = crate::platform::scratch::build_root(data).and_then(Result::ok) {
+        return builder.tempdir_in(root);
+    }
+    #[cfg(target_os = "linux")]
+    if let Ok(dir) = builder.tempdir_in("/dev/shm") {
+        return Ok(dir);
+    }
+    builder.tempdir()
+}
+
+fn prune(cache: &Path, keep: &str, stopped: &dyn Fn() -> bool) {
+    if check_private_dir(cache).is_err() {
+        return;
+    }
+    for entry in fs::read_dir(cache).into_iter().flatten().flatten().take_while(|_| !stopped()) {
+        if entry.file_name().to_str().is_some_and(|name| name != keep && is_oid(name))
+            && entry.file_type().is_ok_and(|kind| kind.is_dir())
+            && let Err(error) = fs::remove_dir_all(entry.path())
+        {
+            crate::log!("collab: removing old web package {}: {error}", entry.path().display());
+        }
     }
 }
 
@@ -112,14 +178,43 @@ mod tests {
         fs::write(web.join("SHA256SUMS"), manifest).unwrap();
         git(&["add", "web"]);
         git(&["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "Web fixture"]);
-        let commit = git(&["rev-parse", "HEAD"]);
+        let first = Revision::at_main(root, &|| false).unwrap();
+        git(&["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "Non-web change"]);
+        let next = Revision::at_main(root, &|| false).unwrap();
+        assert_ne!(first.commit, next.commit);
+        assert_eq!(first.tree, next.tree);
         git(&["checkout", "-b", "other"]);
         fs::write(web.join("build.sh"), "exit 99\n").unwrap();
-        load_from(root, data.path(), &|| false).unwrap();
-        let installed = data.path().join("web").join(commit.trim()).join("live.html");
+        first.load(data.path(), &|| false).unwrap();
+        let cache = data.path().join("web");
+        let installed = cache.join(&first.commit).join("live.html");
         fs::write(&installed, "untrusted").unwrap();
-        assert!(load_from(root, data.path(), &|| false).is_err());
+        assert!(first.load(data.path(), &|| false).is_err());
         assert_eq!(fs::read_to_string(installed).unwrap(), "untrusted");
+        let unrelated = cache.join("other-files");
+        fs::create_dir(&unrelated).unwrap();
+        let link = cache.join("a".repeat(40));
+        std::os::unix::fs::symlink(root, &link).unwrap();
+        next.load(data.path(), &|| false).unwrap();
+        assert!(!cache.join(first.commit).exists());
+        assert!(cache.join(&next.commit).is_dir());
+        assert!(unrelated.is_dir());
+        assert!(link.symlink_metadata().unwrap().is_symlink());
+
+        git(&["checkout", "-f", "main"]);
+        let work = root.join("work-path");
+        fs::write(web.join("build.sh"), format!("printf '%s' \"$COLLAB_WEB_BUILD_WORK\" > '{}'; sleep 30\n", work.display())).unwrap();
+        git(&["add", "web"]);
+        git(&["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "Slow web build"]);
+        let slow = Revision::at_main(root, &|| false).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let error = slow.load(data.path(), &|| work.is_file() || Instant::now() >= deadline).err().unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+        let work = fs::read_to_string(work).unwrap();
+        assert!(work.starts_with("/tmp/"));
+        assert!(!Path::new(&work).exists());
+        assert!(cache.join(next.commit).is_dir());
+        assert!(!cache.join(slow.commit).exists());
     }
 
     #[test]

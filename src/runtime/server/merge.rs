@@ -21,7 +21,7 @@ use super::*;
 pub enum Merged {
     /// The main checkout moved to it: the task merged, and whether the
     /// branch has commits after the one marked ready, left on it.
-    Done { task: Option<i64>, left: bool },
+    Done { task: Option<i64>, left: bool, on_main: bool },
     /// Not merged: why, for the person; empty when only the member's
     /// notice says it.
     Not(String),
@@ -177,7 +177,7 @@ pub(super) fn merge_within(hub: &Hub, paths: &Paths, who: &str, notice: Option<&
             crate::log!("collab: {} could not be put at {head}: {why}", dir.display());
         }
     }
-    Merged::Done { task, left: marked.is_some() && head(git(&["rev-parse", &branch])) != marked }
+    Merged::Done { task, left: marked.is_some() && head(git(&["rev-parse", &branch])) != marked, on_main: base == "main" }
 }
 
 /// What a `git merge` collab stopped can leave in the main checkout at

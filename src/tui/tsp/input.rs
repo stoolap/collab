@@ -868,7 +868,7 @@ impl App {
                     self.quit = true;
                     break;
                 }
-                match link.update() {
+                match link.update(&self.paths.data, self.tx.as_ref()) {
                     Ok(changed) => skip &= !changed,
                     Err(error) if tern.is_none() && !link.listening() => return Err(error),
                     Err(error) => {

@@ -759,9 +759,17 @@ fn a_merge_names_the_task_done_at_its_commit() {
     .unwrap();
     hub.set_ready("ann", &ann);
     match merge_within(&hub, &paths, "ann", Some(&ann), Duration::from_secs(30), &|| false) {
-        Merged::Done { task, .. } => assert_eq!(task, Some(1)),
+        Merged::Done { task, on_main: true, .. } => assert_eq!(task, Some(1)),
         _ => panic!("ann's branch was not merged"),
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_merge_on_another_branch_does_not_report_a_main_update() {
+    let (_temp, hub, paths) = merge_repo();
+    git(&paths.root, &["checkout", "-b", "another"]).unwrap();
+    assert!(matches!(merge(&hub, &paths, "ann", None), Merged::Done { on_main: false, .. }));
 }
 
 /// A post-merge hook that never ends: HEAD moved, so the merge is done and

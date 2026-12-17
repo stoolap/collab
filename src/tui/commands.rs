@@ -972,7 +972,10 @@ impl App {
     /// and a big context compacted.
     pub(super) fn merged(&mut self, who: &str, merged: server::Merged) {
         match merged {
-            server::Merged::Done { task, left } => {
+            server::Merged::Done { task, left, on_main } => {
+                if on_main && let Some(link) = &mut self.commands.web {
+                    link.main_merged(&self.paths.root);
+                }
                 // it stays with the merged task as its group cost
                 let group = self.spent_since_merge();
                 if let Some(task) = task {

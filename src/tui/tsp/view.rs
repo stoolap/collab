@@ -128,14 +128,14 @@ impl App {
     }
 
     pub(super) fn local_tern_view(&self, before: Option<super::frames::Seen>, now: Instant) -> View<Msg> {
-        self.screen_view(before, now, self.commands.web.as_ref().and_then(|link| link.window.as_ref()))
+        self.screen_view(before, now, self.commands.web.as_ref())
     }
 
-    fn screen_view(&self, before: Option<super::frames::Seen>, now: Instant, invite: Option<&super::super::browser_link::Window>) -> View<Msg> {
+    fn screen_view(&self, before: Option<super::frames::Seen>, now: Instant, link: Option<&super::super::browser_link::Link>) -> View<Msg> {
         // The SDK puts the pending view into the next frame, even if it
         // cannot send that frame until an ack releases credit.
         let written = before.map(|seen| seen.written).or_else(|| self.surface.wire.tracking().then_some(0));
-        self.view_with_invite(written.map_or(DecisionFrame::Drawn(now), |s| DecisionFrame::AwaitingAck(s + 1)), invite)
+        self.view_with_link(written.map_or(DecisionFrame::Drawn(now), |s| DecisionFrame::AwaitingAck(s + 1)), link)
     }
 
     /// The hidden frame borrows the selection until the person sees it.
@@ -154,10 +154,10 @@ impl App {
 
     #[cfg(test)]
     pub(super) fn view_for_frame(&self, frame: DecisionFrame) -> View<Msg> {
-        self.view_with_invite(frame, None)
+        self.view_with_link(frame, None)
     }
 
-    fn view_with_invite(&self, frame: DecisionFrame, invite: Option<&super::super::browser_link::Window>) -> View<Msg> {
+    fn view_with_link(&self, frame: DecisionFrame, link: Option<&super::super::browser_link::Link>) -> View<Msg> {
         // Leave room for the icon and Tab hint. The composer stops growing
         // before a wide pane does.
         let suggestion_width = if self.surface.cols == 0 { 64 } else { self.surface.cols.saturating_sub(12).min(72) as usize };
@@ -171,6 +171,11 @@ impl App {
         let mut main = self.transcript();
         let mut dock: Vec<Node<Msg>> = Vec::new();
         self.dock_toasts(&mut dock);
+        if let Some(warning) = link.and_then(|link| link.warning.as_deref()) {
+            dock.push(
+                ui::node("toast").key("browser-update").prop("text", super::super::browser_link::UPDATE_FAILED).prop("sub", warning).prop("tone", "info"),
+            );
+        }
         let (why_shown, shown_poll) = self.decision_cards(&mut dock);
         let mut board = String::new();
         let _ = self.hub.board(&mut board);
@@ -188,6 +193,7 @@ impl App {
         if let Some(window) = &self.other_endpoints {
             layer.push(window.tern());
         }
+        let invite = link.and_then(|link| link.window.as_ref());
         if let Some(invite) = invite {
             layer.push(browser_invite(invite));
         }

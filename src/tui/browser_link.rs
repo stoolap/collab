@@ -8,12 +8,17 @@ use std::thread::JoinHandle;
 pub(super) const PLAIN: &str =
     "To use a browser, close this session with /quit. Then run collab web serve in this directory. Your conversation continues there.";
 const RECORDING: &str = "This session is being recorded (TERN_TSP_RECORD), so Collab does not show a pairing code.";
+pub(super) const UPDATE_FAILED: &str = "Browser page not updated";
 
 pub(super) struct Link {
     pub(super) inbox: WebScreenInbox,
     server: Option<Server>,
     restart: Option<RestartState>,
     worker: Option<Build>,
+    refresh_pending: bool,
+    served_tree: Option<String>,
+    tried_tree: Option<String>,
+    pub(super) warning: Option<String>,
     pub(super) window: Option<Window>,
     pub(super) recording: bool,
     interrupt: Option<crate::mcp::stdio::Interrupt>,
@@ -22,8 +27,20 @@ pub(super) struct Link {
 
 struct Build {
     stop: Arc<AtomicBool>,
-    result: Receiver<io::Result<Assets>>,
+    result: Receiver<Built>,
     thread: JoinHandle<()>,
+    automatic: bool,
+}
+
+struct Built {
+    tree: Option<String>,
+    result: io::Result<Option<Assets>>,
+}
+
+impl Built {
+    fn error(error: io::Error) -> Self {
+        Self { tree: None, result: Err(error) }
+    }
 }
 
 impl Build {
@@ -67,7 +84,20 @@ impl Link {
     pub(super) fn new(terminal: bool, restart: Option<RestartState>) -> Self {
         let interrupt = terminal.then(crate::mcp::stdio::Interrupt::catch);
         let recording = !terminal && std::env::var_os("TERN_TSP_RECORD").is_some();
-        Self { inbox: WebScreenInbox::default(), server: None, restart, worker: None, window: None, recording, interrupt, stdin_closed: false }
+        Self {
+            inbox: WebScreenInbox::default(),
+            server: None,
+            restart,
+            worker: None,
+            refresh_pending: false,
+            served_tree: None,
+            tried_tree: None,
+            warning: None,
+            window: None,
+            recording,
+            interrupt,
+            stdin_closed: false,
+        }
     }
 
     pub(super) fn should_poll(&self) -> bool {
@@ -92,27 +122,44 @@ impl Link {
     }
 
     pub(super) fn request(&mut self, data: &Path, wake: Option<mpsc::Sender<Ev>>) -> io::Result<()> {
-        if self.worker.is_some() {
-            self.notice(Window::Building);
-            return Ok(());
+        if let Some(worker) = &mut self.worker {
+            worker.automatic = false;
+        } else {
+            self.build(data, wake, false)?;
         }
-        let stop = Arc::new(AtomicBool::new(false));
-        let signal = stop.clone();
-        let data = data.to_owned();
-        let (send, result) = mpsc::sync_channel(1);
-        let thread = std::thread::Builder::new().name("collab web build".into()).spawn(move || {
-            let _ = send.send(load(&data, &|| signal.load(Ordering::Relaxed)));
-            if let Some(wake) = wake {
-                let _ = wake.send(Ev::Redraw);
-            }
-        })?;
-        self.worker = Some(Build { stop, result, thread });
         self.notice(Window::Building);
         Ok(())
     }
 
+    pub(super) fn main_merged(&mut self, root: &Path) {
+        #[cfg(all(any(target_os = "linux", target_os = "macos"), not(feature = "embedded-web")))]
+        if self.listening() && super::own_build(root).is_some() {
+            self.refresh_pending = true;
+        }
+        #[cfg(not(all(any(target_os = "linux", target_os = "macos"), not(feature = "embedded-web"))))]
+        let _ = root;
+    }
+
+    fn build(&mut self, data: &Path, wake: Option<mpsc::Sender<Ev>>, automatic: bool) -> io::Result<()> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let signal = stop.clone();
+        let data = data.to_owned();
+        let skip = if automatic { [self.served_tree.clone(), self.tried_tree.clone()] } else { [None, None] };
+        let (send, result) = mpsc::sync_channel(1);
+        let thread = std::thread::Builder::new().name("collab web build".into()).spawn(move || {
+            let _ = send.send(build(&data, skip, &|| signal.load(Ordering::Relaxed)));
+            if let Some(wake) = wake {
+                let _ = wake.send(Ev::Redraw);
+            }
+        })?;
+        self.worker = Some(Build { stop, result, thread, automatic });
+        Ok(())
+    }
+
     pub(super) fn cancel(&mut self) {
-        if let Some(worker) = &self.worker {
+        if let Some(worker) = &self.worker
+            && !worker.automatic
+        {
             worker.stop.store(true, Ordering::Relaxed);
         }
         self.window = None;
@@ -133,7 +180,7 @@ impl Link {
         Ok(())
     }
 
-    pub(super) fn update(&mut self) -> io::Result<bool> {
+    pub(super) fn update(&mut self, data: &Path, wake: Option<&mpsc::Sender<Ev>>) -> io::Result<bool> {
         if self.interrupt.is_some() && !self.stdin_closed {
             match pressed_enter() {
                 Some(true) => self.new_code()?,
@@ -141,23 +188,66 @@ impl Link {
                 None => self.stdin_closed = true,
             }
         }
+        let updated = self.finish_build();
+        if self.worker.is_none()
+            && std::mem::take(&mut self.refresh_pending)
+            && let Err(error) = self.build(data, wake.cloned(), true)
+        {
+            self.warn_update(&error);
+            return updated.map(|_| true);
+        }
+        if updated? {
+            return Ok(true);
+        }
+        if matches!(self.window, Some(Window::Invite { .. })) && self.server.as_ref().is_some_and(|server| !server.pairing_code_pending()) {
+            self.window = None;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    fn finish_build(&mut self) -> io::Result<bool> {
         if let Some(worker) = &self.worker {
             let result = match worker.result.try_recv() {
                 Ok(result) => Some(result),
                 Err(TryRecvError::Empty) => None,
-                Err(TryRecvError::Disconnected) => Some(Err(io::Error::other("The web page builder stopped."))),
+                Err(TryRecvError::Disconnected) => Some(Built::error(io::Error::other("The web page builder stopped."))),
             };
             if let Some(result) = result
                 && let Some(worker) = self.worker.take()
             {
                 let cancelled = worker.stop.load(Ordering::Relaxed);
+                let automatic = worker.automatic;
                 worker.finish();
                 if cancelled {
                     return Ok(false);
                 }
+                if let Some(tree) = &result.tree {
+                    self.tried_tree = Some(tree.clone());
+                }
+                if automatic {
+                    match result.result {
+                        Ok(Some(assets)) => {
+                            if let Some(server) = &self.server {
+                                server.replace_assets(assets);
+                            }
+                            self.served_tree = result.tree;
+                            self.warning = None;
+                        }
+                        Ok(None) if result.tree.is_none() => return Ok(false),
+                        Ok(None) => self.warning = None,
+                        Err(error) => self.warn_update(&error),
+                    }
+                    return Ok(true);
+                }
                 // If the package cannot load, release the inherited listener too.
                 let restart = self.restart.take();
-                let assets = result?;
+                let Some(assets) = result.result? else {
+                    self.new_code()?;
+                    return Ok(true);
+                };
+                self.served_tree = result.tree;
+                self.warning = None;
                 if let Some(server) = &self.server {
                     if server.replace_assets(assets) {
                         self.notice(Window::Note("The browser page was updated. The connected tab will reload.".into()));
@@ -180,11 +270,17 @@ impl Link {
                 return Ok(true);
             }
         }
-        if matches!(self.window, Some(Window::Invite { .. })) && self.server.as_ref().is_some_and(|server| !server.pairing_code_pending()) {
-            self.window = None;
-            return Ok(true);
-        }
         Ok(false)
+    }
+
+    fn warn_update(&mut self, error: &io::Error) {
+        crate::log!("collab: automatic web update: {error}");
+        let message = "Build failed. The current page still works. Collab tries again after the next web change merges.";
+        if self.interrupt.is_some() {
+            eprintln!("{UPDATE_FAILED}. {message}");
+        } else {
+            self.warning = Some(message.into());
+        }
     }
 
     pub(super) fn notice(&mut self, window: Window) {
@@ -339,8 +435,21 @@ fn local_browser_receives_only_the_address_and_ssh_does_not_open_it() {
 }
 
 #[cfg(all(any(target_os = "linux", target_os = "macos"), not(feature = "embedded-web")))]
-fn load(data: &Path, stopped: &dyn Fn() -> bool) -> io::Result<Assets> {
-    super::web_package::load(data, stopped)
+fn build(data: &Path, [served, tried]: [Option<String>; 2], stopped: &dyn Fn() -> bool) -> Built {
+    let revision = match super::web_package::revision(stopped) {
+        Ok(revision) => revision,
+        Err(error) => return Built::error(error),
+    };
+    if tried.as_ref() == Some(&revision.tree) {
+        return Built { tree: None, result: Ok(None) };
+    }
+    let result = if served.as_ref() == Some(&revision.tree) { Ok(None) } else { revision.load(data, stopped).map(Some) };
+    Built { tree: Some(revision.tree), result }
+}
+
+#[cfg(not(all(any(target_os = "linux", target_os = "macos"), not(feature = "embedded-web"))))]
+fn build(data: &Path, _: [Option<String>; 2], stopped: &dyn Fn() -> bool) -> Built {
+    Built { tree: None, result: load(data, stopped).map(Some) }
 }
 
 #[cfg(feature = "embedded-web")]
@@ -354,6 +463,57 @@ fn load(_: &Path, stopped: &dyn Fn() -> bool) -> io::Result<Assets> {
 #[cfg(not(any(target_os = "linux", target_os = "macos", feature = "embedded-web")))]
 fn load(_: &Path, _: &dyn Fn() -> bool) -> io::Result<Assets> {
     Err(io::Error::other("This build does not include a browser page. A Linux or macOS source build can build the page."))
+}
+
+#[cfg(test)]
+mod refresh_tests {
+    use super::*;
+
+    fn assets(html: &str) -> Assets {
+        use std::fmt::Write as _;
+        let files = [("licenses.txt", b"License".as_slice()), ("live.html", html.as_bytes())];
+        let mut manifest = String::new();
+        for (name, bytes) in files {
+            for byte in ring::digest::digest(&ring::digest::SHA256, bytes).as_ref() {
+                write!(manifest, "{byte:02x}").unwrap();
+            }
+            writeln!(manifest, "  {name}").unwrap();
+        }
+        Assets::embedded(manifest.as_bytes(), &files).unwrap()
+    }
+
+    fn finish(link: &mut Link, tree: Option<&str>, result: io::Result<Option<Assets>>) -> bool {
+        let (send, receive) = mpsc::sync_channel(1);
+        send.send(Built { tree: tree.map(str::to_owned), result }).unwrap();
+        link.worker = Some(Build { stop: Arc::new(AtomicBool::new(false)), result: receive, thread: std::thread::spawn(|| {}), automatic: true });
+        link.finish_build().unwrap()
+    }
+
+    #[test]
+    fn refresh_keeps_the_server_and_pending_merge_after_a_failed_build() {
+        let mut link = Link::new(false, None);
+        link.server = Some(Server::start(assets("old"), Arc::new(link.inbox.clone())).unwrap());
+        let port = link.server.as_ref().unwrap().port().unwrap();
+        link.served_tree = Some("first".into());
+        link.main_merged(tempfile::tempdir().unwrap().path());
+        assert!(!link.refresh_pending, "another group repository does not trigger a build");
+        link.refresh_pending = true;
+        assert!(finish(&mut link, Some("broken"), Err(io::Error::other("First line\nLong details"))));
+        assert_eq!(link.served_tree.as_deref(), Some("first"));
+        assert_eq!(link.tried_tree.as_deref(), Some("broken"));
+        let warning = link.warning.as_deref().unwrap();
+        assert!(warning.starts_with("Build failed. The current page still works."));
+        assert!(!warning.contains("First line"));
+        assert!(link.refresh_pending);
+        assert!(!finish(&mut link, None, Ok(None)));
+        assert!(link.warning.is_some());
+        assert!(finish(&mut link, Some("fixed"), Ok(Some(assets("new")))));
+        let server = link.server.as_ref().unwrap();
+        assert_eq!(server.port().unwrap(), port);
+        assert!(!server.pairing_code_pending());
+        assert!(link.warning.is_none() && link.window.is_none());
+        assert_eq!(link.served_tree.as_deref(), Some("fixed"));
+    }
 }
 
 #[cfg(all(test, feature = "embedded-web"))]

@@ -1,4 +1,5 @@
 // CHROMIUM=chromium node tests/web-live.mjs /path/to/collab [shot-directory]
+// Set COLLAB_WEB_TEST_AUTO=1 to test updates in the binary's own source repo.
 // Uses a private Tern daemon, disposable repository and a scripted Claude member.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -11,8 +12,9 @@ import { setTimeout as delay } from "node:timers/promises";
 const [exe, output] = process.argv.slice(2);
 assert(exe, "Pass the Collab executable.");
 const dir = mkdtempSync(join(tmpdir(), "collab-live-e2e-"));
-const repo = join(dir, "repo"), home = join(dir, "collab"), control = join(dir, "control.sock");
 const source = join(dir, "source"), collab = join(source, "target", "debug", "collab");
+const automatic = process.env.COLLAB_WEB_TEST_AUTO === "1";
+const repo = automatic ? source : join(dir, "repo"), home = join(dir, "collab"), control = join(dir, "control.sock");
 const shots = output ? resolve(output) : join(dir, "shots");
 const fixtures = join(import.meta.dirname, "shots");
 const env = { ...process.env, COLLAB_HOME: home, COLLAB_NO_UPDATE: "1", USER: "robin", SHOTS: fixtures,
@@ -39,7 +41,7 @@ const scenario = (...lines) => {
 };
 const nodes = selector => JSON.parse(ctl("tree", selector)).nodes;
 const ternText = () => nodes(".sf-text, .sf-md, .sf-tool-ask-btn").map(node => node.text).join("\n");
-const ternSend = text => { ctl("type", text); ctl("key", "Return"); };
+const ternSend = text => scenario(`type ${JSON.stringify(text)}`, "key Return");
 const quote = text => `'${text.replaceAll("'", "'\\''")}'`;
 const child = (cmd, args) => {
   const proc = spawn(cmd, args, { cwd: repo, env, stdio: ["pipe", "pipe", "pipe"], detached: true });
@@ -126,48 +128,101 @@ const bound = setTimeout(() => {
   }
 }, 180000);
 
-try {
-  mkdirSync(repo);
-  mkdirSync(shots, { recursive: true });
-  // Isolate the binary's source branch. The test never changes the real main.
-  request("git", ["clone", "--quiet", "--shared", "--branch", "main", "--single-branch", resolve(import.meta.dirname, ".."), source]);
-  mkdirSync(join(source, "target", "debug"), { recursive: true });
-  copyFileSync(resolve(exe), collab);
-  const baseline = sourceGit("rev-parse", "main");
-  const live = join(source, "web", "live.html");
-  writeFileSync(live, readFileSync(live, "utf8").replace("<title>", '<meta name="fixture-update" content="merged-page"><title>'));
-  request("git", ["init", "-q"]);
-  request("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-gpg-sign", "--allow-empty", "-qm", "Fixture"]);
-  const chrome = child(process.env.CHROMIUM || "chromium", ["--headless=new", "--remote-debugging-port=0", "--no-first-run",
-    "--disable-background-networking", "--no-proxy-server", `--user-data-dir=${join(dir, "browser")}`,
-    ...(process.env.CHROMIUM_NO_SANDBOX === "1" ? ["--no-sandbox"] : []), "about:blank"]);
-  const debug = await until("Chrome DevTools", () => chrome.err.match(/DevTools listening on ws:\/\/(127\.0\.0\.1:\d+)/)?.[1]);
-  const page = (await (await fetch(`http://${debug}/json/list`)).json()).find(page => page.type === "page");
-  cdp = new WebSocket(page.webSocketDebuggerUrl);
-  await once(cdp, "open");
-  cdp.addEventListener("message", ({ data }) => {
-    const reply = JSON.parse(data);
-    if (reply.method === "Network.webSocketClosed") disconnects++;
-    if (reply.method === "Network.webSocketFrameReceived" && reply.params.response.opcode === 2 && pairingCode) {
-      const bytes = Buffer.from(reply.params.response.payloadData, "base64");
-      inviteInBrowser ||= bytes.includes('"role":"collab.web.code"') || bytes.includes(pairingCode);
-    }
-    pending.get(reply.id)?.(reply);
-    pending.delete(reply.id);
-  });
-  await send("Network.enable");
-  await send("Page.enable");
-  await send("Page.addScriptToEvaluateOnNewDocument", { source: `
-    window.webCloseCodes = [];
-    window.WebSocket = class extends WebSocket {
-      constructor(...args) {
-        super(...args);
-        this.addEventListener('close', event => window.webCloseCodes.push(event.code));
-      }
-    };
-  ` });
-  await send("Emulation.setDeviceMetricsOverride", { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false });
+async function automaticUpdates() {
+  const meta = name => `document.querySelector('meta[name=fixture-update]')?.content === ${JSON.stringify(name)}`;
+  const member = () => sourceGit("worktree", "list", "--porcelain").split("\n\n")
+    .find(tree => tree.includes("\nbranch refs/heads/collab/ann"))?.split("\n")[0].slice("worktree ".length);
+  const commit = (path, contents) => {
+    const work = member();
+    assert(work, "Ann's member worktree");
+    writeFileSync(join(work, path), contents);
+    sourceGit("-C", work, "add", path);
+    sourceGit("-C", work, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-gpg-sign", "-qm", path);
+    return sourceGit("-C", work, "rev-parse", "HEAD");
+  };
+  const html = readFileSync(join(source, "web", "live.html"), "utf8");
+  const page = name => commit("web/live.html", html.replace("<title>", `<meta name="fixture-update" content="${name}"><title>`));
+  const build = readFileSync(join(source, "web", "build.sh"), "utf8");
+  const opener = ["COLLAB_HOME", "COLLAB_NO_UPDATE", "USER", "SHOTS", "SHOTS_PLAYS", "PATH", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]
+    .map(name => `${name}=${quote(env[name])}`).join(" ");
+  const tern = await startTern();
+  scenario("size 1120 700", `run ${JSON.stringify(`cd ${quote(repo)} && ${opener} ${quote(collab)} up --members ann`)}`);
+  await until("Tern composer", () => nodes('[data-id="dock.line.ed"]').length);
+  ternSend("/web");
+  const url = await until("Tern browser address", () => nodes('[data-role="collab.web.address"]')[0]?.text.match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0], 60000);
+  const code = await until("Tern pairing code", () => nodes('[data-role="collab.web.code"]')[0]?.text.match(/\d{3} \d{3}/)?.[0]);
+  ctl("key", "Escape");
+  const merged = sha => until("Collab merged the member commit", () => sourceGit("rev-parse", "main") === sha);
+  const beforePair = page("before-pair");
+  ternSend("/merge @ann");
+  await merged(beforePair);
+  await until("the listening server updates before a tab pairs", async () => (await (await fetch(url)).text()).includes('content="before-pair"'), 60000);
+  await pair(url, code.replace(" ", ""));
+  assert(await dom(meta("before-pair")));
+  request(collab, ["say", "@ann", "web smoke: no tab"]);
+  await until("conversation before updating", () => has("Web smoke: worked without a tab."));
+  const good = await dom("performance.timeOrigin");
+  const unrelated = commit("fixture-not-web", "No web change");
+  ternSend("/merge @ann");
+  await merged(unrelated);
+  const broken = commit("web/build.sh", "echo 'Fixture build broken' >&2\nexit 1\n");
+  ternSend("/merge @ann");
+  await merged(broken);
+  const group = join(home, "source", readdirSync(join(home, "source"))[0]);
+  await until("automatic build failure in the local log", () => readFileSync(join(group, "collab.log"), "utf8").includes("Fixture build broken"));
+  ctl("shot", "tern-auto-update-failed");
+  assert(!readdirSync(join(group, "web")).includes(unrelated), "Do not build the unchanged web tree");
+  assert.equal(await dom("performance.timeOrigin"), good, "Neither an unrelated merge nor a broken build reloads the tab");
+  assert(await dom(meta("before-pair")));
+  const started = join(dir, "build-started"), release = join(dir, "build-release");
+  const slow = commit("web/build.sh", `touch ${quote(started)}\nuntil test -f ${quote(release)}; do sleep 0.05; done\n${build}`);
+  ternSend("/merge @ann");
+  await merged(slow);
+  await until("the first update is still building", () => readdirSync(dir).includes("build-started"));
+  commit("web/build.sh", build);
+  // Change the built page too: a byte-identical package does not need to reload.
+  const updated = page("tern-refresh");
+  ternSend("/merge @ann");
+  await merged(updated);
+  const composer = `${root}?.querySelector('[data-id="dock.line.ed"]')`;
+  const draft = "draft before automatic reload";
+  await click(composer);
+  await send("Input.insertText", { text: draft });
+  await until("Tern shares the draft before reload", () => nodes('[data-id="dock.line.ed"]').some(node => node.text.includes(draft)));
+  let start = performance.now();
+  writeFileSync(release, "");
+  await until("Tern-driven automatic reload", () => dom(meta("tern-refresh")), 60000);
+  await until("conversation after reload", () => has("Web smoke: worked without a tab."));
+  await until("draft after reload", () => dom(`${composer}?.textContent.includes(${JSON.stringify(draft)})`));
+  console.log(`Tern merge to loaded browser scene: ${(performance.now() - start).toFixed(1)} ms`);
+  assert(!nodes('[data-role="collab.web.code"]').length);
+  await shot("web-auto-updated");
+  await click(composer);
+  await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "a", code: "KeyA", windowsVirtualKeyCode: 65, modifiers: 2 });
+  await key("Backspace", 8);
+  await until("Tern sees the cleared draft", () => nodes('[data-id="dock.line.ed"]').every(node => !node.text.includes(draft)));
+  ternSend("/quit");
+  await until("Tern group ended", offline);
+  ctl("quit");
+  await tern.exited;
 
+  const headless = child(collab, ["web", "serve", repo]);
+  const ready = await until("headless address and code", () => headless.out.match(/Open (http:\/\/127\.0\.0\.1:\d+\/).*?Pairing code: (\d{3} ?\d{3})/s), 60000);
+  await pair(ready[1], ready[2].replace(" ", ""));
+  const nextPage = page("headless-refresh");
+  await enter("/merge @ann");
+  await merged(nextPage);
+  start = performance.now();
+  await until("headless automatic reload", () => dom(meta("headless-refresh")), 60000);
+  await until("same headless conversation", () => has("Web smoke: worked without a tab."));
+  console.log(`Headless merge to loaded browser scene: ${(performance.now() - start).toFixed(1)} ms`);
+  assert.equal([...headless.out.matchAll(/Pairing code:/g)].length, 1);
+  assert.equal(headless.proc.exitCode, null);
+  headless.proc.kill("SIGINT");
+  assert.deepEqual(await headless.exited, { code: 0, signal: null });
+}
+
+async function manualUpdates(baseline, live) {
   const tern = await startTern();
   const paneEnv = ["COLLAB_HOME", "COLLAB_NO_UPDATE", "USER", "SHOTS", "SHOTS_PLAYS", "PATH", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]
     .map(name => `${name}=${quote(env[name])}`).join(" ");
@@ -322,6 +377,54 @@ try {
   await until("failed restart releases the group", offline);
   await assert.rejects(fetch(ready[1], { signal: AbortSignal.timeout(2000) }), error => error.cause?.code === "ECONNREFUSED");
   console.log("Live web: Tern pairing, Help, permission, reload and restart; recording, terminal handoff, headless group, Ctrl+C and damaged package recovery verified.");
+}
+
+try {
+  mkdirSync(repo);
+  mkdirSync(shots, { recursive: true });
+  // Isolate the binary's source branch. The test never changes the real main.
+  request("git", ["clone", "--quiet", "--shared", "--branch", "main", "--single-branch", resolve(import.meta.dirname, ".."), source]);
+  mkdirSync(join(source, "target", "debug"), { recursive: true });
+  copyFileSync(resolve(exe), collab);
+  const baseline = sourceGit("rev-parse", "main");
+  const live = join(source, "web", "live.html");
+  if (!automatic) {
+    writeFileSync(live, readFileSync(live, "utf8").replace("<title>", '<meta name="fixture-update" content="merged-page"><title>'));
+    request("git", ["init", "-q"]);
+    request("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-gpg-sign", "--allow-empty", "-qm", "Fixture"]);
+  }
+  const chrome = child(process.env.CHROMIUM || "chromium", ["--headless=new", "--remote-debugging-port=0", "--no-first-run",
+    "--disable-background-networking", "--no-proxy-server", `--user-data-dir=${join(dir, "browser")}`,
+    ...(process.env.CHROMIUM_NO_SANDBOX === "1" ? ["--no-sandbox"] : []), "about:blank"]);
+  const debug = await until("Chrome DevTools", () => chrome.err.match(/DevTools listening on ws:\/\/(127\.0\.0\.1:\d+)/)?.[1]);
+  const page = (await (await fetch(`http://${debug}/json/list`)).json()).find(page => page.type === "page");
+  cdp = new WebSocket(page.webSocketDebuggerUrl);
+  await once(cdp, "open");
+  cdp.addEventListener("message", ({ data }) => {
+    const reply = JSON.parse(data);
+    if (reply.method === "Network.webSocketClosed") disconnects++;
+    if (reply.method === "Network.webSocketFrameReceived" && reply.params.response.opcode === 2 && pairingCode) {
+      const bytes = Buffer.from(reply.params.response.payloadData, "base64");
+      inviteInBrowser ||= bytes.includes('"role":"collab.web.code"') || bytes.includes(pairingCode);
+    }
+    pending.get(reply.id)?.(reply);
+    pending.delete(reply.id);
+  });
+  await send("Network.enable");
+  await send("Page.enable");
+  await send("Page.addScriptToEvaluateOnNewDocument", { source: `
+    window.webCloseCodes = [];
+    window.WebSocket = class extends WebSocket {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener('close', event => window.webCloseCodes.push(event.code));
+      }
+    };
+  ` });
+  await send("Emulation.setDeviceMetricsOverride", { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false });
+
+  if (automatic) await automaticUpdates();
+  else await manualUpdates(baseline, live);
 } catch (error) {
   const hideCode = text => text.replace(/\b\d{3} \d{3}\b/g, "[pairing code hidden]");
   for (const { proc, out, err } of children) console.error(`${proc.spawnfile}:\n${hideCode(out.slice(-4000))}\n${hideCode(err.slice(-4000))}`);

@@ -35,8 +35,15 @@ web_lock() {
     ' "$@"
 }
 
-work=$(mktemp -d "$cache/run.XXXXXXXX")
-trap 'rm -rf "$work"' EXIT
+work=${COLLAB_WEB_BUILD_WORK:-}
+if [ -z "$work" ]; then
+    work=$(mktemp -d "$cache/run.XXXXXXXX")
+fi
+web_work_cleanup() {
+    # The source builder owns this directory, including after SIGKILL.
+    [ -n "${COLLAB_WEB_BUILD_WORK:-}" ] || rm -rf "$work"
+}
+trap web_work_cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
 cp package.json package-lock.json tsconfig.json vite.config.ts ./*.html "$work/"

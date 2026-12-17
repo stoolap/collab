@@ -383,7 +383,11 @@ include `web-licenses.txt` for the page's third-party licenses.
 On Linux and macOS, a source build under its repository's `target/` builds
 the page from that repository's committed `main`, not the current checkout.
 It uses Node.js 22.12 or later in 22.x, 24.x, or 26 and later, plus npm
-and Perl. Run `/web` again to apply a page update without restarting.
+and Perl. While the browser server runs in Collab's own source repository,
+Collab rebuilds the page when one of its merges changes `web/` on `main`.
+The paired tab reloads without a new code or a group restart. If the build
+fails, Collab keeps serving the last working page. After a pull outside Collab,
+you can run `/web` again to apply the update without restarting.
 
 ## Roles and plans
 
