@@ -65,6 +65,7 @@
 .sf-reader .sf-dock > :is(.sf-tray, .sf-editor, :has(> .sf-editor)) { flex-shrink: 0; }
 .sf-reader .sf-dock:has(> [data-composer-part="composer"]) {
   padding-block-end: calc(var(--theme-composer-bottom) - var(--sf-pane-inset) + env(safe-area-inset-bottom, 0px));
+  overflow-clip-margin: var(--theme-space-24);
 }
 @media (max-width: 480px) {
   .sf-reader .sf-dock:has(> [data-composer-part="composer"]) { --theme-composer-bottom: var(--theme-space-16); }
@@ -97,6 +98,7 @@
 .sf-reader [data-role="omp.hud.progress"] > :last-child { flex: none; width: 8ch; white-space: nowrap; text-align: end; font-variant-numeric: var(--theme-numbers); }
 /* The editor and its controls share one raised surface. The tray sits behind its top edge. */
 .sf-reader [data-composer-part="composer"] {
+  border-color: transparent;
   border-radius: var(--theme-composer-radius); background: var(--theme-composer-fill); box-shadow: var(--theme-composer-shadow);
   padding-inline-end: var(--theme-composer-action-padding);
   padding-block-end: var(--theme-composer-action-padding);
@@ -112,7 +114,7 @@
 }
 .sf-reader .sf-dock:has(> [data-composer-part="composer"]) > .sf-tray:not(.tier-dots) {
   width: calc(var(--sf-dock-w) - 2 * var(--theme-composer-inset)); background-color: var(--theme-composer-tray);
-  border: 1px solid var(--outline); border-bottom: 0; box-shadow: none;
+  border: 1px solid transparent; border-bottom: 0; box-shadow: var(--theme-composer-shadow);
 }
 @media (height > 480px) {
   .sf-reader [data-composer-part="composer"] { padding-block-start: var(--theme-composer-inset); }

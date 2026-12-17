@@ -1322,8 +1322,25 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
       await capture(`dock-${width}-open`);
     }
   }
+  const dockSurfaces = () => evaluate(`(() => {
+    const root = document.querySelector('.tsp-surface').shadowRoot;
+    const dock = root.querySelector('.sf-dock');
+    const probe = dock.appendChild(document.createElement('i'));
+    probe.style.boxShadow = 'var(--theme-composer-shadow)';
+    const shadow = getComputedStyle(probe).boxShadow;
+    probe.remove();
+    const surfaces = [...dock.querySelectorAll(':scope > :is([data-composer-part="composer"], .sf-tray:not(.tier-dots))')];
+    return { shadow, surfaces: surfaces.map(el => {
+      const style = getComputedStyle(el);
+      return { border: style.borderTopColor, width: style.borderTopWidth, shadow: style.boxShadow };
+    }) };
+  })()`);
   for (const dark of [false, true]) {
     await evaluate(`window.drawRecording(${JSON.stringify(dockRecords)}, null, ${dark}, true)`);
+    const { shadow, surfaces } = await dockSurfaces();
+    assert.ok(shadow !== "none" && surfaces.length === 2 && surfaces.every(surface =>
+      surface.border === "rgba(0, 0, 0, 0)" && surface.shadow === shadow),
+      `the composer and open tray share a shadow without a visible border: ${JSON.stringify(surfaces)}`);
     const colors = await evaluate(`(async () => {
       const extras = 'dock.line.bar.extras';
       window.recording.accept({ dir: 'out', verb: 'f', body: { sf: 's1', s: 2, ops: [
@@ -1397,8 +1414,12 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
   assert.notEqual(light.thumb, dark.thumb, "the scrollbar thumb follows a theme change at once");
   await send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
   const forced = await scrollbars();
+  const forcedSurfaces = (await dockSurfaces()).surfaces;
   await send("Emulation.setEmulatedMedia", { features: [] });
   assert.equal(forced.color, "auto", `forced colors keep the browser's scrollbar: ${JSON.stringify(forced)}`);
+  assert.ok(forcedSurfaces.length === 2 && forcedSurfaces.every(surface =>
+    surface.shadow === "none" && surface.width === "1px" && surface.border !== "rgba(0, 0, 0, 0)"),
+    `the composer and open tray keep a visible edge in forced colors: ${JSON.stringify(forcedSurfaces)}`);
   console.log("Chromium: thin themed scrollbars with a clear track in light and dark, browser bars under forced colors");
   async function dockAt(width, member, at) {
       const dock = await evaluate(`(async () => {
