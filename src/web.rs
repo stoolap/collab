@@ -1,0 +1,423 @@
+//! The loopback web endpoint. The network never runs an SDK session on the app thread.
+
+use std::collections::VecDeque;
+use std::io::{self, BufReader};
+use std::net::{Ipv4Addr, Shutdown, SocketAddrV4, TcpListener, TcpStream};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use serde::Deserialize;
+use serde_json::json;
+use tern_sdk::term::Terminal;
+
+mod assets;
+mod auth;
+#[cfg(unix)]
+mod files;
+mod restart;
+mod terminal;
+#[cfg(test)]
+mod tests;
+mod wire;
+
+pub use assets::Assets;
+use auth::{Auth, Credential, Pair, hex, unhex};
+pub use restart::{RestartGuard, RestartState, take_restart};
+use terminal::{Peer, Wake};
+use wire::{BINARY, CLOSE, Frame, IO_TICK, MAX_INPUT, PING, PONG, TEXT};
+
+const REPLACED: u16 = 4000;
+const ENDED: u16 = 4001;
+const RESTART: u16 = 4002;
+const INVALID: u16 = 4003;
+const REFUSED: u16 = 4004;
+const AUTH_LIMIT: usize = 1024;
+const WAITING_LIMIT: usize = 8;
+const THREAD_LIMIT: usize = 24;
+const HELLO_LIMIT: usize = 16384;
+const HELLO_TIME: Duration = Duration::from_secs(5);
+
+#[cfg(unix)]
+pub(crate) fn check_private_dir(path: &std::path::Path) -> io::Result<()> {
+    files::open(path, true, true).map(drop)
+}
+
+/// Implemented by the app's screen inbox. Both calls are nonblocking.
+pub trait Inbox: Send + Sync + 'static {
+    fn reserve(&self) -> u64;
+    fn attach(&self, generation: u64, terminal: Box<dyn Terminal + Send>, wake: Arc<dyn Fn() + Send + Sync>) -> bool;
+}
+
+struct State {
+    auth: Auth,
+    assets: Arc<Assets>,
+    waiting: VecDeque<(u64, TcpStream)>,
+    active: Option<(u64, Arc<Peer>)>,
+    stopped: bool,
+}
+
+struct Shared {
+    state: Mutex<State>,
+    inbox: Arc<dyn Inbox>,
+}
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Call under the same lock that checks the current credential.
+    fn open(&self, state: &mut State, id: u64, peer: Arc<Peer>) -> u64 {
+        if let Some((_, old)) = state.active.replace((id, peer)) {
+            old.close(REPLACED);
+        }
+        let generation = self.inbox.reserve();
+        state.waiting.retain(|(n, _)| *n != id);
+        generation
+    }
+
+    fn close(&self, code: u16) {
+        let mut state = self.lock();
+        state.stopped = true;
+        for (_, stream) in state.waiting.drain(..) {
+            let _ = stream.shutdown(Shutdown::Both);
+        }
+        if let Some((_, peer)) = state.active.take() {
+            peer.finish(code);
+        }
+    }
+}
+
+pub struct Server {
+    listener: TcpListener,
+    shared: Arc<Shared>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Server {
+    pub fn start(assets: Assets, inbox: Arc<dyn Inbox>) -> io::Result<Self> {
+        let listener = TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))?;
+        Self::listen(listener, None, assets, inbox)
+    }
+
+    fn listen(listener: TcpListener, credential: Option<Credential>, assets: Assets, inbox: Arc<dyn Inbox>) -> io::Result<Self> {
+        listener.set_nonblocking(true)?;
+        let incoming = listener.try_clone()?;
+        let shared = Arc::new(Shared {
+            state: Mutex::new(State { auth: Auth::new(credential), assets: Arc::new(assets), waiting: VecDeque::new(), active: None, stopped: false }),
+            inbox,
+        });
+        let worker = shared.clone();
+        let thread = thread::Builder::new().name("web accept".into()).spawn(move || accept(incoming, &worker))?;
+        Ok(Self { listener, shared, thread: Some(thread) })
+    }
+
+    pub fn port(&self) -> io::Result<u16> {
+        Ok(self.listener.local_addr()?.port())
+    }
+
+    /// Show the result only on the local person's screen, never in a TSP recording.
+    pub fn pairing_code(&self) -> io::Result<String> {
+        let mut state = self.shared.lock();
+        if state.stopped {
+            return Err(io::ErrorKind::NotConnected.into());
+        }
+        state.auth.issue(Instant::now())
+    }
+
+    /// True while the most recently issued code can still be accepted.
+    pub fn pairing_code_pending(&self) -> bool {
+        let state = self.shared.lock();
+        !state.stopped && state.auth.code_pending(Instant::now())
+    }
+
+    /// A new package keeps the port and credential. A validated reconnect sees
+    /// the new page hash and can reload without restarting the group.
+    pub fn replace_assets(&self, assets: Assets) -> bool {
+        let mut state = self.shared.lock();
+        if state.stopped || state.assets.page == assets.page {
+            return false;
+        }
+        state.assets = Arc::new(assets);
+        for (_, stream) in state.waiting.drain(..) {
+            let _ = stream.shutdown(Shutdown::Both);
+        }
+        if let Some((_, peer)) = state.active.take() {
+            peer.close(RESTART);
+            self.shared.inbox.reserve();
+        }
+        true
+    }
+
+    fn stop(&mut self, code: u16) {
+        if let Some(thread) = self.thread.take() {
+            self.shared.close(code);
+            thread.thread().unpark();
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.stop(ENDED);
+    }
+}
+
+fn accept(listener: TcpListener, shared: &Arc<Shared>) {
+    let mut next = 0u64;
+    let mut workers: Vec<JoinHandle<()>> = Vec::new();
+    while !shared.lock().stopped {
+        workers.retain(|worker| !worker.is_finished());
+        let socket = match listener.accept() {
+            Ok((socket, _)) => socket,
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                thread::park_timeout(Duration::from_millis(25));
+                continue;
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => {
+                shared.close(ENDED);
+                break;
+            }
+        };
+        if workers.len() >= THREAD_LIMIT
+            || socket.set_nonblocking(false).is_err()
+            || socket.set_read_timeout(Some(IO_TICK)).is_err()
+            || socket.set_write_timeout(Some(IO_TICK)).is_err()
+            || socket.set_nodelay(true).is_err()
+        {
+            continue;
+        }
+        let Ok(control) = socket.try_clone() else { continue };
+        next = next.wrapping_add(1);
+        let id = next;
+        {
+            let mut state = shared.lock();
+            if state.stopped {
+                break;
+            }
+            if state.waiting.len() >= WAITING_LIMIT
+                && let Some((_, old)) = state.waiting.pop_front()
+            {
+                let _ = old.shutdown(Shutdown::Both);
+            }
+            state.waiting.push_back((id, control));
+        }
+        let connection = shared.clone();
+        if let Ok(worker) = thread::Builder::new().name("web read".into()).spawn(move || {
+            let _ = handle(socket, &connection, id);
+            let mut state = connection.lock();
+            state.waiting.retain(|(n, _)| *n != id);
+            if state.active.as_ref().is_some_and(|(n, _)| *n == id) {
+                state.active.take();
+            }
+        }) {
+            workers.push(worker);
+        } else {
+            shared.lock().waiting.retain(|(n, _)| *n != id);
+        }
+    }
+    for worker in workers {
+        let _ = worker.join();
+    }
+}
+
+fn handle(socket: TcpStream, shared: &Shared, id: u64) -> io::Result<()> {
+    let mut input = BufReader::new(socket);
+    let Ok(request) = wire::read_request(&mut input) else {
+        return wire::response(input.get_mut(), "400 Bad Request", "text/plain; charset=utf-8", "127.0.0.1", b"Invalid local request.");
+    };
+    let assets = shared.lock().assets.clone();
+    if request.path != "/live" {
+        return if let Some((mime, bytes)) = assets.serve(&request.path) {
+            wire::response(input.get_mut(), "200 OK", mime, &request.host, bytes)
+        } else {
+            wire::response(input.get_mut(), "404 Not Found", "text/plain; charset=utf-8", &request.host, b"Not found.")
+        };
+    }
+    if let Err(e) = request.upgrade(input.get_mut()) {
+        if e.kind() == io::ErrorKind::InvalidData {
+            return wire::response(input.get_mut(), "403 Forbidden", "text/plain; charset=utf-8", &request.host, b"Invalid local WebSocket request.");
+        }
+        return Err(e);
+    }
+    let peer = Peer::new()?;
+    let (generation, reply) = match authenticate(&mut input, &request.host, shared, &assets, id, &peer) {
+        Ok(Some(accepted)) => accepted,
+        Ok(None) => return Ok(()),
+        Err(e) => {
+            if e.kind() == io::ErrorKind::InvalidData {
+                let _ = wire::write_frame(input.get_mut(), CLOSE, &INVALID.to_be_bytes());
+            }
+            return Err(e);
+        }
+    };
+    let reply = serde_json::to_vec(&reply)?;
+    let socket = input.get_ref().try_clone()?;
+    let writer = peer.clone();
+    let worker = thread::Builder::new().name("web write".into()).spawn(move || writer.write_to(socket))?;
+    let result = peer.send(TEXT, &reply).and_then(|()| session(&mut input, shared, generation, &peer));
+    if !peer.is_closed() {
+        peer.close(if result.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::InvalidData) { INVALID } else { 1000 });
+    }
+    let _ = worker.join();
+    result
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case", deny_unknown_fields)]
+enum ProofMessage {
+    Code { code: String },
+    Resume { c: String },
+    Answer { mac: String },
+}
+
+fn control(input: &mut BufReader<TcpStream>, value: serde_json::Value) -> io::Result<()> {
+    wire::write_frame(input.get_mut(), TEXT, &serde_json::to_vec(&value)?)
+}
+
+fn proof_message(input: &mut BufReader<TcpStream>, until: Instant) -> io::Result<Option<ProofMessage>> {
+    while Instant::now() < until {
+        let Some(Frame { opcode, data }) = wire::read_frame(input, AUTH_LIMIT, until)? else { continue };
+        match opcode {
+            TEXT => return serde_json::from_slice(&data).map(Some).map_err(|_| wire::invalid("Invalid web handshake message.")),
+            CLOSE => {
+                wire::write_frame(input.get_mut(), CLOSE, &data)?;
+                return Ok(None);
+            }
+            PING => wire::write_frame(input.get_mut(), PONG, &data)?,
+            PONG => {}
+            _ => return Err(wire::invalid("Expected a web handshake message.")),
+        }
+    }
+    Err(wire::invalid("The web handshake timed out."))
+}
+
+fn authenticate(
+    input: &mut BufReader<TcpStream>,
+    host: &str,
+    shared: &Shared,
+    assets: &Assets,
+    id: u64,
+    peer: &Arc<Peer>,
+) -> io::Result<Option<(u64, serde_json::Value)>> {
+    control(input, json!({ "t": "hello", "page": assets.hash() }))?;
+    let until = Instant::now() + Duration::from_secs(180);
+    while let Some(message) = proof_message(input, until)? {
+        match message {
+            ProofMessage::Code { code } => {
+                if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
+                    return Err(wire::invalid("Invalid local pairing code format."));
+                }
+                let result = {
+                    let mut state = shared.lock();
+                    if state.stopped || !state.waiting.iter().any(|(n, _)| *n == id) {
+                        return Ok(None);
+                    }
+                    match state.auth.pair(&code, host, Instant::now())? {
+                        Pair::Open(key) => {
+                            let generation = shared.open(&mut state, id, peer.clone());
+                            return Ok(Some((generation, json!({ "t": "open", "key": hex(&key) }))));
+                        }
+                        Pair::Wrong(left) => json!({ "t": "no", "why": "wrong", "left": left }),
+                        Pair::Expired => json!({ "t": "no", "why": "expired" }),
+                    }
+                };
+                control(input, result)?;
+            }
+            ProofMessage::Resume { c } => {
+                let Some(c) = unhex(&c) else {
+                    return Err(wire::invalid("Invalid local proof nonce."));
+                };
+                let proof = shared.lock().auth.prove(c, host, &assets.page, Instant::now())?;
+                if let Some(proof) = proof {
+                    control(input, json!({ "t": "proof", "s": hex(&proof.s), "mac": proof.mac }))?;
+                    let message = match proof_message(input, proof.until.min(until)) {
+                        // An unanswered challenge does not consume or refresh the key.
+                        Err(e) if e.kind() == io::ErrorKind::InvalidData => None,
+                        result => result?,
+                    };
+                    if let Some(ProofMessage::Answer { mac }) = message
+                        && let Some(mac) = unhex(&mac)
+                    {
+                        let mut state = shared.lock();
+                        if state.stopped || !state.waiting.iter().any(|(n, _)| *n == id) {
+                            return Ok(None);
+                        }
+                        if state.auth.answer(proof, &mac, host, &assets.page, Instant::now()) {
+                            let generation = shared.open(&mut state, id, peer.clone());
+                            return Ok(Some((generation, json!({ "t": "open" }))));
+                        }
+                    }
+                }
+                wire::write_frame(input.get_mut(), CLOSE, &REFUSED.to_be_bytes())?;
+                return Ok(None);
+            }
+            ProofMessage::Answer { .. } => return Err(wire::invalid("Unexpected proof answer.")),
+        }
+    }
+    Ok(None)
+}
+
+fn first_hello(data: &[u8]) -> bool {
+    let body = data.strip_prefix(b"\x1b_tsp;r;").and_then(|packet| packet.strip_suffix(b"\x1b\\"));
+    body.and_then(|body| serde_json::from_slice::<serde_json::Value>(body).ok())
+        .is_some_and(|hello| hello["r"] == "hello" && hello["v"] == 1 && hello["term"] == "collab-web")
+}
+
+fn session(input: &mut BufReader<TcpStream>, shared: &Shared, generation: u64, peer: &Arc<Peer>) -> io::Result<()> {
+    let until = Instant::now() + HELLO_TIME;
+    loop {
+        if peer.is_closed() {
+            return Ok(());
+        }
+        if Instant::now() >= until {
+            return Err(wire::invalid("The web screen did not send its TSP hello."));
+        }
+        let Some(frame) = wire::read_frame(input, HELLO_LIMIT, until)? else { continue };
+        match frame.opcode {
+            BINARY if first_hello(&frame.data) => {
+                if !peer.receive(frame.data) {
+                    return Ok(());
+                }
+                let (terminal, wake): (Box<dyn Terminal + Send>, Wake) = peer.terminal();
+                if !shared.inbox.attach(generation, terminal, wake) {
+                    peer.close(REPLACED);
+                    return Ok(());
+                }
+                break;
+            }
+            CLOSE => return Ok(()),
+            PING => peer.send(PONG, &frame.data)?,
+            PONG => {}
+            _ => return Err(wire::invalid("The first web terminal frame must be a TSP hello.")),
+        }
+    }
+    let mut ping = Instant::now() + Duration::from_secs(30);
+    let mut until = Instant::now() + Duration::from_secs(90);
+    while !peer.is_closed() {
+        let now = Instant::now();
+        if now >= until {
+            return Ok(());
+        }
+        if now >= ping {
+            peer.send(PING, &[])?;
+            ping = now + Duration::from_secs(30);
+        }
+        let Some(frame) = wire::read_frame(input, MAX_INPUT, until)? else { continue };
+        match frame.opcode {
+            BINARY => {
+                if !peer.receive(frame.data) {
+                    return Ok(());
+                }
+            }
+            CLOSE => return Ok(()),
+            PING => peer.send(PONG, &frame.data)?,
+            PONG => until = Instant::now() + Duration::from_secs(90),
+            _ => return Err(wire::invalid("Expected terminal bytes.")),
+        }
+    }
+    Ok(())
+}

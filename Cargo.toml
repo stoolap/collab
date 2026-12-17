@@ -69,6 +69,7 @@ harness = false
 # `--features examples`, not by every `cargo nextest run`
 [features]
 examples = []
+embedded-web = []
 
 [[example]]
 name = "bench"

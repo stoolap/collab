@@ -27,6 +27,8 @@ use crate::mcp::{self, Tool};
 
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+pub(crate) use windows::protected_file;
 
 /// A remote server's record; its bytes are as before stdio came.
 const FORMAT: u32 = 1;
@@ -570,7 +572,7 @@ fn protect(path: &Path) -> io::Result<()> {
 }
 
 #[cfg(windows)]
-fn protect(path: &Path) -> io::Result<()> {
+pub(crate) fn protect(path: &Path) -> io::Result<()> {
     windows::protect(path, false)
 }
 

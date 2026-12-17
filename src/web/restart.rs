@@ -1,0 +1,273 @@
+//! One-use handoff for a local web listener. No listeners or credentials pass to members.
+
+use std::fs;
+use std::io::{self, Read, Write};
+#[cfg(windows)]
+use std::net::SocketAddrV4;
+use std::net::{Ipv4Addr, TcpListener};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+#[cfg(unix)]
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use serde::{Deserialize, Serialize};
+
+use super::auth::{Credential, hex, unhex};
+use super::{Assets, Inbox, RESTART, Server, wire};
+
+const FILE: &str = "web-restart.json";
+const VERSION: u8 = 1;
+const LIMIT: u64 = 2048;
+#[cfg(unix)]
+static ARMED_HERE: AtomicBool = AtomicBool::new(false);
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Saved {
+    version: u8,
+    pid: u32,
+    port: u16,
+    listener_fd: Option<i32>,
+    host: Option<String>,
+    key: Option<String>,
+}
+
+/// Keeps the listener reserved until exec. If exec fails, dropping this removes the handoff.
+pub struct RestartGuard {
+    file: PathBuf,
+    #[cfg(unix)]
+    listener: TcpListener,
+    #[cfg(unix)]
+    armed: AtomicBool,
+}
+
+/// Recovered before startup creates child processes or serves any sockets.
+pub struct RestartState {
+    listener: TcpListener,
+    credential: Option<Credential>,
+}
+
+impl Server {
+    /// Close the old page with the restart reason. Call after members have stopped.
+    pub fn prepare_restart(mut self, dir: &Path) -> io::Result<RestartGuard> {
+        self.stop(RESTART);
+        let port = self.port()?;
+        let (host, key) = self.shared.lock().auth.credential.take().map_or((None, None), |key| (Some(key.host), Some(hex(&key.bytes))));
+        #[cfg(unix)]
+        let listener = self.listener.try_clone()?;
+        #[cfg(unix)]
+        let listener_fd = {
+            use std::os::fd::AsRawFd as _;
+            super::check_private_dir(dir)?;
+            Some(listener.as_raw_fd())
+        };
+        #[cfg(not(unix))]
+        let listener_fd = None;
+        let file = dir.join(FILE);
+        let mut pending = tempfile::NamedTempFile::new_in(dir)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            pending.as_file().set_permissions(fs::Permissions::from_mode(0o600))?;
+        }
+        #[cfg(windows)]
+        crate::mcp_config::protect(pending.path())?;
+        let saved = Saved { version: VERSION, pid: std::process::id(), port, listener_fd, host, key };
+        serde_json::to_writer(&mut pending, &saved)?;
+        pending.flush()?;
+        pending.as_file().sync_all()?;
+        pending.persist_noclobber(&file).map_err(|e| e.error)?;
+        Ok(RestartGuard {
+            file,
+            #[cfg(unix)]
+            listener,
+            #[cfg(unix)]
+            armed: AtomicBool::new(false),
+        })
+    }
+
+    pub fn resume(state: RestartState, assets: Assets, inbox: Arc<dyn Inbox>) -> io::Result<Self> {
+        Self::listen(state.listener, state.credential, assets, inbox)
+    }
+}
+
+impl RestartGuard {
+    /// On Unix call this immediately before exec, after the last child is started.
+    /// On Windows leave the guard alive through the supervisor's restart exit.
+    pub fn arm(&self) -> io::Result<()> {
+        #[cfg(unix)]
+        {
+            use std::os::fd::AsRawFd as _;
+            if self.armed.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            if ARMED_HERE.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() {
+                return Err(io::Error::other("Another web restart is armed."));
+            }
+            if let Err(e) = cloexec(self.listener.as_raw_fd(), false) {
+                ARMED_HERE.store(false, Ordering::Release);
+                return Err(e);
+            }
+            self.armed.store(true, Ordering::Release);
+        }
+        Ok(())
+    }
+}
+
+impl Drop for RestartGuard {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        if self.armed.load(Ordering::Acquire) {
+            use std::os::fd::AsRawFd as _;
+            let _ = cloexec(self.listener.as_raw_fd(), true);
+            ARMED_HERE.store(false, Ordering::Release);
+        }
+        let _ = fs::remove_file(&self.file);
+    }
+}
+
+/// Delete the handoff before consuming its contents. Bad or stale records are
+/// ignored. On Windows `expected` is true only for a supervisor restart.
+pub fn take_restart(dir: &Path, expected: bool) -> io::Result<Option<RestartState>> {
+    #[cfg(unix)]
+    if ARMED_HERE.load(Ordering::Acquire) {
+        // This process has not called exec: its guard still owns the file and socket.
+        return Ok(None);
+    }
+    let path = dir.join(FILE);
+    #[cfg(unix)]
+    let file = super::files::open(&path, false, true);
+    #[cfg(windows)]
+    let file = {
+        use std::fs::OpenOptions;
+        use std::os::windows::fs::{MetadataExt as _, OpenOptionsExt as _};
+        use windows_sys::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT};
+        OpenOptions::new().read(true).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT).open(&path).and_then(|file| {
+            let meta = file.metadata()?;
+            if !meta.is_file() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return Err(io::ErrorKind::PermissionDenied.into());
+            }
+            crate::mcp_config::protected_file(&file)?;
+            Ok(file)
+        })
+    };
+    let file = match file {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => {
+            fs::remove_file(path)?;
+            return Ok(None);
+        }
+    };
+    fs::remove_file(path)?;
+    let mut bytes = Vec::new();
+    file.take(LIMIT + 1).read_to_end(&mut bytes)?;
+    let Ok(saved) = serde_json::from_slice::<Saved>(&bytes) else { return Ok(None) };
+    if bytes.len() as u64 > LIMIT || saved.version != VERSION || saved.port == 0 || !expected {
+        return Ok(None);
+    }
+    let credential = match (saved.host, saved.key) {
+        (Some(host), Some(key)) if wire::loopback_host(&host) => {
+            let Some(bytes) = unhex(&key) else { return Ok(None) };
+            Some(Credential { host, bytes })
+        }
+        (None, None) => None,
+        _ => return Ok(None),
+    };
+    #[cfg(unix)]
+    let listener = {
+        use std::os::fd::FromRawFd as _;
+        let Some(fd) = saved.listener_fd else { return Ok(None) };
+        // SAFETY: F_GETFD reads flags from an integer descriptor without pointer arguments.
+        let flags = if fd >= 3 { unsafe { libc::fcntl(fd, libc::F_GETFD) } } else { -1 };
+        if saved.pid != std::process::id() || flags < 0 || flags & libc::FD_CLOEXEC != 0 || !is_listener(fd, saved.port) {
+            return Ok(None);
+        }
+        cloexec(fd, true)?;
+        // SAFETY: this same PID carried a listening, exact loopback socket
+        // through exec. No Rust owner exists yet; CLOEXEC is back in place.
+        unsafe { TcpListener::from_raw_fd(fd) }
+    };
+    #[cfg(windows)]
+    let listener = {
+        if saved.listener_fd.is_some() {
+            return Ok(None);
+        }
+        TcpListener::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, saved.port))?
+    };
+    Ok(Some(RestartState { listener, credential }))
+}
+
+#[cfg(unix)]
+fn cloexec(fd: i32, on: bool) -> io::Result<()> {
+    // SAFETY: both operations take an integer descriptor and flags, no pointers.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+    if flags < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let flags = if on { flags | libc::FD_CLOEXEC } else { flags & !libc::FD_CLOEXEC };
+    // SAFETY: as for F_GETFD above.
+    if unsafe { libc::fcntl(fd, libc::F_SETFD, flags) } < 0 { Err(io::Error::last_os_error()) } else { Ok(()) }
+}
+
+#[cfg(unix)]
+fn is_listener(fd: i32, port: u16) -> bool {
+    let mut accept = 0i32;
+    let mut size = std::mem::size_of_val(&accept) as libc::socklen_t;
+    // SAFETY: accepts writes to the integer and the length supplied.
+    if unsafe { libc::getsockopt(fd, libc::SOL_SOCKET, libc::SO_ACCEPTCONN, (&mut accept as *mut i32).cast(), &mut size) } != 0 || accept != 1 {
+        return false;
+    }
+    // SAFETY: a zeroed C socket address is valid storage for getsockname.
+    let mut addr: libc::sockaddr_in = unsafe { std::mem::zeroed() };
+    let mut size = std::mem::size_of_val(&addr) as libc::socklen_t;
+    // SAFETY: addr and size are writable for the sizes supplied.
+    let named = unsafe { libc::getsockname(fd, (&mut addr as *mut libc::sockaddr_in).cast(), &mut size) == 0 };
+    named
+        && i32::from(addr.sin_family) == libc::AF_INET
+        && Ipv4Addr::from(addr.sin_addr.s_addr.to_ne_bytes()) == Ipv4Addr::LOCALHOST
+        && u16::from_be(addr.sin_port) == port
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use std::os::fd::AsRawFd as _;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    #[test]
+    fn inherited_listener_holds_the_port_and_is_closed_on_future_execs() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let (server, _) = super::super::tests::test_server();
+        let port = server.port().unwrap();
+        let guard = server.prepare_restart(dir.path()).unwrap();
+        assert!(TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_err());
+        assert_eq!(fs::metadata(dir.path().join(FILE)).unwrap().permissions().mode() & 0o777, 0o600);
+        guard.arm().unwrap();
+        assert!(take_restart(dir.path(), true).unwrap().is_none());
+        // Model exec: the old Rust owner does not drop; the process and fd survive.
+        let fd = guard.listener.as_raw_fd();
+        let socket = fs::read_link(format!("/proc/self/fd/{fd}")).unwrap();
+        std::mem::forget(guard);
+        ARMED_HERE.store(false, Ordering::Release);
+        let inherited = take_restart(dir.path(), true).unwrap().unwrap();
+        assert!(!dir.path().join(FILE).exists());
+        assert_eq!(inherited.listener.local_addr().unwrap().port(), port);
+        let child = std::process::Command::new("readlink").arg(format!("/proc/self/fd/{fd}")).output().unwrap();
+        assert_ne!(String::from_utf8_lossy(&child.stdout).trim(), socket.to_str().unwrap());
+    }
+
+    #[test]
+    fn a_slot_for_a_closed_or_wrong_pid_is_consumed_but_not_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(FILE);
+        fs::write(&file, r#"{"version":1, "pid":0, "port":5555, "listener_fd":4, "host":null, "key":null}"#).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(take_restart(dir.path(), true).unwrap().is_none());
+        assert!(!file.exists());
+        fs::write(&file, b"{").unwrap();
+        assert!(take_restart(dir.path(), true).unwrap().is_none());
+        assert!(!file.exists());
+    }
+}

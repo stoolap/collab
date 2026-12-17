@@ -27,6 +27,7 @@ pub mod store;
 pub mod text;
 pub mod trust;
 pub mod tui;
+pub mod web;
 
 /// Allocations so far, in tests: a cost test counts them run alone.
 #[cfg(test)]

@@ -15,24 +15,23 @@
 use std::io;
 use std::mem::{MaybeUninit, size_of};
 use std::os::windows::ffi::OsStrExt;
-use std::os::windows::io::{FromRawHandle, OwnedHandle};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::Path;
-use std::ptr::null_mut;
+use std::ptr::{addr_of_mut, null_mut};
 
 use windows_sys::Win32::Foundation::LocalFree;
 use windows_sys::Win32::Security::Authorization::{
-    EXPLICIT_ACCESS_W, GRANT_ACCESS, SE_FILE_OBJECT, SetEntriesInAclW, SetNamedSecurityInfoW, TRUSTEE_IS_SID, TRUSTEE_IS_USER, TRUSTEE_W,
+    EXPLICIT_ACCESS_W, GRANT_ACCESS, GetSecurityInfo, SE_FILE_OBJECT, SetEntriesInAclW, SetNamedSecurityInfoW, TRUSTEE_IS_SID, TRUSTEE_IS_USER, TRUSTEE_W,
 };
 use windows_sys::Win32::Security::{
-    CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, GetTokenInformation, OBJECT_INHERIT_ACE, PROTECTED_DACL_SECURITY_INFORMATION, SECURITY_MAX_SID_SIZE,
+    ACCESS_ALLOWED_ACE, ACE_HEADER, ACL_SIZE_INFORMATION, AclSizeInformation, CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, EqualSid, GetAce,
+    GetAclInformation, GetTokenInformation, OBJECT_INHERIT_ACE, OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSID, SECURITY_MAX_SID_SIZE,
     TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::FILE_ALL_ACCESS;
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-/// Replace the inherited DACL with access for the current user only. Call this
-/// before writing credentials. The directory grants the same access to its children.
-pub(super) fn protect(path: &Path, directory: bool) -> io::Result<()> {
+fn with_user<T>(f: impl FnOnce(PSID) -> io::Result<T>) -> io::Result<T> {
     #[repr(C)]
     struct UserInfo {
         user: TOKEN_USER,
@@ -53,17 +52,23 @@ pub(super) fn protect(path: &Path, directory: bool) -> io::Result<()> {
     if unsafe { GetTokenInformation(token, TokenUser, info.as_mut_ptr().cast(), size_of::<UserInfo>() as u32, &mut used) } == 0 {
         return Err(error());
     }
+    // SAFETY: TokenUser initialized `user`; its SID points into the live info buffer for the call.
+    f(unsafe { (*info.as_ptr()).user.User.Sid })
+}
+
+/// Replace the inherited DACL with access for the current user only. Call this
+/// before writing credentials. The directory grants the same access to its children.
+pub(super) fn protect(path: &Path, directory: bool) -> io::Result<()> {
+    with_user(|sid| protect_for(path, directory, sid))
+}
+
+fn protect_for(path: &Path, directory: bool, sid: PSID) -> io::Result<()> {
+    let error = || io::Error::other("Cannot make settings private to the current Windows user.");
     let entry = EXPLICIT_ACCESS_W {
         grfAccessPermissions: FILE_ALL_ACCESS,
         grfAccessMode: GRANT_ACCESS,
         grfInheritance: if directory { OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE } else { 0 },
-        Trustee: TRUSTEE_W {
-            TrusteeForm: TRUSTEE_IS_SID,
-            TrusteeType: TRUSTEE_IS_USER,
-            // SAFETY: TokenUser initialized `user`; its SID points into live `info`.
-            ptstrName: unsafe { (*info.as_ptr()).user.User.Sid.cast() },
-            ..Default::default()
-        },
+        Trustee: TRUSTEE_W { TrusteeForm: TRUSTEE_IS_SID, TrusteeType: TRUSTEE_IS_USER, ptstrName: sid.cast(), ..Default::default() },
     };
     let mut acl = null_mut();
     // SAFETY: The entry and SID stay live. Windows allocates the returned ACL.
@@ -86,4 +91,58 @@ pub(super) fn protect(path: &Path, directory: bool) -> io::Result<()> {
         result
     };
     if result == 0 { Ok(()) } else { Err(error()) }
+}
+
+/// Verify the one-user DACL that protect() writes, through the file's own handle.
+pub(crate) fn protected_file(file: &std::fs::File) -> io::Result<()> {
+    with_user(|sid| {
+        let (mut owner, mut acl, mut descriptor) = (null_mut(), null_mut(), null_mut());
+        // SAFETY: file is open and the result pointers point to writable local slots.
+        let status = unsafe {
+            GetSecurityInfo(
+                file.as_raw_handle(),
+                SE_FILE_OBJECT,
+                OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                &mut owner,
+                null_mut(),
+                &mut acl,
+                null_mut(),
+                &mut descriptor,
+            )
+        };
+        if status != 0 {
+            return Err(io::Error::from_raw_os_error(status as i32));
+        }
+        let denied = || io::Error::new(io::ErrorKind::PermissionDenied, "The credential file is not private to the current Windows user.");
+        // SAFETY: the SID and ACL pointers below are owned by the live descriptor;
+        // Windows verifies these structures before returning them.
+        let result = unsafe {
+            let mut info = ACL_SIZE_INFORMATION::default();
+            let mut ace = null_mut();
+            if owner.is_null()
+                || acl.is_null()
+                || EqualSid(owner, sid) == 0
+                || GetAclInformation(acl, (&mut info as *mut ACL_SIZE_INFORMATION).cast(), size_of::<ACL_SIZE_INFORMATION>() as u32, AclSizeInformation) == 0
+                || info.AceCount != 1
+                || GetAce(acl, 0, &mut ace) == 0
+                || ace.is_null()
+            {
+                Err(denied())
+            } else {
+                let header = &*ace.cast::<ACE_HEADER>();
+                // ACE type 0 is an ordinary access-allowed entry, with its SID at SidStart.
+                if header.AceType == 0
+                    && usize::from(header.AceSize) >= size_of::<ACCESS_ALLOWED_ACE>()
+                    && EqualSid(addr_of_mut!((*ace.cast::<ACCESS_ALLOWED_ACE>()).SidStart).cast(), sid) != 0
+                {
+                    Ok(())
+                } else {
+                    Err(denied())
+                }
+            }
+        };
+        // SAFETY: GetSecurityInfo allocated the descriptor with LocalAlloc.
+        unsafe { LocalFree(descriptor.cast()) };
+        result
+    })
 }
