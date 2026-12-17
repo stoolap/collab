@@ -66,7 +66,7 @@
 .sf-msg-copy-result { position: absolute; inset: auto auto 100% 0; pointer-events: none; white-space: nowrap; z-index: 1; }
 .sf-msg-copy-result:not(:empty) {
   padding: var(--theme-space-2) var(--theme-space-6); border-radius: var(--theme-radius-small);
-  color: var(--theme-text); background: var(--theme-floating); box-shadow: 0 0 0 1px var(--theme-border);
+  color: var(--theme-text); background: var(--theme-floating); box-shadow: var(--theme-raised-surface-shadow);
   font-size: var(--theme-detail-size); line-height: var(--theme-detail-line);
 }
 .sf-msg-react { padding: 0 var(--theme-space-6); border-radius: var(--theme-radius-round); display: flex; align-items: center; gap: var(--theme-space-4); }

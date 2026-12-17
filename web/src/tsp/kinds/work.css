@@ -257,7 +257,7 @@
 .sf-checklist.hud { align-self: end; }
 .sf-ck-pop { position: fixed; z-index: 1; width: min(var(--theme-task-list-width), calc(100% - 24px));
   max-height: min(var(--theme-task-list-height), var(--ck-room, 100%)); overflow: hidden auto; padding: var(--theme-task-list-padding);
-  background: var(--card); border: 1px solid var(--outline); border-radius: var(--theme-radius-small); }
+  background: var(--theme-floating); border-radius: var(--theme-radius-card); box-shadow: var(--theme-raised-surface-shadow); }
 .sf-block { border-inline-start: 2px solid var(--outline); padding-inline-start: var(--theme-space-8); }
 .sf-block[data-state="running"] { border-color: var(--sf-c-accent); }
 .sf-block.failed { border-color: var(--work-bad); }
