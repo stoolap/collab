@@ -5,8 +5,10 @@ Vitest, and the Vite build. It needs Node.js 22.12 or later in 22.x, 24.x, or
 26 and later, plus npm and Perl. Cargo does not use these tools.
 
 The check uses `npm ci --ignore-scripts` once per dependency set and Node
-version. It keeps the latest complete install in `/tmp/collab-web-<uid>`.
-The check discards its build output and does not write to the checkout.
+version. The cache in `/tmp/collab-web-deps-<uid>` keeps the three newest
+installs and does not evict an install in use. Checks and Vite can share an
+install. The check discards its build output and does not write to the checkout.
+Run `sh web/deps-test.sh` to test the cache without network access.
 
 `src/link` decodes recording envelopes. `src/engine` applies frames and
 checks the surface tree. Both are independent of React and the browser

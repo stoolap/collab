@@ -1,6 +1,6 @@
-# Sourced by check.sh from the web directory. It checks the tools, takes the dependency
-# cache's lock on descriptor 3, copies the web tree to "$work" and links the cached node_modules
-# there; it ends in "$work". The lock holds until descriptor 3 closes; "$work" goes on exit.
+# Source this file from the web directory. It copies the web tree to "$work", links the cached
+# node_modules, and leaves the shell in "$work". Descriptor 3 protects the selected dependencies
+# until it closes. "$work" goes on exit.
 
 if ! command -v node >/dev/null || ! command -v npm >/dev/null; then
     echo 'Web checks need Node.js and npm.' >&2
@@ -15,7 +15,8 @@ if ! node -e 'const [major, minor] = process.versions.node.split(".").map(Number
     exit 1
 fi
 
-cache=/tmp/collab-web-$(id -u)
+# Keep this separate from older clients that prune under a single exclusive lock.
+cache=/tmp/collab-web-deps-$(id -u)
 if ! mkdir -m 700 "$cache" 2>/dev/null; then
     [ ! -L "$cache" ] && [ -d "$cache" ] && [ -O "$cache" ] || {
         echo "Cannot use web cache: $cache" >&2
@@ -23,9 +24,17 @@ if ! mkdir -m 700 "$cache" 2>/dev/null; then
     }
 fi
 
-# Keep descriptor 3 open while the dependencies are in use. Other runs cannot prune them.
-exec 3>>"$cache/lock"
-perl -e 'open my $lock, "<&=3" or die "Open web cache lock: $!\n"; flock $lock, 2 or die "Lock web cache: $!\n"'
+web_lock() {
+    perl -MFcntl=:flock -MErrno=EWOULDBLOCK -e '
+        my ($fd, $mode) = @ARGV;
+        my %modes = (shared => LOCK_SH, exclusive => LOCK_EX, try => LOCK_EX | LOCK_NB);
+        open my $lock, "<&=$fd" or die "Open web cache lock: $!\n";
+        exit 0 if flock($lock, $modes{$mode});
+        exit 1 if $mode eq "try" && $! == EWOULDBLOCK;
+        die "Lock web cache: $!\n";
+    ' "$@"
+}
+
 work=$(mktemp -d "$cache/run.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
@@ -37,14 +46,48 @@ cp -R src "$work/"
 cd "$work"
 key=$(node -e 'const hash = require("node:crypto").createHash("sha256"); const fs = require("node:fs"); for (const file of process.argv.slice(1)) hash.update(fs.readFileSync(file)); console.log(hash.update(process.version).digest("hex"))' package.json package-lock.json)
 deps=$cache/deps-$key
+
+# Lock files stay put so a reader and a pruner always lock the same inode.
+mkdir -p "$cache/locks"
+lock=$cache/locks/deps-$key
+exec 3>>"$lock"
+web_lock 3 shared
 if [ ! -d "$deps" ]; then
-    mkdir "$work/install"
-    cp package.json package-lock.json "$work/install/"
-    (cd "$work/install" && npm ci --ignore-scripts --include=dev --no-audit --no-fund --cache "$work/npm-cache")
-    mv "$work/install" "$deps"
+    # Serialize installation, not readers. Keep the shared lease while waiting so a
+    # newly published directory cannot disappear between the recheck and first use.
+    exec 5>>"$lock.install"
+    web_lock 5 exclusive
+    if [ ! -d "$deps" ]; then
+        mkdir "$work/install"
+        cp package.json package-lock.json "$work/install/"
+        (cd "$work/install" && npm ci --ignore-scripts --include=dev --no-audit --no-fund --cache "$work/npm-cache")
+        mv "$work/install" "$deps"
+    fi
+    exec 5>&-
 fi
-for old in "$cache"/deps-*; do
-    [ "$old" = "$deps" ] || rm -rf "$old"
-done
+touch "$deps"
+
+# Keep recent keys so two branches can alternate without reinstalling. Never wait for a busy key.
+(
+    exec 4>>"$cache/prune.lock"
+    web_lock 4 try || exit 0
+    ls -dt "$cache"/deps-*/ | {
+        recent=0
+        while IFS= read -r old; do
+            recent=$((recent + 1))
+            [ "$recent" -gt 3 ] || continue
+            (
+                old=${old%/}
+                exec 5>>"$cache/locks/${old##*/}"
+                web_lock 5 try || exit 0
+                # Unpublish atomically. An interrupted removal cannot leave a partial cache hit.
+                evicted=$work/${old##*/}.evicted
+                mv "$old" "$evicted"
+                exec 5>&-
+                rm -rf "$evicted"
+            )
+        done
+    }
+)
 
 ln -s "$deps/node_modules" "$work/node_modules"
