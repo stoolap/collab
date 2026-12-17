@@ -136,7 +136,7 @@ export function Toast({ node, attrs, press, emit }: NodeView) {
   const label = text(p.label) ?? action?.replace(/[._=-].*$/, "").replace(/^./, ch => ch.toUpperCase());
   const tone = p.tone === "warn" ? "warning" : pick(p.tone, ["error", "warning", "info", "accent", "neutral", "pending", "muted", "success"]) ?? "success";
   const urgent = tone === "warning" || tone === "error";
-  const sub = urgent ? text(p.sub) : text(p.sub)?.split("\n", 1)[0];
+  const sub = text(p.sub);
   const ttl = Math.min(number(p.ttl) ?? Infinity, action ? 6000 : tone === "success" ? 2200 : 5200);
   useEffect(() => {
     if (!host || !(body || sub) || !ttl || document.hidden) return;
@@ -146,9 +146,11 @@ export function Toast({ node, attrs, press, emit }: NodeView) {
     host.show({ token, remaining: ttl, important: !!action || urgent, body:
       <div className={classes("toast", tone === "error" ? "err" : tone === "warning" ? "warn" : tone !== "success" && "info")}
         role={tone === "error" ? "alert" : "status"} aria-live={tone === "error" ? "assertive" : "polite"}>
-        <Icon name={tone === "success" ? "check" : tone === "warning" ? "warn" : tone === "error" ? "x-circle" : "info"} />
-        {body && <span className="toast-head" title={body}>{body}</span>}
-        {sub && <span className="toast-sub" title={sub}>{sub}</span>}
+        <Icon name={tone === "success" ? "check" : urgent ? "warn" : "info"} />
+        <div className="toast-text">
+          {body && <span className="toast-head" title={body}>{body}</span>}
+          {sub && <span className="toast-sub" title={sub}>{sub}</span>}
+        </div>
         {action && <button type="button" className="sf-button" {...handlers}>{label}</button>}
       </div> });
     return dismiss;

@@ -139,7 +139,11 @@ export async function verifySpendLayout({ evaluate, send, shots, capture }, { cl
 async function verifyToastLayout({ evaluate, send, shots, capture }, { clickKind }) {
   const status = `2 working · ${Array.from({ length: 5 }, (_, i) => `@long-waiting-member-${i + 1}`).join(", ")} wait for you`;
   const preview = "#2162 — Web akışına otomatik ‘sona dön’ düğmesi. ".repeat(4).trimEnd();
-  const longWord = "attachment-without-spaces-" + "x".repeat(180) + "\nThe whole warning stays visible.";
+  const error = { tone: "error", text: "@astra sent back task 2301 by @carbon",
+    sub: "Web: dock arkasındaki eski solma geçişini aynen geri getir; Working, görev etiketi, denetim ve sıradaki mesaj satırları zeminsiz kalsın" };
+  const success = { tone: "success", text: "Merged collab/carbon into main",
+    sub: "Old dock fade restored; the labels remain transparent when the conversation scrolls behind them." };
+  const warning = { tone: "warn", text: "Disk almost full", sub: "attachment-without-spaces-" + "x".repeat(180) + "\nThe full warning is in the tooltip." };
   const node = (id, k, p, c) => ({ id, k, p, c });
   const toast = (p) => node("dock.notice", "toast", { ttl: 6000, ...p });
   const draw = (p, dark) => evaluate(`window.drawKind(${JSON.stringify([
@@ -161,7 +165,7 @@ async function verifyToastLayout({ evaluate, send, shots, capture }, { clickKind
     const root = document.querySelector('.tsp-surface').shadowRoot;
     const get = s => root.querySelector(s);
     const box = el => el.getBoundingClientRect();
-    const notice = get('.toast'), [icon, head, sub, action] = notice.children;
+    const notice = get('.toast'), icon = get('.toast > svg'), head = get('.toast-head'), sub = get('.toast-sub'), action = get('.toast > button');
     const dock = get('.sf-dock'), row = get('[data-role="omp.hud.activity"]'), label = get('[data-role="omp.working.label"]');
     const pill = get('.sf-ck-pill'), count = pill.querySelector('.n');
     // The band's light is the palette's high color, as collab sends it ("accent"), not the default text color.
@@ -170,26 +174,32 @@ async function verifyToastLayout({ evaluate, send, shots, capture }, { clickKind
     const accent = getComputedStyle(probe).color;
     probe.remove();
     const band = getComputedStyle(label.querySelector('.sf-fx-shimmer')).backgroundImage;
+    const centerY = el => (box(el).top + box(el).bottom) / 2;
+    const oneLine = el => el && box(el).height === parseFloat(getComputedStyle(el).lineHeight);
     return { light: band.includes(accent) ? 'accent' : band,
-      clear: box(notice).bottom <= box(dock).top, width: box(notice).width, height: box(notice).height,
-      oneLine: !!action && [head, sub, action].every(el => Math.abs((box(el).top + box(el).bottom - box(icon).top - box(icon).bottom) / 2) <= 1),
-      stacked: !!action && box(head).bottom <= box(sub).top && box(sub).bottom <= box(action).top,
-      cut: sub?.scrollWidth > sub?.clientWidth, tip: sub?.title,
+      clear: box(notice).bottom <= box(dock).top, width: box(notice).width,
+      headLine: oneLine(head), subLine: oneLine(sub),
+      stacked: !!head && !!sub && box(head).bottom <= box(sub).top && box(head).left === box(sub).left,
+      iconAligned: !!head && box(icon).right <= box(head).left && Math.abs(centerY(icon) - centerY(head)) <= 1,
+      actionAligned: !!action && !!sub && box(sub).right <= box(action).left && Math.abs(centerY(action) - centerY(notice)) <= 1,
+      cut: sub?.scrollWidth > sub?.clientWidth, tip: sub?.title, ellipsis: sub && getComputedStyle(sub).textOverflow,
+      glyph: icon.innerHTML,
       status: row.scrollWidth <= row.clientWidth && box(pill).right <= box(row).right + 1,
       statusTip: label.title, time: get('[data-id="dock.time"]').textContent,
       count: count.textContent, ring: box(pill.firstElementChild).width > 0,
       role: notice.getAttribute('role'), action: notice.querySelector('button')?.textContent,
-      spill: notice.scrollWidth > notice.clientWidth, shown: notice.textContent };
+      spill: notice.scrollWidth > notice.clientWidth };
   })()`);
   for (const width of [360, 480, 1100]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
     for (const dark of shots ? [false, true] : [false]) {
       await draw({ text: "@sol wrote to you", sub: preview, tone: "info", action: "open" }, dark);
       const notice = await layout();
-      if (width === 1100) {
-        assert.ok(notice.oneLine && notice.cut, "wide notice fits in one line and truncates only its preview");
-        assert.equal(notice.tip, preview, "the uncut preview is in the tooltip");
-      } else assert.ok(notice.stacked, `notice title, text and Open stack at ${width}px`);
+      assert.ok(notice.stacked && notice.headLine && notice.subLine && notice.iconAligned && notice.actionAligned,
+        `notice title and detail stack beside Open at ${width}px`);
+      assert.ok(notice.cut && notice.ellipsis === "ellipsis", `the detail ends in an ellipsis at ${width}px`);
+      assert.equal(notice.tip, preview, "the uncut preview is in the tooltip");
+      assert.equal(notice.width, Math.min(560, width - 32), "the toast uses Tern's width cap and window gutter");
       assert.ok(notice.clear && !notice.spill && notice.status && notice.ring, `notice and status fit at ${width}px`);
       assert.equal(notice.statusTip, status);
       assert.equal(notice.light, "accent", `the working label's light is the palette's accent at ${width}px`);
@@ -199,20 +209,31 @@ async function verifyToastLayout({ evaluate, send, shots, capture }, { clickKind
       if (shots) await capture(`notice-status-${width}-${dark ? "dark" : "light"}`);
       await clickKind(".toast button");
       assert.deepEqual((await evaluate("window.kindEvents")).at(-1), { ev: "action", id: "dock.notice", act: "open", sf: "s1" });
+      if (width === 480) continue;
+      let triangle;
+      for (const props of [warning, error, success]) {
+        await draw(props, dark);
+        const passive = await layout();
+        assert.ok(passive.clear && !passive.spill && passive.stacked && passive.headLine && passive.subLine && passive.iconAligned,
+          `${props.tone} has two aligned lines at ${width}px`);
+        assert.equal(passive.ellipsis, "ellipsis");
+        assert.equal(passive.tip, props.sub);
+        assert.equal(passive.action, undefined);
+        assert.equal(passive.role, props.tone === "error" ? "alert" : "status");
+        if (props.tone === "warn") triangle = passive.glyph;
+        if (props.tone === "error") assert.equal(passive.glyph, triangle, "errors use the same triangle as warnings");
+        if (props !== success) assert.ok(passive.cut, `${props.tone} clips the long detail at ${width}px`);
+        if (shots && props !== warning) await capture(`notice-${props.tone}-${width}-${dark ? "dark" : "light"}`);
+      }
+      await draw({ text: "Saved" }, dark);
+      const single = await layout();
+      assert.ok(single.headLine && !single.subLine && single.iconAligned, "a title without a detail fits on one line");
+      await draw({ sub: warning.sub, tone: "error" }, dark);
+      const detail = await layout();
+      assert.ok(!detail.headLine && detail.subLine && detail.cut && !detail.spill, "a notice with only a detail also fits on one line");
     }
   }
-  for (const width of [360, 1100]) {
-    await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
-    for (const tone of ["warn", "error"]) {
-      await draw({ sub: longWord, tone }, false);
-      const notice = await layout();
-      assert.ok(notice.clear && !notice.spill && !notice.cut, `untitled ${tone} wraps without losing text at ${width}px`);
-      assert.equal(notice.shown, longWord);
-      assert.equal(notice.action, undefined);
-      assert.equal(notice.role, tone === "error" ? "alert" : "status");
-    }
-  }
-  console.log("Chromium: notices wrap at 360 and 480px, truncate only the preview at 1100px, and leave room for the task count");
+  console.log("Chromium: notices keep two single lines, align Open on the right and leave room for the task count");
 }
 
 export async function verifyComposerLayout({ evaluate, send, shots, capture }, { clickKind, harness }) {

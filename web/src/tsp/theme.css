@@ -152,7 +152,7 @@
   --theme-tape-span-top: 11px;
   --theme-toast-empty-bottom: 28px;
   --theme-toast-width: 560px;
-  --theme-toast-preview-lines: 3;
+  --theme-toast-icon-size: var(--theme-space-16);
   --theme-toast-action-fill: color-mix(in srgb, var(--theme-accent) 12%, var(--theme-panel));
   --theme-toast-action-hover: color-mix(in srgb, var(--theme-accent) 20%, var(--theme-panel));
   --theme-jump-size: 34px;
