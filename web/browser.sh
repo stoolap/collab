@@ -1,12 +1,11 @@
 #!/bin/sh
 # Start the Chromium checks in the cached web workspace.
 set -eu
+export COLLAB_WEB_BROWSER_CALLER="$PWD"
 cd "$(dirname "$0")"
 . ./deps.sh
-COLLAB_WEB_BROWSER_WORK=
+# Keep the PID that the caller can interrupt. Pass only a workspace we made.
 if [ -z "${COLLAB_WEB_BUILD_WORK:-}" ]; then
-    COLLAB_WEB_BROWSER_WORK=$work
+    exec node tools/framework-browser.mjs "$@" 7<.
 fi
-export COLLAB_WEB_BROWSER_WORK
-# Keep the PID that the caller can interrupt. Node owns cleanup after exec.
-exec node tools/framework-browser.mjs "$@"
+exec node tools/framework-browser.mjs "$@" 7<&-

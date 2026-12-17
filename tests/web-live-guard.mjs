@@ -1,8 +1,12 @@
 // The live test owns the only writer. EOF also arrives if the test takes SIGKILL.
-import { readdirSync, readFileSync, rmSync } from "node:fs";
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
+import { ownedCwd } from "../web/tools/owned-directory.mjs";
 
-const dir = process.argv[2];
+const fixture = ownedCwd(3);
+assert(fixture, "The live test must pass its open fixture directory.");
+const dir = fixture.path;
 const owner = `COLLAB_WEB_TEST_OWNER=${dir}`;
 const knownGone = error => ["ENOENT", "ESRCH", "EACCES", "EPERM"].includes(error.code);
 
@@ -31,4 +35,4 @@ do {
   await delay(50);
 } while (Date.now() < until);
 if (quiet < 2) throw new Error(`Live test processes remain: ${dir}`);
-rmSync(dir, { recursive: true, force: true });
+fixture.remove();

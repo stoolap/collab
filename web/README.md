@@ -338,7 +338,8 @@ and IME, and checks that the web sends the events and key bytes Tern sent for
 them.
 
 Pass the exported SDK corpus directory and an existing output directory after
-the optional address. The check rejects unsupported kinds in all frames. It compares drawn
+the optional address. Relative paths start in the directory where you run the
+command. The check rejects unsupported kinds in all frames. It compares drawn
 text, button labels and child order with the replayed tree. It captures every
 final view, plus the open permission, question and plan frames from Paper Kite.
 Eight scenes also get wide and 360-pixel captures in both themes. The browser

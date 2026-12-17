@@ -3,7 +3,7 @@
 // Uses a private Tern daemon, disposable repository and a scripted Claude member.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, mkdtempSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -12,7 +12,7 @@ import { pageFault } from "../web/tools/page-faults.mjs";
 
 const [exe, output] = process.argv.slice(2);
 assert(exe, "Pass the Collab executable.");
-const dir = mkdtempSync(join(tmpdir(), "collab-live-e2e-"));
+const dir = realpathSync(mkdtempSync(join(tmpdir(), "collab-live-e2e-")));
 const source = join(dir, "source"), collab = join(source, "target", "debug", "collab");
 const automatic = process.env.COLLAB_WEB_TEST_AUTO === "1";
 const repo = automatic ? source : join(dir, "repo"), home = join(dir, "collab"), control = join(dir, "control.sock");
@@ -25,9 +25,15 @@ const env = { ...process.env, COLLAB_HOME: home, COLLAB_NO_UPDATE: "1", USER: "r
   COLLAB_WEB_TEST_OWNER: dir };
 for (const name of ["TERN_TSP_RECORD", "COLLAB_TSP", "DISPLAY", "WAYLAND_DISPLAY", "SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT",
   "COLLAB_OPENAI_TOKEN", "COLLAB_OPENAI_URL"]) delete env[name];
-const guard = process.platform === "linux" ? spawn(process.execPath, [join(import.meta.dirname, "web-live-guard.mjs"), dir], {
-  detached: true, stdio: ["pipe", "ignore", "inherit"],
-}) : null;
+function startGuard() {
+  const fd = openSync(dir, "r");
+  try {
+    return spawn(process.execPath, [join(import.meta.dirname, "web-live-guard.mjs")], {
+      cwd: dir, detached: true, stdio: ["pipe", "ignore", "inherit", fd],
+    });
+  } finally { closeSync(fd); }
+}
+const guard = process.platform === "linux" ? startGuard() : null;
 const guarded = guard && new Promise(resolve => {
   guard.on("error", error => { console.error(error); });
   guard.stdin.on("error", error => { console.error(error); });

@@ -3,26 +3,30 @@
 // PALETTE_SHOTS=1 checks the palette and captures both themes. Pass the SDK corpus and shot directory.
 // Without an address, start Vite in this process. No automation package or live account is needed.
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { launchChromium, onInterrupt } from "./chromium.mjs";
 import { imagesReady, verifyImages } from "./image-browser.mjs";
 import { verifyPanelStreams } from "./member-browser.mjs";
+import { ownedCwd } from "./owned-directory.mjs";
 import { pageFault } from "./page-faults.mjs";
 import { verifyRoleLayouts } from "./role-browser.mjs";
 import { verifyPalette } from "./theme-browser.mjs";
 
 const args = process.argv.slice(2);
 let base = args[0]?.includes("://") ? args.shift() : undefined;
-const [corpus, shots, ...kinds] = args;
-const ownWork = process.env.COLLAB_WEB_BROWSER_WORK || undefined;
+const [corpusArg, shotsArg, ...kinds] = args;
+const caller = process.env.COLLAB_WEB_BROWSER_CALLER || process.cwd();
+const corpus = corpusArg && resolve(caller, corpusArg);
+const shots = shotsArg && resolve(caller, shotsArg);
+const ownWork = ownedCwd(7);
 const corpusRecords = new Map();
 const requests = [], faults = [];
 let vite, browser, closing;
 function close() {
   return closing ??= (async () => {
     try { await Promise.all([browser?.close(), vite?.close()]); }
-    finally { if (ownWork) rmSync(ownWork, { recursive: true, force: true }); }
+    finally { ownWork?.remove(); }
   })();
 }
 const offInterrupt = onInterrupt(close);
