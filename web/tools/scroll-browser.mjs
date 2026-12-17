@@ -1,7 +1,82 @@
 import assert from "node:assert/strict";
 import { readKind } from "./kind-browser.mjs";
 
+async function verifySteps({ evaluate, send, shots, capture }) {
+  // The approval is synthetic; clicks only collect local TSP events.
+  const frame = (s, ops) => ({ dir: "out", verb: "f", body: { sf: "steps", s, ops } });
+  const open = { dir: "out", verb: "o", body: { id: "steps", mode: "inline", role: "omp.session" } };
+  const message = (id, text, prompt = false) => ({ id, k: "message", p: {
+    author: "@member", time: "20:15 · review", chatPart: prompt ? "prompt" : "reply", side: prompt ? "end" : "start",
+    actions: [{ act: "copy" }], ...(!prompt && { variant: "bubble", avatar: `${id}.avatar` }),
+  }, c: [{ id: `${id}.text`, k: "md", p: { text } }, ...(!prompt ? [{ id: `${id}.avatar`, k: "avatar", p: { text: "member", size: "sm" } }] : [])] });
+  const error = { id: "error", k: "tool", p: { name: "check", status: "error", exit: 1,
+    target: "verify this example", targetKind: "command", meta: ["@member"], collapsible: true, collapsed: true, preview: { tail: 3 } }, c: [
+    { id: "error.out", k: "ansi", p: { text: "   Checking the example\nerror[EXAMPLE]: a required value is missing from the input" } },
+  ] };
+  const example = { id: "mock", k: "tool", p: { name: "check", title: "Synthetic approval",
+    target: "A synthetic step with a long description", targetKind: "command", meta: ["@member"], status: "ask" } };
+  const rows = [message("prompt", "How does the synthetic example screen look?", true),
+    message("plan", "**Two checks**, in parallel:\n- verify the content\n- check the layout, `position`"), error,
+    message("report", "The demo is ready: `example status`. The last step contains the mock approval."),
+    { id: "running", k: "tool", p: { name: "check", status: "running", target: "check the example", targetKind: "command" } }];
+  const start = frame(1, [["add", "layer", "steps", null, { id: "layer", k: "col", c: [
+    { id: "panel", k: "overlay", p: { side: "right", size: "md", head: "Steps · synthetic approval" }, c: [
+      { id: "stream", k: "scroll", p: { stick: "end", grow: true }, c: [...rows, example] },
+    ] },
+  ] }]]);
+  const measure = () => evaluate(`(() => {
+    const root = document.querySelector('.tsp-surface').shadowRoot;
+    const view = root.querySelector('[data-id="stream"] .sf-scroll-view');
+    const card = root.querySelector('[data-id="mock"]');
+    const button = card.querySelector('[data-variant="primary"]');
+    const box = button.getBoundingClientRect(), rect = view.getBoundingClientRect();
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    return { top: view.scrollTop, gap: view.scrollHeight - view.clientHeight - view.scrollTop,
+      bottom: card.getBoundingClientRect().bottom - rect.bottom, height: card.offsetHeight,
+      hit: button.contains(root.elementFromPoint(x, y)), x, y, wheelY: rect.top + 40 };
+  })()`);
+  const click = async ({ x, y }) => {
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+  };
+  const approvals = () => evaluate(`window.kindEvents.filter(e => e.ev === 'action' && e.id === 'mock' && e.act === 'allow').length`);
+  const settle = () => evaluate(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+  const grow = async (s, repeats) => {
+    await evaluate(`window.kind.accept(${JSON.stringify(frame(s, [["set", "mock", {
+      ask: { text: "This synthetic approval does not run a command. ".repeat(repeats) },
+    }]]))})`);
+    await settle();
+  };
+  const atEnd = (state, label) => assert.ok(state.gap <= 1 && state.bottom <= 1 && state.hit, `${label}: ${JSON.stringify(state)}`);
+  for (const width of [900, 360]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`window.drawKind(${JSON.stringify([open, start])}, false, 300, { reader: true })`);
+    const initial = await measure();
+    atEnd(initial, `${width}px on open`);
+    await click(initial);
+    assert.equal(await approvals(), 1, `${width}px: the first click reached the approval`);
+    await grow(2, 4);
+    const grown = await measure();
+    assert.ok(grown.height > initial.height, `${width}px: the last step grew`);
+    atEnd(grown, `${width}px after growth`);
+    if (shots) await capture(`steps-end-${width}`);
+    await click(grown);
+    assert.equal(await approvals(), 2, `${width}px: the click reached the grown approval`);
+    await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: grown.x, y: grown.wheelY, deltaY: -96, deltaX: 0 });
+    await settle();
+    const reading = await measure();
+    assert.ok(reading.top > 0 && reading.top < grown.top - 20, `${width}px: the wheel moved up into the history`);
+    await grow(3, 8);
+    const changed = await measure();
+    assert.ok(changed.height > grown.height, `${width}px: the last step grew again`);
+    assert.equal(changed.top, reading.top, `${width}px: keep the user's reading position`);
+  }
+  await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+  console.log("Chromium: Steps follows on open and growth, keeps approval buttons clickable, and preserves manual scroll");
+}
+
 export async function verifyScrolling({ evaluate, send, shots, capture }) {
+  await verifySteps({ evaluate, send, shots, capture });
   // Overlay placement, a picker window's `range`, and the `reveal` and `scroll` operations on Chromium's layout.
   {
     const open = { dir: "out", verb: "o", params: {}, body: { id: "s1", mode: "screen" } };

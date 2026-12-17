@@ -93,13 +93,17 @@ function Scroll({ node: { props: p }, attrs, children, emit }: NodeView) {
   const view = useRef<HTMLDivElement>(null);
   const dock = p.stick === "end";
   const fade = p.variant === "fade";
-  const pin = useRef(p.pinned !== false);
+  const pin = useRef({ active: p.pinned !== false, top: 0 });
   const [edges, setEdges] = useState({ up: false, down: false, more: 0 });
   const [unread, setUnread] = useState(0);
   const baseline = useRef(children.length);
   const report = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const notify = useRef(emit);
   notify.current = emit;
+  const followEnd = (el: HTMLElement) => {
+    el.scrollTop = el.scrollHeight;
+    pin.current.top = el.scrollTop;
+  };
   const read = (el: HTMLElement) => {
     const up = el.scrollTop > 1;
     const down = el.scrollHeight - el.scrollTop - el.clientHeight > 1;
@@ -109,16 +113,16 @@ function Scroll({ node: { props: p }, attrs, children, emit }: NodeView) {
   };
   useLayoutEffect(() => {
     const el = view.current!;
-    pin.current = p.pinned !== false;
-    if (dock && pin.current) el.scrollTop = el.scrollHeight;
+    pin.current.active = p.pinned !== false;
+    if (dock && pin.current.active) followEnd(el);
   }, [p.pinned, dock]);
   useLayoutEffect(() => {
     const el = view.current!;
     const update = () => {
-      if (dock && pin.current) el.scrollTop = el.scrollHeight;
+      if (dock && pin.current.active) followEnd(el);
       read(el);
     };
-    if (dock && !pin.current) setUnread(old => old + Math.max(0, children.length - baseline.current));
+    if (dock && !pin.current.active) setUnread(old => old + Math.max(0, children.length - baseline.current));
     baseline.current = children.length;
     update();
     if (typeof ResizeObserver === "undefined") return;
@@ -137,17 +141,29 @@ function Scroll({ node: { props: p }, attrs, children, emit }: NodeView) {
       style={{ maxHeight: max }}
       onScroll={e => {
         const el = e.currentTarget;
+        if (dock) {
+          const end = el.scrollHeight - el.clientHeight;
+          const top = el.scrollTop;
+          if (pin.current.active) {
+            // A scroll event can run after the content grows or the browser clamps the last write.
+            if (Math.min(pin.current.top, end) - top > 1) pin.current.active = false;
+            else if (end - top > 1) followEnd(el);
+            else pin.current.top = top;
+          } else if (end - top <= 1) {
+            pin.current.active = true;
+            pin.current.top = top;
+          }
+          if (pin.current.active) setUnread(0);
+        }
         read(el);
-        pin.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 1;
-        if (pin.current) setUnread(0);
         if (!p.report) return;
         clearTimeout(report.current);
         report.current = setTimeout(() => notify.current({ ev: "scroll", value: { top: el.scrollTop, left: el.scrollLeft,
           view: { w: el.clientWidth, h: el.clientHeight }, content: { w: el.scrollWidth, h: el.scrollHeight } } }), 120);
       }}>{children}</div>
     {edges.down && dock ? <div className="sf-scroll-dock"><button type="button" className="sf-scroll-jump on" onClick={() => {
-      pin.current = true;
-      view.current!.scrollTop = view.current!.scrollHeight;
+      pin.current.active = true;
+      followEnd(view.current!);
       setUnread(0);
     }}>{unread ? `${unread} new ↓` : "↓"}</button></div> : edges.down && fade &&
       <button type="button" className="sf-scroll-more on" onClick={() => view.current!.scrollBy({ top: view.current!.clientHeight * 0.85 })}>
