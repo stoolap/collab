@@ -236,7 +236,7 @@ export async function captureRecordings({ corpus, shots, kinds, capture, evaluat
           out('o', { id: 'reading' }),
           frame(1, [['add', 'main', 'reading', null, { id: 'main', k: 'col', c: [
             ...rows, { id: 'reply', k: 'md', p: { text: '## Stable block\\n\\nTail', stream: true } },
-          ] }]]),
+          ] }], ['reveal', 'line-36', 'start']]),
         ]);
         const viewport = document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-main-viewport');
         const reading = viewport.querySelector('[data-id="line-36"]');
@@ -244,9 +244,9 @@ export async function captureRecordings({ corpus, shots, kinds, capture, evaluat
         const block = reply.querySelector('h2');
         const tick = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
         const offset = () => reading.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
-        viewport.scrollTop = 620;
         await tick();
-        const before = { offset: offset(), scroll: viewport.scrollTop, height: viewport.scrollHeight };
+        const before = { offset: offset(), scroll: viewport.scrollTop, height: viewport.scrollHeight,
+          gap: viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop };
         for (let i = 2; i <= 21; i++) {
           window.recording.accept(frame(i, [['text', 'reply', 'append', '\\n\\nMore words **below**.'], ['text', 'line-159', 'append', ' …more']]));
           await tick();
@@ -254,6 +254,8 @@ export async function captureRecordings({ corpus, shots, kinds, capture, evaluat
         return { before, after: { offset: offset(), scroll: viewport.scrollTop, height: viewport.scrollHeight }, sameBlock: !!block && block === reply.querySelector('h2') };
       })()`);
       assert.ok(stable.before.scroll > 0 && stable.after.height > stable.before.height, "The fixture must scroll and grow");
+      assert.ok(Math.abs(stable.before.offset) < 1, "The fixture must start at the reading row");
+      assert.ok(stable.before.gap > 12, "The reveal must leave the followed end");
       assert.ok(Math.abs(stable.after.offset - stable.before.offset) < 1, "The reading row moved");
       assert.equal(stable.after.scroll, stable.before.scroll);
       assert.equal(stable.sameBlock, true);
