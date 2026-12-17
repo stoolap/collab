@@ -127,16 +127,17 @@ export async function verifyRecordedChanges({ evaluate, send }, { harness }) {
   assert.equal(await evaluate(`${root}.querySelector('.sf-changes-diff').scrollTop`), 500, "the stream keeps the window's scroll");
   await key("Escape");
 
-  // Narrow: the files over the diff; only the diff scrolls sideways.
+  // Narrow, with a 100-character folder: the files over the diff; only the diff scrolls sideways.
   await viewport(360);
-  await draw(scene(), true);
+  await draw(JSON.parse(JSON.stringify(scene()).replaceAll('"path":"demo/', `"path":"${"d".repeat(100)}/`)), true);
   await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
   await mouse(".sf-changes-stat", false);
   await new Promise(r => setTimeout(r, 450));
   assert.equal(await evaluate(`(() => {
     const view = ${root}.querySelector('.sf-main-viewport'), tip = ${root}.querySelector('.sf-changes-tip').getBoundingClientRect();
-    return tip.right <= view.getBoundingClientRect().left + view.clientWidth && tip.left >= 0;
-  })()`), true, "360 px: the hover list stays inside the conversation");
+    const el = ${root}.querySelector('.sf-changes-tip');
+    return tip.right <= view.getBoundingClientRect().left + view.clientWidth && tip.left >= 0 && el.scrollWidth <= el.clientWidth;
+  })()`), true, "360 px: the hover list with a long folder stays inside the conversation");
   await mouse(".sf-changes-stat");
   await settle();
   await evaluate(`${root}.querySelectorAll('.sf-changes-file')[2].click()`);
@@ -144,7 +145,9 @@ export async function verifyRecordedChanges({ evaluate, send }, { harness }) {
   const narrow = await evaluate(`(() => {
     const d = ${root}.querySelector('dialog.sf-changes');
     const files = d.querySelector('.sf-changes-files').getBoundingClientRect(), diff = d.querySelector('.sf-changes-diff').getBoundingClientRect();
-    return { stacked: files.bottom <= diff.top + 1, fits: d.scrollWidth <= d.clientWidth && d.querySelector('.sf-changes-view').scrollWidth <= d.clientWidth };
+    const list = d.querySelector('.sf-changes-files');
+    return { stacked: files.bottom <= diff.top + 1, fits: d.scrollWidth <= d.clientWidth && d.querySelector('.sf-changes-view').scrollWidth <= d.clientWidth &&
+      list.scrollWidth <= list.clientWidth };
   })()`);
   assert.deepEqual(narrow, { stacked: true, fits: true }, "360 px: the files sit over the diff and only the diff scrolls sideways");
   await key("Escape");

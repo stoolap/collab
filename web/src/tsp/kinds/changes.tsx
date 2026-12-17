@@ -83,7 +83,7 @@ function FileTip({ id, steps, store }: { id: string; steps: readonly Step[]; sto
   }, []);
   return <span ref={tip} role="tooltip" id={id} className="sf-changes-tip">
     {files.length ? folders(files).map(group => <Fragment key={group.dir}>
-      {group.dir && <span className="sf-changes-dir"><Icon name="folder" />{group.dir}</span>}
+      {group.dir && <span className="sf-changes-dir"><Icon name="folder" /><span className="sf-changes-name">{group.dir}</span></span>}
       {group.files.map(file => <span key={file.path} className="sf-changes-tip-file" data-nested={group.dir ? "" : undefined}>
         <Icon name="file" /><span className="sf-changes-name">{file.name}</span><Counts added={file.added} removed={file.removed} />
       </span>)}
@@ -152,7 +152,7 @@ function ChangesDialog({ store, steps, added, removed, close }: {
       <nav className="sf-changes-files" aria-label="Files">
         <div className="sf-changes-files-head">Files <span className="sf-changes-n">{changes.files.length}</span><Counts added={changes.added} removed={changes.removed} /></div>
         <ul>{folders(changes.files).map(group => <Fragment key={group.dir}>
-          {group.dir && <li className="sf-changes-dir"><Icon name="folder" />{group.dir}</li>}
+          {group.dir && <li className="sf-changes-dir" title={group.dir}><Icon name="folder" /><span className="sf-changes-name">{group.dir}</span></li>}
           {group.files.map(item => <li key={item.path}>
             <button type="button" className="sf-changes-file" aria-current={item === file ? "true" : undefined} data-nested={group.dir ? "" : undefined}
               title={item.path} onClick={() => choose(item.path)}>

@@ -10,7 +10,7 @@
 
 .sf-changes-tip {
   position: absolute; top: calc(100% + var(--theme-space-6)); inset-inline-start: 0; z-index: 2;
-  display: grid; gap: var(--theme-space-2); width: max-content; max-width: var(--theme-changes-tip-width);
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--theme-space-2); width: max-content; max-width: var(--theme-changes-tip-width);
   padding: var(--theme-space-8); border: 1px solid var(--theme-border); border-radius: var(--theme-radius-small);
   background: var(--theme-floating); box-shadow: var(--theme-elevation-raised); color: var(--theme-text);
   font-family: var(--sf-sans); font-size: var(--theme-detail-size); line-height: var(--theme-ui-line);
