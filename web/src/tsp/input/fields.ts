@@ -4,7 +4,7 @@
 // changes a field's text; a frame does.
 import type { Node } from "../../engine";
 import { clean, encode, paste } from "./keys";
-import type { FieldLocal, ViewStore } from "../store";
+import type { FieldLocal, FieldValue, ViewStore } from "../store";
 
 export const isField = (node?: Node) => node?.kind === "editor" || node?.kind === "input";
 const str = (value: unknown) => typeof value === "string" ? value : "";
@@ -24,9 +24,17 @@ export const native = (store: ViewStore, node?: Node): node is Node => isField(n
 
 /** The text and caret the program will hold once it applies the `edit` events sent since its last frame. */
 export function model(store: ViewStore, node: Node) {
+  return store.local(node.id).model?.pending.at(-1) ?? drawn(node);
+}
+
+const drawn = (node: Node): FieldValue => {
   const text = str(node.props.text);
-  const local = store.local(node.id).model;
-  return local?.source === text ? local : { text, cursor: clamp(text, node.props.cursor) };
+  return { text, cursor: clamp(text, node.props.cursor) };
+};
+
+function expect(store: ViewStore, node: Node, next: FieldValue) {
+  const previous = store.local(node.id).model;
+  patch(store, node.id, { sel: undefined, model: { base: previous?.base ?? drawn(node), pending: [...(previous?.pending ?? []), next] } });
 }
 
 /** The native selection, while the text it was made over stands. */
@@ -46,7 +54,7 @@ export function edit(store: ViewStore, node: Node, from: number, to: number, tex
   const current = model(store, node);
   store.emit({ ev: "edit", id: node.id, from, to, text, cursor, len: current.text.length });
   const next = current.text.slice(0, from) + text + current.text.slice(to);
-  patch(store, node.id, { sel: undefined, model: { text: next, cursor, source: str(node.props.text) } });
+  expect(store, node, { text: next, cursor });
 }
 
 /** Move the caret: an `edit` that replaces nothing, sent only when the caret moves. */
@@ -222,7 +230,10 @@ export function attach(store: ViewStore, root: HTMLElement, input: HTMLTextAreaE
     if (primary && !e.altKey && !e.shiftKey && e.code === "KeyV") return keys();
     if (target === input && e.key === "Enter" && !e.metaKey && !e.ctrlKey && native(store, node) && besideSheet(node)) {
       if (e.shiftKey || e.altKey) return e.preventDefault(), typed("\n");
-      if (send(store, node.id, model(store, node).text)) {
+      const { text } = model(store, node);
+      if (!text.trim()) return e.preventDefault();
+      if (send(store, node.id, text)) {
+        expect(store, node, { text: "", cursor: 0 });
         e.preventDefault();
         if (returnsToEnd(store, node)) followEnd();
         return;

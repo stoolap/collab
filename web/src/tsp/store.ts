@@ -20,13 +20,14 @@ export interface Program {
   write(data: string): void;
 }
 
+export type FieldValue = { readonly text: string; readonly cursor: number };
 /** A field's state that only the view keeps. Offsets are UTF-16, in the text the program will hold. */
 export interface FieldLocal {
   readonly focused?: boolean;
   /** The native selection, drawn instead of `cursor` and `anchor` while the text is `source`. */
   readonly sel?: { anchor: number; cursor: number; source: string };
-  /** The text and caret after the `edit` events sent since the program last drew the text `source`. */
-  readonly model?: { text: string; cursor: number; source: string };
+  /** The last drawn value and the expected echoes of edits or a send, in order. */
+  readonly model?: { readonly base: FieldValue; readonly pending: readonly FieldValue[] };
   /** Text typed at `at`, drawn until a frame shows it; `secret` is the field's when it was typed. */
   readonly ahead?: { at: number; text: string; secret: boolean };
   readonly preedit?: string;
@@ -165,6 +166,23 @@ export class ViewStore {
     this.#aheadTimers.forEach(clearTimeout);
   }
 
+  #reconcileField(id: string, node: Node | undefined, local: FieldLocal) {
+    const { model } = local;
+    if (!model) return;
+    if (node?.props.readonly === true || node?.props.secret === true) {
+      this.#local.set(id, { ...local, model: undefined });
+      return;
+    }
+    const value = text(node), cursor = clamp(value, node?.props.cursor);
+    const matches = (field: FieldValue) => field.text === value && field.cursor === cursor;
+    if (matches(model.base)) return;
+    // A frame can confirm more than one edit, or replace the draft independently.
+    let echoed = model.pending.length - 1;
+    while (echoed >= 0 && !matches(model.pending[echoed])) echoed--;
+    this.#local.set(id, { ...local, model: echoed >= 0 && echoed < model.pending.length - 1
+      ? { base: { text: value, cursor }, pending: model.pending.slice(echoed + 1) } : undefined });
+  }
+
   // The frame's effects reach the view here: `focus` is the field's; `reveal` and `scroll` the viewport's.
   #effects(delta?: Delta) {
     if (delta && !delta.error) this.#prune(delta);
@@ -198,8 +216,12 @@ export class ViewStore {
       if (change.type === "add") added(change.id);
       else if (change.type === "del") deleted = true;
       // Text typed into a secret is not drawn after the field stops being one, nor the other way.
-      else if (change.type === "set") {
-        const ahead = this.#local.get(change.id)?.ahead, secret = this.node(change.id)?.props.secret === true;
+      else if (change.type === "set" || change.type === "text" || change.type === "splice") {
+        const local = this.#local.get(change.id);
+        if (!local && this.composition?.id !== change.id) continue;
+        const node = this.node(change.id);
+        if (local?.model) this.#reconcileField(change.id, node, local);
+        const ahead = local?.ahead, secret = node?.props.secret === true;
         if (ahead && ahead.secret !== secret) this.typeAhead(change.id, undefined);
         if (this.composition?.id === change.id && this.composition.secret !== secret) this.endComposition();
       }

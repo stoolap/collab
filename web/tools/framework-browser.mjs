@@ -835,6 +835,36 @@ run: try {
     await clickKind("dock.line.bar.send");
     assert.deepEqual((await evaluate("window.kindEvents")).at(-1),
       { ev: "action", id: "dock.line.bar.send", act: "send", sf: "s1" });
+    if (width === 360) {
+      let seq = 1;
+      const echo = (text, cursor = text.length) => evaluate(`window.kind.accept(${JSON.stringify(frame(++seq, [["set", "dock.line.ed", { text, cursor }]]))})`);
+      const lastFieldEvent = () => evaluate(`window.kindEvents.filter(e => e.id === "dock.line.ed").at(-1)`);
+      await render("");
+      await harness("type", "ab");
+      await echo("a");
+      await harness("type", "c");
+      assert.deepEqual(await lastFieldEvent(), { ev: "edit", id: "dock.line.ed", from: 2, to: 2, text: "c", cursor: 3, len: 2, sf: "s1" },
+        "a partial echo keeps the edit that the app has not drawn yet");
+      await echo("abc");
+      await harness("key", "Enter");
+      await echo("");
+      await harness("key", "Enter");
+      await harness("type", "d");
+      assert.equal((await lastFieldEvent()).len, 0, "the first edit after send uses an empty draft");
+      await harness("key", "Enter");
+      assert.deepEqual(await evaluate(`window.kindEvents.filter(e => e.ev === "send").map(e => e.text)`), ["abc", "d"],
+        "the next message contains only its own text; a second Enter cannot repeat the first");
+      seq = 1;
+      await render("");
+      await harness("commit", "abc");
+      await echo("abc");
+      await harness("key", "Enter");
+      await harness("key", "Enter");
+      await echo("");
+      await harness("key", "Enter");
+      assert.deepEqual(await evaluate(`window.kindEvents.filter(e => e.ev === "send").map(e => e.text)`), ["abc"],
+        "a cleared draft cannot resurrect a previously echoed edit");
+    }
     for (const [count, draft] of [[1, ""], [3, "a\nb\nc"], [40, Array.from({ length: 40 }, () => "Line").join("\n")]]) {
       await render(draft);
       const state = await layout();
