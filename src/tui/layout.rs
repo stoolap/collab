@@ -54,6 +54,11 @@ pub(super) struct State {
     /// message its click sends, as tern's do; the last drawn is on top.
     pub(super) hits: std::cell::RefCell<Vec<(Rect, tsp::Msg)>>,
     pub(super) mouse: mouse::Mouse<tsp::Msg>,
+    pub(super) input_selection: std::cell::RefCell<selection::Region>,
+    pub(super) stream_selection: std::cell::RefCell<selection::Region>,
+    pub(super) stream_ranges: std::cell::RefCell<Vec<selection::Range>>,
+    pub(super) overlay_selection: std::cell::RefCell<selection::Regions>,
+    input_breaks: std::cell::RefCell<Vec<crate::text::LineBreak>>,
     /// How far an entry's open box scrolls, as last drawn.
     pub(super) detail_end: std::cell::Cell<u16>,
     /// The / or @ list's first row shown, as last drawn: it moves only when
@@ -113,23 +118,43 @@ impl App {
 
     pub(super) fn draw_at(&self, f: &mut Frame, now: Instant) {
         self.layout.hits.borrow_mut().clear();
+        self.layout.overlay_selection.borrow_mut().start_frame();
         self.draw_main(f, now);
         if !matches!(self.panel, Some((Panel::MemberCommand, _))) {
             self.draw_question(f);
         }
         if let Some(group) = &self.sign_in {
             self.layout.hits.borrow_mut().retain(|(_, msg)| matches!(msg, tsp::Msg::StopAll));
-            group.window.terminal(&self.sign_in_waiting(), f, |area, act| self.hit(area, tsp::Msg::SignInAction(act)));
+            group.window.terminal(&self.sign_in_waiting(), f, self.layout.overlay_selection.borrow_mut().next(), |area, act| {
+                self.hit(area, tsp::Msg::SignInAction(act));
+            });
         }
         if let Some(window) = &self.other_endpoints {
             self.layout.hits.borrow_mut().retain(|(_, msg)| matches!(msg, tsp::Msg::StopAll));
-            window.terminal(f, |area, act| self.hit(area, tsp::Msg::EndpointAction(act)));
+            window.terminal(f, self.layout.overlay_selection.borrow_mut().next(), |area, act| self.hit(area, tsp::Msg::EndpointAction(act)));
         }
+        if self.panel.is_some()
+            || self.detail.is_some()
+            || self.sign_in.is_some()
+            || self.other_endpoints.is_some()
+            || self.terminal_question().is_some()
+            || self.tape
+        {
+            self.layout.input_selection.borrow_mut().hide();
+            self.layout.stream_selection.borrow_mut().hide();
+        }
+        self.layout.overlay_selection.borrow_mut().finish_frame();
     }
 
     fn draw_main(&self, f: &mut Frame, now: Instant) {
+        use crate::text::LineBreak;
         let width = f.area().width.saturating_sub(2) as usize;
-        let (rows, cursor) = self.input.layout(width);
+        let mut breaks = self.layout.input_breaks.borrow_mut();
+        breaks.clear();
+        let (rows, cursor) = self.input.layout_mapped(width, |row, offset| {
+            let hard = row == 0 || self.input.text().as_bytes().get(offset.saturating_sub(1)) == Some(&b'\n');
+            breaks.push(if hard { LineBreak::Hard } else { LineBreak::Soft(0) });
+        });
         // a rule, then the rows written, from 1 up to 8
         // none while a card stands in its place
         let card = self.card();
@@ -266,7 +291,9 @@ impl App {
             self.hit(Rect { y: list.y + n, height: 1, ..list }, tsp::Msg::Pick(first + n as usize));
         }
         if !card {
-            self.draw_input(f, input, rows, cursor);
+            self.draw_input(f, input, rows, cursor, &breaks);
+        } else {
+            self.layout.input_selection.borrow_mut().hide();
         }
         let (line, buttons) = match self.terminal_hint {
             Some(hint) => (Line::styled(hint, Style::default().fg(Color::Yellow)), Vec::new()),
@@ -365,7 +392,7 @@ impl App {
                 }
                 _ => String::new(),
             };
-            let p = Paragraph::new(text)
+            let p = Paragraph::new(text.clone())
                 .wrap(Wrap { trim: false })
                 .block(Block::default().borders(Borders::ALL).title(hint(&format!(" {} · {} · {call}Esc closes ", e.at, e.who), area.width)));
             // as tall as what it holds, wrapped as drawn (borders in), up to
@@ -376,7 +403,28 @@ impl App {
             self.layout.detail_end.set(end);
             f.render_widget(Clear, area);
             f.render_widget(p.scroll((scroll.min(end), 0)), area);
+            let inner = area.inner(ratatui::layout::Margin { horizontal: 1, vertical: 1 });
+            self.record_panel_lines(f, &text.lines, inner, scroll.min(end), true);
         }
+    }
+
+    pub(super) fn record_panel_lines(&self, f: &mut Frame, lines: &[Line<'_>], area: Rect, scroll: u16, wrap: bool) {
+        let displayed = selection::Displayed::paragraph(lines, scroll, area, f.buffer_mut(), wrap.then_some(Wrap { trim: false }));
+        self.layout.overlay_selection.borrow_mut().next().record(f, area, displayed);
+    }
+
+    pub(super) fn paint_panel<'a>(&self, f: &mut Frame, area: Rect, text: impl Into<Text<'a>>, block: Option<Block<'a>>, scroll: u16, wrap: bool) {
+        let text = text.into();
+        let inner = block.as_ref().map_or(area, |b| b.inner(area));
+        let mut p = Paragraph::new(text.clone()).scroll((scroll, 0));
+        if let Some(block) = block {
+            p = p.block(block);
+        }
+        if wrap {
+            p = p.wrap(Wrap { trim: false });
+        }
+        f.render_widget(p, area);
+        self.record_panel_lines(f, &text.lines, inner, scroll, wrap);
     }
 
     /// A button drawn at `area`: a click there sends `m`.
@@ -487,7 +535,7 @@ impl App {
             if lanes.len() > fit { format!("lanes {}–{} of {} ↑↓ · ", top + 1, (top + fit).min(lanes.len()), lanes.len()) } else { String::new() };
         let title = format!(" Work Tape · {more}a member's name opens its stream · Esc closes ");
         f.render_widget(Clear, area);
-        f.render_widget(Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title(hint(&title, area.width))), area);
+        self.paint_panel(f, area, lines, Some(Block::default().borders(Borders::ALL).title(hint(&title, area.width))), 0, false);
     }
 
     /// Tells the hub what each member is doing, for the others' `read`.
@@ -912,7 +960,7 @@ impl App {
         (left, right)
     }
 
-    fn draw_input(&self, f: &mut Frame, area: Rect, rows: Vec<String>, cursor: (usize, usize)) {
+    fn draw_input(&self, f: &mut Frame, area: Rect, rows: Vec<String>, cursor: (usize, usize), breaks: &[crate::text::LineBreak]) {
         let [rule, area] = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(area);
         // A reply names its writer. A review command is still only a draft.
         let mut label = self.replying().map_or_else(String::new, |e| format!(" reply to @{} ", e.who));
@@ -928,11 +976,13 @@ impl App {
         f.render_widget(Paragraph::new(Line::from(vec![Span::styled(dash, dim), Span::styled(label, Style::default().fg(Color::Cyan))])), rule);
         // a terminal too short to leave it a row under its rule
         if area.height == 0 {
+            self.layout.input_selection.borrow_mut().hide();
             return;
         }
         // a note is written in its panel's field, with its caret: the text
         // shows there once
         if self.noting.is_some() {
+            self.layout.input_selection.borrow_mut().hide();
             f.render_widget(Paragraph::new(Line::styled("  ✎ the note is written in the panel above", dim)), area);
             return;
         }
@@ -940,6 +990,8 @@ impl App {
         let h = area.height as usize;
         let top = (cursor.1 + 1).saturating_sub(h);
         let gh = self.gh_refs.borrow();
+        let mut ranges = [selection::Range::default(); 8];
+        let mut count = 0;
         let mut lines: Vec<Line> = rows
             .into_iter()
             .enumerate()
@@ -956,7 +1008,12 @@ impl App {
                     at = to;
                 }
                 spans.push(Span::raw(r[at..].to_owned()));
-                Line::from(spans)
+                let line = Line::from(spans);
+                if let Some(range) = ranges.get_mut(count) {
+                    *range = selection::Range { id: Some((0, n)), left: 2, right: line.width().min(usize::from(area.width)), join: breaks[n] };
+                    count += 1;
+                }
+                line
             })
             .collect();
         drop(gh);
@@ -979,7 +1036,7 @@ impl App {
         if let (Some(g), Some(line)) = (self.history_ghost().and_then(|g| g.lines().next()), lines.get_mut(cursor.1 - top)) {
             line.spans.push(Span::styled(g.to_owned(), dim));
         }
-        f.render_widget(Paragraph::new(lines), area);
+        self.layout.input_selection.borrow_mut().draw(f, area, lines, &ranges[..count]);
         if self.detail.is_none() {
             f.set_cursor_position(Position::new(area.x + 2 + cursor.0 as u16, area.y + (cursor.1 - top) as u16));
         }

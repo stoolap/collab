@@ -15,6 +15,9 @@
 //! Shared formatting and the terminal's drawing helpers: diffs, bars, the logo, colours, pickers and text.
 
 use super::*;
+use crate::text::LineBreak;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 /// How many changed lines an edit shows in the stream.
 pub(super) const DIFF_LINES: usize = 10;
@@ -1061,29 +1064,56 @@ pub(super) fn fit(mut lines: Vec<(Line<'static>, Option<usize>)>, h: usize) -> V
 /// Splits `text` into lines at most `width` columns wide, breaking at
 /// spaces where it can.
 pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
+    wrap_mapped(text, width, |_, _| {})
+}
+
+pub(super) fn wrap_mapped(text: &str, width: usize, mut row_start: impl FnMut(usize, LineBreak)) -> Vec<String> {
+    let width = width.max(1);
     let mut out = Vec::new();
     for para in text.lines() {
+        row_start(out.len(), LineBreak::Hard);
         // a line's room at once, not grown a char at a time
         let mut line = String::with_capacity(width);
         let mut w = 0;
-        for word in para.split(' ') {
-            let ww: usize = word.chars().map(|c| c.width().unwrap_or(0)).sum();
-            if w > 0 && w + 1 + ww > width {
+        let mut rest = para;
+        while !rest.is_empty() {
+            let content = rest.trim_start_matches(' ');
+            let spaces = rest.len() - content.len();
+            let end = content.find(' ').unwrap_or(content.len());
+            let word = &content[..end];
+            rest = &content[end..];
+            let ww = word.width();
+            if !line.is_empty() && !word.is_empty() && w + spaces + ww > width {
                 out.push(std::mem::replace(&mut line, String::with_capacity(width)));
+                row_start(out.len(), LineBreak::Soft(spaces));
                 w = 0;
-            }
-            if w > 0 {
-                line.push(' ');
-                w += 1;
-            }
-            for c in word.chars() {
-                let cw = c.width().unwrap_or(0);
-                if w + cw > width {
+            } else {
+                let mut spaces = spaces;
+                while spaces > width.saturating_sub(w) {
+                    let fit = width.saturating_sub(w);
+                    line.extend(std::iter::repeat_n(' ', fit));
                     out.push(std::mem::replace(&mut line, String::with_capacity(width)));
+                    row_start(out.len(), LineBreak::Soft(0));
+                    spaces -= fit;
                     w = 0;
                 }
-                line.push(c);
-                w += cw;
+                line.extend(std::iter::repeat_n(' ', spaces));
+                w += spaces;
+            }
+            if w + ww <= width {
+                line.push_str(word);
+                w += ww;
+                continue;
+            }
+            for g in word.graphemes(true) {
+                let gw = g.width();
+                if !line.is_empty() && w + gw > width {
+                    out.push(std::mem::replace(&mut line, String::with_capacity(width)));
+                    row_start(out.len(), LineBreak::Soft(0));
+                    w = 0;
+                }
+                line.push_str(g);
+                w += gw;
             }
         }
         out.push(line);
@@ -1092,6 +1122,20 @@ pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
         out.push(String::new());
     }
     out
+}
+
+#[cfg(test)]
+#[test]
+fn plain_wrap_preserves_indentation_and_reports_soft_joins() {
+    let mut breaks = Vec::new();
+    let rows = wrap_mapped("  Türk  👩‍💻界\nabcdef", 7, |row, join| breaks.push((row, join)));
+    assert_eq!(rows, ["  Türk", "👩‍💻界", "abcdef"]);
+    assert_eq!(breaks, [(0, LineBreak::Hard), (1, LineBreak::Soft(2)), (2, LineBreak::Hard)]);
+
+    breaks.clear();
+    let rows = wrap_mapped("xx👩‍💻界", 3, |row, join| breaks.push((row, join)));
+    assert_eq!(rows, ["xx", "👩‍💻", "界"]);
+    assert_eq!(breaks, [(0, LineBreak::Hard), (1, LineBreak::Soft(0)), (2, LineBreak::Soft(0))]);
 }
 
 /// The image file a paste names, if it is one: a terminal pastes a dropped or

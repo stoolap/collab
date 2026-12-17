@@ -23,6 +23,8 @@ use std::borrow::Cow;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+use super::LineBreak;
+
 /// One rendered line: its styled pieces.
 pub type MdLine = Vec<Span<'static>>;
 
@@ -31,6 +33,11 @@ const CODE: Color = Color::Cyan;
 /// Renders `text` into lines at most `width` columns wide, in `base` style
 /// where markdown says nothing.
 pub fn render(text: &str, width: usize, base: Style) -> Vec<MdLine> {
+    render_mapped(text, width, base, |_, _, _| {})
+}
+
+/// Report each row's break and the number of columns in its display prefix.
+pub(crate) fn render_mapped(text: &str, width: usize, base: Style, mut row_start: impl FnMut(usize, LineBreak, usize)) -> Vec<MdLine> {
     let width = width.max(8);
     let mut out = Vec::new();
     let mut fence: Option<usize> = None; // indent of the open ``` line
@@ -53,7 +60,8 @@ pub fn render(text: &str, width: usize, base: Style) -> Vec<MdLine> {
         if let Some(indent) = fence {
             let code = line.get(indent.min(line.len() - trimmed.len())..).unwrap_or(line);
             let bar = Span::styled("│ ", Style::default().fg(Color::DarkGray));
-            for piece in split_width(code, width - 2) {
+            for (i, piece) in split_width(code, width - 2).into_iter().enumerate() {
+                row_start(out.len(), if i == 0 { LineBreak::Hard } else { LineBreak::Soft(0) }, 2);
                 let mut row = vec![bar.clone()];
                 match lang {
                     Some(lang) => row.extend(super::syntax::highlight(lang, &piece, base)),
@@ -90,30 +98,31 @@ pub fn render(text: &str, width: usize, base: Style) -> Vec<MdLine> {
             if hashes == 1 {
                 style = style.add_modifier(Modifier::UNDERLINED);
             }
-            wrap_into(&mut out, &inline(trimmed[hashes + 1..].trim(), style), width, "", "");
+            wrap_into(&mut out, &inline(trimmed[hashes + 1..].trim(), style), width, ("", ""), &mut row_start);
             continue;
         }
         // quotes, list items: a marker, then the text hanging after it
         let indent = " ".repeat((line.len() - trimmed.len()).min(8));
         if let Some(rest) = trimmed.strip_prefix("> ").or_else(|| (trimmed == ">").then_some("")) {
             let quiet = base.fg(Color::DarkGray);
-            wrap_into(&mut out, &inline(rest, quiet), width, &format!("{indent}│ "), &format!("{indent}│ "));
+            let lead = format!("{indent}│ ");
+            wrap_into(&mut out, &inline(rest, quiet), width, (&lead, &lead), &mut row_start);
             continue;
         }
         if let Some(rest) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
             let first = format!("{indent}• ");
             let hang = " ".repeat(first.chars().count());
-            wrap_into(&mut out, &inline(rest, base), width, &first, &hang);
+            wrap_into(&mut out, &inline(rest, base), width, (&first, &hang), &mut row_start);
             continue;
         }
         let digits = trimmed.bytes().take_while(u8::is_ascii_digit).count();
         if digits > 0 && digits < 4 && trimmed[digits..].starts_with(". ") {
             let first = format!("{indent}{} ", &trimmed[..digits + 1]);
             let hang = " ".repeat(first.chars().count());
-            wrap_into(&mut out, &inline(&trimmed[digits + 2..], base), width, &first, &hang);
+            wrap_into(&mut out, &inline(&trimmed[digits + 2..], base), width, (&first, &hang), &mut row_start);
             continue;
         }
-        wrap_into(&mut out, &inline(line, base), width, "", "");
+        wrap_into(&mut out, &inline(line, base), width, ("", ""), &mut row_start);
     }
     if out.is_empty() {
         out.push(Vec::new());
@@ -332,7 +341,7 @@ fn table(out: &mut Vec<MdLine>, rows: &[Vec<String>], width: usize, base: Style)
         // too narrow for columns: each row a line, its cells apart; no
         // rows × columns grid of runs, which one long row makes huge
         for row in rows {
-            wrap_into(out, &inline(&row.join(" │ "), base), width, "", "");
+            wrap_into(out, &inline(&row.join(" │ "), base), width, ("", ""), |_, _, _| {});
         }
         return;
     }
@@ -366,7 +375,7 @@ fn table(out: &mut Vec<MdLine>, rows: &[Vec<String>], width: usize, base: Style)
             .zip(&widths)
             .map(|(cell, &w)| {
                 let mut v = Vec::new();
-                wrap_into(&mut v, cell, w, "", "");
+                wrap_into(&mut v, cell, w, ("", ""), |_, _, _| {});
                 v
             })
             .collect();
@@ -404,7 +413,7 @@ fn table(out: &mut Vec<MdLine>, rows: &[Vec<String>], width: usize, base: Style)
 
 /// Wraps styled runs at spaces into lines of `width` columns, the first
 /// starting with `first`, the rest with `hang`.
-fn wrap_into(out: &mut Vec<MdLine>, runs: &[(String, Style)], width: usize, first: &str, hang: &str) {
+fn wrap_into(out: &mut Vec<MdLine>, runs: &[(String, Style)], width: usize, (first, hang): (&str, &str), mut row_start: impl FnMut(usize, LineBreak, usize)) {
     let lead_style = Style::default().fg(Color::DarkGray);
     let mut line: MdLine = Vec::new();
     let mut w = 0; // columns used on the line, its lead included
@@ -416,7 +425,9 @@ fn wrap_into(out: &mut Vec<MdLine>, runs: &[(String, Style)], width: usize, firs
         *w = lead.chars().count();
     };
     new_line(&mut line, &mut w, first);
-    for (word, spaced) in words(runs) {
+    row_start(out.len(), LineBreak::Hard, w);
+    for (word, spaces) in words(runs) {
+        let spaced = spaces != 0;
         // A style change can be inside a grapheme. Join those pieces before
         // finding the boundary, and use the style where the grapheme starts.
         let unicode = word.iter().any(|(t, _)| !t.is_ascii()).then(|| match word.as_slice() {
@@ -427,6 +438,7 @@ fn wrap_into(out: &mut Vec<MdLine>, runs: &[(String, Style)], width: usize, firs
         if !empty && w + usize::from(spaced) + ww > width {
             out.push(std::mem::take(&mut line));
             new_line(&mut line, &mut w, hang);
+            row_start(out.len(), LineBreak::Soft(spaces), w);
             empty = true;
         }
         if spaced && !empty {
@@ -438,6 +450,7 @@ fn wrap_into(out: &mut Vec<MdLine>, runs: &[(String, Style)], width: usize, firs
             if !empty && w + cw > width {
                 out.push(std::mem::take(&mut line));
                 new_line(&mut line, &mut w, hang);
+                row_start(out.len(), LineBreak::Soft(0), w);
             }
             push(&mut line, text, st);
             w += cw;
@@ -477,19 +490,19 @@ fn push(line: &mut MdLine, s: &str, st: Style) {
     line.push(Span::styled(s.to_owned(), st));
 }
 
-/// Splits runs into words: each word's pieces, and whether a space came
-/// before it.
-fn words(runs: &[(String, Style)]) -> Vec<(Vec<(String, Style)>, bool)> {
-    let mut out: Vec<(Vec<(String, Style)>, bool)> = Vec::new();
+/// Splits runs into words and counts the spaces before each word.
+fn words(runs: &[(String, Style)]) -> Vec<(Vec<(String, Style)>, usize)> {
+    let mut out = Vec::new();
     let mut word: Vec<(String, Style)> = Vec::new();
-    let mut spaced = false;
+    let mut spaces = 0;
     for (t, st) in runs {
         for (k, part) in t.split(' ').enumerate() {
             if k > 0 {
                 if !word.is_empty() {
-                    out.push((std::mem::take(&mut word), spaced));
+                    out.push((std::mem::take(&mut word), spaces));
+                    spaces = 0;
                 }
-                spaced = true;
+                spaces += 1;
             }
             if !part.is_empty() {
                 word.push((part.to_owned(), *st));
@@ -497,7 +510,7 @@ fn words(runs: &[(String, Style)]) -> Vec<(Vec<(String, Style)>, bool)> {
         }
     }
     if !word.is_empty() {
-        out.push((word, spaced));
+        out.push((word, spaces));
     }
     out
 }
@@ -523,10 +536,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reports_virtual_prefixes_and_original_spaces_at_wraps() {
+        let mut starts = Vec::new();
+        let source = "- örnek  adres/x\n```\n  ab👩‍💻d漢e\n```";
+        let rows = render_mapped(source, 9, Style::default(), |at, join, skip| starts.push((at, join, skip)));
+        assert_eq!(rows.iter().map(plain).collect::<Vec<_>>(), ["• örnek", "  adres/x", "│   ab👩‍💻d", "│ 漢e"]);
+        assert_eq!(starts, [(0, LineBreak::Hard, 2), (1, LineBreak::Soft(2), 2), (2, LineBreak::Hard, 2), (3, LineBreak::Soft(0), 2)]);
+    }
+
+    #[test]
     fn wrapping_does_not_split_a_grapheme() {
         let text = |runs: &[(String, Style)]| {
             let mut out = Vec::new();
-            wrap_into(&mut out, runs, 2, "", "");
+            wrap_into(&mut out, runs, 2, ("", ""), |_, _, _| {});
             out.into_iter().map(|line| line.into_iter().map(|s| s.content.into_owned()).collect::<String>()).collect::<Vec<_>>()
         };
         let plain = Style::default();

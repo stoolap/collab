@@ -78,6 +78,36 @@ fn ballots_frame_cost() {
     measure_terminal_frame(&app);
 }
 
+#[test]
+#[ignore = "measure on a quiet core"]
+fn selection_frame_cost() {
+    use crossterm::event::MouseButton::Left;
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut app = app();
+    app.tern = false;
+    for i in 0..200 {
+        let line = format!("A command to check the result of a build: `cargo nextest run -E test({i})`. Türkçe 👩‍💻界.");
+        app.entry("alice", Some(0), Kind::Text, line, String::new());
+    }
+    app.input.set("type a message".into());
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    if std::env::var_os("COLLAB_BENCH_DRAG").is_some() {
+        for (kind, row, column) in [(MouseEventKind::Down(Left), 5, 20), (MouseEventKind::Drag(Left), 12, 55)] {
+            app.handle_drawn(Ev::Mouse(MouseEvent { kind, row, column, modifiers: KeyModifiers::NONE }));
+        }
+        term.draw(|f| app.draw(f)).unwrap();
+    }
+    let n: u64 = std::env::var("COLLAB_BENCH_LOOPS").unwrap().parse().unwrap();
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = Instant::now();
+    for _ in 0..n {
+        term.draw(|f| app.draw(f)).unwrap();
+    }
+    let took = start.elapsed().as_nanos();
+    println!("COLLAB_BENCH {} {} {took}", crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes);
+}
+
 /// A probe process opens the database once its lock is free. Under `cargo
 /// test`, another test's fork holds a copy of a released lock until it
 /// execs. A lock that is never released still fails after 5 s.

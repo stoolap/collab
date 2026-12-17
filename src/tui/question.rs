@@ -425,13 +425,19 @@ impl App {
             top = top.min(selected_row).max(selected_row.saturating_sub(body - 1));
         }
         state.top.set(top);
+        let mut displayed = selection::Displayed::default();
+        let bounds = Rect { height: body as u16, ..inner };
         for (y, (line, action)) in rows.into_iter().skip(top).take(body).enumerate() {
             let row = Rect::new(inner.x, inner.y + y as u16, inner.width, 1);
+            let source = line.to_string();
             f.render_widget(line, row);
+            displayed.paragraph_line(&source, row, bounds, f.buffer_mut(), false);
             if let Some(action) = action {
                 self.hit(row, tsp::Msg::Question(card.id, page, action));
             }
         }
+        displayed.offset(top);
+        self.layout.overlay_selection.borrow_mut().next().record(f, bounds, displayed);
         if editing.is_some() {
             f.set_cursor_position(Position::new(inner.x + caret.0 as u16, inner.y + (caret.1 - top) as u16));
         }

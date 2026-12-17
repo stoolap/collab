@@ -214,7 +214,7 @@ impl App {
             }
             rows.push(line);
         }
-        f.render_widget(Paragraph::new(rows), area);
+        self.paint_panel(f, area, rows, None, 0, false);
         shown
     }
 
@@ -236,7 +236,7 @@ impl App {
             }
             rows.push(line);
         }
-        f.render_widget(Paragraph::new(rows), area);
+        self.paint_panel(f, area, rows, None, 0, false);
         shown
     }
 
@@ -293,11 +293,11 @@ impl App {
                 Line::from([vec![Span::styled(path, style)], stat].concat())
             })
             .collect();
-        f.render_widget(Paragraph::new(names).block(Block::default().borders(Borders::RIGHT).border_style(dim)), left);
+        self.paint_panel(f, left, names, Some(Block::default().borders(Borders::RIGHT).border_style(dim)), 0, false);
         // a click on a file shows it, as ←→ do
         self.hit_rows(left, skip, 1, (0..files.len()).map(|n| Some(tsp::Msg::DiffFile(n))));
         let Some((path, patch, _)) = files.get(*pick) else {
-            return f.render_widget(Paragraph::new(Line::styled(" No change against the main checkout", dim)), right);
+            return self.paint_panel(f, right, Line::styled(" No change against the main checkout", dim), None, 0, false);
         };
         // the picked file's lines, each its number; a task's picked one marked
         let mut lines = Vec::new();
@@ -334,10 +334,7 @@ impl App {
             self.panel_end.set(end.min(u16::MAX as usize) as u16);
             row.min(end)
         };
-        f.render_widget(
-            Paragraph::new(lines).scroll((top.min(u16::MAX as usize) as u16, 0)),
-            right.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }),
-        );
+        self.paint_panel(f, right.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }), lines, None, top.min(u16::MAX as usize) as u16, false);
         let Some(task) = id else { return };
         let mut foot_lines = Vec::new();
         if let Some((noted, _)) = self.noting {
@@ -364,7 +361,7 @@ impl App {
                 Span::raw(format!(" Send back{with}")),
             ]));
         }
-        f.render_widget(Paragraph::new(foot_lines), foot_area);
+        self.paint_panel(f, foot_area, foot_lines, None, 0, false);
     }
 
     /// The Plan panel, as tern's: the plan's rows, `row` the one picked,
@@ -376,14 +373,18 @@ impl App {
         let dim = Style::default().fg(Color::DarkGray);
         if self.review.cancel_plan == Some(e.post) {
             f.render_widget(Clear, area);
-            f.render_widget(
-                Paragraph::new(format!("@{} will not start this work or submit a revised plan.", e.who)).wrap(Wrap { trim: false }).block(
+            self.paint_panel(
+                f,
+                area,
+                format!("@{} will not start this work or submit a revised plan.", e.who),
+                Some(
                     Block::default()
                         .borders(Borders::ALL)
                         .title(format!(" Cancel plan #{}? ", e.post))
                         .title_bottom(Line::styled(" Enter Cancel plan · Esc Keep plan ", dim)),
                 ),
-                area,
+                0,
+                true,
             );
             return;
         }
@@ -460,7 +461,7 @@ impl App {
         }
         // the picked row's last row on screen, and its first
         let top = end.saturating_sub(body.height.saturating_sub(1) as usize).min(at);
-        f.render_widget(Paragraph::new(lines).scroll((top.min(u16::MAX as usize) as u16, 0)), body);
+        self.paint_panel(f, body, lines, None, top.min(u16::MAX as usize) as u16, false);
         let foot_lines = match self.noting {
             Some((noted, _)) => {
                 let (before, after) = self.input.text().split_at(self.input.cursor());
@@ -506,7 +507,7 @@ impl App {
                 lines
             }
         };
-        f.render_widget(Paragraph::new(foot_lines), foot_area);
+        self.paint_panel(f, foot_area, foot_lines, None, 0, false);
     }
 
     /// The Branch panel's rows, as tern's picker lists them: the members'
@@ -637,10 +638,7 @@ impl App {
         // a click picks a row, as ↑↓ do; on "N more" it lists the rest
         self.hit_rows(left, top, 1, rows.iter().map(|(id, _)| id.clone().map(tsp::Msg::BranchPick)));
         let lines: Vec<Line> = rows.into_iter().enumerate().map(|(n, (_, l))| if n == at { fit(l).patch_style(Modifier::REVERSED) } else { fit(l) }).collect();
-        f.render_widget(
-            Paragraph::new(lines).scroll((top.min(u16::MAX as usize) as u16, 0)).block(Block::default().borders(Borders::RIGHT).border_style(dim)),
-            left,
-        );
+        self.paint_panel(f, left, lines, Some(Block::default().borders(Borders::RIGHT).border_style(dim)), top.min(u16::MAX as usize) as u16, false);
         let mut lines = Vec::new();
         if let Some(n) = self.branch_pick.strip_prefix("p:") {
             if let Some([_, who, url, _]) = self.pr(n) {
@@ -681,7 +679,7 @@ impl App {
         // the wheel and PgDn scroll the change as far as its last line
         let end = lines.len().saturating_sub(right.height as usize).min(u16::MAX as usize) as u16;
         self.panel_end.set(end);
-        f.render_widget(Paragraph::new(lines).scroll((scroll.min(end), 0)), right.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }));
+        self.paint_panel(f, right.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }), lines, None, scroll.min(end), false);
     }
 
     /// Where the terminal's Members window opens: on the model the member
@@ -913,7 +911,7 @@ impl App {
         lines.insert(0, Line::from(head));
         let area = Rect { height: (lines.len() as u16 + 2).min(stream.height), ..stream };
         f.render_widget(Clear, area);
-        f.render_widget(Paragraph::new(lines).block(Block::default().borders(Borders::ALL).border_style(dim)), area);
+        self.paint_panel(f, area, lines, Some(Block::default().borders(Borders::ALL).border_style(dim)), 0, false);
         for (x, w, m) in hits.into_iter().filter(|(x, w, _)| x + w <= inner_w) {
             self.hit(Rect { x: area.x + 1 + x, y: area.y + 1, width: w, height: 1 }, m);
         }
@@ -991,7 +989,7 @@ impl App {
         }
         let head_h = (head.len() as u16).min(inner.height);
         let [top, rest] = Layout::vertical([Constraint::Length(head_h), Constraint::Min(0)]).areas(inner);
-        f.render_widget(Paragraph::new(head), top);
+        self.paint_panel(f, top, head, None, 0, false);
         let who_w = its.iter().map(|&j| self.entries[j].who.len()).max().unwrap_or(6);
         let body_w = (rest.width as usize).saturating_sub(6 + who_w + 3).max(10);
         // its entries in blocks as the stream's, newest first, then in order
@@ -1009,7 +1007,7 @@ impl App {
         let end = lines.len().saturating_sub(rest.height as usize).min(u16::MAX as usize) as u16;
         self.panel_end.set(end);
         let top = (end - up.min(end)) as usize;
-        f.render_widget(Paragraph::new(lines).scroll((top as u16, 0)), rest);
+        self.paint_panel(f, rest, lines, None, top as u16, false);
         // its cards' buttons click as the stream's, where they are now
         for (row, x, w, m) in buttons.into_iter().filter(|b| (top..top + rest.height as usize).contains(&b.0)) {
             let x = x.min(rest.width);
@@ -1119,17 +1117,16 @@ impl App {
         if let Some(note) = switch_note {
             facts.insert(0, Line::styled(note, dim));
         }
-        let facts = Paragraph::new(facts).wrap(Wrap { trim: false });
-        let high = names.len().max(rows.len()).max(facts.line_count(facts_w)) as u16 + 2;
+        let high = names.len().max(rows.len()).max(Paragraph::new(facts.clone()).wrap(Wrap { trim: false }).line_count(facts_w)) as u16 + 2;
         let area = Rect { height: area.height.min(high), ..area };
         f.render_widget(Clear, area);
         let inner = block.inner(area);
         f.render_widget(block, area);
         let [rail, models, facts_area] = Layout::horizontal([Constraint::Length(rail_w), Constraint::Length(models_w), Constraint::Min(10)]).areas(inner);
-        f.render_widget(Paragraph::new(names).block(Block::default().borders(Borders::RIGHT).border_style(dim)), rail);
+        self.paint_panel(f, rail, names, Some(Block::default().borders(Borders::RIGHT).border_style(dim)), 0, false);
         let height = usize::from(models.height);
         let top = at.saturating_sub(height.saturating_sub(1));
-        f.render_widget(Paragraph::new(rows).scroll((top as u16, 0)).block(Block::default().borders(Borders::RIGHT).border_style(dim)), models);
+        self.paint_panel(f, models, rows, Some(Block::default().borders(Borders::RIGHT).border_style(dim)), top as u16, false);
         // a click on a member picks it, as Tab; on a model it switches to it
         self.hit_rows(rail, 0, 1, members.iter().map(|(_, a)| Some(tsp::Msg::Crew(a.name.clone()))));
         self.hit_rows(models, 0, 1, self.picker_models().skip(top).map(|(m, _)| (m != model_picker::EXTERNAL_STATUS).then_some(tsp::Msg::SetModel(i, m))));
@@ -1147,7 +1144,7 @@ impl App {
                 self.hit(rect, tsp::Msg::SetRole(i, r));
             }
         }
-        f.render_widget(facts, facts_area.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }));
+        self.paint_panel(f, facts_area.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }), facts, None, 0, true);
     }
 
     /// The /model, /effort and /rewind pickers, as tern's: a member's
@@ -1233,7 +1230,7 @@ impl App {
         let inner = block.inner(area);
         f.render_widget(block, area);
         let [sub_area, _, body] = Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Min(1)]).areas(inner);
-        f.render_widget(Paragraph::new(Line::styled(sub, if ask { Style::default().fg(Color::Red) } else { dim })), sub_area);
+        self.paint_panel(f, sub_area, Line::styled(sub, if ask { Style::default().fg(Color::Red) } else { dim }), None, 0, false);
         let (list, preview) = match open {
             Panel::Rewind(_) => {
                 let [l, r] = Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(body);
@@ -1242,17 +1239,17 @@ impl App {
             _ => (body, None),
         };
         if rows.is_empty() {
-            return f.render_widget(Paragraph::new(Line::styled("no message to go back to", dim)), list);
+            return self.paint_panel(f, list, Line::styled("no message to go back to", dim), None, 0, false);
         }
         let rows: Vec<Line> = rows.into_iter().enumerate().map(|(n, l)| if n == at { l.patch_style(Modifier::REVERSED) } else { l }).collect();
         let top = at.saturating_sub(list.height.saturating_sub(1) as usize);
         let border = if preview.is_some() { Borders::RIGHT } else { Borders::NONE };
-        f.render_widget(Paragraph::new(rows).scroll((top.min(u16::MAX as usize) as u16, 0)).block(Block::default().borders(border).border_style(dim)), list);
+        self.paint_panel(f, list, rows, Some(Block::default().borders(border).border_style(dim)), top.min(u16::MAX as usize) as u16, false);
         if matches!(open, Panel::Model(_)) {
             self.hit_rows(list, 0, 1, self.picker_models().skip(top).map(|(m, _)| (m != model_picker::EXTERNAL_STATUS).then_some(tsp::Msg::Model(m))));
         }
         if let (Some(r), Some(t)) = (preview, a.turns.len().checked_sub(1 + at).and_then(|k| a.turns.get(k))) {
-            f.render_widget(Paragraph::new(t.text.clone()).wrap(Wrap { trim: false }), r.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }));
+            self.paint_panel(f, r.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }), t.text.as_str(), None, 0, true);
         }
     }
 
@@ -1289,21 +1286,20 @@ impl App {
             })
             .collect();
         let top = at.saturating_sub(left.height.saturating_sub(1) as usize);
-        f.render_widget(
-            Paragraph::new(lines).scroll((top.min(u16::MAX as usize) as u16, 0)).block(Block::default().borders(Borders::RIGHT).border_style(dim)),
-            left,
-        );
+        self.paint_panel(f, left, lines, Some(Block::default().borders(Borders::RIGHT).border_style(dim)), top.min(u16::MAX as usize) as u16, false);
         // a click picks a row, as ↑↓ do
         self.hit_rows(left, top, 1, rows.iter().map(|r| Some(tsp::Msg::CopyPick(r.0.clone()))));
         let right = right.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 });
-        let preview = match rows.get(at) {
-            Some((.., text)) => Paragraph::new(text.clone()).wrap(Wrap { trim: false }),
-            None => Paragraph::new(Line::styled("nothing to copy yet", dim)),
+        let (text, wrap): (Text<'_>, _) = match rows.get(at) {
+            Some((.., text)) => (Text::from(text.as_str()), true),
+            None => (Text::from(Line::styled("nothing to copy yet", dim)), false),
         };
+        let preview = Paragraph::new(text.clone());
+        let preview = if wrap { preview.wrap(Wrap { trim: false }) } else { preview };
         // PgDn and the wheel scroll it as far as its last line
         let end = preview.line_count(right.width).saturating_sub(right.height as usize).min(u16::MAX as usize) as u16;
         self.panel_end.set(end);
-        f.render_widget(preview.scroll((scroll.min(end), 0)), right);
+        self.paint_panel(f, right, text, None, scroll.min(end), wrap);
     }
 
     /// The Context picker, as tern's: the members, each with how full its
@@ -1333,7 +1329,7 @@ impl App {
                 if n == picked { line.patch_style(Modifier::REVERSED) } else { line }
             })
             .collect();
-        f.render_widget(Paragraph::new(rows).block(Block::default().borders(Borders::RIGHT).border_style(dim)), left);
+        self.paint_panel(f, left, rows, Some(Block::default().borders(Borders::RIGHT).border_style(dim)), 0, false);
         let Some(a) = members.get(picked) else { return };
         // an OpenAI member's: its last request's tokens
         let requested = requested(a, self.route(a));
@@ -1369,8 +1365,11 @@ impl App {
                 ]));
             }
         }
-        let paragraph = Paragraph::new(lines);
+        let paragraph = Paragraph::new(lines.clone());
         let paragraph = if total_only { paragraph.wrap(ratatui::widgets::Wrap { trim: true }) } else { paragraph };
-        f.render_widget(paragraph, right.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }));
+        let area = right.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 });
+        f.render_widget(paragraph, area);
+        let displayed = selection::Displayed::paragraph(&lines, 0, area, f.buffer_mut(), total_only.then_some(Wrap { trim: true }));
+        self.layout.overlay_selection.borrow_mut().next().record(f, area, displayed);
     }
 }

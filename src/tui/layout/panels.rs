@@ -67,7 +67,7 @@ impl App {
                     " Members · ↑↓ scroll · Esc closes "
                 }
             };
-            let p = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(hint(title, area.width)));
+            let p = Paragraph::new(lines.clone()).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(hint(title, area.width)));
             // as high as the lines need, wrapped as drawn (borders in), up
             // to the screen; it scrolls as far as its last line
             let need = p.line_count(area.width).min(u16::MAX as usize) as u16;
@@ -84,6 +84,8 @@ impl App {
             };
             f.render_widget(Clear, area);
             f.render_widget(p.scroll((top, 0)), area);
+            let inner = area.inner(ratatui::layout::Margin { horizontal: 1, vertical: 1 });
+            self.record_panel_lines(f, &lines, inner, top, true);
             // a click on a conversation's two rows opens it, as Enter
             if open == Panel::Inbox && self.reading.is_none() {
                 let rows = self.inbox().into_iter().map(|(i, ..)| Some(tsp::Msg::Read(Some(i))));

@@ -38,7 +38,21 @@ impl App {
     /// EDIT_LINES), a subagent's steps, and once opened (a click on the
     /// head) its whole command and its output's last lines; a failure
     /// shows its last 3 lines folded too.
+    #[cfg(test)]
     pub(super) fn tool_lines(&self, i: usize, e: &Entry, state: ToolState, selected: bool, who_w: usize, body_w: usize) -> Vec<Line<'static>> {
+        self.tool_lines_mapped(i, e, state, selected, (who_w, body_w), |_, _, _| {})
+    }
+
+    pub(super) fn tool_lines_mapped(
+        &self,
+        i: usize,
+        e: &Entry,
+        state: ToolState,
+        selected: bool,
+        (who_w, body_w): (usize, usize),
+        mut row_start: impl FnMut(usize, crate::text::LineBreak, usize),
+    ) -> Vec<Line<'static>> {
+        use crate::text::LineBreak::Hard;
         let dim = Style::default().fg(Color::DarkGray);
         let open = self.opened.contains(&i);
         let ToolLine { name, target, size, why } = tool_line(&e.text);
@@ -138,11 +152,18 @@ impl App {
             Span::styled(target, target_style),
         ];
         head.extend(meta);
+        let left = 6 + who_w + 3;
+        row_start(0, Hard, left);
         let mut lines = vec![Line::from(head)];
-        let indent = " ".repeat(6 + who_w + 3);
+        let indent = " ".repeat(left);
         let body = |l: Vec<Span<'static>>| Line::from([vec![Span::raw(indent.clone())], l].concat());
         if let Some(code) = e.live_code.as_ref().filter(|c| !c.text.is_empty()) {
-            lines.extend(code.rows(body_w, lang).into_iter().map(body));
+            for row in code.rows(body_w, lang) {
+                let label = row.first().map_or(0, Span::width);
+                let sign = if code.diff.is_some() { row.get(1).map_or(0, Span::width) } else { 0 };
+                row_start(lines.len(), Hard, left + label + sign);
+                lines.push(body(row));
+            }
             return lines;
         }
         // a member's plan, as a checklist: its items, not its output
@@ -153,6 +174,7 @@ impl App {
                     "active" => ("◐", Style::default().fg(Color::Yellow)),
                     _ => ("○", Style::default().fg(Color::Gray)),
                 };
+                row_start(lines.len(), Hard, left + 2);
                 lines.push(body(vec![Span::styled(format!("{m} "), style), Span::raw(cut(&text, body_w.saturating_sub(2)))]));
             }
             return lines;
@@ -169,6 +191,7 @@ impl App {
             let (rows, all) = edit_lines(&e.diff, body_w, lang, if open { usize::MAX } else { EDIT_LINES }, false);
             let shown = rows.len();
             for mut line in rows {
+                row_start(lines.len(), Hard, left + line.spans.iter().take(2).map(Span::width).sum::<usize>());
                 line.spans.insert(0, Span::raw(indent.clone()));
                 lines.push(line);
             }
@@ -179,23 +202,34 @@ impl App {
         }
         if open || shows_failure(e, state) {
             if let Some(command) = multi_line(e) {
-                lines.extend(command.lines().map(|l| body(vec![Span::styled(cut(l, body_w), Style::default().fg(Color::Cyan))])));
+                let start = lines.len();
+                let rows = super::render::wrap_mapped(&command, body_w, |row, join| row_start(start + row, join, left));
+                lines.extend(rows.into_iter().map(|l| body(vec![Span::styled(l, Style::default().fg(Color::Cyan))])));
             }
             // what collab reads the output as, as tern's view of it; else its last lines
             if let Some(view) = native_lines(e, body_w) {
-                lines.extend(view.into_iter().map(&body));
+                for line in view {
+                    row_start(lines.len(), Hard, left);
+                    lines.push(body(line));
+                }
             } else {
                 let all: Vec<&str> = out.lines().collect();
                 let from = all.len().saturating_sub(OUT_LINES);
                 if from > 0 {
                     lines.push(body(vec![Span::styled(format!("… {from} earlier lines: Enter opens all"), dim)]));
                 }
-                lines.extend(all[from..].iter().map(|l| body(vec![Span::styled(cut(l, body_w), Style::default().fg(Color::Gray))])));
+                for line in &all[from..] {
+                    row_start(lines.len(), Hard, left);
+                    lines.push(body(vec![Span::styled(cut(line, body_w), Style::default().fg(Color::Gray))]));
+                }
             }
         } else if tail {
             let all: Vec<&str> = out.lines().filter(|l| !l.trim().is_empty()).collect();
             let red = Style::default().fg(Color::Red).add_modifier(Modifier::DIM);
-            lines.extend(all[all.len().saturating_sub(3)..].iter().map(|l| body(vec![Span::styled(cut(l, body_w), red)])));
+            for line in &all[all.len().saturating_sub(3)..] {
+                row_start(lines.len(), Hard, left);
+                lines.push(body(vec![Span::styled(cut(line, body_w), red)]));
+            }
         }
         lines
     }

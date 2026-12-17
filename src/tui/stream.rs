@@ -15,11 +15,22 @@
 //! The terminal's stream: the welcome, the entries and their lines.
 
 use super::*;
+use crate::text::LineBreak;
+
+type Drawn = (Vec<Line<'static>>, Vec<term::Button>, bool);
 
 impl App {
     pub(super) fn draw_stream(&self, f: &mut Frame, area: Rect) {
-        let (lines, buttons) = self.stream_rows(area.height as usize, area.width as usize);
-        f.render_widget(Paragraph::new(lines), area);
+        let mut ranges = self.layout.stream_ranges.borrow_mut();
+        let (lines, buttons, _) = self.stream_rows(area.height as usize, area.width as usize, &mut ranges);
+        if self.first_screen() {
+            self.layout.stream_selection.borrow_mut().hide();
+            f.render_widget(Paragraph::new(lines), area);
+        } else {
+            let mut selection = self.layout.stream_selection.borrow_mut();
+            selection.check_sources(|serial| self.entry_index(serial).is_some_and(|i| self.visible(&self.entries[i])));
+            selection.draw(f, area, lines, &ranges);
+        }
         // a card's head opens it, or closes it, and its buttons click, as tern's
         for (row, x, w, m) in buttons {
             let x = x.min(area.width);
@@ -99,20 +110,21 @@ impl App {
     /// newer ones are below.
     #[cfg(test)]
     pub(super) fn stream_lines(&self, height: usize, width: usize) -> Vec<Line<'static>> {
-        self.stream_rows(height, width).0
+        self.stream_rows(height, width, &mut Vec::new()).0
     }
 
     /// The stream's lines, and the buttons in them: each one's row, where
     /// it starts, how wide, what its click sends.
-    fn stream_rows(&self, height: usize, width: usize) -> (Vec<Line<'static>>, Vec<term::Button>) {
+    fn stream_rows(&self, height: usize, width: usize, ranges: &mut Vec<selection::Range>) -> Drawn {
+        ranges.clear();
         if self.first_screen() {
-            return (self.welcome_lines(height, width), Vec::new());
+            return (self.welcome_lines(height, width), Vec::new(), false);
         }
         let who_w = self.agents.iter().map(|a| a.name.len()).chain([self.opts.human.len(), SYSTEM.len()]).max().unwrap_or(6);
         let prefix_w = 6 + who_w + 3; // "HH:MM " + who + " ◆ "
         let body_w = width.saturating_sub(prefix_w).max(10);
         let shown: Vec<usize> = (0..self.entries.len()).filter(|&i| self.visible(&self.entries[i])).collect();
-        let Some(&newest) = shown.last() else { return (Vec::new(), Vec::new()) };
+        let Some(&newest) = shown.last() else { return Default::default() };
         let at = |i: usize| shown.partition_point(|&s| s < i);
         // lifted by the wheel, the stream stays on the entry it ended at:
         // what comes in does not move it, nor a click on what shows
@@ -120,10 +132,11 @@ impl App {
         if lift > 0 {
             let last = self.layout.view.get().filter(|&v| v <= newest).unwrap_or(newest);
             let room = height.saturating_sub(1);
-            let (mut lines, mut buttons, _) = self.rows_from(last, 0, room + lift, width, who_w, body_w);
+            let (mut lines, mut buttons, whole) = self.rows_from(last, 0, room + lift, (width, who_w, body_w), ranges);
             // never above the stream's first row
             let lift = lift.min(lines.len().saturating_sub(room));
             lines.truncate(lines.len() - lift);
+            ranges.truncate(lines.len());
             buttons.retain(|b| b.0 < lines.len());
             // a selection out of it, as a toast's click makes, brings the view to it
             let shows = self.sel.is_none_or(|s| buttons.iter().any(|b| matches!(&b.3, tsp::Msg::Goto(i) if *i == s)));
@@ -132,7 +145,7 @@ impl App {
                 let newer = shown.len() - 1 - at(last);
                 let below = if newer > 0 { format!("{newer} newer") } else { "more".to_owned() };
                 lines.push(Line::styled(format!("   ↓ {below} below: Esc returns to the end"), Style::default().fg(Color::Cyan)));
-                return (lines, buttons);
+                return (lines, buttons, whole);
             }
         }
         // the stream ends where it was last drawn while the selection is
@@ -141,7 +154,7 @@ impl App {
             None => newest,
             Some(s) => self.layout.view.get().filter(|&v| v >= s && v <= newest).unwrap_or(s),
         };
-        let mut drawn = self.rows_from(last, shown.len() - 1 - at(last), height, width, who_w, body_w);
+        let mut drawn = self.rows_from(last, shown.len() - 1 - at(last), height, (width, who_w, body_w), ranges);
         // the selection above it: the view goes back an entry at a time
         // till it shows whole
         while let (Some(s), false) = (self.sel, drawn.2) {
@@ -149,34 +162,50 @@ impl App {
                 break;
             }
             last = shown[at(last) - 1];
-            drawn = self.rows_from(last, shown.len() - 1 - at(last), height, width, who_w, body_w);
+            drawn = self.rows_from(last, shown.len() - 1 - at(last), height, (width, who_w, body_w), ranges);
         }
         // room left under it: newer entries fill it, while the selection stays whole
+        let mut next_ranges = Vec::new();
         while drawn.0.len() < height && last < newest {
             let next = shown[at(last) + 1];
-            let more = self.rows_from(next, shown.len() - 1 - at(next), height, width, who_w, body_w);
+            let more = self.rows_from(next, shown.len() - 1 - at(next), height, (width, who_w, body_w), &mut next_ranges);
             if self.sel.is_some() && !more.2 {
                 break;
             }
             (last, drawn) = (next, more);
+            std::mem::swap(ranges, &mut next_ranges);
         }
         self.layout.view.set(Some(last));
-        (drawn.0, drawn.1)
+        drawn
     }
 
     /// The stream ending at entry `last`, `newer` shown entries after it:
     /// its lines, `height` at most, their buttons, and whether the selected
     /// entry shows whole in them.
-    fn rows_from(&self, last: usize, newer: usize, height: usize, width: usize, who_w: usize, body_w: usize) -> (Vec<Line<'static>>, Vec<term::Button>, bool) {
+    fn rows_from(&self, last: usize, newer: usize, height: usize, widths: (usize, usize, usize), mapping: &mut Vec<selection::Range>) -> Drawn {
+        let (width, who_w, body_w) = widths;
         // the "newer" line takes a row of its own, under the last entry
         let room = height.saturating_sub((newer > 0) as usize);
         let mut sel_at = None;
         let mut blocks: Vec<(Vec<Line>, Vec<term::Button>)> = Vec::new();
+        mapping.clear();
         let mut used = 0;
         let mut walk = (0..self.entries.len().min(last + 1)).rev().filter(|&i| self.visible(&self.entries[i])).peekable();
         while used < room {
             let Some(ix) = walk.next() else { break };
-            let (mut lines, mut buttons) = self.block(ix, &mut walk, self.sel, who_w, body_w);
+            let start = mapping.len();
+            let (mut lines, mut buttons) = self.block_mapped(ix, &mut walk, self.sel, who_w, body_w, |row, join, left| {
+                mapping.resize(start + row + 1, selection::Range::default());
+                mapping[start + row] = selection::Range { left, join, ..Default::default() };
+            });
+            mapping.resize(start + lines.len(), selection::Range::default());
+            let serial = self.entries[ix].serial;
+            for (i, (line, range)) in lines.iter().zip(&mut mapping[start..]).enumerate() {
+                range.id = Some((serial, i + 1));
+                if range.left != 0 {
+                    range.right = line.width().min(width);
+                }
+            }
             // a click anywhere else on it selects it, as Shift+↑ would
             let rest = (0..lines.len()).map(|row| (row, 0, u16::MAX, tsp::Msg::Goto(ix)));
             buttons.splice(0..0, rest);
@@ -193,9 +222,11 @@ impl App {
                 sel_at = Some(used + lines.len());
             }
             // a blank line where another starts, so each one's turn reads apart
+            mapping[start..].reverse();
             if walk.peek().is_some_and(|&p| self.entries[p].who != self.entries[ix].who) {
                 lines.insert(0, Line::default());
                 buttons.iter_mut().for_each(|b| b.0 += 1);
+                mapping.push(selection::Range { id: Some((serial, 0)), ..Default::default() });
             }
             used += lines.len();
             blocks.push((lines, buttons));
@@ -206,9 +237,11 @@ impl App {
             heads.extend(buttons.into_iter().map(|(row, x, w, m)| (lines.len() + row, x, w, m)));
             lines.extend(block);
         }
+        mapping.reverse();
         if lines.len() > room {
             let cut = lines.len() - room;
             lines.drain(..cut);
+            mapping.drain(..cut);
             heads = heads.into_iter().filter(|b| b.0 >= cut).map(|(row, x, w, m)| (row - cut, x, w, m)).collect();
         }
         if newer > 0 {
@@ -229,13 +262,25 @@ impl App {
         who_w: usize,
         body_w: usize,
     ) -> (Vec<Line<'static>>, Vec<term::Button>) {
+        self.block_mapped(ix, earlier, sel, who_w, body_w, |_, _, _| {})
+    }
+
+    fn block_mapped<I: Iterator<Item = usize>>(
+        &self,
+        ix: usize,
+        earlier: &mut std::iter::Peekable<I>,
+        sel: Option<usize>,
+        who_w: usize,
+        body_w: usize,
+        row_start: impl FnMut(usize, LineBreak, usize),
+    ) -> (Vec<Line<'static>>, Vec<term::Button>) {
         let e = &self.entries[ix];
         let joins = |p: &Entry| match e.kind {
             Kind::Notice => p.kind == Kind::Notice && !self.boxed(p),
             _ => p.kind == Kind::Thinking && p.agent == e.agent,
         };
         if !(matches!(e.kind, Kind::Notice if !self.boxed(e)) || e.kind == Kind::Thinking) {
-            return self.entry_lines(ix, Some(ix) == sel, who_w, body_w);
+            return self.entry_lines_mapped(ix, Some(ix) == sel, who_w, body_w, row_start);
         }
         let mut run = vec![ix];
         while let Some(p) = earlier.next_if(|&p| joins(&self.entries[p])) {
@@ -246,7 +291,19 @@ impl App {
     }
 
     /// Entry `ix`'s lines and their buttons.
+    #[cfg(test)]
     pub(super) fn entry_lines(&self, ix: usize, selected: bool, who_w: usize, body_w: usize) -> (Vec<Line<'static>>, Vec<term::Button>) {
+        self.entry_lines_mapped(ix, selected, who_w, body_w, |_, _, _| {})
+    }
+
+    fn entry_lines_mapped(
+        &self,
+        ix: usize,
+        selected: bool,
+        who_w: usize,
+        body_w: usize,
+        mut row_start: impl FnMut(usize, LineBreak, usize),
+    ) -> (Vec<Line<'static>>, Vec<term::Button>) {
         let e = &self.entries[ix];
         match e.kind {
             // a run of calls as tern's trace, a call as its card; the
@@ -254,17 +311,26 @@ impl App {
             Kind::Tool(state) => {
                 let open = self.opened.contains(&ix);
                 let lines = if e.run > 0 && self.filter == Filter::All {
-                    self.run_lines(ix, e, state, selected, who_w, body_w)
+                    let lines = self.run_lines(ix, e, state, selected, who_w, body_w);
+                    for row in 0..lines.len() {
+                        row_start(row, LineBreak::Hard, 6 + who_w + 3);
+                    }
+                    lines
                 } else {
-                    self.tool_lines(ix, e, state, selected, who_w, body_w)
+                    self.tool_lines_mapped(ix, e, state, selected, (who_w, body_w), row_start)
                 };
                 (lines, vec![(0, 0, u16::MAX, tsp::Msg::Unfold(ix, !open))])
             }
             _ => match self.special_lines(ix, e, selected, who_w, body_w) {
-                Some(block) => block,
+                Some(block) => {
+                    for row in 0..block.0.len() {
+                        row_start(row, LineBreak::Hard, 6 + who_w + 3);
+                    }
+                    block
+                }
                 None => {
                     let open = self.opened.contains(&ix);
-                    let (mut lines, rest) = self.render_entry(e, selected, open, who_w, body_w);
+                    let (mut lines, rest) = self.render_entry_mapped(e, selected, open, who_w, body_w, row_start);
                     let (more, mut buttons) = self.post_extras(ix, e, &mut lines, body_w);
                     lines.extend(more);
                     // a cut one opens whole on a click on its head or its
@@ -280,7 +346,20 @@ impl App {
 
     /// Entry `e`'s lines, whole when `open`, and the row of its "… N lines"
     /// line when it was cut.
+    #[cfg(test)]
     pub(super) fn render_entry(&self, e: &Entry, selected: bool, open: bool, who_w: usize, body_w: usize) -> (Vec<Line<'static>>, Option<usize>) {
+        self.render_entry_mapped(e, selected, open, who_w, body_w, |_, _, _| {})
+    }
+
+    pub(super) fn render_entry_mapped(
+        &self,
+        e: &Entry,
+        selected: bool,
+        open: bool,
+        who_w: usize,
+        body_w: usize,
+        mut row_start: impl FnMut(usize, LineBreak, usize),
+    ) -> (Vec<Line<'static>>, Option<usize>) {
         let (mark, style, max_lines) = match e.kind {
             Kind::Mine => ("▶", Style::default().fg(Color::Cyan), 20),
             Kind::Post { to_me: true } => ("◆", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD), 20),
@@ -334,14 +413,20 @@ impl App {
             cut |= h.len() < t.len();
             h.to_owned()
         };
+        let prefix = 6 + who_w + 3;
+        let mut start = |row, join, margin| {
+            if row < max_lines {
+                row_start(row, join, prefix + margin);
+            }
+        };
         let mut wrapped: Vec<md::MdLine> = match e.kind {
             // a post's "[kind]" gets a line of its own when a block follows
             Kind::Post { .. } if md::starts_with_block(&e.detail) && text.ends_with(e.detail.as_str()) => {
                 let kind = text[..text.len() - e.detail.len()].trim_end();
-                md::render(&format!("{kind}\n{}", head(&e.detail)), body_w, body)
+                md::render_mapped(&format!("{kind}\n{}", head(&e.detail)), body_w, body, &mut start)
             }
-            Kind::Mine | Kind::Post { .. } | Kind::Text => md::render(&head(&text), body_w, body),
-            _ => wrap(&head(&text), body_w).into_iter().map(|l| vec![Span::styled(l, body)]).collect(),
+            Kind::Mine | Kind::Post { .. } | Kind::Text => md::render_mapped(&head(&text), body_w, body, &mut start),
+            _ => render::wrap_mapped(&head(&text), body_w, |row, join| start(row, join, 0)).into_iter().map(|l| vec![Span::styled(l, body)]).collect(),
         };
         // what was cut says how long the whole is, on a line of its own
         let rest = (wrapped.len() > max_lines || cut).then(|| {

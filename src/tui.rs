@@ -75,6 +75,7 @@ mod recap;
 mod refs;
 mod render;
 mod secrets;
+mod selection;
 mod session;
 mod setup;
 mod signin;

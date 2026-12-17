@@ -76,6 +76,9 @@ impl App {
     pub(super) fn handle(&mut self, ev: Ev) {
         if matches!(ev, Ev::Key(_) | Ev::Paste(_) | Ev::TerminalResize) || self.close_screen.confirming {
             self.layout.mouse.clear();
+            self.layout.input_selection.get_mut().clear();
+            self.layout.stream_selection.get_mut().clear();
+            self.layout.overlay_selection.get_mut().clear();
         }
         if self.close_screen.confirming {
             match ev {

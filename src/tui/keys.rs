@@ -591,9 +591,16 @@ impl App {
     }
 
     pub(super) fn terminal_mouse(&mut self, event: MouseEvent) -> bool {
-        if self.tern || matches!(self.panel, Some((Panel::MemberCommand, _))) {
+        if self.tern {
             self.layout.mouse.clear();
             return false;
+        }
+        let selected = self.layout.input_selection.get_mut().mouse(event)
+            | self.layout.stream_selection.get_mut().mouse(event)
+            | self.layout.overlay_selection.get_mut().mouse(event);
+        if matches!(self.panel, Some((Panel::MemberCommand, _))) {
+            self.layout.mouse.clear();
+            return selected;
         }
         let target = self.layout.mouse.update(event, self.layout.hits.borrow().iter().rev(), |m| {
             !matches!(
@@ -611,7 +618,7 @@ impl App {
             self.click_target(m);
             return true;
         }
-        false
+        selected
     }
 
     fn click_target(&mut self, m: tsp::Msg) {

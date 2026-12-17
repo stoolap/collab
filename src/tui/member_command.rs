@@ -151,6 +151,6 @@ impl App {
             pick.names.iter().enumerate().skip(first).take(visible).map(|(i, n)| Line::raw(format!("{} @{n}", if at == i { "❯" } else { " " }))).collect();
         lines.push(Line::raw(keys));
         frame.render_widget(Clear, area);
-        frame.render_widget(Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title(hint(title, area.width))), area);
+        self.paint_panel(frame, area, lines, Some(Block::default().borders(Borders::ALL).title(hint(title, area.width))), 0, false);
     }
 }

@@ -577,7 +577,13 @@ impl Window {
             .into()
     }
 
-    pub(super) fn terminal(&self, waiting: &[&str], frame: &mut ratatui::Frame, mut hit: impl FnMut(ratatui::layout::Rect, Action)) {
+    pub(super) fn terminal(
+        &self,
+        waiting: &[&str],
+        frame: &mut ratatui::Frame,
+        selection: &mut super::selection::Region,
+        mut hit: impl FnMut(ratatui::layout::Rect, Action),
+    ) {
         use ratatui::{
             layout::{Alignment, Margin, Rect},
             style::{Color, Style},
@@ -610,6 +616,7 @@ impl Window {
         let height = available.height.min(if self.address.is_some() { 22 } else { 12 + more });
         let area = Rect { y: available.y + (available.height - height) / 2, height, ..available };
         if area.width < 4 || area.height < 4 {
+            selection.hide();
             return;
         }
         let mut block = Block::default().borders(Borders::ALL).title(" Sign in · OpenAI ");
@@ -620,9 +627,11 @@ impl Window {
         frame.render_widget(Clear, area);
         frame.render_widget(block, area);
         let mut y = inner.y;
+        let mut displayed = super::selection::Displayed::default();
         let mut row = |text: Line<'_>, action: Option<Action>| {
             let centered = self.first_member && action.is_some();
             let hit_width = if centered { text.width().min(usize::from(inner.width)) as u16 } else { inner.width };
+            let visible = text.to_string();
             let p = Paragraph::new(if centered { text.centered() } else { text }).wrap(Wrap { trim: false });
             let h = (p.line_count(inner.width) as u16).min(inner.bottom().saturating_sub(y));
             if h == 0 {
@@ -630,6 +639,7 @@ impl Window {
             }
             let rect = Rect { y, height: h, ..inner };
             frame.render_widget(p, rect);
+            displayed.paragraph_line(&visible, rect, inner, frame.buffer_mut(), false);
             if let Some(a) = action {
                 hit(Rect { x: rect.x + (rect.width - hit_width) / 2, width: hit_width, ..rect }, a);
             }
@@ -698,6 +708,7 @@ impl Window {
                 row(Line::styled(failure, Style::default().fg(Color::Red)), None);
             }
         }
+        selection.record(frame, inner, displayed);
     }
 }
 

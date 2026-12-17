@@ -582,13 +582,7 @@ impl App {
                 let Ok(ev) = rx.recv() else { break };
                 ev
             };
-            let mut drawn = self.handle_drawn(ev);
-            // take everything already waiting before drawing again
-            while !self.quit
-                && let Ok(ev) = rx.try_recv()
-            {
-                drawn |= self.handle_drawn(ev);
-            }
+            let drawn = self.terminal_batch(ev, rx);
             self.restart_if_idle();
             self.prepare_report(tern);
             // with no tick, nothing would draw what waits
@@ -598,6 +592,25 @@ impl App {
             let _ = io::stdout().write_all(b"\x1b]7501;state=idle:app=collab\x1b\\");
         }
         self.events.key_error.take().map_or(Ok(()), Err)
+    }
+
+    pub(super) fn terminal_batch(&mut self, mut ev: Ev, rx: &Receiver<Ev>) -> bool {
+        let mut drawn = false;
+        loop {
+            // Mouse cells refer to the previous frame. A scroll under a
+            // held pointer needs its own frame before the next drag or up.
+            let redraw_first = matches!(ev, Ev::TerminalResize)
+                || matches!(ev, Ev::Scroll(_))
+                    && (self.layout.stream_selection.get_mut().pressed()
+                        || self.layout.input_selection.get_mut().pressed()
+                        || self.layout.overlay_selection.get_mut().pressed());
+            drawn |= self.handle_drawn(ev);
+            if redraw_first || self.quit {
+                return drawn;
+            }
+            let Ok(next) = rx.try_recv() else { return drawn };
+            ev = next;
+        }
     }
 
     /// The terminal draws the success banner from a root OSC 7501 done record.

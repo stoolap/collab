@@ -166,7 +166,7 @@ fn the_terminal_puts_its_caret_where_the_keys_edit() {
     }
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
     let draw = |term: &mut ratatui::Terminal<ratatui::backend::TestBackend>, w: &Window| {
-        term.draw(|f| w.terminal(f, |_, _| {})).unwrap();
+        term.draw(|f| w.terminal(f, &mut Default::default(), |_, _| {})).unwrap();
         let at = term.get_cursor_position().unwrap();
         let row = crate::tui::buffer_text(term.backend().buffer(), false).lines().nth(usize::from(at.y)).unwrap().to_owned();
         (at.x, row)

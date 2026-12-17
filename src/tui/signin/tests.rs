@@ -133,9 +133,16 @@ fn the_api_key_reports_the_limit_and_does_not_submit_truncated_input() {
     let tree = window.tern(&[], |_| ()).to_json().to_string();
     assert!(tree.contains(&count) && tree.contains(API_TOO_LONG));
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
-    term.draw(|frame| window.terminal(&[], frame, |_, _| {})).unwrap();
+    let mut selection = crate::tui::selection::Region::default();
+    term.draw(|frame| window.terminal(&[], frame, &mut selection, |_, _| {})).unwrap();
     let frame = crate::tui::buffer_text(term.backend().buffer(), false);
     assert!(frame.contains(&count) && frame.contains(API_TOO_LONG) && !frame.contains("Save API key"));
+    let (x, row) = frame.lines().enumerate().find_map(|(y, line)| line.find(API_MASK).map(|x| (line[..x].chars().count() as u16, y as u16))).unwrap();
+    use crossterm::event::{MouseButton::Left, MouseEvent, MouseEventKind};
+    for (kind, column) in [(MouseEventKind::Down(Left), x), (MouseEventKind::Drag(Left), x + 7), (MouseEventKind::Up(Left), x + 7)] {
+        selection.mouse(MouseEvent { kind, column, row, modifiers: KeyModifiers::NONE });
+    }
+    assert_eq!(selection.text().as_deref(), Some(API_MASK));
 
     window.key(KeyEvent::from(KeyCode::Backspace));
     assert!(window.can_save_key());
@@ -198,7 +205,7 @@ fn first_member_signin_keeps_the_choices_and_form_near_the_center() {
             window.api_key = api_key;
             let mut cancel = None;
             term.draw(|f| {
-                window.terminal(&[], f, |rect, action| {
+                window.terminal(&[], f, &mut Default::default(), |rect, action| {
                     if matches!(action, Action::Cancel) {
                         cancel = Some(rect);
                     }

@@ -537,7 +537,7 @@ fn load(p: Catalog) -> Step {
     Fetch::start(p).map_or_else(|e| Step::Error(Retry::Models(p), format!("Could not start the model check: {e}")), |fetch| Step::Loading(p, fetch))
 }
 
-fn terminal_body(routes: &[Route], list: &List, checking: bool, step: &Step, area: Rect) -> impl Widget {
+fn terminal_body(routes: &[Route], list: &List, checking: bool, step: &Step, area: Rect) -> Brand {
     let roomy = area.height > 26;
     let mut lines = Vec::new();
     if roomy {
@@ -559,14 +559,14 @@ fn terminal_body(routes: &[Route], list: &List, checking: bool, step: &Step, are
             lines.push(Line::from(if checking { "Checking…".to_owned() } else { format!("{} · R checks again · Esc exits", list.keys(routes)) }).centered());
             lines.push(Line::styled(START_NOTE, Style::default().add_modifier(Modifier::DIM)));
             // the rows' width, not their text's: a row is never cut
-            return branded_mark(lines, super::close_screen::Dissolve::ALL, Some(ROWS_WIDTH));
+            return Brand { lines, lit: super::close_screen::Dissolve::ALL, stable_width: Some(ROWS_WIDTH) };
         }
         Step::Next(text) => lines.extend([Line::from(text.clone()), Line::from(NEXT_KEYS).centered()]),
         Step::SignIn(_) | Step::Endpoints(_) => {}
         Step::Loading(..) => lines.extend([Line::from("Checking models…").centered(), Line::from("Esc  Back").centered()]),
         Step::Error(_, error) => lines.extend([error.clone().into(), Line::from("(R) Retry    Esc  Back").centered()]),
     }
-    branded_mark(lines, super::close_screen::Dissolve::ALL, None)
+    Brand { lines, lit: super::close_screen::Dissolve::ALL, stable_width: None }
 }
 
 /// Where each route's row is on the screen, for a click.
@@ -613,6 +613,12 @@ struct Brand {
 
 impl Widget for Brand {
     fn render(self, screen: Rect, buf: &mut Buffer) {
+        self.render_into(screen, buf, None);
+    }
+}
+
+impl Brand {
+    fn render_into(self, screen: Rect, buf: &mut Buffer, mut selection: Option<&mut super::selection::Displayed>) {
         let centered = |line: &Line<'_>| line.alignment == Some(Alignment::Center);
         let wide = brand_column(screen, BRAND_WIDTH);
         if wide.width == 0 || wide.height == 0 {
@@ -636,19 +642,15 @@ impl Widget for Brand {
         }
         let mut sections = Vec::new();
         let mut rows = 0;
-        let mut lines = self.lines.into_iter().peekable();
-        while let Some(first) = lines.next() {
-            let is_centered = centered(&first);
-            let area = if is_centered { wide } else { text };
-            let mut group = vec![first];
-            while let Some(line) = lines.next_if(|line| centered(line) == is_centered) {
-                group.push(line);
-            }
-            // a stable block keeps its rows' indent, so a ❯ moves no text
-            let paragraph = Paragraph::new(group).wrap(Wrap { trim: self.stable_width.is_none() });
+        // A stable block keeps its rows' indent, so a ❯ moves no text.
+        let trim = self.stable_width.is_none();
+        for line in self.lines {
+            let area = if centered(&line) { wide } else { text };
+            let source = selection.is_some().then(|| line.to_string());
+            let paragraph = Paragraph::new(line).wrap(Wrap { trim });
             let height = paragraph.line_count(area.width).min(usize::from(area.height)) as u16;
             rows += usize::from(height);
-            sections.push((paragraph, Rect { height, ..area }));
+            sections.push((paragraph, Rect { height, ..area }, source));
         }
         let room = usize::from(wide.height).saturating_sub(rows + 5);
         let mark = super::logo_mask(self.lit);
@@ -659,10 +661,13 @@ impl Widget for Brand {
         let mark_height = brand.len() as u16;
         Paragraph::new(brand).alignment(Alignment::Center).render(Rect { y, height: mark_height.min(wide.height), ..wide }, buf);
         let mut y = y.saturating_add(mark_height + gap as u16);
-        for (paragraph, mut area) in sections {
+        for (paragraph, mut area, source) in sections {
             area.y = y;
             area.height = area.height.min(wide.bottom().saturating_sub(y));
             paragraph.render(area, buf);
+            if let (Some(selection), Some(source)) = (selection.as_mut(), source) {
+                selection.paragraph_line(&source, area, screen, buf, trim);
+            }
             y += area.height;
         }
     }
@@ -680,6 +685,7 @@ pub(super) fn run(session: Option<&mut Session<Msg>>) -> io::Result<Start> {
         let _ = crossterm::execute!(out, event::EnableMouseCapture);
     }
     let hits = std::cell::RefCell::new(Vec::new());
+    let selection = std::cell::RefCell::new(super::selection::Region::default());
     let mut pointer = mouse::Mouse::default();
     let result = choose(
         false,
@@ -689,13 +695,20 @@ pub(super) fn run(session: Option<&mut Session<Msg>>) -> io::Result<Start> {
             term.draw(|f| {
                 hits.borrow_mut().clear();
                 match step {
-                    Step::SignIn(window) => window.terminal(&[], f, |area, action| hits.borrow_mut().push((area, Action::SignIn(action)))),
-                    Step::Endpoints(window) => window.terminal(f, |area, action| hits.borrow_mut().push((area, Action::Endpoint(action)))),
+                    Step::SignIn(window) => {
+                        window.terminal(&[], f, &mut selection.borrow_mut(), |area, action| hits.borrow_mut().push((area, Action::SignIn(action))));
+                    }
+                    Step::Endpoints(window) => {
+                        window.terminal(f, &mut selection.borrow_mut(), |area, action| hits.borrow_mut().push((area, Action::Endpoint(action))));
+                    }
                     _ => {
-                        f.render_widget(terminal_body(routes, list, checking, step, f.area()), f.area());
+                        let mut displayed = super::selection::Displayed::default();
+                        let area = f.area();
+                        terminal_body(routes, list, checking, step, area).render_into(area, f.buffer_mut(), Some(&mut displayed));
                         if matches!(step, Step::Routes) {
                             *hits.borrow_mut() = row_hits(f.buffer_mut(), routes);
                         }
+                        selection.borrow_mut().record(f, area, displayed);
                     }
                 }
             })?;
@@ -705,7 +718,18 @@ pub(super) fn run(session: Option<&mut Session<Msg>>) -> io::Result<Start> {
             if !event::poll(TICK)? {
                 return Ok(None);
             }
-            Ok(terminal_action(step, &mut pointer, &hits.borrow(), event::read()?, copy_terminal))
+            let event = event::read()?;
+            let redraw = match event {
+                Event::Mouse(m) => selection.borrow_mut().mouse(m),
+                Event::Key(_) | Event::Paste(_) | Event::Resize(..) => {
+                    let mut selection = selection.borrow_mut();
+                    let redraw = selection.marked();
+                    selection.clear();
+                    redraw
+                }
+                _ => false,
+            };
+            Ok(terminal_action(step, &mut pointer, &hits.borrow(), event, copy_terminal).or(redraw.then_some(Action::Redraw)))
         },
     );
     if capture {

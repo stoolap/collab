@@ -1,6 +1,39 @@
 use super::*;
 
 #[test]
+fn batched_terminal_selection_starts_in_the_last_drawn_stream() {
+    use crossterm::event::MouseButton::Left;
+    let mut app = app();
+    app.tern = false;
+    for i in 0..35 {
+        app.entry("alice", Some(0), Kind::Text, format!("command-{i:02}"), String::new());
+    }
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 20)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let buf = term.backend().buffer();
+    let word = "command-34";
+    let (x, y) = (0..buf.area.height)
+        .find_map(|y| {
+            let line: String = (0..buf.area.width).map(|x| buf[(x, y)].symbol()).collect();
+            let at = line.find(word)?;
+            Some((line[..at].chars().count() as u16, y))
+        })
+        .expect("the command is on screen");
+    let mouse = |kind, column| Ev::Mouse(MouseEvent { kind, column, row: y, modifiers: KeyModifiers::NONE });
+    let (tx, rx) = mpsc::channel();
+    tx.send(mouse(MouseEventKind::Down(Left), x)).unwrap();
+    tx.send(mouse(MouseEventKind::Drag(Left), x + 2)).unwrap();
+    tx.send(mouse(MouseEventKind::Up(Left), x + word.len() as u16 - 1)).unwrap();
+    // A new line moves the command on the next frame, not the frame in
+    // which the user pressed. All three mouse events can be queued already.
+    app.entry("alice", Some(0), Kind::Text, "the next command".into(), String::new());
+    assert!(app.terminal_batch(Ev::Redraw, &rx));
+    assert_eq!(app.layout.stream_selection.borrow().text().as_deref(), Some(word));
+    term.draw(|f| app.draw(f)).unwrap();
+    assert_eq!(app.layout.stream_selection.borrow().text().as_deref(), Some(word));
+}
+
+#[test]
 fn live_thoughts_update_one_row_and_keep_only_the_masked_final_text() {
     use agents::Preview::ThoughtDelta;
     let dir = tempfile::tempdir().unwrap();

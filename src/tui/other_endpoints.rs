@@ -608,7 +608,7 @@ impl Window {
             .into()
     }
 
-    pub(super) fn terminal(&self, frame: &mut Frame, mut hit: impl FnMut(Rect, Action)) {
+    pub(super) fn terminal(&self, frame: &mut Frame, selection: &mut super::selection::Region, mut hit: impl FnMut(Rect, Action)) {
         use ratatui::widgets::{Block, Clear, Paragraph, Wrap};
         let screen = frame.area();
         let width = screen.width.saturating_sub(4).min(80);
@@ -620,6 +620,7 @@ impl Window {
         frame.render_widget(block, area);
         let mut y = inner.y;
         let mut caret = None;
+        let mut displayed = super::selection::Displayed::default();
         let mut draw = |text: &str, selected, action: Option<Action>| {
             let line = if selected { Line::styled(text, Style::default().fg(Color::Cyan)) } else { Line::raw(text) };
             let p = Paragraph::new(line).wrap(Wrap { trim: false });
@@ -627,6 +628,7 @@ impl Window {
             if h > 0 {
                 let rect = Rect { y, height: h, ..inner };
                 frame.render_widget(p, rect);
+                displayed.paragraph_line(text, rect, inner, frame.buffer_mut(), false);
                 if let Some(act) = action {
                     hit(rect, act);
                 }
@@ -678,6 +680,7 @@ impl Window {
         {
             frame.set_cursor_position((rect.x + x as u16, rect.y));
         }
+        selection.record(frame, inner, displayed);
     }
 }
 

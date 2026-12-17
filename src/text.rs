@@ -17,6 +17,14 @@
 pub mod md;
 pub mod syntax;
 
+/// How a rendered row continues the preceding row, before its display prefix.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum LineBreak {
+    #[default]
+    Hard,
+    Soft(usize),
+}
+
 /// Appends `s` to `out` in base64 (standard alphabet, padded).
 pub(crate) fn base64(s: impl AsRef<[u8]>, out: &mut String) {
     const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

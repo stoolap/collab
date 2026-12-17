@@ -327,21 +327,29 @@ impl Prompt {
     /// The text cut into rows at most `width` columns wide, and the cursor's
     /// (column, row).
     pub fn layout(&self, width: usize) -> (Vec<String>, (usize, usize)) {
+        self.layout_mapped(width, |_, _| {})
+    }
+
+    /// The source byte offset of each row, excluding a preceding hard break.
+    pub(super) fn layout_mapped(&self, width: usize, mut row_start: impl FnMut(usize, usize)) -> (Vec<String>, (usize, usize)) {
         let width = width.max(1);
         let mut rows = vec![String::new()];
         let mut col = 0;
         let mut cursor = (0, 0);
+        row_start(0, 0);
         for (i, grapheme) in self.text.grapheme_indices(true) {
             if i == self.cur {
                 cursor = (col, rows.len() - 1);
             }
             if matches!(grapheme, "\n" | "\r\n") {
+                row_start(rows.len(), i + grapheme.len());
                 rows.push(String::new());
                 col = 0;
                 continue;
             }
             let w = grapheme.width();
             if col != 0 && col + w > width {
+                row_start(rows.len(), i);
                 rows.push(String::new());
                 col = 0;
                 if i == self.cur {
@@ -354,6 +362,7 @@ impl Prompt {
         if self.cur == self.text.len() {
             // the cursor after a full row goes to the next one
             if col >= width {
+                row_start(rows.len(), self.text.len());
                 rows.push(String::new());
                 col = 0;
             }
@@ -395,6 +404,14 @@ mod tests {
         let mut p = Prompt::default();
         p.insert_str(s);
         p
+    }
+
+    #[test]
+    fn layout_maps_grapheme_wraps_and_explicit_breaks_to_source() {
+        let mut starts = Vec::new();
+        let (rows, _) = p("ş👩‍💻界\n  z").layout_mapped(3, |row, offset| starts.push((row, offset)));
+        assert_eq!(rows, ["ş👩‍💻", "界", "  z", ""]);
+        assert_eq!(starts, [(0, 0), (1, "ş👩‍💻".len()), (2, "ş👩‍💻界\n".len()), (3, "ş👩‍💻界\n  z".len())]);
     }
 
     #[test]
