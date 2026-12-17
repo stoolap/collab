@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { launchChromium, onInterrupt } from "./chromium.mjs";
 import { imagesReady, verifyImages } from "./image-browser.mjs";
 import { pageFault } from "./page-faults.mjs";
+import { verifyRoleLayouts } from "./role-browser.mjs";
 import { verifyPalette } from "./theme-browser.mjs";
 
 const [base, corpus, shots, ...kinds] = process.argv.slice(2);
@@ -568,6 +569,7 @@ run: try {
     }
     await send("Emulation.setEmulatedMedia", { features: [] });
     assert.deepEqual(contentErrors, [], "SDK corpus: visible text, buttons and child order");
+    await verifyRoleLayouts({ corpus, capture, evaluate, send });
     console.log(JSON.stringify({
       matched: [...used.values()].filter(value => value === 2).length,
       missingKindClass: [...used].filter(([, value]) => value === 1).map(([selector]) => selector),

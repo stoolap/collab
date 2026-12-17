@@ -7,6 +7,7 @@ use crate::tui::{AgentEvent, Value};
 
 mod targets;
 mod waiting;
+mod web_roles;
 
 #[test]
 fn pairing_code_is_only_in_the_local_tern_view() {
