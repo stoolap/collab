@@ -89,8 +89,8 @@
 .sf-tool-head:not(:hover, :focus-within, :has(> .sf-tool-copy)) > .sf-tool-time.fast { display: none; }
 .sf-tool-copy[data-result="failed"] { color: var(--work-bad); }
 .sf-tool-copy-result { position: absolute; clip-path: inset(50%); pointer-events: none; }
-.sf-tool.st-ask.collapsed > .sf-tool-head:has(> .sf-tool-copy) > .sf-tool-target { flex: 1 1 0; }
-.sf-tool.st-ask.collapsed > .sf-tool-head:has(> .sf-tool-copy) > .sf-tool-sp { flex: none; margin-inline-start: auto; }
+.sf-tool.collapsed > .sf-tool-head:has(> .sf-tool-copy) > .sf-tool-target { flex: 1 1 0; }
+.sf-tool.collapsed > .sf-tool-head:has(> .sf-tool-copy) > .sf-tool-sp { flex: none; margin-inline-start: auto; }
 @media (hover: hover) and (not (any-pointer: coarse)) {
   .sf-tool-head:not(:hover, :focus-within) > .sf-tool-copy:not([data-result]),
   .sf-tool:not(.sf-work-now) > .sf-tool-head:has(> .sf-tool-copy):not(:hover, :focus-within) > .sf-tool-time.fast { opacity: 0; pointer-events: none; }

@@ -63,8 +63,8 @@ export async function verifyToolCopy({ evaluate, send, capture, shots }, { harne
           assert.equal(hover.opacity, "1");
           assert.equal(hover.title, "Copy command");
           assert.equal(hover.name, "Copy command");
-          if (id === "ask") assert.ok(Math.abs(rest.point.y - (rest.row.label.y + rest.row.label.height / 2)) <= 1,
-            `${width}px: the copy button fits on the permission card's first line`);
+          assert.ok(Math.abs(rest.point.y - (rest.row.label.y + rest.row.label.height / 2)) <= 1,
+            `${width}px ${id}: the copy button fits on the first line`);
           if (shots && ["done", "running"].includes(id)) await capture(`tool-copy-${width}-${id}-hover${dark ? "-dark" : ""}`);
         }
         assert.equal(await evaluate(`!!toolHead('actions').querySelector('.sf-tool-copy')`), false);
