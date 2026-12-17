@@ -95,6 +95,8 @@
 /* The editor and its controls share one raised surface. The tray sits behind its top edge. */
 .sf-reader [data-composer-part="composer"] {
   border-radius: var(--theme-composer-radius); background: var(--theme-composer-fill); box-shadow: var(--theme-composer-shadow);
+  padding-inline-end: var(--theme-composer-action-padding);
+  padding-block-end: var(--theme-composer-action-padding);
 }
 .sf-reader [data-composer-part="composer"] .sf-editor { background: none; }
 .sf-reader [data-composer-part="composer"] .sf-editor.focused { box-shadow: none; }
@@ -110,7 +112,7 @@
   border: 1px solid var(--outline); border-bottom: 0; box-shadow: none;
 }
 @media (height > 480px) {
-  .sf-reader [data-composer-part="composer"] { padding-block: var(--theme-composer-inset); }
+  .sf-reader [data-composer-part="composer"] { padding-block-start: var(--theme-composer-inset); }
   .sf-reader [data-composer-part="composer"] > .sf-editor + [data-composer-part="bar"] { margin-block-start: var(--theme-space-8); }
   .sf-reader .sf-dock:has(> [data-composer-part="composer"]) > .sf-tray:not(.tier-dots) {
     margin-block-end: calc(-1 * var(--theme-space-12));

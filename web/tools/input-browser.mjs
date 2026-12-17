@@ -209,41 +209,107 @@ async function verifyMixedButtonInput({ evaluate, send, harness }) {
   console.log("Chromium: Enter and the next touch each activate the focused button once");
 }
 
-export async function verifyComposerActions({ evaluate, send }) {
+export async function verifyComposerActions({ capture, evaluate, send, shots }) {
   // The two composer roles send the same action Tern records, even when Stop has no text.
-  for (const width of [360, 1000]) {
-    await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+  for (const [width, dark] of [[360, false], [360, true], [1100, false], [1100, true]]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: dark ? 2 : 1, mobile: false });
+    const boxes = [];
     for (const [name, kind, face] of [["Stop", "text", { text: "" }], ["Send", "kbd", { keys: ["enter"] }]]) {
       const id = `dock.bar.${name.toLowerCase()}`;
       const records = [
-        { dir: "out", verb: "o", body: { id: "s1", mode: "screen" } },
+        { dir: "out", verb: "o", body: { id: "s1", mode: "inline" } },
         { dir: "out", verb: "f", body: { sf: "s1", s: 1, ops: [["add", "dock", "s1", null,
-          { id: "dock", k: "col", c: [{ id: "dock.bar", k: "row", p: { align: "center" }, c: [
-            { id: "dock.bar.label", k: "text", p: { text: "Group composer", grow: 1 } },
-            { id, k: kind, p: { ...face, role: `omp.composer.${name.toLowerCase()}`, actions: { click: "click" } } },
-          ] }] }]] } },
+          { id: "dock", k: "col", c: [{ id: "dock.line", k: "col", p: { role: "omp.editor" }, c: [
+            { id: "dock.ed", k: "editor", p: { text: "A draft" } },
+            { id: "dock.bar", k: "row", p: { role: "omp.composer.bar", align: "center" }, c: [
+              { id: "dock.bar.extras", k: "status", p: { role: "omp.composer.extras", grow: 1, transparent: true }, c: [
+                { id: "folder", k: "seg", p: { text: "project", icon: "folder" } },
+                { id: "messages", k: "seg", p: { text: "messages", icon: "inbox" } },
+                { id: "help", k: "seg", p: { text: "Help", side: "right", icon: "keyboard" } },
+              ] },
+              { id, k: kind, p: { ...face, role: `omp.composer.${name.toLowerCase()}`, actions: { click: "click" } } },
+            ] }] }] }]] } },
       ];
-      await evaluate(`window.drawKind(${JSON.stringify(records)}, false)`);
+      await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
+      await evaluate(`window.drawKind(${JSON.stringify(records)}, ${dark}, 0, { height: 700, reader: true })`);
       const point = await evaluate(`window.centerOf(${JSON.stringify(id)})`);
+      const target = `document.querySelector('.tsp-surface').shadowRoot.querySelector('[data-id="${id}"]')`;
       const button = await evaluate(`(() => {
         const root = document.querySelector('.tsp-surface').shadowRoot;
-        const target = root.querySelector('[data-id="${id}"]');
+        const target = ${target};
         const rect = target.getBoundingClientRect();
+        const composer = target.closest('[data-composer-part="composer"]').getBoundingClientRect();
+        const mark = target.querySelector('.sf-btn-ic').getBoundingClientRect();
+        const style = getComputedStyle(target);
+        const square = getComputedStyle(target.querySelector('.sf-btn-ic'), '::before');
+        const midY = r => r.top + r.height / 2;
+        const round = Math.round;
+        const luminance = rgb => rgb.match(/\\d+/g).map(value => {
+          const c = Number(value) / 255;
+          return c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4;
+        }).reduce((sum, channel, i) => sum + channel * [.2126, .7152, .0722][i], 0);
+        const colors = [style.color, style.backgroundColor].map(luminance).sort((a, b) => b - a);
         const hit = root.elementFromPoint(${point.x}, ${point.y});
-        return [target.tagName, target.getAttribute('aria-label'), rect.width >= 24 && rect.height >= 24, target.contains(hit)];
+        return {
+          face: [target.tagName, target.getAttribute('aria-label'), rect.width, rect.height, style.borderRadius, target.contains(hit)],
+          insets: [round(composer.right - rect.right), round(composer.bottom - rect.bottom)],
+          mark: [round(mark.left + mark.width / 2 - ${point.x}), round(midY(mark) - ${point.y})],
+          square: [square.width, square.height, square.borderRadius, square.backgroundColor === style.color],
+          background: style.backgroundColor,
+          contrast: (colors[0] + .05) / (colors[1] + .05),
+          centered: [...root.querySelectorAll('[data-composer-part="extras"] .sf-seg')].every(seg =>
+            Math.abs(midY(seg.getBoundingClientRect()) - midY(rect)) <= 1),
+          box: [rect.toJSON(), composer.toJSON(), root.querySelector('.sf-editor').getBoundingClientRect().toJSON()],
+          fits: composer.left >= 0 && composer.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth,
+        };
       })()`);
-      assert.deepEqual(button, ["BUTTON", name, true, true], `${name} at ${width}px`);
+      const scene = `${name} at ${width}px ${dark ? "dark" : "light"}`;
+      assert.deepEqual(button.face, ["BUTTON", name, 32, 32, "50%", true], scene);
+      assert.deepEqual(button.insets, [10, 10], scene);
+      assert.deepEqual(button.mark, [0, 0], scene);
+      if (name === "Stop") {
+        assert.deepEqual(button.square, ["10px", "10px", "2px", true], scene);
+        assert.equal(button.background, dark ? "rgb(202, 209, 217)" : "rgb(31, 35, 40)", scene);
+      }
+      assert.ok(button.centered && button.fits && button.contrast >= 4.5, scene);
+      boxes.push(button.box);
+      if (shots && process.env.COMPOSER_ACTION_SHOTS === "1") {
+        await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 2, mobile: false });
+        await capture(`composer-${name.toLowerCase()}-${width}-${dark ? "dark" : "light"}`);
+      }
       const event = { ev: "action", id, act: "click", sf: "s1" };
-      for (const type of ["mousePressed", "mouseReleased"])
-        await send("Input.dispatchMouseEvent", { ...point, type, button: "left", clickCount: 1 });
+      await send("Input.dispatchMouseEvent", { ...point, type: "mouseMoved" });
+      assert.ok(await evaluate(`(async () => {
+        const target = ${target};
+        for (let i = 0; i < 12; i++) {
+          await new Promise(requestAnimationFrame);
+          if (getComputedStyle(target).backgroundColor !== ${JSON.stringify(button.background)}) return true;
+        }
+        return false;
+      })()`), `${scene} highlights on hover`);
+      const mouse = type => send("Input.dispatchMouseEvent", { ...point, type, button: "left", clickCount: 1 });
+      await mouse("mousePressed");
+      assert.equal(await evaluate(`getComputedStyle(${target}).scale`), "0.98", `${scene} on press`);
+      await mouse("mouseReleased");
       assert.deepEqual(await evaluate("window.kindEvents"), [event], `${name} by mouse`);
       await evaluate(`window.focusOn(${JSON.stringify(id)})`);
       for (const type of ["keyDown", "keyUp"])
         await send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
       assert.deepEqual(await evaluate("window.kindEvents"), [event, event], `${name} by Enter`);
+      assert.ok(await evaluate(`${target}.matches(':focus')`), `${scene} retains keyboard focus`);
+      await evaluate(`(async () => {
+        window.kind.accept(${JSON.stringify({ dir: "out", verb: "f", body: { sf: "s1", s: 2, ops: [["set", id, { actions: {} }]] } })});
+        await new Promise(requestAnimationFrame);
+      })()`);
+      assert.deepEqual(await evaluate(`[${target}.disabled, getComputedStyle(${target}).opacity]`), [true, "0.45"], `${scene} disabled`);
+      await mouse("mousePressed");
+      await mouse("mouseReleased");
+      assert.deepEqual(await evaluate("window.kindEvents"), [event, event], `${scene} disabled does not send`);
     }
+    assert.deepEqual(boxes[0], boxes[1], `Stop and Send do not shift the composer at ${width}px`);
   }
-  console.log("Chromium: Stop and Send are visible, named and hit-testable at 360 and 1000 px; mouse and Enter send one action each");
+  await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+  console.log("Chromium: at 360 and 1100 px, Stop and Send share an inset 32px circle; both have a name, contrast and one action per press");
 }
 
 export async function verifyFlow(evaluate) {

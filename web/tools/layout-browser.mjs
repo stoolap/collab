@@ -1155,7 +1155,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
         bars: 1, times: ["51.7s", "1m 20s", "10m 20s", "12h 05m"], tinted: [], whole: true, faded: 0, padded: [], main: true, layered: true,
         memberTimes: ["59.9s", "1m", "1h 02m"], wrongShade: [],
         task: { wide: true, clear: true, frame: "0px rgba(0, 0, 0, 0)", name: true, count: true },
-        trayOverlap: 8, barGap: 8, barInset: 9,
+        trayOverlap: 8, barGap: 8, barInset: 10,
         bottom: width === 360 ? 16 : 24, stop: "50%",
         well: "rgba(0, 0, 0, 0)", caret: true, spill: false },
         `dock at ${width}px, ${member ? "viewing a member" : "main"}, tray at its ${at}`);

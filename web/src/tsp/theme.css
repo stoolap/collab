@@ -173,6 +173,11 @@
   --theme-composer-shadow: var(--theme-elevation-raised);
   --theme-composer-inset: var(--theme-space-8);
   --theme-composer-bottom: var(--theme-space-24);
+  --theme-composer-action-size: 32px;
+  --theme-composer-action-padding: calc(var(--theme-space-10) - 1px); /* The frame adds the last pixel. */
+  --theme-composer-stop-size: 10px;
+  --theme-composer-stop-radius: 2px;
+  --theme-composer-stop-fill: light-dark(var(--theme-text), #cad1d9);
   --theme-tray-card-min: 180px;
   --theme-tray-card-end: 12px;
   --theme-tray-card-top: 9px;
