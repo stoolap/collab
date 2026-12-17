@@ -99,20 +99,22 @@
 .sf-agent.st-failed .sf-agent-g { color: var(--work-bad); }
 .sf-agent.st-done .sf-agent-g, .sf-ck-item.st-done .sf-ck-g { color: var(--work-good); }
 .sf-agent-now, .sf-agent-kids { padding-inline-start: 22px; }
-.sf-checklist .sf-ring { width: 16px; height: 16px; rotate: -90deg; fill: none; stroke-width: 2px; color: var(--sf-c-accent); flex: none; }
+/* As in Tern, the ring fills in the success color at any count. */
+.sf-checklist .sf-ring { width: var(--theme-task-ring-size); height: var(--theme-task-ring-size);
+  rotate: -90deg; fill: none; stroke-width: 2px; color: var(--work-good); flex: none; }
 .sf-checklist .sf-ring .tr { stroke: var(--outline); }
-.sf-checklist .sf-ring .fl { stroke: currentColor; }
-.sf-checklist .sf-ring.full { color: var(--work-good); }
+.sf-checklist .sf-ring .fl { stroke: currentColor; stroke-linecap: round; }
 .sf-ck-ph, .sf-ck-pill, .sf-ck-rh { display: flex; gap: 6px; align-items: center; text-align: start; padding: 2px 6px; }
 .sf-checklist :is(.sf-ck-ph, .sf-ck-rh) { width: 100%; border-color: transparent; background: transparent; }
 .sf-ck-ph .n, .sf-ck-rh .n { margin-inline-start: auto; color: var(--work-dim); }
 .sf-ck-items { display: grid; gap: 1px; padding-inline: 8px; }
 .sf-ck-item { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 6px; }
-.sf-ck-note { grid-column: 2; color: var(--work-dim); }
-.sf-ck-item:is(.st-done, .st-dropped) .sf-ck-t { text-decoration: line-through; color: var(--work-dim); }
+.sf-ck-note { grid-column: 2; color: var(--work-dim); font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); }
+.sf-ck-item:is(.st-done, .st-dropped) .sf-ck-t { text-decoration: line-through var(--outline); color: var(--work-dim); }
 .sf-ck-item.st-active .sf-ck-t { font-weight: var(--theme-semibold); }
 .sf-checklist.hud { align-self: end; }
-.sf-ck-pop { position: fixed; z-index: 1; width: min(360px, calc(100% - 24px)); overflow: auto; padding: 4px;
+.sf-ck-pop { position: fixed; z-index: 1; width: min(var(--theme-task-list-width), calc(100% - 24px));
+  max-height: min(var(--theme-task-list-height), var(--ck-room, 100%)); overflow: auto; padding: var(--theme-task-list-padding);
   background: var(--card); border: 1px solid var(--outline); border-radius: 6px; }
 .sf-block { border-inline-start: 2px solid var(--outline); padding-inline-start: 8px; }
 .sf-block[data-state="running"] { border-color: var(--sf-c-accent); }

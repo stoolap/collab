@@ -32,6 +32,8 @@
   --theme-code-digit: clamp(24px, 7vw, 32px);
   --theme-text: light-dark(#1f2328, #f0f6fc);
   --theme-muted: light-dark(#59636e, #9198a1);
+  /* A step under muted, for a count or a separator beside muted text: 4.5:1 still holds on the page and a panel. */
+  --theme-faint: light-dark(#687079, #80878f);
   --theme-page: light-dark(#ffffff, #0d1117);
   --theme-panel: light-dark(#f6f8fa, #151b23);
   --theme-border: light-dark(#d1d9e0, #3d444d);
@@ -76,6 +78,15 @@
   --theme-tray-meter-track: 40px;
   --theme-tray-selection: color-mix(in srgb, var(--theme-text) 8%, transparent);
   --theme-tray-offscreen-strength: 45%;
+  --theme-task-label-width: 320px;
+  --theme-task-label-min-height: 24px;
+  --theme-task-label-inset: 6px;
+  --theme-task-label-gap: 8px;
+  --theme-task-label-hover: color-mix(in srgb, var(--theme-text) 6%, transparent);
+  --theme-task-ring-size: 14px;
+  --theme-task-list-width: 360px;
+  --theme-task-list-height: 420px;
+  --theme-task-list-padding: 12px 14px;
   --theme-chart-earth: light-dark(#8a5a2b, #d9a873);
   --theme-chart-teal: light-dark(#2f6f6a, #7fc9c1);
   --theme-chart-berry: light-dark(#7a3d6b, #d59cc8);

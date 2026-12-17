@@ -111,6 +111,18 @@ test("work controls keep pointer and keyboard presses out of an actionable paren
   ]);
 });
 
+test("a checklist's one phase with a null title draws no header, as in Tern", () => {
+  const { frame, node } = fixture(tool);
+  const items = [{ id: "item", text: "Test", status: "pending" }];
+  frame(2, [["add", "lists", "main", null, { id: "lists", k: "col", c: [
+    { id: "untitled", k: "checklist", p: { phases: [{ id: "p", title: null, items }] } },
+    { id: "titled", k: "checklist", p: { phases: [{ id: "p", title: "Ship", items }] } },
+  ] }]]);
+  expect(node("untitled").querySelector(".sf-ck-ph")).toBeNull();
+  expect(node("untitled").textContent).toContain("Test");
+  expect(node("titled").querySelector(".sf-ck-ph")?.textContent).toContain("Ship");
+});
+
 test("a tool's hover controls distinguish activation from an action with modifiers", () => {
   const { frame, node, sent } = fixture(tool);
   frame(2, [["set", "main.bash", { tools: [{ id: "activate", label: "Activate" }, { id: "rerun=clean", label: "Rerun" }] }]]);

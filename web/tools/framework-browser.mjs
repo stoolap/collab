@@ -516,10 +516,52 @@ run: try {
       for (const at of ["end", "middle", "start"]) await dockAt(width, member, at);
       if (shots && member) await capture(`dock-${width}-member`);
     }
+    const largeLabel = await evaluate(`(() => {
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      const pill = root.querySelector('[data-role="omp.hud.todo"] .sf-ck-pill');
+      const before = pill.getBoundingClientRect().height;
+      const style = getComputedStyle(pill);
+      const detail = [style.fontSize, style.lineHeight];
+      pill.style.setProperty('--theme-detail-line', '40px');
+      const box = pill.getBoundingClientRect();
+      const whole = [...pill.querySelectorAll('.t, .n')].every(el => {
+        const text = el.getBoundingClientRect();
+        return text.height >= 40 && text.top >= box.top && text.bottom <= box.bottom;
+      });
+      const fits = whole && pill.querySelector('.n').scrollWidth <= pill.querySelector('.n').clientWidth;
+      pill.style.removeProperty('--theme-detail-line');
+      return { detail, grows: box.height > before, fits };
+    })()`);
+    assert.deepEqual(largeLabel, { detail: ["13px", "18px"], grows: true, fits: true }, `task label grows with text at ${width}px`);
     if (shots) {
       await capture(`dock-${width}`);
       await evaluate(`window.drawRecording(${JSON.stringify(dockRecords)}, null, true, true)`);
       await capture(`dock-${width}-dark`);
+    }
+    // The open task list stands in the window, above its label.
+    const openList = () => evaluate(`(async () => {
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      const pill = root.querySelector('[data-role="omp.hud.todo"] .sf-ck-pill');
+      pill.click();
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const card = root.querySelector('.sf-ck-pop');
+      const pop = card.getBoundingClientRect(), label = pill.getBoundingClientRect();
+      const max = () => parseFloat(getComputedStyle(card).maxHeight);
+      const capped = max() === 420;
+      card.style.setProperty('--theme-task-list-height', '40px');
+      const themed = max() === 40;
+      card.style.setProperty('--theme-task-list-height', '10000px');
+      const placed = max() === parseFloat(card.style.getPropertyValue('--ck-room')) && max() < 700;
+      card.style.removeProperty('--theme-task-list-height');
+      return { inside: pop.left >= 0 && pop.right <= innerWidth && pop.top >= 0, above: pop.bottom <= label.top,
+        capped, themed, placed };
+    })()`);
+    assert.deepEqual(await openList(), { inside: true, above: true, capped: true, themed: true, placed: true }, `task list at ${width}px`);
+    if (shots) {
+      await capture(`dock-${width}-open-dark`);
+      await evaluate(`window.drawRecording(${JSON.stringify(dockRecords)}, null, false, true)`);
+      await openList();
+      await capture(`dock-${width}-open`);
     }
   }
   for (const dark of [false, true]) {
@@ -651,12 +693,18 @@ run: try {
           return [...card.querySelectorAll('.sf-text:not([data-tone])')].filter(text => getComputedStyle(text).color === tone)
             .map(text => card.dataset.tone + ' ' + (text.dataset.role ?? text.textContent));
         });
+        // Tern's task label: frameless, at most 320px or half the row, clear of the status at its left; its name
+        // is cut, never hidden, and its count stays whole.
+        const label = box(pill), look = getComputedStyle(pill), title = pill.querySelector('.t'), count = pill.querySelector('.n');
+        const task = { wide: label.width <= Math.min(320, row.width / 2) + 0.5, clear: label.left >= box(role('omp.hud.status')).right,
+          frame: look.borderTopWidth + ' ' + look.backgroundColor, name: box(title).width > 0, count: count.scrollWidth <= count.clientWidth };
         const caret = root.querySelector('.sf-caret'), hint = root.querySelector('.sf-ed-ph');
         const view = root.querySelector('.sf-main-viewport'), dockEl = root.querySelector('.sf-dock');
         return { edges, gaps: new Set(gaps).size === 1 && gaps[0] > 0, shown, cut: pill.querySelector('.t').title,
           inRow: [...activity.querySelectorAll('[data-role="omp.working"] > *, .sf-ck-pill, .sf-ck-pill > *')].every(el => box(el).width === 0 || inside(row, box(el))),
           bars: new Set(bars.map(b => Math.round(b.left) + ':' + Math.round(b.right))).size, whole: whole.length > 0, faded, padded,
-          times, memberTimes: ['fable', 'web1', 'opus'].map(time), wrongShade, tinted, main: ${member} ? box(root.querySelector('.sf-tray-main')).width > 0 && lane.left > box(tray).left + 1
+          times, memberTimes: ['fable', 'web1', 'opus'].map(time), wrongShade, tinted, task,
+          main: ${member} ? box(root.querySelector('.sf-tray-main')).width > 0 && lane.left > box(tray).left + 1
             : getComputedStyle(root.querySelector('.sf-tray-main')).display === 'none' && Math.round(lane.left) === Math.round(box(tray).left) + 1,
           layered: Math.abs(trayBox.left - composer.left - 8) <= 1 && Math.abs(composer.right - trayBox.right - 8) <= 1
             && parseFloat(getComputedStyle(root.querySelector('[data-composer-part="composer"]')).borderTopLeftRadius) > 10
@@ -670,6 +718,7 @@ run: try {
         cut: "1 · Canlı web sayfasında mesajlardaki görseller yüklenmiyor: sayfa kuralı (CSP) data: adreslerini reddediyor (from #26771)",
         bars: 1, times: ["51.7s", "1m 20s", "10m 20s", "12h 05m"], tinted: [], whole: true, faded: 0, padded: [], main: true, layered: true,
         memberTimes: ["59.9s", "1m", "1h 02m"], wrongShade: [],
+        task: { wide: true, clear: true, frame: "0px rgba(0, 0, 0, 0)", name: true, count: true },
         bottom: width === 360 ? 10 : 20, stop: "50%",
         well: "rgba(0, 0, 0, 0)", caret: true, spill: false },
         `dock at ${width}px, ${member ? "viewing a member" : "main"}, tray at its ${at}`);

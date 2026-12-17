@@ -255,7 +255,7 @@ function Items({ items }: { items: Record<string, unknown>[] }) {
 }
 
 function Ring({ done, total }: { done: number; total: number }) {
-  return <svg className={classes("sf-ring", !!total && done === total && "full")} viewBox="0 0 16 16" aria-hidden="true">
+  return <svg className="sf-ring" viewBox="0 0 16 16" aria-hidden="true">
     <circle className="tr" cx="8" cy="8" r="6" /><circle className="fl" cx="8" cy="8" r="6" pathLength="1" strokeDasharray={`${total ? done / total : 0} 1`} />
   </svg>;
 }
@@ -284,7 +284,7 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
     const place = () => {
       const frame = surface.getBoundingClientRect(), anchor = button.getBoundingClientRect();
       card.style.bottom = `${frame.bottom - anchor.top + 8}px`;
-      card.style.maxHeight = `${Math.max(0, anchor.top - frame.top - 16)}px`;
+      card.style.setProperty("--ck-room", `${Math.max(0, anchor.top - frame.top - 16)}px`);
       card.style.maxWidth = `${Math.max(0, anchor.right - frame.left - 8)}px`;
       card.style.right = `${frame.right - anchor.right}px`;
     };
@@ -322,7 +322,8 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
     const group = itemsOf(phase.items);
     const count = group.filter(settled).length;
     const complete = group.length > 0 && count === group.length;
-    const titled = phases.length !== 1 || phase.title !== undefined;
+    // A lone phase whose title is null draws no header, as in Tern.
+    const titled = phases.length !== 1 || (phase.title !== null && phase.title !== undefined);
     const closed = titled && (folds.get(id) ?? (typeof phase.collapsed === "boolean" ? phase.collapsed : complete));
     return <div className={classes("sf-ck-phase", complete && "done", closed && "folded")} key={`${id}:${i}`}>
       {titled && <button className="sf-ck-ph" type="button" aria-expanded={!closed} {...ownClick({ onClick: () => setFolds(new Map(folds).set(id, !closed)) })}>

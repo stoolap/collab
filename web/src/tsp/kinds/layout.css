@@ -66,15 +66,20 @@
 @media (max-width: 480px), (max-height: 480px) {
   .sf-reader .sf-dock:has(> [data-composer-part="composer"]) { --theme-composer-bottom: var(--sf-pane-inset); }
 }
-/* The status row: the time, '|' and the count evenly spaced at the left; the board's pill at the right, its task's name
-   cut first (whole in its tooltip), its ring and count always shown. */
+/* The status row: the time, '|' and the count evenly spaced at the left, in grey; the board's pill at the right, at
+   most 320px or half the row, with no frame: its task's name cut first (whole in its tooltip), its ring and count
+   always shown. */
 .sf-reader [data-role="omp.hud.activity"] { gap: 8px; }
 .sf-reader [data-role="omp.hud.status"] { flex: none; }
-.sf-reader [data-role="omp.working"] { gap: 6px; white-space: nowrap; }
-.sf-reader [data-role="omp.hud.todo"] { flex: 0 1 auto; margin-inline-start: auto; }
-.sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill { max-width: 100%; }
+.sf-reader [data-role="omp.working"] { gap: 6px; white-space: nowrap; color: var(--theme-muted); }
+.sf-reader [data-role="omp.working.sep"] { color: var(--theme-faint); }
+.sf-reader [data-role="omp.hud.todo"] { flex: 0 1 auto; min-width: 0; max-width: min(var(--theme-task-label-width), 50%); margin-inline-start: auto; }
+.sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill { max-width: 100%; min-height: var(--theme-task-label-min-height);
+  padding: 0 var(--theme-task-label-inset); gap: var(--theme-task-label-gap); border: 0;
+  background: none; color: var(--theme-muted); font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); }
+.sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill:hover { background: var(--theme-task-label-hover); color: var(--t1); }
 .sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill > .t { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill > .n { flex: none; }
+.sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill > .n { flex: none; color: var(--theme-faint); }
 /* The checks share three columns: name, bar and time. A bar does not move when a name or a time changes length:
    the time column holds the longest short time, "59m 59s" or "23h 59m".
    Each row keeps its own fixed columns: a grid shared by the rows laid them all out again on every tick (+15% per frame). */
