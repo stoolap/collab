@@ -8237,6 +8237,11 @@ fn the_branch_seg_opens_the_commits_and_the_members_branches() {
     // the first member picked: what its worktree changed, its new notes.md too
     assert_eq!(app.branch_pick, "m:alice");
     assert!(s.contains("+wip") && s.contains(r#""t":"notes.md""#), "{s}");
+    app.tern = true;
+    app.tern_key(KeyEvent::new(KeyCode::Char('m'), KeyModifiers::NONE));
+    assert!(matches!(app.panel, Some((Panel::Branch, 0))), "Tern must not merge on a typed letter");
+    assert!(sheet(&app).contains(r#""label":"Merge @alice""#), "Tern keeps the explicit Merge action");
+    app.tern = false;
     // what gh read of it: its title without "(alice)" and its state
     let url = "https://github.com/o/r/pull/12".to_owned();
     app.review.pr_reading.insert(url.clone());
@@ -8267,10 +8272,14 @@ fn the_branch_seg_opens_the_commits_and_the_members_branches() {
     let s = sheet(&app);
     assert!(s.contains(r#""detail":"task 1 · Lexer: numbers +1""#) && s.contains(r#""detail":"task 3 · Docs: the lexer""#), "{s}");
     assert!(s.contains(r#""text":"reviews 1""#), "{s}");
-    // the seg again closes it
+    // The seg toggles the panel; Escape closes it on the screen too.
     app.panel = None;
     app.open_branch();
     app.open_branch();
+    assert!(app.panel.is_none());
+    app.open_branch();
+    app.tern = true;
+    app.tern_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     assert!(app.panel.is_none());
 }
 

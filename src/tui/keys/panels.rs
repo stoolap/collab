@@ -405,7 +405,10 @@ impl App {
         }
         // its keys: ↑↓ a row and its change, Enter the rest of the commits,
         // m merges a branch that waits, PgUp PgDn scroll the change
-        if let Some((Panel::Branch, scroll)) = self.panel {
+        let navigation = k.modifiers.is_empty() && matches!(k.code, KeyCode::Up | KeyCode::Down | KeyCode::Enter | KeyCode::Esc);
+        if (!self.tern || navigation)
+            && let Some((Panel::Branch, scroll)) = self.panel
+        {
             let ids: Vec<String> = self.branch_rows().into_iter().filter_map(|(id, _)| id).collect();
             let at = ids.iter().position(|id| *id == self.branch_pick);
             let to = |by: isize| at.map_or(0, |a| a.saturating_add_signed(by).min(ids.len().saturating_sub(1)));
