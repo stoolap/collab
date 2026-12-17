@@ -5,7 +5,7 @@
   scrollbar-color: var(--theme-scroll-thumb) var(--theme-scroll-track);
   scrollbar-width: thin;
   --page: var(--theme-page);
-  --panel: var(--theme-panel);
+  --floating: var(--theme-floating);
   --ink: var(--theme-text);
   --muted: var(--theme-muted);
   --border: var(--theme-border);
@@ -35,7 +35,7 @@ body { margin: 0; }
 }
 .connection-card {
   padding: var(--theme-connection-padding);
-  background: var(--panel);
+  background: var(--floating);
   border: 1px solid var(--border);
   border-radius: var(--theme-radius-card);
 }
@@ -83,6 +83,6 @@ body { margin: 0; }
   padding: var(--theme-notice-padding);
   border: 1px solid var(--border);
   border-radius: var(--theme-radius-small);
-  background: var(--panel);
+  background: var(--floating);
   z-index: 1;
 }

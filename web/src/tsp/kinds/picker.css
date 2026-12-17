@@ -50,7 +50,7 @@
 .sf-picker.narrow .pk-scopes { display: none; }
 .pk-scope { position: relative; flex: none; display: flex; align-items: center; gap: var(--theme-space-9); height: 30px; padding: 0 var(--theme-space-8); border-radius: var(--theme-radius-small); text-align: start; color: var(--sf-t3); }
 .pk-scope:hover { background: var(--sf-fill); }
-.pk-scope.on { color: var(--t1); background: var(--page); box-shadow: var(--theme-elevation-low); }
+.pk-scope.on { color: var(--t1); background: var(--theme-picker-scope-selected); box-shadow: var(--theme-elevation-low); }
 .pk-scope .ico { width: 15px; height: 15px; flex: none; }
 .pk-scope .lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t1); }
 .pk-scope .meta { font-size: var(--theme-detail-size); font-variant-numeric: var(--theme-numbers); }

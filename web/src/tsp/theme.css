@@ -136,7 +136,10 @@
   --theme-faint: light-dark(#687079, #80878f);
   --theme-page: light-dark(#ffffff, #0d1117);
   --theme-panel: light-dark(#f6f8fa, #151b23);
+  --theme-floating: light-dark(#ffffff, var(--theme-panel));
   --theme-border: light-dark(#d1d9e0, #3d444d);
+  --theme-split-tip-edge: light-dark(var(--theme-border), transparent);
+  --theme-picker-scope-selected: light-dark(var(--theme-panel), var(--theme-page));
   --theme-brand: #00b4ff;
   --theme-accent: light-dark(#0073a3, var(--theme-brand));
   --theme-on-accent: light-dark(#ffffff, #0d1117);
@@ -168,7 +171,7 @@
   --theme-scroll-thumb: color-mix(in srgb, var(--theme-muted) 45%, transparent);
   --theme-scroll-track: transparent;
   --theme-composer-fill: light-dark(var(--theme-page), var(--theme-panel));
-  --theme-composer-tray: light-dark(var(--theme-panel), color-mix(in srgb, var(--theme-page) 55%, var(--theme-panel)));
+  --theme-composer-tray: light-dark(var(--theme-floating), color-mix(in srgb, var(--theme-page) 55%, var(--theme-panel)));
   --theme-composer-radius: var(--theme-radius-raised);
   --theme-composer-shadow: var(--theme-elevation-raised);
   --theme-composer-inset: var(--theme-space-8);

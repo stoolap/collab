@@ -3,7 +3,7 @@
  * Fonts, palette and glyphs below are web defaults, not Tern assets. */
 .sf-surface {
   --sf-dim: var(--theme-dim);
-  --sf-glass: var(--theme-panel);
+  --sf-glass: var(--theme-floating);
   --sf-t3: var(--theme-muted);
   --sf-l1: color-mix(in srgb, var(--t1) 9%, transparent);
   --sf-fill: color-mix(in srgb, var(--t1) 7%, transparent);

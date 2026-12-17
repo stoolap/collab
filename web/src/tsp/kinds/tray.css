@@ -22,7 +22,7 @@
   --warn-tint: color-mix(in srgb, var(--work-warn) 10%, transparent);
   --warn-tint-strong: color-mix(in srgb, var(--work-warn) 16%, transparent);
   --warn-border: color-mix(in srgb, var(--work-warn) 45%, transparent);
-  --pop-fill: var(--card);
+  --pop-fill: var(--theme-floating);
   --pop-shadow: 0 0 0 1px var(--l2), var(--theme-elevation-raised);
   --tray-sans: var(--sf-sans);
   --tray-ease: cubic-bezier(0.2, 0, 0, 1);

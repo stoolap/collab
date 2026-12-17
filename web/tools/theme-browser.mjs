@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { brandRecording, imagesReady } from "./image-browser.mjs";
 
+const panelFill = dark => dark ? "rgb(21, 27, 35)" : "rgb(255, 255, 255)";
+
 export async function verifyThemeMeasures(evaluate) {
   const result = await evaluate(`(async () => {
     await window.drawRecording([
@@ -10,6 +12,9 @@ export async function verifyThemeMeasures(evaluate) {
       { dir: 'out', verb: 'f', body: { sf: 'measures', s: 1, ops: [
         ['add', 'card', 'measures', null, { id: 'card', k: 'card', p: { head: 'Style measures' }, c: [
           { id: 'button', k: 'button', p: { text: 'Save' } },
+        ] }],
+        ['add', 'split', 'measures', null, { id: 'split', k: 'split', p: { active: 0 }, c: [
+          { id: 'left', k: 'text', p: { text: 'Left' } }, { id: 'right', k: 'text', p: { text: 'Right' } },
         ] }],
       ] } },
     ], null);
@@ -26,11 +31,12 @@ export async function verifyThemeMeasures(evaluate) {
     host.style.setProperty('--theme-radius-small', '9px');
     host.style.setProperty('--theme-space-6', '10px');
     const after = measure();
+    const fills = ['.sf-card', '.sf-split-tip'].map(selector => getComputedStyle(root.querySelector(selector)).backgroundColor);
     window.recording.dispose();
-    return { before, after };
+    return { before, after, fills };
   })()`);
-  assert.deepEqual(result, { before: ["12px", "6px", "6px", "6px"], after: ["18px", "10px", "9px", "10px"] },
-    "the card and button both take their spacing and corners from the theme");
+  assert.deepEqual(result, { before: ["12px", "6px", "6px", "6px"], after: ["18px", "10px", "9px", "10px"],
+    fills: ["rgb(246, 248, 250)", panelFill(false)] }, "theme measures change; the card and floating tip keep distinct fills");
   console.log("Chromium: changing theme measures resizes the card and button");
 }
 
@@ -127,19 +133,68 @@ export async function verifyPairingContrast(evaluate) {
 
 export async function verifyPalette({ corpus, base, capture, evaluate, send }) {
   const contrast = `(${visibleContrast})`;
+  const resize = width => send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  await resize(1100);
   const cases = [];
-  for (const scene of ["paper-kite-permission", "members", "spend", "diff"]) {
+  for (const [scene, floating] of [
+    ["help", ".sf-ov-card"], ["members", ".pk-sheet"], ["member", ".sf-ov-card"],
+    ["tasks", ".sf-ov-card"], ["spend", ".sf-ov-card"], ["plan", ".sf-ov-card"],
+    ["model", ".pk-sheet"], ["group", ".sf-tray"], ["setup"],
+    ["paper-kite-permission"], ["diff"],
+  ]) {
     const records = readFileSync(join(corpus, `${scene}.jsonl`), "utf8").trim().split("\n").map(JSON.parse)
       .filter(record => record.verb !== "x");
+    const side = scene === "member";
+    if (side) {
+      // Exercise the undimmed side panel beside the Reader, not over the transcript.
+      for (const record of records) if (record.verb === "o") record.body.mode = "inline";
+      await resize(1440);
+    }
     for (const dark of [false, true]) {
       const name = `${scene}-${dark ? "dark" : "light"}`;
       await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true)`);
-      const result = await evaluate(`(${contrast})(document.querySelector('.tsp-surface').shadowRoot)`);
-      assert.ok(result.checked > 0, `${name}: no visible text checked`);
-      cases.push({ name, ...result });
+      const root = "document.querySelector('.tsp-surface').shadowRoot";
+      if (floating || scene === "setup") {
+        const style = await evaluate(`(() => {
+          const root = ${root};
+          const surface = root.querySelector('.sf-surface');
+          const fill = getComputedStyle(root.querySelector(${JSON.stringify(floating ?? ".sf-surface")}));
+          return { fill: fill.backgroundColor, edge: fill.boxShadow,
+            beside: surface.dataset.sheet === 'beside', dimmed: !!root.querySelector('.sf-ov-dim') };
+        })()`);
+        assert.equal(style.fill, scene === "setup" && dark ? "rgb(13, 17, 23)" : panelFill(dark), `${name}: surface fill`);
+        if (floating) assert.match(style.edge, /1px/, `${name}: a visible edge separates the surface from the page`);
+        if (side) {
+          assert.ok(style.beside && !style.dimmed, `${name}: a side panel without dimming`);
+          if (!dark) assert.equal(await evaluate(`getComputedStyle(${root}.querySelector('.sf-dock > .sf-tray')).backgroundColor`),
+            panelFill(false), "the light reader tray uses the same white fill");
+        }
+      }
+      // The setup page already uses the page fill. Its existing text contrast is tracked separately.
+      if (scene !== "setup") {
+        const result = await evaluate(`(${contrast})(${root})`);
+        assert.ok(result.checked > 0, `${name}: no visible text checked`);
+        cases.push({ name, ...result });
+      }
       await capture(`palette-${name}`);
+      if (scene === "members") {
+        await resize(680);
+        const menu = await evaluate(`(async () => {
+          const root = ${root};
+          const trigger = root.querySelector('.pk-scopebtn');
+          for (let i = 0; i < 60 && !trigger.checkVisibility(); i++) await new Promise(requestAnimationFrame);
+          trigger.click();
+          await new Promise(requestAnimationFrame);
+          const menu = root.querySelector('.pk-scopemenu');
+          return [menu, menu.querySelector('[aria-selected=true]')].map(el => getComputedStyle(el).backgroundColor);
+        })()`);
+        assert.deepEqual(menu, [panelFill(dark), dark ? "rgb(13, 17, 23)" : "rgb(246, 248, 250)"],
+          `${name}: scope menu uses the floating fill and its selected row stays visible`);
+        await resize(1100);
+      }
     }
+    if (side) await resize(1100);
   }
   const accents = [
     { dir: 'out', verb: 'o', body: { id: 'accent' } },
@@ -201,9 +256,11 @@ export async function verifyPalette({ corpus, base, capture, evaluate, send }) {
       const logo = document.querySelector('.connection-logo circle');
       const mark = document.querySelector('#surface');
       return { ...(${contrast})(document), logoFill: getComputedStyle(logo).fill,
+        fills: [...document.querySelectorAll('.connection-card, #notice')].map(el => getComputedStyle(el).backgroundColor),
         brand: getComputedStyle(mark).getPropertyValue('--collab-brand').trim() };
     })()`);
     assert.ok(result.checked >= 4, `connection-${scheme}: expected the pairing form and connection status`);
+    assert.deepEqual(result.fills, Array(2).fill(panelFill(scheme === "dark")), `connection-${scheme}: panel and notice fill`);
     assert.equal(result.logoFill, "rgb(0, 180, 255)", `connection-${scheme}: mark uses the brand blue`);
     assert.equal(result.brand, '#00b4ff', `connection-${scheme}: the live surface inherits the mark color`);
     cases.push({ name: `connection-${scheme}`, ...result });
@@ -217,7 +274,7 @@ export async function verifyPalette({ corpus, base, capture, evaluate, send }) {
       scroll: document.documentElement.scrollHeight > innerHeight }))()`);
     assert.deepEqual(fit, { logo, button: true, scroll: false }, `connection ${width}x${height}`);
   }
-  await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+  await resize(1000);
   for (const { name, checked, low } of cases) console.log(`${name}: ${checked} text samples, ${low.length} below 4.5:1`);
   assert.deepEqual(cases.filter(result => result.low.length), [], "visible text must have 4.5:1 contrast");
   assert.deepEqual(changed, { changed: 2, outside: true });

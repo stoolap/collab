@@ -246,6 +246,8 @@ export async function verifyPreview({ evaluate, send, click, harness, capture })
     ], "the child and custom image actions do not also activate the review card");
     await click(trigger("second"));
     await openImage("second");
+    assert.equal(await evaluate(`getComputedStyle(${query(".sf-img-preview button")}).backgroundColor`),
+      dark ? "rgb(21, 27, 35)" : "rgb(255, 255, 255)", "image controls use the floating surface fill");
     await click(".sf-img-prev");
     await openImage("first");
     await click(".sf-img-next");

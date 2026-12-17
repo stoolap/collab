@@ -213,7 +213,8 @@
 .sf-split-grip { width: 1px; height: 100%; background: var(--outline); }
 .sf-split[data-dir="col"] .sf-split-grip { width: 100%; height: 1px; }
 .sf-split-handle:is(:hover, :focus-visible, .active, .held) .sf-split-grip { background: var(--sf-c-accent); }
-.sf-split-tip { position: absolute; z-index: 1; inset-block-start: var(--theme-space-6); white-space: nowrap; background: var(--card); padding: var(--theme-space-2) var(--theme-space-6); border-radius: var(--theme-radius-small); pointer-events: none; }
+.sf-split-tip { position: absolute; z-index: 1; inset-block-start: var(--theme-space-6); white-space: nowrap; background: var(--theme-floating); padding: var(--theme-space-2) var(--theme-space-6); border-radius: var(--theme-radius-small); pointer-events: none;
+  box-shadow: inset 0 0 0 1px var(--theme-split-tip-edge); }
 .sf-scroll { position: relative; display: flex; flex-direction: column; min-height: 0; }
 .sf-scroll-view { min-height: 0; overflow: auto; }
 .sf-scroll-view.always { overflow-y: scroll; }
