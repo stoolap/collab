@@ -9,6 +9,7 @@
   --theme-ui-line: 20px;
   --theme-detail-size: 13px;
   --theme-detail-line: 18px;
+  --theme-button-small-line: max(var(--theme-detail-line), 1.25em);
   --theme-badge-size: 12px;
   --theme-badge-line: 16px;
   --theme-code-size: 14px;
@@ -49,6 +50,8 @@
   --theme-space-14: 14px;
   --theme-space-18: 18px;
   --theme-space-22: 22px;
+  --theme-button-height: 28px;
+  --theme-button-small-height: calc(var(--theme-detail-line) + var(--theme-space-4));
   --theme-radius-small: 6px;
   --theme-radius-card: 12px;
   --theme-radius-raised: 24px;
@@ -135,6 +138,7 @@
   --theme-orbit-dot-size: 3px;
   --theme-receipt-mark-size: 10px;
   --theme-text: light-dark(#1f2328, #f0f6fc);
+  --theme-inline-code-fill: color-mix(in srgb, var(--theme-text) 9%, transparent);
   --theme-muted: light-dark(#59636e, #9198a1);
   /* A step under muted, for a count or a separator beside muted text: 4.5:1 still holds on the page and a panel. */
   --theme-faint: light-dark(#687079, #80878f);

@@ -54,6 +54,18 @@
 .sf-ov-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sf-ov-meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: var(--theme-detail-size) / var(--theme-detail-line) var(--sf-sans); color: var(--sf-t3); }
 .sf-ov-end { flex: none; display: flex; align-items: center; gap: var(--theme-space-6); margin-left: auto; }
+/* Leave room for the title in a side sheet with a footer and several compact header actions. */
+.sf-reader .sf-overlay.at-side > .sf-ov-card.foot > .sf-ov-head:has(.sf-ov-end .sf-button[data-size="sm"] + .sf-button[data-size="sm"]) {
+  padding-inline: var(--theme-space-8);
+  gap: var(--theme-space-4);
+  & > .sf-ov-meta:empty { display: none; }
+  & .sf-ov-end .sf-button:not(.only-ic) { padding-inline: var(--theme-space-6); }
+  @media (max-width: 380px) {
+    padding-inline: var(--theme-space-6);
+    & .sf-ov-end > .sf-row { gap: var(--theme-space-2); }
+    & .sf-ov-end .sf-button:not(.only-ic) { padding-inline: var(--theme-space-4); }
+  }
+}
 .sf-ov-foot { flex: none; display: flex; flex-direction: column; padding: var(--theme-space-9) var(--theme-space-12); box-shadow: inset 0 1px 0 var(--sf-l1); }
 .sf-overlay.at-side { --ov-size: 400px; flex-direction: row; align-items: stretch; padding: 0; overflow: hidden; }
 .sf-overlay.at-side.sz-sm { --ov-size: 320px; }

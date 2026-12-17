@@ -27,6 +27,8 @@
   color: var(--t1);
   background: var(--page);
   font: var(--theme-cell-size) / var(--sf-lh) var(--sf-mono);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 .sf-surface[data-theme="dark"] { color-scheme: dark; }
 :where(.sf-surface *) { box-sizing: border-box; }

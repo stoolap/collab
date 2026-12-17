@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readKind } from "./kind-browser.mjs";
 import { verifyPalette } from "./theme-browser.mjs";
+import { verifyTypography } from "./type-browser.mjs";
 
 async function verifyThoughtTitles({ evaluate, shots, capture }, { clickKind }) {
   const records = [
@@ -60,6 +61,7 @@ async function verifyThoughtTitles({ evaluate, shots, capture }, { clickKind }) 
 export async function verifyKindStyles(ctx, gestures) {
   const { evaluate, send, requests } = ctx;
   await verifyThoughtTitles(ctx, gestures);
+  await verifyTypography({ evaluate, send });
   // `el`: its forms submit nothing, its text and dropped attributes run nothing and load nothing.
   {
     const records = readKind("el");

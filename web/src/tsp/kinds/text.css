@@ -35,7 +35,7 @@
 .sf-t-num { --sf-ink: var(--sf-ink-num); }
 .sf-t-link, .sf-link { --sf-ink: var(--sf-ink-link); }
 .sf-t-path { --sf-ink: var(--sf-ink-path); }
-.sf-t-code { --sf-ink: var(--sf-ink-code); font-family: var(--sf-mono); font-variant-ligatures: none; background: var(--card); border-radius: var(--theme-radius-small); padding-inline: var(--theme-space-3); box-shadow: inset 0 0 0 1px var(--outline); }
+.sf-t-code { --sf-ink: var(--sf-ink-code); font-family: var(--sf-mono); font-variant-ligatures: none; background: var(--theme-inline-code-fill); border-radius: var(--theme-radius-small); padding-inline: var(--theme-space-3); box-shadow: inset 0 0 0 1px var(--outline); }
 .sf-run, .sf-link { color: var(--sf-ink, inherit); }
 .sf-t-strong, .sf-surface :where(strong, b) { font-weight: var(--theme-semibold); }
 .sf-t-em { font-style: italic; }
@@ -90,7 +90,7 @@
 .sf-md thead th { font-weight: var(--theme-medium); color: var(--sf-ink-muted); }
 .sf-md code { background: var(--card); }
 .sf-md :is(pre, code) { font-family: var(--sf-mono); font-variant-ligatures: none; letter-spacing: var(--theme-tracking); }
-.sf-md :not(pre) > code { border-radius: var(--theme-radius-small); padding-inline: var(--theme-space-3); font-size: var(--theme-inline-code-size); }
+.sf-md :not(pre) > code { background: var(--theme-inline-code-fill); border-radius: var(--theme-radius-small); padding-inline: var(--theme-space-3); font-size: var(--theme-inline-code-size); }
 .sf-md .sev { display: inline-flex; align-items: center; gap: var(--theme-space-4); border-radius: var(--theme-radius-card); padding-inline: var(--theme-space-5); background: var(--card); }
 .sf-md .sev i { width: 5px; height: 5px; background: currentColor; border-radius: 100%; }
 .sf-md .sev.high { color: var(--sf-ink-error); }

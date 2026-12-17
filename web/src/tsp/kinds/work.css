@@ -50,10 +50,10 @@
 }
 
 .sf-tool, .sf-agent, .sf-checklist, .sf-block { position: relative; min-width: 0; }
-.sf-tool :is(button), .sf-checklist :is(button), .sf-block :is(button) {
+:is(.sf-tool, .sf-checklist, .sf-block) button:where(:not(.sf-button, .sf-el)) {
   font: inherit; font-weight: var(--theme-medium); color: inherit; cursor: pointer; background: var(--page); border: 1px solid var(--outline); border-radius: var(--theme-radius-small);
 }
-.sf-tool :is(button):focus-visible, .sf-checklist :is(button):focus-visible, .sf-block :is(button):focus-visible {
+:is(.sf-tool, .sf-checklist, .sf-block) button:where(:not(.sf-button, .sf-el)):focus-visible {
   outline: 2px solid var(--sf-c-accent);
 }
 .sf-tool.card { border: 1px solid var(--outline); border-radius: var(--theme-radius-card); background: var(--card); }
