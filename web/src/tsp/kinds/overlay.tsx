@@ -70,6 +70,22 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
   const field = useNodeValue(anchor?.id ?? "", target => target?.kind === "editor" || target?.kind === "input");
   useCover(root, modal || size === "full");
   useNoticeCover(p.hidden !== true);
+  useLayoutEffect(() => {
+    const sheet = root.current;
+    const layer = sheet?.parentElement;
+    const dock = layer?.previousElementSibling;
+    if (modal || (side !== "left" && side !== "right") || !sheet || !layer?.classList.contains("sf-layer") || !dock?.classList.contains("sf-dock")) return;
+    // The non-modal sheet and its outside target stop above the dock.
+    const fit = () => {
+      const bounds = dock.getBoundingClientRect();
+      sheet.style.bottom = bounds.height ? `${Math.max(0, layer.getBoundingClientRect().bottom - bounds.top)}px` : "";
+    };
+    fit();
+    const sizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(fit);
+    sizes?.observe(layer);
+    sizes?.observe(dock);
+    return () => { sizes?.disconnect(); sheet.style.removeProperty("bottom"); };
+  }, [modal, side]);
   const spot = useRef(() => {});
   spot.current = () => { if (anchor && root.current && card.current) place(root.current, card.current, anchor, field); };
   useLayoutEffect(() => spot.current());

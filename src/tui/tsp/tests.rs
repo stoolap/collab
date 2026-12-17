@@ -4477,6 +4477,10 @@ fn tern_inbox_keeps_the_caret_on_its_reply() {
     assert_eq!(app.tern_key(KeyEvent::from(KeyCode::Esc)).caret, Some(EDITOR));
     assert_eq!(app.on_msg(Msg::Read(Some(i))).caret, Some(REPLY));
     assert_eq!(app.on_msg(Msg::Focus).caret, Some(REPLY));
+    let dock = app.view().regions()[1].unwrap().to_json();
+    let composer = keyed(&dock, "line");
+    assert_eq!(keyed(composer, "ed")["p"]["readonly"], true);
+    assert!(keyed(keyed(composer, "bar"), "send").is_null());
     app.remember_suggestion("bob", "either way", Instant::now());
     app.tern_key(KeyEvent::from(KeyCode::Tab));
     assert_eq!(app.input.text(), "either way");
@@ -9397,6 +9401,19 @@ fn sign_in_omits_the_main_composer_input_row() {
     let composer = view.regions()[1].unwrap().child_nodes().iter().find(|n| n.props().get("role").is_some_and(|r| r == "omp.editor")).unwrap();
     let [bar] = composer.child_nodes() else { panic!("sign-in keeps only the composer's bar") };
     assert_eq!(bar.props()["role"], "omp.composer.bar");
+}
+
+#[test]
+fn the_main_composer_caps_the_editor_without_cutting_its_draft() {
+    let mut app = app();
+    let draft = "line\n".repeat(40);
+    app.input.set(draft.clone());
+    let dock = app.view().regions()[1].unwrap().to_json();
+    let composer = dock["c"].as_array().unwrap().iter().find(|node| node["p"]["role"] == "omp.editor").unwrap();
+    let editor = keyed(composer, "ed");
+    assert_eq!(editor["p"]["maxLines"], 12);
+    assert_eq!(editor["p"]["text"], draft);
+    assert_eq!(keyed(composer, "bar")["p"]["role"], "omp.composer.bar");
 }
 
 #[test]

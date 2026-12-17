@@ -111,14 +111,24 @@ export function attach(store: ViewStore, root: HTMLElement, input: HTMLTextAreaE
     const node = focused();
     return node?.kind === "editor" && inDock(store, node) && !model(store, node).text.trim() && !store.local(node.id).ahead?.text.trim();
   };
+  // With a side sheet open, unaddressed keys still belong to the sheet.
+  const besideSheet = (node: Node) => node.kind === "editor" && inDock(store, node) &&
+    !!root.querySelector(":scope > .sf-dock:not(.sf-covered) + .sf-layer > .at-side:is(.side-left, .side-right):not(.modal, .sf-hidden)");
 
-  // Typed text: an `edit` over the native selection, else bytes for the program, drawn ahead at its caret.
+  // Address an edit to the field when it has a selection or shares the pane with a side sheet.
+  // Otherwise send bytes for the program and draw them ahead at its caret.
   const typed = (text: string) => {
     text = clean(text);
     if (!text) return;
     const node = focused();
-    const sel = native(store, node) ? selection(store, node) : undefined;
-    if (node && sel) return edit(store, node, Math.min(sel.anchor, sel.cursor), Math.max(sel.anchor, sel.cursor), text);
+    if (native(store, node)) {
+      const sel = selection(store, node);
+      if (sel) return edit(store, node, Math.min(sel.anchor, sel.cursor), Math.max(sel.anchor, sel.cursor), text);
+      if (besideSheet(node)) {
+        const { cursor } = model(store, node);
+        return edit(store, node, cursor, cursor, text);
+      }
+    }
     write(text);
     if (!native(store, node) || /[\r\n\t]/.test(text)) return;
     const ahead = store.local(node.id).ahead;
@@ -177,6 +187,11 @@ export function attach(store: ViewStore, root: HTMLElement, input: HTMLTextAreaE
       const target = dom?.line(caret, e.key === "ArrowUp" ? -1 : 1);
       return target !== undefined && (place(store, node, target), true);
     }
+    if (plain && besideSheet(node)) {
+      if (e.key === "ArrowLeft" || e.key === "ArrowRight") return place(store, node, e.key === "ArrowLeft" ? previous(text, caret) : next(text, caret)), true;
+      if (e.key === "Backspace") return edit(store, node, previous(text, caret), caret), true;
+      if (e.key === "Delete") return edit(store, node, caret, next(text, caret)), true;
+    }
     const edgeKey = program.mac ? e.metaKey && !e.altKey && !e.ctrlKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")
       : plain && (e.key === "Home" || e.key === "End");
     if (edgeKey && dom) return place(store, node, dom.edge(caret, e.key === "ArrowLeft" || e.key === "Home" ? -1 : 1)), true;
@@ -205,6 +220,14 @@ export function attach(store: ViewStore, root: HTMLElement, input: HTMLTextAreaE
     // Copy a selection of the page in the browser; paste goes as a paste, not as a key.
     if (primary && !e.altKey && e.code === "KeyC" && !(native(store, node) && selection(store, node)) && picked()) return;
     if (primary && !e.altKey && !e.shiftKey && e.code === "KeyV") return keys();
+    if (target === input && e.key === "Enter" && !e.metaKey && !e.ctrlKey && native(store, node) && besideSheet(node)) {
+      if (e.shiftKey || e.altKey) return e.preventDefault(), typed("\n");
+      if (send(store, node.id, model(store, node).text)) {
+        e.preventDefault();
+        if (returnsToEnd(store, node)) followEnd();
+        return;
+      }
+    }
     if (native(store, node) && editKey(e, node)) return e.preventDefault(), keys();
     const undo = program.features.has("undo") && native(store, node) && e.code === "KeyZ" && !e.shiftKey && !e.altKey &&
       (primary || program.mac && e.ctrlKey);
@@ -276,6 +299,7 @@ export function attach(store: ViewStore, root: HTMLElement, input: HTMLTextAreaE
     const node = focused();
     const sel = native(store, node) ? selection(store, node) : undefined;
     if (node && sel) edit(store, node, Math.min(sel.anchor, sel.cursor), Math.max(sel.anchor, sel.cursor), clean(text));
+    else if (native(store, node) && besideSheet(node)) typed(text);
     else write(paste(text, program.keys));
     keys();
   };

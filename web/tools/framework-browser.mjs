@@ -597,9 +597,10 @@ run: try {
     host.style.height = '700px';
     document.body.replaceChildren(host);
     const tick = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-    window.drawKind = async (records, dark, settle = 300, reader = false) => {
+    window.drawKind = async (records, dark, settle = 300, { height, reader = false } = {}) => {
       window.kind?.dispose();
       window.kindEvents = [];
+      if (height !== undefined) host.style.height = height + 'px';
       // Key bytes join the events as {k}, in the order they went, as the Tern recorder writes them.
       window.kind = mountTsp(host, { dark, reader, send: msg => {
         if (msg.verb === 'e' && !['ack', 'resize', 'visible', 'motion', 'theme'].includes(msg.body.ev)) window.kindEvents.push(msg.body);
@@ -780,6 +781,82 @@ run: try {
       { ev: "action", act: "open", id: "dock.footer.notice", sf: "s1" }, "the preserved notice action still works");
   }
   console.log("Chromium: the task HUD closes like Tern; notices retain their action without taking focus from sheets");
+  for (const [width, height] of [[360, 640], [1000, 440], [1920, 700]]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    const out = (verb, body) => ({ dir: "out", verb, body });
+    const frame = (s, ops) => out("f", { sf: "s1", s, ops });
+    const draw = draft => [out("q", { q: "hello", v: [1], app: "tests", features: ["edit", "send"] }), out("o", { id: "s1", mode: "inline" }), frame(1, [
+      ["add", "dock", "s1", null, { id: "dock", k: "col", c: [
+        ...(width === 360 && draft.length > 100 ? [{ id: "dock.permission", k: "tool", p: { title: "Run", status: "ask",
+          ask: { text: "A long permission prompt\n".repeat(80) } } }] : []),
+        { id: "dock.line", k: "col", p: { role: "omp.editor" }, c: [
+          { id: "dock.line.ed", k: "editor", p: { text: draft, cursor: draft.length, maxLines: 12, sendable: true } },
+          { id: "dock.line.bar", k: "row", p: { role: "omp.composer.bar" }, c: [
+            { id: "dock.line.bar.status", k: "text", p: { text: "Status · Ready" } },
+            { id: "dock.line.bar.send", k: "button", p: { text: "Send", actions: { click: "send" } } },
+          ] },
+        ] },
+      ] }],
+      ["add", "layer", "s1", null, { id: "layer", k: "col", c: [
+        { id: "layer.tasks", k: "overlay", p: { side: "right", head: "Tasks", size: "md", actions: { outside: "close" } }, c: [
+          { id: "layer.tasks.first", k: "button", p: { text: "Open task", actions: { click: "open" } } },
+        ] },
+      ] }],
+      ["focus", "dock.line.ed"],
+    ])];
+    const render = draft => evaluate(`window.drawKind(${JSON.stringify(draw(draft))}, false, 0, { height: ${height}, reader: true })`);
+    const layout = () => evaluate(`(() => {
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      const scroll = root.querySelector('.sf-ed-scroll');
+      const line = parseFloat(getComputedStyle(scroll).lineHeight);
+      const dock = root.querySelector('.sf-dock').getBoundingClientRect();
+      const bar = root.querySelector('[data-id="dock.line.bar"]').getBoundingClientRect();
+      const card = root.querySelector('.sf-ov-card').getBoundingClientRect();
+      const first = root.querySelector('[data-id="layer.tasks.first"]').getBoundingClientRect();
+      const caret = scroll.querySelector('.sf-caret').getBoundingClientRect();
+      const visible = scroll.getBoundingClientRect();
+      const pane = root.querySelector('.sf-surface');
+      const css = getComputedStyle(pane);
+      return { line, pane: pane.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom),
+        height: visible.height, inner: scroll.scrollHeight, fits: bar.bottom <= dock.bottom + 1,
+        above: card.bottom <= dock.top + 1, room: first.bottom <= card.bottom + 1,
+        caret: caret.bottom <= visible.bottom + 1 && caret.top >= visible.top - 1 };
+    })()`);
+    await render("Done");
+    assert.ok((await layout()).above, `side panel leaves the dock reachable at ${width}px`);
+    await clickKind("dock.line.ed");
+    await harness("type", "x");
+    const edited = (await evaluate("window.kindEvents")).at(-1);
+    assert.equal(edited?.ev, "edit", "type into the editor without sending a key to the side panel");
+    assert.equal(edited?.id, "dock.line.ed");
+    assert.equal(edited?.text, "x");
+    await harness("key", "Enter");
+    assert.equal((await evaluate("window.kindEvents")).at(-1)?.ev, "send", "Enter submits the editor instead of closing the panel");
+    await clickKind("dock.line.bar.send");
+    assert.deepEqual((await evaluate("window.kindEvents")).at(-1),
+      { ev: "action", id: "dock.line.bar.send", act: "send", sf: "s1" });
+    for (const [count, draft] of [[1, ""], [3, "a\nb\nc"], [40, Array.from({ length: 40 }, () => "Line").join("\n")]]) {
+      await render(draft);
+      const state = await layout();
+      assert.ok(Math.abs(state.height - Math.min(count * state.line, 12 * state.line, state.pane * .4)) <= 1,
+        `draft uses its lines up to the pane cap at ${width}px: ${JSON.stringify(state)}`);
+      assert.ok(state.fits && state.caret && state.above && state.room, "the footer, caret and side panel remain reachable");
+      if (count === 40) {
+        assert.ok(state.inner > state.height, "only the long draft needs an internal scrollbar");
+        if (shots) await capture(`composer-and-panel-${width}`);
+      }
+    }
+    await evaluate(`window.kind.accept(${JSON.stringify(frame(2, [["add", "layer.modal", "layer", null,
+      { id: "layer.modal", k: "overlay", p: { head: "Modal", modal: true } }]]))})`);
+    assert.ok(await evaluate(`Boolean(document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-dock.sf-covered'))`),
+      "a modal above the side panel still covers the dock");
+    await clickKind("dock.line.ed");
+    await harness("type", "y");
+    await harness("key", "Enter");
+    assert.ok((await evaluate("window.kindEvents")).every(event => event.ev !== "edit" && event.ev !== "send"),
+      "the side panel does not let addressed editing or sending bypass a modal");
+  }
+  console.log("Chromium: short and long drafts keep their footer and caret; a side panel stays open while composing");
   await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
   if (corpus && shots) {
     const present = new Set(readdirSync(corpus));
@@ -1026,7 +1103,7 @@ run: try {
           ] },
         ] }], ["focus", "draft"],
       ]),
-    ])}, false, 300, true)`);
+    ])}, false, 300, { reader: true })`);
     await evaluate(`void (window.followView = document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-main-viewport'))`);
     const tick = () => evaluate(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`);
     const settle = async () => { await new Promise(r => setTimeout(r, 300)); await tick(); };

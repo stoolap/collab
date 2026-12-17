@@ -346,7 +346,22 @@ async function manualUpdates(baseline, live) {
   await pair(url, code.replace(" ", ""));
   await verifyFonts(url);
   await until("Tern pairing window closed", () => !nodes('[data-role="collab.web.code"]').length);
-  await enter("@ann web smoke: permission");
+  for (const type of ["rawKeyDown", "keyUp"]) {
+    await send("Input.dispatchKeyEvent", { type, key: "t", code: "KeyT", windowsVirtualKeyCode: 84, modifiers: 2 });
+  }
+  const tasks = `${root}?.querySelector('[data-id="layer.board"]')`;
+  await until("Tasks opens beside the browser composer", () => dom(`Boolean(${tasks})`));
+  await send("Emulation.setDeviceMetricsOverride", { width: 360, height: 640, deviceScaleFactor: 1, mobile: false });
+  await click(`${root}?.querySelector('[data-id="dock.line.ed"]')`);
+  await send("Input.insertText", { text: "@ann web smoke: permission" });
+  await until("the browser can type with Tasks open", () => dom(`Boolean(${tasks}) && ${root}.querySelector('[data-id="dock.line.ed"]').textContent.includes('web smoke: permission')`));
+  await key("Enter", 13);
+  await until("the sent message leaves Tasks open", () => dom(`Boolean(${tasks}) && ${root}.querySelector('.sf-main-viewport').textContent.includes('web smoke: permission')`));
+  await until("permission and Tasks can share the narrow browser", () => dom(`Boolean(${tasks}?.querySelector('.sf-ov-end button') && ${root}.querySelector('.sf-tool-ask-btn'))`));
+  await shot("web-tasks-and-permission");
+  await key("Escape", 27);
+  await until("Escape closes Tasks first", () => dom(`!${tasks}`));
+  await send("Emulation.setDeviceMetricsOverride", { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false });
   await until("browser permission", () => dom(`${root}?.querySelector('.sf-tool-ask-btn')?.textContent.includes('Deny')`));
   await until("Tern permission", () => nodes(".sf-tool-ask-btn").some(node => node.text === "Deny"));
   ctl("shot", "tern-permission");

@@ -24,6 +24,8 @@
 .sf-editor.readonly, .sf-input.readonly { cursor: default; }
 .sf-ed-scroll { flex: 1; min-width: 0; overflow: hidden; }
 .sf-editor.capped .sf-ed-scroll { max-height: calc(var(--sf-ed-lines) * var(--sf-lh)); overflow-y: auto; scrollbar-width: thin; }
+.sf-surface:has(> .sf-dock [data-composer-part="composer"] .sf-editor.capped) { container-type: size; }
+.sf-dock [data-composer-part="composer"] .sf-editor.capped .sf-ed-scroll { max-height: min(calc(var(--sf-ed-lines) * var(--sf-lh)), 40cqh); }
 .sf-input .sf-ed-scroll { overflow-x: auto; scrollbar-width: none; }
 .sf-ed-text { position: relative; white-space: pre-wrap; word-break: break-all; overflow-wrap: anywhere; min-height: var(--sf-lh); }
 .sf-editor.nowrap .sf-ed-text, .sf-input .sf-ed-text { white-space: pre; word-break: normal; overflow-wrap: normal; width: max-content; min-width: 100%; }

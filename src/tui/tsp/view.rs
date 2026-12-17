@@ -849,19 +849,21 @@ impl App {
         // their tray waits.
         let fresh = self.first_screen();
         let secret_window = self.secret_window();
-        let suggest = !secret_window && self.input.is_empty() && self.replying().is_none() && !why_shown && self.searching.is_none();
+        let replying = self.replying().is_some();
+        let suggest = !secret_window && self.input.is_empty() && !replying && !why_shown && self.searching.is_none();
         if !fresh && !self.surface.no_tray {
             dock.push(self.tray(board));
         }
         // a reply being written shows in its box only, not here too
         // and a vote's why in its card's field
         let reviewing = self.inbox_review_open();
-        let (text, cursor) = if reviewing || self.replying().is_some() || why_shown { ("", 0) } else { (self.input.text(), self.input.cursor()) };
+        let (text, cursor) = if reviewing || replying || why_shown { ("", 0) } else { (self.input.text(), self.input.cursor()) };
         let cursor: usize = text[..cursor].chars().map(char::len_utf16).sum();
         let ed = ui::editor()
             .key("ed")
             .text(text.to_owned())
             .cursor(cursor)
+            .max_lines(12u32)
             .sendable(true)
             .on_send({
                 let watched = self.watched().map(str::to_owned);
@@ -878,7 +880,7 @@ impl App {
         } else {
             ed.placeholder("Message the group (@name for one member; / for commands)")
         };
-        if reviewing || self.tern_question_editing() {
+        if reviewing || replying || self.tern_question_editing() {
             ed = ed.readonly(true);
         }
         if self.input.all() && !text.is_empty() {
@@ -1221,17 +1223,21 @@ impl App {
         }
         place = place.child(ui::seg("spend").key("spend").tone(Tone::Muted).prop("icon", "gauge").on_click(Msg::Spend)).children(facts);
         let working = self.agents.iter().any(|a| !a.removed && matches!(a.status, Status::Working | Status::Asking));
-        let end: Node<Msg> = if working {
-            ui::text("").key("stop").role("omp.composer.stop").prop("title", "Stop every member at work").on_click(Msg::StopAll).into()
+        let end: Option<Node<Msg>> = if working {
+            Some(ui::text("").key("stop").role("omp.composer.stop").prop("title", "Stop every member at work").on_click(Msg::StopAll).into())
+        } else if self.replying().is_none() {
+            Some(
+                ui::node("kbd")
+                    .key("send")
+                    .role("omp.composer.send")
+                    .prop("keys", serde_json::json!(["enter"]))
+                    .prop("title", "Send  ⏎")
+                    .on_click(Msg::Submit(self.watched().map(str::to_owned))),
+            )
         } else {
-            ui::node("kbd")
-                .key("send")
-                .role("omp.composer.send")
-                .prop("keys", serde_json::json!(["enter"]))
-                .prop("title", "Send  ⏎")
-                .on_click(Msg::Submit(self.watched().map(str::to_owned)))
+            None
         };
-        ui::row().key("bar").role("omp.composer.bar").prop("align", "center").prop("gap", "sm").child(place).child(end).into()
+        ui::row().key("bar").role("omp.composer.bar").prop("align", "center").prop("gap", "sm").child(place).children(end).into()
     }
 
     /// The references in the composer's `text` as tern's styled ranges
