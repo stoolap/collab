@@ -48,6 +48,9 @@ export const number = (value: unknown) => typeof value === "number" && Number.is
 export const token = (value: unknown) => typeof value === "string" && /^[\w-]+$/.test(value) ? value : undefined;
 export const pick = (value: unknown, choices: string[]) => typeof value === "string" && choices.includes(value) ? value : undefined;
 export const classes = (...values: (string | false | undefined)[]) => values.filter(Boolean).join(" ");
+/** The first element under `root` whose `data-<name>` is `value`. */
+export const byData = (root: ParentNode, name: string, value: string) =>
+  root.querySelector<HTMLElement>(`[data-${name}="${value.replace(/["\\]/g, "\\$&").replace(/\n/g, "\\a ")}"]`);
 
 export function extent(value: unknown): string | undefined {
   if (number(value) !== undefined) return `${(value as number) * 100}%`;

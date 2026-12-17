@@ -345,9 +345,14 @@ try {
       // Entry fades (a field's note) end before a shot.
       await new Promise(r => setTimeout(r, 300));
     };
-    const element = id => [...host.querySelector('.tsp-surface').shadowRoot.querySelectorAll('[data-id]')].find(el => el.dataset.id === id);
-    window.centerOf = id => {
-      const rect = element(id).getBoundingClientRect();
+    const root = () => host.querySelector('.tsp-surface').shadowRoot;
+    const element = id => [...root().querySelectorAll('[data-id]')].find(el => el.dataset.id === id);
+    // A gesture names a node id, a CSS selector, or a point in Tern's window, whose layer starts at 11,50.
+    window.centerOf = target => {
+      const point = target.match(/^(\\d+) (\\d+)$/);
+      const layer = root().querySelector('.sf-layer').getBoundingClientRect();
+      if (point) return { x: layer.x + Number(point[1]) - 11, y: layer.y + Number(point[2]) - 50 };
+      const rect = (/^[.[]/.test(target) ? root().querySelector(target) : element(target)).getBoundingClientRect();
       return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
     };
     window.focusOn = id => element(id).focus();
@@ -407,8 +412,85 @@ try {
     }
   }
   console.log(`Chromium: the real mouse and keyboard send Tern's recorded events and key bytes (${checked.join(", ")})`);
+  // Overlay placement, a picker window's `range`, and the `reveal` and `scroll` operations on Chromium's layout.
+  {
+    const open = { dir: "out", verb: "o", params: {}, body: { id: "s1", mode: "screen" } };
+    const frame = (s, ops) => ({ dir: "out", verb: "f", params: {}, body: { sf: "s1", s, ops } });
+    const text = (id, t) => ({ id, k: "text", p: { text: t } });
+    const lines = (prefix, n) => Array.from({ length: n }, (_, i) => text(`${prefix}.${i}`, `line ${i}`));
+    const boxes = `(ids => Object.fromEntries(ids.map(id => {
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      const el = /^[.[]/.test(id) ? root.querySelector(id) : [...root.querySelectorAll('[data-id]')].find(e => e.dataset.id === id);
+      const r = el.getBoundingClientRect();
+      return [id, { top: r.top, bottom: r.bottom, left: r.left, cls: el.className, scroll: el.scrollTop }];
+    })))`;
+    const card = id => `[data-id="${id}"] > .sf-ov-card`;
+    // A popup sits 4 px under its node, 8 px inside the layer, follows the node, and flips over a node at the bottom.
+    await evaluate(`window.drawKind(${JSON.stringify([open, frame(1, [
+      ["add", "main", "s1", null, { id: "main", k: "col", c: [text("main.target", "target")] }],
+      ["add", "dock", "s1", null, { id: "dock", k: "col", c: [text("dock.0", "dock line")] }],
+      ["add", "layer", "s1", null, { id: "layer", k: "col", c: [
+        { id: "layer.down", k: "overlay", p: { anchor: { node: "main.target" }, head: "Down" }, c: [text("layer.down.0", "below")] },
+        { id: "layer.up", k: "overlay", p: { anchor: { node: "dock.0" } }, c: lines("layer.up", 3) },
+      ] }],
+    ])])}, false)`);
+    let at = await evaluate(`${boxes}(["main.target", "dock.0", ".sf-layer", ${JSON.stringify(card("layer.down"))}, ${JSON.stringify(card("layer.up"))}])`);
+    const down = at[card("layer.down")], up = at[card("layer.up")];
+    assert.equal(down.top, at["main.target"].bottom + 4);
+    assert.equal(down.left, at[".sf-layer"].left + 8);
+    assert.ok(!down.cls.includes("above"));
+    assert.ok(up.cls.includes("above"));
+    assert.equal(up.bottom, at["dock.0"].top - 4);
+    await evaluate(`window.kind.accept(${JSON.stringify(frame(2, [["add", "main.first", "main", "main.target", text("main.first", "a new first line")]]))})`);
+    await new Promise(r => setTimeout(r, 200));
+    at = await evaluate(`${boxes}(["main.target", ${JSON.stringify(card("layer.down"))}])`);
+    assert.equal(at[card("layer.down")].top, at["main.target"].bottom + 4, "The popup did not follow its node");
+    console.log("Chromium: a popup sits under its node, follows it, and flips over a node at the bottom");
+
+    // Tern 0.9.59 sent `range` 66..126 for this window in its 939 px layer; the web's layer is as tall here.
+    await evaluate(`document.querySelector('main').style.height = '959px'`);
+    const items = Array.from({ length: 20 }, (_, i) => ({ id: `r${i + 100}`, label: `row ${i + 100}` }));
+    await evaluate(`window.drawKind(${JSON.stringify([open, frame(1, [["add", "layer", "s1", null, { id: "layer", k: "col", c: [
+      { id: "layer.w", k: "picker", p: { title: "Window", noun: "rows", size: "lg", preview: "none", items, order: items.map(item => item.id), window: { at: 100, size: 500 }, selected: "r105" } },
+    ] }]])])}, false)`);
+    assert.deepEqual(await evaluate("window.kindEvents"), [{ ev: "range", id: "layer.w", from: 66, to: 126, sf: "s1" }]);
+    await evaluate(`document.querySelector('main').style.height = '700px'`);
+    console.log("Chromium: a picker window asks for the range Tern asked for");
+
+    // `reveal` scrolls main's viewport to a node, and a dock list only within itself; `scroll` pages the nearest scroller.
+    await evaluate(`window.drawKind(${JSON.stringify([open, frame(1, [
+      ["add", "main", "s1", null, { id: "main", k: "col", c: lines("main", 120) }],
+      ["add", "dock", "s1", null, { id: "dock", k: "col", c: [{ id: "dock.list", k: "list", p: { max: { lines: 3 } }, c: Array.from({ length: 20 }, (_, i) => ({ id: `dock.list.${i}`, k: "item", p: { label: `item ${i}` } })) }] }],
+    ])])}, false)`);
+    const viewport = ".sf-main-viewport", list = ".sf-list-scroll";
+    const before = await evaluate(`${boxes}([${JSON.stringify(viewport)}, ${JSON.stringify(list)}])`);
+    await evaluate(`window.kind.accept(${JSON.stringify(frame(2, [["reveal", "main.10", "start"]]))})`);
+    at = await evaluate(`${boxes}([${JSON.stringify(viewport)}, "main.10"])`);
+    assert.ok(Math.abs(at["main.10"].top - at[viewport].top) < 1, "reveal start did not bring the node to the top");
+    const revealed = at[viewport].scroll;
+    await evaluate(`window.kind.accept(${JSON.stringify(frame(3, [["scroll", "main.10", "page-down"]]))})`);
+    at = await evaluate(`${boxes}([${JSON.stringify(viewport)}])`);
+    const paged = at[viewport].scroll;
+    assert.ok(paged > revealed + 100, "scroll page-down did not page main");
+    await evaluate(`window.kind.accept(${JSON.stringify(frame(4, [["reveal", "dock.list.15", "nearest"]]))})`);
+    at = await evaluate(`${boxes}([${JSON.stringify(viewport)}, ${JSON.stringify(list)}, "dock.list.15"])`);
+    assert.equal(at[viewport].scroll, paged, "a reveal in the dock moved main");
+    assert.ok(at[list].scroll > before[list].scroll && at["dock.list.15"].bottom <= at[list].bottom + 1 && at["dock.list.15"].top >= at[list].top - 1, "reveal did not scroll the dock list to the item");
+    await evaluate(`window.kind.accept(${JSON.stringify(frame(5, [["scroll", "dock.list.15", "start"]]))})`);
+    at = await evaluate(`${boxes}([${JSON.stringify(list)}])`);
+    assert.equal(at[list].scroll, 0);
+    // The surface's first frame adds the node and reveals it, in the same call as `o`: the node stays in place
+    // after the first draw and after main's viewport settles, which otherwise pins to the bottom.
+    await evaluate(`window.drawKind(${JSON.stringify([open, frame(1, [
+      ["add", "main", "s1", null, { id: "main", k: "col", c: lines("main", 120) }],
+      ["reveal", "main.10", "start"],
+    ])])}, false)`);
+    await new Promise(r => setTimeout(r, 300));
+    at = await evaluate(`${boxes}([${JSON.stringify(viewport)}, "main.10"])`);
+    assert.ok(at[viewport].scroll > 0 && Math.abs(at["main.10"].top - at[viewport].top) < 1, "the first frame's reveal did not hold");
+    console.log("Chromium: reveal and scroll move main's viewport and a dock list as Tern documents, from the first frame on");
+  }
   // The real keyboard on a focused button: Enter and Space each send its action once; a busy or disabled button sends nothing.
-  // Each press gets a new mount, as an action goes once per frame.
   {
     const records = readFileSync(new URL("button.jsonl", fixtures), "utf8").trim().split("\n").map(JSON.parse).filter(record => record.dir === "out");
     const keys = [

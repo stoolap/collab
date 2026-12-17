@@ -117,7 +117,6 @@ test("a control inside a row with an action sends only its own event, by mouse, 
       { id: "it", k: "item", p: { label: "Item" } },
     ] }])] }));
   });
-  // An action goes once per frame: each gesture gets a new one.
   let sequence = 1;
   const frame = () => act(() => view.tsp.accept(out("f", { sf: "s", s: ++sequence, ops: [] })));
   const user = userEvent.setup();

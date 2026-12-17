@@ -1,0 +1,13 @@
+{"ev":"select","id":"layer.models","item":"m3","sf":"s1"}
+{"ev":"activate","id":"layer.models","item":"m3","sf":"s1"}
+{"ev":"activate","id":"layer.models","item":"m2","sf":"s1"}
+{"ev":"select","id":"layer.models","item":"m1","sf":"s1"}
+{"ev":"activate","id":"layer.models","item":"m1","sf":"s1"}
+{"ev":"select","id":"layer.models","item":"m4","sf":"s1"}
+{"ev":"select","id":"layer.models","item":"m4","sf":"s1"}
+{"ev":"select","id":"layer.models","item":"m4","sf":"s1"}
+{"ev":"action","id":"layer.models","act":"scope","value":"fast","sf":"s1"}
+{"ev":"action","id":"layer.models","act":"close","sf":"s1"}
+{"ev":"action","id":"layer.models","act":"info","sf":"s1"}
+{"ev":"action","id":"layer.models","act":"use","sf":"s1"}
+{"ev":"action","id":"layer.models","act":"close","sf":"s1"}

@@ -51,7 +51,6 @@ type Press = { id: string; element: HTMLElement; branch: string[]; action: strin
 
 export class ViewStore {
   readonly #listeners = new Map<string, Set<() => void>>();
-  readonly #spent = new Set<string>();
   /** The node versions a protocol error was sent for. */
   readonly #reported = new WeakSet<Node>();
   readonly #local = new Map<string, FieldLocal>();
@@ -59,7 +58,6 @@ export class ViewStore {
   #press?: Press;
   /** The `el` checkboxes and radios the user flipped. */
   readonly controls: Controls = new Controls(this);
-  #sequence = 0;
   #live = true;
   /** Each field's wait for a frame that shows its typed-ahead text. */
   readonly #aheadTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -140,8 +138,6 @@ export class ViewStore {
     const press = this.#press;
     if (press && (!delta || delta.reset || !this.#matches(press) ||
       delta.changes.some(change => change.type === "del" && press.branch.includes(change.id)))) press.cancelled = true;
-    if (this.surface.sequence !== this.#sequence) this.#spent.clear();
-    this.#sequence = this.surface.sequence;
     if (delta && !delta.error) this.controls.sync(delta);
     this.#effects(delta);
     if (!delta || delta.reset || delta.error) {
@@ -225,12 +221,6 @@ export class ViewStore {
 
   emit(event: EventBody) {
     if (!this.canAct(event.id)) return;
-    // Each action of a node goes once per frame: an item's click and dblclick actions both go.
-    if (event.ev === "action" && event.id) {
-      const spent = `${event.id}\n${String(event.act)}`;
-      if (this.#spent.has(spent)) return;
-      this.#spent.add(spent);
-    }
     // An action named `name=value` goes as `act` and `value`.
     const act = event.ev === "action" && typeof event.act === "string" ? event.act : "";
     const split = act.indexOf("=");
@@ -282,7 +272,11 @@ export class ViewStore {
         e.preventDefault();
         finish(e.currentTarget, e.key);
       },
-      onClick: e => finish(e.currentTarget, undefined, e.detail === 0),
+      // As Tern does, a double click's second click sends no action: each press of a button or key does.
+      onClick: e => {
+        if (e.detail <= 1) finish(e.currentTarget, undefined, e.detail === 0);
+        else this.#press = undefined;
+      },
     };
   }
 }

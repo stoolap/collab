@@ -1,0 +1,4 @@
+click layer.dialog.0
+click 500 700
+click layer.dialog.foot.ok
+click 30 120

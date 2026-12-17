@@ -92,11 +92,11 @@
 .sf-rule.v-note.framed { background: var(--card); padding: 4px 8px; border-radius: 6px; }
 .sf-rule-pill { border-radius: 1em; background: var(--outline); padding-inline: .6em; }
 .sf-spacer { height: 8px; flex: none; }
-.sz-none { height: 0; }
-.sz-xs { height: 2px; }
-.sz-sm { height: 6px; }
-.sz-md { height: 12px; }
-.sz-lg { height: 20px; }
+.sf-spacer.sz-none { height: 0; }
+.sf-spacer.sz-xs { height: 2px; }
+.sf-spacer.sz-sm { height: 6px; }
+.sf-spacer.sz-md { height: 12px; }
+.sf-spacer.sz-lg { height: 20px; }
 .sf-empty-in { display: flex; align-items: center; gap: 8px; padding: 12px; }
 .sf-empty:not([data-variant="inline"]) .sf-empty-in { flex-direction: column; text-align: center; }
 .sf-empty.framed, .sf-empty[data-variant="drop"] { border: 1px solid var(--outline); border-radius: 8px; }

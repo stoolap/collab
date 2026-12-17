@@ -1,0 +1,11 @@
+click .pk-row[data-v="m3"]
+click .pk-row[data-v="m3"]
+click .pk-row[data-v="m2"]
+dblclick .pk-row[data-v="m1"]
+click .pk-row[data-v="m4"]
+dblclick .pk-row[data-v="m4"]
+click .pk-scope[data-v="fast"]
+click .pk-esc
+click .pk-hact
+click .pk-btn.primary
+click 20 500

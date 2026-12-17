@@ -1,0 +1,224 @@
+// @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { act } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expect, test } from "vitest";
+import { parseRecording } from "../link";
+import { mountTsp } from "../tsp";
+
+const kinds = "fixtures/kinds/";
+const out = (verb: string, body: unknown) => ({ dir: "out" as const, verb, body });
+const add = (id: string, parent: string, k: string, p = {}, c: unknown[] = []) => ["add", id, parent, null, { id, k, p, c }];
+// jsdom has no layout: each point a gesture file names is the part of the node Tern's point lands on.
+const points: Record<string, string> = {
+  "overlay 500 700": '[data-id="layer.dialog"] > .sf-ov-dim',
+  "overlay 30 120": '[data-id="layer.pop"] .sf-ov-card',
+  "picker 20 500": ".pk-dim",
+};
+
+function mount() {
+  const host = document.createElement("main");
+  document.body.append(host);
+  const sent: Record<string, unknown>[] = [];
+  const tsp = mountTsp(host, { send: message => { if (message.verb === "e") sent.push(message.body); } });
+  const shadow = () => host.firstElementChild!.shadowRoot!;
+  const $ = (selector: string) => shadow().querySelector<HTMLElement>(selector)!;
+  const node = (id: string) => $(`[data-id="${id}"]`);
+  const play = (kind: string) => act(() => {
+    for (const message of parseRecording(readFileSync(`${kinds}${kind}.jsonl`, "utf8"))) if (message.dir === "out") tsp.accept(message);
+  });
+  const done = () => { act(() => tsp.dispose()); host.remove(); };
+  return { tsp, sent, shadow, $, node, play, done };
+}
+
+test.each(["overlay", "picker"])("%s sends the events Tern recorded for the same gestures", async kind => {
+  const view = mount();
+  view.play(kind);
+  const user = userEvent.setup();
+  for (const line of readFileSync(`${kinds}events/${kind}.gestures`, "utf8").trim().split("\n")) {
+    const [gesture, ...rest] = line.split(" ");
+    const target = rest.join(" ");
+    const el = /^\d/.test(target) ? view.$(points[`${kind} ${target}`]) : /^[.[]/.test(target) ? view.$(target) : view.node(target);
+    await user[gesture === "dblclick" ? "dblClick" : "click"](el);
+  }
+  const tern = readFileSync(`${kinds}events/${kind}.events`, "utf8").trim().split("\n").map(line => JSON.parse(line));
+  expect(view.sent).toEqual(tern);
+  view.done();
+});
+
+test("an overlay draws Tern's DOM and a modal one covers main and the dock until it goes", () => {
+  const view = mount();
+  view.play("overlay");
+  const pop = view.node("layer.pop"), dialog = view.node("layer.dialog");
+  expect(pop.className).toBe("sf sf-overlay sz-sm at-node");
+  expect(dialog.className).toBe("sf sf-overlay sz-md at-center modal");
+  const card = dialog.querySelector(".sf-ov-card")!;
+  expect(card.className).toBe("sf-ov-card foot");
+  expect(card.getAttribute("aria-modal")).toBe("true");
+  expect(card.getAttribute("aria-label")).toBe("Delete the branch?");
+  expect([...card.children].map(el => el.className)).toEqual(["sf-ov-head", "sf-ov-body", "sf-ov-foot"]);
+  expect([...card.querySelector(".sf-ov-head")!.children].map(el => el.className)).toEqual(["sf-ov-ic", "sf-ov-title", "sf-ov-meta", "sf-ov-end"]);
+  expect(card.querySelector(".sf-ov-end > [data-id]")!.getAttribute("data-id")).toBe("layer.dialog.close");
+  expect(card.querySelector(".sf-ov-body")!.children.length).toBe(1);
+  expect(card.querySelector(".sf-ov-foot > [data-id]")!.getAttribute("data-id")).toBe("layer.dialog.foot");
+  expect(pop.querySelector(".sf-ov-dim")).toBeNull();
+  expect(pop.querySelector(".sf-ov-card")!.getAttribute("aria-label")).toBe("Anchored popup");
+  const covered = () => [...view.shadow().querySelectorAll(".sf-region.sf-covered")].map(el => el.classList[1]);
+  expect(covered()).toEqual(["sf-main", "sf-dock"]);
+  act(() => view.tsp.accept(out("f", { sf: "s1", s: 2, ops: [["del", "layer.dialog"]] })));
+  expect(covered()).toEqual([]);
+  view.done();
+});
+
+test("an overlay docks to a side, takes its size and anchor, and has no title row without a head", () => {
+  const view = mount();
+  act(() => {
+    view.tsp.accept(out("o", { id: "s" }));
+    view.tsp.accept(out("f", { sf: "s", s: 1, ops: [add("layer", "s", "col", {}, [
+      { id: "a", k: "overlay", p: { side: "right", size: "full", head: "Sheet" } },
+      { id: "b", k: "overlay", p: { side: "bottom", size: 0.55, variant: "inset" } },
+      { id: "c", k: "overlay", p: { anchor: "top", size: "huge", head: "  " } },
+      { id: "d", k: "overlay", p: { anchor: "bottom", size: "lg" } },
+      { id: "e", k: "overlay", p: { anchor: { caret: "missing" } } },
+      { id: "f", k: "overlay", p: { anchor: "left", size: 0.5 } },
+      { id: "g", k: "overlay", p: { side: "up", size: "full" } },
+    ])] }));
+  });
+  const cls = (id: string) => view.node(id).className.replace("sf sf-overlay ", "");
+  expect(["a", "b", "c", "d", "e", "f", "g"].map(cls)).toEqual([
+    "sz-md at-side side-right", "at-side side-bottom inset", "sz-md at-top", "sz-lg at-bottom", "sz-sm at-caret", "sz-md at-center", "sz-full at-center",
+  ]);
+  expect((view.$('[data-id="b"] .sf-ov-card')).style.getPropertyValue("--ov-size")).toBe("55%");
+  expect(view.$('[data-id="c"] .sf-ov-card').className).toBe("sf-ov-card nohead");
+  expect(view.$('[data-id="c"] .sf-ov-head')).toBeNull();
+  // A caret anchor without a drawn field hides the card.
+  expect(view.$('[data-id="e"] .sf-ov-card').classList.contains("lost")).toBe(true);
+  // Only a modal or full overlay covers the view.
+  expect(view.shadow().querySelectorAll(".sf-covered").length).toBe(2);
+  view.done();
+});
+
+test("an outside press without a modal takes the pointer, and a press in the card sends nothing", async () => {
+  const view = mount();
+  act(() => {
+    view.tsp.accept(out("o", { id: "s" }));
+    view.tsp.accept(out("f", { sf: "s", s: 1, ops: [add("layer", "s", "col", {}, [
+      { id: "inbox", k: "overlay", p: { side: "right", head: "Inbox", actions: { outside: "close" } }, c: [{ id: "inbox.0", k: "text", p: { text: "hi" } }] },
+    ])] }));
+  });
+  const user = userEvent.setup();
+  expect(view.node("inbox").style.pointerEvents).toBe("auto");
+  await user.click(view.node("inbox.0"));
+  await user.click(view.node("inbox"));
+  expect(view.sent).toEqual([{ ev: "action", id: "inbox", act: "close", sf: "s" }]);
+  view.done();
+});
+
+test("a picker draws Tern's rows, groups, facts and marks", () => {
+  const view = mount();
+  view.play("picker");
+  const picker = view.node("layer.models");
+  expect(picker.className).toBe("sf sf-picker sz-lg lay-rows pv-side has-cur");
+  expect(view.$(".pk-title").textContent).toBe("Modelfor the next turn");
+  expect(view.$(".pk-search").textContent).toBe("Search models…");
+  expect(view.$(".pk-count").textContent).toBe("4");
+  expect([...picker.querySelectorAll(".pk-scope")].map(el => `${el.className}:${el.textContent}`)).toEqual([
+    "pk-scope nav-row on:All4", "pk-scope nav-row:Fast2", "pk-scope nav-row:Deep2",
+  ]);
+  expect(picker.querySelector(".pk-sgh")!.textContent).toBe("Speed");
+  const rows = [...picker.querySelectorAll(".pk-rows > .pk-row")];
+  expect(rows.map(el => el.className)).toEqual(["pk-row grp", "pk-row cur", "pk-row sel", "pk-row grp", "pk-row", "pk-row off"]);
+  // Column heads ride on the first group header only.
+  expect(rows[0].querySelector(".pk-facts")!.textContent).toBe("ContextPriceLoad");
+  expect(rows[3].querySelector(".pk-facts")).toBeNull();
+  expect(rows[1].querySelector(".pk-mark")!.textContent).toBe("Ve");
+  expect([...rows[1].querySelectorAll(".pk-fact")].map(el => el.textContent)).toEqual(["200k", "$15", ""]);
+  expect((rows[1].querySelector(".pk-meter > i") as HTMLElement).style.width).toBe("70%");
+  expect([...rows[4].querySelectorAll(".pk-badge")].map(el => el.textContent)).toEqual(["new", "beta", "long", "+1"]);
+  expect(rows[4].querySelector(".pk-badge.more")!.getAttribute("title")).toBe("fourth");
+  expect(rows[4].querySelector(".pk-lead > .pk-dot")!.getAttribute("data-tone")).toBe("success");
+  expect(rows[5].getAttribute("title")).toBe("Not on your plan");
+  expect(rows[5].querySelector(".pk-lead")!.className).toBe("pk-lead none");
+  expect(view.$(".pk-pv-empty").textContent).toBe("Nothing to preview");
+  // The head esc gives way to a bar action bound to Escape.
+  expect(view.$(".pk-esc")).not.toBeNull();
+  expect([...picker.querySelectorAll(".pk-bar > *")].map(el => el.className)).toEqual(["pk-bar-fill", "pk-btn primary"]);
+  expect(view.$(".pk-btn.primary").title).toBe("Use  enter");
+  expect(view.shadow().querySelector(".sf-region.sf-main")!.classList.contains("sf-covered")).toBe(true);
+  view.done();
+});
+
+function picker(p: object) {
+  const view = mount();
+  act(() => {
+    view.tsp.accept(out("o", { id: "s" }));
+    view.tsp.accept(out("f", { sf: "s", s: 1, ops: [add("layer", "s", "col", {}, [{ id: "pk", k: "picker", p }])] }));
+  });
+  return view;
+}
+
+test("a picker window mounts only the rows in sight and asks for a span once until an answer", () => {
+  const items = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => ({ id: `r${from + i}`, label: `row ${from + i}` }));
+  const view = picker({ items: [], window: { at: 0, size: 1048576 } });
+  const scroller = view.$(".pk-scroll");
+  Object.defineProperty(scroller, "clientHeight", { value: 360 });
+  const scrollTo = (top: number) => act(() => { scroller.scrollTop = top; scroller.dispatchEvent(new Event("scroll")); });
+  let s = 1;
+  const set = (p: object) => act(() => view.tsp.accept(out("f", { sf: "s", s: ++s, ops: [["set", "pk", p]] })));
+  const ranges = () => view.sent.filter(event => event.ev === "range").map(({ from, to }) => `${from}:${to}`);
+  scrollTo(0);
+  // 10 rows in sight and 20 past the edge: 30 rows mounted out of 1,048,576.
+  expect(view.shadow().querySelectorAll(".pk-row").length).toBe(30);
+  expect(ranges()).toEqual(["0:30"]);
+  set({ title: "Rows" });
+  expect(ranges()).toEqual(["0:30"]);
+  set({ items: items(0, 30) });
+  expect(view.$('[data-v="r29"]')).not.toBeNull();
+  scrollTo(36000);
+  expect(view.shadow().querySelectorAll(".pk-row").length).toBe(50);
+  // A frame and a scroll that show only rows a waiting span holds ask for nothing new.
+  set({ title: "Still rows" });
+  scrollTo(36000);
+  expect(ranges()).toEqual(["0:30", "980:1030"]);
+  set({ items: items(980, 1030), window: { at: 980, size: 1048576 } });
+  expect(view.$('[data-v="r1000"]')).not.toBeNull();
+  // Back at the top, the rows of the first answer are gone: the span is asked for again.
+  scrollTo(0);
+  expect(ranges()).toEqual(["0:30", "980:1030", "0:30"]);
+  view.done();
+});
+
+test("a picker's empty state, tabs, strip, level and bar send Tern's actions", async () => {
+  const view = picker({
+    title: "Pick", noun: "files", query: "zz", size: "md", items: [], total: 1200,
+    tabs: [{ id: "a", label: "A", count: 3 }, { id: "b", label: "B" }], tab: "a",
+    strip: { label: "Show", items: [{ id: "x", label: "X", on: true }, { id: "y", label: "Y" }] },
+    level: { label: "Effort", steps: [{ id: "low", label: "low" }, { id: "high", label: "high" }], value: "low" },
+    actions: [{ id: "close", label: "Cancel", keys: ["esc"] }, { id: "off", label: "Off", disabled: "Not now" }],
+  });
+  expect(view.node("pk").className).toBe("sf sf-picker sz-md lay-rows pv-none");
+  expect(view.$(".pk-count").textContent).toBe("0 of 1,200");
+  expect(view.$(".pk-empty").textContent).toBe("No files match “zz”Clear search");
+  expect(view.$(".pk-esc")).toBeNull();
+  expect(view.$(".pk-tabs").className).toBe("pk-tabs seg");
+  const user = userEvent.setup();
+  for (const selector of ['[data-v="clear"]', '.pk-tab[data-v="b"]', '.pk-schip[data-v="y"]', '.pk-lv-step[data-v="low"]',
+    '.pk-lv-step[data-v="high"]', '.pk-btn[data-v="off"]', '.pk-btn[data-v="close"]']) await user.click(view.$(selector));
+  expect(view.sent.map(({ act, value }) => value === undefined ? act : `${act}=${value}`)).toEqual(["clear", "tab=b", "strip=y", "level=high", "close"]);
+  view.done();
+});
+
+test("a loading picker shows skeleton rows, and a confirm strip sends its act or cancel", async () => {
+  const loading = picker({ state: "loading", noun: "rows", items: [{ id: "a", label: "a" }] });
+  expect(loading.node("pk").className).toContain("st-loading");
+  expect(loading.$(".pk-count").textContent).toBe("…");
+  expect(loading.shadow().querySelectorAll(".pk-sk").length).toBe(8);
+  loading.done();
+  const view = picker({ items: [{ id: "a", label: "a" }, { id: "b", label: "b" }], selected: "b", confirm: { text: "Delete b?", act: "drop" } });
+  const user = userEvent.setup();
+  await user.click(view.$(".pk-confirm .danger"));
+  await user.click(view.$(".pk-confirm .pk-btn:not(.danger)"));
+  expect(view.$(".pk-rows").className).toBe("pk-rows confirming");
+  expect(view.sent.map(({ act }) => act)).toEqual(["drop", "cancel"]);
+  view.done();
+});

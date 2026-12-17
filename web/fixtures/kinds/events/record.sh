@@ -1,7 +1,9 @@
 #!/bin/sh
 # Record the events Tern sends for each gesture file here. Usage:
 # record.sh [KIND...] (default: every *.gestures). KIND.gestures holds one
-# `click <data-id>` or `dblclick <data-id>` per line, or a harness key command
+# `click <data-id>` or `dblclick <data-id>` per line (or a CSS selector, or an
+# `X Y` point in the 1000x1000 window, whose layer starts at 11,50, for parts of
+# a node such as a picker row or a backdrop), or a harness key command
 # (`key <combo>`, `type <text>`, `preedit <text>`, `commit <text>`); Tern plays
 # ../KIND.jsonl in an offscreen session with fresh settings, makes each gesture,
 # and KIND.events gets each user event Tern sent, one JSON line each, with the
@@ -24,8 +26,10 @@ for kind do
     echo "run \"KINDS_KEYS=1 KINDS_EVENTS='$tmp/$kind.events' '$node' '$here/../play.mjs' '$here/../$kind.jsonl'\""
     echo 'wait 1500'
     while read -r gesture id; do
-      case $gesture in
-        click|dblclick) echo "$gesture [data-id=\"$id\"]" ;;
+      # A key command, a CSS selector (from `.` or `[`) or an `X Y` point goes as it is.
+      case $gesture:$id in
+        click:.* | click:\[* | click:[0-9]*' '[0-9]* | dblclick:.* | dblclick:\[* | dblclick:[0-9]*' '[0-9]*) echo "$gesture $id" ;;
+        click:* | dblclick:*) echo "$gesture [data-id=\"$id\"]" ;;
         *) echo "$gesture $id" ;;
       esac
       echo 'wait 400'

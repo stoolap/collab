@@ -1,3 +1,4 @@
+import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { object, type Delta, type Registry, type Surface } from "../engine";
 import { Replay, type Message } from "../engine/replay";
@@ -10,13 +11,16 @@ import { commonProps, text, type Renderers } from "./common";
 import { controls } from "./controls";
 import { DiffView } from "./diff";
 import { editor } from "./editor";
+import { applyEffects } from "./effects";
 import { elements } from "./el";
 import { send as sendText } from "./fields";
 import { images } from "./image";
 import type { KeyModes } from "./keys";
 import { layout } from "./layout";
 import { MarkdownView } from "./markdown";
+import { overlay } from "./overlay";
 import { panes } from "./panes";
+import { picker } from "./picker";
 import { Questions } from "./questions";
 import { scopeSheet } from "./sheet";
 import { ViewStore, type Program, type SurfaceEvent } from "./store";
@@ -34,9 +38,10 @@ import textCss from "./text.css?raw";
 import workCss from "./work.css?raw";
 import editorCss from "./editor.css?raw";
 import elCss from "./el.css?raw";
+import sheetsCss from "./sheets.css?raw";
 
 // Each family of kinds brings its own sheet.
-const css = layoutCss + symbolsCss + controlsCss + textCss + codeCss + workCss + imageCss + chatCss + editorCss + elCss;
+const css = layoutCss + symbolsCss + controlsCss + textCss + codeCss + workCss + imageCss + chatCss + editorCss + elCss + sheetsCss;
 const prose = {
   text: { View: TextView, props: ["text", "spans", "wrap", "truncate", "lines", "measure"] },
   md: { View: MarkdownView, props: ["text", "stream", "head"] },
@@ -87,7 +92,8 @@ export function mountTsp(host: HTMLElement, options: Options) {
   const doc = host.ownerDocument;
   const mounted = new Map<string, Mounted>();
   const blobs = new Blobs();
-  const renderers = { ...layout, ...panes, ...symbols, ...controls, ...prose, ...work, ...images, ...conversation, ...editor, ...elements, ...options.renderers };
+  const renderers = { ...layout, ...panes, ...symbols, ...controls, ...prose, ...work, ...images, ...conversation, ...editor, ...elements,
+    ...overlay, ...picker, ...options.renderers };
   const kinds = Object.keys(renderers);
   const registry: Registry = {
     kinds: Object.fromEntries(Object.entries(renderers).map(([kind, { props }]) => [kind, [...commonProps, ...props]])),
@@ -151,7 +157,17 @@ export function mountTsp(host: HTMLElement, options: Options) {
       host.append(container);
       render(view);
     }
-    view.store.update(delta);
+    const store = view.store;
+    // Effects act on the drawn frame, so a frame with effects is drawn at once, with the view itself
+    // when it opened in this frame or one before it that has not been drawn yet.
+    if (delta?.effects.length) {
+      const drawn = view;
+      flushSync(() => {
+        render(drawn);
+        store.update(delta);
+      });
+      applyEffects(view.shadow, delta.effects);
+    } else store.update(delta);
     if (opened || delta?.reset) styles(surface);
     if (delta?.error) error(delta.error, surface.id);
   };
@@ -164,7 +180,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
       program.features = new Set(Array.isArray(body.features) ? body.features.filter(f => typeof f === "string") : []);
       for (const view of mounted.values()) render(view);
       if (Array.isArray(body.v) && body.v.includes(1)) {
-        options.send({ verb: "r", body: { r: "hello", v: 1, term: "web", kinds: [...kinds], features: ["dock", "styles", "font"], dark } });
+        options.send({ verb: "r", body: { r: "hello", v: 1, term: "web", kinds: [...kinds], features: ["dock", "styles", "font", "scroll", "window"], dark } });
       }
     },
   });

@@ -106,7 +106,11 @@ function Item({ node, attrs, children, useNodeValue, canAct, emit, press }: Node
   return <div {...attrs} {...click} role={list ? "option" : undefined} aria-selected={list ? selected : undefined}
     aria-disabled={disabled || undefined} className={classes(attrs.className, selected && "sel", disabled && "off", !!itemAction(node, "click") && "sf-act")}
     // As Tern does: each click of a double click selects, but an item's own action runs once.
-    onClick={e => { if (e.detail <= 1 || !itemAction(node, "click")) click.onClick(e); else e.stopPropagation(); }}
+    onClick={e => {
+      if (e.detail <= 1) return click.onClick(e);
+      e.stopPropagation();
+      if (!itemAction(node, "click") && !disabled && canAct()) send(undefined, "select");
+    }}
     onDoubleClick={e => { e.stopPropagation(); if (!disabled && canAct()) send(itemAction(node, "dblclick"), "activate"); }}>
     <span className={classes("sf-item-ic", !icon && "sf-hidden")}><Icon name={icon} /></span>
     {children.length ? <span className="sf-item-field">{children}</span>
