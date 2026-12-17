@@ -16,7 +16,8 @@
 .sf-t-link, .sf-link { --sf-ink: var(--sf-c-link, var(--sf-c-accent)); }
 .sf-t-path { --sf-ink: var(--sf-c-path, var(--sf-c-accent)); }
 .sf-t-code { --sf-ink: var(--sf-c-code, var(--t1)); font-family: ui-monospace, monospace; background: var(--card); border-radius: 4px; padding-inline: 3px; box-shadow: inset 0 0 0 1px var(--outline); }
-.sf-text :where(span), .sf-link { color: var(--sf-ink, inherit); }
+/* Spans: text, and the span labels of other kinds. */
+:is(.sf-text, .sf-spinner .lbl, .sf-progress .lbl, .sf-stat, .sf-meter, .sf-chart) :where(span), .sf-link { color: var(--sf-ink, inherit); }
 .sf-t-strong { font-weight: 600; }
 .sf-t-em { font-style: italic; }
 .sf-t-del { text-decoration: line-through; }
@@ -30,9 +31,9 @@
 .sf-link { text-decoration: none; cursor: pointer; }
 .sf-link:hover { text-decoration: underline; }
 .sf-fx-pulse { animation: sf-text-pulse 1.6s ease-in-out infinite; }
-.sf-fx-shimmer { animation: sf-text-pulse 1.4s ease-in-out infinite; }
+/* The shimmer sweep is in motion.css, shared with the shimmer kind. */
 @keyframes sf-text-pulse { 50% { opacity: .45; } }
-@media (prefers-reduced-motion: reduce) { :is(.sf-fx-pulse, .sf-fx-shimmer) { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .sf-fx-pulse { animation: none; } }
 
 .sf-md { display: flex; flex-direction: column; gap: calc(.5 * var(--sf-lh)); min-width: 0; overflow-wrap: anywhere; }
 .sf-md :where(p, blockquote, ul, ol, pre, h1, h2, h3, h4) { margin: 0; }

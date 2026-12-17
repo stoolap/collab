@@ -673,6 +673,48 @@ try {
     assert.deepEqual((await evaluate("window.kindEvents")).map(e => e.act ?? e.id), ["submit", "inner", "main.form.l.in"], "el events");
   }
   console.log("Chromium: el forms submit nothing; its text and dropped attributes run and load nothing");
+  // Measure and motion kinds at a wide and a narrow window: sizes that do not depend on the font, as Tern 0.9.59's
+  // layout of the same fixtures gives them. Widths beside text vary with the font, so they get a few pixels.
+  {
+    const sizes = async (kind, selector) => {
+      const records = readFileSync(new URL(`${kind}.jsonl`, fixtures), "utf8").trim().split("\n").map(JSON.parse).filter(record => record.dir === "out");
+      await evaluate(`window.drawKind(${JSON.stringify(records)}, false)`);
+      return evaluate(`[...document.querySelector('main .tsp-surface').shadowRoot.querySelectorAll(${JSON.stringify(selector)})]
+        .map(el => { const r = el.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height), Math.round(r.y)]; })`);
+    };
+    const near = (got, want, slack, what) => assert.ok(got.length === want.length && got.every((v, i) => Math.abs(v - want[i]) <= slack), `${what}: ${got} vs ${want}`);
+    for (const [width, tern] of [[1000, { tracks: [384, 406, 412, 406, 432, 426], wave: 589, plots: [924, 978, 702], fill: 237, rows: 1 }],
+      [420, { tracks: [314, 336, 342, 336, 362, 356], wave: 40, plots: [344, 398, 122], fill: 63, rows: 2 }]]) {
+      await send("Emulation.setDeviceMetricsOverride", { width, height: 1000, deviceScaleFactor: 1, mobile: false });
+      const tracks = await sizes("meter", ".sf-mt-track");
+      near(tracks.map(t => t[1]), [4, 6, 10, 4, 6, 6], 0, "meter track heights");
+      near(tracks.map(t => t[0]), tern.tracks, 6, `meter track widths at ${width}`);
+      near((await sizes("meter", ".sf-mt-ring, .sf-mt-blocks, .sf-mt-wave")).flatMap(s => s.slice(0, 2)), [24, 24, 98, 18, 38, 10, tern.wave, 16], 12, `meter shapes at ${width}`);
+      const chart = await sizes("chart", ".c, .plot, .ring");
+      near([...chart[0].slice(0, 2), ...chart.slice(-4).flatMap(s => s.slice(0, 2))], [8, 8, ...tern.plots.flatMap(w => [w, 60]), 76, 76], 3, `chart at ${width}`);
+      const progress = await sizes("progress", ".fill");
+      near([progress[5][0], progress[5][1]], [tern.fill, 4], 2, `indeterminate fill at ${width}`);
+      const tiles = await sizes("stats", '[data-id="main.four"] .sf-stat');
+      assert.equal(new Set(tiles.map(t => t[2])).size, tern.rows, `stats rows at ${width}`);
+      near((await sizes("effort", ".sf-effort")).flatMap(s => s.slice(0, 2)), Array(20).fill(14), 0, "effort");
+    }
+    await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 1000, deviceScaleFactor: 1, mobile: false });
+    // Under reduced motion nothing in these kinds moves; with motion, each of them runs its own.
+    const moving = async kind => {
+      await sizes(kind, "*");
+      return evaluate("document.querySelector('main .tsp-surface').shadowRoot.getAnimations().filter(a => a.playState === 'running').length");
+    };
+    const kinds = ["spinner", "shimmer", "progress", "meter", "chart", "effort"];
+    const running = [];
+    for (const kind of kinds) running.push(await moving(kind));
+    assert.ok(running.slice(0, 3).every(n => n > 0), `animations with motion: ${running}`);
+    await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+    const still = [];
+    for (const kind of kinds) still.push(await moving(kind));
+    await send("Emulation.setEmulatedMedia", { features: [] });
+    assert.deepEqual(still, [0, 0, 0, 0, 0, 0], "reduced motion");
+  }
+  console.log("Chromium: meter, chart, progress, stats and effort sizes match Tern's layout at 1000 and 420 px; reduced motion stills every kind");
   // A field sends no events of its own: only its look is compared.
   for (const kind of shots ? ["field"] : []) {
     const records = readFileSync(new URL(`${kind}.jsonl`, fixtures), "utf8").trim().split("\n").map(JSON.parse).filter(record => record.dir === "out");

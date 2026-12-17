@@ -1,0 +1,137 @@
+import { useEffect, useState, type CSSProperties } from "react";
+import { object } from "../engine";
+import { classes, pick, plain, text, tone, type NodeView, type Renderers } from "./common";
+import { ink, styled } from "./text";
+
+const finite = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : undefined;
+export const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
+const hasSpans = (value: unknown) => plain(value) !== "";
+
+const frames: Readonly<Record<string, string>> = { braille: "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏", starburst: "·✢✳✶✻✽✻✶✳✢" };
+
+function Spinner({ node: { props: p }, attrs }: NodeView) {
+  const style = pick(p.style, ["braille", "dots", "starburst", "orbit", "mark"]) ?? "braille";
+  const label = plain(p.label);
+  const named = text(p.aria) !== undefined;
+  return <span {...attrs} role={named ? undefined : "img"} aria-label={named ? attrs["aria-label"] : label || "Working"}>
+    {style === "dots" ? <span className="sf-dots" aria-hidden="true"><i /><i /><i /></span>
+      : style === "orbit" ? <span className="sf-orbit" aria-hidden="true"><i /></span>
+      : style === "mark" ? <span className="sf-spindle" aria-hidden="true"><i /><i /><i /></span>
+      : <span className={`sf-spin ${style}`} aria-hidden="true"><span className="strip">{Array.from(frames[style], (glyph, i) => <span key={i}>{glyph}</span>)}</span></span>}
+    <span className={classes("lbl", !label && "sf-hidden")}>{styled(p.label)}</span>
+  </span>;
+}
+
+function Shimmer({ node: { props: p }, attrs }: NodeView) {
+  const value = Array.isArray(p.spans) ? p.spans : text(p.text) ?? "";
+  const palette = object(p.palette) ? p.palette : {};
+  const colors = { "--sh-lo": ink(palette.low), "--sh-mid": ink(palette.mid), "--sh-hi": ink(palette.high) };
+  return <span {...attrs} className={classes(attrs.className, p.mode === "kitt" && "kitt")} aria-label={attrs["aria-label"] ?? plain(value)}
+    style={{ ...attrs.style, ...colors } as CSSProperties}>
+    <span className="sf-fx-shimmer">{styled(value)}</span>
+  </span>;
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+/** Tern's elapsed text: `short` is `12.3s`, `4m 05s`, `1h 02m`; `clock` is `0:12`, `4:05`, `1:02:03`. */
+export function formatElapsed(ms: number, format: "short" | "clock") {
+  const tenths = Math.floor(Math.max(0, ms) / 100);
+  const s = Math.floor(tenths / 10);
+  const [h, m, sec] = [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60];
+  if (format === "clock") return h ? `${h}:${pad(m)}:${pad(sec)}` : `${m}:${pad(sec)}`;
+  return s < 60 ? `${s}.${tenths % 10}s` : h ? `${h}h ${pad(m)}m` : `${m}m ${pad(sec)}s`;
+}
+
+// The view's own clock: it waits while the document is hidden and reads the time again when it shows.
+function useNow(next: (now: number) => number | undefined) {
+  const [now, setNow] = useState(() => Date.now());
+  const wait = next(now);
+  useEffect(() => {
+    if (wait === undefined) return;
+    const doc = document;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const arm = () => {
+      clearTimeout(timer);
+      if (!doc.hidden) timer = setTimeout(() => setNow(Date.now()), Math.max(16, wait));
+    };
+    const show = () => { if (!doc.hidden) setNow(Date.now()); else clearTimeout(timer); };
+    arm();
+    doc.addEventListener("visibilitychange", show);
+    return () => { clearTimeout(timer); doc.removeEventListener("visibilitychange", show); };
+  }, [wait, now]);
+  return now;
+}
+
+function Elapsed({ node: { props: p }, attrs }: NodeView) {
+  const format = p.format === "clock" ? "clock" : "short";
+  const stopped = finite(p.stopped);
+  const age = finite(p.age) ?? 0;
+  // A new age value starts the count again; a set of other props leaves it running.
+  const [anchor, setAnchor] = useState(() => ({ age, at: Date.now() }));
+  if (anchor.age !== age) setAnchor({ age, at: Date.now() });
+  const shown = (now: number) => stopped ?? (age < 0 ? Math.max(0, -age - (now - anchor.at)) : age + now - anchor.at);
+  const now = useNow(at => {
+    if (stopped !== undefined) return;
+    const ms = shown(at);
+    if (age < 0 && ms <= 0) return;
+    // Wait for the next change of the text: tenths below a minute in short format, else seconds.
+    const step = format === "short" && ms < 60000 ? 100 : 1000;
+    return age < 0 ? (ms % step || step) : step - (ms % step);
+  });
+  return <span {...attrs} role="timer">{formatElapsed(shown(now), format)}</span>;
+}
+
+function Progress({ node: { props: p }, attrs }: NodeView) {
+  const raw = finite(p.value);
+  const value = raw === undefined ? undefined : Math.round(clamp01(raw) * 100);
+  return <div {...attrs} className={classes(attrs.className, value === undefined && "indeterminate")} role="progressbar"
+    aria-valuemin={0} aria-valuemax={100} aria-valuenow={value} style={{ ...attrs.style, "--v": value === undefined ? undefined : value / 100 } as CSSProperties}>
+    <div className="track"><div className="fill" /></div>
+    <span className={classes("lbl", !hasSpans(p.label) && "sf-hidden")}>{styled(p.label)}</span>
+  </div>;
+}
+
+const rungs = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+const rungColor: Readonly<Record<string, string>> = { minimal: "muted", low: "info", medium: "accent", high: "warning", xhigh: "error", max: "error" };
+
+function Effort({ node: { props: p }, attrs }: NodeView) {
+  const level = text(p.level) ?? "";
+  const rung = rungs.indexOf(level);
+  const persistent = level === "persistent";
+  const name = attrs["aria-label"] ?? "Thinking effort";
+  const value = persistent ? { role: "img" } : { role: "meter", "aria-valuemin": 0, "aria-valuemax": 6, "aria-valuenow": Math.max(0, rung), "aria-valuetext": level || undefined };
+  return <span {...attrs} {...value} aria-label={name} data-level={level || undefined}
+    className={classes(attrs.className, rung < 0 && !persistent && "unknown")} style={{ ...attrs.style, "--eff": ink(rungColor[level] ?? "accent") } as CSSProperties}>
+    <svg className="sf-eff" viewBox="0 0 16 16" aria-hidden="true">
+      {persistent ? <path className="inf" d="M8 8c-1.6-2.2-5-2.2-5 0s3.4 2.2 5 0 5-2.2 5 0-3.4 2.2-5 0Z" /> : <>
+        <path className="crown" d="M3.2 7.2C3.6 4.6 5.4 4.4 5.6 1.8c1.4 1.2 1.9 2.4 1.7 3.6C8 3.8 9 3 9.2.8c2.4 1.8 3.8 4 3.6 6.4" />
+        <circle className="track" cx="8" cy="8" r="6" />
+        <circle className="arc" cx="8" cy="8" r="6" pathLength={6} transform="rotate(-90 8 8)"
+          strokeDasharray={`${Math.max(0, rung)} 6`} opacity={rung > 0 ? undefined : 0} />
+        <circle className="blaze" cx="8" cy="8" r="6" />
+        <path className="ember" d="M8 8.6c1.1 1 1.4 1.7 1.4 2.3a1.4 1.4 0 0 1-2.8 0c0-.6.3-1.3 1.4-2.3Z" />
+      </>}
+    </svg>
+  </span>;
+}
+
+function Stats({ node: { props: p }, attrs }: NodeView) {
+  const items = Array.isArray(p.items) ? p.items.filter(object) : [];
+  return <div {...attrs} role="list">
+    {items.map((item, i) => <div key={i} className="sf-stat" role="listitem" data-tone={tone(item.tone)} title={text(item.title)}>
+      <div className="sf-stat-label">{styled(item.label)}</div>
+      <div className="sf-stat-value">{styled(item.value)}</div>
+      {item.sub != null && <div className="sf-stat-sub">{styled(item.sub)}</div>}
+    </div>)}
+  </div>;
+}
+
+// Not done: `effort.levels` (the phone composer's level list; this view has no composer).
+export const motion = {
+  spinner: { View: Spinner, props: ["style", "label"] },
+  shimmer: { View: Shimmer, props: ["spans", "text", "mode", "palette"] },
+  elapsed: { View: Elapsed, props: ["age", "stopped", "format"] },
+  progress: { View: Progress, props: ["value", "label"] },
+  effort: { View: Effort, props: ["level"] },
+  stats: { View: Stats, props: ["items"] },
+} satisfies Renderers;

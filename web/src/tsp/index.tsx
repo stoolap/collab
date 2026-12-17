@@ -4,6 +4,7 @@ import { object, type Delta, type Registry, type Surface } from "../engine";
 import { Replay, type Message } from "../engine/replay";
 import { AnsiView } from "./ansi";
 import { BlobContext, Blobs } from "./blobs";
+import { chart } from "./chart";
 import { Message as MessageView, Suggestions } from "./chat";
 import { Segment, Status, Toast } from "./chrome";
 import { CodeView } from "./code";
@@ -18,6 +19,8 @@ import { images } from "./image";
 import type { KeyModes } from "./keys";
 import { layout } from "./layout";
 import { MarkdownView } from "./markdown";
+import { meter } from "./meter";
+import { motion } from "./motion";
 import { overlay } from "./overlay";
 import { panes } from "./panes";
 import { picker } from "./picker";
@@ -44,9 +47,12 @@ import elCss from "./el.css?raw";
 import sheetsCss from "./sheets.css?raw";
 import trayCss from "./tray.css?raw";
 import tapeCss from "./tape.css?raw";
+import motionCss from "./motion.css?raw";
+import chartCss from "./chart.css?raw";
 
 // Each family of kinds brings its own sheet.
-const css = layoutCss + symbolsCss + controlsCss + textCss + codeCss + workCss + imageCss + chatCss + editorCss + elCss + sheetsCss + trayCss + tapeCss;
+const css = layoutCss + symbolsCss + controlsCss + textCss + codeCss + workCss + imageCss + chatCss + editorCss + elCss + sheetsCss
+  + trayCss + tapeCss + motionCss + chartCss;
 // The documented roles drawn by their own views: the tray and the Work Tape.
 const roleProps = { ...trayRoleProps, ...tapeRoleProps };
 const roleViews = { ...trayRoles, ...tapeRoles };
@@ -103,7 +109,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
   const mounted = new Map<string, Mounted>();
   const blobs = new Blobs();
   const renderers = { ...layout, ...panes, ...symbols, ...controls, ...prose, ...work, ...images, ...conversation, ...editor, ...elements,
-    ...overlay, ...picker, ...options.renderers };
+    ...overlay, ...picker, ...motion, ...meter, ...chart, ...options.renderers };
   const kinds = Object.keys(renderers);
   const registry: Registry = {
     kinds: Object.fromEntries(Object.entries(renderers).map(([kind, { props }]) => [kind, [...commonProps, ...props]])),

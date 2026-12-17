@@ -51,10 +51,6 @@
 /* An unknown icon name draws nothing and keeps no slot. */
 .sf-btn-ic:empty, .sf-item-ic:empty { display: none; }
 .sf-button[data-variant="primary"] .sf-kbd { opacity: .65; }
-.sf-orbit { width: 12px; height: 12px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: sf-orbit .8s linear infinite; }
-.sf-orbit > i { display: none; }
-@keyframes sf-orbit { to { rotate: 1turn; } }
-@media (prefers-reduced-motion: reduce) { .sf-orbit { animation: none; } }
 
 .sf-buttons { flex: none; align-self: flex-start; display: inline-flex; align-items: stretch; border-radius: 8px; }
 .sf-row > .sf-buttons { align-self: center; }

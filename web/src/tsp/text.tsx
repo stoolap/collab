@@ -57,6 +57,24 @@ function paint(run: Run): ReactNode {
 }
 
 const paintRuns = (runs: Run[]) => runs.map((run, i) => <Fragment key={i}>{paint(run)}</Fragment>);
+/** Spans (a string or a span list) with their style tokens and `fx`, as `text` draws them. */
+export const styled = (value: unknown): ReactNode => paintRuns(readRuns(value));
+
+// The color a span token draws text in; the same defaults as the `.sf-t-*` rules in text.css.
+const inks: Readonly<Record<string, string>> = {
+  muted: "var(--sf-c-muted, color-mix(in srgb, var(--t1) 68%, var(--page)))",
+  dim: "var(--sf-c-dim, color-mix(in srgb, var(--t1) 53%, var(--page)))",
+  accent: "var(--sf-c-accent)", link: "var(--sf-c-link, var(--sf-c-accent))", path: "var(--sf-c-path, var(--sf-c-accent))",
+  success: "var(--sf-c-success, light-dark(#236349, #89d2a8))", warning: "var(--sf-c-warning, light-dark(#775114, #edc277))",
+  error: "var(--sf-c-error, light-dark(#a13049, #ffa1ad))", info: "var(--sf-c-info, light-dark(#245b85, #8bc6f2))",
+};
+Object.assign(inks, { ins: inks.success, pending: inks.warning, del: inks.error, num: inks.info });
+/** The color of a span token (its first word, an omp theme token maps to its own), or undefined for one that names no color. */
+export function ink(value: unknown): string | undefined {
+  const first = tokens(text(value))[0];
+  const name = first && Object.hasOwn(aliases, first) ? aliases[first] : first;
+  return name && Object.hasOwn(inks, name) ? inks[name] : undefined;
+}
 const visible = (runs: Run[]) => runs.filter(run => !has(run, "hide"));
 export const visibleText = (value: unknown) => typeof value === "string" ? value : visible(readRuns(value)).map(run => run.t).join("");
 const size = (value: string) => Array.from(value).length;

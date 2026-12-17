@@ -43,6 +43,8 @@ export type Renderers = Readonly<Record<string, Renderer>>;
 
 export const commonProps = ["grow", "shrink", "basis", "min", "max", "hidden", "tone", "role", "title", "aria", "key", "mark", "href", "class", "actions", ...partProps] as const;
 const tones = ["neutral", "accent", "info", "success", "warning", "error", "pending", "muted", "user"];
+/** A tone name, or undefined for any other value. */
+export const tone = (value: unknown) => pick(value, tones);
 export const text = (value: unknown) => typeof value === "string" ? value : undefined;
 export const number = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 export const token = (value: unknown) => typeof value === "string" && /^[\w-]+$/.test(value) ? value : undefined;
@@ -69,7 +71,7 @@ export function attrsFor({ id, kind, props: p }: Node, implemented: boolean): No
   };
   return {
     className: classes("sf", implemented ? `sf-${kind}` : "sf-unsupported", text(p.class), p.hidden === true && "sf-hidden", !!maxHeight && "sf-clip"),
-    "data-id": id, "data-role": text(p.role), "data-tone": pick(p.tone, tones),
+    "data-id": id, "data-role": text(p.role), "data-tone": tone(p.tone),
     ...{ "data-mark": text(p.mark), "data-href": text(p.href) },
     ...partsFor(p),
     title: text(p.title), "aria-label": text(p.aria), style,
