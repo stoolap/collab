@@ -63,6 +63,8 @@
   --theme-hatch: rgb(255 255 255 / 45%);
   --theme-stripe: rgb(255 255 255 / 22%);
   --theme-highlight: rgb(255 255 255 / 20%);
+  --theme-scroll-thumb: color-mix(in srgb, var(--theme-muted) 45%, transparent);
+  --theme-scroll-track: transparent;
   --theme-composer-fill: light-dark(var(--theme-page), var(--theme-panel));
   --theme-composer-tray: light-dark(var(--theme-panel), color-mix(in srgb, var(--theme-page) 55%, var(--theme-panel)));
   --theme-composer-radius: 24px;

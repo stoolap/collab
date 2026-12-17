@@ -126,7 +126,7 @@ function colorViolations(css: string, file: string): string[] {
     const at = `${file}:${source?.start?.line}`;
     const values = value.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|url\([^)]+\)/g, "");
     const literal = /#[\da-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|color|light-dark)\(|\boklch\((?!from\s+var\()/i;
-    const paints = /^(?:--|(?:background|border|outline|shadow|fill|stroke|color|text-(?:decoration|emphasis|shadow)|caret-color|filter|stop-color|accent-color|column-rule|box-shadow)\b)/;
+    const paints = /^(?:--|(?:background|border|outline|shadow|fill|stroke|color|text-(?:decoration|emphasis|shadow)|caret-color|scrollbar-color|filter|stop-color|accent-color|column-rule|box-shadow)\b)/;
     const named = paints.test(prop) && (values.match(/(?<![\w-])[a-z]+(?![\w(-])/gi) ?? []).some(word => {
       if (/^(?:inherit|initial|unset|revert|currentcolor|transparent)$/i.test(word)) return false;
       probe.color = "";
@@ -159,12 +159,14 @@ test("family and connection CSS use the palette and keep readable text opaque", 
   .button:disabled { opacity: .4; }
   .mask { mask-image: linear-gradient(#000, transparent); }
   .ansi { color: rgb(0 0 0 / 60%); }
-  .label, .button:disabled { opacity: .4; }`, "tsp/kinds/sample.css")).toEqual([
+  .label, .button:disabled { opacity: .4; }
+  .list { scrollbar-color: #888 transparent; }`, "tsp/kinds/sample.css")).toEqual([
     "tsp/kinds/sample.css:2: use a theme color (background)",
     "tsp/kinds/sample.css:3: do not fade readable text (color)",
     "tsp/kinds/sample.css:4: do not fade readable text (opacity)",
     "tsp/kinds/sample.css:8: use a theme color (color)",
     "tsp/kinds/sample.css:9: do not fade readable text (opacity)",
+    "tsp/kinds/sample.css:10: use a theme color (scrollbar-color)",
   ]);
 });
 
