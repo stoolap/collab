@@ -36,28 +36,31 @@ import { TextView } from "./kinds/text";
 import { trayRoleProps, trayRoles } from "./kinds/tray";
 import { SurfaceView } from "./view";
 import { work } from "./kinds/work";
-import chatCss from "./kinds/chat.css?raw";
-import codeCss from "./kinds/code.css?raw";
-import controlsCss from "./kinds/controls.css?raw";
-import imageCss from "./kinds/image.css?raw";
-import layoutCss from "./kinds/layout.css?raw";
-import symbolsCss from "./kinds/symbols.css?raw";
-import textCss from "./kinds/text.css?raw";
-import workCss from "./kinds/work.css?raw";
-import editorCss from "./kinds/editor.css?raw";
-import elCss from "./kinds/el.css?raw";
-import sheetsCss from "./kinds/sheets.css?raw";
-import trayCss from "./kinds/tray.css?raw";
-import tapeCss from "./kinds/tape.css?raw";
-import motionCss from "./kinds/motion.css?raw";
-import chartCss from "./kinds/chart.css?raw";
-import foldCss from "./kinds/fold.css?raw";
-import ompLayoutCss from "./kinds/omp-layout.css?raw";
-import themeCss from "./theme.css?raw";
+import chatCss from "./kinds/chat.css?inline";
+import codeCss from "./kinds/code.css?inline";
+import diffCss from "./kinds/diff.css?inline";
+import ansiCss from "./kinds/ansi.css?inline";
+import controlsCss from "./kinds/controls.css?inline";
+import imageCss from "./kinds/image.css?inline";
+import layoutCss from "./kinds/layout.css?inline";
+import symbolsCss from "./kinds/symbols.css?inline";
+import textCss from "./kinds/text.css?inline";
+import workCss from "./kinds/work.css?inline";
+import editorCss from "./kinds/editor.css?inline";
+import elCss from "./kinds/el.css?inline";
+import overlayCss from "./kinds/overlay.css?inline";
+import pickerCss from "./kinds/picker.css?inline";
+import trayCss from "./kinds/tray.css?inline";
+import tapeCss from "./kinds/tape.css?inline";
+import motionCss from "./kinds/motion.css?inline";
+import chartCss from "./kinds/chart.css?inline";
+import foldCss from "./kinds/fold.css?inline";
+import ompLayoutCss from "./kinds/omp-layout.css?inline";
+import themeCss from "./theme.css?inline";
 
-// Each family of kinds brings its own sheet.
-const css = themeCss + layoutCss + symbolsCss + controlsCss + textCss + codeCss + workCss + imageCss + chatCss + editorCss + elCss + sheetsCss
-  + trayCss + tapeCss + motionCss + chartCss + foldCss + ompLayoutCss;
+// Vite minifies these strings in production. The host installs them only in its shadow root.
+const css = themeCss + layoutCss + symbolsCss + controlsCss + textCss + codeCss + diffCss + ansiCss + workCss + imageCss + chatCss + editorCss + elCss
+  + overlayCss + pickerCss + trayCss + tapeCss + motionCss + chartCss + foldCss + ompLayoutCss;
 // Documented roles drawn by their own views.
 const roleProps = { ...trayRoleProps, ...tapeRoleProps };
 const roleViews = { ...trayRoles, ...tapeRoles, ...composerRoles };

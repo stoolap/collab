@@ -1,0 +1,68 @@
+/* Overlay and picker: layout and dimensions adapted from Tern 0.9.59 (121fc3e).
+ * MIT, Copyright (c) 2026 Stencil Labs, Inc. See TERN-LICENSE.txt.
+ * Fonts, palette and glyphs below are web defaults, not Tern assets. */
+.sf-surface {
+  --sf-dim: var(--theme-dim);
+  --sf-glass: var(--theme-panel);
+  --sf-t3: var(--theme-muted);
+  --sf-l1: color-mix(in srgb, var(--t1) 9%, transparent);
+  --sf-fill: color-mix(in srgb, var(--t1) 7%, transparent);
+}
+.sf-layer > :is(.sf-overlay, .sf-picker) { pointer-events: none; }
+.sf-covered *, .sf-covered ::before, .sf-covered ::after { animation-play-state: paused !important; }
+
+.sf-overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; padding: var(--theme-space-12); }
+.sf-overlay.at-center { justify-content: center; }
+.sf-overlay.at-top { justify-content: flex-start; padding-top: var(--theme-overlay-start); }
+.sf-overlay.at-bottom { justify-content: flex-end; padding-bottom: var(--theme-space-16); }
+.sf-ov-dim { position: absolute; inset: 0; background: var(--sf-dim); pointer-events: auto; }
+.sf-ov-card {
+  position: relative; display: flex; flex-direction: column; min-height: 0; max-height: 100%;
+  width: 480px; max-width: 100%; border-radius: var(--theme-radius-card); pointer-events: auto;
+  background: var(--sf-glass); box-shadow: var(--theme-elevation-raised), inset 0 0 0 1px var(--sf-l1);
+}
+.sf-overlay.sz-sm .sf-ov-card { width: 320px; }
+.sf-overlay.sz-md .sf-ov-card { width: 480px; }
+.sf-overlay.sz-lg .sf-ov-card { width: 720px; }
+.sf-overlay.sz-full { padding: var(--theme-space-8); }
+.sf-overlay.sz-full .sf-ov-card { flex: 1; align-self: stretch; width: auto; border-radius: var(--theme-radius-card); }
+.sf-overlay:is(.at-node, .at-caret) .sf-ov-card { position: absolute; left: 0; top: 0; }
+/* In Tern a popup at a node or caret takes presses over a modal sheet's backdrop. */
+.sf-overlay:is(.at-node, .at-caret) { z-index: 1; }
+.sf-ov-card.lost { visibility: hidden; }
+.sf-ov-head {
+  flex: none; display: flex; align-items: center; gap: var(--theme-space-10); min-height: 40px; padding: 0 var(--theme-space-14);
+  overflow: hidden; white-space: nowrap; font: var(--theme-semibold) var(--theme-ui-size) / var(--theme-ui-line) var(--sf-sans); box-shadow: inset 0 -1px 0 var(--sf-l1);
+}
+.sf-ov-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--theme-space-4); padding: var(--theme-space-6); overflow-y: auto; }
+.sf-overlay:is(.at-node, .at-caret) .sf-ov-body { padding: var(--theme-space-4); }
+/* A centered, top, bottom, full or docked overlay is a sheet; omp's own overlays keep their looks. */
+:where(.sf-overlay:not([data-role^="omp."], .at-caret, .at-node)) .sf-ov-head { min-height: calc(var(--theme-ui-line) + 2 * var(--theme-space-16)); padding: 0 var(--theme-space-18); }
+:where(.sf-overlay:not([data-role^="omp."], .at-caret, .at-node)) .sf-ov-body { gap: var(--theme-space-16); padding: var(--theme-space-16) var(--theme-space-18); }
+:where(.sf-overlay:not([data-role^="omp."], .at-caret, .at-node)) .sf-ov-card { border-radius: var(--theme-radius-card); font: var(--theme-ui-size) / var(--theme-ui-line) var(--sf-sans); }
+.sf-ov-ic { flex: none; display: grid; place-items: center; width: 16px; height: 16px; color: var(--sf-t3); }
+.sf-ov-ic .ico { width: 16px; height: 16px; }
+.sf-ov-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sf-ov-meta { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: var(--theme-detail-size) / var(--theme-detail-line) var(--sf-sans); color: var(--sf-t3); }
+.sf-ov-end { flex: none; display: flex; align-items: center; gap: var(--theme-space-6); margin-left: auto; }
+.sf-ov-foot { flex: none; display: flex; flex-direction: column; padding: var(--theme-space-9) var(--theme-space-12); box-shadow: inset 0 1px 0 var(--sf-l1); }
+.sf-overlay.at-side { --ov-size: 400px; flex-direction: row; align-items: stretch; padding: 0; overflow: hidden; }
+.sf-overlay.at-side.sz-sm { --ov-size: 320px; }
+.sf-overlay.at-side.sz-lg { --ov-size: 560px; }
+.sf-overlay.at-side.side-left { justify-content: flex-start; }
+.sf-overlay.at-side.side-right { justify-content: flex-end; }
+.sf-overlay.at-side.side-bottom { --ov-size: 50%; flex-direction: column; justify-content: flex-end; }
+.sf-overlay.at-side.side-bottom.sz-sm { --ov-size: 33%; }
+.sf-overlay.at-side.side-bottom.sz-lg { --ov-size: 75%; }
+.sf-overlay.at-side.inset { padding: var(--theme-space-8); }
+.sf-overlay.at-side > .sf-ov-card { flex: none; width: var(--ov-size); max-width: 100%; max-height: 100%; border-radius: 0; }
+.sf-overlay.at-side.side-bottom > .sf-ov-card { flex: 0 0 var(--ov-size); width: auto; min-height: 0; padding-top: var(--theme-space-10); border-radius: var(--theme-radius-card) var(--theme-radius-card) 0 0; }
+.sf-overlay.at-side.side-bottom > .sf-ov-card::before {
+  content: ""; position: absolute; top: var(--theme-space-6); left: 50%; width: 36px; height: 5px; margin-left: calc(-1 * var(--theme-space-18)); border-radius: var(--theme-radius-round); background: var(--sf-l1);
+}
+.sf-overlay.at-side.side-bottom .sf-ov-head { min-height: 44px; }
+.sf-overlay.at-side.inset > .sf-ov-card { border-radius: var(--theme-radius-card); }
+/* Keep the jump button below the panel's scroll view instead of over its text. */
+.sf-reader .sf-overlay.at-side .sf-scroll.stick > .sf-scroll-dock {
+  position: static; align-self: end; flex: none; margin: 0 var(--theme-space-6) var(--theme-space-4);
+}

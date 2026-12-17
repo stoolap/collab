@@ -122,7 +122,7 @@ function colorViolations(css: string, file: string): string[] {
   parse(css, { from: file }).walkDecls(({ prop, value, parent, source }) => {
     const selectors = parent?.type === "rule" ? parent.selectors : [];
     if (/^(-webkit-)?mask(?:-|$)/.test(prop) ||
-        (file === "tsp/kinds/code.css" && selectors.length === 1 && selectors[0] === ".sf-ansi" && /^--ansi(?:[0-9]|1[0-5])$/.test(prop))) return;
+        (file === "tsp/kinds/ansi.css" && selectors.length === 1 && selectors[0] === ".sf-ansi" && /^--ansi(?:[0-9]|1[0-5])$/.test(prop))) return;
     const at = `${file}:${source?.start?.line}`;
     const values = value.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|url\([^)]+\)/g, "");
     const literal = /#[\da-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|color|light-dark)\(|\boklch\((?!from\s+var\()/i;
@@ -204,6 +204,73 @@ test("page and surface CSS use the theme's type scale", () => {
   ]);
 });
 
+function measureViolations(css: string, file: string) {
+  const violations: string[] = [];
+  parse(css, { from: file }).walkDecls(({ prop, value, source }) => {
+    // Keep fallbacks to var() visible. The name itself is not a value.
+    const values = value.replace(/--[\w-]+/g, "");
+    const space = /^(?:padding|scroll-padding|margin|inset)(?:-|$)|^(?:(?:row|column)-)?gap$/.test(prop)
+      || /^(?:top|right|bottom|left)$/.test(prop) || /^--(?:[\w-]+-)?(?:gap|radius|inset|padding)$/.test(prop);
+    const radius = /^border(?:-[\w-]+)?-radius$/.test(prop);
+    const shadow = /shadow$/.test(prop);
+    const motion = /^(?:animation|transition)(?:-|$)/.test(prop);
+    const lengths = values.match(/[-+]?(?:\d*\.)?\d+(?:px|r?em|ch|ex|(?:[dls])?v[wh]|vmin|vmax)\b/gi) ?? [];
+    const nonzero = lengths.filter(n => parseFloat(n) !== 0);
+    // Zero offsets and a one-pixel line are not elevations. Percentages and masks are not layout measures.
+    const onePixelLine = nonzero.length === 1 && /(?:^|,\s*)(?:inset )?(?:-?1px 0(?: 0)?|0 -?1px 0|0 0 0 1px)\s/.test(values);
+    const literal = (space || radius) && nonzero.length > 0
+      || shadow && nonzero.length > 0 && !onePixelLine
+      || motion && /(?:^|[\s,(])(?:\d*\.)?\d+m?s\b/i.test(values);
+    if (literal) violations.push(`${file}:${source?.start?.line}: use a theme measure (${prop})`);
+  });
+  return violations;
+}
+
+test("family and connection CSS use theme measures", () => {
+  const files = [...pageSources()].filter(([file]) => file === "pages/live.css" ||
+    (file.startsWith("tsp/kinds/") && file.endsWith(".css")));
+  expect(files.flatMap(([file, css]) => measureViolations(css, file))).toEqual([]);
+  expect(measureViolations(`.sample {
+    padding: var(--theme-space-4, 4px);
+    gap: 8px;
+    margin: auto 0 10%;
+    inset: 0px;
+    border-start-start-radius: 8px;
+    box-shadow: inset 0 0 0 1px var(--theme-border);
+    box-shadow: 0 4px 12px var(--theme-shadow-raised);
+    animation: pulse .3s ease-out;
+    transition: opacity var(--theme-motion-short);
+    mask-image: linear-gradient(black 20%, transparent);
+    --gap: 3px;
+    box-shadow: 0 0 1px var(--theme-text);
+    box-shadow: var(--theme-elevation-raised), inset 0 0 0 1px var(--theme-border);
+  }`, "sample.css")).toEqual([
+    "sample.css:2: use a theme measure (padding)", "sample.css:3: use a theme measure (gap)",
+    "sample.css:6: use a theme measure (border-start-start-radius)", "sample.css:8: use a theme measure (box-shadow)",
+    "sample.css:9: use a theme measure (animation)", "sample.css:12: use a theme measure (--gap)",
+    "sample.css:13: use a theme measure (box-shadow)",
+  ]);
+});
+
+test("physical and logical insets enforce the same theme rule", () => {
+  expect(measureViolations(`.sample {
+    inset: auto 10px 4px;
+    left: 10px;
+    right: var(--theme-space-10, 10px);
+    bottom: calc(50% + 4px);
+    top: -4px;
+    inset-block-end: 4px;
+    top: 0;
+    bottom: 0px;
+    left: 50%;
+    right: var(--theme-space-4);
+  }`, "sample.css")).toEqual([
+    "sample.css:2: use a theme measure (inset)", "sample.css:3: use a theme measure (left)",
+    "sample.css:4: use a theme measure (right)", "sample.css:5: use a theme measure (bottom)",
+    "sample.css:6: use a theme measure (top)", "sample.css:7: use a theme measure (inset-block-end)",
+  ]);
+});
+
 function runtimeImports(file: string, source: string): string[] {
   const imports: string[] = [];
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
@@ -245,8 +312,8 @@ function structureViolations(files: ReadonlyMap<string, string>, entries: string
     graph.set(file, edges);
     for (const specifier of runtimeImports(file, source)) {
       const [name, query] = specifier.split("?");
-      if (file.startsWith("tsp/") && name.endsWith(".css") && query !== "raw") {
-        violations.push(`${file}: surface CSS requires ?raw (${specifier})`);
+      if (file.startsWith("tsp/") && name.endsWith(".css") && query !== "inline") {
+        violations.push(`${file}: surface CSS requires ?inline (${specifier})`);
       }
       const target = sourceTarget(files, file, name);
       if (target) edges.push(target);
@@ -326,11 +393,11 @@ test("page source rules catch cycles, unused modules, and global TSP CSS", () =>
     ["unused.ts", "export type T = number;"],
   ]);
   expect(structureViolations(files, ["live-page.ts"])).toEqual([
-    "tsp/view.tsx: surface CSS requires ?raw (./view.css)",
+    "tsp/view.tsx: surface CSS requires ?inline (./view.css)",
     "tsp/view.tsx: runtime import cycle (tsp/view.tsx → tsp/child.ts → tsp/view.tsx)",
     "unused.ts: not reachable from a page",
   ]);
-  files.set("tsp/view.tsx", `import "./view.css?raw"; export { x } from "./child";`);
+  files.set("tsp/view.tsx", `import styles from "./view.css?inline"; export { x } from "./child"; export { styles };`);
   files.set("tsp/child.ts", `import type { V } from "./view"; import { type W } from "./view"; export type { V } from "./view";`);
   expect(structureViolations(files, ["live-page.ts"])).toEqual(["unused.ts: not reachable from a page"]);
 });

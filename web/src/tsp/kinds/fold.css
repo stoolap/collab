@@ -2,33 +2,33 @@
   appearance: none;
   background: transparent;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--theme-radius-small);
   color: var(--t1);
   display: flex;
-  gap: 8px;
+  gap: var(--theme-space-8);
   align-items: center;
   align-self: flex-start;
   font: inherit;
   max-width: 100%;
-  padding: 2px 4px;
+  padding: var(--theme-space-2) var(--theme-space-4);
   text-align: start;
 }
 button:is(.sf-work-head, .sf-work-line, .sf-thinking-head) { cursor: pointer; }
 button:is(.sf-work-head, .sf-work-line, .sf-thinking-head):hover { background: var(--outline); }
 button:is(.sf-work-head, .sf-work-line, .sf-thinking-head):focus-visible { outline: 2px solid var(--sf-c-accent); }
-.sf-main > :is(.sf-work-line, .sf-work-open, .sf-work-now) { margin-block-start: -12px; }
+.sf-main > :is(.sf-work-line, .sf-work-open, .sf-work-now) { margin-block-start: calc(-1 * var(--theme-space-12)); }
 .sf-folded { display: none !important; }
-.sf-work-open { margin-inline-start: 8px; }
+.sf-work-open { margin-inline-start: var(--theme-space-8); }
 .sf-work-open.nopreview > :is(.sf-tool-body, .sf-card-body) { display: flex; }
 .sf-work-open.sf-tool.card:not(.st-ask, :has(> .sf-tool-head[role="button"], > .sf-tool-head button)) { background: transparent; border: 0; }
 .sf-work-open.sf-tool:not(.st-ask, :has(> .sf-tool-head[role="button"], > .sf-tool-head button)) > .sf-tool-head { display: none; }
 .sf-work-open.sf-tool:not(.st-ask, :has(> .sf-tool-head[role="button"], > .sf-tool-head button)) > .sf-tool-body:empty { display: none; }
-.sf-fold-icon, .sf-fold-older { position: relative; display: inline-flex; align-items: center; gap: 3px; }
+.sf-fold-icon, .sf-fold-older { position: relative; display: inline-flex; align-items: center; gap: var(--theme-space-3); }
 .sf-fold-icon:is([data-access="write"], [data-access="execute"])::after {
   content: "";
   position: absolute;
-  inset-inline-end: -2px;
-  inset-block-end: -1px;
+  inset-inline-end: var(--theme-fold-mark-end);
+  inset-block-end: var(--theme-fold-mark-bottom);
   width: 5px;
   height: 5px;
   border-radius: 50%;
@@ -46,5 +46,5 @@ button:is(.sf-work-head, .sf-work-line, .sf-thinking-head):focus-visible { outli
 .sf-thinking > .sf-section-head { display: none; }
 .sf-thinking > .sf-section-body.sf-stack { display: flex; }
 .sf-thinking-rail { position: relative; font-style: italic; color: var(--theme-muted); }
-.sf-thinking-rail::before { content: "•"; position: absolute; inset-inline-start: 7px; }
+.sf-thinking-rail::before { content: "•"; position: absolute; inset-inline-start: var(--theme-space-7); }
 .sf-thinking-first.sf-thinking-rail::before { content: "◈"; }

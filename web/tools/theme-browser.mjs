@@ -3,6 +3,37 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { brandRecording, imagesReady } from "./image-browser.mjs";
 
+export async function verifyThemeMeasures(evaluate) {
+  const result = await evaluate(`(async () => {
+    await window.drawRecording([
+      { dir: 'out', verb: 'o', body: { id: 'measures' } },
+      { dir: 'out', verb: 'f', body: { sf: 'measures', s: 1, ops: [
+        ['add', 'card', 'measures', null, { id: 'card', k: 'card', p: { head: 'Style measures' }, c: [
+          { id: 'button', k: 'button', p: { text: 'Save' } },
+        ] }],
+      ] } },
+    ], null);
+    const host = document.querySelector('.tsp-surface');
+    const root = host.shadowRoot;
+    const measure = () => {
+      const card = getComputedStyle(root.querySelector('.sf-card'));
+      const head = getComputedStyle(root.querySelector('.sf-card-head'));
+      const button = getComputedStyle(root.querySelector('.sf-button'));
+      return [card.borderRadius, head.gap, button.borderRadius, button.gap];
+    };
+    const before = measure();
+    host.style.setProperty('--theme-radius-card', '18px');
+    host.style.setProperty('--theme-radius-small', '9px');
+    host.style.setProperty('--theme-space-6', '10px');
+    const after = measure();
+    window.recording.dispose();
+    return { before, after };
+  })()`);
+  assert.deepEqual(result, { before: ["12px", "6px", "6px", "6px"], after: ["18px", "10px", "9px", "10px"] },
+    "the card and button both take their spacing and corners from the theme");
+  console.log("Chromium: changing theme measures resizes the card and button");
+}
+
 // Run in Chromium. Check text nodes, form text and placeholders, not just a sample of CSS variables.
 function visibleContrast(root) {
   const context = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true });

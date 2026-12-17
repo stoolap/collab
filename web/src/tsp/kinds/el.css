@@ -1,7 +1,7 @@
 /* el: the default look of labels, controls and tables, adapted from Tern 0.9.59 (121fc3e) elements/el.
  * MIT, Copyright (c) 2026 Stencil Labs, Inc. See TERN-LICENSE.txt.
  * Every rule has no more weight than a bare tag, so a program's sheet wins. Colors are web defaults. */
-:where(label.sf-el) { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+:where(label.sf-el) { display: inline-flex; align-items: center; gap: var(--theme-space-6); cursor: pointer; }
 :where(label.sf-el:has(> [aria-disabled="true"]:first-child)) { cursor: default; }
 :where(.sf-el[aria-checked]) {
   position: relative;
@@ -9,32 +9,32 @@
   display: inline-block;
   width: 15px;
   height: 15px;
-  border-radius: 4px;
+  border-radius: var(--theme-radius-small);
   background: color-mix(in srgb, var(--t1) 5%, var(--page));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--t1) 28%, transparent);
   cursor: pointer;
-  transition: background-color .15s, box-shadow .15s;
+  transition: background-color var(--theme-motion-quick), box-shadow var(--theme-motion-quick);
 }
 :where(.sf-el[role="radio"]) { border-radius: 50%; }
 :where(.sf-el[aria-checked]:hover) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--t1) 45%, transparent); }
 :where(.sf-el[aria-checked="true"]) { background: var(--sf-c-accent); box-shadow: none; }
-:where(.sf-el[aria-checked="true"])::after { content: ""; position: absolute; animation: sf-el-in .15s ease-out; }
+:where(.sf-el[aria-checked="true"])::after { content: ""; position: absolute; animation: sf-el-in var(--theme-motion-quick) ease-out; }
 :where(.sf-el[role="checkbox"][aria-checked="true"])::after {
-  left: 5px; top: 2px; width: 4px; height: 8px;
+  left: var(--theme-space-5); top: var(--theme-space-2); width: 4px; height: 8px;
   border: solid var(--theme-on-accent); border-width: 0 2px 2px 0; rotate: 45deg;
 }
-:where(.sf-el[role="radio"][aria-checked="true"])::after { inset: 5px; border-radius: 50%; background: var(--theme-on-accent); }
+:where(.sf-el[role="radio"][aria-checked="true"])::after { inset: var(--theme-space-5); border-radius: 50%; background: var(--theme-on-accent); }
 :where(.sf-el[aria-disabled="true"]) { opacity: .45; cursor: default; }
 @keyframes sf-el-in { from { scale: .4; opacity: 0; } }
 
 :where(table.sf-el) { border-collapse: collapse; font-variant-numeric: var(--theme-numbers); }
 :where(th.sf-el) {
-  padding: 0 7px;
+  padding: 0 var(--theme-space-7);
   font: var(--theme-medium) var(--theme-ui-size) / var(--theme-ui-line) var(--sf-sans);
   text-align: left;
   color: var(--theme-muted);
   border-bottom: 1px solid color-mix(in srgb, var(--t1) 14%, transparent);
 }
-:where(td.sf-el) { padding: 3px 7px; border-bottom: 1px solid color-mix(in srgb, var(--t1) 8%, transparent); }
+:where(td.sf-el) { padding: var(--theme-space-3) var(--theme-space-7); border-bottom: 1px solid color-mix(in srgb, var(--t1) 8%, transparent); }
 :where(tr.sf-el:last-child > td.sf-el) { border-bottom: 0; }
 :where(tr.sf-el.sf-act:hover) { background: color-mix(in srgb, var(--t1) 5%, transparent); }

@@ -29,7 +29,7 @@ See [fixtures/README.md](fixtures/README.md) to export SDK recordings.
 4. Give each decision or drawing operation one implementation: action permission,
    spans, and semantic colors are examples. Call that implementation from each
    place that needs it. (Checked in review.)
-5. Import library CSS with `?raw` and apply it to the surface. Do not add library
+5. Import library CSS with `?inline` and apply it to the surface. Do not add library
    styles to the host page. ([Boundary tests][boundaries].)
 6. Do not form cycles with runtime imports. Type-only imports are not runtime
    dependencies. ([Boundary tests][boundaries].)

@@ -23,44 +23,35 @@
 body { margin: 0; }
 #surface { --collab-brand: var(--theme-brand); height: 100dvh; }
 #connection {
-  --connection-gutter: 1rem;
   --connection-width: 384px;
-  --connection-padding: clamp(1rem, 5vw, 1.5rem);
-  --connection-top: min(10vh, 4.5rem);
-  --connection-space: 1.25rem;
   /* 120px wide, smaller in a narrow or short window so the card stays in view. */
   --connection-logo: clamp(64px, min(30vw, 18vh), 120px);
-  --connection-logo-space: 1.5rem;
-  --connection-gap: .5rem;
-  --connection-round: .75rem;
-  --code-gap: .375rem;
-  --code-round: .4rem;
   --code-height: clamp(48px, 16vw, 64px);
   --code-focus: 2px;
   --code-caret-height: 1em;
-  width: min(var(--connection-width), calc(100% - 2 * var(--connection-gutter)));
-  margin: var(--connection-top) auto var(--connection-space);
+  width: min(var(--connection-width), calc(100% - 2 * var(--theme-connection-gutter)));
+  margin: var(--theme-connection-top) auto var(--theme-connection-space);
   text-align: center;
 }
 .connection-card {
-  padding: var(--connection-padding);
+  padding: var(--theme-connection-padding);
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: var(--connection-round);
+  border-radius: var(--theme-radius-card);
 }
-.connection-logo svg { display: block; width: var(--connection-logo); height: auto; margin: 0 auto var(--connection-logo-space); color: var(--theme-brand); }
+.connection-logo svg { display: block; width: var(--connection-logo); height: auto; margin: 0 auto var(--theme-connection-logo-space); color: var(--theme-brand); }
 #title { margin: 0; font-size: var(--theme-title-size); line-height: var(--theme-title-line); font-weight: var(--theme-semibold); letter-spacing: var(--theme-tracking-heading); }
-#status { color: var(--muted); margin: var(--connection-gap) 0 0; }
-#pair { display: grid; gap: var(--connection-gap); margin-top: var(--connection-space); }
+#status { color: var(--muted); margin: var(--theme-connection-gap) 0 0; }
+#pair { display: grid; gap: var(--theme-connection-gap); margin-top: var(--theme-connection-space); }
 #pair label, .code-slots span { font-weight: var(--theme-semibold); }
 .code-entry { position: relative; }
-.code-slots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto repeat(3, minmax(0, 1fr)); gap: var(--code-gap); align-items: center; }
+.code-slots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto repeat(3, minmax(0, 1fr)); gap: var(--theme-connection-code-gap); align-items: center; }
 .code-slots span {
   display: grid;
   place-items: center;
   height: var(--code-height);
   border: 1px solid var(--border);
-  border-radius: var(--code-round);
+  border-radius: var(--theme-radius-small);
   background: var(--page);
   font-size: var(--theme-code-digit);
 }
@@ -73,10 +64,10 @@ body { margin: 0; }
 }
 #code { position: absolute; inset: 0; width: 100%; opacity: 0; font: inherit; font-size: var(--theme-code-digit); cursor: text; }
 #pair button {
-  margin-block-start: var(--connection-gap);
-  padding: var(--connection-gap) var(--connection-gutter);
+  margin-block-start: var(--theme-connection-gap);
+  padding: var(--theme-connection-gap) var(--theme-connection-gutter);
   border: 0;
-  border-radius: var(--code-round);
+  border-radius: var(--theme-radius-small);
   font: inherit;
   font-weight: var(--theme-medium);
   color: var(--on-accent);
@@ -86,12 +77,12 @@ body { margin: 0; }
 #pair button:focus-visible { outline: var(--code-focus) solid var(--accent); outline-offset: var(--code-focus); }
 #notice {
   position: fixed;
-  inset: auto 1rem 1rem auto;
+  inset: auto var(--theme-connection-gutter) var(--theme-connection-gutter) auto;
   max-width: calc(100% - 2rem);
   margin: 0;
-  padding: .65rem 1rem;
+  padding: var(--theme-notice-padding);
   border: 1px solid var(--border);
-  border-radius: .4rem;
+  border-radius: var(--theme-radius-small);
   background: var(--panel);
   z-index: 1;
 }

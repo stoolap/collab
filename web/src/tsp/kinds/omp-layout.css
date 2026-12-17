@@ -24,7 +24,7 @@
 [data-role="omp.composer.to"] { gap: var(--omp-role-gap); padding-inline: var(--omp-role-gap); }
 [data-role="omp.composer.to.name"] {
   padding-inline: var(--omp-role-gap);
-  border-radius: 1em;
+  border-radius: var(--theme-radius-round);
   color: var(--theme-accent-on-tint);
   background: color-mix(in srgb, var(--theme-accent) 10%, var(--page));
 }

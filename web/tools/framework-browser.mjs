@@ -16,6 +16,7 @@ import { captureField, capturePreview, captureRecordings, installRecordingPage, 
   verifyGestures, verifyStandalone } from "./recording-browser.mjs";
 import { verifyScrolling } from "./scroll-browser.mjs";
 import { capturePalette, verifyKindStyles, verifyRichSpans, verifyStyles } from "./style-browser.mjs";
+import { verifyThemeMeasures } from "./theme-browser.mjs";
 
 const args = process.argv.slice(2);
 const families = ["styles", "layout", "input", "recordings"];
@@ -83,6 +84,7 @@ try {
   if (run("recordings") || palette) await verifyStandalone(ctx);
   if (run("styles")) await verifyStyles(ctx);
   if (run("styles") || run("layout") || run("recordings")) await installRecordingPage(evaluate);
+  if (run("styles")) await verifyThemeMeasures(evaluate);
   if (palette) await capturePalette(ctx);
   else {
     if (run("styles")) await verifyContent(evaluate);
