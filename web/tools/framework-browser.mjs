@@ -1124,6 +1124,60 @@ try {
     if (shots) await capture("following-after-return");
     console.log("Chromium: following survives message, dock and font reflow; wheel, scrollbar, touch and keys preserve Tern behavior");
   }
+  // A clamped message preview passes the top edge of a view that follows the end, and the view holds
+  // still in every frame. A work line keeps its name on one line beside a long command.
+  {
+    const out = (verb, body) => ({ dir: "out", verb, body });
+    const rows = Array.from({ length: 30 }, (_, i) => ({ id: `row${i}`, k: "text", p: { text: `History row ${i}` } }));
+    const tool = (id, title, target) => ({ id, k: "tool", p: { role: "omp.tool.bash", name: "bash", frame: "inline", status: "done", title, at: 750, took: 1,
+      target, targetKind: "command", access: "execute", collapsible: true, collapsed: true, preview: "children" } });
+    const command = `set -eu; d=/tmp/collab/web3/2065; ffmpeg -hide_banner -loglevel error -y -i "$d/tern/hud-open.png" -i "$d/deferred/task-hud-1000.png" ${"-i /tmp/x.png ".repeat(8)}`;
+    await evaluate(`window.drawKind(${JSON.stringify([
+      out("o", { id: "edge", mode: "screen" }), out("f", { sf: "edge", s: 1, ops: [
+        ["add", "main", "edge", null, { id: "main", k: "col", c: [...rows,
+          { id: "note", k: "message", p: { author: "@cedar", chatPart: "reply", side: "start" }, c: [
+            { id: "note.fold", k: "card", p: { head: "Closing note", collapsible: true, collapsed: true, preview: { lines: 2 } }, c: [
+              { id: "note.fold.t", k: "md", p: { text: "A saved report is compared.\n\nThe generator keeps every header.\n\nThe result matches." } }] }] },
+          tool("w1", "@web3 · Bash", command), tool("w2", "@opus · Bash", "ls"), tool("w3", `@${"long-member-name-".repeat(6)} · Bash`, command),
+          { id: "reply", k: "text", p: { text: "The last message." } }] }],
+        ["add", "dock", "edge", null, { id: "dock", k: "col", c: [{ id: "draft", k: "editor", p: { text: "", variant: "field" } }] }],
+      ] }),
+    ])}, false)`);
+    const walk = await evaluate(`(async () => {
+      const view = document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-main-viewport');
+      const frame = () => new Promise(r => requestAnimationFrame(r));
+      const spacer = view.firstElementChild.appendChild(document.createElement('div'));
+      const worst = { gap: 0, moved: 0 };
+      try {
+        for (let h = 0; h <= view.clientHeight; h += 3) {
+          spacer.style.height = h + 'px';
+          await frame(); await frame();
+          const heights = [];
+          for (let i = 0; i < 3; i++) { await frame(); heights.push(view.scrollHeight); }
+          worst.gap = Math.max(worst.gap, view.scrollHeight - view.clientHeight - view.scrollTop);
+          worst.moved = Math.max(worst.moved, Math.max(...heights) - Math.min(...heights));
+        }
+      } finally { spacer.remove(); }
+      return worst;
+    })()`);
+    assert.ok(walk.gap <= 2 && walk.moved === 0, `a clamped preview at the top edge moved the followed end: ${JSON.stringify(walk)}`);
+    for (const width of [360, 1400]) {
+      await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+      const lines = await evaluate(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))).then(() => {
+        const root = document.querySelector('.tsp-surface').shadowRoot;
+        const right = root.querySelector('.sf-main').getBoundingClientRect().right;
+        return [...root.querySelectorAll('.sf-work-line')].map(line => ({ text: line.textContent.slice(0, 24),
+          height: Math.round(line.getBoundingClientRect().height), over: Math.round(line.getBoundingClientRect().right - right),
+          name: Math.round(line.querySelector('.sf-fold-label').getBoundingClientRect().height) }));
+      })`);
+      assert.equal(lines.length, 3, "three work lines");
+      for (const line of lines) {
+        assert.ok(line.height === lines[1].height && line.name < 2 * lines[1].name && line.over <= 0, `${width} px: ${JSON.stringify(line)} beside ${JSON.stringify(lines[1])}`);
+      }
+    }
+    await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+    console.log("Chromium: a clamped preview at the top edge keeps the followed end still; work line names stay on one line at 360 and 1400 px");
+  }
   // A short pane: the tray's cards shrink to one line, then to dots, and the transcript keeps 200 px.
   {
     const records = readFileSync(new URL("tray.jsonl", fixtures), "utf8").trim().split("\n").map(JSON.parse).filter(record => record.dir === "out");

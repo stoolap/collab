@@ -101,7 +101,7 @@ function StepLine({ step, open, toggle }: { step: Step; open: boolean; toggle: (
   return <button type="button" className="sf-work-line" aria-expanded={open} title={step.took ? seconds(step.took) : undefined}
     {...localButton(toggle)}>
     <span className="sf-fold-icon" data-access={step.access} data-status={step.status}><Icon name={step.icon} /></span>
-    <span>{step.label}</span><Stat added={step.added} removed={step.removed} />{step.detail && <span className="sf-fold-detail">{step.detail}</span>}
+    <span className="sf-fold-label">{step.label}</span><Stat added={step.added} removed={step.removed} />{step.detail && <span className="sf-fold-detail">{step.detail}</span>}
   </button>;
 }
 

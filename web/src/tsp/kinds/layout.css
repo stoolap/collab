@@ -68,6 +68,9 @@
 .sf-unsupported { border-inline-start: 2px solid var(--outline); padding-inline-start: 6px; min-width: 0; }
 .sf-unsupported-label { color: var(--sf-c-accent); overflow-wrap: anywhere; }
 .sf-main :where(.sf-col, .sf-card-body, .sf-section-body) > * { content-visibility: auto; contain-intrinsic-size: auto none auto 18px; }
+/* A clamped preview clips its text. Chromium skips that text at the view's top edge and gives it the
+   18px placeholder, the card shrinks, the text comes back: a view that follows the end jumps every frame. */
+.sf-main .clamped :where(.sf-col, .sf-card-body, .sf-section-body) > * { content-visibility: visible; }
 
 .sf-col, .sf-row, .sf-stack, .sf-scroll-view { display: flex; min-width: 0; }
 .sf-col, .sf-stack, .sf-scroll-view { flex-direction: column; }
