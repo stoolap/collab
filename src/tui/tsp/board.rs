@@ -15,6 +15,7 @@
 //! The board in tern: the task queue, the checklist and the polls.
 
 use super::*;
+use crate::tui::render::TASK_USAGE_METRICS;
 
 impl App {
     /// The board's tasks as a checklist: a task with parts is a phase (its
@@ -106,7 +107,11 @@ impl App {
         let _ = self.hub.measured(|all| {
             for item in phases.iter_mut().flat_map(|p| p["items"].as_array_mut().into_iter().flatten()) {
                 let Some(id) = number(&item["id"]) else { continue };
-                let said: Vec<String> = crate::store::measured_of(all, id).iter().map(measure).collect();
+                let said: Vec<String> = crate::store::measured_of(all, id)
+                    .iter()
+                    .filter(|m| m.name != "group cost" && !TASK_USAGE_METRICS.contains(&m.name.as_str()))
+                    .map(measure)
+                    .collect();
                 if said.is_empty() {
                     continue;
                 }

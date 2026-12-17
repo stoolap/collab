@@ -10948,15 +10948,28 @@ fn task_usage_metrics_record_antigravity_tokens_without_requests() {
          tokens_output | 900 | -"
     );
 
-    // Board and Spend metric readers render tasks without `requests` cleanly.
+    drop(app.spend());
+}
+
+#[test]
+fn task_note_keeps_member_measurements_and_owner_without_raw_usage() {
+    use crate::runtime::hub::SYSTEM;
+
+    let app = App::offline(&["alex"]);
+    let mut body = String::new();
+    let id = app.hub.add_task("Layout", "sam", None, &[], i64::MAX, &mut body).unwrap().unwrap();
+    let mut title = String::new();
+    app.hub.write(|s| s.claim(id, "alex", &mut title)).unwrap();
+    app.hub.write(|s| s.done(id, "alex", Some("done"), None, &mut title)).unwrap();
+    super::super::render::used(&app.hub, id, [4, 12_000, 7_000, 900]).unwrap();
+    app.hub.add_metric(id, SYSTEM, "group cost", 0.17, Some("$"), None, None).unwrap();
+    for v in [12.5, 7.25] {
+        app.hub.add_metric(id, "alex", "layout", v, Some("ms"), None, None).unwrap();
+    }
     let mut board = String::new();
     app.hub.board(&mut board).unwrap();
-    let phases = app.board_phases(&board).unwrap().to_string();
-    assert!(
-        phases.contains("tokens_input 12000") && !phases.contains(&format!("{id} · Antigravity metrics\",\"status\":\"done\",\"note\":\"@alex · requests")),
-        "{phases}"
-    );
-    drop(app.spend());
+    let phases = app.board_phases(&board).unwrap();
+    assert_eq!(phases[0]["items"][0]["note"], "@alex · layout 12.5 → 7.25 ms (2)", "{phases}");
 }
 
 /// What Tern's Spend sheet costs a frame for a group of plan and API

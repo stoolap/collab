@@ -234,6 +234,11 @@ pub(super) fn staged(scene: &str) -> io::Result<App> {
                         Ok(())
                     })
                     .map_err(io::Error::other)?;
+                super::render::used(&app.hub, 1, [63, 7_711_038, 7_607_042, 12_134]).map_err(io::Error::other)?;
+                app.hub.add_metric(1, SYSTEM, "group cost", 0.17, Some("$"), None, None).map_err(io::Error::other)?;
+                for v in [12.5, 7.25] {
+                    app.hub.add_metric(1, "bob", "layout", v, Some("ms"), None, None).map_err(io::Error::other)?;
+                }
                 app.panel = Some((Panel::Tasks, 0));
             }
             if scene == "members" {

@@ -163,6 +163,8 @@ pub(super) fn actor(p: &Posted) -> Option<&str> {
     p.about.actor.as_deref().or_else(|| p.body.strip_prefix('@')?.split_once(' ').map(|(who, _)| who))
 }
 
+pub(super) const TASK_USAGE_METRICS: [&str; 4] = ["requests", "tokens_input", "tokens_cached", "tokens_output"];
+
 /// Keeps what a task's requests used, one metric each, the same for every
 /// harness; `requests` is omitted when the count is unknown (0) while tokens
 /// are present, and nothing is written when all counts are 0.
@@ -170,11 +172,12 @@ pub(super) fn used(hub: &Hub, task: i64, [n, input, cached, output]: [u64; 4]) -
     if n == 0 && input == 0 && cached == 0 && output == 0 {
         return Ok(());
     }
+    let [requests, tokens_input, tokens_cached, tokens_output] = TASK_USAGE_METRICS;
     if n > 0 {
-        hub.add_metric(task, SYSTEM, "requests", n as f64, None, None, None)?;
+        hub.add_metric(task, SYSTEM, requests, n as f64, None, None, None)?;
     }
     let input = (input, Some("cache reads and writes in it"));
-    for (name, (v, note)) in [("tokens_input", input), ("tokens_cached", (cached, None)), ("tokens_output", (output, None))] {
+    for (name, (v, note)) in [(tokens_input, input), (tokens_cached, (cached, None)), (tokens_output, (output, None))] {
         hub.add_metric(task, SYSTEM, name, v as f64, None, None, note)?;
     }
     Ok(())
