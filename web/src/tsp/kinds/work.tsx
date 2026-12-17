@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { object } from "../../engine";
-import { classes, number, ownClick, pick, text, type NodeView, type Renderers } from "../common";
+import { classes, number, ownClick, pick, plain, text, type NodeView, type Renderers } from "../common";
 import { spans } from "./text";
 import { Icon, Keys } from "./symbols";
 
@@ -331,7 +331,7 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
   });
   return <div {...attrs} className={classes(attrs.className, mode, open && "open")} role="group" aria-label={attrs["aria-label"] ?? `Todos, ${done} of ${items.length} done`}>
     {mode === "hud" ? <><button ref={pill} className="sf-ck-pill" type="button" aria-expanded={open} {...hud}>
-      <Ring done={done} total={items.length} /><span className="t">{current ? spans(current.text) : items.length === done && items.length ? "All done" : "Todos"}</span><span className="n">{done}/{items.length}</span></button>
+      <Ring done={done} total={items.length} /><span className="t" title={current ? plain(current.text) : undefined}>{current ? spans(current.text) : items.length === done && items.length ? "All done" : "Todos"}</span><span className="n">{done}/{items.length}</span></button>
       {open && <div ref={popup} className="sf-ck-pop">{list()}</div>}</> : mode === "reminder" ? <>
       <button className="sf-ck-rh" type="button" aria-expanded={open} {...ownClick({ onClick: () => { if (canAct()) setOpen(!open); } })}>
         <span className="ic" aria-hidden="true">△</span><span className="t">{items.length - done} todos still open</span><span className="n">{spans(p.note)}</span><span className="sf-chev" /></button>

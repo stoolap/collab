@@ -49,6 +49,12 @@ shows the provider list, not a live account or model-loading result. The form
 scenes do not submit. The test checks that a fake pasted credential is masked.
 The longer exports stay outside the repository.
 
+`dock.jsonl` is the export's `dock` scene, kept here for the Chromium check of
+the Reader dock: four checks, a long task in the status row, eleven members and
+a suggestion, drawn on the web page's inline surface. The corpus test fails when
+the view no longer draws this copy, apart from elapsed times; copy a fresh
+export over it.
+
 `inventory.json` counts node additions by kind; property writes on additions,
 sets and text changes; and node role writes. These are wire counts, not counts
 of nodes on screen at the end. `unrecorded` separates registered kinds,

@@ -104,9 +104,16 @@
   overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; scrollbar-width: none;
 }
 .sf-tray .sf-tray-strip:focus { outline: none; }
-.sf-tray.more-l .sf-tray-strip { mask-image: linear-gradient(90deg, transparent, black 36px); }
-.sf-tray.more-r .sf-tray-strip { mask-image: linear-gradient(90deg, black calc(100% - 36px), transparent); }
-.sf-tray.more-l.more-r .sf-tray-strip { mask-image: linear-gradient(90deg, transparent, black 36px, black calc(100% - 36px), transparent); }
+.sf-tray.more-l .sf-tray-strip { mask-image: linear-gradient(90deg, transparent, black var(--sf-tray-fade, 36px)); }
+.sf-tray.more-r .sf-tray-strip { mask-image: linear-gradient(90deg, black calc(100% - var(--sf-tray-fade, 36px)), transparent); }
+.sf-tray.more-l.more-r .sf-tray-strip {
+  mask-image: linear-gradient(90deg, transparent, black var(--sf-tray-fade, 36px), black calc(100% - var(--sf-tray-fade, 36px)), transparent);
+}
+/* Reader: a faded edge covers only a card out of view (tray.tsx fits the whole cards between the edges), and
+   with no way back to the main session its column and line are not drawn. */
+.sf-reader .sf-tray .sf-tray-strip { --sf-tray-fade: 24px; scroll-padding-inline: var(--sf-tray-fade); }
+.sf-reader .sf-tray .sf-tray-cards:not(:has(> .sf-tray-main.live)) { --sf-tray-main-w: 0px; }
+.sf-reader .sf-tray .sf-tray-main:not(.live) { display: none; }
 
 /* MAIN: where the user is; while an agent is viewed, the way back to the main session. */
 .sf-tray .sf-tray-main {
@@ -185,14 +192,14 @@
   border-radius: 50%; color: var(--t2); background: var(--page); box-shadow: var(--pop-shadow); opacity: 0; pointer-events: none;
 }
 .sf-tray .sf-tray-chev .ico { width: 13px; height: 13px; }
-.sf-tray .sf-tray-chev.prev { left: 26px; }
+.sf-tray .sf-tray-chev.prev { left: calc(var(--sf-tray-main-w) + 6px); }
 .sf-tray .sf-tray-chev.prev .ico { transform: rotate(90deg); }
 .sf-tray .sf-tray-chev.next { right: 6px; }
 .sf-tray .sf-tray-chev.next .ico { transform: rotate(-90deg); }
 .sf-tray.more-l .sf-tray-cards:hover .sf-tray-chev.prev, .sf-tray.more-r .sf-tray-cards:hover .sf-tray-chev.next { opacity: 1; pointer-events: auto; }
 
 /* The lane under the cards: a segment per card in its state's color, the counts per state, and Tape. */
-.sf-tray .sf-tray-lane { position: absolute; left: 33px; right: 8px; bottom: 0; display: flex; align-items: center; gap: 10px; height: 14px; }
+.sf-tray .sf-tray-lane { position: absolute; left: calc(var(--sf-tray-main-w) + 13px); right: 8px; bottom: 0; display: flex; align-items: center; gap: 10px; height: 14px; }
 .sf-tray .sf-tray-scrub { position: relative; flex: 1 1 0; min-width: 0; height: 14px; }
 .sf-tray .sf-tray-segs { position: absolute; left: 0; right: 0; top: 6px; height: 3px; display: flex; align-items: flex-end; gap: 1px; }
 .sf-tray .sf-tray-segs > i { position: relative; flex: 1 1 0; min-width: 0; height: 3px; border-radius: 1px; background: var(--fleet-c); }

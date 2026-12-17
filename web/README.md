@@ -75,7 +75,7 @@ inspector. The command needs Node and `cargo nextest`. It serves on loopback,
 does not start a live group, and removes the exported recordings when it exits.
 
 **Collab screen comparison.** The Chromium corpus check (#2045) checks visible
-content and child order across 30 recordings, including open permission, plan,
+content and child order across 31 recordings, including open permission, plan,
 and question cards. It compares eight mouse and keyboard sequences with Tern.
 The final visual pass (#2064) uses the same recordings.
 

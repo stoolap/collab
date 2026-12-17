@@ -86,7 +86,7 @@ run: try {
     assert.deepEqual(await evaluate(`(() => {
       const scenes = document.querySelector('#scenes');
       return [scenes.options.length - 1, scenes.value];
-    })()`), [30, "group.jsonl"]);
+    })()`), [31, "group.jsonl"]);
     await evaluate(`(() => {
       const scenes = document.querySelector('#scenes');
       scenes.value = 'paper-kite.jsonl';
@@ -441,6 +441,74 @@ run: try {
   await evaluate(`window.recording.dispose(); document.querySelector('main').style.width = document.querySelector('main').style.height = ''`);
   await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
   console.log("Chromium: Reader alignment, fixed composer, permission scrolling and typography passed at four widths");
+
+  // #26916's dock as collab draws it (fixtures/dock.jsonl): four checks, the status row with a long task, eleven
+  // members and a suggestion, with the tray at its start, scrolled into the middle and at its end.
+  const dockRecords = readFileSync(new URL("../fixtures/dock.jsonl", import.meta.url), "utf8").trim().split("\n").map(JSON.parse)
+    .filter(record => record.verb !== "x");
+  for (const width of [360, 768, 1100, 1920]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`window.drawRecording(${JSON.stringify(dockRecords)}, null, false, true)`);
+    for (const at of ["start", "middle", "end"]) {
+      const dock = await evaluate(`(async () => {
+        const root = document.querySelector('.tsp-surface').shadowRoot;
+        const box = el => el.getBoundingClientRect();
+        const role = name => root.querySelector('[data-role="' + name + '"]');
+        const inside = (outer, inner) => inner.left >= outer.left - 1 && inner.right <= outer.right + 1;
+        const strip = root.querySelector('.sf-tray-strip');
+        const far = strip.scrollWidth - strip.clientWidth;
+        strip.scrollLeft = ${JSON.stringify(at)} === 'start' ? 0 : ${JSON.stringify(at)} === 'end' ? far : far / 2;
+        for (let i = 0; i < 3; i++) await new Promise(r => requestAnimationFrame(r));
+        await new Promise(r => setTimeout(r, 100));
+        const composer = box(root.querySelector('[data-composer-part="composer"]'));
+        const edges = [...root.querySelector('.sf-dock').children].filter(el => box(el).width > 0)
+          .map(el => [el.dataset.role, Math.round(box(el).left - composer.left), Math.round(box(el).right - composer.right)])
+          .filter(([, l, r]) => Math.abs(l) > 1 || Math.abs(r) > 1);
+        const activity = role('omp.hud.activity');
+        const row = box(activity);
+        const spaced = [...role('omp.working').children].map(box);
+        const gaps = spaced.slice(1).map((b, i) => Math.round(b.left - spaced[i].right));
+        const pill = activity.querySelector('.sf-ck-pill');
+        const shown = [activity.querySelector('.sf-elapsed'), role('omp.working.label'), pill.querySelector('.n')]
+          .every(el => box(el).width > 0 && inside(row, box(el)));
+        const bars = [...root.querySelectorAll('[data-role="omp.hud.progress"]')].map(check => box(check.children[1]));
+        const tray = root.querySelector('.sf-tray');
+        const lane = box(strip);
+        const fade = parseFloat(getComputedStyle(strip).getPropertyValue('--sf-tray-fade'));
+        const cards = [...strip.children].map(card => [card, box(card)]);
+        const whole = cards.filter(([, b]) => b.left >= lane.left - 1 && b.right <= lane.right + 1);
+        const faded = whole.filter(([, b]) => tray.classList.contains('more-l') && b.left < lane.left + fade - 1
+          || tray.classList.contains('more-r') && b.right > lane.right - fade + 1).length;
+        const padded = whole.flatMap(([card, b]) => {
+          const pad = getComputedStyle(card);
+          const room = { left: b.left + parseFloat(pad.paddingLeft), right: b.right - parseFloat(pad.paddingRight) };
+          return [...card.querySelectorAll('[data-role^="omp.tray."]')].filter(el => box(el).width > 0 && !inside(room, box(el)))
+            .map(el => el.dataset.role);
+        });
+        const caret = root.querySelector('.sf-caret'), hint = root.querySelector('.sf-ed-ph');
+        const view = root.querySelector('.sf-main-viewport'), dockEl = root.querySelector('.sf-dock');
+        return { edges, gaps: new Set(gaps).size === 1 && gaps[0] > 0, shown, cut: pill.querySelector('.t').title,
+          inRow: [...activity.querySelectorAll('[data-role="omp.working"] > *, .sf-ck-pill, .sf-ck-pill > *')].every(el => box(el).width === 0 || inside(row, box(el))),
+          bars: new Set(bars.map(b => Math.round(b.left) + ':' + Math.round(b.right))).size, whole: whole.length > 0, faded, padded,
+          main: getComputedStyle(root.querySelector('.sf-tray-main')).display === 'none' && Math.round(lane.left) === Math.round(box(tray).left) + 1,
+          joined: getComputedStyle(tray).boxShadow === 'none' && getComputedStyle(root.querySelector('[data-composer-part="composer"]')).borderTopLeftRadius === '0px',
+          well: getComputedStyle(root.querySelector('.sf-editor')).backgroundColor, caret: box(caret).right <= box(hint).left,
+          spill: view.scrollWidth > view.clientWidth || dockEl.scrollWidth > dockEl.clientWidth || document.documentElement.scrollWidth > innerWidth };
+      })()`);
+      assert.deepEqual(dock, { edges: [], gaps: true, shown: true, inRow: true,
+        cut: "1 · Canlı web sayfasında mesajlardaki görseller yüklenmiyor: sayfa kuralı (CSP) data: adreslerini reddediyor (from #26771)",
+        bars: 1, whole: true, faded: 0, padded: [], main: true, joined: true, well: "rgba(0, 0, 0, 0)", caret: true, spill: false },
+        `dock at ${width}px, tray at its ${at}`);
+      if (shots && at === "start") await capture(`dock-${width}`);
+    }
+    if (shots) {
+      await evaluate(`window.drawRecording(${JSON.stringify(dockRecords)}, null, true, true)`);
+      await capture(`dock-${width}-dark`);
+    }
+  }
+  await evaluate(`window.recording.dispose()`);
+  await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+  console.log("Chromium: the dock's rows share the composer's edges; status, checks, tray and composer fit at four widths");
 
   if (corpus && shots && process.env.READER_SHOTS === "1") {
     for (const name of ["group", "mcp-ask", "paper-kite-permission"]) {

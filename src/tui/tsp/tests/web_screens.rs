@@ -51,8 +51,13 @@ fn setup(path: &Path) -> String {
 }
 
 fn record(path: &Path, app: &mut App) -> String {
+    record_as(path, app, SurfaceOptions::screen())
+}
+
+/// The web page's own surface is inline (`web_screen.rs`): its Reader draws only that.
+fn record_as(path: &Path, app: &mut App, options: SurfaceOptions) -> String {
     let mut session = session(path, peer());
-    let surface = session.open(SurfaceOptions::screen()).unwrap();
+    let surface = session.open(options).unwrap();
     session.stylesheet(surface, "collab", Some(SHEET)).unwrap();
     app.tern = true;
     // Help includes the paths of its two config files. The view does not read them.
@@ -257,6 +262,47 @@ fn sdk_web_screen_corpus() {
     app.agents[0].model = Some("openai/fixture".into());
     app.agents[0].effort = Some("high".into());
     save("member-work", record(&temp.path().join("member-work"), &mut app), "Viewing @cedar");
+
+    // #26916's dock: four checks, two of them with a test count, a long task
+    // in work, eleven members and a suggestion in the empty composer
+    let names = ["claude", "fable", "luna", "sol", "carbon", "web1", "web2", "web3", "web4", "opus", "astra"];
+    let mut app = App::offline(&names);
+    let ago = |s| Some(Instant::now() - Duration::from_secs(s));
+    app.entry("fable", Some(1), Kind::Text, "Palet ayrı görevde bitiyor.".into(), String::new());
+    app.agent_event(1, AgentEvent::Suggestion("@fable Palet main'e girince haber ver".into()));
+    for (n, a) in app.agents.iter_mut().enumerate() {
+        (a.context, a.window) = (26_000 + n as u64 * 9_000, 200_000);
+        a.model = Some(["claude-opus-5-5", "claude-fable-5-2", "gpt-6.2-sol"][n % 3].into());
+        if n % 4 == 1 {
+            (a.status, a.since) = (Status::Working, ago(81));
+        }
+    }
+    for (id, progress) in [(2066, Some((2065, 2074))), (2080, None), (2083, Some((40, 41))), (2075, None)] {
+        app.hub.check_start(id, "fixture");
+        app.hub.check_progress(id, "fixture", progress.map(|(done, total)| crate::nextest::Progress { done, total, failed: 0 }));
+    }
+    let title = "Canlı web sayfasında mesajlardaki görseller yüklenmiyor: sayfa kuralı (CSP) data: adreslerini reddediyor (from #26771)";
+    let mut body = String::new();
+    let task = app.hub.add_task(title, "fable", None, &[], i64::MAX, &mut body).unwrap().unwrap();
+    app.hub.write(|s| s.claim(task, "opus", &mut body)).unwrap();
+    app.hub.add_task("Web alt bölüm yerleşimi", "fable", None, &[], i64::MAX, &mut body).unwrap();
+    for row in &mut app.entries {
+        row.at = "09:05".into();
+    }
+    let dock = record_as(&temp.path().join("dock"), &mut app, SurfaceOptions::inline().role("omp.session"));
+    // the web's Chromium test draws the checked-in copy; the times since each start differ by run
+    let ageless = |log: &str| {
+        let mut parts = log.split("\"age\":");
+        let mut out = parts.next().unwrap_or_default().to_owned();
+        for part in parts {
+            out.push_str("\"age\":0");
+            out.push_str(part.trim_start_matches(|c: char| c.is_ascii_digit()));
+        }
+        out
+    };
+    let same = ageless(&dock) == ageless(include_str!("../../../../web/fixtures/dock.jsonl"));
+    save("dock", dock, "omp.hud.activity");
+    assert!(same, "web/fixtures/dock.jsonl is not this dock: copy a fresh export over it");
 
     assert!(inventory.kinds.contains_key("el"), "Spend member filters use el");
     let unrecorded = super::super::web_registry::check_corpus(&inventory.kinds, &inventory.props, &inventory.roles);

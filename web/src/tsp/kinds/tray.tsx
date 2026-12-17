@@ -213,6 +213,7 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
   const [summoned, setSummoned] = useState(false);
   const [tier, setTier] = useState<{ tier: Tier; peek: boolean }>({ tier: "full", peek: true });
   const [width, setWidth] = useState(0);
+  const [fade, setFade] = useState(0);
   const [more, setMore] = useState({ l: false, r: false });
   const act = (name: string, value: string) => emit({ ev: "action", act: name, value });
   // A menu and a kill confirm hold only while their card is there and still offers them: a frame
@@ -256,6 +257,8 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
       setTier(was => was.tier === next && was.peek === look ? was : { tier: next, peek: look });
       const across = strip.current?.clientWidth ?? 0;
       setWidth(was => was === across ? was : across);
+      const edge = strip.current ? parseFloat(getComputedStyle(strip.current).getPropertyValue("--sf-tray-fade")) || 0 : 0;
+      setFade(was => was === edge ? was : edge);
     };
     const observer = new ResizeObserver(measure);
     observer.observe(viewport);
@@ -289,8 +292,10 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
 
   // The one-line tier shows the selected card, the viewed one, at rest the first.
   const line = [selected, viewed.name].find(ref => cards.some(card => card.ref === ref)) ?? cards[0]?.ref;
-  const visible = Math.max(1, Math.min(cards.length, Math.floor(width / cardMinPx)));
-  const cardWidth = width ? Math.floor(width / visible) : undefined;
+  // With cards out of view, the faded edges (--sf-tray-fade) show only those cards: the whole ones fit between them.
+  const fits = (room: number) => Math.max(1, Math.min(cards.length, Math.floor(room / cardMinPx)));
+  const room = fade && cards.length > fits(width) ? width - 2 * fade : width;
+  const cardWidth = width ? Math.floor(room / fits(room)) : undefined;
 
   // The card whose closer look shows: a click on it closes the look.
   const openCard = (card: Card) => {
