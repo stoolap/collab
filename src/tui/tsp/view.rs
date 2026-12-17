@@ -757,8 +757,8 @@ impl App {
                             .variant(ui::ButtonVariant::Quiet)
                             .key("steer")
                             .size(ui::ButtonSize::Sm)
-                            .prop("title", "Steer: stop their turns, so it reaches them now")
-                            .on_click(Msg::SteerQueued(who.iter().map(|w| w.trim_start_matches('@').to_owned()).collect())),
+                            .prop("title", self.steer_title(&who))
+                            .on_click(Msg::SteerQueued(id, who.iter().map(|w| w.trim_start_matches('@').to_owned()).collect())),
                     )
                     // only while no member has it
                     .children(cancel.then(|| {
@@ -978,7 +978,7 @@ impl App {
         // is not waiting any more: its turn's end drops it
         let waiting = self.agents.iter().filter(|a| !a.removed && !a.queue.is_empty()).flat_map(|a| {
             let seen = self.hub.seen(&a.name);
-            a.queue.iter().filter(move |(id, _)| *id > seen).map(move |(_, t)| (a.name.as_str(), t.as_str()))
+            a.queue.iter().filter(move |(id, _)| *id > seen && !a.steering.contains(id)).map(move |(_, t)| (a.name.as_str(), t.as_str()))
         });
         let held = self.held.iter().map(|(n, _, t)| (n.as_str(), t.as_str()));
         let mut out: Vec<(i64, String, Vec<String>)> = Vec::new();
@@ -998,6 +998,21 @@ impl App {
         }
         out.sort_by_key(|q| q.0);
         out
+    }
+
+    fn steer_title(&self, who: &[String]) -> String {
+        let unsupported: Vec<&str> = who
+            .iter()
+            .map(String::as_str)
+            .filter(|name| !self.agents.iter().any(|a| !a.removed && name.strip_prefix('@') == Some(a.name.as_str()) && a.harness.features().steer_jobs))
+            .collect();
+        if unsupported.is_empty() {
+            "Steer: deliver this now. A running command continues in the background.".into()
+        } else if unsupported.len() == who.len() {
+            "Steer: interrupt the turn and deliver this now. A running command stops.".into()
+        } else {
+            format!("Steer: deliver this now. A running command stops for {}.", unsupported.join(", "))
+        }
     }
 
     /// The first screen, collab's own: its logo, the

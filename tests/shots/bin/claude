@@ -51,6 +51,11 @@ if [ -n "$mcp" ] && [ ! -f "$SHOTS_PLAYS/$COLLAB_MEMBER.scripted" ]; then
     while kill -0 "$$" 2>/dev/null; do shot_tick 'fake Claude exit' 0.2; done
   } | "$exe" $args > /dev/null 2>&1 &
 fi
+# A scene can check both directions of the member's stream.
+if [ -n "$SHOTS_PLAYS" ] && [ -f "$SHOTS_PLAYS/$COLLAB_MEMBER.stream" ]; then
+  . "$SHOTS_PLAYS/$COLLAB_MEMBER.stream"
+  exit
+fi
 read -r first
 play="$SHOTS_PLAYS/$COLLAB_MEMBER.jsonl"
 if [ -n "$SHOTS_PLAYS" ] && [ -f "$play" ]; then

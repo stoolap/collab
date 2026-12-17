@@ -1,0 +1,22 @@
+IFS= read -r initialize || exit 1
+printf '%s\n' '{"type":"system","subtype":"init","session_id":"shot-steer","capabilities":["interrupt_receipt_v1","msg_lifecycle_v1"]}'
+IFS= read -r user || exit 1
+printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"bash","name":"Bash","input":{"command":"cargo nextest run","description":"Run the project tests"}}]}}'
+sleep 3
+printf '%s\n' '{"type":"system","subtype":"task_started","task_id":"tests","tool_use_id":"bash","task_type":"local_bash","is_backgrounded":false}'
+IFS= read -r user || exit 1
+uuid=$(printf '%s\n' "$user" | grep -o '"uuid":"[^"]*"' | cut -d '"' -f4)
+[ -n "$uuid" ] || exit 1
+case $user in *'Give me a progress update'*) ;; *) exit 1 ;; esac
+IFS= read -r move || exit 1
+case $move in *'"subtype":"background_tasks","tool_use_id":"bash"'*) ;; *) exit 1 ;; esac
+printf '%s\n' '{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"tests","task_type":"local_bash","description":"Run the project tests"}]}'
+printf '%s\n' '{"type":"control_response","response":{"subtype":"success","request_id":"collab-steer:bash","response":{"backgrounded":true}}}'
+printf '%s\n' '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"bash","content":"Command running in background with ID: tests"}]}}'
+printf '{"type":"user","isReplay":true,"uuid":"%s","message":{"content":"Give me a progress update"}}\n' "$uuid"
+printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"text","text":"The tests are still running in the background. I will report the result when they finish."}]}}'
+printf '{"type":"result","subtype":"success","is_error":false,"user_message_uuids":["%s"]}\n' "$uuid"
+if IFS= read -r next; then
+  printf '%s\n' '{"type":"result","subtype":"success","is_error":false}'
+fi
+cat > /dev/null

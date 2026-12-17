@@ -446,7 +446,7 @@ impl App {
             },
             Msg::Stop(r) => self.stop(r),
             Msg::TrayAction(action, r) => self.tray_action(action, &r),
-            Msg::SteerQueued(names) => self.interrupt(&names),
+            Msg::SteerQueued(post, names) => self.steer_post(post, &names),
             Msg::CancelQueued(id) => self.unsend(id),
             Msg::Steer(name) => {
                 self.input.set(format!("!@{name} "));

@@ -59,6 +59,7 @@ pub(crate) const FEATURES: Features = Features {
     context_total_only: None,
     rewind: true,
     jobs: true,
+    steer_jobs: false,
     suggestions: true,
     side_chat: Some(&crate::harness::SideChat { prepare: btw }),
     recap: Some(recap),

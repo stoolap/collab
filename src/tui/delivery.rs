@@ -29,6 +29,7 @@ pub(super) struct State {
     agent_tx: Sender<(usize, AgentEvent)>,
     /// Skill requests approved by the composer, until their posts reach delivery.
     pub(super) skill_wakes: HashMap<i64, String>,
+    pub(super) steer_wakes: HashMap<i64, Vec<String>>,
     /// Posts already delivered to an idle member. Cancel cannot take them back.
     pub(super) reached: HashSet<i64>,
     /// Pending /assign notices: member, task, and the end of its turn once known.
@@ -65,6 +66,7 @@ impl State {
         Self {
             agent_tx,
             skill_wakes: HashMap::new(),
+            steer_wakes: HashMap::new(),
             reached: HashSet::new(),
             assigned: Vec::new(),
             waits: HashMap::new(),
@@ -165,6 +167,7 @@ impl App {
 
     pub(super) fn posted(&mut self, p: Posted) {
         let skill = if self.delivery.skill_wakes.is_empty() { None } else { self.delivery.skill_wakes.remove(&p.id) };
+        let steer = if self.delivery.steer_wakes.is_empty() { None } else { self.delivery.steer_wakes.remove(&p.id) };
         if p.kind == "ask" {
             self.refresh_questions();
         }
@@ -414,6 +417,30 @@ impl App {
                 self.agents[i].asked.push((p.id, human.clone()));
             }
             self.tell(i, p.id, text);
+        }
+        if let Some(names) = steer {
+            self.steer_post(p.id, &names);
+        }
+    }
+
+    pub(super) fn steer_post(&mut self, post: i64, names: &[String]) {
+        let all = names.iter().any(|name| name == "all");
+        let mut stop = Vec::new();
+        for a in &mut self.agents {
+            if a.removed || a.stopped || !matches!(a.status, Status::Working | Status::Asking) || (!all && !names.contains(&a.name)) {
+                continue;
+            }
+            let Some((_, text)) = a.queue.iter().find(|(id, _)| *id == post) else { continue };
+            let text = text.clone();
+            match a.steer(post, &text) {
+                Ok(true) => {
+                    self.delivery.reached.insert(post);
+                }
+                Ok(false) | Err(_) => stop.push(a.name.clone()),
+            }
+        }
+        if !stop.is_empty() {
+            self.interrupt(&stop);
         }
     }
 

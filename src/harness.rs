@@ -115,6 +115,7 @@ const WRAPPER: Features = Features {
     context_total_only: None,
     rewind: false,
     jobs: false,
+    steer_jobs: false,
     suggestions: false,
     side_chat: None,
     recap: None,
@@ -289,6 +290,7 @@ pub struct Features {
     pub context_total_only: Option<&'static str>,
     pub rewind: bool,
     pub jobs: bool,
+    pub steer_jobs: bool,
     pub suggestions: bool,
     pub side_chat: Option<&'static SideChat>,
     /// One request for the person's recap: the recap prompt and the
@@ -736,6 +738,15 @@ pub trait Harness: Send {
     fn compact(&mut self) -> io::Result<()>;
     /// Stops the turn running.
     fn interrupt(&mut self) -> io::Result<()>;
+    /// Writes a saved post into the current turn, if it can preserve its work.
+    fn steer(&mut self, _post: i64, _text: &str) -> io::Result<bool> {
+        Ok(false)
+    }
+    /// A provider refused a transfer after it received a Steer message.
+    fn interrupt_steer(&mut self) -> io::Result<bool> {
+        self.interrupt()?;
+        Ok(true)
+    }
     /// Drops the suggestion it still makes after its turn; a program that
     /// makes it in its turn has none to drop.
     fn hush(&mut self) {}

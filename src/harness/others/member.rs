@@ -59,6 +59,7 @@ pub(crate) const FEATURES: Features = Features {
     context_total_only: None,
     rewind: false,
     jobs: true,
+    steer_jobs: false,
     suggestions: false,
     side_chat: None,
     recap: None,

@@ -3278,6 +3278,8 @@ fn the_persons_posts_a_member_has_not_got_wait_in_the_queue() {
     assert!(queue(&app).is_none());
     app.agents[0].status = Status::Working;
     app.agents[1].status = Status::Working;
+    app.agents[0].harness = crate::harness::Kind::Claude;
+    app.agents[1].harness = crate::harness::Kind::OpenAi;
     let post = |id: i64, author: &str, body: &str| crate::runtime::hub::Posted {
         id,
         author: author.into(),
@@ -3304,12 +3306,14 @@ fn the_persons_posts_a_member_has_not_got_wait_in_the_queue() {
         (&serde_json::json!("steer"), &serde_json::json!("send"), &serde_json::json!("quiet")),
         "{q}"
     );
+    assert_eq!(steer["title"], "Steer: deliver this now. A running command stops for @bob.");
     // once alice has read it in the group, mid-turn, it waits for bob
     // alone, though her queue still holds it till her turn ends
     let slot = app.hub.join("alice").expect("a slot");
     app.hub.set_seen(slot, 7);
     assert_eq!(app.hub.seen("alice"), 7);
     assert_eq!(queue(&app).unwrap()["c"][0]["c"][2]["p"]["text"], "waits for @bob");
+    assert_eq!(queue(&app).unwrap()["c"][0]["c"][3]["p"]["title"], "Steer: interrupt the turn and deliver this now. A running command stops.");
     app.agents[0].queue.clear();
     assert_eq!(queue(&app).unwrap()["c"][0]["c"][2]["p"]["text"], "waits for @bob");
     app.agents[1].queue.clear();

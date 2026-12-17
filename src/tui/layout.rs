@@ -773,9 +773,9 @@ impl App {
             .into_iter()
             .map(|(id, body, who)| {
                 let tail = format!("  waits for {}  ", who.join(" "));
-                // Steer stops their turns, so it reaches them now; Cancel
+                // Steer makes the post reach them now; Cancel
                 // takes it back while no member has it; the newest, Edit
-                let steer = (" steer ", tsp::Msg::SteerQueued(who.iter().map(|w| w.trim_start_matches('@').to_owned()).collect()));
+                let steer = (" steer ", tsp::Msg::SteerQueued(id, who.iter().map(|w| w.trim_start_matches('@').to_owned()).collect()));
                 let back = match (Some(id) == editable, self.cancellable(id)) {
                     (true, _) => Some((" Alt+↑ edit ", tsp::Msg::CancelQueued(id))),
                     (false, true) => Some((" cancel ", tsp::Msg::CancelQueued(id))),

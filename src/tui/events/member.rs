@@ -442,6 +442,7 @@ impl App {
         (error, retry): (String, agents::TurnRetry),
     ) {
         let stopped = self.agents[i].stopped;
+        let steer_continues = std::mem::take(&mut self.agents[i].steer_continues);
         let safe = self.live_masks[i].finish();
         self.append_delta(i, &name, safe);
         self.surface.member_failures.remove(&i);
@@ -522,7 +523,8 @@ impl App {
         // Antigravity one: its /compact does not attest the prompt
         // it took, and each turn would compact again
         let stale = self.agents[i].prompt_stale && self.agents[i].harness.features().prompt_attested;
-        if !is_error
+        if !steer_continues
+            && !is_error
             && !self.waiting
             && !self.paused
             && (compacts(self.agents[i].context, w, TURN_COMPACT_AT) || stale)
@@ -554,6 +556,7 @@ impl App {
         // tern: a member's /context table once, after its first
         // turn, so the Context picker has it at once from then on
         if self.tern
+            && !steer_continues
             && self.agents[i].harness.features().context
             && !was_context
             && !is_error
@@ -641,6 +644,11 @@ impl App {
         }
         if is_error && !failed {
             self.info(format!("@{name}'s turn ended early (interrupted or failed)"));
+        }
+        if steer_continues {
+            self.agents[i].works();
+            self.agents[i].begin_turn();
+            return;
         }
         if self.waiting || self.paused {
             // what came during the turn waits for the restart or /resume too

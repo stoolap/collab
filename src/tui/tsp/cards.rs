@@ -32,7 +32,7 @@ pub(in crate::tui) const KEYS: &[KeyGroup] = &[
     (
         "Writing",
         &[
-            (&["enter"], "send to the group; @name only to that member, !@name interrupts its turn"),
+            (&["enter"], "send to the group; @name only to that member, !@name delivers it now"),
             (&["alt+enter", "ctrl+j"], "a new line"),
             (&["$"], "a shell command of yours, run in the main checkout: its card shows here, no member spends on it (/stop $ ends it)"),
             (&["paste"], "an image's path pasted goes to the members to open (.png .jpg .gif .webp)"),

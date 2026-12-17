@@ -378,6 +378,18 @@ pub enum AgentEvent {
     Provider(String),
     /// Claude Code refused to stop a background task (stop_task): why.
     StopRefused(String),
+    /// A saved Steer post was taken into the provider's turn.
+    SteerTaken(i64),
+    /// Stop withdrew this Steer post from the provider's queue.
+    SteerCancelled(i64),
+    /// The next result ends a turn, but a written Steer post still waits.
+    SteerContinues,
+    /// A queued Steer post ended after the previous result, without a turn.
+    SteerDrained,
+    /// The provider refused to move a command after receiving the post.
+    SteerRefused,
+    /// A CLI without queue cancellation started a post Stop had targeted.
+    SteerStopAgain,
     /// A compaction began (true) or ended (false), as an OpenAI member
     /// says it: each start has its end, whatever came of it.
     Compacting(bool),
@@ -498,6 +510,8 @@ pub struct Agent {
     pub name: String,
     pub dir: PathBuf,
     pub status: Status,
+    pub steer_continues: bool,
+    pub steering: Vec<i64>,
     pub project_blocked: Option<(Kind, crate::trust::Blocked)>,
     /// The tool the current turn runs, for the status line.
     pub doing: Option<String>,
@@ -736,6 +750,8 @@ impl Agent {
             name: name.to_owned(),
             dir,
             status: Status::NotStarted,
+            steer_continues: false,
+            steering: Vec::new(),
             project_blocked: None,
             doing: None,
             doing_since: None,
@@ -1214,6 +1230,24 @@ impl Agent {
         running(&mut self.proc)?.stop_job(id)
     }
 
+    pub fn steer(&mut self, post: i64, text: &str) -> io::Result<bool> {
+        if self.steering.contains(&post) {
+            return Ok(true);
+        }
+        if self.status == Status::Working && !self.stopped && self.harness.features().steer_jobs && running(&mut self.proc)?.steer(post, text)? {
+            self.steering.push(post);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    pub fn interrupt_steer(&mut self) -> io::Result<()> {
+        if self.status == Status::Working && !self.stopped && running(&mut self.proc)?.interrupt_steer()? {
+            self.stopped = true;
+        }
+        Ok(())
+    }
+
     pub fn interrupt(&mut self) -> io::Result<()> {
         self.compact_due = false;
         if self.harness.features().stop_ends_start && self.joining.take().is_some() {
@@ -1316,6 +1350,8 @@ impl Agent {
 
     pub fn on_exit(&mut self) {
         self.skills = None;
+        self.steer_continues = false;
+        self.steering.clear();
         // a process collab stopped (kill) has no proc here: one still
         // here ended on its own
         self.crashed = self.proc.is_some();

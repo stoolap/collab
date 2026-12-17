@@ -273,15 +273,8 @@ impl App {
             // a path (tern's pasted screenshot) is a message, not a command
             _ if cmd.starts_with('/') && !cmd[1..].contains('/') => self.info(format!("unknown command {cmd}; /help lists them")),
             _ => {
-                let body = match text.strip_prefix('!') {
-                    Some(urgent) => {
-                        let mut named = Vec::new();
-                        hub::for_each_addressed(urgent, |n| named.push(n.to_owned()));
-                        self.interrupt(&named);
-                        urgent
-                    }
-                    None => text,
-                };
+                let urgent = text.strip_prefix('!');
+                let body = urgent.unwrap_or(text);
                 // An explicit plan verdict already names its target. Other
                 // replies in My messages quote the post they answer.
                 let reply = match self.approve_written_plan(body) {
@@ -290,18 +283,30 @@ impl App {
                     None => reply_in_inbox.then(|| self.replying()).flatten().map(|e| hub::reply(&e.who, e.post, &e.detail, &human, body)),
                 };
                 let sent = reply.as_deref().unwrap_or(body);
-                self.post_text(sent, reply.is_some(), None);
+                if let Some(id) = self.post_text_id(sent, reply.is_some(), None)
+                    && let Some(urgent) = urgent
+                {
+                    let mut named = Vec::new();
+                    hub::for_each_addressed(urgent, |n| named.push(n.to_owned()));
+                    if !named.is_empty() {
+                        self.delivery.steer_wakes.insert(id, named);
+                    }
+                }
             }
         }
     }
 
     pub(super) fn post_text(&mut self, sent: &str, replied: bool, skill: Option<&str>) -> bool {
+        self.post_text_id(sent, replied, skill).is_some()
+    }
+
+    fn post_text_id(&mut self, sent: &str, replied: bool, skill: Option<&str>) -> Option<i64> {
         let human = &self.opts.human;
         let id = match self.hub.post(human, "say", sent) {
             Ok(id) => id,
             Err(e) => {
                 self.error(format!("database error: {e}"));
-                return false;
+                return None;
             }
         };
         if let Some(skill) = skill {
@@ -315,7 +320,7 @@ impl App {
             self.surface.held = None;
             self.surface.task_wait_reply = None;
         }
-        true
+        Some(id)
     }
 
     pub(super) fn record_submission(&mut self, text: &str) {

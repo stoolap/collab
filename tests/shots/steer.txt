@@ -1,0 +1,14 @@
+type "@ann Run the tests"
+key Return
+split down
+run "sleep 2" done
+close
+type "!@ann Give me a progress update"
+key Return
+split down
+run "sleep 5" done
+shot steer
+close
+click 314 555
+settle 1
+shot steer-tray

@@ -800,6 +800,31 @@ impl App {
             }
             AgentEvent::Window(window) => self.agents[i].window = window,
             AgentEvent::FailStatus(status) => self.agents[i].fail_status = Some(status),
+            AgentEvent::SteerTaken(post) | AgentEvent::SteerCancelled(post) => {
+                self.agents[i].steering.retain(|id| *id != post);
+                self.agents[i].queue.retain(|(id, _)| *id != post);
+                self.agents[i].asked.retain(|(id, _)| *id != post);
+            }
+            AgentEvent::SteerContinues => self.agents[i].steer_continues = true,
+            AgentEvent::SteerDrained => {
+                let a = &mut self.agents[i];
+                if a.status == Status::Working {
+                    a.status = Status::Idle;
+                    a.since = None;
+                    a.stopped = false;
+                    self.flush_member(i);
+                }
+            }
+            AgentEvent::SteerRefused => {
+                if let Err(e) = self.agents[i].interrupt_steer() {
+                    self.error(format!("Could not interrupt @{name}: {e}"));
+                }
+            }
+            AgentEvent::SteerStopAgain => {
+                if let Err(e) = self.agents[i].interrupt() {
+                    self.error(format!("Could not interrupt @{name}: {e}"));
+                }
+            }
             AgentEvent::TurnEnd { is_error, cost, window, error, retry } => self.member_turn_end(i, name, is_error, cost, window, (error, retry)),
             // silent in Claude Code's output otherwise: the person sees why
             // a member may have forgotten something

@@ -45,6 +45,7 @@ pub(super) const FEATURES: Features = Features {
     context_total_only: Some("Antigravity does not report context by category."),
     rewind: false,
     jobs: false,
+    steer_jobs: false,
     suggestions: false,
     side_chat: None,
     recap: None,

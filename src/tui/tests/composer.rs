@@ -78,7 +78,157 @@ fn a_quoted_all_in_a_watched_cut_in_stops_only_the_watched_member() {
     assert_eq!(app.recipients().as_deref(), Some("interrupts @bob"));
     app.submit_input(true);
     assert_eq!(app.sent.last().map(String::as_str), Some(r#"!@bob example: "@all""#));
+    let body = last_body(&app);
+    let author = app.opts.human.clone();
+    app.posted(Posted { id: 1, author, kind: "say".into(), body, mentions: vec!["bob".into()], about: Default::default() });
     assert!(app.agents[1].stopped && !app.agents[0].stopped);
+}
+
+#[derive(Default)]
+struct SteerCalls {
+    posts: Vec<(i64, String)>,
+    normal: Vec<String>,
+    stops: usize,
+}
+
+struct SteerMember(std::sync::Arc<std::sync::Mutex<SteerCalls>>);
+
+impl harness::Harness for SteerMember {
+    fn send(&mut self, text: &str, _: &harness::Turn) -> std::io::Result<()> {
+        self.0.lock().unwrap().normal.push(text.into());
+        Ok(())
+    }
+    fn steer(&mut self, id: i64, text: &str) -> std::io::Result<bool> {
+        self.0.lock().unwrap().posts.push((id, text.into()));
+        Ok(true)
+    }
+    fn interrupt(&mut self) -> std::io::Result<()> {
+        self.0.lock().unwrap().stops += 1;
+        Ok(())
+    }
+    fn compact(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn set_model(&mut self, _: Option<&str>) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn set_effort(&mut self, _: Option<&str>) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn set_mode(&mut self, _: &str) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn answer(&mut self, _: &str, _: harness::Answer) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn kill(&mut self) {}
+    fn wait(&mut self) -> bool {
+        true
+    }
+}
+
+fn steer_member(app: &mut App, i: usize) -> std::sync::Arc<std::sync::Mutex<SteerCalls>> {
+    let calls = std::sync::Arc::default();
+    app.agents[i].harness = harness::Kind::Claude;
+    app.agents[i].run_on(Box::new(SteerMember(std::sync::Arc::clone(&calls))));
+    app.agents[i].works();
+    calls
+}
+
+fn saved_post(app: &mut App, id: i64, body: String, name: &str) {
+    let author = app.opts.human.clone();
+    app.posted(Posted { id, author, kind: "say".into(), body, mentions: vec![name.into()], about: Default::default() });
+}
+
+#[test]
+fn steer_delivers_composer_card_and_queue_posts_once_in_order() {
+    let mut app = App::offline(&["alice"]);
+    let calls = steer_member(&mut app, 0);
+    app.on_msg(tsp::Msg::Steer("alice".into()));
+    assert_eq!(app.input.text(), "!@alice ");
+    app.input.set("!@alice first".into());
+    app.submit_input(true);
+    let body = last_body(&app);
+    saved_post(&mut app, 1, body, "alice");
+    saved_post(&mut app, 2, "@alice second".into(), "alice");
+    let action = tsp::Msg::SteerQueued(2, vec!["alice".into()]);
+    app.on_msg(action.clone());
+    app.on_msg(action);
+    assert_eq!(calls.lock().unwrap().posts.iter().map(|(id, _)| *id).collect::<Vec<_>>(), [1, 2]);
+    assert!(calls.lock().unwrap().posts[0].1.contains("@alice first"));
+    assert!(app.queued().is_empty());
+    assert!(!app.cancellable(1));
+
+    let result = || AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: Never };
+    // The old turn ended, but Claude Code, not Collab, starts the two posts.
+    app.agent_event(0, AgentEvent::SteerContinues);
+    app.agent_event(0, result());
+    assert!(app.agents[0].status == Status::Working);
+    assert!(calls.lock().unwrap().normal.is_empty());
+    app.agent_event(0, AgentEvent::SteerTaken(1));
+    app.agent_event(0, AgentEvent::SteerTaken(2));
+    app.agent_event(0, result());
+    assert!(app.agents[0].status == Status::Idle);
+    assert!(app.agents[0].queue.is_empty());
+    assert!(calls.lock().unwrap().normal.is_empty());
+    assert_eq!(calls.lock().unwrap().stops, 0);
+}
+
+#[test]
+fn steer_all_does_not_stop_idle_members_or_bypass_permission() {
+    let mut app = App::offline(&["alice", "bob", "cara", "dan"]);
+    let alice = steer_member(&mut app, 0);
+    let bob = steer_member(&mut app, 1);
+    let cara = steer_member(&mut app, 2);
+    let dan = steer_member(&mut app, 3);
+    app.agents[1].status = Status::Idle;
+    app.agents[2].status = Status::Asking;
+    app.agents[3].harness = harness::Kind::OpenAi;
+    app.input.set("!@all adjust".into());
+    app.submit_input(true);
+    let body = last_body(&app);
+    saved_post(&mut app, 1, body, "all");
+    assert_eq!(alice.lock().unwrap().posts.len(), 1);
+    assert_eq!(bob.lock().unwrap().normal.len(), 1);
+    assert_eq!(bob.lock().unwrap().stops, 0);
+    assert_eq!(cara.lock().unwrap().stops, 1);
+    assert!(cara.lock().unwrap().posts.is_empty());
+    assert_eq!(dan.lock().unwrap().stops, 1);
+    app.on_msg(tsp::Msg::Stop("alice".into()));
+    assert_eq!(alice.lock().unwrap().stops, 1);
+}
+
+#[test]
+fn steer_written_but_not_taken_survives_a_member_exit() {
+    let mut app = App::offline(&["alice"]);
+    let calls = steer_member(&mut app, 0);
+    saved_post(&mut app, 19, "@alice keep this".into(), "alice");
+    app.on_msg(tsp::Msg::SteerQueued(19, vec!["alice".into()]));
+    assert_eq!(calls.lock().unwrap().posts.len(), 1);
+    app.waiting = true;
+    app.agent_event(0, AgentEvent::Exited);
+    assert!(app.agents[0].steering.is_empty());
+    assert!(app.agents[0].queue.is_empty());
+    assert_eq!(app.held.len(), 1);
+    assert_eq!((&*app.held[0].0, app.held[0].1), ("alice", 19));
+    assert!(app.held[0].2.contains("keep this"));
+}
+
+#[test]
+fn late_steer_cancel_returns_to_idle_without_a_second_turn() {
+    let mut app = App::offline(&["alice"]);
+    let calls = steer_member(&mut app, 0);
+    saved_post(&mut app, 19, "@alice cancel this".into(), "alice");
+    app.on_msg(tsp::Msg::SteerQueued(19, vec!["alice".into()]));
+    app.agent_event(0, AgentEvent::SteerContinues);
+    app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: Never });
+    assert!(app.agents[0].status == Status::Working);
+    app.on_msg(tsp::Msg::Stop("alice".into()));
+    app.agent_event(0, AgentEvent::SteerTaken(19));
+    app.agent_event(0, AgentEvent::SteerDrained);
+    assert!(app.agents[0].status == Status::Idle);
+    assert!(app.agents[0].queue.is_empty());
+    assert!(calls.lock().unwrap().normal.is_empty());
 }
 
 /// The terminal reads its queued events before it draws again: a click on

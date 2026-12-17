@@ -35,6 +35,7 @@ use crate::store::Paid;
 use crate::trust::{self, Blocked, Snapshot};
 
 pub(crate) mod session_env;
+mod steer;
 
 const SKILL_INVENTORY: &str = "collab-skill-inventory";
 
@@ -334,6 +335,7 @@ pub(crate) fn member(l: &Launch) -> io::Result<(Command, String, Option<Blocked>
     let (mut cmd, prompt, blocked) = command(l, "--managed")?;
     cmd.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
         .arg("--include-partial-messages")
+        .arg("--replay-user-messages")
         // after each turn, what its user would write next: the person's
         // composer offers it
         .arg("--prompt-suggestions")
@@ -703,6 +705,7 @@ pub(super) const FEATURES: super::Features = super::Features {
     context_total_only: None,
     rewind: true,
     jobs: true,
+    steer_jobs: true,
     suggestions: true,
     side_chat: Some(&super::SideChat { prepare: btw }),
     recap: Some(recap),
@@ -763,7 +766,7 @@ struct McpNotice {
 pub struct Claude {
     child: Arc<Mutex<Child>>,
     /// Closed first as it is killed.
-    stdin: Option<Writer>,
+    stdin: Option<Arc<Writer>>,
     /// The member's name: its Move Lines answers are kept as its own.
     name: String,
     /// Set as the process is stopped, killed or dropped: its login check
@@ -786,6 +789,7 @@ struct StopTurn {
     active: bool,
     waiter: Option<Sender<StopSignal>>,
     forced: Option<String>,
+    steer: steer::State,
 }
 
 enum StopSignal {
@@ -861,6 +865,15 @@ impl Writer {
         })?;
         Ok(Writer { lines, broken })
     }
+
+    fn queue(&self, msg: &Value, after: Option<After>, wake: Option<crate::runtime::hub::QuestionWake>) -> io::Result<()> {
+        if self.broken.load(Ordering::Relaxed) {
+            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "Claude Code reads no more input"));
+        }
+        let mut line = serde_json::to_vec(msg)?;
+        line.push(b'\n');
+        self.lines.send((line, after, wake)).map_err(|_| io::Error::other("not running"))
+    }
 }
 
 #[cfg(test)]
@@ -881,7 +894,7 @@ impl Claude {
         let writer = Writer::new(stdin).inspect_err(|_| crate::platform::proc::kill_tree(&mut child))?;
         Ok(Claude {
             child: Arc::new(Mutex::new(child)),
-            stdin: Some(writer),
+            stdin: Some(Arc::new(writer)),
             name: name.to_owned(),
             ended: Arc::default(),
             gone: Arc::default(),
@@ -896,14 +909,88 @@ impl Claude {
         stdout: impl io::Read + Send + 'static,
         ix: usize,
         tx: Sender<(usize, AgentEvent)>,
-        parse: impl FnMut(Value) -> Vec<AgentEvent> + Send + 'static,
+        mut parse: impl FnMut(Value) -> Vec<AgentEvent> + Send + 'static,
     ) -> io::Result<()> {
         let (child, ended, gone, stop) = (self.child.clone(), self.ended.clone(), self.gone.clone(), self.stop.clone());
+        let writer = self.stdin.as_ref().map(Arc::downgrade);
         spawn_io(format!("read-{}", self.name), move || {
             // Cancel before the UI can send the next turn.
-            let turn_ended = || stop.lock().unwrap_or_else(std::sync::PoisonError::into_inner).end();
-            let result = read(stdout, ix, tx.clone(), parse, turn_ended);
-            turn_ended();
+            let turn_ended = || {
+                let mut stop = stop.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                stop.end();
+                if stop.steer.continues() {
+                    stop.generation += 1;
+                    stop.active = true;
+                }
+            };
+            let result = read(
+                stdout,
+                ix,
+                tx.clone(),
+                |m| {
+                    let kind = m.get("type").and_then(Value::as_str);
+                    let tools = matches!(kind, Some("assistant" | "user"));
+                    let lifecycle = match kind {
+                        Some("system") => matches!(m.get("subtype").and_then(Value::as_str), Some("init" | "task_started" | "background_tasks_changed")),
+                        Some("user") => m.get("isReplay").and_then(Value::as_bool) == Some(true),
+                        Some("command_lifecycle" | "control_request" | "control_cancel_request" | "control_response" | "result") => true,
+                        _ => false,
+                    };
+                    let mut events = Vec::new();
+                    let mut stop_again = false;
+                    if lifecycle {
+                        let mut stop = stop.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        let change = stop.steer.observe(&m);
+                        for line in change.writes {
+                            if let Some(writer) = writer.as_ref().and_then(std::sync::Weak::upgrade)
+                                && let Err(e) = writer.queue(&line, None, None)
+                            {
+                                events.push(AgentEvent::Notice(format!("Claude Code could not receive Steer: {e}")));
+                            }
+                        }
+                        events.extend(change.taken.into_iter().map(AgentEvent::SteerTaken));
+                        events.extend(change.cancelled.into_iter().map(AgentEvent::SteerCancelled));
+                        stop_again = change.stop_again;
+                        if change.refused {
+                            events.push(AgentEvent::SteerRefused);
+                        }
+                        if change.drained {
+                            stop.end();
+                            events.push(AgentEvent::SteerDrained);
+                        }
+                        if kind == Some("result") && stop.steer.continues() {
+                            events.push(AgentEvent::SteerContinues);
+                        }
+                    }
+                    let parsed = parse(m);
+                    if tools {
+                        for event in &parsed {
+                            match event {
+                                AgentEvent::ToolUse { id, name, input }
+                                    if name == "Bash" && input.get("run_in_background").and_then(Value::as_bool) != Some(true) =>
+                                {
+                                    stop.lock().unwrap_or_else(std::sync::PoisonError::into_inner).steer.bash_started(id);
+                                }
+                                AgentEvent::ToolResult { id, .. } => {
+                                    stop.lock().unwrap_or_else(std::sync::PoisonError::into_inner).steer.bash_finished(id);
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    if events.is_empty() {
+                        events = parsed;
+                    } else {
+                        events.extend(parsed);
+                    }
+                    if stop_again {
+                        events.push(AgentEvent::SteerStopAgain);
+                    }
+                    events
+                },
+                turn_ended,
+            );
+            stop.lock().unwrap_or_else(std::sync::PoisonError::into_inner).end();
             ended.store(true, Ordering::Relaxed);
             let forced = finish_output(&child, &gone, if result.is_ok() { EXIT_GRACE } else { Duration::ZERO });
             let failure = stop.lock().unwrap_or_else(std::sync::PoisonError::into_inner).forced.take();
@@ -918,7 +1005,7 @@ impl Claude {
         .inspect_err(|_| self.kill())
     }
 
-    fn write(&mut self, msg: &Value) -> io::Result<()> {
+    fn write(&self, msg: &Value) -> io::Result<()> {
         self.queue(msg, None)
     }
 
@@ -942,12 +1029,58 @@ impl Claude {
 
     fn queue_line(&self, msg: &Value, after: Option<After>, wake: Option<crate::runtime::hub::QuestionWake>) -> io::Result<()> {
         let Some(stdin) = &self.stdin else { return Err(io::Error::other("not running")) };
-        if stdin.broken.load(Ordering::Relaxed) {
-            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "Claude Code reads no more input"));
+        stdin.queue(msg, after, wake)
+    }
+
+    fn interrupt_turn(&mut self, steer_fallback: bool) -> io::Result<bool> {
+        if self.stdin.is_none() {
+            return Err(io::Error::other("not running"));
         }
-        let mut line = serde_json::to_vec(msg)?;
-        line.push(b'\n');
-        stdin.lines.send((line, after, wake)).map_err(|_| io::Error::other("not running"))
+        let mut stop = self.stop.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if steer_fallback && !stop.steer.fallback_pending() {
+            return Ok(false);
+        }
+        let cancel_queued = stop.steer.stop(steer_fallback);
+        self.ended.store(true, Ordering::Relaxed);
+        crate::runtime::grant::revoke(&self.name);
+        if !stop.active || stop.waiter.is_some() {
+            return Ok(false);
+        }
+        let deadline = Instant::now() + self.grace;
+        let generation = stop.generation;
+        let (signal, wait) = std::sync::mpsc::channel();
+        let (child, gone, state) = (self.child.clone(), self.gone.clone(), self.stop.clone());
+        thread::Builder::new().name("claude stop".into()).spawn(move || {
+            use std::sync::mpsc::RecvTimeoutError;
+            match wait.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(StopSignal::Ended) | Err(RecvTimeoutError::Disconnected) => {}
+                Ok(StopSignal::WriteFailed) => force_stop(&child, &gone, &state, generation, "Claude Code could not receive /stop."),
+                Err(RecvTimeoutError::Timeout) => {
+                    let reason = format!("Claude Code did not stop within {} s of /stop.", STOP_GRACE.as_secs());
+                    force_stop(&child, &gone, &state, generation, &reason);
+                }
+            }
+        })?;
+        stop.waiter = Some(signal.clone());
+        let failed = signal.clone();
+        let mut request = interrupt();
+        if cancel_queued {
+            request["request"]["cancel_queued"] = json!(true);
+        }
+        if self
+            .queue(
+                &request,
+                Some(Box::new(move |wrote| {
+                    if !wrote {
+                        let _ = failed.send(StopSignal::WriteFailed);
+                    }
+                })),
+            )
+            .is_err()
+        {
+            let _ = signal.send(StopSignal::WriteFailed);
+        }
+        Ok(true)
     }
 }
 
@@ -1132,7 +1265,7 @@ pub(crate) fn events(m: Value) -> Vec<AgentEvent> {
                 _ => {}
             }
         }
-        Some("user") => {
+        Some("user") if m["isReplay"] != true => {
             for b in m["message"]["content"].as_array().into_iter().flatten() {
                 if b["type"] == "tool_result" {
                     out.push(AgentEvent::ToolResult { id: s(&b["tool_use_id"]), is_error: b["is_error"] == true, text: result_text(&b["content"]) });
@@ -1287,46 +1420,27 @@ impl Harness for Claude {
     /// A write is not a turn result. Wait for the result even after the
     /// interrupt was written. A failed write ends the wait immediately.
     fn interrupt(&mut self) -> io::Result<()> {
-        let deadline = Instant::now() + self.grace;
-        self.ended.store(true, Ordering::Relaxed);
-        crate::runtime::grant::revoke(&self.name);
-        if self.stdin.is_none() {
-            return Err(io::Error::other("not running"));
-        }
+        self.interrupt_turn(false).map(drop)
+    }
+
+    fn interrupt_steer(&mut self) -> io::Result<bool> {
+        self.interrupt_turn(true)
+    }
+
+    fn steer(&mut self, post: i64, text: &str) -> io::Result<bool> {
         let mut stop = self.stop.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !stop.active || stop.waiter.is_some() {
-            return Ok(());
+        if !stop.active || stop.waiter.is_some() || !stop.steer.can_send() {
+            return Ok(false);
         }
-        let generation = stop.generation;
-        let (signal, wait) = std::sync::mpsc::channel();
-        let (child, gone, state) = (self.child.clone(), self.gone.clone(), self.stop.clone());
-        thread::Builder::new().name("claude stop".into()).spawn(move || {
-            use std::sync::mpsc::RecvTimeoutError;
-            match wait.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-                Ok(StopSignal::Ended) | Err(RecvTimeoutError::Disconnected) => {}
-                Ok(StopSignal::WriteFailed) => force_stop(&child, &gone, &state, generation, "Claude Code could not receive /stop."),
-                Err(RecvTimeoutError::Timeout) => {
-                    let reason = format!("Claude Code did not stop within {} s of /stop.", STOP_GRACE.as_secs());
-                    force_stop(&child, &gone, &state, generation, &reason);
-                }
-            }
-        })?;
-        stop.waiter = Some(signal.clone());
-        let failed = signal.clone();
-        if self
-            .queue(
-                &interrupt(),
-                Some(Box::new(move |wrote| {
-                    if !wrote {
-                        let _ = failed.send(StopSignal::WriteFailed);
-                    }
-                })),
-            )
-            .is_err()
-        {
-            let _ = signal.send(StopSignal::WriteFailed);
+        let uuid = steer::uuid()?;
+        let mut line = user(text);
+        line["uuid"] = json!(uuid);
+        self.write(&line)?;
+        for move_task in stop.steer.sent(uuid, post, line).writes {
+            // The message is already queued. Do not report it as unwritten.
+            let _ = self.write(&move_task);
         }
-        Ok(())
+        Ok(true)
     }
 
     fn set_model(&mut self, model: Option<&str>) -> io::Result<()> {
@@ -1377,7 +1491,12 @@ impl Harness for Claude {
                 }
             }
         });
+        let mut stop = self.stop.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let queued = self.queue(&wire, Some(after));
+        if queued.is_ok() {
+            stop.steer.answered(request_id);
+        }
+        drop(stop);
         if queued.is_err() {
             withdraw(&self.name, kept_moved, kept_forwarded);
         }
@@ -2231,6 +2350,41 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "the write did not fail");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn claude_steer_writes_the_post_before_moving_the_bash() {
+        let script = r#"
+            IFS= read -r initial
+            printf '%s\n' '{"type":"system","subtype":"init","session_id":"fixture","capabilities":["interrupt_receipt_v1","msg_lifecycle_v1"]}'
+            printf '%s\n' '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"b1","name":"Bash","input":{"command":"sleep 5"}}]}}'
+            IFS= read -r steer
+            uuid=$(printf '%s\n' "$steer" | grep -o '"uuid":"[^"]*"' | cut -d '"' -f4)
+            case "$steer" in *'"content":"check progress"'*) ;; *) exit 1;; esac
+            test -n "$uuid" || exit 2
+            printf '%s\n' '{"type":"system","subtype":"task_started","task_type":"local_bash","tool_use_id":"b1","is_backgrounded":false}'
+            IFS= read -r move
+            case "$move" in *'"subtype":"background_tasks","tool_use_id":"b1"'*) ;; *) exit 3;; esac
+            printf '%s\n' '{"type":"result"}'
+            printf '{"type":"user","isReplay":true,"uuid":"%s","message":{"content":"check progress"}}\n' "$uuid"
+            printf '{"type":"result","user_message_uuids":["%s"]}\n' "$uuid"
+        "#;
+        let mut child = Command::new("sh").args(["-c", script]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut claude = Claude::new(child, stdin, "steer-fixture").unwrap();
+        claude.listen(stdout, 0, tx, events).unwrap();
+        claude.send_user("start", None).unwrap();
+        let receive = || rx.recv_timeout(Duration::from_secs(2)).unwrap().1;
+        while !matches!(receive(), AgentEvent::ToolUse { id, .. } if id == "b1") {}
+        assert!(claude.steer(42, "check progress").unwrap());
+        assert!(matches!(receive(), AgentEvent::SteerContinues));
+        assert!(matches!(receive(), AgentEvent::TurnEnd { .. }));
+        assert!(matches!(receive(), AgentEvent::SteerTaken(42)));
+        assert!(matches!(receive(), AgentEvent::TurnEnd { .. }));
+        assert!(matches!(receive(), AgentEvent::Exited));
     }
 
     #[cfg(unix)]
