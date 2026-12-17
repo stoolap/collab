@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { launchChromium, onInterrupt } from "./chromium.mjs";
-import { imagesReady, verifyImages } from "./image-browser.mjs";
+import { imagesReady, verifyImages, verifyPreview } from "./image-browser.mjs";
 import { verifyMemberHeader, verifyPanelStreams } from "./member-browser.mjs";
 import { ownedCwd } from "./owned-directory.mjs";
 import { pageFault } from "./page-faults.mjs";
@@ -949,6 +949,7 @@ run: try {
     await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
     await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 });
   };
+  if (kinds.includes("image")) await verifyPreview({ evaluate, send, click: clickKind, harness, capture });
   for (const width of [360, 1000, 1920]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
     const records = readKind("checklist");

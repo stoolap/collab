@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const files = new URL("../../src/tui/", import.meta.url);
+const files = process.env.COLLAB_WEB_LOGO ? dirname(process.env.COLLAB_WEB_LOGO) : fileURLToPath(new URL("../../src/tui/", import.meta.url));
 const out = (verb, body, params = {}) => ({ t: 0, dir: "out", verb, params, body });
 const blob = (bytes, mime) => [createHash("sha256").update(bytes).digest("hex"), out("b", Buffer.from(bytes).toString("base64"), mime ? { mime } : {})];
 const open = id => out("o", { id, mode: "screen" });
@@ -10,9 +12,9 @@ const frame = (id, children) => out("f", { sf: id, s: 1, ops: [["add", "main", i
 const image = (id, blob, p = {}) => ({ id, k: "image", p: { blob, alt: id, ...p } });
 
 export function brandRecording() {
-  const [logo, logoBytes] = blob(readFileSync(new URL("logo.svg", files)), "image/svg+xml");
-  const [spin, spinBytes] = blob(readFileSync(new URL("spin.svg", files)), "image/svg+xml");
-  const css = readFileSync(new URL("collab.css", files), "utf8");
+  const [logo, logoBytes] = blob(readFileSync(join(files, "logo.svg")), "image/svg+xml");
+  const [spin, spinBytes] = blob(readFileSync(join(files, "spin.svg")), "image/svg+xml");
+  const css = readFileSync(join(files, "collab.css"), "utf8");
   return [logoBytes, spinBytes, open("brand"), out("s", { sf: "brand", name: "app", css }), frame("brand", [
     image("brand.logo", logo, { role: "collab.logo", w: 126, h: 119 }), image("brand.spin", spin, { role: "collab.spin", w: 18, h: 18 }),
   ])];
@@ -130,4 +132,167 @@ export async function verifyImages(evaluate, capture, requests) {
     await capture(dark ? "image-brand-dark" : "image-brand");
   }
   console.log("Chromium: raster, early and late blobs, isolation, SVG allowlist, live styles and gallery updates passed");
+}
+
+export async function verifyPreview({ evaluate, send, click, harness, capture }) {
+  // Make a decoded image much larger than either viewport or its thumbnail.
+  const png = await evaluate(`(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 1600; canvas.height = 900;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#182537'; ctx.fillRect(0, 0, 1600, 900);
+    ctx.fillStyle = '#e8edf4'; ctx.font = '20px monospace';
+    for (let y = 40; y < 900; y += 40) ctx.fillText('Review log · Check ' + y + ' passed', 32, y);
+    return canvas.toDataURL().split(',')[1];
+  })()`);
+  const [asset, bytes] = blob(Buffer.from(png, "base64"), "image/png");
+  const thumb = (id, p) => image(id, asset, { w: 250, ...p });
+  const add = node => ["add", node.id, "preview", null, node];
+  const update = (s, ops) => out("f", { sf: "preview", s, ops });
+  const panel = add({ id: "layer", k: "col", c: [{ id: "messages", k: "overlay",
+    p: { side: "right", head: "Messages", size: "md", actions: { outside: "close-messages" } },
+    c: [thumb("message-image")] }] });
+  const review = { id: "review", k: "card", p: { head: "Review: finished task", collapsible: true, actions: { click: "toggle" } }, c: [
+    { ...thumb("first"), c: [{ id: "child", k: "button", p: { text: "Details", actions: { click: "details" } } }] },
+    thumb("second", { actions: { click: "zoom" } }), thumb("custom", { actions: { click: "custom" } }),
+  ] };
+  const conversation = [
+    add({ id: "main", k: "col", c: [
+      ...Array.from({ length: 46 }, (_, i) => ({ id: `line-${i}`, k: "text", p: { text: `Conversation line ${i}` } })),
+      thumb("conversation-image"), { id: "destination", k: "col" }, review,
+    ] }),
+    add({ id: "dock", k: "col", c: [{ id: "draft", k: "editor", p: { text: "unsent draft", cursor: 12, sendable: true } }] }),
+    ["focus", "draft"],
+  ];
+  const draw = (ops, dark = false) => evaluate(`window.drawKind(${JSON.stringify([
+    out("q", { q: "hello", v: [1], app: "tests", features: ["edit", "send"] }), bytes,
+    out("o", { id: "preview", mode: "inline" }), update(1, ops),
+  ])}, ${dark}, 0, { height: 740, reader: true })`);
+  const accept = record => evaluate(`window.kind.accept(${JSON.stringify(record)})`);
+  const query = selector => `document.querySelector('.tsp-surface').shadowRoot.querySelector(${JSON.stringify(selector)})`;
+  const focusedLabel = () => evaluate("document.querySelector('.tsp-surface').shadowRoot.activeElement?.getAttribute('aria-label')");
+  const events = () => evaluate("window.kindEvents");
+  const key = name => harness("key", name);
+  const trigger = id => `[data-id="${id}"] .sf-img-open`;
+  const control = name => `[aria-label="${name}"]`;
+  const openImage = async title => {
+    await imagesReady(evaluate, "dialog[open] img", 1);
+    assert.equal(await evaluate(`${query(".sf-img-title")}.textContent`), title);
+  };
+  const closed = () => imagesReady(evaluate, "dialog[open]", 0);
+  const width = () => evaluate(`${query(".sf-img-photo")}.getBoundingClientRect().width`);
+  const setViewport = width => send("Emulation.setDeviceMetricsOverride", { width, height: 740, deviceScaleFactor: 1, mobile: false });
+
+  await setViewport(1100);
+  await draw(conversation);
+  await imagesReady(evaluate, ".sf-main img", 4);
+  await send("Browser.grantPermissions", { origin: await evaluate("location.origin"),
+    permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
+  await evaluate("navigator.clipboard.writeText('clipboard text')");
+  const photo = trigger("conversation-image");
+  await evaluate(`(() => { ${query(photo)}.scrollIntoView({ block: 'center' }); ${query(photo)}.focus({ preventScroll: true }); })()`);
+  const readerState = () => evaluate(`[${query(".sf-main-viewport")}.scrollTop, ${query('[data-id="draft"]')}.textContent]`);
+  const state = await readerState();
+  assert.ok(state[0] > 0);
+  assert.match(state[1], /unsent draft/);
+  assert.equal(await focusedLabel(), "conversation-image");
+  for (const opener of ["Enter", " "]) {
+    await key(opener);
+    await openImage("conversation-image");
+    assert.equal(await focusedLabel(), "Close image");
+    await key("Tab");
+    assert.equal(await focusedLabel(), "Zoom out");
+    await key("Shift+Tab");
+    assert.equal(await focusedLabel(), "Close image");
+    await harness("type", "x");
+    await evaluate(`(${query("dialog[open]")}).addEventListener('paste', event => { window.previewPasted = event.clipboardData.getData('text'); }, { once: true })`);
+    await key("Meta+v");
+    assert.equal(await evaluate("window.previewPasted"), "clipboard text");
+    await evaluate("delete window.previewPasted");
+    await key("Escape");
+    await closed();
+    assert.equal(await focusedLabel(), "conversation-image");
+    assert.deepEqual(await readerState(), state);
+  }
+  assert.deepEqual(await events(), [], "local keyboard input does not edit, submit or stop the program");
+  await click("draft");
+  await evaluate(`void (window.draftFocus = document.querySelector('.tsp-surface').shadowRoot.activeElement)`);
+  const beforeMouse = await readerState();
+  await click(photo);
+  await openImage("conversation-image");
+  await click(control("Close image"));
+  await closed();
+  assert.equal(await evaluate("document.querySelector('.tsp-surface').shadowRoot.activeElement === window.draftFocus"), true);
+  assert.deepEqual(await readerState(), beforeMouse);
+  await click(photo);
+  await openImage("conversation-image");
+  await accept(update(2, [["move", "conversation-image", "destination", null]]));
+  await openImage("conversation-image");
+  await accept(update(3, [["del", "conversation-image"]]));
+  await closed();
+
+  for (const viewport of [1100, 360]) for (const dark of [false, true]) {
+    await setViewport(viewport);
+    await draw([add({ id: "main", k: "col", c: [review] })], dark);
+    await imagesReady(evaluate, ".sf-main img", 3);
+    const tag = `${viewport}-${dark ? "dark" : "light"}`;
+    await capture(`preview-closed-${tag}`);
+    await click("child");
+    await click('[data-id="custom"] img');
+    await closed();
+    assert.deepEqual(await events(), [
+      { ev: "action", act: "details", id: "child", sf: "preview" },
+      { ev: "action", act: "custom", id: "custom", sf: "preview" },
+    ], "the child and custom image actions do not also activate the review card");
+    await click(trigger("second"));
+    await openImage("second");
+    await click(".sf-img-prev");
+    await openImage("first");
+    await click(".sf-img-next");
+    await openImage("second");
+    await key("ArrowLeft");
+    await openImage("first");
+    const fitted = await width();
+    assert.ok(fitted > 250 && fitted <= viewport);
+    await capture(`preview-fit-${tag}`);
+    await click(control("Actual size"));
+    assert.equal(await width(), 1600);
+    await capture(`preview-actual-${tag}`);
+    for (const [type, x, y, buttons] of [["mousePressed", 150, 300, 1], ["mouseMoved", 70, 210, 1], ["mouseReleased", 70, 210, 0]]) {
+      await send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons, clickCount: 1 });
+    }
+    assert.deepEqual(await evaluate(`[${query(".sf-img-stage")}.scrollLeft, ${query(".sf-img-stage")}.scrollTop]`), [80, 90]);
+    await click(control("Fit to window"));
+    assert.equal(await width(), fitted);
+    await key("ArrowRight");
+    await openImage("second");
+    // This point is in the dialog padding, outside both the image and the controls.
+    for (const type of ["mousePressed", "mouseReleased"]) {
+      await send("Input.dispatchMouseEvent", { type, x: 2, y: 2, button: "left", clickCount: 1 });
+    }
+    await closed();
+    assert.equal((await events()).length, 2, "preview controls and backdrop do not activate the review card");
+    await click(".sf-card-head");
+    assert.equal((await events()).at(-1)?.ev, "toggle", "the review card itself can still fold");
+  }
+
+  for (const viewport of [360, 1440]) {
+    await setViewport(viewport);
+    await draw([...conversation, panel]);
+    await imagesReady(evaluate, '[data-id="message-image"] img', 1);
+    await click(trigger("message-image"));
+    await openImage("message-image");
+    const fitted = await width();
+    await click(control("Zoom in"));
+    assert.ok(await width() > fitted);
+    await click(control("Close image"));
+    await closed();
+    assert.equal(await evaluate(`${query(".sf-ov-title")}.textContent`), "Messages");
+    assert.deepEqual(await events(), [], `preview does not dismiss Messages at ${viewport}px`);
+    await click(trigger("message-image"));
+    await openImage("message-image");
+    await evaluate("window.kind.dispose()");
+    await closed();
+  }
+  console.log("Chromium: real preview input works in the conversation, a review card and Messages");
 }
