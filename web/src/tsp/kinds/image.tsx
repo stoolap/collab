@@ -33,7 +33,7 @@ function ImageView({ node, attrs, children, press, emit, passive }: NodeView & {
     onClick={events && (e => { if (!overChild(e)) events.onClick(e); })}>
     {blob ? zoom ? <button type="button" className="sf-img-open" aria-label={alt} onMouseDown={e => e.preventDefault()}
         onPointerUp={e => e.stopPropagation()} onKeyDown={e => { if (e.key === "Enter" || e.key === " ") e.stopPropagation(); }}
-        {...ownClick({ onClick: e => open({ id: node.id, blob }, e.currentTarget) })}><Picture blob={blob} alt={alt} /></button>
+        {...ownClick({ onClick: e => open(node.id, e.currentTarget) })}><Picture blob={blob} alt={alt} /></button>
       : <Picture blob={blob} alt={alt} />
       : <div className="sf-img-card" role="img" aria-label={alt} title={blob === null || p.builtin ? "Image unavailable" : "The image data has not arrived"}>
         <Icon name="image" />

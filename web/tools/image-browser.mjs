@@ -82,6 +82,22 @@ export async function verifyImages(evaluate, capture, requests) {
   await imagesReady(evaluate, ".sf-img-frame", 1);
   await draw([open("isolated"), frame("isolated", [image("not-shared", checker)])]);
   assert.equal(await evaluate("document.querySelector('.tsp-surface').shadowRoot.querySelectorAll('.sf-image.missing').length"), 1);
+  await draw([vectorBytes, open("gallery"), frame("gallery", [image("first", live), image("second", checker)])]);
+  await imagesReady(evaluate, "[data-id=first] .sf-img-open", 1);
+  const gallery = selector => `document.querySelector('.tsp-surface').shadowRoot.querySelector(${JSON.stringify(selector)})`;
+  await evaluate(`${gallery("[data-id=first] .sf-img-open")}.click()`);
+  await imagesReady(evaluate, "dialog[open] .sf-img-svg", 1);
+  assert.equal(await evaluate(`!!${gallery(".sf-img-next")}`), false, "the pending sibling is not yet in the gallery");
+  await send([raster]);
+  await imagesReady(evaluate, "[data-id=second] .sf-img-frame", 1);
+  await imagesReady(evaluate, "dialog[open] .sf-img-next", 1);
+  assert.equal(await evaluate(`${gallery(".sf-img-count")}.textContent`), "1 / 2");
+  await evaluate(`${gallery(".sf-img-next")}.click()`);
+  await imagesReady(evaluate, "dialog[open] img", 1);
+  assert.equal(await evaluate(`${gallery(".sf-img-title")}.textContent`), "second");
+  await send([out("f", { sf: "gallery", s: 2, ops: [["set", "second", { blob: null, alt: "Image gone" }]] })]);
+  await imagesReady(evaluate, "dialog", 0);
+  assert.equal(await evaluate(`!!${gallery("[data-id=second].missing")}`), true, "removing the selected blob closes the viewer, not the node");
   const encodings = await evaluate(`(() => {
     const canvas = document.createElement('canvas');
     canvas.width = 12;
@@ -113,5 +129,5 @@ export async function verifyImages(evaluate, capture, requests) {
     await evaluate("new Promise(resolve => setTimeout(resolve, 1500))");
     await capture(dark ? "image-brand-dark" : "image-brand");
   }
-  console.log("Chromium: raster, early and late blobs, isolation, SVG allowlist and live stylesheet passed");
+  console.log("Chromium: raster, early and late blobs, isolation, SVG allowlist, live styles and gallery updates passed");
 }

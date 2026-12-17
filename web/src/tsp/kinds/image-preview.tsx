@@ -36,8 +36,7 @@ export function Picture({ blob, alt }: { blob: Asset; alt: string }) {
     : <img className="sf-img-frame" src={blob.src} alt={alt} draggable={false} />;
 }
 
-type Preview = { id: string; blob: Asset };
-export const OpenPreview = createContext<(image: Preview, trigger: HTMLElement) => void>(() => {});
+export const OpenPreview = createContext<(id: string, trigger: HTMLElement) => void>(() => {});
 
 function usePreviewNode(store: ViewStore, id?: string) {
   const subscribe = useCallback((notify: () => void) => id ? store.subscribe(id, notify) : () => {}, [store, id]);
@@ -45,9 +44,39 @@ function usePreviewNode(store: ViewStore, id?: string) {
   return useSyncExternalStore(subscribe, read);
 }
 
-export function ImagePreview({ store, children }: { store: ViewStore; children: ReactNode }) {
+function imageBlob(node?: Node) {
+  if (node?.kind === "image" && !node.props.builtin && node.props.hidden !== true) return text(node.props.blob);
+}
+
+const emptyGallery: readonly string[] = [];
+function useGallery(store: ViewStore, children?: readonly string[]) {
   const blobs = useContext(BlobContext);
-  const [active, setActive] = useState<Preview>();
+  const last = useRef(emptyGallery);
+  const subscribe = useCallback((notify: () => void) => {
+    const stops = children?.map(id => {
+      const watch = () => blobs?.subscribe(imageBlob(store.node(id)) ?? "", notify);
+      let stopBlob = watch();
+      const stopNode = store.subscribe(id, () => {
+        // An update can point the same image node at a different blob.
+        stopBlob?.();
+        stopBlob = watch();
+        notify();
+      });
+      return () => { stopNode(); stopBlob?.(); };
+    });
+    return () => { stops?.forEach(stop => stop()); };
+  }, [store, blobs, children]);
+  const read = () => {
+    if (!children || !blobs) return emptyGallery;
+    const ready = children.filter(id => !!blobs.get(imageBlob(store.node(id)) ?? ""));
+    if (ready.length !== last.current.length || ready.some((id, i) => id !== last.current[i])) last.current = ready;
+    return last.current;
+  };
+  return useSyncExternalStore(subscribe, read);
+}
+
+export function ImagePreview({ store, children }: { store: ViewStore; children: ReactNode }) {
+  const [id, setActive] = useState<string>();
   // Undefined fits the window. 1 shows one decoded pixel per CSS pixel.
   const [scale, setScale] = useState<number>();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -58,16 +87,16 @@ export function ImagePreview({ store, children }: { store: ViewStore; children: 
   const pressedOutside = useRef(false);
   const drag = useRef<{ id: number; x: number; y: number; left: number; top: number } | undefined>(undefined);
   const titleId = useId();
-  const id = active?.id;
   const node = usePreviewNode(store, id);
   const parent = usePreviewNode(store, node?.parent);
-  const blob = useBlob(node?.props.blob) ?? active?.blob;
+  const blob = useBlob(imageBlob(node));
+  const gallery = useGallery(store, parent?.children);
   const title = text(node?.props.alt) || text(node?.props.title) || "Image";
-  const open = useCallback((image: Preview, trigger: HTMLElement) => {
+  const open = useCallback((id: string, trigger: HTMLElement) => {
     const focus = (trigger.getRootNode() as ShadowRoot | Document).activeElement;
     previous.current = focus instanceof HTMLElement ? focus : null;
     setScale(undefined);
-    setActive(image);
+    setActive(id);
   }, []);
   const close = useCallback(() => {
     const el = dialog.current;
@@ -82,29 +111,20 @@ export function ImagePreview({ store, children }: { store: ViewStore; children: 
   useLayoutEffect(() => {
     const el = dialog.current;
     if (!id || !el) return;
-    if (!node) close();
+    if (!blob) close();
     else if (!el.open) {
       el.showModal();
       closeButton.current?.focus({ preventScroll: true });
     }
-  }, [id, node, close]);
+  }, [id, blob, close]);
 
-  const siblings = (parent?: Node) => parent?.children.flatMap(id => {
-    const sibling = store.node(id);
-    if (sibling?.kind !== "image" || sibling.props.hidden === true || sibling.props.builtin) return [];
-    const blob = typeof sibling.props.blob === "string" && blobs?.get(sibling.props.blob);
-    return blob ? [{ id, blob }] : [];
-  }) ?? [];
-  const gallery = siblings(parent);
-  const index = gallery.findIndex(image => image.id === id);
+  const index = id === undefined ? -1 : gallery.indexOf(id);
   const multi = index !== -1 && gallery.length > 1;
   const step = (direction: number) => {
-    const list = siblings(parent && store.node(parent.id));
-    const from = list.findIndex(image => image.id === id);
-    if (from < 0 || list.length < 2) return;
+    if (!multi) return;
     setScale(undefined);
     if (stage.current) stage.current.scrollTo(0, 0);
-    setActive(list[(from + direction + list.length) % list.length]);
+    setActive(gallery[(index + direction + gallery.length) % gallery.length]);
   };
   const setZoom = (direction: number) => {
     const width = photo.current?.getBoundingClientRect().width;
@@ -113,7 +133,7 @@ export function ImagePreview({ store, children }: { store: ViewStore; children: 
   const toggleSize = () => setScale(scale === undefined ? 1 : undefined);
   const outside = (target: EventTarget) => target === dialog.current || target === stage.current;
   return <OpenPreview.Provider value={open}>{children}
-    {active && blob && <dialog ref={dialog} className="sf-img-preview" aria-labelledby={titleId}
+    {id && <dialog ref={dialog} className="sf-img-preview" aria-labelledby={titleId}
       onCancel={e => { e.preventDefault(); close(); }}
       onKeyDown={e => {
         e.stopPropagation();
@@ -130,6 +150,7 @@ export function ImagePreview({ store, children }: { store: ViewStore; children: 
       }} onPaste={e => { e.stopPropagation(); e.preventDefault(); }} onPointerUp={e => e.stopPropagation()}
       onPointerDown={e => { pressedOutside.current = outside(e.target); }}
       onClick={e => { if (pressedOutside.current && outside(e.target)) close(); }}>
+      {blob && <>
         <header className="sf-img-toolbar">
           <span className="sf-img-title" id={titleId} title={title}>{title}</span>
           {multi && <span className="sf-img-count">{index + 1} / {gallery.length}</span>}
@@ -158,6 +179,7 @@ export function ImagePreview({ store, children }: { store: ViewStore; children: 
           <button type="button" className="sf-img-prev" aria-label="Previous image" onClick={() => step(-1)}><Icon name="chevron-left" /></button>
           <button type="button" className="sf-img-next" aria-label="Next image" onClick={() => step(1)}><Icon name="chevron-right" /></button>
         </>}
+      </>}
     </dialog>}
   </OpenPreview.Provider>;
 }
