@@ -75,9 +75,11 @@ export class SystemNotices {
     try {
       const note = new this.env.Notification!(status.title || "Collab", { body: cut(status.msg ?? ""), tag: "collab", icon: this.env.icon?.() });
       note.onclick = () => {
+        // Decided before focus: focus can run back(), which closes this notice at once.
+        const current = this.#open?.note === note;
         this.env.focus();
         // A notice closed since (resolved, or replaced by a newer one) only brings the tab forward.
-        if (this.#open?.note !== note) return;
+        if (!current) return;
         this.close();
         this.env.returned();
       };

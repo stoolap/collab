@@ -130,6 +130,14 @@ test("a click brings the tab forward, closes the notice and tells collab only th
   expect([page.focus, page.returned, shown[0].closed]).toEqual([1, 1, true]);
 });
 
+test("a click whose focus runs back() at once still tells collab", () => {
+  const { notices, shown, page, env } = fixture();
+  notices.status(message);
+  env.focus = () => { page.focus++; page.hidden = false; page.focused = true; notices.back(); };
+  shown[0].onclick?.();
+  expect([page.focus, page.returned, shown[0].closed]).toEqual([1, 1, true]);
+});
+
 test("a late click on a replaced or resolved notice only brings the tab forward", () => {
   const replaced = fixture();
   replaced.notices.status(message);
