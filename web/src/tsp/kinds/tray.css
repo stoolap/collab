@@ -1,7 +1,7 @@
 /* The tray (`omp.tray`): layout and hooks adapted from Tern 0.9.59 (121fc3e), omp-tray.css and omp-fleet.css.
  * MIT, Copyright (c) 2026 Stencil Labs, Inc. See TERN-LICENSE.txt.
  * The palette maps Tern's tokens onto the web's own. */
-.sf-col.sf-tray, .sf-tray-menu, .sf-col.sf-tape {
+.sf-col.sf-tray, .sf-tray-menu, .sf-col.sf-tape-palette {
   --t2: var(--theme-muted);
   --t3: var(--theme-muted);
   --t4: var(--theme-muted);

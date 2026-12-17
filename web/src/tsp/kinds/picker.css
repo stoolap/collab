@@ -1,6 +1,5 @@
 /* picker */
 .sf-picker { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; font: var(--theme-ui-size) / var(--theme-ui-line) var(--sf-sans); }
-.pk-dim { position: absolute; inset: 0; pointer-events: auto; background: var(--sf-dim); }
 .pk-sheet {
   position: relative; display: flex; flex-direction: column; min-height: 0; overflow: hidden; pointer-events: auto;
   width: calc(100% - 2 * var(--theme-space-24)); max-width: 1120px; height: calc(100% - 2 * var(--theme-picker-top)); max-height: 760px; margin-top: var(--theme-picker-top); border-radius: var(--theme-radius-card);

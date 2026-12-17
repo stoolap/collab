@@ -31,14 +31,13 @@ button:is(.sf-work-head, .sf-work-line, .sf-thinking-head):focus-visible { outli
 .sf-work-open:not(.sf-work-step) { margin-inline-start: var(--theme-space-8); }
 .sf-work-open.nopreview > .sf-card-body { display: flex; }
 .sf-tool.sf-work-step.card { background: none; border: 0; }
+.sf-tool.sf-work-step > .sf-tool-head, .sf-tool.sf-work-now:not(.st-ask) > .sf-tool-head { flex-wrap: nowrap; }
 .sf-tool.sf-work-step > .sf-tool-head {
-  flex-wrap: nowrap;
   min-block-size: calc(var(--theme-ui-line) + 2 * var(--theme-space-3));
   padding-block: var(--theme-space-1);
 }
 .sf-work-step > .sf-tool-head > .sf-work-line { flex: 1 1 0; min-width: 0; padding: 0; }
 .sf-work-step > .sf-tool-head > .sf-tool-sp { display: none; }
-.sf-work-step > .sf-tool-head > :is(.sf-tool-note, .sf-tool-meta) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sf-work-step > .sf-tool-head > :is(.sf-tool-exit, .sf-tool-time, .sf-tool-approved) { flex: none; white-space: nowrap; }
 .sf-work-step > .sf-tool-body:empty { display: none; }
 .sf-fold-icon, .sf-fold-older { position: relative; display: inline-flex; align-items: center; gap: var(--theme-space-3); }
@@ -59,6 +58,7 @@ button:is(.sf-work-head, .sf-work-line, .sf-thinking-head):focus-visible { outli
 .sf-fold-stat > .add { color: var(--theme-success); }
 .sf-fold-stat > .del { color: var(--theme-error); }
 /* A step line is one line. The detail takes only the room the name leaves; a name wider than the line ends in "…" too. */
+.sf-work-step > .sf-tool-head > :is(.sf-tool-note, .sf-tool-meta),
 .sf-fold-label, .sf-fold-detail { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
 .sf-fold-detail { flex: 1 1 0; }
 .sf-fold-detail.command, .sf-tool.sf-work-now:not(.st-ask) .sf-tool-target.command { color: var(--theme-muted); font-family: var(--sf-mono); }

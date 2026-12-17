@@ -95,7 +95,7 @@ export function DiffView({ node: { props: p }, attrs }: NodeView) {
   const lang = language(text(p.lang), text(p.path) ?? patch.path);
   const width = patch.hunks.reduce((max, h) => Math.max(max, String(Math.max(h.old, h.next) + h.lines.length - 1).length), 1);
   let end = 0;
-  return <div {...attrs} className={classes(attrs.className, split && "split", p.wrap === false && "nowrap")}
+  return <div {...attrs} className={classes(attrs.className, "sf-output", split && "split", p.wrap === false && "nowrap")}
     style={{ ...attrs.style, "--sf-gw": `${width + 1}ch` } as CSSProperties}>
     <div className="sf-diff-body"><div className="sf-diff-lines">{patch.hunks.length ? patch.hunks.map((h, i) => {
       const lines = rows(h);

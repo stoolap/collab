@@ -6,6 +6,7 @@
 .sf-dl.del { --change: var(--bad, var(--sf-c-error, var(--theme-error))); }
 .sf-dl:is(.add, .del) { background: color-mix(in srgb, var(--change) 12%, transparent); }
 .sf-dl:is(.add, .del) .sf-dm { color: var(--change); }
+.sf-dm, .sf-dsep, .sf-diff-empty { color: var(--t3, var(--out-muted)); }
 .sf-dm { user-select: none; }
 .sf-dsep, .sf-diff-empty { padding: var(--theme-space-2) var(--theme-space-8); }
 .sf-dsep .fn { margin-inline-start: var(--theme-diff-path-gap); }

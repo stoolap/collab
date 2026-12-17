@@ -67,7 +67,7 @@ export function CodeView({ node: { props: p }, attrs }: NodeView) {
   const open = expanded !== undefined && p.preview === expanded;
   const more = limit > 0 && lines.length > limit;
   const count = more && !open ? limit : lines.length;
-  return <div {...attrs} className={classes(attrs.className, gutter && "numbers", p.wrap !== false && "wrap", more && !open && "clamped", matches && "matches")}
+  return <div {...attrs} className={classes(attrs.className, "sf-output", gutter && "numbers", p.wrap !== false && "wrap", more && !open && "clamped", matches && "matches")}
     style={{ ...attrs.style, "--sf-gw": `${String(valid ? nums.at(-1) : start + lines.length - 1).length + 1}ch` } as CSSProperties}>
     {path && <div className="sf-code-head"><span className="sf-code-file" aria-hidden="true" /><span className="sf-code-path" title={path}><span className="dir">{path.slice(0, dir)}</span><span className="name">{path.slice(dir)}</span></span></div>}
     <div className="sf-code-body"><div className="sf-code-lines">{lines.slice(0, count).map((value, i) => {

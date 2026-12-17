@@ -21,7 +21,7 @@
 .sf-overlay.side-left { --sf-sheet-offset: translateX(calc(-100% - var(--theme-space-8))); }
 .sf-overlay.side-right { --sf-sheet-offset: translateX(calc(100% + var(--theme-space-8))); }
 .sf-overlay.sf-sheet-exit, .sf-sheet-exit * { pointer-events: none !important; }
-.sf-ov-dim { position: absolute; inset: 0; background: var(--sf-dim); pointer-events: auto; }
+.sf-ov-dim, .pk-dim { position: absolute; inset: 0; background: var(--sf-dim); pointer-events: auto; }
 .sf-ov-card {
   position: relative; display: flex; flex-direction: column; min-height: 0; max-height: 100%;
   width: 480px; max-width: 100%; border-radius: var(--theme-radius-card); pointer-events: auto;

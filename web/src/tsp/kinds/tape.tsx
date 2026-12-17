@@ -345,7 +345,7 @@ function Tape({ node, attrs, emit }: NodeView) {
   const target = step && door(step.node.props.target);
   const stepState = step && text(step.node.props.state);
   const tool = step && text(step.node.props.tool);
-  return <div {...attrs} className={classes(attrs.className, "sf-tape", following && "follow", zoomed && "zoomed", !lanes.length && "empty")}>
+  return <div {...attrs} className={classes(attrs.className, "sf-tape sf-tape-palette", following && "follow", zoomed && "zoomed", !lanes.length && "empty")}>
     <div className="sf-tape-head">
       <div className="sf-tape-top">
         <h1 className="sf-tape-title">Work Tape</h1>

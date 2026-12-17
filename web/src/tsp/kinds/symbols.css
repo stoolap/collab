@@ -9,7 +9,7 @@
 .sf-surface [data-tone="muted"] { --tc: var(--sf-c-muted, var(--theme-muted)); }
 .sf-surface [data-tone="neutral"] { --tc: var(--sf-c-muted, var(--tone-neutral, var(--theme-muted))); }
 .sf-surface [data-tone="user"] { --tc: var(--sf-c-user, var(--tone-purple, var(--theme-purple))); }
-.sf-buttons, .sf-badge, .pk-badge {
+.sf-tint, .sf-badge {
   --tone-accent: var(--theme-accent-on-tint);
   --tone-success: var(--theme-success-on-tint);
   --tone-warning: var(--theme-warning-on-tint);

@@ -1,11 +1,11 @@
 /* Structural hooks follow Tern 0.9.59 elements/text. Colors use web theme tokens. */
-.sf-code, .sf-diff, .sf-ansi { --out-muted: var(--theme-muted); min-width: 0; font: var(--sf-fs, var(--theme-cell-size))/var(--sf-lh) var(--sf-mono); font-variant-ligatures: none; letter-spacing: var(--theme-tracking); tab-size: var(--sf-tab, 3); }
-.sf-reader :is(.sf-code, .sf-diff, .sf-ansi) { --sf-lh: var(--theme-code-line); font-size: var(--sf-fs, var(--theme-code-size)); }
+.sf-output { --out-muted: var(--theme-muted); min-width: 0; font: var(--sf-fs, var(--theme-cell-size))/var(--sf-lh) var(--sf-mono); font-variant-ligatures: none; letter-spacing: var(--theme-tracking); tab-size: var(--sf-tab, 3); }
+.sf-reader .sf-output { --sf-lh: var(--theme-code-line); font-size: var(--sf-fs, var(--theme-code-size)); }
 .sf-code, .sf-diff { background: var(--bg-4, var(--card)); border: 1px solid var(--l1, var(--outline)); border-radius: var(--theme-radius-small); }
 .sf-card .sf-diff { border: 0; background: transparent; }
 .sf-code-head { display: flex; align-items: center; gap: var(--theme-space-5); padding: var(--theme-space-4) var(--theme-space-8); border-bottom: 1px solid var(--l1, var(--outline)); }
 .sf-code-file { width: 9px; height: 11px; border: 1px solid currentColor; border-radius: var(--theme-file-mark-radius); opacity: .65; }
-.sf-code-path .dir, .sf-gut, .sf-dg, .sf-dm, .sf-elided, .sf-dsep, .sf-diff-empty { color: var(--t3, var(--out-muted)); }
+.sf-code-path .dir, .sf-gut, .sf-dg, .sf-elided { color: var(--t3, var(--out-muted)); }
 .sf-code-body, .sf-diff-body { overflow-x: auto; }
 .sf-code-lines { padding: var(--theme-space-4) 0; }
 .sf-ln, .sf-dl { display: flex; min-height: var(--sf-lh); }

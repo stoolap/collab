@@ -396,6 +396,61 @@ function pageSources() {
   return files;
 }
 
+function duplicateCssSelectors(files: ReadonlyMap<string, string>): string[] {
+  const owners = new Map<string, { selector: string; context: string[]; files: Set<string> }>();
+  for (const [file, css] of files) {
+    if (!file.endsWith(".css")) continue;
+    parse(css, { from: file }).walkRules(rule => {
+      const context: string[] = [];
+      for (let parent = rule.parent; parent && parent.type !== "root"; parent = parent.parent) {
+        if (parent.type === "atrule") {
+          if (parent.name.endsWith("keyframes")) return;
+          context.unshift(`@${parent.name} ${parent.params}`);
+        } else if (parent.type === "rule") context.unshift(parent.selector);
+      }
+      for (const selector of rule.selectors) {
+        // Families can supply their own variables on the shared page and surface roots.
+        if ((selector === ":root" || selector === ".sf-surface") &&
+            rule.nodes.every(node => node.type === "comment" || (node.type === "decl" && node.prop.startsWith("--")))) continue;
+        const key = JSON.stringify([context, selector]);
+        const owner = owners.get(key) ?? { selector, context, files: new Set<string>() };
+        owner.files.add(file);
+        owners.set(key, owner);
+      }
+    });
+  }
+  return [...owners.values()].filter(owner => owner.files.size > 1).map(({ selector, context, files }) =>
+    `${[...context, selector].join(" > ")}: ${[...files].sort().join(", ")}`);
+}
+
+test("a CSS selector has one owner in each context", () => {
+  expect(duplicateCssSelectors(pageSources())).toEqual([]);
+});
+
+test("selector ownership checks lists, nested contexts and painted root rules", () => {
+  const files = new Map([
+    ["a.css", `
+      :root, .sf-surface { --a: 1; }
+      .sf-surface { color: red; }
+      .only-here { color: red; } .only-here { color: blue; }
+      .different { color: red; }
+      @media (width > 600px) { @supports (display: grid) { .one, .shared { display: grid; } } }
+      @keyframes one { to { opacity: 0; } }
+    `],
+    ["b.css", `
+      :root, .sf-surface { --b: 2; }
+      .sf-surface { color: blue; }
+      @media (width > 600px) { .different, .shared { color: blue; } }
+      @media (width > 600px) { @supports (display: grid) { .shared { display: grid; } } }
+      @keyframes two { to { opacity: 1; } }
+    `],
+  ]);
+  expect(duplicateCssSelectors(files)).toEqual([
+    ".sf-surface: a.css, b.css",
+    "@media (width > 600px) > @supports (display: grid) > .shared: a.css, b.css",
+  ]);
+});
+
 test("page sources are reachable, acyclic, and keep TSP CSS on the surface", () => {
   const entries = ["live.html", "framework.html"].flatMap(page => {
     const html = readFileSync(resolve(root, "..", page), "utf8");

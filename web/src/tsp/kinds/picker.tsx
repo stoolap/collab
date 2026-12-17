@@ -80,8 +80,8 @@ function Tags({ item }: { item: Rec }) {
   if (!badges.length && !chips.length) return null;
   const rest = badges.slice(3);
   return <span className="pk-tags">
-    {badges.slice(0, 3).map((badge, i) => <span key={i} className="pk-badge" data-tone={text(badge.tone)} title={text(badge.title)}>{text(badge.text)}</span>)}
-    {rest.length > 0 && <span className="pk-badge more" title={rest.map(badge => text(badge.text)).join(", ")}>+{rest.length}</span>}
+    {badges.slice(0, 3).map((badge, i) => <span key={i} className="pk-badge sf-tint" data-tone={text(badge.tone)} title={text(badge.title)}>{text(badge.text)}</span>)}
+    {rest.length > 0 && <span className="pk-badge sf-tint more" title={rest.map(badge => text(badge.text)).join(", ")}>+{rest.length}</span>}
     {chips.map((chip, i) => <span key={`c${i}`} className={classes("pk-chip", chip.on === true && "on", chip.auto === true && "auto")}>
       {text(chip.dot) && <span className="pk-cdot" data-span={text(chip.dot)} />}{text(chip.text)}</span>)}
   </span>;

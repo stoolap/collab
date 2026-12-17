@@ -58,7 +58,7 @@
 .sf-button[data-size="sm"] .sf-btn-ic { width: 12px; height: 12px; }
 .sf-button .sf-kbd { display: inline-flex; gap: var(--theme-space-2); font: var(--theme-medium) var(--theme-badge-size)/var(--theme-badge-line) var(--sf-sans); color: var(--theme-muted); }
 /* In a button, keycaps are plain faint text, as in Tern. */
-.sf-button .sf-kbd .kbd { height: auto; min-width: 0; padding: 0; background: none; box-shadow: none; font: inherit; }
+.sf-button .sf-kbd .kbd, .sf-item-hint .kbd { height: auto; min-width: 0; padding: 0; background: none; box-shadow: none; font: inherit; }
 /* An unknown icon name draws nothing and keeps no slot. */
 .sf-btn-ic:empty, .sf-item-ic:empty { display: none; }
 .sf-button[data-variant="primary"] .sf-kbd { color: var(--theme-on-accent-key); }
@@ -122,7 +122,6 @@
 /* The whole chord sits in one cap, as in Tern. */
 .sf-item-hint { display: inline-flex; gap: 0; flex: none; margin-inline-start: auto; padding: 0 var(--theme-space-4); border-radius: var(--theme-radius-small); font: var(--theme-medium) var(--theme-badge-size) / var(--theme-badge-line) var(--sf-sans); background: color-mix(in srgb, var(--t1) 6%, transparent); }
 .sf-item-value:not(.sf-hidden) ~ .sf-item-hint { margin-inline-start: 0; }
-.sf-item-hint .kbd { height: auto; min-width: 0; padding: 0; background: none; box-shadow: none; font: inherit; }
 .sf-item.off { color: var(--theme-muted); opacity: .65; pointer-events: none; }
 .sf-mark { color: inherit; background: color-mix(in srgb, var(--sf-c-accent) 16%, transparent); border-radius: var(--theme-radius-small); }
 

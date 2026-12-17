@@ -83,7 +83,6 @@
 .sf-reader .sf-dock > .sf-tool.st-ask { display: flex; flex-direction: column; background: var(--page); }
 .sf-reader .sf-dock > .sf-tool.st-ask > :is(.sf-tool-body, .sf-tool-ask.card) { min-height: 0; overflow: auto; }
 .sf-reader .sf-tool-ask.card > .sf-tool-ask-text { min-height: 0; overflow: auto; }
-.sf-reader .sf-tool-ask.card > .sf-tool-ask-foot { flex-shrink: 0; }
 /* Queued messages keep one row even when the dock is narrow. */
 .sf-reader .sf-dock > [data-role="omp.queue"] { overflow-x: hidden; }
 .sf-reader .sf-dock [data-role="omp.queue.item"] > .sf-text {

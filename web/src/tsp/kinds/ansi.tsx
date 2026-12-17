@@ -123,7 +123,7 @@ export function AnsiView({ node: { props: p }, attrs }: NodeView) {
   }, [scroll, follow, wrapped, open]);
   const button = more && <More count={wrapped.length - limit} open={open} tail={follow} kind="ansi"
     toggle={() => setExpanded(open || !object(p.preview) ? undefined : p.preview)} />;
-  return <div {...attrs} ref={scroller} className={classes(attrs.className, scroll && "scroll")} onScroll={e => {
+  return <div {...attrs} ref={scroller} className={classes(attrs.className, "sf-output", scroll && "scroll")} onScroll={e => {
     if (scroll && follow) updateScrollPin(e.currentTarget, pin.current, e.nativeEvent, userScroll.current);
     else {
       const { scrollHeight, clientHeight, scrollTop } = e.currentTarget;

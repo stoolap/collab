@@ -50,7 +50,7 @@ export const composerRoles = {
 
 function Buttons({ node: { props: p }, attrs, children }: NodeView) {
   const variant = pick(p.variant, ["split", "toolbar"]) ?? "joined";
-  return <div {...attrs} data-variant={variant} data-size={pick(p.size, sizes) ?? "md"}
+  return <div {...attrs} className={classes(attrs.className, "sf-tint")} data-variant={variant} data-size={pick(p.size, sizes) ?? "md"}
     role={variant === "toolbar" ? "toolbar" : "group"} aria-label={text(p.label) ?? attrs["aria-label"]}>{children}</div>;
 }
 
