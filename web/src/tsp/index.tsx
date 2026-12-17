@@ -101,6 +101,8 @@ interface Options {
   foldWork?: boolean;
   foldThinking?: boolean;
   position?: Position;
+  /** Center inline transcripts and keep the editor visible in their dock. */
+  reader?: boolean;
 }
 
 interface Mounted {
@@ -147,7 +149,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
   };
   const error = (msg: string, sf?: string, sheet?: string) => options.send({ verb: "e", body: { ev: "error", msg, sf, sheet } });
   const render = (view: Mounted) => view.root.render(<BlobContext.Provider value={blobs}>
-    <SurfaceView store={view.store} scope={view.scope} dark={dark} app={app} fold={fold} reveal={view.reveal} />
+    <SurfaceView store={view.store} scope={view.scope} dark={dark} app={app} fold={fold} reveal={view.reveal} reader={options.reader} />
     {view.receipt && <FrameCommit receipt={view.receipt} onDraw={position?.surface === view.store.surface.id ? () => {
       if (!position || !view.host.isConnected) return;
       const saved = position;

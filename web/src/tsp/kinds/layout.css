@@ -42,6 +42,24 @@
 .sf-layer > * { pointer-events: auto; }
 .sf-layer > .sf-unsupported { margin: auto; width: min(90%, 38rem); max-height: 85%; overflow: auto; padding: 10px; border: 1px solid var(--outline); background: var(--card); }
 .sf-dock { flex: none; gap: 4px; max-height: 45%; overflow: auto; }
+.sf-reader { font-family: var(--sf-sans); }
+.sf-reader .sf-main-viewport { scrollbar-gutter: stable both-edges; }
+.sf-reader .sf-main { width: min(880px, calc(100% - 12px)); margin-inline: auto; gap: 20px; padding-block: 24px 20px; }
+.sf-reader .sf-main > * { min-width: 0; }
+.sf-reader .sf-dock { flex: 0 1 auto; min-height: 0; max-height: calc(100% - min(25%, 108px)); overflow: clip; }
+.sf-reader .sf-dock > :is(.sf-tray, .sf-editor, :has(> .sf-editor)) { flex-shrink: 0; width: min(720px, 100%); align-self: center; }
+.sf-reader .sf-dock > :not(.sf-tray, .sf-editor, :has(> .sf-editor)) { min-height: 0; overflow: auto; }
+.sf-reader .sf-dock > .sf-tool.st-ask { display: flex; flex-direction: column; }
+.sf-reader .sf-dock > .sf-tool.st-ask > :is(.sf-tool-body, .sf-tool-ask.card) { min-height: 0; overflow: auto; }
+.sf-reader .sf-dock > .sf-tool.st-ask > .sf-tool-ask.card { display: flex; flex-direction: column; }
+.sf-reader .sf-tool-ask.card > .sf-tool-ask-text { min-height: 0; overflow: auto; }
+.sf-reader .sf-tool-ask.card > .sf-tool-ask-foot { flex-shrink: 0; }
+/* Queued messages keep one row even when the dock is narrow. */
+.sf-reader .sf-dock > [data-role="omp.queue"] { overflow-x: hidden; }
+.sf-reader .sf-dock [data-role="omp.queue.item"] > .sf-text {
+  flex-shrink: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.sf-reader .sf-dock [data-role="omp.queue.item"] > :is(.sf-row, .sf-button) { flex-shrink: 0; }
 .sf-hidden, .sf-void, :is(.sf-row, .sf-col):not(.sf-growing, :has(> :not(.sf-hidden, .sf-void))) { display: none !important; }
 .sf-clip { overflow: hidden; }
 .sf-act { cursor: pointer; }

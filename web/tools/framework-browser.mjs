@@ -1,4 +1,5 @@
 // CHROMIUM=/path/to/chrome node web/tools/framework-browser.mjs http://127.0.0.1:5173 [corpus-dir shot-dir [kind ...]]
+// READER_SHOTS=1 captures inline corpus recordings in Reader at two widths and in both themes.
 // Use a local Vite dev server. No automation package or live account is needed.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -172,7 +173,7 @@ try {
     const rejected = sent.filter(event => event.ev === 'error').map(event => event.msg);
     tsp.dispose();
     host.style.height = '480px';
-    const screen = mountTsp(host, { send() {} });
+    const screen = mountTsp(host, { reader: true, send() {} });
     screen.accept({ dir: 'out', verb: 'o', body: { id: 'layout', mode: 'screen' } });
     screen.accept({ dir: 'out', verb: 'f', body: { sf: 'layout', s: 1, ops: [
       ['add', 'main', 'layout', null, { id: 'main', k: 'col', p: { gap: 'none', hidden: true, class: 'ignored' }, c: [
@@ -282,10 +283,10 @@ try {
       for (const id of surface.roots) visit(id);
       return errors;
     }
-    window.drawRecording = async (records, sheetText, dark = false) => {
+    window.drawRecording = async (records, sheetText, dark = false, reader = false) => {
       window.recording?.dispose();
       let kinds;
-      window.recording = mountTsp(host, { dark, send: message => {
+      window.recording = mountTsp(host, { dark, reader, send: message => {
         if (message.verb === 'r' && message.body.r === 'hello') kinds = message.body.kinds;
       } });
       for (const record of records) window.recording.accept(record);
@@ -356,7 +357,65 @@ try {
   console.log("Chromium: scope, nested styles, animation names, CSS rejection, visibility, deletion and close/reopen passed");
   console.log("Chromium: screen split, dock, padding and gaps passed", result.dimensions);
 
-  if (corpus && shots) {
+  for (const width of [360, 768, 1100, 1920]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 440, deviceScaleFactor: 1, mobile: false });
+    const reader = await evaluate(`(async () => {
+      const region = (id, c) => ['add', id, 'reader', null, { id, k: 'col', c }];
+      const text = (id, value) => ({ id, k: 'text', p: { text: value } });
+      const records = [
+        { dir: 'out', verb: 'o', body: { id: 'reader', role: 'demo.chat' } },
+        { dir: 'out', verb: 'f', body: { sf: 'reader', s: 1, ops: [
+          region('main', [text('prose', 'A message'), text('second', 'Another message'),
+            { id: 'source', k: 'code', p: { text: 'fn main() {}' } }]),
+          region('dock', [
+            { id: 'permission', k: 'tool', p: { title: 'Run', status: 'ask', ask: { text: 'A long permission\\n'.repeat(80) } } },
+            { id: 'composer', k: 'col', c: [{ id: 'entry', k: 'editor', p: { text: 'My draft' } }, text('bar', 'Status bar')] },
+          ]),
+        ] } },
+      ];
+      const host = document.querySelector('main');
+      host.style.height = '100vh'; host.style.width = '${width}px';
+      await window.drawRecording(records, null, false, true);
+      const root = host.querySelector('.tsp-surface').shadowRoot;
+      const item = s => root.querySelector(s);
+      const rect = s => item(s).getBoundingClientRect();
+      const font = s => getComputedStyle(item(s)).fontFamily;
+      const main = rect('.sf-main'), editor = rect('[data-id="entry"]'), bar = rect('[data-id="bar"]');
+      const dock = rect('.sf-dock'), button = rect('.sf-tool-ask-btn'), summary = item('.sf-tool-ask-text');
+      return { width: main.width, aligned: Math.abs(main.left + main.right - editor.left - editor.right) <= 2,
+        gap: getComputedStyle(item('.sf-main')).rowGap, bottom: Math.floor(dock.bottom),
+        bar: Math.floor(bar.bottom), editor: editor.height, scroll: summary.scrollHeight > summary.clientHeight && summary.clientHeight > 0,
+        allow: button.height > 0 && button.bottom < editor.top,
+        spill: item('.sf-main-viewport').scrollWidth > item('.sf-main-viewport').clientWidth,
+        prose: font('[data-id="prose"]'), input: font('[data-id="entry"]'), code: font('[data-id="source"]') };
+    })()`);
+    assert.equal(reader.gap, "20px");
+    assert.ok(width >= 1100 ? reader.width === 880 : reader.width < width);
+    assert.ok(reader.aligned && reader.editor > 0 && reader.bar === reader.bottom && reader.scroll && reader.allow && !reader.spill, JSON.stringify(reader));
+    assert.equal(reader.prose, reader.input);
+    assert.match(reader.prose, /system-ui/);
+    assert.match(reader.code, /monospace/);
+  }
+  await evaluate(`window.recording.dispose(); document.querySelector('main').style.width = document.querySelector('main').style.height = ''`);
+  await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+  console.log("Chromium: Reader alignment, fixed composer, permission scrolling and typography passed at four widths");
+
+  if (corpus && shots && process.env.READER_SHOTS === "1") {
+    for (const name of ["group", "mcp-ask", "paper-kite-permission"]) {
+      const file = `${name}.jsonl`;
+      if (!readdirSync(corpus).includes(file)) continue;
+      const records = readFileSync(join(corpus, file), "utf8").trim().split("\n").map(JSON.parse).filter(record => record.verb !== "x");
+      if (!records.some(r => r.verb === "o" && r.body.mode === "inline")) continue;
+      for (const width of [1100, 360]) {
+        await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+        for (const dark of [false, true]) {
+          await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true)`);
+          await capture(`${name}-${width}${dark ? "-dark" : ""}`);
+        }
+      }
+    }
+    await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+  } else if (corpus && shots) {
     // Capture the settled frame, not an animation a headless browser just started.
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
     const used = new Map();

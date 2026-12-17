@@ -51,6 +51,8 @@ See [fixtures/README.md](fixtures/README.md) to export SDK recordings.
 container with a height. Pass decoded TSP messages to `accept({ dir, verb,
 body })`; `send` receives `r`, `e` and `k` messages, in the order they
 happened. The caller owns the transport.
+Set `reader: true` for a centered inline transcript and a dock that keeps the
+editor in view. Screen and flow surfaces keep their ordinary layout.
 Use `theme(dark)` to change appearance and `dispose()` to remove the view.
 `framework.html` starts with an independent layout demo. Pick an SDK JSONL
 recording to inspect its last drawn frame. Move the **Frame** slider, or focus
@@ -321,3 +323,6 @@ Add kind names after the output directory to capture their standalone fixtures
 in both themes. Pass `''` in place of the corpus to capture just those fixtures
 and the independent demo. `CHROMIUM_NO_SANDBOX=1` is for a test container where
 the browser sandbox cannot start.
+
+Set `READER_SHOTS=1` to capture inline conversation and permission recordings
+in Reader at 360 and 1100 pixels in both themes instead of checking the corpus.

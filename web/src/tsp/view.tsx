@@ -77,8 +77,8 @@ function Region({ store, id, scope, app, fold, reveal }: {
   </div>;
 }
 
-export function SurfaceView({ store, scope, app, dark, fold, reveal }: {
-  store: ViewStore; scope: string; app?: string; dark: boolean; fold?: FoldOptions; reveal?: RefObject<RevealFold | null>;
+export function SurfaceView({ store, scope, app, dark, fold, reveal, reader }: {
+  store: ViewStore; scope: string; app?: string; dark: boolean; fold?: FoldOptions; reveal?: RefObject<RevealFold | null>; reader?: boolean;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -115,7 +115,8 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal }: {
     observer.observe(view);
     return () => observer.disconnect();
   }, [followEnd]);
-  return <StoreContext.Provider value={store}><ToastProvider><div className="sf-surface" ref={surface} tabIndex={-1} data-theme={dark ? "dark" : "light"} data-mode={text(store.surface.options.mode)}>
+  const mode = text(store.surface.options.mode) ?? "inline";
+  return <StoreContext.Provider value={store}><ToastProvider><div className={classes("sf-surface", reader && mode === "inline" && "sf-reader")} ref={surface} tabIndex={-1} data-theme={dark ? "dark" : "light"} data-mode={text(store.surface.options.mode)}>
     <textarea className="sf-ime" ref={ime} aria-hidden="true" tabIndex={-1} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} />
     <div className="sf-main-viewport" ref={scroller} tabIndex={0} data-following="" onScroll={e => {
       const view = e.currentTarget;

@@ -60,7 +60,7 @@ const link = new LiveLink(endpoint, saved, {
     const position = initialPosition;
     initialPosition = disconnectedPosition = undefined;
     let greeted = false;
-    const term = mountTsp(surface, { position, send(message) {
+    const term = mountTsp(surface, { position, reader: true, send(message) {
       if (message.verb === "r" && message.body.r === "hello") {
         if (greeted) return;
         greeted = true;
