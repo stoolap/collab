@@ -1,4 +1,4 @@
-import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Node } from "../../engine";
 import { localButton, text } from "../common";
 import type { ViewStore } from "../store";
@@ -161,8 +161,15 @@ function ChangesDialog({ store, steps, added, removed, close }: {
   </Modal>;
 }
 
+type ButtonProps = { store: ViewStore; steps: readonly Step[]; added: number; removed: number };
+// A frame rebuilds the run's steps; the count draws again only when one of them changed.
+const sameStep = (a: Step, b: Step) => a === b || a.id === b.id && a.status === b.status && a.added === b.added && a.removed === b.removed &&
+  a.members.length === b.members.length;
+const sameButton = (a: ButtonProps, b: ButtonProps) => a.store === b.store && a.added === b.added && a.removed === b.removed &&
+  a.steps.length === b.steps.length && a.steps.every((step, i) => sameStep(step, b.steps[i]));
+
 /** The run head's change count: hover lists the files, a click opens their recorded diffs. */
-export function ChangesButton({ store, steps, added, removed }: { store: ViewStore; steps: readonly Step[]; added: number; removed: number }) {
+export const ChangesButton = memo(function ChangesButton({ store, steps, added, removed }: ButtonProps) {
   const [tip, setTip] = useState(false);
   const [open, setOpen] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -185,4 +192,4 @@ export function ChangesButton({ store, steps, added, removed }: { store: ViewSto
     {tip && !open && <FileTip id={tipId} steps={steps} store={store} />}
     {open && <ChangesDialog store={store} steps={steps} added={added} removed={removed} close={() => setOpen(false)} />}
   </span>;
-}
+}, sameButton);
