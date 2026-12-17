@@ -1,0 +1,9 @@
+# UI=terminal MODEL=openai/gpt-6.2-sol MEMBERS=ann: openaijob in the
+# terminal, the same scene: the job's row and its Nextest counter while
+# ann is idle.
+type "@ann run the tests in the background"
+key Return
+split down
+run "sleep 4" done
+shot openaijobterm
+close

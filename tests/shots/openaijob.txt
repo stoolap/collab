@@ -1,0 +1,10 @@
+# MODEL=openai/gpt-6.2-sol MEMBERS=ann: an OpenAI member's background test
+# run. ann's turn starts a fake `cargo nextest run` with run_in_background
+# through openaijob.py's fake service and ends; the job's card and its
+# Nextest counter stay while ann is idle.
+type "@ann run the tests in the background"
+key Return
+split down
+run "sleep 4" done
+shot openaijob
+close
