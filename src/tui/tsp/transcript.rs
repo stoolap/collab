@@ -529,7 +529,8 @@ impl App {
                 let (head, rest) = e.text.split_once(" · ").unwrap_or((&e.text, ""));
                 let (used, status) = e.detail.split_once(' ').unwrap_or((&e.detail, ""));
                 let used: f64 = used.parse().unwrap_or(0.0);
-                let line = vec![ui::span(head.to_owned()).style(ui::Token::Strong), ui::span(format!(" · {rest}")).style(ui::Token::Dim)];
+                let rest = self.surface.web_clock_suffix(format!(" · {rest}"));
+                let line = vec![ui::span(head.to_owned()).style(ui::Token::Strong), ui::span(rest).style(ui::Token::Dim)];
                 let bar = ui::meter()
                     .key("bar")
                     .value(used)
@@ -560,7 +561,7 @@ impl App {
                 let mut head = vec![ui::span(why).style(ui::Token::Dim)];
                 // when collab tries again on its own
                 if let Some((_, at)) = e.text.split_once("; collab retries at ").filter(|_| e.topic == "failed") {
-                    head.push(ui::span(format!(" · retries at {at}")).style(ui::Token::Accent));
+                    head.push(ui::span(self.surface.web_clock_suffix(format!(" · retries at {at}"))).style(ui::Token::Accent));
                 }
                 let mut line = ui::row().gap(ui::Gap::Sm).prop("align", "start").child(ui::icon("x-circle").key("icon"));
                 let mut why = None;

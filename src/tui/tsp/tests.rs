@@ -9827,6 +9827,25 @@ fn times_follow_the_clock_tern_reports() {
 }
 
 #[test]
+fn web_clock_formats_recorded_retry_and_reset_times_only_when_drawing() {
+    let mut app = app();
+    let retry = app.entry("alice", Some(0), Kind::Info, "@alice's turn failed; collab retries at 15:05".into(), "Overloaded".into());
+    app.entries[retry].topic = "failed".into();
+    let reset = app.entry("collab", None, Kind::Info, "The account's usage limit is reached · resets Fri 15:05".into(), "1 rejected".into());
+    app.entries[reset].topic = "limit".into();
+    for (browser, hour12, clock) in [(false, true, "15:05"), (true, false, "15:05"), (true, true, "3:05 PM")] {
+        app.surface.browser = browser;
+        app.surface.hour12 = hour12;
+        let retry_card = app.node(retry, false, false).to_json().to_string();
+        let reset_card = app.node(reset, false, false).to_json().to_string();
+        assert!(retry_card.contains(&format!("retries at {clock}")), "{retry_card}");
+        assert!(reset_card.contains(&format!("resets Fri {clock}")), "{reset_card}");
+    }
+    assert!(app.entries[retry].text.ends_with("retries at 15:05"));
+    assert!(app.entries[reset].text.ends_with("resets Fri 15:05"));
+}
+
+#[test]
 fn a_reply_streams_while_it_arrives_where_tern_paces_it() {
     let mut app = app();
     app.tern = true;

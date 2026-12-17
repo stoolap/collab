@@ -820,7 +820,8 @@ impl App {
                 let _ = w.try_send(());
             }
         });
-        let mut web = web.map(|inbox| web_screen::Browser::new(inbox, notify.clone(), &self.paths.root));
+        let tern_hour12 = tern.as_ref().map(|_| self.surface.hour12);
+        let mut web = web.map(|inbox| web_screen::Browser::new(inbox, notify.clone(), &self.paths.root, tern_hour12));
         let (tx, events) = mpsc::channel();
         thread::spawn(move || {
             for ev in rx {

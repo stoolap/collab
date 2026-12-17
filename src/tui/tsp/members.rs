@@ -260,7 +260,7 @@ impl App {
         }
         facts.extend(self.member_usage(a).map(super::super::MemberUsage::detail));
         facts.extend(super::super::requests(a));
-        facts.extend(self.openai_limits(a));
+        facts.extend(self.openai_limits(a).map(|text| self.surface.web_clock_suffix(text)));
         if !all.is_empty() {
             facts.push(format!("{} tool call{}", all.len(), if all.len() == 1 { "" } else { "s" }));
         }
@@ -386,7 +386,7 @@ impl App {
             facts.push(tokens.detail());
         }
         facts.extend(super::super::requests(a));
-        facts.extend(self.openai_limits(a));
+        facts.extend(self.openai_limits(a).map(|text| self.surface.web_clock_suffix(text)));
         if let Some(&(ahead, behind)) = self.branches.get(&a.name) {
             facts.push(format!("collab/{} {}", a.name, super::super::ahead_behind(ahead, behind)));
         }

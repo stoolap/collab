@@ -103,6 +103,7 @@ impl App {
             let children = section.into_iter().map(|line| -> Node<Msg> {
                 match line {
                     super::super::SpendLine::Text { key, text, warn, .. } => {
+                        let text = if key == "quota-status" { self.surface.web_clock_suffix(text) } else { text };
                         let span = if warn { ui::span(text).style(ui::Token::Warning) } else { ui::span(text) };
                         ui::text(span).key(key).into()
                     }

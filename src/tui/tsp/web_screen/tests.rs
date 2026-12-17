@@ -50,6 +50,10 @@ struct Tab {
 
 impl Tab {
     fn new(term: &str, credits: u32, cols: u32) -> (Self, Memory, Wake) {
+        Self::new_with_clock(term, credits, cols, false)
+    }
+
+    fn new_with_clock(term: &str, credits: u32, cols: u32, hour12: bool) -> (Self, Memory, Wake) {
         let (input, rx) = mpsc::channel();
         let (tx, output) = mpsc::channel();
         let waker = Waker::new().unwrap();
@@ -61,7 +65,7 @@ impl Tab {
                 let _ = input.send(None);
             })
         };
-        let hello = json!({"r":"hello","v":1,"term":term,"apc":65536,"credits":credits,"cols":cols,"features":["send","edit"]});
+        let hello = json!({"r":"hello","v":1,"term":term,"apc":65536,"credits":credits,"cols":cols,"features":["send","edit"],"hour12":hour12});
         input.send(Some(format!("\x1b_tsp;r;{hello}\x1b\\").into_bytes())).unwrap();
         (Self { input, output }, Memory { input: rx, output: tx, waker, blocked: None }, wake)
     }
@@ -122,6 +126,7 @@ fn browser(inbox: &WebScreenInbox) -> (Browser, Receiver<()>) {
                 let _ = tx.try_send(());
             }),
             Path::new(PROJECT),
+            None,
         ),
         rx,
     )
@@ -287,6 +292,7 @@ fn the_browser_does_not_edit_the_draft_after_quit_in_the_same_batch() {
             let _ = notify.send(());
         }),
         Path::new(PROJECT),
+        None,
     );
     browser.update(&mut app);
     events.recv_timeout(WAIT).unwrap(); // opened
@@ -356,6 +362,62 @@ fn web_only_loop_draws_a_late_tab_and_keeps_the_group_after_it_disconnects() {
     app.run_tsp_screens(None, Some(inbox), rx, &mut Some(server), &mut false, None).unwrap();
     driver.join().unwrap().unwrap();
     assert!(app.quit);
+}
+
+#[test]
+fn the_web_clock_uses_terns_preference_even_after_tern_closes_and_the_tab_reloads() {
+    for tern_hour12 in [None, Some(false), Some(true)] {
+        let browser_hour12 = !tern_hour12.unwrap_or(false);
+        let expected = if tern_hour12.unwrap_or(browser_hour12) { "3:05 PM" } else { "15:05" };
+        let mut app = app();
+        let (hub, server) = crate::runtime::server::start(&app.paths).unwrap();
+        app.hub = hub;
+        let row = app.entry("alice", None, crate::tui::Kind::Text, "Clock example".into(), String::new());
+        app.entries[row].at = "15:05".into();
+        let tern = tern_hour12.map(|hour12| {
+            let (tab, terminal, _) = Tab::new_with_clock("tern", 128, 100, hour12);
+            let session =
+                Session::with_terminal(frames::Counted::new(terminal, app.surface.wire.clone()), super::super::options().record(None)).unwrap().unwrap();
+            (tab, session)
+        });
+        let (tern, session) = tern.unzip();
+        let inbox = WebScreenInbox::default();
+        let attach = inbox.clone();
+        let (tx, rx) = mpsc::channel();
+        let driver = thread::spawn(move || {
+            std::panic::catch_unwind(|| {
+                let connect = || {
+                    let (tab, terminal, wake) = Tab::new_with_clock("collab-web", 128, 62, browser_hour12);
+                    assert!(attach.attach(attach.reserve(), Box::new(terminal), wake));
+                    let frame = tab.frame_with("Clock example");
+                    assert!(frame.to_string().contains(&format!(r#""time":"{expected}""#)), "{frame}");
+                    tab
+                };
+                let web = connect();
+                if let Some(tern) = tern {
+                    assert!(tern.frame_with("Clock example").to_string().contains(&format!(r#""time":"{expected}""#)));
+                    tern.event(json!({"ev":"gone","sf":"s1","ids":["s1"]}));
+                    let until = Instant::now() + WAIT;
+                    loop {
+                        match tern.output.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                            Ok(_) => {}
+                            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                            Err(e) => panic!("Tern did not close: {e}"),
+                        }
+                    }
+                }
+                drop(web);
+                let web = connect();
+                web.send("/quit");
+                web.frame_with("Collab closed.");
+            })
+            .inspect_err(|_| {
+                let _ = tx.send(Ev::KeyReadFailed(io::Error::other("clock test failed")));
+            })
+        });
+        app.run_tsp_screens(session, Some(inbox), rx, &mut Some(server), &mut false, None).unwrap();
+        driver.join().unwrap().unwrap();
+    }
 }
 
 #[test]

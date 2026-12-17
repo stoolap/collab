@@ -410,6 +410,8 @@ pub(super) struct Browser {
     bar: [Node<Msg>; 2],
     worker: Option<Worker>,
     state: ScreenState,
+    /// Keep Tern's clock preference when its pane closes or the tab reloads.
+    tern_hour12: Option<bool>,
     surface: String,
     visible: bool,
     dirty: bool,
@@ -424,7 +426,7 @@ pub(super) struct Browser {
 }
 
 impl Browser {
-    pub(super) fn new(inbox: WebScreenInbox, notify: Wake, root: &Path) -> Self {
+    pub(super) fn new(inbox: WebScreenInbox, notify: Wake, root: &Path, tern_hour12: Option<bool>) -> Self {
         inbox.notify(Some(notify.clone()));
         let path = root.display().to_string();
         Self {
@@ -444,6 +446,7 @@ impl Browser {
             ],
             worker: None,
             state: ScreenState::default(),
+            tern_hour12,
             surface: String::new(),
             visible: false,
             dirty: false,
@@ -544,7 +547,7 @@ impl Browser {
                 Ok(Notice::Opened(open)) => {
                     self.surface = open.surface;
                     app.surface.no_tray = open.no_tray;
-                    app.surface.hour12 = open.hour12;
+                    app.surface.hour12 = self.tern_hour12.unwrap_or(open.hour12);
                     app.surface.pace = open.pace;
                     app.surface.cols = open.cols;
                     app.surface.logo = open.logo;

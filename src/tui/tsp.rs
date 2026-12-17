@@ -186,6 +186,18 @@ impl State {
         }
     }
 
+    /// Format a clock suffix in a collab-generated line without changing its saved text or Tern's view.
+    fn web_clock_suffix(&self, mut text: String) -> String {
+        if self.browser
+            && self.hour12
+            && let Some((prefix, at)) = text.rsplit_once(' ')
+        {
+            let from = prefix.len() + 1;
+            text.replace_range(from.., &self.clock(at));
+        }
+        text
+    }
+
     pub(super) fn reset_recall(&mut self) {
         self.recall = None;
     }
