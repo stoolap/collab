@@ -264,6 +264,13 @@ fn a_hidden_message_is_drawn_before_the_pane_is_shown() {
         let message = app.entries.iter().rposition(|e| e.kind == (Kind::Post { to_me: true })).unwrap();
         assert!(output[2].contains("layer.inbox") && output[2].contains("which way?"), "{}", output[2]);
         assert!(output.iter().any(|writes| writes.contains("7501;state=blocked:kind=question")));
+        // The opened reply has the keys, once Tern has drawn it (#26518).
+        let focus = format!(r#"["focus","{REPLY}"]"#);
+        let all = output.concat();
+        assert_eq!(all.matches(&focus).count(), usize::from(ack || visible), "{all}");
+        if let Some(at) = all.find(&focus) {
+            assert!(all[..at].contains(&format!(r#""id":"{REPLY}""#)), "{all}");
+        }
         if ack || visible {
             assert_eq!(app.reading, Some(message));
             assert!(app.unread.is_empty());
@@ -293,8 +300,10 @@ fn hidden_frames_replace_a_message_but_do_not_draw_member_work() {
             (json!({"ev":"visible","sf":"s1","visible":true}), Vec::new()),
         ],
     );
-    let frames: Vec<_> = output.split("\x1b_tsp;f;").filter(|f| f.contains("layer.inbox.foot")).collect();
+    let frames: Vec<_> = output.split("\x1b_tsp;f;").filter(|f| f.contains(REPLY) && !f.contains(r#""ops":[["focus""#)).collect();
     assert_eq!(frames.len(), 2);
+    // shown again: the newer conversation's reply has the keys
+    assert_eq!(output.matches(&format!(r#"["focus","{REPLY}"]"#)).count(), 1);
     assert!(frames[0].contains("Reply to @bob") && !frames[0].contains("unrelated progress"));
     assert!(frames[1].contains("Reply to @ann") && frames[1].contains("unrelated progress"));
     assert_eq!(app.reading.map(|i| app.entries[i].post), Some(2));

@@ -961,7 +961,7 @@ impl App {
                 if visible {
                     drawn_at = now;
                     preview = None;
-                    self.open_returned(None);
+                    caret = self.open_returned(None).or(caret);
                 }
                 // a done's png goes to tern once, as the blob its card shows;
                 // looked for only when entries came
@@ -1100,7 +1100,7 @@ impl App {
             {
                 if !visible {
                     if let Some((serial, _)) = preview.filter(|&(_, seq)| seen.is_some_and(|frames| frames.acked >= seq)) {
-                        self.open_returned(Some(serial));
+                        caret = self.open_returned(Some(serial)).or(caret);
                     } else {
                         // The person may still see the old frame. Do not
                         // turn its key or click into a conversation action.

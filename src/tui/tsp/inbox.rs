@@ -256,14 +256,13 @@ impl App {
 
     /// On an explicit visibility event, open the newest message from the
     /// hidden interval. On input, only open the preview the person saw.
-    pub(super) fn open_returned(&mut self, preview: Option<u64>) {
-        let Some(from) = self.surface.hidden_from.take() else { return };
-        if self.can_open_returned()
-            && let Some(i) =
-                self.unread.iter().copied().filter(|&i| self.entries[i].serial >= from && preview.is_none_or(|s| self.entries[i].serial == s)).max()
-        {
-            self.open_message(i);
-        }
+    /// Returns the field to have the keys: the reply it opened.
+    pub(super) fn open_returned(&mut self, preview: Option<u64>) -> Option<&'static str> {
+        let from = self.surface.hidden_from.take()?;
+        let i = self.unread.iter().copied().filter(|&i| self.entries[i].serial >= from && preview.is_none_or(|s| self.entries[i].serial == s)).max();
+        let i = i.filter(|_| self.can_open_returned())?;
+        self.open_message(i);
+        Some(self.editor_focus())
     }
 
     /// The post read whole is left: the draft it set aside is back, an

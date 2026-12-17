@@ -527,7 +527,7 @@ impl Browser {
         }
         self.dirty = false;
         std::mem::swap(&mut app.surface.screen, &mut self.state);
-        app.open_returned(None);
+        self.caret = app.open_returned(None).or(self.caret);
         let blobs = self.shots(app);
         let before = app.surface.wire.seen(&self.surface);
         let view = app.view_for_tern(before, now);
