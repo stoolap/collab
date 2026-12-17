@@ -157,13 +157,7 @@ impl App {
                 }
             }
         };
-        if let Some((_, previous, shown)) = &self.surface.tray_notice
-            && previous == &text
-            && shown.elapsed() < Duration::from_secs(3)
-        {
-            return;
-        }
-        self.surface.tray_notice = Some((self.surface.tray_notice.as_ref().map_or(0, |(seq, ..)| seq + 1), text, Instant::now()));
+        self.surface.show_notice("Tray action unavailable", text);
     }
 
     /// A tray card's Stop: a member's ends its turn; a background shell's

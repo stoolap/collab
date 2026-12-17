@@ -55,6 +55,7 @@ struct State {
     waiting: VecDeque<(u64, TcpStream)>,
     active: Option<(u64, Arc<Peer>)>,
     stopped: bool,
+    ending: Option<u16>,
 }
 
 struct Shared {
@@ -105,7 +106,14 @@ impl Server {
         listener.set_nonblocking(true)?;
         let incoming = listener.try_clone()?;
         let shared = Arc::new(Shared {
-            state: Mutex::new(State { auth: Auth::new(credential), assets: Arc::new(assets), waiting: VecDeque::new(), active: None, stopped: false }),
+            state: Mutex::new(State {
+                auth: Auth::new(credential),
+                assets: Arc::new(assets),
+                waiting: VecDeque::new(),
+                active: None,
+                stopped: false,
+                ending: None,
+            }),
             inbox,
         });
         let worker = shared.clone();
@@ -120,7 +128,7 @@ impl Server {
     /// Show the result only on the local person's screen, never in a TSP recording.
     pub fn pairing_code(&self) -> io::Result<String> {
         let mut state = self.shared.lock();
-        if state.stopped {
+        if state.stopped || state.ending.is_some() {
             return Err(io::ErrorKind::NotConnected.into());
         }
         state.auth.issue(Instant::now())
@@ -130,6 +138,16 @@ impl Server {
     pub fn pairing_code_pending(&self) -> bool {
         let state = self.shared.lock();
         !state.stopped && state.auth.code_pending(Instant::now())
+    }
+
+    /// Refuse new screens. Let the current SDK session write its last view
+    /// before dropping the terminal with the group's reason.
+    pub(crate) fn group_closing(&self, restart: bool) {
+        let mut state = self.shared.lock();
+        let code = *state.ending.get_or_insert(if restart { RESTART } else { ENDED });
+        if let Some((_, active)) = &state.active {
+            active.group_closing(code);
+        }
     }
 
     /// A new package keeps the port and credential. A validated reconnect sees
@@ -278,8 +296,17 @@ fn control(input: &mut BufReader<TcpStream>, value: serde_json::Value) -> io::Re
     wire::write_frame(input.get_mut(), TEXT, &serde_json::to_vec(&value)?)
 }
 
-fn proof_message(input: &mut BufReader<TcpStream>, until: Instant) -> io::Result<Option<ProofMessage>> {
+fn closing_reply<T>(input: &mut BufReader<TcpStream>, code: u16) -> io::Result<Option<T>> {
+    wire::write_frame(input.get_mut(), CLOSE, &code.to_be_bytes())?;
+    Ok(None)
+}
+
+fn proof_message(input: &mut BufReader<TcpStream>, shared: &Shared, until: Instant) -> io::Result<Option<ProofMessage>> {
     while Instant::now() < until {
+        let ending = shared.lock().ending;
+        if let Some(code) = ending {
+            return closing_reply(input, code);
+        }
         let Some(Frame { opcode, data }) = wire::read_frame(input, AUTH_LIMIT, until)? else { continue };
         if Instant::now() >= until {
             break;
@@ -308,7 +335,7 @@ fn authenticate(
 ) -> io::Result<Option<(u64, serde_json::Value)>> {
     control(input, json!({ "t": "hello", "page": assets.hash() }))?;
     let until = Instant::now() + Duration::from_secs(180);
-    while let Some(message) = proof_message(input, until)? {
+    while let Some(message) = proof_message(input, shared, until)? {
         match message {
             ProofMessage::Code { code } => {
                 if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
@@ -316,6 +343,10 @@ fn authenticate(
                 }
                 let result = {
                     let mut state = shared.lock();
+                    if let Some(code) = state.ending {
+                        drop(state);
+                        return closing_reply(input, code);
+                    }
                     if state.stopped || !state.waiting.iter().any(|(n, _)| *n == id) {
                         return Ok(None);
                     }
@@ -338,12 +369,16 @@ fn authenticate(
                 if let Some(proof) = proof {
                     control(input, json!({ "t": "proof", "s": hex(&proof.s), "mac": proof.mac }))?;
                     let deadline = proof.until.min(until);
-                    let mac = match proof_message(input, deadline)? {
+                    let mac = match proof_message(input, shared, deadline)? {
                         None => return Ok(None),
                         Some(ProofMessage::Answer { mac }) => unhex(&mac).ok_or_else(|| wire::invalid("Invalid local proof answer."))?,
                         Some(_) => return Err(wire::invalid("Expected a proof answer.")),
                     };
                     let mut state = shared.lock();
+                    if let Some(code) = state.ending {
+                        drop(state);
+                        return closing_reply(input, code);
+                    }
                     if state.stopped || !state.waiting.iter().any(|(n, _)| *n == id) {
                         return Ok(None);
                     }
@@ -390,6 +425,11 @@ fn session(input: &mut BufReader<TcpStream>, shared: &Shared, generation: u64, p
                     return Ok(());
                 }
                 let (terminal, wake): (Box<dyn Terminal + Send>, Wake) = peer.terminal();
+                let state = shared.lock();
+                if let Some(code) = state.ending {
+                    peer.finish(code);
+                    return Ok(());
+                }
                 if !shared.inbox.attach(generation, terminal, wake) {
                     peer.close(REPLACED);
                     return Ok(());

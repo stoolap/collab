@@ -46,6 +46,7 @@ use prompt::Prompt;
 
 mod activity;
 mod asks;
+mod browser_link;
 mod ci;
 mod close_screen;
 mod commands;
@@ -87,6 +88,8 @@ mod term;
 mod testrun;
 mod trust;
 mod tsp;
+#[cfg(all(any(target_os = "linux", target_os = "macos"), not(feature = "embedded-web")))]
+mod web_package;
 
 pub(crate) use crate::platform::paths::{NAME_FILE, TITLE_FILE};
 pub(crate) use crate::text::base64;
@@ -94,7 +97,7 @@ use context::*;
 use preview::*;
 pub use program_resume::ResumeToken;
 use render::*;
-pub use session::{run, run_with_web};
+pub use session::{run, run_browser_enabled, run_with_web};
 use spend::*;
 use startup::*;
 pub use tsp::WebScreenInbox;
@@ -1268,6 +1271,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/uses", "how often you used each command and button, kept on this machine only; the commands never used last"),
     ("/spend", "what the group spent: in all, a merge and a task on average, the limits, each day, each member's context, and daily turns"),
     ("/tape", "the Work Tape: each member's calls and each task's stages in time; a member's name opens its stream"),
+    ("/web", "open this group in a browser"),
 ];
 
 /// The terminal's own keys, under tern's in its Help panel: what tern

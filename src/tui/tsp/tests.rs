@@ -8,6 +8,25 @@ use crate::tui::{AgentEvent, Value};
 mod targets;
 mod waiting;
 
+#[test]
+fn pairing_code_is_only_in_the_local_tern_view() {
+    use crate::tui::browser_link::{Link, Window};
+
+    let mut app = app();
+    let mut link = Link::new(false, None);
+    link.window = Some(Window::Invite { address: "http://127.0.0.1:1234/".into(), code: "123 456".into(), forwarding: None });
+    app.commands.web = Some(link);
+    let now = Instant::now();
+    assert!(format!("{:?}", app.local_tern_view(None, now)).contains("123 456"));
+    assert!(!format!("{:?}", app.view_for_tern(None, now)).contains("123 456"));
+    assert!(!format!("{:?}", app.hidden_view(None, None, now)).contains("123 456"));
+    app.surface.browser = true;
+    app.submit("/web");
+    assert!(format!("{:?}", app.view_for_tern(None, now)).contains("This browser is connected."));
+    assert!(!app.entries.iter().any(|entry| entry.text.contains("123 456") || entry.text.contains("This browser is connected.")));
+    assert!(matches!(app.commands.web.as_ref().and_then(|link| link.window.as_ref()), Some(Window::Invite { .. })));
+}
+
 fn tray_card(a: &Agent, role: Option<crate::runtime::hub::Role>, board: &str) -> Node<Msg> {
     super::cards::tray_card(a, role, board, None)
 }

@@ -1,0 +1,309 @@
+// CHROMIUM=chromium node tests/web-live.mjs /path/to/collab [shot-directory]
+// Uses a private Tern daemon, disposable repository and a scripted Claude member.
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { copyFileSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+
+const [exe, output] = process.argv.slice(2);
+assert(exe, "Pass the Collab executable.");
+const dir = mkdtempSync(join(tmpdir(), "collab-live-e2e-"));
+const repo = join(dir, "repo"), home = join(dir, "collab"), control = join(dir, "control.sock");
+const source = join(dir, "source"), collab = join(source, "target", "debug", "collab");
+const shots = output ? resolve(output) : join(dir, "shots");
+const fixtures = join(import.meta.dirname, "shots");
+const env = { ...process.env, COLLAB_HOME: home, COLLAB_NO_UPDATE: "1", USER: "robin", SHOTS: fixtures,
+  SHOTS_PLAYS: join(fixtures, "web-live"), PATH: `${join(fixtures, "bin")}:${process.env.PATH}`,
+  TERN_CONFIG_DIR: join(dir, "tern"), TERN_DAEMON_SOCKET: join(dir, "tern.sock"),
+  XDG_CONFIG_HOME: join(dir, "config"), XDG_STATE_HOME: join(dir, "state"), XDG_CACHE_HOME: join(dir, "cache") };
+for (const name of ["TERN_TSP_RECORD", "COLLAB_TSP", "DISPLAY", "WAYLAND_DISPLAY", "SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT",
+  "COLLAB_OPENAI_TOKEN", "COLLAB_OPENAI_URL"]) delete env[name];
+const children = [];
+const request = (cmd, args, timeout = 8000) => execFileSync(cmd, args, { cwd: repo, env, encoding: "utf8", timeout, stdio: ["ignore", "pipe", "pipe"] });
+const ctl = (...args) => request("tern", ["ctl", "--control", control, ...args], args[0] === "shot" ? 25000 : 8000);
+const offline = () => {
+  try { return request(collab, ["status"]).startsWith("collab is not running"); }
+  catch (error) {
+    if (error.stderr?.includes("group database is locked")) return false;
+    throw error;
+  }
+};
+const sourceGit = (...args) => request("git", ["-C", source, ...args]).trim();
+const scenario = (...lines) => {
+  const file = join(dir, "scenario.txt");
+  writeFileSync(file, `${lines.join("\n")}\n`);
+  return ctl("--file", file);
+};
+const nodes = selector => JSON.parse(ctl("tree", selector)).nodes;
+const ternText = () => nodes(".sf-text, .sf-md, .sf-tool-ask-btn").map(node => node.text).join("\n");
+const ternSend = text => { ctl("type", text); ctl("key", "Return"); };
+const quote = text => `'${text.replaceAll("'", "'\\''")}'`;
+const child = (cmd, args) => {
+  const proc = spawn(cmd, args, { cwd: repo, env, stdio: ["pipe", "pipe", "pipe"], detached: true });
+  const exited = new Promise(resolve => proc.once("close", (code, signal) => resolve({ code, signal })));
+  const current = { proc, out: "", err: "", exited };
+  proc.on("error", error => { current.err += error.message; });
+  proc.stdout.on("data", bytes => { current.out = (current.out + bytes).slice(-65536); });
+  proc.stderr.on("data", bytes => { current.err = (current.err + bytes).slice(-65536); });
+  children.push(current);
+  return current;
+};
+const until = async (label, test, timeout = 10000) => {
+  const end = Date.now() + timeout;
+  do {
+    const value = await test();
+    if (value) return value;
+    await delay(50);
+  } while (Date.now() < end);
+  throw new Error(`Timed out: ${label}`);
+};
+const startTern = async () => {
+  const tern = child("tern", ["serve", "--control", control, "--out", shots]);
+  await until("Tern control", () => {
+    try { return ctl("ready"); } catch { return null; }
+  });
+  return tern;
+};
+
+let cdp, next = 0, disconnects = 0;
+let inviteInBrowser = false;
+let pairingCode;
+const pending = new Map();
+function send(method, params = {}) {
+  const id = ++next;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`Chromium did not answer ${method}`)); }, 5000);
+    pending.set(id, reply => {
+      clearTimeout(timer);
+      if (reply.error) reject(new Error(reply.error.message));
+      else resolve(reply.result);
+    });
+    cdp.send(JSON.stringify({ id, method, params }));
+  });
+}
+async function dom(expression) {
+  const response = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+  if (response.exceptionDetails) throw new Error(response.exceptionDetails.text);
+  return response.result.value;
+}
+const root = `document.querySelector(".tsp-surface")?.shadowRoot`;
+const has = text => dom(`${root}?.textContent.includes(${JSON.stringify(text)})`);
+const key = async (key, windowsVirtualKeyCode) => {
+  for (const type of ["rawKeyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode });
+};
+async function click(expression) {
+  const point = await dom(`(() => { const node = ${expression}; if (!node) return; node.scrollIntoView({block:"nearest"});
+      const r = node.getBoundingClientRect(); return { x:r.x+r.width/2, y:r.y+r.height/2 }; })()`);
+  assert(point, "Expected a clickable element");
+  for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
+    await send("Input.dispatchMouseEvent", { type, button: type === "mouseMoved" ? "none" : "left", clickCount: 1, ...point });
+  }
+}
+async function enter(text) {
+  await click(`${root}?.querySelector('[data-id="dock.line.ed"]')`);
+  await send("Input.insertText", { text });
+  await key("Enter", 13);
+}
+async function pair(address, code) {
+  const response = await fetch(address, { signal: AbortSignal.timeout(4000) });
+  assert.equal(response.status, 200, "Serve the page at the printed address");
+  await response.arrayBuffer();
+  const navigation = await send("Page.navigate", { url: address });
+  assert(!navigation.errorText, navigation.errorText);
+  await until("pairing form", () => dom("document.querySelector('#pair')?.hidden === false"));
+  await send("Input.insertText", { text: code });
+  await click("document.querySelector('#pair button')");
+  await until("paired surface", () => dom(`Boolean(${root})`));
+}
+const shot = async name => writeFileSync(join(shots, `${name}.png`), Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+const traffic = () => readFileSync(join(home, "web-smoke.events"), "utf8").trim().split("\n");
+const bound = setTimeout(() => {
+  for (const { proc } of children) if (proc.pid && proc.exitCode === null && proc.signalCode === null) {
+    try { process.kill(-proc.pid, "SIGKILL"); } catch { /* already exited */ }
+  }
+}, 180000);
+
+try {
+  mkdirSync(repo);
+  mkdirSync(shots, { recursive: true });
+  // Isolate the binary's source branch. The test never changes the real main.
+  request("git", ["clone", "--quiet", "--shared", "--branch", "main", "--single-branch", resolve(import.meta.dirname, ".."), source]);
+  mkdirSync(join(source, "target", "debug"), { recursive: true });
+  copyFileSync(resolve(exe), collab);
+  const baseline = sourceGit("rev-parse", "main");
+  const live = join(source, "web", "live.html");
+  writeFileSync(live, readFileSync(live, "utf8").replace("<title>", '<meta name="fixture-update" content="merged-page"><title>'));
+  request("git", ["init", "-q"]);
+  request("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-gpg-sign", "--allow-empty", "-qm", "Fixture"]);
+  const chrome = child(process.env.CHROMIUM || "chromium", ["--headless=new", "--remote-debugging-port=0", "--no-first-run",
+    "--disable-background-networking", "--no-proxy-server", `--user-data-dir=${join(dir, "browser")}`,
+    ...(process.env.CHROMIUM_NO_SANDBOX === "1" ? ["--no-sandbox"] : []), "about:blank"]);
+  const debug = await until("Chrome DevTools", () => chrome.err.match(/DevTools listening on ws:\/\/(127\.0\.0\.1:\d+)/)?.[1]);
+  const page = (await (await fetch(`http://${debug}/json/list`)).json()).find(page => page.type === "page");
+  cdp = new WebSocket(page.webSocketDebuggerUrl);
+  await once(cdp, "open");
+  cdp.addEventListener("message", ({ data }) => {
+    const reply = JSON.parse(data);
+    if (reply.method === "Network.webSocketClosed") disconnects++;
+    if (reply.method === "Network.webSocketFrameReceived" && reply.params.response.opcode === 2 && pairingCode) {
+      const bytes = Buffer.from(reply.params.response.payloadData, "base64");
+      inviteInBrowser ||= bytes.includes('"role":"collab.web.code"') || bytes.includes(pairingCode);
+    }
+    pending.get(reply.id)?.(reply);
+    pending.delete(reply.id);
+  });
+  await send("Network.enable");
+  await send("Page.enable");
+  await send("Page.addScriptToEvaluateOnNewDocument", { source: `
+    window.webCloseCodes = [];
+    window.WebSocket = class extends WebSocket {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener('close', event => window.webCloseCodes.push(event.code));
+      }
+    };
+  ` });
+  await send("Emulation.setDeviceMetricsOverride", { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false });
+
+  const tern = await startTern();
+  const paneEnv = ["COLLAB_HOME", "COLLAB_NO_UPDATE", "USER", "SHOTS", "SHOTS_PLAYS", "PATH", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]
+    .map(name => `${name}=${quote(env[name])}`).join(" ");
+  scenario("size 1120 700", `run ${JSON.stringify(`cd ${quote(repo)} && ${paneEnv} ${quote(collab)} up --members ann`)}`);
+  await until("Tern composer", () => nodes('[data-id="dock.line.ed"]').length);
+  ternSend("/web");
+  const url = await until("Tern browser address", () => nodes('[data-role="collab.web.address"]')[0]?.text.match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0], 60000);
+  const code = pairingCode = await until("Tern pairing code", () => nodes('[data-role="collab.web.code"]')[0]?.text.match(/\d{3} \d{3}/)?.[0]);
+  const group = join(home, "repo", readdirSync(join(home, "repo"))[0]);
+  const installed = join(group, "web", baseline);
+  assert.equal(statSync(installed).mode & 0o777, 0o700);
+  assert(!readFileSync(join(installed, "live.html"), "utf8").includes("fixture-update"), "Do not serve the dirty source tree");
+  ctl("shot", "tern-pair");
+  await pair(url, code.replace(" ", ""));
+  await until("Tern pairing window closed", () => !nodes('[data-role="collab.web.code"]').length);
+  await enter("@ann web smoke: permission");
+  await until("browser permission", () => dom(`${root}?.querySelector('.sf-tool-ask-btn')?.textContent.includes('Deny')`));
+  await until("Tern permission", () => nodes(".sf-tool-ask-btn").some(node => node.text === "Deny"));
+  ctl("shot", "tern-permission");
+  await shot("web-permission");
+  await click(`[...${root}.querySelectorAll('.sf-tool-ask-btn')].find(b => b.textContent.trim() === 'Deny')`);
+  await until("browser permission result", () => has("Web smoke: permission denied."));
+  await until("Tern permission cleared", () => !nodes(".sf-tool-ask-btn").length);
+  await until("Tern has the same reply", () => ternText().includes("Web smoke: permission denied."));
+  assert.deepEqual(traffic(), ["message", "deny"]);
+  await click(`${root}?.querySelector('[data-id="dock.line.ed"]')`);
+  await send("Input.insertText", { text: "/web" });
+  const painted = dom(`new Promise(resolve => {
+    const timeout = performance.now() + 3000;
+    const frame = () => {
+      if (${root}?.textContent.includes('This browser is connected.')) requestAnimationFrame(() => resolve(true));
+      else if (performance.now() < timeout) requestAnimationFrame(frame);
+      else resolve(false);
+    };
+    requestAnimationFrame(frame);
+  })`);
+  const pressed = performance.now();
+  await key("Enter", 13);
+  assert(await painted, "Browser /web shows connection help");
+  console.log(`Chromium Enter to painted /web reply: ${(performance.now() - pressed).toFixed(2)} ms`);
+  assert.equal(nodes('[data-role="collab.web.code"]').length, 0);
+  assert.equal(inviteInBrowser, false, "The pairing code role must never enter the browser stream");
+
+  await enter("/help");
+  await until("browser Help panel", () => dom(`Boolean(${root}?.querySelector('[data-role="omp.overlay.hotkeys"]'))`));
+  await until("Tern mirrors the Help panel", () => nodes('[data-role="omp.overlay.hotkeys"]').length);
+  await key("Escape", 27);
+  await until("Help panel closed", () => dom(`!${root}?.querySelector('[data-role="omp.overlay.hotkeys"]')`));
+  await send("Browser.grantPermissions", { origin: new URL(url).origin, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
+  await enter("/copy");
+  const copyRow = `[...${root}.querySelectorAll('[role="option"]')].find(row => row.textContent.includes('Web smoke: permission denied.'))`;
+  await until("copy picker selects the latest reply", () => dom(`(${copyRow})?.getAttribute('aria-selected') === 'true'`));
+  await click(copyRow);
+  await until("OSC 52 copies the reply into Chromium's clipboard", async () => (await dom("navigator.clipboard.readText()")).includes("Web smoke: permission denied."));
+  await key("Escape", 27);
+
+  sourceGit("add", "web/live.html");
+  sourceGit("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-gpg-sign", "-qm", "Update the published page");
+  ternSend("/web");
+  await until("new page without a group restart", () => dom("document.querySelector('meta[name=fixture-update]')?.content === 'merged-page'"), 60000);
+  await until("conversation after page update", () => has("Web smoke: permission denied."));
+  assert.equal(statSync(join(group, "web", sourceGit("rev-parse", "main"))).mode & 0o777, 0o700);
+  assert(!readFileSync(join(group, "collab.log"), "utf8").includes(code));
+  ctl("key", "Escape");
+
+  const beforeReload = await dom("performance.timeOrigin");
+  await send("Page.reload");
+  await until("reloaded conversation", async () => (await dom("performance.timeOrigin")) > beforeReload && await has("Web smoke: permission denied."));
+  const before = disconnects;
+  ternSend("/restart");
+  await until("restart closed the socket", () => disconnects > before);
+  await until("conversation after restart", () => has("Web smoke: permission denied."));
+  assert(await dom("webCloseCodes.includes(4002)"), "A real /restart sends the restart reason and keeps the browser key");
+  assert.deepEqual(traffic(), ["message", "deny"]);
+  await until("Tern composer after restart", () => nodes('[data-id="dock.line.ed"]').length);
+  ternSend("/quit");
+  await until("Tern closes after /quit", () => !nodes('[data-id="dock.line.ed"]').length);
+  await until("Tern group ended", () => dom(`document.querySelector('#status')?.textContent.includes('ended')`));
+  assert(await dom("webCloseCodes.at(-1) === 4001"));
+  await until("Tern group process ended", offline);
+  assert(!readFileSync(join(group, "stream"), "utf8").includes("This browser is connected."), "Connection feedback stays in the browser");
+
+  // SDK recording and a local code are mutually exclusive.
+  const recording = join(dir, "record.jsonl");
+  scenario(`run ${JSON.stringify(`cd ${quote(repo)} && ${paneEnv} TERN_TSP_RECORD=${quote(recording)} ${quote(collab)} up`)}`);
+  await until("recording group started", () => nodes('[data-id="dock.line.ed"]').length);
+  ternSend("/web");
+  await until("recording explanation", () => ternText().includes("This session is being recorded"));
+  assert.equal(nodes('[data-role="collab.web.code"]').length, 0);
+  ctl("key", "Escape");
+  ternSend("/quit");
+  await until("recorded group ended", offline);
+  const frames = readFileSync(recording, "utf8");
+  assert(frames.includes("does not show a pairing code"));
+  assert(!frames.includes("collab.web.code"));
+  ctl("quit");
+  await tern.exited;
+
+  const terminal = await startTern();
+  scenario("size 1120 700", `run ${JSON.stringify(`cd ${quote(repo)} && ${paneEnv} COLLAB_TSP=0 ${quote(collab)} up`)}`);
+  await until("plain terminal group is running", () => !offline());
+  await delay(300);
+  ternSend("/web");
+  ctl("expect", JSON.stringify("collab web serve in this directory"));
+  ctl("shot", "terminal-web-handoff");
+  ternSend("/quit");
+  await until("plain terminal ended", offline);
+  ctl("quit");
+  await terminal.exited;
+
+  const headless = child(collab, ["web", "serve", repo]);
+  const start = await until("headless address and code", () => headless.out.match(/Open (http:\/\/127\.0\.0\.1:\d+\/).*?Pairing code: (\d{3} ?\d{3})/s), 60000);
+  headless.proc.stdin.end("\n");
+  const renewed = await until("Enter renews the code, even if stdin closes", () => [...headless.out.matchAll(/Pairing code: (\d{3} ?\d{3})/g)][1]?.[1]);
+  request(collab, ["say", "@ann", "web smoke: no tab"]);
+  await until("member answered without a tab", () => traffic().includes("no-tab"));
+  await pair(start[1], renewed.replace(" ", ""));
+  await until("headless conversation", () => has("Web smoke: worked without a tab."));
+  assert(await has("Web smoke: permission denied."), "Headless mode continues the ordinary terminal group's conversation");
+  assert.deepEqual(traffic(), ["message", "deny", "no-tab"]);
+  headless.proc.kill("SIGINT");
+  await until("headless end page", () => dom(`document.querySelector('#status')?.textContent.includes('ended')`));
+  assert(await dom("webCloseCodes.at(-1) === 4001"));
+  await shot("web-ended");
+  assert.deepEqual(await headless.exited, { code: 0, signal: null });
+  console.log("Live web: Tern pairing, Help, permission, reload and restart; recording, terminal handoff, headless group and Ctrl+C verified.");
+} catch (error) {
+  const hideCode = text => text.replace(/\b\d{3} \d{3}\b/g, "[pairing code hidden]");
+  for (const { proc, out, err } of children) console.error(`${proc.spawnfile}:\n${hideCode(out.slice(-4000))}\n${hideCode(err.slice(-4000))}`);
+  throw error;
+} finally {
+  clearTimeout(bound);
+  cdp?.close();
+  for (const { proc } of children) if (proc.pid && proc.exitCode === null && proc.signalCode === null) {
+    try { process.kill(-proc.pid, "SIGKILL"); } catch { /* already exited */ }
+  }
+  await Promise.all(children.map(child => child.exited));
+  rmSync(dir, { recursive: true, force: true });
+}

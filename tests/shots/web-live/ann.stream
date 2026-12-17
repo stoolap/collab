@@ -1,0 +1,30 @@
+# Sourced by tests/shots/bin/claude. No model or tool is called.
+while IFS= read -r line; do
+  case $(printf '%s\n' "$line" | jq -r '
+    if .type == "user" and (.message.content | type) == "string" then
+      if .message.content | contains("web smoke: permission") then "ask"
+      elif .message.content | contains("web smoke: no tab") then "no-tab"
+      else "" end
+    elif .type == "control_response" and .response.request_id == "r1" then
+      .response.response.behavior
+    else "" end
+  ') in
+    ask)
+      printf '%s\n' message >> "$COLLAB_HOME/web-smoke.events"
+      cat "$SHOTS/ruleask/ann.jsonl"
+      ;;
+    deny)
+      printf '%s\n' deny >> "$COLLAB_HOME/web-smoke.events"
+      printf '%s\n' \
+        '{"type":"assistant","message":{"content":[{"type":"text","text":"Web smoke: permission denied."}]}}' \
+        '{"type":"result","is_error":false,"total_cost_usd":0}'
+      ;;
+    no-tab)
+      printf '%s\n' no-tab >> "$COLLAB_HOME/web-smoke.events"
+      printf '%s\n' \
+        '{"type":"system","subtype":"init","session_id":"shot-ann","permissionMode":"auto"}' \
+        '{"type":"assistant","message":{"content":[{"type":"text","text":"Web smoke: worked without a tab."}]}}' \
+        '{"type":"result","is_error":false,"total_cost_usd":0}'
+      ;;
+  esac
+done

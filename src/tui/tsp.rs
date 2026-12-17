@@ -91,6 +91,7 @@ pub(super) struct State {
 /// Capabilities and the view last shown on one screen.
 #[derive(Default)]
 pub(super) struct ScreenState {
+    pub(super) browser: bool,
     pub(super) logo: Option<String>,
     spin: Option<String>,
     cols: u32,
@@ -100,8 +101,8 @@ pub(super) struct ScreenState {
     /// Screen visibility, independent of the group's hidden interval.
     hidden: bool,
     replies: reply_pace::Replies,
-    /// A local reply to a tray action Collab cannot carry out.
-    tray_notice: Option<(usize, String, Instant)>,
+    /// Feedback for an action on this screen. It is not part of the group stream.
+    notice: Option<ScreenNotice>,
     pub(super) shown_decisions: super::layout::ShownDecisions,
     /// While Tern hides the pane, the serial the next entry gets: a
     /// message from then on opens when Tern shows the pane again. None
@@ -123,6 +124,23 @@ pub(super) struct ScreenState {
     /// The frames the Tern or terminal loop drew, for tests.
     #[cfg(test)]
     pub(super) frames: usize,
+}
+
+struct ScreenNotice {
+    serial: usize,
+    title: &'static str,
+    body: String,
+    shown: Instant,
+}
+
+impl ScreenState {
+    pub(super) fn show_notice(&mut self, title: &'static str, body: String) {
+        if self.notice.as_ref().is_some_and(|previous| previous.title == title && previous.body == body && previous.shown.elapsed() < Duration::from_secs(3)) {
+            return;
+        }
+        let serial = self.notice.as_ref().map_or(0, |notice| notice.serial + 1);
+        self.notice = Some(ScreenNotice { serial, title, body, shown: Instant::now() });
+    }
 }
 
 impl std::ops::Deref for State {
@@ -290,6 +308,8 @@ pub(super) struct DiffTarget {
 pub(super) enum Msg {
     /// The SDK list did not name an item in its rendered tree.
     Ignore,
+    NewBrowserCode,
+    CloseBrowserInvite,
     /// First-run actions, before the group is open.
     Setup(setup::Action),
     /// The choice for a directory with no git commit, before the group opens.

@@ -31,6 +31,7 @@ fn help_lists_the_commands_and_shows_each() {
         "Run the group:",
         "  up ",
         "  serve ",
+        "  web ",
         "Work with the group:",
         "  status ",
         "  say ",
@@ -71,6 +72,18 @@ fn help_lists_the_commands_and_shows_each() {
     assert!(collab(&["screen", "-h"]).1.starts_with("usage: collab screen"));
     assert!(collab(&["help", "doctor"]).1.starts_with("usage: collab doctor [DIR]"));
     assert!(collab(&["help", "mcp-server"]).1.starts_with("usage: collab mcp-server add NAME URL"));
+}
+
+#[test]
+fn web_only_accepts_the_serve_subcommand_and_one_directory() {
+    let (code, help, err) = collab(&["help", "web"]);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert!(help.starts_with("usage: collab web serve [DIR]"));
+    assert_eq!(collab(&["web", "serve", "--help"]).1, help);
+    for args in [vec!["web"], vec!["web", "start"], vec!["web", "serve", "one", "two"], vec!["web", "serve", "--dir"]] {
+        let (code, out, error) = collab(&args);
+        assert_eq!((code, out.as_str(), error.trim_end()), (2, "", help.trim_end()));
+    }
 }
 
 #[test]

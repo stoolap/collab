@@ -1,0 +1,285 @@
+//! Local controls for the shared browser screen. The transcript never owns an invite.
+
+use super::*;
+use crate::web::{Assets, RestartGuard, RestartState, Server};
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::thread::JoinHandle;
+
+pub(super) const PLAIN: &str =
+    "To use a browser, close this session with /quit. Then run collab web serve in this directory. Your conversation continues there.";
+const RECORDING: &str = "This session is being recorded (TERN_TSP_RECORD), so Collab does not show a pairing code.";
+
+pub(super) struct Link {
+    pub(super) inbox: WebScreenInbox,
+    server: Option<Server>,
+    restart: Option<RestartState>,
+    worker: Option<Build>,
+    pub(super) window: Option<Window>,
+    pub(super) recording: bool,
+    interrupt: Option<crate::mcp::stdio::Interrupt>,
+    stdin_closed: bool,
+}
+
+struct Build {
+    stop: Arc<AtomicBool>,
+    result: Receiver<io::Result<Assets>>,
+    thread: JoinHandle<()>,
+}
+
+impl Build {
+    fn finish(self) {
+        self.stop.store(true, Ordering::Relaxed);
+        let _ = self.thread.join();
+    }
+}
+
+pub(super) enum Window {
+    Building,
+    Note(String),
+    Invite { address: String, code: String, forwarding: Option<String> },
+}
+
+impl App {
+    pub(super) fn request_browser(&mut self) {
+        if self.surface.browser {
+            self.surface.show_notice(
+                "This browser is connected.",
+                "To get a new code, type /web in Tern, or press Enter in the terminal that runs collab web serve.".into(),
+            );
+            return;
+        }
+        let Some(link) = &mut self.commands.web else { return self.info(PLAIN.into()) };
+        if let Err(error) = link.request(&self.paths.data, self.tx.clone()) {
+            link.notice(Window::Note(error.to_string()));
+        }
+    }
+
+    pub(super) fn renew_browser_code(&mut self) {
+        if let Some(link) = &mut self.commands.web
+            && let Err(error) = link.new_code()
+        {
+            link.notice(Window::Note(error.to_string()));
+        }
+    }
+}
+
+impl Link {
+    pub(super) fn new(terminal: bool, restart: Option<RestartState>) -> Self {
+        let interrupt = terminal.then(crate::mcp::stdio::Interrupt::catch);
+        let recording = !terminal && std::env::var_os("TERN_TSP_RECORD").is_some();
+        Self { inbox: WebScreenInbox::default(), server: None, restart, worker: None, window: None, recording, interrupt, stdin_closed: false }
+    }
+
+    pub(super) fn should_poll(&self) -> bool {
+        self.interrupt.is_some() || matches!(self.window, Some(Window::Invite { .. }))
+    }
+
+    pub(super) fn interrupted(&self) -> bool {
+        self.interrupt.as_ref().is_some_and(|interrupt| interrupt.flag().load(Ordering::Relaxed))
+    }
+
+    pub(super) fn listening(&self) -> bool {
+        self.server.is_some() || self.restart.is_some()
+    }
+
+    pub(super) fn group_closing(&self, restart: bool) {
+        if let Some(worker) = &self.worker {
+            worker.stop.store(true, Ordering::Relaxed);
+        }
+        if let Some(server) = &self.server {
+            server.group_closing(restart);
+        }
+    }
+
+    pub(super) fn request(&mut self, data: &Path, wake: Option<mpsc::Sender<Ev>>) -> io::Result<()> {
+        if self.worker.is_some() {
+            self.notice(Window::Building);
+            return Ok(());
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let signal = stop.clone();
+        let data = data.to_owned();
+        let (send, result) = mpsc::sync_channel(1);
+        let thread = std::thread::Builder::new().name("collab web build".into()).spawn(move || {
+            let _ = send.send(load(&data, &|| signal.load(Ordering::Relaxed)));
+            if let Some(wake) = wake {
+                let _ = wake.send(Ev::Redraw);
+            }
+        })?;
+        self.worker = Some(Build { stop, result, thread });
+        self.notice(Window::Building);
+        Ok(())
+    }
+
+    pub(super) fn cancel(&mut self) {
+        if let Some(worker) = &self.worker {
+            worker.stop.store(true, Ordering::Relaxed);
+        }
+        self.window = None;
+    }
+
+    pub(super) fn new_code(&mut self) -> io::Result<()> {
+        let Some(server) = &self.server else { return Ok(()) };
+        if self.recording {
+            self.notice(Window::Note(RECORDING.into()));
+            return Ok(());
+        }
+        let port = server.port()?;
+        let address = format!("http://127.0.0.1:{port}/");
+        let code = server.pairing_code()?;
+        let code = format!("{} {}", &code[..3], &code[3..]);
+        let forwarding = remote().then(|| format!("ssh -L 127.0.0.1:{port}:127.0.0.1:{port} YOUR_SERVER"));
+        self.notice(Window::Invite { address, code, forwarding });
+        Ok(())
+    }
+
+    pub(super) fn update(&mut self) -> io::Result<bool> {
+        if self.interrupt.is_some() && !self.stdin_closed {
+            match pressed_enter() {
+                Some(true) => self.new_code()?,
+                Some(false) => {}
+                None => self.stdin_closed = true,
+            }
+        }
+        if let Some(worker) = &self.worker {
+            let result = match worker.result.try_recv() {
+                Ok(result) => Some(result),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some(Err(io::Error::other("The web page builder stopped."))),
+            };
+            if let Some(result) = result
+                && let Some(worker) = self.worker.take()
+            {
+                let cancelled = worker.stop.load(Ordering::Relaxed);
+                worker.finish();
+                if cancelled {
+                    return Ok(false);
+                }
+                let assets = result?;
+                if let Some(server) = &self.server {
+                    if server.replace_assets(assets) {
+                        self.notice(Window::Note("The browser page was updated. The connected tab will reload.".into()));
+                        return Ok(true);
+                    }
+                } else if let Some(restart) = self.restart.take() {
+                    self.server = Some(Server::resume(restart, assets, Arc::new(self.inbox.clone()))?);
+                    self.window = None;
+                    if self.interrupt.is_some() {
+                        self.new_code()?;
+                    }
+                    return Ok(true);
+                } else {
+                    self.server = Some(Server::start(assets, Arc::new(self.inbox.clone()))?);
+                    if self.interrupt.is_none() && !remote() && !self.recording {
+                        open(self.server.as_ref().and_then(|server| server.port().ok()));
+                    }
+                }
+                self.new_code()?;
+                return Ok(true);
+            }
+        }
+        if matches!(self.window, Some(Window::Invite { .. })) && self.server.as_ref().is_some_and(|server| !server.pairing_code_pending()) {
+            self.window = None;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    pub(super) fn notice(&mut self, window: Window) {
+        if self.interrupt.is_some() {
+            match window {
+                Window::Building => println!("Building the web page…"),
+                Window::Note(note) => println!("{note}"),
+                Window::Invite { address, code, forwarding } => {
+                    if let Some(forwarding) = forwarding {
+                        println!("On your own computer, run: {forwarding}\nThen open {address}");
+                    } else {
+                        println!("Open {address}");
+                    }
+                    println!("Pairing code: {code}\nIt works once and expires in 2 minutes.\nPress Enter for a new code. Press Ctrl+C to stop the group.");
+                }
+            }
+        } else {
+            self.window = Some(window);
+        }
+    }
+
+    pub(super) fn handoff(mut self, data: &Path) -> io::Result<Option<RestartGuard>> {
+        if let Some(worker) = self.worker.take() {
+            worker.finish();
+        }
+        self.server.take().map(|server| server.prepare_restart(data)).transpose()
+    }
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        if let Some(worker) = self.worker.take() {
+            worker.finish();
+        }
+    }
+}
+
+impl crate::web::Inbox for WebScreenInbox {
+    fn reserve(&self) -> u64 {
+        self.reserve()
+    }
+
+    fn attach(&self, generation: u64, terminal: Box<dyn tern_sdk::term::Terminal + Send>, wake: Arc<dyn Fn() + Send + Sync>) -> bool {
+        self.attach(generation, terminal, wake)
+    }
+}
+
+#[cfg(unix)]
+fn pressed_enter() -> Option<bool> {
+    let mut input = libc::pollfd { fd: libc::STDIN_FILENO, events: libc::POLLIN, revents: 0 };
+    let mut bytes = [0u8; 256];
+    // SAFETY: poll reads one valid descriptor. Only the headless screen reads
+    // stdin here, and read writes at most the size of its buffer.
+    unsafe {
+        if libc::poll(&mut input, 1, 0) <= 0 {
+            return Some(false);
+        }
+        if input.revents & libc::POLLIN == 0 {
+            return None;
+        }
+        let n = libc::read(input.fd, bytes.as_mut_ptr().cast(), bytes.len());
+        (n > 0).then(|| bytes[..n as usize].contains(&b'\n'))
+    }
+}
+
+#[cfg(not(unix))]
+fn pressed_enter() -> Option<bool> {
+    None
+}
+
+fn remote() -> bool {
+    ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"].into_iter().any(|key| std::env::var_os(key).is_some())
+}
+
+fn open(port: Option<u16>) {
+    let Some(port) = port else { return };
+    #[cfg(target_os = "macos")]
+    let program = "open";
+    #[cfg(not(target_os = "macos"))]
+    let program = {
+        if std::env::var_os("DISPLAY").is_none() && std::env::var_os("WAYLAND_DISPLAY").is_none() {
+            return;
+        }
+        "xdg-open"
+    };
+    let _ = std::thread::Builder::new().name("open web page".into()).spawn(move || {
+        use std::process::{Command, Stdio};
+        let _ = Command::new(program).arg(format!("http://127.0.0.1:{port}/")).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    });
+}
+
+#[cfg(all(any(target_os = "linux", target_os = "macos"), not(feature = "embedded-web")))]
+fn load(data: &Path, stopped: &dyn Fn() -> bool) -> io::Result<Assets> {
+    super::web_package::load(data, stopped)
+}
+
+#[cfg(not(all(any(target_os = "linux", target_os = "macos"), not(feature = "embedded-web"))))]
+fn load(_: &Path, _: &dyn Fn() -> bool) -> io::Result<Assets> {
+    Err(io::Error::other("This build does not include a browser page. A Linux or macOS source build can build the page."))
+}

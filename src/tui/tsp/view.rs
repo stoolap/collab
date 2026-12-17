@@ -19,6 +19,38 @@ use super::*;
 use crate::tui::layout::{Decision, DecisionFrame};
 use crate::tui::{AGY_COMMAND_WARNING, RULE_ANSWERS, VISIBLE_SUGGESTIONS, suggestion_label, suggestion_placeholder};
 
+pub(super) const INVITE_SHEET: &str = "[data-role='collab.web.code'] { font-size: 28px; font-variant-numeric: tabular-nums; }";
+
+fn browser_invite(invite: &crate::tui::browser_link::Window) -> Node<Msg> {
+    use crate::tui::browser_link::Window;
+
+    let mut content = ui::col().key("browser-invite").gap(ui::Gap::Md);
+    let mut buttons = ui::row().key("actions").gap(ui::Gap::Sm).prop("justify", "end");
+    match invite {
+        Window::Building => content = content.child(ui::text("Building the web page…").key("building")),
+        Window::Note(note) => content = content.child(ui::text(note.clone()).key("note")),
+        Window::Invite { address, code, forwarding } => {
+            if let Some(command) = forwarding {
+                content = content.child(ui::text("On your own computer, run:").key("ssh-label")).child(ui::code(command.clone()).key("ssh"));
+            }
+            content = content
+                .child(ui::text(format!("Enter this code at {address}")).key("address").role("collab.web.address"))
+                .child(ui::text(ui::span(code.clone()).style(ui::Token::Strong)).key("code").role("collab.web.code"))
+                .child(ui::text("It works once and expires in 2 minutes.").key("expiry"));
+            buttons = buttons.child(ui::button("New code").key("new").on_click(Msg::NewBrowserCode));
+        }
+    }
+    ui::overlay()
+        .key("browser")
+        .head("Open in browser")
+        .size(ui::OverlaySize::Md)
+        .modal(true)
+        .prop("actions", serde_json::json!({"outside": "close"}))
+        .on_action("close", Msg::CloseBrowserInvite)
+        .child(content.child(buttons.child(ui::button("Close").key("close").on_click(Msg::CloseBrowserInvite))))
+        .into()
+}
+
 impl App {
     /// The terminal summarizes runs in their last row. Tern folds the
     /// original steps, so it also needs the calls that row stands for.
@@ -92,10 +124,18 @@ impl App {
     }
 
     pub(super) fn view_for_tern(&self, before: Option<super::frames::Seen>, now: Instant) -> View<Msg> {
+        self.screen_view(before, now, None)
+    }
+
+    pub(super) fn local_tern_view(&self, before: Option<super::frames::Seen>, now: Instant) -> View<Msg> {
+        self.screen_view(before, now, self.commands.web.as_ref().and_then(|link| link.window.as_ref()))
+    }
+
+    fn screen_view(&self, before: Option<super::frames::Seen>, now: Instant, invite: Option<&super::super::browser_link::Window>) -> View<Msg> {
         // The SDK puts the pending view into the next frame, even if it
         // cannot send that frame until an ack releases credit.
         let written = before.map(|seen| seen.written).or_else(|| self.surface.wire.tracking().then_some(0));
-        self.view_for_frame(written.map_or(DecisionFrame::Drawn(now), |s| DecisionFrame::AwaitingAck(s + 1)))
+        self.view_with_invite(written.map_or(DecisionFrame::Drawn(now), |s| DecisionFrame::AwaitingAck(s + 1)), invite)
     }
 
     /// The hidden frame borrows the selection until the person sees it.
@@ -112,7 +152,12 @@ impl App {
         view
     }
 
+    #[cfg(test)]
     pub(super) fn view_for_frame(&self, frame: DecisionFrame) -> View<Msg> {
+        self.view_with_invite(frame, None)
+    }
+
+    fn view_with_invite(&self, frame: DecisionFrame, invite: Option<&super::super::browser_link::Window>) -> View<Msg> {
         // Leave room for the icon and Tab hint. The composer stops growing
         // before a wide pane does.
         let suggestion_width = if self.surface.cols == 0 { 64 } else { self.surface.cols.saturating_sub(12).min(72) as usize };
@@ -143,6 +188,9 @@ impl App {
         if let Some(window) = &self.other_endpoints {
             layer.push(window.tern());
         }
+        if let Some(invite) = invite {
+            layer.push(browser_invite(invite));
+        }
         if fresh {
             // a release's notes stay, under it, centred with it as one block
             let mut news = (0..self.entries.len()).filter(|&i| super::super::is_update(&self.entries[i])).map(|i| self.node(i, false, false)).peekable();
@@ -162,7 +210,9 @@ impl App {
         let view = View::new().main(ui::col().children(main)).dock(dock);
         let view = if layer.is_empty() { view } else { view.layer(ui::col().children(layer)) };
         #[cfg(test)]
-        super::web_registry::check(&view);
+        if invite.is_none() {
+            super::web_registry::check(&view);
+        }
         view
     }
 
@@ -259,8 +309,14 @@ impl App {
             let line = cut(text.lines().next().unwrap_or_default(), 60);
             dock.push(ui::node("toast").key(format!("copied{n}")).prop("text", "Copied").prop("sub", line).prop("tone", "success"));
         }
-        if let Some((n, text, _)) = &self.surface.tray_notice {
-            dock.push(ui::node("toast").key(format!("tray.notice{n}")).prop("text", "Tray action unavailable").prop("sub", text.clone()).prop("tone", "info"));
+        if let Some(notice) = &self.surface.notice {
+            dock.push(
+                ui::node("toast")
+                    .key(format!("screen.notice{}", notice.serial))
+                    .prop("text", notice.title)
+                    .prop("sub", notice.body.clone())
+                    .prop("tone", "info"),
+            );
         }
     }
 

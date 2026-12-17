@@ -342,6 +342,45 @@ collab tasks              # the open and claimed tasks and polls
 `collab serve` runs the group without a screen and starts no members;
 each MCP client joins with `collab mcp --as NAME`.
 
+### Open a group in a browser
+
+In Tern, type `/web` and enter the code shown in the local window. Tern
+and the browser show the same group. One tab can connect at a time. A
+connected tab normally reconnects without a code after a reload or
+`/restart`. Close the tab without stopping the group.
+
+Without Tern, stop the terminal session with `/quit`, then run
+`collab web serve [DIR]`. The conversation continues there. Open the
+address printed in the terminal and enter its code. Press Enter for a
+new code or Ctrl+C to stop the group. The group runs even without a tab.
+
+For a remote host, forward the printed port to **127.0.0.1 only** on your
+own computer. For example, if the port is 48123:
+
+```sh
+ssh -L 127.0.0.1:48123:127.0.0.1:48123 YOUR_SERVER
+```
+
+Then open `http://127.0.0.1:48123/`. If forwarding stops, close that tab,
+restore the forward, and request a new code before reconnecting. Do not
+expose the port on a public or shared interface. The handshake does not
+protect against a program that takes over the forwarded port and relays
+live traffic.
+
+The paired browser has the full authority of the group, including the power
+to approve tools. The server listens only on loopback and checks the origin.
+The code works once and expires in two minutes. It is not in the address,
+the group stream, or SDK recordings. Collab does not pass the code or
+browser key to member commands, their environment, or logs. The local
+endpoint keeps unrelated websites, remote machines and other local users
+out; it does **not** protect against a program running as you that
+deliberately targets Collab or the browser.
+
+On Linux and macOS, a source build under its repository's `target/` builds
+the page from that repository's committed `main`, not the current checkout.
+It uses Node.js 22.12 or later in 22.x, 24.x, or 26 and later, plus npm
+and Perl. Run `/web` again to apply a page update without restarting.
+
 ## Roles and plans
 
 A member can have a role. Set it with `/role @name writer`, or with `r`

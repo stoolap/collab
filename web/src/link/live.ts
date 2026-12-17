@@ -9,7 +9,8 @@ type Events = {
   reload(): void;
 };
 type Stage = "hello" | "code" | "pairing" | "proof" | "checking" | "answer" | "open";
-const missing = "Your group is not at this address. Type /web in Collab.";
+const newCode = "To get a new code, type /web in Tern, or press Enter in the terminal that runs collab web serve.";
+const missing = `Your group is not at this address. ${newCode}`;
 const encoder = new TextEncoder();
 
 /** Only an authenticated connection can drive a terminal or request a page update. */
@@ -46,8 +47,8 @@ export class LiveLink {
       else if (code === 4001 || code === 4004) {
         this.#key = undefined;
         this.events.key();
-        this.events.status(code === 4001 ? "The group has ended. Start Collab, then type /web." : missing);
-      } else if (code === 4003) this.events.status("The group sent an invalid message. Type /web in Collab.");
+        this.events.status(code === 4001 ? "The group has ended. Open it in Tern, or run collab web serve." : missing);
+      } else if (code === 4003) this.events.status(`The group sent an invalid message. ${newCode}`);
       else {
         this.events.status("Connection lost. Reconnecting…");
         this.#timer = setTimeout(() => { this.#timer = undefined; this.connect(); }, this.#retry);
@@ -75,7 +76,7 @@ export class LiveLink {
       const key = this.#key;
       if (stage === "hello" && message.t === "hello" && proofHex(message.page)) {
         page = message.page;
-        if (!key) pair("Enter the six-digit code shown in Collab.");
+        if (!key) pair("Enter the six-digit code shown in Tern or in the terminal that runs collab web serve.");
         else { c = nonce(); stage = "proof"; write({ t: "resume", c }); }
       } else if (stage === "proof" && key && message.t === "proof" && proofHex(message.s) && proofHex(message.mac)) {
         stage = "checking";
@@ -87,7 +88,7 @@ export class LiveLink {
       } else if (stage === "pairing" && message.t === "no") {
         if (message.why === "wrong" && typeof message.left === "number" && Number.isInteger(message.left) && message.left >= 1 && message.left <= 4) {
           pair(`Incorrect code. ${message.left} ${message.left === 1 ? "try" : "tries"} left.`);
-        } else if (message.why === "expired") pair("That code is no longer available. Type /web in Collab for a new one.");
+        } else if (message.why === "expired") pair(`That code is no longer available. ${newCode}`);
         else stop(4003);
       } else if (message.t === "open" && (stage === "pairing" && proofHex(message.key) || stage === "answer" && message.key === undefined)) {
         if (proofHex(message.key)) { this.#key = message.key; this.events.key(message.key); }
@@ -110,7 +111,7 @@ export class LiveLink {
   }
 
   pair(code: string) {
-    if (/^[0-9]{6}$/.test(code)) this.#pair?.(code);
+    if (/^[0-9]{3} ?[0-9]{3}$/.test(code)) this.#pair?.(code.replace(" ", ""));
   }
 
   send(bytes: Uint8Array<ArrayBuffer>) {

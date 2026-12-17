@@ -265,6 +265,14 @@ impl App {
         let mut focus_editor = false;
         match m {
             Msg::Setup(_) | Msg::NoCommit(_) | Msg::Trust(_) | Msg::ExitDecision(_) => {}
+            Msg::NewBrowserCode if !self.surface.browser => self.renew_browser_code(),
+            Msg::CloseBrowserInvite if !self.surface.browser => {
+                if let Some(link) = &mut self.commands.web {
+                    link.cancel();
+                }
+                focus_editor = true;
+            }
+            Msg::NewBrowserCode | Msg::CloseBrowserInvite => {}
             Msg::ProjectCheck(id, action) => self.project_check_action(id, action),
             Msg::SignIn(provider) => self.open_sign_in(provider),
             Msg::SignInAction(super::super::signin::Action::Cancel) => {
@@ -806,6 +814,9 @@ impl App {
         // body's text size rather than the kit's 11.5 px
         let resume = if let Some((s, sf)) = &mut tern {
             s.stylesheet(*sf, "collab", Some(SHEET)).map_err(io::Error::other)?;
+            if self.commands.web.as_ref().is_some_and(|link| !link.recording) {
+                s.stylesheet(*sf, "browser-invite", Some(super::view::INVITE_SHEET)).map_err(io::Error::other)?;
+            }
             let resume = resume
                 .filter(|_| s.caps().term == "tern")
                 // A failed roster write can leave a different group on disk.
@@ -852,6 +863,20 @@ impl App {
         let (mut drawn_at, mut deadline, mut skip) = (Instant::now(), None, false);
         self.prepare_report(tern.is_some());
         while !self.quit {
+            if let Some(link) = &mut self.commands.web {
+                if link.interrupted() {
+                    self.quit = true;
+                    break;
+                }
+                match link.update() {
+                    Ok(changed) => skip &= !changed,
+                    Err(error) if tern.is_none() && !link.listening() => return Err(error),
+                    Err(error) => {
+                        link.notice(crate::tui::browser_link::Window::Note(error.to_string()));
+                        skip = false;
+                    }
+                }
+            }
             if let Some(web) = &mut web {
                 if web.update(self) {
                     skip = false;
@@ -960,7 +985,7 @@ impl App {
                 }
                 let before = self.surface.wire.seen(&surface);
                 watch.rendering(before);
-                let view = if visible { self.view_for_tern(before, now) } else { self.hidden_view(hidden_question, before, now) };
+                let view = if visible { self.local_tern_view(before, now) } else { self.hidden_view(hidden_question, before, now) };
                 s.render(*sf, view).map_err(io::Error::other)?;
                 let after = self.surface.wire.seen(&surface);
                 if visible {
@@ -985,7 +1010,7 @@ impl App {
                     preview = hidden_serial.map(|serial| (serial, before.map_or(1, |s| s.written + 1)));
                     scanned = 0;
                 }
-                if visible && !self.close_screen.confirming {
+                if visible && !self.close_screen.confirming && self.commands.web.as_ref().is_none_or(|link| link.window.is_none()) {
                     if let Some(target) = reveal.take().and_then(|serial| self.reveal_target(serial)) {
                         s.reveal(*sf, &target, RevealAt::Start).map_err(io::Error::other)?;
                     }
@@ -1027,7 +1052,8 @@ impl App {
             let wake = deadline.into_iter().chain(recap.map(|left| now + left)).chain(suggestion).chain(reply).min();
             // and when the frames would stall, to say so: that wake draws nothing
             let stall = watch.due(self.surface.wire.seen(&surface), visible);
-            let timeout = wake.into_iter().chain(stall).min().map(|d| d.saturating_duration_since(Instant::now()));
+            let web_poll = self.commands.web.as_ref().filter(|link| link.should_poll()).map(|_| Instant::now() + Duration::from_millis(100));
+            let timeout = wake.into_iter().chain(stall).chain(web_poll).min().map(|d| d.saturating_duration_since(Instant::now()));
             let input = if let Some((s, _)) = &mut tern {
                 s.next(timeout)
             } else {
@@ -1088,7 +1114,7 @@ impl App {
                 || matches!(input, Ok(Some(Input::Event(Event::Gone(_))))) && tern.as_ref().is_some_and(|(s, sf)| !s.is_open(*sf));
             if disconnected {
                 gone = true;
-                if web.is_none() {
+                if web.is_none() || self.commands.web.as_ref().is_some_and(|link| !link.listening()) {
                     break;
                 }
                 tern = None;
@@ -1097,6 +1123,10 @@ impl App {
                 continue;
             }
             match input {
+                Ok(Some(Input::Key(key))) if key.name == "esc" && self.commands.web.as_ref().is_some_and(|link| link.window.is_some()) => {
+                    let fx = self.on_msg(Msg::CloseBrowserInvite);
+                    caret = fx.caret.or(caret);
+                }
                 Ok(Some(input)) => {
                     let fx = self.tsp_input(input, &surface, &mut visible);
                     // OSC 52, which tern puts on the clipboard as it lets programs
@@ -1133,6 +1163,9 @@ impl App {
         }
         if gone && web.is_none() {
             self.restart = false;
+        }
+        if let Some(link) = &self.commands.web {
+            link.group_closing(self.restart);
         }
         let closing = self.begin_close(server.take().ok_or_else(|| io::Error::other("missing server"))?)?;
         if let Some(web) = &mut web {

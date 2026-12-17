@@ -123,6 +123,59 @@ impl Client {
 }
 
 #[test]
+fn group_end_drains_the_final_view_and_refuses_a_pending_browser() {
+    for (restart, reason) in [(false, ENDED), (true, RESTART)] {
+        let (server, inbox) = test_server();
+        let port = server.port().unwrap();
+        let mut replaced = Client::connect(port);
+        replaced.code(&server.pairing_code().unwrap());
+        replaced.send(BINARY, FIRST);
+        let (_, previous) = inbox.recv_timeout(Duration::from_secs(2)).unwrap();
+
+        let mut tab = Client::connect(port);
+        let key = tab.code(&server.pairing_code().unwrap());
+        tab.send(BINARY, FIRST);
+        let (_, mut terminal) = inbox.recv_timeout(Duration::from_secs(2)).unwrap();
+        let mut waiting = Client::connect(port);
+        let answer = waiting.answer(key);
+        let mut pairing = Client::connect(port);
+        let code = server.pairing_code().unwrap();
+
+        server.group_closing(restart);
+        terminal.write(b"final group view").unwrap();
+        drop(previous);
+        drop(terminal);
+        assert_eq!(replaced.recv(CLOSE), REPLACED.to_be_bytes());
+        assert_eq!(tab.recv(BINARY), b"final group view");
+        assert_eq!(tab.recv(CLOSE), reason.to_be_bytes());
+        waiting.message(json!({ "t": "answer", "mac": answer }));
+        assert_eq!(waiting.recv(CLOSE), reason.to_be_bytes());
+        pairing.message(json!({ "t": "code", "code": code }));
+        assert_eq!(pairing.recv(CLOSE), reason.to_be_bytes());
+        let mut newcomer = Client::connect(port);
+        assert_eq!(newcomer.recv(CLOSE), reason.to_be_bytes());
+        assert!(inbox.try_recv().is_err());
+    }
+}
+
+#[test]
+fn a_browser_that_does_not_read_cannot_delay_group_end() {
+    let (server, inbox) = test_server();
+    let mut tab = Client::connect(server.port().unwrap());
+    tab.code(&server.pairing_code().unwrap());
+    tab.send(BINARY, FIRST);
+    let (_, mut terminal) = inbox.recv_timeout(Duration::from_secs(2)).unwrap();
+    let large = vec![0; 7 << 20];
+    terminal.write(&large).unwrap();
+    server.group_closing(false);
+    let start = Instant::now();
+    drop(terminal);
+    drop(server);
+    assert!(start.elapsed() < Duration::from_secs(3));
+    drop(tab);
+}
+
+#[test]
 fn old_proof_and_queued_input_are_discarded_and_pending_open_gets_4000() {
     let (server, inbox) = test_server();
     let port = server.port().unwrap();

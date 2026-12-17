@@ -441,7 +441,7 @@ impl Browser {
         if self.worker.is_none()
             && let Some(worker) = self.inbox.take(app.surface.title.clone(), self.notify.clone())
         {
-            self.state = ScreenState { wire: worker.frames.clone(), ..Default::default() };
+            self.state = ScreenState { browser: true, wire: worker.frames.clone(), ..Default::default() };
             self.worker = Some(worker);
             self.last_ack = 0;
             self.scanned = 0;

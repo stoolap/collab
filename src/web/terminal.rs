@@ -23,6 +23,7 @@ struct State {
     output: VecDeque<Frame>,
     out_bytes: usize,
     closed: Option<u16>,
+    group_end: Option<u16>,
     drain_until: Option<Instant>,
     awake: bool,
 }
@@ -89,8 +90,22 @@ impl Peer {
         self.end(&mut self.lock(), code);
     }
 
+    pub fn group_closing(&self, code: u16) {
+        self.lock().group_end = Some(code);
+    }
+
     pub fn finish(&self, code: u16) {
         let mut state = self.lock();
+        self.drain(&mut state, code);
+    }
+
+    fn finish_terminal(&self) {
+        let mut state = self.lock();
+        let code = state.group_end.unwrap_or(1000);
+        self.drain(&mut state, code);
+    }
+
+    fn drain(&self, state: &mut State, code: u16) {
         if state.closed.is_some() && !(state.closed == Some(1000) && state.drain_until.is_some()) {
             return;
         }
@@ -169,7 +184,7 @@ struct SocketTerminal(Arc<Peer>);
 
 impl Drop for SocketTerminal {
     fn drop(&mut self) {
-        self.0.finish(1000);
+        self.0.finish_terminal();
     }
 }
 

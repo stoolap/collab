@@ -388,7 +388,7 @@ fn tern_browser_frame_cost() {
     for i in 0..count {
         app.input.edit(0, usize::from(i > 0), if i % 2 == 0 { "a" } else { "b" }, 1);
         let now = Instant::now();
-        session.render(sf, app.view_for_tern(None, now)).unwrap();
+        session.render(sf, app.local_tern_view(None, now)).unwrap();
         tern.frame_with(EDITOR);
         if let Some((tab, browser, events)) = &mut second {
             assert!(browser.draw(&mut app, true, now));

@@ -11,7 +11,7 @@
   <p id="status" role="status">Connecting to the local group…</p>
   <form id="pair" hidden>
     <label for="code">Connection code</label>
-    <input id="code" name="code" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" required aria-describedby="status">
+    <input id="code" name="code" type="password" inputmode="numeric" pattern="[0-9]{3} ?[0-9]{3}" maxlength="7" autocomplete="off" required aria-describedby="status">
     <button type="submit">Connect</button>
   </form>
 </section>

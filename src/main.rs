@@ -139,6 +139,17 @@ Runs the group for DIR (default .) without a screen: the database and the
 socket only, for members that join on their own (collab mcp --as NAME).",
     ),
     (
+        "Run the group",
+        "web",
+        "open the group in a local browser",
+        "\
+usage: collab web serve [DIR]
+
+Run the group for DIR (default .) and print a loopback address and pairing code.
+Press Enter for a new code. Press Ctrl+C to stop the group.
+In a running Tern session, use /web instead.",
+    ),
+    (
         "Work with the group",
         "status",
         "whether the group runs, who does what, your unread, the board",
@@ -406,14 +417,17 @@ fn main() -> ExitCode {
         };
     }
     let result = match first {
-        Some("up") => up(&args[1..], resume.as_ref()),
-        None => up(&[], resume.as_ref()),
+        Some("up") => up(&args[1..], resume.as_ref(), false),
+        None => up(&[], resume.as_ref(), false),
         Some("--version" | "-V" | "version") if args.len() == 1 => {
             println!("collab {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
-        Some(a) if a.starts_with("--") => up(&args, resume.as_ref()),
+        Some(a) if a.starts_with("--") => up(&args, resume.as_ref(), false),
         Some("serve") if args.len() <= 2 => serve(args.get(1).map_or(".", String::as_str)),
+        Some("web") if args.get(1).is_some_and(|arg| arg == "serve") && args.len() <= 3 && args.get(2).is_none_or(|dir| !dir.starts_with('-')) => {
+            up(&args[2..], None, true)
+        }
         Some(c @ ("say" | "read" | "tasks")) => group(c, &args[1..]),
         Some("status") if args.len() <= 2 => status(&args[1..]),
         Some("mcp") => mcp(&args[1..]),
@@ -442,7 +456,7 @@ fn main() -> ExitCode {
         Some("retention") => retention(&args[1..]),
         Some("scratch") => scratch(&args[1..]),
         // a directory named like a command is still the command
-        Some(d) if Path::new(d).is_dir() => up(&args, resume.as_ref()),
+        Some(d) if d != "web" && Path::new(d).is_dir() => up(&args, resume.as_ref(), false),
         Some(c) if help_of(c).is_some() => Err(usage(c)),
         Some(c) => {
             eprintln!("collab: no command or directory {c:?}; collab help lists the commands");
@@ -637,7 +651,7 @@ fn program_resume_only_reports_starts_that_plain_up_can_restore() {
     }
 }
 
-fn up(args: &[String], resume: Option<&tui::ResumeToken>) -> std::io::Result<()> {
+fn up(args: &[String], resume: Option<&tui::ResumeToken>, browser_only: bool) -> std::io::Result<()> {
     warn_renamed_openai_env();
     let mut dir = ".";
     let mut members = None;
@@ -657,7 +671,7 @@ fn up(args: &[String], resume: Option<&tui::ResumeToken>) -> std::io::Result<()>
         }
     }
     let paths = Paths::for_dir(Path::new(dir))?;
-    let setup = members.is_none() && opts.model.is_none() && opts.resume.is_empty() && !paths.has_group();
+    let setup = !browser_only && members.is_none() && opts.model.is_none() && opts.resume.is_empty() && !paths.has_group();
     // without --members, the group goes on with the members it last ran with here
     let mut names = match members {
         Some(m) => collab::platform::paths::names(&m),
@@ -679,8 +693,11 @@ fn up(args: &[String], resume: Option<&tui::ResumeToken>) -> std::io::Result<()>
     }
     let resume = resume.filter(|_| can_report_resume(args, |key| std::env::var_os(key).is_some()));
     #[cfg(windows)]
-    windows_restarts(resume)?;
-    if tui::run(paths, names, opts, setup, resume)? {
+    let expected = windows_restarts(resume)?;
+    #[cfg(not(windows))]
+    let expected = true; // The inherited listener and same PID prove an exec on Unix.
+    let (restart, web) = tui::run_browser_enabled(paths, names, opts, setup, resume, browser_only, expected)?;
+    if restart {
         // the same command again, from the file a new build may have replaced
         #[cfg(unix)]
         {
@@ -690,13 +707,21 @@ fn up(args: &[String], resume: Option<&tui::ResumeToken>) -> std::io::Result<()>
             if let Some(token) = resume {
                 token.for_restart(&mut cmd);
             }
+            if let Some(web) = &web {
+                web.arm()?;
+            }
             let err = cmd.exec();
             return Err(bad(format!("restart: {err}")));
         }
         // Windows has no exec: this one ends, freeing the database and the
         // pipe, and the one waiting on it (windows_restarts) starts it again
         #[cfg(windows)]
-        std::process::exit(RESTART);
+        {
+            if let Some(web) = &web {
+                web.arm()?;
+            }
+            std::process::exit(RESTART);
+        }
     }
     Ok(())
 }
@@ -709,14 +734,15 @@ const RESTART: i32 = 75;
 /// again, from the file a new build may have replaced, each time it ends
 /// asking for that; it ends as the child ends otherwise. The child goes on.
 #[cfg(windows)]
-fn windows_restarts(resume: Option<&tui::ResumeToken>) -> std::io::Result<()> {
+fn windows_restarts(resume: Option<&tui::ResumeToken>) -> std::io::Result<bool> {
     const CHILD: &str = "COLLAB_GROUP_CHILD";
-    if std::env::var_os(CHILD).is_some() {
-        return Ok(());
+    if let Some(mode) = std::env::var_os(CHILD) {
+        return Ok(mode == "restart");
     }
+    let mut mode = "start";
     loop {
         let mut cmd = std::process::Command::new(collab::platform::paths::exe()?);
-        cmd.args(std::env::args_os().skip(1)).env(CHILD, "1");
+        cmd.args(std::env::args_os().skip(1)).env(CHILD, mode);
         if let Some(token) = resume {
             token.for_restart(&mut cmd);
         }
@@ -724,6 +750,7 @@ fn windows_restarts(resume: Option<&tui::ResumeToken>) -> std::io::Result<()> {
         if status.code() != Some(RESTART) {
             std::process::exit(status.code().unwrap_or(1));
         }
+        mode = "restart";
     }
 }
 

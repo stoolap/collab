@@ -55,8 +55,10 @@ test("a code goes once, and the connection sends terminal bytes only after open"
   const bytes = Uint8Array.of(27, 95);
   client.send(bytes);
   socket.receive({ t: "hello", page: vector.page });
-  expect(events.status).toHaveBeenLastCalledWith("Enter the six-digit code shown in Collab.", true);
-  client.pair("123456");
+  expect(events.status).toHaveBeenLastCalledWith("Enter the six-digit code shown in Tern or in the terminal that runs collab web serve.", true);
+  client.pair("12 3456");
+  expect(socket.sent).toEqual([]);
+  client.pair("123 456");
   client.pair("123456");
   expect(socket.sent).toEqual([{ t: "code", code: "123456" }]);
   socket.receive({ t: "no", why: "wrong", left: 1 });
@@ -158,7 +160,8 @@ test("a fake server cannot get a proof from the tab by replaying a previous serv
   const { sockets: [socket], events } = fixture(vector.key);
   socket.receive({ t: "hello", page: vector.page });
   socket.receive({ t: "proof", s: vector.s, mac: vector.server });
-  await vi.waitFor(() => expect(events.status).toHaveBeenLastCalledWith("Your group is not at this address. Type /web in Collab."));
+  await vi.waitFor(() => expect(events.status).toHaveBeenLastCalledWith(expect.stringContaining("Your group is not at this address.")));
+  expect(events.status).toHaveBeenLastCalledWith(expect.stringContaining("press Enter in the terminal that runs collab web serve"));
   expect(socket.sent).toEqual([{ t: "resume", c: expect.stringMatching(/^[0-9a-f]{64}$/) }]);
   expect(events.key).toHaveBeenCalledExactlyOnceWith();
   expect(events.open).not.toHaveBeenCalled();

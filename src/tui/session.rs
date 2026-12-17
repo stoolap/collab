@@ -1,7 +1,7 @@
 use super::*;
 
 pub fn run(paths: Paths, names: Vec<String>, opts: Options, setup: bool, resume: Option<&ResumeToken>) -> io::Result<bool> {
-    run_inner(paths, names, opts, setup, resume, None, false)
+    run_inner(paths, names, opts, setup, resume, Screen::Local).map(|(restart, _)| restart)
 }
 
 /// Run the group with a browser transport. In headless mode, do not take
@@ -15,7 +15,27 @@ pub fn run_with_web(
     web: WebScreenInbox,
     headless: bool,
 ) -> io::Result<bool> {
-    run_inner(paths, names, opts, setup, resume, Some(web), headless)
+    run_inner(paths, names, opts, setup, resume, Screen::Transport(web, headless)).map(|(restart, _)| restart)
+}
+
+/// Run the ordinary screen with /web, or start the same group without a Tern or terminal view.
+pub fn run_browser_enabled(
+    paths: Paths,
+    names: Vec<String>,
+    opts: Options,
+    setup: bool,
+    resume: Option<&ResumeToken>,
+    headless: bool,
+    expected_restart: bool,
+) -> io::Result<(bool, Option<crate::web::RestartGuard>)> {
+    let restart = crate::web::take_restart(&paths.data, expected_restart)?;
+    run_inner(paths, names, opts, setup, resume, Screen::Browser { headless, restart })
+}
+
+enum Screen {
+    Local,
+    Transport(WebScreenInbox, bool),
+    Browser { headless: bool, restart: Option<crate::web::RestartState> },
 }
 
 fn run_inner(
@@ -24,18 +44,18 @@ fn run_inner(
     mut opts: Options,
     setup: bool,
     resume: Option<&ResumeToken>,
-    web: Option<WebScreenInbox>,
-    headless: bool,
-) -> io::Result<bool> {
+    screen: Screen,
+) -> io::Result<(bool, Option<crate::web::RestartGuard>)> {
+    let headless = matches!(screen, Screen::Transport(_, true) | Screen::Browser { headless: true, .. });
     let (mut tsp, wire) = if headless { (None, None) } else { tsp::connect_counted().unzip() };
-    let headless = tsp.is_none() && web.is_some();
+    let headless = tsp.is_none() && (headless || matches!(screen, Screen::Transport(..)));
     signin::in_tern(tsp.is_some());
     let start = if setup { setup::run(tsp.as_mut())? } else { setup::Start::Claude };
     let exit = |tsp: Option<tern_sdk::Session<tsp::Msg>>| {
         if let Some(session) = tsp {
             session.close().map_err(io::Error::other)?;
         }
-        Ok(false)
+        Ok((false, None))
     };
     let first_model = match start {
         setup::Start::Exit => return exit(tsp),
@@ -69,6 +89,19 @@ fn run_inner(
     let route = if hub.api_spend.is_api() { harness::provider::Route::Api } else { harness::provider::Route::Plan };
     opts.hub = Some(hub.clone());
     let (tx, rx) = mpsc::channel::<Ev>();
+    let (link, web) = match screen {
+        Screen::Transport(web, _) => (None, Some(web)),
+        Screen::Browser { restart, .. } if headless || tsp.is_some() => {
+            let start = headless || restart.is_some();
+            let mut link = browser_link::Link::new(headless, restart);
+            if start {
+                link.request(&paths.data, Some(tx.clone()))?;
+            }
+            let web = link.inbox.clone();
+            (Some(link), Some(web))
+        }
+        _ => (None, None),
+    };
 
     let (post_tx, post_rx) = mpsc::channel::<Posted>();
     hub.set_listener(post_tx);
@@ -143,7 +176,7 @@ fn run_inner(
         ask_calls: HashMap::new(),
         denied: HashSet::new(),
         shells: Vec::new(),
-        commands: Default::default(),
+        commands: commands::State::with_web(link),
         asks: VecDeque::new(),
         ask_log: Default::default(),
         sign_in: None,
@@ -377,6 +410,8 @@ fn run_inner(
     if result.is_ok() && app.restart {
         let _ = std::fs::write(app.paths.data.join(RESTARTED_FILE), app.asked.as_deref().unwrap_or_default());
         crate::runtime::agents::clean_builds(&app.paths, crate::runtime::agents::BUILD_LIMIT);
+        let web = app.commands.web.take().map(|link| link.handoff(&app.paths.data)).transpose()?.flatten();
+        return Ok((true, web));
     }
-    result.map(|()| app.restart)
+    result.map(|()| (false, None))
 }

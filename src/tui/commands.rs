@@ -31,7 +31,14 @@ pub(super) struct State {
     /// When a requested restart began waiting for members to finish.
     pub(super) waited: Option<Instant>,
     pub(super) skill_menu: std::cell::RefCell<super::skill_commands::Menu>,
+    pub(super) web: Option<browser_link::Link>,
     review_draft: Option<review::Selection>,
+}
+
+impl State {
+    pub(super) fn with_web(web: Option<browser_link::Link>) -> Self {
+        Self { web, ..Self::default() }
+    }
 }
 
 impl App {
@@ -76,6 +83,7 @@ impl App {
             "/status" => self.panel = self.open_models(),
             "/spend" | "/usage" | "/cost" => self.open_spend(),
             "/check" => self.load_project_check(true),
+            "/web" => self.request_browser(),
             "/tape" => self.tape = true,
             "/restart" => self.restart(),
             "/pause" => self.pause(true),
@@ -216,6 +224,12 @@ impl App {
             "/btw" => self.btw(rest),
             "/stop" if rest == "$" => self.stop_shells(),
             "/stop" => {
+                if matches!(rest, "" | "@all")
+                    && !self.surface.browser
+                    && let Some(link) = &mut self.commands.web
+                {
+                    link.cancel();
+                }
                 let mut named = Vec::new();
                 for_each_mention(rest, |n| named.push(n.to_owned()));
                 if named.is_empty() {
