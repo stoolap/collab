@@ -192,6 +192,9 @@ fn undocumented_css_variables(sheet: &str) -> (Vec<String>, Vec<String>) {
     const READ: &[&str] =
         &["accent", "bg-2", "bg-4", "live", "ok", "sf-c-accent", "sf-c-error", "sf-c-muted", "sf-c-success", "sf-c-warning", "t1", "t2", "tc", "warn"];
     const WRITE: &[&str] = &["msg-bubble", "omp-syntaxFunction", "omp-syntaxKeyword", "omp-syntaxNumber", "omp-syntaxString", "omp-syntaxType"];
+    // These web text roles do not exist in Tern. Preserve the original Tern values.
+    const WEB_FALLBACKS: &[(&str, &str)] =
+        &[("theme-detail-size", "13px"), ("theme-detail-line", "inherit"), ("theme-badge-size", "12px"), ("theme-badge-line", "inherit")];
     let local = |name: &str| name.starts_with("collab-");
     let text = without_css_comments(sheet);
     let mut reads = Vec::new();
@@ -201,6 +204,11 @@ fn undocumented_css_variables(sheet: &str) -> (Vec<String>, Vec<String>) {
         let suffix = &text[i + 2..];
         let name = suffix.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')).next().unwrap_or_default();
         if let Some(before) = text[..i].trim_end().strip_suffix("var(") {
+            if let Some((_, fallback)) = WEB_FALLBACKS.iter().find(|(web, _)| *web == name)
+                && suffix[name.len()..].trim_start().strip_prefix(',').and_then(|tail| tail.split_once(')')).is_some_and(|(value, _)| value.trim() == *fallback)
+            {
+                continue;
+            }
             // These two old tokens may only follow their 0.9.57 replacements.
             let replacement = match name {
                 "card" => "var(--bg-4",
@@ -228,6 +236,10 @@ fn undocumented_css_variables(sheet: &str) -> (Vec<String>, Vec<String>) {
 #[test]
 fn collab_css_uses_documented_tern_variables() {
     assert_eq!(undocumented_css_variables(SHEET), (vec![], vec![]), "undocumented variable reads and writes");
+    assert_eq!(
+        undocumented_css_variables("a { x: var(--theme-detail-size); y: var(--theme-detail-line, 18px); z: var(--theme-badge-size, 12px); }"),
+        (vec!["theme-detail-size".into(), "theme-detail-line".into()], vec![]),
+    );
     assert_eq!(
         undocumented_css_variables("a { x: var(--bg-4, var(--card)); y: var(--bg-2, var(--page)); z: var(--card) var(--page); }"),
         (vec!["card".into(), "page".into()], vec![]),
