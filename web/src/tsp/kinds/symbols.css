@@ -34,6 +34,6 @@
 .sf-avatar.s-lg { --av: 36px; --av-fs: var(--theme-ui-size); --av-dot: 9px; }
 .av-face { width: 100%; height: 100%; display: grid; place-items: center; overflow: hidden; border-radius: 50%; font: var(--theme-semibold) var(--av-fs) var(--sf-sans); color: var(--theme-avatar-ink); background: var(--theme-avatar-fill); box-shadow: var(--theme-avatar-edge); }
 .sf-avatar.square > .av-face { border-radius: 30%; color: var(--theme-avatar-tint-ink); background: var(--theme-avatar-tint); box-shadow: none; }
-.sf-avatar:is(.logo, .blank) > .av-face { color: var(--t1); background: var(--card); }
+.sf-avatar:is(.circle.logo, .blank) > .av-face { color: var(--t1); background: var(--sf-fill); }
 .sf-avatar .ico { width: calc(var(--av) * .62); height: calc(var(--av) * .62); }
 .av-dot { width: var(--av-dot); height: var(--av-dot); border-radius: 50%; position: absolute; right: 0; bottom: 0; background: var(--tc); box-shadow: 0 0 0 1px var(--av-ring, var(--page)); }

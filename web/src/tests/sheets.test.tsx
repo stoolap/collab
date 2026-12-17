@@ -155,6 +155,8 @@ test("a picker draws Tern's rows, groups, facts and marks", () => {
   expect([...rows[4].querySelectorAll(".pk-badge")].map(el => el.textContent)).toEqual(["new", "beta", "long", "+1"]);
   expect(rows[4].querySelector(".pk-badge.more")!.getAttribute("title")).toBe("fourth");
   expect(rows[4].querySelector(".pk-lead > .pk-dot")!.getAttribute("data-tone")).toBe("success");
+  // A provider's mark is its logo, not the initials.
+  expect([rows[4].querySelector(".pk-mark.logo svg.brand"), rows[4].querySelector(".pk-mark")!.textContent]).toEqual([expect.anything(), ""]);
   expect(rows[5].getAttribute("title")).toBe("Not on your plan");
   expect(rows[5].querySelector(".pk-lead")!.className).toBe("pk-lead none");
   expect(view.$(".pk-pv-empty").textContent).toBe("Nothing to preview");

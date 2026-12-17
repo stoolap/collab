@@ -58,6 +58,43 @@ test("keycaps and icons work without a TSP node or a platform mapping", () => {
   expect([...view.container.querySelectorAll("svg")].map(svg => svg.outerHTML)).toEqual([alias]);
 });
 
+test("a model provider's id draws its filled mark, and an avatar without one keeps its initials", () => {
+  const marks = ["provider:anthropic", "provider-openai", "provider:Google"].map(name => Icon({ name }));
+  expect(marks.every(Boolean)).toBe(true);
+  expect(new Set(marks).size).toBe(3);
+  expect([Icon({ name: "provider:no-such-provider" }), Icon({ name: "provider:" }), Icon({ name: "anthropic" })]).toEqual([null, null, null]);
+  const { container } = render(<>
+    <span data-name="mark">{Icon({ name: "provider:openai" })}</span>
+    <span data-name="glyph"><Icon name="search" /></span>
+  </>);
+  const svg = (name: string) => container.querySelector(`[data-name="${name}"] svg`)!;
+  expect([svg("mark").getAttribute("fill"), svg("mark").querySelector("path")!.getAttribute("fill")]).toEqual([null, "currentColor"]);
+  expect(svg("glyph").getAttribute("stroke")).toBe("currentColor");
+
+  const host = document.createElement("main");
+  const tsp = mountTsp(host, { send: () => {} });
+  const out = (verb: string, body: unknown) => tsp.accept({ dir: "out", verb, body });
+  const mark = (text: string, icon: string) => ({ text, icon });
+  act(() => {
+    out("q", { q: "hello", v: [1] });
+    out("o", { id: "s" });
+    out("f", { sf: "s", s: 1, ops: [["add", "main", "s", null, { id: "main", k: "col", c: [
+      { id: "claude", k: "avatar", p: mark("opus", "provider:anthropic") },
+      { id: "local", k: "avatar", p: mark("local", "provider:no-such-provider") },
+      { id: "models", k: "picker", p: { title: "Model", items: [
+        { id: "opus", label: "anthropic/claude-opus-5-5", mark: mark("opus", "provider:anthropic") },
+        { id: "local", label: "local/model", mark: mark("local", "provider:no-such-provider") },
+      ] } },
+    ] }]] });
+  });
+  const shadow = host.firstElementChild!.shadowRoot!;
+  const face = (id: string) => shadow.querySelector(`[data-id="${id}"] .av-face`)!;
+  const rows = [...shadow.querySelectorAll('[data-id="models"] .pk-mark')];
+  // a provider with no mark of its own falls back to the name's initials, in an avatar and a picker row
+  expect([face("claude"), face("local"), ...rows].map(el => [!!el.querySelector("svg.brand"), el.textContent]))
+    .toEqual([[true, ""], [false, "LO"], [true, ""], [false, "lo"]]);
+});
+
 test("the shared control glyphs have distinct decorative paths", () => {
   const names = ["repeat", "file", "chev", "bold", "italic", "link"];
   const { container } = render(<>{names.map(name => <Icon key={name} name={name} />)}</>);
@@ -98,6 +135,8 @@ test("existing, emitted, and recorded icon names have a drawing", () => {
     "code", "commit", "circle-dot", "reply", "note", "download",
     // Local controls and the placeholder for an image that has not arrived.
     "lock", "image",
+    // The model providers' marks that harness.rs, claude.rs and antigravity.rs name.
+    "provider:anthropic", "provider:openai", "provider:google",
   ]);
   const rust = process.env.COLLAB_WEB_RUST_SRC ?? resolve("../src");
   const files = (dir: string, pattern: RegExp) => readdirSync(dir, { recursive: true, withFileTypes: true })
@@ -118,8 +157,8 @@ test("existing, emitted, and recorded icon names have a drawing", () => {
   for (const source of files(resolve("fixtures"), /\.jsonl$/)) {
     for (const line of source.trim().split("\n")) inspect(JSON.parse(line));
   }
-  // The fixtures exercise unknown names and a Tern-only provider brand logo.
-  const absent = ["no-such-icon", "provider:anthropic"];
+  // The fixtures exercise unknown names and a provider without a mark.
+  const absent = ["no-such-icon", "provider:no-such-provider"];
   const { container } = render(<>{[...names].sort().map(name => <span key={name} data-name={name}><Icon name={name} /></span>)}</>);
   expect([...container.children].filter(node => !node.querySelector("svg") && !absent.includes(node.getAttribute("data-name")!))
     .map(node => node.getAttribute("data-name"))).toEqual([]);

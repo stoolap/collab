@@ -93,6 +93,26 @@ fn tool_icon_shot_fixture() {
     let _ = record(&dir.join("tool-icons.jsonl"), &mut app);
 }
 
+/// The Members window of an eleven-member group with models of three
+/// providers, to shoot the same record in Tern and the web.
+#[test]
+#[ignore = "export the Members window record outside the worktree"]
+fn members_shot_fixture() {
+    let path = std::env::var_os("COLLAB_MEMBERS_RECORD").unwrap();
+    let mut app = App::offline(&["claude", "fable", "luna", "opus", "astra", "sol", "carbon", "web1", "web2", "web3", "web4"]);
+    for a in &mut app.agents[..4] {
+        a.status = Status::Working;
+    }
+    app.agents[0].model = Some("anthropic/claude-opus-5-5".into());
+    app.agents[0].effort = Some("medium".into());
+    app.picker.api_catalog = Some(["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna"].map(String::from).to_vec());
+    app.picker.external_models = Some(["google/gemini-4-neon", "google/gemini-4-carbon"].map(String::from).to_vec());
+    app.panel = Some((Panel::Members, 0));
+    // the surface stays open, so the player leaves the window on screen
+    let log: String = record(Path::new(&path), &mut app).lines().filter(|l| !l.contains(r#""verb":"x""#)).map(|l| format!("{l}\n")).collect();
+    std::fs::write(&path, log).unwrap();
+}
+
 #[test]
 #[ignore = "compare a mixed set of tool rows with tests/bench-compare.sh"]
 fn tool_row_cost() {
