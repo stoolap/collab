@@ -5,7 +5,7 @@ const scrolls = (el: Element) => /^(auto|scroll)$/.test(getComputedStyle(el).ove
 const nodeElement = (root: ShadowRoot, id: string) => byData(root, "id", id);
 // A container an effect placed tells its own scroll handler at once, even when it did not move:
 // the main viewport then stops following the bottom, which would undo the effect.
-const placed = (el: HTMLElement, top: number) => {
+export const placed = (el: HTMLElement, top: number) => {
   el.scrollTop = top;
   el.dispatchEvent(new Event("scroll"));
 };

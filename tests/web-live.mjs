@@ -130,6 +130,8 @@ const bound = setTimeout(() => {
 
 async function automaticUpdates() {
   const meta = name => `document.querySelector('meta[name=fixture-update]')?.content === ${JSON.stringify(name)}`;
+  const viewport = `${root}?.querySelector('.sf-main-viewport')`;
+  const atEnd = () => dom(`(() => { const pane = ${viewport}; return pane && pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 2; })()`);
   const member = () => sourceGit("worktree", "list", "--porcelain").split("\n\n")
     .find(tree => tree.includes("\nbranch refs/heads/collab/ann"))?.split("\n")[0].slice("worktree ".length);
   const commit = (path, contents) => {
@@ -161,6 +163,9 @@ async function automaticUpdates() {
   assert(await dom(meta("before-pair")));
   request(collab, ["say", "@ann", "web smoke: no tab"]);
   await until("conversation before updating", () => has("Web smoke: worked without a tab."));
+  // Real transcript rows, with enough older content to read above the live end.
+  for (let i = 1; i <= 16; i++) request(collab, ["say", `History row ${i} for the reload test`]);
+  await until("history fills the viewport", () => has("History row 16 for the reload test"));
   const good = await dom("performance.timeOrigin");
   const unrelated = commit("fixture-not-web", "No web change");
   ternSend("/merge @ann");
@@ -180,7 +185,9 @@ async function automaticUpdates() {
   await merged(slow);
   await until("the first update is still building", () => readdirSync(dir).includes("build-started"));
   commit("web/build.sh", build);
-  // Change the built page too: a byte-identical package does not need to reload.
+  // Shift every row so restoring just scrollTop differs from restoring the anchor.
+  const css = "web/src/tsp/kinds/layout.css";
+  commit(css, `${readFileSync(join(source, css), "utf8")}\n.sf-main-content { padding-block-start: 48px; }\n`);
   const updated = page("tern-refresh");
   ternSend("/merge @ann");
   await merged(updated);
@@ -189,11 +196,34 @@ async function automaticUpdates() {
   await click(composer);
   await send("Input.insertText", { text: draft });
   await until("Tern shares the draft before reload", () => nodes('[data-id="dock.line.ed"]').some(node => node.text.includes(draft)));
+  assert(await dom(`Boolean(${root}?.activeElement?.matches('.sf-ime'))`));
+  await until("transcript follows the live end", atEnd);
+  await dom(`${viewport}.focus({ preventScroll: true })`);
+  await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 560, y: 280, deltaX: 0, deltaY: -610 });
+  const position = await until("reading an older row", () => dom(`(() => {
+    const pane = ${viewport};
+    if (!pane || pane.hasAttribute('data-following')) return null;
+    const bounds = pane.getBoundingClientRect();
+    const row = [...pane.querySelectorAll('[data-id]')].find(node => {
+      const box = node.getBoundingClientRect();
+      return box.height > 0 && box.bottom > bounds.top && box.top < bounds.bottom;
+    });
+    return row && { id: row.dataset.id, offset: row.getBoundingClientRect().top - bounds.top };
+  })()`));
+  await shot("web-reading-before-update");
   let start = performance.now();
   writeFileSync(release, "");
   await until("Tern-driven automatic reload", () => dom(meta("tern-refresh")), 60000);
   await until("conversation after reload", () => has("Web smoke: worked without a tab."));
   await until("draft after reload", () => dom(`${composer}?.textContent.includes(${JSON.stringify(draft)})`));
+  await until("same reading position under the new stylesheet", () => dom(`(() => {
+    const pane = ${viewport};
+    if (!pane || pane.hasAttribute('data-following')) return false;
+    const row = [...pane.querySelectorAll('[data-id]')].find(node => node.dataset.id === ${JSON.stringify(position.id)});
+    return row && Math.abs(row.getBoundingClientRect().top - pane.getBoundingClientRect().top - ${position.offset}) <= 2;
+  })()`));
+  assert(await dom(`${root}?.activeElement === ${viewport}`), "The reading pane, not the composer, still has focus");
+  assert.equal(await dom("sessionStorage.getItem('collab-web.1 position')"), null, "The new page consumes the position once");
   console.log(`Tern merge to loaded browser scene: ${(performance.now() - start).toFixed(1)} ms`);
   assert(!nodes('[data-role="collab.web.code"]').length);
   await shot("web-auto-updated");
@@ -215,6 +245,7 @@ async function automaticUpdates() {
   start = performance.now();
   await until("headless automatic reload", () => dom(meta("headless-refresh")), 60000);
   await until("same headless conversation", () => has("Web smoke: worked without a tab."));
+  await until("headless reload still follows the live end", atEnd);
   console.log(`Headless merge to loaded browser scene: ${(performance.now() - start).toFixed(1)} ms`);
   assert.equal([...headless.out.matchAll(/Pairing code:/g)].length, 1);
   assert.equal(headless.proc.exitCode, null);
@@ -383,7 +414,8 @@ try {
   mkdirSync(repo);
   mkdirSync(shots, { recursive: true });
   // Isolate the binary's source branch. The test never changes the real main.
-  request("git", ["clone", "--quiet", "--shared", "--branch", "main", "--single-branch", resolve(import.meta.dirname, ".."), source]);
+  const sourceRepo = process.env.COLLAB_WEB_TEST_REPO ?? resolve(import.meta.dirname, "..");
+  request("git", ["clone", "--quiet", "--shared", "--branch", "main", "--single-branch", sourceRepo, source]);
   mkdirSync(join(source, "target", "debug"), { recursive: true });
   copyFileSync(resolve(exe), collab);
   const baseline = sourceGit("rev-parse", "main");

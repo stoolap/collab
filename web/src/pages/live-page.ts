@@ -1,6 +1,6 @@
 import { LiveLink } from "../link/live";
 import { TerminalWire, terminalInput } from "../link/terminal";
-import { mountTsp } from "../tsp";
+import { asPosition, mountTsp, type Position } from "../tsp";
 
 const surface = document.querySelector<HTMLElement>("#surface")!;
 const panel = document.querySelector<HTMLElement>("#connection")!;
@@ -9,10 +9,18 @@ const form = document.querySelector<HTMLFormElement>("#pair")!;
 const code = document.querySelector<HTMLInputElement>("#code")!;
 const notice = document.querySelector<HTMLElement>("#notice")!;
 const storage = "collab-web.1 key";
+const viewStorage = "collab-web.1 position";
 
 let view: ReturnType<typeof mountTsp> | undefined;
 let wire: TerminalWire | undefined;
 let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+let disconnectedPosition: Position | undefined;
+let initialPosition: Position | undefined;
+try {
+  const value = sessionStorage.getItem(viewStorage);
+  sessionStorage.removeItem(viewStorage);
+  if (value) initialPosition = asPosition(JSON.parse(value));
+} catch { /* Position restoration is optional. */ }
 
 function showNotice(text: string) {
   clearTimeout(noticeTimer);
@@ -49,8 +57,10 @@ const link = new LiveLink(endpoint, saved, {
     form.hidden = true;
     code.value = "";
     surface.hidden = false;
+    const position = initialPosition;
+    initialPosition = disconnectedPosition = undefined;
     let greeted = false;
-    const term = mountTsp(surface, { send(message) {
+    const term = mountTsp(surface, { position, send(message) {
       if (message.verb === "r" && message.body.r === "hello") {
         if (greeted) return;
         greeted = true;
@@ -70,14 +80,22 @@ const link = new LiveLink(endpoint, saved, {
     term.accept({ dir: "out", verb: "q", body: { q: "hello", v: [1] } });
   },
   bytes: bytes => wire?.feed(bytes),
-  closed: closeSurface,
+  closed() {
+    disconnectedPosition = view?.position();
+    closeSurface();
+  },
   key(value) {
     try {
       if (value) sessionStorage.setItem(storage, value);
       else sessionStorage.removeItem(storage);
     } catch { if (value) showNotice("This browser cannot keep the connection after a reload."); }
   },
-  reload: () => location.reload(),
+  reload() {
+    try {
+      if (disconnectedPosition) sessionStorage.setItem(viewStorage, JSON.stringify(disconnectedPosition));
+    } catch { /* Reload even when positioning data cannot be saved. */ }
+    location.reload();
+  },
 });
 
 form.addEventListener("submit", event => {

@@ -115,12 +115,18 @@ export function frameReceipt(send: (sequence: number) => void) {
 }
 
 /** Runs with the surface's React commit, even when the frame changes no nodes. */
-export function FrameCommit({ receipt }: { receipt: ReturnType<typeof frameReceipt> }) {
+export function FrameCommit({ receipt, onDraw }: { receipt: ReturnType<typeof frameReceipt>; onDraw?: () => void }) {
   const drawn = useSyncExternalStore(receipt.subscribe, receipt.current);
   useLayoutEffect(() => {
     if (drawn === 0) return;
     // Let synchronous frame effects finish before releasing credit. Do not reenter render from send.
-    queueMicrotask(() => receipt.flush(drawn));
-  }, [drawn, receipt]);
+    queueMicrotask(() => {
+      try {
+        if (onDraw && receipt.current() === drawn) onDraw();
+      } finally {
+        receipt.flush(drawn);
+      }
+    });
+  }, [drawn, receipt, onDraw]);
   return null;
 }

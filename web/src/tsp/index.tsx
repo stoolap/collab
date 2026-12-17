@@ -30,6 +30,7 @@ import { scopeSheet } from "./sheet";
 import { ViewStore, type Program, type SurfaceEvent } from "./store";
 import { symbols } from "./kinds/symbols";
 import { FrameCommit, frameReceipt, terminalReports, type TerminalCapabilities, type TerminalEvent } from "./terminal";
+import { capturePosition, restorePosition, type Position } from "./input/position";
 import { tapeRoleProps, tapeRoles } from "./kinds/tape";
 import { TextView } from "./kinds/text";
 import { trayRoleProps, trayRoles } from "./kinds/tray";
@@ -81,6 +82,7 @@ const builtInRenderers: Renderers = Object.assign({}, ...Object.values(rendererF
 
 export type { Message, Renderers, SurfaceEvent };
 export type { NodeView, Renderer } from "./common";
+export { asPosition, type Position } from "./input/position";
 export type Reply = TerminalCapabilities & { r: "hello"; v: 1; term: string; kinds: string[]; features: string[]; dark: boolean };
 
 interface Options {
@@ -98,6 +100,7 @@ interface Options {
   keys?: Partial<KeyModes>;
   foldWork?: boolean;
   foldThinking?: boolean;
+  position?: Position;
 }
 
 interface Mounted {
@@ -109,6 +112,8 @@ interface Mounted {
   sheets: Map<string, { css: string; identity: number; sheet: CSSStyleSheet }>;
   receipt?: ReturnType<typeof frameReceipt>;
   reveal: { current: RevealFold | null };
+  firstFocusSeen?: boolean;
+  restoredFocus?: HTMLElement;
 }
 
 let nextScope = 0;
@@ -130,6 +135,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
   let app: string | undefined;
   let greeted = false;
   let listening = 0;
+  let position = options.position;
   const send = (body: SurfaceEvent | TerminalEvent) => options.send({ verb: "e", body });
   const reports = terminalReports(host, send);
   const ack = (sf: string, s: number) => send({ ev: "ack", sf, s });
@@ -142,7 +148,13 @@ export function mountTsp(host: HTMLElement, options: Options) {
   const error = (msg: string, sf?: string, sheet?: string) => options.send({ verb: "e", body: { ev: "error", msg, sf, sheet } });
   const render = (view: Mounted) => view.root.render(<BlobContext.Provider value={blobs}>
     <SurfaceView store={view.store} scope={view.scope} dark={dark} app={app} fold={fold} reveal={view.reveal} />
-    {view.receipt && <FrameCommit receipt={view.receipt} />}
+    {view.receipt && <FrameCommit receipt={view.receipt} onDraw={position?.surface === view.store.surface.id ? () => {
+      if (!position || !view.host.isConnected) return;
+      const saved = position;
+      position = undefined;
+      const focus = restorePosition(view.shadow, view.store, saved);
+      if (focus && !view.firstFocusSeen) view.restoredFocus = focus;
+    } : undefined} />}
   </BlobContext.Provider>);
   const theme = (value: boolean) => {
     if (dark === value) return;
@@ -209,6 +221,14 @@ export function mountTsp(host: HTMLElement, options: Options) {
     // when it opened in this frame or one before it that has not been drawn yet.
     if (delta?.effects.length) {
       const drawn = view;
+      // Initial program focus can arrive in a separate frame from the scene.
+      // Preserve a restored DOM target through that focus, unless the person moved it.
+      let restoreFocus: HTMLElement | undefined;
+      if ((position?.surface === surface.id || drawn.restoredFocus) && delta.effects.some(effect => effect.type === "focus")) {
+        drawn.firstFocusSeen = true;
+        if (drawn.shadow.activeElement === drawn.restoredFocus) restoreFocus = drawn.restoredFocus;
+        drawn.restoredFocus = undefined;
+      }
       flushSync(() => {
         render(drawn);
         store.update(delta);
@@ -218,7 +238,9 @@ export function mountTsp(host: HTMLElement, options: Options) {
         const open = drawn.reveal.current;
         if (open) flushSync(() => open(id));
       });
+      restoreFocus?.focus({ preventScroll: true });
     } else {
+      if (view.restoredFocus && sequence !== undefined) view.restoredFocus = undefined;
       store.update(delta);
       if (sequence !== undefined) receipt?.accept(sequence);
     }
@@ -271,6 +293,11 @@ export function mountTsp(host: HTMLElement, options: Options) {
     send(sf: string, id: string, text: string) {
       const view = mounted.get(sf);
       return view ? sendText(view.store, id, text) : false;
+    },
+    position() {
+      const views = [...mounted.values()];
+      const view = views.find(view => view.shadow.activeElement) ?? views[0];
+      return view && capturePosition(view.shadow, view.store);
     },
     theme,
     dispose() {
