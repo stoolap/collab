@@ -21,9 +21,18 @@ const fixtures = join(import.meta.dirname, "shots");
 const env = { ...process.env, COLLAB_HOME: home, COLLAB_NO_UPDATE: "1", USER: "robin", SHOTS: fixtures,
   SHOTS_PLAYS: join(fixtures, "web-live"), PATH: `${join(fixtures, "bin")}:${process.env.PATH}`,
   TERN_CONFIG_DIR: join(dir, "tern"), TERN_DAEMON_SOCKET: join(dir, "tern.sock"),
-  XDG_CONFIG_HOME: join(dir, "config"), XDG_STATE_HOME: join(dir, "state"), XDG_CACHE_HOME: join(dir, "cache") };
+  XDG_CONFIG_HOME: join(dir, "config"), XDG_STATE_HOME: join(dir, "state"), XDG_CACHE_HOME: join(dir, "cache"),
+  COLLAB_WEB_TEST_OWNER: dir };
 for (const name of ["TERN_TSP_RECORD", "COLLAB_TSP", "DISPLAY", "WAYLAND_DISPLAY", "SSH_CONNECTION", "SSH_TTY", "SSH_CLIENT",
   "COLLAB_OPENAI_TOKEN", "COLLAB_OPENAI_URL"]) delete env[name];
+const guard = process.platform === "linux" ? spawn(process.execPath, [join(import.meta.dirname, "web-live-guard.mjs"), dir], {
+  detached: true, stdio: ["pipe", "ignore", "inherit"],
+}) : null;
+const guarded = guard && new Promise(resolve => {
+  guard.on("error", error => { console.error(error); });
+  guard.stdin.on("error", error => { console.error(error); });
+  guard.once("close", code => resolve(code === 0));
+});
 const children = [];
 const request = (cmd, args, timeout = 8000) => execFileSync(cmd, args, { cwd: repo, env, encoding: "utf8", timeout, stdio: ["ignore", "pipe", "pipe"] });
 const ctl = (...args) => request("tern", ["ctl", "--control", control, ...args], args[0] === "shot" ? 25000 : 8000);
@@ -45,6 +54,8 @@ const nodes = selector => JSON.parse(ctl("tree", selector)).nodes;
 const ternText = () => nodes(".sf-text, .sf-md, .sf-tool-ask-btn").map(node => node.text).join("\n");
 const ternSend = text => scenario(`type ${JSON.stringify(text)}`, "key Return");
 const quote = text => `'${text.replaceAll("'", "'\\''")}'`;
+const paneEnv = ["COLLAB_HOME", "COLLAB_NO_UPDATE", "USER", "SHOTS", "SHOTS_PLAYS", "PATH", "XDG_CONFIG_HOME", "XDG_STATE_HOME",
+  "XDG_CACHE_HOME", "COLLAB_WEB_TEST_OWNER"].map(name => `${name}=${quote(env[name])}`).join(" ");
 const child = (cmd, args) => {
   const proc = spawn(cmd, args, { cwd: repo, env, stdio: ["pipe", "pipe", "pipe"], detached: true });
   const exited = new Promise(resolve => proc.once("close", (code, signal) => resolve({ code, signal })));
@@ -192,14 +203,23 @@ function killChildren() {
     try { process.kill(-proc.pid, "SIGKILL"); } catch { /* already exited */ }
   }
 }
-const bound = setTimeout(killChildren, 180000);
+const bound = setTimeout(async () => {
+  console.error("Live web test exceeded 180 seconds");
+  try { await close(); } finally { process.exit(1); }
+}, 180000);
 let closing;
 function close() {
   return closing ??= (async () => {
     clearTimeout(bound);
-    killChildren();
-    await Promise.all([chrome?.close(), ...children.map(child => child.exited)]);
-    rmSync(dir, { recursive: true, force: true });
+    try { await chrome?.close(); } finally {
+      guard?.stdin.end();
+      if (!await guarded) {
+        killChildren();
+        rmSync(dir, { recursive: true, force: true });
+        if (guard) throw new Error("Live test process cleanup failed");
+      }
+    }
+    await Promise.all(children.map(child => child.exited));
   })();
 }
 const offInterrupt = onInterrupt(close);
@@ -221,10 +241,8 @@ async function automaticUpdates() {
   const html = readFileSync(join(source, "web", "live.html"), "utf8");
   const page = name => commit("web/live.html", html.replace("<title>", `<meta name="fixture-update" content="${name}"><title>`));
   const build = readFileSync(join(source, "web", "build.sh"), "utf8");
-  const opener = ["COLLAB_HOME", "COLLAB_NO_UPDATE", "USER", "SHOTS", "SHOTS_PLAYS", "PATH", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]
-    .map(name => `${name}=${quote(env[name])}`).join(" ");
   const tern = await startTern();
-  scenario("size 1120 700", `run ${JSON.stringify(`cd ${quote(repo)} && ${opener} ${quote(collab)} up --members ann`)}`);
+  scenario("size 1120 700", `run ${JSON.stringify(`cd ${quote(repo)} && ${paneEnv} ${quote(collab)} up --members ann`)}`);
   await until("Tern composer", () => nodes('[data-id="dock.line.ed"]').length);
   ternSend("/web");
   const url = await until("Tern browser address", () => nodes('[data-role="collab.web.address"]')[0]?.text.match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0], 60000);
@@ -270,7 +288,13 @@ async function automaticUpdates() {
   assert.equal(await dom("performance.timeOrigin"), good, "Neither an unrelated merge nor a broken build reloads the tab");
   assert(await dom(meta("before-pair")));
   const started = join(dir, "build-started"), release = join(dir, "build-release");
-  const slow = commit("web/build.sh", `touch ${quote(started)}\nuntil test -f ${quote(release)}; do sleep 0.05; done\n${build}`);
+  const slow = commit("web/build.sh", `touch ${quote(started)}
+deadline=$(($(date +%s) + 60))
+until test -f ${quote(release)}; do
+    test -d ${quote(dir)} && test "$(date +%s)" -lt "$deadline" || exit 1
+    sleep 0.05
+done
+${build}`);
   ternSend("/merge @ann");
   await merged(slow);
   await until("the first update is still building", () => readdirSync(dir).includes("build-started"));
@@ -351,8 +375,6 @@ async function automaticUpdates() {
 
 async function manualUpdates(baseline, live) {
   const tern = await startTern();
-  const paneEnv = ["COLLAB_HOME", "COLLAB_NO_UPDATE", "USER", "SHOTS", "SHOTS_PLAYS", "PATH", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]
-    .map(name => `${name}=${quote(env[name])}`).join(" ");
   scenario("size 1120 700", `run ${JSON.stringify(`cd ${quote(repo)} && ${paneEnv} ${quote(collab)} up --members ann,cam`)}`);
   await until("Tern composer", () => nodes('[data-id="dock.line.ed"]').length);
   ternSend("/web");
@@ -546,7 +568,8 @@ try {
     request("git", ["init", "-q"]);
     request("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-gpg-sign", "--allow-empty", "-qm", "Fixture"]);
   }
-  chrome = launchChromium({ profilePrefix: "collab-web-live-", timeout: 5000, onEvent(reply) {
+  const browserEnv = { ...process.env, COLLAB_WEB_TEST_OWNER: dir };
+  chrome = launchChromium({ profileRoot: dir, profilePrefix: "browser-", env: browserEnv, timeout: 5000, onEvent(reply) {
     if (reply.method === "Network.webSocketClosed") disconnects++;
     const fault = pageFault(reply);
     if (fault) faults.push(fault);

@@ -20,14 +20,14 @@ export function onInterrupt(cleanup) {
 }
 
 export function launchChromium({ executable = process.env.CHROMIUM || "chromium", profilePrefix = "tsp-browser-",
-  address = "about:blank", timeout = 15000, onEvent = () => {} } = {}) {
-  const profile = mkdtempSync(join(tmpdir(), profilePrefix));
+  profileRoot = tmpdir(), env = process.env, address = "about:blank", timeout = 15000, onEvent = () => {} } = {}) {
+  const profile = mkdtempSync(join(profileRoot, profilePrefix));
   // Keep the release test's existing connection path on Windows Edge.
   const pipe = process.platform !== "win32";
   const chrome = spawn(executable, ["--headless=new", pipe ? "--remote-debugging-pipe" : "--remote-debugging-port=0",
     "--no-first-run", "--disable-background-networking", "--no-proxy-server", `--user-data-dir=${profile}`,
     ...(process.env.CHROMIUM_NO_SANDBOX === "1" ? ["--no-sandbox"] : []), address],
-  { stdio: ["ignore", "ignore", "pipe", ...(pipe ? ["pipe", "pipe"] : [])] });
+  { env, stdio: ["ignore", "ignore", "pipe", ...(pipe ? ["pipe", "pipe"] : [])] });
   const pending = new Map();
   let id = 0, socket, stderr = "", failure, closing;
   const fail = error => {

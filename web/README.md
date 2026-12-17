@@ -324,20 +324,21 @@ should use literal animation names rather than pass private names through custom
 properties. The demo also blocks subresource loads and form submission with a
 CSP; a consumer should set its own equivalent policy.
 
-Run `sh web/check.sh` for the unit tests and build. With a Vite dev server on
-loopback, run the CSS and layout checks in Chromium:
+Run `sh web/check.sh` for the unit tests and build. Run the CSS and layout checks
+in Chromium with a Vite server in the same process:
 
 ```sh
-CHROMIUM=/path/to/chrome node web/tools/framework-browser.mjs http://127.0.0.1:5173
+CHROMIUM=/path/to/chrome sh web/browser.sh
 ```
 
+To use a server you already manage, pass its `http://127.0.0.1:PORT` address first.
 The same run draws each kind fixture that has a gesture file in
 `fixtures/kinds/events/`, makes those gestures with the real mouse, keyboard
 and IME, and checks that the web sends the events and key bytes Tern sent for
 them.
 
 Pass the exported SDK corpus directory and an existing output directory after
-the URL. The check rejects unsupported kinds in all frames. It compares drawn
+the optional address. The check rejects unsupported kinds in all frames. It compares drawn
 text, button labels and child order with the replayed tree. It captures every
 final view, plus the open permission, question and plan frames from Paper Kite.
 Eight scenes also get wide and 360-pixel captures in both themes. The browser

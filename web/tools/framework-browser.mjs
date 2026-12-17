@@ -1,9 +1,9 @@
-// CHROMIUM=/path/to/chrome node web/tools/framework-browser.mjs http://127.0.0.1:5173 [corpus-dir shot-dir [kind ...]]
+// CHROMIUM=/path/to/chrome sh web/browser.sh [http://127.0.0.1:PORT] [corpus-dir shot-dir [kind ...]]
 // READER_SHOTS=1 captures inline corpus recordings in Reader at two widths and in both themes.
 // PALETTE_SHOTS=1 checks the palette and captures both themes. Pass the SDK corpus and shot directory.
-// Use a local Vite dev server. No automation package or live account is needed.
+// Without an address, start Vite in this process. No automation package or live account is needed.
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { launchChromium, onInterrupt } from "./chromium.mjs";
 import { imagesReady, verifyImages } from "./image-browser.mjs";
@@ -12,18 +12,35 @@ import { pageFault } from "./page-faults.mjs";
 import { verifyRoleLayouts } from "./role-browser.mjs";
 import { verifyPalette } from "./theme-browser.mjs";
 
-const [base, corpus, shots, ...kinds] = process.argv.slice(2);
-assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
-const corpusGestures = JSON.parse(readFileSync(new URL("../fixtures/corpus-gestures.json", import.meta.url), "utf8"));
+const args = process.argv.slice(2);
+let base = args[0]?.includes("://") ? args.shift() : undefined;
+const [corpus, shots, ...kinds] = args;
+const ownWork = process.env.COLLAB_WEB_BROWSER_WORK || undefined;
 const corpusRecords = new Map();
 const requests = [], faults = [];
-const browser = launchChromium({ timeout: 60000, onEvent(message) {
-  if (message.method === "Network.requestWillBeSent") requests.push(message.params.request.url);
-  const fault = pageFault(message);
-  if (fault) faults.push(fault);
-} });
-const offInterrupt = onInterrupt(browser.close);
+let vite, browser, closing;
+function close() {
+  return closing ??= (async () => {
+    try { await Promise.all([browser?.close(), vite?.close()]); }
+    finally { if (ownWork) rmSync(ownWork, { recursive: true, force: true }); }
+  })();
+}
+const offInterrupt = onInterrupt(close);
 run: try {
+  if (base) assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
+  else {
+    const { createServer } = await import("vite");
+    vite = await createServer({ clearScreen: false, server: { host: "127.0.0.1", port: 0 } });
+    await vite.listen();
+    base = `http://127.0.0.1:${vite.httpServer.address().port}`;
+    console.log(`Vite: ${base}`);
+  }
+  const corpusGestures = JSON.parse(readFileSync(new URL("../fixtures/corpus-gestures.json", import.meta.url), "utf8"));
+  browser = launchChromium({ timeout: 60000, onEvent(message) {
+    if (message.method === "Network.requestWillBeSent") requests.push(message.params.request.url);
+    const fault = pageFault(message);
+    if (fault) faults.push(fault);
+  } });
   const send = await browser.page();
   const evaluate = async expression => {
     const result = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
@@ -1951,6 +1968,6 @@ run: try {
   assert.deepEqual(faults.filter(fault => !fault.startsWith("javascript warning: @import rules are not allowed here.")), [],
     "the page logged a refused load, an accessibility warning or an error");
 } finally {
-  await browser.close();
+  await close();
   offInterrupt();
 }
