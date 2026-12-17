@@ -291,6 +291,13 @@
   --theme-syntax-string: light-dark(#854334, #eea68d);
 }
 
+@media (forced-colors: active) {
+  :root, :host {
+    --theme-system-button-text: ButtonText;
+    --theme-system-button-face: ButtonFace;
+  }
+}
+
 /* Tern's avatar colors: the seed's hue (seedHue) in one bright two-hue gradient, the same in both themes.
    faceStyle shifts both stops (--av-l) and picks the ink (--av-ink) so the initials keep 4.5:1. */
 :host .av-face, :host .pk-mark {

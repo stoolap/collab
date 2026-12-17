@@ -49,6 +49,20 @@ export async function verifyApprovalLooks({ evaluate, send }) {
       assert.deepEqual(strip, { icon: 14, ring: true, fits: true }, `strip at ${scene}`);
     }
   }
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
+  try {
+    await draw(scopesTool, false);
+    const marks = await evaluate(`(() => [...${root}.querySelectorAll('.sf-tool-scope .radio')].map(radio => {
+      const rim = getComputedStyle(radio), dot = getComputedStyle(radio, '::after');
+      return { selected: radio.parentElement.getAttribute('aria-checked') === 'true',
+        rim: rim.borderTopStyle === 'solid' && rim.borderTopWidth === '1px' && rim.borderTopColor !== rim.backgroundColor && rim.boxShadow === 'none',
+        dot: dot.content !== 'none' && dot.width === '6px' && dot.backgroundColor !== rim.backgroundColor };
+    }))()`);
+    assert.deepEqual(marks, [{ selected: false, rim: true, dot: false }, { selected: true, rim: true, dot: true }],
+      "forced colors distinguish the selected scope without shadows");
+  } finally {
+    await send("Emulation.setEmulatedMedia", { features: [] });
+  }
   await dimensions(1000);
   console.log("Chromium: scope rows and warning strips match their Tern geometry in both themes");
 }

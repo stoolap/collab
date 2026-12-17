@@ -185,6 +185,15 @@
   background: var(--sf-c-accent);
   box-shadow: inset 0 0 0 var(--theme-permission-scope-ring) var(--sf-c-accent), inset 0 0 0 var(--theme-space-4) var(--page);
 }
+@media (forced-colors: active) {
+  .sf-tool-scope[aria-checked] .radio {
+    forced-color-adjust: none; box-sizing: border-box; display: grid; place-items: center;
+    border: 1px solid var(--theme-system-button-text); background: var(--theme-system-button-face); box-shadow: none;
+  }
+  .sf-tool-scope.on .radio::after {
+    content: ""; width: var(--theme-space-6); height: var(--theme-space-6); border-radius: 50%; background: var(--theme-system-button-text);
+  }
+}
 .sf-agent { padding-inline-start: calc(var(--sf-depth, 0) * var(--theme-space-22)); }
 .sf-agent-row { padding: var(--theme-space-4) var(--theme-space-6); flex-wrap: wrap; }
 .sf-agent-name, .sf-agent-task, .sf-agent-now .intent { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
