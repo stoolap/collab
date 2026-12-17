@@ -8,7 +8,7 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
   const view = get(".sf-main-viewport"), jump = get(".sf-main-jump:not([hidden])");
   const ticks = () => evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
   const resize = width => send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
-  const draw = (records, dark = false, reader = false) => evaluate(`drawKind(${JSON.stringify(records)}, ${dark}, 0, { reader: ${reader} })`);
+  const draw = (records, dark = false, reader = false) => evaluate(`drawKind(${JSON.stringify(records)}, ${dark}, 0, { height: 700, reader: ${reader} })`);
   const wheel = async deltaY => {
     await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 150, y: 175, deltaX: 0, deltaY });
     await ticks();
@@ -27,6 +27,26 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
     return { top: view.scrollTop, gap: view.scrollHeight - view.clientHeight - view.scrollTop,
       follows: view.hasAttribute('data-following'), button: !!button, name: button?.getAttribute('aria-label') };
   })()`);
+  const paint = (selector, interaction = "") => evaluate(`(() => {
+    const button = ${selector}, style = getComputedStyle(button);
+    const probe = button.parentElement.appendChild(document.createElement('i'));
+    probe.style.cssText = 'color: var(--theme-${interaction ? "text" : "muted"}); ' +
+      'box-shadow: var(--theme-raised-surface-shadow);';
+    probe.style.backgroundColor = ${JSON.stringify(interaction === "hover"
+      ? "color-mix(in srgb, var(--theme-text) var(--theme-hover-strength), var(--card))" : "var(--card)")};
+    const expected = getComputedStyle(probe);
+    const result = { borderless: style.borderTopWidth === '0px',
+      shadow: expected.boxShadow !== 'none' && style.boxShadow === expected.boxShadow,
+      ink: style.color === expected.color, fill: style.backgroundColor === expected.backgroundColor,
+      hover: button.matches(':hover') === ${interaction === "hover"},
+      focus: button.matches(':focus-visible') === ${interaction === "focus"} &&
+        (${interaction !== "focus"} || style.outlineStyle === 'solid' && parseFloat(style.outlineWidth) >= 2) };
+    probe.remove();
+    return result;
+  })()`);
+  const checkPaint = async (selector, interaction) => assert.deepEqual(await paint(selector, interaction), {
+    borderless: true, shadow: true, ink: true, fill: true, hover: true, focus: true,
+  }, `jump paint: ${interaction || "rest"} on ${selector}`);
   const end = async () => {
     await ticks();
     const s = await state();
@@ -53,9 +73,11 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
   await wheel(-640);
   const reading = await state();
   assert.ok(reading.gap > 500 && !reading.follows && reading.button, "the wheel shows the jump on an independent surface");
+  await checkPaint(jump);
   const xy = await point(jump);
   await move(xy);
   await ticks();
+  await checkPaint(jump, "hover");
   const hovered = await state();
   assert.match(hovered.name, /^\d+ lines below$/);
   assert.equal(Number.parseInt(hovered.name, 10), Math.ceil(hovered.gap / await evaluate(`parseFloat(getComputedStyle(${view}).getPropertyValue('--theme-prose-line'))`)));
@@ -81,6 +103,7 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
   await evaluate(`${view}.focus({preventScroll: true})`);
   await key("Tab", 9);
   assert.equal(await evaluate(`${root}.activeElement === ${jump}`), true, "Tab reaches the jump after the viewport");
+  await checkPaint(jump, "focus");
   assert.equal((await state()).name, "1 line below");
   assert.equal(await evaluate(`getComputedStyle(${jump}.querySelector('.sf-jump-label')).transitionDuration`), "0s");
   await key("Enter", 13);
@@ -88,6 +111,20 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
   assert.equal(await evaluate(`${root}.activeElement === ${view}`), true, "keyboard returns focus to the viewport");
   await send("Emulation.setEmulatedMedia", { features: [] });
 
+  const more = get(".sf-scroll-more");
+  for (const dark of [false, true]) {
+    await move({ x: 10, y: 10 });
+    await draw(readKind("scroll"), dark);
+    await checkPaint(more);
+    await move(await point(more));
+    await ticks();
+    await checkPaint(more, "hover");
+    await move({ x: 10, y: 10 });
+    await evaluate(`${get('[data-id="main.fade"] .sf-scroll-view')}.focus({preventScroll:true})`);
+    await key("Tab", 9);
+    await checkPaint(more, "focus");
+  }
+  await draw(scrollScene());
   await resize(360);
   await send("Emulation.setTouchEmulationEnabled", { enabled: true });
   try {
@@ -106,6 +143,7 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
   screen[1].body.ops[0][4].c = [{ id: "stick", k: "scroll", p: { stick: "end", max: { h: "34lines" }, pinned: false }, c: scrollScene(50)[1].body.ops[0][4].c }];
   await draw(screen);
   assert.ok(await evaluate(`!!${get(".sf-scroll-dock .sf-scroll-jump")} && !${jump}`), "a full-height stick scroll has only its own jump");
+  await checkPaint(get(".sf-scroll-dock .sf-scroll-jump"));
 
   const side = add("side", "layer", { k: "overlay", p: { head: "Messages", side: "right", end: "close", actions: { outside: "close" } }, c: [{ id: "close", k: "button", p: { label: "Close" } }] });
   const rect = selector => evaluate(`(() => { const r = ${selector}.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right }; })()`);
@@ -118,10 +156,12 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
     await move({ x: 10, y: 10 });
     await wheel(-400);
     const dock = get(".sf-dock");
+    await checkPaint(jump);
     const name = `jump-${width}-${dark ? "dark" : "light"}`;
     if (shots) await capture(`${name}-round`);
     await move(await point(jump));
     await ticks();
+    await checkPaint(jump, "hover");
     if (shots) await evaluate(`Promise.all(${jump}.querySelector('.sf-jump-label').getAnimations().map(a => a.finished))`);
     if (shots) await capture(`${name}-expanded`);
     await outside(jump, dock);

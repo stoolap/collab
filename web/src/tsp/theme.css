@@ -157,7 +157,8 @@
   --theme-orbit-dot-size: 3px;
   --theme-receipt-mark-size: 10px;
   --theme-text: light-dark(#1f2328, #f0f6fc);
-  --theme-hover-fill: color-mix(in srgb, var(--theme-text) 6%, transparent);
+  --theme-hover-strength: 6%;
+  --theme-hover-fill: color-mix(in srgb, var(--theme-text) var(--theme-hover-strength), transparent);
   --theme-press-fill: color-mix(in srgb, var(--theme-text) 10%, transparent);
   --theme-inline-code-fill: color-mix(in srgb, var(--theme-text) 9%, transparent);
   --theme-muted: light-dark(#59636e, #9198a1);
@@ -210,7 +211,7 @@
   --theme-composer-fill: light-dark(var(--theme-page), var(--theme-panel));
   --theme-composer-tray: light-dark(var(--theme-floating), color-mix(in srgb, var(--theme-page) 55%, var(--theme-panel)));
   --theme-composer-radius: var(--theme-radius-raised);
-  --theme-composer-shadow:
+  --theme-raised-surface-shadow:
     0 0 0 0.5px light-dark(rgb(0 0 0 / 17%), rgb(0 0 0 / 60%)),
     0 1px 2px light-dark(rgb(0 0 0 / 1.5%), rgb(0 0 0 / 35%)),
     0 3px 8px light-dark(rgb(0 0 0 / 2.5%), rgb(0 0 0 / 30%)),

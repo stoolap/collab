@@ -99,7 +99,7 @@
 /* The editor and its controls share one raised surface. The tray sits behind its top edge. */
 .sf-reader [data-composer-part="composer"] {
   border-color: transparent;
-  border-radius: var(--theme-composer-radius); background: var(--theme-composer-fill); box-shadow: var(--theme-composer-shadow);
+  border-radius: var(--theme-composer-radius); background: var(--theme-composer-fill); box-shadow: var(--theme-raised-surface-shadow);
   padding-inline-end: var(--theme-composer-action-padding);
   padding-block-end: var(--theme-composer-action-padding);
 }
@@ -114,7 +114,7 @@
 }
 .sf-reader .sf-dock:has(> [data-composer-part="composer"]) > .sf-tray:not(.tier-dots) {
   width: calc(var(--sf-dock-w) - 2 * var(--theme-composer-inset)); background-color: var(--theme-composer-tray);
-  border: 1px solid transparent; border-bottom: 0; box-shadow: var(--theme-composer-shadow);
+  border: 1px solid transparent; border-bottom: 0; box-shadow: var(--theme-raised-surface-shadow);
 }
 @media (height > 480px) {
   .sf-reader [data-composer-part="composer"] { padding-block-start: var(--theme-composer-inset); }
@@ -252,14 +252,21 @@
 .sf-scroll.fade .sf-scroll-view.up:not(.down) { mask-image: linear-gradient(transparent, black 20px); }
 .sf-scroll.fade .sf-scroll-view.up.down { mask-image: linear-gradient(transparent, black 20px, black calc(100% - 20px), transparent); }
 .sf-scroll-more, .sf-scroll-dock { position: absolute; inset-inline-end: var(--theme-space-6); inset-block-end: var(--theme-space-4); }
-.sf-scroll-jump, .sf-scroll-more { border: 1px solid var(--outline); border-radius: var(--theme-radius-round); background: var(--card); color: var(--t1); cursor: pointer; }
+/* Move the old border's pixel into the padding to keep the hit area. */
+.sf-scroll-jump, .sf-scroll-more {
+  border: 0; border-radius: var(--theme-radius-round); padding: var(--theme-space-2) var(--theme-space-7);
+  background: var(--card); color: var(--theme-muted); box-shadow: var(--theme-raised-surface-shadow); cursor: pointer;
+}
+:is(.sf-scroll-jump, .sf-scroll-more):is(:hover, :focus-visible) { color: var(--theme-text); }
+:is(.sf-scroll-jump, .sf-scroll-more):hover { background: color-mix(in srgb, var(--theme-text) var(--theme-hover-strength), var(--card)); }
+:is(.sf-scroll-jump, .sf-scroll-more):focus-visible { outline: 2px solid var(--theme-accent); outline-offset: 2px; }
 .sf-scroll-jump:not([hidden]) { display: flex; align-items: center; justify-content: center; }
 .sf-scroll-dock .sf-scroll-jump { gap: var(--theme-space-4); }
 .sf-scroll-arrow { line-height: var(--theme-lh-tight); }
 .sf-main-floats { position: absolute; inset: auto 0 0; display: flex; flex-direction: column; z-index: 2; pointer-events: none; }
 .sf-main-jump {
   align-self: end; pointer-events: auto; min-block-size: var(--theme-jump-size); min-inline-size: var(--theme-jump-size);
-  margin: 0 var(--theme-jump-inset) var(--theme-space-8); padding: 0 var(--theme-space-8);
+  margin: 0 var(--theme-jump-inset) var(--theme-space-8); padding: var(--theme-space-1) var(--theme-space-9);
   font: var(--theme-medium) var(--theme-detail-size) / var(--theme-detail-line) var(--sf-sans); white-space: nowrap;
 }
 .sf-main-jump .sf-scroll-arrow { font-size: var(--theme-ui-line); }

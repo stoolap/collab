@@ -1392,7 +1392,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
     const root = document.querySelector('.tsp-surface').shadowRoot;
     const dock = root.querySelector('.sf-dock');
     const probe = dock.appendChild(document.createElement('i'));
-    probe.style.boxShadow = 'var(--theme-composer-shadow)';
+    probe.style.boxShadow = 'var(--theme-raised-surface-shadow)';
     const shadow = getComputedStyle(probe).boxShadow;
     probe.remove();
     const surfaces = [...dock.querySelectorAll(':scope > :is([data-composer-part="composer"], .sf-tray:not(.tier-dots))')];
