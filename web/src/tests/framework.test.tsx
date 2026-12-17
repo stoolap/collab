@@ -26,7 +26,7 @@ test("the surface takes its regions, theme and implemented kinds from the same e
     tsp.theme(true);
   });
   const shadow = host.firstElementChild!.shadowRoot!;
-  expect(sent[0]).toMatchObject({ verb: "r", body: { kinds: ["col", "row", "section", "card", "rule", "spacer", "empty", "split", "scroll"] } });
+  expect(sent[0]).toMatchObject({ verb: "r", body: { kinds: expect.arrayContaining(["col", "row", "section", "card", "rule", "spacer", "empty", "split", "scroll"]) } });
   expect(shadow.querySelector(".sf-main")?.outerHTML).toContain('class="sf-region sf-main sf-sans"');
   expect(shadow.querySelector(".sf-main")?.outerHTML).not.toContain("gap-lg");
   expect(shadow.querySelector(".sf-main")?.outerHTML).toContain('data-role="feed"');
@@ -35,7 +35,7 @@ test("the surface takes its regions, theme and implemented kinds from the same e
   expect(shadow.querySelector<HTMLElement>(".sf-row.al-end.gap-xs")?.style.flexShrink).toBe("0");
   expect(shadow.querySelector(".sf-unsupported")?.textContent).toBe("Unsupported: todo◇No notes");
   expect(shadow.querySelector(".sf-dock .sf-rule")?.textContent).toBe("Dock");
-  expect(shadow.querySelector(".sf-layer .sf-card-head > .sf-card-ic")?.outerHTML).toBe('<span class="sf-card-ic" aria-hidden="true">·</span>');
+  expect(shadow.querySelector('.sf-layer .sf-card-head > .sf-card-ic[aria-hidden="true"] > svg.ico')).not.toBeNull();
   expect(shadow.querySelector(".sf-surface")?.getAttribute("data-theme")).toBe("dark");
   act(() => tsp.dispose());
   host.remove();

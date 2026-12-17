@@ -1,6 +1,7 @@
 import { type CSSProperties, useLayoutEffect, useRef, useState } from "react";
 import { object } from "../engine";
 import { classes, extent, number, pick, spans, text, token, type NodeView, type Renderers } from "./common";
+import { Icon } from "./symbols";
 
 const gap = (value: unknown) => `gap-${token(value) ?? "none"}`;
 
@@ -58,7 +59,7 @@ function Disclosure({ node, attrs, child, canAct, emit, press }: NodeView) {
       role={collapsible ? "button" : undefined} tabIndex={collapsible ? 0 : undefined} aria-expanded={collapsible ? !closed : undefined}
       {...(collapsible ? handlers : {})}>
       {!card && collapsible && <span className="sf-chev" aria-hidden="true" />}
-      {icon && <span className="sf-card-ic" aria-hidden="true">·</span>}
+      {icon && <span className="sf-card-ic" aria-hidden="true"><Icon name={icon} /></span>}
       <div className="sf-head">{head}</div>
       {card && p.meta != null && <span className="sf-card-meta">{spans(p.meta)}</span>}
       {endId && <div className="sf-card-end" onPointerDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>{child(endId)}</div>}
@@ -86,7 +87,7 @@ function Rule({ node, attrs, child }: NodeView) {
   const look = pick(variant, ["note", "pin"]);
   const endId = node.children.find(id => id === end);
   const labelNode = <span className={`sf-rule-${look === "pin" ? "pill" : "label"}`}>
-    {typeof icon === "string" && icon && <span className="sf-rule-ic" aria-hidden="true">·</span>}{spans(label)}
+    {typeof icon === "string" && icon && <span className="sf-rule-ic" aria-hidden="true"><Icon name={icon} /></span>}{spans(label)}
     {look !== "note" && text(time) && <span className="sf-rule-time"> · {text(time)}</span>}
   </span>;
   return <div {...attrs} role={endId ? "group" : "separator"} className={classes(attrs.className, look && `v-${look}`, look === "note" && !!endId && "framed")}>
@@ -103,7 +104,7 @@ function Empty({ node: { props: p }, attrs, children }: NodeView) {
   const variant = pick(p.variant, ["inline", "drop"]) ?? "center";
   return <div {...attrs} role="status" data-variant={variant} className={classes(attrs.className, variant === "inline" && p.frame === true && "framed", variant === "drop" && p.over === true && "over")}>
     <div className="sf-empty-in">
-      {p.icon !== "" && <span className="sf-empty-ic" aria-hidden="true">{variant === "drop" ? "+" : "◇"}</span>}
+      {p.icon !== "" && <span className="sf-empty-ic" aria-hidden="true">{typeof p.icon === "string" ? <Icon name={p.icon} /> : variant === "drop" ? "+" : "◇"}</span>}
       <div className="sf-empty-copy"><div className="sf-empty-title">{spans(p.title)}</div><div className="sf-empty-text">{spans(p.text)}</div></div>
       {children.length > 0 && <div className="sf-empty-acts">{children}</div>}
     </div>

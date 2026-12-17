@@ -6,8 +6,12 @@ import { layout } from "./layout";
 import { panes } from "./panes";
 import { scopeSheet } from "./sheet";
 import { ViewStore, type SurfaceEvent } from "./store";
+import { symbols } from "./symbols";
 import { SurfaceView } from "./view";
-import css from "./layout.css?raw";
+import layoutCss from "./layout.css?raw";
+import symbolsCss from "./symbols.css?raw";
+
+const css = layoutCss + symbolsCss;
 
 export type { Message, Renderers, SurfaceEvent };
 export type { NodeView, Renderer } from "./common";
@@ -34,7 +38,7 @@ let nextScope = 0;
 export function mountTsp(host: HTMLElement, options: Options) {
   const doc = host.ownerDocument;
   const mounted = new Map<string, Mounted>();
-  const renderers = { ...layout, ...panes, ...options.renderers };
+  const renderers = { ...layout, ...panes, ...symbols, ...options.renderers };
   const kinds = Object.keys(renderers);
   const registry: Registry = {
     kinds: Object.fromEntries(Object.entries(renderers).map(([kind, { props }]) => [kind, [...commonProps, ...props]])),

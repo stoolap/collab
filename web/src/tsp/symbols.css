@@ -1,0 +1,31 @@
+/* Layout, hooks and dimensions adapted from Tern 0.9.59 (121fc3e).
+ * MIT, Copyright (c) 2026 Stencil Labs, Inc. See TERN-LICENSE.txt. */
+.sf-surface [data-tone="accent"] { --tc: var(--sf-c-accent); }
+.sf-surface [data-tone="info"] { --tc: light-dark(#245b85, #8bc6f2); }
+.sf-surface [data-tone="success"] { --tc: light-dark(#236349, #89d2a8); }
+.sf-surface [data-tone="warning"] { --tc: light-dark(#775114, #edc277); }
+.sf-surface [data-tone="error"] { --tc: light-dark(#a13049, #ffa1ad); }
+.sf-surface [data-tone="pending"] { --tc: light-dark(#815d27, #e2bd92); }
+.sf-surface [data-tone="muted"], .sf-surface [data-tone="neutral"] { --tc: light-dark(#565e6e, #a9b3c7); }
+.sf-surface [data-tone="user"] { --tc: light-dark(#613d86, #cbb2f6); }
+
+.sf-badge, .kbds, .sf-icon { display: inline-flex; align-items: center; flex: none; white-space: nowrap; }
+.sf-col > :is(.sf-badge, .kbds, .sf-icon, .sf-avatar) { align-self: flex-start; }
+.sf-badge { height: 18px; padding-inline: 7px; border-radius: 999px; color: var(--tc); font: 500 11px system-ui, sans-serif; background: color-mix(in srgb, var(--tc) 10%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tc) 22%, transparent); }
+.kbds { gap: 3px; }
+.kbds:empty { display: none; }
+.kbd { display: inline-grid; place-items: center; height: 18px; min-width: 18px; padding-inline: 3px; border-radius: 4px; background: var(--card); box-shadow: inset 0 0 0 1px var(--outline); font: 500 10.5px system-ui, sans-serif; }
+.sf-surface .ico { width: 14px; height: 14px; flex: none; vertical-align: middle; }
+.sf-icon { justify-content: center; width: 16px; height: 16px; }
+.sf-icon[data-tone] { color: var(--tc); }
+.sf-rule-ic { margin-inline-end: 4px; }
+
+.sf-avatar { --av: 28px; --av-fs: 11px; --av-dot: 7px; width: var(--av); height: var(--av); flex: none; position: relative; }
+.sf-avatar.s-xs { --av: 16px; --av-fs: 8px; --av-dot: 5px; }
+.sf-avatar.s-sm { --av: 20px; --av-fs: 9px; --av-dot: 6px; }
+.sf-avatar.s-lg { --av: 36px; --av-fs: 14px; --av-dot: 9px; }
+.av-face { width: 100%; height: 100%; display: grid; place-items: center; overflow: hidden; border-radius: 50%; font: 600 var(--av-fs) system-ui, sans-serif; color: white; background: linear-gradient(135deg, hsl(var(--av-h) 57% 37%), hsl(calc(var(--av-h) + 40) 56% 37%)); }
+.sf-avatar.square > .av-face { border-radius: 30%; color: light-dark(hsl(var(--av-h) 60% 27%), hsl(var(--av-h) 52% 80%)); background: color-mix(in srgb, hsl(var(--av-h) 55% 50%) 18%, var(--page)); }
+.sf-avatar:is(.logo, .blank) > .av-face { color: var(--t1); background: var(--card); }
+.sf-avatar .ico { width: calc(var(--av) * .62); height: calc(var(--av) * .62); }
+.av-dot { width: var(--av-dot); height: var(--av-dot); border-radius: 50%; position: absolute; right: 0; bottom: 0; background: var(--tc); box-shadow: 0 0 0 1px var(--av-ring, var(--page)); }

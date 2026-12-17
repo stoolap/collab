@@ -1,4 +1,4 @@
-// CHROMIUM=/path/to/chrome node framework-browser.mjs http://127.0.0.1:5173 [corpus-dir shot-dir]
+// CHROMIUM=/path/to/chrome node framework-browser.mjs http://127.0.0.1:5173 [corpus-dir shot-dir [kind ...]]
 // Use a local Vite dev server. No automation package or live account is needed.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -6,7 +6,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const [base, corpus, shots] = process.argv.slice(2);
+const [base, corpus, shots, ...kinds] = process.argv.slice(2);
 assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
 const profile = mkdtempSync(join(tmpdir(), "tsp-browser-"));
 const chrome = spawn(process.env.CHROMIUM || "chromium", ["--headless=new", "--remote-debugging-port=0",
@@ -146,13 +146,14 @@ try {
     screen.dispose();
     host.style.height = '';
     delete document.hidden;
-    window.drawRecording = async (records, sheetText) => {
+    window.drawRecording = async (records, sheetText, dark = false) => {
       window.recording?.dispose();
-      window.recording = mountTsp(host, { dark: false, send: () => {} });
+      window.recording = mountTsp(host, { dark, send: () => {} });
       for (const record of records) window.recording.accept(record);
       await tick();
       const root = host.querySelector('.tsp-surface')?.shadowRoot;
       if (!root) return null;
+      if (sheetText == null) return [...root.querySelectorAll('.sf-unsupported')].map(node => node.dataset.kind);
       const scope = root.querySelector('[data-scope]').dataset.scope;
       const report = scopeSheet(sheetText, scope, 0);
       const actual = report.selectors.map(selector => !!root.querySelector(selector));
@@ -202,6 +203,19 @@ try {
       missingKindClass: [...used].filter(([, value]) => value === 1).map(([selector]) => selector),
       unmatched: [...used].filter(([, value]) => value === 0).map(([selector]) => selector),
     }, null, 2));
+  }
+  if (kinds.length) {
+    assert.ok(shots, "A shot directory is required");
+    await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 1000, deviceScaleFactor: 1, mobile: false });
+    for (const kind of kinds) {
+      assert.match(kind, /^[a-z-]+$/);
+      const records = readFileSync(new URL(`./fixtures/kinds/${kind}.jsonl`, import.meta.url), "utf8").trim().split("\n").map(JSON.parse).filter(record => record.verb !== "x");
+      for (const dark of [false, true]) {
+        const unsupported = await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark})`);
+        assert.ok(unsupported && !unsupported.includes(kind), `Fixture did not draw ${kind}`);
+        await capture(`${kind}${dark ? "-dark" : ""}`);
+      }
+    }
   }
 } finally {
   socket?.close();

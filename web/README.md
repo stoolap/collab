@@ -122,7 +122,13 @@ the new library's capability list.
 
 Layout hooks and extents are based on `tern docs elements/layout` and
 `tern docs protocol/surfaces` from Tern 0.9.59 (`121fc3e`). Scroll uses native
-browser bars and anchoring; icons use web marks until the icon renderer lands.
+browser bars and anchoring. The `badge`, `kbd`, `icon` and `avatar` renderers
+use browser fonts and web drawings. Other renderers can use `Icon({ name })`
+and `Keys({ keys })` from `src/tsp/symbols.tsx` without creating a TSP node.
+The icon map covers the standalone fixture and current SDK icon nodes, not
+Tern's app, provider and file icon packs. Other names follow the unknown-icon
+fallback. Avatar blob faces await the binary image path; the corpus uses
+seeded initial faces only.
 This entry does not emulate terminal scrollback, `adopt`, or the terminal's
 screen-buffer stacking policy. The input task adds focus, reveal and scroll
 operations. Text and tool renderers are separate tasks.
@@ -150,5 +156,7 @@ CHROMIUM=/path/to/chrome node web/framework-browser.mjs http://127.0.0.1:5173
 Pass the exported SDK corpus directory and an existing output directory as the
 last two arguments to capture the independent demo, conversation, permission
 and task panel, and to report stylesheet selector coverage over the corpus's
-final views. `CHROMIUM_NO_SANDBOX=1` is only for a test container where the
+final views. Add kind names after the output directory to shoot their standalone
+fixtures in both themes. Pass `''` in place of the corpus to shoot just those
+fixtures and the independent demo. `CHROMIUM_NO_SANDBOX=1` is only for a test container where the
 browser sandbox cannot start.
