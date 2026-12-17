@@ -4,6 +4,7 @@ import { classes, number, ownClick, pick, plain, text, type NodeView, type Rende
 import { spans } from "./text";
 import { Icon, Keys, toolIcon } from "./symbols";
 import { ChangeCounts, changeCount, preparingWrite } from "./work-meta";
+import { clipLines, sameClip, type Clip } from "./layout";
 
 const records = (value: unknown) => Array.isArray(value) ? value.filter(object) : [];
 const formatTime = (ms: number) => ms < 1000 ? `${Math.round(ms)}ms` : ms < 60000
@@ -134,14 +135,17 @@ function Tool(view: NodeView) {
   const readMods = (event: { shiftKey: boolean; ctrlKey: boolean; altKey: boolean; metaKey: boolean }) => {
     mods.current = [event.shiftKey && "shift", event.ctrlKey && "ctrl", event.altKey && "alt", event.metaKey && "meta"].filter(key => key !== false);
   };
-  const [extra, setExtra] = useState(0);
+  // The preview ends at a whole line of the output, which draws its own line height; until measured it falls back to lines of --sf-lh.
+  const [clip, setClip] = useState<Clip>();
+  const extra = clip?.hidden ?? 0;
   const clamped = fold.closed && limit > 0;
   useLayoutEffect(() => {
     const el = body.current;
     if (!clamped || !el || typeof ResizeObserver === "undefined") return;
     const measure = () => {
+      const next = clipLines(el, Math.max(1, Math.floor(limit)), tail !== undefined, 1);
+      setClip(prior => sameClip(prior, next));
       if (tail !== undefined) el.scrollTop = el.scrollHeight;
-      setExtra(Math.ceil(Math.max(0, el.scrollHeight - el.clientHeight) / (parseFloat(getComputedStyle(el).lineHeight) || 18)));
     };
     const observer = new ResizeObserver(measure);
     observer.observe(el);
@@ -156,7 +160,7 @@ function Tool(view: NodeView) {
   return <div {...attrs} title={text(p.intent)} data-tk={target} data-state={status}
     className={classes(attrs.className, inline ? "inline" : "card", `st-${status}`, p.expired === true && "expired", fold.enabled && "collapsible", fold.closed && "collapsed",
       hidden && "nopreview", clamped && "clamped", clamped && tail !== undefined && "tail", p.preview === "children" && "clamp-children", status === "ask" && `ask-${confirm}`)}
-    style={{ ...attrs.style, ...(clamped && { "--sf-clamp": `calc(${Math.floor(limit)} * var(--sf-lh))` }) } as CSSProperties}>
+    style={{ ...attrs.style, ...(clamped && (!clip || clip.height) && { "--sf-clamp": clip?.height ? `${clip.height}px` : `calc(${Math.floor(limit)} * var(--sf-lh))` }) } as CSSProperties}>
     <div className="sf-tool-head" {...fold.head}>
       <span className="sf-tool-ic" aria-hidden="true"><Icon name={toolIcon(p.name)} /></span>
       <span className="sf-tool-title">{spans(p.title)}</span>

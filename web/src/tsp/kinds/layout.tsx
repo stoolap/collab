@@ -18,14 +18,28 @@ function Stack({ node: { props: p, kind }, attrs, children }: NodeView) {
 
 type Line = { top: number; bottom: number };
 
+function mergeLines(boxes: Line[]): Line[] {
+  boxes.sort((a, b) => a.top - b.top);
+  const lines: Line[] = [];
+  for (const box of boxes) {
+    const last = lines.at(-1);
+    if (last && box.top < last.bottom - 1) last.bottom = Math.max(last.bottom, box.bottom);
+    else lines.push({ ...box });
+  }
+  return lines;
+}
+
 /** The visual lines of el's text and pictures, top to bottom: boxes that share a line are one line.
- * A text box grows to its whole line-height, so a line ends where the next one may start. */
-export function textLines(el: Element): Line[] {
+ * A text box grows to its whole line-height, so a line ends where the next one may start.
+ * The walk starts at el's start, or its end, and stops once it has found more than `most` lines. */
+export function textLines(el: Element, most = Infinity, fromEnd = false): Line[] {
   const boxes: Line[] = [];
   const range = document.createRange();
   const leading = new Map<Element, number>();
   const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
-  for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+  if (fromEnd) while (walk.lastChild());
+  const next = () => fromEnd ? walk.previousNode() : walk.nextNode();
+  for (let node = fromEnd ? walk.currentNode : next(); node && node !== el; node = next()) {
     const text = node instanceof Text && node.parentElement;
     const rects = text ? (range.selectNodeContents(node), range.getClientRects())
       : node instanceof HTMLImageElement || node instanceof SVGSVGElement || node instanceof HTMLCanvasElement ? node.getClientRects() : [];
@@ -38,16 +52,36 @@ export function textLines(el: Element): Line[] {
       const extra = Math.max(0, ((line || 0) - (bottom - top)) / 2);
       if (bottom > top) boxes.push({ top: top - extra, bottom: bottom + extra });
     }
+    if (boxes.length > most) {
+      const lines = mergeLines(boxes);
+      if (lines.length > most) return lines;
+    }
   }
-  boxes.sort((a, b) => a.top - b.top);
-  const lines: Line[] = [];
-  for (const box of boxes) {
-    const last = lines.at(-1);
-    if (last && box.top < last.bottom - 1) last.bottom = Math.max(last.bottom, box.bottom);
-    else lines.push({ ...box });
-  }
-  return lines;
+  return mergeLines(boxes);
 }
+
+/** A preview's cut: its height shows `lines` whole lines of el from the start, or from the end; no height when every line fits. */
+export type Clip = { height?: number; hidden: number };
+
+/** Past the cut, at most `counted` lines are measured; the rest are counted by their height in lines of the last one measured.
+ * Output of even lines (a command's) needs only the line after the cut, so a growing stream's cost stays flat. */
+export function clipLines(el: HTMLElement, lines: number, fromEnd = false, counted = Infinity): Clip {
+  const most = lines + counted;
+  const found = textLines(el, most, fromEnd);
+  if (found.length <= lines) return { hidden: 0 };
+  // Line boxes in el's scrolled content, from its top edge.
+  const top = el.getBoundingClientRect().top - el.scrollTop;
+  let hidden = found.length - lines;
+  if (found.length > most) {
+    const style = getComputedStyle(el), far = fromEnd ? found[0] : found.at(-1)!;
+    const rest = fromEnd ? far.top - (top + Number.parseFloat(style.paddingTop))
+      : top + el.scrollHeight - Number.parseFloat(style.paddingBottom) - far.bottom;
+    hidden += Math.max(0, Math.round(rest / (far.bottom - far.top)));
+  }
+  return { hidden, height: fromEnd ? Math.floor(el.scrollHeight - (found[found.length - lines].top - top)) : Math.ceil(found[lines - 1].bottom - top) };
+}
+
+export const sameClip = (prior: Clip | undefined, next: Clip) => prior && prior.height === next.height && prior.hidden === next.hidden ? prior : next;
 
 function Section(view: NodeView) {
   return thoughtSection(view.node) ? <ThoughtSection {...view} /> : <Disclosure {...view} />;
@@ -109,15 +143,13 @@ function Disclosure({ node, attrs, child, canAct, emit, press, thought, legacyTh
   const status = pick(p.status, ["pending", "running", "done", "error", "cancelled"]);
   const body = useRef<HTMLDivElement>(null);
   // The preview ends at the bottom of its last whole line; until measured it falls back to lines of --sf-lh.
-  const [clip, setClip] = useState<{ height?: number; hidden: number }>();
+  const [clip, setClip] = useState<Clip>();
   useLayoutEffect(() => {
     if (!closed || !lines || !body.current || typeof ResizeObserver === "undefined") return;
     const el = body.current;
     const measure = () => {
-      const found = textLines(el);
-      const height = found.length > lines ? Math.ceil(found[lines - 1].bottom - el.getBoundingClientRect().top) : undefined;
-      const hidden = Math.max(0, found.length - lines);
-      setClip(prior => prior && prior.height === height && prior.hidden === hidden ? prior : { height, hidden });
+      const next = clipLines(el, lines);
+      setClip(prior => sameClip(prior, next));
     };
     const observer = new ResizeObserver(measure);
     observer.observe(el);

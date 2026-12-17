@@ -98,8 +98,10 @@
 .sf-tool-body > :is(.sf-tool, .sf-card, .sf-code, .sf-diff) { border: 0; background: none; }
 .sf-tool-body > :is(.sf-card, .sf-code) :is(.sf-card-head .sf-chip, .sf-code-head) { display: none; }
 .sf-tool.inline > .sf-tool-body { border-inline-start: 1px solid var(--outline); margin-inline-start: var(--theme-space-6); }
-.sf-tool.clamped > .sf-tool-body { max-height: var(--sf-clamp); overflow: hidden; mask-image: linear-gradient(black 70%, transparent); }
-.sf-tool.clamped.tail > .sf-tool-body { mask-image: linear-gradient(transparent, black 30%); }
+.sf-tool.clamped > .sf-tool-body { max-height: var(--sf-clamp); overflow: hidden; }
+/* Only a cut preview fades, at the side where its lines go on. */
+.sf-tool.clamped:has(> .sf-tool-more) > .sf-tool-body { mask-image: linear-gradient(black 70%, transparent); }
+.sf-tool.clamped.tail:has(> .sf-tool-more) > .sf-tool-body { mask-image: linear-gradient(transparent, black 30%); }
 .sf-tool-more { display: block; margin: var(--theme-space-4) var(--theme-space-8) var(--theme-space-4) auto; }
 .sf-tool-ask { padding: var(--theme-space-6) var(--theme-space-9); }
 .sf-tool-ask.card { border-block-start: 1px solid var(--outline); }

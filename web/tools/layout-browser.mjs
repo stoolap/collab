@@ -1009,12 +1009,76 @@ async function verifyStreamRhythm({ evaluate, send, shots, capture }) {
   console.log("Chromium: 20 px between conversation items, half-line Markdown gaps, closing notes cut at whole lines, at 900 and 360 pixels and with larger text");
 }
 
+// A command's folded output: the preview shows whole lines of the output's own line height, and the count is the lines it hides.
+async function verifyToolPreview({ evaluate, send, shots, capture }) {
+  const output = count => Array.from({ length: count }, (_, i) => i === 3
+    ? "line 4: error[E0277]: the trait bound `Config: Clone` is not satisfied in the field that the builder copies"
+    : `line ${i + 1}: error[E0${i}]: something went wrong here`).join("\n");
+  const tool = (id, preview, status) => ({ id, k: "tool", p: { name: "bash", title: "@cedar · Bash", target: "cargo check", targetKind: "command", meta: [],
+    status, ...(status === "error" && { exit: 1 }), at: 4000, took: 900, collapsible: true, collapsed: true, preview },
+  c: [{ id: `${id}.out`, k: "ansi", p: { text: output(8) } }] });
+  const msg = id => ({ id, k: "message", p: { author: "@cedar", time: "09:05:00", chatPart: "reply", side: "start" }, c: [{ id: `${id}.t`, k: "md", p: { text: `Message ${id}.` } }] });
+  const records = [{ dir: "out", verb: "o", body: { id: "preview", role: "demo.chat" } },
+    { dir: "out", verb: "f", body: { sf: "preview", s: 1, ops: [["add", "main", "preview", null, { id: "main", k: "col", c: [
+      msg("a"), tool("tail", { tail: 3 }, "error"), msg("b"), tool("head", { lines: 3 }, "done"), msg("c")] }]] } }];
+  const settle = "new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))";
+  const measure = `(() => {
+    const root = document.querySelector('main .tsp-surface').shadowRoot;
+    return Object.fromEntries(['tail', 'head'].map(id => {
+      const tool = root.querySelector('[data-id="' + id + '"]'), body = tool.querySelector('.sf-tool-body');
+      const box = body.getBoundingClientRect(), shown = [box.top, box.top + body.clientHeight];
+      const range = document.createRange(), glyphs = [];
+      const walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+      for (let node = walk.nextNode(); node; node = walk.nextNode()) { range.selectNodeContents(node); glyphs.push(...range.getClientRects()); }
+      const tops = [...new Set(glyphs.map(r => Math.round(r.top)))];
+      const inside = r => r.top >= shown[0] - 0.5 && r.bottom <= shown[1] + 0.5, outside = r => r.bottom <= shown[0] + 0.5 || r.top >= shown[1] - 0.5;
+      return [id, { lines: tops.length, visible: new Set(glyphs.filter(inside).map(r => Math.round(r.top))).size,
+        cut: glyphs.filter(r => !inside(r) && !outside(r)).length, last: glyphs.every(r => r.bottom <= shown[1] + 0.5),
+        more: tool.querySelector('.sf-tool-more .n')?.textContent ?? '' }];
+    }));
+  })()`;
+  const check = (got, label) => {
+    for (const [id, word] of [["tail", "earlier"], ["head", "more"]]) {
+      const p = got[id], hidden = p.lines - 3;
+      assert.ok(p.cut === 0 && p.visible === 3, `${label}: the ${id} preview shows three whole lines: ${JSON.stringify(got)}`);
+      assert.equal(p.more, `${hidden} ${word} ${hidden === 1 ? "line" : "lines"}`, `${label}: the ${id} count is the hidden lines: ${JSON.stringify(got)}`);
+    }
+    assert.ok(got.tail.last, `${label}: the tail preview ends at the output's last line: ${JSON.stringify(got)}`);
+  };
+  for (const [width, big] of [[1100, false], [360, false], [1100, true]]) {
+    const name = `tool-preview-${width}${big ? "-big" : ""}`;
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 1100, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, false, true)`);
+    if (big) await evaluate(`(() => { const s = document.querySelector('main .tsp-surface').shadowRoot.querySelector('.sf-surface').style;
+      s.setProperty('--theme-code-size', '17px'); s.setProperty('--theme-code-line', '26px'); })()`);
+    // Folded work steps open from their line, with the output still clamped.
+    await evaluate(`(() => { for (const line of document.querySelector('main .tsp-surface').shadowRoot.querySelectorAll('.sf-work-line')) line.click(); })()`);
+    await evaluate(settle);
+    check(await evaluate(measure), name);
+    if (shots) await capture(name);
+    // The output grows while folded: the cut and the count follow.
+    await evaluate(`window.recording.accept(${JSON.stringify({ dir: "out", verb: "f", body: { sf: "preview", s: 2, ops: [
+      ["set", "tail.out", { text: output(12) }], ["set", "head.out", { text: output(12) }]] } })})`);
+    await evaluate(settle);
+    const grown = await evaluate(measure);
+    check(grown, `${name} grown`);
+    assert.ok(grown.tail.lines > 8, `${name}: the output grew: ${JSON.stringify(grown)}`);
+    // Show all opens the whole output.
+    await evaluate(`document.querySelector('main .tsp-surface').shadowRoot.querySelector('[data-id="head"] .sf-tool-more').click()`);
+    await evaluate(settle);
+    assert.equal(await evaluate(`(() => { const body = document.querySelector('main .tsp-surface').shadowRoot.querySelector('[data-id="head"] .sf-tool-body');
+      return body.scrollHeight - body.clientHeight; })()`), 0, `${name}: Show all shows every line`);
+  }
+  console.log("Chromium: a command's folded output ends at whole lines and counts the hidden ones, from the start and the end, at 1100 and 360 pixels, with larger text and as it grows");
+}
+
 export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
   await verifyPanelStreams(evaluate);
   await verifyMemberHeader(evaluate);
   await verifyCodeFence({ evaluate, send, shots, capture });
   await verifyStreamRhythm({ evaluate, send, shots, capture });
   await verifyBubbleFills({ evaluate, send, shots, capture });
+  await verifyToolPreview({ evaluate, send, shots, capture });
   for (const width of [360, 768, 1100, 1920]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 440, deviceScaleFactor: 1, mobile: false });
     const reader = await evaluate(`(async () => {
