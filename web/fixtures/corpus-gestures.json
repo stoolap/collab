@@ -1,0 +1,40 @@
+{
+  "group": {
+    "gestures": ["click dock.line.ed", "type z"],
+    "events": [{"ev":"focus","id":"dock.line.ed","sf":"s1"}, {"k":"z"}]
+  },
+  "paper-kite-permission": {
+    "source": "paper-kite",
+    "frame": 141,
+    "gestures": ["click [data-id=\"dock.ask28\"] .sf-tool-ask-btn:last-child"],
+    "events": [{"ev":"action","id":"dock.ask28","act":"allow","sf":"s1"}]
+  },
+  "paper-kite-question": {
+    "source": "paper-kite",
+    "frame": 36,
+    "gestures": ["click dock.question.foot.dismiss"],
+    "events": [{"ev":"action","id":"dock.question.foot.dismiss","act":"click","sf":"s1"}]
+  },
+  "paper-kite-plan": {
+    "source": "paper-kite",
+    "frame": 32,
+    "gestures": ["click main.13.plan.plan.review"],
+    "events": [{"ev":"action","id":"main.13.plan.plan.review","act":"click","sf":"s1"}]
+  },
+  "tasks": {
+    "gestures": ["click layer.board.plans.plan2.b"],
+    "events": [{"ev":"action","id":"layer.board.plans.plan2.b","act":"click","sf":"s1"}]
+  },
+  "model": {
+    "gestures": ["click .pk-esc"],
+    "events": [{"ev":"action","id":"layer.model","act":"close","sf":"s1"}]
+  },
+  "spend": {
+    "gestures": ["click layer.spend.end"],
+    "events": [{"ev":"action","id":"layer.spend.end","act":"click","sf":"s1"}]
+  },
+  "setup": {
+    "gestures": ["click main.setup.step.rows.row-2"],
+    "events": [{"ev":"action","id":"main.setup.step.rows.row-2","act":"click","sf":"s1"}]
+  }
+}

@@ -284,10 +284,15 @@ The same run draws each kind fixture that has a gesture file in
 and IME, and checks that the web sends the events and key bytes Tern sent for
 them.
 
-Pass the exported SDK corpus directory and an existing output directory as the
-last two arguments to capture the independent demo, conversation, permission
-and task panel, and to report stylesheet selector coverage over the corpus's
-final views. Add kind names after the output directory to shoot their standalone
-fixtures in both themes. Pass `''` in place of the corpus to shoot just those
-fixtures and the independent demo. `CHROMIUM_NO_SANDBOX=1` is only for a test container where the
-browser sandbox cannot start.
+Pass the exported SDK corpus directory and an existing output directory after
+the URL. The check rejects unsupported kinds in all frames. It compares drawn
+text, button labels and child order with the replayed tree. It captures every
+final view, plus the open permission, question and plan frames from Paper Kite.
+Eight scenes also get wide and 360-pixel captures in both themes. The browser
+replays `fixtures/corpus-gestures.json` for those scenes and compares the result
+with events recorded in Tern 0.9.60 (`ce4a63c`).
+
+Add kind names after the output directory to capture their standalone fixtures
+in both themes. Pass `''` in place of the corpus to capture just those fixtures
+and the independent demo. `CHROMIUM_NO_SANDBOX=1` is for a test container where
+the browser sandbox cannot start.

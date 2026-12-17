@@ -9,6 +9,8 @@ import { imagesReady, verifyImages } from "./image-browser.mjs";
 
 const [base, corpus, shots, ...kinds] = process.argv.slice(2);
 assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
+const corpusGestures = JSON.parse(readFileSync(new URL("../fixtures/corpus-gestures.json", import.meta.url), "utf8"));
+const corpusRecords = new Map();
 const profile = mkdtempSync(join(tmpdir(), "tsp-browser-"));
 const chrome = spawn(process.env.CHROMIUM || "chromium", ["--headless=new", "--remote-debugging-port=0",
   "--no-first-run", "--disable-background-networking", ...(process.env.CHROMIUM_NO_SANDBOX === "1" ? ["--no-sandbox"] : []),
@@ -58,10 +60,17 @@ try {
   await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
   await send("Page.navigate", { url: `${base}/framework.html` });
   await evaluate(`(async () => { for (let i = 0; i < 100 && !document.querySelector(".tsp-surface"); i++) await new Promise(r => setTimeout(r, 20)); })()`);
+  assert.deepEqual(await evaluate(`(() => {
+    const root = document.querySelector('.tsp-surface').shadowRoot;
+    const labels = { station: 'Field station 7', instruments: 'Instruments ready', log: 'No observations yet', footer: 'Readings saved on this device' };
+    return Array.from(root.querySelectorAll('[data-id]')).filter(node => Object.hasOwn(labels, node.dataset.id))
+      .filter(node => node.textContent.includes(labels[node.dataset.id])).map(node => node.dataset.id);
+  })()`), ["station", "instruments", "log", "footer"], "the independent program keeps its text and order");
   if (shots) await capture("standalone");
 
   const result = await evaluate(`(async () => {
     const { mountTsp } = await import('/src/tsp/index.tsx');
+    const { Replay } = await import('/src/engine/replay.ts');
     const { scopeSheet } = await import('/src/tsp/sheet.ts');
     const host = document.createElement('main');
     const outside = document.createElement('div');
@@ -171,21 +180,79 @@ try {
     host.style.height = '';
     host.style.width = '';
     delete document.hidden;
+    function inspectContent(records, root) {
+      let surface;
+      const replay = new Replay({ kinds: {}, roles: [], pending: { kinds: {}, roles: [] } }, {
+        update: model => { surface = model; }, close: () => {}, warn: () => {},
+      });
+      for (const record of records) replay.accept(record);
+      const nodes = Array.from(root.querySelectorAll('[data-id]'));
+      const dom = new Map(nodes.map((element, index) => [element.dataset.id, { element, index }]));
+      const errors = [];
+      const tidy = value => value.replace(/\\s+/g, ' ').trim();
+      function plain(value) {
+        if (typeof value === 'string') return value;
+        if (!Array.isArray(value)) return '';
+        return value.map(span => typeof span === 'string' ? span
+          : !span || /(?:^|\\s)(?:hide|key|icon)(?:\\s|$)/.test(span.s) ? '' : span.t ?? '').join('');
+      }
+      function visit(id) {
+        const node = surface.node(id);
+        if (!node || node.props.hidden) return;
+        const { element, index } = dom.get(id) ?? {};
+        const label = plain(node.kind === 'button' || node.kind === 'text' ? node.props.text : node.kind === 'item' ? node.props.label : '');
+        if (label.trim() && !node.props.truncate && !node.props.clip) {
+          if (!element) errors.push({ id, kind: node.kind, missing: true, label });
+          else if (element.checkVisibility()) {
+            if (!tidy(element.textContent).includes(tidy(label))) errors.push({ id, kind: node.kind, label, rendered: tidy(element.textContent) });
+            if (node.kind === 'button' && !element.matches('button, [role="button"]')) errors.push({ id, kind: node.kind, notAButton: true });
+          }
+        }
+        const { avatar, end, foot } = node.props;
+        // These slots place named children outside the normal body order.
+        const slots = node.kind === 'message' ? [avatar] : node.kind === 'overlay' ? [end, foot] : [];
+        const order = [slots[0], ...node.children.filter(child => !slots.includes(child)), slots[1]].filter(child => node.children.includes(child));
+        let previous = -1;
+        for (const child of order) {
+          // A compact tray replaces its full cards with status dots.
+          if (element?.matches('.sf-tray.tier-dots') && surface.node(child)?.props.role === 'omp.tray.card') continue;
+          const current = visit(child);
+          if (current === undefined) continue;
+          if (current < previous) errors.push({ id, outOfOrder: child });
+          previous = current;
+        }
+        return index;
+      }
+      for (const id of surface.roots) visit(id);
+      return errors;
+    }
     window.drawRecording = async (records, sheetText, dark = false) => {
       window.recording?.dispose();
-      window.recording = mountTsp(host, { dark, send: () => {} });
+      let kinds;
+      window.recording = mountTsp(host, { dark, send: message => {
+        if (message.verb === 'r' && message.body.r === 'hello') kinds = message.body.kinds;
+      } });
       for (const record of records) window.recording.accept(record);
       await tick();
       const root = host.querySelector('.tsp-surface')?.shadowRoot;
       if (!root) return null;
-      if (sheetText == null) return [...root.querySelectorAll('.sf-unsupported')].map(node => node.dataset.kind);
+      const unsupported = [...root.querySelectorAll('.sf-unsupported')].map(node => node.dataset.kind);
+      if (sheetText == null) return unsupported;
+      // Check additions in every frame, even when the last frame has removed the node.
+      const addedKinds = new Set();
+      const added = node => { addedKinds.add(node.k); node.c?.forEach(added); };
+      for (const message of records) if (message.dir === 'out' && message.verb === 'f') {
+        for (const op of message.body.ops) if (op[0] === 'add') added(op[4]);
+      }
+      unsupported.push(...[...addedKinds].filter(kind => !kinds?.includes(kind)));
       const scope = root.querySelector('[data-scope]').dataset.scope;
       const report = scopeSheet(sheetText, scope, 0);
       const actual = report.selectors.map(selector => !!root.querySelector(selector));
       const copy = document.createDocumentFragment();
       for (const child of root.children) copy.append(child.cloneNode(true));
       for (const node of copy.querySelectorAll('[data-kind]')) if (/^[\\w-]+$/.test(node.dataset.kind)) node.classList.add('sf-' + node.dataset.kind);
-      return { selectors: report.selectors.map((selector, i) => [selector, actual[i] ? 2 : copy.querySelector(selector) ? 1 : 0]), dropped: report.dropped };
+      return { unsupported, content: inspectContent(records, root),
+        selectors: report.selectors.map((selector, i) => [selector, actual[i] ? 2 : copy.querySelector(selector) ? 1 : 0]), dropped: report.dropped };
     };
     return { styled, unseen, shown, removed, reopened, rejected, sanitized, dimensions, widths };
   })()`);
@@ -213,19 +280,44 @@ try {
   console.log("Chromium: screen split, dock, padding and gaps passed", result.dimensions);
 
   if (corpus && shots) {
+    // Capture the settled frame, not an animation a headless browser just started.
+    await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
     const used = new Map();
-    const scenes = new Map([["group", "conversation"], ["mcp-ask", "permission"], ["tasks", "tasks"]]);
-    for (const file of readdirSync(corpus).filter(file => file.endsWith(".jsonl")).map(file => file.slice(0, -6))) {
-      const records = readFileSync(join(corpus, `${file}.jsonl`), "utf8").trim().split("\n").map(JSON.parse).filter(record => record.verb !== "x");
-      const css = records.find(record => record.verb === "s").body.css;
-      const result = await evaluate(`window.drawRecording(${JSON.stringify(records)}, ${JSON.stringify(css)})`);
+    const files = readdirSync(corpus).filter(file => file.endsWith(".jsonl")).sort();
+    for (const name of [...files.map(file => file.slice(0, -6)), ...Object.keys(corpusGestures).filter(name => corpusGestures[name].frame)]) {
+      const { source = name, frame } = corpusGestures[name] ?? {};
+      const file = `${source}.jsonl`;
+      const records = readFileSync(join(corpus, file), "utf8").trim().split("\n").map(JSON.parse).filter(record => record.verb !== "x");
+      if (frame) {
+        const index = records.findIndex(record => record.dir === "out" && record.verb === "f" && record.body.s === frame);
+        assert.notEqual(index, -1, `${name}: no frame ${frame}`);
+        records.length = index + 1;
+      }
+      const css = records.find(record => record.verb === "s")?.body.css;
+      assert.equal(typeof css, "string", `${file}: no stylesheet`);
+      const draw = dark => evaluate(`window.drawRecording(${JSON.stringify(records)}, ${JSON.stringify(css)}, ${dark})`);
+      const result = await draw(false);
       for (const [selector, matched] of result.selectors) {
         const key = selector.replace(/\[data-scope="sf\d+"\]/g, "[surface]");
         used.set(key, Math.max(used.get(key) ?? 0, matched));
       }
-      assert.deepEqual(result.dropped, []);
-      if (scenes.has(file)) await capture(scenes.get(file));
+      assert.deepEqual(result.dropped, [], `${file}: rejected stylesheet rules`);
+      assert.deepEqual(result.unsupported, [], `${file}: unsupported nodes`);
+      assert.deepEqual(result.content, [], `${name}: text, buttons and child order`);
+      await capture(name);
+      if (!Object.hasOwn(corpusGestures, name)) continue;
+      corpusRecords.set(name, records);
+      await draw(true);
+      await capture(`${name}-dark`);
+      await send("Emulation.setDeviceMetricsOverride", { width: 360, height: 700, deviceScaleFactor: 1, mobile: false });
+      for (const dark of [false, true]) {
+        const narrow = await draw(dark);
+        assert.deepEqual(narrow.content, [], `${name}: text, buttons and child order at 360px`);
+        await capture(`${name}-narrow${dark ? "-dark" : ""}`);
+      }
+      await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
     }
+    await send("Emulation.setEmulatedMedia", { features: [] });
     console.log(JSON.stringify({
       matched: [...used.values()].filter(value => value === 2).length,
       missingKindClass: [...used].filter(([, value]) => value === 1).map(([selector]) => selector),
@@ -450,6 +542,17 @@ try {
     await send("Input.dispatchKeyEvent", { type: text_ ? "keyDown" : "rawKeyDown", ...event, text: text_ });
     await send("Input.dispatchKeyEvent", { type: "keyUp", ...event });
   };
+  const makeGesture = async line => {
+    const [gesture, id] = line.split(/ (.*)/s);
+    if (gesture !== "click" && gesture !== "dblclick" && gesture !== "menu") return harness(gesture, id);
+    const { x, y } = await evaluate(`window.centerOf(${JSON.stringify(id)})`);
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+    const [button, buttons] = gesture === "menu" ? ["right", 2] : ["left", 1];
+    for (let clickCount = 1; clickCount <= (gesture === "dblclick" ? 2 : 1); clickCount++) {
+      await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button, buttons, clickCount });
+      await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button, buttons: 0, clickCount });
+    }
+  };
   const checked = [];
   for (const file of readdirSync(new URL("events/", fixtures)).filter(name => name.endsWith(".gestures"))) {
     const kind = file.slice(0, -".gestures".length);
@@ -457,19 +560,7 @@ try {
     await evaluate(`window.drawKind(${JSON.stringify(records)}, false)`);
     if (shots) await capture(`kind-${kind}`);
     for (const line of readFileSync(new URL(`events/${file}`, fixtures), "utf8").trim().split("\n")) {
-      const [gesture, id] = line.split(/ (.*)/s);
-      if (gesture !== "click" && gesture !== "dblclick" && gesture !== "menu") {
-        await harness(gesture, id);
-        continue;
-      }
-      const { x, y } = await evaluate(`window.centerOf(${JSON.stringify(id)})`);
-      await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
-      // `menu` is a right click.
-      const [button, buttons] = gesture === "menu" ? ["right", 2] : ["left", 1];
-      for (let clickCount = 1; clickCount <= (gesture === "dblclick" ? 2 : 1); clickCount++) {
-        await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button, buttons, clickCount });
-        await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button, buttons: 0, clickCount });
-      }
+      await makeGesture(line);
     }
     const tern = readFileSync(new URL(`events/${kind}.events`, fixtures), "utf8").trim().split("\n").map(JSON.parse);
     assert.deepEqual(joinKeys(await evaluate("window.kindEvents")), joinKeys(tern), kind);
@@ -480,6 +571,16 @@ try {
     }
   }
   console.log(`Chromium: the real mouse and keyboard send Tern's recorded events and key bytes (${checked.join(", ")})`);
+  if (corpusRecords.size) {
+    for (const [name, { gestures, events }] of Object.entries(corpusGestures)) {
+      const records = corpusRecords.get(name);
+      assert.ok(records, `${name}: missing SDK recording`);
+      await evaluate(`window.drawKind(${JSON.stringify(records)}, false)`);
+      for (const line of gestures) await makeGesture(line);
+      assert.deepEqual(joinKeys(await evaluate("window.kindEvents")), joinKeys(events), name);
+    }
+    console.log("Chromium: the SDK screen corpus matches Tern's recorded mouse and keyboard events");
+  }
   {
     const folder = new URL("../fixtures/tray-keyboard/", import.meta.url);
     const read = name => readFileSync(new URL(name, folder), "utf8").trim().split("\n");
