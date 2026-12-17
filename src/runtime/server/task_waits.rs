@@ -138,7 +138,7 @@ mod tests {
     }
 
     #[test]
-    fn task_waits_block_take_and_wake_one_writer_after_restart() {
+    fn task_waits_block_take_and_recover_the_named_members_wake_after_restart() {
         let tmp = tempfile::tempdir().unwrap();
         let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("socket"));
         let (hub, server) = start(&paths).unwrap();
@@ -147,7 +147,7 @@ mod tests {
         let mut ann = Local::join(hub.clone(), &paths, "ann").unwrap();
         let mut bob = Local::join(hub.clone(), &paths, "bob").unwrap();
         assert!(!call(&mut ann, "task", json!({"title":"base"})).1);
-        assert!(!call(&mut ann, "task", json!({"title":"follow-up","wait_for_task":1})).1);
+        assert!(!call(&mut ann, "task", json!({"title":"follow-up for @ann","wait_for_task":1})).1);
         // A part cannot wait for its own parent. Nor can it wait for
         // a task that already waits for its parent.
         for wait in [1, 2] {
@@ -173,12 +173,12 @@ mod tests {
         }
         let wakes = hub.read(Session::question_deliveries).unwrap();
         assert_eq!(wakes.len(), 1);
-        assert_eq!(wakes[0].member, "bob");
+        assert_eq!(wakes[0].member, "ann");
         assert!(wakes[0].body.contains("dropped"));
         assert_eq!(hub.read(|s| s.task_wait(2)).unwrap(), None);
         let saved = &wakes[0];
         let raw = format!("[collab] #{} @collab{}:\n{}", saved.id, crate::runtime::agents::TASK_WAIT_ENDED, saved.body);
-        let wake = crate::runtime::hub::QuestionWake::new(&hub, "bob", vec![saved.id]);
+        let wake = crate::runtime::hub::QuestionWake::new(&hub, "ann", vec![saved.id]);
         let rendered = crate::runtime::agents::woken(&[(saved.id, raw)], "No new messages.");
         assert!(rendered.contains("Task 2 is no longer waiting. Task 1 was dropped."));
         let item = serde_json::value::to_raw_value(&json!({"type":"message", "content":rendered})).unwrap();
@@ -195,6 +195,34 @@ mod tests {
         hub.read(|s| s.items_of("resume", &mut items)).unwrap();
         assert_eq!(items.len(), 1);
         assert!(items[0].get().contains("Task 1 was dropped."));
+    }
+
+    #[test]
+    fn task_wait_broadcast_saves_one_delivery_for_each_member() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("socket"));
+        let (hub, _server) = start(&paths).unwrap();
+        hub.set_roster(vec!["ann".into(), "bob".into(), "carol".into()]);
+        let (send, recv) = std::sync::mpsc::channel();
+        hub.set_listener(send);
+        hub.write(|s| {
+            s.add_task(1, "Base", "ann", None, None).unwrap();
+            s.add_task(2, "Tell @all", "ann", None, None).unwrap();
+            s.set_task_wait(2, TaskWait::Task(1)).unwrap();
+            s.drop_task(1, "ann", "No longer needed", &mut String::new()).unwrap();
+        });
+        for _ in 0..2 {
+            task_wait_closed(&hub, 1).unwrap();
+        }
+        let saved = hub.read(Session::question_deliveries).unwrap();
+        let posted: Vec<_> = recv.try_iter().collect();
+        assert_eq!(saved.len(), 3);
+        assert_eq!(posted.len(), saved.len());
+        for ((record, event), name) in saved.iter().zip(posted).zip(["ann", "bob", "carol"]) {
+            assert_eq!(record.member, name);
+            assert_eq!(event.id, record.id);
+            assert_eq!(event.mentions, [name]);
+        }
     }
 
     #[test]
@@ -265,13 +293,14 @@ mod tests {
         git(&["commit", "-qm", "independent change", "--allow-empty"]);
         let paths = Paths::new(root.to_owned(), root.join("socket"));
         let (hub, _server) = start(&paths).unwrap();
+        hub.set_roster(vec!["ann".into(), "bob".into(), "carol".into()]);
+        hub.set_roles(vec![("ann".into(), Role::Writer)]);
         hub.write(|s| {
             let mut title = String::new();
             s.add_task(1, "target", "ann", None, None).unwrap();
             s.claim(1, "ann", &mut title).unwrap();
             s.done_as(1, "ann", None, None, false, Some(&original), &mut title).unwrap();
-            s.add_task(2, "follow-up", "bob", None, None).unwrap();
-            s.claim(2, "bob", &mut title).unwrap();
+            s.add_task(2, "Follow-up \"@ann\" `@carol` @unknown for @bob, cc @carol", "ann", None, None).unwrap();
             s.set_task_wait(2, TaskWait::Task(1)).unwrap();
         });
         task_wait_merges(&hub, root, &|| false, true).unwrap();

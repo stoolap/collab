@@ -260,8 +260,8 @@ impl Session {
         self.db.query(query, (target,))?.map(|r| r?.get(0)).collect()
     }
 
-    /// Clear one specific wait, recording its notice and transport delivery together.
-    pub(crate) fn finish_task_wait(&self, task: i64, wait: TaskWait, msg: i64, body: &str, about: &About) -> Result<bool> {
+    /// Clear one specific wait, recording its notices and transport deliveries together.
+    pub(crate) fn finish_task_wait(&self, task: i64, wait: TaskWait, msg: i64, body: &str, notices: &[About]) -> Result<bool> {
         let mut tx = self.db.begin()?;
         let (query, target) = match wait {
             TaskWait::Task(n) => ("DELETE FROM task_waits WHERE task = $1 AND target_task = $2", n),
@@ -270,12 +270,15 @@ impl Session {
         if tx.execute(query, (task, target))? == 0 {
             return Ok(false);
         }
-        tx.execute(
-            INSERT_MESSAGE,
-            (msg, SYSTEM, "task", body, about.actor.as_deref(), Some(task), None::<&str>, about.step.as_deref(), about.whom.as_deref()),
-        )?;
-        if about.whom.is_some() {
-            tx.execute("INSERT INTO ask_delivery (answer_id) VALUES ($1)", (msg,))?;
+        for (i, about) in notices.iter().enumerate() {
+            let msg = msg + i as i64;
+            tx.execute(
+                INSERT_MESSAGE,
+                (msg, SYSTEM, "task", body, about.actor.as_deref(), Some(task), None::<&str>, about.step.as_deref(), about.whom.as_deref()),
+            )?;
+            if about.whom.is_some() {
+                tx.execute("INSERT INTO ask_delivery (answer_id) VALUES ($1)", (msg,))?;
+            }
         }
         tx.commit()?;
         Ok(true)

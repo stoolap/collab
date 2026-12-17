@@ -65,7 +65,7 @@ impl Hub {
         stop: impl Fn() -> bool,
     ) -> stoolap::Result<Result<bool, String>> {
         let Some(mut st) = self.lock_until(&self.state, &stop) else { return Ok(Err("The edit was stopped before it was saved.".into())) };
-        let Some((status, owner, ..)) = st.session.task(id)? else { return Ok(Err(format!("There is no task {id}."))) };
+        let Some((status, owner, title, _)) = st.session.task(id)? else { return Ok(Err(format!("There is no task {id}."))) };
         let author = st.session.author(id)?;
         let has_task = owner.as_deref() == Some(who) || (status == "open" && author == who);
         let can_clear = has_task || author == who || role_of(&st.roles, who) == Some(Role::Advisor);
@@ -91,10 +91,11 @@ impl Hub {
             let body = format!("@{who} set a wait on task {id}: {reason}.");
             self.insert_locked(st, SYSTEM, "task", &body, Some(who), None, &About::of(who, Some(id), Some("task.wait.set")))?;
         } else if let Some(old) = old {
-            let to = recipient(&st, owner.as_deref(), &author, open_writer).filter(|&to| to != who);
+            let mut to = recipients(&st, owner.as_deref(), &title, &author, open_writer);
+            to.retain(|to| to != who);
             let body = format!("@{who} cleared the wait for task {id}.");
-            let about = About { whom: to.map(str::to_owned), ..About::of(who, Some(id), Some(WAIT_RELEASE)) };
-            self.publish_wait(st, id, old, &body, &about, true)?;
+            let notices = wait_notices(id, who, to);
+            self.publish_wait(st, id, old, &body, &notices, true)?;
         }
         Ok(Ok(true))
     }
@@ -122,7 +123,7 @@ impl Hub {
         live: bool,
     ) -> stoolap::Result<()> {
         let st = self.lock();
-        let Some((status, owner, ..)) = st.session.task(id)? else { return Ok(()) };
+        let Some((status, owner, title, _)) = st.session.task(id)? else { return Ok(()) };
         if !matches!(status.as_str(), "open" | "claimed") {
             return st.session.clear_task_wait(id);
         }
@@ -134,22 +135,69 @@ impl Hub {
             return Ok(());
         }
         let author = st.session.author(id)?;
-        let to = recipient(&st, owner.as_deref(), &author, open_writer);
+        let to = recipients(&st, owner.as_deref(), &title, &author, open_writer);
         let body = format!("Task {id} is no longer waiting. {outcome}");
-        let about = About { whom: to.map(str::to_owned), ..About::of(SYSTEM, Some(id), Some(WAIT_RELEASE)) };
-        self.publish_wait(st, id, wait, &body, &about, live)
+        let notices = wait_notices(id, SYSTEM, to);
+        self.publish_wait(st, id, wait, &body, &notices, live)
     }
 
-    fn publish_wait(&self, mut st: MutexGuard<'_, State>, id: i64, wait: TaskWait, body: &str, about: &About, live: bool) -> stoolap::Result<()> {
-        if st.session.finish_task_wait(id, wait, st.next_msg, body, about)? {
+    fn publish_wait(&self, mut st: MutexGuard<'_, State>, id: i64, wait: TaskWait, body: &str, notices: &[About], live: bool) -> stoolap::Result<()> {
+        if st.session.finish_task_wait(id, wait, st.next_msg, body, notices)? {
             st.board_ok = false;
-            let wake = live.then_some(about.whom.as_deref()).flatten();
-            self.publish_locked(st, SYSTEM, "task", body, None, wake, about, false);
+            self.publish_task_wakes(st, body, notices, live);
         }
         Ok(())
     }
+
+    fn publish_task_wakes(&self, mut st: MutexGuard<'_, State>, body: &str, notices: &[About], live: bool) {
+        if let [about] = notices {
+            let wake = if live { about.whom.as_deref() } else { None };
+            self.publish_locked(st, SYSTEM, "task", body, None, wake, about, false);
+            return;
+        }
+        let listener = self.listener.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let mut posts = Vec::new();
+        let mut woke = false;
+        for about in notices {
+            let wake = if live { about.whom.as_deref() } else { None };
+            let (addressed, post) = Self::published(&mut st, SYSTEM, "task", body, None, wake, about, false, listener.is_some());
+            woke |= addressed;
+            posts.extend(post);
+        }
+        drop(st);
+        if woke {
+            self.wake.notify_all();
+        }
+        if let Some(tx) = listener {
+            for post in posts {
+                let _ = tx.send(post);
+            }
+        }
+    }
 }
 
-fn recipient<'a>(st: &State, owner: Option<&'a str>, author: &'a str, writer: Option<&'a str>) -> Option<&'a str> {
-    owner.or_else(|| (role_of(&st.roles, author) == Some(Role::Writer) && addressed(st, author)).then_some(author)).or(writer)
+fn wait_notices(id: i64, actor: &str, to: Vec<String>) -> Vec<About> {
+    if to.is_empty() {
+        return vec![About::of(actor, Some(id), Some(WAIT_RELEASE))];
+    }
+    to.into_iter().map(|name| About { whom: Some(name), ..About::of(actor, Some(id), Some(WAIT_RELEASE)) }).collect()
+}
+
+fn recipients(st: &State, owner: Option<&str>, title: &str, author: &str, writer: Option<&str>) -> Vec<String> {
+    if let Some(owner) = owner {
+        return vec![owner.to_owned()];
+    }
+    let mut to = None;
+    for_each_addressed(title, |name| {
+        if to.is_none() && addressed(st, name) {
+            to = Some(name.to_owned());
+        }
+    });
+    match to.as_deref() {
+        Some("all") => voters(st),
+        Some(_) => to.into_iter().collect(),
+        None => {
+            (role_of(&st.roles, author) == Some(Role::Writer) && addressed(st, author)).then_some(author).or(writer).into_iter().map(str::to_owned).collect()
+        }
+    }
 }

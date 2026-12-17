@@ -1062,6 +1062,29 @@ impl Hub {
         about: &About,
         report: bool,
     ) {
+        let listener = self.listener.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let (woke, post) = Self::published(&mut st, author, kind, body, actor, wake, about, report, listener.is_some());
+        drop(st);
+        if woke {
+            self.wake.notify_all();
+        }
+        if let (Some(tx), Some(post)) = (listener, post) {
+            let _ = tx.send(post);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn published(
+        st: &mut State,
+        author: &str,
+        kind: &str,
+        body: &str,
+        actor: Option<&str>,
+        wake: Option<&str>,
+        about: &About,
+        report: bool,
+        listening: bool,
+    ) -> (bool, Option<Posted>) {
         let id = st.next_msg;
         st.next_msg += 1;
         if let Some(said_by) = if author == SYSTEM { actor } else { Some(author) } {
@@ -1070,7 +1093,6 @@ impl Hub {
             st.last_said_by.push_str(said_by);
         }
         let mut woke = false;
-        let listener = self.listener.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let mut mentions = Vec::new();
         // collab's own notices name members but are not addressed to them,
         // other than the one it wakes; a name quoted or in code is not addressed
@@ -1086,7 +1108,7 @@ impl Hub {
         // name, as "@types/node", does not make it to no one)
         let to_all = named.iter().any(|n| n == "all");
         let person = author != SYSTEM && (kind == "say" || st.person.as_deref() == Some(author));
-        if person && !directed && !named.iter().any(|n| addressed(&st, n)) {
+        if person && !directed && !named.iter().any(|n| addressed(st, n)) {
             named.push("all".to_owned());
         }
         let mut each = |name: &str| {
@@ -1115,13 +1137,7 @@ impl Hub {
             }
             st.said.push_back(Said { id, by, names: mentions.clone(), to_all, re, tasks });
         }
-        drop(st);
-        if woke {
-            self.wake.notify_all();
-        }
-        if let Some(tx) = listener {
-            let _ = tx.send(Posted { id, author: author.to_owned(), kind: kind.to_owned(), body: body.to_owned(), mentions, about: about.clone() });
-        }
+        (woke, listening.then(|| Posted { id, author: author.to_owned(), kind: kind.to_owned(), body: body.to_owned(), mentions, about: about.clone() }))
     }
 
     /// Blocks until a message after `seen` mentions the agent in `slot`, wait
