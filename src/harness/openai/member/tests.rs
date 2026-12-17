@@ -986,6 +986,52 @@ fn a_send_stopped_before_the_thread_takes_it_never_runs() {
     assert!(is_error && error.contains("no model"), "the send after /stop runs: {error}");
 }
 
+/// A member with no login in `dir` on session "s1" of `db`, its start's
+/// sign-in window open: its reply comes on `window`.
+fn waiting_sign_in(db: &stoolap::Database, dir: &Path, window: Receiver<()>) -> (OpenAi, Receiver<(usize, AgentEvent)>, Sender<()>) {
+    crate::store::init_schema(db).unwrap();
+    let (tx, events) = mpsc::channel();
+    let jobs = native::jobs::Jobs::new(0, tx.clone(), Session::new(db.clone()).unwrap(), "s1", Some(dir.to_path_buf()));
+    let (mut own, items) =
+        own_of("http://127.0.0.1:1/v1/responses", Some("openai/gpt-test"), db.clone(), Box::new(auth::Token("unused".into())), "s1", dir, &tx);
+    own.login.login = Err(Failure::SignIn(auth::NOT_SIGNED_IN.into()));
+    own.login.reply = Reply::Waiting(window, Instant::now() + Duration::from_secs(60));
+    let (n, go) = spawn_member(own, items, jobs, tx);
+    (n, events, go)
+}
+
+/// A /stop before the first turn, or in it before it waits on the
+/// start's window, closes that window and says the sign-in stopped.
+#[test]
+fn a_stop_before_or_in_the_first_turn_closes_the_start_s_sign_in_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let (reply, window) = mpsc::channel();
+    let (mut n, events, go) = waiting_sign_in(&stoolap::Database::open_in_memory().unwrap(), dir.path(), window);
+    n.send("one", &NO_MODEL).unwrap();
+    n.interrupt().unwrap();
+    go.send(()).unwrap();
+    assert_eq!(ended(&events), (true, SIGN_IN_STOPPED.into()));
+    assert!(reply.send(()).is_err(), "the window stayed open");
+
+    let (db, dir) = (stoolap::Database::open_in_memory().unwrap(), tempfile::tempdir().unwrap());
+    let (reply, window) = mpsc::channel();
+    let (mut n, events, go) = waiting_sign_in(&db, dir.path(), window);
+    let store = Session::new(db).unwrap();
+    n.send("two", &NO_MODEL).unwrap();
+    go.send(()).unwrap();
+    let end = Instant::now() + Duration::from_secs(5);
+    let mut items = Vec::new();
+    while items.is_empty() && Instant::now() < end {
+        store.items_of("s1", &mut items).unwrap();
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(!items.is_empty(), "the turn kept no message");
+    n.interrupt().unwrap();
+    let (ended, _) = turn_and_next(&events, Duration::ZERO);
+    assert_eq!(ended.last().map(String::as_str), Some(format!("end: true {SIGN_IN_STOPPED}").as_str()), "{ended:?}");
+    assert!(reply.send(()).is_err(), "the window stayed open");
+}
+
 /// A /compact still in the channel at a /stop never starts; one /stop
 /// cuts while its request runs ends at once.
 #[test]

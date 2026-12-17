@@ -258,6 +258,13 @@ impl SignIn {
         open
     }
 
+    /// The end of a turn /stop ended before it waited on a window: one the
+    /// start opened closes, and the turn ends as that wait does.
+    fn stopped(&mut self) -> AgentEvent {
+        let error = if self.close() { SIGN_IN_STOPPED.into() } else { String::new() };
+        AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: None, window: 0, error, retry: TurnRetry::Never }
+    }
+
     fn recover(&mut self, why: &Failure, stop: &AtomicBool) -> Result<(), Failure> {
         let stopped = || Failure::SignIn(SIGN_IN_STOPPED.into());
         if stop.load(Ordering::Acquire) {
@@ -815,7 +822,7 @@ fn run(
         // sees `cut` here, or sets `stop` after it
         stop.store(false, Ordering::SeqCst);
         if seq <= cut.load(Ordering::SeqCst) {
-            emit(AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: TurnRetry::Never });
+            emit(own.login.stopped());
             continue;
         }
         // a wake for jobs' ends reads them; none left (a turn took them),
@@ -884,7 +891,7 @@ fn offer_mcp(own: &mut Own, items: &[Box<RawValue>], stop: &AtomicBool, emit: &m
         }
     }
     if stop.load(Ordering::Acquire) {
-        emit(AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: TurnRetry::Never });
+        emit(own.login.stopped());
         return false;
     }
     for note in &offer.notes {
