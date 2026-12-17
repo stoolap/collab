@@ -98,10 +98,10 @@
 .sf-main-fade::before, .sf-main-fade::after { position: absolute; inset: 0; }
 .sf-main-fade::after {
   content: "";
-  background: linear-gradient(transparent, color-mix(in srgb, var(--page) 8%, transparent) calc(var(--theme-transcript-fade) * .5),
-    color-mix(in srgb, var(--page) 18%, transparent) var(--theme-transcript-fade),
-    color-mix(in srgb, var(--page) 52%, transparent) calc(var(--theme-transcript-fade) + min(var(--theme-transcript-dock-fade-mid), var(--sf-dock-fade-end) * .4)),
-    color-mix(in srgb, var(--page) 76%, transparent) calc(var(--theme-transcript-fade) + min(var(--theme-transcript-dock-fade-low), var(--sf-dock-fade-end) * .72)),
+  /* One fade keeps the labels readable without adding a box behind each row. */
+  background: linear-gradient(transparent,
+    color-mix(in srgb, var(--page) var(--theme-transcript-fade-mid), transparent) calc(var(--theme-transcript-fade) * .5),
+    color-mix(in srgb, var(--page) var(--theme-transcript-fade-at-dock), transparent) calc(var(--theme-transcript-fade) - var(--theme-space-4)),
     var(--page) calc(var(--theme-transcript-fade) + var(--sf-dock-fade-end)));
 }
 @supports (backdrop-filter: blur(1px)) {
@@ -123,12 +123,6 @@
 .sf-reader .sf-dock { --sf-dock-w: min(var(--sf-reader-column), 100%); }
 .sf-reader .sf-dock > * { width: calc(var(--sf-dock-w) - 2 * var(--theme-composer-inset)); align-self: center; pointer-events: auto; }
 .sf-reader .sf-dock > :is([data-composer-part="composer"], .sf-editor) { width: var(--sf-dock-w); }
-/* Keep dock labels readable over even the lightest or darkest transcript content. */
-.sf-reader:has(> .sf-main-area > .sf-main-floats > .sf-main-jump:not([hidden])) .sf-dock
-  :is([data-role="omp.working"], [data-role="omp.hud.todo"], [data-role="omp.queue.item"], [data-role="omp.hud.progress"] > .sf-text) {
-  background-color: color-mix(in srgb, var(--page) 88%, transparent);
-  box-shadow: var(--theme-transcript-ink-shadow);
-}
 .sf-reader .sf-dock > :is(.sf-tray, .sf-editor, :has(> .sf-editor)) { flex-shrink: 0; }
 .sf-reader .sf-dock:has(> [data-composer-part="composer"]) {
   padding-block-end: calc(var(--theme-composer-bottom) - var(--sf-pane-inset) + env(safe-area-inset-bottom, 0px));

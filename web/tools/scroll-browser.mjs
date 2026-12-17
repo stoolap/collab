@@ -163,6 +163,25 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
     await resize(width);
     const scene = scrollScene();
     scene[1].body.ops[0][4].c[295] = { id: "fade-button", k: "button", p: { text: "Open this step" } };
+    const dockRows = scene[1].body.ops.find(op => op[1] === "dock")[4].c;
+    dockRows.unshift(
+      { id: "check", k: "row", p: { role: "omp.hud.progress", align: "center" }, c: [
+        { id: "check.label", k: "text", p: { spans: [{ t: "check · task 2080", s: "dim" }] } },
+        { id: "check.bar", k: "progress", p: { value: 0.35, max: { w: "18ch" } } },
+        { id: "check.time", k: "elapsed", p: { age: 13_400, format: "short" } },
+      ] },
+      { id: "activity", k: "row", p: { role: "omp.hud.activity" }, c: [
+        { id: "status", k: "row", p: { role: "omp.working" }, c: [
+          { id: "status.label", k: "text", p: { text: "4 working" } },
+        ] },
+        { id: "todo", k: "checklist", p: { role: "omp.hud.todo", mode: "hud", phases: [
+          { id: "tasks", items: [{ id: "2080", text: "Task in progress", status: "active" }] },
+        ] } },
+      ] },
+      { id: "queue.item", k: "row", p: { role: "omp.queue.item" }, c: [
+        { id: "queue.item.label", k: "text", p: { text: "The next message waits here" } },
+      ] },
+    );
     await draw(scene, dark, true);
     await move({ x: 10, y: 10 });
     await end();
@@ -172,6 +191,14 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
     if (shots) await capture(`${name}-tail`);
     await wheel(-400);
     await checkPaint(jump);
+    const ids = ["check.label", "check.time", "status", "todo", "queue.item"];
+    const paintBehindStatus = await evaluate(`${JSON.stringify(ids)}.map(id => {
+      const node = ${dock}.querySelector('[data-id="' + id + '"]');
+      const { backgroundColor, boxShadow } = getComputedStyle(node);
+      return [id, backgroundColor, boxShadow];
+    })`);
+    assert.deepEqual(paintBehindStatus, ids.map(id => [id, "rgba(0, 0, 0, 0)", "none"]),
+      "the dock fade does not give status, check and queue labels separate boxes");
     const gradient = await fade();
     assert.match(gradient.background, /^linear-gradient\(/, "the clipped transcript fades when more content is below");
     assert.deepEqual([gradient.pointer, gradient.pageEnd, gradient.viewHeight], ["none", tail.pageEnd, tail.viewHeight]);
