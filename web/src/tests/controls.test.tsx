@@ -22,7 +22,7 @@ function mount() {
   return { tsp, sent, shadow, node, done };
 }
 
-test.each(["button", "buttons", "list", "item"])("%s sends the events Tern recorded for the same gestures", async kind => {
+test.each(["button", "buttons", "list", "item", "el"])("%s sends the events Tern recorded for the same gestures", async kind => {
   const view = mount();
   act(() => { for (const message of parseRecording(readFileSync(`${kinds}${kind}.jsonl`, "utf8"))) if (message.dir === "out") view.tsp.accept(message); });
   const user = userEvent.setup();

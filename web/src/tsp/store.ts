@@ -1,6 +1,7 @@
 import { type Delta, type Node, type Surface } from "../engine";
 import type { EventBody, NodeView, Renderers } from "./common";
 import { clamp } from "./fields";
+import { Controls } from "./form";
 import type { KeyModes } from "./keys";
 
 const empty: readonly string[] = [];
@@ -41,6 +42,7 @@ export interface FieldDom {
 }
 
 const none: FieldLocal = {};
+const formEvents = new Set(["action", "select", "activate", "change"]);
 const text = (node?: Node) => typeof node?.props.text === "string" ? node.props.text : "";
 // Text typed ahead goes this long after the first frame since the last key, if no frame shows it.
 export const aheadMs = 5000;
@@ -53,6 +55,8 @@ export class ViewStore {
   readonly #local = new Map<string, FieldLocal>();
   readonly fields = new Map<string, FieldDom>();
   #press?: Press;
+  /** The `el` checkboxes and radios the user flipped. */
+  readonly controls: Controls = new Controls(this);
   #sequence = 0;
   #live = true;
   /** Each field's wait for a frame that shows its typed-ahead text. */
@@ -78,7 +82,7 @@ export class ViewStore {
   setLocal(id: string, next: FieldLocal) {
     if (this.#local.get(id) === next) return;
     this.#local.set(id, next);
-    this.#notify(id);
+    this.notify(id);
   }
 
   /** Typed text draws at `at` until a frame shows it; a key starts its wait again. */
@@ -101,7 +105,7 @@ export class ViewStore {
     if (this.composition?.id === id) this.composition = undefined;
     if (!this.#local.delete(id)) return;
     if (id === this.focus && this.node(id)) this.#local.set(id, { focused: true });
-    this.#notify(id);
+    this.notify(id);
   }
 
   #focus(id: string | null) {
@@ -113,7 +117,7 @@ export class ViewStore {
     this.onFocus?.();
   }
 
-  #notify(id: string) { this.#listeners.get(id)?.forEach(notify => notify()); }
+  notify(id: string) { this.#listeners.get(id)?.forEach(notify => notify()); }
 
   node = (id: string) => this.surface.node(id);
   roots = () => this.#roots;
@@ -136,6 +140,7 @@ export class ViewStore {
       delta.changes.some(change => change.type === "del" && press.branch.includes(change.id)))) press.cancelled = true;
     if (this.surface.sequence !== this.#sequence) this.#spent.clear();
     this.#sequence = this.surface.sequence;
+    if (delta && !delta.error) this.controls.sync(delta);
     this.#effects(delta);
     if (!delta || delta.reset || delta.error) {
       this.#listeners.forEach(listeners => listeners.forEach(notify => notify()));
@@ -221,6 +226,9 @@ export class ViewStore {
     const act = event.ev === "action" && typeof event.act === "string" ? event.act : "";
     const split = act.indexOf("=");
     if (split >= 0) event = { ...event, act: act.slice(0, split), value: act.slice(split + 1) };
+    // An event from inside an `el` form carries the form's controls as drawn.
+    const values = formEvents.has(event.ev) && event.id ? this.controls.values(event.id) : undefined;
+    if (values) event = { ...event, values };
     this.send({ ...event, sf: this.surface.id });
   }
 

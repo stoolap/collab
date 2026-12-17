@@ -227,6 +227,31 @@ Not done yet, with the reason:
 - ↑/↓ keep no column goal over a run of moves; each starts at the caret's x.
 - Touch: the field's hold menu and touch caret moves.
 
+### `el`
+
+`el.tsx` draws `el` as `tern docs elements/el` describes it: only the
+documented tags, `attrs` from the allowlist (`data-*`, `aria-*`, `role`,
+`colspan`, `rowspan`) without the names Tern owns, and the program's classes
+without `sf` and `sf-*`. `text` is a text node before the children. A `form`
+is a `div` and an `el` `button` has `type="button"`, so nothing submits. An
+unknown tag, or an `input` that is not a checkbox or radio, draws as a `div`
+and sends `error` (`unknown el tag …`) once per version of the node.
+
+`form.ts` keeps the checkboxes and radios the user flipped, by `key` under
+the parent, else by id. A control is a `span` that never takes the focus. A
+click flips it; a click elsewhere in a `label` flips the label's first
+control; a disabled control never flips; a surface that does not listen
+keeps them as drawn. A radio unchecks the same-named radios of its nearest
+form, not of a form inside it, or outside every form those outside every
+form. A `checked` other than the one last drawn wins over a flip, and a radio
+the program checks drops its group's flips. `change`, and `action`, `select`
+and `activate` from inside a form, carry the form's `values`.
+`events/el.gestures` replays Tern's recorded clicks in jsdom and Chromium.
+
+Not done yet, with the reason: an `el` takes only the common `click`
+action, as every kind without its own handler does. `dblclick`, `menu`,
+`mods` and `hovercard` belong to the common props and wait for them.
+
 Renderers can call `useNodeValue(id, select)` at the top of their component to
 read another node on the same surface. Return a primitive or a stable reference.
 For example, a row can read whether its parent's `selected` value matches the

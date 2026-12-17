@@ -1,0 +1,14 @@
+click main.boxes.1.in
+click main.boxes.0.t
+click main.boxes.2.t
+click main.boxes.2.in
+click main.radios.dark.t
+click main.radios.dark.in
+click main.form.go
+click main.form.l.t
+click main.form.b
+click main.form.inner.go
+click main.form.inner.s
+click main.form.again
+click main.table.b.0.1
+click main.click

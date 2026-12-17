@@ -1,0 +1,10 @@
+{"ev":"change","id":"main.boxes.1.in","value":"1","checked":true,"name":"member","sf":"s1"}
+{"ev":"change","id":"main.boxes.0.in","value":"0","checked":false,"name":"member","sf":"s1"}
+{"ev":"change","id":"main.radios.dark.in","value":"dark","checked":true,"name":"theme","values":{"theme":"dark"},"sf":"s1"}
+{"ev":"action","id":"main.form.go","act":"submit","values":{"size":null,"notify":true,"tags":["a"]},"sf":"s1"}
+{"ev":"change","id":"main.form.l.in","value":"l","checked":true,"name":"size","values":{"size":"l","notify":true,"tags":["a"]},"sf":"s1"}
+{"ev":"change","id":"main.form.b","value":"b","checked":true,"name":"tags","values":{"size":"l","notify":true,"tags":["a","b"]},"sf":"s1"}
+{"ev":"action","id":"main.form.inner.go","act":"inner","values":{"size":"inner"},"sf":"s1"}
+{"ev":"action","id":"main.form.again","act":"again","values":{"size":"l","notify":true,"tags":["a","b"]},"sf":"s1"}
+{"ev":"action","id":"main.table.b.0","act":"row","sf":"s1"}
+{"ev":"action","id":"main.click","act":"open","sf":"s1"}

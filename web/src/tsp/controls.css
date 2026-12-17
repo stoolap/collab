@@ -8,7 +8,8 @@
   --sf-sans: system-ui, sans-serif;
 }
 
-.sf-button {
+/* An `el` button looks like the button kind; its classes pick the variant and size, below a program's sheet. */
+.sf-button, :where(button.sf-el) {
   flex: none;
   align-self: flex-start;
   display: inline-flex;
@@ -27,15 +28,16 @@
   transition: scale .3s, background-color .15s;
 }
 .sf-row > .sf-button { align-self: center; }
-.sf-button[data-size="sm"] { height: 22px; padding: 0 8px; gap: 5px; border-radius: 6px; font-size: 12px; }
-.sf-button:hover { color: var(--t1); background: color-mix(in srgb, var(--t1) 10%, transparent); }
+.sf-button[data-size="sm"], :where(button.sf-el.sm) { height: 22px; padding: 0 8px; gap: 5px; border-radius: 6px; font-size: 12px; }
+.sf-button:hover, :where(button.sf-el:hover) { color: var(--t1); background: color-mix(in srgb, var(--t1) 10%, transparent); }
 .sf-button:active:not(.disabled, .busy) { scale: .98; transition: none; }
-.sf-button[data-variant="primary"] { color: #fff; background: var(--sf-c-accent); box-shadow: none; }
-.sf-surface[data-theme="dark"] .sf-button[data-variant="primary"] { color: #10131a; }
-.sf-button[data-variant="quiet"] { background: none; box-shadow: none; }
-.sf-button[data-variant="quiet"]:hover { background: color-mix(in srgb, var(--t1) 6%, transparent); }
-.sf-button[data-variant="danger"] { color: var(--bad); background: color-mix(in srgb, var(--bad) 9%, transparent); box-shadow: none; }
-.sf-button[data-variant="danger"]:hover { background: color-mix(in srgb, var(--bad) 15%, transparent); }
+.sf-button[data-variant="primary"], :where(button.sf-el.primary) { color: #fff; background: var(--sf-c-accent); box-shadow: none; }
+.sf-surface[data-theme="dark"] :is(.sf-button[data-variant="primary"], :where(button.sf-el.primary)) { color: #10131a; }
+.sf-button[data-variant="quiet"], :where(button.sf-el.quiet) { background: none; box-shadow: none; }
+.sf-button[data-variant="quiet"]:hover, :where(button.sf-el.quiet:hover) { background: color-mix(in srgb, var(--t1) 6%, transparent); }
+.sf-button[data-variant="danger"], :where(button.sf-el.danger) { color: var(--bad); background: color-mix(in srgb, var(--bad) 9%, transparent); box-shadow: none; }
+.sf-button[data-variant="danger"]:hover, :where(button.sf-el.danger:hover) { background: color-mix(in srgb, var(--bad) 15%, transparent); }
+:where(button.sf-el:not(.sf-act)) { cursor: default; }
 .sf-button.on { color: var(--sf-c-accent); background: color-mix(in srgb, var(--sf-c-accent) 10%, transparent); }
 .sf-button.only-ic { width: 28px; padding: 0; justify-content: center; }
 .sf-button[data-size="sm"].only-ic { width: 22px; }

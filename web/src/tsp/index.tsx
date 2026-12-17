@@ -10,6 +10,7 @@ import { commonProps, text, type Renderers } from "./common";
 import { controls } from "./controls";
 import { DiffView } from "./diff";
 import { editor } from "./editor";
+import { elements } from "./el";
 import { send as sendText } from "./fields";
 import { images } from "./image";
 import type { KeyModes } from "./keys";
@@ -32,9 +33,10 @@ import symbolsCss from "./symbols.css?raw";
 import textCss from "./text.css?raw";
 import workCss from "./work.css?raw";
 import editorCss from "./editor.css?raw";
+import elCss from "./el.css?raw";
 
 // Each family of kinds brings its own sheet.
-const css = layoutCss + symbolsCss + controlsCss + textCss + codeCss + workCss + imageCss + chatCss + editorCss;
+const css = layoutCss + symbolsCss + controlsCss + textCss + codeCss + workCss + imageCss + chatCss + editorCss + elCss;
 const prose = {
   text: { View: TextView, props: ["text", "spans", "wrap", "truncate", "lines", "measure"] },
   md: { View: MarkdownView, props: ["text", "stream", "head"] },
@@ -85,7 +87,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
   const doc = host.ownerDocument;
   const mounted = new Map<string, Mounted>();
   const blobs = new Blobs();
-  const renderers = { ...layout, ...panes, ...symbols, ...controls, ...prose, ...work, ...images, ...conversation, ...editor, ...options.renderers };
+  const renderers = { ...layout, ...panes, ...symbols, ...controls, ...prose, ...work, ...images, ...conversation, ...editor, ...elements, ...options.renderers };
   const kinds = Object.keys(renderers);
   const registry: Registry = {
     kinds: Object.fromEntries(Object.entries(renderers).map(([kind, { props }]) => [kind, [...commonProps, ...props]])),

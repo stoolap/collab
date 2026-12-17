@@ -57,7 +57,10 @@ make the same gestures in the web and compare the events field by field.
   (task 1980).
 - **`el`:** an unknown tag gets an `error` event (`unknown el tag script`).
   The fixture sends `<script>` as text and forbidden attributes
-  (`onclick`, `style` with `url()`) on an allowed tag.
+  (`onclick`, `style` with `url()`) on an allowed tag. Its form holds a
+  nested form with a same-named radio, a disabled and a nameless checkbox:
+  Tern's recorded `values` leave the nested form, the disabled and the
+  nameless controls out. A click on a checked radio sends nothing.
 - **`item`:** each click of a double click sends `select` (the docs say only
   the first does), then `activate`. An item with its own `click` action sends
   that action once for a double click, after the `activate`; the web sends

@@ -489,6 +489,34 @@ try {
     assert.deepEqual(joinKeys(await evaluate("window.kindEvents")), [{ k: "a" }], "copy");
   }
   console.log("Chromium: ↑ and ↓ follow drawn lines; a click, a double click and a drag select; Ctrl+C copies a page selection");
+  // `el`: its forms submit nothing, its text and dropped attributes run nothing and load nothing.
+  {
+    const records = readFileSync(new URL("el.jsonl", fixtures), "utf8").trim().split("\n").map(JSON.parse).filter(record => record.dir === "out");
+    await evaluate(`(() => {
+      window.ran = [];
+      window.alert = () => window.ran.push("alert");
+      document.addEventListener("submit", () => window.ran.push("submit"), true);
+      window.addEventListener("beforeunload", () => window.ran.push("unload"));
+    })()`);
+    await evaluate(`window.drawKind(${JSON.stringify(records)}, false)`);
+    const href = await evaluate("location.href");
+    for (const id of ["main.unsafe", "main.form.go", "main.form.inner.go", "main.form.l.t"]) {
+      const { x, y } = await evaluate(`window.centerOf(${JSON.stringify(id)})`);
+      await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
+      await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 });
+    }
+    await new Promise(r => setTimeout(r, 300));
+    const found = await evaluate(`(() => {
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      return { ran: window.ran, forms: root.querySelectorAll('form, script, [onclick], [style*="url"], [href], [src]').length,
+        types: [...root.querySelectorAll('button.sf-el')].map(b => b.type) };
+    })()`);
+    assert.deepEqual(found, { ran: [], forms: 0, types: ["button", "button", "button"] }, "el");
+    assert.equal(await evaluate("location.href"), href);
+    assert.deepEqual(requests.filter(url => url.includes("example.invalid")), [], "el must not request external resources");
+    assert.deepEqual((await evaluate("window.kindEvents")).map(e => e.act ?? e.id), ["submit", "inner", "main.form.l.in"], "el events");
+  }
+  console.log("Chromium: el forms submit nothing; its text and dropped attributes run and load nothing");
   // A field sends no events of its own: only its look is compared.
   for (const kind of shots ? ["field"] : []) {
     const records = readFileSync(new URL(`${kind}.jsonl`, fixtures), "utf8").trim().split("\n").map(JSON.parse).filter(record => record.dir === "out");
