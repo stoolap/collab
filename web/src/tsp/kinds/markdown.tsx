@@ -102,7 +102,10 @@ function block(part: Token, showHead: boolean, headingId?: string): ReactNode {
       const Heading = `h${Math.min(4, depth)}` as "h1" | "h2" | "h3" | "h4";
       return <Heading id={headingId} className={depth > 4 ? `h${depth}` : undefined} data-rank={depth}>{inline(tokens)}</Heading>;
     }
-    case "paragraph": return <p>{inline((part as Tokens.Paragraph).tokens)}</p>;
+    case "paragraph": {
+      const { tokens } = part as Tokens.Paragraph;
+      return <p className={tokens.length === 1 && tokens[0].type === "strong" ? "strong-line" : undefined}>{inline(tokens)}</p>;
+    }
     case "text": return phrase(part);
     case "code": return <Fence part={part as Tokens.Code} showHead={showHead} />;
     case "blockquote": {

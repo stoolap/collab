@@ -2,7 +2,64 @@ import assert from "node:assert/strict";
 import { readKind } from "./kind-browser.mjs";
 import { verifyPalette } from "./theme-browser.mjs";
 
-export async function verifyKindStyles({ evaluate, send, requests }) {
+async function verifyThoughtTitles({ evaluate, shots, capture }, { clickKind }) {
+  const records = [
+    { dir: "out", verb: "o", body: { id: "s1", mode: "inline" } },
+    { dir: "out", verb: "f", body: { sf: "s1", s: 1, ops: [["add", "main", "s1", null, { id: "main", k: "col", c: [
+      { id: "reply", k: "col", p: { chatPart: "reply" }, c: [
+        { id: "thought", k: "section", p: { chatPart: "thought", collapsed: true, collapsible: true }, c: [
+          { id: "reason", k: "md", p: { text: "**@luna · Updating browser smoke flow**\n\nKeep **bold words** in the body.\n\n**@luna · Extending visible-body check**" } },
+        ] },
+      ] },
+      { id: "answer", k: "md", p: { text: "## Normal message heading\n\n**Normal bold paragraph**" } },
+    ] }]] } },
+  ];
+  for (const dark of [false, true]) {
+    await evaluate(`window.drawKind(${JSON.stringify(records)}, ${dark}, 0, { reader: true })`);
+    await clickKind(".sf-section-head");
+    await clickKind(".sf-section-head");
+    const styles = await evaluate(`(() => {
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      const style = el => {
+        const { color, fontSize, fontWeight } = getComputedStyle(el);
+        return { color, fontSize, fontWeight };
+      };
+      const reason = root.querySelector('[data-id="reason"]');
+      const head = root.querySelector('[data-id="thought"] > .sf-section-head');
+      const expanded = head.getAttribute('aria-expanded');
+      const [duplicate, inline, second] = reason.querySelectorAll('strong');
+      const titles = [head.querySelector('.sf-head strong'), second];
+      const answer = root.querySelector('[data-id="answer"]');
+      const muted = document.createElement('span');
+      muted.style.color = 'var(--theme-muted)';
+      reason.append(muted);
+      const color = style(muted).color;
+      muted.remove();
+      return { expanded, titles: titles.map(style), visible: titles.map(el => el.checkVisibility()), duplicate: duplicate.checkVisibility(),
+        inline: style(inline), body: style(inline.parentElement),
+        heading: style(answer.querySelector('h2')), normalBold: style(answer.querySelector('strong')), color };
+    })()`);
+    assert.equal(styles.expanded, "true");
+    assert.deepEqual(styles.visible, [true, true]);
+    assert.equal(styles.duplicate, false);
+    assert.deepEqual(styles.titles, Array(2).fill({ color: styles.color, fontSize: "14px", fontWeight: "400" }));
+    assert.equal(styles.body.fontSize, "14px");
+    assert.equal(styles.inline.fontSize, styles.body.fontSize);
+    assert.equal(styles.inline.color, styles.body.color);
+    assert.ok(+styles.inline.fontWeight > +styles.body.fontWeight);
+    assert.equal(styles.normalBold.fontSize, "16px");
+    assert.equal(styles.normalBold.fontWeight, styles.inline.fontWeight);
+    assert.notEqual(styles.normalBold.color, styles.color);
+    assert.equal(styles.heading.fontWeight, "600");
+    assert.equal(styles.heading.fontSize, "19px");
+    if (shots) await capture(`thought-titles-${dark ? "dark" : "light"}`);
+  }
+  console.log("Chromium: opened thought titles are small and muted; body and reply styles are unchanged");
+}
+
+export async function verifyKindStyles(ctx, gestures) {
+  const { evaluate, send, requests } = ctx;
+  await verifyThoughtTitles(ctx, gestures);
   // `el`: its forms submit nothing, its text and dropped attributes run nothing and load nothing.
   {
     const records = readKind("el");

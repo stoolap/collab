@@ -58,3 +58,8 @@ button:is(.sf-work-head, .sf-work-line, .sf-thinking-head):focus-visible { outli
 }
 .sf-reader .sf-section[data-chat-part="thought"] .sf-md { font: inherit; }
 .sf-thought-title > .sf-section-body > .sf-md:first-child > .md:first-child { display: none; }
+.sf-section[data-chat-part="thought"] > .sf-section-head > .sf-head,
+.sf-section[data-chat-part="thought"] > .sf-section-head > .sf-head strong,
+.sf-section[data-chat-part="thought"] > .sf-section-body > .sf-md > .md > .strong-line > strong {
+  font-weight: var(--theme-regular);
+}

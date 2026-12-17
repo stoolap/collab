@@ -116,7 +116,7 @@ try {
       await verifyScrolling(ctx);
     }
     if (run("input")) await verifyEditing(ctx, gestures);
-    if (run("styles")) await verifyKindStyles(ctx);
+    if (run("styles")) await verifyKindStyles(ctx, gestures);
     if (run("recordings")) await captureField(ctx);
     // Chromium reports the blocked @import in the hostile stylesheet as a warning.
     assert.deepEqual(faults.filter(fault => !fault.startsWith("javascript warning: @import rules are not allowed here.")), [],
