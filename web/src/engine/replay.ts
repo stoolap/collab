@@ -1,12 +1,14 @@
 import { type Delta, type Effect, type Registry, Surface, object } from "./index";
 
 export type Notices = {
-  update(surface: Surface, delta?: Delta): void;
+  update(surface: Surface, delta?: Delta, sequence?: number): void;
   close(id: string): void;
   warn(message: string): void;
   style?(surface: Surface): void;
   styleError?(id: string | undefined, name: string, message: string): void;
   hello?(body: unknown): void;
+  listening?(surface: Surface, open: boolean): void;
+  hiddenFrame?(surface: Surface, sequence: number): void;
 };
 
 export interface Message {
@@ -97,6 +99,7 @@ export class Replay {
       this.#surfaces.set(id, opened);
       if (this.#hidden) this.#dirty.set(id, {});
       else this.view.update(opened);
+      if (body.listen !== false) this.view.listening?.(opened, true);
     } else if (!surface) {
       this.view.warn(`Surface is not open: ${id}`);
     } else if (verb === "x") {
@@ -104,14 +107,18 @@ export class Replay {
       this.#dirty.delete(id);
       if (this.#hidden) this.#closed.add(id);
       else this.view.close(id);
+      if (surface.options.listen !== false) this.view.listening?.(surface, false);
     } else {
-      const delta = surface.apply(body.s, body.ops);
+      const { s, ops } = body;
+      const sequence = surface.options.listen !== false && typeof s === "number" && Number.isSafeInteger(s) && s >= 0 && Array.isArray(ops) ? s : undefined;
+      const delta = surface.apply(s, ops);
       if (this.#hidden) {
         const state = this.#dirty.get(id) ?? {};
         for (const effect of delta.effects) if (effect.type === "focus") state.focus = effect;
         this.#dirty.set(id, state);
+        if (sequence !== undefined) this.view.hiddenFrame?.(surface, sequence);
       } else {
-        this.view.update(surface, delta);
+        this.view.update(surface, delta, sequence);
       }
     }
   }

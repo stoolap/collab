@@ -324,6 +324,32 @@ try {
     }
   }
 
+  const flow = await evaluate(`(async () => {
+    const { mountTsp } = await import('/src/tsp/index.tsx');
+    const host = document.createElement('main');
+    host.style.width = '640px';
+    document.body.replaceChildren(host);
+    const sent = [];
+    const tsp = mountTsp(host, { send: ({ body }) => {
+      if (body.ev === 'ack') sent.push([body.s, host.firstChild.shadowRoot.querySelector('[data-id="line"]').textContent]);
+      else if (body.r === 'hello' || body.ev === 'resize') sent.push(body.cols);
+    } });
+    const accept = (verb, body) => tsp.accept({ dir: 'out', verb, body });
+    const tick = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    accept('q', { q: 'hello', v: [1] });
+    accept('o', { id: 's' });
+    accept('f', { sf: 's', s: 1, ops: [['add', 'line', 's', null, { id: 'line', k: 'text', p: { text: 'first' } }]] });
+    accept('f', { sf: 's', s: 2, ops: [['set', 'line', { text: 'second' }]] });
+    await tick();
+    host.style.width = '320px';
+    await tick();
+    tsp.dispose();
+    return sent;
+  })()`);
+  assert.ok(flow[0] > 0 && flow[3] < flow[0], "host resize changes columns");
+  assert.deepEqual([flow[1], flow[2]], [flow[0], [2, "second"]], "ACK follows the batched DOM commit");
+  console.log("Chromium: hello and resize report pane width; a batched draw returns credit once");
+
   // Each kind fixture with recorded Tern gestures: the real mouse makes them and the web sends what Tern sent.
   const fixtures = new URL("fixtures/kinds/", import.meta.url);
   await evaluate(`(async () => {
@@ -337,7 +363,7 @@ try {
       window.kindEvents = [];
       // Key bytes join the events as {k}, in the order they went, as the Tern recorder writes them.
       window.kind = mountTsp(host, { dark, send: msg => {
-        if (msg.verb === 'e') window.kindEvents.push(msg.body);
+        if (msg.verb === 'e' && !['ack', 'resize', 'visible', 'motion', 'theme'].includes(msg.body.ev)) window.kindEvents.push(msg.body);
         else if (msg.verb === 'k') window.kindEvents.push({ k: msg.body.data });
       } });
       for (const record of records) window.kind.accept(record);

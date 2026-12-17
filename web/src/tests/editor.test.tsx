@@ -6,6 +6,7 @@ import { parseRecording } from "../link";
 import { mountTsp } from "../tsp";
 import { encode, paste } from "../tsp/keys";
 import { aheadMs } from "../tsp/store";
+import { isPaneReport } from "./tsp-fixture";
 
 const out = (verb: string, body: unknown) => ({ dir: "out" as const, verb, body });
 const modes = { kitty: true, paste: true };
@@ -15,7 +16,10 @@ function mount(features: string[] = ["edit", "send"], fields: unknown[] = [], op
   const host = document.createElement("main");
   document.body.append(host);
   const sent: Sent[] = [];
-  const tsp = mountTsp(host, { ...options, send: message => { if (message.verb !== "r") sent.push(message as Sent); } });
+  const tsp = mountTsp(host, { ...options, send: message => {
+    if (message.verb === "r" || isPaneReport(message)) return;
+    sent.push(message as Sent);
+  } });
   let sequence = 0;
   const frame = (ops: unknown[]) => act(() => tsp.accept(out("f", { sf: "s", s: ++sequence, ops })));
   act(() => {

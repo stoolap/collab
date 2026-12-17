@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, test } from "vitest";
 import { parseRecording } from "../link";
 import { mountTsp } from "../tsp";
+import { isPaneReport } from "./tsp-fixture";
 import { hits } from "../tsp/controls";
 
 const kinds = "fixtures/kinds/";
@@ -15,7 +16,7 @@ function mount() {
   const host = document.createElement("main");
   document.body.append(host);
   const sent: Record<string, unknown>[] = [];
-  const tsp = mountTsp(host, { send: message => { if (message.verb === "e") sent.push(message.body); } });
+  const tsp = mountTsp(host, { send: message => { if (message.verb === "e" && !isPaneReport(message)) sent.push(message.body); } });
   const shadow = () => host.firstElementChild!.shadowRoot!;
   const node = (id: string) => shadow().querySelector<HTMLElement>(`[data-id="${id}"]`)!;
   const done = () => { act(() => tsp.dispose()); host.remove(); };

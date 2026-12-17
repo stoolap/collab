@@ -6,11 +6,15 @@ import { mountTsp } from "../tsp";
 const cleanups: (() => void)[] = [];
 afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup(); });
 
+export function isPaneReport(message: Parameters<Parameters<typeof mountTsp>[1]["send"]>[0]) {
+  return message.verb === "e" && ["ack", "resize", "visible", "motion", "theme"].includes(message.body.ev);
+}
+
 export function fixture(records: string, options?: Parameters<typeof mountTsp>[1]["renderers"]) {
   const host = document.createElement("main");
   document.body.append(host);
   const sent: unknown[] = [];
-  const tsp = mountTsp(host, { send: message => sent.push(message), renderers: options });
+  const tsp = mountTsp(host, { send: message => { if (!isPaneReport(message)) sent.push(message); }, renderers: options });
   const frames = [...parseRecording(records)].filter(frame => frame.dir === "out");
   act(() => { for (const frame of frames) tsp.accept(frame); });
   const shadow = host.firstElementChild!.shadowRoot!;

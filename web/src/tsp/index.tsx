@@ -25,6 +25,7 @@ import { Questions } from "./questions";
 import { scopeSheet } from "./sheet";
 import { ViewStore, type Program, type SurfaceEvent } from "./store";
 import { symbols } from "./symbols";
+import { FrameCommit, frameReceipt, terminalReports, type TerminalCapabilities, type TerminalEvent } from "./terminal";
 import { TextView } from "./text";
 import { SurfaceView } from "./view";
 import { work } from "./work";
@@ -60,7 +61,7 @@ const conversation = {
 
 export type { Message, Renderers, SurfaceEvent };
 export type { NodeView, Renderer } from "./common";
-export type Reply = { r: "hello"; v: 1; term: "web"; kinds: string[]; features: string[]; dark: boolean };
+export type Reply = TerminalCapabilities & { r: "hello"; v: 1; term: string; kinds: string[]; features: string[]; dark: boolean };
 
 interface Options {
   /**
@@ -68,9 +69,10 @@ interface Options {
    * would write to the program's pty for keys, a paste and IME text: write them
    * to its input unchanged.
    */
-  send(message: { verb: "r"; body: Reply } | { verb: "e"; body: SurfaceEvent | ({ ev: "error"; msg: string; sf?: string; sheet?: string }) } |
+  send(message: { verb: "r"; body: Reply } | { verb: "e"; body: SurfaceEvent | TerminalEvent | ({ ev: "error"; msg: string; sf?: string; sheet?: string }) } |
     { verb: "k"; body: { data: string } }): void;
   renderers?: Renderers;
+  term?: string;
   dark?: boolean;
   /** How keys and pastes are written: kitty keys (flag 1) and bracketed paste, as the TSP SDK asks for. Both default on. */
   keys?: Partial<KeyModes>;
@@ -83,6 +85,7 @@ interface Mounted {
   root: Root;
   scope: string;
   sheets: Map<string, { css: string; identity: number; sheet: CSSStyleSheet }>;
+  receipt?: ReturnType<typeof frameReceipt>;
 }
 
 let nextScope = 0;
@@ -99,9 +102,14 @@ export function mountTsp(host: HTMLElement, options: Options) {
     kinds: Object.fromEntries(Object.entries(renderers).map(([kind, { props }]) => [kind, [...commonProps, ...props]])),
     roles: [], pending: { kinds: {}, roles: [] },
   };
-  let dark = options.dark ?? doc.defaultView?.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+  const appearance = doc.defaultView?.matchMedia?.("(prefers-color-scheme: dark)");
+  let dark = options.dark ?? appearance?.matches ?? false;
   let app: string | undefined;
-  const send = (body: SurfaceEvent) => options.send({ verb: "e", body });
+  let greeted = false;
+  let listening = 0;
+  const send = (body: SurfaceEvent | TerminalEvent) => options.send({ verb: "e", body });
+  const reports = terminalReports(host, send);
+  const ack = (sf: string, s: number) => send({ ev: "ack", sf, s });
   const platform = (doc.defaultView?.navigator as Navigator & { userAgentData?: { platform: string } } | undefined);
   const program: Program = {
     features: new Set(), keys: { kitty: options.keys?.kitty ?? true, paste: options.keys?.paste ?? true },
@@ -109,11 +117,22 @@ export function mountTsp(host: HTMLElement, options: Options) {
     write: data => options.send({ verb: "k", body: { data } }),
   };
   const error = (msg: string, sf?: string, sheet?: string) => options.send({ verb: "e", body: { ev: "error", msg, sf, sheet } });
-  const render = (view: Mounted) => view.root.render(<BlobContext.Provider value={blobs}><SurfaceView store={view.store} scope={view.scope} dark={dark} app={app} /></BlobContext.Provider>);
+  const render = (view: Mounted) => view.root.render(<BlobContext.Provider value={blobs}>
+    <SurfaceView store={view.store} scope={view.scope} dark={dark} app={app} />
+    {view.receipt && <FrameCommit receipt={view.receipt} />}
+  </BlobContext.Provider>);
+  const theme = (value: boolean) => {
+    if (dark === value) return;
+    dark = value;
+    for (const view of mounted.values()) render(view);
+    reports.theme(dark);
+  };
+  const appearanceChanged = () => theme(appearance?.matches ?? false);
   const close = (id: string) => {
     const view = mounted.get(id);
     if (!view) return;
     mounted.delete(id);
+    view.receipt?.cancel();
     view.store.close();
     view.root.unmount();
     view.host.remove();
@@ -136,7 +155,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
     view.shadow.adoptedStyleSheets = [...next.values()].map(entry => entry.sheet);
     view.sheets = next;
   };
-  const update = (surface: Surface, delta?: Delta) => {
+  const update = (surface: Surface, delta?: Delta, sequence?: number) => {
     let view = mounted.get(surface.id);
     const opened = view?.store.surface !== surface;
     if (!view || opened) {
@@ -157,7 +176,12 @@ export function mountTsp(host: HTMLElement, options: Options) {
       host.append(container);
       render(view);
     }
+    if (greeted && sequence !== undefined && !view.receipt) {
+      view.receipt = frameReceipt(s => ack(surface.id, s));
+      render(view);
+    }
     const store = view.store;
+    const receipt = view.receipt;
     // Effects act on the drawn frame, so a frame with effects is drawn at once, with the view itself
     // when it opened in this frame or one before it that has not been drawn yet.
     if (delta?.effects.length) {
@@ -165,14 +189,28 @@ export function mountTsp(host: HTMLElement, options: Options) {
       flushSync(() => {
         render(drawn);
         store.update(delta);
+        if (sequence !== undefined) receipt?.accept(sequence);
       });
       applyEffects(view.shadow, delta.effects);
-    } else store.update(delta);
+    } else {
+      store.update(delta);
+      if (sequence !== undefined) receipt?.accept(sequence);
+    }
     if (opened || delta?.reset) styles(surface);
     if (delta?.error) error(delta.error, surface.id);
   };
   const replay = new Replay(registry, {
     update, close, warn: error, style: styles, styleError: (sf, sheet, msg) => error(msg, sf, sheet),
+    listening: (surface, open) => {
+      if (open) {
+        listening++;
+        if (greeted) reports.setActive(true);
+      } else {
+        mounted.get(surface.id)?.receipt?.cancel();
+        if (--listening === 0) reports.setActive(false);
+      }
+    },
+    hiddenFrame: (surface, sequence) => { if (greeted) ack(surface.id, sequence); },
     hello: body => {
       if (!object(body) || body.q !== "hello") return;
       app = text(body.app);
@@ -180,12 +218,22 @@ export function mountTsp(host: HTMLElement, options: Options) {
       program.features = new Set(Array.isArray(body.features) ? body.features.filter(f => typeof f === "string") : []);
       for (const view of mounted.values()) render(view);
       if (Array.isArray(body.v) && body.v.includes(1)) {
-        options.send({ verb: "r", body: { r: "hello", v: 1, term: "web", kinds: [...kinds], features: ["dock", "styles", "font", "scroll", "window"], dark } });
+        const first = !greeted;
+        greeted = true;
+        options.send({ verb: "r", body: { r: "hello", v: 1, term: options.term ?? "web", kinds: [...kinds],
+          features: ["dock", "styles", "font", "scroll", "window", "motion"], dark, ...reports.capabilities() } });
+        if (first && listening) reports.setActive(true);
       }
     },
   });
-  const visibility = () => replay.visibility(doc.hidden);
+  const visibility = () => {
+    const hidden = doc.hidden;
+    replay.visibility(hidden);
+    reports.visibility();
+    if (hidden) for (const view of mounted.values()) view.receipt?.flush();
+  };
   doc.addEventListener("visibilitychange", visibility);
+  if (options.dark === undefined) appearance?.addEventListener?.("change", appearanceChanged);
   visibility();
   return {
     accept(message: Message) {
@@ -197,16 +245,11 @@ export function mountTsp(host: HTMLElement, options: Options) {
       const view = mounted.get(sf);
       return view ? sendText(view.store, id, text) : false;
     },
-    theme(value: boolean) {
-      if (dark === value) return;
-      dark = value;
-      for (const view of mounted.values()) {
-        render(view);
-        if (view.store.canAct()) send({ ev: "theme", sf: view.store.surface.id, dark });
-      }
-    },
+    theme,
     dispose() {
       doc.removeEventListener("visibilitychange", visibility);
+      appearance?.removeEventListener?.("change", appearanceChanged);
+      reports.dispose();
       for (const id of mounted.keys()) close(id);
       blobs.close();
     },
