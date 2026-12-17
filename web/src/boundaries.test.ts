@@ -24,25 +24,37 @@ function canImport(layer: Layer, file: string, name: string) {
     ((layer === "core" || layer === "tsp") && !/(?:^|[\/@_-])(?:collab|tern|tsp)(?:$|[\/@_-])/i.test(name));
 }
 
+const hasAppIdentity = (source: string) => /\b(?:collab|dock\.(?:line|tray))\b/i.test(source);
+
 test("module dependencies point from screens to independent layers", () => {
   const violations: string[] = [];
   for (const layer of Object.keys(layers) as Layer[]) {
     const dir = resolve(root, layer);
     for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
-      if (!entry.isFile() || !/\.[cm]?[jt]sx?$/.test(entry.name)) continue;
+      if (!entry.isFile()) continue;
       const file = resolve(entry.parentPath, entry.name);
+      const code = /\.[cm]?[jt]sx?$/.test(entry.name);
+      if (!code && !(layer === "tsp" && file.endsWith(".css"))) continue;
+      const source = readFileSync(file, "utf8");
+      if (layer === "tsp" && hasAppIdentity(source)) violations.push(`${relative(root, file)} → application identity`);
+      if (!code) continue;
       if ((layer === "engine" || layer === "link") && /\.[jt]sx$/.test(entry.name)) {
         violations.push(`${relative(root, file)} → JSX`);
       }
-      const source = readFileSync(file, "utf8");
       const { importedFiles, referencedFiles, typeReferenceDirectives } = ts.preProcessFile(source, true, true);
-      if (layer === "tsp" && /\bcollab\b/i.test(source)) violations.push(`${relative(root, file)} → application name`);
       for (const { fileName } of [...importedFiles, ...referencedFiles, ...typeReferenceDirectives]) {
         if (!canImport(layer, file, fileName)) violations.push(`${relative(root, file)} → ${fileName}`);
       }
     }
   }
   expect(violations).toEqual([]);
+});
+
+test("the TSP identity guard rejects app IDs and roles, not protocol regions", () => {
+  expect(hasAppIdentity(`child("dock.line.ed")`)).toBe(true);
+  expect(hasAppIdentity(`[data-id="dock.tray"]{}`)).toBe(true);
+  expect(hasAppIdentity(`[data-role="collab.task"]{}`)).toBe(true);
+  expect(hasAppIdentity(`"main", "dock", "layer", ".sf-main"`)).toBe(false);
 });
 
 test("engine cannot import a view, and core cannot import Collab or TSP", () => {

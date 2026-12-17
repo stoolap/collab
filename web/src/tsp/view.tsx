@@ -1,21 +1,30 @@
-import { memo, useCallback, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
+import type { Node } from "../engine";
 import { attrsFor, classes, text, type Renderer } from "./common";
 import type { ViewStore } from "./store";
 
 const regionIds = ["main", "dock", "layer"] as const;
+const noChildren: readonly string[] = [];
+const StoreContext = createContext<ViewStore | null>(null);
+const identity = (node: Node | undefined) => node;
 
-function useNode(store: ViewStore, id: string) {
+function useSelection<T>(store: ViewStore, id: string, select: (node: Node | undefined) => T) {
   const subscribe = useCallback((notify: () => void) => store.subscribe(id, notify), [store, id]);
-  return useSyncExternalStore(subscribe, () => store.node(id));
+  return useSyncExternalStore(subscribe, () => select(store.node(id)));
+}
+
+function useNodeValue<T>(id: string, select: (node: Node | undefined) => T) {
+  return useSelection(useContext(StoreContext)!, id, select);
 }
 
 const Item = memo(function Item({ store, id }: { store: ViewStore; id: string }) {
-  const node = useNode(store, id);
+  const node = useSelection(store, id, identity);
+  const child = useCallback((childId: string): ReactNode => <Item key={childId} id={childId} store={store} />, [store]);
+  const ids = node?.children ?? noChildren;
+  const children = useMemo(() => ids.map(child), [ids, child]);
   if (!node) return null;
   const renderer: Renderer | undefined = Object.hasOwn(store.kinds, node.kind) ? store.kinds[node.kind] : undefined;
   const attrs = attrsFor(node, !!renderer);
-  const child = (childId: string): ReactNode => <Item key={childId} id={childId} store={store} />;
-  const children = node.children.map(child);
   if (!renderer) return <div {...attrs} data-kind={node.kind}><div className="sf-unsupported-label">Unsupported: {node.kind}{
     (text(node.props.head) || text(node.props.title)) && <> — {text(node.props.head) || text(node.props.title)}</>}</div>{children}</div>;
   const action = (current: typeof node) => {
@@ -33,12 +42,12 @@ const Item = memo(function Item({ store, id }: { store: ViewStore; id: string })
     attrs.onPointerCancel = events.onPointerCancel;
     attrs.onClick = e => { e.stopPropagation(); events.onClick(e); };
   }
-  return <renderer.View node={node} attrs={attrs} child={child} children={children}
+  return <renderer.View node={node} attrs={attrs} useNodeValue={useNodeValue} child={child} children={children}
     emit={emit} canAct={() => store.canAct(id)} press={press} />;
 });
 
 function Region({ store, id, scope, app }: { store: ViewStore; id: typeof regionIds[number]; scope: string; app?: string }) {
-  const node = useNode(store, id);
+  const node = useSelection(store, id, identity);
   const rootId = store.surface.id;
   const subscribe = useCallback((notify: () => void) => store.subscribe(rootId, notify), [store, rootId]);
   const roots = useSyncExternalStore(subscribe, store.roots);
@@ -62,14 +71,14 @@ export function SurfaceView({ store, scope, app, dark }: { store: ViewStore; sco
     observer.observe(view);
     return () => observer.disconnect();
   }, []);
-  return <div className="sf-surface" data-theme={dark ? "dark" : "light"}>
+  return <StoreContext.Provider value={store}><div className="sf-surface" data-theme={dark ? "dark" : "light"} data-mode={text(store.surface.options.mode)}>
     <div className="sf-main-viewport" ref={scroller} onScroll={e => {
       const view = e.currentTarget;
       pinned.current = view.scrollHeight - view.clientHeight - view.scrollTop < 2;
     }}>
-      <div ref={body}><Region store={store} id="main" scope={scope} app={app} /></div>
+      <div className="sf-main-content" ref={body}><Region store={store} id="main" scope={scope} app={app} /></div>
     </div>
     <Region store={store} id="dock" scope={scope} app={app} />
     <Region store={store} id="layer" scope={scope} app={app} />
-  </div>;
+  </div></StoreContext.Provider>;
 }

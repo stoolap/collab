@@ -1,4 +1,5 @@
 import { type CSSProperties, useLayoutEffect, useRef, useState } from "react";
+import { object } from "../engine";
 import { classes, extent, number, pick, spans, text, token, type NodeView, type Renderers } from "./common";
 
 const gap = (value: unknown) => `gap-${token(value) ?? "none"}`;
@@ -43,21 +44,39 @@ function Disclosure({ node, attrs, child, canAct, emit, press }: NodeView) {
   };
   const handlers = press(current => current.props.collapsible === true ? "toggle" : undefined, toggle);
   const head = headId ? child(headId) : spans(p.head);
+  const icon = card && text(p.icon);
+  const hasHead = head != null || collapsible || !!(card && (status || p.meta || endId));
+  const bodyAction = ({ props }: typeof node) => props.collapsible === true && object(props.actions) && props.actions.click === "toggle" ? "toggle" : undefined;
+  const bodyPress = card && bodyAction(node) ? press(bodyAction, toggle) : undefined;
+  const isControl = (target: EventTarget) => target instanceof Element && target.closest("button, a, input, select, textarea, [role=button], [contenteditable]");
   return <div {...attrs} style={{ ...attrs.style, ...(lines ? { "--sf-clamp": `calc(${lines} * var(--sf-lh))` } : {}) } as CSSProperties}
     className={classes(attrs.className, collapsible && "collapsible", closed && "collapsed", closed && (lines ? "clamped" : "nopreview"),
-      card && p.inset === true && "inset", card && p.variant === "bare" && "bare", card && p.selected === true && "selected")}>
-    {(head != null || collapsible || (card && (status || p.meta || endId))) && <div
+      card && p.inset === true && "inset", card && p.variant === "bare" && "bare", card && p.selected === true && "selected",
+      card && !hasHead && "nohead", card && !icon && "noic")}>
+    {hasHead && <div
       className={classes(`sf-${kind}-head`, card && !!p.meta && "meta")}
       role={collapsible ? "button" : undefined} tabIndex={collapsible ? 0 : undefined} aria-expanded={collapsible ? !closed : undefined}
       {...(collapsible ? handlers : {})}>
       {!card && collapsible && <span className="sf-chev" aria-hidden="true" />}
+      {icon && <span className="sf-card-ic" aria-hidden="true">·</span>}
       <div className="sf-head">{head}</div>
       {card && p.meta != null && <span className="sf-card-meta">{spans(p.meta)}</span>}
       {endId && <div className="sf-card-end" onPointerDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>{child(endId)}</div>}
       {card && status && <span className={`sf-chip st-${status}`}>{({ pending: "Pending", running: "Running", done: "Done", error: "Failed", cancelled: "Cancelled" })[status]}</span>}
       {card && collapsible && <span className="sf-chev" aria-hidden="true" />}
     </div>}
-    <div className={`sf-${kind}-body sf-stack`} ref={body}>{node.children.filter(id => id !== headId && id !== endId).map(child)}</div>
+    <div className={classes(`sf-${kind}-body sf-stack`, !!bodyPress && "sf-act")} ref={body}
+      onPointerDown={bodyPress && (e => {
+        if (isControl(e.target)) return;
+        e.stopPropagation();
+        bodyPress.onPointerDown(e);
+      })}
+      onPointerCancel={bodyPress?.onPointerCancel}
+      onClick={bodyPress && (e => {
+        if (isControl(e.target)) return;
+        e.stopPropagation();
+        bodyPress.onClick(e);
+      })}>{node.children.filter(id => id !== headId && id !== endId).map(child)}</div>
     {closed && lines > 0 && hiddenLines > 0 && <button type="button" className="sf-more" title={`Show all ${hiddenLines} more lines`} {...handlers}>{hiddenLines} more {hiddenLines === 1 ? "line" : "lines"}</button>}
   </div>;
 }

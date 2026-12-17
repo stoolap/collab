@@ -124,6 +124,27 @@ try {
     const reopened = { sheets: root('one').adoptedStyleSheets.length, actions: sent.filter(event => event.ev === 'action').length };
     const rejected = sent.filter(event => event.ev === 'error').map(event => event.msg);
     tsp.dispose();
+    host.style.height = '480px';
+    const screen = mountTsp(host, { send() {} });
+    screen.accept({ dir: 'out', verb: 'o', body: { id: 'layout', mode: 'screen' } });
+    screen.accept({ dir: 'out', verb: 'f', body: { sf: 'layout', s: 1, ops: [
+      ['add', 'main', 'layout', null, { id: 'main', k: 'col', c: [
+        { id: 'split', k: 'split', p: { dir: 'col', grow: 1 }, c: [
+          { id: 'card', k: 'card', p: { icon: 'check' } },
+          { id: 'section', k: 'section', p: { head: 'Details' }, c: [{ id: 'line', k: 'rule', p: { label: 'Ready' } }] },
+        ] },
+      ] }],
+      ['add', 'dock', 'layout', null, { id: 'dock', k: 'col', c: [{ id: 'footer', k: 'spacer', p: { size: 'lg' } }] }],
+    ] } });
+    await tick();
+    const layout = root('layout');
+    const height = selector => layout.querySelector(selector).getBoundingClientRect().height;
+    const css = selector => getComputedStyle(layout.querySelector(selector));
+    const dimensions = { view: height('.sf-main-viewport'), split: height('.sf-split'), dock: height('.sf-dock'),
+      cardPadding: css('.sf-card.nohead .sf-card-body').padding, cardGap: css('.sf-card-body').gap,
+      sectionGap: css('.sf-section-body').gap, splitPadding: css('.sf-split-body').padding };
+    screen.dispose();
+    host.style.height = '';
     delete document.hidden;
     window.drawRecording = async (records, sheetText) => {
       window.recording?.dispose();
@@ -140,7 +161,7 @@ try {
       for (const node of copy.querySelectorAll('[data-kind]')) if (/^[\\w-]+$/.test(node.dataset.kind)) node.classList.add('sf-' + node.dataset.kind);
       return { selectors: report.selectors.map((selector, i) => [selector, actual[i] ? 2 : copy.querySelector(selector) ? 1 : 0]), dropped: report.dropped };
     };
-    return { styled, unseen, shown, removed, reopened, rejected, sanitized };
+    return { styled, unseen, shown, removed, reopened, rejected, sanitized, dimensions };
   })()`);
   assert.equal(result.styled.color, "rgb(21, 31, 41)");
   assert.notEqual(result.styled.color, result.styled.other);
@@ -148,6 +169,8 @@ try {
   assert.equal(result.styled.nested, "19px");
   assert.equal(result.styled.script, false);
   assert.deepEqual(result.sanitized, { position: "static", image: "none", custom: "", nested: "static", row: "10px", spacer: 20 });
+  assert.deepEqual(result.dimensions, { view: 460, split: 460, dock: 20,
+    cardPadding: "10px 12px", cardGap: "8px", sectionGap: "8px", splitPadding: "10px 12px" });
   assert.equal(new Set(result.styled.animation).size, 2);
   assert.ok(result.styled.animation.every(name => name.startsWith("sf")));
   assert.equal(result.unseen, result.styled.color);
@@ -158,6 +181,7 @@ try {
   for (const reason of ["@import", "@font-face", "position", "background-image", "--unsafe", "--images"]) assert.ok(result.rejected[0].includes(reason), reason);
   assert.deepEqual(requests.filter(url => url.includes("tsp-test-load")), []);
   console.log("Chromium: scope, nested styles, animation names, CSS rejection, visibility, deletion and close/reopen passed");
+  console.log("Chromium: screen split, dock, padding and gaps passed", result.dimensions);
 
   if (corpus && shots) {
     const used = new Map();

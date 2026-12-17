@@ -127,6 +127,11 @@ This entry does not emulate terminal scrollback, `adopt`, or the terminal's
 screen-buffer stacking policy. The input task adds focus, reveal and scroll
 operations. Text and tool renderers are separate tasks.
 
+Renderers can call `useNodeValue(id, select)` at the top of their component to
+read another node on the same surface. Return a primitive or a stable reference.
+For example, a row can read whether its parent's `selected` value matches the
+row's ID. Unchanged results do not redraw the row.
+
 Each surface has separate sheets, a shadow root and zero-specificity selector
 prefixes. Constructable stylesheets parse the CSS off the document. The library
 drops external resource functions, fixed or indirect positioning and unsupported

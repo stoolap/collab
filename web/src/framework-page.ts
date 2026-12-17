@@ -34,7 +34,7 @@ show([
   { dir: "out", verb: "f", body: { sf: "notes", s: 1, ops: [
     ["add", "main", "notes", null, { id: "main", k: "col", c: [{ id: "page", k: "col", p: { gap: "lg", role: "page" }, c: [
       { id: "station", k: "rule", p: { variant: "pin", label: "Field station 7", time: "06:25" } },
-      { id: "instruments", k: "card", p: { head: "Instruments ready", meta: "North trail", status: "done", collapsible: true }, c: [
+      { id: "instruments", k: "card", p: { head: "Instruments ready", icon: "check", meta: "North trail", status: "done", collapsible: true }, c: [
         { id: "log", k: "empty", p: { title: "No observations yet", text: "The first reading is due at sunrise.", icon: "" } },
       ] },
     ] }] }],

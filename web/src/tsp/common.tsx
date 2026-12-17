@@ -7,6 +7,8 @@ export type NodeAttrs = HTMLAttributes<HTMLElement> & { "data-id": string; "data
 export interface NodeView {
   node: Node;
   attrs: NodeAttrs;
+  // Call unconditionally at the top of a renderer. Return a stable value, not a new object.
+  useNodeValue<T>(id: string, select: (node: Node | undefined) => T): T;
   child(id: string): ReactNode;
   children: ReactNode[];
   canAct(): boolean;
