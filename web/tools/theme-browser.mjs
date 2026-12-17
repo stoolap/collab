@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { brandRecording, imagesReady } from "./image-browser.mjs";
+import { corpusScene } from "./recording-browser.mjs";
 
 const panelFill = dark => dark ? "rgb(21, 27, 35)" : "rgb(255, 255, 255)";
 const lifecycleText = {
@@ -149,8 +148,7 @@ export async function verifyPalette({ corpus, base, capture, evaluate, send }) {
     ["model", ".pk-sheet"], ["group", ".sf-tray"], ["welcome"], ["setup"], ["closing"],
     ["paper-kite-permission"], ["diff"],
   ]) {
-    const records = readFileSync(join(corpus, `${scene}.jsonl`), "utf8").trim().split("\n").map(JSON.parse)
-      .filter(record => record.verb !== "x");
+    const records = corpusScene(corpus, scene);
     const side = scene === "member";
     if (side) {
       // Exercise the undimmed side panel beside the Reader, not over the transcript.
@@ -212,11 +210,12 @@ export async function verifyPalette({ corpus, base, capture, evaluate, send }) {
           for (let i = 0; i < 60 && !trigger.checkVisibility(); i++) await new Promise(requestAnimationFrame);
           trigger.click();
           await new Promise(requestAnimationFrame);
-          const menu = root.querySelector('.pk-scopemenu');
-          return [menu, menu.querySelector('[aria-selected=true]')].map(el => getComputedStyle(el).backgroundColor);
+          const menu = root.querySelector('.pk-scopemenu'), selected = getComputedStyle(menu.querySelector('[aria-selected=true]'));
+          return { menu: getComputedStyle(menu).backgroundColor, selected: selected.backgroundColor, ring: selected.boxShadow };
         })()`);
-        assert.deepEqual(menu, [panelFill(dark), dark ? "rgb(13, 17, 23)" : "rgb(246, 248, 250)"],
-          `${name}: scope menu uses the floating fill and its selected row stays visible`);
+        // As in Tern, the selected row may share the menu's fill; its edge ring keeps it visible.
+        assert.ok(menu.menu === panelFill(dark) && (menu.selected !== menu.menu || /inset/.test(menu.ring)),
+          `${name}: scope menu uses the floating fill and its selected row stays visible: ${JSON.stringify(menu)}`);
         await resize(1100);
       }
     }

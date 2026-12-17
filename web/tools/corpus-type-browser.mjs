@@ -40,7 +40,15 @@ function typeErrors(root) {
     }
     if (within('.sf-stat-value')) return [22, 30, 600];
     if (within('.sf-tape-title')) return [19, 27, 600];
-    if (within('.sf-msg-author, .sf-ov-title, .sf-agent-name, .sf-ck-item.st-active .sf-ck-t, .sf-ck-ph .t, .sf-empty-title, .pk-title .t, .sf-tape-insp-title, .sf-tape-nm, .sf-section-head .sf-head, .st-ask .sf-tool-title, [data-role="omp.tray.name"], [data-role="omp.fleet.receipt.name"], [data-role="collab.close.title"], [data-role="collab.setup.title"]')) return weight(ui, 600);
+    // Tern's notice: the title in the detail size on a body line, the details in the badge size below it.
+    if (within('.toast-head')) return [13, 20, 400];
+    if (within('.toast-sub')) return [12, 18, 400];
+    // Tern's Members preview: a smaller name and small effort and role chips.
+    if (within('.pk-pv .sf-agent-name')) return [13, 20, 600];
+    if (within('.pk-pv .sf-buttons:is([aria-label="Effort"], [aria-label="Role"]) > .sf-button')) return [12, 18, 500];
+    // The approval card's question is medium, as in Tern's chat.
+    if (within('.st-ask .sf-tool-title')) return weight(ui, 500);
+    if (within('.sf-msg-author, .sf-ov-title, .sf-agent-name, .sf-ck-item.st-active .sf-ck-t, .sf-ck-ph .t, .sf-empty-title, .pk-title .t, .sf-tape-insp-title, .sf-tape-nm, .sf-section-head .sf-head, [data-role="omp.tray.name"], [data-role="omp.fleet.receipt.name"], [data-role="collab.close.title"], [data-role="collab.setup.title"]')) return weight(ui, 600);
     if (within('.sf-stat-label, .sf-ck-pill, .sf-ck-ph .n, .sf-tray-word, .sf-seg.sf-act .sf-seg-t, .pk-scope .meta, .pk-tab .n, .pk-schip, .pk-lv-step')) return weight(detail, 500);
     if (within('.sf-tape-time, .sf-tape-eyebrow, .sf-tape-axis-h, .pk-gl, .pk-sgh')) return weight(detail, 600);
     if (within('.pk-fh')) return weight(badge, 600);
@@ -54,7 +62,8 @@ function typeErrors(root) {
     // The day label shares the width and height of one calendar cell.
     if (within('.sf-chart .rl')) return [12, within('.sf-chart[data-size="sm"]') ? 8 : within('.sf-chart[data-size="lg"]') ? 13 : 11, 400];
     if (within('.sf-chart .ml, [data-role="collab.version"]')) return weight(badge, 400);
-    if (within('.sf-card-head .sf-head')) return ui;
+    // A card head reads as body text, as in Tern; a strong span in it (a closing note's author) stays bold.
+    if (within('.sf-card-head :is(.sf-head, .sf-card-meta)')) return bold(el) ? weight(ui, 600) : ui;
     if (within('.sf-field-t')) return weight(ui, 500);
     if (within('.sf-work-line, .sf-work-head, .sf-tool-target, .sf-tool-title')) return ui;
     if (within('.sf-more, .sf-code-more, .sf-ansi-more, .sf-tape-zv, .sf-button[data-size="sm"]')) return weight(detail, 500);

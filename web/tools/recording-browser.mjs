@@ -104,6 +104,18 @@ export async function verifyGestures({ corpus, shots, capture, evaluate, send },
 
 const corpusScenes = () => JSON.parse(readFileSync(new URL("../fixtures/corpus-gestures.json", import.meta.url), "utf8"));
 
+// A corpus scene's records: its own file, or a recording cut at the frame corpus-gestures.json names.
+export function corpusScene(corpus, name, scenes = corpusScenes()) {
+  const { source = name, frame } = scenes[name] ?? {};
+  const records = withoutClose(join(corpus, `${source}.jsonl`));
+  if (frame) {
+    const index = records.findIndex(record => record.dir === "out" && record.verb === "f" && record.body.s === frame);
+    assert.notEqual(index, -1, `${name}: no frame ${frame}`);
+    records.length = index + 1;
+  }
+  return records;
+}
+
 export async function verifyReaderTypography({ corpus, shots, capture, evaluate, send }) {
   if (!corpus) return;
   const results = [];
@@ -216,14 +228,8 @@ export async function captureRecordings({ corpus, shots, kinds, capture, evaluat
     const contentErrors = [];
     const files = readdirSync(corpus).filter(file => file.endsWith(".jsonl")).sort();
     for (const name of [...files.map(file => file.slice(0, -6)), ...Object.keys(corpusGestures).filter(name => corpusGestures[name].frame)]) {
-      const { source = name, frame } = corpusGestures[name] ?? {};
-      const file = `${source}.jsonl`;
-      const records = withoutClose(join(corpus, file));
-      if (frame) {
-        const index = records.findIndex(record => record.dir === "out" && record.verb === "f" && record.body.s === frame);
-        assert.notEqual(index, -1, `${name}: no frame ${frame}`);
-        records.length = index + 1;
-      }
+      const file = `${corpusGestures[name]?.source ?? name}.jsonl`;
+      const records = corpusScene(corpus, name, corpusGestures);
       const css = records.find(record => record.verb === "s")?.body.css;
       assert.equal(typeof css, "string", `${file}: no stylesheet`);
       const draw = dark => evaluate(`window.drawRecording(${JSON.stringify(records)}, ${JSON.stringify(css)}, ${dark})`);
