@@ -129,7 +129,9 @@ function Tool(view: NodeView) {
   const preparing = preparingWrite(node);
   const tail = number(preview.tail);
   const limit = tail ?? number(preview.lines) ?? 0;
-  const showOutput = target === "command" && !limit && attrs.className?.includes(" sf-work-now") && (live || status === "error");
+  // Opening a folded work row also opens its body, unless it has a line preview.
+  const showOutput = !limit && (p.preview !== "children" && attrs.className?.includes(" sf-work-open") ||
+    target === "command" && attrs.className?.includes(" sf-work-now") && (live || status === "error"));
   const fold = useFold(view, showOutput);
   const body = useRef<HTMLDivElement>(null);
   const mods = useRef<string[]>([]);
@@ -155,8 +157,10 @@ function Tool(view: NodeView) {
     return () => observer.disconnect();
   }, [clamped, tail, limit, node.children]);
   const hidden = fold.closed && !limit && p.preview !== "children";
-  const more = clamped && extra > 0 && <button type="button" className={classes("sf-more", "sf-tool-more", tail !== undefined && "tail")} {...fold.events}>
-    <span className="n">{extra} {tail === undefined ? "more" : "earlier"} {extra === 1 ? "line" : "lines"}</span> · Show all <Keys keys="ctrl+o" /><Icon name={tail === undefined ? "chevron-down" : "chevron-up"} /></button>;
+  const more = fold.enabled && limit > 0 && extra > 0 && <button type="button" className={classes("sf-more", "sf-tool-more", tail !== undefined && "tail")}
+    aria-expanded={!clamped} {...fold.events}>
+    {clamped ? <><span className="n">{extra} {tail === undefined ? "more" : "earlier"} {extra === 1 ? "line" : "lines"}</span> · Show all <Keys keys="ctrl+o" /></> : "Show less"}
+    <Icon name={clamped === (tail === undefined) ? "chevron-down" : "chevron-up"} /></button>;
   const exit = typeof p.exit === "number" && Number.isInteger(p.exit) && p.exit !== 0 ? p.exit : undefined;
   return <div {...attrs} title={text(p.intent)} data-tk={target} data-state={status}
     className={classes(attrs.className, inline ? "inline" : "card", `st-${status}`, p.expired === true && "expired", fold.enabled && "collapsible", fold.closed && "collapsed",

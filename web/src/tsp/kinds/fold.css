@@ -29,7 +29,7 @@ button:is(.sf-work-head, .sf-work-line, .sf-thinking-head):focus-visible { outli
 .sf-work-line { color: var(--theme-muted); }
 .sf-folded { display: none !important; }
 .sf-work-open { margin-inline-start: var(--theme-space-8); }
-.sf-work-open.nopreview > :is(.sf-tool-body, .sf-card-body) { display: flex; }
+.sf-work-open.nopreview > .sf-card-body { display: flex; }
 .sf-work-open.sf-tool.card:not(.st-ask, :has(> .sf-tool-head[role="button"], > .sf-tool-head button)) { background: transparent; border: 0; }
 .sf-work-open.sf-tool:not(.st-ask, :has(> .sf-tool-head[role="button"], > .sf-tool-head button)) > .sf-tool-head { display: none; }
 .sf-work-open.sf-tool:not(.st-ask, :has(> .sf-tool-head[role="button"], > .sf-tool-head button)) > .sf-tool-body:empty { display: none; }

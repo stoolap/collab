@@ -1111,13 +1111,15 @@ async function verifyToolPreview({ evaluate, send, shots, capture }) {
   const output = count => Array.from({ length: count }, (_, i) => i === 3
     ? "line 4: error[E0277]: the trait bound `Config: Clone` is not satisfied in the field that the builder copies"
     : `line ${i + 1}: error[E0${i}]: something went wrong here`).join("\n");
-  const tool = (id, preview, status) => ({ id, k: "tool", p: { name: "bash", title: "@cedar · Bash", target: "cargo check", targetKind: "command", meta: [],
+  const tool = (id, preview, status, kind = "ansi") => ({ id, k: "tool", p: { name: kind === "code" ? "write" : "bash", title: `@cedar · ${kind === "code" ? "Write" : "Bash"}`,
+    target: kind === "code" ? "src/main.rs" : "cargo check", targetKind: kind === "code" ? "path" : "command", meta: [],
     status, ...(status === "error" && { exit: 1 }), at: 4000, took: 900, collapsible: true, collapsed: true, preview },
-  c: [{ id: `${id}.out`, k: "ansi", p: { text: output(8) } }] });
+  c: [{ id: `${id}.out`, k: kind, p: { text: output(8) } }] });
   const msg = id => ({ id, k: "message", p: { author: "@cedar", time: "09:05:00", chatPart: "reply", side: "start" }, c: [{ id: `${id}.t`, k: "md", p: { text: `Message ${id}.` } }] });
   const records = [{ dir: "out", verb: "o", body: { id: "preview", role: "demo.chat" } },
     { dir: "out", verb: "f", body: { sf: "preview", s: 1, ops: [["add", "main", "preview", null, { id: "main", k: "col", c: [
       msg("a"), tool("tail", { tail: 3 }, "error"), msg("b"), tool("head", { lines: 3 }, "done"), msg("c"),
+      tool("write", undefined, "done", "code"), tool("exec", undefined, "done"), msg("d"),
       { id: "code", k: "code", p: { text: output(8), lang: "text", preview: { lines: 3 } } }, { id: "term", k: "ansi", p: { text: output(8), preview: { lines: 3 } } }] }]] } }];
   const settle = "new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))";
   // The tool's button starts at its output's first glyph; code and terminal output have none to match.
@@ -1187,13 +1189,47 @@ async function verifyToolPreview({ evaluate, send, shots, capture }) {
     const grown = await evaluate(measure);
     check(grown, `${name} grown`);
     assert.ok(grown.tail.lines > 8, `${name}: the output grew: ${JSON.stringify(grown)}`);
-    // Show all opens the whole output.
-    await evaluate(`document.querySelector('main .tsp-surface').shadowRoot.querySelector('[data-id="head"] .sf-tool-more').click()`);
-    await evaluate(settle);
-    assert.equal(await evaluate(`(() => { const body = document.querySelector('main .tsp-surface').shadowRoot.querySelector('[data-id="head"] .sf-tool-body');
-      return body.scrollHeight - body.clientHeight; })()`), 0, `${name}: Show all shows every line`);
+    const surface = `document.querySelector('main .tsp-surface').shadowRoot`;
+    for (const id of ["write", "exec", "head", "tail", "code", "term"]) {
+      const preview = id === "head" || id === "tail";
+      const whole = id === "write" || id === "exec";
+      const item = `${surface}.querySelector('[data-id="${id}"]')`;
+      const button = `${item}.querySelector('${whole ? ".sf-tool-head" : ".sf-more"}')`;
+      const read = `(() => {
+        const button = ${button}, body = ${item}.querySelector('.sf-tool-body');
+        return { expanded: button?.getAttribute('aria-expanded') ?? null, label: button?.textContent, height: body?.clientHeight,
+          clipped: body && body.clientHeight < body.scrollHeight,
+          rows: ${item}.querySelectorAll('${id === "code" ? ".sf-lt" : ".tv-row"}').length };
+      })()`;
+      const state = async open => {
+        const got = await evaluate(read);
+        assert.equal(got.expanded, String(open), `${name} ${id}: the same control reports ${open ? "open" : "closed"}`);
+        if (whole) assert.equal(got.height > 0, open, `${name} ${id}: the output hides when closed`);
+        else if (preview) {
+          assert.equal(got.clipped, !open, `${name} ${id}: the output returns to its preview`);
+          assert.match(got.label, open ? /^Show less$/ : /Show all/, `${name} ${id}: the button names the next action`);
+        } else assert.equal(got.rows, open ? 8 : 3, `${name} ${id}: the output returns to its preview`);
+      };
+      const toggle = async () => {
+        const { x, y } = await evaluate(`(() => {
+          const button = ${button};
+          button.scrollIntoView({ block: 'center' });
+          const b = button.getBoundingClientRect();
+          return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+        })()`);
+        await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
+        await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+        await evaluate(settle);
+      };
+      if (!whole) { await state(false); await toggle(); }
+      await state(true);
+      await toggle();
+      await state(false);
+      await toggle();
+      await state(true);
+    }
   }
-  console.log("Chromium: a command's folded output ends at whole lines and counts the hidden ones, from the start and the end, at 1100 and 360 pixels, with larger text and as it grows");
+  console.log("Chromium: whole-line preview counts follow growing output; code and command output open, collapse and reopen at 1100 and 360 pixels and with larger text");
 }
 
 // A plan's approval card in a message, as collab sends it: the card and its Review row in one column without a gap, drawn as Tern's chat draws it.
