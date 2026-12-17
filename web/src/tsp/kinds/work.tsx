@@ -231,7 +231,7 @@ function Agent(view: NodeView) {
     <div className="sf-agent-row" {...fold.head}>
       <span className="sf-agent-g" aria-label={status}>{agentGlyph[status] ?? "○"}</span>
       <span className="sf-agent-name">{text(p.name)}</span>
-      {typeof p.agent === "string" && <span className="sf-badge">{p.agent}</span>}
+      {typeof p.agent === "string" && <span className="sf-badge sf-agent-role">{p.agent}</span>}
       <Badges value={p.badges} />
       <span className="sf-agent-task" title={text(p.task)}>{spans(p.task)}</span>
       <span className="sf-agent-stats">

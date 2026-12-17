@@ -12,6 +12,7 @@ import { verifyCursors } from "./cursor-browser.mjs";
 import { verifyComposerActions, verifyEditing, verifyFlow } from "./input-browser.mjs";
 import { installKindPage } from "./kind-browser.mjs";
 import { verifyComposerLayout, verifyReaderLayout, verifySpendLayout } from "./layout-browser.mjs";
+import { verifyMembersPicker } from "./member-browser.mjs";
 import { verifyMessageActions } from "./message-actions-browser.mjs";
 import { ownedCwd } from "./owned-directory.mjs";
 import { pageFault } from "./page-faults.mjs";
@@ -113,6 +114,7 @@ try {
     if (run("recordings")) await capturePreview(ctx, gestures);
     if (run("layout")) {
       await verifySpendLayout(ctx, gestures);
+      await verifyMembersPicker(ctx, gestures);
       await verifyBranchSplit(ctx, gestures);
       await verifyComposerLayout(ctx, gestures);
       await verifySheetMotion(ctx, gestures);

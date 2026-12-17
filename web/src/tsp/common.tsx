@@ -44,6 +44,8 @@ export type Renderers = Readonly<Record<string, Renderer>>;
 
 export const commonProps = ["grow", "shrink", "basis", "min", "max", "hidden", "tone", "role", "title", "aria", "key", "mark", "href", "class", "actions", ...partProps] as const;
 const tones = ["neutral", "accent", "info", "success", "warning", "error", "pending", "muted", "user"];
+// These rendered Tern kinds use `title` as visible content, not a tooltip.
+const visibleTitles = new Set(["empty", "picker", "tool"]);
 /** A tone name, or undefined for any other value. */
 export const tone = (value: unknown) => pick(value, tones);
 export const text = (value: unknown) => typeof value === "string" ? value : undefined;
@@ -75,7 +77,7 @@ export function attrsFor({ id, kind, props: p }: Node, implemented: boolean): No
     "data-id": id, "data-role": text(p.role), "data-tone": tone(p.tone),
     ...{ "data-mark": text(p.mark), "data-href": text(p.href) },
     ...partsFor(p),
-    title: text(p.title), "aria-label": text(p.aria), style,
+    title: visibleTitles.has(kind) ? undefined : text(p.title), "aria-label": text(p.aria), style,
   };
 }
 

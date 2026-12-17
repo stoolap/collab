@@ -48,6 +48,8 @@
   --theme-avatar-letter-ratio: 0.39;
   --theme-avatar-dot-ratio: 0.3;
   --theme-avatar-tracking: 0.02em;
+  --theme-picker-mark-size: 11px;
+  --theme-agent-meter-width: 36px;
   --theme-code-digit: clamp(24px, 7vw, 32px);
   --theme-space-2: 2px;
   --theme-space-4: 4px;
@@ -182,7 +184,12 @@
   --theme-floating: light-dark(#ffffff, var(--theme-panel));
   --theme-border: light-dark(#d1d9e0, #3d444d);
   --theme-split-tip-edge: light-dark(var(--theme-border), transparent);
-  --theme-picker-scope-selected: light-dark(var(--theme-panel), var(--theme-page));
+  --theme-picker-scope-fill: color-mix(in srgb, var(--theme-text) 3%, transparent);
+  --theme-picker-scope-selected: light-dark(var(--theme-white), var(--theme-press-fill));
+  --theme-picker-scope-edge: color-mix(in srgb, var(--theme-text) 10%, transparent);
+  --theme-picker-current-ink: light-dark(#007173, var(--theme-brand));
+  --theme-picker-role-selected-ink: color-mix(in srgb, var(--theme-muted) 65%, var(--theme-text));
+  --theme-member-cost-ink: light-dark(#974998, #dcbe73);
   --theme-brand: #00b4ff;
   --theme-accent: light-dark(#0073a3, var(--theme-brand));
   --theme-accent-fill: #0073a3;
@@ -192,6 +199,7 @@
   --theme-tape-category-ink: light-dark(var(--theme-on-accent), var(--theme-page));
   --theme-success: light-dark(#1a7f37, #3fb950);
   --theme-warning: light-dark(#9a6700, #d29922);
+  --theme-pending: light-dark(#894600, #fb9157);
   --theme-warning-on-interaction: light-dark(#825600, var(--theme-warning));
   --theme-error: light-dark(#d1242f, #f85149);
   --theme-purple: light-dark(#8250df, #ab7df8);

@@ -138,6 +138,8 @@ test("a picker draws Tern's rows, groups, facts and marks", () => {
   const picker = view.node("layer.models");
   expect(picker.className).toBe("sf sf-picker sz-lg lay-rows pv-side has-cur");
   expect(view.$(".pk-title").textContent).toBe("Modelfor the next turn");
+  expect(picker.hasAttribute("title")).toBe(false);
+  expect(view.$(".pk-sheet").getAttribute("aria-label")).toBe("Model");
   expect(view.$(".pk-search").textContent).toBe("Search models…");
   expect(view.$(".pk-count").textContent).toBe("4");
   expect([...picker.querySelectorAll(".pk-scope")].map(el => `${el.className}:${el.textContent}`)).toEqual([
@@ -165,6 +167,30 @@ test("a picker draws Tern's rows, groups, facts and marks", () => {
   expect([...picker.querySelectorAll(".pk-bar > *")].map(el => el.className)).toEqual(["pk-bar-fill", "pk-btn sf-act primary"]);
   expect(view.$(".pk-btn.primary").title).toBe("Use  enter");
   expect(view.shadow().querySelector(".sf-region.sf-main")!.classList.contains("sf-covered")).toBe(true);
+  view.done();
+});
+
+test("visible titles are not tooltips, but controls and symbols keep their tips", () => {
+  const view = mount();
+  const examples = [
+    add("empty", "s", "empty", { title: "Nothing saved" }),
+    add("tool", "s", "tool", { title: "Read", status: "done", collapsible: true }),
+    add("button", "s", "button", { title: "Save a copy", text: "Save" }),
+    add("meter", "s", "meter", { title: "Context used", value: .5 }),
+    add("avatar", "s", "avatar", { title: "Member details", text: "Ada" }),
+    add("image", "s", "image", { title: "Report image", alt: "Report", src: "report.png" }),
+  ];
+  act(() => {
+    view.tsp.accept(out("o", { id: "s", mode: "inline" }));
+    view.tsp.accept(out("f", { sf: "s", s: 1, ops: examples }));
+  });
+  for (const [id, label] of [["empty", "Nothing saved"], ["tool", "Read"]]) {
+    expect(view.node(id).hasAttribute("title")).toBe(false);
+    expect(view.node(id).textContent).toContain(label);
+  }
+  for (const [id, title] of [["button", "Save a copy"], ["meter", "Context used"], ["avatar", "Member details"], ["image", "Report image"]]) {
+    expect(view.node(id).getAttribute("title")).toBe(title);
+  }
   view.done();
 });
 

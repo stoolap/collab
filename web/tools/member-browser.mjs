@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { visibleContrast } from "./theme-browser.mjs";
 
 async function panel({ id, stream, gap, size, task, font, recorded }) {
   const out = (verb, body) => ({ dir: "out", verb, body });
@@ -86,4 +87,73 @@ export async function verifyMemberHeader(evaluate) {
   const { boxes, ...actual } = await evaluate(`(${panel})(${JSON.stringify(args)})`);
   assert.deepEqual(actual, { width: 320, lines: 1, aligned: true, contained: true, truncated: true, title: recorded.task },
     `320px, complete agent fixture: ${JSON.stringify(boxes)}`);
+}
+
+export async function verifyMembersPicker({ evaluate, send }, { clickKind, harness }) {
+  const node = (id, k, p, c) => ({ id, k, p, c });
+  const options = (name, choices) => node(name, "buttons", { label: name, size: "sm" }, choices.map(([text, tone, on]) =>
+    node(text, "button", { text, tone, on, variant: "quiet", ...(tone ? { role: "collab.effort-step" } : {}) })));
+  const task = "Task 2264 · A very long member task that must not displace the context, spend or time";
+  const agent = node("agent", "agent", { name: "@claude", agent: "writer", status: "running", task, stats: { context: .48, cost: 12.56, age: 530000 } });
+  const member = (id, dot) => ({ id, label: `@${id}`, dot, mark: { text: id } });
+  const members = node("members", "picker", { title: "Members", scope: "w1", scopes: [member("w1", "success"), member("w2", "muted")],
+    items: [{ id: "default", label: "default", icon: "settings" }], current: ["default"], selected: "default" }, [node("preview", "col", {}, [
+    options("Effort", [["high", "warning", false], ["xhigh", "pending", true]]), options("Role", [["writer", undefined, true], ["reviewer"]]), agent,
+  ])]);
+  const records = [{ dir: "out", verb: "o", body: { id: "s" } },
+    { dir: "out", verb: "s", body: { sf: "s", name: "collab", css: "[data-role='collab.effort-step'] { color: var(--tc) !important; }" } },
+    { dir: "out", verb: "f", body: { sf: "s", s: 1, ops: [
+    ["add", "main", "s", null, node("main", "col", {}, [node("other", "agent", agent.p)])],
+    ["add", "layer", "s", null, node("layer", "col", {}, [members])],
+  ] } }];
+  const root = "document.querySelector('main .tsp-surface').shadowRoot";
+  const measure = `(() => {
+    const root = ${root}, get = s => root.querySelector(s), css = s => getComputedStyle(get(s));
+    const rect = s => get(s).getBoundingClientRect(), style = get('.pk-sheet');
+    const scope = get('.pk-scope.on'), name = css('.pk-scope.on .lbl').color;
+    const fits = s => get(s).scrollWidth <= get(s).clientWidth + 1;
+    const selectors = ['.sf-agent-name', '.sf-agent-role', '.sf-agent-meter', '.cost', '.time'];
+    const boxes = selectors.map(s => rect('.pk-pv ' + s));
+    const center = r => r.top + r.height / 2;
+    const task = get('.pk-pv .sf-agent-task');
+    return { title: get('.sf-picker').title, label: style.getAttribute('aria-label'),
+      spill: !fits('.pk-head') || !fits('.pk-scroll') || !fits('.pk-sheet'),
+      mark: css('.pk-scope .pk-mark').fontSize, selected: name === css('.pk-sheet').color,
+      secondary: css('.pk-scope:not(.on) .lbl').color !== name, edge: getComputedStyle(scope).boxShadow !== 'none',
+      ring: css('.pk-dot[data-tone="muted"]').borderTopWidth === '1px' && css('.pk-dot[data-tone="muted"]').backgroundColor === 'rgba(0, 0, 0, 0)',
+      dot: css('.pk-dot[data-tone="success"]').backgroundColor !== 'rgba(0, 0, 0, 0)',
+      esc: css('.pk-esc .kbd').boxShadow, preview: rect('.pk-pv').width, current: css('.pk-row.cur .pk-cur svg').color,
+      contrast: (${visibleContrast})(root, '.pk-sheet *, .pk-scopemenu *'),
+      effort: css('[data-id="high"]').color !== css('[data-id="xhigh"]').color,
+      groups: [...root.querySelectorAll('.pk-pv .sf-buttons')].every(el => getComputedStyle(el).boxShadow === 'none'),
+      fit: boxes.every((r, i) => r.width > 0 && Math.abs(center(r) - center(boxes[0])) <= 1 && (i === 0 || boxes[i - 1].right < r.left))
+        && fits('.pk-pv .sf-agent-row') && fits('.pk-pv .sf-agent-name') && task.scrollWidth > task.clientWidth && !!task.title,
+      other: css('[data-id="other"] .sf-agent-row').flexWrap };
+  })()`;
+  for (const width of [1100, 360]) for (const dark of [false, true]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`window.drawKind(${JSON.stringify(records)}, ${dark}, 0, { height: 700, reader: true })`);
+    if (width === 360) await clickKind(".pk-scopebtn");
+    const got = await evaluate(measure);
+    const where = `Members ${width}px ${dark ? "dark" : "light"}: ${JSON.stringify(got)}`;
+    assert.deepEqual([got.title, got.label, got.spill, got.mark, got.esc, got.other], ["", "Members", false, "11px", "none", "wrap"], where);
+    assert.equal(got.current, dark ? "rgb(0, 180, 255)" : "rgb(0, 113, 115)", where);
+    assert.ok(got.selected && got.secondary && got.edge && got.ring && got.dot && got.effort && got.groups, where);
+    assert.ok(got.contrast.checked >= 5 && !got.contrast.low.length, where);
+    if (width === 1100) assert.ok(got.preview === 340 && got.fit, where);
+    if (width === 1100) {
+      // Focus stays in the wide rail after choosing a member, while the narrow menu closes.
+      await clickKind('.pk-scopes [data-v="w2"]');
+      await harness("key", "Escape");
+      assert.deepEqual((await evaluate("window.kindEvents")).at(-1), { k: "\u001b[27u" }, where);
+    } else {
+      await clickKind('.pk-scopemenu [data-v="w2"]');
+    }
+    await clickKind(".pk-esc");
+    assert.deepEqual((await evaluate("window.kindEvents")).filter(event => event.ev === "action"), [
+      { ev: "action", id: "members", act: "scope", value: "w2", sf: "s" },
+      { ev: "action", id: "members", act: "close", sf: "s" },
+    ], where);
+  }
+  console.log("Chromium: Members rail, preview and narrow picker fit, read, and keep Tern's events");
 }

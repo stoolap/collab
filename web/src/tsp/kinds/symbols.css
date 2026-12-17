@@ -3,7 +3,8 @@
 .sf-surface [data-tone="accent"] { --tc: var(--tone-accent, var(--sf-c-accent)); }
 .sf-surface [data-tone="info"] { --tc: var(--sf-c-info, var(--tone-accent, var(--theme-accent))); }
 .sf-surface [data-tone="success"] { --tc: var(--sf-c-success, var(--tone-success, var(--theme-success))); }
-.sf-surface :is([data-tone="warning"], [data-tone="pending"]) { --tc: var(--sf-c-warning, var(--tone-warning, var(--theme-warning))); }
+.sf-surface [data-tone="warning"] { --tc: var(--sf-c-warning, var(--tone-warning, var(--theme-warning))); }
+.sf-surface [data-tone="pending"] { --tc: var(--sf-c-pending, var(--theme-pending)); }
 .sf-surface [data-tone="error"] { --tc: var(--sf-c-error, var(--tone-error, var(--theme-error))); }
 .sf-surface [data-tone="muted"] { --tc: var(--sf-c-muted, var(--theme-muted)); }
 .sf-surface [data-tone="neutral"] { --tc: var(--sf-c-muted, var(--tone-neutral, var(--theme-muted))); }

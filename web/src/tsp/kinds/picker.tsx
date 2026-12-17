@@ -44,7 +44,8 @@ function Mark({ mark, className }: { mark: Rec; className?: string }) {
 
 function Lead({ item }: { item: Rec }) {
   const dot = pick(item.dot, ["neutral", "accent", "info", "success", "warning", "error", "pending", "muted", "user"]);
-  const face = object(item.mark) ? <Mark mark={item.mark} /> : Icon({ name: text(item.icon) ?? text(item.role) });
+  const icon = text(item.icon) ?? text(item.role);
+  const face = object(item.mark) ? <Mark mark={item.mark} /> : Icon({ name: icon === "settings" ? "sliders" : icon });
   if (!face && !dot) return <span className="pk-lead none" />;
   return <span className="pk-lead">{face}{dot && <span className={classes("pk-dot", !!face && "corner")} data-tone={dot} />}</span>;
 }
