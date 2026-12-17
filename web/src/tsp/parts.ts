@@ -27,9 +27,13 @@ export function chatPart(p: Props) {
 
 export const liveThought = (p: Props, chat = chatPart(p)) => chat === "thought" && (p.live === true || p.live === undefined && p.role === "omp.thinking.live");
 
-export function partsFor(p: Props) {
+export function composerPart(p: Props) {
   const role = typeof p.role === "string" ? p.role : "";
-  const composer = part(p.composerPart, composerParts, Object.hasOwn(composerRoles, role) ? composerRoles[role] : undefined);
+  return part(p.composerPart, composerParts, Object.hasOwn(composerRoles, role) ? composerRoles[role] : undefined);
+}
+
+export function partsFor(p: Props) {
+  const composer = composerPart(p);
   const chat = chatPart(p);
   if (!composer && !chat) return noParts;
   const hostChips = composer === "bar" && Array.isArray(p.hostChips) ? p.hostChips.filter(v => v === "place" || v === "git" || v === "pull").join(" ") : undefined;

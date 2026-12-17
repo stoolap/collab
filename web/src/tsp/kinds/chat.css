@@ -90,6 +90,14 @@
 .sf-sug-hit { border-radius: var(--theme-radius-small); width: 100%; display: flex; align-items: center; gap: var(--theme-space-6); padding: var(--theme-space-4) var(--theme-space-8); text-align: start; }
 .sf-sug-hit:hover, .q-choice:hover { background: var(--theme-hover-fill); }
 .sf-suggestions[data-variant="chips"] .sf-sug-hit { border-radius: var(--theme-radius-round); }
+.sf-reader .sf-dock > :is(.sf-suggestions[data-variant="chips"], :has(> .sf-suggestions[data-variant="chips"])) { flex-shrink: 0; }
+.sf-reader .sf-dock > * > .sf-suggestions[data-variant="chips"] { align-self: stretch; }
+.sf-reader .sf-dock .sf-suggestions[data-variant="chips"] .sf-sug-hit {
+  height: 28px; padding-block: 0; border: 0; border-radius: var(--theme-radius-small);
+  background: color-mix(in srgb, var(--theme-hover-fill) 50%, var(--page));
+}
+.sf-reader .sf-dock .sf-suggestions[data-variant="chips"] .sf-sug-hit:hover { background: var(--theme-hover-fill); }
+.sf-reader .sf-dock .sf-suggestions[data-variant="chips"] .sf-sug-hit:active { background: var(--theme-press-fill); }
 .sf-suggestions[data-variant="cards"] .sf-sug-hit { height: 100%; align-items: start; }
 .sf-suggestions[data-variant="cards"] .sf-sug-body { flex-direction: column; align-items: start; }
 .sf-sug-body { display: flex; gap: var(--theme-space-5); min-width: 0; flex: 1; }

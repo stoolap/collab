@@ -1691,6 +1691,18 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
     .filter(record => record.verb !== "x");
   dockRecords.forEach(aged);
   dockRecords.find(record => record.verb === "f").body.ops.push(["focus", "dock.line.ed"]);
+  const suggestionRecords = structuredClone(dockRecords);
+  const dockNode = suggestionRecords.flatMap(record => record.body?.ops ?? []).find(op => op[4]?.id === "dock")[4];
+  const suggestion = { id: "dock.suggestion", k: "col", p: { align: "center" }, c: [
+    { id: "dock.suggestion.chips", k: "suggestions", p: { items: [
+      { id: "first", text: "Check the last change" },
+      { id: "second", text: "Compare the layout at a narrow width and check that no suggestion runs into the member cards" },
+    ] } },
+  ] };
+  const project = { id: "dock.project", k: "col", c: [
+    { id: "dock.project.close", k: "button", p: { text: "Close project check" } },
+  ] };
+  dockNode.c.splice(dockNode.c.findIndex(node => node.p?.role === "omp.editor"), 0, suggestion, project);
   const composerFocus = `(() => {
     const root = document.querySelector('.tsp-surface').shadowRoot;
     const composer = root.querySelector('[data-composer-part="composer"]');
@@ -1908,6 +1920,93 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
     surface.shadow === "none" && surface.width === "1px" && surface.border !== "rgba(0, 0, 0, 0)"),
     `the composer and open tray keep a visible edge in forced colors: ${JSON.stringify(forcedSurfaces)}`);
   console.log("Chromium: thin themed scrollbars with a clear track in light and dark, browser bars under forced colors");
+  for (const width of [360, 900, 1440]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`window.drawRecording(${JSON.stringify(suggestionRecords)}, null, false, true)`);
+    await dockInteractions(width);
+  }
+  async function dockInteractions(width) {
+    const script = body => evaluate(`(async () => {
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const get = id => root.querySelector('[data-id="' + id + '"]');
+      const box = el => el.getBoundingClientRect();
+      const chips = () => [...get('dock.suggestion.chips').querySelectorAll('button')];
+      const settleDots = async () => {
+        const tray = get('dock.tray');
+        for (let i = 0; i < 40 && !tray.matches('.tier-dots'); i++) await new Promise(r => setTimeout(r, 50));
+        await frame();
+        await Promise.allSettled(tray.getAnimations().map(animation => animation.finished));
+        await frame();
+      };
+      ${body}
+    })()`);
+    const focus = () => script(`return root.activeElement.closest('[data-item], [data-id]')?.getAttribute('data-item') ?? root.activeElement.dataset.id;`);
+    const key = async (key, code) => {
+      for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode: code });
+    };
+    for (const [s, member] of [[1, false], [2, true], [3, false]]) {
+      if (s > 1) await script(`window.recording.accept(${viewing(s, member)}); await frame();`);
+      const layout = await script(`
+        const tray = box(get('dock.tray')), check = box(get('dock.project')), [a, b] = chips().map(box);
+        const orbit = box(root.querySelector('[data-role="omp.working"]').firstElementChild);
+        const count = box(root.querySelector('.sf-ck-pill > .n'));
+        const edges = [a.left - tray.left, orbit.left - tray.left, count.right - tray.right,
+          ...[...root.querySelectorAll('[data-role="omp.hud.progress"]')].map(row => box(row.lastElementChild).right - tray.right)];
+        return { clear: Math.max(a.bottom, b.bottom) <= check.top && check.bottom <= tray.top,
+          aligned: edges.every(offset => Math.abs(offset) <= 2), stacked: a.bottom <= b.top, height: a.height };`);
+      assert.ok(layout.clear && layout.aligned && layout.height === 28 && (width !== 360 || layout.stacked),
+        `${width}px: suggestion and project layout ${member ? "in the member view" : "in the main view"} (${JSON.stringify(layout)})`);
+    }
+    await script(`chips()[0].focus(); window.recordingSent.length = 0;`);
+    await key("Tab", 9);
+    assert.equal(await focus(), "second", `${width}px: Tab reaches the second suggestion`);
+    await key("Enter", 13);
+    await key("Tab", 9);
+    assert.equal(await focus(), "dock.project.close", `${width}px: Tab reaches the project check before the tray`);
+    const point = await script(`const b = box(chips()[0]); return { x: b.right - 2, y: b.bottom - 2 };`);
+    for (const type of ["mousePressed", "mouseReleased"])
+      await send("Input.dispatchMouseEvent", { ...point, type, button: "left", clickCount: 1 });
+    assert.deepEqual(await evaluate(`window.recordingSent.map(m => m.body).filter(m => m?.ev === 'activate').map(m => [m.id, m.item])`),
+      [["dock.suggestion.chips", "second"], ["dock.suggestion.chips", "first"]], `${width}px: keyboard and the chip's edge both activate`);
+    const frame = (s, ops) => `window.recording.accept(${JSON.stringify({ dir: "out", verb: "f", body: { sf: "s1", s, ops } })});`;
+    const transcript = { id: "main.lines", k: "code", p: { text: Array.from({ length: 90 }, (_, i) => `Line ${i + 1}`).join("\n") } };
+    await script(`
+      ${frame(4, [["add", transcript.id, "main", null, transcript], ["set", "dock.line.ed", { text: "Unsent draft", cursor: 6 }], ["focus", "dock.line.ed"]])}
+      await frame();`);
+    await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: width / 2, y: 190, deltaX: 0, deltaY: -220 });
+    const stable = await script(`
+      const input = root.querySelector('.sf-ime'), editor = get('dock.line.ed'), tray = get('dock.tray');
+      const view = root.querySelector('.sf-main-viewport');
+      for (let i = 0; i < 30 && view.hasAttribute('data-following'); i++) await frame();
+      const before = () => [box(get('dock.line')).bottom, view.scrollTop, editor.textContent,
+        box(editor.querySelector('.sf-caret')).left, input === root.activeElement, editor === get('dock.line.ed'), tray === get('dock.tray')];
+      const initial = before();
+      ${frame(5, [["del", suggestion.id]])}
+      await frame();
+      const removed = before();
+      const hidden = !get('dock.suggestion');
+      ${frame(6, [["add", suggestion.id, "dock", project.id, suggestion]])}
+      await frame();
+      return { initial, removed, restored: before(), hidden, shown: !!get('dock.suggestion'), reading: !view.hasAttribute('data-following') };`);
+    assert.ok(stable.reading && stable.initial[1] > 0 && stable.initial[2].includes("Unsent draft") && stable.initial.slice(4).every(Boolean),
+      `${width}px: begin with a draft and read above the end (${JSON.stringify(stable.initial)})`);
+    assert.ok(stable.hidden && stable.shown);
+    assert.deepEqual(stable.removed, stable.initial, `${width}px: removing a suggestion keeps the draft, editor and reading position`);
+    assert.deepEqual(stable.restored, stable.initial, `${width}px: adding a suggestion keeps the draft, editor and reading position`);
+    // Quiet cards fold into dots without changing the order of the rows above them.
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 2, y: 100 });
+    await script(`${frame(7, [["set", "dock.tray", { quiet: true }]])} await settleDots();`);
+    const dots = await script(`const tray = get('dock.tray'), project = box(get('dock.project'));
+      return { tier: tray.className, dots: tray.matches('.tier-dots'), chips: Math.max(...chips().map(chip => box(chip).bottom)),
+        project: [project.top, project.bottom], tray: [box(tray).top, box(tray).bottom], composer: box(get('dock.line')).top };`);
+    assert.ok(dots.dots && dots.chips <= dots.project[0] && dots.project[1] <= dots.tray[0] && dots.tray[1] <= dots.composer,
+      `${width}px: suggestions and the project check clear the dot tray and composer (${JSON.stringify(dots)})`);
+    const withoutTray = await script(`${frame(8, [["del", "dock.tray"]])} await frame();
+      const project = box(get('dock.project'));
+      return chips().every(chip => box(chip).bottom <= project.top) && project.bottom <= box(get('dock.line')).top;`);
+    assert.ok(withoutTray, `${width}px: suggestions and the project check clear the composer without member cards`);
+  }
   async function dockAt(width, member, at) {
       const dock = await evaluate(`(async () => {
         const root = document.querySelector('.tsp-surface').shadowRoot;
@@ -1922,8 +2021,9 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
         const composer = box(root.querySelector('[data-composer-part="composer"]'));
         const editor = box(root.querySelector('.sf-editor'));
         const bar = box(role('omp.composer.bar'));
-        const edges = [...root.querySelector('.sf-dock').children].filter(el => box(el).width > 0 && !el.matches('.sf-tray:not(.tier-dots)'))
-          .map(el => [el.dataset.role, Math.round(box(el).left - composer.left), Math.round(box(el).right - composer.right)])
+        const tray = root.querySelector('.sf-tray'), trayBox = box(tray);
+        const edges = [...root.querySelector('.sf-dock').children].filter(el => box(el).width > 0 && !el.matches('[data-composer-part="composer"]'))
+          .map(el => [el.dataset.role, Math.round(box(el).left - trayBox.left), Math.round(box(el).right - trayBox.right)])
           .filter(([, l, r]) => Math.abs(l) > 1 || Math.abs(r) > 1);
         const activity = role('omp.hud.activity');
         const row = box(activity);
@@ -1935,7 +2035,6 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
         const checks = [...root.querySelectorAll('[data-role="omp.hud.progress"]')];
         const bars = checks.map(check => box(check.children[1]));
         const times = checks.map(check => check.lastElementChild).map(el => el.scrollWidth > el.clientWidth ? 'cut ' + el.textContent : el.textContent);
-        const tray = root.querySelector('.sf-tray'), trayBox = box(tray);
         const lane = box(strip);
         const fade = parseFloat(getComputedStyle(strip).getPropertyValue('--sf-tray-fade'));
         const cards = [...strip.children].map(card => [card, box(card)]);

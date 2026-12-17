@@ -161,14 +161,16 @@ export function nameKeys(store: ViewStore, owner: object, box?: HTMLTextAreaElem
   for (const each of new Set([old, box])) if (each) describe(each, names.filter(name => name.box === each).pop()?.field);
 }
 
-function conversationKey(e: KeyboardEvent, target: HTMLElement, view: HTMLElement | null, root: HTMLElement) {
-  if (!view || e.metaKey || e.ctrlKey || e.altKey) return false;
-  const area = view.closest(".sf-main-area") ?? view;
-  if (!area.contains(target)) return false;
+function nativeControlKey(e: KeyboardEvent, target: HTMLElement, view: HTMLElement | null, root: HTMLElement) {
+  if (e.metaKey || e.ctrlKey || e.altKey) return false;
+  const area = view?.closest(".sf-main-area") ?? view;
+  // Rows above the tray contain native controls, not the composer's input or the tray's own keys.
+  if (!area?.contains(target) && (!target.closest(".sf-reader > .sf-dock") ||
+    target.closest(".sf-tray, [data-composer-part='composer']"))) return false;
   if (e.key !== "Tab") return !e.shiftKey && (e.key === "Enter" || e.key === " ") && target.matches("button");
   if (target.tabIndex < 0) return false;
-  // Enter the conversation only if it has a stop in this direction. From a control, Tab can also leave it.
-  const scope = target === view ? area : root;
+  // Tab stays native if it can reach a control in this direction.
+  const scope = target === view && area ? area : root;
   const direction = e.shiftKey ? globalThis.Node.DOCUMENT_POSITION_PRECEDING : globalThis.Node.DOCUMENT_POSITION_FOLLOWING;
   for (const el of scope.querySelectorAll<HTMLElement>("button, a[href], input, select, textarea, summary, [tabindex]")) {
     if (el.tabIndex < 0 || el.matches(":disabled") || el.closest("[inert]")) continue;
@@ -308,7 +310,7 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
     const target = e.target as HTMLElement;
     if (!isBox(target) && target.matches("input, textarea, select, [contenteditable]")) return;
-    if ((e.key === "Tab" || e.key === "Enter" || e.key === " ") && conversationKey(e, target, page(), root)) return;
+    if ((e.key === "Tab" || e.key === "Enter" || e.key === " ") && nativeControlKey(e, target, page(), root)) return;
     if (store.tape?.(e)) return e.preventDefault(), keys();
     if (store.tray.key(e, blankDraft)) return e.preventDefault(), keys();
     const node = focused();

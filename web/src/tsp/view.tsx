@@ -8,6 +8,7 @@ import { FoldedMain, type FoldOptions, type FoldSlots, type RevealFold } from ".
 import { ImagePreview } from "./kinds/image-preview";
 import { ScrollJump } from "./kinds/scroll-jump";
 import { reduceSheetMotion, sheetTiming } from "./kinds/sheet-motion";
+import { composerPart } from "./parts";
 import type { ViewStore } from "./store";
 
 const regionIds = ["main", "dock", "layer"] as const;
@@ -81,8 +82,20 @@ const Item = memo(function Item({ store, id, mark, slots, thought, workOpen, add
     emit={emit} canAct={() => store.canAct(id)} press={press} />;
 });
 
-function Region({ store, id, scope, app, fold, reveal }: {
-  store: ViewStore; id: typeof regionIds[number]; scope: string; app?: string; fold?: FoldOptions; reveal?: RefObject<RevealFold | null>;
+// Seat the tray against the composer in DOM order, not just in paint order. Keep item keys and wire order intact.
+function readerDockChildren(children: readonly string[], lookup: ViewStore["node"]) {
+  const tray = children.findIndex(id => lookup(id)?.props.role === "omp.tray");
+  if (tray < 0) return children;
+  const composer = children.findIndex((id, i) => {
+    const node = i > tray && lookup(id);
+    return node && (node.kind === "editor" || composerPart(node.props) === "composer");
+  });
+  if (composer <= tray + 1) return children;
+  return [...children.slice(0, tray), ...children.slice(tray + 1, composer), children[tray]!, ...children.slice(composer)];
+}
+
+function Region({ store, id, scope, app, fold, reveal, reading }: {
+  store: ViewStore; id: typeof regionIds[number]; scope: string; app?: string; fold?: FoldOptions; reveal?: RefObject<RevealFold | null>; reading?: boolean;
 }) {
   const node = useSelection(store, id, identity);
   const region = useRef<HTMLDivElement>(null);
@@ -96,11 +109,12 @@ function Region({ store, id, scope, app, fold, reveal }: {
   useLayoutEffect(() => {
     if (node || roots.length) store.enableSheetMotionAfterPaint();
   }, [store, node, roots]);
+  const children = reading && node ? readerDockChildren(node.children, store.node) : node?.children;
   return <div ref={region} className={classes("sf-region", `sf-${id}`, store.surface.options.font === "sans" && "sf-sans")}
     data-scope={scope} data-surface={text(store.surface.options.role)} data-role={text(node?.props.role)} data-app={app}>
     {id === "main" && fold && (fold.foldWork || fold.foldThinking)
       ? <FoldedMain store={store} root={region} options={fold} reveal={reveal} render={render} />
-      : node?.children.map(child => <Item key={child} id={child} store={store} />)}
+      : children?.map(child => <Item key={child} id={child} store={store} />)}
     {id === "main" && roots.filter(child => !regionIds.some(region => region === child)).map(child => <Item key={child} id={child} store={store} />)}
   </div>;
 }
@@ -307,7 +321,7 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader }: {
         <ToastLayer />
       </div>
     </div>
-    <Region store={store} id="dock" scope={scope} app={app} />
+    <Region store={store} id="dock" scope={scope} app={app} reading={reading} />
     <Region store={store} id="layer" scope={scope} app={app} />
   </ImagePreview></div></ToastProvider></StoreContext.Provider>;
 
