@@ -155,7 +155,7 @@ function Tool(view: NodeView) {
     return () => observer.disconnect();
   }, [clamped, tail, limit, node.children]);
   const hidden = fold.closed && !limit && p.preview !== "children";
-  const more = clamped && extra > 0 && <button type="button" className="sf-tool-more" {...fold.events}>
+  const more = clamped && extra > 0 && <button type="button" className={classes("sf-more", "sf-tool-more", tail !== undefined && "tail")} {...fold.events}>
     <span className="n">{extra} {tail === undefined ? "more" : "earlier"} {extra === 1 ? "line" : "lines"}</span> · Show all <Keys keys="ctrl+o" /></button>;
   const exit = typeof p.exit === "number" && Number.isInteger(p.exit) && p.exit !== 0 ? p.exit : undefined;
   return <div {...attrs} title={text(p.intent)} data-tk={target} data-state={status}

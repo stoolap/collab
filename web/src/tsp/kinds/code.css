@@ -19,10 +19,7 @@
 .sf-ln.mk .sf-gut { color: var(--tc, var(--accent)); }
 .sf-code.matches .sf-ln:not(.mk) .sf-lt { color: var(--theme-muted); }
 .sf-ln.mk .sf-em, .sf-dl .sf-em { background: color-mix(in srgb, var(--change, var(--tc, var(--accent))) 29%, transparent); }
-.sf-code-more, .sf-ansi-more { display: block; width: 100%; border: 0; background: transparent; color: var(--t3, var(--out-muted)); font: var(--theme-medium) var(--theme-detail-size)/var(--theme-detail-line) var(--sf-sans); padding: var(--theme-space-3) var(--theme-space-6); text-align: left; cursor: pointer; }
-.sf-code-more:hover, .sf-ansi-more:hover { color: var(--t1, var(--sf-ink)); }
-.sf-code-more::after, .sf-ansi-more::after { content: "⌄"; margin-inline-start: var(--theme-expand-mark-gap); }
-.sf-code-more.open::after, .sf-ansi-more:is(.open, .tail)::after { content: "⌃"; }
+.sf-code-more, .sf-ansi-more { margin-block: var(--theme-space-1); }
 .sf-code.clamped .sf-code-body, .sf-term-clip.fade-bottom { mask-image: linear-gradient(#000 70%, transparent); }
 .sf-term-clip.fade-top { mask-image: linear-gradient(transparent, #000 28%); }
 .tk-comment { color: var(--tk-comment, var(--theme-syntax-comment)); }

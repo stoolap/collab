@@ -25,7 +25,11 @@
 .sf-msg-time, .sf-msg-status { color: var(--work-dim); font-size: var(--theme-detail-size); font-variant-numeric: var(--theme-numbers); }
 .sf-msg-body { grid-area: body; display: flex; flex-direction: column; gap: var(--theme-space-8); min-width: 0; overflow-wrap: anywhere; }
 .sf-reader .sf-msg-body { font-size: var(--sf-prose-size, var(--theme-prose-size)); line-height: var(--sf-prose-line, var(--theme-prose-line)); }
-.sf-message:is([data-variant="bubble"], [data-variant="auto"][data-side="end"]) > .sf-msg-body {
+/* A folding card in a message is its closing note: smaller than the message, with a faint arrow. */
+.sf-reader .sf-msg-body > .sf-card.collapsible {
+  --sf-prose-size: var(--theme-note-size); --sf-prose-line: var(--theme-note-line); font-size: var(--theme-note-size); line-height: var(--theme-note-head-line);
+}
+.sf-reader .sf-msg-body > .sf-card.collapsible > .sf-card-head > .sf-chev { color: var(--theme-muted); }.sf-message:is([data-variant="bubble"], [data-variant="auto"][data-side="end"]) > .sf-msg-body {
   max-width: min(78%, 560px); padding: var(--theme-message-bubble-padding); background: var(--theme-message-bubble-fill);
 }
 .sf-message:is([data-variant="auto"], [data-variant="bubble"])[data-side="end"] > .sf-msg-body {

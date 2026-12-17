@@ -911,12 +911,23 @@ async function verifyBubbleFills({ evaluate, send, shots, capture }) {
   console.log("Chromium: own and other bubbles share their fill in both themes and in the reply thread");
 }
 
+// Every "N more lines" button looks the same: a quiet 22 px row with no frame or fill, 13 px medium text,
+// its text where the text above starts (textLeft; none for code and terminal output, whose rows have a gutter).
+const quietMore = `const quiet = (button, textLeft) => { const s = getComputedStyle(button), b = button.getBoundingClientRect();
+  return { frame: s.borderTopWidth, fill: s.backgroundColor, height: b.height, size: s.fontSize, weight: s.fontWeight,
+    start: textLeft === undefined ? 0 : Math.round((b.left + parseFloat(s.paddingLeft) - textLeft) * 10) / 10 }; };`;
+function assertQuiet(look, label) {
+  assert.ok(look && look.frame === "0px" && look.fill === "rgba(0, 0, 0, 0)" && look.height === 22 && look.size === "13px" && look.weight === "500"
+    && Math.abs(look.start) <= 1, `${label}: "more lines" is a quiet row at the text's start: ${JSON.stringify(look)}`);
+}
+
 // The reader's conversation keeps one rhythm: 20 px between items, half a text line between Markdown blocks, and folded notes cut at whole lines.
 async function verifyStreamRhythm({ evaluate, send, shots, capture }) {
   const measure = `(() => {
     const root = document.querySelector('main .tsp-surface').shadowRoot, main = root.querySelector('.sf-main');
     const box = el => el.getBoundingClientRect();
     const px = (el, prop) => Number.parseFloat(getComputedStyle(el)[prop]);
+    ${quietMore}
     const items = [...main.children].filter(el => el.checkVisibility() && box(el).height);
     const gaps = items.slice(1).map((el, i) => ({ gap: Math.round((box(el).top - box(items[i]).bottom) * 10) / 10,
       pair: [items[i], el].map(e => String(e.className).split(' ').filter(c => c !== 'sf').slice(0, 2).join('.')).join(' > '),
@@ -944,9 +955,11 @@ async function verifyStreamRhythm({ evaluate, send, shots, capture }) {
     const notes = [...main.querySelectorAll('.sf-card.collapsible')].map(card => {
       const body = card.querySelector('.sf-card-body'), head = card.querySelector('.sf-card-head'), title = head.querySelector('.sf-head');
       const first = body.querySelector('p, h2'), chev = head.querySelector('.sf-chev');
-      const text = body.querySelector('.sf-md'), lh = px(text, 'lineHeight');
+      const text = body.querySelector('.sf-md'), lh = px(text, 'lineHeight'), button = card.querySelector(':scope > .sf-more');
       return { shown: body.clientHeight, full: body.scrollHeight, lh, heading: body.querySelector('h2') && px(body.querySelector('h2'), 'lineHeight'),
-        more: card.querySelector('.sf-more')?.textContent ?? '', weight: getComputedStyle(title).fontWeight,
+        size: px(text, 'fontSize'), titleSize: px(title, 'fontSize'), titleLine: px(title, 'lineHeight'), faintArrow: getComputedStyle(chev).color !== getComputedStyle(title).color,
+        look: button && quiet(button, box(first).left),
+        more: button?.textContent ?? '', weight: getComputedStyle(title).fontWeight,
         arrowAtEnd: box(head).right - box(chev).right <= px(head, 'paddingRight') + 8, aligned: Math.abs(box(title).left - box(first).left) <= 1 };
     });
     const recaps = [...main.querySelectorAll('[data-role="omp.recap"]')].map(row => {
@@ -966,7 +979,8 @@ async function verifyStreamRhythm({ evaluate, send, shots, capture }) {
     await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, false, true)`);
     // Larger text: the theme's prose size and line grow, as a user's text setting would.
     if (big) await evaluate(`(() => { const s = document.querySelector('main .tsp-surface').shadowRoot.querySelector('.sf-surface').style;
-      s.setProperty('--theme-prose-size', '20px'); s.setProperty('--theme-prose-line', '32px'); })()`);
+      s.setProperty('--theme-prose-size', '20px'); s.setProperty('--theme-prose-line', '32px');
+      s.setProperty('--theme-note-size', '17px'); s.setProperty('--theme-note-line', '26px'); s.setProperty('--theme-note-head-line', '24px'); })()`);
     if (scene === "bubbles") await imagesReady(evaluate, ".sf-img-frame", 3);
     await evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
     const got = await evaluate(measure);
@@ -1006,6 +1020,11 @@ async function verifyStreamRhythm({ evaluate, send, shots, capture }) {
       // Bold, link and code share their line; the table's two rows are two lines.
       assert.equal(mixed.more, "1 more line", `${name}: a mixed line counts once: ${where}`);
       for (const note of got.notes) assert.ok(note.weight === "400" && note.arrowAtEnd && note.aligned, `${name}: the card's plain title, arrow at its end and aligned body: ${where}`);
+      // A closing note is secondary: its text is the note size, not the message's, and its arrow is faint.
+      const [size, lh, titleLine] = big ? [17, 26, 24] : [14, 22, 20];
+      for (const note of got.notes) assert.ok(note.size === size && note.lh === lh && note.titleSize === size && note.titleLine === titleLine && note.faintArrow,
+        `${name}: the note's text is ${size}/${lh}, its title ${size}/${titleLine}, its arrow faint: ${where}`);
+      for (const note of got.notes) if (note.more) assertQuiet(note.look, name);
       // A note of plain paragraphs: every line is lh tall, so the preview is two whole lines and the count is the rest.
       for (const note of [fits, long]) {
         const lines = Math.round(note.full / note.lh), hidden = Math.max(0, lines - 2);
@@ -1032,8 +1051,19 @@ async function verifyToolPreview({ evaluate, send, shots, capture }) {
   const msg = id => ({ id, k: "message", p: { author: "@cedar", time: "09:05:00", chatPart: "reply", side: "start" }, c: [{ id: `${id}.t`, k: "md", p: { text: `Message ${id}.` } }] });
   const records = [{ dir: "out", verb: "o", body: { id: "preview", role: "demo.chat" } },
     { dir: "out", verb: "f", body: { sf: "preview", s: 1, ops: [["add", "main", "preview", null, { id: "main", k: "col", c: [
-      msg("a"), tool("tail", { tail: 3 }, "error"), msg("b"), tool("head", { lines: 3 }, "done"), msg("c")] }]] } }];
+      msg("a"), tool("tail", { tail: 3 }, "error"), msg("b"), tool("head", { lines: 3 }, "done"), msg("c"),
+      { id: "code", k: "code", p: { text: output(8), lang: "text", preview: { lines: 3 } } }, { id: "term", k: "ansi", p: { text: output(8), preview: { lines: 3 } } }] }]] } }];
   const settle = "new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))";
+  // The tool's button starts at its output's first glyph; code and terminal output have none to match.
+  const looks = `(() => {
+    const root = document.querySelector('main .tsp-surface').shadowRoot;
+    ${quietMore}
+    const first = body => { const range = document.createRange(), walk = document.createTreeWalker(body, NodeFilter.SHOW_TEXT);
+      for (let node = walk.nextNode(); node; node = walk.nextNode()) { range.selectNodeContents(node); const r = range.getClientRects()[0]; if (r) return r.left; } };
+    return { tail: quiet(root.querySelector('[data-id="tail"] .sf-tool-more'), first(root.querySelector('[data-id="tail"] .sf-tool-body'))),
+      head: quiet(root.querySelector('[data-id="head"] .sf-tool-more'), first(root.querySelector('[data-id="head"] .sf-tool-body'))),
+      code: quiet(root.querySelector('.sf-code-more')), term: quiet(root.querySelector('.sf-ansi-more')) };
+  })()`;
   const measure = `(() => {
     const root = document.querySelector('main .tsp-surface').shadowRoot;
     return Object.fromEntries(['tail', 'head'].map(id => {
@@ -1067,6 +1097,7 @@ async function verifyToolPreview({ evaluate, send, shots, capture }) {
     await evaluate(`(() => { for (const line of document.querySelector('main .tsp-surface').shadowRoot.querySelectorAll('.sf-work-line')) line.click(); })()`);
     await evaluate(settle);
     check(await evaluate(measure), name);
+    for (const [id, look] of Object.entries(await evaluate(looks))) assertQuiet(look, `${name} ${id}`);
     if (shots) await capture(name);
     // The output grows while folded: the cut and the count follow.
     await evaluate(`window.recording.accept(${JSON.stringify({ dir: "out", verb: "f", body: { sf: "preview", s: 2, ops: [

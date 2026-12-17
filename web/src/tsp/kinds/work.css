@@ -50,7 +50,7 @@
 }
 
 .sf-tool, .sf-agent, .sf-checklist, .sf-block { position: relative; min-width: 0; }
-:is(.sf-tool, .sf-checklist, .sf-block) button:where(:not(.sf-button, .sf-el)) {
+:is(.sf-tool, .sf-checklist, .sf-block) button:where(:not(.sf-button, .sf-el, .sf-more)) {
   font: inherit; font-weight: var(--theme-medium); color: inherit; cursor: pointer; background: var(--page); border: 1px solid var(--outline); border-radius: var(--theme-radius-small);
 }
 :is(.sf-tool, .sf-checklist, .sf-block) button:where(:not(.sf-button, .sf-el)):focus-visible {
@@ -102,7 +102,7 @@
 /* Only a cut preview fades, at the side where its lines go on. */
 .sf-tool.clamped:has(> .sf-tool-more) > .sf-tool-body { mask-image: linear-gradient(black 70%, transparent); }
 .sf-tool.clamped.tail:has(> .sf-tool-more) > .sf-tool-body { mask-image: linear-gradient(transparent, black 30%); }
-.sf-tool-more { display: block; margin: var(--theme-space-4) var(--theme-space-8) var(--theme-space-4) auto; }
+.sf-tool-more { margin: 0 0 var(--theme-space-4) calc(var(--theme-space-10) - var(--theme-space-6)); }
 .sf-tool-ask { padding: var(--theme-space-6) var(--theme-space-9); }
 .sf-tool-ask.card { border-block-start: 1px solid var(--outline); }
 .sf-tool-ask.strip, .sf-tool-ask-foot { display: flex; align-items: center; gap: var(--theme-space-6); flex-wrap: wrap; }

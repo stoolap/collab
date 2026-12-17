@@ -44,7 +44,7 @@ const CodeLine = memo(function CodeLine({ value, lang, lineNo, gutter, mark }: {
 });
 
 export function More({ count, open, tail, kind, toggle }: { count: number; open: boolean; tail?: boolean; kind: "ansi" | "code"; toggle(): void }) {
-  return <button type="button" className={classes(`sf-${kind}-more`, open && "open", tail && "tail")} aria-expanded={open}
+  return <button type="button" className={classes("sf-more", `sf-${kind}-more`, open && "open", tail && "tail")} aria-expanded={open}
     onClick={e => { e.stopPropagation(); toggle(); }}>{open ? "Show less" : `${count} ${tail ? "earlier" : "more"} ${count === 1 ? "line" : "lines"}`}</button>;
 }
 
