@@ -1,4 +1,57 @@
 import assert from "node:assert/strict";
+import { readKind } from "./kind-browser.mjs";
+
+export async function verifyApprovalLooks({ evaluate, send }) {
+  const records = readKind("tool");
+  records.find(r => r.verb === "o").body.mode = "inline";
+  const main = records.find(r => r.verb === "f").body.ops[0][4];
+  const stripTool = main.c.find(node => node.id === "main.strip");
+  const scopesTool = main.c.find(node => node.id === "main.scopes");
+  stripTool.p.ask.text = "Allow this push to the shared release branch and update its tracking reference?";
+  const root = "document.querySelector('.tsp-surface').shadowRoot";
+  const draw = (tool, dark) => {
+    main.c = [tool];
+    return evaluate(`window.drawKind(${JSON.stringify(records)}, ${dark}, 0, { reader: true, height: 700 })`);
+  };
+  const dimensions = width => send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+  for (const width of [360, 1100]) {
+    await dimensions(width);
+    for (const dark of [false, true]) {
+      const scene = `${width}px, ${dark ? "dark" : "light"}`;
+      await draw(scopesTool, dark);
+      const scope = await evaluate(`(() => {
+        const root = ${root};
+        const style = el => getComputedStyle(el);
+        const selected = root.querySelector('.sf-tool-scope[aria-checked="true"]');
+        const other = root.querySelector('.sf-tool-scope[aria-checked="false"]');
+        const radio = selected.querySelector('.radio');
+        const probe = document.createElement('i');
+        selected.append(probe);
+        probe.style.color = 'var(--sf-c-accent)';
+        const accent = style(probe).color;
+        probe.style.color = 'var(--theme-muted)';
+        const muted = style(probe).color;
+        probe.remove();
+        return { row: selected.getBoundingClientRect().height, border: style(selected).borderTopWidth,
+          clear: style(selected).backgroundColor === 'rgba(0, 0, 0, 0)', muted: style(other).color === muted,
+          radio: radio.getBoundingClientRect().width, ring: style(radio).boxShadow.includes(accent) };
+      })()`);
+      assert.deepEqual(scope, { row: 30, border: "0px", clear: true, muted: true, radio: 16, ring: true }, `scope at ${scene}`);
+      await draw(stripTool, dark);
+      const strip = await evaluate(`(() => {
+        const strip = ${root}.querySelector('.sf-tool-ask.strip');
+        const icon = strip.querySelector('.sf-tool-ask-ic svg');
+        const text = strip.querySelector('.sf-tool-ask-text').getBoundingClientRect();
+        const foot = strip.querySelector('.sf-tool-ask-foot').getBoundingClientRect();
+        return { icon: icon?.getBoundingClientRect().width, ring: getComputedStyle(strip).boxShadow.includes('inset'),
+          fits: text.right <= foot.left && strip.scrollWidth === strip.clientWidth };
+      })()`);
+      assert.deepEqual(strip, { icon: 14, ring: true, fits: true }, `strip at ${scene}`);
+    }
+  }
+  await dimensions(1000);
+  console.log("Chromium: scope rows and warning strips match their Tern geometry in both themes");
+}
 
 export async function verifyWorkRows({ evaluate, send }) {
   const dimensions = width => send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });

@@ -212,6 +212,7 @@
   --theme-permission-rule: color-mix(in srgb, var(--theme-warning) 22%, transparent);
   --theme-permission-badge-fill: color-mix(in srgb, var(--theme-warning) 12%, transparent);
   --theme-permission-dot-size: 6px;
+  --theme-permission-scope-ring: 1.5px;
   --theme-permission-draft-cap: 28cqh;
   --theme-black: #000;
   --theme-white: #fff;

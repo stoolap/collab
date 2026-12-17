@@ -72,12 +72,15 @@ function ToolApproval({ view, look }: { view: NodeView; look: string }) {
     };
     const handlers = view.press(resolve, () => view.emit({ ev: "action", act, ...(sentScope !== undefined && { value: sentScope }) }));
     return <button type="button" className="sf-button sf-tool-ask-btn" data-variant={act === "allow" ? "primary" : act === "deny" ? "quiet" : undefined}
+      data-size={look === "strip" ? "sm" : undefined}
       {...ownClick({ ...handlers, onPointerDown: e => { e.preventDefault(); handlers.onPointerDown(e); } })}>
       <span className="sf-btn-label">{label}</span>{act === "allow" && look !== "strip" && <span aria-hidden="true"><Keys keys="enter" attrs={{ className: "sf-kbd" }} /></span>}</button>;
   };
   const question = text(ask.text) ?? (look === "card" ? undefined : look === "strip" ? "Allow this command?" : "Allow this?");
   return <div className={`sf-tool-ask ${look}`}>
-    {question && <div className="sf-tool-ask-text">{question}</div>}
+    {look === "strip" ? <div className="sf-tool-ask-text">
+      <span className="sf-tool-ask-ic" aria-hidden="true"><Icon name="warn" /></span><span>{question}</span>
+    </div> : question && <div className="sf-tool-ask-text">{question}</div>}
     {scopes.length > 0 && <div className="sf-tool-scopes" role="radiogroup">{scopes.map(scope => {
       const id = text(scope.id);
       return id !== undefined && <button type="button" key={id} className={classes("sf-tool-scope", sentScope === id && "on")} role="radio" aria-checked={sentScope === id}
