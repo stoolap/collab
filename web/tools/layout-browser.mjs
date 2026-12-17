@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { imagesReady } from "./image-browser.mjs";
 import { readJsonl, readKind } from "./kind-browser.mjs";
 import { verifyMemberHeader, verifyPanelStreams } from "./member-browser.mjs";
 import { visibleContrast } from "./theme-browser.mjs";
@@ -810,7 +812,9 @@ async function verifyCodeFence({ evaluate, send, shots, capture }) {
 
 // Every neighbour pair the conversation can have, Markdown blocks in a message, and folded closing notes, as transcript.rs draws them.
 function rhythmScenes() {
-  const n = (id, k, p, c) => ({ id, k, p, ...(c ? { c } : {}) });
+  const image = readKind("image").find(record => record.verb === "b");
+  const png = createHash("sha256").update(Buffer.from(image.body, "base64")).digest("hex");
+  const n =(id, k, p, c) => ({ id, k, p, ...(c ? { c } : {}) });
   const avatar = (id, who) => n(`${id}.avatar`, "avatar", { text: who, seed: who, size: "sm", key: "avatar" });
   const msg = (who, text, p = {}) => id => {
     const own = who === "robin", head = !own && !p.continued;
@@ -841,8 +845,13 @@ function rhythmScenes() {
       "After the code with **bold**, a [link](https://example.com) and `code` on one line.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nAfter the table.\n\n> quote\n\nAfter the quote.")],
     notes: [note("Two short lines.\nThe second one."), note(`${two} ${two} ${two}`), note("## Result\n\nA note that does not fit:\n\n- first item\n- second item\n- third item"),
       note("**Bold**, a [link](https://example.com), `code`.\n\n| a | b |\n|---|---|\n| 1 | 2 |"), recap("@pebble · Nothing left.")],
+    bubbles: [msg("robin", "Palet ayrı görevde bitiyor."), msg("cedar", "Palet ayrı görevde bitiyor."),
+      msg("robin", "A longer prompt that wraps onto a second line at narrow widths and onto more lines when the window is a phone's."),
+      msg("cedar", "- first item\n- second item"), msg("cedar", "```ts\nconst bubble = { padding: \"10px 16px\" };\n```"),
+      ...["robin", "cedar"].map(who => id => { const made = msg(who, "The screenshot:")(id); made.c.splice(1, 0, n(`${id}.img`, "image", { blob: png, alt: "screenshot", w: 480, h: 320, key: "img" })); return made; })],
   };
   return Object.entries(scenes).map(([name, nodes]) => [name, [
+    ...(name === "bubbles" ? [image] : []),
     { dir: "out", verb: "o", body: { id: "rhythm", role: "demo.chat" } },
     { dir: "out", verb: "f", body: { sf: "rhythm", s: 1, ops: [["add", "main", "rhythm", null, n("main", "col", {}, nodes.map((make, i) => make(`m${i}`)))]] } },
   ]]);
@@ -864,7 +873,16 @@ async function verifyStreamRhythm({ evaluate, send, shots, capture }) {
     const h = md?.querySelector('h2');
     const heading = h && { above: box(h).top - box(h.closest('.md').previousElementSibling).bottom, below: box(h.closest('.md').nextElementSibling).top - box(h).bottom };
     const bubbles = [...main.querySelectorAll('.sf-message > .sf-msg-body')].filter(b => getComputedStyle(b).backgroundColor !== 'rgba(0, 0, 0, 0)')
-      .map(b => ({ pad: getComputedStyle(b).padding, text: b.innerText, lines: Math.round((box(b).height - px(b, 'paddingTop') - px(b, 'paddingBottom')) / px(b, 'lineHeight')) }));
+      .map(b => {
+        const inner = [...b.children].map(box), outer = box(b);
+        // The content's space to each bubble edge: the padding, not cut or overflowing.
+        const inset = [Math.min(...inner.map(r => r.left)) - outer.left, outer.right - Math.max(...inner.map(r => r.right)),
+          Math.min(...inner.map(r => r.top)) - outer.top, outer.bottom - Math.max(...inner.map(r => r.bottom))].map(v => Math.round(v * 10) / 10);
+        const img = b.querySelector('img.sf-img-frame');
+        return { pad: getComputedStyle(b).padding, text: b.innerText, inset, ratio: Math.round(outer.width / box(main).width * 100) / 100,
+          image: img && { loaded: img.complete && img.naturalWidth > 0, width: Math.round(box(img).width) },
+          lines: Math.round((outer.height - px(b, 'paddingTop') - px(b, 'paddingBottom')) / px(b, 'lineHeight')) };
+      });
     const notes = [...main.querySelectorAll('.sf-card.collapsible')].map(card => {
       const body = card.querySelector('.sf-card-body'), head = card.querySelector('.sf-card-head'), title = head.querySelector('.sf-head');
       const first = body.querySelector('p, h2'), chev = head.querySelector('.sf-chev');
@@ -881,13 +899,16 @@ async function verifyStreamRhythm({ evaluate, send, shots, capture }) {
     });
     return { gaps, line, blockGaps, heading, bubbles, notes, recaps };
   })()`;
-  for (const [width, big] of [[900, false], [360, false], [900, true]]) for (const [scene, records] of rhythmScenes()) {
+  const runs = rhythmScenes().flatMap(([scene, records]) => (scene === "bubbles" ? [[1100, false], [360, false]] : [[900, false], [360, false], [900, true]])
+    .map(([width, big]) => [width, big, scene, records]));
+  for (const [width, big, scene, records] of runs) {
     const name = `stream-rhythm-${scene}-${width}${big ? "-big" : ""}`;
     await send("Emulation.setDeviceMetricsOverride", { width, height: 1600, deviceScaleFactor: 1, mobile: false });
     await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, false, true)`);
     // Larger text: the theme's prose size and line grow, as a user's text setting would.
     if (big) await evaluate(`(() => { const s = document.querySelector('main .tsp-surface').shadowRoot.querySelector('.sf-surface').style;
       s.setProperty('--theme-prose-size', '20px'); s.setProperty('--theme-prose-line', '32px'); })()`);
+    if (scene === "bubbles") await imagesReady(evaluate, ".sf-img-frame", 2);
     await evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
     const got = await evaluate(measure);
     const where = `${name}: ${JSON.stringify(got)}`;
@@ -901,6 +922,19 @@ async function verifyStreamRhythm({ evaluate, send, shots, capture }) {
       assert.ok(got.bubbles.length >= 4 && got.bubbles.every(b => b.pad === "10px 16px"), `${name}: bubbles are padded 10 by 16 px: ${where}`);
       // The prompt's bubble; a reply's narrower width limit at 360 px belongs to #2057.
       assert.ok(got.bubbles.filter(b => b.text.startsWith("Palet")).at(-1).lines === 1, `${name}: a short sentence stays on one line: ${where}`);
+    }
+    if (scene === "bubbles") {
+      assert.equal(got.bubbles.length, 7, `${name}: every message has a bubble: ${where}`);
+      for (const b of got.bubbles) {
+        assert.ok(b.pad === "10px 16px" && b.ratio <= 0.78 + 0.01, `${name}: bubbles are padded 10 by 16 px within 78%: ${where}`);
+        // Text and list lines end short of the right edge; code and images fill the width and keep the padding.
+        assert.ok(Math.abs(b.inset[0] - 16) <= 0.5 && b.inset[1] >= 15.5 && Math.abs(b.inset[2] - 10) <= 0.5 && Math.abs(b.inset[3] - 10) <= 0.5,
+          `${name}: the content keeps the padding on every side: ${where}`);
+      }
+      const images = got.bubbles.filter(b => b.image);
+      assert.ok(images.length === 2 && images.every(b => b.image.loaded && b.image.width > 0 && Math.abs(b.inset[1] - 16) <= 0.5),
+        `${name}: an image fills its bubble inside the padding: ${where}`);
+      assert.equal(got.bubbles.filter(b => b.text.startsWith("Palet"))[0].lines, 1, `${name}: the prompt's short sentence stays on one line: ${where}`);
     }
     for (const offset of got.recaps) assert.ok(offset <= 1, `${name}: the closing note's icon centres on its first line: ${where}`);
     if (scene === "notes") {
