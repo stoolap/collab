@@ -60,16 +60,8 @@
   border: 1px solid var(--outline); background: var(--page); color: inherit; font: inherit; font-weight: var(--theme-medium); cursor: pointer; min-width: 0;
 }
 .sf-msg-acts { position: relative; }
-.sf-msg-act {
-  display: grid; place-items: center; flex: none; padding: 0;
-  inline-size: var(--theme-message-action-size); block-size: var(--theme-message-action-size);
-  border: 0; border-radius: var(--theme-radius-small); background: transparent; cursor: pointer;
-  color: var(--theme-message-action-ink); font: inherit;
-}
-.sf-msg-act:is(:hover, :focus-visible) { background: var(--theme-message-action-hover); color: var(--theme-text); }
-.sf-msg-act:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: -2px; }
+.sf-msg-act { --icon-action-hover: var(--theme-message-action-hover); }
 .sf-msg-act-ic { display: grid; }
-.sf-msg-act .sf-msg-act-ic .ico { width: var(--theme-message-action-icon); height: var(--theme-message-action-icon); }
 .sf-msg-act-ic:empty::before { content: "⋯"; }
 .sf-msg-copy-result { position: absolute; inset: auto auto 100% 0; pointer-events: none; white-space: nowrap; z-index: 1; }
 .sf-msg-copy-result:not(:empty) {
@@ -89,9 +81,6 @@
 .sf-message[data-variant="flat"] .sf-msg-copy-result:not(:empty) { inset-block: auto; inset-inline: auto calc(100% + var(--theme-space-4)); }
 @media (hover: hover) {
   .sf-message:not(.reveal, :hover, :focus-within) .sf-msg-acts:not(:has(.sf-msg-copy-result:not(:empty))) { opacity: 0; }
-}
-@media (hover: none) {
-  .sf-msg-act { inline-size: var(--theme-message-action-touch-size); block-size: var(--theme-message-action-touch-size); }
 }
 
 .sf-suggestions, .q-choices { display: flex; flex-wrap: wrap; gap: var(--theme-space-6); min-width: 0; }

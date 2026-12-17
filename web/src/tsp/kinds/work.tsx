@@ -1,6 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { object } from "../../engine";
 import { classes, number, ownClick, pick, plain, text, type NodeView, type Renderers } from "../common";
+import { useClipboard } from "./clipboard";
 import { spans } from "./text";
 import { Icon, Keys, toolIcon } from "./symbols";
 import { ChangeCounts, changeCount, preparingWrite } from "./work-meta";
@@ -118,6 +119,17 @@ const Target = memo(function Target({ kind, value }: { kind: string; value: unkn
 
 const approvalLabel: Readonly<Record<string, string>> = { once: "Allowed once", session: "Allowed this session", always: "Always allowed", denied: "Denied" };
 
+function CopyCommand({ command, canAct }: { command: string; canAct: NodeView["canAct"] }) {
+  const { copy, label, write } = useClipboard();
+  return <>
+    <button type="button" className="sf-tool-copy sf-icon-action" aria-label="Copy command" title="Copy command" data-result={copy}
+      {...ownClick({ onClick: () => { if (canAct()) write(command); } })}>
+      <Icon name={copy === "copied" ? "check" : copy === "failed" ? "x" : "copy"} />
+    </button>
+    <span className="sf-tool-copy-result" role="status">{label}</span>
+  </>;
+}
+
 function Tool(view: NodeView) {
   const { node, attrs, children, press, canAct, emit } = view;
   const p = node.props;
@@ -130,6 +142,8 @@ function Tool(view: NodeView) {
   const headCommand = status === "ask" && confirm === "card" && target === "command" && text(targetValue);
   const summary = headCommand && object(p.ask) ? text(p.ask.text) : undefined;
   const repeatsCommand = !!headCommand && (summary === headCommand || summary?.startsWith(`${headCommand}\n\n`));
+  const actions = records(p.tools);
+  const hasActions = actions.some(button => typeof button.id === "string");
   const approved = pick(p.approved, Object.keys(approvalLabel));
   const inline = p.frame === "inline";
   const preview = object(p.preview) ? p.preview : {};
@@ -192,10 +206,8 @@ function Tool(view: NodeView) {
       {status === "error" && <span className="sf-tool-st" aria-label="Error">⊗</span>}
       {status === "cancelled" && <span className="sf-tool-st" aria-label="Cancelled">⊘</span>}
       {fold.enabled && <span className="sf-chev" aria-hidden="true" />}
-      {command && <button type="button" className="sf-tool-copy" {...ownClick({ onClick: () => {
-        if (canAct()) navigator.clipboard?.writeText(command).catch(() => {});
-      } })}>Copy command</button>}
-      <span className="sf-tool-acts">{records(p.tools).map(button => {
+      {command && !hasActions && <CopyCommand command={command} canAct={canAct} />}
+      {hasActions && <span className="sf-tool-acts">{actions.map(button => {
         const id = text(button.id);
         if (id === undefined) return null;
         const handlers = id === "toggle" ? fold.events : press(current => records(current.props.tools).some(action => action.id === id) ? id : undefined, act => {
@@ -208,7 +220,7 @@ function Tool(view: NodeView) {
         return <button type="button" key={id} className="sf-tool-act" {...ownClick({ ...handlers,
           onKeyUp: e => { readMods(e); handlers.onKeyUp(e); }, onClick: e => { readMods(e); handlers.onClick(e); } })}>
           {text(button.label) ?? id}{button.keys !== undefined && <Keys keys={button.keys} />}</button>;
-      })}</span>
+      })}</span>}
     </div>
     {status === "ask" && <ToolApproval view={view} look={confirm} />}
     {tail !== undefined && more}<div className="sf-tool-body" ref={body} hidden={hidden}>{children}</div>{tail === undefined && more}

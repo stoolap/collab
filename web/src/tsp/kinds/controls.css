@@ -7,6 +7,19 @@
   --warn: var(--theme-warning);
 }
 
+.sf-icon-action {
+  display: grid; place-items: center; flex: none; padding: 0;
+  inline-size: var(--theme-icon-action-size); block-size: var(--theme-icon-action-size);
+  border: 0; border-radius: var(--theme-radius-small); background: transparent; cursor: pointer;
+  color: var(--theme-faint); font: inherit;
+}
+.sf-icon-action:is(:hover, :focus-visible) { background: var(--icon-action-hover, var(--theme-hover-fill)); color: var(--theme-text); }
+.sf-icon-action:focus-visible { outline: 2px solid var(--theme-accent); outline-offset: -2px; }
+.sf-icon-action .ico { width: var(--theme-icon-action-glyph); height: var(--theme-icon-action-glyph); }
+@media (hover: none) {
+  .sf-icon-action { inline-size: var(--theme-icon-action-touch-size); block-size: var(--theme-icon-action-touch-size); }
+}
+
 /* An `el` button looks like the button kind; its classes pick the variant and size, below a program's sheet. */
 .sf-button, :where(button.sf-el) {
   flex: none;

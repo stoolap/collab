@@ -107,9 +107,9 @@
   /* Extra space above a heading that is not the first block, in text lines. */
   --theme-markdown-heading-lines: .85;
   --theme-message-bubble-padding: var(--theme-space-10) var(--theme-space-16);
-  --theme-message-action-size: 22px;
-  --theme-message-action-touch-size: 24px;
-  --theme-message-action-icon: 13px;
+  --theme-icon-action-size: 22px;
+  --theme-icon-action-touch-size: 24px;
+  --theme-icon-action-glyph: 13px;
   --theme-motion-quick: .15s;
   --theme-motion-standard: .3s;
   --theme-motion-note: .22s;
@@ -179,7 +179,6 @@
   --theme-page: light-dark(#ffffff, #0d1117);
   --theme-panel: light-dark(#f6f8fa, #151b23);
   --theme-message-bubble-fill: light-dark(color-mix(in srgb, var(--theme-text) 6.5%, var(--theme-page)), color-mix(in srgb, var(--theme-text) 8.5%, var(--theme-page)));
-  --theme-message-action-ink: var(--theme-faint);
   --theme-message-action-hover: var(--theme-message-bubble-fill);
   --theme-floating: light-dark(#ffffff, var(--theme-panel));
   --theme-border: light-dark(#d1d9e0, #3d444d);

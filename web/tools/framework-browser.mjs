@@ -23,6 +23,7 @@ import { verifySheetMotion } from "./sheet-browser.mjs";
 import { verifyApprovalLooks, verifyTaskList, verifyWorkRows } from "./work-browser.mjs";
 import { capturePalette, verifyKindStyles, verifyRichSpans, verifyStyles } from "./style-browser.mjs";
 import { verifyThemeMeasures } from "./theme-browser.mjs";
+import { verifyToolCopy } from "./tool-copy-browser.mjs";
 import { verifyTrayReturn } from "./tray-return-browser.mjs";
 
 const args = process.argv.slice(2);
@@ -123,6 +124,7 @@ try {
     if (run("input")) await verifyComposerActions(ctx);
     if (run("layout")) {
       await verifyMessageActions(ctx, gestures);
+      await verifyToolCopy(ctx, gestures);
       await verifyThoughtSteps(ctx);
       await verifyApprovalLooks(ctx);
       await verifyWorkRows(ctx);

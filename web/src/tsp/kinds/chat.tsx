@@ -27,7 +27,7 @@ function MessageCopy({ id, label, icon, press, lookup }: {
     if (current) write(messageText(current, lookup));
   });
   return <>
-    <button type="button" className="sf-msg-act" data-act="copy" title={result ?? label} aria-label={label} {...ownClick(handlers)}>
+    <button type="button" className="sf-msg-act sf-icon-action" data-act="copy" title={result ?? label} aria-label={label} {...ownClick(handlers)}>
       <span className="sf-msg-act-ic" aria-hidden="true"><Icon name={copy === "copied" ? "check" : copy === "failed" ? "x" : icon} /></span>
     </button>
     <span className="sf-msg-copy-result" role="status">{result}</span>
@@ -91,7 +91,7 @@ export function Message(view: NodeView) {
           if (name === "activate" || name === "select") emit({ ev: name, item: node.id });
           else if (name !== "open" && name !== "zoom" && name !== "toggle") emit({ ev: "action", act: name });
         });
-        return <button type="button" key={act} className="sf-msg-act" data-act={act} title={label} aria-label={label} {...ownClick(handlers)}>
+        return <button type="button" key={act} className="sf-msg-act sf-icon-action" data-act={act} title={label} aria-label={label} {...ownClick(handlers)}>
           <span className="sf-msg-act-ic" aria-hidden="true"><Icon name={icon} /></span></button>;
       })}</div>}
       {status && <span className={classes("sf-msg-status", p.pending === true && "sf-fx-shimmer")}>{status}</span>}
