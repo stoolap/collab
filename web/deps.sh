@@ -1,4 +1,4 @@
-# Sourced by check.sh and day.sh from the web directory. It checks the tools, takes the dependency
+# Sourced by check.sh from the web directory. It checks the tools, takes the dependency
 # cache's lock on descriptor 3, copies the web tree to "$work" and links the cached node_modules
 # there; it ends in "$work". The lock holds until descriptor 3 closes; "$work" goes on exit.
 

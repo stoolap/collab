@@ -77,6 +77,34 @@ test("when shown, a hidden replay publishes only the last tree and last focus", 
   expect(closed).toEqual(["s1"]);
 });
 
+test("a replay retains a row across 200 additions and removes it when the 300-row window advances", () => {
+  let publications = 0;
+  const replay = new Replay(registry, { update: () => publications++, close() {}, warn: message => { throw new Error(message); } });
+  const rows = (start: number, count: number) => Array.from({ length: count }, (_, i) => add(`row${start + i}`, "main", "text", { text: `Row ${start + i}` }));
+  replay.accept(open);
+  replay.accept(frame(1, [add("main", "s1", "col"), ...rows(0, 80)]));
+  const surface = replay.surface("s1")!;
+  const kept = surface.node("row20");
+  const before = publications;
+  replay.visibility(true);
+  for (let i = 0; i < 4; i++) replay.accept(frame(i + 2, rows(80 + i * 50, 50)));
+  expect(publications).toBe(before);
+  replay.visibility(false);
+  expect(publications).toBe(before + 1);
+  expect(surface.node("row20")).toBe(kept);
+  for (let i = 0; i < 6; i++) {
+    const start = 280 + 50 * i;
+    const first = Math.max(start - 300, 0);
+    const end = start + 50 - 300;
+    const evicted = Array.from({ length: end - first }, (_, n) => ["del", `row${first + n}`]);
+    replay.accept(frame(i + 6, [...evicted, ...rows(start, 50)]));
+  }
+  expect(surface.error).toBeUndefined();
+  expect(surface.node("row20")).toBeUndefined();
+  expect(surface.node("main")?.children).toHaveLength(300);
+  expect(surface.node("main")?.children[0]).toBe("row280");
+});
+
 function play(source: string, update: Notices["update"]) {
   const replay = new Replay(registry, {
     update: (surface, delta) => {

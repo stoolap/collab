@@ -24,8 +24,8 @@ current output of the Rust view.
 
 ## Paper Kite demo day
 
-Generate a 98-second SDK recording with the same group and tasks as the
-decision-desk sample. The test starts no members and writes no file in the
+Generate a 98-second SDK recording of the sample group. The test starts no
+members and writes no file in the
 checkout. It verifies the recorded cards, streamed text, and decision holds.
 
 ```sh
@@ -43,9 +43,10 @@ grows to 30 lines in just over five seconds, overlapping the reply. The reply ru
 for more than six seconds and splits a table row, a code fence, and bold text
 across updates.
 
-`paper-kite.jsonl` here is that file, checked in for `frame.html?day` and
-the web tests. The Rust test `checked_in_web_day_has_every_scene` checks it
-with the same rules; copy a fresh export over it when the day changes.
+The web test plays `paper-kite.jsonl` through `mountTsp`. You can also
+open the file in `framework.html`. The Rust test
+`checked_in_web_day_has_every_scene` checks the recording; copy a fresh
+export over it when the day changes.
 
 `../registry.json` lists the node kinds, properties, and roles from the Rust
 view tests. A `pending` entry records an emitted feature without claiming the

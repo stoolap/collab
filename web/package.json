@@ -7,11 +7,6 @@
     "check": "tsc --noEmit && vitest run && vite build"
   },
   "dependencies": {
-    "@fontsource-variable/geist": "5.3.1",
-    "@fontsource-variable/geist-mono": "5.3.1",
-    "@radix-ui/react-collapsible": "1.2.5",
-    "@radix-ui/react-popover": "1.4.0",
-    "@radix-ui/react-radio-group": "1.5.5",
     "marked": "18.4.2",
     "react": "19.3.1",
     "react-dom": "19.3.1"
@@ -22,7 +17,6 @@
     "@types/node": "22.20.8",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
-    "axe-core": "4.14.1",
     "jsdom": "28.1.0",
     "typescript": "6.0.3",
     "vite": "8.4.4",

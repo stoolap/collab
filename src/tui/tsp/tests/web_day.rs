@@ -286,15 +286,14 @@ fn validate_day(log: &str) {
     for marker in ["/home/", "/Users/", "/tmp/", "https://", "accountId", "api_key", "unit test starts no", "database error:"] {
         assert!(!log.contains(marker), "Unexpected fixture content: {marker}");
     }
-    let sample = include_str!("../../../../web/src/screens/frame/sample.ts");
     for name in PEOPLE {
-        assert!(sample.contains(&format!("{{ name: \"{name}\"")) && log.contains(&format!("\"dock.tray.{name}\"")), "missing member {name}");
+        assert!(log.contains(&format!("\"dock.tray.{name}\"")), "missing member {name}");
     }
     for (id, title, _) in TASKS {
-        assert!(sample.contains(&format!("{{ id: {id}, title: \"{title}\"")) && log.contains(&format!("task {id}: {title}")), "missing task {id}");
+        assert!(log.contains(&format!("task {id}: {title}")), "missing task {id}");
     }
     for marker in ["Paper Kite", "2030-04-06", PLAN, CHECK] {
-        assert!(sample.contains(marker) && log.contains(marker), "missing sample detail {marker}");
+        assert!(log.contains(marker), "missing fixture detail {marker}");
     }
 
     let frames: Vec<_> = messages.iter().filter(|m| m["verb"] == "f").collect();

@@ -18,6 +18,15 @@ test("every kind collab sends has its own fixture", () => {
   expect(collabKinds.filter(kind => !fixtures.includes(kind))).toEqual([]);
 });
 
+test("every kind, property and role still pending in the registry says why", () => {
+  const { reason, kinds, roles } = registry.pending;
+  const said = reason.overrides as Record<string, string>;
+  for (const [kind, props] of Object.entries(kinds)) {
+    for (const prop of props) expect(said[`${kind}.${prop}`] ?? said[kind], `${kind}.${prop}`).toMatch(/\w{4,}.*\./);
+  }
+  for (const role of roles) expect(said[`role ${role.split(".")[0]}`] ?? said[`role ${role}`], role).toMatch(/\w{4,}.*\./);
+});
+
 test.each(fixtures)("%s.jsonl plays in the web's replay without a surface error and holds its kind", name => {
   const kinds = new Set<string>();
   const replay = new Replay(registry, {

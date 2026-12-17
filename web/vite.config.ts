@@ -13,9 +13,7 @@ export default defineConfig({
   ],
   build: {
     rollupOptions: {
-      input: { main: "index.html", catalog: "catalog.html", frame: "frame.html", replay: "replay.html", tsp: "tsp.html", framework: "framework.html" },
-      // Radix marks its modules "use client" for server rendering; a browser-only bundle has nothing to keep
-      onwarn(warning, warn) { if (warning.code !== "MODULE_LEVEL_DIRECTIVE") warn(warning); },
+      input: { framework: "framework.html" },
     },
   },
 });
