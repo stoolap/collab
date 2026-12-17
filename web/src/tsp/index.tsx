@@ -72,6 +72,11 @@ const conversation = {
   toast: { View: Toast, props: ["text", "sub", "ttl", "action", "label"] },
 } satisfies Renderers;
 
+export const rendererFamilies = {
+  layout, panes, symbols, controls, prose, work, images, conversation, editor, elements, overlay, picker, motion, meter, chart,
+} satisfies Record<string, Renderers>;
+const builtInRenderers: Renderers = Object.assign({}, ...Object.values(rendererFamilies));
+
 export type { Message, Renderers, SurfaceEvent };
 export type { NodeView, Renderer } from "./common";
 export type Reply = TerminalCapabilities & { r: "hello"; v: 1; term: string; kinds: string[]; features: string[]; dark: boolean };
@@ -108,8 +113,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
   const doc = host.ownerDocument;
   const mounted = new Map<string, Mounted>();
   const blobs = new Blobs();
-  const renderers = { ...layout, ...panes, ...symbols, ...controls, ...prose, ...work, ...images, ...conversation, ...editor, ...elements,
-    ...overlay, ...picker, ...motion, ...meter, ...chart, ...options.renderers };
+  const renderers = { ...builtInRenderers, ...options.renderers };
   const kinds = Object.keys(renderers);
   const registry: Registry = {
     kinds: Object.fromEntries(Object.entries(renderers).map(([kind, { props }]) => [kind, [...commonProps, ...props]])),
