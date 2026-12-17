@@ -143,6 +143,29 @@ test("a control inside a row with an action sends only its own event, by mouse, 
   view.done();
 });
 
+test("a button cancels an unfinished key on blur and a touch on pointercancel", async () => {
+  const view = mount();
+  act(() => {
+    view.tsp.accept(out("o", { id: "s" }));
+    view.tsp.accept(out("f", { sf: "s", s: 1, ops: [add("main", "s", "col", {}, [
+      { id: "ok", k: "button", p: { text: "OK" } },
+    ])] }));
+  });
+  const button = view.node("ok");
+  act(() => button.focus());
+  fireEvent.keyDown(button, { key: " " });
+  act(() => { button.blur(); button.focus(); });
+  fireEvent.keyUp(button, { key: " " });
+  expect(view.sent).toEqual([]);
+
+  const user = userEvent.setup();
+  await user.pointer({ target: button, keys: "[TouchA>]" });
+  fireEvent.pointerCancel(button);
+  fireEvent.click(button, { detail: 1 });
+  expect(view.sent).toEqual([]);
+  view.done();
+});
+
 test("buttons draw their documented parts and states, and a group's size wins", () => {
   const view = mount();
   act(() => {

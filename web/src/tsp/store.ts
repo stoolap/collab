@@ -290,7 +290,8 @@ export class ViewStore {
     return {
       onPointerDown: e => { if (e.button === 0) start(e.currentTarget); },
       onPointerCancel: cancel,
-      onBlur: cancel,
+      // A touch can move focus after pointerup but before click. Only a keyboard press needs focus until release.
+      onBlur: e => { if (this.#press?.key !== undefined) cancel(e); },
       onKeyDown: e => {
         if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
         e.preventDefault();

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { joinKeys, readKind } from "./kind-browser.mjs";
+import { joinKeys, readJsonl, readKind } from "./kind-browser.mjs";
 
 export async function verifyEditing({ evaluate, send }, { harness }) {
   // The real keyboard on a focused button: Enter and Space each send its action once; a busy or disabled button sends nothing.
@@ -23,6 +23,7 @@ export async function verifyEditing({ evaluate, send }, { harness }) {
     assert.deepEqual(sent, [action, action], "keyboard");
   }
   console.log("Chromium: Enter and Space on a focused button send one event each; busy and disabled buttons send none");
+  await verifyMixedButtonInput({ evaluate, send, harness });
   // Native editing needs the browser's layout: ↑ and ↓ move between drawn lines (soft-wrapped too), a double click
   // selects a word, a drag selects, and typing replaces the selection with one edit.
   {
@@ -174,6 +175,38 @@ export async function verifyEditing({ evaluate, send }, { harness }) {
     assert.deepEqual(joinKeys(await evaluate("window.kindEvents")), [{ k: "örnek" }], "the composer's composed text");
   }
   console.log("Chromium: collab's five fields are each one box, read by name and text; a secret's typed and composed text stays out of the tree");
+}
+
+async function verifyMixedButtonInput({ evaluate, send, harness }) {
+  const receipt = readJsonl(new URL("../fixtures/turn-receipt.jsonl", import.meta.url));
+  const cases = [
+    [readKind("button"), "main.variants.default", "default"],
+    [receipt, "main.turn.receipt.acts.show", "peek"],
+  ];
+  const results = [];
+  await send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  try {
+    const touch = (type, ...touchPoints) => send("Input.dispatchTouchEvent", { type, touchPoints });
+    for (const [records, id, act] of cases) {
+      await evaluate(`window.drawKind(${JSON.stringify(records)}, false, 0)`);
+      await evaluate(`window.focusOn(${JSON.stringify(id)})`);
+      await harness("key", "Enter");
+      const point = await evaluate(`window.centerOf(${JSON.stringify(id)})`);
+      await touch("touchStart", point);
+      await touch("touchEnd");
+      results.push({ id, events: await evaluate(`(async () => {
+        for (let i = 0; i < 30 && window.kindEvents.length < 2; i++) await new Promise(requestAnimationFrame);
+        return window.kindEvents;
+      })()`) });
+    }
+  } finally {
+    await send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  }
+  assert.deepEqual(results, cases.map(([, id, act]) => {
+    const event = { ev: "action", id, act, sf: "s1" };
+    return { id, events: [event, event] };
+  }), "Enter and the first touch on the same button each send one action");
+  console.log("Chromium: Enter and the next touch each activate the focused button once");
 }
 
 export async function verifyComposerActions({ evaluate, send }) {
