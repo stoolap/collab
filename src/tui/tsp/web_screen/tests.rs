@@ -527,21 +527,26 @@ fn the_tab_keeps_quiet_only_while_the_person_works_in_tern() {
     driver.join().unwrap().unwrap();
 }
 
-/// A one-time record (all work finished) goes to the tab connected then.
+/// A one-time record (all work finished) goes to the tab connected then,
+/// quiet as the status is while the person works in Tern.
 #[test]
 fn a_finished_record_goes_once_to_the_connected_tab() {
     let mut app = app();
     let inbox = WebScreenInbox::default();
     let (mut browser, events) = browser(&inbox);
     let done = "\x1b]7501;state=done:app=collab:msg=QWxs\x1b\\";
-    browser.once(done);
+    browser.once(done, false);
     let (tab, terminal, wake) = Tab::new("collab-web", 8, 70);
     assert!(inbox.attach(inbox.reserve(), Box::new(terminal), wake));
     wake_loop(&mut browser, &mut app, &events, |b, _| b.wants_ticks());
     browser.status("\x1b]7501;state=idle:app=collab\x1b\\", false);
     assert_eq!(tab.until(|s| s.starts_with("\x1b]7501;")), "\x1b]7501;state=idle:app=collab\x1b\\");
-    browser.once(done);
+    browser.once(done, false);
     assert_eq!(tab.until(|s| s.starts_with("\x1b]7501;")), done);
+    // nothing pressed in the tab: Tern shown, the person is there
+    assert!(browser.quiet(true, None) && !browser.quiet(false, None));
+    browser.once(done, browser.quiet(true, None));
+    assert_eq!(tab.until(|s| s.starts_with("\x1b]7501;")), "\x1b]7501;state=done:app=collab:msg=QWxs:quiet=1\x1b\\");
 }
 
 #[test]

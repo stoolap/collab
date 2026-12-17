@@ -60,11 +60,15 @@ export class SystemNotices {
       if (!this.#open?.done) this.close();
       return;
     }
+    // Seen in Tern, this event or one before it: no notice stays open, and no offer comes for it.
+    if (status.quiet) {
+      this.close();
+      this.#missed = false;
+    }
     const key = `${status.state}:${status.kind ?? ""}:${status.msg ?? ""}`;
     if (read(this.env.session, seenKey) === key) return;
     write(this.env.session, seenKey, key);
     this.close();
-    // Seen in Tern.
     if (status.quiet || !this.#away()) return;
     this.#missed = true;
     if (!this.on) return;
@@ -72,6 +76,8 @@ export class SystemNotices {
       const note = new this.env.Notification!(status.title || "Collab", { body: cut(status.msg ?? ""), tag: "collab", icon: this.env.icon?.() });
       note.onclick = () => {
         this.env.focus();
+        // A notice closed since (resolved, or replaced by a newer one) only brings the tab forward.
+        if (this.#open?.note !== note) return;
         this.close();
         this.env.returned();
       };

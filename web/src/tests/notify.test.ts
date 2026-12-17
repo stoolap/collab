@@ -94,6 +94,19 @@ test("a quiet record is seen in Tern: no notice, the open one closes, and it is 
   expect(shown).toHaveLength(1);
 });
 
+test("the same event turning quiet closes its notice and brings no offer", () => {
+  const { notices, shown } = fixture();
+  notices.status(ask);
+  notices.status({ ...ask, quiet: true });
+  expect([shown.length, shown[0].closed]).toEqual([1, true]);
+  const asked = fixture({ permission: "default", choice: null });
+  asked.notices.status(ask);
+  asked.notices.status({ ...ask, quiet: true });
+  asked.page.hidden = false;
+  asked.page.focused = true;
+  expect(asked.notices.back()).toBe(false);
+});
+
 test("a resolved event closes its notice; finished work stays until the person is back or a new one comes", () => {
   const { notices, shown, page } = fixture();
   notices.status(ask);
@@ -115,6 +128,19 @@ test("a click brings the tab forward, closes the notice and tells collab only th
   notices.status(message);
   shown[0].onclick?.();
   expect([page.focus, page.returned, shown[0].closed]).toEqual([1, 1, true]);
+});
+
+test("a late click on a replaced or resolved notice only brings the tab forward", () => {
+  const replaced = fixture();
+  replaced.notices.status(message);
+  replaced.notices.status(failed);
+  replaced.shown[0].onclick?.();
+  expect([replaced.page.focus, replaced.page.returned, replaced.shown[1].closed]).toEqual([1, 0, false]);
+  const resolved = fixture();
+  resolved.notices.status(message);
+  resolved.notices.status(working);
+  resolved.shown[0].onclick?.();
+  expect([resolved.page.focus, resolved.page.returned]).toEqual([1, 0]);
 });
 
 test("the body is cut at 120 characters", () => {

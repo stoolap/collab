@@ -942,7 +942,7 @@ impl App {
                     let _ = s.write_raw(status.as_bytes());
                 }
                 if let Some(web) = &web {
-                    web.once(&status);
+                    web.once(&status, web.quiet(tern.is_some() && visible, tern_pressed_at));
                 }
                 reported.clear();
             }
@@ -981,8 +981,7 @@ impl App {
                 self.program_status(&mut status, &mut scratch);
             }
             if let Some(web) = web.as_mut().filter(|_| web_status) {
-                let quiet = tern.is_some() && visible && tern_pressed_at >= web.pressed_at;
-                web.status(&status, quiet);
+                web.status(&status, web.quiet(tern.is_some() && visible, tern_pressed_at));
             }
             let hidden_question = if visible { None } else { self.hidden_question(scratch.question_entry()) };
             let hidden_serial = hidden_question.map(|i| self.entries[i].serial);

@@ -264,6 +264,12 @@ const CLOSE_WAIT: Duration = Duration::from_millis(250);
 /// How often a worker with a full queue looks again.
 const NOTICE_RETRY: Duration = Duration::from_millis(2);
 
+/// The end of the tab's copy of an OSC 7501 record: `quiet=1` when the
+/// person sees it in Tern.
+fn status_tail(quiet: bool) -> &'static str {
+    if quiet { ":quiet=1\x1b\\" } else { "\x1b\\" }
+}
+
 impl Drop for Drive {
     fn drop(&mut self) {
         self.control.ended.store(true, Ordering::Release);
@@ -414,7 +420,7 @@ pub(super) struct Browser {
     /// The OSC 7501 status this tab has, as sent: empty for a new tab.
     status: String,
     /// When the person last pressed or typed in this tab.
-    pub(super) pressed_at: Option<Instant>,
+    pressed_at: Option<Instant>,
 }
 
 impl Browser {
@@ -461,7 +467,7 @@ impl Browser {
     pub(super) fn status(&mut self, record: &str, quiet: bool) {
         let Some(worker) = self.worker.as_ref().filter(|_| self.connected()) else { return };
         let body = record.strip_suffix("\x1b\\").unwrap_or(record);
-        let tail = if quiet { ":quiet=1\x1b\\" } else { "\x1b\\" };
+        let tail = status_tail(quiet);
         if self.status.strip_suffix(tail) == Some(body) {
             return;
         }
@@ -471,12 +477,20 @@ impl Browser {
         worker.send(Command::Raw(self.status.clone()));
     }
 
-    /// Sends a one-time record (all work finished) to a connected tab. A
-    /// tab that connects later never gets it.
-    pub(super) fn once(&self, record: &str) {
+    /// Sends a one-time record (all work finished) to a connected tab,
+    /// with `quiet` as [`Self::status`] takes it. A tab that connects
+    /// later never gets it.
+    pub(super) fn once(&self, record: &str, quiet: bool) {
         if let Some(worker) = self.worker.as_ref().filter(|_| self.connected()) {
-            worker.send(Command::Raw(record.to_owned()));
+            let body = record.strip_suffix("\x1b\\").unwrap_or(record);
+            worker.send(Command::Raw([body, status_tail(quiet)].concat()));
         }
+    }
+
+    /// The person sees collab's status in Tern: Tern shows the surface
+    /// and their last press or keystroke was there, not in this tab.
+    pub(super) fn quiet(&self, tern_shown: bool, tern_pressed_at: Option<Instant>) -> bool {
+        tern_shown && tern_pressed_at >= self.pressed_at
     }
 
     pub(super) fn visible(&self) -> bool {
