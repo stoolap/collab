@@ -45,6 +45,21 @@ test("a streamed message property draws only that message", () => {
   expect(before.querySelector(".sf-msg-status")?.textContent).toBe("Edited");
 });
 
+test("message copy omits hidden branches, hidden spans and password values", async () => {
+  const { node, frame, sent } = fixture(message, { input: { props: ["text", "secret"], View: ({ attrs }) => <input {...attrs} type="password" /> } });
+  frame(2, [["add", "copy", "main", null, { id: "copy", k: "message", p: { actions: [{ act: "copy" }], reveal: "always" }, c: [
+    { id: "copy.md", k: "md", p: { text: "**Visible Markdown**" } },
+    { id: "copy.hidden", k: "col", p: { hidden: true }, c: [{ id: "copy.hidden.text", k: "text", p: { text: "hidden branch" } }] },
+    { id: "copy.spans", k: "text", p: { spans: [{ t: "public " }, { t: "hidden span ", s: "muted hide" }, { t: "text" }] } },
+    { id: "copy.secret", k: "input", p: { secret: true, text: "hidden password" } },
+  ] }]]);
+  const user = userEvent.setup();
+  const count = sent.length;
+  await user.click(within(node("copy")).getByRole("button", { name: "Copy" }));
+  expect(await navigator.clipboard.readText()).toBe("**Visible Markdown**\npublic text");
+  expect(sent).toHaveLength(count);
+});
+
 test("steps require the current answer and submit the reported and locally picked values", async () => {
   const { node, sent } = fixture(questions);
   const view = within(node("main.steps"));

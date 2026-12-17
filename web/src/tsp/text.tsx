@@ -58,6 +58,7 @@ function paint(run: Run): ReactNode {
 
 const paintRuns = (runs: Run[]) => runs.map((run, i) => <Fragment key={i}>{paint(run)}</Fragment>);
 const visible = (runs: Run[]) => runs.filter(run => !has(run, "hide"));
+export const visibleText = (value: unknown) => typeof value === "string" ? value : visible(readRuns(value)).map(run => run.t).join("");
 const size = (value: string) => Array.from(value).length;
 const fits = (runs: Run[], max: number) => runs.reduce((sum, run) => sum + size(run.t), 0) <= max;
 

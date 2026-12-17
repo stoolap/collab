@@ -16,7 +16,8 @@ does not compose a second view of a program's messages or answer forms.
   selection, but the browser has no trusted host directory, branch or PR
   to show. The tray and tape get native interactions in task 2010; step
   grouping and the thought chain belong to task 2009.
-- The message Copy command uses the source text of the delivered children.
+- The message Copy command uses source text. It skips hidden subtrees,
+  `hide` spans and secret fields.
   Terminal gestures for opening a host file, zooming an image and the
   copy flash are not synthesized. Reaction state belongs to the live
   node; a replacement ID does not keep an unacknowledged local reaction.

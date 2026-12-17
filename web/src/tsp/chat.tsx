@@ -1,17 +1,19 @@
 import { useState } from "react";
 import { object, type Node } from "../engine";
-import { classes, number, ownClick, pick, plain, text, type NodeView } from "./common";
+import { classes, number, ownClick, pick, text, type NodeView } from "./common";
 import { Icon, Keys } from "./symbols";
+import { visibleText } from "./text";
 
 const records = (value: unknown) => Array.isArray(value) ? value.filter(object) : [];
 const nameOf = (value: string) => value.replace(/[._-]/g, " ").replace(/^./, ch => ch.toUpperCase());
 const actionIcons: Readonly<Record<string, string>> = { copy: "copy", retry: "history", regenerate: "history", refresh: "history", edit: "list", share: "send", rewind: "history" };
 
 function messageText(node: Node, lookup: (id: string) => Node | undefined): string {
-  const own = plain(node.props.spans ?? node.props.text);
+  if (node.kind === "avatar" || node.props.hidden === true || node.props.secret === true) return "";
+  const own = visibleText(node.props.spans ?? node.props.text);
   return own || node.children.map(id => {
     const child = lookup(id);
-    return !child || child.kind === "avatar" ? "" : messageText(child, lookup);
+    return child ? messageText(child, lookup) : "";
   }).filter(Boolean).join("\n");
 }
 
