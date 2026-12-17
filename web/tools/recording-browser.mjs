@@ -272,6 +272,11 @@ export async function verifyContent(evaluate) {
         id: "main", k: "col", c: [
           { id: "probe", k: "button", p: { text: "Visible button" } },
           { id: "hidden", k: "button", p: { text: "Intentionally hidden", hidden: true } },
+          { id: "receipt", k: "row", p: { role: "omp.fleet.receipt", status: "done" }, c: [
+            { id: "acts", k: "row", p: { role: "omp.fleet.receipt.acts" }, c: [
+              { id: "show", k: "button", p: { text: "Show", actions: { click: "click" } } },
+            ] },
+          ] },
         ],
       }]] } },
     ];
@@ -284,6 +289,12 @@ export async function verifyContent(evaluate) {
   ]);
   assert.deepEqual(await contentProbe('[data-id="probe"] .sf-btn-label { display: none }'), [
     { id: "probe", kind: "button", label: "Visible button", rendered: "" },
+  ]);
+  assert.deepEqual(await contentProbe('[data-id="show"] { opacity: 0 }'), [
+    { id: "show", kind: "button", hidden: true, label: "Show" },
+  ]);
+  assert.deepEqual(await contentProbe('[data-id="show"] .sf-btn-label { display: none }'), [
+    { id: "show", kind: "button", label: "Show", rendered: "" },
   ]);
 }
 
@@ -324,6 +335,31 @@ export async function installRecordingPage(evaluate) {
         return value.map(span => typeof span === 'string' ? span
           : !span || /(?:^|\\s)(?:hide|key|icon)(?:\\s|$)/.test(span.s) ? '' : span.t ?? '').join('');
       }
+      function inspectLabel(element, id, kind, label) {
+        if (!element) {
+          errors.push({ id, kind, missing: true, label });
+          return;
+        }
+        const acts = element.parentElement;
+        const reveal = kind === 'button' && tidy(label) === 'Show' && element.matches('button')
+          && !element.checkVisibility(visibility) && matchMedia('(hover: hover)').matches
+          && acts?.matches('[data-role="omp.fleet.receipt.acts"]')
+          && acts.closest('[data-role="omp.fleet.receipt"]:not(:hover, :focus-within, [data-status="failed"])')
+          && getComputedStyle(acts).opacity === '0';
+        const focused = root.activeElement ?? document.activeElement;
+        // Check the real button and its label after focus, then restore the resting shot.
+        if (reveal) element.focus({ preventScroll: true });
+        if (!element.checkVisibility(visibility)) errors.push({ id, kind, hidden: true, label });
+        else {
+          const rendered = drawnText(element);
+          if (!rendered.includes(tidy(label))) errors.push({ id, kind, label, rendered });
+          if (kind === 'button' && !element.matches('button, [role="button"]')) errors.push({ id, kind, notAButton: true });
+        }
+        if (reveal && root.activeElement === element) {
+          element.blur();
+          focused?.focus({ preventScroll: true });
+        }
+      }
       function visit(id) {
         const node = surface.node(id);
         if (!node || node.props.hidden) return;
@@ -335,15 +371,7 @@ export async function installRecordingPage(evaluate) {
         // The composer shows its viewing label only when the tray cannot show it.
         if (element?.closest('[data-role="omp.composer.focus"]') && root.querySelector('.sf-tray.viewing:not(.crumb, .tier-dots) .sf-tray-card.viewed')) return;
         const label = plain(node.kind === 'button' || node.kind === 'text' ? node.props.text : node.kind === 'item' ? node.props.label : '');
-        if (label.trim() && !node.props.truncate && !node.props.clip) {
-          if (!element) errors.push({ id, kind: node.kind, missing: true, label });
-          else if (!element.checkVisibility(visibility)) errors.push({ id, kind: node.kind, hidden: true, label });
-          else {
-            const rendered = drawnText(element);
-            if (!rendered.includes(tidy(label))) errors.push({ id, kind: node.kind, label, rendered });
-            if (node.kind === 'button' && !element.matches('button, [role="button"]')) errors.push({ id, kind: node.kind, notAButton: true });
-          }
-        }
+        if (label.trim() && !node.props.truncate && !node.props.clip) inspectLabel(element, id, node.kind, label);
         const { avatar, end, foot } = node.props;
         // These slots place named children outside the normal body order.
         const slots = node.kind === 'message' ? [avatar] : node.kind === 'overlay' ? [end, foot] : [];
