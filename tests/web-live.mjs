@@ -229,8 +229,24 @@ try {
   ternSend("/web");
   await until("new page without a group restart", () => dom("document.querySelector('meta[name=fixture-update]')?.content === 'merged-page'"), 60000);
   await until("conversation after page update", () => has("Web smoke: permission denied."));
-  assert.equal(statSync(join(group, "web", sourceGit("rev-parse", "main"))).mode & 0o777, 0o700);
+  const updated = join(group, "web", sourceGit("rev-parse", "main"));
+  assert.equal(statSync(updated).mode & 0o777, 0o700);
   assert(!readFileSync(join(group, "collab.log"), "utf8").includes(code));
+  ctl("key", "Escape");
+
+  const installedPage = join(updated, "live.html");
+  const goodPage = readFileSync(installedPage, "utf8");
+  const badPage = "The installed page was changed after the build.";
+  const badDigest = "The web package asset does not match its digest.";
+  writeFileSync(installedPage, badPage);
+  const beforeBadUpdate = disconnects;
+  ternSend("/web");
+  await until("Tern reports the damaged package", () => ternText().includes(badDigest));
+  const response = await fetch(url, { signal: AbortSignal.timeout(4000) });
+  assert.equal(await response.text(), goodPage, "A failed update keeps serving the last verified page");
+  assert.equal(disconnects, beforeBadUpdate, "A failed update does not disconnect the tab");
+  assert(await has("Web smoke: permission denied."));
+  writeFileSync(installedPage, goodPage);
   ctl("key", "Escape");
 
   const beforeReload = await dom("performance.timeOrigin");
@@ -293,7 +309,19 @@ try {
   assert(await dom("webCloseCodes.at(-1) === 4001"));
   await shot("web-ended");
   assert.deepEqual(await headless.exited, { code: 0, signal: null });
-  console.log("Live web: Tern pairing, Help, permission, reload and restart; recording, terminal handoff, headless group and Ctrl+C verified.");
+
+  const damaged = child(collab, ["web", "serve", repo]);
+  const ready = await until("headless address before a failed restart", () => damaged.out.match(/Open (http:\/\/127\.0\.0\.1:\d+\/).*?Pairing code: (\d{3} ?\d{3})/s));
+  await pair(ready[1], ready[2].replace(" ", ""));
+  await until("headless conversation before a failed restart", () => has("Web smoke: worked without a tab."));
+  writeFileSync(installedPage, badPage);
+  await enter("/restart");
+  await until("failed restart reports the bad package", () => (damaged.err + damaged.out).includes(badDigest));
+  await until("failed restart ends the process", () => damaged.proc.exitCode !== null);
+  assert.deepEqual(await damaged.exited, { code: 1, signal: null });
+  await until("failed restart releases the group", offline);
+  await assert.rejects(fetch(ready[1], { signal: AbortSignal.timeout(2000) }), error => error.cause?.code === "ECONNREFUSED");
+  console.log("Live web: Tern pairing, Help, permission, reload and restart; recording, terminal handoff, headless group, Ctrl+C and damaged package recovery verified.");
 } catch (error) {
   const hideCode = text => text.replace(/\b\d{3} \d{3}\b/g, "[pairing code hidden]");
   for (const { proc, out, err } of children) console.error(`${proc.spawnfile}:\n${hideCode(out.slice(-4000))}\n${hideCode(err.slice(-4000))}`);

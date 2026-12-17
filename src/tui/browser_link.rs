@@ -79,7 +79,7 @@ impl Link {
     }
 
     pub(super) fn listening(&self) -> bool {
-        self.server.is_some() || self.restart.is_some()
+        self.server.is_some()
     }
 
     pub(super) fn group_closing(&self, restart: bool) {
@@ -155,13 +155,15 @@ impl Link {
                 if cancelled {
                     return Ok(false);
                 }
+                // If the package cannot load, release the inherited listener too.
+                let restart = self.restart.take();
                 let assets = result?;
                 if let Some(server) = &self.server {
                     if server.replace_assets(assets) {
                         self.notice(Window::Note("The browser page was updated. The connected tab will reload.".into()));
                         return Ok(true);
                     }
-                } else if let Some(restart) = self.restart.take() {
+                } else if let Some(restart) = restart {
                     self.server = Some(Server::resume(restart, assets, Arc::new(self.inbox.clone()))?);
                     self.window = None;
                     if self.interrupt.is_some() {
