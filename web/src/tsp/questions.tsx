@@ -1,0 +1,148 @@
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { object, type Node, type Props } from "../engine";
+import { classes, number, ownClick, pick, text, type NodeView } from "./common";
+import { Icon, Keys } from "./symbols";
+
+type Answer = string | string[];
+type Choice = { value: string; label: string; detail?: string };
+type Question = { id: string; prompt: string; description?: string; choices: Choice[]; multi: boolean; required: boolean; other: boolean };
+
+function questions(value: unknown): Question[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap(record => {
+    if (!object(record) || typeof record.id !== "string") return [];
+    const choices = (Array.isArray(record.choices) ? record.choices : []).flatMap(item => {
+      if (typeof item === "string") return [{ value: item, label: item }];
+      if (!object(item) || typeof item.value !== "string") return [];
+      return [{ value: item.value, label: text(item.label) ?? item.value, detail: text(item.detail) }];
+    });
+    return [{ id: record.id, prompt: text(record.prompt) ?? "", description: text(record.description), choices,
+      multi: record.multi === true, required: record.required === true, other: record.other === true || object(record.other) }];
+  });
+}
+
+const answer = (value: unknown): Answer | undefined => Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : text(value);
+const same = (a: unknown, b: unknown) => a === b || (Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => v === b[i]));
+const has = (value: Answer | undefined) => Array.isArray(value) ? value.length > 0 : !!value?.trim();
+const stepOf = (value: unknown, len: number) => Math.max(0, Math.min(len - 1, Math.floor(number(value) ?? 0)));
+
+function readQuestion(node: Node, id: string): Props | undefined {
+  if (!Array.isArray(node.props.items)) return;
+  return node.props.items.find((item): item is Props => object(item) && item.id === id);
+}
+
+function OtherSlot({ view, question, active }: { view: NodeView; question: Question; active: boolean }) {
+  const host = useRef<HTMLDivElement>(null);
+  const remembered = useRef<HTMLElement | undefined>(undefined);
+  const id = view.useNodeValue(view.node.id, (self, lookup) => question.other ? self?.children.find(childId => {
+    const input = lookup(childId);
+    return input?.kind === "input" && input.props.key === `${question.id}.other`;
+  }) : undefined);
+  useLayoutEffect(() => {
+    if (!active || !host.current || !remembered.current?.isConnected) return;
+    const root = host.current.getRootNode();
+    const focused = root instanceof ShadowRoot || root instanceof Document ? root.activeElement : null;
+    if (!focused || focused === document.body || focused.closest(".q-other[hidden]")) remembered.current.focus({ preventScroll: true });
+  }, [active]);
+  return id ? <div className="q-other" ref={host} hidden={!active} onFocusCapture={e => {
+    if (e.target instanceof HTMLElement) remembered.current = e.target;
+  }} onBlurCapture={e => {
+    if (active && e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) remembered.current = undefined;
+  }}>{view.child(id)}</div> : null;
+}
+
+export function Questions(view: NodeView) {
+  const { node, attrs, canAct, emit, press } = view;
+  const p = node.props;
+  const items = useMemo(() => questions(p.items), [p.items]);
+  const variant = pick(p.variant, ["inline", "list"]) ?? "steps";
+  const initial = stepOf(p.step, items.length);
+  const sent = object(p.answers) ? p.answers : undefined;
+  const [local, setLocal] = useState(() => ({ sent, initial, step: initial, edits: new Map<string, Answer>() }));
+  let state = local;
+  if (local.sent !== sent || local.initial !== initial) {
+    state = { sent, initial, step: local.initial === initial ? local.step : initial,
+      edits: new Map([...local.edits].filter(([id]) => same(local.sent?.[id], sent?.[id]))) };
+    setLocal(state);
+  }
+  const step = stepOf(state.step, items.length);
+  const current = items[step];
+  if (!current) return <div {...attrs} data-variant={variant} role="form" />;
+  const valueOf = (id: string) => state.edits.get(id) ?? answer(sent?.[id]);
+  const summary = (item: Question) => {
+    const value = valueOf(item.id);
+    return (Array.isArray(value) ? value : value === undefined ? [] : [value]).map(v => item.choices.find(choice => choice.value === v)?.label ?? v).join(", ");
+  };
+  const control = (resolve: (current: Node) => string | undefined, run: () => void) => {
+    const handlers = press(resolve, run);
+    return ownClick({ ...handlers, onPointerDown: e => { e.preventDefault(); handlers.onPointerDown(e); } });
+  };
+  const selected = valueOf(current.id);
+  const valid = items.every(item => !item.required || has(valueOf(item.id)));
+  const answered = items.filter(item => has(valueOf(item.id))).length;
+  const choiceControls = <div className="q-choices" role={current.multi ? "group" : "radiogroup"} aria-label={current.prompt}>
+    {current.choices.map(({ value, label, detail }, i) => {
+      const on = Array.isArray(selected) ? selected.includes(value) : selected === value;
+      const pressChoice = control(n => {
+        const question = readQuestion(n, current.id);
+        const choices = Array.isArray(question?.choices) ? question.choices : [];
+        return choices.some(choice => choice === value || object(choice) && choice.value === value)
+          ? JSON.stringify([n.props.step, current.id, question?.multi, value]) : undefined;
+      }, () => {
+        const old = Array.isArray(selected) ? selected : selected === undefined ? [] : [selected];
+        const next = current.multi ? on ? old.filter(v => v !== value) : [...old, value] : value;
+        const edits = new Map(state.edits).set(current.id, next);
+        setLocal({ ...state, edits });
+        emit({ ev: "change", item: current.id, value: next });
+      });
+      return <button key={value} type="button" className={classes("q-choice", variant !== "steps" && "q-chip", on && "on")}
+        role={current.multi ? "checkbox" : "radio"} aria-checked={on} {...pressChoice}>
+        {variant === "steps" && <span className={classes("q-mark", current.multi ? "q-box" : "q-dot")} aria-hidden="true">
+          {on && (current.multi ? <Icon name="check" /> : <i className="q-pip" />)}</span>}
+        <span className="q-text"><span className="q-label">{label}</span>{variant === "steps" && detail && <span className="q-detail">{detail}</span>}</span>
+        {on && current.multi && variant !== "steps" && <span className="q-tick" aria-hidden="true"><Icon name="check" /></span>}
+        {i < 9 && <span className="q-key" aria-hidden="true"><Keys keys={[String(i + 1)]} /></span>}
+      </button>;
+    })}
+  </div>;
+  const heading = (item: Question) => <div className="q-head"><span className="q-prompt">
+    {variant === "inline" && <span className="q-spark"><Icon name="sparkle" /></span>}{item.prompt}{item.required && <span className="q-req" aria-label="required">*</span>}
+    {variant === "inline" && items.length > 1 && <span className="q-count">{step + 1}/{items.length}</span>}</span>
+    {item.description && <span className="q-desc">{item.description}</span>}</div>;
+  const footButton = (act: string, label: string, allowed: boolean, primary: boolean, run: () => void) => <button type="button" className="sf-button"
+    data-variant={primary ? "primary" : "quiet"} aria-disabled={!allowed || undefined}
+    {...control(n => allowed && readQuestion(n, current.id) ? JSON.stringify([act, n.props.step, n.props.answers, current.id]) : undefined, run)}>{label}</button>;
+  const stepButton = (act: "back" | "skip" | "next", label: string, allowed = true) => footButton(act, label, allowed, act === "next", () => {
+    const edits = new Map(state.edits);
+    if (act === "skip") edits.set(current.id, current.multi ? [] : "");
+    setLocal({ ...state, edits, step: stepOf(step + (act === "back" ? -1 : 1), items.length) });
+    emit({ ev: "action", act, item: current.id });
+  });
+  const submit = () => footButton("submit", text(p.submit) || "Submit", valid, true, () => {
+    if (!canAct()) return;
+    const values = { ...sent, ...Object.fromEntries(state.edits) };
+    emit({ ev: "action", act: "submit", value: values });
+  });
+  return <div {...attrs} role="form" data-variant={variant}>
+    {variant === "list" ? <><div className="q-body">{items.map((item, i) =>
+      <div className={classes("q-q", i === step ? "open" : has(valueOf(item.id)) && "done")} key={item.id} role="group" aria-label={item.prompt}>
+        {i === step ? <>{heading(item)}{choiceControls}</> : <button className="q-head" type="button" {...control(n => readQuestion(n, item.id) ? item.id : undefined, () => {
+          setLocal({ ...state, step: i }); emit({ ev: "select", item: item.id });
+        })}><span className={has(valueOf(item.id)) ? "q-ok" : "q-num"}>{has(valueOf(item.id)) ? <Icon name="check" /> : i + 1}</span>
+          <span className="q-prompt">{item.prompt}{item.required && <span className="q-req" aria-label="required">*</span>}</span>
+          {has(valueOf(item.id)) && <span className="q-sum">{summary(item)}</span>}</button>}
+        {item.other && <OtherSlot view={view} question={item} active={i === step} />}</div>)}</div>
+      <div className="q-foot"><span className="q-count">{answered} of {items.length} answered</span><span className="q-fill" />{submit()}</div></> :
+      <div className="q-body">
+        {variant === "steps" && <div className="q-top"><div className="q-progress" role="progressbar" aria-label="Question progress" aria-valuemin={0}
+          aria-valuemax={items.length} aria-valuenow={step + 1}>{items.map((item, i) => <i key={item.id} className={classes("q-seg", i <= step && "on")} />)}</div>
+          <span className="q-count">{step + 1} of {items.length}</span></div>}
+        {heading(current)}{choiceControls}{items.filter(item => item.other).map(item => <OtherSlot key={item.id} view={view} question={item} active={current.id === item.id} />)}
+        {variant === "inline" ? <div className="q-hint">{text(p.hint) ?? [current.choices.length > 0 ? `1–${Math.min(9, current.choices.length)} picks` : "",
+          current.other && "or type an answer", !current.required && "skip to leave it"].filter(Boolean).join(" · ")}</div> :
+          <div className="q-foot">{step > 0 && stepButton("back", "Back")}<span className="q-fill" />
+            {!current.required && step < items.length - 1 && stepButton("skip", "Skip")}
+            {step === items.length - 1 ? submit() : stepButton("next", "Next", !current.required || has(selected))}</div>}
+      </div>}
+  </div>;
+}

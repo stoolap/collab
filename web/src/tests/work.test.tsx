@@ -1,29 +1,13 @@
 // @vitest-environment jsdom
-import { act, fireEvent, within } from "@testing-library/react";
+import { fireEvent, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, test } from "vitest";
+import { expect, test } from "vitest";
 import agent from "../../fixtures/kinds/agent.jsonl?raw";
 import block from "../../fixtures/kinds/block.jsonl?raw";
 import checklist from "../../fixtures/kinds/checklist.jsonl?raw";
 import tool from "../../fixtures/kinds/tool.jsonl?raw";
-import { parseRecording } from "../link";
-import { mountTsp, type NodeView } from "../tsp";
-
-const cleanups: (() => void)[] = [];
-afterEach(() => { for (const cleanup of cleanups.splice(0)) cleanup(); });
-
-function fixture(records: string, options?: Parameters<typeof mountTsp>[1]["renderers"]) {
-  const host = document.createElement("main");
-  document.body.append(host);
-  const sent: unknown[] = [];
-  const tsp = mountTsp(host, { send: message => sent.push(message), renderers: options });
-  const frames = [...parseRecording(records)].filter(frame => frame.dir === "out");
-  act(() => { for (const frame of frames) tsp.accept(frame); });
-  const shadow = host.firstElementChild!.shadowRoot!;
-  cleanups.push(() => { act(() => tsp.dispose()); host.remove(); });
-  return { sent, shadow, node: (id: string) => shadow.querySelector<HTMLElement>(`[data-id="${id}"]`)!,
-    frame: (s: number, ops: unknown[]) => act(() => tsp.accept({ dir: "out", verb: "f", body: { sf: "s1", s, ops } })) };
-}
+import type { NodeView } from "../tsp";
+import { fixture } from "./tsp-fixture";
 
 test("tool heads, previews and the three approval looks use the reported labels", async () => {
   const { sent, node, shadow } = fixture(tool);

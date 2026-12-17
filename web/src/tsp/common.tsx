@@ -1,5 +1,6 @@
 import type { ComponentType, CSSProperties, HTMLAttributes, ReactNode } from "react";
 import { object, type Node } from "../engine";
+import { partProps, partsFor } from "./parts";
 
 export type EventBody = { ev: string; id?: string; [field: string]: unknown };
 export type NodeAttrs = HTMLAttributes<HTMLElement> & { "data-id": string; "data-role"?: string; "data-tone"?: string };
@@ -40,7 +41,7 @@ export interface NodeView {
 export interface Renderer { props: readonly string[]; View: ComponentType<NodeView>; ownClick?: boolean }
 export type Renderers = Readonly<Record<string, Renderer>>;
 
-export const commonProps = ["grow", "shrink", "basis", "min", "max", "hidden", "tone", "role", "title", "aria", "key", "mark", "href", "class", "actions"] as const;
+export const commonProps = ["grow", "shrink", "basis", "min", "max", "hidden", "tone", "role", "title", "aria", "key", "mark", "href", "class", "actions", ...partProps] as const;
 const tones = ["neutral", "accent", "info", "success", "warning", "error", "pending", "muted", "user"];
 export const text = (value: unknown) => typeof value === "string" ? value : undefined;
 export const number = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
@@ -67,6 +68,7 @@ export function attrsFor({ id, kind, props: p }: Node, implemented: boolean): No
     className: classes("sf", implemented ? `sf-${kind}` : "sf-unsupported", text(p.class), p.hidden === true && "sf-hidden", !!maxHeight && "sf-clip"),
     "data-id": id, "data-role": text(p.role), "data-tone": pick(p.tone, tones),
     ...{ "data-mark": text(p.mark), "data-href": text(p.href) },
+    ...partsFor(p),
     title: text(p.title), "aria-label": text(p.aria), style,
   };
 }

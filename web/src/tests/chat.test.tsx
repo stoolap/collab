@@ -1,0 +1,137 @@
+// @vitest-environment jsdom
+import { within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { expect, test } from "vitest";
+import message from "../../fixtures/kinds/message.jsonl?raw";
+import questions from "../../fixtures/kinds/questions.jsonl?raw";
+import seg from "../../fixtures/kinds/seg.jsonl?raw";
+import suggestions from "../../fixtures/kinds/suggestions.jsonl?raw";
+import toast from "../../fixtures/kinds/toast.jsonl?raw";
+import { Message } from "../tsp/chat";
+import { fixture } from "./tsp-fixture";
+
+test("the three message looks keep avatar, status and streamed body separate", async () => {
+  const { node, sent, frame } = fixture(message);
+  expect(sent[0]).toMatchObject({ verb: "r", body: { kinds: expect.arrayContaining(["message", "questions", "suggestions", "toast", "status", "seg"]) } });
+  const start = node("main.a1");
+  expect(start.querySelector(".sf-msg-pic > .sf-avatar")).not.toBeNull();
+  expect(start.querySelector(".sf-msg-head")?.textContent).toBe("Ada09:05");
+  expect(node("main.a2").querySelector(".sf-msg-head")).toBeNull();
+  expect(node("main.a3").querySelector(".sf-msg-status")?.textContent).toBe("Read 09:07");
+  expect(node("main.b1").dataset.variant).toBe("bubble");
+  expect(node("main.f1").dataset.variant).toBe("flat");
+  const user = userEvent.setup();
+  await user.click(within(node("main.a3")).getByRole("button", { name: "👍 2" }));
+  expect(within(node("main.a3")).getByRole("button", { name: "👍 1" }).getAttribute("aria-pressed")).toBe("false");
+  expect(sent.at(-1)).toEqual({ verb: "e", body: { ev: "change", sf: "s1", id: "main.a3", value: "👍", on: false } });
+  frame(2, [["set", "main.a3", { reactions: [{ text: "👍", on: false, count: 3 }] }]]);
+  expect(within(node("main.a3")).getByRole("button", { name: "👍 3" }).getAttribute("aria-pressed")).toBe("false");
+  await user.click(within(node("main.f1")).getByRole("button", { name: "Reply" }));
+  expect(sent.at(-1)).toEqual({ verb: "e", body: { ev: "action", sf: "s1", id: "main.f1", act: "reply" } });
+  expect(node("main.a1")).toBe(start);
+});
+
+test("a streamed message property draws only that message", () => {
+  const draws: string[] = [];
+  const { node, frame } = fixture(message, { message: {
+    props: ["variant", "side", "author", "time", "avatar", "continued", "reactions", "reveal", "status", "pending"],
+    View: view => { draws.push(view.node.id); return <Message {...view} />; },
+  } });
+  const before = node("main.a2");
+  draws.length = 0;
+  frame(2, [["set", "main.a2", { status: "Edited" }]]);
+  expect(draws).toEqual(["main.a2"]);
+  expect(node("main.a2")).toBe(before);
+  expect(before.querySelector(".sf-msg-status")?.textContent).toBe("Edited");
+});
+
+test("steps require the current answer and submit the reported and locally picked values", async () => {
+  const { node, sent } = fixture(questions);
+  const view = within(node("main.steps"));
+  const user = userEvent.setup();
+  const count = sent.length;
+  expect(view.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("2");
+  await user.click(view.getByRole("button", { name: "Next" }));
+  expect(sent).toHaveLength(count);
+  expect(view.queryByRole("button", { name: "Skip" })).toBeNull();
+  await user.click(view.getByRole("radio", { name: /Stoolap/ }));
+  await user.click(view.getByRole("button", { name: "Next" }));
+  await user.click(view.getByRole("button", { name: "Send" }));
+  expect(sent.slice(count)).toEqual([
+    { verb: "e", body: { sf: "s1", ev: "change", id: "main.steps", item: "db", value: "stoolap" } },
+    { verb: "e", body: { sf: "s1", ev: "action", id: "main.steps", act: "next", item: "db" } },
+    { verb: "e", body: { sf: "s1", ev: "action", id: "main.steps", act: "submit", value: { lang: "rust", db: "stoolap" } } },
+  ]);
+});
+
+test("inline picks and list navigation keep Tern's event distinctions and program values", async () => {
+  const { node, sent, frame } = fixture(questions);
+  const user = userEvent.setup();
+  const inl = within(node("main.inline"));
+  const list = within(node("main.list"));
+  await user.click(inl.getByRole("radio", { name: "Not yet" }));
+  expect(sent.at(-1)).toEqual({ verb: "e", body: { sf: "s1", ev: "change", id: "main.inline", item: "go", value: "no" } });
+  await user.click(list.getByRole("button", { name: /Tags/ }));
+  expect(sent.at(-1)).toEqual({ verb: "e", body: { sf: "s1", ev: "select", id: "main.list", item: "tags" } });
+  expect(list.getByRole("checkbox", { name: "web" }).getAttribute("aria-checked")).toBe("true");
+  await user.click(list.getByRole("checkbox", { name: "web" }));
+  expect(sent.at(-1)).toEqual({ verb: "e", body: { sf: "s1", ev: "change", id: "main.list", item: "tags", value: ["ui"] } });
+  frame(2, [["set", "main.list", { answers: { tags: ["rust"] }, step: 1 }]]);
+  expect(list.getByRole("checkbox", { name: "rust" }).getAttribute("aria-checked")).toBe("true");
+  expect(list.getByRole("checkbox", { name: "ui" }).getAttribute("aria-checked")).toBe("false");
+  expect(list.getByRole("button", { name: "Submit" }).getAttribute("aria-disabled")).toBe("true");
+});
+
+test("the other field remains the program's input when a question closes and reopens", async () => {
+  const { frame, node } = fixture(questions, { input: { props: ["text"],
+    View: ({ attrs, node: current }) => <input {...attrs} defaultValue={String(current.props.text ?? "")} /> } });
+  frame(2, [["set", "main.steps", { step: 0, items: [
+    { id: "a", prompt: "First", choices: ["A"], other: true }, { id: "b", prompt: "Second", choices: ["B"] },
+  ] }], ["add", "other", "main.steps", null, { id: "other", k: "input", p: { key: "a.other", text: "" } }],
+  ["add", "unrelated", "main.steps", null, { id: "unrelated", k: "input", p: { key: "not-other", text: "None" } }]]);
+  const user = userEvent.setup();
+  const group = within(node("main.steps"));
+  const input = group.getByRole<HTMLInputElement>("textbox");
+  await user.type(input, "İzmir");
+  await user.click(group.getByRole("button", { name: "Next" }));
+  expect(group.queryByRole("textbox")).toBeNull();
+  expect(node("other")).toBe(input);
+  await user.click(group.getByRole("button", { name: "Back" }));
+  expect(group.getByRole("textbox")).toBe(input);
+  expect(input.value).toBe("İzmir");
+  expect((input.getRootNode() as ShadowRoot).activeElement).toBe(input);
+  expect(node("unrelated")).toBeNull();
+});
+
+test("suggestions, toast controls and segments emit their own actions", async () => {
+  const s = fixture(suggestions);
+  const t = fixture(toast);
+  const g = fixture(seg);
+  const user = userEvent.setup();
+  await user.click(within(s.node("main.chips")).getByRole("button", { name: "Türkçe bir öneri" }));
+  expect(s.sent.at(-1)).toEqual({ verb: "e", body: { sf: "s1", ev: "activate", id: "main.chips", item: "Türkçe bir öneri" } });
+  expect(t.shadow.querySelectorAll(".sf-toast-layer > .toast")).toHaveLength(1);
+  expect(t.shadow.querySelector(".sf-toast-layer > .toast")?.textContent).toContain("An action without a label");
+  await user.click(within(t.shadow.querySelector<HTMLElement>(".sf-toast-layer")!).getByRole("button", { name: "Retry" }));
+  expect(t.sent.at(-1)).toEqual({ verb: "e", body: { sf: "s1", ev: "action", id: "dock.named", act: "retry" } });
+  expect(t.shadow.querySelector(".sf-toast-layer > .toast")).toBeNull();
+  expect(g.node("dock.bar.right").parentElement?.className).toBe("sf-st-r");
+  const right = g.node("dock.bar.right");
+  await user.click(g.node("dock.bar.click"));
+  expect(g.sent.at(-1)).toEqual({ verb: "e", body: { sf: "s1", ev: "action", id: "dock.bar.click", act: "help" } });
+  g.frame(2, [["set", "dock.bar.click", { text: "View help" }]]);
+  expect(g.node("dock.bar.right")).toBe(right);
+});
+
+test("explicit and fallback protocol parts need no program identity", () => {
+  const { frame, node } = fixture(message);
+  frame(2, [["set", "main.a1", { role: "omp.assistant", chatPart: "unsupported" }],
+    ["set", "main.a2", { role: "omp.assistant" }],
+    ["set", "main.a3", { role: "other.user", chatPart: "prompt" }],
+    ["add", "composer", "s1", null, { id: "composer", k: "row", p: { role: "omp.editor", ask: true, folded: true } }]]);
+  expect(node("main.a1").dataset.chatPart).toBeUndefined();
+  expect(node("main.a2").dataset.chatPart).toBe("reply");
+  expect(node("main.a3").dataset.chatPart).toBe("prompt");
+  expect(node("composer").dataset.composerPart).toBe("composer");
+  expect(node("composer").dataset.composerFolded).toBe("true");
+});

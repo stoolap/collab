@@ -3,6 +3,8 @@ import { object, type Delta, type Registry, type Surface } from "../engine";
 import { Replay, type Message } from "../engine/replay";
 import { AnsiView } from "./ansi";
 import { BlobContext, Blobs } from "./blobs";
+import { Message as MessageView, Suggestions } from "./chat";
+import { Segment, Status, Toast } from "./chrome";
 import { CodeView } from "./code";
 import { commonProps, text, type Renderers } from "./common";
 import { controls } from "./controls";
@@ -11,12 +13,14 @@ import { images } from "./image";
 import { layout } from "./layout";
 import { MarkdownView } from "./markdown";
 import { panes } from "./panes";
+import { Questions } from "./questions";
 import { scopeSheet } from "./sheet";
 import { ViewStore, type SurfaceEvent } from "./store";
 import { symbols } from "./symbols";
 import { TextView } from "./text";
 import { SurfaceView } from "./view";
 import { work } from "./work";
+import chatCss from "./chat.css?raw";
 import codeCss from "./code.css?raw";
 import controlsCss from "./controls.css?raw";
 import imageCss from "./image.css?raw";
@@ -26,13 +30,21 @@ import textCss from "./text.css?raw";
 import workCss from "./work.css?raw";
 
 // Each family of kinds brings its own sheet.
-const css = layoutCss + symbolsCss + controlsCss + textCss + codeCss + workCss + imageCss;
+const css = layoutCss + symbolsCss + controlsCss + textCss + codeCss + workCss + imageCss + chatCss;
 const prose = {
   text: { View: TextView, props: ["text", "spans", "wrap", "truncate", "lines", "measure"] },
   md: { View: MarkdownView, props: ["text", "stream", "head"] },
   code: { View: CodeView, props: ["text", "lang", "path", "numbers", "start", "nums", "marks", "wrap", "preview"] },
   diff: { View: DiffView, props: ["text", "hunks", "path", "lang", "mode", "stream", "wrap"] },
   ansi: { View: AnsiView, props: ["text", "cols", "preview", "follow"] },
+} satisfies Renderers;
+const conversation = {
+  message: { View: MessageView, props: ["variant", "side", "author", "time", "avatar", "continued", "reactions", "reveal", "status", "pending"] },
+  questions: { View: Questions, props: ["items", "answers", "step", "variant", "hint", "submit"] },
+  suggestions: { View: Suggestions, props: ["items", "variant"] },
+  status: { View: Status, props: ["transparent"] },
+  seg: { View: Segment, props: ["text", "spans", "icon", "side", "priority"] },
+  toast: { View: Toast, props: ["text", "sub", "ttl", "action", "label"] },
 } satisfies Renderers;
 
 export type { Message, Renderers, SurfaceEvent };
@@ -61,7 +73,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
   const doc = host.ownerDocument;
   const mounted = new Map<string, Mounted>();
   const blobs = new Blobs();
-  const renderers = { ...layout, ...panes, ...symbols, ...controls, ...prose, ...work, ...images, ...options.renderers };
+  const renderers = { ...layout, ...panes, ...symbols, ...controls, ...prose, ...work, ...images, ...conversation, ...options.renderers };
   const kinds = Object.keys(renderers);
   const registry: Registry = {
     kinds: Object.fromEntries(Object.entries(renderers).map(([kind, { props }]) => [kind, [...commonProps, ...props]])),

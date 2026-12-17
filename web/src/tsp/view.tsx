@@ -1,5 +1,6 @@
 import { createContext, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
 import type { Node } from "../engine";
+import { ToastLayer, ToastProvider } from "./chrome";
 import { attrsFor, classes, text, type Renderer } from "./common";
 import type { ViewStore } from "./store";
 
@@ -72,14 +73,15 @@ export function SurfaceView({ store, scope, app, dark }: { store: ViewStore; sco
     observer.observe(view);
     return () => observer.disconnect();
   }, []);
-  return <StoreContext.Provider value={store}><div className="sf-surface" data-theme={dark ? "dark" : "light"} data-mode={text(store.surface.options.mode)}>
+  return <StoreContext.Provider value={store}><ToastProvider><div className="sf-surface" data-theme={dark ? "dark" : "light"} data-mode={text(store.surface.options.mode)}>
     <div className="sf-main-viewport" ref={scroller} onScroll={e => {
       const view = e.currentTarget;
       pinned.current = view.scrollHeight - view.clientHeight - view.scrollTop < 2;
     }}>
       <div className="sf-main-content" ref={body}><Region store={store} id="main" scope={scope} app={app} /></div>
     </div>
+    <ToastLayer />
     <Region store={store} id="dock" scope={scope} app={app} />
     <Region store={store} id="layer" scope={scope} app={app} />
-  </div></StoreContext.Provider>;
+  </div></ToastProvider></StoreContext.Provider>;
 }
