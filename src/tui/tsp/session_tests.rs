@@ -313,6 +313,29 @@ fn keys_to_the_main_editor_go_into_the_reply_that_opened_itself() {
     assert!(!app.surface.returned, "typing in the reply ends it");
 }
 
+/// A question to the person comes 5 s in, while tests/tern-returned-reply.sh
+/// shows another tab; back on this one, its reply has the keys (#26518).
+#[test]
+#[ignore = "run in a Tern pane"]
+fn returned_reply_fixture() {
+    let mut app = conversation();
+    let (hub, server) = crate::runtime::server::start(&app.paths).unwrap();
+    app.hub = hub;
+    if let Some(log) = std::env::var_os("RETURNED_LOG") {
+        crate::platform::log::to_file(std::path::Path::new(&log)).unwrap();
+    }
+    let (session, frames) = connect_counted().expect("run in a Tern pane");
+    app.surface.wire = frames;
+    let (tx, rx) = mpsc::sync_channel(2);
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(5));
+        tx.send(hidden_question(1, "bob", "which way?")).ok();
+        tx.send(Ev::Redraw).ok();
+        std::thread::sleep(Duration::from_secs(600));
+    });
+    app.run_tsp(session, rx, &mut Some(server), &mut false, None).unwrap();
+}
+
 #[test]
 fn hidden_frames_replace_a_message_but_do_not_draw_member_work() {
     use crate::runtime::agents::AgentEvent;
