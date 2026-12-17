@@ -38,22 +38,35 @@ async function panel({ id, stream, gap, size, task, font, recorded }) {
       boxes: [...row.children].map(el => [el.className, rect(el).width]),
     };
   }
-  const tick = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const jumpButton = () => view.parentElement.querySelector(".sf-scroll-jump");
+  const gapBelow = () => view.scrollHeight - view.clientHeight - view.scrollTop;
+  const waitFor = async (predicate, expected) => {
+    const deadline = performance.now() + 2000;
+    while (performance.now() < deadline) {
+      const result = predicate();
+      if (result) return result;
+      await new Promise(resolve => setTimeout(resolve, 16));
+    }
+    throw new Error(`${stream}: expected ${expected}; top ${view.scrollTop}, gap ${gapBelow()}, jump ${!!jumpButton()}`);
+  };
+  // Let the first font/layout change reach the pinned panel before moving its scroll position.
+  await document.fonts.ready;
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   const space = rect(view.children[1]).top - rect(view.children[0]).bottom;
+  await waitFor(() => gapBelow() <= 1 && !jumpButton(), "the panel to start at the end");
   view.scrollTop = 0;
-  await tick();
-  const jump = view.parentElement.querySelector(".sf-scroll-jump");
+  const jump = await waitFor(jumpButton, "the panel jump after scrolling up");
   const clear = rect(jump).top >= rect(view).bottom;
   jump.click();
-  await tick();
-  return { space, clear, atEnd: view.scrollHeight - view.clientHeight - view.scrollTop <= 1 };
+  await waitFor(() => gapBelow() <= 1 && !jumpButton(), "the panel to return to the end");
+  return { space, clear };
 }
 
 export async function verifyPanelStreams(evaluate) {
   for (const [id, key, gap, space] of [["member", "stream", "sm", 6], ["inbox", "thread", "sm", 6],
     ["other", "stream", undefined, 0], ["member", "stream", "xs", 2]]) {
     const args = { id: `layer.${id}`, stream: `layer.${id}.${key}`, gap };
-    assert.deepEqual(await evaluate(`(${panel})(${JSON.stringify(args)})`), { space, clear: true, atEnd: true }, args.stream);
+    assert.deepEqual(await evaluate(`(${panel})(${JSON.stringify(args)})`), { space, clear: true }, args.stream);
   }
 }
 
