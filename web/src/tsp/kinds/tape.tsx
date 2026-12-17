@@ -160,18 +160,40 @@ function Tape({ node, attrs, emit }: NodeView) {
   const start = number(p.start) ?? 0;
   const now = Math.max(start, number(p.now) ?? start);
   const span = now - start;
-  // Rebuilt only when a node below the Tape changed, so a scrub redraws no step or overview row.
+  // Rebuilt only when a node below the Tape changed, so a scrub redraws no step or overview row. A
+  // lane whose nodes stayed the same, none of them open or yet to begin, is the same object as
+  // before, and so is the list when every lane is: a frame that only moves `now` redraws neither.
+  const built = useRef<{ lanes: Lane[]; by: Map<string, { nodes: Node[]; now: number; live: boolean; lane: Lane }> }>({ lanes: [], by: new Map() });
   const lanes: Lane[] = useMemo(() => {
     const lookup = (id: string) => store.node(id);
-    return children(node, "omp.tape.lane", lookup).map(lane => {
+    const by = new Map<string, { nodes: Node[]; now: number; live: boolean; lane: Lane }>();
+    const next = children(node, "omp.tape.lane", lookup).map(lane => {
+      const nodes = [lane];
+      for (const id of lane.children) {
+        const span = lookup(id);
+        if (!span) continue;
+        nodes.push(span);
+        for (const at of span.children) { const cmd = lookup(at); if (cmd) nodes.push(cmd); }
+      }
+      const was = built.current.by.get(lane.id);
+      if (was && was.nodes.length === nodes.length && was.nodes.every((n, i) => n === nodes[i]) && (!was.live || was.now === now)) {
+        by.set(lane.id, was);
+        return was.lane;
+      }
+      const live = nodes.some(n => n !== lane && (n.props.t1 === undefined || (number(n.props.t0) ?? 0) > now));
       const kind = text(lane.props.kind) ?? "agent";
       const spans = timed(lane, "omp.tape.span", now, lookup).sort((a, b) => a.from - b.from)
         .map(s => ({ ...s, cat: category(text(s.node.props.tool), kind), cmds: timed(s.node, "omp.tape.cmd", now, lookup) }));
-      return {
+      const made: Lane = {
         node: lane, ref: text(lane.props.ref) ?? lane.id, name: text(lane.props.name) ?? text(lane.props.ref) ?? lane.id,
         kind, status: text(lane.props.status) ?? "stopped", meta: text(lane.props.meta) || undefined, spans,
       };
+      by.set(lane.id, { nodes, now, live, lane: made });
+      return made;
     });
+    const same = next.length === built.current.lanes.length && next.every((lane, i) => lane === built.current.lanes[i]);
+    built.current = { lanes: same ? built.current.lanes : next, by };
+    return built.current.lanes;
   }, [nodes, store]); // `nodes` changes with any node below the Tape, `node` and `now` among them
   // The cursor rides the live edge (`undefined`) until the user moves it.
   const [cursor, setCursor] = useState<number | undefined>(p.follow === false ? now : undefined);
