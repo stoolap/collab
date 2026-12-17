@@ -61,8 +61,17 @@ pub(super) fn prepare(data: &Path) -> io::Result<PathBuf> {
         if entry.file_type()?.is_file() && name.to_str().is_some_and(|name| name.starts_with(PREFIX) && name.ends_with(SUFFIX)) {
             fs::remove_file(entry.path())?;
         }
+        // A stop between making an upload's folder and moving the image into it leaves the folder empty.
+        if entry.file_type()?.is_dir() && name.to_str().is_some_and(upload_folder) && fs::read_dir(entry.path())?.next().is_none() {
+            fs::remove_dir(entry.path())?;
+        }
     }
     Ok(dir)
+}
+
+/// An upload's folder is named with 24 random hex digits.
+pub(super) fn upload_folder(name: &str) -> bool {
+    name.len() == 24 && name.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 fn reject(input: &mut BufReader<TcpStream>, request: &wire::Request, status: &str, reason: &str) -> io::Result<()> {

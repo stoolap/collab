@@ -215,6 +215,16 @@ fn only_the_ready_tab_can_upload_an_image_to_the_private_data_directory() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
+        let linked = dir.join("0123456789abcdef01234567");
+        std::os::unix::fs::symlink(path.parent().unwrap(), &linked).unwrap();
+        assert!(!server.is_attachment(&linked.join("image.png")), "a linked folder is not an upload");
+        std::fs::remove_file(&linked).unwrap();
+        let outside = data.path().join("outside.png");
+        std::fs::write(&outside, IMAGE_BYTES).unwrap();
+        std::fs::remove_file(&flat).unwrap();
+        std::os::unix::fs::symlink(&outside, &flat).unwrap();
+        assert!(!server.is_attachment(&flat), "a linked image is not an upload");
+        std::fs::remove_file(&flat).unwrap();
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
         assert_eq!(std::fs::metadata(path.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
@@ -222,8 +232,14 @@ fn only_the_ready_tab_can_upload_an_image_to_the_private_data_directory() {
     drop(server);
     let stale = dir.join(".collab-upload-test.part");
     std::fs::write(&stale, b"interrupted").unwrap();
+    let empty = dir.join("89abcdef0123456789abcdef");
+    std::fs::create_dir(&empty).unwrap();
+    let kept = dir.join("not-an-upload");
+    std::fs::create_dir(&kept).unwrap();
     let (_started_again, _) = server_with_data(Some(data.path()));
     assert!(!stale.exists());
+    assert!(!empty.exists(), "an interrupted upload's empty folder is removed");
+    assert!(kept.exists());
     assert_eq!(std::fs::read(path).unwrap(), IMAGE_BYTES);
 }
 

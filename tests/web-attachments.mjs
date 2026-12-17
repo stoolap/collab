@@ -158,6 +158,18 @@ export async function verifyAttachments({ url, root, dir, group, send, dom, key,
     return [...${root}.querySelectorAll('.sf-dock, .sf-ov-foot')].every(part => note.bottom <= part.getBoundingClientRect().top);
   })()`), "notice stays above the open panel's reply and the dock");
   await shot("attachment-reject-in-messages");
+  // In a short window the notice still covers neither the reply nor the dock.
+  await dimensions(1120, 300);
+  await until("notice at the top edge of a short window", () => dom(`(() => {
+    const note = document.querySelector('#notice').getBoundingClientRect();
+    return !document.querySelector('#notice').hidden && note.top >= 0 && [...${root}.querySelectorAll('.sf-dock, .sf-ov-foot')]
+      .every(part => { const box = part.getBoundingClientRect(); return note.bottom <= box.top || note.top >= box.bottom; });
+  })()`), 1000).catch(async error => {
+    throw new Error(`${error.message}: ${await dom(`JSON.stringify({ note: document.querySelector('#notice').getBoundingClientRect(),
+      parts: [...${root}.querySelectorAll('.sf-dock, .sf-ov-foot')].map(part => part.getBoundingClientRect()) })`)}`);
+  });
+  await shot("attachment-reject-short-window");
+  await dimensions(1120, 700);
   const replied = new Set(posted());
   await key("Enter", 13);
   const [replyName] = await until("sent reply attachment", () => {

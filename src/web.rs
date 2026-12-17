@@ -1,6 +1,7 @@
 //! The loopback web endpoint. The network never runs an SDK session on the app thread.
 
 use std::collections::VecDeque;
+use std::fs;
 use std::io::{self, BufReader};
 use std::net::{Ipv4Addr, Shutdown, SocketAddrV4, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -182,13 +183,14 @@ impl Server {
         let Some(dir) = self.shared.attachments.as_deref() else { return false };
         let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
         // An upload is `<random hex>/image.<kind>`; older ones lie flat as `image-<random hex>.<kind>`.
+        // Neither the image nor its folder may be a symbolic link.
+        let real = |path: &Path, dir: bool| fs::symlink_metadata(path).is_ok_and(|meta| if dir { meta.is_dir() } else { meta.is_file() });
         let current = matches!(name, "image.png" | "image.jpeg")
             && path.parent().is_some_and(|folder| {
-                folder.parent() == Some(dir)
-                    && folder.file_name().and_then(|f| f.to_str()).is_some_and(|f| f.len() == 24 && f.bytes().all(|b| b.is_ascii_hexdigit()))
+                folder.parent() == Some(dir) && folder.file_name().and_then(|f| f.to_str()).is_some_and(attachment::upload_folder) && real(folder, true)
             });
         let flat = path.parent() == Some(dir) && name.starts_with("image-");
-        (current || flat) && path.is_file()
+        (current || flat) && real(path, false)
     }
 
     /// A new package keeps the port and credential. A validated reconnect sees

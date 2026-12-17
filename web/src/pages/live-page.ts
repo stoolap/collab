@@ -30,9 +30,24 @@ try {
 // The notice sits above the dock and an open panel's foot, so it covers no field, Send or Stop.
 const clearOf = () => surface.hidden ? [] : [...surface.querySelectorAll(".tsp-surface")]
   .flatMap(host => [...host.shadowRoot?.querySelectorAll(".sf-dock, .sf-ov-foot") ?? []]);
+// A panel without a foot can hold the focused field low on the screen.
+function focusedField() {
+  let active = document.activeElement;
+  while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
+  return active?.matches("input, textarea, [contenteditable]") && !surface.hidden ? active : undefined;
+}
 function liftNotice() {
   const tops = clearOf().map(element => element.getBoundingClientRect()).filter(box => box.height > 0).map(box => box.top);
-  notice.style.bottom = tops.length ? `${innerHeight - Math.min(...tops) + 8}px` : "";
+  let bottom = tops.length ? innerHeight - Math.min(...tops) + 8 : 16;
+  const field = focusedField()?.getBoundingClientRect();
+  const { offsetWidth: width, offsetHeight: height } = notice;
+  if (field && field.top < innerHeight - bottom && field.bottom > innerHeight - bottom - height && field.right > innerWidth - 16 - width) {
+    bottom = innerHeight - field.top + 8;
+  }
+  // With no room above them, the notice moves to the top edge.
+  const top = bottom + height > innerHeight - 8;
+  notice.style.top = top ? "8px" : "";
+  notice.style.bottom = top ? "auto" : `${bottom}px`;
 }
 const keepClear = new ResizeObserver(liftNotice);
 function placeNotice() {
@@ -41,6 +56,7 @@ function placeNotice() {
   liftNotice();
 }
 addEventListener("resize", () => { if (!notice.hidden) placeNotice(); });
+addEventListener("focusin", () => { if (!notice.hidden) liftNotice(); });
 
 function showNotice(text: string) {
   clearTimeout(noticeTimer);
