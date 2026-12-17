@@ -373,7 +373,10 @@ impl App {
             && let Some(doing) = &a.doing
         {
             let (tool, intent) = doing.split_once(' ').unwrap_or((doing, ""));
-            row = row.prop("tool", serde_json::json!({ "name": tool.to_lowercase(), "intent": intent }));
+            let style = a.doing_tool.unwrap_or_else(|| ToolStyle::from_heading(tool, doing));
+            let name = style.name(tool);
+            let intent = if matches!(style, ToolStyle::Collab | ToolStyle::MoveLines) || (name == "mcp" && tool != "mcp") { doing } else { intent };
+            row = row.prop("tool", serde_json::json!({ "name": name, "intent": intent }));
         }
         // under it, as the ratatui panel's facts: its tokens of its window
         // and its branch, even with the main checkout too; a line, not the

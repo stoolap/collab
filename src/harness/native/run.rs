@@ -262,8 +262,7 @@ fn shown(name: &str, args: &Value, dir: &Path) -> (String, Value) {
         }
         "shell" => crate::harness::bash(args["command"].as_str().unwrap_or_default()),
         "apply_patch" => patch::shown(args["patch"].as_str().unwrap_or_default(), dir),
-        // Claude Code reads an image with Read
-        "view_image" => ("Read".into(), serde_json::json!({ "file_path": args["path"] })),
+        "view_image" => (name.into(), serde_json::json!({ "file_path": args["path"] })),
         // an MCP tool shows as the model calls it, its arguments as they are
         name if name.starts_with("mcp__") => (name.to_owned(), args.clone()),
         "move_lines" => crate::harness::mcp(
@@ -281,7 +280,7 @@ pub(crate) fn shown_name(name: &str, call: &crate::runtime::agents::PartialCall)
     match name {
         "shell" => "Bash".into(),
         "apply_patch" => call.patch_tool().unwrap_or("Edit").into(),
-        "view_image" => "Read".into(),
+        "view_image" => name.into(),
         name if name.starts_with("mcp__") => name.into(),
         _ => crate::harness::mcp("collab", name, Value::Null).0,
     }

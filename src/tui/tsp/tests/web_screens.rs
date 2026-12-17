@@ -54,6 +54,70 @@ fn record(path: &Path, app: &mut App) -> String {
     record_as(path, app, SurfaceOptions::screen())
 }
 
+#[test]
+#[ignore = "export tool icon screenshots outside the worktree"]
+fn tool_icon_shot_fixture() {
+    use crate::tui::AgentEvent;
+
+    let dir = std::env::var_os("COLLAB_TOOL_ICON_RECORDS").unwrap();
+    let dir = Path::new(&dir);
+    let mut app = App::offline(&["claude", "openai", "antigravity"]);
+    for (i, name, input) in [
+        (0, "WebFetch", json!({"url":"https://example.test/notes"})),
+        (0, "Agent", json!({"description":"Check the release notes"})),
+        (0, "MultiEdit", json!({"file_path":"notes.md"})),
+        (1, "Bash", json!({"command":"git status --short"})),
+        (1, "Write", json!({"file_path":"release.txt","content":"Fixture release"})),
+        (2, "run_command", json!({"CommandLine":"cargo check"})),
+        (2, "search_web", json!({"query":"Tern tool icons"})),
+        (2, "update_steps", json!({"steps":[]})),
+    ] {
+        app.agent_event(i, AgentEvent::ToolUse { id: name.into(), name: name.into(), input });
+        app.agent_event(i, AgentEvent::ToolResult { id: name.into(), is_error: false, text: "fixture result".into() });
+    }
+    app.agent_event(1, AgentEvent::ToolUse { id: "claim".into(), name: "mcp__collab__claim".into(), input: json!({"id":7}) });
+    app.agents[1].status = Status::Working;
+    app.panel = Some((Panel::Member(1), 0));
+    let _ = record(&dir.join("tool-member.jsonl"), &mut app);
+    app.panel = None;
+    app.agent_event(
+        2,
+        AgentEvent::Ask {
+            request_id: "command".into(),
+            tool: "run_command".into(),
+            input: json!({"CommandLine":"cargo check"}),
+            suggestions: Value::Null,
+            why: String::new(),
+        },
+    );
+    let _ = record(&dir.join("tool-icons.jsonl"), &mut app);
+}
+
+#[test]
+#[ignore = "compare a mixed set of tool rows with tests/bench-compare.sh"]
+fn tool_row_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+
+    let n: u64 = std::env::var("COLLAB_BENCH_LOOPS").unwrap().parse().unwrap();
+    let mut app = App::offline(&["alice"]);
+    let rows = [
+        app.call_entry(0, "Bash", &json!({"command":"git status --short"})),
+        app.call_entry(0, "WebFetch", &json!({"url":"https://example.test/notes"})),
+        app.call_entry(0, "Agent", &json!({"description":"Check the release notes"})),
+        app.call_entry(0, "MultiEdit", &json!({"file_path":"notes.md"})),
+        app.entry("alice", Some(0), super::super::super::Kind::Tool(crate::tui::ToolState::Ok), "Search group history: SELECT 1".into(), String::new()),
+    ];
+    let a = crate::ALLOCS.load(Relaxed);
+    let b = crate::ALLOC_BYTES.load(Relaxed);
+    let start = Instant::now();
+    for i in 0..n {
+        let row = rows[i as usize % rows.len()];
+        std::hint::black_box(app.transcript_node(row, false, false, true));
+    }
+    let elapsed = start.elapsed().as_nanos();
+    println!("COLLAB_BENCH {} {} {elapsed}", crate::ALLOCS.load(Relaxed) - a, crate::ALLOC_BYTES.load(Relaxed) - b);
+}
+
 /// The web page's own surface is inline (`web_screen.rs`): its Reader draws only that.
 fn record_as(path: &Path, app: &mut App, options: SurfaceOptions) -> String {
     app.tern = true;

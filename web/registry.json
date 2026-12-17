@@ -19,7 +19,7 @@
     "status": ["key","role"],
     "text": ["chatPart","key","role","spans","text","title"],
     "toast": ["key","label","sub","text"],
-    "tool": ["ask","collapsed","collapsible","command","confirm","exit","key","meta","name","note","role","status","target","targetKind","title","took"]
+    "tool": ["access","ask","collapsed","collapsible","command","confirm","exit","key","meta","name","note","role","status","target","targetKind","title","took"]
   },
   "roles": ["collab.for-me","collab.step.ok","collab.step.waits"],
   "pending": {

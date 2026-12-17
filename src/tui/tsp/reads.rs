@@ -13,7 +13,7 @@
 // limitations under the License.
 
 use super::super::{Entry, Kind, ToolState, render};
-use super::{App, EntryAction, Msg, Node, cards, ui};
+use super::{App, EntryAction, Msg, Node, ToolStyle, cards, ui};
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -26,6 +26,9 @@ pub(super) struct FileRead {
 impl FileRead {
     /// Use the masked arguments, not the heading: a colon can be in a filename.
     pub(super) fn of(e: &Entry, dir: &Path) -> Option<Self> {
+        if e.tool_style == Some(ToolStyle::Image) {
+            return None;
+        }
         // A read still being written has only its masked path in the head:
         // it takes its group's place at once, so the group does not jump.
         if e.preparing.is_some() {
@@ -36,7 +39,6 @@ impl FileRead {
             return Some(Self { path: path.to_owned(), range: None });
         }
         let path_key = if e.text.starts_with("Read ") {
-            // Native view_image arrives as Read with only file_path.
             "file_path"
         } else if e.text.starts_with("read_file ") {
             "Path"

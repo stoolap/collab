@@ -1323,6 +1323,7 @@ fn approval_cases() -> Vec<ApprovalCase> {
             json!({"changes":["update a.rs","add b.rs"],
             "patch":"*** Begin Patch\n*** Update File: a.rs\n@@\n-old\n+new\n@@\n-before\n+after\n*** Add File: b.rs\n+note\n*** End Patch"}),
         ),
+        (O, "view_image", "Read a file", "outside.png", json!({"file_path":"outside.png"})),
     ]
 }
 
@@ -1361,6 +1362,28 @@ fn approval_titles_and_targets_match_across_both_front_ends() {
         let view = app.view();
         let card = view.regions()[1].unwrap().child_nodes().iter().find(|n| n.kind() == "tool").unwrap();
         assert_eq!(card.props()["title"], *title, "{harness:?}/{tool}");
+        let icon = match (*title, *tool) {
+            ("Read a file", "view_image") => "image",
+            ("Run a command", _) => "bash",
+            ("Read a file", _) => "read",
+            ("Write a file", _) => "write",
+            ("Edit a file" | "Edit a file in several places" | "Edit a notebook" | "Change files", _) => "edit",
+            ("Search file contents", _) => "grep",
+            ("Find files", _) => "glob",
+            ("List a directory", _) => "ls",
+            ("Fetch a web page" | "Search the web", _) => "web",
+            ("Start a subagent", _) => "task",
+            ("Update the task list", _) => "todo",
+            _ => "",
+        };
+        if !icon.is_empty() {
+            assert_eq!(card.props()["name"], icon, "{harness:?}/{tool}");
+        }
+        if matches!(icon, "edit" | "write") {
+            assert_eq!(card.props()["access"], "write", "{harness:?}/{tool}");
+        } else {
+            assert!(!card.props().contains_key("access"), "{harness:?}/{tool}");
+        }
         if matches!(*tool, "Bash" | "run_command") {
             assert_eq!(card.props()["target"], "", "{harness:?}/{tool}");
             assert_eq!(card.props()["ask"]["text"], *target, "{harness:?}/{tool}");
@@ -1372,12 +1395,55 @@ fn approval_titles_and_targets_match_across_both_front_ends() {
         assert!(lines.contains(title) && lines.contains(target), "{harness:?}/{tool}: {lines}");
         app.answer(false, false);
     }
-    let old = approval_card("alice", "Bash git status", "cancelled");
+    let old = approval_card("alice", "Bash git status", None, "cancelled");
     assert_eq!(old.props()["title"], "Bash");
     assert_eq!(old.props()["target"], "git status");
-    let kept = approval_card("alice", "Change files\nadd notes.txt, delete old.txt", "cancelled");
+    let kept = approval_card("alice", "Change files\nadd notes.txt, delete old.txt", None, "cancelled");
     assert_eq!(kept.props()["title"], "Change files");
     assert_eq!(kept.props()["target"], "add notes.txt, delete old.txt");
+}
+
+#[test]
+fn tool_icons_keep_provider_and_collab_calls_distinct() {
+    use crate::tui::AgentEvent;
+    use serde_json::{Value, json};
+
+    let mut app = App::offline(&["alice"]);
+    app.agents[0].status = Status::Working;
+    for (tool, input, name, intent) in [
+        ("WebFetch", json!({"url":"https://example.test/docs"}), "web", "https://example.test/docs"),
+        ("Agent", json!({"description":"Inspect tests"}), "task", "Inspect tests"),
+        ("Task", json!({"description":"Inspect tests"}), "task", "Inspect tests"),
+        ("TodoWrite", json!({"todos":[]}), "todo", ""),
+        ("list_directory", Value::Null, "ls", ""),
+        ("Skill", json!({}), "skill", ""),
+        ("view_image", json!({"file_path":"outside.png"}), "image", "outside.png"),
+        ("mcp__collab__claim", json!({"id":7}), "collab", "Claim task 7"),
+        ("mcp__collab__done", json!({"id":7,"note":"tests passed"}), "collab", "Finish task 7: tests passed"),
+        ("mcp__collab__review", json!({"id":7,"note":"add coverage"}), "collab", "Send back task 7: add coverage"),
+        ("mcp__collab__task", json!({"title":"Inspect tests"}), "collab", "Add task: Inspect tests"),
+        ("mcp__collab__query", json!({"sql":"SELECT 1"}), "collab", "Search group history: SELECT 1"),
+        ("tools · web", Value::Null, "tools", "· web null"),
+        ("web · task", Value::Null, "mcp", "web · task null"),
+        ("read · read", Value::Null, "mcp", "read · read null"),
+        ("mcp__collab__tools__web", json!({}), "use", "collab tool"),
+    ] {
+        app.agent_event(0, AgentEvent::ToolUse { id: tool.into(), name: tool.into(), input });
+        let tool_row = app.agent_row(&app.agents[0], "");
+        assert_eq!(tool_row.props()["tool"], json!({"name": name,"intent": intent}), "{tool}");
+        if let Some(&i) = app.tools.get(tool) {
+            let live = app.transcript_node(i, false, false, true);
+            assert_eq!(live.props()["name"], name, "{tool}");
+            assert!(!live.props().contains_key("access"), "{tool}");
+            // A saved stream has only the display line, not the event identity.
+            if tool != "view_image" {
+                app.entries[i].tool_style = None;
+                let replayed = app.transcript_node(i, false, false, true);
+                assert_eq!(replayed.props()["name"], live.props()["name"], "{tool}");
+            }
+        }
+        app.agent_event(0, AgentEvent::ToolResult { id: tool.into(), is_error: false, text: "fixture result".into() });
+    }
 }
 
 #[test]
@@ -10119,7 +10185,7 @@ fn the_stream_is_drawn_as_messages_and_tool_cards() {
     // the error is in those lines, not said again in the head
     assert!(tool.props().get("note").is_none());
     // an older one, its output no longer held, still says it
-    assert_eq!(tool_card("alice", "Bash cargo test → exit 101: error[E0425]", "error", 0, true, false).props()["note"], "error[E0425]");
+    assert_eq!(tool_card("alice", "Bash cargo test → exit 101: error[E0425]", None, "error", 0, true, false).props()["note"], "error[E0425]");
     assert_eq!((tool.props()["collapsed"].clone(), tool.props()["preview"]["tail"].clone()), (serde_json::json!(true), serde_json::json!(3)));
     assert_eq!(tool.child_nodes()[0].props()["text"], "Compiling\nerror[E0425]");
     assert_eq!(main.child_nodes()[kinds.len() - 1].props()["side"], "end");

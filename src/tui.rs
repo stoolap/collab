@@ -327,6 +327,8 @@ struct Entry {
     wide_table: std::cell::OnceCell<bool>,
     /// The full content, for the detail view.
     detail: String,
+    /// Tool presentation from the live event. Older entries derive it from their heading.
+    tool_style: Option<crate::runtime::agents::ToolStyle>,
     /// Tern-only compaction detail. Do not keep it in the saved stream.
     compaction: Option<Box<CompactionSummary>>,
     ask: Option<AskReq>,

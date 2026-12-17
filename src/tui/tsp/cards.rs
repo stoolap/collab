@@ -503,37 +503,31 @@ pub(super) fn sub_card(a: &Agent, id: &str, e: &Entry) -> Node<Msg> {
 /// its argument drawn as a command, path or pattern, who ran it, how long
 /// it took, the edit's size, why it failed (with `note`; without, its body
 /// shows the failure), and "+N" for the calls of the run it stands for.
-pub(super) fn tool_card(who: &str, text: &str, status: &str, run: usize, note: bool, named: bool) -> Node<Msg> {
+pub(super) fn tool_card(who: &str, text: &str, style: Option<ToolStyle>, status: &str, run: usize, note: bool, named: bool) -> Node<Msg> {
     // its time is tern's timer, from the numbers the caller sets
-    tool_card_parts(who, tool_line(text), status, run, note, named)
+    let line = tool_line(text);
+    let style = style.unwrap_or_else(|| ToolStyle::from_heading(line.name, text));
+    tool_card_parts(who, line, style, status, run, note, named)
 }
 
-pub(super) fn approval_card(who: &str, text: &str, status: &str) -> Node<Msg> {
+pub(super) fn approval_card(who: &str, text: &str, style: Option<ToolStyle>, status: &str) -> Node<Msg> {
     let line = match text.split_once('\n') {
         Some((name, target)) => ToolLine { name, target, size: "", why: "" },
         None => tool_line(text),
     };
-    tool_card_parts(who, line, status, 0, true, false)
+    let style = style.unwrap_or_else(|| ToolStyle::from_heading(line.name, text));
+    tool_card_parts(who, line, style, status, 0, true, false)
 }
 
-fn tool_card_parts(who: &str, ToolLine { name, target, size, why }: ToolLine<'_>, status: &str, run: usize, note: bool, named: bool) -> Node<Msg> {
-    let kind = match name {
-        "Bash" | "Run a command" => "command",
-        "Read"
-        | "Write"
-        | "Edit"
-        | "MultiEdit"
-        | "NotebookEdit"
-        | "Read a file"
-        | "Write a file"
-        | "Edit a file"
-        | "Edit a file in several places"
-        | "Edit a notebook"
-        | "Change files" => "path",
-        "Grep" | "Glob" | "Search file contents" | "Find files" => "pattern",
-        "WebSearch" | "Search the web" => "query",
-        _ => "text",
-    };
+fn tool_card_parts(
+    who: &str,
+    ToolLine { name, target, size, why }: ToolLine<'_>,
+    style: ToolStyle,
+    status: &str,
+    run: usize,
+    note: bool,
+    named: bool,
+) -> Node<Msg> {
     let mut meta = Vec::new();
     if !named {
         meta.push(format!("@{who}"));
@@ -542,12 +536,15 @@ fn tool_card_parts(who: &str, ToolLine { name, target, size, why }: ToolLine<'_>
         meta.push(size.to_owned());
     }
     let mut t = ui::node("tool")
-        .prop("name", name.to_lowercase())
+        .prop("name", style.name(name))
         .prop("title", if named { std::borrow::Cow::Owned(format!("@{who} · {name}")) } else { std::borrow::Cow::Borrowed(name) })
         .prop("target", target)
-        .prop("targetKind", kind)
+        .prop("targetKind", style.target_kind())
         .prop("meta", meta)
         .prop("status", status);
+    if style.writes() {
+        t = t.prop("access", "write");
+    }
     // "exit 101: error…": the code as tern's exit chip, the rest the note
     let exit = why.strip_prefix("exit ").and_then(|w| {
         let (code, rest) = w.split_once(": ").unwrap_or((w, ""));

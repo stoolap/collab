@@ -518,6 +518,7 @@ pub struct Agent {
     pub project_blocked: Option<(Kind, crate::trust::Blocked)>,
     /// The tool the current turn runs, for the status line.
     pub doing: Option<String>,
+    pub(crate) doing_tool: Option<ToolStyle>,
     /// When what it does began, when that is not its turn: a compaction.
     /// Until it ends, no tool takes `doing`'s place.
     pub doing_since: Option<Instant>,
@@ -757,6 +758,7 @@ impl Agent {
             steering: Vec::new(),
             project_blocked: None,
             doing: None,
+            doing_tool: None,
             doing_since: None,
             api_attempt: None,
             api_wait: None,
@@ -1015,6 +1017,7 @@ impl Agent {
                 self.begin_turn();
                 // its turn is the compaction: said so, from any program
                 (self.doing, self.doing_since) = (Some(COMPACTING.into()), Some(Instant::now()));
+                self.doing_tool = None;
                 Ok(())
             }
             Status::NotStarted | Status::Exited => Ok(()),
@@ -1600,6 +1603,178 @@ pub fn plan(input: &Value) -> Option<String> {
 }
 
 /// One line for a tool call: what it touches, without the worktree prefix.
+/// Tern's tool icon and target presentation. No argument or display text is stored here.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ToolStyle {
+    Unknown,
+    Mcp,
+    Collab,
+    MoveLines,
+    Command,
+    Read,
+    Write,
+    Edit,
+    Grep,
+    Glob,
+    WebSearch,
+    WebFetch,
+    Task,
+    Todo,
+    List,
+    Image,
+    Skill,
+    Search,
+    Find,
+    Eval,
+    Python,
+    Lsp,
+    Proc,
+    Memory,
+}
+
+impl ToolStyle {
+    pub(crate) fn for_call(name: &str, input: &Value) -> Self {
+        if name == "call_mcp_tool" && input["ServerName"] == "collab" {
+            return if input["ToolName"] == "move_lines" { Self::MoveLines } else { Self::Collab };
+        }
+        Self::from_name(name)
+    }
+
+    pub(crate) fn from_name(name: &str) -> Self {
+        use ToolStyle::*;
+        match name {
+            "Bash" | "bash" | "shell" | "run_command" | "Run a command" => Command,
+            "Read" | "read" | "read_file" | "view_file" | "Read a file" => Read,
+            "Write" | "write" | "write_file" | "Write a file" => Write,
+            "Edit"
+            | "edit"
+            | "MultiEdit"
+            | "NotebookEdit"
+            | "edit_file"
+            | "apply_patch"
+            | "Change files"
+            | "Edit a file"
+            | "Edit a file in several places"
+            | "Edit a notebook" => Edit,
+            "Grep" | "grep" | "grep_search" | "Search file contents" => Grep,
+            "Glob" | "glob" | "find_by_name" | "glob_search" | "Find files" => Glob,
+            "WebSearch" | "search_web" | "Search the web" => WebSearch,
+            "WebFetch" | "read_url_content" | "Fetch a web page" | "web" | "fetch" | "browser" => WebFetch,
+            "Task" | "task" | "Agent" | "Start a subagent" | "define_subagent" | "invoke_subagent" | "manage_subagents" => Task,
+            "TodoWrite" | "todo" | "update_steps" | "Update the task list" => Todo,
+            "list_directory" | "ls" | "List a directory" => List,
+            "view_image" | "image" => Image,
+            "Skill" | "skill" => Skill,
+            "ToolSearch" | "search" => Search,
+            "find" => Find,
+            "eval" => Eval,
+            "python" => Python,
+            "lsp" | "LSP" => Lsp,
+            "proc" => Proc,
+            "memory" => Memory,
+            "mcp__collab__move_lines" | "collab · move_lines" => MoveLines,
+            "collab" => Collab,
+            "call_mcp_tool" | "list_resources" | "read_resource" | "Call an MCP tool" | "List MCP resources" | "Read an MCP resource" => Mcp,
+            // Direct Collab tools have one component after the prefix. A forwarded tool has a server and a tool.
+            name if name.strip_prefix("mcp__collab__").is_some_and(|tail| !tail.contains("__")) => Collab,
+            name if name.starts_with("collab · ") => Collab,
+            name if name.starts_with("mcp__") || name.contains(" · ") => Mcp,
+            _ => Unknown,
+        }
+    }
+
+    /// Match the headings in old transcript entries, which have no tool identity.
+    pub(crate) fn from_heading(name: &str, line: &str) -> Self {
+        if line.strip_prefix("Move ").and_then(|s| s.split_once(" lines:")).is_some_and(|(n, _)| n.bytes().all(|b| b.is_ascii_digit())) {
+            return Self::MoveLines;
+        }
+        const COLLAB: &[&str] = &[
+            "Return task ",
+            "Drop task ",
+            "Claim task ",
+            "Finish task ",
+            "Approve task ",
+            "Approve plan ",
+            "Send back task ",
+            "Send back plan ",
+            "Add task:",
+            "Change acceptance criteria for task ",
+            "Post ",
+            "Search group history:",
+            "Read group history",
+            "Enter plan mode",
+            "Merge approved branch",
+            "Restart collab:",
+            "Record task ",
+            "Name session:",
+            "Poll group:",
+            "Vote in poll ",
+            "Use collab tool",
+        ];
+        if COLLAB.iter().any(|prefix| line.starts_with(prefix)) {
+            Self::Collab
+        } else if line.strip_prefix(name).is_some_and(|rest| rest.starts_with(" · ")) {
+            Self::Mcp
+        } else {
+            Self::from_name(name)
+        }
+    }
+
+    pub(crate) fn name(self, label: &str) -> std::borrow::Cow<'_, str> {
+        use ToolStyle::*;
+        match self {
+            Unknown | Mcp => {
+                let label = if label.bytes().any(|b| b.is_ascii_uppercase()) || !label.is_ascii() {
+                    std::borrow::Cow::Owned(label.to_lowercase())
+                } else {
+                    std::borrow::Cow::Borrowed(label)
+                };
+                // The label is not an icon name, even when an MCP server is called "web".
+                if !matches!(Self::from_name(&label), Unknown | Mcp) {
+                    return "mcp".into();
+                }
+                return label;
+            }
+            Collab | MoveLines => "collab",
+            Command => "bash",
+            Read => "read",
+            Write => "write",
+            Edit => "edit",
+            Grep => "grep",
+            Glob => "glob",
+            WebSearch | WebFetch => "web",
+            Task => "task",
+            Todo => "todo",
+            List => "ls",
+            Image => "image",
+            Skill => "skill",
+            Search => "search",
+            Find => "find",
+            Eval => "eval",
+            Python => "python",
+            Lsp => "lsp",
+            Proc => "proc",
+            Memory => "memory",
+        }
+        .into()
+    }
+
+    pub(crate) fn target_kind(self) -> &'static str {
+        use ToolStyle::*;
+        match self {
+            Command => "command",
+            Read | Write | Edit | Image => "path",
+            Grep | Glob => "pattern",
+            WebSearch => "query",
+            _ => "text",
+        }
+    }
+
+    pub(crate) fn writes(self) -> bool {
+        matches!(self, Self::Write | Self::Edit | Self::MoveLines)
+    }
+}
+
 pub fn summary(name: &str, input: &Value, dir: &Path) -> String {
     let field = |k: &str| input[k].as_str().unwrap_or_default();
     let path = |k: &str| {
@@ -1609,7 +1784,7 @@ pub fn summary(name: &str, input: &Value, dir: &Path) -> String {
     let what = match name {
         name if name.starts_with("mcp__collab__") => return collab_summary(&name[13..], input),
         "Bash" => heredoc_arg(field("command")).unwrap_or_else(|| field("command").to_owned()),
-        "Read" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => path("file_path"),
+        "Read" | "view_image" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => path("file_path"),
         "Grep" | "Glob" => field("pattern").to_owned(),
         "WebFetch" => field("url").to_owned(),
         "WebSearch" => field("query").to_owned(),
@@ -1633,7 +1808,8 @@ pub fn summary(name: &str, input: &Value, dir: &Path) -> String {
         }
     };
     let what = what.lines().next().unwrap_or_default();
-    if what.is_empty() { name.to_owned() } else { format!("{name} {what}") }
+    let label = if name == "view_image" { "Read" } else { name };
+    if what.is_empty() { label.to_owned() } else { format!("{label} {what}") }
 }
 
 /// One readable line for a collab call on the permission card and status.

@@ -934,7 +934,7 @@ pub(super) fn approval_text(tool: &str, input: &Value, dir: &std::path::Path) ->
     }
     let title = match tool {
         "Bash" | "run_command" => COMMAND_TITLE,
-        "Read" | "read_file" | "view_file" => "Read a file",
+        "Read" | "read_file" | "view_file" | "view_image" => "Read a file",
         "Write" | "write_file" => "Write a file",
         "Edit" | "edit_file" => "Edit a file",
         "MultiEdit" => "Edit a file in several places",
@@ -952,7 +952,7 @@ pub(super) fn approval_text(tool: &str, input: &Value, dir: &std::path::Path) ->
         _ => "",
     };
     let title = if title.is_empty() { Cow::Owned(format!("{tool:?}")) } else { Cow::Borrowed(title) };
-    let target = match summary.strip_prefix(tool) {
+    let target = match summary.strip_prefix(if tool == "view_image" { "Read" } else { tool }) {
         Some(rest) => rest.strip_prefix(' ').unwrap_or(rest),
         None if summary == "Use collab tool" => "",
         None => &summary,

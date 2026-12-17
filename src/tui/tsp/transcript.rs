@@ -322,8 +322,9 @@ impl App {
                 let tail = state == ToolState::Failed && e.diff.is_empty() && !out.is_empty();
                 let run = if self.filter == Filter::All { 0 } else { e.run };
                 let serial = e.serial;
-                let mut t = timed(tool_card(&e.who, &e.text, status, run, !tail, named).key(serial), e.remote_start.unwrap_or(e.since), e.took, state)
-                    .on_toggle(move |c| Msg::Entry(serial, EntryAction::Unfold(!c)));
+                let mut t =
+                    timed(tool_card(&e.who, &e.text, e.tool_style, status, run, !tail, named).key(serial), e.remote_start.unwrap_or(e.since), e.took, state)
+                        .on_toggle(move |c| Msg::Entry(serial, EntryAction::Unfold(!c)));
                 // a call the model still writes: "42 lines · Preparing"
                 if let Some(lines) = e.preparing.filter(|_| state == ToolState::Running) {
                     t = t.prop("meta", (!named).then(|| format!("@{}", e.who)).into_iter().chain(prepared(lines)).collect::<Vec<_>>());
@@ -415,7 +416,7 @@ impl App {
                     AskState::Denied => "error",
                     AskState::Withdrawn => "cancelled",
                 };
-                let mut card = approval_card(&e.who, &e.text, status).key(e.serial);
+                let mut card = approval_card(&e.who, &e.text, e.tool_style, status).key(e.serial);
                 if let Some(body) = e.detail.strip_prefix(&format!("{}\n\n", e.text)) {
                     card = card.child(ui::md(body.to_owned()).key("body"));
                 }

@@ -29,6 +29,9 @@ fn prepared_head(tool: &str, path: Option<&str>, dir: &std::path::Path) -> Strin
     if let Some(path) = inside {
         return secrets::mask(&agents::summary(tool, &serde_json::json!({ "file_path": path }), dir));
     }
+    if tool == "view_image" {
+        return "Read".to_owned();
+    }
     // "mcp__collab__post": "Post"
     let Some(own) = tool.strip_prefix("mcp__collab__") else { return tool.to_owned() };
     let mut name = own.replace('_', " ");
@@ -52,6 +55,12 @@ fn edits(tool: &str) -> bool {
 }
 
 impl App {
+    fn show_tool(&mut self, i: usize, tool: &str, input: &Value) {
+        let member = &mut self.agents[i];
+        member.doing = Some(secrets::mask(&agents::summary(tool, input, &member.dir)));
+        member.doing_tool = Some(agents::ToolStyle::for_call(tool, input));
+    }
+
     /// A tool call the model still writes. Its card opens at its first
     /// piece, where the finished call stands, with only what is whole of
     /// it; the same card goes on with the call. A post shows only its
@@ -68,12 +77,12 @@ impl App {
             e.preparing = Some(lines);
             if text.first {
                 e.live_code = None;
-                e.text = prepared_head(&tool, path.as_deref(), &self.agents[i].dir);
             }
             // a path, once whole, stays: the head changes once, as its
             // path comes (a head with no path is the tool's one word)
-            if path.is_some() && !e.text.contains(' ') {
+            if text.first || path.is_some() && !e.text.contains(' ') {
                 e.text = prepared_head(&tool, path.as_deref(), &self.agents[i].dir);
+                e.tool_style = Some(agents::ToolStyle::from_name(&tool));
             }
             e.code_piece(text, edits(&tool));
             return;
@@ -86,6 +95,7 @@ impl App {
         let head = prepared_head(&tool, path.as_deref(), &self.agents[i].dir);
         let name = self.agents[i].name.clone();
         let ix = self.entry(&name, Some(i), Kind::Tool(ToolState::Running), head, String::new());
+        self.entries[ix].tool_style = Some(agents::ToolStyle::from_name(&tool));
         self.entries[ix].preparing = Some(lines);
         self.entries[ix].code_piece(text, edits(&tool));
         self.tools.insert(id, ix);
@@ -212,14 +222,14 @@ impl App {
             // a call still running stays what it is doing
             // nor does it take a compaction's place
             if self.agents[i].calls.is_empty() && self.agents[i].doing_since.is_none() {
-                self.agents[i].doing = Some(secrets::mask(&agents::summary(&tool, &input, &self.agents[i].dir)));
+                self.show_tool(i, &tool, &input);
             }
             return;
         }
         self.agents[i].calls.insert(id.clone(), crate::rules::call_key(&tool, &input));
         // no key in what it is doing
         if self.agents[i].doing_since.is_none() {
-            self.agents[i].doing = Some(secrets::mask(&agents::summary(&tool, &input, &self.agents[i].dir)));
+            self.show_tool(i, &tool, &input);
         }
         if tool == "TodoWrite" {
             self.agents[i].plan = agents::plan(&input);
@@ -282,6 +292,7 @@ impl App {
         // every call answered: it thinks again, not runs its last tool
         if self.agents[i].calls.is_empty() && self.agents[i].doing_since.is_none() {
             self.agents[i].doing = None;
+            self.agents[i].doing_tool = None;
         }
         // a shell sent to the background says where its output goes
         if let Some((job, out)) = text.strip_prefix("Command running in background with ID: ").and_then(|t| t.split_once(". Output is being written to: "))
@@ -425,6 +436,13 @@ impl App {
         }
         let row = self.ask_log.shown(&self.hub, &name, &tool, &s, source, &why);
         let ix = self.entry(&name, Some(i), Kind::Ask(AskState::Pending), s, detail);
+        self.entries[ix].tool_style = Some(if source == "files" {
+            agents::ToolStyle::Edit
+        } else if source == "mcp" {
+            agents::ToolStyle::Mcp
+        } else {
+            agents::ToolStyle::for_call(&tool, &input)
+        });
         self.entries[ix].ask =
             Some(AskReq { request_id, input, suggestions, group_commands, rule: None, mcp: target.is_some(), mcp_warning, server_answer, row, always: false });
         self.asks.push_back(ix);

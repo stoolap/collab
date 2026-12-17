@@ -1379,7 +1379,7 @@ fn worktree() -> (tempfile::TempDir, std::path::PathBuf) {
 }
 
 /// view_image's output is the image, as codex gives it; the
-/// screens see its path, type and size only. A resume sends the item
+/// screens see its name, path, type and size only. A resume sends the item
 /// as kept and does not read the file again.
 #[test]
 fn an_image_goes_as_its_output_and_a_resume_sends_it_as_kept() {
@@ -1389,11 +1389,9 @@ fn an_image_goes_as_its_output_and_a_resume_sends_it_as_kept() {
     let (url, got) = server(vec![Some(calls("c1", "view_image", serde_json::json!({"path": "s.png"}))), Some(answer("I see it"))]);
     let r = turn(&url, &dir, &store, "auto", &AtomicBool::new(false), |_| {});
     assert_eq!(end(&r.events), (false, ""));
-    assert!(
-        r.events.iter().any(
-            |e| matches!(e, AgentEvent::ToolUse { id, name, input } if id == "c1" && name == "Read" && *input == serde_json::json!({"file_path": "s.png"}))
-        )
-    );
+    assert!(r.events.iter().any(
+        |e| matches!(e, AgentEvent::ToolUse { id, name, input } if id == "c1" && name == "view_image" && *input == serde_json::json!({"file_path": "s.png"}))
+    ));
     assert!(r.events.iter().any(|e| matches!(e, AgentEvent::ToolResult { id, is_error: false, text } if id == "c1" && text == "s.png: PNG, 11 bytes")));
     let told = |e: &AgentEvent| match e {
         AgentEvent::ToolUse { input, .. } => input.to_string(),
@@ -1471,7 +1469,7 @@ fn an_attachment_opens_as_the_mode_says() {
             assert!(asks.is_empty(), "{asks:?}");
             assert_eq!(out[0]["image_url"], "data:image/png;base64,iVBORw0KGgpvbmU=");
         } else {
-            assert_eq!(asks, [("Read", &serde_json::json!({"file_path": real}))]);
+            assert_eq!(asks, [("view_image", &serde_json::json!({"file_path": real}))]);
             assert_eq!(out, "view_image refused: not now");
         }
     }

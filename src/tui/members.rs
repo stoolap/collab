@@ -380,6 +380,7 @@ impl App {
         let detail = if diff.is_empty() && tool != "mcp__collab__move_lines" { serde_json::to_string_pretty(input).unwrap_or_default() } else { String::new() };
         let e = &mut self.entries[ix];
         (e.text, e.detail, e.diff, e.preparing) = (s, secrets::mask(&detail), diff, None);
+        e.tool_style = Some(agents::ToolStyle::for_call(tool, input));
         e.live_code = None;
     }
 
