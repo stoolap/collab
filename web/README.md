@@ -88,7 +88,7 @@ Defects and reports from the recordings or live web view:
 
 | Scene | Difference and follow-up |
 | --- | --- |
-| Conversation | Reader width and dock layout were added in #2054, and local Geist fonts in #2055. Uneven gaps and heavy borders around work and decision cards (#2057, #2061); long work labels and layout jumps around collapsed previews (#2072). Chromium tests cover keeping the last line visible as the dock grows, following with selected text, and returning to the end during a stream (#2051, #2074). Live message images can be blocked by CSP (#2080). |
+| Conversation | Reader width and dock layout were added in #2054, and local Geist fonts in #2055. Uneven gaps and heavy borders around work and decision cards (#2057, #2061); long work labels and layout jumps around collapsed previews (#2072). Chromium tests cover keeping the last line visible as the dock grows, following with selected text, and returning to the end during a stream (#2051, #2074). Live message images load from `blob:` addresses under the live page's rule (#2080). |
 | Dock | Crowded status and permission rows, the task label alignment, and narrow queued text (#2057, #2062); composer growth and side-panel overlap (#2066). The task menu close path (#2065), missing Stop and Send buttons (#2070), and empty meter fills (#2071) were fixed. |
 | Panels | Panel, Help, and Tasks spacing and chart sizing (#2063). Notice overlap and the Spend member checkbox hitting the underlying Unread action were fixed in #2065. Spend chart values and order matched Tern after the animation settled. |
 | Both themes | Low-contrast text and inconsistent colors (#2081); web icons do not all match Tern's drawings (#2082). |
