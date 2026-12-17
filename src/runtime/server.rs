@@ -569,6 +569,10 @@ impl Local {
         self
     }
 
+    pub(crate) fn mcp_change(&self, change: crate::mcp_tools::ToolChange) {
+        self.conn.hub.mcp_change(change);
+    }
+
     /// Runs tool `name` with `args` (JSON) as call `id`: its answer, and
     /// whether it is an error. It waits for nothing: `wait` is refused.
     /// `stop` set (the member's /stop) stops a fetch it waits on.

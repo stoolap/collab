@@ -368,6 +368,7 @@ impl App {
             Kind::Mine => ("▶", Style::default().fg(Color::Cyan), 20),
             Kind::Post { to_me: true } => ("◆", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD), 20),
             Kind::Post { to_me: false } => ("◆", Style::default().fg(Color::Yellow), 20),
+            Kind::Notice if e.topic == crate::mcp_tools::CHANGE_NOTICE => ("◆", Style::default().fg(Color::Yellow), 20),
             Kind::Notice => ("◆", Style::default().fg(Color::DarkGray), 2),
             Kind::Text => (" ", Style::default(), 8),
             Kind::Thinking => ("∴", Style::default().fg(Color::DarkGray).add_modifier(Modifier::ITALIC), 1),

@@ -320,11 +320,136 @@ fn a_session_is_offered_only_approved_tools_with_one_full_name() {
     assert_eq!(
         offer.notes,
         [
-            "MCP tool mcp__a__changed not offered: the person did not approve it as the server offers it now.",
             "MCP tool mcp__a__loose not offered: its input schema is not of type object.",
-            "MCP tool mcp__a__b__c not offered: two servers have a tool of this name.",
+            "MCP tool mcp__a__b__c not offered: two servers have a tool of this name."
         ]
     );
+    assert_eq!(offer.changes.len(), 1);
+    assert!(offer.changes[0].body.ends_with("Tools: changed"));
+}
+
+#[test]
+fn mcp_change_lists_all_names_after_the_commands_without_definition_text() {
+    let disk = tempfile::tempdir().unwrap();
+    let dir = disk.path().join("mcp");
+    let names = (0..99).map(|n| format!("tool_{n:02}")).collect::<Vec<_>>();
+    let tools = names.iter().rev().map(|name| json!({"name": name, "description": "DO NOT PRINT", "inputSchema": {"type": "object"}})).collect();
+    let (url, _) = offering(Value::Array(tools));
+    let token = "fake-discovery-token-2032";
+    mcp_config::save(&dir, "fixture", &url, Some(token), &[echo()]).unwrap();
+    let found = offer(&dir, OPENAI, &no_stop());
+    assert!(found.tools.is_empty() && found.notes.is_empty());
+    let [change] = &found.changes[..] else { panic!("expected one change per server") };
+    let lines = change.body.lines().collect::<Vec<_>>();
+    assert!(lines[0].contains("changed or added 99 tools"));
+    assert_eq!(lines[2], "collab mcp-server remove fixture");
+    assert_eq!(lines[4], "collab mcp-server add fixture URL");
+    assert_eq!(lines.last().unwrap(), &format!("Tools: {}", names.join(", ")));
+    for secret in [&url, token, "DO NOT PRINT"] {
+        assert!(!change.body.contains(secret));
+    }
+    let escaped = ToolChange::new("fixture".into(), "id".into(), vec![("fake\n\u{202e}".into(), "fingerprint".into())]);
+    assert!(escaped.body.ends_with(r"Tools: fake\n\u{202e}"));
+}
+
+#[test]
+fn mcp_change_does_not_discover_local_servers() {
+    let disk = tempfile::tempdir().unwrap();
+    let dir = disk.path().join("mcp");
+    let missing = disk.path().join("not-a-program");
+    mcp_config::save_stdio(&dir, "local", missing.to_str().unwrap(), &[], &[], &[echo()]).unwrap();
+    let found = offer(&dir, COLLAB, &no_stop());
+    assert_eq!(found.tools.len(), 1);
+    assert!(found.changes.is_empty() && found.notes.is_empty());
+}
+
+#[test]
+fn mcp_change_is_once_per_group_and_definition_set_across_members_clear_and_reopen() {
+    use crate::runtime::{forward, hub::Hub};
+    use crate::store::{SYSTEM, Session, init_schema};
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicUsize;
+    use stoolap::Database;
+
+    let disk = tempfile::tempdir().unwrap();
+    let dir = disk.path().join("mcp");
+    let dsn = format!("file://{}", disk.path().join("group").display());
+    let version = Arc::new(AtomicUsize::new(1));
+    let reply = Arc::clone(&version);
+    let old = echo();
+    let (url, _) = serve(move |req| {
+        if req.json()["method"] != "tools/list" {
+            return recorded("call_json")(req);
+        }
+        let v = reply.load(Ordering::SeqCst);
+        let old = echo();
+        let mut tools = vec![
+            json!({"name": old.name, "description": if v == 0 { old.description } else { format!("New definition {}", v.min(2)) }, "inputSchema": old.input_schema}),
+        ];
+        if v != 0 {
+            tools.push(json!({"name": "added", "inputSchema": {"type": "object"}}));
+        }
+        if v == 3 {
+            tools.reverse();
+        }
+        let body = json!({"jsonrpc": "2.0", "id": req.json()["id"], "result": {"tools": tools}}).to_string();
+        Some(format!("HTTP/1.1 200 X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).into_bytes())
+    });
+    mcp_config::save(&dir, "fixture", &url, None, std::slice::from_ref(&old)).unwrap();
+    let open_group = || {
+        let db = Database::open(&dsn).unwrap();
+        init_schema(&db).unwrap();
+        let hub = Hub::new(Session::new(db.clone()).unwrap()).unwrap();
+        (hub, db)
+    };
+    let (hub, db) = open_group();
+    let (tx, rx) = std::sync::mpsc::channel();
+    hub.set_listener(tx);
+    let forwarded = |hub: &Hub, db: &Database, name: &str| {
+        let store = Session::new(db.clone()).unwrap();
+        forward::list(&store, Some(&dir), name, &no_stop(), |notice| {
+            let forward::DiscoveryNotice::Change(change) = notice else { panic!("unexpected withdrawal") };
+            hub.mcp_change(change);
+        })
+    };
+    std::thread::scope(|scope| {
+        for name in ["ann", "bob", "cal", "dee"] {
+            let (hub, db, forwarded) = (&hub, &db, &forwarded);
+            scope.spawn(move || assert!(forwarded(hub, db, name).is_empty()));
+        }
+        scope.spawn(|| {
+            let mut own = offer(&dir, OPENAI, &no_stop());
+            assert!(own.tools.is_empty() && own.notes.is_empty());
+            hub.mcp_change(own.changes.pop().unwrap());
+        });
+    });
+    let [posted] = rx.try_iter().collect::<Vec<_>>().try_into().unwrap_or_else(|v: Vec<_>| panic!("expected one notice, got {}", v.len()));
+    assert_eq!(posted.kind, CHANGE_NOTICE);
+    assert_eq!(posted.author, SYSTEM);
+    assert!(posted.mentions.is_empty() && posted.body.ends_with("Tools: added, fixture_echo"));
+    hub.write(|store| store.forget_session("ann")).unwrap();
+    assert!(forwarded(&hub, &db, "ann").is_empty());
+    assert!(rx.try_recv().is_err());
+    version.store(0, Ordering::SeqCst);
+    assert_eq!(forwarded(&hub, &db, "old-definition").len(), 1);
+    drop(hub);
+    drop(db);
+
+    let (hub, db) = open_group();
+    let (tx, rx) = std::sync::mpsc::channel();
+    hub.set_listener(tx);
+    for (v, name) in [(1, "new-member"), (2, "different-definition"), (3, "reordered"), (1, "first-definition-again")] {
+        version.store(v, Ordering::SeqCst);
+        assert!(forwarded(&hub, &db, name).is_empty());
+        assert_eq!(rx.try_iter().count(), usize::from(v == 2));
+    }
+    let mut messages = Vec::new();
+    hub.read(|store| store.recent(10, &mut messages)).unwrap();
+    assert_eq!(messages.len(), 2);
+    mcp_config::remove(&dir, "fixture").unwrap();
+    mcp_config::save(&dir, "fixture", &url, None, &[old]).unwrap();
+    assert!(forwarded(&hub, &db, "new-registration").is_empty());
+    assert_eq!(rx.try_iter().count(), 1);
 }
 
 /// Through collab's own server a name is 8 characters longer, so a tool

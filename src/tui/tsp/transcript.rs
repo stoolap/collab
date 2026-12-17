@@ -80,7 +80,7 @@ impl App {
     /// review sent back, a merge refused), a done waiting for the person's
     /// review or with a png. The rest are lines on a rail.
     pub(in crate::tui) fn boxed(&self, e: &super::super::Entry) -> bool {
-        loud(e) == Some(ui::Token::Warning) || shot_of(e).is_some() || self.review_of(e).is_some()
+        e.topic == crate::mcp_tools::CHANGE_NOTICE || loud(e) == Some(ui::Token::Warning) || shot_of(e).is_some() || self.review_of(e).is_some()
     }
 
     /// A loud notice's step title, its head and the task's title, and the
@@ -411,7 +411,10 @@ impl App {
                     let shot = shot_of(e).and_then(|p| Some((p, self.surface.shots.get(p)?.as_ref()?)));
                     self.with_review(e, self.with_metrics(e, loud_card(e, tone, shot))).key(e.serial).into()
                 }
-                None => ui::text(ui::span(e.text.clone()).style(ui::Token::Dim)).key(e.serial).prop("chatPart", "notice").into(),
+                None => {
+                    let note = ui::text(ui::span(e.text.clone()).style(ui::Token::Dim)).key(e.serial).prop("chatPart", "notice");
+                    if e.topic == crate::mcp_tools::CHANGE_NOTICE { note.prop("wrap", "word").into() } else { note.into() }
+                }
             },
             // a member's context compacted, or collab started again after the
             // posts from before: a labeled rule across the stream, where what

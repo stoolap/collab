@@ -858,6 +858,11 @@ fn offer_mcp(own: &mut Own, items: &[Box<RawValue>], stop: &AtomicBool, emit: &m
     for notice in offer.notices {
         emit(AgentEvent::McpNotice(notice));
     }
+    if let Some(local) = &own.collab.0 {
+        for change in offer.changes {
+            local.mcp_change(change);
+        }
+    }
     if stop.load(Ordering::Acquire) {
         emit(AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: TurnRetry::Never });
         return false;

@@ -17,6 +17,59 @@
 
 use super::*;
 
+impl Session {
+    /// Keep the notice and its deduplication key in the same commit. The
+    /// hub lock serializes this with other writes to the group stream.
+    pub(crate) fn post_mcp_change(&self, id: i64, change: &crate::mcp_tools::ToolChange) -> Result<bool> {
+        const KEEP: usize = 8;
+        let mut tx = self.db.begin()?;
+        let recent = {
+            let mut rows = tx.query("SELECT digests FROM mcp_changes WHERE server = $1 AND registration = $2", (&change.server, &change.registration))?;
+            if rows.advance() {
+                text(rows.current_row(), 0).to_owned()
+            } else if let Some(error) = rows.error() {
+                return Err(error);
+            } else {
+                String::new()
+            }
+        };
+        if recent.split_whitespace().any(|digest| digest == change.digest) {
+            return Ok(false);
+        }
+        let digests = std::iter::once(change.digest.as_str()).chain(recent.split_whitespace().take(KEEP - 1)).collect::<Vec<_>>().join(" ");
+        tx.execute(
+            "INSERT INTO mcp_changes (server, registration, digests) VALUES ($1, $2, $3) \
+             ON CONFLICT (server, registration) DO UPDATE SET digests = $3",
+            (&change.server, &change.registration, digests),
+        )?;
+        tx.execute("INSERT INTO messages (id, author, kind, body) VALUES ($1, $2, $3, $4)", (id, SYSTEM, crate::mcp_tools::CHANGE_NOTICE, &change.body))?;
+        tx.commit()?;
+        Ok(true)
+    }
+}
+
+#[test]
+fn mcp_change_history_is_bounded_and_rolls_back_with_its_notice() {
+    let db = Database::open_in_memory().unwrap();
+    init_schema(&db).unwrap();
+    let session = Session::new(db).unwrap();
+    let change = |registration: &str, i: i64| crate::mcp_tools::ToolChange {
+        server: "fixture".into(),
+        registration: registration.into(),
+        digest: format!("{i:064x}"),
+        body: format!("definition {i}"),
+    };
+    session.post(1, SYSTEM, "existing", "already posted", &About::default()).unwrap();
+    assert!(session.post_mcp_change(1, &change("old", 0)).is_err());
+    assert!(session.post_mcp_change(2, &change("old", 0)).unwrap());
+    for i in 1..=8 {
+        assert!(session.post_mcp_change(2 + i, &change("old", i)).unwrap());
+    }
+    assert!(session.post_mcp_change(11, &change("new", 8)).unwrap());
+    assert!(!session.post_mcp_change(12, &change("old", 8)).unwrap());
+    assert!(session.post_mcp_change(12, &change("old", 0)).unwrap());
+}
+
 /// What a member's conversation is offered.
 #[derive(Debug, PartialEq)]
 pub enum Offered {

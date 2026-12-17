@@ -648,6 +648,10 @@ New servers and newly approved tools appear only in a new conversation. To
 start one for a member, type `/clear @name` in collab. `/restart` continues
 the old conversation without them. Removing a server or losing approval
 for a tool blocks later calls from existing conversations too.
+If a remote server changes or adds tool definitions, collab tells the group
+when a new conversation checks that server. Remove the server and add it back
+to approve the new definitions. Removing it also clears its Always Allow
+approvals.
 `collab doctor` connects to remote servers to check tool definitions
 without calling tools. It names each server and reports changed
 definitions. If a changed tool had an Always Allow approval, doctor

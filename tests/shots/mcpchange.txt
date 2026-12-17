@@ -1,0 +1,5 @@
+# One group notice shows both unapproved tools and the reapproval commands.
+settle 1
+split right
+run "sleep 4" done
+shot mcpchange

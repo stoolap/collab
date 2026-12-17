@@ -73,8 +73,11 @@ impl Conn {
                 // A managed provider gets the personal MCP tools kept for this conversation.
                 if self.managed && !self.codex {
                     use crate::runtime::forward;
-                    let forwarded = forward::list(&self.session, self.mcp.as_deref(), &self.name, self.hub.stop_flag(), |note| {
-                        self.hub.forwarded(&self.name, forward::Card::Notice(note));
+                    let forwarded = forward::list(&self.session, self.mcp.as_deref(), &self.name, self.hub.stop_flag(), |notice| match notice {
+                        forward::DiscoveryNotice::Withdrawal(note) => {
+                            self.hub.forwarded(&self.name, forward::Card::Notice(note));
+                        }
+                        forward::DiscoveryNotice::Change(change) => self.hub.mcp_change(change),
                     });
                     list = mcp::append_tools(list, forwarded);
                 }

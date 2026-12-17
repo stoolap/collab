@@ -30,7 +30,10 @@ class Mcp(http.server.BaseHTTPRequestHandler):
         if method == "initialize":
             result = {"protocolVersion": "2025-11-25", "capabilities": {"tools": {}}, "serverInfo": {"name": "fixture", "version": "1"}}
         elif method == "tools/list":
-            result = {"tools": [TOOL]}
+            tools = [TOOL]
+            if "--changed" in sys.argv[2:]:
+                tools = [dict(TOOL, description="A different definition."), dict(TOOL, name="search")]
+            result = {"tools": tools}
         elif method == "tools/call":
             result = {"content": [{"type": "text", "text": req["params"].get("arguments", {}).get("text", "")}]}
         else:

@@ -345,13 +345,13 @@ fn stopping_the_second_server_s_discovery_still_delivers_the_first_server_s_appr
     assert!(matches!(s.mcp_offered(member).unwrap(), Offered::Due));
     assert_eq!(requests(&first_log, "tools/list"), 1);
     assert_eq!(requests(&second_log, "tools/list"), 1);
-    assert_eq!(notices.len(), 1);
-    assert!(notices[0].contains("collab mcp-server revoke fixture fixture_echo"));
-
+    assert!(matches!(&notices[..], [DiscoveryNotice::Withdrawal(note), DiscoveryNotice::Change(_)]
+        if note.contains("collab mcp-server revoke fixture fixture_echo")));
     let next = super::list(&s, Some(&dir), member, &stop, |note| notices.push(note));
     assert_eq!(next.len(), 1);
     assert_eq!(next[0]["name"], "later__fixture_echo");
-    assert_eq!(notices.len(), 1, "the warning already reached the stream");
+    assert_eq!(notices.len(), 3, "the warning already reached the stream; only the change reaches the hub again");
+    assert!(matches!(&notices[2], DiscoveryNotice::Change(_)));
     assert_eq!(requests(&second_log, "tools/list"), 2);
 }
 

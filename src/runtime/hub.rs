@@ -985,6 +985,15 @@ impl Hub {
         Ok(self.insert(SYSTEM, kind, body, i64::MAX, None, wake, &about)?.expect("never behind"))
     }
 
+    pub(crate) fn mcp_change(&self, change: crate::mcp_tools::ToolChange) {
+        let st = self.lock();
+        match st.session.post_mcp_change(st.next_msg, &change) {
+            Ok(true) => self.publish_locked(st, SYSTEM, crate::mcp_tools::CHANGE_NOTICE, &change.body, None, None, &About::default(), false),
+            Ok(false) => {}
+            Err(e) => crate::log!("collab: could not keep an MCP change notice: {e}"),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn insert(&self, author: &str, kind: &str, body: &str, seen: i64, actor: Option<&str>, wake: Option<&str>, about: &About) -> stoolap::Result<Option<i64>> {
         let st = self.lock();
