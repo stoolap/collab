@@ -279,6 +279,10 @@ export async function verifyContent(evaluate) {
               { id: "show", k: "button", p: { text: "Show", actions: { click: "click" } } },
             ] },
           ] },
+          { id: "log", k: "col", p: { role: "collab.close.log" }, c: [
+            { id: "sizing", k: "text", p: { role: "collab.close.sizing", text: "Planned exit log" } },
+            { id: "line", k: "text", p: { text: "Ctrl+C  Exit without waiting" } },
+          ] },
         ],
       }]] } },
     ];
@@ -298,6 +302,12 @@ export async function verifyContent(evaluate) {
   assert.deepEqual(await contentProbe('[data-id="show"] .sf-btn-label { display: none }'), [
     { id: "show", kind: "button", label: "Show", rendered: "" },
   ]);
+  const hideSizing = '[data-role="collab.close.sizing"] { visibility: hidden }';
+  assert.deepEqual(await contentProbe(hideSizing), []);
+  assert.deepEqual(await contentProbe(`${hideSizing} [data-id="line"] { visibility: hidden }`), [
+    { id: "line", kind: "text", hidden: true, label: "Ctrl+C  Exit without waiting" },
+  ]);
+  console.log("Chromium: hidden closing measurements do not hide ordinary text or buttons from the content check");
 }
 
 export async function installRecordingPage(evaluate) {
@@ -373,7 +383,10 @@ export async function installRecordingPage(evaluate) {
         // The composer shows its viewing label only when the tray cannot show it.
         if (element?.closest('[data-role="omp.composer.focus"]') && root.querySelector('.sf-tray.viewing:not(.crumb, .tier-dots) .sf-tray-card.viewed')) return;
         const label = plain(node.kind === 'button' || node.kind === 'text' ? node.props.text : node.kind === 'item' ? node.props.label : '');
-        if (label.trim() && !node.props.truncate && !node.props.clip) inspectLabel(element, id, node.kind, label);
+        // The closing log uses this hidden text to size its column. Keep checking its child order.
+        const measurement = node.kind === 'text' && node.props.role === 'collab.close.sizing'
+          && element?.parentElement?.matches('[data-role="collab.close.log"]') && getComputedStyle(element).visibility === 'hidden';
+        if (label.trim() && !node.props.truncate && !node.props.clip && !measurement) inspectLabel(element, id, node.kind, label);
         const { avatar, end, foot } = node.props;
         // These slots place named children outside the normal body order.
         const slots = node.kind === 'message' ? [avatar] : node.kind === 'overlay' ? [end, foot] : [];
