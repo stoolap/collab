@@ -2,7 +2,7 @@ import { memo, type CSSProperties, useLayoutEffect, useRef, useState } from "rea
 import { object } from "../../engine";
 import { attrsFor, classes, extent, number, pick, text, token, type NodeView, type Renderers } from "../common";
 import type { ThoughtBlock, ThoughtSplit } from "../content/markdown-tokens";
-import { readThought, thoughtLive, thoughtSection } from "./thought-model";
+import { readThought, thoughtBodyId, thoughtLive, thoughtSection } from "./thought-model";
 import { markdownBlocks, MarkdownTitle } from "./markdown";
 import { spans } from "./text";
 import { Icon } from "./symbols";
@@ -77,14 +77,15 @@ const ThoughtLine = memo(function ThoughtLine({ step, index, windowHidden, strea
   </div>;
 });
 
-function ThoughtSection({ node, attrs, child, useNodeValue, thought, press, emit }: NodeView) {
+function ThoughtSection(view: NodeView) {
+  const { node, attrs, useNodeValue, thought, press, emit } = view;
   const p = node.props;
-  const body = useNodeValue(node.children.find(id => id !== p.head) ?? "", item => item);
+  const body = useNodeValue(thoughtBodyId(node) ?? "", item => item);
   const prior = useRef<ThoughtSplit | undefined>(undefined);
+  if (body?.kind !== "md") return <Disclosure {...view} legacyThought />;
   const collapsible = p.collapsible === true;
   const live = thoughtLive(node, body);
   const author = text(p.author);
-  if (body?.kind !== "md") return <div {...attrs}>{node.children.filter(id => id !== p.head).map(child)}</div>;
   const parsed = prior.current = readThought(body, live, prior.current);
   return <div {...attrs}><div {...attrsFor(body, true)}>
     {parsed.steps.map((step, index) => <ThoughtLine key={index} step={step} index={index} windowHidden={thought?.hidden?.has(index) === true}
@@ -93,10 +94,10 @@ function ThoughtSection({ node, attrs, child, useNodeValue, thought, press, emit
   </div></div>;
 }
 
-function Disclosure({ node, attrs, child, canAct, emit, press }: NodeView) {
+function Disclosure({ node, attrs, child, canAct, emit, press, thought, legacyThought = false }: NodeView & { legacyThought?: boolean }) {
   const { kind, props: p } = node;
   const card = kind === "card";
-  const initial = p.collapsed === true;
+  const initial = !legacyThought && p.collapsed === true;
   const [fold, setFold] = useState({ initial, closed: initial });
   if (fold.initial !== initial) setFold({ initial, closed: initial });
   const collapsible = p.collapsible === true;
@@ -127,6 +128,7 @@ function Disclosure({ node, attrs, child, canAct, emit, press }: NodeView) {
   const toggle = () => {
     if (!canAct()) return;
     setFold({ initial, closed: !closed });
+    if (legacyThought) thought?.pin(0, closed);
     emit({ ev: "toggle", collapsed: !closed, ...(typeof p.key === "string" ? { key: p.key } : {}) });
   };
   const handlers = press(current => current.props.collapsible === true ? "toggle" : undefined, toggle);
@@ -144,7 +146,7 @@ function Disclosure({ node, attrs, child, canAct, emit, press }: NodeView) {
       className={classes(`sf-${kind}-head`, card && !!p.meta && "meta")}
       role={collapsible ? "button" : undefined} tabIndex={collapsible ? 0 : undefined} aria-expanded={collapsible ? !closed : undefined}
       {...(collapsible ? handlers : {})}>
-      {!card && collapsible && <span className="sf-chev" aria-hidden="true" />}
+      {legacyThought ? <Icon name="brain" /> : !card && collapsible && <span className="sf-chev" aria-hidden="true" />}
       {icon && <span className="sf-card-ic" aria-hidden="true"><Icon name={icon} /></span>}
       <div className="sf-head">{head}</div>
       {card && p.meta != null && <span className="sf-card-meta">{spans(p.meta)}</span>}

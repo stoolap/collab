@@ -161,6 +161,30 @@ test("thought headings come from top-level bold paragraphs; legacy labels and pl
   expect(node("thought-body").textContent).toBe("@cedar · Paragraph one.Paragraph two.");
 });
 
+test.each([false, true])("a legacy thought with a non-Markdown child keeps its head and all children (has Markdown: %s)", async hasMarkdown => {
+  const { frame, node, shadow } = fixture(recording);
+  frame(2, [
+    ["add", "legacy", "main", null, { id: "legacy", k: "col", p: { chatPart: "reply" }, c: [
+      { id: "legacy.section", k: "section", p: { chatPart: "thought", head: "Legacy heading", collapsible: true, collapsed: true }, c: [
+        ...(hasMarkdown ? [{ id: "legacy.md", k: "md", p: { text: "**One**\n\n**Two**\n\n**Three**" } }] : []),
+        { id: "legacy.text", k: "text", p: { text: "Keep this extra child." } },
+      ] },
+    ] }],
+    ...Array.from({ length: 4 }, (_, i) => ["add", `tool.${i}`, "main", null, { id: `tool.${i}`, k: "tool", p: { title: `Call ${i}` } }]),
+  ]);
+  expect(shadow.querySelector(".sf-fold-older")).toBeNull();
+  expect(node("legacy.text")?.textContent).toBe("Keep this extra child.");
+  if (hasMarkdown) expect(node("legacy.md")?.textContent).toBe("OneTwoThree");
+  const head = node("legacy.section").querySelector<HTMLElement>(".sf-section-head")!;
+  expect(head?.textContent).toBe("Legacy heading");
+  expect(head.getAttribute("aria-expanded")).toBe("true");
+  head.focus();
+  await userEvent.setup().keyboard("{Enter}");
+  expect(head.getAttribute("aria-expanded")).toBe("false");
+  await userEvent.setup().keyboard(" ");
+  expect(head.getAttribute("aria-expanded")).toBe("true");
+});
+
 test("toasts stay above the run and an unknown explicit part takes precedence over a reply role", () => {
   const { frame, node, shadow } = fixture(recording, undefined, { foldThinking: true });
   expect(node("first-thought").classList.contains("sf-thinking")).toBe(true);

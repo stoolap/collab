@@ -3,15 +3,15 @@ import { text } from "../common";
 import { chatPart, liveThought } from "../parts";
 import { thoughtBlocks, type ThoughtSplit } from "../content/markdown-tokens";
 
-type Lookup = (id: string) => Node | undefined;
 const parsed = new WeakMap<Node, { live: boolean; value: ThoughtSplit }>();
 
 export function thoughtSection(node?: Node) {
   return node?.kind === "section" && chatPart(node.props) === "thought";
 }
 
-export function thoughtBody(section: Node, lookup: Lookup) {
-  return lookup(section.children.find(id => id !== section.props.head) ?? "");
+/** Do not replace a section that has a separate head node or multiple body children. */
+export function thoughtBodyId({ children, props: { head } }: Node) {
+  if (children.length === 1 && children[0] !== head) return children[0];
 }
 
 export const thoughtLive = (section: Node, body?: Node) => liveThought(section.props) || body?.props.stream === true;

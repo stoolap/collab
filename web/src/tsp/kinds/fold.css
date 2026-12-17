@@ -61,6 +61,7 @@ button:is(.sf-work-head, .sf-work-line, .sf-thinking-head):focus-visible { outli
 .sf-thought-step[hidden], .sf-thought-step > .sf-section-body[hidden] { display: none; }
 .sf-thought-step.titled > .sf-section-head { grid-column: 1 / -1; }
 .sf-thought-step.titled > .sf-section-body { grid-column: 2; }
-.sf-thought-step .sf-head, .sf-thought-step .sf-head strong {
+.sf-thought-step .sf-head, .sf-thought-step .sf-head strong,
+.sf-section[data-chat-part="thought"] > .sf-section-head > .sf-head {
   font-weight: var(--theme-regular);
 }

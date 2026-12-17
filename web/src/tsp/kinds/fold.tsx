@@ -1,7 +1,7 @@
 import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import type { Node } from "../../engine";
 import { classes, ownClick, type NodeView } from "../common";
-import { readThought, thoughtLive, thoughtSection } from "./thought-model";
+import { readThought, thoughtBodyId, thoughtLive, thoughtSection } from "./thought-model";
 import { foldLayout, mayFoldChildren, seconds, type Step } from "./fold-model";
 import type { ViewStore } from "../store";
 import { Icon } from "./symbols";
@@ -15,7 +15,7 @@ type Mark = (id: string, mark?: string, children?: FoldSlots) => ReactNode;
 type Anchor = { item: HTMLElement; top: number; viewport: HTMLElement };
 const empty: readonly string[] = [];
 
-const foldProps = ["chatPart", "role", "live", "interrupted", "hidden", "stream", "at", "took", "name", "icon", "access", "command", "target", "targetKind", "status", "title", "intent", "meta"];
+const foldProps = ["chatPart", "role", "head", "live", "interrupted", "hidden", "stream", "at", "took", "name", "icon", "access", "command", "target", "targetKind", "status", "title", "intent", "meta"];
 const same = (before: Node | undefined, next: Node | undefined) => before === next || !!before && !!next && before.kind === next.kind &&
   before.children === next.children && foldProps.every(key => before.props[key] === next.props[key]);
 
@@ -50,7 +50,7 @@ function observe(store: ViewStore, options: FoldOptions, before: () => void) {
           if (same(entry?.node, node)) {
             if (!options.foldWork || !entry || node?.kind !== "md" || entry.node === node || entry.node.props.text === node.props.text) return;
             const section = store.node(node.parent);
-            if (!section || !thoughtSection(section)) return;
+            if (!section || !thoughtSection(section) || thoughtBodyId(section) !== id) return;
             const live = thoughtLive(section, node);
             const prior = readThought(entry.node, live);
             entry.node = node;

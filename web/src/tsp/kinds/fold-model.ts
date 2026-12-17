@@ -1,7 +1,7 @@
 import type { Node } from "../../engine";
 import { number, text } from "../common";
 import { chatPart, liveThought } from "../parts";
-import { readThought, thoughtBody, thoughtLive, thoughtSection } from "./thought-model";
+import { readThought, thoughtBodyId, thoughtLive, thoughtSection } from "./thought-model";
 import { toolIcon } from "./symbols";
 import { changeCount, preparingWrite } from "./work-meta";
 
@@ -122,8 +122,8 @@ export function foldLayout(ids: readonly string[], lookup: Lookup, foldWork: boo
       steps.at(-1)?.members.push(id);
     } else if (reply && thoughts.length && leading < 0) {
       for (const section of thoughts) {
-        const body = thoughtBody(section, lookup);
-        const live = thoughtLive(section, body);
+        const body = lookup(thoughtBodyId(section) ?? "");
+        const live = body?.kind === "md" ? thoughtLive(section, body) : streaming(section, lookup);
         const count = body?.kind === "md" ? readThought(body, live).steps.length : 1;
         for (let index = 0; index < count; index++) steps.push({
           id, members: [], label: "Thought", icon: "brain", at: number(node.props.at),
