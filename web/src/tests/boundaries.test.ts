@@ -120,9 +120,9 @@ function colorViolations(css: string, file: string): string[] {
   const violations: string[] = [];
   const probe = document.createElement("span").style;
   parse(css, { from: file }).walkDecls(({ prop, value, parent, source }) => {
-    const selector = parent?.type === "rule" ? parent.selector : "";
+    const selectors = parent?.type === "rule" ? parent.selectors : [];
     if (/^(-webkit-)?mask(?:-|$)/.test(prop) ||
-        (file === "tsp/kinds/code.css" && selector === ".sf-ansi" && /^--ansi(?:[0-9]|1[0-5])$/.test(prop))) return;
+        (file === "tsp/kinds/code.css" && selectors.length === 1 && selectors[0] === ".sf-ansi" && /^--ansi(?:[0-9]|1[0-5])$/.test(prop))) return;
     const at = `${file}:${source?.start?.line}`;
     const values = value.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|url\([^)]+\)/g, "");
     const literal = /#[\da-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|color|light-dark)\(|\boklch\((?!from\s+var\()/i;
@@ -136,9 +136,11 @@ function colorViolations(css: string, file: string): string[] {
     if (literal.test(values) || named) violations.push(`${at}: use a theme color (${prop})`);
     const animation = parent?.parent?.type === "atrule" && parent.parent.name === "keyframes" &&
       shapeAnimations.has(parent.parent.params);
+    const opacityException = selectors.length > 0 && selectors.every(selector =>
+      disabledOpacity.test(selector) || shapeOpacity.has(selector));
     if ((prop === "color" && /\bcolor-mix\(/i.test(values)) ||
         (prop === "opacity" && !/^(?:0|1|0%|100%)$/.test(values) &&
-          !disabledOpacity.test(selector) && !shapeOpacity.has(selector) && !animation)) {
+          !opacityException && !animation)) {
       violations.push(`${at}: do not fade readable text (${prop})`);
     }
   });
@@ -156,11 +158,13 @@ test("family and connection CSS use the palette and keep readable text opaque", 
   }
   .button:disabled { opacity: .4; }
   .mask { mask-image: linear-gradient(#000, transparent); }
-  .ansi { color: rgb(0 0 0 / 60%); }`, "tsp/kinds/sample.css")).toEqual([
+  .ansi { color: rgb(0 0 0 / 60%); }
+  .label, .button:disabled { opacity: .4; }`, "tsp/kinds/sample.css")).toEqual([
     "tsp/kinds/sample.css:2: use a theme color (background)",
     "tsp/kinds/sample.css:3: do not fade readable text (color)",
     "tsp/kinds/sample.css:4: do not fade readable text (opacity)",
     "tsp/kinds/sample.css:8: use a theme color (color)",
+    "tsp/kinds/sample.css:9: do not fade readable text (opacity)",
   ]);
 });
 

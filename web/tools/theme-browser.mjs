@@ -1,0 +1,136 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+// Run in Chromium. Check text nodes, form text and placeholders, not just a sample of CSS variables.
+function visibleContrast(root) {
+  const context = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true });
+  const rgba = color => {
+    context.clearRect(0, 0, 1, 1);
+    context.fillStyle = color;
+    context.fillRect(0, 0, 1, 1);
+    const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
+    return [r, g, b, a / 255];
+  };
+  const over = (front, back) => back.map((channel, i) => front[i] * front[3] + channel * (1 - front[3]));
+  const lum = color => color.reduce((sum, channel, i) => {
+    const srgb = channel / 255;
+    const linear = srgb <= .04045 ? srgb / 12.92 : ((srgb + .055) / 1.055) ** 2.4;
+    return sum + linear * [.2126, .7152, .0722][i];
+  }, 0);
+  const parent = element => element.parentElement ?? element.getRootNode().host;
+  const disabled = ':disabled, [aria-disabled="true"], .sf-button.disabled, .sf-in-act.disabled, .sf-item.off, ' +
+    '.pk-hact.off, .pk-row.off, .pk-btn.off, .pk-scope.dis, .pk-level.dis';
+  const range = document.createRange();
+  const low = [];
+  let checked = 0;
+  for (const element of root.querySelectorAll("*")) {
+    const select = element instanceof HTMLSelectElement;
+    const placeholder = element instanceof HTMLInputElement && !element.value && element.placeholder;
+    if (element.closest(`${disabled}, option, .sf-ansi`) ||
+        !element.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+    const text = [...element.childNodes].filter(node => node.nodeType === Node.TEXT_NODE && node.data.trim());
+    const content = text.map(node => node.data.trim()).join(" ") || (select ? element.selectedOptions[0]?.text :
+      element instanceof HTMLInputElement ? element.value || placeholder : "");
+    if (!content) continue;
+    const boxes = text.length ? text.flatMap(node => {
+      range.selectNodeContents(node);
+      return [...range.getClientRects()];
+    }) : [element.getBoundingClientRect()];
+    // Text outside a scroll pane or behind an open overlay is not visible.
+    if (!boxes.some(box => {
+      let left = Math.max(0, box.left), right = Math.min(innerWidth, box.right);
+      let top = Math.max(0, box.top), bottom = Math.min(innerHeight, box.bottom);
+      for (let node = parent(element); node; node = parent(node)) {
+        const style = getComputedStyle(node), bounds = node.getBoundingClientRect();
+        if (style.overflowX !== "visible") [left, right] = [Math.max(left, bounds.left), Math.min(right, bounds.right)];
+        if (style.overflowY !== "visible") [top, bottom] = [Math.max(top, bounds.top), Math.min(bottom, bounds.bottom)];
+      }
+      if (left >= right || top >= bottom) return false;
+      const hit = root.elementFromPoint((left + right) / 2, (top + bottom) / 2);
+      return !!hit && (element.contains(hit) || hit.contains(element));
+    })) continue;
+    const stack = [];
+    let alpha = 1;
+    for (let node = element; node; node = parent(node)) {
+      const style = getComputedStyle(node);
+      alpha *= Number(style.opacity);
+      const stops = style.backgroundImage.match(/(?:rgba?|oklch|oklab|color)\([^()]*\)/g) ?? [];
+      // Text clipped against its own gradient uses the stops as ink, not as background.
+      const gradient = style.backgroundClip === "text" ? [] : stops.map(rgba);
+      stack.unshift([rgba(style.backgroundColor), gradient]);
+    }
+    const ui = getComputedStyle(element, placeholder ? "::placeholder" : null);
+    const inks = ui.backgroundClip === "text" ? ui.backgroundImage.match(/(?:rgba?|oklch|oklab|color)\([^()]*\)/g) ?? [] : [];
+    const backgrounds = stack.reduce((back, [base, gradient]) => back.flatMap(color => {
+      const layered = over(base, color);
+      return gradient.length ? gradient.map(stop => over(stop, layered)) : [layered];
+    }), [rgba(getComputedStyle(root.host ?? document.documentElement).colorScheme === "dark" ? "#0d1117" : "#fff").slice(0, 3)]);
+    const ratio = Math.min(...backgrounds.flatMap(background => (inks.length ? inks : [ui.color]).map(value => {
+      const ink = rgba(value);
+      ink[3] *= alpha * (placeholder ? Number(ui.opacity) : 1);
+      const a = lum(over(ink, background)), b = lum(background);
+      return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+    })));
+    checked++;
+    if (ratio < 4.5) low.push([element.dataset.id ?? element.className?.baseVal ?? element.className ?? element.tagName,
+      content.slice(0, 40), Number(ratio.toFixed(2))]);
+  }
+  return { checked, low };
+}
+
+export async function verifyPalette({ corpus, base, capture, evaluate, send }) {
+  const contrast = `(${visibleContrast})`;
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  const cases = [];
+  for (const scene of ["paper-kite-permission", "members", "spend", "diff"]) {
+    const records = readFileSync(join(corpus, `${scene}.jsonl`), "utf8").trim().split("\n").map(JSON.parse)
+      .filter(record => record.verb !== "x");
+    for (const dark of [false, true]) {
+      const name = `${scene}-${dark ? "dark" : "light"}`;
+      await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true)`);
+      const result = await evaluate(`(${contrast})(document.querySelector('.tsp-surface').shadowRoot)`);
+      assert.ok(result.checked > 0, `${name}: no visible text checked`);
+      cases.push({ name, ...result });
+      await capture(`palette-${name}`);
+    }
+  }
+  const changed = await evaluate(`(async () => {
+    const id = 'palette-probe';
+    await window.drawRecording([
+      { dir: 'out', verb: 'o', body: { id } },
+      { dir: 'out', verb: 'f', body: { sf: id, s: 1, ops: [['add', 'main', id, null, { id: 'main', k: 'col', c: [
+        { id: 'text', k: 'text', p: { text: 'Text' } },
+        { id: 'button', k: 'button', p: { label: 'Button' } },
+      ] }]] } },
+    ], null);
+    const host = document.querySelector('.tsp-surface');
+    const surface = host.shadowRoot.querySelector('.sf-surface');
+    const nodes = ['text', 'button'].map(id => host.shadowRoot.querySelector('[data-id="' + id + '"]'));
+    const before = nodes.map(node => getComputedStyle(node).color);
+    const outside = getComputedStyle(document.body).color;
+    surface.style.setProperty('--theme-text', '#102030');
+    return {
+      changed: nodes.filter((node, index) => before[index] !== getComputedStyle(node).color && getComputedStyle(node).color === 'rgb(16, 32, 48)').length,
+      outside: outside === getComputedStyle(document.body).color,
+    };
+  })()`);
+  for (const scheme of ["light", "dark"]) {
+    await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
+    await send("Page.navigate", { url: `${base}/live.html` });
+    const result = await evaluate(`(async () => {
+      await document.fonts.ready;
+      // Vite has no live transport; expose the pairing form without a real connection code.
+      const form = document.querySelector('#pair');
+      form.hidden = false;
+      form.style.setProperty('display', 'grid', 'important');
+      return (${contrast})(document);
+    })()`);
+    assert.ok(result.checked >= 4, `connection-${scheme}: expected the pairing form and connection status`);
+    cases.push({ name: `connection-${scheme}`, ...result });
+    await capture(`palette-connection-${scheme}`);
+  }
+  for (const { name, checked, low } of cases) console.log(`${name}: ${checked} text samples, ${low.length} below 4.5:1`);
+  assert.deepEqual(cases.filter(result => result.low.length), [], "visible text must have 4.5:1 contrast");
+  assert.deepEqual(changed, { changed: 2, outside: true });
+}

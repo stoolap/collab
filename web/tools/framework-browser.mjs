@@ -1,5 +1,6 @@
 // CHROMIUM=/path/to/chrome node web/tools/framework-browser.mjs http://127.0.0.1:5173 [corpus-dir shot-dir [kind ...]]
 // READER_SHOTS=1 captures inline corpus recordings in Reader at two widths and in both themes.
+// PALETTE_SHOTS=1 checks the palette and captures both themes. Pass the SDK corpus and shot directory.
 // Use a local Vite dev server. No automation package or live account is needed.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -7,6 +8,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { imagesReady, verifyImages } from "./image-browser.mjs";
+import { verifyPalette } from "./theme-browser.mjs";
 
 const [base, corpus, shots, ...kinds] = process.argv.slice(2);
 assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
@@ -18,7 +20,7 @@ const chrome = spawn(process.env.CHROMIUM || "chromium", ["--headless=new", "--r
   `--user-data-dir=${profile}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
 const closed = new Promise(resolve => chrome.once("close", resolve));
 let socket;
-try {
+run: try {
   const url = await new Promise((resolve, reject) => {
     chrome.once("error", reject);
     let output = "";
@@ -335,6 +337,11 @@ try {
   assert.equal(result.rejected.length, 1);
   for (const reason of ["@import", "@font-face", "position", "background-image", "--unsafe", "--images"]) assert.ok(result.rejected[0].includes(reason), reason);
   assert.deepEqual(requests.filter(url => url.includes("tsp-test-load")), []);
+  if (process.env.PALETTE_SHOTS === "1") {
+    assert.ok(corpus && shots, "PALETTE_SHOTS needs the SDK corpus and screenshot directory");
+    await verifyPalette({ corpus, base, capture, evaluate, send });
+    break run;
+  }
   const contentProbe = async css => {
     const records = [
       { dir: "out", verb: "o", body: { id: "test" } },
