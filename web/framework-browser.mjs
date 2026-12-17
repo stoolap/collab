@@ -265,6 +265,28 @@ try {
       assert.ok(!requests.some(url => url.includes("tsp-test-load.invalid/ansi")), "ANSI and code must not request external resources");
       console.log("Chromium: ANSI links do not load resources and code stays literal");
     }
+    if (kinds.includes("diff")) {
+      const scroll = await evaluate(`(async () => {
+        const lines = ['-' + 'old'.repeat(70), '+' + 'new'.repeat(70)];
+        await window.drawRecording([
+          { dir: 'out', verb: 'o', body: { id: 'patch' } },
+          { dir: 'out', verb: 'f', body: { sf: 'patch', s: 1, ops: [['add', 'main', 'patch', null, { id: 'main', k: 'col', c:
+            ['unified', 'split'].map(mode => ({ id: mode, k: 'diff', p: { mode, wrap: false, hunks: [{ lines }] } })),
+          }]] } },
+        ]);
+        const host = document.querySelector('.tsp-surface');
+        host.style.width = '300px';
+        const root = host.shadowRoot;
+        const panel = root.querySelector('.sf-main-viewport');
+        return { panel: panel.scrollWidth === panel.clientWidth,
+          scrolls: Array.from(root.querySelectorAll('.sf-diff-body'), body => {
+            body.scrollLeft = 100;
+            return body.scrollLeft === 100 && body.scrollWidth > body.clientWidth && body.clientWidth <= 300;
+          }) };
+      })()`);
+      assert.deepEqual(scroll, { panel: true, scrolls: [true, true] });
+      console.log("Chromium: unified and split diffs scroll inside a 300px panel");
+    }
     if (kinds.includes("text") && kinds.includes("md")) {
       const stable = await evaluate(`(async () => {
         const out = (verb, body) => ({ dir: 'out', verb, body });

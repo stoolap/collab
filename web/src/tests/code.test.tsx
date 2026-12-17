@@ -33,6 +33,24 @@ test("code and Markdown share token classes without changing the source or repla
   act(() => tsp.dispose());
 });
 
+test("explicit code line numbers control identity and gaps, not gutter visibility", () => {
+  const p = { text: "first\nlast", nums: [1, 10] };
+  const { tsp, shadow } = surface([
+    { id: "plain", k: "code", p: { ...p, numbers: false, marks: [{ line: 5 }] } },
+    { id: "numbered", k: "code", p: { ...p, numbers: true, marks: [{ line: 1 }, { line: 10, tone: "accent" }] } },
+  ]);
+  const plain = shadow.querySelector('[data-id="plain"]')!;
+  const numbered = shadow.querySelector('[data-id="numbered"]')!;
+  expect(plain.querySelectorAll(".sf-gut, .mk")).toHaveLength(0);
+  expect(plain.classList.contains("matches")).toBe(false);
+  expect(plain.querySelector(".sf-gap")?.textContent).toBe("…");
+  expect([...numbered.querySelectorAll(".sf-gut")].map(x => x.textContent)).toEqual(["1", "10"]);
+  expect(numbered.querySelectorAll('.mk[data-tone="accent"]')).toHaveLength(2);
+  expect(numbered.classList.contains("matches")).toBe(true);
+  expect(numbered.querySelector(".sf-gap")).toBeNull();
+  act(() => tsp.dispose());
+});
+
 test("diff keeps hunk order, gutters, context and unpaired sides", () => {
   const { tsp, shadow } = surface([
     { id: "unified", k: "diff", p: { text: "--- a.ts\n+++ b.ts\n@@ -3,2 +4,2 @@\n const x = 0;\n-let y = 7;\n+let y = 8;\n@@ -8 +9 @@ end\n return y;\n\\ No newline at end of file\n" } },

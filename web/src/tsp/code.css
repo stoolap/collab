@@ -11,7 +11,7 @@
 .sf-gut, .sf-dg { flex: 0 0 var(--sf-gw); padding-right: 6px; text-align: right; user-select: none; }
 .sf-lt, .sf-dt { flex: 1; min-width: 0; padding: 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .sf-code:not(.wrap) .sf-lt, .sf-diff.nowrap .sf-dt { white-space: pre; overflow-wrap: normal; }
-.sf-code:not(.wrap) .sf-code-lines, .sf-diff.nowrap .sf-diff-body { min-width: 100%; width: max-content; }
+.sf-code:not(.wrap) .sf-code-lines, .sf-diff.nowrap .sf-diff-lines { min-width: 100%; width: max-content; }
 .sf-ln.sf-gap { padding-left: 6px; color: var(--t3, var(--out-muted)); }
 .sf-ln.mk { box-shadow: inset 2px 0 var(--tc, var(--accent)); }
 .sf-ln.mk:not([data-tone="accent"]) { background: color-mix(in srgb, var(--tc, var(--accent)) 13%, transparent); }

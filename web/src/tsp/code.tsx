@@ -4,6 +4,7 @@ import { classes, number, text, type NodeView } from "./common";
 import { highlight, language } from "./highlight";
 
 const encoder = new TextEncoder();
+const tone = (mark: Record<string, unknown> | undefined) => mark && (text(mark.tone) ?? "accent");
 export const sourceLines = (source: string) => source.replace(/\r\n/g, "\n").split("\n");
 export const previewLines = (value: unknown) => object(value) ? Math.floor(number(value.lines) ?? 0) : 0;
 
@@ -36,7 +37,7 @@ const CodeLine = memo(function CodeLine({ value, lang, lineNo, gutter, mark }: {
     at = b;
     return <span key={i}>{highlight(before, lang, from)}<span className="sf-em">{highlight(selected, lang, a)}</span></span>;
   }) : undefined;
-  return <div className={classes("sf-ln", !!mark && "mk")} data-tone={mark ? text(mark.tone) ?? "accent" : undefined}>
+  return <div className={classes("sf-ln", !!mark && "mk")} data-tone={tone(mark)}>
     {gutter && <span className="sf-gut" aria-hidden="true">{lineNo}</span>}
     <span className="sf-lt">{body}{highlight(bytes && decoder ? decoder.decode(bytes.subarray(at)) : line, lang, at)}{extra > 0 && <span className="sf-elided">… {extra} more characters</span>}</span>
   </div>;
@@ -55,10 +56,10 @@ export function CodeView({ node: { props: p }, attrs }: NodeView) {
   const start = Math.floor(number(p.start) ?? 1);
   const nums = Array.isArray(p.nums) ? p.nums : undefined;
   const valid = nums?.length === lines.length && nums.every((n, i) => Number.isSafeInteger(n) && (i === 0 || n > nums[i - 1]));
-  const gutter = p.numbers === true || valid;
+  const gutter = p.numbers === true;
   const marks = new Map<number, Record<string, unknown>>();
   if (Array.isArray(p.marks)) for (const m of p.marks) if (object(m) && typeof m.line === "number") marks.set(m.line, m);
-  const matches = [...marks.values()].some(m => !m.tone || m.tone === "accent");
+  const matches = marks.size > 0 && lines.some((_, i) => tone(marks.get(valid ? nums[i] : start + i)) === "accent");
   const limit = previewLines(p.preview);
   const [expanded, setExpanded] = useState<object>();
   const open = expanded !== undefined && p.preview === expanded;
@@ -71,7 +72,7 @@ export function CodeView({ node: { props: p }, attrs }: NodeView) {
       const n = valid ? nums[i] : start + i;
       const prev = valid && i > 0 ? nums[i - 1] : n - 1;
       const mark = marks.get(n);
-      const gap = n !== prev + 1 && !(mark?.tone === "accent" && marks.get(prev)?.tone === "accent");
+      const gap = n !== prev + 1 && !(tone(mark) === "accent" && tone(marks.get(prev)) === "accent");
       return <div key={n}>{gap && <div className="sf-ln sf-gap" aria-hidden="true">…</div>}<CodeLine value={value} lang={lang} lineNo={n} gutter={gutter} mark={mark} /></div>;
     })}</div></div>
     {more && <More count={lines.length - limit} kind="code" open={open} toggle={() => setExpanded(open || !object(p.preview) ? undefined : p.preview)} />}

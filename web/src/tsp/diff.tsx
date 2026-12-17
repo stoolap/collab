@@ -97,7 +97,7 @@ export function DiffView({ node: { props: p }, attrs }: NodeView) {
   let end = 0;
   return <div {...attrs} className={classes(attrs.className, split && "split", p.wrap === false && "nowrap")}
     style={{ ...attrs.style, "--sf-gw": `${width + 1}ch` } as CSSProperties}>
-    <div className="sf-diff-body">{patch.hunks.length ? patch.hunks.map((h, i) => {
+    <div className="sf-diff-body"><div className="sf-diff-lines">{patch.hunks.length ? patch.hunks.map((h, i) => {
       const lines = rows(h);
       const gap = h.next - end;
       end = h.next + lines.filter(row => row.kind !== "del").length;
@@ -105,6 +105,6 @@ export function DiffView({ node: { props: p }, attrs }: NodeView) {
       return <Fragment key={i}>{i > 0 && <div className="sf-dsep">⋯{gap > 0 ? ` ${gap} unchanged ${gap === 1 ? "line" : "lines"}` : ""}
         {h.label && <span className="fn">{h.label}</span>}</div>}
         {items.length > 64 ? Array.from({ length: Math.ceil(items.length / 64) }, (_, j) => <div key={j} className="sf-dgrp">{items.slice(j * 64, (j + 1) * 64)}</div>) : items}</Fragment>;
-    }) : <div className="sf-diff-empty">No changes</div>}</div>
+    }) : <div className="sf-diff-empty">No changes</div>}</div></div>
   </div>;
 }
