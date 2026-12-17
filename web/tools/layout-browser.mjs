@@ -1044,7 +1044,7 @@ async function verifyStreamRhythm({ evaluate, send, shots, capture }) {
     const items = [...main.children].filter(el => el.checkVisibility() && box(el).height);
     const gaps = items.slice(1).map((el, i) => ({ gap: Math.round((box(el).top - box(items[i]).bottom) * 10) / 10,
       pair: [items[i], el].map(e => String(e.className).split(' ').filter(c => c !== 'sf').slice(0, 2).join('.')).join(' > '),
-      work: el.matches('.sf-work-line') }));
+      work: el.matches('.sf-work-line, .sf-work-step') }));
     const md = main.querySelector('.sf-message .sf-md'), line = md && px(md, 'lineHeight');
     const blocks = md ? [...md.children] : [];
     const blockGaps = blocks.slice(1).map((el, i) => Math.round((box(el).top - box(blocks[i]).bottom) * 10) / 10);
@@ -1197,8 +1197,8 @@ async function verifyToolPreview({ evaluate, send, shots, capture }) {
         more: tool.querySelector('.sf-tool-more .n')?.textContent ?? '' }];
     }));
   })()`;
-  const check = (got, label) => {
-    for (const [id, word] of [["tail", "earlier"], ["head", "more"]]) {
+  const check = (got, label, previews = [["tail", "earlier"], ["head", "more"]]) => {
+    for (const [id, word] of previews) {
       const p = got[id], hidden = p.lines - 3;
       assert.ok(p.cut === 0 && p.visible === 3, `${label}: the ${id} preview shows three whole lines: ${JSON.stringify(got)}`);
       assert.equal(p.more, `${hidden} ${word} ${hidden === 1 ? "line" : "lines"}`, `${label}: the ${id} count is the hidden lines: ${JSON.stringify(got)}`);
@@ -1211,8 +1211,6 @@ async function verifyToolPreview({ evaluate, send, shots, capture }) {
     await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, false, true)`);
     if (big) await evaluate(`(() => { const s = document.querySelector('main .tsp-surface').shadowRoot.querySelector('.sf-surface').style;
       s.setProperty('--theme-code-size', '17px'); s.setProperty('--theme-code-line', '26px'); })()`);
-    // Folded work steps open from their line, with the output still clamped.
-    await evaluate(`(() => { for (const line of document.querySelector('main .tsp-surface').shadowRoot.querySelectorAll('.sf-work-line')) line.click(); })()`);
     await evaluate(settle);
     check(await evaluate(measure), name);
     for (const [id, look] of Object.entries(await evaluate(looks))) assertQuiet(look, `${name} ${id}`);
@@ -1244,25 +1242,29 @@ async function verifyToolPreview({ evaluate, send, shots, capture }) {
       const preview = id === "head" || id === "tail";
       const whole = id === "write" || id === "exec";
       const item = `${surface}.querySelector('[data-id="${id}"]')`;
-      const button = `${item}.querySelector('${whole ? ".sf-tool-head" : ".sf-more"}')`;
+      const button = `${item}.querySelector('${whole || preview ? ".sf-work-line" : ".sf-more"}')`;
       const read = `(() => {
         const button = ${button}, body = ${item}.querySelector('.sf-tool-body');
-        return { expanded: button?.getAttribute('aria-expanded') ?? null, label: button?.textContent, height: body?.clientHeight,
+        return { expanded: button?.getAttribute('aria-expanded') ?? null, height: body?.clientHeight,
           clipped: body && body.clientHeight < body.scrollHeight,
+          more: ${item}.querySelector('.sf-tool-more')?.textContent,
+          heads: ${item}.querySelectorAll(':scope > .sf-tool-head').length,
+          controls: ${item}.querySelectorAll(':scope > .sf-tool-head [aria-expanded], :scope > .sf-tool-head[aria-expanded]').length,
           rows: ${item}.querySelectorAll('${id === "code" ? ".sf-lt" : ".tv-row"}').length };
       })()`;
       const state = async open => {
         const got = await evaluate(read);
         assert.equal(got.expanded, String(open), `${name} ${id}: the same control reports ${open ? "open" : "closed"}`);
+        if (whole || preview) assert.deepEqual([got.heads, got.controls], [1, 1], `${name} ${id}: only one tool head toggles output`);
         if (whole) assert.equal(got.height > 0, open, `${name} ${id}: the output hides when closed`);
         else if (preview) {
           assert.equal(got.clipped, !open, `${name} ${id}: the output returns to its preview`);
-          assert.match(got.label, open ? /^Show less$/ : /Show all/, `${name} ${id}: the button names the next action`);
+          assert.match(got.more, open ? /^Show less$/ : /Show all/, `${name} ${id}: the preview button names the next action`);
         } else assert.equal(got.rows, open ? 8 : 3, `${name} ${id}: the output returns to its preview`);
       };
-      const toggle = async () => {
+      const toggle = async (control = button) => {
         const { x, y } = await evaluate(`(() => {
-          const button = ${button};
+          const button = ${control};
           button.scrollIntoView({ block: 'center' });
           const b = button.getBoundingClientRect();
           return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
@@ -1271,15 +1273,120 @@ async function verifyToolPreview({ evaluate, send, shots, capture }) {
         await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
         await evaluate(settle);
       };
-      if (!whole) { await state(false); await toggle(); }
+      await state(false);
+      await toggle(id === "tail" ? `${item}.querySelector('.sf-tool-more')` : button);
       await state(true);
       await toggle();
       await state(false);
+      if (id === "tail") check(await evaluate(measure), `${name} returned to its tail`, [["tail", "earlier"]]);
       await toggle();
       await state(true);
     }
   }
   console.log("Chromium: whole-line preview counts follow growing output; code and command output open, collapse and reopen at 1100 and 360 pixels and with larger text");
+}
+
+async function verifyWorkDisclosure({ evaluate, send }) {
+  const tool = (id, props, c = []) => ({ id, k: "tool", p: { name: "bash", title: id, target: "printf 'first\\n'\nprintf 'second\\n'", targetKind: "command",
+    status: "done", collapsible: true, collapsed: true, ...props }, c });
+  const script = { id: "script.code", k: "code", p: { lang: "sh", text: "printf 'first\\n'\nprintf 'second\\n'" } };
+  const edit = tool("edit", { name: "edit", target: "demo.rs", targetKind: "path", meta: ["+1 −1"] }, [
+    { id: "changes", k: "diff", p: { path: "demo.rs", hunks: [{ start: 1, end: 1, lines: ["-old", "+new"] }] } },
+  ]);
+  const read = tool("read", { name: "read", target: "demo.rs", targetKind: "path", preview: "children" }, [
+    { id: "read.out", k: "section", p: { key: "output-25", head: "Output", collapsed: true, collapsible: true } },
+  ]);
+  const standalone = tool("standalone", {}, [{ id: "standalone.out", k: "text", p: { text: "Standalone output" } }]);
+  const ask = tool("approval", { status: "ask", ask: { allow: "Allow", deny: "Deny" } });
+  const out = (verb, body) => ({ dir: "out", verb, body });
+  const sf = "disclosure", frame = (s, ops) => out("f", { sf, s, ops });
+  const records = [out("o", { id: sf }), frame(1, [
+    ["add", "main", sf, null, { id: "main", k: "col", c: [tool("old", { key: "old-12", note: "Verified", took: 1200,
+      approved: "once", badges: [{ text: "Local" }] }), tool("script", {}, [script]), edit, read,
+      { id: "reply", k: "text", p: { text: "All checks finished." } }, ask] }],
+    ["add", "layer", sf, null, { id: "layer", k: "col", c: [standalone] }],
+  ])];
+  const root = "document.querySelector('main .tsp-surface').shadowRoot";
+  const find = (id, child = "") => `${root}.querySelector('[data-id="${id}"]${child ? " " + child : ""}')`;
+  const line = id => `(${find(id, ".sf-work-line")} ?? ${root}.querySelector('.sf-work-line:has(+ [data-id="${id}"])'))`;
+  const shown = id => evaluate(`!!${find(id)}?.getBoundingClientRect().height`);
+  const expanded = el => evaluate(`${el}?.getAttribute('aria-expanded')`);
+  const wait = () => evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
+  const click = async el => {
+    const at = await evaluate(`(() => { const el = ${el}; el.scrollIntoView({block:'center'});
+      const r = el.getBoundingClientRect(); return {x:r.left + r.width / 2, y:r.top + r.height / 2}; })()`);
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", ...at, button: "left", buttons: 1, clickCount: 1 });
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at, button: "left", clickCount: 1 });
+    await wait();
+  };
+  const enter = async el => {
+    await evaluate(`${el}.focus()`);
+    for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", {
+      type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, ...type === "keyDown" && { text: "\r" },
+    });
+    await wait();
+  };
+  const update = (s, ops) => evaluate(`window.recording.accept(${JSON.stringify(frame(s, ops))})`).then(wait);
+  const sent = () => evaluate("window.recordingSent.map(m => m.body).filter(m => m.ev === 'toggle')");
+  const event = (id, key, collapsed) => ({ ev: "toggle", id, key, collapsed, sf });
+  await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 950, deviceScaleFactor: 1, mobile: false });
+  await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, false, true)`);
+  assert.equal(await evaluate(`${find("approval", ".sf-tool-head")}.textContent.includes('Needs your approval')`), true);
+  const oldHead = find("old", ".sf-tool-head");
+  for (const text of ["Verified", "1.2s", "Allowed once", "Local"]) assert.ok((await evaluate(`${oldHead}.textContent`)).includes(text));
+  assert.equal(await evaluate(`${oldHead}.querySelector('[aria-label="Copy command"]').title`), "Copy command");
+  await click(line("old"));
+  assert.equal(await expanded(line("old")), "true");
+  assert.deepEqual(await sent(), [event("old", "old-12", false)]);
+  await enter(line("old"));
+  assert.equal(await expanded(line("old")), "false");
+  assert.equal(await evaluate(`${root}.activeElement === ${line("old")}`), true);
+  await update(2, [["add", "old.out", "old", null, { id: "old.out", k: "ansi", p: { text: "Late output" } }]]);
+  assert.equal(await shown("old.out"), false, "a late reply does not reopen an explicitly closed step");
+  await click(line("old"));
+  assert.equal(await shown("old.out"), true);
+  assert.deepEqual(await sent(), [event("old", "old-12", false), event("old", "old-12", true), event("old", "old-12", false)]);
+  await evaluate(`Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+    writeText: async text => { window.copiedWork = text; },
+  } });`);
+  try {
+    await click(find("old", ".sf-tool-copy"));
+    assert.equal(await evaluate("window.copiedWork"), "printf 'first\\n'\nprintf 'second\\n'");
+    assert.equal(await expanded(line("old")), "true");
+    assert.equal((await sent()).length, 3, "Copy command does not toggle the step");
+  } finally {
+    await evaluate("delete navigator.clipboard");
+  }
+  await click(line("script"));
+  assert.equal(await shown("script.code"), true);
+  await evaluate(`(() => {
+    const range = document.createRange();
+    range.selectNodeContents(${find("script.code")});
+    const selection = ${root}.getSelection(); selection.removeAllRanges(); selection.addRange(range);
+    ${line("script")}.addEventListener('mousedown', e => e.preventDefault(), {once:true});
+  })()`);
+  assert.match(await evaluate(`${root}.getSelection().toString()`), /first/);
+  await click(line("script"));
+  assert.equal(await shown("script.code"), false, "a pointer click closes even with text selected inside");
+  await enter(line("edit"));
+  assert.equal(await shown("changes"), true);
+  await enter(line("edit"));
+  assert.equal(await shown("changes"), false);
+  await click(line("read"));
+  const readOut = find("read.out", ".sf-section-head");
+  assert.equal(await expanded(readOut), "false");
+  assert.equal((await sent()).some(e => e.id === "read"), false);
+  await click(readOut);
+  assert.deepEqual((await sent()).at(-1), event("read.out", "output-25", false));
+  await enter(line("read"));
+  assert.equal(await shown("read.out"), false);
+  const head = find("standalone", ".sf-tool-head");
+  await enter(head);
+  assert.equal(await shown("standalone.out"), true);
+  await enter(head);
+  assert.equal(await shown("standalone.out"), false);
+  console.log("Chromium: one step head closes selected output; delayed output stays closed, and nested read and standalone toggles still work");
 }
 
 // A plan's approval card in a message, as collab sends it: the card and its Review row in one column without a gap, drawn as Tern's chat draws it.
@@ -1459,6 +1566,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
   await verifyBubbleFills({ evaluate, send, shots, capture });
   await verifyMessageAvatars({ evaluate, send, shots, capture });
   await verifyToolPreview({ evaluate, send, shots, capture });
+  await verifyWorkDisclosure({ evaluate, send });
   await verifyApprovalCard({ evaluate, send, shots, capture });
   await verifyDockPermissionCommand({ evaluate, send, shots, capture });
   await verifyDockPermissionShadow({ evaluate, send, shots, capture });

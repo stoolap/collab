@@ -66,7 +66,7 @@ test("Paper Kite plays its conversation and decisions through the TSP view", asy
     expect(edit?.querySelector(".sf-fold-stat")?.textContent).toBe("+1");
     play(64_500);
     expect(workHeads().some(head => head?.includes("+26"))).toBe(true);
-    expect(node("main.24")?.querySelector(".sf-tool-meta .add")?.textContent).toBe("+26");
+    expect(node("main.24")?.querySelector(".sf-fold-stat .add")?.textContent).toBe("+26");
     expect(workHeads().some(head => head?.includes("−0"))).toBe(false);
     play(74_000);
     const report = node("main.27.t");

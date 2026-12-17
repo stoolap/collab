@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { object } from "../../engine";
-import { classes, number, ownClick, pick, plain, text, type NodeView, type Renderers } from "../common";
+import { classes, localButton, number, ownClick, pick, plain, text, type NodeView, type Renderers } from "../common";
 import { useClipboard } from "./clipboard";
 import { spans } from "./text";
 import { Icon, Keys, toolIcon } from "./symbols";
@@ -32,20 +32,24 @@ function Clock({ age, took, live, countdown, className }: {
   return <span role={live ? "timer" : undefined} className={className}>{formatTime(countdown === undefined ? elapsed : Math.max(0, countdown - elapsed))}</span>;
 }
 
-function useFold({ node, canAct, emit, press }: NodeView, open = false) {
+function useFold({ node, canAct, emit, press, work }: NodeView, open = false) {
   const initial = !open && node.props.collapsed === true;
   const [fold, setFold] = useState({ initial, closed: initial });
   if (fold.initial !== initial) setFold({ initial, closed: initial });
-  const enabled = node.props.collapsible === true;
-  const closed = enabled && (fold.initial === initial ? fold.closed : initial);
+  const enabled = !!work || node.props.collapsible === true;
+  const closed = work ? !work.open : enabled && (fold.initial === initial ? fold.closed : initial);
   const toggle = () => {
+    if (work) work.setOpen(node.id, closed);
     if (!canAct()) return;
-    setFold({ initial, closed: !closed });
+    if (!work) setFold({ initial, closed: !closed });
+    // A read group loads its output from the nested disclosure, not this row.
+    if (work && (node.props.collapsible !== true || node.props.preview === "children")) return;
     const key = text(node.props.key);
     emit({ ev: "toggle", collapsed: !closed, ...(key !== undefined && { key }) });
   };
   const events = ownClick(press(current => current.props.collapsible === true ? "toggle" : undefined, toggle));
-  return { closed, enabled, events, head: enabled ? { role: "button", tabIndex: 0, "aria-expanded": !closed, ...events } : {} };
+  return { closed, enabled, events, local: work ? localButton(toggle) : undefined,
+    head: enabled && !work ? { role: "button", tabIndex: 0, "aria-expanded": !closed, ...events } : {} };
 }
 
 function Badges({ value }: { value: unknown }) {
@@ -131,7 +135,7 @@ function CopyCommand({ command, canAct }: { command: string; canAct: NodeView["c
 }
 
 function Tool(view: NodeView) {
-  const { node, attrs, children, press, canAct, emit } = view;
+  const { node, attrs, children, press, canAct, emit, work } = view;
   const p = node.props;
   const status = pick(p.status, ["pending", "running", "done", "error", "cancelled", "ask"]) ?? "pending";
   const live = status === "pending" || status === "running";
@@ -143,7 +147,8 @@ function Tool(view: NodeView) {
   const summary = headCommand && object(p.ask) ? text(p.ask.text) : undefined;
   const repeatsCommand = !!headCommand && (summary === headCommand || summary?.startsWith(`${headCommand}\n\n`));
   const actions = records(p.tools);
-  const hasActions = actions.some(button => typeof button.id === "string");
+  const showAction = (button: Record<string, unknown>) => typeof button.id === "string" && (!work || button.id !== "toggle");
+  const hasActions = actions.some(showAction);
   const approved = pick(p.approved, Object.keys(approvalLabel));
   const inline = p.frame === "inline";
   const preview = object(p.preview) ? p.preview : {};
@@ -177,23 +182,28 @@ function Tool(view: NodeView) {
     measure();
     return () => observer.disconnect();
   }, [clamped, tail, limit, node.children]);
-  const hidden = fold.closed && !limit && p.preview !== "children";
+  const hidden = fold.closed && !limit && (!!work || p.preview !== "children");
   const more = fold.enabled && limit > 0 && extra > 0 && <button type="button" className={classes("sf-more", "sf-tool-more", tail !== undefined && "tail")}
-    aria-expanded={!clamped} {...fold.events}>
+    aria-expanded={!clamped} {...work ? fold.local : fold.events}>
     {clamped ? <><span className="n">{extra} {tail === undefined ? "more" : "earlier"} {extra === 1 ? "line" : "lines"}</span> · Show all <Keys keys="ctrl+o" /></> : "Show less"}
     <Icon name={clamped === (tail === undefined) ? "chevron-down" : "chevron-up"} /></button>;
   const exit = typeof p.exit === "number" && Number.isInteger(p.exit) && p.exit !== 0 ? p.exit : undefined;
+  const intent = work && text(p.intent);
+  const title = <span className={classes("sf-tool-title", !!work && "sf-fold-label")}>{intent || spans(p.title ?? (work ? text(p.name) ?? "Tool" : undefined))}</span>;
+  const detail = !intent && <span className={classes("sf-tool-target", target, repeatsCommand && "in-ask", !!work && "sf-fold-detail")}
+    title={text(p.href)}><Target kind={target} value={targetValue} /></span>;
   return <div {...attrs} title={text(p.intent)} data-tk={target} data-state={status}
     className={classes(attrs.className, inline ? "inline" : "card", `st-${status}`, p.expired === true && "expired", fold.enabled && "collapsible", fold.closed && "collapsed",
       hidden && "nopreview", clamped && "clamped", clamped && tail !== undefined && "tail", p.preview === "children" && "clamp-children", status === "ask" && `ask-${confirm}`)}
     style={{ ...attrs.style, ...(clamped && (!clip || clip.height) && { "--sf-clamp": clip?.height ? `${clip.height}px` : `calc(${Math.floor(limit)} * var(--sf-lh))` }) } as CSSProperties}>
-    <div className="sf-tool-head" {...fold.head}>
-      <span className="sf-tool-ic" aria-hidden="true"><Icon name={toolIcon(p.name)} /></span>
-      <span className="sf-tool-title">{spans(p.title)}</span>
-      <span className={classes("sf-tool-target", target, repeatsCommand && "in-ask")} title={text(p.href)}><Target kind={target} value={targetValue} /></span>
+    <div className="sf-tool-head" {...!work && fold.head}>
+      {work ? <button type="button" className="sf-work-line" aria-expanded={work.open} {...fold.local}>
+        <span className="sf-fold-icon" data-access={text(p.access)} data-status={status} aria-hidden="true"><Icon name={toolIcon(p.name)} /></span>
+        {title}{(work.added !== 0 || work.removed !== 0) && <span className="sf-fold-stat"><ChangeCounts added={work.added} removed={work.removed} /></span>}{detail}
+      </button> : <><span className="sf-tool-ic" aria-hidden="true"><Icon name={toolIcon(p.name)} /></span>{title}{detail}</>}
       {Array.isArray(p.meta) && p.meta.map((item, i) => {
         const count = changeCount(item, preparing);
-        if (count && !count[0] && !count[1]) return null;
+        if (count && (work || !count[0] && !count[1])) return null;
         return <span className="sf-tool-meta" key={i}>{count ? <ChangeCounts added={count[0]} removed={count[1]} /> : spans(item)}</span>;
       })}
       <Badges value={p.badges} />
@@ -205,10 +215,10 @@ function Tool(view: NodeView) {
       {approved && <span className="sf-tool-approved" data-tone={approved === "denied" ? "bad" : "ok"}>{approvalLabel[approved]}</span>}
       {status === "error" && <span className="sf-tool-st" aria-label="Error">⊗</span>}
       {status === "cancelled" && <span className="sf-tool-st" aria-label="Cancelled">⊘</span>}
-      {fold.enabled && <span className="sf-chev" aria-hidden="true" />}
+      {fold.enabled && !work && <span className="sf-chev" aria-hidden="true" />}
       {command && !hasActions && <CopyCommand command={command} canAct={canAct} />}
       {hasActions && <span className="sf-tool-acts">{actions.map(button => {
-        const id = text(button.id);
+        const id = showAction(button) ? text(button.id) : undefined;
         if (id === undefined) return null;
         const handlers = id === "toggle" ? fold.events : press(current => records(current.props.tools).some(action => action.id === id) ? id : undefined, act => {
           if (act === "copy") {

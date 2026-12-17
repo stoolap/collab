@@ -1,6 +1,6 @@
-import { Fragment, memo, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { Fragment, memo, useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import type { Node } from "../../engine";
-import { classes, ownClick, type NodeView } from "../common";
+import { classes, localButton, type NodeView, type WorkFold } from "../common";
 import { readThought, thoughtAfter, thoughtBefore, thoughtBodyId, thoughtLive, thoughtSection } from "./thought-model";
 import { foldLayout, mayFoldChildren, seconds, type Step } from "./fold-model";
 import type { ViewStore } from "../store";
@@ -8,10 +8,10 @@ import { Icon } from "./symbols";
 import { ChangeCounts } from "./work-meta";
 
 export type FoldOptions = { foldWork: boolean; foldThinking: boolean };
-export type FoldSlot = { mark?: string; before?: ReactNode; thought?: NodeView["thought"] };
+export type FoldSlot = { mark?: string; before?: ReactNode; work?: WorkFold; thought?: NodeView["thought"] };
 export type FoldSlots = ReadonlyMap<string, FoldSlot>;
 export type RevealFold = (id: string) => void;
-type Mark = (id: string, mark?: string, children?: FoldSlots) => ReactNode;
+type Mark = (id: string, mark?: string, children?: FoldSlots, work?: WorkFold) => ReactNode;
 type Anchor = { item: HTMLElement; top: number; viewport: HTMLElement };
 const empty: readonly string[] = [];
 
@@ -101,17 +101,6 @@ function Stat({ added, removed }: { added: number; removed: number }) {
   return <span className="sf-fold-stat"><ChangeCounts added={added} removed={removed} /></span>;
 }
 
-function localButton(onClick: () => void) {
-  return {
-    ...ownClick({ onClick }),
-    // Do not hand focus to the program's IME field after opening a local fold.
-    onPointerUp: (event: React.PointerEvent) => event.stopPropagation(),
-    onKeyDown: (event: KeyboardEvent) => {
-      if (event.key === "Enter" || event.key === " " || event.key === "Tab") event.stopPropagation();
-    },
-  };
-}
-
 function StepLine({ step, open, toggle }: { step: Step; open: boolean; toggle: () => void }) {
   return <button type="button" className="sf-work-line" aria-expanded={open} title={step.took ? seconds(step.took) : undefined}
     {...localButton(toggle)}>
@@ -139,6 +128,12 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
   const layout = useSyncExternalStore(source.subscribe, source.get);
   const [rows, setRows] = useState<ReadonlySet<string>>(() => new Set());
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+  // Explicit closure wins over the hold for focus or selection in the output.
+  const [work, setWork] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const setWorkOpen = useCallback((id: string, show: boolean) => {
+    read();
+    setWork(old => new Map(old).set(id, show));
+  }, [read]);
   const [pins, setPins] = useState<ReadonlyMap<string, ReadonlySet<number>>>(() => new Map());
   const pin = (section: string, indices: readonly number[], show: boolean) => {
     read();
@@ -165,8 +160,9 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
   const protectedThoughts = new Set<HTMLElement>();
   const focusedThought = focus?.closest<HTMLElement>("[data-thought-step]");
   if (focusedThought) protectedThoughts.add(focusedThought);
+  const focusedHead = focus?.closest(".sf-work-step > .sf-tool-head")?.parentElement;
   for (let here = focus; here && here !== area; here = here.parentElement) {
-    if (here instanceof HTMLElement && here.dataset.id) protectedIds.add(here.dataset.id);
+    if (here !== focusedHead && here instanceof HTMLElement && here.dataset.id) protectedIds.add(here.dataset.id);
   }
   if (area && range) for (const part of area.querySelectorAll<HTMLElement>("[data-id]")) {
     if (range.intersectsNode(part)) protectedIds.add(part.dataset.id!);
@@ -183,6 +179,7 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
   const main = new Map<string, FoldSlot>();
   const nested = new Map<string, FoldSlots>();
   const opening = new Map<string, string[]>();
+  const workOpening = new Map<string, string>();
   const thoughtSlots = new Map<string, { reply: string; count: number; hidden: Set<number>; links: number[] }>();
   const mark = (id: string, slot: FoldSlot, owner?: string) => {
     let slots = owner ? nested.get(owner) as Map<string, FoldSlot> | undefined : main;
@@ -196,7 +193,7 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
     const keys = run.steps.map(step => step.id);
     const start = Math.max(0, run.steps.length - 5);
     const keep = (step: Step) => step.thought ? step.thought.live || keepThought(step.thought.section, step.thought.index)
-      : step.members.some(id => open.has(id)) || protectedStep(step.members);
+      : work.get(step.id) ?? (step.members.some(id => open.has(id)) || protectedStep(step.members));
     const earlierSteps = run.steps.slice(0, start).filter(step => !keep(step));
     const earlier = earlierSteps.length;
     const all = earlier > 0 && keys.some(id => rows.has(id));
@@ -234,11 +231,16 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
       prevLinks = undefined;
       const now = run.working && i === run.steps.length - 1;
       const shown = now || keep(step);
-      const line = !now && (shown || inWindow) && <StepLine step={step} open={shown} toggle={() => change(setOpen, step.members, !shown)} />;
+      const node = store.node(step.id);
+      const integrated = !now && node?.kind === "tool" && node.props.status !== "ask";
+      const line = !integrated && !now && (shown || inWindow) && <StepLine step={step} open={shown} toggle={() => change(setOpen, step.members, !shown)} />;
       if (line) mark(step.id, { before: <>{main.get(step.id)?.before}{line}</> });
       for (const id of step.members) {
-        opening.set(id, step.members);
-        mark(id, { mark: classes("sf-work", now && "sf-work-now", shown ? !now && "sf-work-open" : "sf-folded") });
+        if (integrated) workOpening.set(id, step.id);
+        else opening.set(id, step.members);
+        const toolbar = integrated && id === step.id && (shown || inWindow || focusedHead?.dataset.id === id);
+        mark(id, { work: toolbar ? { open: shown, added: step.added, removed: step.removed, setOpen: setWorkOpen } : undefined,
+          mark: classes("sf-work", now && "sf-work-now", toolbar && "sf-work-step", shown ? !now && "sf-work-open" : !toolbar && "sf-folded") });
       }
     }
     for (const [id, shown] of replies) mark(id, { mark: shown ? "sf-work sf-work-thought" : "sf-folded" });
@@ -271,6 +273,8 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
     reveal.current = (id: string) => {
       const show = new Set<string>();
       for (let node = store.node(id); node; node = store.node(node.parent)) {
+        const step = workOpening.get(node.id);
+        if (step !== undefined) setWorkOpen(step, true);
         for (const member of opening.get(node.id) ?? []) show.add(member);
         const thought = thoughtSlots.get(node.id);
         if (thought) pin(node.id, Array.from({ length: thought.count }, (_, index) => index), true);
@@ -283,7 +287,7 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
   for (const id of layout.ids) {
     const slot = main.get(id);
     if (slot?.before) children.push(<Fragment key={`fold:${id}`}>{slot.before}</Fragment>);
-    children.push(render(id, slot?.mark, nested.get(id)));
+    children.push(render(id, slot?.mark, nested.get(id), slot?.work));
   }
   return children;
 });

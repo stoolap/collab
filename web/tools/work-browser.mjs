@@ -80,7 +80,7 @@ export async function verifyWorkRows({ evaluate, send }) {
   const records = [out("o", { id: "work", mode: "inline" }), frame(1, [["add", "main", "work", null, { id: "main", k: "col", c: [edit, read, command] }]])];
   const inspect = () => {
     const root = document.querySelector('.tsp-surface').shadowRoot;
-    const rows = [...root.querySelectorAll('.sf-work-line, .sf-work-now > .sf-tool-head')];
+    const rows = [...root.querySelectorAll('.sf-work-step > .sf-tool-head, .sf-work-now > .sf-tool-head')];
     const box = el => {
       const r = el.getBoundingClientRect();
       return { x: r.x, y: r.y, right: r.right, bottom: r.bottom, height: r.height };
@@ -93,7 +93,7 @@ export async function verifyWorkRows({ evaluate, send }) {
     return {
       rail: style.borderInlineStartWidth, fill: style.backgroundColor,
       rows: rows.map(row => ({ box: box(row), icon: icon(row), label: box(row.querySelector('.sf-fold-label, .sf-tool-title')),
-        color: getComputedStyle(row).color })),
+        color: getComputedStyle(row.querySelector('.sf-work-line') ?? row).color })),
       running: box(head), clock: visible(head.querySelector('.sf-tool-time')), output: visible(card.querySelector('.sf-tool-body')),
       exit: visible(head.querySelector('.sf-tool-exit')), heading: root.querySelector('.sf-work-head').textContent,
       shimmer: [...root.querySelectorAll('.sf-work-head-line .sf-fx-shimmer')].map(el =>
@@ -119,7 +119,7 @@ export async function verifyWorkRows({ evaluate, send }) {
   const mixedGeometry = () => {
     const root = document.querySelector('.tsp-surface').shadowRoot;
     const visible = el => el.getClientRects().length > 0;
-    const rows = [...root.querySelectorAll('.sf-thought-step, .sf-work-line')].filter(visible);
+    const rows = [...root.querySelectorAll('.sf-thought-step, .sf-work-step > .sf-tool-head')].filter(visible);
     const old = root.querySelector('.sf-fold-older');
     const head = root.querySelector('.sf-work-head');
     const header = head.querySelector('.sf-work-head-line') ?? head;
@@ -199,13 +199,15 @@ export async function verifyWorkRows({ evaluate, send }) {
     assert.deepEqual(failure.running, active.running);
     await apply(frame(3, [["add", "reply", "main", null, { id: "reply", k: "col", p: { chatPart: "reply" }, c: [{ id: "answer", k: "md", p: { text: "The report failed." } }] }]]));
     const settled = await snapshot();
-    assert.ok(!settled.output && !settled.exit);
+    assert.ok(!settled.output && settled.exit);
     assert.equal(settled.shimmer, "", `${width}px: a finished group's head is plain text`);
     assert.equal(settled.rows[2].icon.x, active.rows[2].icon.x);
     assert.equal(settled.rows[2].label.x, active.rows[2].label.x);
     assert.equal(settled.rows[2].box.y, active.rows[2].box.y);
-    const last = settled.rows[2].box;
-    const at = { x: last.right - 5, y: last.y + last.height / 2 };
+    const at = await evaluate(`(() => {
+      const r = document.querySelector('.tsp-surface').shadowRoot.querySelector('[data-id="command"] .sf-work-line').getBoundingClientRect();
+      return { x: r.right - 5, y: r.top + r.height / 2 };
+    })()`);
     await send("Input.dispatchMouseEvent", { type: "mousePressed", ...at, button: "left", buttons: 1, clickCount: 1 });
     await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at, button: "left", clickCount: 1 });
     assert.equal(await evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelectorAll('.sf-work-line')[2].getAttribute('aria-expanded')`), "true");

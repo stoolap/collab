@@ -12,7 +12,7 @@ test("a work run times the answer, adds the lines and leaves its opening thought
   expect(shadow.querySelectorAll(".sf-work-line")).toHaveLength(3);
   expect(node("note").classList.contains("sf-folded")).toBe(true);
   const edit = node("edit"), body = node("result");
-  expect(edit.classList.contains("sf-folded")).toBe(true);
+  expect(edit.querySelector(".sf-tool-body")?.hasAttribute("hidden")).toBe(true);
   expect(node("thought").parentElement).toBe(node("answer"));
   const line = [...shadow.querySelectorAll(".sf-work-line")].find(line => line.textContent?.startsWith("Edit")) as HTMLElement;
   const user = userEvent.setup();
@@ -22,7 +22,7 @@ test("a work run times the answer, adds the lines and leaves its opening thought
   expect(node("result")).toBe(body);
   await user.keyboard("{Enter}");
   expect(node("edit")).toBe(edit);
-  expect(edit.classList.contains("sf-folded")).toBe(true);
+  expect(edit.querySelector(".sf-tool-body")?.hasAttribute("hidden")).toBe(true);
   expect(sent).toHaveLength(sentBefore);
 });
 
@@ -209,7 +209,7 @@ test("only the last reveal opens its step before measuring the nested target", (
     return new DOMRect(0, 400, 100, 20);
   };
   frame(2, [["reveal", "read", "start"], ["reveal", "result", "start"]]);
-  expect(node("read").classList.contains("sf-folded")).toBe(true);
+  expect(node("read").querySelector(".sf-work-line")?.getAttribute("aria-expanded")).toBe("false");
   expect(node("result")).toBe(target);
   expect(viewport.scrollTop).toBe(400);
 });

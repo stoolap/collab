@@ -39,7 +39,7 @@ test("tool heads, previews and the three approval looks use the reported labels"
   expect(node("main.strip").textContent).toContain("Allow this push?");
   expect(node("main.card").textContent).toContain("Allow once");
   const user = userEvent.setup();
-  await user.click(node("main.bash").querySelector(".sf-tool-head")!);
+  await user.click(node("main.bash").querySelector(".sf-work-line")!);
   expect(node("main.bash").matches(".collapsed")).toBe(false);
   await user.click(within(node("main.scopes")).getByRole("radio", { name: "Only this time" }));
   expect(sent.filter(message => (message as { verb: string }).verb === "e")).toEqual([

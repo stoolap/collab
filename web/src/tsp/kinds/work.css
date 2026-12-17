@@ -50,7 +50,7 @@
 }
 
 .sf-tool, .sf-agent, .sf-checklist, .sf-block { position: relative; min-width: 0; }
-:is(.sf-tool, .sf-checklist, .sf-block) button:where(:not(.sf-button, .sf-el, .sf-more, .sf-tool-scope, .sf-icon-action)) {
+:is(.sf-tool, .sf-checklist, .sf-block) button:where(:not(.sf-button, .sf-el, .sf-more, .sf-tool-scope, .sf-icon-action, .sf-work-line)) {
   font: inherit; font-weight: var(--theme-medium); color: inherit; cursor: pointer; background: var(--page); border: 1px solid var(--outline); border-radius: var(--theme-radius-small);
 }
 :is(.sf-tool, .sf-checklist, .sf-block) button:where(:not(.sf-button, .sf-el, .sf-icon-action)):focus-visible {
@@ -66,7 +66,7 @@
 }
 .sf-tool-head { flex-wrap: wrap; padding: var(--theme-space-5) var(--theme-space-9); }
 .sf-tool.inline > .sf-tool-head { padding-inline-start: 0; }
-.sf-tool.collapsible > .sf-tool-head, .sf-agent.collapsible > .sf-agent-row { cursor: pointer; }
+.sf-tool.collapsible > .sf-tool-head[role="button"], .sf-agent.collapsible > .sf-agent-row { cursor: pointer; }
 .sf-tool.collapsed > .sf-tool-head > .sf-chev { rotate: -45deg; }
 .sf-agent-name { font-weight: var(--theme-semibold); }
 .sf-tool-title, .sf-tool-target .name { font-weight: var(--theme-regular); }

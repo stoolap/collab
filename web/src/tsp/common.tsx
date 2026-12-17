@@ -1,4 +1,4 @@
-import type { ComponentType, CSSProperties, HTMLAttributes, ReactNode } from "react";
+import type { ComponentType, CSSProperties, HTMLAttributes, KeyboardEvent, PointerEvent, ReactNode } from "react";
 import { object, type Node } from "../engine";
 import { partProps, partsFor } from "./parts";
 
@@ -16,9 +16,23 @@ export function ownClick<T extends ClickHandlers>(handlers: T): T & Required<Cli
   };
 }
 
+export function localButton(onClick: () => void) {
+  return {
+    ...ownClick({ onClick }),
+    // Do not hand focus to the program's IME field after opening a local fold.
+    onPointerUp: (event: PointerEvent) => event.stopPropagation(),
+    onKeyDown: (event: KeyboardEvent) => {
+      if (event.key === "Enter" || event.key === " " || event.key === "Tab") event.stopPropagation();
+    },
+  };
+}
+
+export type WorkFold = { open: boolean; added: number; removed: number; setOpen(id: string, open: boolean): void };
+
 export interface NodeView {
   node: Node;
   attrs: NodeAttrs;
+  work?: WorkFold;
   thought?: { hidden?: ReadonlySet<number>; links: readonly number[]; pin(index: number, open: boolean): void };
   // Call unconditionally at the top of a renderer. Return a stable value, not a new object.
   // `lookup` reads other nodes, but only a change of node `id` runs `select` again.

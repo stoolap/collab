@@ -1,7 +1,7 @@
 import { createContext, Fragment, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject, type UIEvent } from "react";
 import type { Node } from "../engine";
 import { ToastLayer, ToastProvider } from "./kinds/chrome";
-import { attrsFor, classes, text, type NodeView, type Renderer } from "./common";
+import { attrsFor, classes, text, type NodeView, type Renderer, type WorkFold } from "./common";
 import { attach, describe } from "./input/fields";
 import { followSlop, useScrollIntent } from "./input/scroll-intent";
 import { FoldedMain, type FoldOptions, type FoldSlots, type RevealFold } from "./kinds/fold";
@@ -41,7 +41,10 @@ function useNodeValue<T>(id: string, select: (node: Node | undefined, lookup: Vi
   return useSelection(useContext(StoreContext)!, id, select);
 }
 
-const Item = memo(function Item({ store, id, mark, slots, thought }: { store: ViewStore; id: string; mark?: string; slots?: FoldSlots; thought?: NodeView["thought"] }) {
+const Item = memo(function Item({ store, id, mark, slots, thought, workOpen, added = 0, removed = 0, setWorkOpen }: {
+  store: ViewStore; id: string; mark?: string; slots?: FoldSlots; thought?: NodeView["thought"];
+  workOpen?: boolean; added?: number; removed?: number; setWorkOpen?: WorkFold["setOpen"];
+}) {
   const node = useSelection(store, id, identity);
   const child = useCallback((childId: string): ReactNode => <Fragment key={childId}>
     {slots?.get(childId)?.before}<Item id={childId} store={store} mark={slots?.get(childId)?.mark} thought={slots?.get(childId)?.thought} />
@@ -73,7 +76,8 @@ const Item = memo(function Item({ store, id, mark, slots, thought }: { store: Vi
     attrs.onPointerCancel = events.onPointerCancel;
     attrs.onClick = e => { e.stopPropagation(); events.onClick(e); };
   }
-  return <renderer.View node={node} attrs={attrs} thought={thought} useNodeValue={useNodeValue} child={child} children={children}
+  const work = workOpen !== undefined && setWorkOpen ? { open: workOpen, added, removed, setOpen: setWorkOpen } : undefined;
+  return <renderer.View node={node} attrs={attrs} thought={thought} work={work} useNodeValue={useNodeValue} child={child} children={children}
     emit={emit} canAct={() => store.canAct(id)} press={press} />;
 });
 
@@ -82,7 +86,9 @@ function Region({ store, id, scope, app, fold, reveal }: {
 }) {
   const node = useSelection(store, id, identity);
   const region = useRef<HTMLDivElement>(null);
-  const render = useCallback((child: string, mark?: string, slots?: FoldSlots) => <Item key={`item:${child}`} id={child} store={store} mark={mark} slots={slots} />, [store]);
+  const render = useCallback((child: string, mark?: string, slots?: FoldSlots, work?: WorkFold) =>
+    <Item key={`item:${child}`} id={child} store={store} mark={mark} slots={slots} workOpen={work?.open}
+      added={work?.added} removed={work?.removed} setWorkOpen={work?.setOpen} />, [store]);
   const rootId = store.surface.id;
   const subscribe = useCallback((notify: () => void) => store.subscribe(rootId, notify), [store, rootId]);
   const roots = useSyncExternalStore(subscribe, store.roots);
