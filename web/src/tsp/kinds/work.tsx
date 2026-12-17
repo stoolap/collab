@@ -220,7 +220,6 @@ function Agent(view: NodeView) {
       {typeof p.agent === "string" && <span className="sf-badge">{p.agent}</span>}
       <Badges value={p.badges} />
       <span className="sf-agent-task" title={text(p.task)}>{spans(p.task)}</span>
-      <span className="sf-sp" />
       <span className="sf-agent-stats">
         {model && <span className="model" title={model}>{typeof p.thinking === "string" && <i className="dot" data-span={p.thinking} />}{model.split("/").at(-1)}</span>}
         {!!number(stats.tools) && <span className="tools">{number(stats.tools)} tools</span>}

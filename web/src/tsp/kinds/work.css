@@ -56,7 +56,7 @@
 .sf-tool-target .str { color: var(--work-good); }
 .sf-tool-meta .add, .sf-tool-approved[data-tone="ok"] { color: var(--work-good); }
 .sf-tool-meta .del, .sf-tool-approved[data-tone="bad"], .sf-tool-st { color: var(--work-bad); }
-.sf-tool-sp, .sf-agent-row .sf-sp { flex: 1; }
+.sf-tool-sp { flex: 1; }
 .sf-tool-acts { display: flex; gap: 4px; }
 .sf-tool-head:not(:hover, :focus-within) :is(.sf-tool-acts, .sf-tool-copy, .sf-tool-time.fast) { display: none; }
 .sf-tool-body { display: flex; flex-direction: column; gap: 5px; padding-inline: 10px; min-width: 0; }
@@ -81,9 +81,12 @@
 .sf-tool-scope .radio { display: inline-block; width: .9em; height: .9em; border-radius: 50%; border: 1px solid currentColor; margin-inline: 3px 6px; vertical-align: middle; }
 .sf-tool-scope.on .radio { background: var(--sf-c-accent); }
 .sf-agent { padding-inline-start: calc(var(--sf-depth, 0) * 22px); }
-.sf-agent-row { padding: 4px 6px; }
-.sf-agent-task, .sf-agent-now .intent { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
-.sf-agent-stats { flex-wrap: wrap; justify-content: end; }
+.sf-agent-row { padding: 4px 6px; flex-wrap: wrap; }
+.sf-agent-name, .sf-agent-task, .sf-agent-now .intent { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
+.sf-agent-task { flex: 1 1 1em; }
+.sf-agent-task:empty { display: none; }
+/* If space runs out, move the stats as one group. Do not split a time or meter. */
+.sf-agent-stats { flex: none; margin-inline-start: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .sf-agent-stats .dot { display: inline-block; width: .45em; height: .45em; border-radius: 50%; background: var(--sf-c-accent); margin-inline-end: 4px; }
 .sf-agent-meter { display: inline-block; width: 2.4em; height: 4px; background: var(--outline); border-radius: 4px; overflow: hidden; }
 .sf-agent-meter .fill { display: block; height: 100%; background: var(--sf-c-accent); }

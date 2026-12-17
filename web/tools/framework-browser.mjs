@@ -7,7 +7,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { launchChromium, onInterrupt } from "./chromium.mjs";
 import { imagesReady, verifyImages } from "./image-browser.mjs";
-import { verifyPanelStreams } from "./member-browser.mjs";
+import { verifyMemberHeader, verifyPanelStreams } from "./member-browser.mjs";
 import { ownedCwd } from "./owned-directory.mjs";
 import { pageFault } from "./page-faults.mjs";
 import { verifyRoleLayouts } from "./role-browser.mjs";
@@ -339,6 +339,7 @@ run: try {
   for (const reason of ["@import", "@font-face", "position", "background-image", "--unsafe", "--images"]) assert.ok(result.rejected[0].includes(reason), reason);
   assert.deepEqual(requests.filter(url => url.includes("tsp-test-load")), []);
   await verifyPanelStreams(evaluate);
+  await verifyMemberHeader(evaluate);
   if (process.env.PALETTE_SHOTS === "1") {
     assert.ok(corpus && shots, "PALETTE_SHOTS needs the SDK corpus and screenshot directory");
     await verifyPalette({ corpus, base, capture, evaluate, send });
