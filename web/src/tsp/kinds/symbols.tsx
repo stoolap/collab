@@ -110,22 +110,26 @@ const fnv = (hash: number, byte: number) => Math.imul(hash ^ byte, 0x01000193);
 
 /** A seed's face colors. Tern draws white initials on its gradient (theme.css --theme-avatar-fill), but on many hues
  * one stop is too light for white and the other too dark for dark ink. Each hue takes the ink, white or dark, that
- * keeps 4.5:1 against both stops with the smallest lightness shift; the hue stays. Made once per hue. */
+ * keeps 4.5:1 against both stops with the smallest lightness shift, in whole percents as CSS gets it; the hue stays.
+ * A stop counts both as computed and rounded to 8 bits, as the browser may paint it. Made once per hue. */
 export function faceStyle(seed: string) {
   const hue = seedHue(seed);
   return faces[hue] ??= faceOf(hue);
 }
 const faces: CSSProperties[] = [];
-const darkInk = [0.1, 0.1, 0.1];
+const darkInk = 26;
 function faceOf(hue: number): CSSProperties {
-  const stops = (shift: number) => [rgbOf(hue, 0.7, 0.62 + shift), rgbOf(hue + 28, 0.68, 0.48 + shift)];
-  const reads = (ink: number[], shift: number) => stops(shift).every(stop => contrast(ink, stop) >= 4.5);
+  const stops = (shift: number) => [rgbOf(hue, 70, 62 + shift), rgbOf(hue + 28, 68, 48 + shift)]
+    .flatMap(stop => [stop, stop.map(v => Math.round(v * 255) / 255)]);
+  const reads = (ink: number, shift: number) => stops(shift).every(stop => contrast([ink / 255, ink / 255, ink / 255], stop) >= 4.5);
   let shift = 0;
-  while (!reads([1, 1, 1], -shift) && !reads(darkInk, shift)) shift += 0.01;
-  const white = reads([1, 1, 1], -shift);
-  return { "--av-h": hue, "--av-l": `${Math.round((white ? -shift : shift) * 100)}%`, ...!white && { "--av-ink": "rgb(26 26 26)" } } as CSSProperties;
+  while (!reads(255, -shift) && !reads(darkInk, shift)) shift++;
+  const white = reads(255, -shift);
+  return { "--av-h": hue, "--av-l": `${white ? -shift : shift}%`, ...!white && { "--av-ink": `rgb(${darkInk} ${darkInk} ${darkInk})` } } as CSSProperties;
 }
-function rgbOf(hue: number, s: number, l: number) {
+/** HSL, saturation and lightness in percents, as 0–1 sRGB channels. */
+function rgbOf(hue: number, saturation: number, lightness: number) {
+  const [s, l] = [saturation / 100, lightness / 100];
   const a = s * Math.min(l, 1 - l);
   const f = (n: number) => { const k = (n + hue / 30) % 12; return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
   return [f(0), f(8), f(4)];

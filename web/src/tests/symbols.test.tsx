@@ -26,6 +26,28 @@ test("a face keeps Tern's hue and reads at 4.5:1: light hues take dark ink, the 
   expect(faceStyle("web1")).toBe(faceStyle("web1"));
 });
 
+test("on every hue the initials keep 4.5:1 against both gradient stops, as the browser paints them in 8 bits", () => {
+  // theme.css: hsl(h 70% 62%+l) to hsl(h+28 68% 48%+l), the ink white unless --av-ink names one
+  const hsl = (h: number, s: number, l: number) => {
+    const a = s / 100 * Math.min(l / 100, 1 - l / 100);
+    const f = (n: number) => { const k = (n + h / 30) % 12; return l / 100 - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+    return [f(0), f(8), f(4)].map(v => Math.round(v * 255));
+  };
+  const lum = (rgb: number[]) => rgb.map(v => v / 255).map(v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+    .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const ratio = (a: number[], b: number[]) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+  const seeds = new Map<number, string>();
+  for (let i = 0; seeds.size < 360; i++) if (!seeds.has(seedHue(`s${i}`))) seeds.set(seedHue(`s${i}`), `s${i}`);
+  const low = [...seeds.values()].flatMap(seed => {
+    const face = faceStyle(seed) as Record<string, string | number>;
+    const [h, l] = [Number(face["--av-h"]), parseFloat(String(face["--av-l"]))];
+    const ink = String(face["--av-ink"] ?? "rgb(255 255 255)").match(/\d+/g)!.map(Number);
+    const worst = Math.min(ratio(ink, hsl(h, 70, 62 + l)), ratio(ink, hsl(h + 28, 68, 48 + l)));
+    return worst < 4.5 ? [`${h}: ${worst.toFixed(3)}`] : [];
+  });
+  expect(low).toEqual([]);
+});
+
 test("keycaps and icons work without a TSP node or a platform mapping", () => {
   const view = render(<><Keys keys={["Control", "alternate", 55, "shift", "f5", "x"]} /><Icon name="status.error" /></>);
   expect(view.getByRole("img", { name: "Control alternate Shift F5 X" }).textContent).toBe("⌃alternate⇧F5X");
