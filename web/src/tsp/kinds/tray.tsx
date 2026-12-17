@@ -137,7 +137,7 @@ function Menu({ at, entries, pick, close }: { at: { x: number; y: number }; entr
         else return;
         e.preventDefault();
       }}>
-      {entries.map(entry => <button key={entry.act} type="button" role="menuitem" className={classes("mi", entry.danger && "danger")}
+      {entries.map(entry => <button key={entry.act} type="button" role="menuitem" className={classes("mi sf-act", entry.danger && "danger")}
         onClick={e => { e.stopPropagation(); pick(entry); }}>
         <span className="mi-lead"><Icon name={entry.icon} /></span>{entry.label}
       </button>)}
@@ -167,11 +167,11 @@ function TrayCard({ card, selected, viewed, line, kill, onClick, onOpen, onMenu,
   const p = node.props;
   return <div data-id={card.id} data-role="omp.tray.card" data-status={card.status} data-item={card.item} data-tone={text(p.tone)}
     data-look={card.look ? undefined : "false"} data-waiting={card.waiting ? "" : undefined} aria-selected={selected} aria-label={text(p.aria)}
-    title={text(p.title)} className={classes("sf sf-col gap-none sf-tray-card", line && "line", kill && "kill", viewed && "viewed")}
+    title={text(p.title)} className={classes("sf sf-col gap-none sf-tray-card sf-act", line && "line", kill && "kill", viewed && "viewed")}
     onClick={() => onClick(card)} onDoubleClick={() => onOpen(card)} onContextMenu={e => onMenu(card, e)}>
     {node.children.map(id => id === head ? <Head key={id} id={id} state={card.status} viewed={viewed} useNodeValue={useNodeValue} child={child} /> : child(id))}
     {card.look && <span className="sf-deco sf-tray-cue"><Icon name="chev" /></span>}
-    {kill && <button type="button" className="sf-deco sf-tray-kill" onClick={e => { e.stopPropagation(); onKill(card); }}>Kill? Press again</button>}
+    {kill && <button type="button" className="sf-deco sf-tray-kill sf-act" onClick={e => { e.stopPropagation(); onKill(card); }}>Kill? Press again</button>}
   </div>;
 }
 
@@ -190,7 +190,7 @@ function Lane({ cards, selected, viewed, first, end, readonly, tape }: {
     <div className="sf-tray-counts">
       {statuses.filter(s => counts.get(s)).map(s => <span key={s} data-status={s}><i className="sf-fg" data-g={s} />{counts.get(s)}</span>)}
     </div>
-    {!readonly && <button type="button" className="sf-tray-tape" onClick={tape}>Tape</button>}
+    {!readonly && <button type="button" className="sf-tray-tape sf-act" onClick={tape}>Tape</button>}
   </div>;
 }
 
@@ -360,7 +360,7 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
   let body: ReactNode;
   if (open) {
     body = <div className="sf-tray-cards">
-      <button type="button" className={classes("sf-tray-main", !!viewed.exit && "live", keyboard.card === null && "sel")}
+      <button type="button" className={classes("sf-tray-main", !!viewed.exit && "live sf-act", keyboard.card === null && "sel")}
         onClick={viewed.exit ? () => store.tray.back() : undefined}
         title={viewed.exit ? "Main session" : undefined}><span className="sf-tray-main-label">Main</span></button>
       <div className="sf-tray-strip" ref={strip} onScroll={scrolled} style={cardWidth ? { "--sf-tray-cw": `${cardWidth}px` } as CSSProperties : undefined}>
@@ -373,14 +373,14 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
             setMenu({ card, x: e.clientX - (box?.left ?? 0), y: e.clientY - (box?.top ?? 0) });
           }} />)}
       </div>
-      <button type="button" className="sf-tray-chev prev" aria-label="Previous" onClick={() => strip.current?.scrollBy({ left: -(cardWidth ?? min) })}><Icon name="chev" /></button>
-      <button type="button" className="sf-tray-chev next" aria-label="Next" onClick={() => strip.current?.scrollBy({ left: cardWidth ?? min })}><Icon name="chev" /></button>
+      <button type="button" className="sf-tray-chev prev sf-act" aria-label="Previous" onClick={() => strip.current?.scrollBy({ left: -(cardWidth ?? min) })}><Icon name="chev" /></button>
+      <button type="button" className="sf-tray-chev next sf-act" aria-label="Next" onClick={() => strip.current?.scrollBy({ left: cardWidth ?? min })}><Icon name="chev" /></button>
       <Lane cards={cards} selected={selected} viewed={viewed.name} first={rowIndex < 0 ? visible.first : rowIndex}
         end={rowIndex < 0 ? visible.end : rowIndex + 1} readonly={readonly} tape={() => act("fleet.tape", "on")} />
     </div>;
   } else if (cards.length) {
     body = <div className="sf-deco sf-tray-dots">
-      {cards.map(card => <span key={card.id} className="sf-tray-pip" data-status={card.status} data-waiting={card.waiting ? "" : undefined} title={card.ref}
+      {cards.map(card => <span key={card.id} className="sf-tray-pip sf-act" data-status={card.status} data-waiting={card.waiting ? "" : undefined} title={card.ref}
         onClick={() => dot(card)}><i className="sf-fg" data-g={card.status} /></span>)}
     </div>;
   }

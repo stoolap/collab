@@ -248,7 +248,7 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
     const hits = hitsOf(object(allHits) && Object.hasOwn(allHits, id) ? allHits[id] : item.hits);
     const isSel = id === selected;
     return <div key={id} id={`pk-${id}`} role="option" aria-selected={isSel} aria-disabled={off || undefined} style={style}
-      className={classes("pk-row", isSel && "sel", current.has(id) && "cur", off && "off")} data-pk="row" data-v={id}
+      className={classes("pk-row", !off && "sf-act", isSel && "sel", current.has(id) && "cur", off && "off")} data-pk="row" data-v={id}
       data-tone={text(item.tone)} title={text(item.disabled) ?? text(item.title)}
       onClick={e => click(e, item)}>
       <Lead item={item} />
@@ -260,8 +260,8 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
       {curSlot(current.has(id))}
       {isSel && confirm && <div className="pk-confirm" role="alertdialog" onClick={e => e.stopPropagation()}>
         <span className="pk-ct">{spans(confirm.text)}</span>
-        <button type="button" className="pk-btn danger" data-pk="act" onClick={() => action(text(confirm.act) ?? "confirm")}>{text(confirm.label) ?? "Delete"}</button>
-        <button type="button" className="pk-btn" data-pk="act" onClick={() => action("cancel")}>Keep</button>
+        <button type="button" className="pk-btn danger sf-act" data-pk="act" onClick={() => action(text(confirm.act) ?? "confirm")}>{text(confirm.label) ?? "Delete"}</button>
+        <button type="button" className="pk-btn sf-act" data-pk="act" onClick={() => action("cancel")}>Keep</button>
       </div>}
     </div>;
   };
@@ -271,7 +271,7 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
     const keys = Array.isArray(a.keys) ? a.keys.filter(key => typeof key === "string").join(" ") : "";
     const off = reason(a.disabled);
     return <button key={a.id as string} type="button" data-pk="act" data-v={a.id as string}
-      className={classes(cls, a.primary === true && "primary", a.danger === true && "danger", a.on === true && "on", off && "off", escapes(a) && "esc")}
+      className={classes(cls, !off && "sf-act", a.primary === true && "primary", a.danger === true && "danger", a.on === true && "on", off && "off", escapes(a) && "esc")}
       title={text(a.disabled) ?? (keys ? `${label}  ${keys}` : cls === "pk-hact" ? label : undefined)} aria-pressed={a.on === true || undefined}
       aria-disabled={off || undefined} onClick={e => { e.stopPropagation(); if (!off) action(a.id as string); }}>
       {cls === "pk-hact" ? Icon({ name: text(a.icon) }) ?? [...label][0] : label}
@@ -297,7 +297,7 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
       const count = number(scope.count);
       const off = reason(scope.disabled);
       out.push(<button key={scope.id as string} type="button" role="tab" aria-selected={scope.id === p.scope}
-        className={classes("pk-scope nav-row", scope.id === p.scope && "on", off && "dis")} data-pk="scope" data-v={scope.id as string}
+        className={classes("pk-scope nav-row", !off && "sf-act", scope.id === p.scope && "on", off && "dis")} data-pk="scope" data-v={scope.id as string}
         title={text(scope.disabled)} onClick={e => { e.stopPropagation(); setMenu(false); action("scope", scope.id as string); }}>
         {object(scope.mark) ? <Mark mark={scope.mark} /> : Icon({ name: text(scope.icon) }) ?? <span className="pk-mark none" />}
         <span className="lbl">{spans(scope.label)}</span>
@@ -329,7 +329,7 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
       <div className="pk-head">
         <span className="pk-ic"><Icon name={text(p.icon) ?? "list"} /></span>
         {title && <div className="pk-title"><span className="t">{spans(p.title)}</span>{p.subtitle != null && <span className="sub">{spans(p.subtitle)}</span>}</div>}
-        {scopes.length > 0 && <button type="button" className={classes("pk-scopebtn", "has")} data-pk="menu" aria-expanded={menu}
+        {scopes.length > 0 && <button type="button" className="pk-scopebtn has sf-act" data-pk="menu" aria-expanded={menu}
           onClick={e => { e.stopPropagation(); setMenu(open => !open); }}><span className="lbl">{spans(active?.label)}</span><Icon name="chev" /></button>}
         {query !== undefined && <div className="pk-search" id={searchId}>
           <span className="q">{query.slice(0, cursor)}</span><span className="caret" />
@@ -337,7 +337,7 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
         </div>}
         <span className="pk-count">{state === "loading" ? "…" : total !== undefined && total !== shown ? `${thousands(shown)} of ${thousands(total)}` : thousands(shown)}</span>
         {headActions.length > 0 && <span className="pk-hacts">{headActions.map(a => actionButton(a, "pk-hact"))}</span>}
-        {!actions.some(escapes) && <button type="button" className="pk-esc" data-pk="act" data-v={escape} title="Close  esc"
+        {!actions.some(escapes) && <button type="button" className="pk-esc sf-act" data-pk="act" data-v={escape} title="Close  esc"
           onClick={e => { e.stopPropagation(); action(escape); }}><span className="kbd">esc</span></button>}
       </div>
       {narrow && menu && <div className="pk-scopemenu" role="menu">{scopeList()}</div>}
@@ -346,7 +346,7 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
         <div className="pk-center">
           <div className="pk-main">
             {tabs.length > 0 && <div className={classes("pk-tabs", tabs.length <= 4 ? "seg" : "chips")}><div className="pk-tabs-in">
-              {tabs.map(tab => <button key={tab.id as string} type="button" className={classes("pk-tab", tab.id === p.tab && "on")} data-pk="tab"
+              {tabs.map(tab => <button key={tab.id as string} type="button" className={classes("pk-tab sf-act", tab.id === p.tab && "on")} data-pk="tab"
                 data-v={tab.id as string} onClick={e => { e.stopPropagation(); action("tab", tab.id as string); }}>
                 <span className="pk-tab-t">{spans(tab.label)}{number(tab.count) !== undefined && <span className="n">{thousands(tab.count as number)}</span>}</span>
               </button>)}
@@ -365,7 +365,7 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
               {state === "error" && <div className="pk-err" role="alert">{spans(p.message)}{retry && actionButton(retry, "pk-btn")}</div>}
               {empty && <div className="pk-empty">
                 <span>{query ? `No ${noun} match “${query}”` : p.empty != null ? spans(p.empty) : `No ${noun} yet`}</span>
-                {query ? <button type="button" className="pk-btn" data-pk="act" data-v="clear" onClick={e => { e.stopPropagation(); action("clear"); }}>Clear search</button>
+                {query ? <button type="button" className="pk-btn sf-act" data-pk="act" data-v="clear" onClick={e => { e.stopPropagation(); action("clear"); }}>Clear search</button>
                   : tabAction && actionButton(tabAction, "pk-btn")}
               </div>}
             </div>}
@@ -379,7 +379,7 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
       {strip && <div className="pk-strip" role="toolbar">
         {strip.label != null && <span className="pk-strip-l">{spans(strip.label)}</span>}
         <div className="pk-strip-chips">{recs(strip.items).filter(chip => text(chip.id)).map(chip =>
-          <button key={chip.id as string} type="button" className={classes("pk-schip", chip.on === true && "on", chip.id === strip.selected && "sel")}
+          <button key={chip.id as string} type="button" className={classes("pk-schip sf-act", chip.on === true && "on", chip.id === strip.selected && "sel")}
             data-pk="strip" data-v={chip.id as string} aria-pressed={chip.on === true} onClick={e => { e.stopPropagation(); action("strip", chip.id as string); }}>
             {text(chip.dot) && <span className="pk-cdot" data-span={text(chip.dot)} />}{spans(chip.label)}
           </button>)}</div>
@@ -387,7 +387,8 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
       {level && <div className={classes("pk-level", reason(level.disabled) && "dis")} title={text(level.disabled)}>
         <span className="pk-lv-l">{level.icon ? <Icon name={text(level.icon)} /> : spans(level.label)}</span>
         <div className="pk-lv-track" title={Array.isArray(level.keys) ? level.keys.join(" ") : undefined}>
-          {steps.map(step => <button key={step.id as string} type="button" className={classes("pk-lv-step", step.id === level.value && "on")}
+          {steps.map(step => <button key={step.id as string} type="button" className={classes("pk-lv-step",
+            step.id === level.value ? "on" : !reason(level.disabled) && "sf-act")}
             data-pk="level" data-v={step.id as string} onClick={e => {
               e.stopPropagation();
               if (!reason(level.disabled) && step.id !== level.value) action("level", step.id as string);

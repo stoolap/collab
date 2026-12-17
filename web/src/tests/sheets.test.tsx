@@ -141,11 +141,11 @@ test("a picker draws Tern's rows, groups, facts and marks", () => {
   expect(view.$(".pk-search").textContent).toBe("Search models…");
   expect(view.$(".pk-count").textContent).toBe("4");
   expect([...picker.querySelectorAll(".pk-scope")].map(el => `${el.className}:${el.textContent}`)).toEqual([
-    "pk-scope nav-row on:All4", "pk-scope nav-row:Fast2", "pk-scope nav-row:Deep2",
+    "pk-scope nav-row sf-act on:All4", "pk-scope nav-row sf-act:Fast2", "pk-scope nav-row sf-act:Deep2",
   ]);
   expect(picker.querySelector(".pk-sgh")!.textContent).toBe("Speed");
   const rows = [...picker.querySelectorAll(".pk-rows > .pk-row")];
-  expect(rows.map(el => el.className)).toEqual(["pk-row grp", "pk-row cur", "pk-row sel", "pk-row grp", "pk-row", "pk-row off"]);
+  expect(rows.map(el => el.className)).toEqual(["pk-row grp", "pk-row sf-act cur", "pk-row sf-act sel", "pk-row grp", "pk-row sf-act", "pk-row off"]);
   // Column heads ride on the first group header only.
   expect(rows[0].querySelector(".pk-facts")!.textContent).toBe("ContextPriceLoad");
   expect(rows[3].querySelector(".pk-facts")).toBeNull();
@@ -160,7 +160,7 @@ test("a picker draws Tern's rows, groups, facts and marks", () => {
   expect(view.$(".pk-pv-empty").textContent).toBe("Nothing to preview");
   // The head esc gives way to a bar action bound to Escape.
   expect(view.$(".pk-esc")).not.toBeNull();
-  expect([...picker.querySelectorAll(".pk-bar > *")].map(el => el.className)).toEqual(["pk-bar-fill", "pk-btn primary"]);
+  expect([...picker.querySelectorAll(".pk-bar > *")].map(el => el.className)).toEqual(["pk-bar-fill", "pk-btn sf-act primary"]);
   expect(view.$(".pk-btn.primary").title).toBe("Use  enter");
   expect(view.shadow().querySelector(".sf-region.sf-main")!.classList.contains("sf-covered")).toBe(true);
   view.done();

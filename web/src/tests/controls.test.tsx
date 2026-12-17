@@ -158,7 +158,7 @@ test("buttons draw their documented parts and states, and a group's size wins", 
   });
   const go = view.node("go");
   expect(go.tagName).toBe("BUTTON");
-  expect(go.className).toBe("sf sf-button");
+  expect(go.className).toBe("sf sf-button sf-act");
   expect(go.dataset).toMatchObject({ variant: "primary", size: "md" });
   expect(go.title).toBe("Deploy  cmd enter");
   expect([...go.children].map(child => child.className)).toEqual(["sf-btn-ic", "sf-btn-label", "sf-kbd kbds"]);

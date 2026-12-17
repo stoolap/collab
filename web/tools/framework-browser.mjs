@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { launchChromium, onInterrupt } from "./chromium.mjs";
+import { verifyCursors } from "./cursor-browser.mjs";
 import { verifyComposerActions, verifyEditing, verifyFlow } from "./input-browser.mjs";
 import { installKindPage } from "./kind-browser.mjs";
 import { verifyComposerLayout, verifyReaderLayout } from "./layout-browser.mjs";
@@ -89,7 +90,10 @@ try {
     const corpusRecords = run("recordings") ? await captureRecordings(ctx) : undefined;
     if (run("input")) await verifyFlow(evaluate);
     const gestures = await installKindPage(ctx);
-    if (run("styles")) await verifyRichSpans(ctx);
+    if (run("styles")) {
+      await verifyRichSpans(ctx);
+      await verifyCursors(ctx);
+    }
     if (run("recordings")) await capturePreview(ctx, gestures);
     if (run("layout")) await verifyComposerLayout(ctx, gestures);
     if (run("recordings")) await verifyGestures(ctx, gestures, corpusRecords);

@@ -97,7 +97,7 @@
 .pk-sheet:not(.f-list) .pk-search .caret { opacity: 0; }
 .sf-picker.no-query .pk-search { display: none; }
 .pk-count { flex: none; margin-left: auto; font-size: var(--theme-detail-size); font-variant-numeric: var(--theme-numbers); color: var(--sf-t3); }
-.pk-esc, .pk-hact, .pk-scopebtn, .pk-btn, .pk-tab, .pk-schip, .pk-scope, .pk-lv-step { border: 0; font: inherit; font-weight: var(--theme-medium); color: inherit; background: none; cursor: pointer; }
+.pk-esc, .pk-hact, .pk-scopebtn, .pk-btn, .pk-tab, .pk-schip, .pk-scope, .pk-lv-step { border: 0; font: inherit; font-weight: var(--theme-medium); color: inherit; background: none; }
 .pk-esc { flex: none; display: inline-flex; align-items: center; height: 26px; padding: 0 3px; border-radius: 7px; }
 .pk-esc .kbd { display: inline-grid; place-items: center; min-height: calc(var(--theme-badge-line) + 4px); min-width: 28px; border-radius: 5px; background: var(--sf-fill); }
 .pk-hacts { flex: none; display: inline-flex; align-items: center; gap: 2px; }
@@ -147,7 +147,7 @@
 .pk-list { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .pk-scroll { position: relative; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 2px 0 8px; }
 .pk-rows { position: relative; margin: 0 8px; }
-.pk-row { position: relative; display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px 0 12px; border-radius: 8px; white-space: nowrap; cursor: default; }
+.pk-row { position: relative; display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px 0 12px; border-radius: 8px; white-space: nowrap; }
 .sf-picker.lay-cards .pk-row:not(.grp) { height: 54px; }
 .pk-row:not(.grp, .pend):hover { background: var(--sf-fill); }
 .pk-row.sel, .pk-row.sel:hover { background: color-mix(in srgb, var(--t1) 7%, transparent); }
@@ -217,4 +217,4 @@
 .pk-btn.primary { color: var(--theme-on-accent); background: var(--sf-c-accent); }
 .pk-btn.danger { color: var(--bad); }
 .pk-btn.on { color: var(--sf-c-accent); }
-.pk-btn.off { opacity: .45; cursor: default; }
+.pk-btn.off { opacity: .45; }

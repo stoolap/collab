@@ -120,11 +120,11 @@
 .sf-tray .sf-tray-main {
   position: absolute; left: 0; top: 0; z-index: 2; display: grid; place-content: center; place-items: center;
   width: var(--sf-tray-main-w); height: var(--theme-tray-card-height); padding: 0; border: 0; border-radius: 0; background: none;
-  box-shadow: inset -1px 0 0 var(--l1); font: var(--theme-medium) var(--theme-badge-size)/var(--theme-lh-tight) var(--tray-sans); color: var(--t3); cursor: default;
+  box-shadow: inset -1px 0 0 var(--l1); font: var(--theme-medium) var(--theme-badge-size)/var(--theme-lh-tight) var(--tray-sans); color: var(--t3);
 }
 .sf-tray .sf-tray-main:not(.live) .sf-tray-main-label { visibility: hidden; }
 .sf-tray .sf-tray-main-label { display: block; white-space: nowrap; transform: rotate(-90deg); }
-.sf-tray .sf-tray-main.live { background-color: var(--fill-2); color: var(--t1); cursor: pointer; }
+.sf-tray .sf-tray-main.live { background-color: var(--fill-2); color: var(--t1); }
 .sf-tray .sf-tray-main.live:hover { background-color: var(--fill-3); }
 .sf-tray .sf-tray-main.live:active { background-color: var(--fill-4); }
 .sf-tray .sf-tray-main.live.sel { outline: 1px solid var(--accent); outline-offset: -1px; }
@@ -133,7 +133,7 @@
   position: relative; flex: none; display: flex; flex-direction: column; gap: var(--theme-tray-card-gap);
   width: var(--sf-tray-cw, var(--theme-tray-card-min)); height: var(--theme-tray-card-height);
   padding: var(--theme-tray-card-top) var(--theme-tray-card-end) var(--theme-tray-card-bottom) 13px; overflow: hidden;
-  scroll-snap-align: start; white-space: nowrap; cursor: default;
+  scroll-snap-align: start; white-space: nowrap;
 }
 .sf-tray .sf-tray-card + .sf-tray-card::before { content: ""; position: absolute; left: 0; top: 12px; bottom: 8px; width: 1px; background: var(--l1); }
 .sf-tray .sf-tray-card:hover { background-color: var(--fill-2); }
@@ -189,7 +189,7 @@
 .sf-tray .sf-tray-kill {
   position: absolute; left: 10px; right: 10px; bottom: 4px; z-index: 1; height: 20px; padding: 0 8px; border: 0; border-radius: 6px;
   font: var(--theme-medium) var(--theme-badge-size)/var(--theme-badge-line) var(--tray-sans); text-align: left; color: var(--bad);
-  background: linear-gradient(var(--bad-tint), var(--bad-tint)), var(--page); cursor: pointer; animation: sf-tray-fade 0.14s var(--tray-out);
+  background: linear-gradient(var(--bad-tint), var(--bad-tint)), var(--page); animation: sf-tray-fade 0.14s var(--tray-out);
 }
 .sf-tray .sf-tray-kill:hover { background: linear-gradient(var(--bad-tint-strong), var(--bad-tint-strong)), var(--page); }
 
@@ -219,7 +219,7 @@
 .sf-tray .sf-tray-counts { flex: none; display: flex; gap: 6px; font: var(--theme-medium) var(--theme-badge-size)/var(--theme-badge-line) var(--tray-sans); font-variant-numeric: var(--theme-numbers); white-space: nowrap; }
 .sf-tray .sf-tray-counts > span { display: inline-flex; align-items: center; gap: 3px; color: var(--fleet-ink); }
 .sf-tray .sf-tray-counts > span > .sf-fg { scale: 0.85; }
-.sf-tray .sf-tray-tape { flex: none; display: inline-flex; align-items: center; gap: 4px; min-height: var(--theme-badge-line); padding: 0 6px; border: 0; border-radius: 4px; font: var(--theme-medium) var(--theme-badge-size)/var(--theme-badge-line) var(--tray-sans); color: var(--t3); background: none; cursor: pointer; }
+.sf-tray .sf-tray-tape { flex: none; display: inline-flex; align-items: center; gap: 4px; min-height: var(--theme-badge-line); padding: 0 6px; border: 0; border-radius: 4px; font: var(--theme-medium) var(--theme-badge-size)/var(--theme-badge-line) var(--tray-sans); color: var(--t3); background: none; }
 .sf-tray .sf-tray-tape:hover { color: var(--t1); background: var(--fill-2); }
 
 /* A short pane: each card on one line, the selected one (at rest the first) shown, then the counts. */
@@ -251,7 +251,7 @@
 .sf-tray.tier-dots { margin-bottom: 0; padding: 0 0 2px; overflow: visible; background-color: transparent; box-shadow: none; }
 .sf-tray.tier-dots .sf-tray-peek { display: none; }
 .sf-tray-dots { display: inline-flex; flex: none; align-items: center; gap: 2px; height: 20px; animation: sf-tray-fade 0.18s var(--tray-ease); }
-.sf-tray-dots > .sf-tray-pip { flex: none; display: inline-grid; place-items: center; width: 14px; height: 14px; border-radius: 4px; cursor: pointer; }
+.sf-tray-dots > .sf-tray-pip { flex: none; display: inline-grid; place-items: center; width: 14px; height: 14px; border-radius: 4px; }
 .sf-tray-dots > .sf-tray-pip:hover { box-shadow: 0 0 0 1.5px var(--fleet-c); }
 .sf-tray-dots > .sf-tray-pip:is([data-status="done"], [data-status="stopped"]) .sf-fg { --fg: color-mix(in srgb, var(--t4) 70%, transparent); }
 .sf-tray-dots > .sf-tray-pip[data-status="running"]:not([data-waiting]) { animation: sf-tray-breathe 2.4s ease-in-out infinite; }
@@ -267,7 +267,7 @@
 }
 .sf-tray-menu > .mi {
   display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 8px 0 5px; border: 0; border-radius: 6px;
-  font: inherit; font-weight: var(--theme-medium); color: inherit; text-align: left; white-space: nowrap; background: none; cursor: pointer;
+  font: inherit; font-weight: var(--theme-medium); color: inherit; text-align: left; white-space: nowrap; background: none;
 }
 .sf-tray-menu > .mi:is(:hover, :focus-visible) { background: var(--fill-3); outline: none; }
 .sf-tray-menu > .mi.danger { color: var(--bad); }

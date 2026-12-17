@@ -119,6 +119,7 @@
 .sf-hidden, .sf-void, :is(.sf-row, .sf-col):not(.sf-growing, :has(> :not(.sf-hidden, .sf-void))) { display: none !important; }
 .sf-clip { overflow: hidden; }
 .sf-act { cursor: pointer; }
+:where(.sf-act, button, [role="option"]):is(:disabled, [aria-disabled="true"], [aria-busy="true"]) { cursor: default; }
 .sf-unsupported { border-inline-start: 2px solid var(--outline); padding-inline-start: 6px; min-width: 0; }
 .sf-unsupported-label { color: var(--sf-c-accent); overflow-wrap: anywhere; }
 .sf-main :where(.sf-col, .sf-card-body, .sf-section-body) > * { content-visibility: auto; contain-intrinsic-size: auto none auto 18px; }
