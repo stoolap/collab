@@ -56,6 +56,7 @@ body { margin: 0; }
   border: 1px solid var(--border);
   border-radius: .75rem;
 }
+.connection-logo svg { display: block; margin-block-end: .75rem; }
 h1 { margin: 0; font-size: 1.35rem; }
 #status { color: var(--muted); margin: .5rem 0 0; }
 form { display: grid; gap: .5rem; margin-top: 1.25rem; }

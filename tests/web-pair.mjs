@@ -102,6 +102,7 @@ try {
   await command("Emulation.setDeviceMetricsOverride", { width: 320, height: 620, deviceScaleFactor: 1, mobile: true });
   const empty = { digits: "", cursor: 0, focused: true, fits: true, names: ["Connection code"], inputmode: "numeric" };
   assert.deepEqual(await snapshot(), empty);
+  assert(await evaluate(`Boolean(document.querySelector('.connection-logo[aria-label="Collab"] svg circle')?.getBoundingClientRect().width)`));
   await shot("empty");
   await command("Input.insertText", { text: "12" });
   await command("Input.insertText", { text: "x!" });

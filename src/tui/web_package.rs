@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 
 use crate::web::{Assets, check_private_dir};
 
+const LOGO: &str = "src/tui/logo.svg";
+
 pub(super) struct Revision {
     root: PathBuf,
     commit: String,
@@ -30,8 +32,11 @@ impl Revision {
     fn at_main(root: &Path, stopped: &dyn Fn() -> bool) -> io::Result<Self> {
         let start = Instant::now();
         let stopped = || stopped() || start.elapsed() >= Duration::from_secs(5);
-        let commit = oid(run(git(root).args(["rev-parse", "--verify", "refs/heads/main^{commit}"]), &stopped)?)?;
-        let tree = oid(run(git(root).args(["rev-parse", "--verify", &format!("{commit}:web")]), &stopped)?)?;
+        let commit = oid(&run(git(root).args(["rev-parse", "--verify", "refs/heads/main^{commit}"]), &stopped)?)?;
+        let ids = run(git(root).args(["rev-parse", &format!("{commit}:web"), &format!("{commit}:{LOGO}")]), &stopped)?;
+        let (web, logo) = ids.trim().split_once('\n').ok_or_else(|| io::Error::other("Could not identify the web build inputs."))?;
+        // A logo-only merge must invalidate the served web package as well.
+        let tree = format!("{}/{}", oid(web)?, oid(logo)?);
         Ok(Self { root: root.to_owned(), commit, tree })
     }
 
@@ -60,7 +65,7 @@ impl Revision {
 
         let scratch = work_dir(data)?;
         let archive = scratch.path().join("web.tar");
-        run(git(&self.root).args(["archive", "--format=tar", "--output"]).arg(&archive).args([&self.commit, "web"]), &cancelled)?;
+        run(git(&self.root).args(["archive", "--format=tar", "--output"]).arg(&archive).args([&self.commit, "web", LOGO]), &cancelled)?;
         run(Command::new("tar").arg("-xf").arg(&archive).current_dir(scratch.path()), &cancelled)?;
 
         let page = scratch.path().join("page");
@@ -89,7 +94,7 @@ fn is_oid(oid: &str) -> bool {
     matches!(oid.len(), 40 | 64) && oid.bytes().all(|c| c.is_ascii_hexdigit())
 }
 
-fn oid(output: String) -> io::Result<String> {
+fn oid(output: &str) -> io::Result<String> {
     let id = output.trim();
     if !is_oid(id) {
         return Err(io::Error::other("Could not identify the Collab source repository's main revision."));
@@ -165,7 +170,13 @@ mod tests {
         git(&["init", "-b", "main"]);
         let web = root.join("web");
         fs::create_dir(&web).unwrap();
-        fs::write(web.join("build.sh"), "set -eu\numask 077\nmkdir \"$1\"\ncp web/live.html web/licenses.txt web/SHA256SUMS \"$1\"\n").unwrap();
+        fs::create_dir_all(root.join("src/tui")).unwrap();
+        fs::write(root.join(LOGO), "<svg/>").unwrap();
+        fs::write(
+            web.join("build.sh"),
+            "set -eu\ntest -s src/tui/logo.svg\numask 077\nmkdir \"$1\"\ncp web/live.html web/licenses.txt web/SHA256SUMS \"$1\"\n",
+        )
+        .unwrap();
         let mut manifest = String::new();
         for (file, body) in [("licenses.txt", "License."), ("live.html", "<title>Collab</title>")] {
             fs::write(web.join(file), body).unwrap();
@@ -176,13 +187,18 @@ mod tests {
             manifest.push_str(&format!("  {file}\n"));
         }
         fs::write(web.join("SHA256SUMS"), manifest).unwrap();
-        git(&["add", "web"]);
+        git(&["add", "web", LOGO]);
         git(&["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "Web fixture"]);
         let first = Revision::at_main(root, &|| false).unwrap();
         git(&["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--allow-empty", "-m", "Non-web change"]);
         let next = Revision::at_main(root, &|| false).unwrap();
         assert_ne!(first.commit, next.commit);
         assert_eq!(first.tree, next.tree);
+        fs::write(root.join(LOGO), "<svg><circle/></svg>").unwrap();
+        git(&["add", LOGO]);
+        git(&["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "Logo-only change"]);
+        let logo = Revision::at_main(root, &|| false).unwrap();
+        assert_ne!(next.tree, logo.tree);
         git(&["checkout", "-b", "other"]);
         fs::write(web.join("build.sh"), "exit 99\n").unwrap();
         first.load(data.path(), &|| false).unwrap();

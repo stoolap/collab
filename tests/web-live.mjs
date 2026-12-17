@@ -116,6 +116,7 @@ async function pair(address, code) {
   const navigation = await send("Page.navigate", { url: address });
   assert(!navigation.errorText, navigation.errorText);
   await until("pairing form", () => dom("document.querySelector('#pair')?.hidden === false"));
+  assert(await dom(`Boolean(document.querySelector('.connection-logo[aria-label="Collab"] svg circle')?.getBoundingClientRect().width)`));
   await send("Input.insertText", { text: code.replace(" ", "") });
   await until("paired surface", () => dom(`Boolean(${root})`));
 }
@@ -221,7 +222,13 @@ async function automaticUpdates() {
   ternSend("/merge @ann");
   await merged(beforePair);
   await until("the listening server updates before a tab pairs", async () => (await (await fetch(url)).text()).includes('content="before-pair"'), 60000);
+  const logo = "src/tui/logo.svg";
+  const logoOnly = commit(logo, readFileSync(join(source, logo), "utf8").replace("<svg ", '<svg data-fixture-logo="updated" '));
+  ternSend("/merge @ann");
+  await merged(logoOnly);
+  await until("a logo-only merge refreshes the code page", async () => (await (await fetch(url)).text()).includes('data-fixture-logo="updated"'), 60000);
   await pair(url, code.replace(" ", ""));
+  console.log("A logo-only merge refreshes the source-built pairing page; Chromium shows the Collab logo and pairs.");
   assert(await dom(meta("before-pair")));
   request(collab, ["say", "@ann", "web smoke: no tab"]);
   await until("conversation before updating", () => has("Web smoke: worked without a tab."));
