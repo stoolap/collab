@@ -47,7 +47,8 @@
 .sf-layer > * { pointer-events: auto; }
 .sf-layer > .sf-unsupported { margin: auto; width: min(90%, 38rem); max-height: 85%; overflow: auto; padding: 10px; border: 1px solid var(--outline); background: var(--card); }
 .sf-dock { flex: none; gap: 4px; max-height: 45%; overflow: auto; }
-.sf-reader { font: var(--theme-ui-size) / var(--theme-ui-line) var(--sf-sans); letter-spacing: var(--theme-tracking); font-variant-numeric: var(--theme-numbers); }
+/* --sf-reader-column is the composer's column; a side panel sits beside the conversation only where it fits whole (view.tsx fitReaderPanels). */
+.sf-reader { font: var(--theme-ui-size) / var(--theme-ui-line) var(--sf-sans); letter-spacing: var(--theme-tracking); font-variant-numeric: var(--theme-numbers); --sf-reader-column: 720px; }
 :where(.sf-surface :is(button, input, select, textarea)) { font: inherit; letter-spacing: inherit; }
 :where(.sf-surface button) { font-weight: var(--theme-medium); }
 .sf-reader > :is(.sf-main-viewport, .sf-dock) { margin-left: var(--sf-reader-left, 0px); margin-right: var(--sf-reader-right, 0px); }
@@ -56,7 +57,7 @@
 .sf-reader .sf-main > * { min-width: 0; }
 .sf-reader .sf-dock { flex: 0 1 auto; min-height: 0; max-height: calc(100% - min(25%, 108px)); overflow: clip; }
 /* Every dock row stands in the composer's column: one width, the same two edges. */
-.sf-reader .sf-dock { --sf-dock-w: min(720px, 100%); }
+.sf-reader .sf-dock { --sf-dock-w: min(var(--sf-reader-column), 100%); }
 .sf-reader .sf-dock > * { width: var(--sf-dock-w); align-self: center; }
 .sf-reader .sf-dock > :is(.sf-tray, .sf-editor, :has(> .sf-editor)) { flex-shrink: 0; }
 .sf-reader .sf-dock:has(> [data-composer-part="composer"]) {

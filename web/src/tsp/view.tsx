@@ -101,8 +101,10 @@ function fitReaderPanels(surface: HTMLElement, layer: HTMLElement) {
         if (panel.classList.contains("side-left")) start = Math.max(start, rect.right - bounds.left);
         else end = Math.max(end, bounds.right - rect.left);
       }
-      const { paddingLeft, paddingRight } = getComputedStyle(surface);
-      if (bounds.width - start - end - parseFloat(paddingLeft) - parseFloat(paddingRight) < 520) start = end = 0;
+      // Beside only while the composer's whole column still fits; otherwise the panel opens over and nothing moves.
+      const css = getComputedStyle(surface);
+      const column = parseFloat(css.getPropertyValue("--sf-reader-column"));
+      if (bounds.width - start - end - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) < column) start = end = 0;
     }
     if (left !== start) surface.style.setProperty("--sf-reader-left", `${start}px`);
     if (right !== end) surface.style.setProperty("--sf-reader-right", `${end}px`);

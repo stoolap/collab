@@ -1052,7 +1052,7 @@ run: try {
       { ev: "action", act: "open", id: "dock.footer.notice", sf: "s1" }, "the preserved notice action still works");
   }
   console.log("Chromium: the task HUD closes like Tern; notices retain their action without taking focus from sheets");
-  for (const [width, height] of [[360, 640], [1000, 440], [1920, 700]]) {
+  for (const [width, height] of [[360, 640], [1000, 440], [1440, 440], [1920, 700]]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
     const out = (verb, body) => ({ dir: "out", verb, body });
     const frame = (s, ops) => out("f", { sf: "s1", s, ops });
@@ -1104,7 +1104,8 @@ run: try {
     await render("Done");
     const opened = await layout();
     assert.ok(opened.full && opened.clear, `the side panel is full height and beside or over the whole dock at ${width}px: ${JSON.stringify(opened)}`);
-    assert.equal(opened.beside, width >= 1000, `the panel sits beside the conversation only where it leaves 520px at ${width}px`);
+    // The 400px panel, the 720px composer column and the surface's two 10px insets.
+    assert.equal(opened.beside, width >= 1140, `the panel sits beside the conversation only where the composer's column fits whole at ${width}px`);
     if (opened.beside) {
       await clickKind("dock.line.ed");
       await harness("type", "x");
@@ -1128,8 +1129,8 @@ run: try {
       assert.ok((await evaluate("window.kindEvents")).every(event => event.ev !== "edit" && event.ev !== "send"),
         "the covered composer neither edits nor sends");
     }
-    if (width === 1000) {
-      // A half-typed draft and its focus survive the panel moving from beside to over and back.
+    if (width === 1440) {
+      // A half-typed draft and its focus survive the panel moving from beside to over and back, 1px either side of the limit.
       const echo = (text, s) => evaluate(`window.kind.accept(${JSON.stringify(frame(s, [["set", "dock.line.ed", { text, cursor: text.length }]]))})`);
       const focused = () => evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-editor.focused')?.dataset.id ?? null`);
       await render("");
@@ -1139,9 +1140,11 @@ run: try {
       // The primary key, as the recorded gestures write it: Chromium gets Ctrl.
       await harness("key", "Meta+a");
       const before = (await evaluate("window.kindEvents")).length;
-      await send("Emulation.setDeviceMetricsOverride", { width: 700, height, deviceScaleFactor: 1, mobile: false });
+      await send("Emulation.setDeviceMetricsOverride", { width: 1140, height, deviceScaleFactor: 1, mobile: false });
+      assert.ok((await layout()).beside, "at the limit the panel still sits beside");
+      await send("Emulation.setDeviceMetricsOverride", { width: 1139, height, deviceScaleFactor: 1, mobile: false });
       const over = await layout();
-      assert.ok(!over.beside && over.full && over.clear, `narrowed to 700px, the panel covers the dock: ${JSON.stringify(over)}`);
+      assert.ok(!over.beside && over.full && over.clear, `narrowed 1px below the limit, the panel covers the dock: ${JSON.stringify(over)}`);
       assert.equal(await focused(), "dock.line.ed", "the composer keeps the focus over the dock");
       assert.equal(await evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelector('[data-id="dock.line.ed"] .sf-ed-text').textContent`), "ab",
         "the half-typed draft stays");
@@ -1158,7 +1161,7 @@ run: try {
       const edited = (await evaluate("window.kindEvents")).at(-1);
       assert.ok(edited.ev === "edit" && edited.id === "dock.line.ed" && edited.text === "d" && edited.from === 0 && edited.to === 2, `beside the panel again, typing edits the draft: ${JSON.stringify(edited)}`);
     }
-    if (width === 1000) {
+    if (width === 1440) {
       let seq = 1;
       const echo = (text, cursor = text.length) => evaluate(`window.kind.accept(${JSON.stringify(frame(++seq, [["set", "dock.line.ed", { text, cursor }]]))})`);
       const lastFieldEvent = () => evaluate(`window.kindEvents.filter(e => e.id === "dock.line.ed").at(-1)`);
@@ -1282,7 +1285,7 @@ run: try {
     assert.ok(end.gap <= 1 && end.lastVisible && !end.jump, `jump shows the whole last line at ${width}px: ${JSON.stringify(end)}`);
   }
   console.log("Chromium: the unread button and Tab hint stay clear of the reply thread and caret");
-  for (const width of [360, 768, 1100, 1400, 1920]) {
+  for (const width of [360, 768, 1100, 1280, 1440, 1920]) {
     const resize = width => send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
     await resize(width);
     const out = (verb, body) => ({ dir: "out", verb, body });
@@ -1329,14 +1332,13 @@ run: try {
     await apply(panel("layer.side", { side: "right" }));
     const right = await layout();
     if (shots) await capture(`reader-panel-${width}`);
-    sideFits(right, "right", width >= 1100);
+    // Beside only where the 720px composer column fits whole next to the panel and the surface's 10px insets.
+    sideFits(right, "right", width >= 1140);
     assert.ok(right.following && right.gap <= 2, "opening the panel preserves following");
     await apply(["set", "layer.side", { side: "left" }]);
-    sideFits(await layout(), "left", width >= 1100);
-    if (width >= 1100) {
-      await apply(["set", "layer.side", { size: 0.5 }]);
-      sideFits(await layout(), "left", true);
-    }
+    sideFits(await layout(), "left", width >= 1140);
+    await apply(["set", "layer.side", { size: 0.5 }]);
+    sideFits(await layout(), "left", width >= 1480);
     await apply(["set", "layer.side", { side: "right", size: 0.9 }]);
     sideFits(await layout(), "right", false);
     await apply(["set", "layer.side", { size: "md", hidden: true }]);
@@ -1353,11 +1355,11 @@ run: try {
     assert.ok(!reading.following);
     await apply(panel("layer.side", { side: "right" }));
     assert.ok(Math.abs((await layout()).row.top - reading.row.top) <= 2, "the row being read stays in place on open");
-    if (width === 1100) {
-      await resize(940);
-      assert.equal((await layout()).view.width, 520, "the panel reserves space at the 520px limit");
-      await resize(939);
-      assert.equal((await layout()).view.width, 919, "the panel floats below the 520px limit");
+    if (width === 1440) {
+      await resize(1140);
+      assert.equal((await layout()).view.width, 720, "the panel reserves space where the composer's column just fits");
+      await resize(1139);
+      assert.equal((await layout()).view.width, 1119, "1px narrower, the panel opens over and the conversation keeps its width");
       assert.ok(Math.abs((await layout()).row.top - reading.row.top) <= 2, "the row being read stays in place on resize");
       await resize(width);
       sideFits(await layout(), "right", true);
@@ -1366,7 +1368,7 @@ run: try {
     assert.deepEqual((await layout()).view, closed.view, "close restores the original column");
     assert.ok(Math.abs((await layout()).row.top - reading.row.top) <= 2, "the row being read stays in place on close");
   }
-  console.log("Chromium: side panels reserve space only when the conversation still fits, without losing the reading position");
+  console.log("Chromium: side panels reserve space only where the composer's 720px column fits whole, else open over; neither loses the reading position");
   await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
   if (corpus && shots) {
     const present = new Set(readdirSync(corpus));
