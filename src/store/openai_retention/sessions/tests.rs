@@ -91,6 +91,45 @@ fn a_claude_member_s_move_lines_calls_are_no_session_to_expire() {
     assert!(open.is_empty());
 }
 
+/// A session its member left (/clear forgets it; a rewind's copy or another
+/// endpoint saves another) with jobs running or ended unread expires: they
+/// are told as it is left, and its new session reads none of them. A
+/// session no member left keeps an end its member has not read.
+#[test]
+fn a_left_session_s_unread_jobs_let_it_expire_and_an_unleft_one_s_keep_it() {
+    let db = store();
+    let store = Session::new(db.clone()).unwrap();
+    let (cleared, rewound, unheld) = ("openai-a-2", "openai-a-3", "openai-a-4");
+    for (name, id) in [("ann", cleared), ("bob", rewound), ("", unheld)] {
+        content(&db, id);
+        request(&db, id, old());
+        for job in ["b1", "b2"] {
+            store.job_started(id, job, "cargo nextest run", "/tmp/x/b.log").unwrap();
+        }
+        assert!(store.call_done(id, "b2", "[collab] Background job b2 ended", false).unwrap());
+        if !name.is_empty() {
+            store.save_session(name, id, None).unwrap();
+        }
+    }
+    // a job's end no turn read keeps the session no member holds
+    assert!(previews(&db, cut()).unwrap().0.is_empty());
+    store.forget_session("ann").unwrap();
+    store.save_session("ann", "openai-b-1", None).unwrap();
+    store.save_session("bob", "openai-b-2", None).unwrap();
+    let (p, kept) = previews(&db, cut()).unwrap();
+    assert_eq!(p.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), [cleared, rewound]);
+    assert_eq!(kept, 1);
+    let protected = Protected::read(&db).unwrap();
+    for p in &p {
+        remove(&db, &protected, p, |_| Ok(())).unwrap();
+        assert_eq!(counts(&db, &p.id), [0; 3]);
+    }
+    for new in ["openai-b-1", "openai-b-2"] {
+        assert!(store.jobs_untold(new).unwrap().is_empty() && store.calls_started_in(new).unwrap().is_empty());
+    }
+    assert_eq!(store.jobs_untold(unheld).unwrap().len(), 1);
+}
+
 #[test]
 fn recheck_and_failed_commit_keep_the_whole_session() {
     let db = store();
