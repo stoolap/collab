@@ -201,7 +201,7 @@ function Disclosure({ node, attrs, child, canAct, emit, press, thought, legacyTh
         e.stopPropagation();
         bodyPress.onClick(e);
       })}>{node.children.filter(id => id !== headId && id !== endId).map(child)}</div>
-    {closed && lines > 0 && !!clip?.hidden && <button type="button" className="sf-more" title={`Show all ${clip.hidden} more lines`} {...handlers}>{clip.hidden} more {clip.hidden === 1 ? "line" : "lines"}</button>}
+    {closed && lines > 0 && !!clip?.hidden && <button type="button" className="sf-more" title={`Show all ${clip.hidden} more lines`} {...handlers}>{clip.hidden} more {clip.hidden === 1 ? "line" : "lines"}<Icon name="chevron-down" /></button>}
   </div>;
 }
 

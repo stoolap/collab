@@ -912,13 +912,21 @@ async function verifyBubbleFills({ evaluate, send, shots, capture }) {
 }
 
 // Every "N more lines" button looks the same: a quiet 22 px row with no frame or fill, 13 px medium text,
-// its text where the text above starts (textLeft; none for code and terminal output, whose rows have a gutter).
+// its text where the text above starts (textLeft; none for code and terminal output, whose rows have a gutter),
+// and its mark a 12 px chevron icon centred on the text's line.
 const quietMore = `const quiet = (button, textLeft) => { const s = getComputedStyle(button), b = button.getBoundingClientRect();
+  const mark = button.querySelector(':scope > svg.ico')?.getBoundingClientRect(), range = document.createRange();
+  range.selectNodeContents([...button.childNodes].find(node => node.nodeType === 3 || node.matches('.n')));
+  const line = range.getBoundingClientRect();
   return { frame: s.borderTopWidth, fill: s.backgroundColor, height: b.height, size: s.fontSize, weight: s.fontWeight,
-    start: textLeft === undefined ? 0 : Math.round((b.left + parseFloat(s.paddingLeft) - textLeft) * 10) / 10 }; };`;
+    start: textLeft === undefined ? 0 : Math.round((b.left + parseFloat(s.paddingLeft) - textLeft) * 10) / 10,
+    mark: mark && [mark.width, mark.height, Math.round(Math.abs(mark.top + mark.bottom - line.top - line.bottom) / 2 * 10) / 10],
+    after: getComputedStyle(button, '::after').content }; };`;
 function assertQuiet(look, label) {
   assert.ok(look && look.frame === "0px" && look.fill === "rgba(0, 0, 0, 0)" && look.height === 22 && look.size === "13px" && look.weight === "500"
     && Math.abs(look.start) <= 1, `${label}: "more lines" is a quiet row at the text's start: ${JSON.stringify(look)}`);
+  assert.ok(look.mark && look.mark[0] === 12 && look.mark[1] === 12 && look.mark[2] <= 1 && look.after === "none",
+    `${label}: "more lines" ends in a 12 px chevron icon centred on its text, not a character: ${JSON.stringify(look)}`);
 }
 
 // The reader's conversation keeps one rhythm: 20 px between items, half a text line between Markdown blocks, and folded notes cut at whole lines.
@@ -958,7 +966,7 @@ async function verifyStreamRhythm({ evaluate, send, shots, capture }) {
       const text = body.querySelector('.sf-md'), lh = px(text, 'lineHeight'), button = card.querySelector(':scope > .sf-more');
       return { shown: body.clientHeight, full: body.scrollHeight, lh, heading: body.querySelector('h2') && px(body.querySelector('h2'), 'lineHeight'),
         size: px(text, 'fontSize'), titleSize: px(title, 'fontSize'), titleLine: px(title, 'lineHeight'), faintArrow: getComputedStyle(chev).color !== getComputedStyle(title).color,
-        look: button && quiet(button, box(first).left),
+        look: button && quiet(button, box(first).left), fade: getComputedStyle(body).maskImage,
         more: button?.textContent ?? '', weight: getComputedStyle(title).fontWeight,
         arrowAtEnd: box(head).right - box(chev).right <= px(head, 'paddingRight') + 8, aligned: Math.abs(box(title).left - box(first).left) <= 1 };
     });
@@ -1025,6 +1033,9 @@ async function verifyStreamRhythm({ evaluate, send, shots, capture }) {
       for (const note of got.notes) assert.ok(note.size === size && note.lh === lh && note.titleSize === size && note.titleLine === titleLine && note.faintArrow,
         `${name}: the note's text is ${size}/${lh}, its title ${size}/${titleLine}, its arrow faint: ${where}`);
       for (const note of got.notes) if (note.more) assertQuiet(note.look, name);
+      // A cut note fades over its last 2.2 lines of its own line height, as in Tern; a note shown whole does not fade.
+      for (const note of got.notes) assert.equal(note.fade, note.more ? `linear-gradient(rgb(0, 0, 0) calc(100% - ${Math.round(2.2 * note.lh * 100) / 100}px), rgba(0, 0, 0, 0))` : "none",
+        `${name}: only a cut note fades, over 2.2 of its lines: ${where}`);
       // A note of plain paragraphs: every line is lh tall, so the preview is two whole lines and the count is the rest.
       for (const note of [fits, long]) {
         const lines = Math.round(note.full / note.lh), hidden = Math.max(0, lines - 2);

@@ -1,6 +1,6 @@
 import { createElement, type CSSProperties, type ReactNode } from "react";
 import {
-  Activity, ArrowUpRight, Bell, Bold, Braces, Brain, Check, ChevronDown, ChevronLeft, ChevronRight, CircleDot, CircleX, Clock, Code, Copy,
+  Activity, ArrowUpRight, Bell, Bold, Braces, Brain, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, CircleDot, CircleX, Clock, Code, Copy,
   CornerDownRight, Cpu, Download, Eye, File, FilePlus, FileText, Folder, FunnelX, Gauge, GitBranch, GitCommitHorizontal, GitPullRequest, Globe,
   History, Image, Inbox, Info, Italic, Keyboard, Link, List, ListChecks, Lock, MessageSquare, Minus, Pause, Pen, Plug, Plus, Repeat, Reply, Search,
   Send, Server, Settings, SlidersHorizontal, Sparkles, Square, SquareTerminal, StickyNote, Terminal, TriangleAlert, User, Users, X, Zap, type IconNode,
@@ -21,7 +21,7 @@ const icons: Record<string, IconNode> = {
   activity: Activity, braces: Braces, "file-plus": FilePlus, "file-text": FileText, globe: Globe,
   plug: Plug, python, "square-terminal": SquareTerminal, zap: Zap,
   bell: Bell, bold: Bold, brain: Brain, branch: GitBranch, check: Check, chev: ChevronDown, "chevron-down": ChevronDown,
-  "chevron-left": ChevronLeft, "chevron-right": ChevronRight,
+  "chevron-left": ChevronLeft, "chevron-right": ChevronRight, "chevron-up": ChevronUp,
   "circle-dot": CircleDot, clock: Clock, code: Code, commit: GitCommitHorizontal, copy: Copy, cpu: Cpu,
   "corner-down-right": CornerDownRight, download: Download, eye: Eye, file: File, folder: Folder, "funnel-x": FunnelX,
   gauge: Gauge, "git-branch": GitBranch, "git-commit": GitCommitHorizontal, "git-pull-request": GitPullRequest,

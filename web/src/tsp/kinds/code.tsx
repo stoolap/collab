@@ -2,6 +2,7 @@ import { memo, useState, type CSSProperties } from "react";
 import { object } from "../../engine";
 import { classes, number, text, type NodeView } from "../common";
 import { highlight, language } from "../content/highlight";
+import { Icon } from "./symbols";
 
 const encoder = new TextEncoder();
 const tone = (mark: Record<string, unknown> | undefined) => mark && (text(mark.tone) ?? "accent");
@@ -45,7 +46,8 @@ const CodeLine = memo(function CodeLine({ value, lang, lineNo, gutter, mark }: {
 
 export function More({ count, open, tail, kind, toggle }: { count: number; open: boolean; tail?: boolean; kind: "ansi" | "code"; toggle(): void }) {
   return <button type="button" className={classes("sf-more", `sf-${kind}-more`, open && "open", tail && "tail")} aria-expanded={open}
-    onClick={e => { e.stopPropagation(); toggle(); }}>{open ? "Show less" : `${count} ${tail ? "earlier" : "more"} ${count === 1 ? "line" : "lines"}`}</button>;
+    onClick={e => { e.stopPropagation(); toggle(); }}>{open ? "Show less" : `${count} ${tail ? "earlier" : "more"} ${count === 1 ? "line" : "lines"}`}
+    <Icon name={open || tail ? "chevron-up" : "chevron-down"} /></button>;
 }
 
 export function CodeView({ node: { props: p }, attrs }: NodeView) {
