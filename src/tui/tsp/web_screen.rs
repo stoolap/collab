@@ -405,9 +405,8 @@ impl Drive {
 pub(super) struct Browser {
     inbox: WebScreenInbox,
     notify: Wake,
-    /// The browser's own segs in the composer bar: the folder and the
-    /// switch for system notifications, which the page draws and works.
-    bar: [Node<Msg>; 2],
+    /// The browser's project folder in the composer bar.
+    bar: [Node<Msg>; 1],
     worker: Option<Worker>,
     state: ScreenState,
     /// Keep Tern's clock preference when its pane closes or the tab reloads.
@@ -432,18 +431,14 @@ impl Browser {
         Self {
             inbox,
             notify,
-            bar: [
-                ui::seg(path.clone())
-                    .key("folder")
-                    .prop("icon", "folder")
-                    .prop("priority", -1)
-                    .prop("max", serde_json::json!({"w": "28ch"}))
-                    .prop("title", format!("Copy path: {path}"))
-                    .on_click(Msg::CopyProjectPath)
-                    .into(),
-                // after the folder, before the rest
-                ui::seg("notifications").key("notify").role("collab.notify").prop("icon", "bell").prop("priority", -0.5).into(),
-            ],
+            bar: [ui::seg(path.clone())
+                .key("folder")
+                .prop("icon", "folder")
+                .prop("priority", -1)
+                .prop("max", serde_json::json!({"w": "28ch"}))
+                .prop("title", format!("Copy path: {path}"))
+                .on_click(Msg::CopyProjectPath)
+                .into()],
             worker: None,
             state: ScreenState::default(),
             tern_hour12,

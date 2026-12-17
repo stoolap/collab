@@ -197,7 +197,7 @@ const link = new LiveLink(endpoint, saved, {
     let greeted = false;
     const images = attachments = new Attachments(access, showNotice);
     drawLogo();
-    const term = mountTsp(surface, { position, reader: true, roles: { "collab.spin": passiveImage, "collab.notify": notifySwitch(notices, showNotice) },
+    const term = mountTsp(surface, { position, reader: true, roles: { "collab.spin": passiveImage, "collab.notify": notifySwitch(notices, hideOffer) },
       files: {
         accepts: (field, ref) => (!access || typeof ref === "string") && (field === composer || field === reply || field === answer),
         add(target, files) {

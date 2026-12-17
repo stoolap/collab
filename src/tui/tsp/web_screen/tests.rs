@@ -161,10 +161,8 @@ fn the_project_folder_is_first_only_on_the_browser_bar_and_copies_the_full_path(
     let segments = find(&frame["ops"], EXTRAS).unwrap()["c"].as_array().unwrap();
     let folder = &segments[0];
     assert_eq!(folder["id"], FOLDER);
-    assert!(segments.iter().take(5).map(|seg| seg["id"].as_str().unwrap().rsplit('.').next().unwrap()).eq(["folder", "notify", "unread", "head", "crew"]));
-    // the page draws and works the notifications switch; collab sends no action for it
-    assert_eq!(segments[1]["p"]["role"], "collab.notify");
-    assert!(segments[1]["p"].get("actions").is_none());
+    assert!(segments.iter().take(4).map(|seg| seg["id"].as_str().unwrap().rsplit('.').next().unwrap()).eq(["folder", "unread", "head", "crew"]));
+    assert!(!frame.to_string().contains("collab.notify"));
     assert_eq!(folder["p"]["text"], PROJECT);
     assert_eq!(folder["p"]["icon"], "folder");
     assert_eq!(folder["p"]["title"], format!("Copy path: {PROJECT}"));
@@ -176,6 +174,25 @@ fn the_project_folder_is_first_only_on_the_browser_bar_and_copies_the_full_path(
     tab.until(|s| s == osc);
     assert_eq!(browser.state.copied.as_ref().unwrap().1, PROJECT);
     assert!(app.surface.copied.is_none());
+}
+
+#[test]
+fn the_notifications_switch_is_only_in_web_help_and_does_not_send_an_action() {
+    let now = Instant::now();
+    let mut app = app();
+    app.tern = true;
+    app.panel = Some((super::super::Panel::Keys, 0));
+    let tern = app.view_for_tern(None, now);
+    let help = tern.regions()[2].unwrap().to_json();
+    let (browser, _) = browser(&WebScreenInbox::default());
+    let web = app.view_for_web(None, now, &browser.bar);
+    let mut web_help = web.regions()[2].unwrap().to_json();
+    let groups = web_help["c"][0]["c"][0]["c"].as_array_mut().unwrap();
+    let switch = groups.remove(0);
+    assert_eq!(switch["p"]["role"], "collab.notify");
+    assert!(switch["p"].get("actions").is_none());
+    assert_eq!(web_help.to_string(), help.to_string());
+    assert_eq!(app.local_tern_view(None, now).regions()[2].unwrap().to_json().to_string(), help.to_string());
 }
 
 #[test]

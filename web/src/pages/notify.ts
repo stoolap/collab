@@ -8,10 +8,8 @@ const loud = new Set(["blocked", "error", "done"]);
 const bodyLimit = 120;
 
 export const texts = {
-  offer: "Get a notification when a member needs you and this tab is in the background.",
-  on: "Notifications: on",
-  off: "Notifications: off",
-  denied: "Notifications are blocked. Allow them in this site's browser settings.",
+  offer: "Get a notification when a member needs you and this tab is in the background. You can also turn on notifications in Help.",
+  denied: "Blocked by the browser. Allow notifications for this page in its site settings.",
   unsupported: "This browser does not support notifications.",
 };
 
@@ -47,6 +45,10 @@ export class SystemNotices {
 
   get supported() { return !!this.env.Notification; }
   get on() { return this.supported && this.env.Notification!.permission === "granted" && read(this.env.local, choiceKey) === "on"; }
+  get unavailable() {
+    const N = this.env.Notification;
+    return !N ? texts.unsupported : N.permission === "denied" ? texts.denied : undefined;
+  }
 
   subscribe(listener: () => void) {
     this.#listeners.add(listener);

@@ -9698,7 +9698,7 @@ fn pause_holds_what_members_are_sent_until_resume() {
     app.submit("/resume");
     assert!(app.entries.last().unwrap().text.contains("not paused"));
     // the Help sheet lists both
-    let help = super::keys_panel(String::new(), String::new()).to_json().to_string();
+    let help = super::keys_panel(String::new(), String::new(), false).to_json().to_string();
     assert!(help.contains("/pause") && help.contains("/resume"));
 }
 

@@ -405,9 +405,11 @@ fn sdk_web_screen_corpus() {
         row.at = "09:05".into();
     }
     let dock = record_as(&temp.path().join("dock"), &mut app, SurfaceOptions::inline().role("omp.session"));
-    // the web's Chromium test draws the checked-in copy; the times since each start differ by run
+    // The dock fixture keeps the stylesheet it was recorded with. Compare the scene, not the shared sheet.
+    // The times since each check started differ by run.
     let ageless = |log: &str| {
-        let mut parts = log.split("\"age\":");
+        let scene = log.lines().filter(|line| !line.contains("\"verb\":\"s\"")).collect::<Vec<_>>().join("\n");
+        let mut parts = scene.split("\"age\":");
         let mut out = parts.next().unwrap_or_default().to_owned();
         for part in parts {
             out.push_str("\"age\":0");

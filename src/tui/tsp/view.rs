@@ -194,7 +194,7 @@ impl App {
         let mut board = String::new();
         let _ = self.hub.board(&mut board);
         let mut layer = Vec::new();
-        self.panel_overlays(&mut layer, suggestion_width, &board);
+        self.panel_overlays(&mut layer, suggestion_width, &board, folder.is_some());
         self.autocomplete_overlay(&mut layer);
         self.dock_status(&mut dock, &board);
         let fresh = self.dock_composer(&mut dock, &board, why_shown, suggestion_width, folder);
@@ -452,7 +452,7 @@ impl App {
         (why_shown, shown_poll)
     }
 
-    fn panel_overlays(&self, layer: &mut Vec<Node<Msg>>, suggestion_width: usize, board: &str) {
+    fn panel_overlays(&self, layer: &mut Vec<Node<Msg>>, suggestion_width: usize, board: &str, web: bool) {
         // the Ctrl+T or Ctrl+O panel: a sheet at the right of the stream,
         // which stays in sight; a click outside it closes it, as Esc does.
         // The person's messages at the left, by their seg.
@@ -648,6 +648,7 @@ impl App {
             Some((Panel::Keys, _)) => layer.push(keys_panel(
                 self.paths.data.join(crate::rules::FILE).display().to_string(),
                 self.paths.data.join(crate::runtime::agents::ALLOWED).display().to_string(),
+                web,
             )),
             Some((Panel::Diff, _)) => layer.extend(self.diff_panel()),
             Some((Panel::Branch, _)) => layer.push(self.branch_picker()),

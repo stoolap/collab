@@ -64,7 +64,7 @@ const KEY_W: &str = "20ch";
 /// omp's keys overlay: tern's keys, then the commands, each group rows of
 /// keycaps and what they do. Rows, not a table: a table cuts a long
 /// description, a row's text wraps.
-pub(super) fn keys_panel(rules: String, allowed: String) -> Node<Msg> {
+pub(super) fn keys_panel(rules: String, allowed: String, web: bool) -> Node<Msg> {
     let rows = |rows: Vec<(Vec<Span>, &str)>| {
         ui::col().key("t").gap(ui::Gap::Sm).children(rows.into_iter().enumerate().map(|(n, (k, what))| {
             ui::row()
@@ -75,13 +75,12 @@ pub(super) fn keys_panel(rules: String, allowed: String) -> Node<Msg> {
                 .child(ui::text(what).key("a").prop("grow", 1))
         }))
     };
-    let mut groups: Vec<Node<Msg>> = KEYS
-        .iter()
-        .map(|(head, keys)| {
-            let keys = keys.iter().map(|(ks, what)| (ks.iter().map(|k| Span::new(*k).style(ui::Token::Key)).collect(), *what)).collect();
-            ui::section().key(head.to_lowercase()).head(*head).role("omp.hotkeys.group").child(rows(keys).role("collab.keys")).into()
-        })
-        .collect();
+    let keys = KEYS.iter().map(|(head, keys)| {
+        let keys = keys.iter().map(|(ks, what)| (ks.iter().map(|k| Span::new(*k).style(ui::Token::Key)).collect(), *what)).collect();
+        ui::section().key(head.to_lowercase()).head(*head).role("omp.hotkeys.group").child(rows(keys).role("collab.keys")).into()
+    });
+    // The browser draws this row and handles its action. Tern does not get it.
+    let mut groups: Vec<Node<Msg>> = web.then(|| ui::row().key("notify").role("collab.notify").into()).into_iter().chain(keys).collect();
     // what a rule is, one to show its form, and where the two files are, for the person to edit; plain words, not
     // the rules file's own dense line; beside A member asks, so the commands start a row
     let example = vec![Span::new("Bash | git stash pop | Never pop the shared stash").style(ui::Token::Code)];
