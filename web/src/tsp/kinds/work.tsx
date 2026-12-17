@@ -2,7 +2,8 @@ import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties 
 import { object } from "../../engine";
 import { classes, number, ownClick, pick, plain, text, type NodeView, type Renderers } from "../common";
 import { spans } from "./text";
-import { Icon, Keys } from "./symbols";
+import { Icon, Keys, toolIcon } from "./symbols";
+import { ChangeCounts, changeCount, preparingWrite } from "./work-meta";
 
 const records = (value: unknown) => Array.isArray(value) ? value.filter(object) : [];
 const formatTime = (ms: number) => ms < 1000 ? `${Math.round(ms)}ms` : ms < 60000
@@ -10,11 +11,8 @@ const formatTime = (ms: number) => ms < 1000 ? `${Math.round(ms)}ms` : ms < 6000
 const agentGlyph: Readonly<Record<string, string>> = { running: "●", done: "✓", failed: "△", aborted: "□" };
 const itemGlyph: Readonly<Record<string, string>> = { active: "◉", done: "✓", dropped: "−", blocked: "△" };
 const compact = new Intl.NumberFormat("en", { notation: "compact" });
-const toolIcons: Readonly<Record<string, string>> = { bash: "terminal", shell: "terminal", read: "list", edit: "list", write: "list", grep: "search", glob: "search",
-  search: "search", find: "sparkle", ls: "folder", web: "search", fetch: "search", todo: "list-checks", task: "users", git: "git" };
 function ToolIcon({ name }: { name: unknown }) {
-  const key = text(name);
-  return <Icon name={key && Object.hasOwn(toolIcons, key) ? toolIcons[key] : "cpu"} />;
+  return <Icon name={toolIcon(name)} />;
 }
 
 function Clock({ age, took, live, countdown, className }: {
@@ -34,8 +32,8 @@ function Clock({ age, took, live, countdown, className }: {
   return <span role={live ? "timer" : undefined} className={className}>{formatTime(countdown === undefined ? elapsed : Math.max(0, countdown - elapsed))}</span>;
 }
 
-function useFold({ node, canAct, emit, press }: NodeView) {
-  const initial = node.props.collapsed === true;
+function useFold({ node, canAct, emit, press }: NodeView, open = false) {
+  const initial = !open && node.props.collapsed === true;
   const [fold, setFold] = useState({ initial, closed: initial });
   if (fold.initial !== initial) setFold({ initial, closed: initial });
   const enabled = node.props.collapsible === true;
@@ -121,7 +119,6 @@ const approvalLabel: Readonly<Record<string, string>> = { once: "Allowed once", 
 function Tool(view: NodeView) {
   const { node, attrs, children, press, canAct, emit } = view;
   const p = node.props;
-  const fold = useFold(view);
   const status = pick(p.status, ["pending", "running", "done", "error", "cancelled", "ask"]) ?? "pending";
   const live = status === "pending" || status === "running";
   const confirm = pick(p.confirm, ["strip", "scopes"]) ?? "card";
@@ -130,8 +127,11 @@ function Tool(view: NodeView) {
   const approved = pick(p.approved, Object.keys(approvalLabel));
   const inline = p.frame === "inline";
   const preview = object(p.preview) ? p.preview : {};
+  const preparing = preparingWrite(node);
   const tail = number(preview.tail);
   const limit = tail ?? number(preview.lines) ?? 0;
+  const showOutput = target === "command" && !limit && attrs.className?.includes(" sf-work-now") && (live || status === "error");
+  const fold = useFold(view, showOutput);
   const body = useRef<HTMLDivElement>(null);
   const mods = useRef<string[]>([]);
   const readMods = (event: { shiftKey: boolean; ctrlKey: boolean; altKey: boolean; metaKey: boolean }) => {
@@ -161,11 +161,14 @@ function Tool(view: NodeView) {
       hidden && "nopreview", clamped && "clamped", clamped && tail !== undefined && "tail", p.preview === "children" && "clamp-children", status === "ask" && `ask-${confirm}`)}
     style={{ ...attrs.style, ...(clamped && { "--sf-clamp": `calc(${Math.floor(limit)} * var(--sf-lh))` }) } as CSSProperties}>
     <div className="sf-tool-head" {...fold.head}>
-      <span className="sf-tool-ic" aria-hidden="true"><ToolIcon name={p.name} /></span>
+      <span className="sf-tool-ic" aria-hidden="true"><Icon name={text(p.icon) ?? toolIcon(p.name, target, p.access)} /></span>
       <span className="sf-tool-title">{spans(p.title)}</span>
-      <span className={classes("sf-tool-target", target)} title={text(p.href)}><Target kind={target} value={p.target} /></span>
-      {Array.isArray(p.meta) && p.meta.map((item, i) => <span className="sf-tool-meta" key={i}>{typeof item === "string" ? item.split(/([+−-]\d+)/).map((part, n) =>
-        /^[+−-]\d+$/.test(part) ? <span key={n} className={part[0] === "+" ? "add" : "del"}>{part}</span> : part) : spans(item)}</span>)}
+      <span className={classes("sf-tool-target", target)} title={text(p.href)}><Target kind={target} value={p.target ?? command} /></span>
+      {Array.isArray(p.meta) && p.meta.map((item, i) => {
+        const count = changeCount(item, preparing);
+        if (count && !count[0] && !count[1]) return null;
+        return <span className="sf-tool-meta" key={i}>{count ? <ChangeCounts added={count[0]} removed={count[1]} /> : spans(item)}</span>;
+      })}
       <Badges value={p.badges} /><span className="sf-tool-sp" />
       {p.note !== undefined && <span className="sf-tool-note">{spans(p.note)}</span>}
       {exit !== undefined && <span className="sf-chip st-error sf-tool-exit">exit {exit}</span>}

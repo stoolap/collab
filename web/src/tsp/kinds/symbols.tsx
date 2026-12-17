@@ -40,6 +40,17 @@ export function Icon({ name: value }: { name: unknown }) {
   return name && Object.hasOwn(icons, name) ? glyphs.get(icons[name]) ?? null : null;
 }
 
+const toolIcons: Readonly<Record<string, string>> = {
+  bash: "terminal", shell: "terminal", read: "file", edit: "pen", write: "pen", grep: "search", glob: "search",
+  search: "search", find: "sparkle", ls: "folder", web: "search", fetch: "search", todo: "list-checks", task: "users", git: "git",
+};
+
+export function toolIcon(name: unknown, kind?: unknown, access?: unknown) {
+  const key = text(name);
+  if (key && Object.hasOwn(toolIcons, key)) return toolIcons[key];
+  return kind === "command" ? "terminal" : kind === "path" ? access === "write" ? "pen" : "file" : "cpu";
+}
+
 const keyNames = new Map<string, [string, string?]>([
   ...["ctrl", "control"].map((name): [string, [string, string]] => [name, ["⌃", "Control"]]),
   ...["alt", "option", "opt"].map((name): [string, [string, string]] => [name, ["⌥", "Option"]]),

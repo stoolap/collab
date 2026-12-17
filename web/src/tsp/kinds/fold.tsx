@@ -4,6 +4,7 @@ import { classes, ownClick } from "../common";
 import { foldLayout, mayFoldChildren, seconds, type Step } from "./fold-model";
 import type { ViewStore } from "../store";
 import { Icon } from "./symbols";
+import { ChangeCounts } from "./work-meta";
 
 export type FoldOptions = { foldWork: boolean; foldThinking: boolean };
 export type FoldSlot = { mark?: string; before?: ReactNode };
@@ -83,7 +84,7 @@ function reading(root: HTMLElement): Anchor | undefined {
 
 function Stat({ added, removed }: { added: number; removed: number }) {
   if (!added && !removed) return null;
-  return <span className="sf-fold-stat"><span>+{added}</span>{" "}<span>−{removed}</span></span>;
+  return <span className="sf-fold-stat"><ChangeCounts added={added} removed={removed} /></span>;
 }
 
 function localButton(onClick: () => void) {

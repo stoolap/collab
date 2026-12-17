@@ -54,7 +54,7 @@
 :where(.sf-surface button) { font-weight: var(--theme-medium); }
 .sf-reader > :is(.sf-main-area, .sf-dock) { margin-left: var(--sf-reader-left, 0px); margin-right: var(--sf-reader-right, 0px); }
 .sf-reader .sf-main-viewport { scrollbar-gutter: stable both-edges; }
-.sf-reader .sf-main { width: min(880px, calc(100% - var(--theme-space-12))); margin-inline: auto; gap: var(--theme-space-20); padding-block: var(--theme-space-24) var(--theme-space-20); }
+.sf-reader .sf-main { --sf-block-gap: var(--theme-space-20); width: min(880px, calc(100% - var(--theme-space-12))); margin-inline: auto; padding-block: var(--theme-space-24) var(--theme-space-20); }
 .sf-reader .sf-main > * { min-width: 0; }
 .sf-reader .sf-dock { flex: 0 1 auto; min-height: 0; max-height: calc(100% - min(25%, 108px)); overflow: clip; }
 /* Every dock row stands in the composer's column: one width, the same two edges. */

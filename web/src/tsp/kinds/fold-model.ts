@@ -1,6 +1,8 @@
 import type { Node } from "../../engine";
 import { number, text } from "../common";
 import { chatPart, liveThought } from "../parts";
+import { toolIcon } from "./symbols";
+import { changeCount, preparingWrite } from "./work-meta";
 
 type Lookup = (id: string) => Node | undefined;
 export type Step = {
@@ -32,9 +34,10 @@ function countDiff(node: Node, lookup: Lookup): [number, number] {
   let added = 0, removed = 0;
   if (isTool(node)) {
     const meta = Array.isArray(node.props.meta) ? node.props.meta : [node.props.meta];
+    const preparing = preparingWrite(node);
     for (const value of meta) {
-      const m = typeof value === "string" ? /^\s*\+(\d+)\s+[−-](\d+)\s*$/.exec(value) : null;
-      if (m) { added += Number(m[1]); removed += Number(m[2]); }
+      const count = changeCount(value, preparing);
+      if (count) { added += count[0]; removed += count[1]; }
     }
   }
   for (const id of node.children) {
@@ -58,7 +61,7 @@ function toolStep(node: Node, lookup: Lookup): Step {
   const target = text(p.command) ?? text(p.target);
   const intent = text(p.intent);
   return { id: node.id, members: [node.id], label: intent ?? text(p.title) ?? name ?? "Tool", detail: intent ? undefined : target,
-    icon: text(p.icon) ?? (p.targetKind === "command" ? "terminal" : p.targetKind === "path" ? "file" : "cpu"), access: text(p.access),
+    icon: text(p.icon) ?? toolIcon(name, p.targetKind, p.access), access: text(p.access),
     at: number(p.at), took: number(p.took) ?? 0, added, removed, status: text(p.status) };
 }
 
@@ -93,7 +96,7 @@ export function foldLayout(ids: readonly string[], lookup: Lookup, foldWork: boo
     const stopAt = nextAt === undefined ? endAt : endAt === undefined ? nextAt : Math.max(nextAt, endAt);
     const took = (firstAt !== undefined && stopAt !== undefined && stopAt >= firstAt
       ? stopAt - firstAt : steps.reduce((sum, step) => sum + step.took, 0)) + thoughtTime(thoughts);
-    runs.push({ steps, before, working: working && last?.status !== "cancelled" && last?.status !== "error", took,
+    runs.push({ steps, before, working: working && last?.status !== "cancelled" && !(next && last?.status === "error"), took,
       added: steps.reduce((total, step) => total + step.added, 0), removed: steps.reduce((total, step) => total + step.removed, 0) });
     steps = [];
     lastWasThought = false;

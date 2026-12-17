@@ -16,7 +16,14 @@
 button:is(.sf-work-head, .sf-work-line, .sf-thinking-head) { cursor: pointer; }
 button:is(.sf-work-head, .sf-work-line, .sf-thinking-head):hover { background: var(--outline); }
 button:is(.sf-work-head, .sf-work-line, .sf-thinking-head):focus-visible { outline: 2px solid var(--sf-c-accent); }
-.sf-main > :is(.sf-work-line, .sf-work-open, .sf-work-now) { margin-block-start: calc(-1 * var(--theme-space-12)); }
+.sf-main > :is(.sf-work-line, .sf-work-open, .sf-work-now) { margin-block-start: calc(-1 * var(--sf-block-gap, var(--theme-space-16))); }
+.sf-work-line, .sf-tool.sf-work-now:not(.st-ask) > .sf-tool-head {
+  align-self: stretch;
+  gap: var(--theme-space-6);
+  line-height: var(--theme-ui-line);
+  padding: var(--theme-space-3) var(--theme-space-4);
+}
+.sf-work-line { color: var(--theme-muted); }
 .sf-folded { display: none !important; }
 .sf-work-open { margin-inline-start: var(--theme-space-8); }
 .sf-work-open.nopreview > :is(.sf-tool-body, .sf-card-body) { display: flex; }
@@ -38,8 +45,8 @@ button:is(.sf-work-head, .sf-work-line, .sf-thinking-head):focus-visible { outli
 .sf-fold-icon[data-status="error"] { color: var(--theme-error); }
 .sf-fold-icon, .sf-fold-stat { flex: none; }
 .sf-fold-stat { white-space: nowrap; }
-.sf-fold-stat > :first-child { color: var(--theme-success); }
-.sf-fold-stat > :last-child { color: var(--theme-error); }
+.sf-fold-stat > .add { color: var(--theme-success); }
+.sf-fold-stat > .del { color: var(--theme-error); }
 /* A step line is one line. The detail takes only the room the name leaves; a name wider than the line ends in "…" too. */
 .sf-fold-label, .sf-fold-detail { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
 .sf-fold-detail { flex: 1 1 0; }
