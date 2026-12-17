@@ -189,7 +189,11 @@ The text area is also the field a screen reader finds. It takes the focused
 field's name, placeholder, line mode and read-only state, and its description
 is the field's drawn text; a secret gives no description. The drawn field then
 drops its `textbox` role, so the reader finds the field only once. Without a
-focused field the text area is named `Program keys`. Both browser tests turn on
+focused field the text area is named `Program keys`. While a secret is focused,
+a hidden password input takes the keys in place of the text area, because a
+text area shows its value, IME text in composition too, in the accessibility
+tree. A password input shows dots. An open picker with a search names the key
+box as its search until it closes. Both browser tests turn on
 Chromium's accessibility tree and fail on any warning or error the page logs.
 
 The program's last `hello` lists the features: with `edit`, a field without

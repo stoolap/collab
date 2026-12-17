@@ -1580,40 +1580,86 @@ run: try {
   }
   console.log("Chromium: ↑ and ↓ follow drawn lines; a click, a double click and a drag select; Ctrl+C copies a page selection");
   // A screen reader finds the focused field once, by its name, with its drawn text; a secret's text stays out of the tree.
+  // Collab's fields, as it draws them, on one surface: the focus moves by frames, the surface is not drawn again.
   {
-    const draw = focus => evaluate(`window.drawKind(${JSON.stringify([
+    let frame = 1;
+    const accept = ops => evaluate(`window.kind.accept(${JSON.stringify({ dir: "out", verb: "f", body: { sf: "s1", s: ++frame, ops } })})`)
+      .then(() => evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))"));
+    await evaluate(`window.drawKind(${JSON.stringify([
       { dir: "out", verb: "q", body: { q: "hello", v: [1], features: ["edit"] } },
       { dir: "out", verb: "o", body: { id: "s1", mode: "screen" } },
       { dir: "out", verb: "f", body: { sf: "s1", s: 1, ops: [["add", "main", "s1", null, { id: "main", k: "col", c: [
-        { id: "ed", k: "editor", p: { text: "Hello there", placeholder: "Message the group" } },
-        { id: "find", k: "input", p: { text: "", placeholder: "Search members", readonly: true } },
-        { id: "key", k: "input", p: { text: "hunter2", secret: true } },
-      ] }], ["focus", focus]] } },
+        { id: "ed", k: "editor", p: { key: "ed", text: "Hello there", sendable: true, placeholder: "Message the group (@name for one member; / for commands)" } },
+        { id: "reply", k: "editor", p: { key: "foot", text: "On it", variant: "field", maxLines: 8, sendable: true, placeholder: "Reply to @bob" } },
+        { id: "ask", k: "questions", p: { items: [{ id: "a", prompt: "Which city?", choices: ["Ankara"], other: true }] }, c: [
+          { id: "other", k: "input", p: { key: "a.other", text: "Kyiv", placeholder: "Type an answer" } }] },
+        { id: "apikey", k: "input", p: { key: "input", readonly: true, mono: true, cursor: 8, text: "••••••••", suffix: "19 characters",
+          placeholder: "Enter or paste an API key" } },
+        { id: "secret", k: "input", p: { text: "hunter2", secret: true } },
+      ] }]] } },
     ])}, false)`);
     const fields = async () => {
       const { nodes } = await send("Accessibility.getFullAXTree");
       const prop = (node, name) => node.properties?.find(p => p.name === name)?.value.value;
-      const boxes = nodes.filter(node => !node.ignored && ["textbox", "searchbox"].includes(node.role?.value));
-      return { tree: JSON.stringify(nodes), boxes: boxes.map(node => ({ name: node.name?.value, focused: !!prop(node, "focused"),
-        description: node.description?.value, multiline: !!prop(node, "multiline"), readonly: !!prop(node, "readonly") })) };
+      const boxes = nodes.filter(node => !node.ignored && ["textbox", "searchbox"].includes(node.role?.value)).map(node => ({
+        name: node.name?.value, focused: !!prop(node, "focused"), description: node.description?.value,
+        multiline: !!prop(node, "multiline"), readonly: !!prop(node, "readonly") }));
+      return { tree: JSON.stringify(nodes), boxes, focused: boxes.filter(box => box.focused) };
+    };
+    // Each field is one box, the focused one is read from the key box, and no other box keeps its text.
+    const check = async (name, want) => {
+      const got = await fields();
+      assert.equal(got.boxes.length, 5, `${name}: one box per field: ${JSON.stringify(got.boxes)}`);
+      // A RegExp description: the field also draws text typed ahead of the program's echo.
+      const [focused] = got.focused;
+      if (want.description instanceof RegExp) assert.match(focused?.description ?? "", want.description, name);
+      assert.deepEqual(got.focused, [{ focused: true, ...want, ...want.description instanceof RegExp && { description: focused?.description } }], name);
+      assert.deepEqual(got.boxes.filter(box => box.description !== undefined && !box.focused), [], `${name}: a stale description`);
+      return got;
+    };
+    const typed = async text => {
+      await evaluate("window.kindEvents.length = 0");
+      await harness("type", text);
+      return joinKeys(await evaluate("window.kindEvents"));
     };
     const message = { name: "Message", multiline: true, readonly: false };
-    const search = { name: "Search members", multiline: false, readonly: true };
-    const password = { name: "Password", multiline: false, readonly: false };
-    const sorted = boxes => boxes.toSorted((a, b) => a.name.localeCompare(b.name));
-    await draw("ed");
-    assert.deepEqual(sorted((await fields()).boxes), [{ ...message, focused: true, description: "Hello there" },
-      { ...password, focused: false, description: undefined }, { ...search, focused: false, description: undefined }], "focused editor");
-    await draw("find");
-    assert.deepEqual(sorted((await fields()).boxes), [{ ...message, focused: false, description: undefined },
-      { ...password, focused: false, description: undefined }, { ...search, focused: true, description: undefined }], "focused input");
-    await draw("key");
-    const secret = await fields();
-    assert.deepEqual(sorted(secret.boxes), [{ ...message, focused: false, description: undefined },
-      { ...password, focused: true, description: undefined }, { ...search, focused: false, description: undefined }], "focused secret");
-    assert.ok(!secret.tree.includes("hunter2"), "a secret's text is in the accessibility tree");
+    await accept([["focus", "ed"]]);
+    await check("main composer", { ...message, description: "Hello there" });
+    assert.deepEqual(await typed("x"), [{ k: "x" }], "main composer keys");
+    await accept([["focus", "reply"]]);
+    await check("message reply", { ...message, description: "On it" });
+    assert.deepEqual(await typed("x"), [{ k: "x" }], "message reply keys");
+    await accept([["focus", "other"]]);
+    await check("question field", { name: "Type an answer", multiline: false, readonly: false, description: "Kyiv" });
+    assert.deepEqual(await typed("x"), [{ k: "x" }], "question field keys");
+    // Collab keeps the composer focused under its picker; the picker's search names the key box until it closes.
+    await accept([["focus", "ed"], ["add", "pick", "main", "secret", { id: "pick", k: "picker", p: { title: "Model", noun: "models", query: "gp",
+      size: "md", items: [{ id: "m1", label: "Model one" }] } }]]);
+    await check("picker search", { name: "Search models", multiline: false, readonly: false, description: "gp" });
+    assert.deepEqual(await typed("t"), [{ k: "t" }], "picker search keys");
+    await accept([["del", "pick"]]);
+    await check("composer after the picker", { ...message, description: /^Hello there\b/ });
+    await accept([["focus", "apikey"]]);
+    await check("API key", { name: "Enter or paste an API key", multiline: false, readonly: true, description: "••••••••" });
+    assert.deepEqual(await typed("x"), [{ k: "x" }], "API key keys");
+    // A secret's text, typed or in an IME composition, never enters the tree; the composed text goes once.
+    await accept([["focus", "secret"]]);
+    await check("secret", { name: "Password", multiline: false, readonly: false, description: undefined });
+    await evaluate("window.kindEvents.length = 0");
+    await harness("preedit", "örnek123");
+    const composing = await fields();
+    assert.ok(!composing.tree.includes("örnek") && !composing.tree.includes("hunter2"), "a secret's composed text is in the accessibility tree");
+    await harness("commit", "örnek123");
+    assert.deepEqual(joinKeys(await evaluate("window.kindEvents")), [{ k: "örnek123" }], "a secret's composed text");
+    // The same IME composition in the composer goes once too.
+    await accept([["focus", "ed"]]);
+    await check("composer after the secret", { ...message, description: /^Hello there\b/ });
+    await evaluate("window.kindEvents.length = 0");
+    await harness("preedit", "örnek");
+    await harness("commit", "örnek");
+    assert.deepEqual(joinKeys(await evaluate("window.kindEvents")), [{ k: "örnek" }], "the composer's composed text");
   }
-  console.log("Chromium: the accessibility tree has each field once; the focused one is named, read and never holds a secret");
+  console.log("Chromium: collab's five fields are each one box, read by name and text; a secret's typed and composed text stays out of the tree");
   // `el`: its forms submit nothing, its text and dropped attributes run nothing and load nothing.
   {
     const records = readFileSync(new URL("el.jsonl", fixtures), "utf8").trim().split("\n").map(JSON.parse).filter(record => record.dir === "out");

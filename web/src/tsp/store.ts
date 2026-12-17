@@ -1,6 +1,6 @@
 import { type Delta, type Node, type Surface } from "../engine";
 import type { EventBody, NodeView, Renderers } from "./common";
-import { clamp } from "./input/fields";
+import { clamp, type FieldName, type KeyBoxes } from "./input/fields";
 import { Controls } from "./input/form";
 import type { KeyModes } from "./input/keys";
 import { TrayKeys } from "./input/tray-keys";
@@ -68,8 +68,10 @@ export class ViewStore {
   focus: string | null = null;
   /** Runs after a frame moved the focus. */
   onFocus?: () => void;
-  /** The hidden text area that holds the surface's keys and composes IME text at the focused caret. */
-  ime?: HTMLTextAreaElement;
+  /** The hidden elements that hold the surface's keys and compose IME text at the focused caret. */
+  ime?: KeyBoxes;
+  /** The views that name a key box, oldest first; see `nameKeys`. */
+  readonly keyNames: { owner: object; box: HTMLTextAreaElement | HTMLInputElement; field: FieldName }[] = [];
   /** Gives the surface the keys. */
   keys?: () => void;
   /** The Work Tape's keys while it shows: true when it took the key. It takes them before every other view. */

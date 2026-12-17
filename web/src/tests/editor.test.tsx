@@ -29,7 +29,8 @@ function mount(features: string[] = ["edit", "send"], fields: unknown[] = [], op
   frame([["add", "main", "s", null, { id: "main", k: "col", c: fields }]]);
   const shadow = () => host.firstElementChild!.shadowRoot!;
   const node = (id: string) => shadow().querySelector<HTMLElement>(`[data-id="${id}"]`)!;
-  const ime = () => shadow().querySelector<HTMLTextAreaElement>(".sf-ime")!;
+  // The key box that holds the keys: the text area, or the password input while a secret is focused.
+  const ime = () => shadow().querySelector<HTMLTextAreaElement | HTMLInputElement>(".sf-ime:not([hidden])")!;
   const key = (key: string, init: Partial<KeyboardEventInit> = {}) => act(() => {
     fireEvent.keyDown(ime(), { key, code: key.length === 1 ? `Key${key.toUpperCase()}` : key, ...init });
   });
@@ -90,7 +91,7 @@ test("editor and input draw Tern's DOM and state classes from the fixtures", () 
       // The focused composer is read from the text area that holds the keys, not a second time from its box.
       expect(el("dock.composer").getAttribute("role")).toBeNull();
       expect(el("main.empty").getAttribute("role")).toBe("textbox");
-      const ime = shadow.querySelector(".sf-ime")!;
+      const ime = shadow.querySelector(".sf-ime:not([hidden])")!;
       expect(ime.getAttribute("aria-label")).toBe("Message");
       expect(shadow.getElementById(ime.getAttribute("aria-describedby")!)!.textContent).toBe("A draft in the dock, typed on");
       expect(el("dock.composer").textContent).toBe("A draft in the dock, typed on");
@@ -110,9 +111,14 @@ test("a secret's text is never in the DOM, its attributes or the text area", () 
   const view = mount(["edit"], [{ id: "token", k: "input", p: { text: "hunter2🧪", secret: true, buttons: [{ act: "copy", icon: "copy" }] } }]);
   view.frame([["focus", "token"]]);
   const field = view.node("token");
-  const everything = () => field.outerHTML + view.ime().outerHTML + view.ime().value;
+  const all = [...view.shadow().querySelectorAll<HTMLTextAreaElement | HTMLInputElement>(".sf-ime")];
+  const everything = () => field.outerHTML + all.map(box => box.outerHTML + box.value).join("");
   expect(field.querySelector(".sf-ed-text")!.textContent).toBe("•".repeat("hunter2🧪".length));
   expect(everything()).not.toContain("hunter2");
+  // The keys go to a password input, which a screen reader reads as dots, also while an IME composes.
+  expect(view.shadow().activeElement).toBe(view.ime());
+  expect(view.ime()).toMatchObject({ type: "password" });
+  expect(all.filter(box => !box.hidden)).toEqual([view.ime()]);
   // A screen reader finds the focused secret by its name and reads none of its text, not even its dots.
   expect(view.ime().getAttribute("aria-label")).toBe("Password");
   expect(view.ime().hasAttribute("aria-describedby")).toBe(false);
@@ -163,6 +169,23 @@ test("the text area that holds the keys is the focused field a screen reader fin
   expect(named()["aria-label"]).toBe("Program keys");
   expect(ime.hasAttribute("aria-describedby")).toBe(false);
   expect(boxes()).toEqual(["draft"]);
+  view.done();
+});
+
+test("a picker's search names the key box while it shows, then the focused composer does again", () => {
+  const view = mount(["edit"], [{ id: "draft", k: "editor", p: { text: "", aria: "Message" } }]);
+  view.frame([["focus", "draft"]]);
+  const ime = view.ime();
+  const read = () => view.shadow().getElementById(ime.getAttribute("aria-describedby") ?? "")?.textContent;
+  view.frame([["add", "pick", "main", "draft", { id: "pick", k: "picker", p: { title: "Model", noun: "models", query: "gp", items: [] } }]]);
+  expect([ime.getAttribute("aria-label"), ime.getAttribute("aria-multiline"), read()]).toEqual(["Search models", "false", "gp"]);
+  view.type("t");
+  expect(view.keys()).toBe("t");
+  view.frame([["set", "pick", { query: "gpt" }]]);
+  expect(read()).toBe("gpt");
+  view.frame([["del", "pick"]]);
+  expect([ime.getAttribute("aria-label"), ime.getAttribute("aria-multiline")]).toEqual(["Message", "true"]);
+  expect(view.shadow().activeElement).toBe(ime);
   view.done();
 });
 

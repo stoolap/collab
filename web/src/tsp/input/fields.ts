@@ -103,10 +103,17 @@ export interface Keyboard { dispose(): void; focus(): void }
 export interface FieldName { label: string; placeholder?: string; multiline: boolean; readonly: boolean; text?: string }
 
 /**
- * The hidden text area holds the focus, so it is the field a screen reader finds: it takes the focused
+ * The hidden elements that hold the keys: a text area, and a password input while a secret field has the
+ * focus. A text area shows its value in the accessibility tree, IME text in composition too; a password
+ * input shows dots. The one that does not hold the keys is hidden, so a screen reader finds one field.
+ */
+export interface KeyBoxes { text: HTMLTextAreaElement; secret: HTMLInputElement }
+
+/**
+ * The hidden key box holds the focus, so it is the field a screen reader finds: it takes the focused
  * field's name and reads the field's drawn text. Without a focused field it names the program's keys.
  */
-export function describe(input: HTMLTextAreaElement, field?: FieldName) {
+export function describe(input: HTMLTextAreaElement | HTMLInputElement, field?: FieldName) {
   const set = (name: string, value?: string) => {
     if (value === undefined) input.removeAttribute(name);
     else if (input.getAttribute(name) !== value) input.setAttribute(name, value);
@@ -119,10 +126,24 @@ export function describe(input: HTMLTextAreaElement, field?: FieldName) {
 }
 
 /**
- * Take the keys of one surface. `root` is the surface's element, `input` the hidden
- * text area that holds the keys and composes IME text at the focused caret.
+ * Name a key box for `owner`, or drop its name without `box`. The newest owner of a box names it: a picker
+ * opened over the focused composer is read until it closes, then the composer is read again.
  */
-export function attach(store: ViewStore, root: HTMLElement, input: HTMLTextAreaElement, page: () => HTMLElement | null, followEnd: () => void): Keyboard {
+export function nameKeys(store: ViewStore, owner: object, box?: HTMLTextAreaElement | HTMLInputElement, field?: FieldName) {
+  const names = store.keyNames;
+  const at = names.findIndex(name => name.owner === owner);
+  const old = at < 0 ? undefined : names[at].box;
+  if (box && field && at >= 0) names[at] = { owner, box, field };
+  else if (box && field) names.push({ owner, box, field });
+  else if (at >= 0) names.splice(at, 1);
+  for (const each of new Set([old, box])) if (each) describe(each, names.filter(name => name.box === each).pop()?.field);
+}
+
+/**
+ * Take the keys of one surface. `root` is the surface's element, `boxes` the hidden
+ * elements that hold the keys and compose IME text at the focused caret.
+ */
+export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, page: () => HTMLElement | null, followEnd: () => void): Keyboard {
   const { program } = store;
   const own = () => root.getRootNode() as ShadowRoot | Document;
   const focused = () => { const node = store.focus ? store.node(store.focus) : undefined; return isField(node) ? node : undefined; };
@@ -132,8 +153,15 @@ export function attach(store: ViewStore, root: HTMLElement, input: HTMLTextAreaE
     return sel && !sel.isCollapsed && root.contains(sel.anchorNode) ? sel.toString() : "";
   };
   const write = (data: string) => { if (data && store.canAct()) program.write(data); };
-  const keys = () => { if (own().activeElement !== input) input.focus({ preventScroll: true }); };
   const secret = (node: Node) => node.kind === "input" && node.props.secret === true;
+  const isBox = (target: EventTarget | null) => target === boxes.text || target === boxes.secret;
+  const keys = () => {
+    const node = focused();
+    const [box, other] = node && secret(node) ? [boxes.secret, boxes.text] : [boxes.text, boxes.secret];
+    box.hidden = false;
+    if (own().activeElement !== box) box.focus({ preventScroll: true });
+    other.hidden = true;
+  };
   const blankDraft = () => {
     const node = focused();
     return node?.kind === "editor" && inDock(store, node) && !model(store, node).text.trim() && !store.local(node.id).ahead?.text.trim();
@@ -236,7 +264,7 @@ export function attach(store: ViewStore, root: HTMLElement, input: HTMLTextAreaE
   const keydown = (e: KeyboardEvent) => {
     if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
     const target = e.target as HTMLElement;
-    if (target !== input && target.matches("input, textarea, select, [contenteditable]")) return;
+    if (!isBox(target) && target.matches("input, textarea, select, [contenteditable]")) return;
     if (store.tape?.(e)) return e.preventDefault(), keys();
     if (store.tray.key(e, blankDraft)) return e.preventDefault(), keys();
     const node = focused();
@@ -247,7 +275,7 @@ export function attach(store: ViewStore, root: HTMLElement, input: HTMLTextAreaE
     // Copy a selection of the page in the browser; paste goes as a paste, not as a key.
     if (primary && !e.altKey && e.code === "KeyC" && !(native(store, node) && selection(store, node)) && picked()) return;
     if (primary && !e.altKey && !e.shiftKey && e.code === "KeyV") return keys();
-    if (target === input && e.key === "Enter" && !e.metaKey && !e.ctrlKey && native(store, node) && besideSheet(node)) {
+    if (isBox(target) && e.key === "Enter" && !e.metaKey && !e.ctrlKey && native(store, node) && besideSheet(node)) {
       if (e.shiftKey || e.altKey) return e.preventDefault(), typed("\n");
       const { text } = model(store, node);
       if (!text.trim()) return e.preventDefault();
@@ -281,7 +309,7 @@ export function attach(store: ViewStore, root: HTMLElement, input: HTMLTextAreaE
     if (data === undefined) return;
     // Plain text waits for the text area's `input`, which composes dead keys. AltGr text on Windows comes with Ctrl and Alt.
     const text = [...e.key].length === 1 && (e.getModifierState("AltGraph") || !e.ctrlKey && !e.metaKey && (!e.altKey || program.mac));
-    if (text && target === input) return;
+    if (text && isBox(target)) return;
     e.preventDefault();
     if (text) return keys(), typed(e.key);
     const ahead = node && store.local(node.id).ahead;
@@ -290,7 +318,7 @@ export function attach(store: ViewStore, root: HTMLElement, input: HTMLTextAreaE
       store.typeAhead(node!.id, left ? { ...ahead, text: left } : undefined);
     }
     // A plain Return in the dock composer goes to the live end before the reply arrives.
-    if (e.key === "Enter" && plain && node?.kind === "editor" && target === input && !caretOverlay(store, node.id) &&
+    if (e.key === "Enter" && plain && node?.kind === "editor" && isBox(target) && !caretOverlay(store, node.id) &&
       (store.surface.options.mode ?? "inline") === "inline" && returnsToEnd(store, node)) followEnd();
     write(data);
     keys();
@@ -298,8 +326,9 @@ export function attach(store: ViewStore, root: HTMLElement, input: HTMLTextAreaE
 
   const inputted = (e: Event) => {
     if ((e as InputEvent).isComposing || composing) return;
-    const value = input.value;
-    input.value = "";
+    const box = e.currentTarget as HTMLTextAreaElement | HTMLInputElement;
+    const value = box.value;
+    box.value = "";
     typed(value);
   };
   let composing = false;
@@ -315,14 +344,14 @@ export function attach(store: ViewStore, root: HTMLElement, input: HTMLTextAreaE
   };
   const end = (e: CompositionEvent) => {
     composing = false;
-    input.value = "";
+    (e.currentTarget as HTMLTextAreaElement | HTMLInputElement).value = "";
     const owned = !!store.composition;
     store.endComposition();
     if (owned) typed(e.data);
   };
   const pasted = (e: ClipboardEvent) => {
     const target = e.target as HTMLElement;
-    if (target !== input && target.matches("input, textarea, select, [contenteditable]")) return;
+    if (!isBox(target) && target.matches("input, textarea, select, [contenteditable]")) return;
     e.preventDefault();
     const text = e.clipboardData?.getData("text/plain") ?? "";
     if (!text) return;
@@ -334,15 +363,15 @@ export function attach(store: ViewStore, root: HTMLElement, input: HTMLTextAreaE
     keys();
   };
   const copied = (e: ClipboardEvent) => {
-    // A cut or copy of the hidden text area holds nothing: a secret's text never stays there.
-    if (e.target === input) e.preventDefault();
+    // A cut or copy of a hidden key box holds nothing: a secret's text never stays there.
+    if (isBox(e.target)) e.preventDefault();
   };
   // A press on the surface gives it the keys, unless it selected text of the page.
   const released = (e: PointerEvent) => {
     if (e.button !== 0) return;
     setTimeout(() => {
       const active = own().activeElement as HTMLElement | null;
-      if (!root.isConnected || picked() || active?.matches("input, textarea, select, [contenteditable]") && active !== input) return;
+      if (!root.isConnected || picked() || active?.matches("input, textarea, select, [contenteditable]") && !isBox(active)) return;
       keys();
     });
   };
@@ -353,18 +382,15 @@ export function attach(store: ViewStore, root: HTMLElement, input: HTMLTextAreaE
     ["keydown", inside(keydown)], ["paste", inside(pasted)], ["copy", inside(copied)], ["cut", inside(copied)], ["pointerup", inside(released)],
   ];
   for (const [type, listener] of listeners) top.addEventListener(type, listener);
-  input.addEventListener("input", inputted);
-  input.addEventListener("compositionstart", start);
-  input.addEventListener("compositionupdate", update as EventListener);
-  input.addEventListener("compositionend", end as EventListener);
+  const typing: [string, EventListener][] = [
+    ["input", inputted], ["compositionstart", start], ["compositionupdate", update as EventListener], ["compositionend", end as EventListener],
+  ];
+  for (const box of [boxes.text, boxes.secret]) for (const [type, listener] of typing) box.addEventListener(type, listener);
   return {
     focus: keys,
     dispose() {
       for (const [type, listener] of listeners) top.removeEventListener(type, listener);
-      input.removeEventListener("input", inputted);
-      input.removeEventListener("compositionstart", start);
-      input.removeEventListener("compositionupdate", update as EventListener);
-      input.removeEventListener("compositionend", end as EventListener);
+      for (const box of [boxes.text, boxes.secret]) for (const [type, listener] of typing) box.removeEventListener(type, listener);
     },
   };
 }

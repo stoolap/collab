@@ -1,6 +1,8 @@
-import { useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { object } from "../../engine";
 import { byData, classes, number, pick, plain, text, type NodeView, type Renderers } from "../common";
+import { nameKeys } from "../input/fields";
+import { useStore } from "../view";
 import { useNoticeCover } from "./chrome";
 import { spans } from "./text";
 import { useCover } from "./overlay";
@@ -112,6 +114,14 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
   const actions = recs(p.actions).filter(action => text(action.id));
   const escape = text(actions.find(action => escapes(action) && action.head !== true)?.id) ?? "close";
   const allHits = object(p.hits) ? p.hits : {};
+  // Its search takes the program's keys, so a screen reader reads the key box as the search while it shows.
+  const store = useStore();
+  const searchId = useId();
+  const search = text(p.placeholder) ?? `Search ${noun}`;
+  useLayoutEffect(() => {
+    nameKeys(store, root, query === undefined ? undefined : store.ime?.text, { label: search, multiline: false, readonly: false, text: searchId });
+  }, [store, query, search, searchId]);
+  useLayoutEffect(() => () => nameKeys(store, root), [store]);
 
   // Width states, from the sheet's width; fact columns hide lowest priority first.
   const [width, setWidth] = useState(0);
@@ -321,9 +331,9 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
         {title && <div className="pk-title"><span className="t">{spans(p.title)}</span>{p.subtitle != null && <span className="sub">{spans(p.subtitle)}</span>}</div>}
         {scopes.length > 0 && <button type="button" className={classes("pk-scopebtn", "has")} data-pk="menu" aria-expanded={menu}
           onClick={e => { e.stopPropagation(); setMenu(open => !open); }}><span className="lbl">{spans(active?.label)}</span><Icon name="chev" /></button>}
-        {query !== undefined && <div className="pk-search">
+        {query !== undefined && <div className="pk-search" id={searchId}>
           <span className="q">{query.slice(0, cursor)}</span><span className="caret" />
-          {query ? <span className="q">{query.slice(cursor)}</span> : <span className="ph">{text(p.placeholder) ?? `Search ${noun}…`}</span>}
+          {query ? <span className="q">{query.slice(cursor)}</span> : <span className="ph" aria-hidden="true">{text(p.placeholder) ?? `Search ${noun}…`}</span>}
         </div>}
         <span className="pk-count">{state === "loading" ? "…" : total !== undefined && total !== shown ? `${thousands(shown)} of ${thousands(total)}` : thousands(shown)}</span>
         {headActions.length > 0 && <span className="pk-hacts">{headActions.map(a => actionButton(a, "pk-hact"))}</span>}

@@ -134,11 +134,17 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader }: {
   const body = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
   const ime = useRef<HTMLTextAreaElement>(null);
-  // Set before the fields' layout effects run, so a field focused in the first frame names the text area.
   const imeRef = useCallback((el: HTMLTextAreaElement | null) => {
     ime.current = el;
-    store.ime = el ?? undefined;
     if (el) describe(el);
+  }, []);
+  // Set before the fields' layout effects run, so a field focused in the first frame names its key box.
+  // The secret's box comes after the text area, so both are set here.
+  const secretRef = useCallback((el: HTMLInputElement | null) => {
+    store.ime = el && ime.current ? { text: ime.current, secret: el } : undefined;
+    if (!el) return;
+    el.hidden = true;
+    describe(el);
   }, [store]);
   const scroll = useRef({ top: 0, end: 0 });
   const followEnd = useCallback(() => {
@@ -149,14 +155,17 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader }: {
     scroll.current.top = scroll.current.end = view.scrollTop;
   }, []);
   useLayoutEffect(() => {
-    const keyboard = attach(store, surface.current!, ime.current!, () => scroller.current, followEnd);
+    const boxes = store.ime!;
+    const keyboard = attach(store, surface.current!, boxes, () => scroller.current, followEnd);
     store.keys = keyboard.focus;
-    // A focus op takes the keys only when nothing else on the page holds them.
+    // A focus op takes the keys only when nothing else on the page holds them, or moves them to the new field's key box.
     store.onFocus = () => {
       const el = surface.current;
+      const root = el?.getRootNode() as ShadowRoot | Document | undefined;
       const active = el?.ownerDocument.activeElement;
-      const host = (el?.getRootNode() as ShadowRoot | undefined)?.host;
-      if (store.focus && (!active || active === active.ownerDocument.body || !active.isConnected || active === host)) keyboard.focus();
+      const host = (root as ShadowRoot | undefined)?.host;
+      const ours = root?.activeElement === boxes.text || root?.activeElement === boxes.secret;
+      if (store.focus && (ours || !active || active === active.ownerDocument.body || !active.isConnected || active === host)) keyboard.focus();
     };
     store.onFocus();
     return () => { keyboard.dispose(); store.onFocus = store.keys = undefined; };
@@ -181,6 +190,7 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader }: {
   }, [reader, mode]);
   return <StoreContext.Provider value={store}><ToastProvider><div className={classes("sf-surface", reader && mode === "inline" && "sf-reader")} ref={surface} tabIndex={-1} data-theme={dark ? "dark" : "light"} data-mode={text(store.surface.options.mode)}>
     <textarea className="sf-ime" ref={imeRef} tabIndex={-1} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} />
+    <input className="sf-ime" type="password" ref={secretRef} tabIndex={-1} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} />
     <div className="sf-main-viewport" ref={scroller} tabIndex={0} data-following="" onScroll={e => {
       const view = e.currentTarget;
       const top = view.scrollTop;

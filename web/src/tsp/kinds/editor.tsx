@@ -1,7 +1,7 @@
 import { useCallback, useId, useLayoutEffect, useRef, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { object } from "../../engine";
 import { classes, number, pick, plain, text, token, type NodeView, type Renderers } from "../common";
-import { clamp, describe, native, place, select, selection, wordAt } from "../input/fields";
+import { clamp, nameKeys, native, place, select, selection, wordAt } from "../input/fields";
 import type { FieldDom, ViewStore } from "../store";
 import { Icon, Keys } from "./symbols";
 import { useStore } from "../view";
@@ -210,11 +210,12 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
       if (at.left < area.left) view.scrollLeft -= area.left - at.left + 8;
       else if (at.right > area.left + view.clientWidth) view.scrollLeft += at.right - area.left - view.clientWidth + 8;
     }
-    if (focused && store.ime) {
+    const ime = store.ime?.[secret ? "secret" : "text"];
+    if (focused && ime) {
       const rect = caret.getBoundingClientRect();
-      store.ime.style.left = `${rect.left}px`;
-      store.ime.style.top = `${rect.top}px`;
-      store.ime.style.height = `${rect.height}px`;
+      ime.style.left = `${rect.left}px`;
+      ime.style.top = `${rect.top}px`;
+      ime.style.height = `${rect.height}px`;
     }
   });
 
@@ -274,13 +275,14 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
 
   const aria = text(p.aria) ?? (input ? secret ? "Password" : plain(placeholder) || "Search" : "Message");
   const hint = plain(placeholder) || undefined;
-  // The focused field is read from the text area that holds the keys: the box is then no second field.
+  // The focused field is read from the key box that holds the keys: the drawn box is then no second field.
   useLayoutEffect(() => {
-    const ime = store.ime;
-    if (!focused || !ime) return;
-    describe(ime, { label: aria, placeholder: hint, multiline: !input, readonly, text: secret ? undefined : textId });
-    return () => describe(ime);
+    const ime = focused ? store.ime?.[secret ? "secret" : "text"] : undefined;
+    // A field that turns secret, or stops being one, while it holds the keys moves them to its box.
+    if (ime) store.onFocus?.();
+    nameKeys(store, box, ime, { label: aria, placeholder: hint, multiline: !input, readonly, text: secret ? undefined : textId });
   }, [store, focused, aria, hint, input, readonly, secret, textId]);
+  useLayoutEffect(() => () => nameKeys(store, box), [store]);
   const field = focused ? {} : { role: "textbox", "aria-multiline": !input, "aria-readonly": readonly || undefined, "aria-label": aria, "aria-placeholder": hint };
   return <div {...attrs} ref={box as never} onPointerDown={down}
     className={classes(attrs.className, focused && "focused", readonly && "readonly", !value && "empty", lang && "code", !!maxLines && "capped",

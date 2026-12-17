@@ -24,7 +24,7 @@ export function capturePosition(root: ShadowRoot, store: ViewStore): Position | 
   const pane = viewport(root);
   if (!pane) return;
   const active = root.activeElement;
-  const focus = active === pane ? "main" : active && active === store.ime ? store.focus ?? undefined : active?.closest<HTMLElement>("[data-id]")?.dataset.id;
+  const focus = active === pane ? "main" : active && (active === store.ime?.text || active === store.ime?.secret) ? store.focus ?? undefined : active?.closest<HTMLElement>("[data-id]")?.dataset.id;
   const position: Position = { surface: store.surface.id, focus };
   if (pane.hasAttribute("data-following") || pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 2) return position;
 
