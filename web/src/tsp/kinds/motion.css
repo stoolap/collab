@@ -36,20 +36,25 @@
 @keyframes sf-spindle { 0%, 60%, 100% { transform: none; } 30% { transform: rotate(180deg) scaleX(.6); } }
 
 .sf-shimmer { white-space: pre; }
-/* One band of light crosses the text in 2 s, from a band's width before it to as far past it. */
+/* One band of light crosses the text in 2 s: its middle starts a band's width before the text and ends as far past it.
+ * The bouncing mode has no such margin: its middle turns at the text's ends. */
 .sf-fx-shimmer {
-  /* Opaque, as the band is drawn over the low color. The program's palette, set on the shimmer, wins over these defaults. */
+  /* Opaque, as the band is drawn over the low color. The program's palette, set on the shimmer, wins over these defaults:
+   * faint, muted and text are the web's third, second and first text tones. */
   --sh-band: 5em;
   color: transparent;
-  background: linear-gradient(90deg, var(--sh-lo, var(--theme-muted)), var(--sh-mid, var(--theme-muted)) 25%, var(--sh-hi, var(--t1)) 50%,
-    var(--sh-mid, var(--theme-muted)) 75%, var(--sh-lo, var(--theme-muted))) no-repeat var(--sh-lo, var(--theme-muted));
+  background: linear-gradient(90deg, var(--sh-lo, var(--theme-faint)), var(--sh-mid, var(--theme-muted)) 25%, var(--sh-hi, var(--t1)) 50%,
+    var(--sh-mid, var(--theme-muted)) 75%, var(--sh-lo, var(--theme-faint))) no-repeat var(--sh-lo, var(--theme-faint));
   background-size: var(--sh-band) 100%;
   -webkit-background-clip: text; background-clip: text;
   animation: sf-sh var(--theme-motion-shimmer) linear infinite;
 }
 .sf-shimmer .sf-fx-shimmer > * { color: transparent; }
-.sf-shimmer.kitt .sf-fx-shimmer { animation-direction: alternate; }
-@keyframes sf-sh { from { background-position-x: calc(-1 * var(--sh-band)); } to { background-position-x: calc(100% + var(--sh-band)); } }
+.sf-shimmer.kitt .sf-fx-shimmer { --sh-pad: 0em; animation-direction: alternate; }
+@keyframes sf-sh {
+  from { background-position-x: calc(-.5 * var(--sh-band) - var(--sh-pad, var(--sh-band))); }
+  to { background-position-x: calc(100% + .5 * var(--sh-band) + var(--sh-pad, var(--sh-band))); }
+}
 
 .sf-elapsed { flex: none; font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); font-variant-numeric: var(--theme-numbers); color: var(--sf-t3); white-space: nowrap; }
 

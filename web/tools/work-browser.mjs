@@ -82,6 +82,40 @@ export async function verifyWorkRows({ evaluate, send }) {
     assert.equal(active.fill, "rgba(0, 0, 0, 0)");
     assert.ok(active.output && active.clock);
     assert.equal(active.shimmer, "Working:true", `${width}px: a running group's "Working" shimmers, and nothing else in its head`);
+    // Tern's sweep: in 2 s the band's middle goes from a band's width before the text to as far past it, over the third text tone.
+    const sweep = await evaluate(`(() => {
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      const el = root.querySelector('.sf-work-head-line .sf-fx-shimmer');
+      const [animation] = el.getAnimations();
+      animation.pause();
+      const style = getComputedStyle(el);
+      const band = parseFloat(style.backgroundSize);
+      const width = el.getBoundingClientRect().width;
+      const middle = at => {
+        animation.currentTime = at * animation.effect.getTiming().duration;
+        const x = getComputedStyle(el).backgroundPositionX;
+        // "calc(100% - 105px)", "-105px" or "50%": a percentage of the free room plus a length.
+        const term = unit => {
+          const m = new RegExp('(^|[(\\\\s])(-\\\\s*)?(-?[\\\\d.]+)' + unit).exec(x);
+          return m ? (m[2] ? -1 : 1) * parseFloat(m[3]) : 0;
+        };
+        const percent = term('%'), px = term('px');
+        return percent / 100 * (width - band) + px + band / 2;
+      };
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--theme-faint)';
+      el.append(probe);
+      const faint = getComputedStyle(probe).color;
+      probe.remove();
+      const result = { band, width, duration: animation.effect.getTiming().duration, start: middle(0), quarter: middle(.25), low: style.backgroundColor, faint };
+      animation.currentTime = 0;
+      animation.play();
+      return result;
+    })()`);
+    assert.equal(sweep.duration, 2000);
+    assert.ok(Math.abs(sweep.start + sweep.band) < .5, `${width}px: the band's middle starts a band before the text: ${JSON.stringify(sweep)}`);
+    assert.ok(Math.abs(sweep.quarter - (sweep.width + 2 * sweep.band) / 4 + sweep.band) < .5, `${width}px: and ends a band past it: ${JSON.stringify(sweep)}`);
+    assert.equal(sweep.low, sweep.faint, `${width}px: the sweep's low color is the third text tone`);
     assert.notEqual(active.cmdTone, active.rows[2].color);
     assert.notEqual(active.flagsTone, active.rows[2].color);
     assert.notEqual(active.rows[0].color, active.rows[2].color);
