@@ -45,6 +45,7 @@
 .sf-layer > .sf-unsupported { margin: auto; width: min(90%, 38rem); max-height: 85%; overflow: auto; padding: 10px; border: 1px solid var(--outline); background: var(--card); }
 .sf-dock { flex: none; gap: 4px; max-height: 45%; overflow: auto; }
 .sf-reader { font-family: var(--sf-sans); }
+.sf-reader > :is(.sf-main-viewport, .sf-dock) { margin-left: var(--sf-reader-left, 0px); margin-right: var(--sf-reader-right, 0px); }
 .sf-reader .sf-main-viewport { scrollbar-gutter: stable both-edges; }
 .sf-reader .sf-main { width: min(880px, calc(100% - 12px)); margin-inline: auto; gap: 20px; padding-block: 24px 20px; }
 .sf-reader .sf-main > * { min-width: 0; }

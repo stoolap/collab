@@ -77,6 +77,56 @@ function Region({ store, id, scope, app, fold, reveal }: {
   </div>;
 }
 
+function fitReaderPanels(surface: HTMLElement, layer: HTMLElement) {
+  if (typeof ResizeObserver === "undefined") return;
+  const side = ":scope > .sf-overlay.at-side:is(.side-left, .side-right):not(.modal, .sf-hidden)";
+  let panels: [Element, Element][] = [];
+  let left = 0, right = 0;
+  const fit = () => {
+    let start = 0, end = 0;
+    if (panels.length) {
+      const bounds = layer.getBoundingClientRect();
+      for (const [panel, card] of panels) {
+        const rect = card.getBoundingClientRect();
+        if (!rect.width) continue;
+        if (panel.classList.contains("side-left")) start = Math.max(start, rect.right - bounds.left);
+        else end = Math.max(end, bounds.right - rect.left);
+      }
+      const { paddingLeft, paddingRight } = getComputedStyle(surface);
+      if (bounds.width - start - end - parseFloat(paddingLeft) - parseFloat(paddingRight) < 520) start = end = 0;
+    }
+    if (left !== start) surface.style.setProperty("--sf-reader-left", `${start}px`);
+    if (right !== end) surface.style.setProperty("--sf-reader-right", `${end}px`);
+    left = start; right = end;
+  };
+  // Watch the layer and the cards, not the conversation whose width they change.
+  const sizes = new ResizeObserver(fit);
+  const changed = new MutationObserver(watch);
+  function watch() {
+    changed.disconnect();
+    changed.observe(layer, { childList: true });
+    for (const el of layer.children) if (el.classList.contains("sf-overlay")) {
+      changed.observe(el, { attributes: true, attributeFilter: ["class"] });
+    }
+    sizes.disconnect();
+    panels = [];
+    for (const panel of layer.querySelectorAll(side)) {
+      const card = panel.querySelector(":scope > .sf-ov-card");
+      if (!card) continue;
+      panels.push([panel, card]);
+      sizes.observe(card, { box: "border-box" });
+    }
+    if (panels.length) sizes.observe(layer);
+    fit();
+  }
+  watch();
+  return () => {
+    sizes.disconnect(); changed.disconnect();
+    surface.style.removeProperty("--sf-reader-left");
+    surface.style.removeProperty("--sf-reader-right");
+  };
+}
+
 export function SurfaceView({ store, scope, app, dark, fold, reveal, reader }: {
   store: ViewStore; scope: string; app?: string; dark: boolean; fold?: FoldOptions; reveal?: RefObject<RevealFold | null>; reader?: boolean;
 }) {
@@ -119,6 +169,11 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader }: {
     return () => observer.disconnect();
   }, [followEnd]);
   const mode = text(store.surface.options.mode) ?? "inline";
+  useLayoutEffect(() => {
+    const el = surface.current!;
+    const layer = reader && mode === "inline" && el.querySelector<HTMLElement>(":scope > .sf-layer");
+    if (layer) return fitReaderPanels(el, layer);
+  }, [reader, mode]);
   return <StoreContext.Provider value={store}><ToastProvider><div className={classes("sf-surface", reader && mode === "inline" && "sf-reader")} ref={surface} tabIndex={-1} data-theme={dark ? "dark" : "light"} data-mode={text(store.surface.options.mode)}>
     <textarea className="sf-ime" ref={ime} aria-hidden="true" tabIndex={-1} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} />
     <div className="sf-main-viewport" ref={scroller} tabIndex={0} data-following="" onScroll={e => {

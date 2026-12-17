@@ -924,6 +924,86 @@ run: try {
       "the side panel does not let addressed editing or sending bypass a modal");
   }
   console.log("Chromium: short and long drafts keep their footer and caret; a side panel stays open while composing");
+  for (const width of [360, 768, 1100, 1400, 1920]) {
+    const resize = width => send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    await resize(width);
+    const out = (verb, body) => ({ dir: "out", verb, body });
+    const frame = (s, ops) => out("f", { sf: "side", s, ops });
+    const region = (id, c) => ["add", id, "side", null, { id, k: "col", c }];
+    const records = [out("o", { id: "side", mode: "inline" }), frame(1, [
+      region("main", Array.from({ length: 45 }, (_, i) => ({ id: `main.${i}`, k: "card", c: [
+        { id: `main.${i}.body`, k: "text", p: { text: `${i}: ${"A long line that wraps as the conversation narrows. ".repeat(5)}` } },
+      ] }))),
+      region("dock", [{ id: "dock.editor", k: "editor", p: { placeholder: "Write a reply" } }]),
+      region("layer", []),
+    ])];
+    await evaluate(`window.drawKind(${JSON.stringify(records)}, false, 0, { height: 700, reader: true })`);
+    let seq = 1;
+    const apply = (...ops) => evaluate(`window.kind.accept(${JSON.stringify(frame(++seq, ops))})`);
+    const panel = (id, props) => ["add", id, "layer", null, { id, k: "overlay", p: { head: "Conversation", ...props } }];
+    const layout = () => evaluate(`(async () => {
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      const view = root.querySelector('.sf-main-viewport');
+      const box = selector => root.querySelector(selector)?.getBoundingClientRect().toJSON();
+      return { view: box('.sf-main-viewport'), main: box('.sf-main'), dock: box('[data-id="dock.editor"]'),
+        card: box('[data-id="layer.side"] > .sf-ov-card'), row: box('[data-id="main.19"]'),
+        gap: view.scrollHeight - view.scrollTop - view.clientHeight, following: view.hasAttribute('data-following'),
+        spill: view.scrollWidth - view.clientWidth };
+    })()`);
+    const centered = ({ view, main, dock }) => {
+      for (const item of [main, dock]) assert.ok(Math.abs(item.left + item.width / 2 - view.left - view.width / 2) <= 1);
+    };
+    const sideFits = (state, side, reserve) => {
+      centered(state);
+      assert.ok(state.card.bottom <= state.dock.top + 1, "the main editor stays below the panel");
+      assert.ok(state.spill <= 1, "the transcript wraps without horizontal overflow");
+      if (reserve) assert.ok(side === "right" ? state.view.right <= state.card.left : state.view.left >= state.card.right,
+        `conversation overlaps the ${side} panel at ${width}px: ${JSON.stringify(state)}`);
+      else assert.equal(state.view.width, closed.view.width, "a narrow panel floats without resizing the conversation");
+    };
+    const closed = await layout();
+    await apply(panel("layer.side", { side: "right" }));
+    const right = await layout();
+    if (shots) await capture(`reader-panel-${width}`);
+    sideFits(right, "right", width >= 1100);
+    assert.ok(right.following && right.gap <= 2, "opening the panel preserves following");
+    await apply(["set", "layer.side", { side: "left" }]);
+    sideFits(await layout(), "left", width >= 1100);
+    if (width >= 1100) {
+      await apply(["set", "layer.side", { size: 0.5 }]);
+      sideFits(await layout(), "left", true);
+    }
+    await apply(["set", "layer.side", { side: "right", size: 0.9 }]);
+    sideFits(await layout(), "right", false);
+    await apply(["set", "layer.side", { size: "md", hidden: true }]);
+    assert.deepEqual((await layout()).view, closed.view, "hide restores the original width");
+    await apply(["set", "layer.side", { hidden: false, modal: true }]);
+    assert.deepEqual((await layout()).view, closed.view, "a modal does not reserve space");
+    await apply(["del", "layer.side"]);
+    await evaluate(`(() => {
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      const view = root.querySelector('.sf-main-viewport');
+      view.scrollTop += root.querySelector('[data-id="main.19"]').getBoundingClientRect().top - view.getBoundingClientRect().top;
+    })()`);
+    const reading = await layout();
+    assert.ok(!reading.following);
+    await apply(panel("layer.side", { side: "right" }));
+    assert.ok(Math.abs((await layout()).row.top - reading.row.top) <= 2, "the row being read stays in place on open");
+    if (width === 1100) {
+      await resize(940);
+      assert.equal((await layout()).view.width, 520, "the panel reserves space at the 520px limit");
+      await resize(939);
+      assert.equal((await layout()).view.width, 919, "the panel floats below the 520px limit");
+      assert.ok(Math.abs((await layout()).row.top - reading.row.top) <= 2, "the row being read stays in place on resize");
+      await resize(width);
+      sideFits(await layout(), "right", true);
+    }
+    await apply(["del", "layer.side"]);
+    assert.deepEqual((await layout()).view, closed.view, "close restores the original column");
+    assert.ok(Math.abs((await layout()).row.top - reading.row.top) <= 2, "the row being read stays in place on close");
+  }
+  console.log("Chromium: side panels reserve space only when the conversation still fits, without losing the reading position");
   await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
   if (corpus && shots) {
     const present = new Set(readdirSync(corpus));
