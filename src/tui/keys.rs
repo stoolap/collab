@@ -737,10 +737,7 @@ impl App {
             .rev()
             .filter(|e| e.post > 0 && matches!(e.kind, Kind::Post { .. } | Kind::Mine))
             .take(50)
-            .map(|e| {
-                let body = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).map_or(e.text.as_str(), |(_, b)| b);
-                (e.post, e.who.clone(), body.lines().find(|l| !l.trim().is_empty()).unwrap_or_default().to_owned())
-            })
+            .map(|e| (e.post, e.who.clone(), e.first_line().to_owned()))
             .collect();
         let now = chrono::Utc::now().timestamp();
         refs::items(typed, self.after_re(), &refs::board_tasks(&board), &self.gh_refs.borrow().refs, &messages, now)

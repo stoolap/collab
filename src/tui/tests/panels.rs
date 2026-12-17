@@ -185,6 +185,68 @@ fn my_messages_opens_on_ctrl_p_and_a_conversation_is_read_and_answered_there() {
     assert_eq!(inbox.iter().filter(|f| f.contains("it reads well")).count(), 1, "{inbox:?}");
 }
 
+/// The person's own message has no kind (#29640): one that starts with an
+/// image's mark is body whole, live and after a restart, in the reply
+/// panel of both front ends and the `#` list. A member's
+/// post keeps its kind, its body starting with an image too.
+#[test]
+fn the_persons_message_has_no_kind_however_it_starts() {
+    let image = "[image: /tmp/a/image.png (open it with Read)] what is this?";
+    let answer = |to: i64| format!("@robin re #{to} (\"what is this?\"): [image: /tmp/b/image.png (open it with Read)] a toast");
+    for restored in [false, true] {
+        let mut app = app();
+        let (mine, theirs) = if restored {
+            let mine = app.hub.post("robin", "say", image).unwrap();
+            let theirs = app.hub.post("bob", "answer", &answer(mine)).unwrap();
+            assert!(app.replay());
+            (mine, theirs)
+        } else {
+            let said = |id: i64, author: &str, kind: &str, body: String| Posted {
+                id,
+                author: author.into(),
+                kind: kind.into(),
+                body,
+                mentions: vec!["robin".into()],
+                about: Default::default(),
+            };
+            app.posted(said(1, "robin", "say", image.into()));
+            app.posted(said(2, "bob", "answer", answer(1)));
+            (1, 2)
+        };
+        let at = |app: &App, id: i64| app.entries.iter().position(|e| e.post == id).unwrap();
+        let (m, t) = (at(&app, mine), at(&app, theirs));
+        let (mine_at, theirs_at) = (app.surface.clock(&app.entries[m].at), app.surface.clock(&app.entries[t].at));
+        assert_eq!(
+            app.conversation(t),
+            [(m, mine_at.clone(), image.to_owned()), (t, format!("{theirs_at} · answer"), "[image: /tmp/b/image.png (open it with Read)] a toast".to_owned())],
+            "restored: {restored}"
+        );
+        // the terminal's reply panel: the person's head is the time alone
+        app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+        app.key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(app.reading, Some(t));
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        let shown = buffer_text(term.backend().buffer(), false);
+        let head = shown.lines().find(|l| l.contains(&format!("you  {mine_at}"))).unwrap_or_else(|| panic!("{shown}"));
+        assert!(!head.contains("image"), "{shown}");
+        app.key(KeyEvent::from(KeyCode::Esc));
+        app.key(KeyEvent::from(KeyCode::Esc));
+        // the `#` list shows its first line whole
+        app.input.set("re #".into());
+        let listed = app.list();
+        assert!(listed.iter().any(|(r, l)| *r == format!("re://{mine}") && l.starts_with("@robin · [image: /tmp/a/")), "{listed:?}");
+        // a picked re:// chip's hover card: the same first line, and a
+        // member's post without its kind
+        let card = |i: usize| {
+            let e = &app.entries[i];
+            crate::tui::refs::card("re", e.post as u64, &[], || None, &[], || Some((e.who.clone(), e.first_line().to_owned())), 0)
+        };
+        assert_eq!(card(m), Some((image.to_owned(), format!("@robin · #{mine}"))));
+        assert_eq!(card(t), Some((answer(mine), format!("@bob · #{theirs}"))));
+    }
+}
+
 #[test]
 fn spend_draws_the_costs_the_limits_and_activity() {
     assert_eq!(meter(0.5, 4), "██░░");

@@ -53,7 +53,7 @@ impl App {
         // a message for the person, newer than the news
         if let Some(i) = self.unread.iter().copied().max().filter(|&m| news.is_none_or(|n| m > n)) {
             let e = &self.entries[i];
-            let body = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).map_or(e.text.as_str(), |(_, b)| b);
+            let (_, body) = e.post_kind();
             let line = body.lines().map(str::trim_start).map(notice_line).find(|s| !s.is_empty()).unwrap_or_default();
             let mut preview = String::with_capacity(line.len());
             preview.extend(notice_chars(line));
@@ -81,7 +81,7 @@ impl App {
         let row = |i: usize, waits: Option<&'static str>| {
             let e = &self.entries[i];
             let thread: Vec<usize> = (0..roots.len()).filter(|&j| root(j) == root(i)).collect();
-            let (kind, body) = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).unwrap_or(("", &e.text));
+            let (kind, body) = e.post_kind();
             let first = text::unheaded(body).lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
             // all of them are to the person: its name leading one says nothing
             let first = first.strip_prefix(&me).map_or(first, |r| r.trim_start_matches([' ', ',', ':']));
@@ -132,7 +132,7 @@ impl App {
             .into_iter()
             .map(|j| {
                 let e = &self.entries[j];
-                let kind = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).map_or("", |(k, _)| k);
+                let (kind, _) = e.post_kind();
                 let at = self.surface.clock(&e.at);
                 let time = if kind.is_empty() { at } else { format!("{at} · {kind}") };
                 // the post as written, without its "[kind] "; the
@@ -362,7 +362,7 @@ impl App {
             let text = match e.kind {
                 Kind::Mine | Kind::Text => e.text.clone(),
                 // a post's text after its kind: "[review] …"
-                Kind::Post { .. } => e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).map_or(e.text.as_str(), |(_, b)| b).to_owned(),
+                Kind::Post { .. } => e.post_kind().1.to_owned(),
                 // a shell command whole, from its input: the card shows its first line
                 Kind::Tool(_) if e.text.starts_with("Bash ") => {
                     let input = e.detail.split("\n\n── result ──\n").next().unwrap_or_default();

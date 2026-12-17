@@ -422,6 +422,22 @@ struct CompactionSummary {
 }
 
 impl Entry {
+    /// A member post's kind and body: "[finding] …" gives ("finding", "…").
+    /// Only a post carries a kind; any other entry, the person's
+    /// "[image: …] …" too, is body whole.
+    fn post_kind(&self) -> (&str, &str) {
+        match self.kind {
+            Kind::Post { .. } => self.text.strip_prefix('[').and_then(|t| t.split_once("] ")).unwrap_or(("", &self.text)),
+            _ => ("", &self.text),
+        }
+    }
+
+    /// A message's first non-blank line, after its kind: what the `#` list
+    /// and a `re://` card show of it.
+    fn first_line(&self) -> &str {
+        self.post_kind().1.lines().find(|l| !l.trim().is_empty()).unwrap_or_default()
+    }
+
     /// Tern expands summarized tool runs, but not superseded member plans.
     fn is_tool_step(&self) -> bool {
         matches!(self.kind, Kind::Tool(_)) && (!self.hidden || !self.text.starts_with("TodoWrite"))

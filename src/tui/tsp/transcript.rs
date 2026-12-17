@@ -268,8 +268,7 @@ impl App {
             Kind::Thinking => self.thought(e, named, e.agent.is_some_and(|a| self.thoughts[a].row == Some(i))),
             Kind::Post { to_me } => {
                 // the post's kind goes by the time, quiet: "21:25 · finding"
-                let tagged = e.text.strip_prefix('[').and_then(|t| t.split_once("] "));
-                let body = tagged.map_or(e.text.as_str(), |(_, body)| body);
+                let (kind, body) = e.post_kind();
                 let mut m = reply(member_variant(e, narrow, || text::unheaded(body)));
                 let mut text = ui::md(body.to_owned()).key("t");
                 if to_me {
@@ -279,7 +278,7 @@ impl App {
                     }
                 }
                 m = m.child(text);
-                if let Some((kind, _)) = tagged {
+                if !kind.is_empty() {
                     m = m.prop("time", format!("{} · {kind}", self.surface.clock(&e.at)));
                     if let Some(j) = self.plan_review_at(i) {
                         m = m.child(self.plan_buttons(j));

@@ -265,10 +265,7 @@ impl App {
             }
             // a post of another kind than the one before it heads its own,
             // so its kind shows: a design after a plan
-            let kind = |j: usize| {
-                let e = &self.entries[j];
-                matches!(e.kind, Kind::Post { .. }).then(|| e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).map(|k| k.0)).flatten()
-            };
+            let kind = |j: usize| Some(self.entries[j].post_kind().0).filter(|k| !k.is_empty());
             let continued = said(i)
                 && prev
                     .is_some_and(|p| said(p) && self.entries[p].who == self.entries[i].who && (kind(p).is_none() || kind(i).is_none() || kind(p) == kind(i)));
@@ -1209,8 +1206,7 @@ impl App {
             let task = || self.hub.read(|s| s.task(n as i64)).ok().flatten().map(|(status, owner, title, _)| (status, owner, title));
             let message = || {
                 let e = self.entries.iter().find(|e| e.post == n as i64)?;
-                let body = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).map_or(e.text.as_str(), |(_, b)| b);
-                Some((e.who.clone(), body.lines().find(|l| !l.trim().is_empty()).unwrap_or_default().to_owned()))
+                Some((e.who.clone(), e.first_line().to_owned()))
             };
             if let Some((title, line)) = super::super::refs::card(scheme, n, &tasks, task, &gh.refs, message, now) {
                 let card: ui::Col<Msg> =
