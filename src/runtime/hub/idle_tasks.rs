@@ -24,11 +24,28 @@ pub(super) struct IdleTasks {
     serial: u64,
     prepared: Option<u64>,
     advisor: Option<(String, i64)>,
+    batch: Option<IdleBatch>,
+}
+
+struct IdleBatch {
+    first: i64,
+    last: i64,
+    // A notice admitted to the delivery queue owns its durable wake.
+    admitted: bool,
+    stopped: Vec<String>,
+}
+
+impl IdleBatch {
+    fn new(first: i64, last: i64) -> Self {
+        Self { first, last, admitted: false, stopped: Vec::new() }
+    }
 }
 
 impl IdleTasks {
     pub(super) fn recover(session: &Session) -> stoolap::Result<Self> {
-        Ok(Self { advisor: session.pending_idle_advisor()?, ..Self::default() })
+        let advisor = session.pending_idle_advisor()?;
+        let batch = advisor.as_ref().map(|(_, id)| IdleBatch::new(*id, *id));
+        Ok(Self { advisor, batch, ..Self::default() })
     }
 
     pub(super) fn resume(&mut self) {
@@ -118,6 +135,7 @@ impl Hub {
         st.session.save_idle_task_wakes(&tasks, batch, &body, &members, step)?;
         self.idle_tasks_due.store(false, Ordering::Release);
         st.idle_tasks.advisor = advisor.map(|a| (a.name.clone(), batch));
+        st.idle_tasks.batch = Some(IdleBatch::new(batch, batch + members.len() as i64 - 1));
         let notices: Vec<_> = members.into_iter().map(|name| About { whom: Some(name.to_owned()), ..About::of(SYSTEM, None, Some(step)) }).collect();
         self.publish_task_wakes(st, &body, &notices, true);
         Ok(())
@@ -127,14 +145,39 @@ impl Hub {
         self.lock().idle_tasks.pending_posts.retain(|&pending| pending != id);
     }
 
-    pub(crate) fn idle_task_recipient_allowed(&self, agent: &Agent) -> bool {
-        let st = self.lock();
-        !self.is_stopping() && !st.idle_tasks.held && eligible(agent, &st)
+    pub(crate) fn accept_idle_task_post(&self, id: i64, agent: Option<&Agent>) -> stoolap::Result<bool> {
+        let mut st = self.lock();
+        let mut allowed = agent.is_some_and(|a| !self.is_stopping() && !st.idle_tasks.held && eligible(a, &st)) && st.session.idle_wake_pending(id)?;
+        let mut retry = None;
+        let mut finished = false;
+        if let Some(batch) = &mut st.idle_tasks.batch
+            && (batch.first..=batch.last).contains(&id)
+        {
+            allowed &= !batch.stopped.iter().any(|n| n == "all" || agent.is_some_and(|a| a.name == *n));
+            batch.admitted |= allowed;
+            if id == batch.last {
+                retry = (!batch.admitted).then_some(batch.first);
+                finished = true;
+            }
+        }
+        if !allowed {
+            st.session.cancel_pending_idle_wake(id, retry)?;
+            if retry.is_some() {
+                self.idle_tasks_due.store(true, Ordering::Release);
+            }
+        }
+        if finished {
+            st.idle_tasks.batch = None;
+        }
+        Ok(allowed)
     }
 
     pub(crate) fn stop_idle_tasks(&self, names: &[String]) {
         let mut st = self.lock();
         st.idle_tasks.prepared = None;
+        if let Some(batch) = &mut st.idle_tasks.batch {
+            batch.stopped.extend_from_slice(names);
+        }
         if names.iter().any(|n| n == "all") {
             st.idle_tasks.held = true;
         } else {
@@ -330,5 +373,26 @@ mod tests {
         hub.check_end(1, "sha");
         dispatch(&hub, &agents);
         assert_eq!(hub.read(Session::question_deliveries).unwrap()[0].member, "bob");
+    }
+
+    #[test]
+    fn idle_tasks_do_not_repeat_a_batch_admitted_to_one_member() {
+        let (hub, agents) = group();
+        let (tx, rx) = std::sync::mpsc::channel();
+        hub.set_listener(tx);
+        add(&hub, 1, "Open", None);
+        dispatch(&hub, &agents);
+        let ann = rx.try_recv().unwrap();
+        let bob = rx.try_recv().unwrap();
+        assert!(hub.accept_idle_task_post(ann.id, Some(&agents[0])).unwrap());
+        hub.task_post_delivered(ann.id);
+        hub.stop_idle_tasks(&["bob".into()]);
+        assert!(!hub.accept_idle_task_post(bob.id, Some(&agents[1])).unwrap());
+        hub.task_post_delivered(bob.id);
+        hub.post("sam", "say", "New work").unwrap();
+        assert!(hub.prepare_idle_tasks(&agents).unwrap().is_none());
+        let wakes = hub.read(Session::question_deliveries).unwrap();
+        assert_eq!(wakes.len(), 1);
+        assert_eq!(wakes[0].id, ann.id);
     }
 }

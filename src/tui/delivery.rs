@@ -361,6 +361,12 @@ impl App {
                 }
             }
         }
+        if targets.is_empty() && matches!(p.about.step.as_deref(), Some(crate::store::IDLE_TASK_WAKE | crate::store::IDLE_TASK_ADVISOR)) {
+            if let Err(e) = self.hub.accept_idle_task_post(p.id, None) {
+                self.error(format!("could not cancel open task notice: {e}"));
+            }
+            return;
+        }
         // a post an idle member got at once cannot be taken back; one that
         // waits (a turn under way, a restart) the dock's queue row shows
         let got = !self.waiting && !self.paused && targets.iter().any(|&i| !matches!(self.agents[i].status, Status::Working | Status::Asking));
@@ -1397,13 +1403,7 @@ impl App {
             self.sign_state();
         }
         if about > 0 && text.starts_with("[collab] #") && text.split_once(":\n").is_some_and(|(head, _)| head.ends_with(agents::OPEN_TASKS)) {
-            if !self.hub.idle_task_recipient_allowed(&self.agents[i]) {
-                if let Err(e) = self.hub.write(|s| s.cancel_pending_idle_wake(about)) {
-                    self.error(format!("could not cancel open task notice: {e}"));
-                }
-                return;
-            }
-            match self.hub.read(|s| s.idle_wake_pending(about)) {
+            match self.hub.accept_idle_task_post(about, Some(&self.agents[i])) {
                 Ok(true) => {}
                 Ok(false) => return,
                 Err(e) => return self.error(format!("could not read open task notice: {e}")),

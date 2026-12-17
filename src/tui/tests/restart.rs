@@ -1,6 +1,45 @@
 use super::*;
 
 #[test]
+fn idle_tasks_stop_cancels_the_old_notice_but_not_the_next_request() {
+    for stop in ["all", "alice"] {
+        let mut app = app();
+        app.hub.set_person(&app.opts.human);
+        app.hub.set_roster(vec!["alice".into()]);
+        app.hub.set_role("alice", Some(Role::Advisor));
+        let turns = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        app.agents[0].run_on(Box::new(Suggests(turns.clone())));
+        app.agents[0].status = Status::Idle;
+        app.events.context_auto.insert("alice".into());
+        let (tx, rx) = mpsc::channel();
+        app.tx = Some(tx);
+        let (post_tx, posts) = mpsc::channel();
+        app.hub.set_listener(post_tx);
+        app.hub.write(|s| s.add_task(1, "First task", "alice", None, None)).unwrap();
+        app.prepare_report(false);
+        app.handle(rx.try_recv().unwrap());
+        let stopped = posts.try_recv().unwrap();
+
+        app.stop_named(&[stop.into()]);
+        app.hub.post(&app.opts.human, "say", "@alice Start new work.").unwrap();
+        app.handle(Ev::Post(stopped));
+        assert!(turns.lock().unwrap().is_empty());
+        assert!(app.hub.read(|s| s.question_deliveries()).unwrap().is_empty());
+
+        app.handle(Ev::Post(posts.try_recv().unwrap()));
+        assert_eq!(turns.lock().unwrap().len(), 1);
+        app.hub.write(|s| s.add_task(2, "New task", "alice", None, None)).unwrap();
+        app.handle(Ev::Agent(0, AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: Never }));
+        app.prepare_report(false);
+        app.handle(rx.try_recv().unwrap());
+        let wake = posts.try_recv().unwrap();
+        assert!(wake.body.contains("#1 First task\n- #2 New task"));
+        app.handle(Ev::Post(wake));
+        assert_eq!(turns.lock().unwrap().len(), 2);
+    }
+}
+
+#[test]
 fn idle_tasks_reach_a_member_after_the_last_background_job_ends() {
     let mut app = app();
     app.hub.set_person(&app.opts.human);

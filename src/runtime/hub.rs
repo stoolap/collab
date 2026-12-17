@@ -1103,6 +1103,10 @@ impl Hub {
         if listening && author == SYSTEM && kind == "task" && wake.is_some() {
             st.idle_tasks.pending_posts.push(id);
         }
+        // /stop ends the old work, not the next request from the user.
+        if matches!(kind, "say" | "ask") && st.person.as_deref() == Some(author) {
+            st.idle_tasks.resume();
+        }
         if let Some(said_by) = if author == SYSTEM { actor } else { Some(author) } {
             st.last_said = id;
             st.last_said_by.clear();

@@ -341,8 +341,13 @@ impl Session {
         Ok(self.db.query_one::<i64, _>("SELECT COUNT(*) FROM ask_delivery WHERE answer_id = $1 AND writing = FALSE", (id,))? != 0)
     }
 
-    pub(crate) fn cancel_pending_idle_wake(&self, id: i64) -> Result<()> {
-        self.db.execute("DELETE FROM ask_delivery WHERE answer_id = $1 AND writing = FALSE", (id,)).map(drop)
+    pub(crate) fn cancel_pending_idle_wake(&self, id: i64, unsent_batch: Option<i64>) -> Result<()> {
+        let mut tx = self.db.begin()?;
+        tx.execute("DELETE FROM ask_delivery WHERE answer_id = $1 AND writing = FALSE", (id,))?;
+        if let Some(batch) = unsent_batch {
+            tx.execute("UPDATE tasks SET idle_wake = NULL WHERE idle_wake = $1 AND status = 'open'", (batch,))?;
+        }
+        tx.commit()
     }
 
     pub(crate) fn pending_idle_advisor(&self) -> Result<Option<(String, i64)>> {
