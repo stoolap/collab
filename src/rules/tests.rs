@@ -196,6 +196,51 @@ fn read_check_cost() {
 }
 
 #[test]
+fn a_patch_check_the_manual_the_board_and_process_lists_are_reads() {
+    let data = Path::new("/home/u/.collab/p/1");
+    let cwd = data.join("worktrees/alice");
+    let check = |command: &str| redirected(data, Some("alice"), &cwd, Some(Path::new("/home/u")), command);
+    // each read beside the form of it that writes or runs something else
+    for (read, other) in [
+        ("git apply --check /tmp/fix.patch", "git apply --check --apply /tmp/fix.patch"),
+        ("git apply --check -p1 -R --stat /tmp/fix.patch", "git apply /tmp/fix.patch"),
+        ("git -C ../bob apply --check /tmp/fix.patch", "git apply --check --directory=src /tmp/fix.patch"),
+        ("git apply --numstat --summary --check /tmp/fix.patch", "git apply --check --3way /tmp/fix.patch"),
+        ("tern docs", "tern docs --pane"),
+        ("tern docs guide/remote --json", "tern docs --pane guide/remote"),
+        ("tern docs search pane split --limit 5", "tern pane split"),
+        ("uptime", "kill 1"),
+        ("findmnt -T /tmp", "mount /tmp"),
+        ("pgrep -a vite", "pkill vite"),
+        ("collab status", "collab restart"),
+        ("collab status ../bob", "collab status --watch"),
+        ("collab tasks", "collab tasks --clean"),
+    ] {
+        for place in ["cd ../../main", "cd ../bob"] {
+            assert!(check(&format!("{place} && {read}")).is_none(), "{place} {read}");
+            assert!(check(&format!("{place} && {other}")).is_some(), "{place} {other}");
+        }
+        assert!(reads_only(read), "{read}");
+        assert!(!reads_only(other), "{other}");
+    }
+}
+
+#[test]
+fn a_patch_check_reads_no_credentials_nor_trust_records() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path();
+    let cwd = data.join("worktrees/bob");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::write(data.join("trust"), "v1\n").unwrap();
+    let key = crate::platform::paths::collab_home().unwrap().join("openai-api-key.json");
+    let reason = |command: String| refusal(data, Some("bob"), "Bash", &json!({"command":command}), &cwd, false, false);
+    assert!(reason(format!("git apply --check '{}'", key.display())).is_some());
+    assert!(reason("git apply --check ../../trust".into()).is_some());
+    assert!(reason("collab mcp-server add test https://example.invalid".into()).is_some());
+    assert!(reason("git apply --check /tmp/fix.patch".into()).is_none());
+}
+
+#[test]
 fn side_effect_options_are_not_reads() {
     for command in [
         "git -c color.ui=false status",

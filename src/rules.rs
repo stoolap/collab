@@ -853,7 +853,9 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
         if let Some(t) = written.into_iter().find(|t| blind(&here, t, &vars)) {
             return Some(unplaced(step, name, t));
         }
-        if (matches!(name, "cd" | "cp" | "dd" | "tar" | "zip") || (read_only && !matches!(name, "cargo" | "git" | "echo" | "printf")))
+        // git apply's errors quote the patch it reads
+        let patch = name == "git" && git_parts(rest).is_ok_and(|(sub, _)| sub == "apply");
+        if (matches!(name, "cd" | "cp" | "dd" | "tar" | "zip") || (read_only && (patch || !matches!(name, "cargo" | "git" | "echo" | "printf"))))
             && let Some(settings) = rest
                 .iter()
                 .copied()
@@ -1252,9 +1254,13 @@ fn sed_written<'a>(rest: &[&'a str]) -> Vec<&'a str> {
 fn reads(name: &str, rest: &[&str]) -> bool {
     match name {
         "command" => matches!(rest, ["-v" | "-V", ..]),
-        "which" | "type" | "df" | "ps" => true,
+        "which" | "type" | "df" | "ps" | "uptime" | "findmnt" | "pgrep" => true,
         "date" => rest.iter().all(|a| matches!(*a, "-u" | "--utc" | "--universal" | "--version" | "--help") || a.starts_with('+')),
-        "tern" | "omp" | "rustc" | "rustup" | "cargo-nextest" => rest == ["--version"],
+        // tern docs prints its manual; --pane opens a pane instead
+        "tern" => rest == ["--version"] || matches!(rest, ["docs", words @ ..] if !words.iter().any(|a| a.starts_with("--pane"))),
+        "omp" | "rustc" | "rustup" | "cargo-nextest" => rest == ["--version"],
+        // the board, read from the running group or its database
+        "collab" => matches!(rest, ["status"] | ["tasks"]) || matches!(rest, ["status", dir] if !dir.starts_with('-')),
         "cat" | "ls" | "grep" | "rg" | "egrep" | "fgrep" | "head" | "tail" | "wc" | "diff" | "cmp" | "file" | "stat" | "du" | "tree" | "realpath"
         | "readlink" | "basename" | "dirname" | "pwd" | "echo" | "printf" | "test" | "[" | "true" | "cut" | "jq" | "less" | "nl" | "sha256sum" | "md5sum"
         | "xxd" | "od" | "strings" | "tac" | "column" | "bat" | "batcat" | "tr" => true,
@@ -1480,10 +1486,21 @@ fn git_reads(args: &[&str]) -> bool {
                     || (!listed && !f.starts_with('-'))
             })
         }
+        // --check only tells whether the patch applies; other options
+        // (--apply, --index, --3way, --directory=…) may write
+        "apply" => {
+            rest.contains(&"--check")
+                && it.all(|a| !a.starts_with('-') || matches!(a, "--check" | "--stat" | "--numstat" | "--summary" | "-R" | "--reverse") || git_strip(a))
+        }
         "worktree" => it.next() == Some("list"),
         "stash" => matches!(it.next(), Some("list" | "show")),
         _ => false,
     }
+}
+
+/// git apply's -pN: how many leading path parts to remove.
+fn git_strip(arg: &str) -> bool {
+    arg.strip_prefix("-p").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn simple_remote(arg: &str) -> bool {
