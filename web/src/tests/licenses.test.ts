@@ -8,6 +8,7 @@ test("the build's licences.txt carries Geist's OFL text and the Radix and marked
   expect(text).toMatch(/SIL OPEN FONT LICENSE/i);
   expect(text).toMatch(/@radix-ui\/react-popover [\d.]+ · MIT/);
   expect(text).toMatch(/\nmarked [\d.]+ · MIT/);
+  expect(text).toMatch(/Tern layout compatibility rules — Tern 0\.9\.59 \(121fc3e\)[\s\S]*Copyright \(c\) 2026 Stencil Labs, Inc\./);
   expect(text).not.toMatch(/axe-core|jsdom|vitest/); // test tools do not ship
 });
 

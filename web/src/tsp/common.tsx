@@ -1,0 +1,62 @@
+import type { ComponentType, CSSProperties, HTMLAttributes, ReactNode } from "react";
+import { object, type Node } from "../engine";
+
+export type EventBody = { ev: string; id?: string; [field: string]: unknown };
+export type NodeAttrs = HTMLAttributes<HTMLElement> & { "data-id": string; "data-role"?: string; "data-tone"?: string };
+
+export interface NodeView {
+  node: Node;
+  attrs: NodeAttrs;
+  child(id: string): ReactNode;
+  children: ReactNode[];
+  canAct(): boolean;
+  emit(event: EventBody): void;
+  // Resolve the command at both ends of a press against the current node.
+  press(resolve: (node: Node) => string | undefined, activate: (action: string) => void): {
+    onPointerDown: NonNullable<HTMLAttributes<HTMLElement>["onPointerDown"]>;
+    onPointerCancel: NonNullable<HTMLAttributes<HTMLElement>["onPointerCancel"]>;
+    onBlur: NonNullable<HTMLAttributes<HTMLElement>["onBlur"]>;
+    onKeyDown: NonNullable<HTMLAttributes<HTMLElement>["onKeyDown"]>;
+    onKeyUp: NonNullable<HTMLAttributes<HTMLElement>["onKeyUp"]>;
+    onClick: NonNullable<HTMLAttributes<HTMLElement>["onClick"]>;
+  };
+}
+
+export interface Renderer { props: readonly string[]; View: ComponentType<NodeView> }
+export type Renderers = Readonly<Record<string, Renderer>>;
+
+export const commonProps = ["grow", "shrink", "basis", "min", "max", "hidden", "tone", "role", "title", "aria", "key", "mark", "href", "class", "actions"] as const;
+const tones = ["neutral", "accent", "info", "success", "warning", "error", "pending", "muted", "user"];
+export const text = (value: unknown) => typeof value === "string" ? value : undefined;
+export const number = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
+export const token = (value: unknown) => typeof value === "string" && /^[\w-]+$/.test(value) ? value : undefined;
+export const pick = (value: unknown, choices: string[]) => typeof value === "string" && choices.includes(value) ? value : undefined;
+export const classes = (...values: (string | false | undefined)[]) => values.filter(Boolean).join(" ");
+
+export function extent(value: unknown): string | undefined {
+  if (number(value) !== undefined) return `${(value as number) * 100}%`;
+  const match = text(value)?.match(/^(\d+(?:\.\d+)?)(ch|lines)$/);
+  if (match) return `calc(${match[1]} * var(--sf-${match[2] === "ch" ? "cw" : "lh"}))`;
+}
+
+export function attrsFor({ id, kind, props: p }: Node, implemented: boolean): NodeAttrs {
+  const min = object(p.min) ? p.min : {};
+  const max = object(p.max) ? p.max : {};
+  const maxHeight = kind !== "scroll" ? extent(max.h) : undefined;
+  const style: CSSProperties = {
+    flexGrow: number(p.grow), flexShrink: p.basis === "content" ? 0 : number(p.shrink),
+    flexBasis: p.basis === "content" ? "auto" : number(p.basis) !== undefined ? extent(p.basis) : undefined,
+    minWidth: extent(min.w), minHeight: extent(min.h), maxWidth: extent(max.w), maxHeight,
+  };
+  return {
+    className: classes("sf", implemented ? `sf-${kind}` : "sf-unsupported", text(p.class), p.hidden === true && "sf-hidden", !!maxHeight && "sf-clip"),
+    "data-id": id, "data-role": text(p.role), "data-tone": pick(p.tone, tones),
+    ...{ "data-mark": text(p.mark), "data-href": text(p.href) },
+    title: text(p.title), "aria-label": text(p.aria), style,
+  };
+}
+
+export function spans(value: unknown): ReactNode {
+  if (!Array.isArray(value)) return text(value);
+  return value.map((span, i) => object(span) ? <span key={i} data-span={text(span.s)}>{text(span.t)}</span> : null);
+}

@@ -1,0 +1,187 @@
+// CHROMIUM=/path/to/chrome node framework-browser.mjs http://127.0.0.1:5173 [corpus-dir shot-dir]
+// Use a local Vite dev server. No automation package or live account is needed.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const [base, corpus, shots] = process.argv.slice(2);
+assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
+const profile = mkdtempSync(join(tmpdir(), "tsp-browser-"));
+const chrome = spawn(process.env.CHROMIUM || "chromium", ["--headless=new", "--remote-debugging-port=0",
+  "--no-first-run", "--disable-background-networking", ...(process.env.CHROMIUM_NO_SANDBOX === "1" ? ["--no-sandbox"] : []),
+  `--user-data-dir=${profile}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+const closed = new Promise(resolve => chrome.once("close", resolve));
+let socket;
+try {
+  const url = await new Promise((resolve, reject) => {
+    chrome.once("error", reject);
+    let output = "";
+    chrome.once("exit", (code, signal) => reject(new Error(`Chromium exited: ${code ?? signal}\n${output}`)));
+    chrome.stderr.on("data", bytes => {
+      output += bytes;
+      const url = output.match(/DevTools listening on ws:\/\/(\S+)\/devtools\/browser/);
+      if (url) resolve(`http://${url[1]}`);
+    });
+  });
+  const pages = await (await fetch(`${url}/json/list`)).json();
+  socket = new WebSocket(pages.find(page => page.type === "page").webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => { socket.addEventListener("open", resolve); socket.addEventListener("error", reject); });
+  const wait = new Map();
+  const requests = [];
+  let id = 0;
+  socket.addEventListener("message", event => {
+    const message = JSON.parse(event.data);
+    if (message.method === "Network.requestWillBeSent") requests.push(message.params.request.url);
+    if (!wait.has(message.id)) return;
+    wait.get(message.id)(message);
+    wait.delete(message.id);
+  });
+  const send = (method, params = {}) => new Promise((resolve, reject) => {
+    wait.set(++id, message => message.error ? reject(new Error(message.error.message)) : resolve(message.result));
+    socket.send(JSON.stringify({ id, method, params }));
+  });
+  const evaluate = async expression => {
+    const result = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
+    return result.result.value;
+  };
+  const capture = async name => {
+    const { data } = await send("Page.captureScreenshot", { format: "png" });
+    writeFileSync(join(shots, `${name}.png`), Buffer.from(data, "base64"));
+  };
+  // Block even a regression's requests before they leave the process. Count the attempts below.
+  await send("Network.enable");
+  await send("Network.setBlockedURLs", { urls: ["*tsp-test-load*"] });
+  await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+  await send("Page.navigate", { url: `${base}/framework.html` });
+  await evaluate(`(async () => { for (let i = 0; i < 100 && !document.querySelector(".tsp-surface"); i++) await new Promise(r => setTimeout(r, 20)); })()`);
+  if (shots) await capture("standalone");
+
+  const result = await evaluate(`(async () => {
+    const { mountTsp } = await import('/src/tsp/index.tsx');
+    const { scopeSheet } = await import('/src/tsp/sheet.ts');
+    const host = document.createElement('main');
+    const outside = document.createElement('div');
+    outside.className = 'probe';
+    document.body.replaceChildren(outside, host);
+    const sent = [];
+    const tsp = mountTsp(host, { dark: false, send: msg => sent.push(msg.body) });
+    const out = (verb, body) => tsp.accept({ dir: 'out', verb, body });
+    const attach = id => {
+      out('o', { id });
+      out('f', { sf: id, s: 1, ops: [['add', 'main', id, null, { id: 'main', k: 'col', c: [
+        { id: 'node', k: 'col', p: { class: 'probe', actions: { click: 'next' } }, c: [
+          { id: 'inner', k: 'empty', p: { class: 'inner', title: '<script>window.scriptRan=true</script>' } },
+          { id: 'divider', k: 'row', p: { gap: 'md', align: 'end' }, c: [{ id: 'spacer', k: 'spacer', p: { size: 'lg' } }] },
+        ] },
+      ] }]] });
+    };
+    const tick = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const root = id => host.querySelector('[data-tsp-surface="' + id + '"]').shadowRoot;
+    const probe = id => root(id).querySelector('.probe');
+    const prop = (id, key) => getComputedStyle(probe(id)).getPropertyValue(key);
+    const sheet = (sf, name, css) => out('s', { sf, name, css });
+    const missing = '/tsp-test-load';
+    const escaped = 'u' + String.fromCharCode(92) + '72 l(' + missing + ')';
+    attach('one'); attach('two');
+    sheet('one', 'a', '@import "' + missing + '"; @font-face {font-family: Bad; src:url(' + missing + ')} ' +
+      '@keyframes pulse{to{opacity:.8}} .probe,:is(.absent,.missing) {animation:pulse 1s; position:fixed; color:rgb(20,30,40);' +
+      'background-image:url(' + missing + '); --unsafe:' + escaped + '; --images:image-set("' + missing + '" 1x);' +
+      '@media (min-width: 1px) { & > .inner { padding-left: 19px; position: var(--pos); } } }');
+    await tick();
+    const sanitized = { position: prop('one','position'), image: prop('one','background-image'), custom: prop('one','--unsafe'),
+      nested: getComputedStyle(root('one').querySelector('.inner')).position,
+      row: getComputedStyle(root('one').querySelector('.sf-row')).gap,
+      spacer: root('one').querySelector('.sf-spacer').getBoundingClientRect().height };
+    sheet('one', 'b', '.probe{color:rgb(21,31,41)}');
+    sheet('one', 'a', '@keyframes pulse{to{opacity:.7}} .probe{animation:pulse 1s; color:red; @media (min-width: 1px) { & > .inner { padding-left: 19px } } }');
+    sheet('two', 'a', '@keyframes pulse{to{opacity:.4}} .probe{animation-name:pulse}');
+    await tick();
+    const styled = { color: prop('one','color'), other: prop('two','color'), outside: getComputedStyle(outside).color,
+      animation: [prop('one','animation-name'), prop('two','animation-name')],
+      nested: getComputedStyle(root('one').querySelector('.inner')).paddingLeft,
+      script: !!window.scriptRan || !!root('one').querySelector('script') };
+    let hidden = false;
+    Object.defineProperty(document, 'hidden', { configurable:true, get: () => hidden });
+    const visible = () => document.dispatchEvent(new Event('visibilitychange'));
+    hidden = true; visible();
+    sheet('one', 'b', '.probe{color:rgb(22,32,42)}');
+    const unseen = prop('one', 'color');
+    hidden = false; visible();
+    await tick();
+    const shown = prop('one','color');
+    sheet('one', 'b', null);
+    await tick();
+    const removed = prop('one','color');
+    const first = probe('one');
+    first.dispatchEvent(new PointerEvent('pointerdown', { bubbles:true, composed:true }));
+    out('x', { id:'one' });
+    attach('one');
+    await tick();
+    probe('one').dispatchEvent(new MouseEvent('click', { bubbles:true, detail:1 }));
+    const reopened = { sheets: root('one').adoptedStyleSheets.length, actions: sent.filter(event => event.ev === 'action').length };
+    const rejected = sent.filter(event => event.ev === 'error').map(event => event.msg);
+    tsp.dispose();
+    delete document.hidden;
+    window.drawRecording = async (records, sheetText) => {
+      window.recording?.dispose();
+      window.recording = mountTsp(host, { dark: false, send: () => {} });
+      for (const record of records) window.recording.accept(record);
+      await tick();
+      const root = host.querySelector('.tsp-surface')?.shadowRoot;
+      if (!root) return null;
+      const scope = root.querySelector('[data-scope]').dataset.scope;
+      const report = scopeSheet(sheetText, scope, 0);
+      const actual = report.selectors.map(selector => !!root.querySelector(selector));
+      const copy = document.createDocumentFragment();
+      for (const child of root.children) copy.append(child.cloneNode(true));
+      for (const node of copy.querySelectorAll('[data-kind]')) if (/^[\\w-]+$/.test(node.dataset.kind)) node.classList.add('sf-' + node.dataset.kind);
+      return { selectors: report.selectors.map((selector, i) => [selector, actual[i] ? 2 : copy.querySelector(selector) ? 1 : 0]), dropped: report.dropped };
+    };
+    return { styled, unseen, shown, removed, reopened, rejected, sanitized };
+  })()`);
+  assert.equal(result.styled.color, "rgb(21, 31, 41)");
+  assert.notEqual(result.styled.color, result.styled.other);
+  assert.notEqual(result.styled.color, result.styled.outside);
+  assert.equal(result.styled.nested, "19px");
+  assert.equal(result.styled.script, false);
+  assert.deepEqual(result.sanitized, { position: "static", image: "none", custom: "", nested: "static", row: "10px", spacer: 20 });
+  assert.equal(new Set(result.styled.animation).size, 2);
+  assert.ok(result.styled.animation.every(name => name.startsWith("sf")));
+  assert.equal(result.unseen, result.styled.color);
+  assert.equal(result.shown, "rgb(22, 32, 42)");
+  assert.equal(result.removed, "rgb(255, 0, 0)");
+  assert.deepEqual(result.reopened, { sheets: 0, actions: 0 });
+  assert.equal(result.rejected.length, 1);
+  for (const reason of ["@import", "@font-face", "position", "background-image", "--unsafe", "--images"]) assert.ok(result.rejected[0].includes(reason), reason);
+  assert.deepEqual(requests.filter(url => url.includes("tsp-test-load")), []);
+  console.log("Chromium: scope, nested styles, animation names, CSS rejection, visibility, deletion and close/reopen passed");
+
+  if (corpus && shots) {
+    const used = new Map();
+    const scenes = new Map([["group", "conversation"], ["mcp-ask", "permission"], ["tasks", "tasks"]]);
+    for (const file of readdirSync(corpus).filter(file => file.endsWith(".jsonl")).map(file => file.slice(0, -6))) {
+      const records = readFileSync(join(corpus, `${file}.jsonl`), "utf8").trim().split("\n").map(JSON.parse).filter(record => record.verb !== "x");
+      const css = records.find(record => record.verb === "s").body.css;
+      const result = await evaluate(`window.drawRecording(${JSON.stringify(records)}, ${JSON.stringify(css)})`);
+      for (const [selector, matched] of result.selectors) {
+        const key = selector.replace(/\[data-scope="sf\d+"\]/g, "[surface]");
+        used.set(key, Math.max(used.get(key) ?? 0, matched));
+      }
+      assert.deepEqual(result.dropped, []);
+      if (scenes.has(file)) await capture(scenes.get(file));
+    }
+    console.log(JSON.stringify({
+      matched: [...used.values()].filter(value => value === 2).length,
+      missingKindClass: [...used].filter(([, value]) => value === 1).map(([selector]) => selector),
+      unmatched: [...used].filter(([, value]) => value === 0).map(([selector]) => selector),
+    }, null, 2));
+  }
+} finally {
+  socket?.close();
+  chrome.kill();
+  await closed;
+  rmSync(profile, { recursive: true, force: true });
+}

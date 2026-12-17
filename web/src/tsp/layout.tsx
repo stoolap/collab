@@ -1,0 +1,105 @@
+import { type CSSProperties, useLayoutEffect, useRef, useState } from "react";
+import { classes, extent, number, pick, spans, text, token, type NodeView, type Renderers } from "./common";
+
+const gap = (value: unknown) => `gap-${token(value) ?? "none"}`;
+
+function Stack({ node: { props: p, kind }, attrs, children }: NodeView) {
+  const align = pick(p.align, ["start", "center", "end", "baseline", "stretch"]);
+  const justify = pick(p.justify, ["between", "end"]);
+  return <div {...attrs} className={classes(attrs.className, gap(p.gap), align && `al-${align}`, justify && `js-${justify}`,
+    p.wrap === true && "wrap", kind === "col" && "sf-stack", number(p.grow) ? "sf-growing" : !children.length && "sf-void")}>{children}</div>;
+}
+
+function Disclosure({ node, attrs, child, canAct, emit, press }: NodeView) {
+  const { kind, props: p } = node;
+  const card = kind === "card";
+  const initial = p.collapsed === true;
+  const [fold, setFold] = useState({ initial, closed: initial });
+  if (fold.initial !== initial) setFold({ initial, closed: initial });
+  const collapsible = p.collapsible === true;
+  const closed = collapsible && (fold.initial === initial ? fold.closed : initial);
+  const lines = card && p.preview === "auto" ? 10 : card && typeof p.preview === "object" && p.preview && "lines" in p.preview
+    ? Math.floor(number(p.preview.lines) ?? 0) : 0;
+  const headId = node.children.find(id => id === p.head);
+  const endId = card ? node.children.find(id => id === p.end && id !== headId) : undefined;
+  const status = pick(p.status, ["pending", "running", "done", "error", "cancelled"]);
+  const body = useRef<HTMLDivElement>(null);
+  const [hiddenLines, setHiddenLines] = useState(0);
+  useLayoutEffect(() => {
+    if (!closed || !lines || !body.current || typeof ResizeObserver === "undefined") return;
+    const el = body.current;
+    const measure = () => setHiddenLines(Math.ceil(Math.max(0, el.scrollHeight - el.clientHeight) /
+      (Number.parseFloat(getComputedStyle(el).getPropertyValue("--sf-lh")) || 18)));
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    for (const child of el.children) observer.observe(child);
+    measure();
+    return () => observer.disconnect();
+  }, [closed, lines, node.children]);
+  const toggle = () => {
+    if (!canAct()) return;
+    setFold({ initial, closed: !closed });
+    emit({ ev: "toggle", collapsed: !closed, ...(typeof p.key === "string" ? { key: p.key } : {}) });
+  };
+  const handlers = press(current => current.props.collapsible === true ? "toggle" : undefined, toggle);
+  const head = headId ? child(headId) : spans(p.head);
+  return <div {...attrs} style={{ ...attrs.style, ...(lines ? { "--sf-clamp": `calc(${lines} * var(--sf-lh))` } : {}) } as CSSProperties}
+    className={classes(attrs.className, collapsible && "collapsible", closed && "collapsed", closed && (lines ? "clamped" : "nopreview"),
+      card && p.inset === true && "inset", card && p.variant === "bare" && "bare", card && p.selected === true && "selected")}>
+    {(head != null || collapsible || (card && (status || p.meta || endId))) && <div
+      className={classes(`sf-${kind}-head`, card && !!p.meta && "meta")}
+      role={collapsible ? "button" : undefined} tabIndex={collapsible ? 0 : undefined} aria-expanded={collapsible ? !closed : undefined}
+      {...(collapsible ? handlers : {})}>
+      {!card && collapsible && <span className="sf-chev" aria-hidden="true" />}
+      <div className="sf-head">{head}</div>
+      {card && p.meta != null && <span className="sf-card-meta">{spans(p.meta)}</span>}
+      {endId && <div className="sf-card-end" onPointerDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>{child(endId)}</div>}
+      {card && status && <span className={`sf-chip st-${status}`}>{({ pending: "Pending", running: "Running", done: "Done", error: "Failed", cancelled: "Cancelled" })[status]}</span>}
+      {card && collapsible && <span className="sf-chev" aria-hidden="true" />}
+    </div>}
+    <div className={`sf-${kind}-body sf-stack`} ref={body}>{node.children.filter(id => id !== headId && id !== endId).map(child)}</div>
+    {closed && lines > 0 && hiddenLines > 0 && <button type="button" className="sf-more" title={`Show all ${hiddenLines} more lines`} {...handlers}>{hiddenLines} more {hiddenLines === 1 ? "line" : "lines"}</button>}
+  </div>;
+}
+
+function Rule({ node, attrs, child }: NodeView) {
+  const { label, variant, end, time, icon } = node.props;
+  const look = pick(variant, ["note", "pin"]);
+  const endId = node.children.find(id => id === end);
+  const labelNode = <span className={`sf-rule-${look === "pin" ? "pill" : "label"}`}>
+    {typeof icon === "string" && icon && <span className="sf-rule-ic" aria-hidden="true">·</span>}{spans(label)}
+    {look !== "note" && text(time) && <span className="sf-rule-time"> · {text(time)}</span>}
+  </span>;
+  return <div {...attrs} role={endId ? "group" : "separator"} className={classes(attrs.className, look && `v-${look}`, look === "note" && !!endId && "framed")}>
+    {labelNode}{look === "note" && text(time) && <span className="sf-rule-time">{text(time)}</span>}
+    {endId && <span className="sf-rule-end">{child(endId)}</span>}
+  </div>;
+}
+
+function Spacer({ node, attrs }: NodeView) {
+  return <div {...attrs} className={`${attrs.className} sz-${token(node.props.size) ?? "md"}`} aria-hidden="true" />;
+}
+
+function Empty({ node: { props: p }, attrs, children }: NodeView) {
+  const variant = pick(p.variant, ["inline", "drop"]) ?? "center";
+  return <div {...attrs} role="status" data-variant={variant} className={classes(attrs.className, variant === "inline" && p.frame === true && "framed", variant === "drop" && p.over === true && "over")}>
+    <div className="sf-empty-in">
+      {p.icon !== "" && <span className="sf-empty-ic" aria-hidden="true">{variant === "drop" ? "+" : "◇"}</span>}
+      <div className="sf-empty-copy"><div className="sf-empty-title">{spans(p.title)}</div><div className="sf-empty-text">{spans(p.text)}</div></div>
+      {children.length > 0 && <div className="sf-empty-acts">{children}</div>}
+    </div>
+  </div>;
+}
+
+const stackProps = ["gap", "align", "justify", "wrap"];
+const foldProps = ["head", "collapsible", "collapsed"];
+export const layout = {
+  col: { props: stackProps, View: Stack }, row: { props: stackProps, View: Stack },
+  section: { props: foldProps, View: Disclosure },
+  card: { props: [...foldProps, "end", "icon", "meta", "status", "preview", "selected", "inset", "variant"], View: Disclosure },
+  rule: { props: ["variant", "label", "time", "icon", "end"], View: Rule },
+  spacer: { props: ["size"], View: Spacer },
+  empty: { props: ["variant", "icon", "text", "frame", "over"], View: Empty },
+} satisfies Renderers;
+
+export { extent, gap };

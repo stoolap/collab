@@ -18,7 +18,8 @@ export interface Node {
 }
 
 export type Change =
-  | { type: "add" | "move"; id: string; parent: string; before: string | null }
+  | { type: "add"; id: string; parent: string; before: string | null }
+  | { type: "move"; id: string; parent: string; from: string; before: string | null }
   | { type: "del"; id: string; parent: string }
   | { type: "set"; id: string }
   | { type: "text"; id: string; mode: "append" | "replace"; text: string }
@@ -52,7 +53,7 @@ export class Surface {
   #sequence = 0;
   #error?: string;
 
-  constructor(readonly id: string, private readonly registry: Registry) {
+  constructor(readonly id: string, private readonly registry: Registry, readonly options: Props = {}) {
     this.#nodes.set(id, { id, parent: "", kind: "", props: {}, children: [] });
   }
 
@@ -151,6 +152,7 @@ export class Surface {
             if (type === "add") {
               requireValue(object(c) && c.id === id, "Conflicting add IDs");
               add(c, parent.id);
+              changes.push({ type, id, parent: parent.id, before: b });
             } else {
               const node = target(id);
               for (let ancestor = parent; ancestor.id !== this.id; ancestor = get(ancestor.parent)) {
@@ -159,9 +161,9 @@ export class Surface {
               if (node.parent === parent.id && b === node.id) break;
               remove(node);
               write(id, { ...node, parent: parent.id });
+              changes.push({ type, id, parent: parent.id, from: node.parent, before: b });
             }
             place(get(parent.id), id, b);
-            changes.push({ type, id, parent: parent.id, before: b });
             break;
           }
           case "set": {

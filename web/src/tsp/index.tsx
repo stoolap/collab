@@ -1,0 +1,128 @@
+import { createRoot, type Root } from "react-dom/client";
+import { object, type Delta, type Registry, type Surface } from "../engine";
+import { Replay, type Message } from "../engine/replay";
+import { commonProps, text, type Renderers } from "./common";
+import { layout } from "./layout";
+import { panes } from "./panes";
+import { scopeSheet } from "./sheet";
+import { ViewStore, type SurfaceEvent } from "./store";
+import { SurfaceView } from "./view";
+import css from "./layout.css?raw";
+
+export type { Message, Renderers, SurfaceEvent };
+export type { NodeView, Renderer } from "./common";
+export type Reply = { r: "hello"; v: 1; term: "web"; kinds: string[]; features: string[]; dark: boolean };
+
+interface Options {
+  send(message: { verb: "r"; body: Reply } | { verb: "e"; body: SurfaceEvent | ({ ev: "error"; msg: string; sf?: string; sheet?: string }) }): void;
+  renderers?: Renderers;
+  dark?: boolean;
+}
+
+interface Mounted {
+  host: HTMLElement;
+  shadow: ShadowRoot;
+  store: ViewStore;
+  root: Root;
+  scope: string;
+  sheets: Map<string, { css: string; identity: number; sheet: CSSStyleSheet }>;
+}
+
+let nextScope = 0;
+
+/** Mount one program. The caller owns TSP transport, not region layout. */
+export function mountTsp(host: HTMLElement, options: Options) {
+  const doc = host.ownerDocument;
+  const mounted = new Map<string, Mounted>();
+  const renderers = { ...layout, ...panes, ...options.renderers };
+  const kinds = Object.keys(renderers);
+  const registry: Registry = {
+    kinds: Object.fromEntries(Object.entries(renderers).map(([kind, { props }]) => [kind, [...commonProps, ...props]])),
+    roles: [], pending: { kinds: {}, roles: [] },
+  };
+  let dark = options.dark ?? doc.defaultView?.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+  let app: string | undefined;
+  const send = (body: SurfaceEvent) => options.send({ verb: "e", body });
+  const error = (msg: string, sf?: string, sheet?: string) => options.send({ verb: "e", body: { ev: "error", msg, sf, sheet } });
+  const render = (view: Mounted) => view.root.render(<SurfaceView store={view.store} scope={view.scope} dark={dark} app={app} />);
+  const close = (id: string) => {
+    const view = mounted.get(id);
+    if (!view) return;
+    mounted.delete(id);
+    view.store.close();
+    view.root.unmount();
+    view.host.remove();
+  };
+  let nextSheet = 0;
+  const styles = (surface: Surface) => {
+    const view = mounted.get(surface.id);
+    if (!view) return;
+    const next: Mounted["sheets"] = new Map();
+    for (const { name, css } of replay.sheets(surface)) {
+      const previous = view.sheets.get(name);
+      if (previous?.css === css) { next.set(name, previous); continue; }
+      const identity = previous?.identity ?? ++nextSheet;
+      const report = scopeSheet(css, view.scope, identity);
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(report.css);
+      next.set(name, { css, identity, sheet });
+      if (report.dropped.length) error(`Ignored CSS: ${report.dropped.join(", ")}`, surface.id, name);
+    }
+    view.shadow.adoptedStyleSheets = [...next.values()].map(entry => entry.sheet);
+    view.sheets = next;
+  };
+  const update = (surface: Surface, delta?: Delta) => {
+    let view = mounted.get(surface.id);
+    const opened = view?.store.surface !== surface;
+    if (!view || opened) {
+      close(surface.id);
+      const container = doc.createElement("div");
+      container.className = "tsp-surface";
+      container.style.height = "100%";
+      container.dataset.tspSurface = surface.id;
+      const shadow = container.attachShadow({ mode: "open" });
+      const style = doc.createElement("style");
+      style.textContent = css;
+      const content = doc.createElement("div");
+      content.className = "sf-host";
+      shadow.append(style, content);
+      const store = new ViewStore(surface, renderers, send);
+      view = { host: container, shadow, store, root: createRoot(content), scope: `sf${++nextScope}`, sheets: new Map() };
+      mounted.set(surface.id, view);
+      host.append(container);
+      render(view);
+    }
+    view.store.update(delta);
+    if (opened || delta?.reset) styles(surface);
+    if (delta?.error) error(delta.error, surface.id);
+  };
+  const replay = new Replay(registry, {
+    update, close, warn: error, style: styles, styleError: (sf, sheet, msg) => error(msg, sf, sheet),
+    hello: body => {
+      if (!object(body) || body.q !== "hello") return;
+      app = text(body.app);
+      for (const view of mounted.values()) render(view);
+      if (Array.isArray(body.v) && body.v.includes(1)) {
+        options.send({ verb: "r", body: { r: "hello", v: 1, term: "web", kinds: [...kinds], features: ["dock", "styles", "font"], dark } });
+      }
+    },
+  });
+  const visibility = () => replay.visibility(doc.hidden);
+  doc.addEventListener("visibilitychange", visibility);
+  visibility();
+  return {
+    accept(message: Message) { replay.accept(message); },
+    theme(value: boolean) {
+      if (dark === value) return;
+      dark = value;
+      for (const view of mounted.values()) {
+        render(view);
+        if (view.store.canAct()) send({ ev: "theme", sf: view.store.surface.id, dark });
+      }
+    },
+    dispose() {
+      doc.removeEventListener("visibilitychange", visibility);
+      for (const id of mounted.keys()) close(id);
+    },
+  };
+}

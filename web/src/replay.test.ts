@@ -121,3 +121,31 @@ test.skipIf(!longFixture)("the SDK long exchange evicts the first row in frame 1
 test("bad recorder envelopes identify the line", () => {
   expect(() => [...parseRecording('\n{"dir":"out"}')]).toThrow("TSP recording line 2");
 });
+
+test("sheets retain order, respect the byte limit and arrive together on resume", () => {
+  const changes: string[][] = [];
+  const errors: string[] = [];
+  const styles = (surface: Surface) => changes.push([...replay.sheets(surface)].map(({ name, css }) => `${name}:${css}`));
+  const replay = new Replay(registry, {
+    update: (surface, delta) => { if (delta?.reset) styles(surface); }, style: styles,
+    close: () => {}, warn: msg => { throw new Error(msg); }, styleError: (_, __, msg) => errors.push(msg),
+  });
+  const sheet = (name: string, css: unknown) => replay.accept({ dir: "out", verb: "s", body: { sf: "s1", name, css } });
+  replay.accept(open);
+  sheet("app", "a{}");
+  sheet("later", "b{}");
+  sheet("app", "a{color:red}");
+  sheet("later", "ğ".repeat(131072));
+  sheet("bad name", ".a{}");
+  expect(errors).toEqual(["Surface stylesheet limit exceeded", "Invalid sheet name"]);
+  expect(changes.at(-1)).toEqual(["app:a{color:red}", "later:b{}"]);
+  replay.visibility(true);
+  sheet("app", null);
+  sheet("later", "c{}");
+  expect(changes).toHaveLength(3);
+  replay.visibility(false);
+  expect(changes.at(-1)).toEqual(["later:c{}"]);
+  replay.accept({ dir: "out", verb: "x", body: { id: "s1" } });
+  replay.accept(open);
+  expect([...replay.sheets(replay.surface("s1")!)]).toEqual([]);
+});

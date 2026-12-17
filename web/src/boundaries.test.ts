@@ -9,6 +9,7 @@ const layers = {
   engine: ["engine"],
   link: ["link"],
   core: ["core"],
+  tsp: ["tsp", "engine"],
   screens: ["screens", "core", "engine", "link"],
 };
 type Layer = keyof typeof layers;
@@ -20,7 +21,7 @@ function canImport(layer: Layer, file: string, name: string) {
   }
   if (isAbsolute(name) || name.startsWith("#")) return false;
   return layer === "screens" ||
-    (layer === "core" && !/(?:^|[\/@_-])(?:collab|tern|tsp)(?:$|[\/@_-])/i.test(name));
+    ((layer === "core" || layer === "tsp") && !/(?:^|[\/@_-])(?:collab|tern|tsp)(?:$|[\/@_-])/i.test(name));
 }
 
 test("module dependencies point from screens to independent layers", () => {
@@ -33,8 +34,9 @@ test("module dependencies point from screens to independent layers", () => {
       if ((layer === "engine" || layer === "link") && /\.[jt]sx$/.test(entry.name)) {
         violations.push(`${relative(root, file)} → JSX`);
       }
-      const { importedFiles, referencedFiles, typeReferenceDirectives } =
-        ts.preProcessFile(readFileSync(file, "utf8"), true, true);
+      const source = readFileSync(file, "utf8");
+      const { importedFiles, referencedFiles, typeReferenceDirectives } = ts.preProcessFile(source, true, true);
+      if (layer === "tsp" && /\bcollab\b/i.test(source)) violations.push(`${relative(root, file)} → application name`);
       for (const { fileName } of [...importedFiles, ...referencedFiles, ...typeReferenceDirectives]) {
         if (!canImport(layer, file, fileName)) violations.push(`${relative(root, file)} → ${fileName}`);
       }

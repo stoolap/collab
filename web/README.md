@@ -100,3 +100,50 @@ into the node ID in the recording.
 Open `tsp.html?bench`, select the long record, and replay it. The JSON
 reports model application and synchronous DOM update time in milliseconds
 per frame. It does not measure browser layout or paint.
+
+## TSP component library
+
+`src/tsp/index.tsx` exports `mountTsp(element, { send, dark })`. Give it a
+container with a height. Pass decoded TSP messages to `accept({ dir, verb,
+body })`; `send` receives `r` and `e` messages. The caller owns the transport.
+Use `theme(dark)` to change appearance and `dispose()` to remove the view.
+`framework.html` starts with an independent layout demo. Pick an SDK JSONL
+recording to inspect its last drawn frame. The library itself processes `x`
+and closes the surface; only the inspection page holds the last frame.
+
+The first nine renderers implement the layout family. Add a renderer with
+`renderers: { kind: { View, props } }`. `View` receives the node, its common
+DOM attributes, and its children. Use `press(resolve, activate)` for an action
+whose target can change while pressed; `resolve` checks the current node on
+both press and release. `emit` adds the current node and surface IDs. The
+`hello` reply describes only registered renderers; a placeholder is not a
+capability. `registry.json` remains the corpus and prototype vocabulary, not
+the new library's capability list.
+
+Layout hooks and extents are based on `tern docs elements/layout` and
+`tern docs protocol/surfaces` from Tern 0.9.59 (`121fc3e`). Scroll uses native
+browser bars and anchoring; icons use web marks until the icon renderer lands.
+This entry does not emulate terminal scrollback, `adopt`, or the terminal's
+screen-buffer stacking policy. The input task adds focus, reveal and scroll
+operations. Text and tool renderers are separate tasks.
+
+Each surface has separate sheets, a shadow root and zero-specificity selector
+prefixes. Constructable stylesheets parse the CSS off the document. The library
+drops external resource functions, fixed or indirect positioning and unsupported
+at-rules, and rewrites literal animation names owned by the sheet. Programs
+should use literal animation names rather than pass private names through custom
+properties. The demo also blocks subresource loads and form submission with a
+CSP; a consumer should set its own equivalent policy.
+
+Run `sh web/check.sh` for the unit tests and build. With a Vite dev server on
+loopback, run the CSS and layout checks in Chromium:
+
+```sh
+CHROMIUM=/path/to/chrome node web/framework-browser.mjs http://127.0.0.1:5173
+```
+
+Pass the exported SDK corpus directory and an existing output directory as the
+last two arguments to capture the independent demo, conversation, permission
+and task panel, and to report stylesheet selector coverage over the corpus's
+final views. `CHROMIUM_NO_SANDBOX=1` is only for a test container where the
+browser sandbox cannot start.

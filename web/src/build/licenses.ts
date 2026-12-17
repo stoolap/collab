@@ -19,5 +19,6 @@ export function licenses(root: string): string {
     const meta = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { license?: string };
     parts.push(`${name} ${p.version ?? ""} · ${meta.license ?? p.license ?? "no licence field"}\n\n${file ? readFileSync(join(dir, file), "utf8").trim() : "(no licence file in the package)"}`);
   }
+  parts.push(readFileSync(join(root, "src/tsp/TERN-LICENSE.txt"), "utf8").trim());
   return parts.join("\n\n" + "-".repeat(72) + "\n\n") + "\n";
 }

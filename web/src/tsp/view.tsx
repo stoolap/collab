@@ -1,0 +1,75 @@
+import { memo, useCallback, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { attrsFor, classes, text, type Renderer } from "./common";
+import type { ViewStore } from "./store";
+
+const regionIds = ["main", "dock", "layer"] as const;
+
+function useNode(store: ViewStore, id: string) {
+  const subscribe = useCallback((notify: () => void) => store.subscribe(id, notify), [store, id]);
+  return useSyncExternalStore(subscribe, () => store.node(id));
+}
+
+const Item = memo(function Item({ store, id }: { store: ViewStore; id: string }) {
+  const node = useNode(store, id);
+  if (!node) return null;
+  const renderer: Renderer | undefined = Object.hasOwn(store.kinds, node.kind) ? store.kinds[node.kind] : undefined;
+  const attrs = attrsFor(node, !!renderer);
+  const child = (childId: string): ReactNode => <Item key={childId} id={childId} store={store} />;
+  const children = node.children.map(child);
+  if (!renderer) return <div {...attrs} data-kind={node.kind}><div className="sf-unsupported-label">Unsupported: {node.kind}{
+    (text(node.props.head) || text(node.props.title)) && <> — {text(node.props.head) || text(node.props.title)}</>}</div>{children}</div>;
+  const action = (current: typeof node) => {
+    const actions = current.props.actions;
+    return typeof actions === "object" && actions && "click" in actions ? text(actions.click) : undefined;
+  };
+  const emit = (event: Parameters<ViewStore["emit"]>[0]) => store.emit({ ...event, id });
+  const press = (resolve: typeof action, activate: (action: string) => void) => store.press(id, resolve, activate);
+  const click = action(node);
+  if (click && click !== "toggle") {
+    attrs.className += " sf-act";
+    const events = press(action, act => emit({ ev: "action", act }));
+    // A child's own interaction does not activate its ancestors.
+    attrs.onPointerDown = e => { e.stopPropagation(); events.onPointerDown(e); };
+    attrs.onPointerCancel = events.onPointerCancel;
+    attrs.onClick = e => { e.stopPropagation(); events.onClick(e); };
+  }
+  return <renderer.View node={node} attrs={attrs} child={child} children={children}
+    emit={emit} canAct={() => store.canAct(id)} press={press} />;
+});
+
+function Region({ store, id, scope, app }: { store: ViewStore; id: typeof regionIds[number]; scope: string; app?: string }) {
+  const node = useNode(store, id);
+  const rootId = store.surface.id;
+  const subscribe = useCallback((notify: () => void) => store.subscribe(rootId, notify), [store, rootId]);
+  const roots = useSyncExternalStore(subscribe, store.roots);
+  return <div className={classes("sf-region", `sf-${id}`, store.surface.options.font === "sans" && "sf-sans")}
+    data-scope={scope} data-surface={text(store.surface.options.role)} data-role={text(node?.props.role)} data-app={app}>
+    {node?.children.map(child => <Item key={child} id={child} store={store} />)}
+    {id === "main" && roots.filter(child => !regionIds.some(region => region === child)).map(child => <Item key={child} id={child} store={store} />)}
+  </div>;
+}
+
+export function SurfaceView({ store, scope, app, dark }: { store: ViewStore; scope: string; app?: string; dark: boolean }) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  const pinned = useRef(true);
+  useLayoutEffect(() => {
+    const view = scroller.current!;
+    const content = body.current!;
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => { if (pinned.current) view.scrollTop = view.scrollHeight; });
+    observer.observe(content);
+    observer.observe(view);
+    return () => observer.disconnect();
+  }, []);
+  return <div className="sf-surface" data-theme={dark ? "dark" : "light"}>
+    <div className="sf-main-viewport" ref={scroller} onScroll={e => {
+      const view = e.currentTarget;
+      pinned.current = view.scrollHeight - view.clientHeight - view.scrollTop < 2;
+    }}>
+      <div ref={body}><Region store={store} id="main" scope={scope} app={app} /></div>
+    </div>
+    <Region store={store} id="dock" scope={scope} app={app} />
+    <Region store={store} id="layer" scope={scope} app={app} />
+  </div>;
+}
