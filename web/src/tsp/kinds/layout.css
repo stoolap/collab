@@ -28,6 +28,8 @@
 .sf-surface[data-theme="dark"] { color-scheme: dark; }
 :where(.sf-surface *) { box-sizing: border-box; }
 .sf-main-viewport { flex: 1; min-height: 0; overflow: auto; }
+/* While following, only the tail anchors the viewport. While reading, the browser anchors the visible text. */
+.sf-main-viewport[data-following] { overflow-anchor: none; }
 .sf-region { display: flex; flex-direction: column; min-width: 0; }
 /* The region defines the rhythm. Only its direct children are rendered as nodes. */
 .sf-main { gap: var(--sf-block-gap, 16px); padding-block: 6px; }

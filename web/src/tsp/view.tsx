@@ -84,9 +84,16 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal }: {
   const body = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
   const ime = useRef<HTMLTextAreaElement>(null);
-  const pinned = useRef(true);
+  const followedTop = useRef<number | undefined>(undefined);
+  const followEnd = useCallback(() => {
+    const view = scroller.current;
+    if (!view) return;
+    view.toggleAttribute("data-following", true);
+    view.scrollTop = view.scrollHeight;
+    followedTop.current = view.scrollTop;
+  }, []);
   useLayoutEffect(() => {
-    const keyboard = attach(store, surface.current!, ime.current!, () => scroller.current);
+    const keyboard = attach(store, surface.current!, ime.current!, () => scroller.current, followEnd);
     store.ime = ime.current!;
     store.keys = keyboard.focus;
     // A focus op takes the keys only when nothing else on the page holds them.
@@ -98,21 +105,26 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal }: {
     };
     store.onFocus();
     return () => { keyboard.dispose(); store.onFocus = store.keys = store.ime = undefined; };
-  }, [store]);
+  }, [store, followEnd]);
   useLayoutEffect(() => {
     const view = scroller.current!;
     const content = body.current!;
     if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => { if (pinned.current) view.scrollTop = view.scrollHeight; });
+    const observer = new ResizeObserver(() => { if (view.hasAttribute("data-following")) followEnd(); });
     observer.observe(content);
     observer.observe(view);
     return () => observer.disconnect();
-  }, []);
+  }, [followEnd]);
   return <StoreContext.Provider value={store}><ToastProvider><div className="sf-surface" ref={surface} tabIndex={-1} data-theme={dark ? "dark" : "light"} data-mode={text(store.surface.options.mode)}>
     <textarea className="sf-ime" ref={ime} aria-hidden="true" tabIndex={-1} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} />
-    <div className="sf-main-viewport" ref={scroller} onScroll={e => {
+    <div className="sf-main-viewport" ref={scroller} tabIndex={0} data-following="" onScroll={e => {
       const view = e.currentTarget;
-      pinned.current = view.scrollHeight - view.clientHeight - view.scrollTop < 2;
+      const top = view.scrollTop;
+      // More content can arrive after our write but before its scroll event. Compare the
+      // written position, not the new height. An explicit scroll/reveal can still unpin.
+      if (e.nativeEvent.isTrusted && top === followedTop.current) return;
+      followedTop.current = undefined;
+      view.toggleAttribute("data-following", view.scrollHeight - view.clientHeight - top <= 2);
     }}>
       <div className="sf-main-content" ref={body}><Region store={store} id="main" scope={scope} app={app} fold={fold} reveal={reveal} /></div>
     </div>

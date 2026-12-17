@@ -580,6 +580,181 @@ try {
     assert.ok(at[viewport].scroll > 0 && Math.abs(at["main.10"].top - at[viewport].top) < 1, "the first frame's reveal did not hold");
     console.log("Chromium: reveal and scroll move main's viewport and a dock list as Tern documents, from the first frame on");
   }
+
+  // A scroll event can arrive after the next frame has already grown the document.
+  {
+    const follow = async () => {
+      const { mountTsp } = await import("/src/tsp/index.tsx");
+      const host = document.createElement("main");
+      host.style.cssText = "position:fixed;inset:0;background:white";
+      document.body.append(host);
+      const tsp = mountTsp(host, { send() {} });
+      const out = (verb, body) => tsp.accept({ dir: "out", verb, body });
+      const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+      const draw = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const gaps = {};
+      try {
+        for (const [interval, count] of [[0, 180], [5, 200], [100, 30]]) {
+          let s = 0;
+          const frame = ops => out("f", { sf: "follow", s: ++s, ops });
+          out("o", { id: "follow", mode: "inline", role: "omp.session" });
+          frame([["add", "main", "follow", null, { id: "main", k: "col", c: [
+            { id: "log", k: "scroll", p: { stick: "end", max: { h: "6lines" } }, c: [] },
+            { id: "ansi", k: "ansi", p: { follow: true, max: { h: "6lines" }, text: "Start of output" } },
+          ] }]]);
+          await draw();
+          const root = host.querySelector(".tsp-surface").shadowRoot;
+          const views = [".sf-main-viewport", ".sf-scroll-view", "[data-id=ansi]"].map(sel => root.querySelector(sel));
+          const worst = [0, 0, 0];
+          for (let i = 0; i < count; i++) {
+            const line = `Message ${i} with some words in it.`;
+            frame([
+              ["add", `m${i}`, "main", null, { id: `m${i}`, k: "text", p: { text: line } }],
+              ["add", `l${i}`, "log", null, { id: `l${i}`, k: "text", p: { text: line } }],
+              ["text", "ansi", "append", `\n${line}`],
+            ]);
+            await wait(interval);
+            if (i % 10 === 9) {
+              await draw();
+              for (const [n, el] of views.entries()) worst[n] = Math.max(worst[n], el.scrollHeight - el.clientHeight - el.scrollTop);
+            }
+          }
+          gaps[interval] = worst;
+          out("x", { id: "follow" });
+          await draw();
+        }
+        return gaps;
+      } finally { tsp.dispose(); host.remove(); }
+    };
+    const gaps = await evaluate(`(${follow})()`);
+    console.log("Chromium: largest following gaps (main, stick, ansi)", gaps);
+    for (const [interval, positions] of Object.entries(gaps)) {
+      assert.ok(positions.every(gap => gap <= 2), `${interval} ms frames lost the end: ${positions.join(", ")} px`);
+    }
+  }
+
+  {
+    const out = (verb, body) => ({ dir: "out", verb, body });
+    let s = 0;
+    const frame = ops => out("f", { sf: "follow", s: ++s, ops });
+    const rows = Array.from({ length: 100 }, (_, i) => ({ id: `row${i}`, k: "text", p: { text: `History row ${i}` } }));
+    await evaluate(`window.drawKind(${JSON.stringify([
+      out("o", { id: "follow", mode: "inline" }), frame([
+        ["add", "main", "follow", null, { id: "main", k: "col", c: rows }],
+        ["add", "dock", "follow", null, { id: "dock", k: "col", c: [
+          { id: "composer", k: "col", p: { composerPart: "composer" }, c: [
+            { id: "draft", k: "editor", p: { text: "Send this", sendable: true, variant: "field" } },
+          ] },
+        ] }], ["focus", "draft"],
+      ]),
+    ])}, false)`);
+    await evaluate(`void (window.followView = document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-main-viewport'))`);
+    const tick = () => evaluate(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+    const settle = async () => { await new Promise(r => setTimeout(r, 300)); await tick(); };
+    const apply = async ops => { await evaluate(`window.kind.accept(${JSON.stringify(frame(ops))})`); await tick(); };
+    const top = () => evaluate("followView.scrollTop");
+    const gap = () => evaluate("followView.scrollHeight - followView.clientHeight - followView.scrollTop");
+    const end = async label => {
+      const distance = await gap();
+      assert.ok(distance <= 2, `${label}: ${distance} px from the end`);
+    };
+    const key = async (key, code = key, modifiers = 0) => {
+      const windowsVirtualKeyCode = { ArrowUp: 38, Home: 36, End: 35, PageUp: 33, Enter: 13, " ": 32 }[key];
+      for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, code, modifiers, windowsVirtualKeyCode,
+        text: type === "keyDown" && key === " " ? key : undefined });
+    };
+    const focus = async target => evaluate(`followView${target === "draft" ? ".getRootNode().querySelector('.sf-ime')" : ""}.focus({ preventScroll: true })`);
+    const wheel = async deltaY => {
+      await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 400, y: 400, deltaX: 0, deltaY });
+      await settle();
+    };
+    const preserves = async label => {
+      const before = await top();
+      assert.ok((await gap()) > 2, `${label} must leave the end`);
+      await apply([["text", "row99", "append", "\nNew line while reading"]]);
+      assert.equal(await top(), before, `${label} must keep the reading position`);
+    };
+
+    await end("first frame follows");
+    await apply([["text", "row99", "append", "\nMore lines".repeat(12)]]);
+    await end("one expanding message follows");
+    await apply([["add", "approval", "dock", "composer", { id: "approval", k: "text", p: { text: "Approval\n".repeat(10) } }]]);
+    await end("a growing dock follows");
+    await apply([["del", "approval"]]);
+    await end("a shrinking dock follows");
+    const initialHeight = await evaluate("followView.scrollHeight");
+    await evaluate(`for (const el of followView.querySelectorAll('.sf-text')) { el.style.fontSize = '20px'; el.style.lineHeight = '30px'; }`);
+    await tick();
+    assert.ok(await evaluate("followView.scrollHeight") > initialHeight, "font metrics changed");
+    await end("font metrics change follows");
+    await evaluate(`followView.style.cssText = 'height:500px;flex:none'`);
+    await tick();
+    await end("viewport resize follows");
+    await evaluate(`followView.style.cssText = ''`);
+    await tick();
+
+    await wheel(-400);
+    await preserves("wheel");
+    if (shots) await capture("following-while-reading");
+    await wheel(10000);
+    await apply([["text", "row99", "append", "\nResumed by wheel"]]);
+    await end("wheel to the end resumes following");
+
+    for (const [button, code, modifiers] of [["PageUp"], ["ArrowUp"], ["Home"], [" ", "Space", 8]]) {
+      await focus("main");
+      await key(button, code, modifiers);
+      await settle();
+      await preserves(button === " " ? "Shift+Space" : button);
+      await key("End");
+      await settle();
+      await end(`End resumes after ${button}`);
+    }
+
+    const thumb = await evaluate(`(() => {
+      const rect = followView.getBoundingClientRect();
+      const width = followView.offsetWidth - followView.clientWidth;
+      return { x: Math.round(rect.right - width / 2), y: Math.round(rect.bottom - followView.clientHeight ** 2 / followView.scrollHeight / 2), width };
+    })()`);
+    assert.ok(thumb.width > 0, "the test must have a native scrollbar");
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", x: thumb.x, y: thumb.y, button: "left", buttons: 1, clickCount: 1 });
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: thumb.x, y: thumb.y - 100, button: "left", buttons: 1 });
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: thumb.x, y: thumb.y - 100, button: "left", clickCount: 1 });
+    await settle();
+    await preserves("scrollbar drag");
+    await wheel(10000);
+
+    await send("Emulation.setTouchEmulationEnabled", { enabled: true });
+    try {
+      await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 400, y: 250 }] });
+      for (const y of [275, 300, 325, 350]) {
+        await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 400, y }] });
+        await tick();
+      }
+      // Do not let a fling affect the reading-position check.
+      await settle();
+      await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await settle();
+      await preserves("touch scroll");
+    } finally { await send("Emulation.setTouchEmulationEnabled", { enabled: false }); }
+    await wheel(10000);
+    await focus("draft");
+    await key("PageUp");
+    await settle();
+    await preserves("PageUp from composer");
+    await apply([["set", "composer", { stay: true }]]);
+    await key("Enter");
+    await preserves("Return in a stay composer");
+    await apply([["set", "composer", { stay: false }]]);
+    await key("Enter", "Enter", 8);
+    await preserves("Shift+Return from composer");
+    await key("Enter");
+    await tick();
+    await end("plain Return resumes before the submitted message arrives");
+    await apply([["text", "row99", "append", "\nSubmitted message"]]);
+    await end("plain Return keeps following after the submitted message arrives");
+    if (shots) await capture("following-after-return");
+    console.log("Chromium: following survives message, dock and font reflow; wheel, scrollbar, touch and keys preserve Tern behavior");
+  }
   // A short pane: the tray's cards shrink to one line, then to dots, and the transcript keeps 200 px.
   {
     const records = readFileSync(new URL("tray.jsonl", fixtures), "utf8").trim().split("\n").map(JSON.parse).filter(record => record.dir === "out");

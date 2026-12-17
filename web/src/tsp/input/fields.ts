@@ -95,7 +95,7 @@ export interface Keyboard { dispose(): void; focus(): void }
  * Take the keys of one surface. `root` is the surface's element, `input` the hidden
  * text area that holds the keys and composes IME text at the focused caret.
  */
-export function attach(store: ViewStore, root: HTMLElement, input: HTMLTextAreaElement, page: () => HTMLElement | null): Keyboard {
+export function attach(store: ViewStore, root: HTMLElement, input: HTMLTextAreaElement, page: () => HTMLElement | null, followEnd: () => void): Keyboard {
   const { program } = store;
   const own = () => root.getRootNode() as ShadowRoot | Document;
   const focused = () => { const node = store.focus ? store.node(store.focus) : undefined; return isField(node) ? node : undefined; };
@@ -199,6 +199,9 @@ export function attach(store: ViewStore, root: HTMLElement, input: HTMLTextAreaE
     if (store.tray.key(e, blankDraft)) return e.preventDefault(), keys();
     const node = focused();
     const primary = program.mac ? e.metaKey : e.ctrlKey;
+    const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
+    if (target === page() && (plain || e.key === " " && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) &&
+      ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key)) return;
     // Copy a selection of the page in the browser; paste goes as a paste, not as a key.
     if (primary && !e.altKey && e.code === "KeyC" && !(native(store, node) && selection(store, node)) && picked()) return;
     if (primary && !e.altKey && !e.shiftKey && e.code === "KeyV") return keys();
@@ -212,7 +215,7 @@ export function attach(store: ViewStore, root: HTMLElement, input: HTMLTextAreaE
       return keys();
     }
     // In an inline surface's dock composer, PgUp and PgDn page `main` unless an overlay is open at its caret.
-    if ((e.key === "PageUp" || e.key === "PageDown") && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && node?.kind === "editor" &&
+    if ((e.key === "PageUp" || e.key === "PageDown") && plain && node?.kind === "editor" &&
       (store.surface.options.mode ?? "inline") === "inline" && inDock(store, node) && !caretOverlay(store, node.id)) {
       const view = page();
       if (view) {
@@ -233,6 +236,9 @@ export function attach(store: ViewStore, root: HTMLElement, input: HTMLTextAreaE
       const left = ahead.text.slice(0, previous(ahead.text, ahead.text.length));
       store.typeAhead(node!.id, left ? { ...ahead, text: left } : undefined);
     }
+    // A plain Return in the dock composer goes to the live end before the reply arrives.
+    if (e.key === "Enter" && plain && node?.kind === "editor" && target === input && !caretOverlay(store, node.id) &&
+      (store.surface.options.mode ?? "inline") === "inline" && returnsToEnd(store, node)) followEnd();
     write(data);
     keys();
   };
@@ -311,6 +317,14 @@ export function attach(store: ViewStore, root: HTMLElement, input: HTMLTextAreaE
 
 function inDock(store: ViewStore, node: Node) {
   for (let at: Node | undefined = node; at; at = store.node(at.parent)) if (at.id === "dock" && at.parent === store.surface.id) return true;
+  return false;
+}
+
+function returnsToEnd(store: ViewStore, node: Node) {
+  for (let at: Node | undefined = node; at; at = store.node(at.parent)) {
+    if (at.props.stay === true) return false;
+    if (at.id === "dock" && at.parent === store.surface.id) return true;
+  }
   return false;
 }
 
