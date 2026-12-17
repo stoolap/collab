@@ -221,6 +221,7 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
   const down = (e: ReactPointerEvent<HTMLElement>) => {
     if (e.button !== 0 || readonly || !live || (e.target as HTMLElement).closest(".sf-in-act")) return;
     e.preventDefault();
+    store.tray.select(undefined);
     const el = box.current!;
     if (store.focus !== node.id) emit({ ev: "focus" });
     store.keys?.();

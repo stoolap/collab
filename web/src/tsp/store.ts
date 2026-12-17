@@ -3,6 +3,7 @@ import type { EventBody, NodeView, Renderers } from "./common";
 import { clamp } from "./fields";
 import { Controls } from "./form";
 import type { KeyModes } from "./keys";
+import { TrayKeys } from "./tray-keys";
 
 const empty: readonly string[] = [];
 const regions = new Set(["main", "dock", "layer"]);
@@ -55,6 +56,7 @@ export class ViewStore {
   readonly #reported = new WeakSet<Node>();
   readonly #local = new Map<string, FieldLocal>();
   readonly fields = new Map<string, FieldDom>();
+  readonly tray = new TrayKeys(this);
   #press?: Press;
   /** The `el` checkboxes and radios the user flipped. */
   readonly controls: Controls = new Controls(this);

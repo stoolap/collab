@@ -183,7 +183,7 @@ act. Every action goes on the `omp.tray` node, as Tern sends it:
   Kill asks again on the card and sends `tray.kill` only on a second press
   within 3 s.
 - The cards come in 250 ms after `quiet` clears and fold to dots about 1 s
-  after it is set, never while the pointer or a menu is in the tray.
+  after it is set, never while the pointer, a menu or the keyboard is in the tray.
 - A short pane steps from cards to one row to dots, so the transcript keeps
   200 px. Tern 0.9.59 keeps an open peek and drops the cards there; the web
   follows the doc.
@@ -192,12 +192,14 @@ act. Every action goes on the `omp.tray` node, as Tern sends it:
   action.
 
 `events/tray.gestures` replays Tern's recorded clicks and menu picks in
-jsdom and Chromium.
+jsdom and Chromium. `fixtures/tray-keyboard/` checks the same key path as the
+composer: ←← enters the tray on a blank draft, arrow keys move between MAIN,
+cards and finished rows, and Escape closes the peek. The selection ring is
+only visible while the tray has the keyboard.
 
 Not done yet, with the reason:
-- The keys (←← into the tray and the moves in it) come with the shared key
-  path in the next part; the Work Tape and the hello `tray` feature come
-  after the overlay, so collab sends no tray to the web until then.
+- The Work Tape still needs its events. Until it is ready, the web does not
+  announce the `tray` feature in hello, so collab sends no tray.
 - The dots draw in the tray's place: the web has no status row.
 - No phone chip (`agents.open`): the web has no phone front end.
 - The lane has no hover tip or scrub yet.

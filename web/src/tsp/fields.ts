@@ -107,6 +107,10 @@ export function attach(store: ViewStore, root: HTMLElement, input: HTMLTextAreaE
   const write = (data: string) => { if (data && store.canAct()) program.write(data); };
   const keys = () => { if (own().activeElement !== input) input.focus({ preventScroll: true }); };
   const secret = (node: Node) => node.kind === "input" && node.props.secret === true;
+  const blankDraft = () => {
+    const node = focused();
+    return node?.kind === "editor" && inDock(store, node) && !model(store, node).text.trim() && !store.local(node.id).ahead?.text.trim();
+  };
 
   // Typed text: an `edit` over the native selection, else bytes for the program, drawn ahead at its caret.
   const typed = (text: string) => {
@@ -191,6 +195,7 @@ export function attach(store: ViewStore, root: HTMLElement, input: HTMLTextAreaE
     if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
     const target = e.target as HTMLElement;
     if (target !== input && target.matches("input, textarea, select, [contenteditable]")) return;
+    if (store.tray.key(e, blankDraft)) return e.preventDefault(), keys();
     const node = focused();
     const primary = program.mac ? e.metaKey : e.ctrlKey;
     // Copy a selection of the page in the browser; paste goes as a paste, not as a key.

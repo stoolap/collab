@@ -198,7 +198,15 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
   const readonly = p.readonly === true;
   const root = useRef<HTMLDivElement>(null);
   const strip = useRef<HTMLDivElement>(null);
-  const [selected, setSelected] = useState<string>();
+  const keyboard = useSyncExternalStore(store.tray.subscribe, store.tray.snapshot);
+  const selected = keyboard.card ?? undefined;
+  const inTray = keyboard.card !== undefined;
+  const looking = peek && (text(p.peek) ?? peek.ref);
+  useLayoutEffect(() => {
+    store.tray.update({ id: node.id, cards, viewed: viewed.name, exit: viewed.exit,
+      peek: peek && { id: peek.id, ref: looking ?? peek.ref }, focus: p.focus });
+  }, [store, node.id, cards, viewed.name, viewed.exit, peek, looking, p.focus]);
+  useLayoutEffect(() => () => store.tray.remove(node.id), [store, node.id]);
   const [kill, setKill] = useState<string>();
   const [menu, setMenu] = useState<{ card: Card; x: number; y: number }>();
   const [inside, setInside] = useState(false);
@@ -222,7 +230,7 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
   // While the composer views an agent, the tray holds its cards up and marks that agent's card.
   const live = cards.length > 0 && (p.quiet !== true || !!viewed.name);
   const [shown, setShown] = useState(live);
-  const held = inside || summoned || !!entries.length || !!armed;
+  const held = inTray || inside || summoned || !!entries.length || !!armed;
   useEffect(() => {
     if (live === shown || (!live && held)) return;
     const timer = setTimeout(() => setShown(live), live ? comeInMs : foldMs);
@@ -262,23 +270,42 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
     const l = el.scrollLeft > 1, r = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
     setMore(was => was.l === l && was.r === r ? was : { l, r });
   }, []);
-  useLayoutEffect(scrolled, [scrolled, cards.length, width, shown, tier.tier]);
+  const mode = inTray && tier.tier === "dots" ? "row" : tier.tier;
+  const open = cards.length > 0 && (shown || summoned || inTray) && mode !== "dots";
+  useLayoutEffect(scrolled, [scrolled, cards.length, width, open, mode]);
+  // Bring a keyboard selection into view. Viewing alone does not move the strip.
+  const selectedId = selected === undefined ? undefined : cards.find(card => card.ref === selected)?.id;
+  useLayoutEffect(() => {
+    if (keyboard.card === undefined) return;
+    const el = strip.current;
+    if (el && keyboard.card === null) { el.scrollLeft = 0; return; }
+    const card = [...el?.children ?? []].find(child => child instanceof HTMLElement && child.dataset.id === selectedId) as HTMLElement | undefined;
+    if (!el || !card) return;
+    if (card.offsetLeft < el.scrollLeft || card.offsetLeft + card.offsetWidth > el.scrollLeft + el.clientWidth) el.scrollLeft = card.offsetLeft;
+  }, [selectedId, keyboard.card, open, mode]);
+  useLayoutEffect(() => {
+    if (keyboard.row && tier.peek) root.current?.querySelector("[data-key-selected]")?.scrollIntoView?.({ block: "nearest" });
+  }, [keyboard.row, tier.peek]);
 
-  const open = cards.length > 0 && (shown || summoned) && tier.tier !== "dots";
   // The one-line tier shows the selected card, the viewed one, at rest the first.
   const line = [selected, viewed.name].find(ref => cards.some(card => card.ref === ref)) ?? cards[0]?.ref;
   const visible = Math.max(1, Math.min(cards.length, Math.floor(width / cardMinPx)));
   const cardWidth = width ? Math.floor(width / visible) : undefined;
 
   // The card whose closer look shows: a click on it closes the look.
-  const looking = peek && (text(p.peek) ?? peek.ref);
+  const openCard = (card: Card) => {
+    store.tray.select(card.item === "agent" ? card.ref : undefined);
+    act("tray.open", card.ref);
+  };
   const click = (card: Card) => {
-    setSelected(card.ref);
-    if (card.look && tier.peek && tier.tier === "full") act("tray.peek", card.ref === looking ? "" : card.ref);
+    if (card.look && tier.peek && mode === "full") {
+      store.tray.select(card.ref);
+      act("tray.peek", card.ref === looking ? "" : card.ref);
+    }
     else {
       // A card that has no closer look, or no room for one, opens; a look that shows closes first.
       if (looking) act("tray.peek", "");
-      act("tray.open", card.ref);
+      openCard(card);
     }
   };
   const press = (card: Card) => {
@@ -292,26 +319,23 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
     const card = menuCard!;
     setMenu(undefined);
     if (entry.act === "tray.kill") press(card);
+    else if (entry.act === "tray.open") openCard(card);
     else act(entry.act, entry.act === "tray.dismiss_all" ? "" : card.ref);
   };
-  const back = () => {
-    const exit = viewed.exit && store.node(viewed.exit);
-    const click = exit && typeof exit.props.actions === "object" && exit.props.actions && "click" in exit.props.actions ? text(exit.props.actions.click) : undefined;
-    if (exit && click) store.emit({ id: exit.id, ...(click === "select" || click === "activate" ? { ev: click, item: exit.id } : { ev: "action", act: click }) });
-  };
   const dot = (card: Card) => {
-    if (tier.tier === "dots") act("tray.open", card.ref);
-    else setSummoned(true);
+    if (mode === "dots") openCard(card);
+    else { setSummoned(true); store.tray.select(card.ref); }
   };
 
   let body: ReactNode;
   if (open) {
     body = <div className="sf-tray-cards">
-      <button type="button" className={classes("sf-tray-main", !!viewed.exit && "live")} onClick={viewed.exit ? back : undefined}
+      <button type="button" className={classes("sf-tray-main", !!viewed.exit && "live", keyboard.card === null && "sel")}
+        onClick={viewed.exit ? () => store.tray.back() : undefined}
         title={viewed.exit ? "Main session" : undefined}><span className="sf-tray-main-label">Main</span></button>
       <div className="sf-tray-strip" ref={strip} onScroll={scrolled} style={cardWidth ? { "--sf-tray-cw": `${cardWidth}px` } as CSSProperties : undefined}>
         {cards.map(card => <TrayCard key={card.id} card={card} selected={card.ref === selected} viewed={card.ref === viewed.name} line={card.ref === line}
-          kill={card.ref === armed} onClick={click} onOpen={card => act("tray.open", card.ref)} onKill={press} useNodeValue={useNodeValue} child={child}
+          kill={card.ref === armed} onClick={click} onOpen={openCard} onKill={press} useNodeValue={useNodeValue} child={child}
           onMenu={(card, e) => {
             e.preventDefault();
             if (!menuFor(card, readonly).length) return;
@@ -329,8 +353,8 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
         onClick={() => dot(card)}><i className="sf-fg" data-g={card.status} /></span>)}
     </div>;
   }
-  return <div {...attrs} ref={root}
-    className={classes(attrs.className, "sf-tray", `tier-${open ? tier.tier : "dots"}`, open && !!peek && tier.peek && "peek",
+  return <div {...attrs} ref={root} data-keyboard={inTray ? "" : undefined}
+    className={classes(attrs.className, "sf-tray", `tier-${open ? mode : "dots"}`, open && !!peek && tier.peek && "peek",
       more.l && "more-l", more.r && "more-r", !!viewed.name && "viewing", viewed.crumb && "crumb", !cards.length && "sf-void")}
     onPointerEnter={() => setInside(true)} onPointerLeave={() => { setInside(false); setSummoned(false); }}>
     <div className="sf-tray-peek">{peek && child(peek.id)}</div>
@@ -346,8 +370,14 @@ function Stated({ attrs, ...view }: NodeView) {
   return <Row {...view} attrs={{ ...attrs, "data-state": text(p.state), "data-status": text(p.status) } as NodeAttrs} />;
 }
 
+function DoneRow({ attrs, ...view }: NodeView) {
+  const { tray } = useStore();
+  const selected = useSyncExternalStore(tray.subscribe, () => tray.snapshot().row === view.node.id);
+  return <Stated {...view} attrs={{ ...attrs, "data-key-selected": selected ? "" : undefined } as NodeAttrs} />;
+}
+
 export const trayRoles = {
   "omp.tray": { View: Tray, props: [] },
   "omp.tray.ev": { View: Stated, props: [] },
-  "omp.tray.done.item": { View: Stated, props: [] },
+  "omp.tray.done.item": { View: DoneRow, props: [] },
 } satisfies Renderers;

@@ -444,6 +444,28 @@ try {
     }
   }
   console.log(`Chromium: the real mouse and keyboard send Tern's recorded events and key bytes (${checked.join(", ")})`);
+  {
+    const folder = new URL("fixtures/tray-keyboard/", import.meta.url);
+    const read = name => readFileSync(new URL(name, folder), "utf8").trim().split("\n");
+    const records = read("tray.jsonl").map(JSON.parse);
+    const keys = read("keys.txt");
+    await evaluate(`window.drawKind(${JSON.stringify(records)}, false)`);
+    for (const line of keys) await harness("key", line.slice(4));
+    assert.deepEqual(joinKeys(await evaluate("window.kindEvents")), read("keys.events").map(JSON.parse), "tray keyboard");
+    const selection = await evaluate(`(() => {
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      return [root.querySelector('.sf-tray-card[aria-selected=true]')?.dataset.id,
+        root.querySelector('[data-key-selected]')?.dataset.id];
+    })()`);
+    assert.deepEqual(selection, ["done", "wren"]);
+    if (shots) {
+      await capture("tray-keyboard");
+      await evaluate(`window.drawKind(${JSON.stringify(records)}, true)`);
+      for (const line of keys) await harness("key", line.slice(4));
+      await capture("tray-keyboard-dark");
+    }
+    console.log("Chromium: tray keyboard navigation and finished rows match Tern");
+  }
   // Overlay placement, a picker window's `range`, and the `reveal` and `scroll` operations on Chromium's layout.
   {
     const open = { dir: "out", verb: "o", params: {}, body: { id: "s1", mode: "screen" } };

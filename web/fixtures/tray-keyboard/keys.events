@@ -1,0 +1,13 @@
+{"k":"\u001b[D"}
+{"ev":"action","id":"tray","act":"tray.peek","value":"","sf":"s1"}
+{"ev":"action","id":"exit","act":"view.main","sf":"s1"}
+{"ev":"action","id":"tray","act":"tray.peek","value":"cedar","sf":"s1"}
+{"ev":"action","id":"tray","act":"tray.open","value":"cedar","sf":"s1"}
+{"ev":"action","id":"tray","act":"tray.peek","value":"finch","sf":"s1"}
+{"ev":"action","id":"tray","act":"tray.open","value":"finch","sf":"s1"}
+{"ev":"action","id":"tray","act":"tray.peek","value":"","sf":"s1"}
+{"ev":"action","id":"tray","act":"tray.open","value":"pebble/a3","sf":"s1"}
+{"k":"\r\u001b[D"}
+{"ev":"action","id":"tray","act":"tray.open","value":"moss","sf":"s1"}
+{"ev":"action","id":"tray","act":"tray.open","value":"wren","sf":"s1"}
+{"ev":"action","id":"tray","act":"tray.peek","value":"","sf":"s1"}

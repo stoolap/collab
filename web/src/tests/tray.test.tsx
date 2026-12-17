@@ -179,6 +179,8 @@ test("a short pane shrinks the cards to one line, then to the dots, so the trans
     expect(tray().contains("tier-row")).toBe(true);
     expect(view.$(".sf-tray-card.line")!.dataset.id).toBe("dock.tray.moss");
     resize(transcript + 10);
+    expect(tray().contains("tier-row")).toBe(true);
+    act(() => { fireEvent.keyDown(view.$(".sf-ime")!, { key: "Tab" }); });
     expect(tray().contains("tier-dots")).toBe(true);
     view.done();
   } finally {
