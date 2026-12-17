@@ -883,8 +883,10 @@ async function verifyBubbleFills({ evaluate, send, shots, capture }) {
             const body = message.querySelector('.sf-msg-body');
             const style = getComputedStyle(body);
             const { left, right } = body.getBoundingClientRect(), row = message.getBoundingClientRect();
+            const grid = getComputedStyle(message), columns = grid.gridTemplateColumns.split(' ');
+            const columnStart = columns.length === 2 ? parseFloat(columns[0]) + parseFloat(grid.columnGap) : 0;
             return { fill: style.backgroundColor, pad: style.padding, start: style.borderEndStartRadius,
-              end: style.borderEndEndRadius, left: left - row.left, right: row.right - right };
+              end: style.borderEndEndRadius, left: left - row.left - columnStart, right: row.right - right };
           };
           return { own: layout('own'), other: layout('other'), contrast: (${visibleContrast})(root) };
         })()`);
@@ -894,7 +896,7 @@ async function verifyBubbleFills({ evaluate, send, shots, capture }) {
         assert.notEqual(sample.own.fill, "rgba(0, 0, 0, 0)", `${name}: the fill is visible`);
         assert.deepEqual([sample.own.start, sample.own.end, sample.other.start, sample.other.end], ["24px", "6px", "6px", "24px"], name);
         assert.equal(sample.own.right, 0, `${name}: own bubble stays at the right edge`);
-        assert.ok(sample.other.left < sample.other.right, `${name}: the other bubble stays at the left`);
+        assert.ok(Math.abs(sample.other.left) <= 0.5, `${name}: the other bubble starts at the left edge of its column`);
         assert.deepEqual([sample.own.pad, sample.other.pad], ["10px 16px", "10px 16px"], name);
         assert.ok(sample.contrast.checked >= 10, `${name}: both bubbles' text is visible`);
         assert.deepEqual(sample.contrast.low, [], `${name}: bubble text meets 4.5:1 contrast`);
@@ -926,7 +928,10 @@ async function verifyStreamRhythm({ evaluate, send, shots, capture }) {
         const inset = [Math.min(...inner.map(r => r.left)) - outer.left, outer.right - Math.max(...inner.map(r => r.right)),
           Math.min(...inner.map(r => r.top)) - outer.top, outer.bottom - Math.max(...inner.map(r => r.bottom))].map(v => Math.round(v * 10) / 10);
         const img = b.querySelector('img.sf-img-frame');
+        const row = box(b.parentElement), column = parseFloat(getComputedStyle(b.parentElement).gridTemplateColumns.split(' ').at(-1));
         return { pad: getComputedStyle(b).padding, text: b.innerText, inset, ratio: Math.round(outer.width / box(main).width * 100) / 100,
+          fitsColumn: outer.left >= row.right - column - 0.5 && outer.right <= row.right + 0.5,
+          columnUse: outer.width / column, code: !!b.querySelector('pre'),
           image: img && { loaded: img.complete && img.naturalWidth > 0, width: Math.round(box(img).width) },
           lines: Math.round((outer.height - px(b, 'paddingTop') - px(b, 'paddingBottom')) / px(b, 'lineHeight')) };
       });
@@ -967,17 +972,19 @@ async function verifyStreamRhythm({ evaluate, send, shots, capture }) {
     }
     if (scene === "flow") {
       assert.ok(got.bubbles.length >= 4 && got.bubbles.every(b => b.pad === "10px 16px"), `${name}: bubbles are padded 10 by 16 px: ${where}`);
-      // The prompt's bubble; a reply's narrower width limit at 360 px belongs to #2057.
-      assert.ok(got.bubbles.filter(b => b.text.startsWith("Palet")).at(-1).lines === 1, `${name}: a short sentence stays on one line: ${where}`);
+      const short = got.bubbles.filter(b => b.text.startsWith("Palet"));
+      assert.ok(short.length === 2 && short.every(b => b.lines === 1), `${name}: a short sentence stays on one line on either side: ${where}`);
     }
     if (scene === "bubbles") {
       assert.equal(got.bubbles.length, 7, `${name}: every message has a bubble: ${where}`);
       for (const b of got.bubbles) {
-        assert.ok(b.pad === "10px 16px" && b.ratio <= 0.78 + 0.01, `${name}: bubbles are padded 10 by 16 px within 78%: ${where}`);
+        assert.equal(b.pad, "10px 16px", `${name}: bubble padding: ${where}`);
+        assert.ok(b.fitsColumn && (width === 360 || b.ratio <= 0.78 + 0.01), `${name}: bubble fits its column and keeps the wide-screen cap: ${where}`);
         // Text and list lines end short of the right edge; code and images fill the width and keep the padding.
         assert.ok(Math.abs(b.inset[0] - 16) <= 0.5 && b.inset[1] >= 15.5 && Math.abs(b.inset[2] - 10) <= 0.5 && Math.abs(b.inset[3] - 10) <= 0.5,
           `${name}: the content keeps the padding on every side: ${where}`);
       }
+      if (width === 360) assert.ok(got.bubbles.find(b => b.code)?.columnUse > 0.95, `${name}: the code bubble can use the narrow column: ${where}`);
       const images = got.bubbles.filter(b => b.image);
       assert.ok(images.length === 2 && images.every(b => b.image.loaded && b.image.width > 0 && Math.abs(b.inset[1] - 16) <= 0.5),
         `${name}: an image fills its bubble inside the padding: ${where}`);
@@ -1018,9 +1025,13 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
         { dir: 'out', verb: 'o', body: { id: 'reader', role: 'demo.chat' } },
         { dir: 'out', verb: 'f', body: { sf: 'reader', s: 1, ops: [
           region('main', [text('prose', 'A message'), text('second', 'Another message'),
+            { id: 'reply', k: 'message', p: { author: '@fable', variant: 'bubble', side: 'start', avatar: 'reply.avatar' }, c: [
+              { id: 'reply.body', k: 'md', p: { text: 'Palet ayrı görevde bitiyor.' } },
+              { id: 'reply.avatar', k: 'avatar', p: { text: 'fable' } },
+            ] },
             { id: 'source', k: 'code', p: { text: 'fn main() {}' } }]),
           region('dock', [
-            { id: 'permission', k: 'tool', p: { title: 'Run', status: 'ask', ask: { text: 'A long permission\\n'.repeat(80) } } },
+            { id: 'permission', k: 'tool', p: { title: 'Run', status: 'ask', ask: { text: 'A long permission\\n'.repeat(80), always: 'Always allow, every member' } } },
             { id: 'composer', k: 'col', p: { role: 'omp.editor' }, c: [
               { id: 'entry', k: 'editor', p: { text: 'A long draft\\n'.repeat(40), maxLines: 8 } }, text('bar', 'Status bar')] },
           ]),
@@ -1034,12 +1045,43 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
       const rect = s => item(s).getBoundingClientRect();
       const font = s => getComputedStyle(item(s)).fontFamily;
       const main = rect('.sf-main'), editor = rect('[data-id="entry"]'), bar = rect('[data-id="bar"]');
-      const dock = rect('.sf-dock'), button = rect('.sf-tool-ask-btn'), summary = item('.sf-tool-ask-text');
+      const dock = rect('.sf-dock'), summary = item('.sf-tool-ask-text');
+      const ask = getComputedStyle(item('.sf-tool-ask.card'));
+      const body = rect('.sf-tool-ask.card'), foot = rect('.sf-tool-ask-foot'), summaryBox = summary.getBoundingClientRect();
+      const buttons = [...root.querySelectorAll('.sf-tool-ask-btn')];
+      const [deny, always, allow] = buttons.map(el => el.getBoundingClientRect());
+      const denyText = buttons[0].querySelector('.sf-btn-label').getBoundingClientRect();
+      const paints = [];
+      for (const dark of [false, true]) {
+        item('.sf-surface').dataset.theme = dark ? 'dark' : 'light';
+        // Let the button's fill reach the new theme before measuring text against it.
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        await Promise.all(buttons.flatMap(button => button.getAnimations().map(a => a.finished)));
+        const frame = getComputedStyle(item('.sf-tool.ask-card'));
+        const [quiet, secondary] = buttons;
+        paints.push({ fill: frame.backgroundColor, edgeWidth: frame.borderWidth,
+          quiet: getComputedStyle(quiet).backgroundColor, secondary: getComputedStyle(secondary).backgroundColor,
+          contrast: (${visibleContrast})(root) });
+      }
+      item('.sf-surface').dataset.theme = 'light';
+      const lines = document.createRange();
+      const reply = item('[data-id="reply.body"] p');
+      const textNodes = document.createTreeWalker(reply, NodeFilter.SHOW_TEXT);
+      const rows = new Set();
+      while (textNodes.nextNode()) {
+        lines.selectNodeContents(textNodes.currentNode);
+        for (const box of lines.getClientRects()) rows.add(Math.round(box.top));
+      }
       return { width: main.width, aligned: Math.abs(main.left + main.right - editor.left - editor.right) <= 2,
         gap: getComputedStyle(item('.sf-main')).rowGap,
+        bubbleLines: rows.size, bubbleWidth: reply.getBoundingClientRect().width,
+        askPadding: ask.padding, askGap: Math.round(allow.left - always.right), paints,
+        commandGap: foot.top - summaryBox.bottom, footerInset: body.bottom - foot.bottom,
+        denyOffset: denyText.left - summaryBox.left, rightOffset: foot.right - allow.right,
+        buttonsFit: deny.right <= always.left && always.right <= allow.left && buttons.every(el => el.scrollWidth <= el.clientWidth),
         barBottom: bar.bottom <= dock.bottom, bottomGap: rect('.sf-surface').bottom - rect('[data-composer-part="composer"]').bottom,
         editor: editor.height, scroll: summary.scrollHeight > summary.clientHeight && summary.clientHeight > 0,
-        allow: button.height > 0 && button.bottom < editor.top,
+        allow: allow.height > 0 && allow.bottom < editor.top,
         spill: item('.sf-main-viewport').scrollWidth > item('.sf-main-viewport').clientWidth,
         prose: font('[data-id="prose"]'), input: font('[data-id="entry"]'), code: font('[data-id="source"]') };
     })()`);
@@ -1047,6 +1089,19 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
     assert.ok(width >= 1100 ? reader.width === 880 : reader.width < width);
     assert.ok(reader.aligned && reader.editor > 0 && reader.barBottom && reader.scroll && reader.allow && !reader.spill, JSON.stringify(reader));
     assert.equal(reader.bottomGap, 10, "short window keeps room for the permission and draft");
+    assert.equal(reader.askPadding, "12px", `permission inset at ${width}px`);
+    assert.equal(reader.askGap, 8, `permission button gap at ${width}px`);
+    assert.ok(reader.commandGap >= 10 && reader.footerInset >= 12, `permission body and actions have space at ${width}px: ${JSON.stringify(reader)}`);
+    assert.ok(Math.abs(reader.denyOffset) <= 0.5 && Math.abs(reader.rightOffset) <= 0.5 && reader.buttonsFit, `three permission actions fit and align at ${width}px: ${JSON.stringify(reader)}`);
+    for (const paint of reader.paints) {
+      assert.equal(paint.edgeWidth, "1px", `permission has a thin outline on all sides at ${width}px`);
+      assert.equal(paint.quiet, "rgba(0, 0, 0, 0)", "Deny remains quiet");
+      assert.notEqual(paint.secondary, paint.quiet, "Always has a visible fill");
+      assert.ok(paint.contrast.checked >= 8, "permission text and controls are visible");
+      assert.deepEqual(paint.contrast.low, [], "permission text meets 4.5:1 contrast");
+    }
+    assert.notEqual(reader.paints[0].fill, reader.paints[1].fill, "permission fill follows the theme");
+    assert.equal(reader.bubbleLines, 1, `the short reply fits at ${width}px: ${JSON.stringify(reader)}`);
     if (shots && (width === 360 || width === 1100)) {
       await capture(`composer-permission-${width}-light`);
       await evaluate(`(() => { document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-surface').dataset.theme = 'dark'; })()`);
@@ -1200,15 +1255,23 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
         ['set', extras + '.unread', { text: [{ t: 'messages · 1 new', s: 'warning' }], tone: 'warning' }],
         ['add', extras + '.restart', extras, null, { id: extras + '.restart', k: 'seg',
           p: { text: 'Code is newer', icon: 'repeat', tone: 'success', side: 'right' } }],
+        ['set', 'dock.tray.fable', { status: 'failed' }],
+        ['add', 'dock.tray.fable.why', 'dock.tray.fable', null, { id: 'dock.tray.fable.why', k: 'text',
+          p: { text: 'The check was interrupted', role: 'omp.tray.why', tone: 'danger' } }],
       ] } });
       await new Promise(r => requestAnimationFrame(r));
       const root = document.querySelector('.tsp-surface').shadowRoot;
       const color = (suffix, part) => getComputedStyle(root.querySelector('[data-id="' + extras + suffix + '"] ' + part)).color;
       const gray = color('.crew', '.sf-seg-t');
+      const failed = root.querySelector('[data-id="dock.tray.fable"]');
+      const ink = selector => getComputedStyle(failed.querySelector(selector)).color;
+      const mark = getComputedStyle(failed.querySelector('.sf-fg'));
       return { neutral: ['.sf-seg-t', '.sf-seg-ic'].every(part => color('.restart', part) === gray),
-        semantic: color('.unread', '.sf-seg-ic') === gray && color('.unread', '.sf-run') !== gray };
+        semantic: color('.unread', '.sf-seg-ic') === gray && color('.unread', '.sf-run') !== gray,
+        failedText: ['.sf-tray-word', '[data-role="omp.tray.why"]'].every(part => ink(part) === gray),
+        failedMark: parseFloat(mark.borderBottomWidth) > 0 && mark.borderBottomColor !== gray && mark.borderBottomColor !== 'rgba(0, 0, 0, 0)' };
     })()`);
-    assert.deepEqual(colors, { neutral: true, semantic: true }, `composer bar in ${dark ? "dark" : "light"} mode`);
+    assert.deepEqual(colors, { neutral: true, semantic: true, failedText: true, failedMark: true }, `composer and tray in ${dark ? "dark" : "light"} mode`);
   }
   await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
   for (const dark of [false, true]) {

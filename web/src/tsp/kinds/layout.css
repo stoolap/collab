@@ -123,7 +123,6 @@
 .sf-reader .sf-dock > :not(.sf-tray, .sf-editor, :has(> .sf-editor)) { min-height: 0; overflow: auto; }
 .sf-reader .sf-dock > .sf-tool.st-ask { display: flex; flex-direction: column; }
 .sf-reader .sf-dock > .sf-tool.st-ask > :is(.sf-tool-body, .sf-tool-ask.card) { min-height: 0; overflow: auto; }
-.sf-reader .sf-dock > .sf-tool.st-ask > .sf-tool-ask.card { display: flex; flex-direction: column; }
 .sf-reader .sf-tool-ask.card > .sf-tool-ask-text { min-height: 0; overflow: auto; }
 .sf-reader .sf-tool-ask.card > .sf-tool-ask-foot { flex-shrink: 0; }
 /* Queued messages keep one row even when the dock is narrow. */

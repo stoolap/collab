@@ -34,6 +34,9 @@
 .sf-message[data-variant="bubble"][data-side="start"] > .sf-msg-body {
   justify-self: start; border-radius: var(--theme-radius-raised) var(--theme-radius-raised) var(--theme-radius-raised) var(--theme-radius-small);
 }
+@media (width <= 480px) {
+  .sf-reader .sf-message:is([data-variant="bubble"], [data-variant="auto"][data-side="end"]) > .sf-msg-body { max-width: 100%; }
+}
 .sf-message[data-variant="bubble"].continued[data-side="end"] > .sf-msg-body { border-start-end-radius: var(--theme-radius-small); }
 .sf-message[data-variant="bubble"].continued[data-side="start"] > .sf-msg-body { border-start-start-radius: var(--theme-radius-small); }
 .sf-msg-reacts { grid-area: reacts; flex-wrap: wrap; }

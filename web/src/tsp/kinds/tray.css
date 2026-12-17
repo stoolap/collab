@@ -169,6 +169,7 @@
 .sf-tray [data-role="omp.tray.doing"] { flex: none; min-height: var(--theme-detail-line); min-width: 0; overflow: hidden; text-overflow: ellipsis; font: var(--theme-detail-size)/var(--theme-detail-line) var(--tray-sans); color: var(--t2); }
 .sf-tray [data-status="queued"] [data-role="omp.tray.doing"] { color: var(--t3); }
 .sf-tray [data-role="omp.tray.why"] { flex: none; min-height: var(--theme-detail-line); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--theme-detail-size)/var(--theme-detail-line) var(--tray-sans); color: var(--bad); }
+.sf-reader .sf-tray-card :is(.sf-tray-word, [data-role="omp.tray.why"]) { color: var(--theme-muted); }
 /* A failed card's reason takes its line's place. */
 .sf-tray .sf-tray-card:has(> [data-role="omp.tray.why"]) > :is([data-role="omp.tray.doing"], [data-role="omp.tray.out"]) { display: none; }
 .sf-tray .sf-tray-card:has(> [data-role="omp.tray.acts"]) > [data-role="omp.tray.meta"] { display: none; }
