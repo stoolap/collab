@@ -47,7 +47,8 @@ function raster(bytes: Uint8Array): (Dimensions & { mime: Mime }) | undefined {
 }
 
 const validRaster = (w: number, h: number) => w > 0 && h > 0 && w <= maxSide && h <= maxSide;
-const source = (mime: string, data: string) => `data:${mime};base64,${data}`;
+// The live page allows `img-src blob:` only; the store revokes each address on close.
+const source = (mime: string, bytes: Uint8Array<ArrayBuffer>) => URL.createObjectURL(new Blob([bytes], { type: mime }));
 
 /** Blob IDs and subscriptions are shared by surfaces of one mounted program. */
 export class Blobs {
@@ -75,7 +76,7 @@ export class Blobs {
       body.length % 4 !== 0 || body.length > Math.ceil(maxBlob / 3) * 4 || !base64.test(body)) return;
     const size = (body.length / 4) * 3 - (body.endsWith("==") ? 2 : body.endsWith("=") ? 1 : 0);
     if (size > maxBlob || this.#bytes + size > maxCache || this.#entries.size + this.#reading >= 512) return;
-    let entry: Asset | null = null, id: string | undefined;
+    let entry: Asset | null = null, id: string | undefined, src: string | undefined;
     this.#bytes += size;
     this.#reading++;
     try {
@@ -89,7 +90,7 @@ export class Blobs {
       id = key;
       const bitmap = raster(bytes);
       if (bitmap && validRaster(bitmap.width, bitmap.height)) {
-        const src = source(bitmap.mime, body);
+        src = source(bitmap.mime, bytes);
         const image = new Image();
         image.src = src;
         await image.decode();
@@ -98,14 +99,15 @@ export class Blobs {
         const vector = parseSvg(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
         if (vector) {
           const { svg, width, height, styled } = vector;
-          // A data image has no document origin and must stay in the browser's image context.
-          const src = source("image/svg+xml", body);
+          // An <img> keeps the SVG in the browser's image context: no script, no request.
+          src = source("image/svg+xml", bytes);
           entry = { src, width, height, svg: styled ? undefined : svg };
         }
       }
     } catch {
       // Invalid Base64, UTF-8 or undecodable image: keep the unavailable card.
     } finally {
+      if (src && (!entry || this.#closed)) URL.revokeObjectURL(src);
       if (!this.#closed) {
         this.#reading--;
         if (!entry) this.#bytes -= size;
@@ -120,6 +122,7 @@ export class Blobs {
 
   close() {
     this.#closed = true;
+    for (const entry of this.#entries.values()) if (entry) URL.revokeObjectURL(entry.src);
     this.#entries.clear();
     this.#pending.clear();
     this.#listeners.clear();

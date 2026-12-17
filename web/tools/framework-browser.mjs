@@ -33,11 +33,12 @@ try {
   socket = new WebSocket(pages.find(page => page.type === "page").webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { socket.addEventListener("open", resolve); socket.addEventListener("error", reject); });
   const wait = new Map();
-  const requests = [];
+  const requests = [], refused = [];
   let id = 0;
   socket.addEventListener("message", event => {
     const message = JSON.parse(event.data);
     if (message.method === "Network.requestWillBeSent") requests.push(message.params.request.url);
+    if (message.method === "Log.entryAdded" && message.params.entry.text.includes("Content Security Policy")) refused.push(message.params.entry.text.slice(0, 200));
     if (!wait.has(message.id)) return;
     wait.get(message.id)(message);
     wait.delete(message.id);
@@ -57,6 +58,7 @@ try {
   };
   // Block even a regression's requests before they leave the process. Count the attempts below.
   await send("Network.enable");
+  await send("Log.enable");
   await send("Network.setBlockedURLs", { urls: ["*tsp-test-load*"] });
   await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
   await send("Page.navigate", { url: `${base}/framework.html` });
@@ -1473,6 +1475,7 @@ try {
       await capture(`kind-${kind}${dark ? "-dark" : ""}`);
     }
   }
+  assert.deepEqual(refused, [], "the page's own Content Security Policy refused a load");
 } finally {
   socket?.close();
   chrome.kill();

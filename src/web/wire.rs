@@ -274,4 +274,16 @@ mod tests {
             assert_eq!(read_frame(&mut bad.as_slice(), 32, until).err().unwrap().kind(), io::ErrorKind::InvalidData);
         }
     }
+
+    /// The web library's test page loads images under the live page's rule,
+    /// so a browser check there sees what this page refuses (#26771).
+    #[test]
+    fn the_test_page_loads_images_under_the_live_rule() {
+        let mut head = Vec::new();
+        response(&mut head, "200 OK", "text/html", "127.0.0.1:1", b"").unwrap();
+        let img_src = |s: &str| s.split("img-src ").nth(1).and_then(|r| r.split(';').next()).map(str::to_owned);
+        let live = img_src(std::str::from_utf8(&head).unwrap());
+        assert_eq!(live.as_deref(), Some("blob:"));
+        assert_eq!(img_src(include_str!("../../web/framework.html")), live);
+    }
 }

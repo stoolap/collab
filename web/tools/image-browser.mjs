@@ -86,8 +86,9 @@ export async function verifyImages(evaluate, capture, requests) {
   const extra = formats.map(data => blob(Buffer.from(data, "base64"), "image/png"));
   await draw([...extra.map(([, msg]) => msg), open("formats"), frame("formats", extra.map(([id], i) => image(`format-${i}`, id)))]);
   await imagesReady(evaluate, ".sf-img-frame", 3);
-  assert.deepEqual(await evaluate(`Array.from(document.querySelector('.tsp-surface').shadowRoot.querySelectorAll('img'), img => img.src.split(';')[0])`),
-    ["data:image/jpeg", "data:image/webp", "data:image/gif"]);
+  // JPEG, WebP and GIF decode from blob: addresses under the live page's img-src.
+  assert.deepEqual(await evaluate(`Array.from(document.querySelector('.tsp-surface').shadowRoot.querySelectorAll('img'),
+    img => [img.src.startsWith('blob:'), img.naturalWidth])`), [[true, 12], [true, 12], [true, 1]]);
   assert.ok(!requests.some(request => request.startsWith(url)), "SVG must not request external resources");
   for (const dark of [false, true]) {
     await evaluate(`window.drawRecording(${JSON.stringify(brandRecording())}, null, ${dark})`);

@@ -127,8 +127,10 @@ or WebP regardless of the declared MIME, with 16 MiB per blob and 4096 px per
 side. The cache admits up to 512 IDs and 64 MiB of source bytes per mount.
 SVGs require dimensions or a `viewBox` and fit within 256 KiB. The live view
 copies allowed geometry and presentation attributes and prefixes local IDs.
-SVGs with their own styles, and SVG avatars, use the browser's isolated data
-image context. Set `img-src data:` when embedding the view under a CSP.
+SVGs with their own styles, and SVG avatars, use the browser's isolated
+image context. Images load from `blob:` addresses, which the mount revokes on
+disposal. Set `img-src blob:` when embedding the view under a CSP;
+`framework.html` uses the live page's image rule.
 
 The web view does not read Tern's disk cache, open `href` or `path`, ship the
 `builtin` image, or offer the zoom and annotation viewers. Live SVG does not

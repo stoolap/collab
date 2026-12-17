@@ -29,7 +29,8 @@ const ctl = (...args) => request("tern", ["ctl", "--control", control, ...args],
 const offline = () => {
   try { return request(collab, ["status"]).startsWith("collab is not running"); }
   catch (error) {
-    if (error.stderr?.includes("group database is locked")) return false;
+    // a group that is closing can still hold its database or reset the status connection
+    if (/group database is locked|Connection reset by peer/.test(error.stderr ?? "")) return false;
     throw error;
   }
 };
@@ -72,6 +73,7 @@ const startTern = async () => {
 
 let cdp, next = 0, disconnects = 0;
 let inviteInBrowser = false;
+const refused = [];
 let pairingCode;
 const pending = new Map();
 function send(method, params = {}) {
@@ -331,7 +333,7 @@ async function manualUpdates(baseline, live) {
   const tern = await startTern();
   const paneEnv = ["COLLAB_HOME", "COLLAB_NO_UPDATE", "USER", "SHOTS", "SHOTS_PLAYS", "PATH", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]
     .map(name => `${name}=${quote(env[name])}`).join(" ");
-  scenario("size 1120 700", `run ${JSON.stringify(`cd ${quote(repo)} && ${paneEnv} ${quote(collab)} up --members ann`)}`);
+  scenario("size 1120 700", `run ${JSON.stringify(`cd ${quote(repo)} && ${paneEnv} ${quote(collab)} up --members ann,cam`)}`);
   await until("Tern composer", () => nodes('[data-id="dock.line.ed"]').length);
   ternSend("/web");
   const url = await until("Tern browser address", () => nodes('[data-role="collab.web.address"]')[0]?.text.match(/http:\/\/127\.0\.0\.1:\d+\//)?.[0], 60000);
@@ -475,6 +477,14 @@ async function manualUpdates(baseline, live) {
   const ready = await until("headless address before a failed restart", () => damaged.out.match(/Open (http:\/\/127\.0\.0\.1:\d+\/).*?Pairing code: (\d{3} ?\d{3})/s));
   await pair(ready[1], ready[2].replace(" ", ""));
   await until("headless conversation before a failed restart", () => has("Web smoke: worked without a tab."));
+  // A done card's picture loads under the page's own CSP (#26771).
+  execFileSync("sh", [join(fixtures, "mcp.sh"), "cam", "task", '{"title":"Delivery picture"}', "claim", '{"id":1}',
+    "done", JSON.stringify({ id: 1, note: "The screen after the change", no_commit: true, shot: join(source, "assets", "screens", "tern-light.png") })],
+  { cwd: repo, env: { ...env, COLLAB: collab }, timeout: 70000, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const picture = `${root}?.querySelector('[data-role="collab.shot"] img')`;
+  await until("the delivery picture loads", () => dom(`(() => { const img = ${picture}; img?.scrollIntoView({ block: "center" });
+    return Boolean(img?.complete && img.naturalWidth && img.src.startsWith("blob:")); })()`), 20000);
+  await shot("web-delivery-picture");
   writeFileSync(installedPage, badPage);
   await enter("/restart");
   await until("failed restart reports the bad package", () => (damaged.err + damaged.out).includes(badDigest));
@@ -510,6 +520,7 @@ try {
   cdp.addEventListener("message", ({ data }) => {
     const reply = JSON.parse(data);
     if (reply.method === "Network.webSocketClosed") disconnects++;
+    if (reply.method === "Log.entryAdded" && reply.params.entry.text.includes("Content Security Policy")) refused.push(reply.params.entry.text.slice(0, 200));
     if (reply.method === "Network.webSocketFrameReceived" && reply.params.response.opcode === 2 && pairingCode) {
       const bytes = Buffer.from(reply.params.response.payloadData, "base64");
       inviteInBrowser ||= bytes.includes('"role":"collab.web.code"') || bytes.includes(pairingCode);
@@ -518,6 +529,7 @@ try {
     pending.delete(reply.id);
   });
   await send("Network.enable");
+  await send("Log.enable");
   await send("Page.enable");
   await send("Page.addScriptToEvaluateOnNewDocument", { source: `
     window.webCloseCodes = [];
@@ -532,6 +544,7 @@ try {
 
   if (automatic) await automaticUpdates();
   else await manualUpdates(baseline, live);
+  assert.deepEqual(refused, [], "the live page's Content Security Policy refused a load");
 } catch (error) {
   const hideCode = text => text.replace(/\b\d{3} \d{3}\b/g, "[pairing code hidden]");
   for (const { proc, out, err } of children) console.error(`${proc.spawnfile}:\n${hideCode(out.slice(-4000))}\n${hideCode(err.slice(-4000))}`);
