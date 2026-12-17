@@ -1,0 +1,18 @@
+{
+  "id": "tape", "k": "col", "p": {"role": "omp.tape", "start": 100000, "now": 220000, "follow": true}, "c": [
+    {"id": "agent", "k": "col", "p": {"role": "omp.tape.lane", "ref": "map", "name": "@map", "kind": "agent", "status": "running", "meta": "18 tools · $0.12"}, "c": [
+      {"id": "scan", "k": "row", "p": {"role": "omp.tape.span", "t0": 100000, "t1": 135000, "state": "ok", "label": "Read source map"}},
+      {"id": "check", "k": "row", "p": {"role": "omp.tape.span", "t0": 155000, "state": "run", "label": "Check navigation"}, "c": [
+        {"id": "lint", "k": "row", "p": {"role": "omp.tape.cmd", "t0": 158000, "t1": 182000, "state": "ok", "label": "npm run lint", "runs": 2}},
+        {"id": "test", "k": "row", "p": {"role": "omp.tape.cmd", "t0": 184000, "state": "run", "label": "npm run test"}}
+      ]}
+    ]},
+    {"id": "job", "k": "col", "p": {"role": "omp.tape.lane", "ref": "review-1", "name": "Review #1", "kind": "job", "status": "failed"}, "c": [
+      {"id": "prepare", "k": "row", "p": {"role": "omp.tape.span", "t0": 118000, "t1": 138000, "state": "ok", "label": "Prepare review"}, "c": [
+        {"id": "compare", "k": "row", "p": {"role": "omp.tape.cmd", "t0": 119000, "t1": 131000, "state": "ok", "label": "Compare layouts"}}
+      ]},
+      {"id": "layout", "k": "row", "p": {"role": "omp.tape.span", "t0": 142000, "t1": 180000, "state": "err", "label": "Check layout at 360px"}}
+    ]},
+    {"id": "queued", "k": "col", "p": {"role": "omp.tape.lane", "ref": "bundle", "name": "Bundle", "kind": "job", "status": "queued"}}
+  ]
+}

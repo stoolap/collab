@@ -1,0 +1,62 @@
+.sf-tape {
+  --tape-edge: color-mix(in srgb, currentColor 18%, transparent);
+  --tape-run: light-dark(#225ba7, #8bbaff);
+  --tape-ok: light-dark(#207046, #72cf9b);
+  --tape-err: light-dark(#a52c47, #ff8ea6);
+  --tape-label-width: min(29%, 15ch);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  min-width: 0;
+  padding: 12px;
+  container-type: inline-size;
+}
+.sf-tape > header { display: flex; align-items: baseline; justify-content: space-between; }
+.sf-tape > header > span { color: var(--tape-run); }
+.sf-tape-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(16ch, 29%); gap: 12px; min-height: 0; }
+.sf-tape-timeline, .sf-tape-inspector { overflow: auto; border: 1px solid var(--tape-edge); border-radius: 6px; }
+.sf-tape-axis {
+  display: flex;
+  justify-content: space-between;
+  margin-inline: calc(var(--tape-label-width) + 8px) 8px;
+  padding-block: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.sf-tape-lanes, .sf-tape-inspector ul { list-style: none; margin: 0; padding: 0; }
+.sf-tape-row { display: grid; grid-template-columns: var(--tape-label-width) minmax(0, 1fr); border-top: 1px solid var(--tape-edge); }
+.sf-tape-row[data-selected] { background: color-mix(in srgb, var(--tape-run) 10%, transparent); }
+.sf-tape-name { padding: 5px 8px; min-width: 0; }
+.sf-tape-name > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sf-tape small { opacity: .8; }
+.sf-tape-track {
+  position: relative;
+  margin-inline: 8px;
+  background: repeating-linear-gradient(90deg, var(--tape-edge) 0 1px, transparent 1px 25%);
+  border-inline-end: 1px solid var(--tape-edge);
+}
+.sf-tape-span {
+  position: absolute;
+  top: 28%;
+  height: 44%;
+  min-width: 2px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--tape-state, currentColor) 36%, transparent);
+  box-shadow: inset 0 0 0 1px var(--tape-state, currentColor);
+}
+.sf-tape-tick { position: absolute; top: 15%; bottom: 15%; width: 2px; background: var(--tape-state, currentColor); }
+.sf-tape-cursor { position: absolute; top: 0; bottom: 0; border-inline-start: 1px dashed var(--tape-run); pointer-events: none; }
+.sf-tape :is([data-state="run"], [data-status="running"]) { --tape-state: var(--tape-run); }
+.sf-tape :is([data-state="ok"], [data-status="done"]) { --tape-state: var(--tape-ok); }
+.sf-tape :is([data-state="err"], [data-status="failed"]) { --tape-state: var(--tape-err); }
+.sf-tape :is([data-status], .sf-tape-command-state) { color: var(--tape-state, currentColor); }
+.sf-tape-inspector { padding: 8px; overflow-wrap: anywhere; }
+.sf-tape-inspector > strong { display: block; }
+.sf-tape-inspector p { margin-block: 8px 0; }
+.sf-tape-inspector ul { margin-top: 8px; border-top: 1px solid var(--tape-edge); }
+.sf-tape-inspector li { display: flex; align-items: baseline; gap: 6px; padding-top: 4px; }
+.sf-tape-inspector li > code { flex: 1; min-width: 0; }
+@container (max-width: 32rem) {
+  .sf-tape-body { grid-template-columns: minmax(0, 1fr); overflow: auto; }
+  .sf-tape-timeline, .sf-tape-inspector { overflow: visible; }
+}
