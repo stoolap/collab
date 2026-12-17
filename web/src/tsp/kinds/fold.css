@@ -62,6 +62,7 @@ button:is(.sf-work-head, .sf-work-line, .sf-thinking-head):focus-visible { outli
   font-style: italic;
 }
 .sf-reader .sf-section[data-chat-part="thought"] .sf-md { font: inherit; }
+.sf-section[data-chat-part="thought"] .sf-md :not(pre) > code { font-style: normal; }
 .sf-md:has(> .sf-thought-step) { gap: 0; }
 .sf-thought-step {
   position: relative;

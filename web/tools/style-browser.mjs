@@ -9,10 +9,10 @@ async function verifyThoughtTitles({ evaluate, shots, capture }, { clickKind }) 
     { dir: "out", verb: "f", body: { sf: "s1", s: 1, ops: [["add", "main", "s1", null, { id: "main", k: "col", c: [
       { id: "reply", k: "col", p: { chatPart: "reply" }, c: [
         { id: "thought", k: "section", p: { chatPart: "thought", collapsed: true, collapsible: true }, c: [
-          { id: "reason", k: "md", p: { text: "**@luna · Updating browser smoke flow**\n\nKeep **bold words** in the body.\n\n**@luna · Extending visible-body check**" } },
+          { id: "reason", k: "md", p: { text: "**@luna · Updating browser smoke flow**\n\nKeep **bold words** and `tern shot` in the body.\n\n**@luna · Extending visible-body check**" } },
         ] },
       ] },
-      { id: "answer", k: "md", p: { text: "## Normal message heading\n\n**Normal bold paragraph**" } },
+      { id: "answer", k: "md", p: { text: "## Normal message heading\n\n**Normal bold paragraph** with *italic text and `inline code`*." } },
     ] }]] } },
   ];
   for (const dark of [false, true]) {
@@ -31,6 +31,7 @@ async function verifyThoughtTitles({ evaluate, shots, capture }, { clickKind }) 
       const bodyBold = [...reason.querySelectorAll('.sf-section-body strong')];
       const [inline] = bodyBold;
       const answer = root.querySelector('[data-id="answer"]');
+      const code = getComputedStyle(reason.querySelector('.sf-section-body code'));
       const muted = document.createElement('span');
       muted.style.color = 'var(--theme-muted)';
       reason.append(muted);
@@ -39,6 +40,9 @@ async function verifyThoughtTitles({ evaluate, shots, capture }, { clickKind }) 
       return { expanded: heads.map(head => head.getAttribute('aria-expanded')), titles: titles.map(style),
         visible: titles.map(el => el.checkVisibility()), titleText: titles.map(el => el.textContent), bodyBold: bodyBold.map(el => el.textContent),
         inline: style(inline), body: style(inline.parentElement),
+        thoughtCode: { style: code.fontStyle, family: code.fontFamily },
+        thoughtBodyStyle: getComputedStyle(inline.parentElement).fontStyle,
+        answerCodeStyle: getComputedStyle(answer.querySelector('code')).fontStyle,
         heading: style(answer.querySelector('h2')), normalBold: style(answer.querySelector('strong')), color };
     })()`);
     assert.deepEqual(styles.expanded, ["true", "true"]);
@@ -50,6 +54,10 @@ async function verifyThoughtTitles({ evaluate, shots, capture }, { clickKind }) 
     assert.equal(styles.inline.fontSize, styles.body.fontSize);
     assert.equal(styles.inline.color, styles.body.color);
     assert.ok(+styles.inline.fontWeight > +styles.body.fontWeight);
+    assert.equal(styles.thoughtCode.style, "normal", "inline code in a thought is upright");
+    assert.match(styles.thoughtCode.family, /monospace/);
+    assert.equal(styles.thoughtBodyStyle, "italic");
+    assert.equal(styles.answerCodeStyle, "italic", "inline code in an emphasized message keeps its style");
     assert.equal(styles.normalBold.fontSize, "16px");
     assert.equal(styles.normalBold.fontWeight, styles.inline.fontWeight);
     assert.notEqual(styles.normalBold.color, styles.color);
