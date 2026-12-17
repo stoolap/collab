@@ -93,7 +93,6 @@ pub struct Offer {
 /// A remote server's unapproved definitions, independent of the member.
 #[derive(Debug)]
 pub(crate) struct ToolChange {
-    pub(crate) server: String,
     pub(crate) registration: String,
     pub(crate) digest: String,
     pub(crate) body: String,
@@ -117,7 +116,10 @@ impl ToolChange {
              Then run:\ncollab mcp-server add {server} URL\n\
              Use the server's address for URL. New sessions get the tools.\nTools: {names}"
         );
-        Self { server, registration, digest, body }
+        // Generated registration IDs are hex. Keep records with an empty ID
+        // separate by name without changing how collab reads those records.
+        let registration = if registration.is_empty() { format!("legacy:{server}") } else { registration };
+        Self { registration, digest, body }
     }
 }
 

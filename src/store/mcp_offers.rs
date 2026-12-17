@@ -24,7 +24,7 @@ impl Session {
         const KEEP: usize = 8;
         let mut tx = self.db.begin()?;
         let recent = {
-            let mut rows = tx.query("SELECT digests FROM mcp_changes WHERE server = $1 AND registration = $2", (&change.server, &change.registration))?;
+            let mut rows = tx.query("SELECT digests FROM mcp_changes WHERE registration = $1", (&change.registration,))?;
             if rows.advance() {
                 text(rows.current_row(), 0).to_owned()
             } else if let Some(error) = rows.error() {
@@ -38,9 +38,8 @@ impl Session {
         }
         let digests = std::iter::once(change.digest.as_str()).chain(recent.split_whitespace().take(KEEP - 1)).collect::<Vec<_>>().join(" ");
         tx.execute(
-            "INSERT INTO mcp_changes (server, registration, digests) VALUES ($1, $2, $3) \
-             ON CONFLICT (server, registration) DO UPDATE SET digests = $3",
-            (&change.server, &change.registration, digests),
+            "INSERT INTO mcp_changes (registration, digests) VALUES ($1, $2) ON CONFLICT (registration) DO UPDATE SET digests = $2",
+            (&change.registration, digests),
         )?;
         tx.execute("INSERT INTO messages (id, author, kind, body) VALUES ($1, $2, $3, $4)", (id, SYSTEM, crate::mcp_tools::CHANGE_NOTICE, &change.body))?;
         tx.commit()?;
@@ -54,7 +53,6 @@ fn mcp_change_history_is_bounded_and_rolls_back_with_its_notice() {
     init_schema(&db).unwrap();
     let session = Session::new(db).unwrap();
     let change = |registration: &str, i: i64| crate::mcp_tools::ToolChange {
-        server: "fixture".into(),
         registration: registration.into(),
         digest: format!("{i:064x}"),
         body: format!("definition {i}"),

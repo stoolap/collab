@@ -62,7 +62,7 @@ pub(super) const SCHEMA: &[&str] = &[
     // conversation lists them first, one from before lists none
     "CREATE TABLE IF NOT EXISTS mcp_offers (id INTEGER PRIMARY KEY AUTO_INCREMENT, name TEXT NOT NULL UNIQUE, tools TEXT NOT NULL, notes TEXT NOT NULL)",
     // The last eight reported definition sets per server registration in this group.
-    "CREATE TABLE IF NOT EXISTS mcp_changes (id INTEGER PRIMARY KEY AUTO_INCREMENT, server TEXT NOT NULL, registration TEXT NOT NULL, digests TEXT NOT NULL, UNIQUE (server, registration))",
+    "CREATE TABLE IF NOT EXISTS mcp_changes (id INTEGER PRIMARY KEY AUTO_INCREMENT, registration TEXT NOT NULL UNIQUE, digests TEXT NOT NULL)",
     // an OpenAI member's conversation, an item a row in its order, as the
     // model's service gave it or collab sent it: resumed from
     // here, as the request's input

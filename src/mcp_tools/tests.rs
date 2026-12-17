@@ -364,6 +364,36 @@ fn mcp_change_does_not_discover_local_servers() {
 }
 
 #[test]
+fn mcp_change_notices_keep_two_servers_with_empty_registration_ids_separate() {
+    use crate::store::{Session, init_schema};
+    use stoolap::Database;
+
+    let disk = tempfile::tempdir().unwrap();
+    let dir = disk.path().join("mcp");
+    let (url, _) = offering(json!([{"name": "added", "inputSchema": {"type": "object"}}]));
+    for name in ["first", "second"] {
+        mcp_config::save(&dir, name, &url, None, &[echo()]).unwrap();
+        let path = dir.join(format!("{name}.json"));
+        let mut record: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        record["id"] = json!("");
+        std::fs::write(&path, record.to_string()).unwrap();
+    }
+
+    let db = Database::open_in_memory().unwrap();
+    init_schema(&db).unwrap();
+    let session = Session::new(db).unwrap();
+    let found = offer(&dir, OPENAI, &no_stop());
+    let [first, second] = &found.changes[..] else { panic!("expected one change per server") };
+    assert_eq!(first.digest, second.digest);
+    assert!(first.body.starts_with("MCP server first ") && second.body.starts_with("MCP server second "));
+    assert!(!first.body.contains("legacy:") && !second.body.contains("legacy:"));
+    assert!(session.post_mcp_change(1, first).unwrap());
+    assert!(session.post_mcp_change(2, second).unwrap());
+    assert!(!session.post_mcp_change(3, first).unwrap());
+    assert!(!session.post_mcp_change(3, second).unwrap());
+}
+
+#[test]
 fn mcp_change_is_once_per_group_and_definition_set_across_members_clear_and_reopen() {
     use crate::runtime::{forward, hub::Hub};
     use crate::store::{SYSTEM, Session, init_schema};
