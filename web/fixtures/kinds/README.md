@@ -2,7 +2,7 @@
 
 Each `KIND.jsonl` here is a small TSP program that shows one node kind, in
 the recording format of `../README.md`. It does not name collab or use
-collab's roles. The fixtures cover the 43 kinds that collab sends. A
+collab's roles. The fixtures cover the 47 kinds that collab sends. A
 fixture shows the documented props of its kind, the props that collab sends
 and the edge cases (unknown values, empty content, streamed text).
 
@@ -50,3 +50,6 @@ When Tern updates, shoot them again and compare.
 - **`overlay`, `picker`:** these are in the `layer` region.
   `status`, `seg`, a `hud` checklist and the composer `editor` are in the
   `dock` region.
+- **`block`:** Tern shows the `native` child when Settings › Terminal ›
+  Native command output is on, else `raw`. The Native/Raw toolbar shows
+  only on hover. collab sends no `exit`, `took` or `state`.

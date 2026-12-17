@@ -7,9 +7,12 @@ import { parseRecording } from "./link";
 const dir = new URL("../fixtures/kinds/", import.meta.url);
 const fixtures = readdirSync(dir).filter(name => name.endsWith(".jsonl")).map(name => name.slice(0, -".jsonl".length));
 
-// Every kind collab sends: the registry's drawn and pending kinds, and `el`
-// (src/tui/tsp/spend.rs), which the registry does not list yet.
-const collabKinds = [...new Set([...Object.keys(registry.kinds), ...Object.keys(registry.pending.kinds), "el"])].sort();
+// Every kind collab sends: the registry's drawn and pending kinds, and the
+// kinds the registry does not list yet: `el` (src/tui/tsp/spend.rs), `block`
+// (cards.rs output_node), `effort` (cards.rs, the member row), `field` and
+// `input` (signin.rs, other_endpoints.rs).
+const unlisted = ["block", "effort", "el", "field", "input"];
+const collabKinds = [...new Set([...Object.keys(registry.kinds), ...Object.keys(registry.pending.kinds), ...unlisted])].sort();
 
 test("every kind collab sends has its own fixture", () => {
   expect(collabKinds.filter(kind => !fixtures.includes(kind))).toEqual([]);

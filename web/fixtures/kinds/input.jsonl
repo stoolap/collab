@@ -1,0 +1,5 @@
+{"t":0,"dir":"out","verb":"q","params":{},"body":{"q":"hello","v":[1],"app":"kinds","ver":"fixture","features":[]}}
+{"t":0,"dir":"in","verb":"r","params":{},"body":{"r":"hello","v":1,"term":"tern","apc":65536,"cols":100}}
+{"t":0,"dir":"out","verb":"o","params":{},"body":{"id":"s1","mode":"screen","title":"input"}}
+{"t":0,"dir":"out","verb":"f","params":{},"body":{"sf":"s1","s":1,"ops":[["add","main","s1",null,{"id":"main","k":"col","p":{"gap":"md"},"c":[{"id":"main.empty","k":"input","p":{"text":"","placeholder":"Search members"}},{"id":"main.typed","k":"input","p":{"text":"Türkçe ğüşıöç","cursor":13}},{"id":"main.picked","k":"input","p":{"text":"select all of this","cursor":18,"anchor":0}},{"id":"main.mono","k":"input","p":{"readonly":true,"mono":true,"text":"https://example.test/v1/models"}},{"id":"main.masked","k":"input","p":{"readonly":true,"mono":true,"cursor":6,"text":"••••••","suffix":"6 characters","placeholder":"Enter or paste an API key"}}]}]]}}
+{"t":800,"dir":"out","verb":"f","params":{},"body":{"sf":"s1","s":2,"ops":[["set","main.masked",{"cursor":10,"text":"••••••••••","suffix":"10 characters"}]]}}
