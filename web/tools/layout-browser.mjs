@@ -627,7 +627,7 @@ async function verifyCodeFence({ evaluate, send, shots, capture }) {
     { dir: "out", verb: "o", body: { id: "fence", role: "demo.chat" } },
     { dir: "out", verb: "f", body: { sf: "fence", s: 1, ops: [
       ["add", "main", "fence", null, { id: "main", k: "col", c: [
-        { id: "reply", k: "md", p: { text: "The preview kept its header only when there was a row.\n\n```ts\n" + source + "\n```\n\nAll five tests pass." } }] }],
+        { id: "reply", k: "md", p: { text: "The preview kept its header only when there was a row.\n\n```ts\n" + source + "\n```\n\nAll five tests pass.\n\n```sh\ncargo nextest run\n```" } }] }],
       ["add", "dock", "fence", null, { id: "dock", k: "col", c: [
         { id: "composer", k: "col", p: { role: "omp.editor" }, c: [{ id: "entry", k: "editor", p: { text: "Draft" } }] }] }],
       ["focus", "entry"],
@@ -680,6 +680,47 @@ async function verifyCodeFence({ evaluate, send, shots, capture }) {
     assert.ok(refused.label === "tsCopy failed" && refused.composer, `${name}: a refused copy says so: ${JSON.stringify(refused)}`);
     assert.deepEqual((await evaluate(contrast)).low, [], `${name}: Copy failed keeps 4.5:1 contrast`);
     if (shots) await capture(`code-fence-failed-${name}`);
+    // From the conversation, with no hover, the keyboard walks the two blocks' Copy buttons and leaves them;
+    // the program gets none of these keys.
+    await evaluate(`new Promise(r => setTimeout(r, 1600))`);
+    await mouse(2, 2, "mouseMoved");
+    const key = async (key, shift = false) => {
+      const code = key === "Tab" ? "Tab" : "Enter", keyCode = key === "Tab" ? 9 : 13, modifiers = shift ? 8 : 0;
+      await send("Input.dispatchKeyEvent", { type: "keyDown", key, code, windowsVirtualKeyCode: keyCode, modifiers, ...key === "Enter" ? { text: "\r" } : {} });
+      await send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: keyCode, modifiers });
+      await evaluate(`new Promise(r => setTimeout(r, 50))`);
+    };
+    const focusAt = `(() => {
+      const root = document.querySelector('main .tsp-surface').shadowRoot;
+      return [...root.querySelectorAll('.code-copy')].indexOf(root.activeElement);
+    })()`;
+    await evaluate(`(() => {
+      document.querySelector('main .tsp-surface').shadowRoot.querySelector('.sf-main-viewport').focus();
+      window.recordingSent.length = 0;
+    })()`);
+    await key("Tab");
+    const reached = await evaluate(state);
+    assert.ok(reached.opacity === "1" && reached.label === "tsCopy", `${name}: Tab from the conversation shows the head: ${JSON.stringify(reached)}`);
+    assert.equal(await evaluate(focusAt), 0, `${name}: Tab from the conversation reaches the first Copy`);
+    if (shots) await capture(`code-fence-tab-${name}`);
+    await key("Tab");
+    assert.equal(await evaluate(focusAt), 1, `${name}: Tab moves from the first block's Copy to the second's`);
+    await key("Tab", true);
+    assert.equal(await evaluate(focusAt), 0, `${name}: Shift+Tab moves back`);
+    await key("Enter");
+    const typed = await evaluate(state);
+    assert.ok(typed.label === "tsCopied" && typed.opacity === "1", `${name}: Enter copies: ${JSON.stringify(typed)}`);
+    assert.equal(await evaluate("navigator.clipboard.readText()"), source);
+    await key("Tab");
+    assert.equal(await evaluate(focusAt), 1, `${name}: Tab moves on to the second Copy`);
+    assert.deepEqual(await evaluate("window.recordingSent"), [], `${name}: the program gets no key while focus is on the Copy buttons`);
+    // Past the conversation's last stop, Tab is the program's again, as with fields.ts's shared rule.
+    await key("Tab");
+    const left = await evaluate(`(() => {
+      const root = document.querySelector('main .tsp-surface').shadowRoot;
+      return { draft: !!root.activeElement?.matches('textarea.sf-ime'), sent: window.recordingSent.map(m => m.body.data) };
+    })()`);
+    assert.deepEqual(left, { draft: true, sent: ["\t"] }, `${name}: Tab leaves the last Copy for the draft`);
     // Chromium ignores an emulated `hover` media feature; touch emulation makes `(hover: none)` match.
     await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
     assert.ok(await evaluate("matchMedia('(hover: none)').matches"), "touch emulation turns hover off");

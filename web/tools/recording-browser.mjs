@@ -365,7 +365,9 @@ export async function installRecordingPage(evaluate) {
     window.drawRecording = async (records, sheetText, dark = false, reader = false) => {
       window.recording?.dispose();
       let kinds;
+      window.recordingSent = [];
       window.recording = mountTsp(host, { dark, reader, send: message => {
+        window.recordingSent.push(message);
         if (message.verb === 'r' && message.body.r === 'hello') kinds = message.body.kinds;
       } });
       for (const record of records) window.recording.accept(record);

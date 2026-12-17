@@ -57,7 +57,6 @@ const CodeHead = memo(function CodeHead({ lang }: { lang: string }) {
     done.then(() => setCopy("copied"), () => setCopy("failed"));
   };
   return <div className="code-head"><span>{lang}</span><button className={classes("code-copy", copy)} type="button" aria-live="polite"
-    onKeyDown={e => { if (e.key === "Enter" || e.key === " ") e.stopPropagation(); }}
     {...ownClick({ onPointerDown: e => e.preventDefault(), onClick: write })}>{copy ? copyLabel[copy] : "Copy"}</button></div>;
 });
 
