@@ -14,6 +14,15 @@ test("keycaps and icons work without a TSP node or a platform mapping", () => {
   expect([...view.container.querySelectorAll("svg path")].map(path => path.getAttribute("d"))).toEqual([alias]);
 });
 
+test("the shared control glyphs have distinct decorative paths", () => {
+  const names = ["repeat", "file", "chev", "bold", "italic", "link"];
+  const { container } = render(<>{names.map(name => <Icon key={name} name={name} />)}</>);
+  const paths = [...container.querySelectorAll('svg[aria-hidden="true"] path')].map(path => path.getAttribute("d"));
+  expect(paths).toHaveLength(names.length);
+  expect(paths.every(Boolean)).toBe(true);
+  expect(new Set(paths).size).toBe(names.length);
+});
+
 test("the framework registers symbols, preserves common attrs and keeps the avatar seed stable on rename", () => {
   const host = document.createElement("main");
   const sent: unknown[] = [];
