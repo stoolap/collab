@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Collab</title>
+<link rel="stylesheet" href="/src/live.css">
+<script type="module" src="/src/live-page.ts"></script>
+<main id="surface" aria-label="Collab group" hidden></main>
+<section id="connection" aria-labelledby="title">
+  <h1 id="title">Connect to Collab</h1>
+  <p id="status" role="status">Connecting to the local group…</p>
+  <form id="pair" hidden>
+    <label for="code">Connection code</label>
+    <input id="code" name="code" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" required aria-describedby="status">
+    <button type="submit">Connect</button>
+  </form>
+</section>
+<p id="notice" role="status" hidden></p>
+</html>

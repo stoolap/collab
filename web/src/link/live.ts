@@ -1,0 +1,125 @@
+import { answerProof, nonce, proofHex, protocol } from "./proof";
+
+type Events = {
+  status(message: string, code?: boolean): void;
+  open(): void;
+  bytes(bytes: Uint8Array): void;
+  closed(): void;
+  key(value?: string): void;
+  reload(): void;
+};
+type Stage = "hello" | "code" | "pairing" | "proof" | "checking" | "answer" | "open";
+const missing = "Your group is not at this address. Type /web in Collab.";
+const encoder = new TextEncoder();
+
+/** Only an authenticated connection can drive a terminal or request a page update. */
+export class LiveLink {
+  #socket?: WebSocket;
+  #pair?: (code: string) => void;
+  #opened = false;
+  #page?: string;
+  #key?: string;
+  #stopped = false;
+  #retry = 250;
+  #timer?: ReturnType<typeof setTimeout>;
+
+  constructor(private readonly url: URL, key: string | null, private readonly events: Events) {
+    this.#key = proofHex(key) ? key : undefined;
+  }
+
+  connect() {
+    if (this.#socket || this.#stopped) return;
+    this.events.status(this.#key ? "Connecting to your group…" : "Connecting to the local group…");
+    const socket = new WebSocket(this.url, protocol);
+    socket.binaryType = "arraybuffer";
+    this.#socket = socket;
+    let stage: Stage = "hello", page = "", c = "";
+    const write = (value: object) => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(value)); };
+    const stop = (code: number) => {
+      if (this.#socket !== socket) return;
+      this.#socket = undefined;
+      this.#pair = undefined;
+      if (this.#opened) { this.#opened = false; this.events.closed(); }
+      if (socket.readyState < WebSocket.CLOSING) socket.close(code === 1006 ? 4003 : code);
+      this.#stopped = code === 4000 || code === 4001 || code === 4003 || code === 4004;
+      if (code === 4000) this.events.status("This group is open in another tab. Reload this page to use it here.");
+      else if (code === 4001 || code === 4004) {
+        this.#key = undefined;
+        this.events.key();
+        this.events.status(code === 4001 ? "The group has ended. Start Collab, then type /web." : missing);
+      } else if (code === 4003) this.events.status("The group sent an invalid message. Type /web in Collab.");
+      else {
+        this.events.status("Connection lost. Reconnecting…");
+        this.#timer = setTimeout(() => { this.#timer = undefined; this.connect(); }, this.#retry);
+        this.#retry = Math.min(2000, this.#retry * 2);
+      }
+    };
+    const pair = (status: string) => {
+      stage = "code";
+      this.#pair = code => {
+        stage = "pairing";
+        this.#pair = undefined;
+        write({ t: "code", code });
+      };
+      this.events.status(status, true);
+    };
+    const receive = async (data: unknown) => {
+      if (stage === "open") {
+        if (!(data instanceof ArrayBuffer)) return stop(4003);
+        this.events.bytes(new Uint8Array(data));
+        return;
+      }
+      if (typeof data !== "string" || data.length > 1024 || encoder.encode(data).length > 1024) return stop(4003);
+      const message = JSON.parse(data) as Record<string, unknown> | null;
+      if (!message || typeof message !== "object" || Array.isArray(message)) return stop(4003);
+      const key = this.#key;
+      if (stage === "hello" && message.t === "hello" && proofHex(message.page)) {
+        page = message.page;
+        if (!key) pair("Enter the six-digit code shown in Collab.");
+        else { c = nonce(); stage = "proof"; write({ t: "resume", c }); }
+      } else if (stage === "proof" && key && message.t === "proof" && proofHex(message.s) && proofHex(message.mac)) {
+        stage = "checking";
+        const mac = await answerProof(key, c, message.s, this.url.host, page, message.mac);
+        if (this.#socket !== socket) return;
+        if (!mac) return stop(4004);
+        stage = "answer";
+        write({ t: "answer", mac });
+      } else if (stage === "pairing" && message.t === "no") {
+        if (message.why === "wrong" && typeof message.left === "number" && Number.isInteger(message.left) && message.left >= 1 && message.left <= 4) {
+          pair(`Incorrect code. ${message.left} ${message.left === 1 ? "try" : "tries"} left.`);
+        } else if (message.why === "expired") pair("That code is no longer available. Type /web in Collab for a new one.");
+        else stop(4003);
+      } else if (message.t === "open" && (stage === "pairing" && proofHex(message.key) || stage === "answer" && message.key === undefined)) {
+        if (proofHex(message.key)) { this.#key = message.key; this.events.key(message.key); }
+        if (this.#page !== undefined && this.#page !== page) { this.dispose(); this.events.reload(); return; }
+        this.#page = page;
+        this.#opened = true;
+        this.#retry = 250;
+        stage = "open";
+        this.events.open();
+      } else stop(4003);
+    };
+    socket.addEventListener("open", () => { if (socket.protocol !== protocol) stop(4003); });
+    socket.addEventListener("message", event => {
+      if (this.#socket === socket) void receive(event.data).catch(() => stop(stage === "checking" ? 4004 : 4003));
+    });
+    socket.addEventListener("close", event => stop(event.code));
+  }
+
+  pair(code: string) {
+    if (/^[0-9]{6}$/.test(code)) this.#pair?.(code);
+  }
+
+  send(bytes: Uint8Array<ArrayBuffer>) {
+    if (this.#opened && this.#socket?.readyState === WebSocket.OPEN) this.#socket.send(bytes);
+  }
+
+  dispose() {
+    clearTimeout(this.#timer);
+    const socket = this.#socket;
+    this.#socket = undefined;
+    this.#pair = undefined;
+    this.#opened = false;
+    socket?.close();
+  }
+}
