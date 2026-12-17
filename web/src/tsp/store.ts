@@ -65,6 +65,11 @@ export class ViewStore {
   ime?: HTMLTextAreaElement;
   /** Gives the surface the keys. */
   keys?: () => void;
+  /**
+   * The field an IME composition started in, null for the program's keys, and whether it was a secret.
+   * A change of focus, of the node or of its secret ends it: its text then goes nowhere.
+   */
+  composition?: { id: string | null; secret: boolean };
 
   constructor(readonly surface: Surface, readonly kinds: Renderers, private readonly send: (event: SurfaceEvent) => void, readonly program: Program) {}
 
@@ -83,10 +88,17 @@ export class ViewStore {
     this.setLocal(id, { ...this.local(id), ahead: ahead && { ...ahead, secret: this.node(id)?.props.secret === true } });
   }
 
+  endComposition() {
+    const id = this.composition?.id;
+    this.composition = undefined;
+    if (id && this.#local.get(id)?.preedit) this.setLocal(id, { ...this.local(id), preedit: undefined });
+  }
+
   // A field's local state belongs to the node it was made for: it goes with a `del`, an `add` that reuses the ID, or a reset.
   #forget(id: string) {
     clearTimeout(this.#aheadTimers.get(id));
     this.#aheadTimers.delete(id);
+    if (this.composition?.id === id) this.composition = undefined;
     if (!this.#local.delete(id)) return;
     if (id === this.focus && this.node(id)) this.#local.set(id, { focused: true });
     this.#notify(id);
@@ -95,6 +107,7 @@ export class ViewStore {
   #focus(id: string | null) {
     const previous = this.focus;
     this.focus = id;
+    if (id !== previous) this.endComposition();
     if (previous && this.node(previous)) this.setLocal(previous, { ...this.local(previous), focused: undefined, preedit: undefined });
     if (id) this.setLocal(id, { ...this.local(id), focused: true });
     this.onFocus?.();
@@ -177,11 +190,9 @@ export class ViewStore {
       else if (change.type === "del") deleted = true;
       // Text typed into a secret is not drawn after the field stops being one, nor the other way.
       else if (change.type === "set") {
-        const local = this.#local.get(change.id);
-        if (local?.ahead && local.ahead.secret !== (this.node(change.id)?.props.secret === true)) {
-          this.typeAhead(change.id, undefined);
-          this.setLocal(change.id, { ...this.local(change.id), preedit: undefined });
-        }
+        const ahead = this.#local.get(change.id)?.ahead, secret = this.node(change.id)?.props.secret === true;
+        if (ahead && ahead.secret !== secret) this.typeAhead(change.id, undefined);
+        if (this.composition?.id === change.id && this.composition.secret !== secret) this.endComposition();
       }
     }
     if (deleted) for (const id of [...this.#local.keys()]) if (delta.reset || !this.node(id)) this.#forget(id);

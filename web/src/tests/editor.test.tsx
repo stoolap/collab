@@ -177,6 +177,41 @@ test("typed-ahead text has a wait for each field and goes with its node, the nod
   view.done();
 });
 
+test("IME text belongs to the field and secret it started in: a change of either ends it, and its late commit goes nowhere", () => {
+  const view = mount(["edit"], [{ id: "t", k: "input", p: { text: "", secret: true } }, { id: "b", k: "input", p: { text: "" } }]);
+  const compose = (text: string) => act(() => {
+    fireEvent.compositionStart(view.ime());
+    fireEvent.compositionUpdate(view.ime(), { data: text });
+  });
+  const commit = (text: string) => act(() => { fireEvent.compositionEnd(view.ime(), { data: text }); });
+  const preedit = (id: string) => view.node(id).querySelector(".sf-ed-preedit")?.textContent;
+  const leaked = () => view.shadow().innerHTML.includes("gizli") || view.keys().includes("gizli") || JSON.stringify(view.events()).includes("gizli");
+  view.frame([["focus", "t"]]);
+  // The secret stops being one while it composes.
+  compose("gizli");
+  expect(preedit("t")).toBe("•••••");
+  view.frame([["set", "t", { secret: null }]]);
+  expect(preedit("t")).toBeUndefined();
+  commit("gizli");
+  // Its ID comes back as another node while it composes.
+  view.frame([["set", "t", { secret: true }]]);
+  compose("gizli");
+  view.frame([["del", "t"], ["add", "t", "main", "b", { id: "t", k: "input", p: { text: "" } }], ["focus", "t"]]);
+  commit("gizli");
+  // The focus moves while it composes.
+  view.frame([["set", "t", { secret: true }]]);
+  compose("gizli");
+  view.frame([["focus", "b"]]);
+  expect(preedit("t")).toBeUndefined();
+  commit("gizli");
+  expect(leaked()).toBe(false);
+  // A composition that stays in its field commits there.
+  compose("açık");
+  commit("açık");
+  expect(view.keys()).toBe("açık");
+  view.done();
+});
+
 test("a frame that shows only the first typed keys keeps the rest ahead, at its caret", () => {
   const view = mount(["edit"], [{ id: "q", k: "input", p: { text: "", cursor: 0 } }]);
   view.frame([["focus", "q"]]);

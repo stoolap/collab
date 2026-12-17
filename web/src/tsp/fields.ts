@@ -238,17 +238,22 @@ export function attach(store: ViewStore, root: HTMLElement, input: HTMLTextAreaE
     typed(value);
   };
   let composing = false;
-  const preedit = (value: string | undefined) => {
+  // The composed text belongs to the field it started in: once the store ends the composition, it goes nowhere.
+  const start = () => {
+    composing = true;
     const node = focused();
-    if (node) store.setLocal(node.id, { ...store.local(node.id), preedit: value || undefined });
+    store.composition = { id: node?.id ?? null, secret: node?.props.secret === true };
   };
-  const start = () => { composing = true; };
-  const update = (e: CompositionEvent) => preedit(e.data);
+  const update = (e: CompositionEvent) => {
+    const id = store.composition?.id;
+    if (id) store.setLocal(id, { ...store.local(id), preedit: e.data || undefined });
+  };
   const end = (e: CompositionEvent) => {
     composing = false;
-    preedit(undefined);
     input.value = "";
-    typed(e.data);
+    const owned = !!store.composition;
+    store.endComposition();
+    if (owned) typed(e.data);
   };
   const pasted = (e: ClipboardEvent) => {
     const target = e.target as HTMLElement;
