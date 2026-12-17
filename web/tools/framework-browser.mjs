@@ -3,10 +3,9 @@
 // PALETTE_SHOTS=1 checks the palette and captures both themes. Pass the SDK corpus and shot directory.
 // Use a local Vite dev server. No automation package or live account is needed.
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { launchChromium, onInterrupt } from "./chromium.mjs";
 import { imagesReady, verifyImages } from "./image-browser.mjs";
 import { pageFault } from "./page-faults.mjs";
 import { verifyPalette } from "./theme-browser.mjs";
@@ -15,42 +14,15 @@ const [base, corpus, shots, ...kinds] = process.argv.slice(2);
 assert.match(base, /^http:\/\/127\.0\.0\.1:\d+$/);
 const corpusGestures = JSON.parse(readFileSync(new URL("../fixtures/corpus-gestures.json", import.meta.url), "utf8"));
 const corpusRecords = new Map();
-const profile = mkdtempSync(join(tmpdir(), "tsp-browser-"));
-const chrome = spawn(process.env.CHROMIUM || "chromium", ["--headless=new", "--remote-debugging-port=0",
-  "--no-first-run", "--disable-background-networking", ...(process.env.CHROMIUM_NO_SANDBOX === "1" ? ["--no-sandbox"] : []),
-  `--user-data-dir=${profile}`, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
-const closed = new Promise(resolve => chrome.once("close", resolve));
-let socket;
+const requests = [], faults = [];
+const browser = launchChromium({ timeout: 60000, onEvent(message) {
+  if (message.method === "Network.requestWillBeSent") requests.push(message.params.request.url);
+  const fault = pageFault(message);
+  if (fault) faults.push(fault);
+} });
+const offInterrupt = onInterrupt(browser.close);
 run: try {
-  const url = await new Promise((resolve, reject) => {
-    chrome.once("error", reject);
-    let output = "";
-    chrome.once("exit", (code, signal) => reject(new Error(`Chromium exited: ${code ?? signal}\n${output}`)));
-    chrome.stderr.on("data", bytes => {
-      output += bytes;
-      const url = output.match(/DevTools listening on ws:\/\/(\S+)\/devtools\/browser/);
-      if (url) resolve(`http://${url[1]}`);
-    });
-  });
-  const pages = await (await fetch(`${url}/json/list`)).json();
-  socket = new WebSocket(pages.find(page => page.type === "page").webSocketDebuggerUrl);
-  await new Promise((resolve, reject) => { socket.addEventListener("open", resolve); socket.addEventListener("error", reject); });
-  const wait = new Map();
-  const requests = [], faults = [];
-  let id = 0;
-  socket.addEventListener("message", event => {
-    const message = JSON.parse(event.data);
-    if (message.method === "Network.requestWillBeSent") requests.push(message.params.request.url);
-    const fault = pageFault(message);
-    if (fault) faults.push(fault);
-    if (!wait.has(message.id)) return;
-    wait.get(message.id)(message);
-    wait.delete(message.id);
-  });
-  const send = (method, params = {}) => new Promise((resolve, reject) => {
-    wait.set(++id, message => message.error ? reject(new Error(message.error.message)) : resolve(message.result));
-    socket.send(JSON.stringify({ id, method, params }));
-  });
+  const send = await browser.page();
   const evaluate = async expression => {
     const result = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
@@ -1904,8 +1876,6 @@ run: try {
   assert.deepEqual(faults.filter(fault => !fault.startsWith("javascript warning: @import rules are not allowed here.")), [],
     "the page logged a refused load, an accessibility warning or an error");
 } finally {
-  socket?.close();
-  chrome.kill();
-  await closed;
-  rmSync(profile, { recursive: true, force: true });
+  await browser.close();
+  offInterrupt();
 }

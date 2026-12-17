@@ -3,11 +3,11 @@
 // Uses a private Tern daemon, disposable repository and a scripted Claude member.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { once } from "node:events";
 import { copyFileSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { launchChromium, onInterrupt } from "../web/tools/chromium.mjs";
 import { pageFault } from "../web/tools/page-faults.mjs";
 
 const [exe, output] = process.argv.slice(2);
@@ -72,23 +72,10 @@ const startTern = async () => {
   return tern;
 };
 
-let cdp, next = 0, disconnects = 0;
+let chrome, send, disconnects = 0;
 let inviteInBrowser = false;
 const faults = [];
 let pairingCode;
-const pending = new Map();
-function send(method, params = {}) {
-  const id = ++next;
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`Chromium did not answer ${method}`)); }, 5000);
-    pending.set(id, reply => {
-      clearTimeout(timer);
-      if (reply.error) reject(new Error(reply.error.message));
-      else resolve(reply.result);
-    });
-    cdp.send(JSON.stringify({ id, method, params }));
-  });
-}
 async function dom(expression) {
   const response = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
   if (response.exceptionDetails) throw new Error(response.exceptionDetails.text);
@@ -200,11 +187,22 @@ async function verifyFonts(address) {
 }
 const shot = async name => writeFileSync(join(shots, `${name}.png`), Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64"));
 const traffic = () => readFileSync(join(home, "web-smoke.events"), "utf8").trim().split("\n");
-const bound = setTimeout(() => {
+function killChildren() {
   for (const { proc } of children) if (proc.pid && proc.exitCode === null && proc.signalCode === null) {
     try { process.kill(-proc.pid, "SIGKILL"); } catch { /* already exited */ }
   }
-}, 180000);
+}
+const bound = setTimeout(killChildren, 180000);
+let closing;
+function close() {
+  return closing ??= (async () => {
+    clearTimeout(bound);
+    killChildren();
+    await Promise.all([chrome?.close(), ...children.map(child => child.exited)]);
+    rmSync(dir, { recursive: true, force: true });
+  })();
+}
+const offInterrupt = onInterrupt(close);
 
 async function automaticUpdates() {
   const meta = name => `document.querySelector('meta[name=fixture-update]')?.content === ${JSON.stringify(name)}`;
@@ -548,15 +546,7 @@ try {
     request("git", ["init", "-q"]);
     request("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "--no-gpg-sign", "--allow-empty", "-qm", "Fixture"]);
   }
-  const chrome = child(process.env.CHROMIUM || "chromium", ["--headless=new", "--remote-debugging-port=0", "--no-first-run",
-    "--disable-background-networking", "--no-proxy-server", `--user-data-dir=${join(dir, "browser")}`,
-    ...(process.env.CHROMIUM_NO_SANDBOX === "1" ? ["--no-sandbox"] : []), "about:blank"]);
-  const debug = await until("Chrome DevTools", () => chrome.err.match(/DevTools listening on ws:\/\/(127\.0\.0\.1:\d+)/)?.[1]);
-  const page = (await (await fetch(`http://${debug}/json/list`)).json()).find(page => page.type === "page");
-  cdp = new WebSocket(page.webSocketDebuggerUrl);
-  await once(cdp, "open");
-  cdp.addEventListener("message", ({ data }) => {
-    const reply = JSON.parse(data);
+  chrome = launchChromium({ profilePrefix: "collab-web-live-", timeout: 5000, onEvent(reply) {
     if (reply.method === "Network.webSocketClosed") disconnects++;
     const fault = pageFault(reply);
     if (fault) faults.push(fault);
@@ -564,9 +554,8 @@ try {
       const bytes = Buffer.from(reply.params.response.payloadData, "base64");
       inviteInBrowser ||= bytes.includes('"role":"collab.web.code"') || bytes.includes(pairingCode);
     }
-    pending.get(reply.id)?.(reply);
-    pending.delete(reply.id);
-  });
+  } });
+  send = await chrome.page();
   await send("Network.enable");
   await send("Log.enable");
   await send("Runtime.enable");
@@ -592,11 +581,6 @@ try {
   for (const { proc, out, err } of children) console.error(`${proc.spawnfile}:\n${hideCode(out.slice(-4000))}\n${hideCode(err.slice(-4000))}`);
   throw error;
 } finally {
-  clearTimeout(bound);
-  cdp?.close();
-  for (const { proc } of children) if (proc.pid && proc.exitCode === null && proc.signalCode === null) {
-    try { process.kill(-proc.pid, "SIGKILL"); } catch { /* already exited */ }
-  }
-  await Promise.all(children.map(child => child.exited));
-  rmSync(dir, { recursive: true, force: true });
+  await close();
+  offInterrupt();
 }
