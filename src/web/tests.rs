@@ -212,6 +212,12 @@ fn only_the_ready_tab_can_upload_an_image_to_the_private_data_directory() {
     std::fs::write(&other, IMAGE_BYTES).unwrap();
     assert!(!server.is_attachment(&other));
     std::fs::remove_file(&other).unwrap();
+    for name in ["image-0123.png", "image-0123456789abcdef01234567.gif", "image-0123456789abcdef0123456z.png"] {
+        let bad = dir.join(name);
+        std::fs::write(&bad, IMAGE_BYTES).unwrap();
+        assert!(!server.is_attachment(&bad), "{name} is not an upload's name");
+        std::fs::remove_file(&bad).unwrap();
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;

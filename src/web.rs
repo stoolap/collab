@@ -189,7 +189,11 @@ impl Server {
             && path.parent().is_some_and(|folder| {
                 folder.parent() == Some(dir) && folder.file_name().and_then(|f| f.to_str()).is_some_and(attachment::upload_folder) && real(folder, true)
             });
-        let flat = path.parent() == Some(dir) && name.starts_with("image-");
+        let flat = path.parent() == Some(dir)
+            && name
+                .strip_prefix("image-")
+                .and_then(|rest| rest.strip_suffix(".png").or_else(|| rest.strip_suffix(".jpeg")))
+                .is_some_and(attachment::upload_folder);
         (current || flat) && real(path, false)
     }
 

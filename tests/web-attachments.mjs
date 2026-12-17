@@ -12,16 +12,20 @@ export async function verifyAttachments({ url, root, dir, group, send, dom, key,
   const posted = () => [...read().matchAll(/([a-f0-9]{24}\/image\.(?:png|jpeg)) \(open it with Read\)/g)].map(match => match[1]);
   const file = path => readFileSync(join(group, "attachments", path));
   const fromBase64 = url => Buffer.from(url.split(",")[1], "base64");
-  const uri = await dom(`(() => {
+  const drawn = label => dom(`(() => {
     const canvas = document.createElement('canvas'); canvas.width = 320; canvas.height = 180;
     const ctx = canvas.getContext('2d'); ctx.fillStyle = 'white'; ctx.fillRect(0,0,320,180);
-    ctx.fillStyle = 'black'; ctx.font = '24px sans-serif'; ctx.fillText('Attachment fixture', 16, 65);
+    ctx.fillStyle = 'black'; ctx.font = '24px sans-serif'; ctx.fillText(${JSON.stringify(label)}, 16, 65);
     return canvas.toDataURL();
   })()`);
-  const original = fromBase64(uri);
+  const uri = await drawn("Attachment fixture");
+  const original = fromBase64(uri), second = fromBase64(await drawn("Second fixture")), third = fromBase64(await drawn("Third fixture"));
   const fixture = join(dir, "fixture.png"), invalid = join(dir, "broken.png");
+  const secondFile = join(dir, "second.png"), thirdFile = join(dir, "third.png");
   writeFileSync(fixture, original);
   writeFileSync(invalid, original.subarray(0, 32));
+  writeFileSync(secondFile, second);
+  writeFileSync(thirdFile, third);
   await dom(`window.addEventListener('drop', event => {
     const target = event.composedPath().find(node => node.matches?.('.sf-editor[data-id]'));
     window.attachmentDrop = { files: event.dataTransfer.files.length, target: target?.dataset.id };
@@ -83,7 +87,7 @@ export async function verifyAttachments({ url, root, dir, group, send, dom, key,
   await send("Input.insertText", { text: "@cam Main attachment message " });
   await until("draft before dropping images", async () => (await text(mainId)).includes("Main attachment message"));
   const dark = () => until("dark attachment view", () => dom(`${root}.querySelector('.sf-surface').dataset.theme === 'dark'`));
-  await drop(mainId, [fixture, invalid, fixture], async () => {
+  await drop(mainId, [fixture, invalid, secondFile], async () => {
     await shot("attachment-drag-light");
     await theme("dark");
     await dark();
@@ -105,7 +109,7 @@ export async function verifyAttachments({ url, root, dir, group, send, dom, key,
   const noticeClear = () => dom(`(() => {
     const note = document.querySelector('#notice').getBoundingClientRect();
     const dock = ${root}.querySelector('.sf-dock').getBoundingClientRect();
-    return note.bottom <= dock.top;
+    return !document.querySelector('#notice').hidden && note.top >= 0 && note.bottom <= dock.top;
   })()`);
   // The notice moves before the next paint; a check in the same frame as the draft's new line would see the old place.
   await until("notice stays above the dock at 360px", noticeClear, 1000).catch(async error => {
@@ -130,7 +134,17 @@ export async function verifyAttachments({ url, root, dir, group, send, dom, key,
   await theme("light");
   await until("light attachments", () => dom(`${root}.querySelector('.sf-surface').dataset.theme === 'light'`));
   await shot("attachment-two-light");
-  assert.match(draft, /\[image image\.png\] \[image image\.png #2\] /, "two image marks stay apart");
+  assert.match(draft, /\[image image\.png\] \[image image\.png #2\] $/, "two image marks stay apart");
+  // Two different images share a name. Deleting the second mark and adding a third image sends the first and third files.
+  const kept = draft.slice(0, draft.indexOf("[image image.png #2]"));
+  for (let left = draft.length - kept.length; left > 0 && await text(mainId) !== kept; left--) {
+    const before = await text(mainId);
+    await key("Backspace", 8);
+    await until("one character deleted", async () => (await text(mainId)) !== before);
+  }
+  assert.equal(await text(mainId), kept);
+  await drop(mainId, [thirdFile]);
+  await until("a new mark for the third image", async () => /\[image image\.png #3\] $/.test(await text(mainId)));
   const before = new Set(posted());
   await key("Enter", 13);
   const names = await until("posted attachment paths", () => {
@@ -138,7 +152,7 @@ export async function verifyAttachments({ url, root, dir, group, send, dom, key,
     return read().includes("Main attachment message") && fresh.length === 2 && fresh;
   });
   assert.equal(new Set(names).size, 2);
-  for (const name of names) assert.deepEqual(file(name), original);
+  assert.deepEqual(names.map(file), [original, third]);
 
   await dimensions(1120, 700);
   await theme();
@@ -158,6 +172,17 @@ export async function verifyAttachments({ url, root, dir, group, send, dom, key,
     return [...${root}.querySelectorAll('.sf-dock, .sf-ov-foot')].every(part => note.bottom <= part.getBoundingClientRect().top);
   })()`), "notice stays above the open panel's reply and the dock");
   await shot("attachment-reject-in-messages");
+  // A panel without a foot: the notice keeps clear of the focused field itself, measured on its drawn box.
+  const foot = `${root}.querySelector('.sf-ov-foot')`;
+  await dom(`${foot}.classList.replace('sf-ov-foot', 'test-no-foot')`);
+  await until("notice hides", () => dom("document.querySelector('#notice').hidden"), 8000);
+  await drop(replyId, [invalid]);
+  await until("notice clears the focused reply field", () => dom(`(() => {
+    const note = document.querySelector('#notice'), box = note.getBoundingClientRect();
+    const focused = ${root}.querySelector('.sf-editor.focused').getBoundingClientRect();
+    return !note.hidden && box.top >= 0 && (box.bottom <= focused.top || box.top >= focused.bottom);
+  })()`), 1000);
+  await dom(`${root}.querySelector('.test-no-foot')?.classList.replace('test-no-foot', 'sf-ov-foot')`);
   // In a short window the notice still covers neither the reply nor the dock.
   await dimensions(1120, 300);
   await until("notice at the top edge of a short window", () => dom(`(() => {

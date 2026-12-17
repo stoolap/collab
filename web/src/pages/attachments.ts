@@ -53,7 +53,14 @@ export class Attachments {
           const { path } = await reply.json() as { path?: unknown };
           if (typeof path !== "string" || !path) throw Error("Collab did not return an attachment path.");
           if (!valid()) break;
-          if (!insert(path)) throw Error("Wait for your draft to update, then attach the image again.");
+          // The draft takes the image once the program has shown its last edit, such as the previous image's mark.
+          const until = Date.now() + 5000;
+          let placed = false;
+          while (valid() && !(placed = insert(path))) {
+            if (Date.now() >= until) throw Error("Wait for your draft to update, then attach the image again.");
+            await new Promise(resolve => setTimeout(resolve, 50));
+          }
+          if (!placed) break;
         } catch (error) {
           if (signal.aborted) break;
           this.notice(`${file.name || "Pasted image"}: ${error instanceof Error ? error.message : "Could not attach the image."}`);

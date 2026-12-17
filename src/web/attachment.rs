@@ -69,7 +69,7 @@ pub(super) fn prepare(data: &Path) -> io::Result<PathBuf> {
     Ok(dir)
 }
 
-/// An upload's folder is named with 24 random hex digits.
+/// An upload's folder, or an older upload's flat name, has 24 random hex digits.
 pub(super) fn upload_folder(name: &str) -> bool {
     name.len() == 24 && name.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -141,7 +141,8 @@ impl Upload<'_> {
             return Err(e.error);
         }
         if !self.release() {
-            fs::remove_dir_all(&folder)?;
+            fs::remove_file(&path)?;
+            fs::remove_dir(&folder)?;
             return Err(io::ErrorKind::ConnectionAborted.into());
         }
         Ok(path)

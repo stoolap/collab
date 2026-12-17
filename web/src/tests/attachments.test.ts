@@ -60,7 +60,34 @@ test("a completed upload that cannot enter the draft reports it instead of silen
   vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ path: "/private/image-a.png" }) })));
   const notices = vi.fn();
   const images = new Attachments({ token: "fixture", max_bytes: 1024 }, notices);
-  await images.add("main", [file], () => true, () => false);
+  vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
+  try {
+    const done = images.add("main", [file], () => true, () => false);
+    await vi.advanceTimersByTimeAsync(5100);
+    await done;
+  } finally {
+    vi.useRealTimers();
+  }
   expect(notices).toHaveBeenCalledExactlyOnceWith("fixture.png: Wait for your draft to update, then attach the image again.");
   expect(images.pending("main")).toBe(false);
+});
+
+test("the next image waits until the draft shows the previous one", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ path: "/private/a/image.png" }) })));
+  const notices = vi.fn();
+  const images = new Attachments({ token: "fixture", max_bytes: 1024 }, notices);
+  let shown = false;
+  const insert = vi.fn(() => {
+    if (!shown) return false;
+    shown = false;
+    return true;
+  });
+  const done = images.add("main", [file, file], () => true, insert);
+  await vi.waitFor(() => expect(insert).toHaveBeenCalled());
+  shown = true;
+  await vi.waitFor(() => expect(insert).toHaveReturnedWith(true));
+  shown = true;
+  await done;
+  expect(insert.mock.results.filter(result => result.value === true)).toHaveLength(2);
+  expect(notices).not.toHaveBeenCalled();
 });

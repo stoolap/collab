@@ -477,6 +477,22 @@ test("an image does not send a stale edit while a typed key awaits its frame", (
   view.done();
 });
 
+test("an image waits for the frame that shows the previous image's mark", () => {
+  const view = fileEdits([{ id: "draft", k: "editor", p: { text: "", cursor: 0 } }]);
+  view.frame([["focus", "draft"]]);
+  view.pasteImage();
+  const pending = view.add.mock.calls[0]![0];
+  act(() => { expect(pending.insert("/a/image.png", "")).toBe(true); });
+  expect(pending.insert("/b/image.png", "")).toBe(false);
+  view.frame([["set", "draft", { text: "[image image.png] ", cursor: 18 }]]);
+  act(() => { expect(pending.insert("/b/image.png", "")).toBe(true); });
+  expect(view.events()).toEqual([
+    expect.objectContaining({ ev: "edit", len: 0, from: 0, text: "/a/image.png" }),
+    expect.objectContaining({ ev: "edit", len: 18, from: 18, text: "/b/image.png" }),
+  ]);
+  view.done();
+});
+
 test("a selected composer draft under a side sheet edits nothing; the sheet's own field and the draft beside it still edit", () => {
   const view = mount();
   view.frame([

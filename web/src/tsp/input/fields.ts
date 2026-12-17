@@ -112,7 +112,7 @@ export interface KeyBoxes { text: HTMLTextAreaElement; secret: HTMLInputElement 
 export interface FileTarget {
   readonly id: string;
   current(): boolean;
-  /** Insert without replacing the selection. Return false until typed text is confirmed. */
+  /** Insert without replacing the selection. Return false until typed text and earlier edits are confirmed. */
   insert(text: string, display?: string): boolean;
 }
 
@@ -386,8 +386,8 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     };
     store.files.add({ id: node.id, current: () => !!at(), insert(text, display = text) {
       const current = at();
-      // The program already received these keys, but the last frame does not include them yet.
-      if (!current || store.local(current.id).ahead) return false;
+      // The program already received these keys or edits, but the last frame does not include them yet.
+      if (!current || store.local(current.id).ahead || store.local(current.id).model) return false;
       const cursor = selection(store, current)?.cursor ?? model(store, current).cursor;
       edit(store, current, cursor, cursor, text, cursor + display.length, display);
       return true;

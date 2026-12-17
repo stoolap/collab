@@ -30,12 +30,9 @@ try {
 // The notice sits above the dock and an open panel's foot, so it covers no field, Send or Stop.
 const clearOf = () => surface.hidden ? [] : [...surface.querySelectorAll(".tsp-surface")]
   .flatMap(host => [...host.shadowRoot?.querySelectorAll(".sf-dock, .sf-ov-foot") ?? []]);
-// A panel without a foot can hold the focused field low on the screen.
-function focusedField() {
-  let active = document.activeElement;
-  while (active?.shadowRoot?.activeElement) active = active.shadowRoot.activeElement;
-  return active?.matches("input, textarea, [contenteditable]") && !surface.hidden ? active : undefined;
-}
+// A panel without a foot can hold the focused field low on the screen. The keys go to a hidden 1 px box; this is the drawn field.
+const focusedField = () => surface.hidden ? undefined : [...surface.querySelectorAll(".tsp-surface")]
+  .map(host => host.shadowRoot?.querySelector(".sf-editor.focused, .sf-input.focused")).find(Boolean);
 function liftNotice() {
   const tops = clearOf().map(element => element.getBoundingClientRect()).filter(box => box.height > 0).map(box => box.top);
   let bottom = tops.length ? innerHeight - Math.min(...tops) + 8 : 16;
@@ -52,11 +49,12 @@ function liftNotice() {
 const keepClear = new ResizeObserver(liftNotice);
 function placeNotice() {
   keepClear.disconnect();
-  for (const element of clearOf()) keepClear.observe(element);
+  for (const element of [...clearOf(), focusedField()]) if (element) keepClear.observe(element);
   liftNotice();
 }
 addEventListener("resize", () => { if (!notice.hidden) placeNotice(); });
-addEventListener("focusin", () => { if (!notice.hidden) liftNotice(); });
+// The field draws its focus after the event.
+addEventListener("focusin", () => requestAnimationFrame(() => { if (!notice.hidden) placeNotice(); }));
 
 function showNotice(text: string) {
   clearTimeout(noticeTimer);
@@ -128,8 +126,8 @@ const link = new LiveLink(endpoint, saved, {
         add(target, files) {
           void images.add(target.id, files, target.current, path => {
             if (target.id === answer) return target.insert(` ${path.replaceAll(" ", "\\ ")} `);
-            const name = path.split(/[/\\]/).at(-1);
-            return target.insert(path, `[image ${name}] `);
+            // The program draws the mark and numbers a repeated name (#2); the draft shows it with the next frame.
+            return target.insert(path, "");
           });
         },
         wait: id => images.wait(id),
