@@ -1,0 +1,7 @@
+{"t":0,"dir":"out","verb":"q","params":{},"body":{"q":"hello","v":[1],"app":"kinds","ver":"fixture","features":[]}}
+{"t":0,"dir":"in","verb":"r","params":{},"body":{"r":"hello","v":1,"term":"tern","apc":65536,"cols":100}}
+{"t":0,"dir":"out","verb":"o","params":{},"body":{"id":"s1","mode":"screen","title":"md"}}
+{"t":0,"dir":"out","verb":"f","params":{},"body":{"sf":"s1","s":1,"ops":[["add","main","s1",null,{"id":"main","k":"col","p":{"gap":"md"},"c":[{"id":"main.doc","k":"md","p":{"text":"## A heading\n\nA paragraph with **bold**, *italic*, `inline code`, a [link](https://example.invalid) and ~~struck~~ text.\n\n- a list item\n- another, with Türkçe ğüşıöç\n  1. nested ordered\n  2. second\n\n> A quote line.\n\n| Kind | Count |\n| --- | ---: |\n| card | 3 |\n| row | 12 |\n\n```rust\nfn main() {\n    println!(\"hello\");\n}\n```\n\n- [x] done task\n- [ ] open task\n\n---\n\nThe end."}},{"id":"main.live","k":"md","p":{"text":"Streaming: the reply ","stream":true}}]}]]}}
+{"t":200,"dir":"out","verb":"f","params":{},"body":{"sf":"s1","s":2,"ops":[["text","main.live","append","arrives in **pieces"]]}}
+{"t":400,"dir":"out","verb":"f","params":{},"body":{"sf":"s1","s":3,"ops":[["text","main.live","append","**, split inside bold.\n\n```sh\necho one"]]}}
+{"t":600,"dir":"out","verb":"f","params":{},"body":{"sf":"s1","s":4,"ops":[["text","main.live","append","\n```\n\nDone."],["set","main.live",{"stream":false}]]}}

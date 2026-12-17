@@ -1,0 +1,46 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { expect, test } from "vitest";
+import registry from "../registry.json";
+import { Replay } from "./engine/replay";
+import { parseRecording } from "./link";
+
+const dir = new URL("../fixtures/kinds/", import.meta.url);
+const fixtures = readdirSync(dir).filter(name => name.endsWith(".jsonl")).map(name => name.slice(0, -".jsonl".length));
+
+// Every kind collab sends: the registry's drawn and pending kinds, and `el`
+// (src/tui/tsp/spend.rs), which the registry does not list yet.
+const collabKinds = [...new Set([...Object.keys(registry.kinds), ...Object.keys(registry.pending.kinds), "el"])].sort();
+
+test("every kind collab sends has its own fixture", () => {
+  expect(collabKinds.filter(kind => !fixtures.includes(kind))).toEqual([]);
+});
+
+test.each(fixtures)("%s.jsonl plays in the web's replay without a surface error and holds its kind", name => {
+  const kinds = new Set<string>();
+  const replay = new Replay(registry, {
+    update: surface => {
+      expect(surface.error).toBeUndefined();
+    },
+    close: () => {},
+    warn: message => { throw new Error(message); },
+  });
+  const messages = [...parseRecording(readFileSync(new URL(`${name}.jsonl`, dir), "utf8"))];
+  expect(messages[0]).toMatchObject({ dir: "out", verb: "q", body: { q: "hello", app: "kinds" } });
+  for (const message of messages) {
+    // The replay takes no blobs yet (task 1980 adds them for `image`).
+    if (message.verb === "b") continue;
+    replay.accept(message);
+    if (message.verb !== "f") continue;
+    for (const op of (message.body as { ops: unknown[][] }).ops) {
+      if (op[0] === "add") collect(op[4] as Node, kinds);
+    }
+  }
+  expect(replay.surface("s1")).toBeDefined();
+  expect(kinds).toContain(name);
+});
+
+type Node = { k: string; c?: Node[] };
+function collect(node: Node, kinds: Set<string>) {
+  kinds.add(node.k);
+  for (const child of node.c ?? []) collect(child, kinds);
+}

@@ -1,0 +1,5 @@
+{"t":0,"dir":"out","verb":"q","params":{},"body":{"q":"hello","v":[1],"app":"kinds","ver":"fixture","features":[]}}
+{"t":0,"dir":"in","verb":"r","params":{},"body":{"r":"hello","v":1,"term":"tern","apc":65536,"cols":100}}
+{"t":0,"dir":"out","verb":"o","params":{},"body":{"id":"s1","mode":"screen","title":"shimmer"}}
+{"t":0,"dir":"out","verb":"f","params":{},"body":{"sf":"s1","s":1,"ops":[["add","main","s1",null,{"id":"main","k":"col","p":{"gap":"md"},"c":[{"id":"main.classic","k":"shimmer","p":{"text":"Working (classic)"}},{"id":"main.kitt","k":"shimmer","p":{"text":"Thinking (kitt bounces)","mode":"kitt"}},{"id":"main.palette","k":"shimmer","p":{"text":"Accent palette","palette":{"low":"dim","mid":"muted","high":"accent"}}},{"id":"main.spans","k":"shimmer","p":{"spans":[{"t":"Reading "},{"t":"src/lib.rs","s":"path"}]}},{"id":"main.live","k":"shimmer","p":{"text":"Text"}}]}]]}}
+{"t":300,"dir":"out","verb":"f","params":{},"body":{"sf":"s1","s":2,"ops":[["text","main.live","append"," appended later"]]}}

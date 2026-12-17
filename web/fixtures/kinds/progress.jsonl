@@ -1,0 +1,5 @@
+{"t":0,"dir":"out","verb":"q","params":{},"body":{"q":"hello","v":[1],"app":"kinds","ver":"fixture","features":[]}}
+{"t":0,"dir":"in","verb":"r","params":{},"body":{"r":"hello","v":1,"term":"tern","apc":65536,"cols":100}}
+{"t":0,"dir":"out","verb":"o","params":{},"body":{"id":"s1","mode":"screen","title":"progress"}}
+{"t":0,"dir":"out","verb":"f","params":{},"body":{"sf":"s1","s":1,"ops":[["add","main","s1",null,{"id":"main","k":"col","p":{"gap":"md","max":{"w":"60ch"}},"c":[{"id":"main.zero","k":"progress","p":{"value":0,"label":"0%"}},{"id":"main.part","k":"progress","p":{"value":0.426,"label":"43% (0.426 rounds)"}},{"id":"main.full","k":"progress","p":{"value":1,"label":"done","tone":"success"}},{"id":"main.over","k":"progress","p":{"value":1.7,"label":"clamped to 100%","tone":"warning"}},{"id":"main.error","k":"progress","p":{"value":0.6,"label":"failed at 60%","tone":"error"}},{"id":"main.indeterminate","k":"progress","p":{"label":"no value: indeterminate"}},{"id":"main.bare","k":"progress","p":{"value":0.25}}]}]]}}
+{"t":300,"dir":"out","verb":"f","params":{},"body":{"sf":"s1","s":2,"ops":[["set","main.zero",{"value":0.1,"label":"10%, set later"}]]}}

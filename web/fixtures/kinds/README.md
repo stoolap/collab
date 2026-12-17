@@ -1,0 +1,52 @@
+# One TSP fixture per kind
+
+Each `KIND.jsonl` here is a small TSP program that shows one node kind, in
+the recording format of `../README.md`. It does not name collab or use
+collab's roles. The fixtures cover the 43 kinds that collab sends. A
+fixture shows the documented props of its kind, the props that collab sends
+and the edge cases (unknown values, empty content, streamed text).
+
+The same file goes to both clients:
+
+- **Web:** `parseRecording` and `Replay` read it like any recording.
+  `src/kind-fixtures.test.ts` plays every fixture. It also checks that each
+  kind that collab sends has a fixture.
+- **Tern:** `play.mjs` writes the file's `out` lines to its terminal as TSP
+  APC strings at their `t` (ms). `in` lines are what Tern answered when
+  the fixture was written; they are not sent.
+
+## Shoot them in Tern
+
+```sh
+sh web/fixtures/kinds/shoot.sh [--out DIR] [--size WxH] [KIND...]
+```
+
+The script draws each fixture in an offscreen `tern shot` session, in the
+light theme and then the dark theme, at 1000×1000 by default. It writes
+`KIND.png`, `KIND-dark.png` and Tern's `KIND.layout.json` for each fixture
+to DIR (default `$TMPDIR/tern-kinds`). It also writes `TERN-VERSION`. Tern's
+settings, state and caches go to a new temporary directory, so the
+person's Tern settings change nothing and their open sessions are not used.
+The run fails when Tern answers a fixture with an `error` event.
+
+**Tern version:** the fixtures were written against the docs of
+`tern 0.9.59 (121fc3e)` (`tern docs elements/...`) and shot with that build.
+When Tern updates, shoot them again and compare.
+
+## What Tern does that the files do not say
+
+- **`tool`:** Tern folds a run of calls under one line: "Worked for 4.2s"
+  for settled calls (a single call too), "Working" while one runs or asks.
+  Only an asking call in `scopes` look shows whole. The fixture splits the
+  calls into runs with text lines, so each run folds on its own.
+- **`image`:** the blob arrives in a `b` message (its body is base64, not
+  JSON). The web replay does not take `b` yet, so the web test skips it
+  (task 1980).
+- **`el`:** an unknown tag gets an `error` event (`unknown el tag script`).
+  The fixture sends `<script>` as text and forbidden attributes
+  (`onclick`, `style` with `url()`) on an allowed tag.
+- **`toast`:** a toast leaves after 2.2 s (5.2 s for an error, 6 s with an
+  action). The shot waits 1.5 s after the last frame.
+- **`overlay`, `picker`:** these are in the `layer` region.
+  `status`, `seg`, a `hud` checklist and the composer `editor` are in the
+  `dock` region.
