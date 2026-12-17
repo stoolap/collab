@@ -16,6 +16,7 @@
 //! side owns authentication and closing a superseded socket.
 
 use std::io;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -23,6 +24,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use tern_sdk::term::{Terminal, Waker};
+use tern_sdk::ui::{self, Node};
 
 use super::{App, Input, Msg, RevealAt, ScreenState, Session, SurfaceOptions, View, frames};
 
@@ -382,6 +384,7 @@ impl Drive {
 pub(super) struct Browser {
     inbox: WebScreenInbox,
     notify: Wake,
+    folder: Node<Msg>,
     worker: Option<Worker>,
     state: ScreenState,
     surface: String,
@@ -394,11 +397,20 @@ pub(super) struct Browser {
 }
 
 impl Browser {
-    pub(super) fn new(inbox: WebScreenInbox, notify: Wake) -> Self {
+    pub(super) fn new(inbox: WebScreenInbox, notify: Wake, root: &Path) -> Self {
         inbox.notify(Some(notify.clone()));
+        let path = root.display().to_string();
         Self {
             inbox,
             notify,
+            folder: ui::seg(path.clone())
+                .key("folder")
+                .prop("icon", "folder")
+                .prop("priority", -1)
+                .prop("max", serde_json::json!({"w": "28ch"}))
+                .prop("title", format!("Copy path: {path}"))
+                .on_click(Msg::CopyProjectPath)
+                .into(),
             worker: None,
             state: ScreenState::default(),
             surface: String::new(),
@@ -530,7 +542,7 @@ impl Browser {
         self.caret = app.open_returned(None).or(self.caret);
         let blobs = self.shots(app);
         let before = app.surface.wire.seen(&self.surface);
-        let view = app.view_for_tern(before, now);
+        let view = app.view_for_web(before, now, &self.folder);
         app.surface.replies.submitted(Instant::now(), Some(before.map_or(1, |s| s.written + 1)));
         let (reveal, focus) = if app.close_screen.confirming {
             (None, None)

@@ -3684,7 +3684,7 @@ fn a_message_for_the_person_stands_out() {
     assert!(!SHEET.contains("var(--warn) r g b"));
     // the seg shows its tone on a bell, and a click goes to it; first
     // under the prompt
-    let bar = app.composer_bar(true, Vec::new()).to_json();
+    let bar = app.composer_bar(true, Vec::new(), None).to_json();
     let seg = &bar["c"][0]["c"][0];
     assert_eq!((&bar["c"][0]["p"]["key"], &seg["p"]["key"]), (&serde_json::json!("extras"), &serde_json::json!("unread")), "{bar}");
     assert_eq!(seg["p"]["spans"], serde_json::json!([{ "t": "messages · 1 new", "s": "warning" }]));
@@ -3787,7 +3787,7 @@ fn a_message_for_the_person_stands_out() {
     assert_eq!(app.sel, Some(0));
     let view = app.view();
     assert!(!view.regions()[0].unwrap().to_json().to_string().contains("for you"));
-    let bar = app.composer_bar(true, Vec::new()).to_json();
+    let bar = app.composer_bar(true, Vec::new(), None).to_json();
     let seg = &bar["c"][0]["c"][0];
     assert_eq!((&seg["p"]["text"], seg["p"].get("tone")), (&serde_json::json!("messages"), None));
     assert_eq!(seg["p"]["icon"], "inbox");
@@ -7530,7 +7530,7 @@ fn only_the_persons_explicit_approval_of_the_right_waiting_plan_is_a_verdict() {
 fn the_composer_says_whom_the_message_goes_to() {
     let mut app = app();
     let to = |app: &App| {
-        let bar = app.composer_bar(true, Vec::new()).to_json();
+        let bar = app.composer_bar(true, Vec::new(), None).to_json();
         let extras = &bar["c"][0]["c"];
         extras
             .as_array()
@@ -7716,7 +7716,7 @@ fn collab_s_info_and_errors_are_colored_spans() {
 #[test]
 fn a_folded_tray_still_says_a_context_near_its_compaction() {
     let mut app = app();
-    let bar = |app: &App| app.composer_bar(true, Vec::new()).to_json().to_string();
+    let bar = |app: &App| app.composer_bar(true, Vec::new(), None).to_json().to_string();
     (app.agents[0].context, app.agents[0].window) = (130_000, 200_000);
     assert!(!bar(&app).contains("context."), "{}", bar(&app));
     app.agents[0].context = 150_000;
@@ -7733,7 +7733,7 @@ fn a_folded_tray_still_says_a_context_near_its_compaction() {
 #[test]
 fn the_composer_bar_keeps_the_members_action_on_narrow_screens() {
     let mut app = app();
-    let bar = app.composer_bar(true, Vec::new()).to_json();
+    let bar = app.composer_bar(true, Vec::new(), None).to_json();
     let segments = bar["c"][0]["c"].as_array().unwrap();
     let crew = segments.iter().find(|seg| seg["p"]["key"] == "crew").unwrap();
     assert_eq!(crew["p"]["priority"], 1);
@@ -7773,7 +7773,7 @@ fn the_spend_sheet_keeps_totals_off_both_footers() {
     app.agents[1].harness = crate::harness::Kind::OpenAi;
     app.hub.api_spend.record("bob", Total::count("fixture", true, 1, [12_400_000, 12_152_000, 88_000], 12_400_000));
     let text = |width| app.status_line(Rect::new(0, 0, width, 1)).spans.iter().map(|s| s.content.as_ref()).collect::<String>();
-    let bar = app.composer_bar(true, Vec::new()).to_json().to_string();
+    let bar = app.composer_bar(true, Vec::new(), None).to_json().to_string();
     // in lower case, as the bar's other words
     assert!(bar.contains(r#""key":"spend""#) && bar.contains(r#""icon":"gauge""#) && bar.contains(r#""text":"spend""#), "{bar}");
     for words in [&text(100), &bar] {
@@ -7961,7 +7961,7 @@ fn the_branch_seg_opens_the_commits_and_the_members_branches() {
     app.hub.write(|s| s.claim(1, "alice", &mut t)).unwrap();
     app.hub.write(|s| s.done(1, "alice", None, Some("bob"), &mut t)).unwrap();
     // the seg in the composer's bar opens it
-    let bar = app.composer_bar(true, Vec::new()).to_json().to_string();
+    let bar = app.composer_bar(true, Vec::new(), None).to_json().to_string();
     assert!(bar.contains(r#""text":"main""#) && bar.contains("git-branch"), "{bar}");
     // a pull request a member opened says whose it is
     // said twice, it is one row: tern draws rows of one id over each other (1713)

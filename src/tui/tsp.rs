@@ -455,6 +455,7 @@ pub(super) enum Msg {
     ContextAsk(String),
     /// A row of the /copy picker taken: its text goes to the clipboard.
     Copy(String),
+    CopyProjectPath,
     /// A row picked in the /rewind picker, shown in its preview; its
     /// confirm strip's Keep sends it too, which closes the strip.
     RewindPick(String),
@@ -541,6 +542,7 @@ pub(super) fn button(m: &Msg) -> Option<String> {
             | Msg::Effort(_)
             | Msg::Rewind(_)
             | Msg::Copy(_)
+            | Msg::CopyProjectPath
             | Msg::TrayAction(..)
     ) {
         return None;

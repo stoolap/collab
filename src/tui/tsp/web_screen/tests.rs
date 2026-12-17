@@ -3,6 +3,7 @@ use crate::tui::{Ev, tests::app, tsp::EDITOR};
 use serde_json::{Value, json};
 
 const WAIT: Duration = Duration::from_secs(3);
+const PROJECT: &str = "/home/example/projects/collab";
 
 struct Memory {
     input: Receiver<Option<Vec<u8>>>,
@@ -120,9 +121,53 @@ fn browser(inbox: &WebScreenInbox) -> (Browser, Receiver<()>) {
             Arc::new(move || {
                 let _ = tx.try_send(());
             }),
+            Path::new(PROJECT),
         ),
         rx,
     )
+}
+
+#[test]
+fn the_project_folder_is_first_only_on_the_browser_bar_and_copies_the_full_path() {
+    const EXTRAS: &str = "dock.line.bar.extras";
+    const FOLDER: &str = "dock.line.bar.extras.folder";
+    fn find<'a>(v: &'a Value, id: &str) -> Option<&'a Value> {
+        if v["id"] == id {
+            return Some(v);
+        }
+        v.as_array().or_else(|| v["c"].as_array())?.iter().find_map(|v| find(v, id))
+    }
+
+    let mut app = app();
+    app.paths.root = PROJECT.into();
+    app.tern = true;
+    app.head = "main".into();
+    app.entry("alice", None, crate::tui::Kind::Text, "Ready".into(), String::new());
+    for region in app.local_tern_view(None, Instant::now()).regions().into_iter().flatten() {
+        assert!(!region.to_json().to_string().contains(PROJECT));
+    }
+    let inbox = WebScreenInbox::default();
+    let (mut browser, events) = browser(&inbox);
+    let (tab, terminal, wake) = Tab::new("collab-web", 8, 100);
+    assert!(inbox.attach(inbox.reserve(), Box::new(terminal), wake));
+    wake_loop(&mut browser, &mut app, &events, |b, _| b.wants_ticks());
+    assert!(browser.draw(&mut app, true, Instant::now()));
+    let frame = tab.frame_with(FOLDER);
+    let segments = find(&frame["ops"], EXTRAS).unwrap()["c"].as_array().unwrap();
+    let folder = &segments[0];
+    assert_eq!(folder["id"], FOLDER);
+    assert!(segments.iter().take(5).map(|seg| seg["id"].as_str().unwrap().rsplit('.').next().unwrap()).eq(["folder", "unread", "head", "crew", "spend"]));
+    assert_eq!(folder["p"]["text"], PROJECT);
+    assert_eq!(folder["p"]["icon"], "folder");
+    assert_eq!(folder["p"]["title"], format!("Copy path: {PROJECT}"));
+    assert_eq!(segments.iter().filter(|v| v["id"] == FOLDER).count(), 1);
+
+    tab.event(json!({"ev":"action","sf":"s1","id":FOLDER,"act":"click"}));
+    wake_loop(&mut browser, &mut app, &events, |b, _| b.state.copied.is_some());
+    let osc = super::super::osc52(PROJECT);
+    tab.until(|s| s == osc);
+    assert_eq!(browser.state.copied.as_ref().unwrap().1, PROJECT);
+    assert!(app.surface.copied.is_none());
 }
 
 #[test]
@@ -193,6 +238,7 @@ fn the_browser_does_not_edit_the_draft_after_quit_in_the_same_batch() {
         Arc::new(move || {
             let _ = notify.send(());
         }),
+        Path::new(PROJECT),
     );
     browser.update(&mut app);
     events.recv_timeout(WAIT).unwrap(); // opened

@@ -15,7 +15,7 @@
     "questions": ["items","key"],
     "row": ["key","role"],
     "section": ["chatPart","collapsed","collapsible","head","key","role"],
-    "seg": ["key","spans","text","title"],
+    "seg": ["key","max","spans","text","title"],
     "status": ["key","role"],
     "text": ["chatPart","key","role","spans","text","title"],
     "toast": ["key","label","sub","text"],

@@ -15,7 +15,7 @@ assert(exe, "Pass the Collab executable.");
 const dir = realpathSync(mkdtempSync(join(tmpdir(), "collab-live-e2e-")));
 const source = join(dir, "source"), collab = join(source, "target", "debug", "collab");
 const automatic = process.env.COLLAB_WEB_TEST_AUTO === "1";
-const repo = automatic ? source : join(dir, "repo"), home = join(dir, "collab"), control = join(dir, "control.sock");
+const repo = automatic ? source : join(dir, "project-with-a-long-directory-name", "repo"), home = join(dir, "collab"), control = join(dir, "control.sock");
 const shots = output ? resolve(output) : join(dir, "shots");
 const fixtures = join(import.meta.dirname, "shots");
 const env = { ...process.env, COLLAB_HOME: home, COLLAB_NO_UPDATE: "1", USER: "robin", SHOTS: fixtures,
@@ -379,6 +379,45 @@ ${build}`);
   assert.deepEqual(await headless.exited, { code: 0, signal: null });
 }
 
+async function verifyProjectFolder() {
+  const id = "dock.line.bar.extras.folder";
+  const folder = `${root}?.querySelector('[data-id="${id}"]')`;
+  assert.equal(nodes(`[data-id="${id}"]`).length, 0, "Tern inserts its own folder");
+  assert.equal(await dom(`${folder}?.textContent`), repo);
+  assert.equal(await dom(`${folder}?.title`), `Copy path: ${repo}`);
+  for (const [width, theme] of [[1100, "light"], [768, "light"], [360, "light"], [360, "dark"], [1100, "dark"]]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] });
+    const layout = await dom(`(async () => {
+      for (let i = 0; i < 3; i++) await new Promise(r => requestAnimationFrame(r));
+      const folder = ${folder};
+      const label = folder.querySelector('.sf-seg-t');
+      const bar = folder.closest('[data-id="dock.line.bar"]');
+      const action = bar.querySelector('[data-role="omp.composer.send"], [data-role="omp.composer.stop"]').getBoundingClientRect();
+      const box = bar.getBoundingClientRect();
+      const segments = [...folder.parentElement.children];
+      const keys = elements => elements.map(node => node.dataset.id.split('.').at(-1));
+      return { order: keys(segments), visible: keys(segments.filter(node => node.offsetWidth)),
+        clipped: label.scrollWidth > label.clientWidth && getComputedStyle(label).textOverflow === 'ellipsis',
+        inside: box.left >= -1 && box.right <= innerWidth + 1 && Math.abs(action.right - box.right) <= 1 && action.width > 0,
+        fits: segments.every(node => node.getBoundingClientRect().right <= action.left + 1) };
+    })()`);
+    assert.deepEqual(layout.order, ["folder", "head", "crew", "spend"], "The welcome bar keeps its segment order");
+    assert(layout.inside && layout.fits, `Segments and the composer button fit at ${width}px: ${JSON.stringify(layout)}`);
+    if (width === 360) assert(!layout.visible.includes("folder") && layout.visible.includes("crew"), "The folder yields before Members");
+    else assert(layout.visible.includes("folder") && layout.clipped, `The long folder path uses an ellipsis at ${width}px`);
+    await shot(`web-folder-${width}-${theme}`);
+    if (width !== 768) scenario(`appearance ${theme}`, `size ${width} 700`, `shot tern-folder-${width}-${theme}`);
+  }
+  await click(folder);
+  await until("Chromium clipboard contains the full project path", async () => await dom("navigator.clipboard.readText()") === repo);
+  await until("the folder copy shows a Copied toast", () => has("Copied"));
+  await send("Emulation.setEmulatedMedia", { features: [] });
+  await send("Emulation.setDeviceMetricsOverride", { width: 1120, height: 700, deviceScaleFactor: 1, mobile: false });
+  scenario("appearance light", "size 1120 700");
+  console.log("Live web: project folder order, ellipsis, narrow fit and full-path copy verified.");
+}
+
 async function manualUpdates(baseline, live) {
   const tern = await startTern();
   scenario("size 1120 700", `run ${JSON.stringify(`cd ${quote(repo)} && ${paneEnv} ${quote(collab)} up --members ann,cam`)}`);
@@ -394,6 +433,8 @@ async function manualUpdates(baseline, live) {
   await pair(url, code.replace(" ", ""));
   await verifyFonts(url);
   await until("Tern pairing window closed", () => !nodes('[data-role="collab.web.code"]').length);
+  await send("Browser.grantPermissions", { origin: new URL(url).origin, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
+  await verifyProjectFolder();
   for (const type of ["rawKeyDown", "keyUp"]) {
     await send("Input.dispatchKeyEvent", { type, key: "t", code: "KeyT", windowsVirtualKeyCode: 84, modifiers: 2 });
   }
@@ -442,7 +483,6 @@ async function manualUpdates(baseline, live) {
   await until("Tern mirrors the Help panel", () => nodes('[data-role="omp.overlay.hotkeys"]').length);
   await key("Escape", 27);
   await until("Help panel closed", () => dom(`!${root}?.querySelector('[data-role="omp.overlay.hotkeys"]')`));
-  await send("Browser.grantPermissions", { origin: new URL(url).origin, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
   await enter("/copy");
   const copyRow = `[...${root}.querySelectorAll('[role="option"]')].find(row => row.textContent.includes('Web smoke: permission denied.'))`;
   await until("copy picker selects the latest reply", () => dom(`(${copyRow})?.getAttribute('aria-selected') === 'true'`));
@@ -560,7 +600,7 @@ async function manualUpdates(baseline, live) {
 }
 
 try {
-  mkdirSync(repo);
+  mkdirSync(repo, { recursive: true });
   mkdirSync(shots, { recursive: true });
   // Isolate the binary's source branch. The test never changes the real main.
   const sourceRepo = process.env.COLLAB_WEB_TEST_REPO ?? resolve(import.meta.dirname, "..");

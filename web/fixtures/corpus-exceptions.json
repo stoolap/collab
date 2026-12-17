@@ -11,6 +11,7 @@
   "item.icon": "The plan and Diff panels have no line note yet.",
   "md.stream": "The corpus replays document text appends; it does not start the live reply pacer.",
   "meter.max": "The recorded context and spend meters use the default maximum.",
+  "seg.max": "Only the paired browser receives the project folder. The Tern corpus omits it.",
   "text.lines": "The compact file-read row is not included when Tern would draw the reads inline in the stream.",
   "text.tone": "The corpus has no separate provider wait label with an explicit tone.",
   "tool.badges": "The corpus does not focus one member with several consecutive calls from the same run."

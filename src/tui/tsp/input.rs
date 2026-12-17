@@ -739,6 +739,7 @@ impl App {
                     self.panel = None;
                 }
             }
+            Msg::CopyProjectPath => fx.copy = Some(self.copy(self.paths.root.display().to_string())),
             Msg::BranchMerge => {
                 if let Some(name) = self.branch_pick.strip_prefix("m:").map(str::to_owned) {
                     self.merge(&format!("@{name}"), None);
@@ -800,7 +801,7 @@ impl App {
                 let _ = w.try_send(());
             }
         });
-        let mut web = web.map(|inbox| web_screen::Browser::new(inbox, notify.clone()));
+        let mut web = web.map(|inbox| web_screen::Browser::new(inbox, notify.clone(), &self.paths.root));
         let (tx, events) = mpsc::channel();
         thread::spawn(move || {
             for ev in rx {
