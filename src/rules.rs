@@ -168,7 +168,7 @@ pub(crate) fn read_exception(command: &str, mode: &str) -> Option<String> {
         // The project's test runner needs no prompt after planning. Do not
         // grant it the worktree rule's separate comparison-build exception.
         let nextest = name == "cargo" && matches!(rest, ["nextest", "run" | "list", ..]);
-        if name != "cd" && !(nextest && matches!(mode, "default" | "plan")) && !reads(name, rest) {
+        if name != "cd" && !(nextest && matches!(mode, "default" | "acceptEdits" | "plan")) && !reads(name, rest) {
             return Some(if mode == "plan" { format!("this `{name}` command is not a read") } else { not_read() });
         }
         // A build or run may write target/. Keep comparison builds in the

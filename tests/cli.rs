@@ -52,7 +52,21 @@ fn help_lists_the_commands_and_shows_each() {
     for want in ["Antigravity: google/gemini-4-hydrogen", "Claude Code: sonnet", "OpenAI:      openai/gpt-6.2-astra"] {
         assert!(up.contains(want), "{want} missing: {up}");
     }
-    assert!(up.contains("Claude Code and OpenAI start in auto") && up.contains("Antigravity starts in default"), "{up}");
+    assert!(up.contains("Members start in auto.") && up.contains("uses default for auto"), "{up}");
+    // an unknown mode stops before any member starts
+    let temp = tempfile::tempdir().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_collab"))
+        .args(["up", temp.path().to_str().unwrap(), "--permission-mode", "dontAsk"])
+        .env("COLLAB_HOME", temp.path().join("home"))
+        .output()
+        .unwrap();
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        !out.status.success()
+            && !temp.path().join("home").exists()
+            && err.contains(r#"unknown permission mode "dontAsk": use auto, default, acceptEdits, plan or bypassPermissions"#),
+        "{err}"
+    );
     assert_eq!(collab(&["up", "--help"]).1, up);
     assert!(collab(&["screen", "-h"]).1.starts_with("usage: collab screen"));
     assert!(collab(&["help", "doctor"]).1.starts_with("usage: collab doctor [DIR]"));

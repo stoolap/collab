@@ -37,11 +37,13 @@ pub enum Decision {
 /// - plan (`plan`): a command that only reads runs, anything else is Deny;
 /// - ask (`default`): a command that only reads runs, anything else Asks;
 ///   `acceptEdits` runs a patch and Asks for any other command;
-/// - else (auto, the members' mode): it runs, as a Codex member's does.
+/// - auto (the members' mode) and `bypassPermissions`: it runs, as a Codex
+///   member's does;
+/// - any other mode: a command that only reads runs, anything else Asks.
 ///
 /// `view_image` with `{"path"}`, a file outside the worktrees and shots
-/// (a person's attachment), is a read: it opens in auto and plan, and
-/// Asks in the modes that ask.
+/// (a person's attachment), is a read: it opens in auto, `bypassPermissions`
+/// and plan, and Asks in every other mode.
 ///
 /// An MCP tool (`mcp__<server>__<tool>`) is Deny in plan and Asks in
 /// every other mode.
@@ -65,7 +67,7 @@ pub fn decide(data: &Path, name: &str, cwd: &Path, mode: &str, tool: &str, input
         };
     }
     if tool == "view_image" {
-        return if matches!(mode, "default" | "acceptEdits") { Decision::Ask } else { Decision::Allow };
+        return if matches!(mode, "auto" | "bypassPermissions" | "plan") { Decision::Allow } else { Decision::Ask };
     }
     let command = (tool == "shell").then(|| input["command"].as_str()).flatten();
     if mode == "plan" {
@@ -80,10 +82,12 @@ pub fn decide(data: &Path, name: &str, cwd: &Path, mode: &str, tool: &str, input
     let reads = command.is_some_and(|command| crate::rules::read_exception(command, mode).is_none());
     match mode {
         _ if reads => Decision::Allow,
+        "auto" | "bypassPermissions" => Decision::Allow,
         "default" => Decision::Ask,
         "acceptEdits" if tool == "shell" => Decision::Ask,
-        mode if tool == "move_lines" && !matches!(mode, "acceptEdits" | "auto") => Decision::Deny("the edit permission mode is not known".into()),
-        _ => Decision::Allow,
+        "acceptEdits" => Decision::Allow,
+        _ if tool == "move_lines" => Decision::Deny("the edit permission mode is not known".into()),
+        _ => Decision::Ask,
     }
 }
 
@@ -119,6 +123,7 @@ mod tests {
         for command in ["cargo build", "cargo check", "cargo test", "cargo clippy", "cargo run", "cargo bench", "cargo nextest run", "cargo nextest list"] {
             assert!(matches!(shell("plan", command), Decision::Deny(why) if why.contains("target/") && why.contains("after the plan is approved")));
             assert_eq!(shell("default", command), Decision::Allow);
+            assert_eq!(shell("acceptEdits", command), Decision::Allow, "{command}");
         }
         for command in ["cargo metadata --no-deps", "cargo metadata --offline", "cargo tree", "cargo tree -- --frozen"] {
             assert!(
@@ -129,7 +134,6 @@ mod tests {
         for command in ["cargo metadata --no-deps --frozen", "cargo tree --frozen", "cargo tree --locked", "cargo metadata --locked", "git --no-pager log -1"] {
             assert_eq!(shell("plan", command), Decision::Allow);
         }
-        assert_eq!(shell("acceptEdits", "cargo nextest run"), Decision::Ask);
         assert!(matches!(shell("plan", "git grep -O example"), Decision::Deny(why) if why.contains("-O")));
         assert_eq!(shell("default", "git grep -O example"), Decision::Ask);
         // code that only looks like a read: refused in plan, a card in default
@@ -212,6 +216,31 @@ mod tests {
         let image = json!({"path": "/home/u/.cache/tern/attachments/a/s.png"});
         for (mode, want) in [("auto", Decision::Allow), ("plan", Decision::Allow), ("default", Decision::Ask), ("acceptEdits", Decision::Ask)] {
             assert_eq!(d(mode, "view_image", image.clone()), want, "{mode}");
+        }
+    }
+
+    #[test]
+    fn only_auto_and_bypass_run_unasked_and_an_unknown_mode_asks() {
+        let data = tempfile::tempdir().unwrap();
+        let cwd = data.path().join("worktrees/ann");
+        let d = |mode: &str, tool: &str, input: Value| decide(data.path(), "ann", &cwd, mode, tool, &input);
+        let touch = json!({"command": "touch x"});
+        let patch = json!({"patch": "*** Begin Patch\n*** Add File: a.txt\n+a\n*** End Patch\n"});
+        let image = json!({"path": "/home/u/.cache/tern/attachments/a/s.png"});
+        for mode in ["auto", "bypassPermissions"] {
+            assert_eq!(d(mode, "shell", touch.clone()), Decision::Allow, "{mode}");
+            assert_eq!(d(mode, "apply_patch", patch.clone()), Decision::Allow, "{mode}");
+            assert_eq!(d(mode, "view_image", image.clone()), Decision::Allow, "{mode}");
+        }
+        for mode in ["accept-edits", "dontAsk", "defualt", ""] {
+            assert_eq!(d(mode, "shell", touch.clone()), Decision::Ask, "{mode}");
+            assert_eq!(d(mode, "apply_patch", patch.clone()), Decision::Ask, "{mode}");
+            assert_eq!(d(mode, "view_image", image.clone()), Decision::Ask, "{mode}");
+            assert_eq!(d(mode, "shell", json!({"command": "cat a"})), Decision::Allow, "{mode}");
+        }
+        // the project's test run asks in neither default nor acceptEdits
+        for mode in ["default", "acceptEdits"] {
+            assert_eq!(d(mode, "shell", json!({"command": "cargo nextest run"})), Decision::Allow, "{mode}");
         }
     }
 }

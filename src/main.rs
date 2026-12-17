@@ -106,10 +106,20 @@ bob and carol the first time.
                          Claude Code: sonnet
                          OpenAI:      openai/gpt-6.2-astra
                          /model @name switches one member
-  --permission-mode M    set the members' permission mode
-                         Claude Code and OpenAI start in auto unless set.
-                         Antigravity starts in default unless set to plan
-                         or accept-edits (acceptEdits also works).
+  --permission-mode M    set when members ask before they act
+                         auto: Claude Code checks each action for risk.
+                           OpenAI and other endpoints run commands and
+                           edits without asking.
+                         default: ask before commands and edits.
+                         acceptEdits: edit without asking, ask for commands.
+                         plan: read only.
+                         bypassPermissions: run commands and edits without
+                           asking.
+                         A command that only reads does not ask.
+                         The group's rules always apply.
+                         Members start in auto. Antigravity starts in
+                         default and uses default for auto and
+                         bypassPermissions.
 
 In the group, /help lists the screen's commands.
 
@@ -575,6 +585,29 @@ fn bad(msg: String) -> std::io::Error {
     std::io::Error::other(msg)
 }
 
+/// The `--permission-mode` value as collab keeps it, or why no member starts:
+/// an unknown mode would run commands unasked on an OpenAI member.
+fn permission_mode(mode: &str) -> std::io::Result<&str> {
+    match mode {
+        "auto" | "default" | "acceptEdits" | "plan" | "bypassPermissions" => Ok(mode),
+        "accept-edits" => Ok("acceptEdits"),
+        _ => Err(bad(format!("unknown permission mode {mode:?}: use auto, default, acceptEdits, plan or bypassPermissions"))),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn permission_mode_takes_only_the_modes_collab_knows() {
+    for mode in ["auto", "default", "acceptEdits", "plan", "bypassPermissions"] {
+        assert_eq!(permission_mode(mode).unwrap(), mode);
+    }
+    assert_eq!(permission_mode("accept-edits").unwrap(), "acceptEdits");
+    for mode in ["dontAsk", "manual", "defualt", "Auto", ""] {
+        let err = permission_mode(mode).unwrap_err().to_string();
+        assert_eq!(err, format!("unknown permission mode {mode:?}: use auto, default, acceptEdits, plan or bypassPermissions"));
+    }
+}
+
 fn warn_renamed_openai_env() {
     let renamed = ["COLLAB_NATIVE_URL", "COLLAB_NATIVE_TOKEN"];
     if renamed.iter().any(|name| std::env::var_os(name).is_some()) {
@@ -614,7 +647,7 @@ fn up(args: &[String], resume: Option<&tui::ResumeToken>) -> std::io::Result<()>
         match a.as_str() {
             "--members" => members = Some(it.next().ok_or_else(|| usage("up"))?.clone()),
             "--model" => opts.model = Some(it.next().ok_or_else(|| usage("up"))?.clone()),
-            "--permission-mode" => opts.permission_mode = Some(it.next().ok_or_else(|| usage("up"))?.clone()),
+            "--permission-mode" => opts.permission_mode = Some(permission_mode(it.next().ok_or_else(|| usage("up"))?)?.into()),
             "--resume" => {
                 let (n, s) = it.next().and_then(|v| v.split_once('=')).ok_or_else(|| usage("up"))?;
                 opts.resume.push((n.to_owned(), s.to_owned()));
