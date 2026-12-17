@@ -22,9 +22,15 @@ export const tapeRoleProps = {
 
 /** ←/→ move the cursor this far. */
 export const scrubMs = 30_000;
-const second = 1000, minute = 60 * second, hour = 60 * minute;
-// The axis's major steps; the step is the smallest that leaves at most five of them.
-const steps = [1, 2, 5, 10, 15, 30].map(s => s * second).concat([1, 2, 5, 10, 15, 30].map(m => m * minute), [1, 2, 3, 6, 12, 24].map(h => h * hour));
+const second = 1000, minute = 60 * second, hour = 60 * minute, day = 24 * hour;
+const steps = [1, 2, 5, 10, 15, 30].map(s => s * second).concat([1, 2, 5, 10, 15, 30].map(m => m * minute), [1, 2, 3, 6, 12].map(h => h * hour));
+
+/** The axis's major step: the smallest that leaves at most five of them; past a day, 1, 2 or 5 times a power of ten days. */
+export function axisStep(span: number) {
+  const fixed = steps.find(s => span / s <= 5);
+  if (fixed) return fixed;
+  for (let s = day; ; s *= 10) for (const m of [1, 2, 5]) if (span / (s * m) <= 5) return s * m;
+}
 const two = (n: number) => String(n).padStart(2, "0");
 
 /** A time on the axis, from the Tape's start: `04:00`, `1:04:00`. */
@@ -191,7 +197,7 @@ function Tape({ node, attrs, emit }: NodeView) {
   };
 
   // The axis: major ticks at a round step, minor ones at a fifth of it, the live edge labelled `now`.
-  const major = steps.find(s => span / s <= 5) ?? steps[steps.length - 1];
+  const major = axisStep(span);
   const ticks: ReactNode[] = [], minors: ReactNode[] = [], grid: ReactNode[] = [];
   for (let t = 0; t < span; t += major / 5) {
     const x = where(start + t), isMajor = t % major === 0;

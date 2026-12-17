@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, test } from "vitest";
 import { parseRecording } from "../link";
 import { mountTsp } from "../tsp";
-import { clock, duration } from "../tsp/tape";
+import { axisStep, clock, duration } from "../tsp/tape";
 import { isPaneReport } from "./tsp-fixture";
 
 const kinds = "fixtures/kinds/";
@@ -121,6 +121,18 @@ test("the keys go back to the composer once the Tape is gone", () => {
   expect(view.$(".sf-tape")).toBeNull();
   act(() => { fireEvent.keyDown(view.shadow().querySelector(".sf-region")!, { key: "Escape" }); });
   expect(view.keys).toHaveLength(1);
+  view.done();
+});
+
+test("a Tape months long, or with no start, keeps the axis to at most five major ticks", () => {
+  const view = mount();
+  for (const from of [start - 90 * 24 * 60 * minute, 0]) {
+    view.frame(["set", "layer.tape.t", { start: from }]);
+    // The major ticks with a label, the live edge, and the minor ticks between them.
+    expect(view.shadow().querySelectorAll(".sf-tape-tick").length).toBeLessThanOrEqual(6);
+    expect(view.shadow().querySelectorAll(".sf-tape-mt").length).toBeLessThanOrEqual(20);
+  }
+  expect([axisStep(20 * minute), axisStep(5 * 24 * 60 * minute), axisStep(90 * 24 * 60 * minute)]).toEqual([5 * minute, 24 * 60 * minute, 20 * 24 * 60 * minute]);
   view.done();
 });
 
