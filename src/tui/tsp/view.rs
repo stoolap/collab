@@ -21,6 +21,10 @@ use crate::tui::{AGY_COMMAND_WARNING, RULE_ANSWERS, VISIBLE_SUGGESTIONS, suggest
 
 pub(super) const INVITE_SHEET: &str = "[data-role='collab.web.code'] { font-size: 28px; font-variant-numeric: tabular-nums; }";
 
+fn panel_stream(key: &str) -> ui::Scroll<Msg> {
+    ui::scroll().key(key).stick(ui::Stick::End).gap(ui::Gap::Sm).prop("grow", true)
+}
+
 fn browser_invite(invite: &crate::tui::browser_link::Window) -> Node<Msg> {
     use crate::tui::browser_link::Window;
 
@@ -509,7 +513,7 @@ impl App {
                     .take(MEMBER_SHOWN)
                     .collect();
                 its.reverse();
-                let stream = ui::scroll().key("stream").prop("stick", "end").prop("grow", true).children(its.into_iter().map(|i| self.node(i, false, false)));
+                let stream = panel_stream("stream").children(its.into_iter().map(|i| self.node(i, false, false)));
                 let mut parts = vec![self.agent_row(a, &board)];
                 parts.extend(a.init.as_ref().map(cards::session_row));
                 parts.push(stream.into());
@@ -547,7 +551,7 @@ impl App {
                         None => m,
                     }
                 });
-                let posts = ui::scroll().key("thread").prop("stick", "end").prop("grow", true).children(posts);
+                let posts = panel_stream("thread").children(posts);
                 let waiting = board.lines().filter_map(board_item).filter_map(|(id, _, title)| {
                     let question = super::super::task_wait_question(title)?;
                     (question == self.surface.task_wait_reply.unwrap_or(self.entries[i].post)).then(|| {

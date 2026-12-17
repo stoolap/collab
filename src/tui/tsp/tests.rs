@@ -4402,7 +4402,9 @@ fn tern_inbox_width_is_session_local_and_keeps_the_thread_and_drafts() {
     assert!(app.reading.is_some());
     let thread = inbox(&app);
     assert_eq!(thread["p"]["head"], "@bob");
-    let posts = &keyed(&thread, "thread")["c"];
+    let stream = keyed(&thread, "thread");
+    assert_eq!(stream["p"]["gap"], "sm");
+    let posts = &stream["c"];
     assert_eq!(posts[0]["p"]["variant"], "bubble");
     assert_eq!(posts[1]["p"]["variant"], "auto");
     assert_eq!(posts[1]["p"]["actions"][0]["act"], "copy");
@@ -5410,6 +5412,8 @@ fn a_subagents_steps_are_in_its_sheet_not_the_stream() {
     // one with no steps opens its member, as before
     app.open("alice/t9");
     assert!(matches!(app.panel, Some((Panel::Member(0), _))));
+    let member = app.view().regions()[2].unwrap().child_nodes()[0].to_json();
+    assert_eq!(keyed(&member, "stream")["p"]["gap"], "sm");
     // a step whose result never came ends with its call, not another's
     step(&mut app, AgentEvent::ToolUse { id: "r2".into(), name: "Bash".into(), input: serde_json::json!({ "command": "sleep 99" }) });
     app.agent_event(0, AgentEvent::ToolUse { id: "x1".into(), name: "Bash".into(), input: serde_json::json!({ "command": "ls" }) });

@@ -115,7 +115,7 @@
       "questions": ["answers","hint","step","submit","variant"],
       "row": ["actions","align","chatPart","gap","justify","label","min","ref","shrink","state","status","t0","t1","target","title","tone","tool","wrap"],
       "rule": ["chatPart","key","label","time"],
-      "scroll": ["grow","key","stick"],
+      "scroll": ["gap","grow","key","stick"],
       "seg": ["actions","icon","priority","side","tone"],
       "shimmer": ["key","mode","palette","role","text"],
       "spacer": ["grow"],
