@@ -19,6 +19,8 @@ use super::*;
 use crate::tui::VISIBLE_SUGGESTIONS;
 use crate::tui::layout::Decision;
 
+const STOP_RETURN_GRACE: Duration = Duration::from_millis(400);
+
 impl App {
     pub(super) fn reply_index(&self) -> Option<usize> {
         self.reading.filter(|&i| matches!(self.panel, Some((Panel::Inbox, _))) && i < self.entries.len())
@@ -853,6 +855,7 @@ impl App {
         let mut scanned = 0;
         let mut gone = false;
         let mut visible = tern.is_some();
+        let mut stop_return_until = None;
         let mut group_visible = visible;
         // Last preview submitted to the SDK, and the frame that carries it.
         let mut preview: Option<(u64, u64)> = None;
@@ -1095,6 +1098,10 @@ impl App {
             }
             // Tern said hidden and not shown again, yet the person pressed (#22748)
             let was_visible = visible;
+            // A stale Stop can be the very input that makes Tern visible again.
+            // Consume the guard on the first click. Do not delay a second click or a key.
+            let ignore_stop = matches!(&input, Ok(Some(Input::Msg(Msg::StopAll, Event::Action(a)))) if a.act == "click")
+                && (stop_return_until.take().is_some_and(|until| Instant::now() < until) || !was_visible);
             if let Ok(Some(input)) = &input
                 && (super::frames::shown_by(input)
                     || matches!(input, Input::Msg(Msg::Edit(..), Event::Edit(edit)) if edit.id == REPLY && (edit.from != edit.to || !edit.text.is_empty())))
@@ -1124,6 +1131,11 @@ impl App {
                 continue;
             }
             match input {
+                Ok(Some(_)) if ignore_stop => {
+                    if self.stop_button_visible() {
+                        self.surface.show_notice("Stop was not pressed: this window had just come back.", "Click Stop again to stop everyone.".into());
+                    }
+                }
                 Ok(Some(Input::Key(key))) if key.name == "esc" && self.commands.web.as_ref().is_some_and(|link| link.window.is_some()) => {
                     let fx = self.on_msg(Msg::CloseBrowserInvite);
                     caret = fx.caret.or(caret);
@@ -1141,7 +1153,9 @@ impl App {
                 Err(e) => return Err(io::Error::other(e)),
             }
             if visible && !was_visible {
-                watch.resumed(Instant::now());
+                let resumed = Instant::now();
+                watch.resumed(resumed);
+                stop_return_until = (!ignore_stop).then_some(resumed + STOP_RETURN_GRACE);
             }
             while let Ok(ev) = events.try_recv() {
                 drawn |= self.handle_drawn(ev);

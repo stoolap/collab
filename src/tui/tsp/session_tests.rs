@@ -963,3 +963,36 @@ fn stop_is_taken_and_drawn_at_once_before_and_amid_quiet_progress_ticks() {
         assert!(if name == "amid" { frames == quiet + 1 } else { frames <= quiet + 1 }, "{name}: {frames} frames, quiet {quiet}");
     }
 }
+
+#[test]
+fn tern_stop_ignores_only_the_first_return_click() {
+    use serde_json::json;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let hidden = json!({"ev":"visible","sf":"s1","visible":false});
+    let shown = json!({"ev":"visible","sf":"s1","visible":true});
+    let click = json!({"ev":"action","sf":"s1","id":"dock.line.bar.stop","act":"click"});
+    let command = json!({"ev":"send","sf":"s1","id":EDITOR,"text":"/stop @all"});
+    let pasted_command = json!("\u{1b}[200~/stop @all\u{1b}[201~");
+    let enter = json!("\r");
+    for (events, working_now, warns, stops) in [
+        (vec![click.clone()], true, false, true),
+        (vec![hidden.clone(), click.clone()], true, true, false),
+        (vec![hidden.clone(), shown.clone(), click.clone()], true, true, false),
+        (vec![hidden.clone(), click.clone(), click.clone()], true, true, true),
+        (vec![hidden.clone(), shown.clone(), click.clone(), click.clone()], true, true, true),
+        (vec![hidden.clone(), click], false, false, false),
+        (vec![command.clone()], true, false, true),
+        (vec![hidden.clone(), command.clone()], true, false, true),
+        (vec![hidden.clone(), shown.clone(), command], true, false, true),
+        (vec![hidden, shown, pasted_command, enter], true, false, true),
+    ] {
+        let mut app = if working_now { working() } else { conversation() };
+        let flag = std::sync::Arc::new(AtomicBool::new(false));
+        app.commands.side_runs.push(crate::tui::SideWork { name: app.agents[0].name.clone(), stop: flag.clone(), thread: std::thread::spawn(|| ()) });
+        let output = run(&mut app, true, events.clone()).concat();
+        assert_eq!(flag.load(Ordering::Acquire), stops, "{events:?}");
+        assert_eq!(output.contains("Stop was not pressed: this window had just come back."), warns, "{events:?}");
+        assert_eq!(output.contains("Click Stop again to stop everyone."), warns, "{events:?}");
+    }
+}

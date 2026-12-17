@@ -1236,8 +1236,7 @@ impl App {
             );
         }
         place = place.child(ui::seg("spend").key("spend").tone(Tone::Muted).prop("icon", "gauge").on_click(Msg::Spend)).children(facts);
-        let working = self.agents.iter().any(|a| !a.removed && matches!(a.status, Status::Working | Status::Asking));
-        let end: Option<Node<Msg>> = if working {
+        let end: Option<Node<Msg>> = if self.stop_button_visible() {
             Some(ui::text("").key("stop").role("omp.composer.stop").prop("title", "Stop every member at work").on_click(Msg::StopAll).into())
         } else if self.replying().is_none() {
             Some(
@@ -1252,6 +1251,10 @@ impl App {
             None
         };
         ui::row().key("bar").role("omp.composer.bar").prop("align", "center").prop("gap", "sm").child(place).children(end).into()
+    }
+
+    pub(super) fn stop_button_visible(&self) -> bool {
+        !self.close_screen.confirming && self.agents.iter().any(|a| !a.removed && matches!(a.status, Status::Working | Status::Asking))
     }
 
     /// The references in the composer's `text` as tern's styled ranges
