@@ -472,7 +472,8 @@ const Overview = memo(function Overview({ lanes, start, now, from, to, zoom, set
     const by = new Map<Category, Timed[]>();
     const errs: Timed[] = [];
     for (const lane of lanes) for (const s of lane.spans) {
-      by.set(s.cat, [...by.get(s.cat) ?? [], s]);
+      const list = by.get(s.cat);
+      if (list) list.push(s); else by.set(s.cat, [s]);
       if (s.node.props.state === "err") errs.push(s);
     }
     return { cats: categories.map(cat => ({ cat, runs: merged(by.get(cat) ?? []) })), errs: merged(errs) };

@@ -84,11 +84,11 @@ export function category(tool: string | undefined, kind: string): Category {
   }
 }
 
-/** Intervals merged where they touch or overlap, sorted. */
-export function merged(spans: readonly { from: number; to: number }[]) {
-  const sorted = [...spans].sort((a, b) => a.from - b.from);
+/** Intervals merged where they touch or overlap, sorted. Sorts `spans` in place. */
+export function merged(spans: { from: number; to: number }[]) {
+  spans.sort((a, b) => a.from - b.from);
   const out: { from: number; to: number }[] = [];
-  for (const s of sorted) {
+  for (const s of spans) {
     const last = out[out.length - 1];
     if (last && s.from <= last.to) last.to = Math.max(last.to, s.to);
     else out.push({ from: s.from, to: s.to });
