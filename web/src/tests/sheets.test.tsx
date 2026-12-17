@@ -85,6 +85,7 @@ test("an overlay docks to a side, takes its size and anchor, and has no title ro
       { id: "e", k: "overlay", p: { anchor: { caret: "missing" } } },
       { id: "f", k: "overlay", p: { anchor: "left", size: 0.5 } },
       { id: "g", k: "overlay", p: { side: "up", size: "full" } },
+      { id: "h", k: "overlay", p: { head: "", meta: "3 rows", end: "h.end" }, c: [{ id: "h.end", k: "text", p: { text: "esc" } }] },
     ])] }));
   });
   const cls = (id: string) => view.node(id).className.replace("sf sf-overlay ", "");
@@ -94,6 +95,9 @@ test("an overlay docks to a side, takes its size and anchor, and has no title ro
   expect((view.$('[data-id="b"] .sf-ov-card')).style.getPropertyValue("--ov-size")).toBe("55%");
   expect(view.$('[data-id="c"] .sf-ov-card').className).toBe("sf-ov-card nohead");
   expect(view.$('[data-id="c"] .sf-ov-head')).toBeNull();
+  // As in Tern (a branch's row count and esc), an empty title keeps the head when it has a meta or an end.
+  expect(view.$('[data-id="h"] .sf-ov-card').className).toBe("sf-ov-card");
+  expect([view.$('[data-id="h"] .sf-ov-meta').textContent, view.$('[data-id="h"] .sf-ov-end').textContent]).toEqual(["3 rows", "esc"]);
   // A caret anchor without a drawn field hides the card.
   expect(view.$('[data-id="e"] .sf-ov-card').classList.contains("lost")).toBe(true);
   // Only a modal or full overlay covers the view.

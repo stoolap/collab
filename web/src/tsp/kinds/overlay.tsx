@@ -137,6 +137,8 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
   }, [through, away]);
   const head = plain(p.head).trim() ? p.head : undefined;
   const endId = node.children.find(id => id === p.end);
+  // As in Tern, an empty title still draws the head when it carries the meta or the end (a branch's row count and esc).
+  const headed = head !== undefined || !!plain(p.meta).trim() || !!endId;
   const footId = node.children.find(id => id === p.foot && id !== endId);
   const icon = text(p.icon) ?? (text(p.role)?.startsWith("omp.overlay.") ? text(p.role) : undefined);
   // Any other overlay takes a press outside its card: only the card's own presses reach its nodes.
@@ -149,9 +151,9 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
     onPointerCancel={takes ? events.onPointerCancel : undefined}
     onClick={takes ? e => { if (!inCard(e.target)) events.onClick(e); } : undefined}>
     {modal && <div className="sf-ov-dim" aria-hidden="true" />}
-    <div ref={card} className={classes("sf-ov-card", !head && "nohead", !!footId && "foot")} role="dialog" aria-modal={modal || undefined}
+    <div ref={card} className={classes("sf-ov-card", !headed && "nohead", !!footId && "foot")} role="dialog" aria-modal={modal || undefined}
       aria-label={text(p.aria) ?? (plain(head) || undefined)} style={fraction ? { "--ov-size": `${Math.round(fraction * 10000) / 100}%` } as CSSProperties : undefined}>
-      {head !== undefined && <div className="sf-ov-head">
+      {headed && <div className="sf-ov-head">
         <span className={classes("sf-ov-ic", !icon && "sf-hidden")} aria-hidden="true"><Icon name={icon} /></span>
         <span className="sf-ov-title">{spans(head)}</span>
         <span className="sf-ov-meta">{spans(p.meta)}</span>
