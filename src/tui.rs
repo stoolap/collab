@@ -94,9 +94,10 @@ use context::*;
 use preview::*;
 pub use program_resume::ResumeToken;
 use render::*;
-pub use session::run;
+pub use session::{run, run_with_web};
 use spend::*;
 use startup::*;
+pub use tsp::WebScreenInbox;
 
 /// A panel over the stream.
 #[derive(Clone, Copy, PartialEq)]
@@ -781,7 +782,6 @@ struct App {
     /// The main checkout's branch, as tern's composer shows it.
     head: String,
     /// collab's mark as the blob tern holds it, for the first screen (tern only).
-    logo: Option<String>,
     surface: tsp::State,
     /// The tasks in review, for Approve and Send back on tern's done
     /// notices: the task, its commit, what it changes. Refreshed with `stale`.

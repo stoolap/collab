@@ -1,0 +1,323 @@
+use super::*;
+use crate::tui::{Ev, tests::app, tsp::EDITOR};
+use serde_json::{Value, json};
+
+const WAIT: Duration = Duration::from_secs(3);
+
+struct Memory {
+    input: Receiver<Option<Vec<u8>>>,
+    output: mpsc::Sender<Vec<u8>>,
+    waker: Waker,
+    blocked: Option<Receiver<()>>,
+}
+
+impl Terminal for Memory {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let _ = self.output.send(bytes.to_vec());
+        if bytes.starts_with(b"\x1b_tsp;f;")
+            && let Some(wait) = self.blocked.take()
+        {
+            let _ = wait.recv_timeout(WAIT);
+            return Err(io::Error::other("write limit"));
+        }
+        Ok(())
+    }
+
+    fn read(&mut self, buf: &mut [u8], timeout: Option<Duration>) -> io::Result<Option<usize>> {
+        match self.input.recv_timeout(timeout.unwrap_or(WAIT)) {
+            Ok(Some(bytes)) => {
+                buf[..bytes.len()].copy_from_slice(&bytes);
+                Ok(Some(bytes.len()))
+            }
+            Ok(None) | Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Ok(Some(0)),
+        }
+    }
+
+    fn waker(&self) -> Option<Waker> {
+        Some(self.waker.clone())
+    }
+}
+
+struct Tab {
+    input: mpsc::Sender<Option<Vec<u8>>>,
+    output: Receiver<Vec<u8>>,
+}
+
+impl Tab {
+    fn new(term: &str, credits: u32, cols: u32) -> (Self, Memory, Wake) {
+        let (input, rx) = mpsc::channel();
+        let (tx, output) = mpsc::channel();
+        let waker = Waker::new().unwrap();
+        let wake = {
+            let waker = waker.clone();
+            let input = input.clone();
+            Arc::new(move || {
+                waker.wake();
+                let _ = input.send(None);
+            })
+        };
+        let hello = json!({"r":"hello","v":1,"term":term,"apc":65536,"credits":credits,"cols":cols,"features":["send","edit"]});
+        input.send(Some(format!("\x1b_tsp;r;{hello}\x1b\\").into_bytes())).unwrap();
+        (Self { input, output }, Memory { input: rx, output: tx, waker, blocked: None }, wake)
+    }
+
+    fn event(&self, value: Value) {
+        self.input.send(Some(format!("\x1b_tsp;e;{value}\x1b\\").into_bytes())).unwrap();
+    }
+
+    fn until(&self, find: impl Fn(&str) -> bool) -> String {
+        let until = Instant::now() + WAIT;
+        let mut last = String::new();
+        loop {
+            let bytes = self.output.recv_timeout(until.saturating_duration_since(Instant::now())).unwrap_or_else(|e| panic!("{e}; last packet: {last}"));
+            let text = String::from_utf8_lossy(&bytes);
+            if find(&text) {
+                return text.into_owned();
+            }
+            last = text.chars().take(600).collect();
+        }
+    }
+
+    fn frame_with(&self, text: &str) -> Value {
+        let frame = self.until(|s| s.starts_with("\x1b_tsp;f;") && s.contains(text));
+        serde_json::from_str(frame.strip_prefix("\x1b_tsp;f;").unwrap().strip_suffix("\x1b\\").unwrap()).unwrap()
+    }
+
+    fn ack(&self, frame: &Value) {
+        self.event(json!({"ev":"ack","sf":frame["sf"],"s":frame["s"]}));
+    }
+
+    fn send(&self, text: &str) {
+        self.event(json!({"ev":"send","sf":"s1","id":EDITOR,"text":text}));
+    }
+}
+
+fn wake_loop(browser: &mut Browser, app: &mut App, events: &Receiver<()>, until: impl Fn(&Browser, &App) -> bool) {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        browser.update(app);
+        if until(browser, app) {
+            return;
+        }
+        events.recv_timeout(deadline.saturating_duration_since(Instant::now())).unwrap();
+    }
+}
+
+fn browser(inbox: &WebScreenInbox) -> (Browser, Receiver<()>) {
+    let (tx, rx) = mpsc::sync_channel(1);
+    (
+        Browser::new(
+            inbox.clone(),
+            Arc::new(move || {
+                let _ = tx.try_send(());
+            }),
+        ),
+        rx,
+    )
+}
+
+#[test]
+fn browser_renders_only_on_credit_and_recovers_on_an_ack_without_input() {
+    let mut app = app();
+    let inbox = WebScreenInbox::default();
+    let (mut browser, events) = browser(&inbox);
+    let (tab, terminal, wake) = Tab::new("collab-web", 1, 77);
+    assert!(inbox.attach(inbox.reserve(), Box::new(terminal), wake));
+    wake_loop(&mut browser, &mut app, &events, |b, _| b.wants_ticks());
+    assert_eq!(browser.state.cols, 77);
+    assert_eq!(app.surface.cols, 0);
+    assert!(browser.draw(&mut app, true, Instant::now()));
+    let first = tab.frame_with(EDITOR);
+    // Initial focus may spend the next credit, but the scene must remain
+    // dirty until both operations have room.
+    for _ in 0..20 {
+        assert!(!browser.draw(&mut app, true, Instant::now()));
+    }
+    tab.ack(&first);
+    let focus = tab.frame_with("\"focus\"");
+    tab.ack(&focus);
+    wake_loop(&mut browser, &mut app, &events, |b, _| b.wants_ticks());
+    assert!(browser.draw(&mut app, false, Instant::now()));
+    assert_eq!(browser.last_ack, focus["s"].as_u64().unwrap());
+    assert_eq!(app.surface.wire.seen("s1"), None);
+}
+
+#[test]
+fn browser_never_dispatches_input_from_a_connection_that_lost_its_slot() {
+    let mut app = app();
+    let inbox = WebScreenInbox::default();
+    let (mut browser, events) = browser(&inbox);
+    let (old, terminal, wake) = Tab::new("collab-web", 8, 80);
+    let previous = inbox.reserve();
+    assert!(inbox.attach(previous, Box::new(terminal), wake));
+    wake_loop(&mut browser, &mut app, &events, |b, _| b.wants_ticks());
+    assert!(browser.draw(&mut app, true, Instant::now()));
+    old.frame_with(EDITOR);
+    while events.try_recv().is_ok() {}
+    old.send("/quit");
+    events.recv_timeout(WAIT).unwrap(); // input in worker's queue
+
+    let new = inbox.reserve();
+    assert!(!browser.visible());
+    let (_, terminal, wake) = Tab::new("collab-web", 8, 80);
+    assert!(!inbox.attach(previous, Box::new(terminal), wake));
+    assert!(!browser.update(&mut app));
+    assert!(!app.quit);
+    let (tab, terminal, wake) = Tab::new("collab-web", 8, 50);
+    assert!(inbox.attach(new, Box::new(terminal), wake));
+    wake_loop(&mut browser, &mut app, &events, |b, _| b.wants_ticks());
+    assert!(browser.draw(&mut app, true, Instant::now()));
+    tab.frame_with(EDITOR);
+    tab.send("/quit");
+    wake_loop(&mut browser, &mut app, &events, |_, app| app.quit);
+}
+
+#[test]
+fn a_blocked_browser_write_does_not_block_the_app_or_the_replacement() {
+    let mut app = app();
+    let inbox = WebScreenInbox::default();
+    let (mut browser, events) = browser(&inbox);
+    let (old, mut terminal, wake) = Tab::new("collab-web", 8, 80);
+    let (release, stall) = mpsc::channel();
+    terminal.blocked = Some(stall);
+    assert!(inbox.attach(inbox.reserve(), Box::new(terminal), wake));
+    wake_loop(&mut browser, &mut app, &events, |b, _| b.wants_ticks());
+    assert!(browser.draw(&mut app, true, Instant::now()));
+    old.frame_with(EDITOR);
+    assert!(!browser.draw(&mut app, true, Instant::now()));
+
+    let (tab, terminal, wake) = Tab::new("collab-web", 8, 50);
+    assert!(inbox.attach(inbox.reserve(), Box::new(terminal), wake));
+    wake_loop(&mut browser, &mut app, &events, |b, _| b.wants_ticks());
+    assert!(browser.draw(&mut app, true, Instant::now()));
+    tab.frame_with(EDITOR);
+    release.send(()).unwrap();
+}
+
+#[test]
+fn web_only_loop_draws_a_late_tab_and_keeps_the_group_after_it_disconnects() {
+    let mut app = app();
+    let (hub, server) = crate::runtime::server::start(&app.paths).unwrap();
+    app.hub = hub;
+    let inbox = WebScreenInbox::default();
+    let (tx, rx) = mpsc::channel();
+    let attach = inbox.clone();
+    let driver = thread::spawn(move || {
+        std::panic::catch_unwind(|| {
+            tx.send(Ev::Paste("draft before any tab".into())).unwrap();
+            let (tab, terminal, wake) = Tab::new("collab-web", 8, 70);
+            assert!(attach.attach(attach.reserve(), Box::new(terminal), wake));
+            tab.frame_with("draft before any tab");
+            tab.event(json!({"ev":"gone","sf":"s1","ids":["s1"]}));
+            // A second tab takes a completely new SDK scene from the same App.
+            let (tab, terminal, wake) = Tab::new("collab-web", 8, 70);
+            assert!(attach.attach(attach.reserve(), Box::new(terminal), wake));
+            tab.frame_with("draft before any tab");
+            tab.send("/quit");
+            tab.frame_with("Collab closed.");
+        })
+        .inspect_err(|_| {
+            let _ = tx.send(Ev::KeyReadFailed(io::Error::other("browser test timed out")));
+        })
+    });
+    app.run_tsp_screens(None, Some(inbox), rx, &mut Some(server), &mut false, None).unwrap();
+    driver.join().unwrap().unwrap();
+    assert!(app.quit);
+}
+
+#[test]
+fn tern_and_the_browser_share_a_draft_post_and_permission() {
+    use crate::mcp_tools::Approval;
+    use crate::tui::tsp::tests::decision_ask;
+
+    let mut app = app();
+    let (hub, server) = crate::runtime::server::start(&app.paths).unwrap();
+    app.hub = hub.clone();
+    app.tern = true;
+    let answer = decision_ask(&mut app, "once");
+    let ask = format!("dock.ask{}", app.entries[app.asks[0]].serial);
+    let inbox = WebScreenInbox::default();
+    let (tern, terminal, _) = Tab::new("tern", 128, 100);
+    let session = Session::with_terminal(frames::Counted::new(terminal, app.surface.wire.clone()), super::super::options().record(None)).unwrap().unwrap();
+    let (web, terminal, wake) = Tab::new("collab-web", 128, 62);
+    assert!(inbox.attach(inbox.reserve(), Box::new(terminal), wake));
+    let (tx, rx) = mpsc::channel();
+    let (post, posts) = mpsc::channel();
+    hub.set_listener(post);
+    let driver = thread::spawn(move || {
+        std::panic::catch_unwind(|| {
+            tern.frame_with(&ask);
+            web.frame_with(&ask);
+            let message = "shared draft from Tern";
+            tern.event(json!({"ev":"edit","sf":"s1","id":EDITOR,"from":0,"to":0,"text":message,"cursor":message.len(),"len":0}));
+            web.frame_with(message);
+            web.event(json!({"ev":"action","sf":"s1","id":ask,"act":"allow"}));
+            assert_eq!(answer.recv_timeout(WAIT), Ok(Approval::Once));
+            web.event(json!({"ev":"action","sf":"s1","id":ask,"act":"allow"}));
+            web.send(message);
+            let post = std::iter::from_fn(|| posts.recv_timeout(WAIT).ok()).take(16).find(|post| post.body == message).expect("the browser's post");
+            tx.send(Ev::Post(post)).unwrap();
+            tern.until(|bytes| bytes.starts_with("\x1b_tsp;f;") && bytes.contains(message) && bytes.contains("main."));
+            web.event(json!({"ev":"gone","sf":"s1","ids":["s1"]}));
+            tern.send("/quit");
+        })
+        .inspect_err(|_| {
+            let _ = tx.send(Ev::KeyReadFailed(io::Error::other("two-screen test timed out")));
+        })
+    });
+    app.run_tsp_screens(Some(session), Some(inbox), rx, &mut Some(server), &mut false, None).unwrap();
+    driver.join().unwrap().unwrap();
+    assert_eq!(app.entries.iter().filter(|entry| entry.text == "shared draft from Tern").count(), 1);
+    assert_eq!(app.surface.cols, 100);
+}
+
+#[test]
+fn the_loop_processes_group_events_even_with_neither_screen() {
+    let mut app = app();
+    let (hub, server) = crate::runtime::server::start(&app.paths).unwrap();
+    app.hub = hub;
+    let (tx, rx) = mpsc::channel();
+    tx.send(Ev::Paste("headless input".into())).unwrap();
+    tx.send(Ev::KeyReadFailed(io::Error::other("stop the fixture"))).unwrap();
+    app.run_tsp_screens(None, None, rx, &mut Some(server), &mut false, None).unwrap();
+    assert_eq!(app.input.text(), "headless input");
+    assert!(app.quit);
+}
+
+#[test]
+#[ignore = "measure on a quiet core"]
+fn tern_browser_frame_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+
+    let mut app = app();
+    app.tern = true;
+    app.entry("alice", None, crate::tui::Kind::Text, "Before hiding the pane".into(), String::new());
+    let (tern, terminal, _) = Tab::new("tern", 100_000, 100);
+    let mut session = Session::with_terminal(terminal, super::super::options().record(None)).unwrap().unwrap();
+    let sf = session.open(SurfaceOptions::inline().title("collab")).unwrap();
+    let mut second = std::env::var_os("COLLAB_MEASURE_WEB").map(|_| {
+        let (tab, terminal, wake) = Tab::new("collab-web", 100_000, 100);
+        let inbox = WebScreenInbox::default();
+        let (mut browser, events) = browser(&inbox);
+        assert!(inbox.attach(inbox.reserve(), Box::new(terminal), wake));
+        wake_loop(&mut browser, &mut app, &events, |b, _| b.wants_ticks());
+        (tab, browser, events)
+    });
+    let count: usize = std::env::var("COLLAB_BENCH_LOOPS").unwrap().parse().unwrap();
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = Instant::now();
+    for i in 0..count {
+        app.input.edit(0, usize::from(i > 0), if i % 2 == 0 { "a" } else { "b" }, 1);
+        let now = Instant::now();
+        session.render(sf, app.view_for_tern(None, now)).unwrap();
+        tern.frame_with(EDITOR);
+        if let Some((tab, browser, events)) = &mut second {
+            assert!(browser.draw(&mut app, true, now));
+            tab.frame_with(EDITOR);
+            wake_loop(browser, &mut app, events, |b, _| b.wants_ticks());
+        }
+    }
+    let elapsed = start.elapsed();
+    println!("COLLAB_BENCH {} {} {}", crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes, elapsed.as_nanos());
+}

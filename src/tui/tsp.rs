@@ -49,8 +49,10 @@ mod tape;
 mod text;
 mod transcript;
 mod view;
+mod web_screen;
 use cards::*;
 pub(super) use cards::{buttons_row, choice_card, choice_footer};
+pub use web_screen::WebScreenInbox;
 // the terminal's done card says it too
 pub(super) use review::IN_ROOT;
 pub(super) use review::State as Review;
@@ -64,24 +66,12 @@ pub(super) use text::{closing, done_task, measure, presence, shot_of, thought_he
 pub(super) use text::{answers, subject, task_named};
 pub(super) use text::{commit_parts, patch_rows, plan_rows, short_age};
 
-/// Tern's pane, composer recall, and display caches.
+/// State shared by the composer and transcript across screens.
 #[derive(Default)]
 pub(super) struct State {
+    screen: ScreenState,
     /// The title in Tern's tab.
     pub(super) title: String,
-    /// The spinner blob Tern holds.
-    spin: Option<String>,
-    /// Tern's pane width in columns, 0 until it says.
-    cols: u32,
-    /// The terminal did not offer its Agents tray.
-    no_tray: bool,
-    /// The person's system reads a 12-hour clock, as Tern's hello says.
-    hour12: bool,
-    /// Tern types a streaming `md`'s text out at a steady pace.
-    pace: bool,
-    replies: reply_pace::Replies,
-    /// A local reply to a tray action Collab cannot carry out.
-    tray_notice: Option<(usize, String, Instant)>,
     /// Turn and launch failures, or a process exit after /stop. No provider text.
     pub(super) member_failures: std::collections::HashMap<usize, MemberFailure>,
     /// The transcript entry and local notification reason of each unseen failure.
@@ -92,6 +82,25 @@ pub(super) struct State {
     recall: Option<(usize, String)>,
     /// The composer's draft while a post is open for a reply.
     draft: Option<String>,
+    /// The answer from a task's question link targets that question, not a later post in its thread.
+    pub(super) task_wait_reply: Option<i64>,
+    /// The Tape's task lanes and next message ID when they were read.
+    flow_lanes: std::cell::RefCell<(i64, Vec<tape::TaskLane>)>,
+}
+
+/// Capabilities and the view last shown on one screen.
+#[derive(Default)]
+pub(super) struct ScreenState {
+    pub(super) logo: Option<String>,
+    spin: Option<String>,
+    cols: u32,
+    no_tray: bool,
+    hour12: bool,
+    pace: bool,
+    replies: reply_pace::Replies,
+    /// A local reply to a tray action Collab cannot carry out.
+    tray_notice: Option<(usize, String, Instant)>,
+    pub(super) shown_decisions: super::layout::ShownDecisions,
     /// While Tern hides the pane, the serial the next entry gets: a
     /// message from then on opens when Tern shows the pane again. None
     /// once the person's own input showed it.
@@ -101,21 +110,31 @@ pub(super) struct State {
     /// brought to the middle stays (#22912). None once the person replies
     /// or Tern hides the pane.
     pub(super) held: Option<u64>,
-    /// The answer from a task's question link targets that question, not a later post in its thread.
-    pub(super) task_wait_reply: Option<i64>,
     /// The person expanded My messages during this session.
     inbox_wide: bool,
     /// The last copy and its sequence number, for the toast.
     pub(super) copied: Option<(usize, String)>,
     /// A done's screenshot by path: Tern's blob and size, if it loaded.
     shots: std::collections::HashMap<String, Option<(String, f64, f64)>>,
-    /// The Tape's task lanes and next message ID when they were read.
-    flow_lanes: std::cell::RefCell<(i64, Vec<tape::TaskLane>)>,
     /// The frames written to Tern and acked, when the session counts them.
     pub(super) wire: Frames,
     /// The frames the Tern or terminal loop drew, for tests.
     #[cfg(test)]
     pub(super) frames: usize,
+}
+
+impl std::ops::Deref for State {
+    type Target = ScreenState;
+
+    fn deref(&self) -> &Self::Target {
+        &self.screen
+    }
+}
+
+impl std::ops::DerefMut for State {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.screen
+    }
 }
 
 #[derive(Clone, Copy)]

@@ -4153,7 +4153,7 @@ fn native_styles_scene_cost() {
         _ => app.info("collab for /r. Members: @ann, @bob, @release-reviewer.".into()),
     }
     if let Ok(loops) = std::env::var("COLLAB_BENCH_LOOPS") {
-        app.logo = Some("a".repeat(64));
+        app.surface.logo = Some("a".repeat(64));
         let frame = || drop(std::hint::black_box(app.view()));
         frame();
         let (a, b) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
@@ -7781,7 +7781,7 @@ fn ctrl_g_keeps_no_pick_an_empty_enter_would_open_unseen() {
 #[test]
 fn the_first_screen_is_a_welcome_until_something_is_said() {
     let mut app = app();
-    app.logo = Some("test-logo".into());
+    app.surface.logo = Some("test-logo".into());
     app.info("collab for /r. Members: @alice.".into());
     let view = app.view();
     let welcome = &view.regions()[0].unwrap().child_nodes()[0];
@@ -9742,7 +9742,8 @@ fn a_thought_keeps_its_fold_and_streams_until_tern_finishes() {
     assert!(app.thoughts[0].row.is_none());
     assert_eq!(thought(&app)["c"][0]["p"]["stream"], true);
     app.surface.replies.submitted(Instant::now(), None);
-    assert!(app.surface.replies.tick(app.surface.replies.next().unwrap()));
+    let next = app.surface.replies.next().unwrap();
+    assert!(app.surface.replies.tick(next));
     assert_eq!(thought(&app)["p"]["collapsed"], true);
     assert!(thought(&app)["c"][0]["p"]["stream"].is_null());
 }

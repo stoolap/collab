@@ -1,0 +1,604 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Connect authenticated browser transports to the TSP loop. The network
+//! side owns authentication and closing a superseded socket.
+
+use std::io;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, SyncSender};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use tern_sdk::term::{Terminal, Waker};
+
+use super::{App, Input, Msg, RevealAt, ScreenState, Session, SurfaceOptions, View, frames};
+
+pub(super) type Wake = Arc<dyn Fn() + Send + Sync>;
+
+/// The newest authenticated browser transport, waiting for the screen loop.
+#[derive(Clone, Default)]
+pub struct WebScreenInbox(Arc<Inbox>);
+
+#[derive(Default)]
+struct Inbox {
+    generation: AtomicU64,
+    slot: Mutex<Slot>,
+}
+
+#[derive(Default)]
+struct Slot {
+    accepted: bool,
+    peer: Option<Peer>,
+    notify: Option<Wake>,
+}
+
+struct Peer {
+    generation: u64,
+    terminal: Box<dyn Terminal + Send>,
+    wake: Wake,
+}
+
+impl WebScreenInbox {
+    /// Invalidate the previous connection before sending `open` to a new tab.
+    /// Call under the network side's lock that orders authenticated opens.
+    pub fn reserve(&self) -> u64 {
+        let (generation, old, notify) = {
+            let mut slot = self.slot();
+            let generation = self.0.generation.fetch_add(1, Ordering::AcqRel) + 1;
+            slot.accepted = false;
+            (generation, slot.peer.take(), slot.notify.clone())
+        };
+        if let Some(notify) = notify {
+            notify();
+        }
+        drop(old);
+        generation
+    }
+
+    /// Supply the transport after the tab's binary hello. Return false if a
+    /// newer connection took its place. `wake` interrupts both the terminal
+    /// read and the SDK's wait. The terminal's writes must have a bound.
+    pub fn attach(&self, generation: u64, terminal: Box<dyn Terminal + Send>, wake: Wake) -> bool {
+        let notify = {
+            let mut slot = self.slot();
+            if !self.current(generation) || slot.accepted {
+                return false;
+            }
+            slot.peer = Some(Peer { generation, terminal, wake });
+            slot.accepted = true;
+            slot.notify.clone()
+        };
+        if let Some(notify) = notify {
+            notify();
+        }
+        true
+    }
+
+    fn current(&self, generation: u64) -> bool {
+        generation != 0 && self.0.generation.load(Ordering::Acquire) == generation
+    }
+
+    fn slot(&self) -> MutexGuard<'_, Slot> {
+        self.0.slot.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) fn notify(&self, wake: Option<Wake>) {
+        self.slot().notify = wake;
+    }
+
+    pub(super) fn take(&self, title: String, notify: Wake) -> Option<Worker> {
+        let peer = self.slot().peer.take()?;
+        Some(Worker::start(self.clone(), peer, title, notify))
+    }
+}
+
+/// Transports end their read when woken and give the SDK the same Waker.
+struct Transport(Box<dyn Terminal + Send>, Option<Waker>);
+
+impl Terminal for Transport {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.0.write(bytes)
+    }
+
+    fn read(&mut self, buf: &mut [u8], timeout: Option<Duration>) -> io::Result<Option<usize>> {
+        let read = self.0.read(buf, timeout)?;
+        // The SDK handles acks internally. Return to the worker after it
+        // processes one even if no application input follows it.
+        if read.is_some_and(|n| n > 0)
+            && let Some(waker) = &self.1
+        {
+            waker.wake();
+        }
+        Ok(read)
+    }
+
+    fn restore(&mut self) -> io::Result<()> {
+        self.0.restore()
+    }
+
+    fn modes(&mut self, paste: bool, kitty: bool) {
+        self.0.modes(paste, kitty);
+    }
+
+    fn waker(&self) -> Option<Waker> {
+        self.1.clone()
+    }
+}
+
+pub(super) struct Opened {
+    pub(super) surface: String,
+    pub(super) no_tray: bool,
+    pub(super) hour12: bool,
+    pub(super) pace: bool,
+    pub(super) cols: u32,
+    pub(super) logo: Option<String>,
+    pub(super) spin: Option<String>,
+}
+
+pub(super) enum Notice {
+    Opened(Opened),
+    Input(Box<Input<Msg>>, u32),
+}
+
+pub(super) struct Scene {
+    pub(super) view: View<Msg>,
+    pub(super) blobs: Vec<Vec<u8>>,
+    pub(super) reveal: Option<String>,
+    pub(super) focus: Option<String>,
+}
+
+pub(super) enum Command {
+    Scene(Box<Scene>),
+    Copy(String),
+    Close(Box<View<Msg>>),
+}
+
+#[derive(Default)]
+struct Control {
+    ready: AtomicBool,
+    stop: AtomicBool,
+    ended: AtomicBool,
+}
+
+/// The loop owns the controls, not the SDK. A blocked transport must never
+/// hold the App loop or make it wait for a thread join.
+pub(super) struct Worker {
+    generation: u64,
+    pub(super) frames: frames::Frames,
+    pub(super) notices: Receiver<Notice>,
+    commands: SyncSender<Command>,
+    done: Receiver<()>,
+    control: Arc<Control>,
+    wake: Wake,
+    closing: bool,
+}
+
+impl Worker {
+    fn start(inbox: WebScreenInbox, peer: Peer, title: String, notify: Wake) -> Self {
+        let Peer { generation, terminal, wake } = peer;
+        let (commands, receive) = mpsc::sync_channel(16);
+        let (send, notices) = mpsc::sync_channel(32);
+        let (finish, done) = mpsc::channel();
+        let frames = frames::Frames::default();
+        let control = Arc::new(Control::default());
+        let counted = frames.clone();
+        let worker_control = control.clone();
+        let spawn = thread::Builder::new().name("collab-web-screen".into()).spawn(move || {
+            let drive = Drive { inbox, generation, control: worker_control, notify, send, receive };
+            let waker = terminal.waker();
+            let _ = drive.run(Transport(terminal, waker), counted, title);
+            drop(finish);
+        });
+        if spawn.is_err() {
+            control.ended.store(true, Ordering::Release);
+        }
+        Self { generation, frames, notices, commands, done, control, wake, closing: false }
+    }
+
+    pub(super) fn current(&self, inbox: &WebScreenInbox) -> bool {
+        inbox.current(self.generation)
+    }
+
+    pub(super) fn ended(&self) -> bool {
+        self.control.ended.load(Ordering::Acquire)
+    }
+
+    /// No SDK frame is waiting for credit, and there is no scene in flight.
+    pub(super) fn take_credit(&self) -> bool {
+        self.control.ready.swap(false, Ordering::AcqRel)
+    }
+
+    pub(super) fn send(&self, command: Command) -> bool {
+        if self.commands.try_send(command).is_err() {
+            self.control.stop.store(true, Ordering::Release);
+            (self.wake)();
+            return false;
+        }
+        (self.wake)();
+        true
+    }
+
+    pub(super) fn close(mut self, view: View<Msg>) {
+        self.closing = self.send(Command::Close(Box::new(view)));
+        if self.closing && matches!(self.done.recv_timeout(CLOSE_WAIT), Err(mpsc::RecvTimeoutError::Timeout)) {
+            self.closing = false;
+        }
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        if !self.closing {
+            self.control.stop.store(true, Ordering::Release);
+            (self.wake)();
+        }
+    }
+}
+
+struct Drive {
+    inbox: WebScreenInbox,
+    generation: u64,
+    control: Arc<Control>,
+    notify: Wake,
+    send: SyncSender<Notice>,
+    receive: Receiver<Command>,
+}
+
+const CLOSE_WAIT: Duration = Duration::from_millis(250);
+
+impl Drop for Drive {
+    fn drop(&mut self) {
+        self.control.ended.store(true, Ordering::Release);
+        (self.notify)();
+    }
+}
+
+impl Drive {
+    fn active(&self) -> bool {
+        self.inbox.current(self.generation) && !self.control.stop.load(Ordering::Acquire)
+    }
+
+    fn notice(&self, notice: Notice) -> bool {
+        if self.send.try_send(notice).is_err() {
+            return false;
+        }
+        (self.notify)();
+        true
+    }
+
+    fn run(&self, terminal: Transport, frames: frames::Frames, title: String) -> Result<(), tern_sdk::Error> {
+        if !self.active() {
+            return Ok(());
+        }
+        // TERN_TSP_RECORD belongs to the local terminal, not the browser.
+        let Some(mut session) = Session::with_terminal(frames::Counted::new(terminal, frames.clone()), super::options().record(None))? else {
+            return Ok(());
+        };
+        let sf = session.open(SurfaceOptions::inline().title(title).role("omp.session"))?;
+        session.stylesheet(sf, "collab", Some(super::SHEET))?;
+        let logo = super::logo_blob(&mut session);
+        let spin = session.blob(super::SPIN.as_bytes().to_vec(), Some("image/svg+xml")).ok();
+        let surface = session.surface_id(sf).to_owned();
+        let caps = session.caps();
+        let credits = u64::from(caps.credits);
+        if !self.notice(Notice::Opened(Opened {
+            surface: surface.clone(),
+            no_tray: !caps.has_feature("tray"),
+            hour12: caps.hour12,
+            pace: caps.has_feature("pace"),
+            cols: caps.cols,
+            logo,
+            spin,
+        })) {
+            return Ok(());
+        }
+        let mut grant = true;
+        let mut ack = 0;
+        let mut watch = frames::Watch::default();
+        let mut visible = true;
+        while self.active() {
+            while let Ok(command) = self.receive.try_recv() {
+                if !self.active() {
+                    return Ok(());
+                }
+                match command {
+                    Command::Scene(scene) => {
+                        let Scene { view, blobs, focus, reveal } = *scene;
+                        for blob in blobs {
+                            session.blob(blob, Some("image/png"))?;
+                        }
+                        watch.rendering(frames.seen(&surface));
+                        session.render(sf, view)?;
+                        watch.rendered(frames.seen(&surface));
+                        if let Some(target) = reveal {
+                            session.reveal(sf, &target, RevealAt::Start)?;
+                        }
+                        if let Some(target) = focus {
+                            session.focus(sf, Some(&target))?;
+                        }
+                        grant = true;
+                    }
+                    Command::Copy(osc) => session.write_raw(osc.as_bytes())?,
+                    Command::Close(view) => {
+                        let until = Instant::now() + CLOSE_WAIT / 2;
+                        while self.active() && frames.seen(&surface).is_some_and(|s| s.written.saturating_sub(s.acked) >= credits) {
+                            let left = until.saturating_duration_since(Instant::now());
+                            if left.is_zero() {
+                                return session.close();
+                            }
+                            drop(session.next(Some(left))?);
+                        }
+                        if !self.active() {
+                            return session.close();
+                        }
+                        session.render(sf, *view)?;
+                        return session.close();
+                    }
+                }
+            }
+            let seen = frames.seen(&surface);
+            if seen.is_some_and(|seen| seen.acked > ack) {
+                ack = seen.map_or(0, |s| s.acked);
+                (self.notify)();
+            }
+            if grant && frames.tracking() && seen.map_or(0, |s| s.written.saturating_sub(s.acked)) < credits {
+                grant = false;
+                self.control.ready.store(true, Ordering::Release);
+                (self.notify)();
+            }
+            watch.check(seen, Instant::now(), visible);
+            let wait = watch.due(seen, visible).map_or(Duration::from_secs(30), |d| d.saturating_duration_since(Instant::now()));
+            if let Some(input) = session.next(Some(wait))? {
+                match &input {
+                    Input::Event(super::Event::Gone(_)) if !session.is_open(sf) => break,
+                    Input::Event(super::Event::Visible(event)) => visible = event.visible,
+                    Input::Event(super::Event::Resize(event)) => visible = event.visible.unwrap_or(visible),
+                    _ => {}
+                }
+                if !self.notice(Notice::Input(Box::new(input), session.caps().cols)) {
+                    break;
+                }
+            }
+        }
+        session.close()
+    }
+}
+
+/// The main-loop half of the browser screen. It owns only display state;
+/// the worker routes input using the tree that it actually sent.
+pub(super) struct Browser {
+    inbox: WebScreenInbox,
+    notify: Wake,
+    worker: Option<Worker>,
+    state: ScreenState,
+    surface: String,
+    visible: bool,
+    dirty: bool,
+    last_ack: u64,
+    scanned: usize,
+    caret: Option<&'static str>,
+    reveal: Option<u64>,
+}
+
+impl Browser {
+    pub(super) fn new(inbox: WebScreenInbox, notify: Wake) -> Self {
+        inbox.notify(Some(notify.clone()));
+        Self {
+            inbox,
+            notify,
+            worker: None,
+            state: ScreenState::default(),
+            surface: String::new(),
+            visible: false,
+            dirty: false,
+            last_ack: 0,
+            scanned: 0,
+            caret: None,
+            reveal: None,
+        }
+    }
+
+    pub(super) fn visible(&self) -> bool {
+        self.visible && self.worker.as_ref().is_some_and(|worker| worker.current(&self.inbox) && !worker.ended())
+    }
+
+    pub(super) fn wants_ticks(&self) -> bool {
+        self.visible() && self.worker.as_ref().is_some_and(|worker| worker.control.ready.load(Ordering::Acquire))
+    }
+
+    pub(super) fn next(&self) -> Option<Instant> {
+        self.state.replies.next()
+    }
+
+    pub(super) fn hidden_interval(&mut self, group_visible: bool, first_hidden: Option<u64>) {
+        if !self.visible() {
+            if group_visible {
+                self.state.hidden_from = None;
+            } else if let Some(first) = first_hidden {
+                self.state.hidden_from.get_or_insert(first);
+            }
+        }
+    }
+
+    pub(super) fn update(&mut self, app: &mut App) -> bool {
+        if self.worker.as_ref().is_some_and(|worker| !worker.current(&self.inbox)) {
+            self.worker = None;
+            self.visible = false;
+        }
+        if self.worker.is_none()
+            && let Some(worker) = self.inbox.take(app.surface.title.clone(), self.notify.clone())
+        {
+            self.state = ScreenState { wire: worker.frames.clone(), ..Default::default() };
+            self.worker = Some(worker);
+            self.last_ack = 0;
+            self.scanned = 0;
+            self.caret = app.window_field().or_else(|| Some(app.editor_focus()));
+            self.reveal = None;
+        }
+        let Some(worker) = &self.worker else { return false };
+        let mut changed = false;
+        std::mem::swap(&mut app.surface.screen, &mut self.state);
+        // The queue and this batch are bounded. Recheck generation for each
+        // input: an authenticated tab can replace this one during dispatch.
+        for _ in 0..32 {
+            if !worker.current(&self.inbox) {
+                break;
+            }
+            match worker.notices.try_recv() {
+                Ok(Notice::Opened(open)) => {
+                    self.surface = open.surface;
+                    app.surface.no_tray = open.no_tray;
+                    app.surface.hour12 = open.hour12;
+                    app.surface.pace = open.pace;
+                    app.surface.cols = open.cols;
+                    app.surface.logo = open.logo;
+                    app.surface.spin = open.spin;
+                    self.visible = true;
+                    self.dirty = true;
+                }
+                Ok(Notice::Input(input, cols)) => {
+                    if !worker.current(&self.inbox) {
+                        break;
+                    }
+                    Self::ack(app, &self.surface, &mut self.last_ack);
+                    if frames::shown_by(&input) && !self.visible {
+                        app.surface.hidden_from = None;
+                        self.visible = true;
+                    }
+                    if let Input::Msg(msg, _) = &*input
+                        && let Some(name) = super::button(msg)
+                    {
+                        app.used(&name);
+                    }
+                    app.surface.cols = cols;
+                    let previous = app.window_field();
+                    let fx = app.tsp_input(*input, &self.surface, &mut self.visible);
+                    if let Some(copy) = fx.copy {
+                        worker.send(Command::Copy(copy));
+                    }
+                    let field = app.window_field().filter(|field| Some(*field) != previous);
+                    self.caret = field.or(fx.caret).or(self.caret);
+                    self.reveal = fx.reveal.or(self.reveal);
+                    changed = true;
+                }
+                Err(_) => break,
+            }
+        }
+        Self::ack(app, &self.surface, &mut self.last_ack);
+        std::mem::swap(&mut app.surface.screen, &mut self.state);
+        if worker.ended() {
+            self.worker = None;
+            self.visible = false;
+        }
+        changed
+    }
+
+    fn ack(app: &mut App, surface: &str, last_ack: &mut u64) {
+        let seen = app.surface.wire.seen(surface);
+        if let Some(seen) = seen {
+            app.surface.replies.written(seen.written, seen.written_at);
+            if seen.acked > *last_ack
+                && let Some(at) = seen.acked_at
+            {
+                *last_ack = seen.acked;
+                app.ack_decisions(seen.acked, at);
+            }
+        }
+    }
+
+    pub(super) fn draw(&mut self, app: &mut App, dirty: bool, now: Instant) -> bool {
+        self.dirty |= dirty | self.state.replies.tick(now);
+        if !self.dirty || !self.visible() || !self.worker.as_ref().is_some_and(Worker::take_credit) {
+            return false;
+        }
+        self.dirty = false;
+        std::mem::swap(&mut app.surface.screen, &mut self.state);
+        app.open_returned(None);
+        let blobs = self.shots(app);
+        let before = app.surface.wire.seen(&self.surface);
+        let view = app.view_for_tern(before, now);
+        app.surface.replies.submitted(Instant::now(), Some(before.map_or(1, |s| s.written + 1)));
+        let (reveal, focus) = if app.close_screen.confirming {
+            (None, None)
+        } else {
+            (self.reveal.take().and_then(|serial| app.reveal_target(serial)), self.caret.take().map(|id| app.focus_node(id).into_owned()))
+        };
+        std::mem::swap(&mut app.surface.screen, &mut self.state);
+        if let Some(worker) = self.worker.as_ref().filter(|worker| worker.current(&self.inbox)) {
+            worker.send(Command::Scene(Box::new(Scene { view, blobs, reveal, focus })))
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn closing(&mut self, app: &App) {
+        if let Some(worker) = self.worker.as_ref().filter(|worker| worker.current(&self.inbox) && worker.take_credit()) {
+            let view = app.browser_close_view(self.state.logo.as_ref(), "Closing Collab…");
+            worker.send(Command::Scene(Box::new(Scene { view, blobs: Vec::new(), reveal: None, focus: None })));
+        }
+    }
+
+    pub(super) fn close(mut self, app: &App, result: &io::Result<()>) {
+        if let Some(worker) = self.worker.take().filter(|worker| worker.current(&self.inbox)) {
+            let title = if result.is_ok() { "Collab closed." } else { "Collab could not close cleanly." };
+            worker.close(app.browser_close_view(self.state.logo.as_ref(), title));
+        }
+    }
+
+    fn shots(&mut self, app: &mut App) -> Vec<Vec<u8>> {
+        // Keep a frame's attachments bounded even when many new done cards
+        // arrive together. Oversized images keep the card's normal fallback.
+        let mut left = 8 * 1024 * 1024;
+        let mut blobs = Vec::new();
+        let new = app.entries.len().checked_sub(self.scanned).unwrap_or(app.entries.len());
+        self.scanned = app.entries.len();
+        for entry in app.entries.iter().rev().take(new.min(super::SHOWN)) {
+            if let Some(path) = super::shot_of(entry)
+                && !app.surface.shots.contains_key(path)
+            {
+                let shot = (|| {
+                    use std::io::Read;
+                    let file = std::fs::File::open(path).ok()?;
+                    if file.metadata().ok()?.len() > left as u64 {
+                        return None;
+                    }
+                    let mut bytes = Vec::new();
+                    file.take(left as u64 + 1).read_to_end(&mut bytes).ok()?;
+                    if bytes.len() > left {
+                        return None;
+                    }
+                    let (w, h) = super::png_size(&bytes)?;
+                    let (w, h) = super::shot_preview_size(w, h);
+                    let id = tern_sdk::wire::blob_id(&bytes);
+                    left -= bytes.len();
+                    blobs.push(bytes);
+                    Some((id, w, h))
+                })();
+                app.surface.shots.insert(path.to_owned(), shot);
+            }
+        }
+        blobs
+    }
+}
+
+impl Drop for Browser {
+    fn drop(&mut self) {
+        self.inbox.notify(None);
+    }
+}
+
+#[cfg(test)]
+mod tests;

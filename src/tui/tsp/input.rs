@@ -32,7 +32,7 @@ impl App {
         self.reply_index().is_some_and(|i| !self.inbox_failure(i))
     }
 
-    fn editor_focus(&self) -> &'static str {
+    pub(super) fn editor_focus(&self) -> &'static str {
         if self.reply_editor_open() {
             REPLY
         } else if self.voting().is_some() && self.why_open() {
@@ -44,7 +44,7 @@ impl App {
 
     /// The field of an open sign-in or saved endpoints window that has
     /// the keys.
-    fn window_field(&self) -> Option<&'static str> {
+    pub(super) fn window_field(&self) -> Option<&'static str> {
         if let Some(group) = &self.sign_in {
             return group.window.shows_field().then_some(super::super::signin::FIELD_ID);
         }
@@ -748,54 +748,86 @@ impl App {
 
     pub(in crate::tui) fn run_tsp(
         &mut self,
-        mut s: Session<Msg>,
+        tern: Session<Msg>,
+        rx: Receiver<Ev>,
+        server: &mut Option<crate::runtime::server::Server>,
+        forced: &mut bool,
+        resume: Option<&crate::tui::ResumeToken>,
+    ) -> io::Result<()> {
+        self.run_tsp_screens(Some(tern), None, rx, server, forced, resume)
+    }
+
+    pub(in crate::tui) fn run_tsp_screens(
+        &mut self,
+        tern: Option<Session<Msg>>,
+        web: Option<WebScreenInbox>,
         rx: Receiver<Ev>,
         server: &mut Option<crate::runtime::server::Server>,
         forced: &mut bool,
         resume: Option<&crate::tui::ResumeToken>,
     ) -> io::Result<()> {
         self.tern = true;
-        self.surface.no_tray = !s.caps().has_feature("tray");
-        self.surface.hour12 = s.caps().hour12;
-        self.surface.pace = s.caps().has_feature("pace");
-        let sf =
-            s.open(SurfaceOptions::inline().title(self.opts.name.clone().unwrap_or_else(|| "collab".into())).role("omp.session")).map_err(io::Error::other)?;
+        let mut tern = if let Some(mut s) = tern {
+            self.surface.no_tray = !s.caps().has_feature("tray");
+            self.surface.hour12 = s.caps().hour12;
+            self.surface.pace = s.caps().has_feature("pace");
+            let opts = SurfaceOptions::inline().title(self.opts.name.clone().unwrap_or_else(|| "collab".into())).role("omp.session");
+            let sf = s.open(opts).map_err(io::Error::other)?;
+            Some((s, sf))
+        } else {
+            None
+        };
         // the hub's and the members' events wake the wait for keys
-        let waker = s.waker();
+        let waker = tern.as_ref().and_then(|(s, _)| s.waker());
+        let (wake_main, main_wake) = mpsc::sync_channel(1);
+        let headless_wake = if web.is_some() || tern.is_none() { Some(wake_main) } else { None };
         // and a quiet group's screen is drawn again each 30 s, for what
         // counts time on it (an idle member's cache)
-        let wait = Some(if waker.is_some() { Duration::from_secs(30) } else { Duration::from_millis(200) });
+        let wait = Some(if waker.is_some() || tern.is_none() { Duration::from_secs(30) } else { Duration::from_millis(200) });
+        let notify: web_screen::Wake = std::sync::Arc::new(move || {
+            if let Some(w) = &waker {
+                w.wake();
+            }
+            if let Some(w) = &headless_wake {
+                let _ = w.try_send(());
+            }
+        });
+        let mut web = web.map(|inbox| web_screen::Browser::new(inbox, notify.clone()));
         let (tx, events) = mpsc::channel();
         thread::spawn(move || {
             for ev in rx {
                 if tx.send(ev).is_err() {
                     break;
                 }
-                if let Some(w) = &waker {
-                    w.wake();
-                }
+                notify();
             }
         });
         // the status strip is part of the screen: no band of its own, the
         // body's text size rather than the kit's 11.5 px
-        s.stylesheet(sf, "collab", Some(SHEET)).map_err(io::Error::other)?;
-        let resume = resume
-            .filter(|_| s.caps().term == "tern")
-            // A failed roster write can leave a different group on disk.
-            .filter(|_| {
-                let active = self.agents.iter().filter(|a| !a.removed).map(|a| a.name.as_str());
-                self.paths.last_members().is_some_and(|saved| saved.split(',').eq(active))
-            })
-            .filter(|token| match token.report(&self.paths.root) {
-                Ok(report) => s.write_raw(report.as_bytes()).is_ok(),
-                Err(reason) => {
-                    crate::log!("collab: Tern resume not registered: {reason}");
-                    false
-                }
-            });
-        self.retitle();
-        self.logo = logo_blob(&mut s);
-        self.surface.spin = s.blob(SPIN.as_bytes().to_vec(), Some("image/svg+xml")).ok();
+        let resume = if let Some((s, sf)) = &mut tern {
+            s.stylesheet(*sf, "collab", Some(SHEET)).map_err(io::Error::other)?;
+            let resume = resume
+                .filter(|_| s.caps().term == "tern")
+                // A failed roster write can leave a different group on disk.
+                .filter(|_| {
+                    let active = self.agents.iter().filter(|a| !a.removed).map(|a| a.name.as_str());
+                    self.paths.last_members().is_some_and(|saved| saved.split(',').eq(active))
+                })
+                .filter(|token| match token.report(&self.paths.root) {
+                    Ok(report) => s.write_raw(report.as_bytes()).is_ok(),
+                    Err(reason) => {
+                        crate::log!("collab: Tern resume not registered: {reason}");
+                        false
+                    }
+                });
+            self.retitle();
+            self.surface.logo = logo_blob(s);
+            self.surface.spin = s.blob(SPIN.as_bytes().to_vec(), Some("image/svg+xml")).ok();
+            resume
+        } else {
+            self.surface.title = self.opts.name.clone().unwrap_or_else(|| "collab".into());
+            None
+        };
         let (mut reported, mut status, mut scratch) = (String::new(), String::new(), crate::tui::startup::StatusMsg::default());
         // a message for the person to scroll to, once the frame holds it
         let mut reveal = None;
@@ -808,17 +840,39 @@ impl App {
         // how many entries were looked at for a done's png
         let mut scanned = 0;
         let mut gone = false;
-        let mut visible = true;
+        let mut visible = tern.is_some();
+        let mut group_visible = visible;
         // Last preview submitted to the SDK, and the frame that carries it.
         let mut preview: Option<(u64, u64)> = None;
         let mut last_ack = 0;
         // a line in collab's log when Tern stops acking the frames
-        let (mut watch, surface) = (super::frames::Watch::default(), s.surface_id(sf).to_owned());
+        let (mut watch, surface) = (super::frames::Watch::default(), tern.as_ref().map(|(s, sf)| s.surface_id(*sf).to_owned()).unwrap_or_default());
         // the last wake brought nothing the screen shows: wait on to the
         // same deadline, not draw the same frame again
         let (mut drawn_at, mut deadline, mut skip) = (Instant::now(), None, false);
-        self.prepare_report(true);
+        self.prepare_report(tern.is_some());
         while !self.quit {
+            if let Some(web) = &mut web {
+                if web.update(self) {
+                    skip = false;
+                    // A field opened by the browser must not take Tern's keys.
+                    field = self.window_field();
+                }
+                if self.quit {
+                    break;
+                }
+                let shown = visible || web.visible();
+                let first_hidden = (group_visible && !shown).then_some(self.next_entry_serial);
+                web.hidden_interval(shown, first_hidden);
+                if !visible {
+                    if shown {
+                        self.surface.hidden_from = None;
+                    } else if let Some(first) = first_hidden {
+                        self.surface.hidden_from.get_or_insert(first);
+                    }
+                }
+                group_visible = shown;
+            }
             let was_signing_in = self.secret_window();
             self.poll_sign_in();
             self.poll_endpoints();
@@ -835,7 +889,9 @@ impl App {
             skip &= !self.tick_spend_history();
             self.publish();
             if self.take_finished_status(&mut status) {
-                let _ = s.write_raw(status.as_bytes());
+                if let Some((s, _)) = &mut tern {
+                    let _ = s.write_raw(status.as_bytes());
+                }
                 reported.clear();
             }
             // the Diff sheet closed, however: its change is not kept;
@@ -853,7 +909,9 @@ impl App {
                 self.stop_branch_read();
             }
             // the pane's width in columns, kept up by tern's resize events
-            self.surface.cols = s.caps().cols;
+            if let Some((s, _)) = &tern {
+                self.surface.cols = s.caps().cols;
+            }
             // My messages opens on its list again
             if !self.keeps_inbox_open() && self.reading.take().is_some() {
                 self.left_post();
@@ -866,11 +924,15 @@ impl App {
             let replies_expired = self.surface.replies.tick(now);
             skip &= !expired && !replies_expired;
             // A recap can trim the stream and move the question's entry.
-            self.program_status(&mut status, &mut scratch);
+            if tern.is_some() {
+                self.program_status(&mut status, &mut scratch);
+            }
             let hidden_question = if visible { None } else { self.hidden_question(scratch.question_entry()) };
             let hidden_serial = hidden_question.map(|i| self.entries[i].serial);
             let hidden_changed = !visible && hidden_serial != preview.map(|(serial, _)| serial);
-            if (visible && !skip) || hidden_changed {
+            if let Some((s, sf)) = &mut tern
+                && ((visible && !skip) || hidden_changed)
+            {
                 if visible {
                     drawn_at = now;
                     preview = None;
@@ -899,7 +961,7 @@ impl App {
                 let before = self.surface.wire.seen(&surface);
                 watch.rendering(before);
                 let view = if visible { self.view_for_tern(before, now) } else { self.hidden_view(hidden_question, before, now) };
-                s.render(sf, view).map_err(io::Error::other)?;
+                s.render(*sf, view).map_err(io::Error::other)?;
                 let after = self.surface.wire.seen(&surface);
                 if visible {
                     // A render with no credits may still be in the SDK's queue.
@@ -925,15 +987,10 @@ impl App {
                 }
                 if visible && !self.close_screen.confirming {
                     if let Some(target) = reveal.take().and_then(|serial| self.reveal_target(serial)) {
-                        s.reveal(sf, &target, RevealAt::Start).map_err(io::Error::other)?;
+                        s.reveal(*sf, &target, RevealAt::Start).map_err(io::Error::other)?;
                     }
                     if let Some(id) = caret.take() {
-                        let at = match id {
-                            WHY => self.voting().map(|(poll, _)| format!("{WHY}{poll}")),
-                            PLAN_NOTE => self.plan.as_ref().map(|(i, _)| format!("{PLAN_NOTE}{}", self.entries[*i].post)),
-                            _ => None,
-                        };
-                        s.focus(sf, Some(at.as_deref().unwrap_or(id))).map_err(io::Error::other)?;
+                        s.focus(*sf, Some(&self.focus_node(id))).map_err(io::Error::other)?;
                     }
                 }
             } else if !visible {
@@ -942,24 +999,41 @@ impl App {
             }
             // A question's hidden frame goes out before its notice can
             // bring the pane to the middle.
-            if status != reported {
+            if let Some((s, _)) = &mut tern
+                && status != reported
+            {
                 super::frames::notice(&status);
                 let _ = s.write_raw(status.as_bytes());
                 std::mem::swap(&mut status, &mut reported);
             }
-            if !skip {
+            if let Some(web) = &mut web
+                && web.draw(self, !skip, now)
+                && !visible
+            {
+                drawn_at = now;
+            }
+            let web_ticks = web.as_ref().is_some_and(web_screen::Browser::wants_ticks);
+            if !skip || web_ticks {
                 let mut timeout =
                     if self.sign_in.is_some() || self.checking_endpoint() || self.spend_history_loading() { Some(Duration::from_millis(100)) } else { wait };
-                if visible && let Some(redraw) = crate::tui::wait_redraw(&self.agents, Instant::now(), drawn_at) {
+                if (visible || web_ticks)
+                    && let Some(redraw) = crate::tui::wait_redraw(&self.agents, Instant::now(), drawn_at)
+                {
                     timeout = Some(timeout.map_or(redraw, |t| t.min(redraw)));
                 }
                 deadline = timeout.map(|t| Instant::now() + t);
             }
-            let reply = self.surface.replies.next();
+            let reply = self.surface.replies.next().into_iter().chain(web.as_ref().and_then(web_screen::Browser::next)).min();
             let wake = deadline.into_iter().chain(recap.map(|left| now + left)).chain(suggestion).chain(reply).min();
             // and when the frames would stall, to say so: that wake draws nothing
             let stall = watch.due(self.surface.wire.seen(&surface), visible);
-            let input = s.next(wake.into_iter().chain(stall).min().map(|d| d.saturating_duration_since(Instant::now())));
+            let timeout = wake.into_iter().chain(stall).min().map(|d| d.saturating_duration_since(Instant::now()));
+            let input = if let Some((s, _)) = &mut tern {
+                s.next(timeout)
+            } else {
+                let _ = main_wake.recv_timeout(timeout.unwrap_or(Duration::from_secs(30)));
+                Ok(None)
+            };
             // only a wake before the deadline, with events that change nothing drawn, skips the frame
             let mut drawn = !matches!(input, Ok(None)) || self.sign_in.is_some() || self.checking_endpoint() || wake.is_some_and(|d| Instant::now() >= d);
             // an ack the wait took ends a stall before this input counts
@@ -1009,80 +1083,29 @@ impl App {
                 }
                 super::frames::show(&mut visible, true, "input");
             }
-            match input {
-                Ok(Some(Input::Event(Event::Gone(_)))) if !s.is_open(sf) => {
-                    gone = true;
+            let disconnected = matches!(input, Err(tern_sdk::Error::InputClosed))
+                || matches!(input, Ok(Some(Input::Event(Event::Gone(_))))) && tern.as_ref().is_some_and(|(s, sf)| !s.is_open(*sf));
+            if disconnected {
+                gone = true;
+                if web.is_none() {
                     break;
                 }
-                Ok(Some(Input::Event(event))) => self.terminal_event(event, s.surface_id(sf), &mut visible),
-                Ok(Some(Input::Key(k))) if self.close_screen.confirming => {
-                    if let Some(k) = key_event(&k) {
-                        self.close_key(k);
-                        if !self.close_screen.confirming && !self.quit {
-                            caret = Some(self.editor_focus());
-                        }
-                    }
-                }
-                // Cmd+A selects the composer's text: tern leaves selecting
-                // to the app, as stoolap-tern does it; not the
-                // reply's or a vote's why, which show only part of the text
-                Ok(Some(Input::Key(k))) if self.secret_window() => {
-                    if k.name == "paste" {
-                        self.handle(Ev::Paste(k.text.unwrap_or_default()));
-                    } else if let Some(k) = key_event(&k) {
-                        self.key(k);
-                        if !self.secret_window() {
-                            caret = Some(self.editor_focus());
-                        }
-                    }
-                }
-                Ok(Some(Input::Key(k))) if k.meta && k.name == "a" => {
-                    if self.tern_question_editing() {
-                        self.select_question_text();
-                    } else if self.replying().is_none() && !self.why_open() {
-                        self.input.select_all();
-                    }
-                }
-                Ok(Some(Input::Key(k))) if k.name == "paste" => {
-                    if self.tern_question_editing() {
-                        self.paste_question(&k.text.unwrap_or_default());
-                    } else {
-                        self.input.clear_selected();
-                        self.handle(Ev::Paste(k.text.unwrap_or_default()));
-                    }
-                }
-                Ok(Some(Input::Key(k))) => {
-                    if let Some(k) = key_event(&k) {
-                        // Tern can send raw keys even with an editor focused.
-                        if self.tern_question_editing() && self.question_edit_key(k) {
-                            if !self.tern_question_editing() {
-                                caret = Some(self.editor_focus());
-                            }
-                        } else if !self.edit_queued(&k) && !self.recall(&k) {
-                            let fx = self.tern_key(k);
-                            reveal = fx.reveal.or(reveal);
-                            caret = fx.caret.or(caret);
-                        }
-                    }
-                }
-                // The SDK knows the latest field routes even before Tern
-                // acks them. A stale reply must never go to the group.
-                Ok(Some(Input::Msg(Msg::Edit(..), Event::Edit(edit)))) if edit.id == REPLY && !self.reply_editor_open() => {}
-                Ok(Some(Input::Msg(Msg::Send(_), Event::Send(send)))) if send.id == REPLY && !self.reply_editor_open() => {}
-                Ok(Some(Input::Msg(m, _))) => {
-                    let fx = self.on_msg(m);
+                tern = None;
+                visible = false;
+                self.surface.screen = ScreenState::default();
+                continue;
+            }
+            match input {
+                Ok(Some(input)) => {
+                    let fx = self.tsp_input(input, &surface, &mut visible);
                     // OSC 52, which tern puts on the clipboard as it lets programs
-                    if let Some(osc) = &fx.copy {
+                    if let (Some(osc), Some((s, _))) = (&fx.copy, &mut tern) {
                         s.write_raw(osc.as_bytes()).map_err(io::Error::other)?;
                     }
                     reveal = fx.reveal.or(reveal);
                     caret = fx.caret.or(caret);
                 }
-                Ok(_) => {}
-                Err(tern_sdk::Error::InputClosed) => {
-                    gone = true;
-                    break;
-                }
+                Ok(None) => {}
                 Err(e) => return Err(io::Error::other(e)),
             }
             if visible && !was_visible {
@@ -1092,11 +1115,13 @@ impl App {
                 drawn |= self.handle_drawn(ev);
             }
             self.restart_if_idle();
-            self.prepare_report(true);
+            self.prepare_report(tern.is_some());
             if self.checked.is_none_or(|t| t.elapsed() > Duration::from_secs(15)) {
                 self.announce_update();
                 self.refresh_git();
-                self.retitle();
+                if tern.is_some() {
+                    self.retitle();
+                }
                 self.check_rules();
                 // kept as it goes too, so a crash loses no more than this
                 let _ = self.keep();
@@ -1105,14 +1130,33 @@ impl App {
             }
             skip = !drawn;
         }
-        if gone {
+        if gone && web.is_none() {
             self.restart = false;
         }
         let closing = self.begin_close(server.take().ok_or_else(|| io::Error::other("missing server"))?)?;
-        if gone {
-            return closing.wait();
+        if let Some(web) = &mut web {
+            web.closing(self);
         }
-        let closed = self.close_tern(&mut s, sf, closing, forced, resume);
+        let closed = if let Some((mut s, sf)) = tern.filter(|_| !gone) {
+            self.finish_tern(&mut s, sf, closing, forced, resume).and(s.close().map_err(io::Error::other))
+        } else {
+            closing.wait()
+        };
+        if let Some(web) = web {
+            web.close(self, &closed);
+        }
+        closed
+    }
+
+    fn finish_tern(
+        &mut self,
+        s: &mut Session<Msg>,
+        sf: tern_sdk::Surface,
+        closing: super::super::Closing,
+        forced: &mut bool,
+        resume: Option<&crate::tui::ResumeToken>,
+    ) -> io::Result<()> {
+        let closed = self.close_tern(s, sf, closing, forced, resume);
         let _ = s.write_raw(b"\x1b]7501;state=idle:app=collab\x1b\\");
         // tern acks the last frames late over ssh, after close's 50 ms
         // drain, and the shell prints them: read them here
@@ -1122,7 +1166,78 @@ impl App {
         if !s.is_open(sf) {
             self.restart = false;
         }
-        closed.and(s.close().map_err(io::Error::other))
+        closed
+    }
+
+    pub(super) fn focus_node(&self, id: &'static str) -> std::borrow::Cow<'static, str> {
+        let target = match id {
+            WHY => self.voting().map(|(poll, _)| format!("{WHY}{poll}")),
+            PLAN_NOTE => self.plan.as_ref().map(|(i, _)| format!("{PLAN_NOTE}{}", self.entries[*i].post)),
+            _ => None,
+        };
+        target.map_or(std::borrow::Cow::Borrowed(id), std::borrow::Cow::Owned)
+    }
+
+    pub(super) fn tsp_input(&mut self, input: Input<Msg>, surface: &str, visible: &mut bool) -> Effect {
+        let mut effect = Effect::default();
+        match input {
+            Input::Event(event) => self.terminal_event(event, surface, visible),
+            Input::Key(k) if self.close_screen.confirming => {
+                if let Some(k) = key_event(&k) {
+                    self.close_key(k);
+                    if !self.close_screen.confirming && !self.quit {
+                        effect.caret = Some(self.editor_focus());
+                    }
+                }
+            }
+            // Cmd+A selects the composer's text: tern leaves selecting
+            // to the app, as stoolap-tern does it; not the
+            // reply's or a vote's why, which show only part of the text
+            Input::Key(k) if self.secret_window() => {
+                if k.name == "paste" {
+                    self.handle(Ev::Paste(k.text.unwrap_or_default()));
+                } else if let Some(k) = key_event(&k) {
+                    self.key(k);
+                    if !self.secret_window() {
+                        effect.caret = Some(self.editor_focus());
+                    }
+                }
+            }
+            Input::Key(k) if k.meta && k.name == "a" => {
+                if self.tern_question_editing() {
+                    self.select_question_text();
+                } else if self.replying().is_none() && !self.why_open() {
+                    self.input.select_all();
+                }
+            }
+            Input::Key(k) if k.name == "paste" => {
+                if self.tern_question_editing() {
+                    self.paste_question(&k.text.unwrap_or_default());
+                } else {
+                    self.input.clear_selected();
+                    self.handle(Ev::Paste(k.text.unwrap_or_default()));
+                }
+            }
+            Input::Key(k) => {
+                if let Some(k) = key_event(&k) {
+                    // Tern can send raw keys even with an editor focused.
+                    if self.tern_question_editing() && self.question_edit_key(k) {
+                        if !self.tern_question_editing() {
+                            effect.caret = Some(self.editor_focus());
+                        }
+                    } else if !self.edit_queued(&k) && !self.recall(&k) {
+                        effect = self.tern_key(k);
+                    }
+                }
+            }
+            // The SDK knows the latest field routes even before Tern
+            // acks them. A stale reply must never go to the group.
+            Input::Msg(Msg::Edit(..), Event::Edit(edit)) if edit.id == REPLY && !self.reply_editor_open() => {}
+            Input::Msg(Msg::Send(_), Event::Send(send)) if send.id == REPLY && !self.reply_editor_open() => {}
+            Input::Msg(m, _) => effect = self.on_msg(m),
+            Input::Clipboard(_) => {}
+        }
+        effect
     }
 
     pub(super) fn terminal_event(&mut self, event: Event, surface: &str, visible: &mut bool) {

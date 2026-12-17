@@ -44,6 +44,8 @@ pub(super) enum DecisionFrame {
     AwaitingAck(u64),
 }
 
+pub(super) type ShownDecisions = std::cell::Cell<[Option<(Decision, DecisionFrame)>; 3]>;
+
 /// What the terminal's frame keeps of its last draw.
 #[derive(Default)]
 pub(super) struct State {
@@ -71,7 +73,6 @@ pub(super) struct State {
     pub(super) poll_why: Option<(i64, String)>,
     /// The permission ask's serial and the answer marked with ❯.
     pub(super) ask_at: (u64, usize),
-    shown_decisions: std::cell::Cell<[Option<(Decision, DecisionFrame)>; 3]>,
 }
 
 impl App {
@@ -80,7 +81,7 @@ impl App {
     }
 
     pub(super) fn record_decisions(&self, shown: [Option<Decision>; 3], frame: DecisionFrame) {
-        let old = self.layout.shown_decisions.get();
+        let old = self.surface.shown_decisions.get();
         let next = std::array::from_fn(|i| {
             shown[i].map(|id| {
                 old[i]
@@ -89,28 +90,28 @@ impl App {
             })
         });
         if next != old {
-            self.layout.shown_decisions.set(next);
+            self.surface.shown_decisions.set(next);
         }
     }
 
     pub(super) fn ack_decisions(&self, seq: u64, at: Instant) {
-        let old = self.layout.shown_decisions.get();
+        let old = self.surface.shown_decisions.get();
         let next = old.map(|entry| match entry {
             Some((id, DecisionFrame::AwaitingAck(frame))) if seq >= frame => Some((id, DecisionFrame::Drawn(at))),
             _ => entry,
         });
         if next != old {
-            self.layout.shown_decisions.set(next);
+            self.surface.shown_decisions.set(next);
         }
     }
 
     pub(super) fn decision_is_ready(&self, decision: Decision, now: Instant) -> bool {
-        matches!(self.layout.shown_decisions.get()[decision.slot()],
+        matches!(self.surface.shown_decisions.get()[decision.slot()],
             Some((shown, DecisionFrame::Drawn(since))) if shown == decision && now.duration_since(since) >= Duration::from_millis(300))
     }
 
     pub(super) fn decision_is_shown(&self, decision: Decision) -> bool {
-        self.layout.shown_decisions.get()[decision.slot()].is_some_and(|(shown, _)| shown == decision)
+        self.surface.shown_decisions.get()[decision.slot()].is_some_and(|(shown, _)| shown == decision)
     }
 
     pub(super) fn draw(&self, f: &mut Frame) {

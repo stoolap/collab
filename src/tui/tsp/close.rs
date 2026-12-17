@@ -63,7 +63,7 @@ impl App {
                     // closing stops every member's turn, which no key takes back
                     .child(keyed("Close", CLOSE).key("confirm").variant(ui::ButtonVariant::Danger).on_click(Msg::ExitDecision(true))),
             );
-        let card = body(self.logo.as_ref(), "Close Collab?").child(prompt);
+        let card = body(self.surface.logo.as_ref(), "Close Collab?").child(prompt);
         View::new().main(ui::col().child(card))
     }
 
@@ -83,6 +83,10 @@ impl App {
         let card = body(logo, title)
             .child(ui::col().key("log").role("collab.close.log").child(ui::text(size.text.as_str()).key("sizing").role("collab.close.sizing")).child(log));
         View::new().main(ui::col().child(card))
+    }
+
+    pub(super) fn browser_close_view(&self, logo: Option<&String>, title: &str) -> View<Msg> {
+        View::new().main(ui::col().child(body(logo, title)))
     }
 
     pub(super) fn close_tern(
@@ -124,7 +128,7 @@ impl App {
                 let render = (|| {
                     if shown.is_none_or(|(old, _, _)| old != mask) {
                         logo = match mask {
-                            Dissolve::ALL => self.logo.clone(),
+                            Dissolve::ALL => self.surface.logo.clone(),
                             0 if !animate => None,
                             _ => Some(s.blob(logo_frame(mask), Some("image/svg+xml"))?),
                         };

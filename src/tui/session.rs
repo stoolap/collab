@@ -1,7 +1,34 @@
 use super::*;
 
-pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool, resume: Option<&ResumeToken>) -> io::Result<bool> {
-    let (mut tsp, wire) = tsp::connect_counted().unzip();
+pub fn run(paths: Paths, names: Vec<String>, opts: Options, setup: bool, resume: Option<&ResumeToken>) -> io::Result<bool> {
+    run_inner(paths, names, opts, setup, resume, None, false)
+}
+
+/// Run the group with a browser transport. In headless mode, do not take
+/// ownership of the local tty or draw terminal escapes on stdout.
+pub fn run_with_web(
+    paths: Paths,
+    names: Vec<String>,
+    opts: Options,
+    setup: bool,
+    resume: Option<&ResumeToken>,
+    web: WebScreenInbox,
+    headless: bool,
+) -> io::Result<bool> {
+    run_inner(paths, names, opts, setup, resume, Some(web), headless)
+}
+
+fn run_inner(
+    paths: Paths,
+    names: Vec<String>,
+    mut opts: Options,
+    setup: bool,
+    resume: Option<&ResumeToken>,
+    web: Option<WebScreenInbox>,
+    headless: bool,
+) -> io::Result<bool> {
+    let (mut tsp, wire) = if headless { (None, None) } else { tsp::connect_counted().unzip() };
+    let headless = tsp.is_none() && web.is_some();
     signin::in_tern(tsp.is_some());
     let start = if setup { setup::run(tsp.as_mut())? } else { setup::Start::Claude };
     let exit = |tsp: Option<tern_sdk::Session<tsp::Msg>>| {
@@ -62,7 +89,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool, res
     forward(mcp_rx, tx.clone(), |(name, card)| Ev::Forwarded(name, card));
 
     // in tern the session reads the keys
-    if tsp.is_none() {
+    if tsp.is_none() && !headless {
         // asked before the keys' reader starts, which would take the answer
         LIGHT.store(light_ground(), std::sync::atomic::Ordering::Relaxed);
         read_keys(tx.clone())?;
@@ -152,7 +179,6 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool, res
         building: false,
         branches: HashMap::new(),
         head: String::new(),
-        logo: None,
         surface: Default::default(),
         reviews: Vec::new(),
         diff: None,
@@ -283,10 +309,15 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool, res
     }
 
     // the terminal's own title comes back on leaving, in tern too
-    let _ = io::stdout().write_all(b"\x1b[22;0t");
+    if !headless {
+        let _ = io::stdout().write_all(b"\x1b[22;0t");
+    }
     let mut server = starting.0.take();
     let mut forced = false;
-    let result = if let Some(session) = tsp {
+    let result = if web.is_some() {
+        app.surface.wire = wire.unwrap_or_default();
+        app.run_tsp_screens(tsp, web, rx, &mut server, &mut forced, resume)
+    } else if let Some(session) = tsp {
         app.surface.wire = wire.unwrap_or_default();
         app.run_tsp(session, rx, &mut server, &mut forced, resume)
     } else {
@@ -329,8 +360,10 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool, res
         }
         result
     };
-    let _ = io::stdout().write_all(b"\x1b[23;0t");
-    let _ = io::stdout().flush();
+    if !headless {
+        let _ = io::stdout().write_all(b"\x1b[23;0t");
+        let _ = io::stdout().flush();
+    }
     // An input or rendering error may leave through a different path.
     let result = match server.take() {
         Some(server) => result.and(app.begin_close(server)?.wait()),

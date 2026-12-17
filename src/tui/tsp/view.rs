@@ -1022,7 +1022,7 @@ impl App {
     /// bloom, the name and version, the members, a tip.
     fn welcome(&self) -> ui::Col<Msg> {
         let names: Vec<String> = self.agents.iter().filter(|a| !a.removed).map(|a| format!("@{}", a.name)).collect();
-        brand(ui::col().key("welcome").role("collab.welcome"), self.logo.as_ref())
+        brand(ui::col().key("welcome").role("collab.welcome"), self.surface.logo.as_ref())
             .child(ui::text(names.join("  ")).key("members").role("collab.members"))
             .child(ui::text(format!("{} · /help", self.wakes())).key("tip").role("collab.tip"))
     }

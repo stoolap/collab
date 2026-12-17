@@ -88,7 +88,6 @@ impl App {
             building: false,
             branches: HashMap::new(),
             head: String::new(),
-            logo: None,
             surface: Default::default(),
             reviews: Vec::new(),
             diff: None,
