@@ -1,16 +1,19 @@
 // Exercise a running group's pairing form in a real browser. The caller owns the group.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 const [browser, address, oldCode, newCode, member] = process.argv.slice(2);
 assert(browser && address && oldCode && newCode && member);
+const response = await fetch(address, { signal: AbortSignal.timeout(5000) });
+assert.equal(response.status, 200, "Serve the pairing page at the printed address");
+await response.arrayBuffer();
 const profile = mkdtempSync(join(tmpdir(), "collab-web-pair-"));
 const proc = spawn(browser, ["--headless=new", "--disable-background-networking", "--no-first-run", "--no-proxy-server",
-  "--remote-debugging-port=0", `--user-data-dir=${profile}`, "about:blank"], { stdio: ["ignore", "ignore", "inherit"] });
+  "--remote-debugging-port=0", `--user-data-dir=${profile}`, address], { stdio: ["ignore", "ignore", "inherit"] });
 let launchError;
 const exited = new Promise(resolve => {
   proc.once("error", error => { launchError = error; resolve(); });
@@ -36,7 +39,7 @@ function command(method, params = {}) {
     const timer = setTimeout(() => {
       socket.removeEventListener("message", reply);
       reject(new Error(`Browser did not answer ${method}`));
-    }, 3000);
+    }, 5000);
     function reply(message) {
       const result = JSON.parse(message.data);
       if (result.id !== id) return;
@@ -56,6 +59,32 @@ async function evaluate(expression) {
   return reply.result.value;
 }
 
+async function key(key, windowsVirtualKeyCode) {
+  for (const type of ["rawKeyDown", "keyUp"]) await command("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode });
+}
+
+const snapshot = () => evaluate(`(() => {
+  const code = document.querySelector('#code');
+  const slots = Array.from(document.querySelectorAll('.code-slots span'));
+  return { digits: slots.map(slot => slot.textContent).join(''), cursor: code.selectionStart,
+    focused: document.activeElement === code, fits: document.documentElement.scrollWidth === innerWidth,
+    names: Array.from(code.labels, label => label.textContent), inputmode: code.inputMode };
+})()`);
+const paste = text => evaluate(`(() => {
+  const clipboardData = new DataTransfer();
+  clipboardData.setData('text/plain', ${JSON.stringify(text)});
+  document.querySelector('#code').dispatchEvent(new ClipboardEvent('paste', { clipboardData, cancelable: true }));
+})()`);
+async function shot(name) {
+  const directory = process.env.COLLAB_WEB_PAIR_SHOTS;
+  if (!directory) return;
+  for (const theme of ["light", "dark"]) {
+    await command("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] });
+    const { data } = await command("Page.captureScreenshot", { format: "png" });
+    writeFileSync(join(directory, `${name}-${theme}.png`), Buffer.from(data, "base64"));
+  }
+}
+
 try {
   const port = await until("DevTools port", () => {
     try { return readFileSync(join(profile, "DevToolsActivePort"), "utf8").split(/\r?\n/)[0]; }
@@ -66,16 +95,49 @@ try {
   assert(page?.webSocketDebuggerUrl, "Expected a tab in the new browser profile");
   socket = new WebSocket(page.webSocketDebuggerUrl);
   await until("DevTools connection", () => socket.readyState === WebSocket.OPEN);
-  const navigation = await command("Page.navigate", { url: address });
-  assert(!navigation.errorText, navigation.errorText);
-  const submit = code => evaluate(`(() => {
-    document.querySelector('#code').value = ${JSON.stringify(code)};
-    document.querySelector('#pair').requestSubmit();
+  await until("pairing form", () => evaluate("document.querySelector('#pair')?.hidden === false")).catch(async error => {
+    const status = await evaluate("[location.protocol, document.title, document.querySelector('#status')?.textContent]");
+    throw new Error(`${error.message} (${status.join(", ")})`);
+  });
+  await command("Emulation.setDeviceMetricsOverride", { width: 320, height: 620, deviceScaleFactor: 1, mobile: true });
+  const empty = { digits: "", cursor: 0, focused: true, fits: true, names: ["Connection code"], inputmode: "numeric" };
+  assert.deepEqual(await snapshot(), empty);
+  await shot("empty");
+  await command("Input.insertText", { text: "12" });
+  await command("Input.insertText", { text: "x!" });
+  await key("Backspace", 8);
+  await command("Input.insertText", { text: "23" });
+  await shot("partial");
+  await key("ArrowLeft", 37);
+  assert.deepEqual(await snapshot(), { ...empty, digits: "123", cursor: 2 });
+  const point = await evaluate(`(() => {
+    const r = document.querySelectorAll('.code-slots span')[1].getBoundingClientRect();
+    return {x:r.x + r.width / 2, y:r.y + r.height / 2};
   })()`);
-  await until("pairing form", () => evaluate("document.querySelector('#pair')?.hidden === false"));
-  await submit(oldCode);
-  await until("old code rejected", () => evaluate("document.querySelector('#status')?.textContent.includes('Incorrect code')"));
-  await submit(newCode);
+  for (const type of ["mousePressed", "mouseReleased"])
+    await command("Input.dispatchMouseEvent", { ...point, type, button: "left", clickCount: 1 });
+  await command("Input.insertText", { text: "4" });
+  await paste("1-23x45");
+  assert.deepEqual(await snapshot(), { ...empty, digits: "143", cursor: 2 });
+
+  // Check formatting without using server attempts. Remove the listener before testing the real submission.
+  await evaluate(`(() => {
+    window.blockPair = event => { event.preventDefault(); event.stopImmediatePropagation(); };
+    document.querySelector('#pair').addEventListener('submit', window.blockPair, true);
+  })()`);
+  for (const text of ["123456", "123 456", "123-456", " 123-456 "]) {
+    await paste(text);
+    assert.equal((await snapshot()).digits, "123456");
+    await evaluate("document.querySelector('#code').setSelectionRange(2, 2)");
+  }
+  await evaluate("document.querySelector('#pair').removeEventListener('submit', window.blockPair, true)");
+  await evaluate("document.querySelector('#code').select()");
+  for (const digit of oldCode.replace(" ", "")) await command("Input.insertText", { text: digit });
+  await key("Enter", 13);
+  await until("old code rejected once", () => evaluate("document.querySelector('#status')?.textContent.includes('4 tries left')"));
+  assert.deepEqual(await snapshot(), empty);
+  await shot("wrong");
+  await paste(newCode);
   await until("group and member visible", () => evaluate(`
     document.querySelector('#surface')?.hidden === false &&
     document.querySelector('.tsp-surface')?.shadowRoot?.textContent.includes(${JSON.stringify(member)})`));

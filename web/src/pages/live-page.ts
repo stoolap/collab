@@ -7,6 +7,7 @@ const panel = document.querySelector<HTMLElement>("#connection")!;
 const status = document.querySelector<HTMLElement>("#status")!;
 const form = document.querySelector<HTMLFormElement>("#pair")!;
 const code = document.querySelector<HTMLInputElement>("#code")!;
+const slots = [...form.querySelectorAll(".code-slots span")];
 const notice = document.querySelector<HTMLElement>("#notice")!;
 const storage = "collab-web.1 key";
 const viewStorage = "collab-web.1 position";
@@ -39,6 +40,26 @@ function closeSurface() {
   panel.hidden = false;
 }
 
+function markCode() {
+  const current = Math.min(slots.length - 1, code.selectionStart ?? 0);
+  slots.forEach((slot, index) => slot.toggleAttribute("data-current", index === current));
+}
+
+function drawCode() {
+  slots.forEach((slot, index) => { slot.textContent = code.value[index] ?? ""; });
+  markCode();
+}
+
+function clearCode() {
+  code.value = "";
+  drawCode();
+}
+
+function codeChanged() {
+  drawCode();
+  if (code.value.length === slots.length) form.requestSubmit();
+}
+
 const endpoint = new URL("/live", location.href);
 endpoint.protocol = endpoint.protocol === "https:" ? "wss:" : "ws:";
 let saved: string | null = null;
@@ -49,13 +70,13 @@ const link = new LiveLink(endpoint, saved, {
     panel.hidden = false;
     status.textContent = text;
     form.hidden = !ask;
-    code.value = "";
+    clearCode();
     if (ask) code.focus();
   },
   open() {
     panel.hidden = true;
     form.hidden = true;
-    code.value = "";
+    clearCode();
     surface.hidden = false;
     const position = initialPosition;
     initialPosition = disconnectedPosition = undefined;
@@ -101,11 +122,42 @@ const link = new LiveLink(endpoint, saved, {
 form.addEventListener("submit", event => {
   event.preventDefault();
   const value = code.value;
-  code.value = "";
+  if (form.hidden || !/^[0-9]{6}$/.test(value)) return;
   form.hidden = true;
+  clearCode();
   status.textContent = "Checking the code…";
   link.pair(value);
 });
-window.addEventListener("pagehide", () => { link.dispose(); closeSurface(); code.value = ""; });
+code.addEventListener("beforeinput", event => {
+  if (event.inputType !== "insertText" || !event.data) return;
+  const start = code.selectionStart ?? 0;
+  const end = code.selectionEnd ?? start;
+  if (!/^[0-9]+$/.test(event.data)) event.preventDefault();
+  else if (start === end && end < code.value.length) {
+    event.preventDefault();
+    code.setRangeText(event.data.slice(0, slots.length - start), start, start + event.data.length, "end");
+    codeChanged();
+  }
+});
+code.addEventListener("input", () => {
+  const digits = code.value.replace(/[^0-9]/g, "").slice(0, slots.length);
+  if (code.value !== digits) code.value = digits;
+  codeChanged();
+});
+code.addEventListener("paste", event => {
+  event.preventDefault();
+  const text = event.clipboardData?.getData("text/plain").trim() ?? "";
+  if (!/^[0-9]{3}[ -]?[0-9]{3}$/.test(text)) return;
+  code.value = text.replace(/[ -]/, "");
+  codeChanged();
+});
+code.addEventListener("click", event => {
+  const index = slots.findIndex(slot => event.clientX <= slot.getBoundingClientRect().right);
+  const position = Math.min(index < 0 ? slots.length : index, code.value.length);
+  code.setSelectionRange(position, position);
+  markCode();
+});
+document.addEventListener("selectionchange", () => { if (document.activeElement === code) markCode(); });
+window.addEventListener("pagehide", () => { link.dispose(); closeSurface(); clearCode(); });
 window.addEventListener("pageshow", () => link.connect());
 link.connect();

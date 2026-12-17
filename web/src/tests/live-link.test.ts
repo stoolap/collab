@@ -73,6 +73,16 @@ test("a code goes once, and the connection sends terminal bytes only after open"
   expect(events.bytes).toHaveBeenCalledExactlyOnceWith(bytes);
 });
 
+test("an unavailable code reports no usable tries and asks for a new code", () => {
+  const { client, sockets: [socket], events } = fixture(null);
+  socket.receive({ t: "hello", page: vector.page });
+  client.pair("123456");
+  socket.receive({ t: "no", why: "expired" });
+  expect(events.status).toHaveBeenLastCalledWith(expect.stringContaining("No tries left for that code."), true);
+  client.pair("654321");
+  expect(socket.sent).toEqual([{ t: "code", code: "123456" }, { t: "code", code: "654321" }]);
+});
+
 test("a dropped code is not replayed, and takeover stops both retries and sends", () => {
   vi.useFakeTimers();
   const { client, sockets, events } = fixture(null);

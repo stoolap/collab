@@ -116,8 +116,7 @@ async function pair(address, code) {
   const navigation = await send("Page.navigate", { url: address });
   assert(!navigation.errorText, navigation.errorText);
   await until("pairing form", () => dom("document.querySelector('#pair')?.hidden === false"));
-  await send("Input.insertText", { text: code });
-  await click("document.querySelector('#pair button')");
+  await send("Input.insertText", { text: code.replace(" ", "") });
   await until("paired surface", () => dom(`Boolean(${root})`));
 }
 async function verifyFonts(address) {

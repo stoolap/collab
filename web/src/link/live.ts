@@ -88,7 +88,7 @@ export class LiveLink {
       } else if (stage === "pairing" && message.t === "no") {
         if (message.why === "wrong" && typeof message.left === "number" && Number.isInteger(message.left) && message.left >= 1 && message.left <= 4) {
           pair(`Incorrect code. ${message.left} ${message.left === 1 ? "try" : "tries"} left.`);
-        } else if (message.why === "expired") pair(`That code is no longer available. ${newCode}`);
+        } else if (message.why === "expired") pair(`That code is no longer available. No tries left for that code. ${newCode}`);
         else stop(4003);
       } else if (message.t === "open" && (stage === "pairing" && proofHex(message.key) || stage === "answer" && message.key === undefined)) {
         if (proofHex(message.key)) { this.#key = message.key; this.events.key(message.key); }
