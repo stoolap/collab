@@ -1,0 +1,242 @@
+import assert from "node:assert/strict";
+import { joinKeys, readKind } from "./kind-browser.mjs";
+
+export async function verifyEditing({ evaluate, send }, { harness }) {
+  // The real keyboard on a focused button: Enter and Space each send its action once; a busy or disabled button sends nothing.
+  {
+    const records = readKind("button");
+    const keys = [
+      { key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" },
+      { key: " ", code: "Space", windowsVirtualKeyCode: 32, text: " " },
+    ];
+    const sent = [];
+    for (const id of ["main.variants.default", "main.extras.busy", "main.disabled.0", "main.disabled.1"]) {
+      for (const key of keys) {
+        await evaluate(`window.drawKind(${JSON.stringify(records)}, false)`);
+        await evaluate(`window.focusOn(${JSON.stringify(id)})`);
+        await send("Input.dispatchKeyEvent", { type: "keyDown", ...key });
+        await send("Input.dispatchKeyEvent", { type: "keyUp", ...key, text: undefined });
+        sent.push(...await evaluate("window.kindEvents"));
+      }
+    }
+    const action = { ev: "action", id: "main.variants.default", act: "default", sf: "s1" };
+    assert.deepEqual(sent, [action, action], "keyboard");
+  }
+  console.log("Chromium: Enter and Space on a focused button send one event each; busy and disabled buttons send none");
+  // Native editing needs the browser's layout: ↑ and ↓ move between drawn lines (soft-wrapped too), a double click
+  // selects a word, a drag selects, and typing replaces the selection with one edit.
+  {
+    const text = "line one\nline two\nline three";
+    const records = [
+      { dir: "out", verb: "q", body: { q: "hello", v: [1], features: ["edit"] } },
+      { dir: "out", verb: "o", body: { id: "s1", mode: "screen" } },
+      { dir: "out", verb: "f", body: { sf: "s1", s: 1, ops: [["add", "main", "s1", null, { id: "main", k: "col", c: [
+        { id: "ed", k: "editor", p: { text } },
+        { id: "wrap", k: "editor", p: { text: "word ".repeat(60).trim(), cursor: 0, max: { w: "30ch" } } },
+        { id: "ro", k: "editor", p: { text: "read only text", readonly: true } },
+      ] }], ["focus", "ed"]] } },
+    ];
+    await evaluate(`window.drawKind(${JSON.stringify(records)}, false)`);
+    await harness("key", "ArrowUp");
+    await harness("key", "ArrowUp");
+    await harness("key", "ArrowUp");
+    await harness("key", "Home");
+    // The point inside a word of the drawn text, found the way the browser lays it out.
+    const pointAt = (id, offset) => evaluate(`(() => {
+      const box = [...document.querySelector('main .tsp-surface').shadowRoot.querySelectorAll('[data-id]')].find(el => el.dataset.id === ${JSON.stringify(id)});
+      const run = [...box.querySelectorAll('[data-o]:not([data-pt])')].filter(el => +el.dataset.o <= ${offset}).at(-1);
+      const range = document.createRange();
+      range.setStart(run.firstChild, ${offset} - run.dataset.o);
+      range.setEnd(run.firstChild, ${offset} - run.dataset.o + 1);
+      const r = range.getBoundingClientRect();
+      return { x: r.x + 1, y: r.y + r.height / 2 };
+    })()`);
+    const press = async ({ x, y }, clickCount = 1, to = undefined) => {
+      await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+      await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount });
+      if (to) await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: to.x, y: to.y, button: "left", buttons: 1 });
+      await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...(to ?? { x, y }), button: "left", buttons: 0, clickCount });
+    };
+    const two = await pointAt("ed", 14);
+    await press(two);
+    await press(two, 2);
+    await harness("type", "2");
+    await press(await pointAt("ed", 0), 1, await pointAt("ed", 4));
+    await harness("key", "Backspace");
+    const edit = (from, to, text, cursor, len) => ({ ev: "edit", id: "ed", from, to, text, cursor, len, sf: "s1" });
+    assert.deepEqual(joinKeys(await evaluate("window.kindEvents")), [
+      edit(17, 17, "", 17, 28), edit(8, 8, "", 8, 28), { k: "\x1b[A" }, edit(0, 0, "", 0, 28),
+      edit(14, 14, "", 14, 28), edit(14, 17, "2", 15, 28), edit(0, 0, "", 0, 26), edit(0, 4, "", 0, 26),
+    ], "native editing");
+    // In a soft-wrapped field, ↓ goes to the next drawn line, not the next paragraph.
+    await evaluate(`window.drawKind(${JSON.stringify(records.map(r => r.verb === "f" ? { ...r, body: { ...r.body, ops: [...r.body.ops.slice(0, 1), ["focus", "wrap"]] } } : r))}, false)`);
+    await harness("key", "ArrowDown");
+    const [down] = await evaluate("window.kindEvents");
+    // The text breaks anywhere, as Tern's does: the next drawn line starts inside a word.
+    assert.ok(down.ev === "edit" && down.from > 0 && down.from < 40, `soft-wrapped ↓: ${JSON.stringify(down)}`);
+    // Ctrl+C over a selection of the page copies in the browser and sends no key; the next key goes to the program.
+    await evaluate("window.kindEvents.length = 0");
+    await press(await pointAt("ro", 0), 1, await pointAt("ro", 8));
+    assert.equal(await evaluate("document.querySelector('main .tsp-surface').shadowRoot.getSelection().toString()"), "read onl");
+    await harness("key", "Meta+c");
+    await harness("type", "a");
+    assert.deepEqual(joinKeys(await evaluate("window.kindEvents")), [{ k: "a" }], "copy");
+  }
+  console.log("Chromium: ↑ and ↓ follow drawn lines; a click, a double click and a drag select; Ctrl+C copies a page selection");
+  // A screen reader finds the focused field once, by its name, with its drawn text; a secret's text stays out of the tree.
+  // Collab's fields, as it draws them, on one surface: the focus moves by frames, the surface is not drawn again.
+  {
+    let frame = 1;
+    const accept = ops => evaluate(`window.kind.accept(${JSON.stringify({ dir: "out", verb: "f", body: { sf: "s1", s: ++frame, ops } })})`)
+      .then(() => evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))"));
+    await evaluate(`window.drawKind(${JSON.stringify([
+      { dir: "out", verb: "q", body: { q: "hello", v: [1], features: ["edit"] } },
+      { dir: "out", verb: "o", body: { id: "s1", mode: "screen" } },
+      { dir: "out", verb: "f", body: { sf: "s1", s: 1, ops: [["add", "main", "s1", null, { id: "main", k: "col", c: [
+        { id: "ed", k: "editor", p: { key: "ed", text: "Hello there", sendable: true, placeholder: "Message the group (@name for one member; / for commands)" } },
+        { id: "reply", k: "editor", p: { key: "foot", text: "On it", variant: "field", maxLines: 8, sendable: true, placeholder: "Reply to @bob" } },
+        { id: "ask", k: "questions", p: { items: [{ id: "a", prompt: "Which city?", choices: ["Ankara"], other: true }] }, c: [
+          { id: "other", k: "input", p: { key: "a.other", text: "Kyiv", placeholder: "Type an answer" } }] },
+        { id: "apikey", k: "input", p: { key: "input", readonly: true, mono: true, cursor: 8, text: "••••••••", suffix: "19 characters",
+          placeholder: "Enter or paste an API key" } },
+        { id: "secret", k: "input", p: { text: "hunter2", secret: true } },
+      ] }]] } },
+    ])}, false)`);
+    const fields = async () => {
+      const { nodes } = await send("Accessibility.getFullAXTree");
+      const prop = (node, name) => node.properties?.find(p => p.name === name)?.value.value;
+      const boxes = nodes.filter(node => !node.ignored && ["textbox", "searchbox"].includes(node.role?.value)).map(node => ({
+        name: node.name?.value, focused: !!prop(node, "focused"), description: node.description?.value,
+        multiline: !!prop(node, "multiline"), readonly: !!prop(node, "readonly") }));
+      return { tree: JSON.stringify(nodes), boxes, focused: boxes.filter(box => box.focused) };
+    };
+    // Each field is one box, the focused one is read from the key box, and no other box keeps its text.
+    const check = async (name, want) => {
+      const got = await fields();
+      assert.equal(got.boxes.length, 5, `${name}: one box per field: ${JSON.stringify(got.boxes)}`);
+      // A RegExp description: the field also draws text typed ahead of the program's echo.
+      const [focused] = got.focused;
+      if (want.description instanceof RegExp) assert.match(focused?.description ?? "", want.description, name);
+      assert.deepEqual(got.focused, [{ focused: true, ...want, ...want.description instanceof RegExp && { description: focused?.description } }], name);
+      assert.deepEqual(got.boxes.filter(box => box.description !== undefined && !box.focused), [], `${name}: a stale description`);
+      return got;
+    };
+    const typed = async text => {
+      await evaluate("window.kindEvents.length = 0");
+      await harness("type", text);
+      return joinKeys(await evaluate("window.kindEvents"));
+    };
+    const message = { name: "Message", multiline: true, readonly: false };
+    await accept([["focus", "ed"]]);
+    await check("main composer", { ...message, description: "Hello there" });
+    assert.deepEqual(await typed("x"), [{ k: "x" }], "main composer keys");
+    await accept([["focus", "reply"]]);
+    await check("message reply", { ...message, description: "On it" });
+    assert.deepEqual(await typed("x"), [{ k: "x" }], "message reply keys");
+    await accept([["focus", "other"]]);
+    await check("question field", { name: "Type an answer", multiline: false, readonly: false, description: "Kyiv" });
+    assert.deepEqual(await typed("x"), [{ k: "x" }], "question field keys");
+    // Collab keeps the composer focused under its picker; the picker's search names the key box until it closes.
+    await accept([["focus", "ed"], ["add", "pick", "main", "secret", { id: "pick", k: "picker", p: { title: "Model", noun: "models", query: "gp",
+      size: "md", items: [{ id: "m1", label: "Model one" }] } }]]);
+    await check("picker search", { name: "Search models", multiline: false, readonly: false, description: "gp" });
+    assert.deepEqual(await typed("t"), [{ k: "t" }], "picker search keys");
+    await accept([["del", "pick"]]);
+    await check("composer after the picker", { ...message, description: /^Hello there\b/ });
+    await accept([["focus", "apikey"]]);
+    await check("API key", { name: "Enter or paste an API key", multiline: false, readonly: true, description: "••••••••" });
+    assert.deepEqual(await typed("x"), [{ k: "x" }], "API key keys");
+    // Collab masks the API key it draws in a readonly field: the key composed there is neither in the tree nor drawn.
+    const drawn = () => evaluate("document.querySelector('.tsp-surface').shadowRoot.textContent");
+    await evaluate("window.kindEvents.length = 0");
+    await harness("preedit", "sk-örnek");
+    const keying = await fields();
+    assert.ok(!keying.tree.includes("örnek"), "an API key's composed text is in the accessibility tree");
+    assert.ok(!(await drawn()).includes("örnek"), "an API key's composed text is drawn");
+    assert.ok((await drawn()).includes("•".repeat(16)), "an API key's composed text is drawn as dots");
+    await harness("commit", "sk-örnek");
+    assert.deepEqual(joinKeys(await evaluate("window.kindEvents")), [{ k: "sk-örnek" }], "an API key's composed text");
+    // A secret's text, typed or in an IME composition, never enters the tree; the composed text goes once.
+    await accept([["focus", "secret"]]);
+    await check("secret", { name: "Password", multiline: false, readonly: false, description: undefined });
+    await evaluate("window.kindEvents.length = 0");
+    await harness("preedit", "örnek123");
+    const composing = await fields();
+    assert.ok(!composing.tree.includes("örnek") && !composing.tree.includes("hunter2"), "a secret's composed text is in the accessibility tree");
+    await harness("commit", "örnek123");
+    assert.deepEqual(joinKeys(await evaluate("window.kindEvents")), [{ k: "örnek123" }], "a secret's composed text");
+    // The same IME composition in the composer goes once too.
+    await accept([["focus", "ed"]]);
+    await check("composer after the secret", { ...message, description: /^Hello there\b/ });
+    await evaluate("window.kindEvents.length = 0");
+    await harness("preedit", "örnek");
+    await harness("commit", "örnek");
+    assert.deepEqual(joinKeys(await evaluate("window.kindEvents")), [{ k: "örnek" }], "the composer's composed text");
+  }
+  console.log("Chromium: collab's five fields are each one box, read by name and text; a secret's typed and composed text stays out of the tree");
+}
+
+export async function verifyComposerActions({ evaluate, send }) {
+  // The two composer roles send the same action Tern records, even when Stop has no text.
+  for (const width of [360, 1000]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    for (const [name, kind, face] of [["Stop", "text", { text: "" }], ["Send", "kbd", { keys: ["enter"] }]]) {
+      const id = `dock.bar.${name.toLowerCase()}`;
+      const records = [
+        { dir: "out", verb: "o", body: { id: "s1", mode: "screen" } },
+        { dir: "out", verb: "f", body: { sf: "s1", s: 1, ops: [["add", "dock", "s1", null,
+          { id: "dock", k: "col", c: [{ id: "dock.bar", k: "row", p: { align: "center" }, c: [
+            { id: "dock.bar.label", k: "text", p: { text: "Group composer", grow: 1 } },
+            { id, k: kind, p: { ...face, role: `omp.composer.${name.toLowerCase()}`, actions: { click: "click" } } },
+          ] }] }]] } },
+      ];
+      await evaluate(`window.drawKind(${JSON.stringify(records)}, false)`);
+      const point = await evaluate(`window.centerOf(${JSON.stringify(id)})`);
+      const button = await evaluate(`(() => {
+        const root = document.querySelector('.tsp-surface').shadowRoot;
+        const target = root.querySelector('[data-id="${id}"]');
+        const rect = target.getBoundingClientRect();
+        const hit = root.elementFromPoint(${point.x}, ${point.y});
+        return [target.tagName, target.getAttribute('aria-label'), rect.width >= 24 && rect.height >= 24, target.contains(hit)];
+      })()`);
+      assert.deepEqual(button, ["BUTTON", name, true, true], `${name} at ${width}px`);
+      const event = { ev: "action", id, act: "click", sf: "s1" };
+      for (const type of ["mousePressed", "mouseReleased"])
+        await send("Input.dispatchMouseEvent", { ...point, type, button: "left", clickCount: 1 });
+      assert.deepEqual(await evaluate("window.kindEvents"), [event], `${name} by mouse`);
+      await evaluate(`window.focusOn(${JSON.stringify(id)})`);
+      for (const type of ["keyDown", "keyUp"])
+        await send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+      assert.deepEqual(await evaluate("window.kindEvents"), [event, event], `${name} by Enter`);
+    }
+  }
+  console.log("Chromium: Stop and Send are visible, named and hit-testable at 360 and 1000 px; mouse and Enter send one action each");
+}
+
+export async function verifyFlow(evaluate) {
+  const flow = await evaluate(`(async () => {
+    const { mountTsp } = await import('/src/tsp/index.tsx');
+    const host = document.createElement('main');
+    host.style.width = '640px';
+    document.body.replaceChildren(host);
+    const sent = [];
+    const tsp = mountTsp(host, { send: ({ body }) => {
+      if (body.ev === 'ack') sent.push([body.s, host.firstChild.shadowRoot.querySelector('[data-id="line"]').textContent]);
+      else if (body.r === 'hello' || body.ev === 'resize') sent.push(body.cols);
+    } });
+    const accept = (verb, body) => tsp.accept({ dir: 'out', verb, body });
+    const tick = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    accept('q', { q: 'hello', v: [1] });
+    accept('o', { id: 's' });
+    accept('f', { sf: 's', s: 1, ops: [['add', 'line', 's', null, { id: 'line', k: 'text', p: { text: 'first' } }]] });
+    accept('f', { sf: 's', s: 2, ops: [['set', 'line', { text: 'second' }]] });
+    await tick();
+    host.style.width = '320px';
+    await tick();
+    tsp.dispose();
+    return sent;
+  })()`);
+  assert.ok(flow[0] > 0 && flow[3] < flow[0], "host resize changes columns");
+  assert.deepEqual([flow[1], flow[2]], [flow[0], [2, "second"]], "ACK follows the batched DOM commit");
+  console.log("Chromium: hello and resize report pane width; a batched draw returns credit once");
+}

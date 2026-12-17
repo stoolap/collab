@@ -1,0 +1,318 @@
+import assert from "node:assert/strict";
+import { readKind } from "./kind-browser.mjs";
+import { verifyPalette } from "./theme-browser.mjs";
+
+export async function verifyKindStyles({ evaluate, send, requests }) {
+  // `el`: its forms submit nothing, its text and dropped attributes run nothing and load nothing.
+  {
+    const records = readKind("el");
+    await evaluate(`(() => {
+      window.ran = [];
+      window.alert = () => window.ran.push("alert");
+      document.addEventListener("submit", () => window.ran.push("submit"), true);
+      window.addEventListener("beforeunload", () => window.ran.push("unload"));
+    })()`);
+    await evaluate(`window.drawKind(${JSON.stringify(records)}, false)`);
+    const href = await evaluate("location.href");
+    for (const id of ["main.unsafe", "main.form.go", "main.form.inner.go", "main.form.l.t"]) {
+      const { x, y } = await evaluate(`window.centerOf(${JSON.stringify(id)})`);
+      await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
+      await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 });
+    }
+    await new Promise(r => setTimeout(r, 300));
+    const found = await evaluate(`(() => {
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      return { ran: window.ran, forms: root.querySelectorAll('form, script, [onclick], [style*="url"], [href], [src]').length,
+        types: [...root.querySelectorAll('button.sf-el')].map(b => b.type) };
+    })()`);
+    assert.deepEqual(found, { ran: [], forms: 0, types: ["button", "button", "button"] }, "el");
+    assert.equal(await evaluate("location.href"), href);
+    assert.deepEqual(requests.filter(url => url.includes("example.invalid")), [], "el must not request external resources");
+    assert.deepEqual((await evaluate("window.kindEvents")).map(e => e.act ?? e.id), ["submit", "inner", "main.form.l.in"], "el events");
+  }
+  console.log("Chromium: el forms submit nothing; its text and dropped attributes run and load nothing");
+  // A newly opened meter already reports its value. Its bar must paint that share on the first draw.
+  {
+    const values = [0, 70, 80, 100];
+    const records = [
+      { dir: "out", verb: "o", body: { id: "meters", mode: "screen" } },
+      { dir: "out", verb: "f", body: { sf: "meters", s: 1, ops: [["add", "main", "meters", null,
+        { id: "main", k: "col", c: values.map(value => ({ id: `meter-${value}`, k: "meter",
+          p: { value: value / 100, thresholds: { warn: 0.7, bad: 0.9 } } })) }]] } },
+    ];
+    for (const dark of [false, true]) {
+      const fills = await evaluate(`(async () => {
+        await window.drawKind(${JSON.stringify(records)}, ${dark}, 0);
+        const root = document.querySelector('.tsp-surface').shadowRoot;
+        return [...root.querySelectorAll('.sf-mt-track')].map(track => {
+          const fill = track.querySelector('.sf-mt-fill');
+          const { width, height } = track.getBoundingClientRect();
+          for (const animation of fill.getAnimations()) { animation.pause(); animation.currentTime = 0; }
+          return { width, height, filled: 100 * fill.getBoundingClientRect().width / width,
+            clip: getComputedStyle(fill).clipPath, ink: getComputedStyle(fill).backgroundColor };
+        });
+      })()`);
+      assert.equal(fills.length, values.length);
+      for (const [i, { width, height, filled, clip, ink }] of fills.entries()) {
+        const label = `${values[i]}% meter on first draw (${dark ? "dark" : "light"})`;
+        assert.ok(width > 0 && height > 0 && Math.abs(filled - values[i]) < 0.1, label);
+        if (values[i] > 0) {
+          assert.equal(clip, "none", label);
+          assert.notEqual(ink, "rgba(0, 0, 0, 0)", label);
+        }
+      }
+    }
+  }
+  console.log("Chromium: 0%, 70%, 80% and 100% meters paint their full share on the first draw in both themes");
+  // Measure and motion kinds at a wide and a narrow window: sizes that do not depend on the font, as Tern 0.9.59's
+  // layout of the same fixtures gives them. Widths beside text vary with the font, so they get a few pixels.
+  {
+    const sizes = async (kind, selector) => {
+      const records = readKind(kind);
+      await evaluate(`window.drawKind(${JSON.stringify(records)}, false)`);
+      return evaluate(`[...document.querySelector('main .tsp-surface').shadowRoot.querySelectorAll(${JSON.stringify(selector)})]
+        .map(el => { const r = el.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height), Math.round(r.y)]; })`);
+    };
+    const near = (got, want, slack, what) => assert.ok(got.length === want.length && got.every((v, i) => Math.abs(v - want[i]) <= slack), `${what}: ${got} vs ${want}`);
+    for (const [width, tern] of [[1000, { plots: [924, 978, 702], fill: 237, rows: 1 }],
+      [420, { plots: [344, 398, 122], fill: 63, rows: 2 }]]) {
+      await send("Emulation.setDeviceMetricsOverride", { width, height: 1000, deviceScaleFactor: 1, mobile: false });
+      const tracks = await sizes("meter", ".sf-mt-track");
+      near(tracks.map(t => t[1]), [4, 6, 10, 4, 6, 6], 0, "meter track heights");
+      const trackRoom = await evaluate(`Array.from(document.querySelector('main .tsp-surface').shadowRoot.querySelectorAll('.sf-mt-track, .sf-mt-wave'), track => {
+        const meter = track.parentElement;
+        const gap = parseFloat(getComputedStyle(meter).columnGap);
+        const labels = [...meter.children].filter(child => child !== track);
+        return Math.max(40, meter.getBoundingClientRect().width - labels.reduce((sum, child) => sum + child.getBoundingClientRect().width + gap, 0));
+      })`);
+      const shapes = await sizes("meter", ".sf-mt-ring, .sf-mt-blocks, .sf-mt-wave");
+      near([...tracks.map(t => t[0]), shapes.at(-1)[0]], trackRoom, 1, `meter tracks and wave fit the room left by the current font at ${width}`);
+      near([...shapes.slice(0, -1).flatMap(s => s.slice(0, 2)), shapes.at(-1)[1]], [24, 24, 98, 18, 38, 10, 16], 0, `meter shapes at ${width}`);
+      const chart = await sizes("chart", ".c, .plot, .ring");
+      const [line, area, steps, ring] = chart.slice(-4);
+      near([...chart[0].slice(0, 2), line[1], area[1], steps[1], ...ring.slice(0, 2)], [8, 8, 60, 60, 60, 76, 76], 0, `chart shapes at ${width}`);
+      near([line[0], area[0], steps[0]], tern.plots, 6, `chart widths beside labels at ${width}`);
+      const progress = await sizes("progress", ".fill");
+      near([progress[5][0], progress[5][1]], [tern.fill, 4], 2, `indeterminate fill at ${width}`);
+      const tiles = await sizes("stats", '[data-id="main.four"] .sf-stat');
+      assert.equal(new Set(tiles.map(t => t[2])).size, tern.rows, `stats rows at ${width}`);
+      near((await sizes("effort", ".sf-effort")).flatMap(s => s.slice(0, 2)), Array(20).fill(14), 0, "effort");
+    }
+    await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 1000, deviceScaleFactor: 1, mobile: false });
+    // Under reduced motion nothing in these kinds moves; with motion, each of them runs its own.
+    const moving = async kind => {
+      await sizes(kind, "*");
+      return evaluate("document.querySelector('main .tsp-surface').shadowRoot.getAnimations().filter(a => a.playState === 'running').length");
+    };
+    const kinds = ["spinner", "shimmer", "progress", "meter", "chart", "effort"];
+    const running = [];
+    for (const kind of kinds) running.push(await moving(kind));
+    assert.ok(running.slice(0, 3).every(n => n > 0), `animations with motion: ${running}`);
+    // A value set after the first draw: with motion it eases to the new value, under reduced motion it is there at once.
+    const updates = async () => {
+      const changes = [["meter", "main.shapes.blocks", { value: 0.9 }], ["meter", "main.bars.md.m", { value: 0.2 }],
+        ["chart", "main.bars", { series: [{ value: 9 }, { value: 1 }, { value: 4 }, { value: 2 }, { value: 6 }] }], ["progress", "main.part", { value: 0.9 }]];
+      const found = [];
+      for (const [kind, id, props] of changes) {
+        await sizes(kind, "*");
+        // the arrival animations end first: only what the update starts is counted
+        await new Promise(r => setTimeout(r, 1500));
+        found.push(await evaluate(`(async () => {
+          window.kind.accept({ dir: "out", verb: "f", params: {}, body: { sf: "s1", s: 99, ops: [["set", ${JSON.stringify(id)}, ${JSON.stringify(props)}]] } });
+          await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+          return document.querySelector('main .tsp-surface').shadowRoot.getAnimations().filter(a => a.playState === 'running').length;
+        })()`));
+      }
+      return found;
+    };
+    const eased = await updates();
+    assert.ok(eased.every(n => n > 0), `transitions after an update with motion: ${eased}`);
+    await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+    const still = [];
+    for (const kind of kinds) still.push(await moving(kind));
+    const updated = await updates();
+    await send("Emulation.setEmulatedMedia", { features: [] });
+    assert.deepEqual(still, [0, 0, 0, 0, 0, 0], "reduced motion");
+    assert.deepEqual(updated, [0, 0, 0, 0], "reduced motion after an update");
+  }
+  console.log("Chromium: meter, chart, progress, stats and effort sizes match Tern's layout at 1000 and 420 px; reduced motion stills every kind, also after an update");
+}
+
+export async function verifyRichSpans({ evaluate, shots, capture }) {
+  const paint = async (kind, dark, selector, read) => {
+    await evaluate(`window.drawKind(${JSON.stringify(readKind(kind))}, ${dark})`);
+    return evaluate(`(${read})(document.querySelector('.tsp-surface').shadowRoot, ${JSON.stringify(selector)})`);
+  };
+  for (const dark of [false, true]) {
+    const { diff, highlighted } = await paint("item", dark, ".sf-item-label", (root, selector) => {
+      const labels = ["main.add", "main.del"].map(id => root.querySelector(`[data-id="${id}"] ${selector}`));
+      const diff = labels.map(label => {
+        const sign = getComputedStyle(label.firstElementChild);
+        return { color: sign.color, font: sign.fontFamily, normal: getComputedStyle(label).color };
+      });
+      return { diff, highlighted: [...labels[0].querySelectorAll("mark")].map(mark => mark.textContent).join("") };
+    });
+    const warning = await paint("seg", dark, '[data-id="dock.bar.spans"] .sf-seg-t', (root, selector) => {
+      const label = root.querySelector(selector);
+      return [getComputedStyle(label.lastElementChild).color, getComputedStyle(label).color];
+    });
+    if (shots) await capture(`kind-seg${dark ? "-dark" : ""}`);
+    const statFont = await paint("stats", dark, '[data-id="main.four"] .sf-stat-value .sf-t-mono', (root, selector) =>
+      getComputedStyle(root.querySelector(selector)).fontFamily);
+    const meterColors = await paint("meter", dark, '[data-id="main.bars.parts.m"] .sf-mt-part', (root, selector) =>
+      [...root.querySelectorAll(selector)].map(part => getComputedStyle(part).backgroundColor));
+    assert.notEqual(diff[0].color, diff[1].color, "diff signs use distinct addition and removal colors");
+    for (const sign of diff) {
+      assert.notEqual(sign.color, sign.normal, "diff signs are not the default label color");
+      assert.match(sign.font, /monospace/, "diff signs use a monospace font");
+    }
+    assert.notEqual(warning[0], warning[1], "a warning span in seg has its own color");
+    assert.match(statFont, /monospace/, "a stat value uses the shared mono style");
+    assert.equal(meterColors[1], diff[0].color, "the success meter fill and ins span share a palette");
+    assert.equal(new Set(meterColors).size, 3, "meter parts keep distinct token colors");
+    assert.equal(highlighted, "changed line", "list search highlights a match across formatted spans");
+  }
+  console.log("Chromium: rich spans keep the diff colors, mono and segment warning in both themes");
+}
+
+export async function verifyStyles({ evaluate, requests }) {
+  const result = await evaluate(`(async () => {
+    const { mountTsp } = await import('/src/tsp/index.tsx');
+    const host = document.createElement('main');
+    const outside = document.createElement('div');
+    outside.className = 'probe';
+    document.body.replaceChildren(outside, host);
+    const sent = [];
+    const tsp = mountTsp(host, { dark: false, send: msg => sent.push(msg.body) });
+    const out = (verb, body) => tsp.accept({ dir: 'out', verb, body });
+    const attach = id => {
+      out('o', { id });
+      out('f', { sf: id, s: 1, ops: [['add', 'main', id, null, { id: 'main', k: 'col', c: [
+        { id: 'node', k: 'col', p: { class: 'probe', actions: { click: 'next' } }, c: [
+          { id: 'inner', k: 'empty', p: { class: 'inner', title: '<script>window.scriptRan=true</script>' } },
+          { id: 'divider', k: 'row', p: { gap: 'md', align: 'end' }, c: [{ id: 'spacer', k: 'spacer', p: { size: 'lg' } }] },
+        ] },
+      ] }]] });
+    };
+    const tick = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const root = id => host.querySelector('[data-tsp-surface="' + id + '"]').shadowRoot;
+    const probe = id => root(id).querySelector('.probe');
+    const prop = (id, key) => getComputedStyle(probe(id)).getPropertyValue(key);
+    const sheet = (sf, name, css) => out('s', { sf, name, css });
+    const missing = '/tsp-test-load';
+    const escaped = 'u' + String.fromCharCode(92) + '72 l(' + missing + ')';
+    attach('one'); attach('two');
+    sheet('one', 'a', '@import "' + missing + '"; @font-face {font-family: Bad; src:url(' + missing + ')} ' +
+      '@keyframes pulse{to{opacity:.8}} .probe,:is(.absent,.missing) {animation:pulse 1s; position:fixed; color:rgb(20,30,40);' +
+      'background-image:url(' + missing + '); --unsafe:' + escaped + '; --images:image-set("' + missing + '" 1x);' +
+      '@media (min-width: 1px) { & > .inner { padding-left: 19px; position: var(--pos); } } }');
+    await tick();
+    const sanitized = { position: prop('one','position'), image: prop('one','background-image'), custom: prop('one','--unsafe'),
+      nested: getComputedStyle(root('one').querySelector('.inner')).position,
+      row: getComputedStyle(root('one').querySelector('.sf-row')).gap,
+      spacer: root('one').querySelector('.sf-spacer').getBoundingClientRect().height };
+    sheet('one', 'b', '.probe{color:rgb(21,31,41)}');
+    sheet('one', 'a', '@keyframes pulse{to{opacity:.7}} .probe{animation:pulse 1s; color:red; @media (min-width: 1px) { & > .inner { padding-left: 19px } } }');
+    sheet('two', 'a', '@keyframes pulse{to{opacity:.4}} .probe{animation-name:pulse}');
+    await tick();
+    const styled = { color: prop('one','color'), other: prop('two','color'), outside: getComputedStyle(outside).color,
+      animation: [prop('one','animation-name'), prop('two','animation-name')],
+      nested: getComputedStyle(root('one').querySelector('.inner')).paddingLeft,
+      script: !!window.scriptRan || !!root('one').querySelector('script') };
+    let hidden = false;
+    Object.defineProperty(document, 'hidden', { configurable:true, get: () => hidden });
+    const visible = () => document.dispatchEvent(new Event('visibilitychange'));
+    hidden = true; visible();
+    sheet('one', 'b', '.probe{color:rgb(22,32,42)}');
+    const unseen = prop('one', 'color');
+    hidden = false; visible();
+    await tick();
+    const shown = prop('one','color');
+    sheet('one', 'b', null);
+    await tick();
+    const removed = prop('one','color');
+    const first = probe('one');
+    first.dispatchEvent(new PointerEvent('pointerdown', { bubbles:true, composed:true }));
+    out('x', { id:'one' });
+    attach('one');
+    await tick();
+    probe('one').dispatchEvent(new MouseEvent('click', { bubbles:true, detail:1 }));
+    const reopened = { sheets: root('one').adoptedStyleSheets.length, actions: sent.filter(event => event.ev === 'action').length };
+    const rejected = sent.filter(event => event.ev === 'error').map(event => event.msg);
+    tsp.dispose();
+    host.style.height = '480px';
+    const screen = mountTsp(host, { reader: true, send() {} });
+    screen.accept({ dir: 'out', verb: 'o', body: { id: 'layout', mode: 'screen' } });
+    screen.accept({ dir: 'out', verb: 'f', body: { sf: 'layout', s: 1, ops: [
+      ['add', 'main', 'layout', null, { id: 'main', k: 'col', p: { gap: 'none', hidden: true, class: 'ignored' }, c: [
+        { id: 'split', k: 'split', p: { dir: 'col', grow: 1 }, c: [
+          { id: 'card', k: 'card', p: { icon: 'check' } },
+          { id: 'section', k: 'section', p: { head: 'Details' }, c: [{ id: 'line', k: 'rule', p: { label: 'Ready' } }] },
+        ] },
+      ] }],
+      ['add', 'dock', 'layout', null, { id: 'dock', k: 'col', c: [
+        { id: 'footer', k: 'spacer', p: { size: 'lg' } }, { id: 'extra', k: 'spacer', p: { size: 'lg' } },
+      ] }],
+    ] } });
+    await tick();
+    const layout = root('layout');
+    const height = selector => layout.querySelector(selector).getBoundingClientRect().height;
+    const css = selector => getComputedStyle(layout.querySelector(selector));
+    const dimensions = { view: height('.sf-main-viewport'), split: height('.sf-split'), dock: height('.sf-dock'),
+      gaps: ['main', 'dock', 'layer'].map(id => css('.sf-' + id).rowGap),
+      cardPadding: css('.sf-card.nohead .sf-card-body').padding, cardGap: css('.sf-card-body').gap,
+      sectionGap: css('.sf-section-body').gap, splitPadding: css('.sf-split-body').padding };
+    screen.accept({ dir: 'out', verb: 'f', body: { sf: 'layout', s: 2, ops: Array.from({ length: 30 }, (_, i) => {
+      const id = 'line-' + i;
+      return ['add', id, 'main', null, { id, k: 'spacer', p: { size: 'lg' } }];
+    }) } });
+    const widths = [];
+    for (const width of [360, 900]) {
+      host.style.width = width + 'px';
+      await tick();
+      const view = layout.querySelector('.sf-main-viewport');
+      view.scrollTop = 0;
+      const rect = selector => layout.querySelector(selector).getBoundingClientRect();
+      const surface = rect('.sf-surface'), dock = rect('.sf-dock'), layer = rect('.sf-layer');
+      const first = rect('.sf-main > :first-child'), scroller = rect('.sf-main-viewport');
+      widths.push({
+        inset: [first.left - surface.left, surface.right - scroller.right, first.top - scroller.top],
+        dock: [dock.left - surface.left, surface.bottom - dock.bottom, dock.top - scroller.bottom],
+        layer: [layer.left - surface.left, layer.top - surface.top, surface.bottom - layer.bottom],
+        scrolls: view.scrollHeight > view.clientHeight && view.scrollWidth === view.clientWidth,
+      });
+    }
+    screen.dispose();
+    host.style.height = '';
+    host.style.width = '';
+    delete document.hidden;
+    return { styled, unseen, shown, removed, reopened, rejected, sanitized, dimensions, widths };
+  })()`);
+  assert.equal(result.styled.color, "rgb(21, 31, 41)");
+  assert.notEqual(result.styled.color, result.styled.other);
+  assert.notEqual(result.styled.color, result.styled.outside);
+  assert.equal(result.styled.nested, "19px");
+  assert.equal(result.styled.script, false);
+  assert.deepEqual(result.sanitized, { position: "static", image: "none", custom: "", nested: "static", row: "10px", spacer: 20 });
+  assert.deepEqual(result.dimensions, { view: 416, split: 404, dock: 44, gaps: ["16px", "4px", "normal"],
+    cardPadding: "10px 12px", cardGap: "8px", sectionGap: "8px", splitPadding: "10px 12px" });
+  for (const width of result.widths) {
+    assert.deepEqual(width, { inset: [10, 10, 6], dock: [10, 10, 0], layer: [10, 10, 10], scrolls: true });
+  }
+  assert.equal(new Set(result.styled.animation).size, 2);
+  assert.ok(result.styled.animation.every(name => name.startsWith("sf")));
+  assert.equal(result.unseen, result.styled.color);
+  assert.equal(result.shown, "rgb(22, 32, 42)");
+  assert.equal(result.removed, "rgb(255, 0, 0)");
+  assert.deepEqual(result.reopened, { sheets: 0, actions: 0 });
+  assert.equal(result.rejected.length, 1);
+  for (const reason of ["@import", "@font-face", "position", "background-image", "--unsafe", "--images"]) assert.ok(result.rejected[0].includes(reason), reason);
+  assert.deepEqual(requests.filter(url => url.includes("tsp-test-load")), []);
+  console.log("Chromium: scope, nested styles, animation names, CSS rejection, visibility, deletion and close/reopen passed");
+  console.log("Chromium: screen split, dock, padding and gaps passed", result.dimensions);
+}
+
+export async function capturePalette(ctx) {
+  assert.ok(ctx.corpus && ctx.shots, "PALETTE_SHOTS needs the SDK corpus and screenshot directory");
+  await verifyPalette(ctx);
+}

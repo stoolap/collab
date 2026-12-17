@@ -1,0 +1,400 @@
+import assert from "node:assert/strict";
+import { readKind } from "./kind-browser.mjs";
+
+export async function verifyScrolling({ evaluate, send, shots, capture }) {
+  // Overlay placement, a picker window's `range`, and the `reveal` and `scroll` operations on Chromium's layout.
+  {
+    const open = { dir: "out", verb: "o", params: {}, body: { id: "s1", mode: "screen" } };
+    const frame = (s, ops) => ({ dir: "out", verb: "f", params: {}, body: { sf: "s1", s, ops } });
+    const text = (id, t) => ({ id, k: "text", p: { text: t } });
+    const lines = (prefix, n) => Array.from({ length: n }, (_, i) => text(`${prefix}.${i}`, `line ${i}`));
+    const boxes = `(ids => Object.fromEntries(ids.map(id => {
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      const el = /^[.[]/.test(id) ? root.querySelector(id) : [...root.querySelectorAll('[data-id]')].find(e => e.dataset.id === id);
+      const r = el.getBoundingClientRect();
+      return [id, { top: r.top, bottom: r.bottom, left: r.left, cls: el.className, scroll: el.scrollTop }];
+    })))`;
+    const card = id => `[data-id="${id}"] > .sf-ov-card`;
+    // A popup sits 4 px under its node, 8 px inside the layer, follows the node, and flips over a node at the bottom.
+    await evaluate(`window.drawKind(${JSON.stringify([open, frame(1, [
+      ["add", "main", "s1", null, { id: "main", k: "col", c: [text("main.target", "target")] }],
+      ["add", "dock", "s1", null, { id: "dock", k: "col", c: [text("dock.0", "dock line")] }],
+      ["add", "layer", "s1", null, { id: "layer", k: "col", c: [
+        { id: "layer.down", k: "overlay", p: { anchor: { node: "main.target" }, head: "Down" }, c: [text("layer.down.0", "below")] },
+        { id: "layer.up", k: "overlay", p: { anchor: { node: "dock.0" } }, c: lines("layer.up", 3) },
+      ] }],
+    ])])}, false)`);
+    let at = await evaluate(`${boxes}(["main.target", "dock.0", ".sf-layer", ${JSON.stringify(card("layer.down"))}, ${JSON.stringify(card("layer.up"))}])`);
+    const down = at[card("layer.down")], up = at[card("layer.up")];
+    assert.equal(down.top, at["main.target"].bottom + 4);
+    assert.equal(down.left, at[".sf-layer"].left + 8);
+    assert.ok(!down.cls.includes("above"));
+    assert.ok(up.cls.includes("above"));
+    assert.equal(up.bottom, at["dock.0"].top - 4);
+    await evaluate(`window.kind.accept(${JSON.stringify(frame(2, [["add", "main.first", "main", "main.target", text("main.first", "a new first line")]]))})`);
+    await new Promise(r => setTimeout(r, 200));
+    at = await evaluate(`${boxes}(["main.target", ${JSON.stringify(card("layer.down"))}])`);
+    assert.equal(at[card("layer.down")].top, at["main.target"].bottom + 4, "The popup did not follow its node");
+    console.log("Chromium: a popup sits under its node, follows it, and flips over a node at the bottom");
+
+    // Tern 0.9.59 sent `range` 66..126 for this window in its 939 px layer; the web's layer is as tall here.
+    await evaluate(`document.querySelector('main').style.height = '959px'`);
+    const items = Array.from({ length: 20 }, (_, i) => ({ id: `r${i + 100}`, label: `row ${i + 100}` }));
+    await evaluate(`window.drawKind(${JSON.stringify([open, frame(1, [["add", "layer", "s1", null, { id: "layer", k: "col", c: [
+      { id: "layer.w", k: "picker", p: { title: "Window", noun: "rows", size: "lg", preview: "none", items, order: items.map(item => item.id), window: { at: 100, size: 500 }, selected: "r105" } },
+    ] }]])])}, false)`);
+    assert.deepEqual(await evaluate("window.kindEvents"), [{ ev: "range", id: "layer.w", from: 66, to: 126, sf: "s1" }]);
+    await evaluate(`document.querySelector('main').style.height = '700px'`);
+    console.log("Chromium: a picker window asks for the range Tern asked for");
+
+    // `reveal` scrolls main's viewport to a node, and a dock list only within itself; `scroll` pages the nearest scroller.
+    await evaluate(`window.drawKind(${JSON.stringify([open, frame(1, [
+      ["add", "main", "s1", null, { id: "main", k: "col", c: lines("main", 120) }],
+      ["add", "dock", "s1", null, { id: "dock", k: "col", c: [{ id: "dock.list", k: "list", p: { max: { lines: 3 } }, c: Array.from({ length: 20 }, (_, i) => ({ id: `dock.list.${i}`, k: "item", p: { label: `item ${i}` } })) }] }],
+    ])])}, false)`);
+    const viewport = ".sf-main-viewport", list = ".sf-list-scroll";
+    const before = await evaluate(`${boxes}([${JSON.stringify(viewport)}, ${JSON.stringify(list)}])`);
+    await evaluate(`window.kind.accept(${JSON.stringify(frame(2, [["reveal", "main.10", "start"]]))})`);
+    at = await evaluate(`${boxes}([${JSON.stringify(viewport)}, "main.10"])`);
+    assert.ok(Math.abs(at["main.10"].top - at[viewport].top) < 1, "reveal start did not bring the node to the top");
+    const revealed = at[viewport].scroll;
+    await evaluate(`window.kind.accept(${JSON.stringify(frame(3, [["scroll", "main.10", "page-down"]]))})`);
+    at = await evaluate(`${boxes}([${JSON.stringify(viewport)}])`);
+    const paged = at[viewport].scroll;
+    assert.ok(paged > revealed + 100, "scroll page-down did not page main");
+    await evaluate(`window.kind.accept(${JSON.stringify(frame(4, [["reveal", "dock.list.15", "nearest"]]))})`);
+    at = await evaluate(`${boxes}([${JSON.stringify(viewport)}, ${JSON.stringify(list)}, "dock.list.15"])`);
+    assert.equal(at[viewport].scroll, paged, "a reveal in the dock moved main");
+    assert.ok(at[list].scroll > before[list].scroll && at["dock.list.15"].bottom <= at[list].bottom + 1 && at["dock.list.15"].top >= at[list].top - 1, "reveal did not scroll the dock list to the item");
+    await evaluate(`window.kind.accept(${JSON.stringify(frame(5, [["scroll", "dock.list.15", "start"]]))})`);
+    at = await evaluate(`${boxes}([${JSON.stringify(list)}])`);
+    assert.equal(at[list].scroll, 0);
+    // The surface's first frame adds the node and reveals it, in the same call as `o`: the node stays in place
+    // after the first draw and after main's viewport settles, which otherwise pins to the bottom.
+    await evaluate(`window.drawKind(${JSON.stringify([open, frame(1, [
+      ["add", "main", "s1", null, { id: "main", k: "col", c: lines("main", 120) }],
+      ["reveal", "main.10", "start"],
+    ])])}, false)`);
+    await new Promise(r => setTimeout(r, 300));
+    at = await evaluate(`${boxes}([${JSON.stringify(viewport)}, "main.10"])`);
+    assert.ok(at[viewport].scroll > 0 && Math.abs(at["main.10"].top - at[viewport].top) < 1, "the first frame's reveal did not hold");
+    console.log("Chromium: reveal and scroll move main's viewport and a dock list as Tern documents, from the first frame on");
+  }
+
+  // A scroll event can arrive after the next frame has already grown the document.
+  {
+    const follow = async () => {
+      const { mountTsp } = await import("/src/tsp/index.tsx");
+      const host = document.createElement("main");
+      host.style.cssText = "position:fixed;inset:0;background:white";
+      document.body.append(host);
+      const tsp = mountTsp(host, { send() {} });
+      const out = (verb, body) => tsp.accept({ dir: "out", verb, body });
+      const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+      const draw = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const gaps = {};
+      try {
+        for (const [interval, count] of [[0, 180], [5, 200], [100, 30]]) {
+          let s = 0;
+          const frame = ops => out("f", { sf: "follow", s: ++s, ops });
+          out("o", { id: "follow", mode: "inline", role: "omp.session" });
+          frame([["add", "main", "follow", null, { id: "main", k: "col", c: [
+            { id: "log", k: "scroll", p: { stick: "end", max: { h: "6lines" } }, c: [] },
+            { id: "ansi", k: "ansi", p: { follow: true, max: { h: "6lines" }, text: "Start of output" } },
+          ] }]]);
+          await draw();
+          const root = host.querySelector(".tsp-surface").shadowRoot;
+          const views = [".sf-main-viewport", ".sf-scroll-view", "[data-id=ansi]"].map(sel => root.querySelector(sel));
+          const worst = [0, 0, 0];
+          for (let i = 0; i < count; i++) {
+            const line = `Message ${i} with some words in it.`;
+            frame([
+              ["add", `m${i}`, "main", null, { id: `m${i}`, k: "text", p: { text: line } }],
+              ["add", `l${i}`, "log", null, { id: `l${i}`, k: "text", p: { text: line } }],
+              ["text", "ansi", "append", `\n${line}`],
+            ]);
+            await wait(interval);
+            if (i % 10 === 9) {
+              await draw();
+              for (const [n, el] of views.entries()) worst[n] = Math.max(worst[n], el.scrollHeight - el.clientHeight - el.scrollTop);
+            }
+          }
+          gaps[interval] = worst;
+          out("x", { id: "follow" });
+          await draw();
+        }
+        return gaps;
+      } finally { tsp.dispose(); host.remove(); }
+    };
+    const gaps = await evaluate(`(${follow})()`);
+    console.log("Chromium: largest following gaps (main, stick, ansi)", gaps);
+    for (const [interval, positions] of Object.entries(gaps)) {
+      assert.ok(positions.every(gap => gap <= 2), `${interval} ms frames lost the end: ${positions.join(", ")} px`);
+    }
+  }
+
+  {
+    const out = (verb, body) => ({ dir: "out", verb, body });
+    let s = 0;
+    const frame = ops => out("f", { sf: "follow", s: ++s, ops });
+    const rows = Array.from({ length: 100 }, (_, i) => ({ id: `row${i}`, k: "text", p: { text: `History row ${i}` } }));
+    await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 2, mobile: false });
+    await evaluate(`window.drawKind(${JSON.stringify([
+      out("o", { id: "follow", mode: "inline" }), frame([
+        ["add", "main", "follow", null, { id: "main", k: "col", c: rows }],
+        ["add", "dock", "follow", null, { id: "dock", k: "col", c: [
+          { id: "composer", k: "col", p: { composerPart: "composer" }, c: [
+            { id: "draft", k: "editor", p: { text: "Send this", sendable: true, variant: "field" } },
+          ] },
+        ] }], ["focus", "draft"],
+      ]),
+    ])}, false, 300, { reader: true })`);
+    await evaluate(`void (window.followView = document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-main-viewport'))`);
+    const tick = () => evaluate(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+    const settle = async () => { await new Promise(r => setTimeout(r, 300)); await tick(); };
+    const apply = async ops => { await evaluate(`window.kind.accept(${JSON.stringify(frame(ops))})`); await tick(); };
+    const top = () => evaluate("followView.scrollTop");
+    const gap = () => evaluate("followView.scrollHeight - followView.clientHeight - followView.scrollTop");
+    const end = async label => {
+      const distance = await gap();
+      assert.ok(distance <= 2, `${label}: ${distance} px from the end`);
+      assert.ok(await evaluate("followView.hasAttribute('data-following')"), `${label}: following is off`);
+    };
+    const key = async (key, code = key, modifiers = 0) => {
+      const windowsVirtualKeyCode = { ArrowUp: 38, Home: 36, End: 35, PageUp: 33, Enter: 13, " ": 32 }[key];
+      for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, code, modifiers, windowsVirtualKeyCode,
+        text: type === "keyDown" && key === " " ? key : undefined });
+    };
+    const focus = async target => evaluate(`followView${target === "draft" ? ".getRootNode().querySelector('.sf-ime')" : ""}.focus({ preventScroll: true })`);
+    const wheel = async deltaY => {
+      await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 400, y: 400, deltaX: 0, deltaY });
+      await settle();
+    };
+    const preserves = async label => {
+      const before = await top();
+      assert.ok((await gap()) > 2, `${label} must leave the end`);
+      assert.equal(await evaluate("followView.hasAttribute('data-following')"), false, `${label} must stop following`);
+      await apply([["text", "row99", "append", "\nNew line while reading"]]);
+      assert.equal(await top(), before, `${label} must keep the reading position`);
+    };
+
+    await end("first frame follows");
+    const beforeClamp = await top();
+    await evaluate(`followView.style.cssText = 'height:900px;flex:none'`);
+    await tick();
+    const clamped = { top: await top(), gap: await gap(), following: await evaluate("followView.hasAttribute('data-following')") };
+    console.log("Chromium: native clamp without a selection", { beforeClamp, ...clamped });
+    assert.ok(clamped.top < beforeClamp && clamped.gap <= 2 && clamped.following, "layout clamps the position without unpinning");
+    await evaluate(`followView.style.cssText = ''`);
+    await tick();
+    await end("the viewport follows again after the clamp");
+
+    const selected = await evaluate(`(() => {
+      const range = document.createRange();
+      range.selectNodeContents(followView.querySelector('[data-id="row98"]'));
+      const selection = followView.getRootNode().getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return selection.toString();
+    })()`);
+    assert.equal(selected, "History row 98");
+    await apply([["del", "row0"], ["text", "row99", "append", "\n" + "Streamed line\n".repeat(8)]]);
+    assert.equal(await evaluate("followView.getRootNode().getSelection().toString()"), selected, "following keeps the text selection");
+    const selectionGap = await gap();
+    await evaluate("followView.getRootNode().getSelection().removeAllRanges()");
+    await apply([["scroll", "row99", "end"]]);
+
+    await apply([["text", "row99", "append", "\nMore lines".repeat(12)]]);
+    await end("one expanding message follows");
+    await apply([["add", "approval", "dock", "composer", { id: "approval", k: "text", p: { text: "Approval\n".repeat(10) } }]]);
+    await end("a growing dock follows");
+    assert.ok(await evaluate(`followView.querySelector('[data-id="row99"]').getBoundingClientRect().bottom <=
+      followView.getBoundingClientRect().bottom + 1`), "the dock does not cover the final line");
+    if (shots) await capture("following-with-approval");
+    await apply([["del", "approval"]]);
+    await end("a shrinking dock follows");
+    const initialHeight = await evaluate("followView.scrollHeight");
+    await evaluate(`for (const el of followView.querySelectorAll('.sf-text')) { el.style.fontSize = '20px'; el.style.lineHeight = '30px'; }`);
+    await tick();
+    assert.ok(await evaluate("followView.scrollHeight") > initialHeight, "font metrics changed");
+    await end("font metrics change follows");
+    await evaluate(`followView.style.cssText = 'height:500px;flex:none'`);
+    await tick();
+    await end("viewport resize follows");
+    await evaluate(`followView.style.cssText = ''`);
+    await tick();
+
+    const { targetId } = await send("Target.createTarget", { url: "about:blank" });
+    try {
+      await send("Target.activateTarget", { targetId });
+      await evaluate("new Promise(r => setTimeout(r, 100))");
+      if (await evaluate("document.hidden")) {
+        await evaluate(`window.kind.accept(${JSON.stringify(frame([["text", "row99", "append", "\nWhile hidden".repeat(8)]]))})`);
+        await send("Page.bringToFront");
+        await tick();
+        assert.equal(await evaluate("document.hidden"), false);
+        await end("messages received in a hidden tab follow on return");
+        console.log("Chromium: messages received in a hidden tab follow on return");
+      } else {
+        console.log("Chromium: this build does not hide background tabs; visibility check skipped");
+      }
+    } finally {
+      await send("Target.closeTarget", { targetId });
+    }
+
+    await wheel(-400);
+    await preserves("wheel");
+    if (shots) await capture("following-while-reading");
+    // A frame can commit between the native arrival at the bottom and the scroll handler.
+    await evaluate(`followView.addEventListener('scroll', function atBottom(e) {
+      if (!e.isTrusted || followView.scrollHeight - followView.clientHeight - followView.scrollTop > 2) return;
+      followView.removeEventListener('scroll', atBottom, true);
+      window.kind.accept({dir:'out',verb:'f',body:{sf:'follow',s:++window.followSeq,ops:${JSON.stringify([
+        ["text", "row99", "append", "\nResumed by wheel".repeat(8)], ["focus", "draft"],
+      ])}}});
+    }, true)`);
+    await evaluate(`window.followStream = setInterval(() => window.kind.accept({dir:'out',verb:'f',body:{sf:'follow',s:++window.followSeq,ops:[['text','row99','append','\\nLive line']]}}), 30); window.followSeq = ${s};`);
+    await wheel(10000);
+    s = await evaluate("clearInterval(window.followStream); window.followSeq");
+    const arrivalGap = await gap();
+    assert.ok(selectionGap <= 2 && arrivalGap <= 2,
+      `selection and first wheel arrival at 30 ms must follow: ${selectionGap}, ${arrivalGap} px from the end`);
+    await end("the first wheel arrival in a 30 ms stream");
+
+    for (const [button, code, modifiers] of [["PageUp"], ["ArrowUp"], ["Home"], [" ", "Space", 8]]) {
+      await focus("main");
+      await key(button, code, modifiers);
+      await settle();
+      await preserves(button === " " ? "Shift+Space" : button);
+      await key("End");
+      await settle();
+      await end(`End resumes after ${button}`);
+    }
+
+    const thumb = await evaluate(`(() => {
+      const rect = followView.getBoundingClientRect();
+      const width = followView.offsetWidth - followView.clientWidth;
+      return { x: Math.round(rect.right - width / 2), y: Math.round(rect.bottom - followView.clientHeight ** 2 / followView.scrollHeight / 2), width };
+    })()`);
+    assert.ok(thumb.width > 0, "the test must have a native scrollbar");
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", x: thumb.x, y: thumb.y, button: "left", buttons: 1, clickCount: 1 });
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: thumb.x, y: thumb.y - 100, button: "left", buttons: 1 });
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: thumb.x, y: thumb.y - 100, button: "left", clickCount: 1 });
+    await settle();
+    await preserves("scrollbar drag");
+    await wheel(10000);
+
+    await send("Emulation.setTouchEmulationEnabled", { enabled: true });
+    try {
+      await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 400, y: 250 }] });
+      for (const y of [275, 300, 325, 350]) {
+        await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 400, y }] });
+        await tick();
+      }
+      // Do not let a fling affect the reading-position check.
+      await settle();
+      await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await settle();
+      await preserves("touch scroll");
+    } finally { await send("Emulation.setTouchEmulationEnabled", { enabled: false }); }
+    await wheel(10000);
+    await focus("draft");
+    await key("PageUp");
+    await settle();
+    await preserves("PageUp from composer");
+    await apply([["set", "composer", { stay: true }]]);
+    await key("Enter");
+    await preserves("Return in a stay composer");
+    await apply([["set", "composer", { stay: false }]]);
+    await key("Enter", "Enter", 8);
+    await preserves("Shift+Return from composer");
+    await key("Enter");
+    await tick();
+    await end("plain Return resumes before the submitted message arrives");
+    await apply([["text", "row99", "append", "\nSubmitted message"]]);
+    await end("plain Return keeps following after the submitted message arrives");
+    if (shots) await capture("following-after-return");
+    await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+    console.log("Chromium: following survives message, dock and font reflow; wheel, scrollbar, touch and keys preserve Tern behavior");
+  }
+  // A clamped message preview passes the top edge of a view that follows the end, and the view holds
+  // still in every frame. A work line keeps its name on one line beside a long command.
+  {
+    const out = (verb, body) => ({ dir: "out", verb, body });
+    const rows = Array.from({ length: 30 }, (_, i) => ({ id: `row${i}`, k: "text", p: { text: `History row ${i}` } }));
+    const tool = (id, title, target) => ({ id, k: "tool", p: { role: "omp.tool.bash", name: "bash", frame: "inline", status: "done", title, at: 750, took: 1,
+      target, targetKind: "command", access: "execute", collapsible: true, collapsed: true, preview: "children" } });
+    const command = `set -eu; d=/tmp/collab/web3/2065; ffmpeg -hide_banner -loglevel error -y -i "$d/tern/hud-open.png" -i "$d/deferred/task-hud-1000.png" ${"-i /tmp/x.png ".repeat(8)}`;
+    await evaluate(`window.drawKind(${JSON.stringify([
+      out("o", { id: "edge", mode: "screen" }), out("f", { sf: "edge", s: 1, ops: [
+        ["add", "main", "edge", null, { id: "main", k: "col", c: [...rows,
+          { id: "note", k: "message", p: { author: "@cedar", chatPart: "reply", side: "start" }, c: [
+            { id: "note.fold", k: "card", p: { head: "Closing note", collapsible: true, collapsed: true, preview: { lines: 2 } }, c: [
+              { id: "note.fold.t", k: "md", p: { text: "A saved report is compared.\n\nThe generator keeps every header.\n\nThe result matches." } }] }] },
+          tool("w1", "@web3 · Bash", command), tool("w2", "@opus · Bash", "ls"), tool("w3", `@${"long-member-name-".repeat(6)} · Bash`, command),
+          { id: "reply", k: "text", p: { text: "The last message." } }] }],
+        ["add", "dock", "edge", null, { id: "dock", k: "col", c: [{ id: "draft", k: "editor", p: { text: "", variant: "field" } }] }],
+      ] }),
+    ])}, false)`);
+    const walk = await evaluate(`(async () => {
+      const view = document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-main-viewport');
+      const frame = () => new Promise(r => requestAnimationFrame(r));
+      const spacer = view.firstElementChild.appendChild(document.createElement('div'));
+      const worst = { gap: 0, moved: 0 };
+      try {
+        for (let h = 0; h <= view.clientHeight; h += 3) {
+          spacer.style.height = h + 'px';
+          await frame(); await frame();
+          const heights = [];
+          for (let i = 0; i < 3; i++) { await frame(); heights.push(view.scrollHeight); }
+          worst.gap = Math.max(worst.gap, view.scrollHeight - view.clientHeight - view.scrollTop);
+          worst.moved = Math.max(worst.moved, Math.max(...heights) - Math.min(...heights));
+        }
+      } finally { spacer.remove(); }
+      return worst;
+    })()`);
+    assert.ok(walk.gap <= 2 && walk.moved === 0, `a clamped preview at the top edge moved the followed end: ${JSON.stringify(walk)}`);
+    for (const width of [360, 1400]) {
+      await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+      const lines = await evaluate(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))).then(() => {
+        const root = document.querySelector('.tsp-surface').shadowRoot;
+        const right = root.querySelector('.sf-main').getBoundingClientRect().right;
+        return [...root.querySelectorAll('.sf-work-line')].map(line => ({ text: line.textContent.slice(0, 24),
+          height: Math.round(line.getBoundingClientRect().height), over: Math.round(line.getBoundingClientRect().right - right),
+          name: Math.round(line.querySelector('.sf-fold-label').getBoundingClientRect().height) }));
+      })`);
+      assert.equal(lines.length, 3, "three work lines");
+      for (const line of lines) {
+        assert.ok(line.height === lines[1].height && line.name < 2 * lines[1].name && line.over <= 0, `${width} px: ${JSON.stringify(line)} beside ${JSON.stringify(lines[1])}`);
+      }
+    }
+    await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+    console.log("Chromium: a clamped preview at the top edge keeps the followed end still; work line names stay on one line at 360 and 1400 px");
+  }
+  // A short pane: the tray's cards shrink to one line, then to dots, and the transcript keeps 200 px.
+  {
+    const records = readKind("tray");
+    const tiers = [];
+    // At 260 px no tray leaves 200 px: the dots leave the transcript what the pane has.
+    for (const [height, tier, room] of [[400, "full", 200], [300, "row", 200], [260, "dots", 150]]) {
+      await evaluate(`document.querySelector('main').style.height = '${height}px'`);
+      await evaluate(`window.drawKind(${JSON.stringify(records)}, false)`);
+      const drawn = await evaluate(`(() => {
+        const root = document.querySelector('main .tsp-surface').shadowRoot;
+        const tray = root.querySelector('[data-id="dock.tray"]');
+        const strip = tray.querySelector('.sf-tray-cards')?.getBoundingClientRect();
+        const back = tray.querySelector('.sf-tray-main.live');
+        const label = back?.querySelector('.sf-tray-main-label').getBoundingClientRect();
+        const mainVisible = !!(label?.height && label.top >= strip.top && label.bottom <= strip.bottom);
+        return { tier: tray.className.match(/tier-(\\w+)/)[1], transcript: root.querySelector('.sf-main-viewport').clientHeight, mainVisible };
+      })()`);
+      assert.equal(drawn.tier, tier, `tray at ${height} px: ${JSON.stringify(drawn)}`);
+      assert.ok(drawn.transcript >= room, `transcript ${drawn.transcript} px at ${height} px`);
+      if (tier === "row") assert.ok(drawn.mainVisible, "Main fits inside the one-line tray while viewing a member");
+      if (shots) await capture(`kind-tray-${height}`);
+      tiers.push(`${height} px: ${tier}, transcript ${drawn.transcript} px`);
+    }
+    await evaluate(`document.querySelector('main').style.height = '700px'`);
+    console.log(`Chromium: a short pane folds the tray (${tiers.join("; ")})`);
+  }
+}

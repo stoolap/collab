@@ -1,0 +1,448 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { imagesReady, verifyImages, verifyPreview } from "./image-browser.mjs";
+import { fixtures, joinKeys, readJsonl, readKind, readLines } from "./kind-browser.mjs";
+import { verifyRoleLayouts } from "./role-browser.mjs";
+
+const withoutClose = path => readJsonl(path).filter(record => record.verb !== "x");
+
+export async function captureField({ evaluate, send, shots, capture }) {
+  // A field sends no events of its own: only its look is compared.
+  if (!shots) return;
+  await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 1000, deviceScaleFactor: 1, mobile: false });
+  for (const dark of [false, true]) {
+    await evaluate(`window.drawKind(${JSON.stringify(readKind("field"))}, ${dark})`);
+    await capture(`kind-field${dark ? "-dark" : ""}`);
+  }
+}
+
+export async function capturePreview({ kinds, evaluate, send, capture }, { clickKind, harness }) {
+  if (kinds.includes("image")) await verifyPreview({ evaluate, send, click: clickKind, harness, capture });
+}
+
+export async function verifyGestures({ corpus, shots, capture, evaluate, send }, { makeGesture, clickKind }, corpusRecords) {
+  await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+  if (corpus && shots) {
+    const present = new Set(readdirSync(corpus));
+    for (const [scene, target, expected] of [
+      ["model", ".pk-esc", { ev: "action", id: "layer.model", act: "close", sf: "s1" }],
+      ["spend", "layer.spend.context-menu.context-members.0.0", { ev: "change", id: "layer.spend.context-menu.context-members.0.0", value: "0", checked: true, name: "member", sf: "s1" }],
+      ["endpoint-form", "layer.endpoints.end", { ev: "action", id: "layer.endpoints.end", act: "click", sf: "s1" }],
+    ]) {
+      if (!present.has(`${scene}.jsonl`)) continue;
+      const records = readJsonl(join(corpus, `${scene}.jsonl`))
+        .filter(record => record.dir === "out" && record.verb !== "x");
+      await evaluate(`window.drawKind(${JSON.stringify(records)}, false)`);
+      await capture(`notice-${scene}`);
+      await clickKind(target);
+      assert.deepEqual((await evaluate("window.kindEvents")).at(-1), expected, `notice over recorded ${scene}`);
+    }
+  }
+  const checked = [];
+  for (const file of readdirSync(new URL("events/", fixtures)).filter(name => name.endsWith(".gestures"))) {
+    const kind = file.slice(0, -".gestures".length);
+    const records = readKind(kind);
+    const gestures = readLines(new URL(`events/${file}`, fixtures));
+    const keyboardTray = kind === "tray-keyboard";
+    await evaluate(`window.drawKind(${JSON.stringify(records)}, false)`);
+    if (shots && !keyboardTray) await capture(`kind-${kind}`);
+    for (const line of gestures) await makeGesture(line);
+    const tern = readJsonl(new URL(`events/${kind}.events`, fixtures));
+    assert.deepEqual(joinKeys(await evaluate("window.kindEvents")), joinKeys(tern), kind);
+    checked.push(`${kind} ${tern.length}`);
+    if (keyboardTray) {
+      const selection = await evaluate(`(() => {
+        const root = document.querySelector('.tsp-surface').shadowRoot;
+        return [root.querySelector('.sf-tray-card[aria-selected=true]')?.dataset.id,
+          root.querySelector('[data-key-selected]')?.dataset.id];
+      })()`);
+      assert.deepEqual(selection, ["done", "wren"]);
+      if (shots) await capture("tray-keyboard");
+      console.log("Chromium: tray keyboard navigation and finished rows match Tern");
+    }
+    if (shots) {
+      await evaluate(`window.drawKind(${JSON.stringify(records)}, true)`);
+      if (keyboardTray) for (const line of gestures) await makeGesture(line);
+      await capture(`${keyboardTray ? kind : `kind-${kind}`}-dark`);
+    }
+  }
+  console.log(`Chromium: the real mouse and keyboard send Tern's recorded events and key bytes (${checked.join(", ")})`);
+  {
+    // The live web's reader. Over the dock at 900px, a press outside the side sheet sends `close` and
+    // still reaches the dock or the conversation, as in Tern. Beside the conversation at 1400px, the dock
+    // is the composer's: its button sends only its own action, and the sheet stays open.
+    // (Narrower, the gestures' targets are under the sheet, whose card takes the press.)
+    const records = readKind("side");
+    const tern = readJsonl(new URL("events/side.events", fixtures));
+    const dockPress = tern.findIndex(event => event.id === "dock.go");
+    assert.equal(tern[dockPress - 1]?.act, "close", "Tern closes the sheet before the dock button's action");
+    for (const width of [900, 1400]) {
+      await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+      await evaluate(`window.drawKind(${JSON.stringify(records)}, false, 0, { height: 700, reader: true })`);
+      const beside = await evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-surface').dataset.sheet === 'beside'`);
+      assert.equal(beside, width === 1400, `the side sheet sits ${width === 1400 ? "beside" : "over"} the conversation at ${width}px`);
+      for (const line of readLines(new URL("events/side.gestures", fixtures))) await makeGesture(line);
+      const expected = beside ? tern.filter((_, i) => i !== dockPress - 1) : tern;
+      assert.deepEqual(joinKeys(await evaluate("window.kindEvents")), joinKeys(expected), `side sheet in the reader at ${width}px`);
+    }
+    await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+    console.log("Chromium: in the reader, a side sheet's outside press matches Tern's recording over the dock (900px); beside it (1400px) the dock keeps it open");
+  }
+  if (corpusRecords.size) {
+    for (const [name, { gestures, events }] of Object.entries(corpusScenes())) {
+      const records = corpusRecords.get(name);
+      assert.ok(records, `${name}: missing SDK recording`);
+      await evaluate(`window.drawKind(${JSON.stringify(records)}, false)`);
+      for (const line of gestures) await makeGesture(line);
+      assert.deepEqual(joinKeys(await evaluate("window.kindEvents")), joinKeys(events), name);
+    }
+    console.log("Chromium: the SDK screen corpus matches Tern's recorded mouse and keyboard events");
+  }
+}
+
+const corpusScenes = () => JSON.parse(readFileSync(new URL("../fixtures/corpus-gestures.json", import.meta.url), "utf8"));
+
+export async function captureRecordings({ corpus, shots, kinds, capture, evaluate, send, requests }) {
+  const corpusRecords = new Map();
+  if (corpus && shots && process.env.READER_SHOTS === "1") {
+    for (const name of ["group", "mcp-ask", "paper-kite-permission"]) {
+      const file = `${name}.jsonl`;
+      if (!readdirSync(corpus).includes(file)) continue;
+      const records = withoutClose(join(corpus, file));
+      if (!records.some(r => r.verb === "o" && r.body.mode === "inline")) continue;
+      for (const width of [1100, 360]) {
+        await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+        for (const dark of [false, true]) {
+          await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true)`);
+          await capture(`${name}-${width}${dark ? "-dark" : ""}`);
+        }
+      }
+    }
+    await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+  } else if (corpus && shots) {
+    const corpusGestures = corpusScenes();
+    // Capture the settled frame, not an animation a headless browser just started.
+    await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+    const used = new Map();
+    const contentErrors = [];
+    const files = readdirSync(corpus).filter(file => file.endsWith(".jsonl")).sort();
+    for (const name of [...files.map(file => file.slice(0, -6)), ...Object.keys(corpusGestures).filter(name => corpusGestures[name].frame)]) {
+      const { source = name, frame } = corpusGestures[name] ?? {};
+      const file = `${source}.jsonl`;
+      const records = withoutClose(join(corpus, file));
+      if (frame) {
+        const index = records.findIndex(record => record.dir === "out" && record.verb === "f" && record.body.s === frame);
+        assert.notEqual(index, -1, `${name}: no frame ${frame}`);
+        records.length = index + 1;
+      }
+      const css = records.find(record => record.verb === "s")?.body.css;
+      assert.equal(typeof css, "string", `${file}: no stylesheet`);
+      const draw = dark => evaluate(`window.drawRecording(${JSON.stringify(records)}, ${JSON.stringify(css)}, ${dark})`);
+      const result = await draw(false);
+      for (const [selector, matched] of result.selectors) {
+        const key = selector.replace(/\[data-scope="sf\d+"\]/g, "[surface]");
+        used.set(key, Math.max(used.get(key) ?? 0, matched));
+      }
+      assert.deepEqual(result.dropped, [], `${file}: rejected stylesheet rules`);
+      assert.deepEqual(result.unsupported, [], `${file}: unsupported nodes`);
+      if (result.content.length) contentErrors.push({ name, width: 1000, content: result.content });
+      await capture(name);
+      if (!Object.hasOwn(corpusGestures, name)) continue;
+      corpusRecords.set(name, records);
+      await draw(true);
+      await capture(`${name}-dark`);
+      await send("Emulation.setDeviceMetricsOverride", { width: 360, height: 700, deviceScaleFactor: 1, mobile: false });
+      for (const dark of [false, true]) {
+        const narrow = await draw(dark);
+        if (narrow.content.length) contentErrors.push({ name, width: 360, dark, content: narrow.content });
+        await capture(`${name}-narrow${dark ? "-dark" : ""}`);
+      }
+      await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+    }
+    await send("Emulation.setEmulatedMedia", { features: [] });
+    assert.deepEqual(contentErrors, [], "SDK corpus: visible text, buttons and child order");
+    await verifyRoleLayouts({ corpus, capture, evaluate, send });
+    console.log(JSON.stringify({
+      matched: [...used.values()].filter(value => value === 2).length,
+      missingKindClass: [...used].filter(([, value]) => value === 1).map(([selector]) => selector),
+      unmatched: [...used].filter(([, value]) => value === 0).map(([selector]) => selector),
+    }, null, 2));
+  }
+  if (kinds.length) {
+    assert.ok(shots, "A shot directory is required");
+    await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 1000, deviceScaleFactor: 1, mobile: false });
+    for (const kind of kinds) {
+      assert.match(kind, /^[a-z-]+$/);
+      const records = withoutClose(new URL(`${kind}.jsonl`, fixtures));
+      for (const dark of [false, true]) {
+        const unsupported = await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark})`);
+        assert.ok(unsupported && !unsupported.includes(kind), `Fixture did not draw ${kind}`);
+        if (kind === "image") await imagesReady(evaluate, ".sf-img-frame, .av-face img", 4);
+        await capture(`${kind}${dark ? "-dark" : ""}`);
+      }
+    }
+    if (kinds.includes("image")) await verifyImages(evaluate, capture, requests);
+    if (kinds.includes("ansi") && kinds.includes("code")) {
+      const output = await evaluate(`(async () => {
+        const url = 'https://tsp-test-load.invalid/ansi';
+        window.codeRan = false;
+        const code = '<img src="' + url + '"><script>window.codeRan = true</script>';
+        const log = '\x1b]8;;' + url + '\x07inert link\x1b]8;;\x07';
+        await window.drawRecording([
+          { dir: 'out', verb: 'o', body: { id: 'output' } },
+          { dir: 'out', verb: 'f', body: { sf: 'output', s: 1, ops: [['add', 'main', 'output', null, { id: 'main', k: 'col', c: [
+            { id: 'log', k: 'ansi', p: { text: log } }, { id: 'source', k: 'code', p: { text: code, lang: 'html' } },
+          ] }]] } },
+        ]);
+        const root = document.querySelector('.tsp-surface').shadowRoot;
+        const label = root.querySelector('[data-href="' + url + '"]');
+        label.click();
+        return { text: label.textContent, tag: label.localName, literal: root.querySelector('.sf-lt').textContent === code,
+          inserted: !!root.querySelector('img, script'), ran: window.codeRan };
+      })()`);
+      assert.deepEqual(output, { text: "inert link", tag: "span", literal: true, inserted: false, ran: false });
+      assert.ok(!requests.some(url => url.includes("tsp-test-load.invalid/ansi")), "ANSI and code must not request external resources");
+      console.log("Chromium: ANSI links do not load resources and code stays literal");
+    }
+    if (kinds.includes("diff")) {
+      const scroll = await evaluate(`(async () => {
+        const lines = ['-' + 'old'.repeat(70), '+' + 'new'.repeat(70)];
+        await window.drawRecording([
+          { dir: 'out', verb: 'o', body: { id: 'patch' } },
+          { dir: 'out', verb: 'f', body: { sf: 'patch', s: 1, ops: [['add', 'main', 'patch', null, { id: 'main', k: 'col', c:
+            ['unified', 'split'].map(mode => ({ id: mode, k: 'diff', p: { mode, wrap: false, hunks: [{ lines }] } })),
+          }]] } },
+        ]);
+        const host = document.querySelector('.tsp-surface');
+        host.style.width = '300px';
+        const root = host.shadowRoot;
+        const panel = root.querySelector('.sf-main-viewport');
+        return { panel: panel.scrollWidth === panel.clientWidth,
+          scrolls: Array.from(root.querySelectorAll('.sf-diff-body'), body => {
+            body.scrollLeft = 100;
+            return body.scrollLeft === 100 && body.scrollWidth > body.clientWidth && body.clientWidth <= 300;
+          }) };
+      })()`);
+      assert.deepEqual(scroll, { panel: true, scrolls: [true, true] });
+      console.log("Chromium: unified and split diffs scroll inside a 300px panel");
+    }
+    if (kinds.includes("text") && kinds.includes("md")) {
+      const stable = await evaluate(`(async () => {
+        const out = (verb, body) => ({ dir: 'out', verb, body });
+        const frame = (s, ops) => out('f', { sf: 'reading', s, ops });
+        const rows = Array.from({ length: 160 }, (_, i) => ({ id: 'line-' + i, k: 'text', p: { text: 'Reading row ' + i } }));
+        await window.drawRecording([
+          out('o', { id: 'reading' }),
+          frame(1, [['add', 'main', 'reading', null, { id: 'main', k: 'col', c: [
+            ...rows, { id: 'reply', k: 'md', p: { text: '## Stable block\\n\\nTail', stream: true } },
+          ] }]]),
+        ]);
+        const viewport = document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-main-viewport');
+        const reading = viewport.querySelector('[data-id="line-36"]');
+        const reply = viewport.querySelector('[data-id="reply"]');
+        const block = reply.querySelector('h2');
+        const tick = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const offset = () => reading.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+        viewport.scrollTop = 620;
+        await tick();
+        const before = { offset: offset(), scroll: viewport.scrollTop, height: viewport.scrollHeight };
+        for (let i = 2; i <= 21; i++) {
+          window.recording.accept(frame(i, [['text', 'reply', 'append', '\\n\\nMore words **below**.'], ['text', 'line-159', 'append', ' …more']]));
+          await tick();
+        }
+        return { before, after: { offset: offset(), scroll: viewport.scrollTop, height: viewport.scrollHeight }, sameBlock: !!block && block === reply.querySelector('h2') };
+      })()`);
+      assert.ok(stable.before.scroll > 0 && stable.after.height > stable.before.height, "The fixture must scroll and grow");
+      assert.ok(Math.abs(stable.after.offset - stable.before.offset) < 1, "The reading row moved");
+      assert.equal(stable.after.scroll, stable.before.scroll);
+      assert.equal(stable.sameBlock, true);
+      console.log("Chromium: the reading row and the finished Markdown block stayed put", stable);
+    }
+  }
+  return corpusRecords;
+}
+
+export async function verifyContent(evaluate) {
+  const contentProbe = async css => {
+    const records = [
+      { dir: "out", verb: "o", body: { id: "test" } },
+      { dir: "out", verb: "s", body: { sf: "test", name: "test", css } },
+      { dir: "out", verb: "f", body: { sf: "test", s: 1, ops: [["add", "main", "test", null, {
+        id: "main", k: "col", c: [
+          { id: "probe", k: "button", p: { text: "Visible button" } },
+          { id: "hidden", k: "button", p: { text: "Intentionally hidden", hidden: true } },
+        ],
+      }]] } },
+    ];
+    const drawn = await evaluate(`window.drawRecording(${JSON.stringify(records)}, ${JSON.stringify(css)})`);
+    return drawn.content;
+  };
+  assert.deepEqual(await contentProbe(""), []);
+  assert.deepEqual(await contentProbe('[data-id="probe"] { display: none }'), [
+    { id: "probe", kind: "button", hidden: true, label: "Visible button" },
+  ]);
+  assert.deepEqual(await contentProbe('[data-id="probe"] .sf-btn-label { display: none }'), [
+    { id: "probe", kind: "button", label: "Visible button", rendered: "" },
+  ]);
+}
+
+export async function installRecordingPage(evaluate) {
+  await evaluate(`(async () => {
+    const { mountTsp } = await import('/src/tsp/index.tsx');
+    const { Replay } = await import('/src/engine/replay.ts');
+    const { scopeSheet } = await import('/src/tsp/sheet.ts');
+    const host = document.createElement('main');
+    // The first row of framework.html's grid belongs to the demo toolbar.
+    host.style.gridRow = '2';
+    document.body.replaceChildren(host);
+    const tick = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    function inspectContent(records, root) {
+      let surface;
+      const replay = new Replay({ kinds: {}, roles: [], pending: { kinds: {}, roles: [] } }, {
+        update: model => { surface = model; }, close: () => {}, warn: () => {},
+      });
+      for (const record of records) replay.accept(record);
+      const nodes = Array.from(root.querySelectorAll('[data-id]'));
+      const dom = new Map(nodes.map((element, index) => [element.dataset.id, { element, index }]));
+      const errors = [];
+      const tidy = value => value.replace(/\\s+/g, ' ').trim();
+      const visibility = { opacityProperty: true, visibilityProperty: true };
+      function drawnText(element) {
+        // Scrolling renders content-visibility:auto rows on demand. Check their
+        // text too, but do not count hidden descendants as drawn text.
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+        let value = '';
+        for (let node; (node = walker.nextNode());) {
+          if (node.parentElement?.checkVisibility(visibility)) value += node.data;
+        }
+        return tidy(value);
+      }
+      function plain(value) {
+        if (typeof value === 'string') return value;
+        if (!Array.isArray(value)) return '';
+        return value.map(span => typeof span === 'string' ? span
+          : !span || /(?:^|\\s)(?:hide|key|icon)(?:\\s|$)/.test(span.s) ? '' : span.t ?? '').join('');
+      }
+      function visit(id) {
+        const node = surface.node(id);
+        if (!node || node.props.hidden) return;
+        const { element, index } = dom.get(id) ?? {};
+        // These wrappers deliberately hide content without removing it from the tree.
+        if (element?.closest('.sf-folded, .sf-tool-body[hidden], .sf-agent-kids[hidden], .sf-toast')) return;
+        // The compact tray omits its preview, other cards or extra card detail.
+        if (element?.closest('.sf-tray.tier-dots .sf-tray-peek, .sf-tray.tier-row :is(.sf-tray-card:not(.line), [data-role="omp.tray.meta"])')) return;
+        // The composer shows its viewing label only when the tray cannot show it.
+        if (element?.closest('[data-role="omp.composer.focus"]') && root.querySelector('.sf-tray.viewing:not(.crumb, .tier-dots) .sf-tray-card.viewed')) return;
+        const label = plain(node.kind === 'button' || node.kind === 'text' ? node.props.text : node.kind === 'item' ? node.props.label : '');
+        if (label.trim() && !node.props.truncate && !node.props.clip) {
+          if (!element) errors.push({ id, kind: node.kind, missing: true, label });
+          else if (!element.checkVisibility(visibility)) errors.push({ id, kind: node.kind, hidden: true, label });
+          else {
+            const rendered = drawnText(element);
+            if (!rendered.includes(tidy(label))) errors.push({ id, kind: node.kind, label, rendered });
+            if (node.kind === 'button' && !element.matches('button, [role="button"]')) errors.push({ id, kind: node.kind, notAButton: true });
+          }
+        }
+        const { avatar, end, foot } = node.props;
+        // These slots place named children outside the normal body order.
+        const slots = node.kind === 'message' ? [avatar] : node.kind === 'overlay' ? [end, foot] : [];
+        const order = [slots[0], ...node.children.filter(child => !slots.includes(child)), slots[1]].filter(child => node.children.includes(child));
+        let previous = -1;
+        for (const child of order) {
+          // A compact tray replaces its full cards with status dots.
+          if (element?.matches('.sf-tray.tier-dots') && surface.node(child)?.props.role === 'omp.tray.card') continue;
+          const current = visit(child);
+          if (current === undefined) continue;
+          if (current < previous) errors.push({ id, outOfOrder: child });
+          previous = current;
+        }
+        return index;
+      }
+      for (const id of surface.roots) visit(id);
+      return errors;
+    }
+    window.drawRecording = async (records, sheetText, dark = false, reader = false) => {
+      window.recording?.dispose();
+      let kinds;
+      window.recording = mountTsp(host, { dark, reader, send: message => {
+        if (message.verb === 'r' && message.body.r === 'hello') kinds = message.body.kinds;
+      } });
+      for (const record of records) window.recording.accept(record);
+      await tick();
+      const root = host.querySelector('.tsp-surface')?.shadowRoot;
+      if (!root) return null;
+      const unsupported = [...root.querySelectorAll('.sf-unsupported')].map(node => node.dataset.kind);
+      if (sheetText == null) return unsupported;
+      // Check additions in every frame, even when the last frame has removed the node.
+      const addedKinds = new Set();
+      const added = node => { addedKinds.add(node.k); node.c?.forEach(added); };
+      for (const message of records) if (message.dir === 'out' && message.verb === 'f') {
+        for (const op of message.body.ops) if (op[0] === 'add') added(op[4]);
+      }
+      unsupported.push(...[...addedKinds].filter(kind => !kinds?.includes(kind)));
+      const scope = root.querySelector('[data-scope]').dataset.scope;
+      const report = scopeSheet(sheetText, scope, 0);
+      const actual = report.selectors.map(selector => !!root.querySelector(selector));
+      const copy = document.createDocumentFragment();
+      for (const child of root.children) copy.append(child.cloneNode(true));
+      for (const node of copy.querySelectorAll('[data-kind]')) if (/^[\\w-]+$/.test(node.dataset.kind)) node.classList.add('sf-' + node.dataset.kind);
+      return { unsupported, content: inspectContent(records, root),
+        selectors: report.selectors.map((selector, i) => [selector, actual[i] ? 2 : copy.querySelector(selector) ? 1 : 0]), dropped: report.dropped };
+    };
+  })()`);
+}
+
+export async function verifyStandalone({ base, shots, capture, evaluate, send }) {
+  assert.deepEqual(await evaluate(`(() => {
+    const root = document.querySelector('.tsp-surface').shadowRoot;
+    const labels = { station: 'Field station 7', instruments: 'Instruments ready', log: 'No observations yet', footer: 'Readings saved on this device' };
+    return Array.from(root.querySelectorAll('[data-id]')).filter(node => Object.hasOwn(labels, node.dataset.id))
+      .filter(node => node.textContent.includes(labels[node.dataset.id])).map(node => node.dataset.id);
+  })()`), ["station", "instruments", "log", "footer"], "the independent program keeps its text and order");
+  assert.equal(await evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-surface').dataset.mode`), "screen");
+  if (shots) await capture("standalone");
+
+  if (process.env.COLLAB_WEB_INSPECTOR === "1") {
+    await send("Page.navigate", { url: `${base}/framework.html?corpus` });
+    await evaluate(`(async () => {
+      for (let i = 0; i < 100 && document.querySelector('#timeline')?.hidden !== false; i++) await new Promise(r => setTimeout(r, 20));
+    })()`);
+    assert.deepEqual(await evaluate(`(() => {
+      const scenes = document.querySelector('#scenes');
+      return [scenes.options.length - 1, scenes.value];
+    })()`), [31, "group.jsonl"]);
+    assert.deepEqual(await evaluate(`(async () => {
+      await document.fonts.ready;
+      const reader = document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-reader');
+      const style = getComputedStyle(reader);
+      return [reader.dataset.mode, style.fontSize, style.lineHeight, style.fontFamily === getComputedStyle(document.body).fontFamily, document.fonts.size];
+    })()`), ["inline", "14px", "20px", true, 0], "Collab recordings use local system fonts and the live Reader layout");
+    await evaluate(`(() => {
+      const scenes = document.querySelector('#scenes');
+      scenes.value = 'paper-kite.jsonl';
+      scenes.dispatchEvent(new Event('change'));
+    })()`);
+    const state = async () => evaluate(`(async () => {
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const frame = document.querySelector('#frame');
+      const root = document.querySelector('.tsp-surface')?.shadowRoot;
+      return [frame.valueAsNumber, Number(frame.max), !!root?.querySelector('[data-id="main.13.plan"]')];
+    })()`);
+    let last;
+    for (let i = 0; i < 50; i++) {
+      last = await state();
+      if (last[1] > 1) break;
+    }
+    assert.ok(last[1] > 1);
+    assert.deepEqual(last, [last[1], last[1], true], "the last drawn frame remains after the close record");
+    await evaluate(`document.querySelector('#frame').focus()`);
+    for (const [key, windowsVirtualKeyCode, expected] of [["Home", 36, [1, last[1], false]], ["End", 35, last]]) {
+      await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key, code: key, windowsVirtualKeyCode });
+      await send("Input.dispatchKeyEvent", { type: "keyUp", key, code: key, windowsVirtualKeyCode });
+      assert.deepEqual(await state(), expected, key);
+    }
+    console.log("Chromium: the SDK inspector lists all recordings and seeks backward and forward through Paper Kite");
+    if (shots) await capture("inspector");
+  }
+}

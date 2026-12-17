@@ -331,6 +331,14 @@ in Chromium with a Vite server in the same process:
 CHROMIUM=/path/to/chrome sh web/browser.sh
 ```
 
+Use `sh web/browser.sh --family NAME` to run only one group of checks:
+`styles` (scope, safety, palette and motion), `layout` (Reader, dock, panels
+and scrolling), `input` (terminal flow, keys, editing and IME), or `recordings`
+(the demo, SDK corpus, kind captures, Tern gestures and image preview).
+The full run shares one Chromium session. Put `--family NAME` before the
+optional address and capture arguments. Use `recordings` to capture the
+corpus or specific kinds, and `styles` with `PALETTE_SHOTS=1`.
+
 On Linux, run `node tests/web-lifecycle.mjs /path/to/collab` with the same
 `CHROMIUM` setting to check process and workspace cleanup after `SIGKILL`.
 

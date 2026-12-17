@@ -1,0 +1,775 @@
+import assert from "node:assert/strict";
+import { readJsonl, readKind } from "./kind-browser.mjs";
+import { verifyMemberHeader, verifyPanelStreams } from "./member-browser.mjs";
+
+export async function verifyComposerLayout({ evaluate, send, shots, capture }, { clickKind, harness }) {
+  for (const width of [360, 1000, 1920]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    const records = readKind("checklist");
+    // The live composer and tray sit below the task label. Keep the label away from the window edge.
+    records.push({ dir: "out", verb: "f", body: { sf: "s1", s: 3, ops: [
+      ["add", "dock.footer", "dock", null, { id: "dock.footer", k: "col", c: Array.from({ length: 3 }, (_, i) =>
+        ({ id: `dock.footer.${i}`, k: "text", p: { text: "Editor and status" } })) }],
+      ...(width === 360 ? [["set", "dock.hud", { phases: [{ id: "long", title: "Long task list", items:
+        Array.from({ length: 60 }, (_, i) => ({ id: `task-${i}`, text: `Task ${i}`, status: "pending" })) }] }]] : []),
+    ] } });
+    await evaluate(`window.drawKind(${JSON.stringify(records)}, false)`);
+    const state = () => evaluate(`(async () => {
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      const pill = root.querySelector('.sf-ck-pill');
+      const pop = root.querySelector('.sf-ck-pop');
+      return { open: pill.getAttribute('aria-expanded') === 'true', above: !!pop &&
+        pop.getBoundingClientRect().bottom <= pill.getBoundingClientRect().top,
+        scrolls: !!pop && pop.scrollHeight > pop.clientHeight };
+    })()`);
+    await clickKind(".sf-ck-pill");
+    if (shots) await capture(`task-hud-${width}`);
+    assert.deepEqual(await state(), { open: true, above: true, scrolls: width === 360 }, `task list stays above its label at ${width}px`);
+    await clickKind(".sf-ck-pill");
+    assert.equal((await state()).open, false, "second click closes the task list");
+    await clickKind(".sf-ck-pill");
+    assert.equal((await state()).open, true, "reopen the task list before Escape");
+    await harness("key", "Escape");
+    assert.equal((await state()).open, false, "Escape closes the task list");
+    await clickKind(".sf-ck-pill");
+    assert.equal((await state()).open, true, "reopen the task list before an outside click");
+    await clickKind("12 51"); // A point just inside the layer, above even the long popup.
+    assert.equal((await state()).open, false, "outside click closes the task list");
+    assert.deepEqual(await evaluate("window.kindEvents"), Array.from({ length: 6 }, () =>
+      ({ ev: "activate", id: "dock.hud", item: "hud", sf: "s1" })), "each open and close sends Tern's HUD event");
+
+    // Model and API key windows can sit over a side panel and receive a notice while open.
+    const layers = [{ id: "layer.side", k: "overlay", p: { side: "right", head: "Spend" } },
+      { id: "layer.form", k: "overlay", p: { anchor: "bottom", modal: true, head: "API key" }, c: [
+        { id: "layer.form.save", k: "button", p: { text: "Save changes", actions: { click: "save" } } },
+      ] }];
+    records.push({ dir: "out", verb: "f", body: { sf: "s1", s: 4, ops: [
+      ["add", "layer", "s1", null, { id: "layer", k: "col", c: layers }],
+    ] } });
+    await evaluate(`window.drawKind(${JSON.stringify(records)}, false)`);
+    await evaluate(`window.focusOn('layer.form.save')`);
+    const frame = (s, ops) => evaluate(`window.kind.accept(${JSON.stringify({ dir: "out", verb: "f", body: { sf: "s1", s, ops } })})`);
+    await frame(5, [
+      ["add", "dock.footer.notice", "dock.footer", null, { id: "dock.footer.notice", k: "toast",
+        p: { text: "A member wrote to you", sub: "A notification with an action", action: "open", ttl: 1000 } }],
+    ]);
+    const noticeState = () => evaluate(`(() => {
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      return { focus: root.activeElement?.dataset.id, notice: !!root.querySelector('.sf-toast-layer .toast') };
+    })()`);
+    await new Promise(resolve => setTimeout(resolve, 1200));
+    assert.deepEqual(await noticeState(), { focus: "layer.form.save", notice: false }, "a deferred notice leaves focus in the form");
+    await clickKind("layer.form.save");
+    assert.deepEqual((await evaluate("window.kindEvents")).at(-1),
+      { ev: "action", act: "save", id: "layer.form.save", sf: "s1" }, "notification cannot intercept the form action");
+    if (shots) await capture(`notice-panel-${width}`);
+    await frame(6, [["del", "layer.form"]]);
+    await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
+    assert.equal((await noticeState()).notice, false, "a second panel still defers the notice");
+    await frame(7, [["del", "layer.side"]]);
+    await evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))`);
+    assert.equal((await noticeState()).notice, true, "notice survives longer than its normal display time while a sheet is open");
+    if (shots) await capture(`notice-after-panel-${width}`);
+    await clickKind(".sf-toast-layer .toast button");
+    assert.deepEqual((await evaluate("window.kindEvents")).at(-1),
+      { ev: "action", act: "open", id: "dock.footer.notice", sf: "s1" }, "the preserved notice action still works");
+  }
+  console.log("Chromium: the task HUD closes like Tern; notices retain their action without taking focus from sheets");
+  for (const [width, height] of [[360, 640], [1000, 440], [1440, 440], [1920, 700]]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    const out = (verb, body) => ({ dir: "out", verb, body });
+    const frame = (s, ops) => out("f", { sf: "s1", s, ops });
+    const draw = draft => [out("q", { q: "hello", v: [1], app: "tests", features: ["edit", "send"] }), out("o", { id: "s1", mode: "inline" }), frame(1, [
+      ["add", "dock", "s1", null, { id: "dock", k: "col", c: [
+        ...(width === 360 && draft.length > 100 ? [{ id: "dock.permission", k: "tool", p: { title: "Run", status: "ask",
+          ask: { text: "A long permission prompt\n".repeat(80) } } }] : []),
+        { id: "dock.line", k: "col", p: { role: "omp.editor" }, c: [
+          { id: "dock.line.ed", k: "editor", p: { text: draft, cursor: draft.length, maxLines: 12, sendable: true } },
+          { id: "dock.line.bar", k: "row", p: { role: "omp.composer.bar" }, c: [
+            { id: "dock.line.bar.status", k: "text", p: { text: "Status · Ready" } },
+            { id: "dock.line.bar.send", k: "button", p: { text: "Send", actions: { click: "send" } } },
+          ] },
+        ] },
+      ] }],
+      ["add", "layer", "s1", null, { id: "layer", k: "col", c: [
+        { id: "layer.tasks", k: "overlay", p: { side: "right", head: "Tasks", size: "md", actions: { outside: "close" } }, c: [
+          { id: "layer.tasks.first", k: "button", p: { text: "Open task", actions: { click: "open" } } },
+        ] },
+      ] }],
+      ["focus", "dock.line.ed"],
+    ])];
+    const render = draft => evaluate(`window.drawKind(${JSON.stringify(draw(draft))}, false, 0, { height: ${height}, reader: true })`);
+    const layout = () => evaluate(`(async () => {
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      const scroll = root.querySelector('.sf-ed-scroll');
+      const line = parseFloat(getComputedStyle(scroll).lineHeight);
+      const dock = root.querySelector('.sf-dock').getBoundingClientRect();
+      const bar = root.querySelector('[data-id="dock.line.bar"]').getBoundingClientRect();
+      const card = root.querySelector('.sf-ov-card').getBoundingClientRect();
+      const layer = root.querySelector('.sf-layer').getBoundingClientRect();
+      const first = root.querySelector('[data-id="layer.tasks.first"]').getBoundingClientRect();
+      const caret = scroll.querySelector('.sf-caret').getBoundingClientRect();
+      const visible = scroll.getBoundingClientRect();
+      const pane = root.querySelector('.sf-surface');
+      const css = getComputedStyle(pane);
+      // The point of the dock under the panel's middle.
+      const hit = root.elementFromPoint(card.x + card.width / 2, dock.y + dock.height / 2);
+      const beside = pane.dataset.sheet === 'beside';
+      return { line, pane: pane.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom),
+        height: visible.height, inner: scroll.scrollHeight, fits: bar.bottom <= dock.bottom + 1,
+        beside, card: card.height, full: Math.abs(card.top - layer.top) <= 1 && Math.abs(card.bottom - layer.bottom) <= 1,
+        // Beside, nothing of the dock is under the panel. Over, the panel draws and takes presses over the dock.
+        clear: beside ? card.left >= dock.right - 1 : !!hit?.closest('.sf-ov-card'),
+        room: first.bottom <= card.bottom + 1,
+        caret: caret.bottom <= visible.bottom + 1 && caret.top >= visible.top - 1 };
+    })()`);
+    await render("Done");
+    const opened = await layout();
+    assert.ok(opened.full && opened.clear, `the side panel is full height and beside or over the whole dock at ${width}px: ${JSON.stringify(opened)}`);
+    // The 400px panel, the 720px composer column and the surface's two 10px insets.
+    assert.equal(opened.beside, width >= 1140, `the panel sits beside the conversation only where the composer's column fits whole at ${width}px`);
+    if (opened.beside) {
+      await clickKind("dock.line.ed");
+      await harness("type", "x");
+      const edited = (await evaluate("window.kindEvents")).at(-1);
+      assert.equal(edited?.ev, "edit", "type into the editor without sending a key to the side panel");
+      assert.equal(edited?.id, "dock.line.ed");
+      assert.equal(edited?.text, "x");
+      await harness("key", "Enter");
+      assert.equal((await evaluate("window.kindEvents")).at(-1)?.ev, "send", "Enter submits the editor instead of closing the panel");
+      await clickKind("dock.line.bar.send");
+      assert.deepEqual((await evaluate("window.kindEvents")).at(-1),
+        { ev: "action", id: "dock.line.bar.send", act: "send", sf: "s1" });
+      assert.ok((await evaluate("window.kindEvents")).every(event => event.act !== "close"),
+        "a press on the composer or Send beside the panel leaves it open");
+    } else {
+      // Over the dock, as in Tern, the keys are the program's, for the panel.
+      await harness("type", "x");
+      assert.deepEqual((await evaluate("window.kindEvents")).at(-1), { k: "x" }, "typed text over the dock goes to the program");
+      await harness("key", "Escape");
+      assert.ok("k" in (await evaluate("window.kindEvents")).at(-1), "Esc goes to the program, which closes the panel");
+      assert.ok((await evaluate("window.kindEvents")).every(event => event.ev !== "edit" && event.ev !== "send"),
+        "the covered composer neither edits nor sends");
+    }
+    if (width === 1440) {
+      // A half-typed draft and its focus survive the panel moving from beside to over and back, 1px either side of the limit.
+      const echo = (text, s) => evaluate(`window.kind.accept(${JSON.stringify(frame(s, [["set", "dock.line.ed", { text, cursor: text.length }]]))})`);
+      const focused = () => evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-editor.focused')?.dataset.id ?? null`);
+      await render("");
+      await harness("type", "ab");
+      await echo("ab", 2);
+      // A selected draft keeps its selection but takes no key under the panel.
+      // The primary key, as the recorded gestures write it: Chromium gets Ctrl.
+      await harness("key", "Meta+a");
+      const before = (await evaluate("window.kindEvents")).length;
+      await send("Emulation.setDeviceMetricsOverride", { width: 1140, height, deviceScaleFactor: 1, mobile: false });
+      assert.ok((await layout()).beside, "at the limit the panel still sits beside");
+      await send("Emulation.setDeviceMetricsOverride", { width: 1139, height, deviceScaleFactor: 1, mobile: false });
+      const over = await layout();
+      assert.ok(!over.beside && over.full && over.clear, `narrowed 1px below the limit, the panel covers the dock: ${JSON.stringify(over)}`);
+      assert.equal(await focused(), "dock.line.ed", "the composer keeps the focus over the dock");
+      assert.equal(await evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelector('[data-id="dock.line.ed"] .sf-ed-text').textContent`), "ab",
+        "the half-typed draft stays");
+      await harness("type", "c");
+      assert.deepEqual((await evaluate("window.kindEvents")).at(-1), { k: "c" });
+      await harness("key", "Backspace");
+      const under = (await evaluate("window.kindEvents")).slice(before);
+      assert.ok(under.length === 2 && under.every(event => "k" in event), `the covered selection edits nothing: ${JSON.stringify(under)}`);
+      assert.equal(await evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelector('[data-id="dock.line.ed"] .sf-ed-text').textContent`), "ab");
+      await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+      assert.ok((await layout()).beside);
+      assert.equal(await focused(), "dock.line.ed", "the composer keeps the focus beside the panel again");
+      await harness("type", "d");
+      const edited = (await evaluate("window.kindEvents")).at(-1);
+      assert.ok(edited.ev === "edit" && edited.id === "dock.line.ed" && edited.text === "d" && edited.from === 0 && edited.to === 2, `beside the panel again, typing edits the draft: ${JSON.stringify(edited)}`);
+    }
+    if (width === 1440) {
+      let seq = 1;
+      const echo = (text, cursor = text.length) => evaluate(`window.kind.accept(${JSON.stringify(frame(++seq, [["set", "dock.line.ed", { text, cursor }]]))})`);
+      const lastFieldEvent = () => evaluate(`window.kindEvents.filter(e => e.id === "dock.line.ed").at(-1)`);
+      await render("");
+      await harness("type", "ab");
+      await echo("a");
+      await harness("type", "c");
+      assert.deepEqual(await lastFieldEvent(), { ev: "edit", id: "dock.line.ed", from: 2, to: 2, text: "c", cursor: 3, len: 2, sf: "s1" },
+        "a partial echo keeps the edit that the app has not drawn yet");
+      await echo("abc");
+      await harness("key", "Enter");
+      await echo("");
+      await harness("key", "Enter");
+      await harness("type", "d");
+      assert.equal((await lastFieldEvent()).len, 0, "the first edit after send uses an empty draft");
+      await harness("key", "Enter");
+      assert.deepEqual(await evaluate(`window.kindEvents.filter(e => e.ev === "send").map(e => e.text)`), ["abc", "d"],
+        "the next message contains only its own text; a second Enter cannot repeat the first");
+      seq = 1;
+      await render("");
+      await harness("commit", "abc");
+      await echo("abc");
+      await harness("key", "Enter");
+      await harness("key", "Enter");
+      await echo("");
+      await harness("key", "Enter");
+      assert.deepEqual(await evaluate(`window.kindEvents.filter(e => e.ev === "send").map(e => e.text)`), ["abc"],
+        "a cleared draft cannot resurrect a previously echoed edit");
+      seq = 1;
+      await render("");
+      await harness("type", "ab");
+      await harness("key", "Backspace");
+      await echo("a");
+      await echo("ab");
+      await harness("key", "Enter");
+      assert.deepEqual(await evaluate(`window.kindEvents.filter(e => e.ev === "send").map(e => e.text)`), ["a"],
+        "a repeated echo cannot acknowledge the later Backspace before its turn");
+    }
+    for (const [count, draft] of [[1, ""], [3, "a\nb\nc"], [40, Array.from({ length: 40 }, () => "Line").join("\n")]]) {
+      await render(draft);
+      const state = await layout();
+      assert.ok(Math.abs(state.height - Math.min(count * state.line, 12 * state.line, state.pane * .4)) <= 1,
+        `draft uses its lines up to the pane cap at ${width}px: ${JSON.stringify(state)}`);
+      assert.ok(state.fits && state.caret && state.full && state.clear && state.room, "the footer, caret and side panel remain reachable");
+      assert.equal(state.card, opened.card, `a short or tall dock leaves the panel's height alone at ${width}px`);
+      if (count === 40) {
+        assert.ok(state.inner > state.height, "only the long draft needs an internal scrollbar");
+        if (shots) await capture(`composer-and-panel-${width}`);
+      }
+    }
+    await evaluate(`window.kind.accept(${JSON.stringify(frame(2, [["add", "layer.modal", "layer", null,
+      { id: "layer.modal", k: "overlay", p: { head: "Modal", modal: true } }]]))})`);
+    assert.ok(await evaluate(`Boolean(document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-dock.sf-covered'))`),
+      "a modal above the side panel still covers the dock");
+    await clickKind("dock.line.ed");
+    await harness("type", "y");
+    await harness("key", "Enter");
+    assert.ok((await evaluate("window.kindEvents")).every(event => event.ev !== "edit" && event.ev !== "send"),
+      "the side panel does not let addressed editing or sending bypass a modal");
+  }
+  console.log("Chromium: short and long drafts keep their footer and caret; a side panel stays open while composing");
+  const replyLayouts = [];
+  for (const [width, dark] of [[1440, false], [1440, true], [360, false]]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    const out = (verb, body) => ({ dir: "out", verb, body });
+    const frame = (s, ops) => out("f", { sf: "reply", s, ops });
+    const region = (id, c) => ["add", id, "reply", null, { id, k: "col", c }];
+    const thread = "layer.inbox.thread";
+    const message = (i, panel) => {
+      const id = `${panel ? thread : "main"}.${i}`;
+      return { id, k: "message", p: { author: "@reader", side: "start", ...(panel && { chatPart: "reply" }) }, c: [
+        { id: `${id}.t`, k: "md", p: { text: `**Note ${i}.** ${"This example has enough text to wrap onto another line. ".repeat(3)}\n\nLast line of note ${i}.` } },
+      ] };
+    };
+    const records = [out("o", { id: "reply", mode: "inline" }), frame(1, [
+      region("main", Array.from({ length: 18 }, (_, i) => message(i, false))),
+      region("dock", [{ id: "dock.editor", k: "editor", p: { placeholder: "Message the group" } }]),
+      region("layer", [{ id: "layer.inbox", k: "overlay", p: {
+        head: "@reader", side: "right", role: "collab.inbox", end: "layer.inbox.end", foot: "layer.inbox.foot",
+      }, c: [
+        { id: thread, k: "scroll", p: { stick: "end", grow: true }, c: Array.from({ length: 10 }, (_, i) => message(i, true)) },
+        { id: "layer.inbox.end", k: "row", p: { gap: "sm" }, c: ["Back", "Show in stream", "Expand"].map((text, i) =>
+          ({ id: `layer.inbox.end.${i}`, k: "button", p: { text } })) },
+        { id: "layer.inbox.foot", k: "editor", p: { variant: "field", placeholder: [{ t: "⇥ Tab" }, { t: "  Review the example" }] } },
+      ] }]),
+      ["focus", "layer.inbox.foot"],
+    ])];
+    await evaluate(`window.drawKind(${JSON.stringify(records)}, ${dark}, 0, { height: 700, reader: true })`);
+    const inside = body => evaluate(`(async () => {
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      const view = root.querySelector('[data-id="${thread}"] .sf-scroll-view');
+      ${body}
+    })()`);
+    // The scroll event comes a frame later: the reply after it arrives once the reader has left the end.
+    await inside("view.scrollTop -= 52; await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));");
+    const newer = message(10, true);
+    await evaluate(`window.kind.accept(${JSON.stringify(frame(2, [["add", newer.id, thread, null, newer]]))})`);
+    const reading = await inside(`
+      const jump = root.querySelector('.sf-scroll-jump');
+      const field = root.querySelector('[data-id="layer.inbox.foot"]');
+      return { label: jump.textContent, below: jump.getBoundingClientRect().top >= view.getBoundingClientRect().bottom - 1,
+        caret: field.querySelector('.sf-caret').getBoundingClientRect().right,
+        hint: field.querySelector('.sf-ed-ph').getBoundingClientRect().left };
+    `);
+    if (shots) await capture(`reader-reply-${width}${dark ? "-dark" : ""}`);
+    await clickKind(".sf-scroll-jump");
+    const end = await inside(`
+      const last = view.lastElementChild.getBoundingClientRect();
+      const viewport = view.getBoundingClientRect();
+      return { gap: view.scrollHeight - view.scrollTop - view.clientHeight,
+        lastVisible: last.bottom <= viewport.bottom + 1 && last.bottom > viewport.top,
+        jump: !!root.querySelector('.sf-scroll-jump') };
+    `);
+    replyLayouts.push({ width, reading, end });
+  }
+  for (const { width, reading, end } of replyLayouts) {
+    assert.equal(reading.label, "1 new ↓");
+    assert.ok(reading.below, `the unread button does not cover the reply thread at ${width}px: ${JSON.stringify(reading)}`);
+    assert.ok(reading.caret <= reading.hint, `the caret does not overlap the Tab hint at ${width}px: ${JSON.stringify(reading)}`);
+    assert.ok(end.gap <= 1 && end.lastVisible && !end.jump, `jump shows the whole last line at ${width}px: ${JSON.stringify(end)}`);
+  }
+  console.log("Chromium: the unread button and Tab hint stay clear of the reply thread and caret");
+  for (const width of [360, 768, 1100, 1280, 1440, 1920]) {
+    const resize = width => send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    await resize(width);
+    const out = (verb, body) => ({ dir: "out", verb, body });
+    const frame = (s, ops) => out("f", { sf: "side", s, ops });
+    const region = (id, c) => ["add", id, "side", null, { id, k: "col", c }];
+    const records = [out("o", { id: "side", mode: "inline" }), frame(1, [
+      region("main", Array.from({ length: 45 }, (_, i) => ({ id: `main.${i}`, k: "card", c: [
+        { id: `main.${i}.body`, k: "text", p: { text: `${i}: ${"A long line that wraps as the conversation narrows. ".repeat(5)}` } },
+      ] }))),
+      region("dock", [{ id: "dock.editor", k: "editor", p: { placeholder: "Write a reply" } }]),
+      region("layer", []),
+    ])];
+    await evaluate(`window.drawKind(${JSON.stringify(records)}, false, 0, { height: 700, reader: true })`);
+    let seq = 1;
+    const apply = (...ops) => evaluate(`window.kind.accept(${JSON.stringify(frame(++seq, ops))})`);
+    const panel = (id, props) => ["add", id, "layer", null, { id, k: "overlay", p: { head: "Conversation", ...props } }];
+    const layout = () => evaluate(`(async () => {
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      const view = root.querySelector('.sf-main-viewport');
+      const box = selector => root.querySelector(selector)?.getBoundingClientRect().toJSON();
+      return { view: box('.sf-main-viewport'), main: box('.sf-main'), dock: box('[data-id="dock.editor"]'),
+        card: box('[data-id="layer.side"] > .sf-ov-card'), row: box('[data-id="main.19"]'), layer: box('.sf-layer'),
+        beside: root.querySelector('.sf-surface').dataset.sheet === 'beside',
+        gap: view.scrollHeight - view.scrollTop - view.clientHeight, following: view.hasAttribute('data-following'),
+        spill: view.scrollWidth - view.clientWidth };
+    })()`);
+    const centered = ({ view, main, dock }) => {
+      for (const item of [main, dock]) assert.ok(Math.abs(item.left + item.width / 2 - view.left - view.width / 2) <= 1);
+    };
+    const sideFits = (state, side, reserve) => {
+      centered(state);
+      assert.ok(Math.abs(state.card.top - state.layer.top) <= 1 && Math.abs(state.card.bottom - state.layer.bottom) <= 1,
+        `the ${side} panel runs the surface's full height at ${width}px: ${JSON.stringify(state)}`);
+      assert.equal(state.beside, reserve, "the surface says whether the panel sits beside the conversation");
+      if (reserve) assert.ok(side === "right" ? state.dock.right <= state.card.left : state.dock.left >= state.card.right,
+        `the main editor stays beside the ${side} panel at ${width}px`);
+      assert.ok(state.spill <= 1, "the transcript wraps without horizontal overflow");
+      if (reserve) assert.ok(side === "right" ? state.view.right <= state.card.left : state.view.left >= state.card.right,
+        `conversation overlaps the ${side} panel at ${width}px: ${JSON.stringify(state)}`);
+      else assert.equal(state.view.width, closed.view.width, "a narrow panel floats without resizing the conversation");
+    };
+    const closed = await layout();
+    await apply(panel("layer.side", { side: "right" }));
+    const right = await layout();
+    if (shots) await capture(`reader-panel-${width}`);
+    // Beside only where the 720px composer column fits whole next to the panel and the surface's 10px insets.
+    sideFits(right, "right", width >= 1140);
+    assert.ok(right.following && right.gap <= 2, "opening the panel preserves following");
+    await apply(["set", "layer.side", { side: "left" }]);
+    sideFits(await layout(), "left", width >= 1140);
+    await apply(["set", "layer.side", { size: 0.5 }]);
+    sideFits(await layout(), "left", width >= 1480);
+    await apply(["set", "layer.side", { side: "right", size: 0.9 }]);
+    sideFits(await layout(), "right", false);
+    await apply(["set", "layer.side", { size: "md", hidden: true }]);
+    assert.deepEqual((await layout()).view, closed.view, "hide restores the original width");
+    await apply(["set", "layer.side", { hidden: false, modal: true }]);
+    assert.deepEqual((await layout()).view, closed.view, "a modal does not reserve space");
+    await apply(["del", "layer.side"]);
+    await evaluate(`(() => {
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      const view = root.querySelector('.sf-main-viewport');
+      view.scrollTop += root.querySelector('[data-id="main.19"]').getBoundingClientRect().top - view.getBoundingClientRect().top;
+    })()`);
+    const reading = await layout();
+    assert.ok(!reading.following);
+    await apply(panel("layer.side", { side: "right" }));
+    assert.ok(Math.abs((await layout()).row.top - reading.row.top) <= 2, "the row being read stays in place on open");
+    if (width === 1440) {
+      await resize(1140);
+      assert.equal((await layout()).view.width, 720, "the panel reserves space where the composer's column just fits");
+      await resize(1139);
+      assert.equal((await layout()).view.width, 1119, "1px narrower, the panel opens over and the conversation keeps its width");
+      assert.ok(Math.abs((await layout()).row.top - reading.row.top) <= 2, "the row being read stays in place on resize");
+      await resize(width);
+      sideFits(await layout(), "right", true);
+    }
+    await apply(["del", "layer.side"]);
+    assert.deepEqual((await layout()).view, closed.view, "close restores the original column");
+    assert.ok(Math.abs((await layout()).row.top - reading.row.top) <= 2, "the row being read stays in place on close");
+  }
+  console.log("Chromium: side panels reserve space only where the composer's 720px column fits whole, else open over; neither loses the reading position");
+  await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+}
+
+export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
+  await verifyPanelStreams(evaluate);
+  await verifyMemberHeader(evaluate);
+  const receipt = readJsonl(new URL("../fixtures/turn-receipt.jsonl", import.meta.url));
+  for (const width of [1100, 360]) for (const dark of [false, true]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 420, deviceScaleFactor: 1, mobile: false });
+    const layout = await evaluate(`(async () => {
+      await window.drawRecording(${JSON.stringify(receipt)}, null, ${dark}, true);
+      const root = document.querySelector('main .tsp-surface').shadowRoot;
+      const part = (suffix = '') => root.querySelector('[data-role="omp.fleet.receipt' + suffix + '"]');
+      const box = node => node.getBoundingClientRect();
+      const card = box(part()), head = box(part('.head')), line = box(part('.line'));
+      const show = box(part('.acts').querySelector('button'));
+      const name = box(part('.name')), verb = box(part('.verb')), meta = box(part('.meta'));
+      return {
+        spaced: follows(name, verb) && follows(verb, meta),
+        startsTogether: name.top < show.bottom && name.bottom > show.top,
+        sameLine: Math.abs(name.top - verb.top) <= 1 && Math.abs(verb.top - meta.top) <= 1,
+        fits: head.right < show.left && Math.abs(show.right - card.right) <= 1 && card.right <= ${width},
+        changesBelow: line.height > 0 && line.top >= Math.max(head.bottom, show.bottom),
+        theme: getComputedStyle(root.querySelector('.sf-surface')).colorScheme,
+      };
+      function follows(a, b) { return b.top >= a.bottom || b.left > a.right; }
+    })()`);
+    if (shots) await capture(`turn-receipt-${width}-${dark ? "dark" : "light"}`);
+    assert.equal(layout.theme, dark ? "dark" : "light");
+    assert.ok(layout.spaced && layout.startsTogether && layout.fits && layout.changesBelow && (width === 360 || layout.sameLine),
+      `${width}px ${dark ? "dark" : "light"} turn receipt: ${JSON.stringify(layout)}`);
+  }
+  console.log("Chromium: turn receipt gaps, Show alignment and file line passed at 1100 and 360 pixels");
+
+  for (const width of [360, 768, 1100, 1920]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 440, deviceScaleFactor: 1, mobile: false });
+    const reader = await evaluate(`(async () => {
+      const region = (id, c) => ['add', id, 'reader', null, { id, k: 'col', c }];
+      const text = (id, value) => ({ id, k: 'text', p: { text: value } });
+      const records = [
+        { dir: 'out', verb: 'o', body: { id: 'reader', role: 'demo.chat' } },
+        { dir: 'out', verb: 'f', body: { sf: 'reader', s: 1, ops: [
+          region('main', [text('prose', 'A message'), text('second', 'Another message'),
+            { id: 'source', k: 'code', p: { text: 'fn main() {}' } }]),
+          region('dock', [
+            { id: 'permission', k: 'tool', p: { title: 'Run', status: 'ask', ask: { text: 'A long permission\\n'.repeat(80) } } },
+            { id: 'composer', k: 'col', p: { role: 'omp.editor' }, c: [
+              { id: 'entry', k: 'editor', p: { text: 'A long draft\\n'.repeat(40), maxLines: 8 } }, text('bar', 'Status bar')] },
+          ]),
+        ] } },
+      ];
+      const host = document.querySelector('main');
+      host.style.height = '100vh'; host.style.width = '${width}px';
+      await window.drawRecording(records, null, false, true);
+      const root = host.querySelector('.tsp-surface').shadowRoot;
+      const item = s => root.querySelector(s);
+      const rect = s => item(s).getBoundingClientRect();
+      const font = s => getComputedStyle(item(s)).fontFamily;
+      const main = rect('.sf-main'), editor = rect('[data-id="entry"]'), bar = rect('[data-id="bar"]');
+      const dock = rect('.sf-dock'), button = rect('.sf-tool-ask-btn'), summary = item('.sf-tool-ask-text');
+      return { width: main.width, aligned: Math.abs(main.left + main.right - editor.left - editor.right) <= 2,
+        gap: getComputedStyle(item('.sf-main')).rowGap,
+        barBottom: bar.bottom <= dock.bottom, bottomGap: rect('.sf-surface').bottom - rect('[data-composer-part="composer"]').bottom,
+        editor: editor.height, scroll: summary.scrollHeight > summary.clientHeight && summary.clientHeight > 0,
+        allow: button.height > 0 && button.bottom < editor.top,
+        spill: item('.sf-main-viewport').scrollWidth > item('.sf-main-viewport').clientWidth,
+        prose: font('[data-id="prose"]'), input: font('[data-id="entry"]'), code: font('[data-id="source"]') };
+    })()`);
+    assert.equal(reader.gap, "20px");
+    assert.ok(width >= 1100 ? reader.width === 880 : reader.width < width);
+    assert.ok(reader.aligned && reader.editor > 0 && reader.barBottom && reader.scroll && reader.allow && !reader.spill, JSON.stringify(reader));
+    assert.equal(reader.bottomGap, 10, "short window keeps room for the permission and draft");
+    if (shots && (width === 360 || width === 1100)) {
+      await capture(`composer-permission-${width}-light`);
+      await evaluate(`(() => { document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-surface').dataset.theme = 'dark'; })()`);
+      await capture(`composer-permission-${width}-dark`);
+    }
+    assert.equal(reader.prose, reader.input);
+    assert.match(reader.prose, /system-ui/);
+    assert.match(reader.code, /monospace/);
+  }
+  await evaluate(`window.recording.dispose(); document.querySelector('main').style.width = document.querySelector('main').style.height = ''`);
+  await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+  console.log("Chromium: Reader alignment, fixed composer, permission scrolling and typography passed at four widths");
+
+  // #26916's dock as collab draws it (fixtures/dock.jsonl): four checks, the status row with a long task, eleven
+  // members and a suggestion, with the tray at its start, scrolled into the middle and at its end. The checks
+  // stand at 51.7s, 1m 20s, 10m 20s and 12h 05m. The composer views a member and goes back at the same width:
+  // the Main column narrows the strip, and the cards fit it again.
+  const ages = { c2066: 51_700, c2080: 80_000, c2083: 620_000, c2075: 43_500_000 };
+  const aged = node => {
+    if (!node || typeof node !== "object") return;
+    const check = /^dock\.checks\.(c\d+)\.time$/.exec(node.id ?? "");
+    if (check) node.p.stopped = ages[check[1]];
+    const member = /^dock\.tray\.(fable|web1|opus)\.head\.time$/.exec(node.id ?? "");
+    if (member) node.p.stopped = { fable: 59_900, web1: 85_000, opus: 3_723_000 }[member[1]];
+    if (node.id === "dock.tray.fable.meta.stats") Object.assign(node.p, { value: 1, label: "100%" });
+    if (node.id === "dock.tray.fable.meta.runs.0") node.p.text = "TyPQ gypq çığ";
+    Object.values(node).forEach(aged);
+  };
+  const dockRecords = readJsonl(new URL("../fixtures/dock.jsonl", import.meta.url))
+    .filter(record => record.verb !== "x");
+  dockRecords.forEach(aged);
+  dockRecords.find(record => record.verb === "f").body.ops.push(["focus", "dock.line.ed"]);
+  const composerFocus = `(() => {
+    const root = document.querySelector('.tsp-surface').shadowRoot;
+    const composer = root.querySelector('[data-composer-part="composer"]');
+    return [root.activeElement?.matches('textarea.sf-ime'), getComputedStyle(composer).outlineStyle];
+  })()`;
+  const viewing = (s, on) => JSON.stringify({ dir: "out", verb: "f", body: { sf: "s1", s, ops: [on
+    ? ["add", "dock.focus", "dock.line", null, { id: "dock.focus", k: "row", p: { role: "omp.composer.focus" }, c: [
+      { id: "dock.focus.agent", k: "text", p: { role: "omp.composer.agent", text: "@luna" } },
+      { id: "dock.focus.exit", k: "text", p: { role: "omp.composer.exit", text: "Back" } }] }]
+    : ["del", "dock.focus"]] } });
+  for (const width of [360, 768, 1100, 1920]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`window.drawRecording(${JSON.stringify(dockRecords)}, null, false, true)`);
+    if (width === 1100) {
+      const point = await evaluate(`(() => {
+        const root = document.querySelector('.tsp-surface').shadowRoot;
+        const editor = root.querySelector('.sf-editor').getBoundingClientRect();
+        return { x: editor.left + editor.width / 2, y: editor.top + editor.height / 2 };
+      })()`);
+      const click = async () => {
+        for (const type of ["mousePressed", "mouseReleased"])
+          await send("Input.dispatchMouseEvent", { ...point, type, button: "left", clickCount: 1 });
+        await evaluate(`new Promise(r => requestAnimationFrame(r))`);
+      };
+      await click();
+      assert.deepEqual(await evaluate(composerFocus), [true, "none"], "mouse focus shows only the caret");
+      for (const type of ["keyDown", "keyUp"])
+        await send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+      assert.deepEqual(await evaluate(composerFocus), [true, "solid"], "Tab shows a focus ring on the active composer");
+      await click();
+      assert.deepEqual(await evaluate(composerFocus), [true, "none"], "a click removes the keyboard ring");
+    }
+    for (const [s, member] of [[1, false], [2, true], [3, false]]) {
+      // The viewing header stays hidden, so only the Main column changes the strip's width: the dock keeps its size.
+      if (s > 1) await evaluate(`(() => {
+        const root = document.querySelector('.tsp-surface').shadowRoot;
+        if (!root.querySelector('#dock-header-hidden')) root.append(Object.assign(document.createElement('style'),
+          { id: 'dock-header-hidden', textContent: '[data-id="dock.focus"] { display: none }' }));
+        window.recording.accept(${viewing(s, member)});
+      })()`);
+      for (const at of ["end", "middle", "start"]) await dockAt(width, member, at);
+      if (shots && member) await capture(`dock-${width}-member`);
+    }
+    const largeLabel = await evaluate(`(() => {
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      const pill = root.querySelector('[data-role="omp.hud.todo"] .sf-ck-pill');
+      const before = pill.getBoundingClientRect().height;
+      const style = getComputedStyle(pill);
+      const detail = [style.fontSize, style.lineHeight];
+      pill.style.setProperty('--theme-detail-line', '40px');
+      const box = pill.getBoundingClientRect();
+      const whole = [...pill.querySelectorAll('.t, .n')].every(el => {
+        const text = el.getBoundingClientRect();
+        return text.height >= 40 && text.top >= box.top && text.bottom <= box.bottom;
+      });
+      const fits = whole && pill.querySelector('.n').scrollWidth <= pill.querySelector('.n').clientWidth;
+      pill.style.removeProperty('--theme-detail-line');
+      return { detail, grows: box.height > before, fits };
+    })()`);
+    assert.deepEqual(largeLabel, { detail: ["13px", "18px"], grows: true, fits: true }, `task label grows with text at ${width}px`);
+    const trayText = await evaluate(`(async () => {
+      const host = document.querySelector('.tsp-surface');
+      const root = host.shadowRoot;
+      const label = root.querySelector('[data-id="dock.tray.fable.meta.runs.0"]');
+      const card = label.closest('.sf-tray-card');
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      const measure = () => {
+        const limit = card.getBoundingClientRect().bottom;
+        return { glyphs: limit - range.getBoundingClientRect().bottom, row: limit - label.getBoundingClientRect().bottom,
+          overflow: document.documentElement.scrollWidth - innerWidth };
+      };
+      const normal = measure();
+      host.style.setProperty('--tsp-sans', 'DejaVu Sans Mono, monospace');
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const wide = measure();
+      host.style.removeProperty('--tsp-sans');
+      return { normal, wide };
+    })()`);
+    for (const [font, { glyphs, row, overflow }] of Object.entries(trayText)) {
+      assert.ok(glyphs >= 2 && row >= 2 && overflow === 0, `${width}px ${font}: keep the card's last row inside the card (${glyphs}, ${row}, ${overflow})`);
+    }
+    if (shots) {
+      await capture(`dock-${width}`);
+      await evaluate(`window.drawRecording(${JSON.stringify(dockRecords)}, null, true, true)`);
+      await capture(`dock-${width}-dark`);
+    }
+    // The open task list stands in the window, above its label.
+    const openList = () => evaluate(`(async () => {
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      const pill = root.querySelector('[data-role="omp.hud.todo"] .sf-ck-pill');
+      pill.click();
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const card = root.querySelector('.sf-ck-pop');
+      const pop = card.getBoundingClientRect(), label = pill.getBoundingClientRect();
+      const max = () => parseFloat(getComputedStyle(card).maxHeight);
+      const capped = max() === 420;
+      card.style.setProperty('--theme-task-list-height', '40px');
+      const themed = max() === 40;
+      card.style.setProperty('--theme-task-list-height', '10000px');
+      const placed = max() === parseFloat(card.style.getPropertyValue('--ck-room')) && max() < 700;
+      card.style.removeProperty('--theme-task-list-height');
+      return { inside: pop.left >= 0 && pop.right <= innerWidth && pop.top >= 0, above: pop.bottom <= label.top,
+        capped, themed, placed };
+    })()`);
+    assert.deepEqual(await openList(), { inside: true, above: true, capped: true, themed: true, placed: true }, `task list at ${width}px`);
+    if (shots) {
+      await capture(`dock-${width}-open-dark`);
+      await evaluate(`window.drawRecording(${JSON.stringify(dockRecords)}, null, false, true)`);
+      await openList();
+      await capture(`dock-${width}-open`);
+    }
+  }
+  for (const dark of [false, true]) {
+    await evaluate(`window.drawRecording(${JSON.stringify(dockRecords)}, null, ${dark}, true)`);
+    const colors = await evaluate(`(async () => {
+      const extras = 'dock.line.bar.extras';
+      window.recording.accept({ dir: 'out', verb: 'f', body: { sf: 's1', s: 2, ops: [
+        ['set', extras + '.unread', { text: [{ t: 'messages · 1 new', s: 'warning' }], tone: 'warning' }],
+        ['add', extras + '.restart', extras, null, { id: extras + '.restart', k: 'seg',
+          p: { text: 'Code is newer', icon: 'repeat', tone: 'success', side: 'right' } }],
+      ] } });
+      await new Promise(r => requestAnimationFrame(r));
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      const color = (suffix, part) => getComputedStyle(root.querySelector('[data-id="' + extras + suffix + '"] ' + part)).color;
+      const gray = color('.crew', '.sf-seg-t');
+      return { neutral: ['.sf-seg-t', '.sf-seg-ic'].every(part => color('.restart', part) === gray),
+        semantic: color('.unread', '.sf-seg-ic') === gray && color('.unread', '.sf-run') !== gray };
+    })()`);
+    assert.deepEqual(colors, { neutral: true, semantic: true }, `composer bar in ${dark ? "dark" : "light"} mode`);
+  }
+  await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
+  for (const dark of [false, true]) {
+    await evaluate(`window.drawRecording(${JSON.stringify(dockRecords)}, null, ${dark}, true)`);
+    const point = await evaluate(`(() => {
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      const b = root.querySelector('.sf-tray-card').getBoundingClientRect();
+      return { x: b.left + b.width / 2, y: b.top + b.height / 2 };
+    })()`);
+    if (shots) await capture(`tray-start-${dark ? "dark" : "light"}`);
+    for (const type of ["mousePressed", "mouseReleased"])
+      await send("Input.dispatchMouseEvent", { ...point, type, button: "left", clickCount: 1 });
+    const selected = await evaluate(`(() => {
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      const card = root.querySelector('.sf-tray-card[aria-selected="true"]');
+      const meter = card?.querySelector('.sf-mt-lbl');
+      return { card: card?.dataset.id, fill: card && getComputedStyle(card).backgroundColor,
+        meter: meter?.textContent, inset: meter && Math.round(card.getBoundingClientRect().right - meter.getBoundingClientRect().right) };
+    })()`);
+    assert.equal(selected.card, "dock.tray.fable");
+    assert.notEqual(selected.fill, "rgba(0, 0, 0, 0)");
+    assert.deepEqual([selected.meter, selected.inset], ["100%", 12], "the whole label sits 12 px inside the separator");
+    if (shots) await capture(`tray-selected-${dark ? "dark" : "light"}`);
+  }
+  const scrollbars = () => evaluate(`(() => {
+    const root = document.querySelector('.tsp-surface').shadowRoot;
+    const surface = root.querySelector('.sf-surface');
+    const probe = surface.appendChild(document.createElement('i'));
+    probe.style.color = 'var(--theme-scroll-thumb)';
+    const thumb = getComputedStyle(probe).color;
+    probe.remove();
+    const all = [surface, ...surface.querySelectorAll('*')];
+    return {
+      color: getComputedStyle(surface).scrollbarColor, thumb,
+      inherited: all.every(el => getComputedStyle(el).scrollbarColor === getComputedStyle(surface).scrollbarColor),
+      wide: all.filter(el => !['thin', 'none'].includes(getComputedStyle(el).scrollbarWidth)).map(el => el.className),
+      gutter: getComputedStyle(root.querySelector('.sf-main-viewport')).scrollbarGutter,
+    };
+  })()`);
+  await evaluate(`window.drawRecording(${JSON.stringify(dockRecords)}, null, false, true)`);
+  const light = await scrollbars();
+  await evaluate(`(() => { document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-surface').dataset.theme = 'dark'; })()`);
+  const dark = await scrollbars();
+  for (const bars of [light, dark]) {
+    assert.ok(bars.color === `${bars.thumb} rgba(0, 0, 0, 0)` && bars.inherited && !bars.wide.length &&
+      bars.gutter === "stable both-edges", `themed thin scrollbars: ${JSON.stringify(bars)}`);
+  }
+  assert.notEqual(light.thumb, dark.thumb, "the scrollbar thumb follows a theme change at once");
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
+  const forced = await scrollbars();
+  await send("Emulation.setEmulatedMedia", { features: [] });
+  assert.equal(forced.color, "auto", `forced colors keep the browser's scrollbar: ${JSON.stringify(forced)}`);
+  console.log("Chromium: thin themed scrollbars with a clear track in light and dark, browser bars under forced colors");
+  async function dockAt(width, member, at) {
+      const dock = await evaluate(`(async () => {
+        const root = document.querySelector('.tsp-surface').shadowRoot;
+        const box = el => el.getBoundingClientRect();
+        const role = name => root.querySelector('[data-role="' + name + '"]');
+        const inside = (outer, inner) => inner.left >= outer.left - 1 && inner.right <= outer.right + 1;
+        const strip = root.querySelector('.sf-tray-strip');
+        const far = strip.scrollWidth - strip.clientWidth;
+        strip.scrollLeft = ${JSON.stringify(at)} === 'start' ? 0 : ${JSON.stringify(at)} === 'end' ? far : far / 2;
+        for (let i = 0; i < 3; i++) await new Promise(r => requestAnimationFrame(r));
+        await new Promise(r => setTimeout(r, 100));
+        const composer = box(root.querySelector('[data-composer-part="composer"]'));
+        const edges = [...root.querySelector('.sf-dock').children].filter(el => box(el).width > 0 && !el.matches('.sf-tray:not(.tier-dots)'))
+          .map(el => [el.dataset.role, Math.round(box(el).left - composer.left), Math.round(box(el).right - composer.right)])
+          .filter(([, l, r]) => Math.abs(l) > 1 || Math.abs(r) > 1);
+        const activity = role('omp.hud.activity');
+        const row = box(activity);
+        const spaced = [...role('omp.working').children].map(box);
+        const gaps = spaced.slice(1).map((b, i) => Math.round(b.left - spaced[i].right));
+        const pill = activity.querySelector('.sf-ck-pill');
+        const shown = [activity.querySelector('.sf-elapsed'), role('omp.working.label'), pill.querySelector('.n')]
+          .every(el => box(el).width > 0 && inside(row, box(el)));
+        const checks = [...root.querySelectorAll('[data-role="omp.hud.progress"]')];
+        const bars = checks.map(check => box(check.children[1]));
+        const times = checks.map(check => check.lastElementChild).map(el => el.scrollWidth > el.clientWidth ? 'cut ' + el.textContent : el.textContent);
+        const tray = root.querySelector('.sf-tray'), trayBox = box(tray);
+        const lane = box(strip);
+        const fade = parseFloat(getComputedStyle(strip).getPropertyValue('--sf-tray-fade'));
+        const cards = [...strip.children].map(card => [card, box(card)]);
+        const whole = cards.filter(([, b]) => b.left >= lane.left - 1 && b.right <= lane.right + 1);
+        const faded = whole.filter(([, b]) => tray.classList.contains('more-l') && b.left < lane.left + fade - 1
+          || tray.classList.contains('more-r') && b.right > lane.right - fade + 1).length;
+        const padded = whole.flatMap(([card, b]) => {
+          const pad = getComputedStyle(card);
+          const room = { left: b.left + parseFloat(pad.paddingLeft), right: b.right - parseFloat(pad.paddingRight) };
+          return [...card.querySelectorAll('[data-role^="omp.tray."], .sf-mt-lbl')].filter(el => box(el).width > 0 && !inside(room, box(el)))
+            .map(el => el.dataset.role ?? el.textContent);
+        });
+        const segments = [...tray.querySelectorAll('.sf-tray-segs > i')];
+        const wrongShade = cards.flatMap(([card, b], i) => {
+          const segment = segments[i];
+          const out = segment.classList.contains('out');
+          const color = getComputedStyle(segment).backgroundColor;
+          segment.classList.remove('out');
+          const dimmed = color !== getComputedStyle(segment).backgroundColor;
+          segment.classList.toggle('out', out);
+          return dimmed === (!inside(lane, b) && !segment.matches('.sel, .viewed')) ? [] : [card.dataset.id];
+        });
+        const time = id => root.querySelector('[data-id="dock.tray.' + id + '.head.time"]').textContent;
+        // A card's tone colors its chrome, as in Tern; its untoned texts keep their own color. The muted tone is
+        // the grey those texts take anyway.
+        const tinted = [...strip.querySelectorAll('.sf-tray-card[data-tone]:not([data-tone="neutral"], [data-tone="muted"])')].flatMap(card => {
+          const probe = card.appendChild(document.createElement('i'));
+          probe.style.color = 'var(--tc)';
+          const tone = getComputedStyle(probe).color;
+          probe.remove();
+          return [...card.querySelectorAll('.sf-text:not([data-tone])')].filter(text => getComputedStyle(text).color === tone)
+            .map(text => card.dataset.tone + ' ' + (text.dataset.role ?? text.textContent));
+        });
+        // Tern's task label: frameless, at most 320px or half the row, clear of the status at its left; its name
+        // is cut, never hidden, and its count stays whole.
+        const label = box(pill), look = getComputedStyle(pill), title = pill.querySelector('.t'), count = pill.querySelector('.n');
+        const task = { wide: label.width <= Math.min(320, row.width / 2) + 0.5, clear: label.left >= box(role('omp.hud.status')).right,
+          frame: look.borderTopWidth + ' ' + look.backgroundColor, name: box(title).width > 0, count: count.scrollWidth <= count.clientWidth };
+        const caret = root.querySelector('.sf-caret'), hint = root.querySelector('.sf-ed-ph');
+        const view = root.querySelector('.sf-main-viewport'), dockEl = root.querySelector('.sf-dock');
+        return { edges, gaps: new Set(gaps).size === 1 && gaps[0] > 0, shown, cut: pill.querySelector('.t').title,
+          inRow: [...activity.querySelectorAll('[data-role="omp.working"] > *, .sf-ck-pill, .sf-ck-pill > *')].every(el => box(el).width === 0 || inside(row, box(el))),
+          bars: new Set(bars.map(b => Math.round(b.left) + ':' + Math.round(b.right))).size, whole: whole.length > 0, faded, padded,
+          times, memberTimes: ['fable', 'web1', 'opus'].map(time), wrongShade, tinted, task,
+          main: ${member} ? box(root.querySelector('.sf-tray-main')).width > 0 && lane.left > box(tray).left + 1
+            : getComputedStyle(root.querySelector('.sf-tray-main')).display === 'none' && Math.round(lane.left) === Math.round(box(tray).left) + 1,
+          layered: Math.abs(trayBox.left - composer.left - 8) <= 1 && Math.abs(composer.right - trayBox.right - 8) <= 1
+            && parseFloat(getComputedStyle(root.querySelector('[data-composer-part="composer"]')).borderTopLeftRadius) > 10
+            && trayBox.bottom > composer.top,
+          bottom: Math.round(box(root.querySelector('.sf-surface')).bottom - composer.bottom),
+          stop: getComputedStyle(role('omp.composer.stop')).borderRadius,
+          well: getComputedStyle(root.querySelector('.sf-editor')).backgroundColor, caret: box(caret).right <= box(hint).left,
+          spill: view.scrollWidth > view.clientWidth || dockEl.scrollWidth > dockEl.clientWidth || document.documentElement.scrollWidth > innerWidth };
+      })()`);
+      assert.deepEqual(dock, { edges: [], gaps: true, shown: true, inRow: true,
+        cut: "1 · Canlı web sayfasında mesajlardaki görseller yüklenmiyor: sayfa kuralı (CSP) data: adreslerini reddediyor (from #26771)",
+        bars: 1, times: ["51.7s", "1m 20s", "10m 20s", "12h 05m"], tinted: [], whole: true, faded: 0, padded: [], main: true, layered: true,
+        memberTimes: ["59.9s", "1m", "1h 02m"], wrongShade: [],
+        task: { wide: true, clear: true, frame: "0px rgba(0, 0, 0, 0)", name: true, count: true },
+        bottom: width === 360 ? 10 : 20, stop: "50%",
+        well: "rgba(0, 0, 0, 0)", caret: true, spill: false },
+        `dock at ${width}px, ${member ? "viewing a member" : "main"}, tray at its ${at}`);
+  }
+  await evaluate(`window.recording.dispose()`);
+  await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+  console.log("Chromium: the raised composer, inset tray, status and checks fit at four widths; Tab and mouse focus differ");
+}
