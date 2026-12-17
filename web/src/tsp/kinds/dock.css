@@ -1,0 +1,116 @@
+.sf-dock { flex: none; gap: var(--theme-space-4); max-height: 45%; overflow: auto; }
+.sf-reader .sf-dock {
+  position: relative; z-index: 1; align-self: end; min-height: 0;
+  max-height: calc(100% - min(25%, 108px)); overflow: clip; pointer-events: none;
+}
+/* The composer extends past the shared edges of the dock rows and member tray. */
+.sf-reader .sf-dock { --sf-dock-w: min(var(--sf-reader-column), 100%); }
+.sf-reader .sf-dock > * { width: calc(var(--sf-dock-w) - 2 * var(--theme-composer-inset)); align-self: center; pointer-events: auto; }
+.sf-reader .sf-dock > :is([data-composer-part="composer"], .sf-editor) { width: var(--sf-dock-w); }
+.sf-reader .sf-dock > :is(.sf-tray, .sf-editor, :has(> .sf-editor)) { flex-shrink: 0; }
+.sf-reader .sf-dock:has(> [data-composer-part="composer"]) {
+  padding-block-end: calc(var(--theme-composer-bottom) - var(--sf-pane-inset) + env(safe-area-inset-bottom, 0px));
+}
+/* Let raised dock surfaces paint outside the clip without changing the dock's size. */
+.sf-reader .sf-dock:has(> :is([data-composer-part="composer"], .sf-tool.card.ask-card)) {
+  overflow-clip-margin: var(--theme-space-24);
+}
+@media (max-width: 480px) {
+  .sf-reader .sf-dock:has(> [data-composer-part="composer"]) { --theme-composer-bottom: var(--theme-space-16); }
+}
+@media (max-height: 480px) {
+  .sf-reader .sf-dock:has(> [data-composer-part="composer"]) { --theme-composer-bottom: var(--sf-pane-inset); }
+}
+/* The status row: the time, '|' and the count evenly spaced at the left, in grey; the board's pill at the right, at
+   most 320px or half the row, with no frame: its task's name cut first (whole in its tooltip), its ring and count
+   always shown. */
+.sf-reader [data-role="omp.hud.activity"] { gap: var(--theme-space-8); }
+.sf-reader [data-role="omp.hud.status"] { min-width: 0; }
+.sf-reader [data-role="omp.working"] { gap: var(--theme-space-6); white-space: nowrap; color: var(--theme-muted); }
+.sf-reader [data-role="omp.working.label"] { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sf-reader [data-role="omp.working.sep"] { color: var(--theme-faint); }
+.sf-reader [data-role="omp.hud.todo"] { flex: none; min-width: 0; max-width: min(var(--theme-task-label-width), 50%); margin-inline-start: auto; }
+.sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill { max-width: 100%; min-height: var(--theme-task-label-min-height);
+  padding: 0; padding-inline-start: var(--theme-task-label-inset); gap: var(--theme-task-label-gap); border: 0;
+  background: none; color: var(--theme-muted); font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); }
+.sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill:hover { background: var(--theme-hover-fill); color: var(--t1); }
+.sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill:active { background: var(--theme-press-fill); }
+.sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill > .t { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill > .n { flex: none; color: var(--theme-faint); }
+/* The checks share three columns: name, bar and time. A bar does not move when a name or a time changes length:
+   the time column holds the longest short time, "59m 59s" or "23h 59m".
+   Each row keeps its own fixed columns: a grid shared by the rows laid them all out again on every tick (+15% per frame). */
+.sf-reader .sf-dock > :has(> [data-role="omp.hud.progress"]) { max-width: none; padding-inline: 0; }
+.sf-reader [data-role="omp.hud.progress"] > :first-child {
+  flex: 0 1 auto; min-width: 0; margin-inline-start: auto; text-align: end; overflow: hidden; text-overflow: ellipsis;
+}
+.sf-reader [data-role="omp.hud.progress"] > :nth-child(2) { flex: none; }
+.sf-reader [data-role="omp.hud.progress"] > :last-child { flex: none; width: 8ch; white-space: nowrap; text-align: end; font-variant-numeric: var(--theme-numbers); }
+/* Separate check text from the transcript without painting a box behind it. */
+.sf-reader:has(> .sf-main-area > .sf-main-floats > .sf-main-jump:not([hidden])) .sf-dock
+  [data-role="omp.hud.progress"] > :is(:first-child, :last-child) {
+  paint-order: stroke fill;
+  -webkit-text-stroke: var(--theme-check-text-stroke) var(--page);
+}
+/* The editor and its controls share one raised surface. The tray sits behind its top edge. */
+.sf-reader [data-composer-part="composer"] {
+  border-color: transparent;
+  border-radius: var(--theme-composer-radius); background: var(--theme-composer-fill); box-shadow: var(--theme-raised-surface-shadow);
+  padding-inline-end: var(--theme-composer-action-padding);
+  padding-block-end: var(--theme-composer-action-padding);
+}
+.sf-reader [data-composer-part="composer"] .sf-editor { background: none; }
+.sf-reader [data-composer-part="composer"] .sf-editor.focused { box-shadow: none; }
+.sf-reader[data-tab-focus] > .sf-ime:focus ~ .sf-dock > [data-composer-part="composer"]:has(.sf-editor.focused):not(.sf-tray[data-keyboard] ~ *) {
+  outline: 2px solid var(--sf-c-accent); outline-offset: -2px;
+}
+.sf-reader .sf-caret ~ .sf-ed-ph {
+  display: inline-block; max-width: calc(100% - var(--theme-space-4)); margin-inline-start: var(--theme-space-4); vertical-align: top;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.sf-reader .sf-dock:has(> [data-composer-part="composer"]) > .sf-tray:not(.tier-dots) {
+  background-color: var(--theme-composer-tray);
+  border: 1px solid transparent; border-bottom: 0; box-shadow: var(--theme-raised-surface-shadow);
+}
+@media (height > 480px) {
+  .sf-reader [data-composer-part="composer"] { padding-block-start: var(--theme-composer-inset); }
+  .sf-reader [data-composer-part="composer"] > .sf-editor + [data-composer-part="bar"] { margin-block-start: var(--theme-space-8); }
+  .sf-reader .sf-dock:has(> [data-composer-part="composer"]) > .sf-tray:not(.tier-dots) {
+    margin-block-end: calc(-1 * var(--theme-space-12));
+  }
+}
+.sf-reader .sf-dock > :not(.sf-tray, .sf-editor, :has(> .sf-editor)) { min-height: 0; overflow: auto; }
+.sf-reader .sf-dock > .sf-tool.st-ask { display: flex; flex-direction: column; background: var(--page); }
+.sf-reader .sf-dock > .sf-tool.st-ask > :is(.sf-tool-body, .sf-tool-ask.card) { min-height: 0; overflow: auto; }
+.sf-reader .sf-tool-ask.card > .sf-tool-ask-text { min-height: 0; overflow: auto; }
+.sf-reader .sf-tool-ask.card > .sf-tool-ask-foot { flex-shrink: 0; }
+/* Queued messages keep one row even when the dock is narrow. */
+.sf-reader .sf-dock > [data-role="omp.queue"] { overflow-x: hidden; }
+.sf-reader .sf-dock [data-role="omp.queue.item"] > .sf-text {
+  flex-shrink: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.sf-reader .sf-dock [data-role="omp.queue.item"] > :is(.sf-row, .sf-button) { flex-shrink: 0; }
+
+.sf-surface { --omp-jobs-dot: .45em; }
+[data-role="omp.hud.jobs"] { gap: calc(var(--omp-role-gap) / 2); }
+[data-role="omp.hud.job"], [data-role="omp.hud.job.more"] { gap: var(--omp-role-gap); }
+[data-role="omp.hud.job.hook"] { flex: 0 0 var(--omp-role-gap); }
+[data-role="omp.hud.job.dot"] {
+  flex: 0 0 var(--omp-jobs-dot);
+  aspect-ratio: 1;
+  background: var(--theme-accent);
+  border-radius: 50%;
+}
+[data-role="omp.hud.job.time"] { flex: none; color: var(--theme-muted); font-variant-numeric: var(--theme-numbers); }
+[data-role="omp.hud.job.more"] > :last-child { padding-inline-start: calc(var(--omp-jobs-dot) + var(--omp-role-gap)); }
+
+[data-role="omp.composer.to"] { gap: var(--omp-role-gap); padding-inline: var(--omp-role-gap); }
+[data-role="omp.composer.to.name"] {
+  padding-inline: var(--omp-role-gap);
+  border-radius: var(--theme-radius-round);
+  color: var(--theme-accent-on-tint);
+  background: color-mix(in srgb, var(--theme-accent) 10%, var(--page));
+}
+[data-role="omp.composer.to.doing"] { color: var(--theme-muted); }
+[data-role="omp.composer.to"] > .sf-button { margin-inline-start: auto; }
+[data-role="omp.composer.bar"] > .sf-status { min-width: 0; }

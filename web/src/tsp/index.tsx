@@ -43,6 +43,7 @@ import ansiCss from "./kinds/ansi.css?inline";
 import controlsCss from "./kinds/controls.css?inline";
 import imageCss from "./kinds/image.css?inline";
 import layoutCss from "./kinds/layout.css?inline";
+import dockCss from "./kinds/dock.css?inline";
 import symbolsCss from "./kinds/symbols.css?inline";
 import textCss from "./kinds/text.css?inline";
 import workCss from "./kinds/work.css?inline";
@@ -59,7 +60,7 @@ import ompLayoutCss from "./kinds/omp-layout.css?inline";
 import themeCss from "./theme.css?inline";
 
 // Vite minifies these strings in production. The host installs them only in its shadow root.
-const css = themeCss + layoutCss + symbolsCss + controlsCss + textCss + codeCss + diffCss + ansiCss + workCss + imageCss + chatCss + editorCss + elCss
+const css = themeCss + layoutCss + dockCss + symbolsCss + controlsCss + textCss + codeCss + diffCss + ansiCss + workCss + imageCss + chatCss + editorCss + elCss
   + overlayCss + pickerCss + trayCss + tapeCss + motionCss + chartCss + foldCss + ompLayoutCss;
 // Documented roles drawn by their own views.
 const roleProps = { ...trayRoleProps, ...tapeRoleProps, "omp.fleet.receipt": ["ref", "status"] };

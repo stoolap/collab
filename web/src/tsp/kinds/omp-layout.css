@@ -2,39 +2,15 @@
 .sf-surface {
   --omp-role-gap: calc(var(--sf-lh) / 3);
   --omp-role-inset: var(--sf-lh);
-  --omp-jobs-dot: .45em;
   --omp-completion-width: 680px;
   --omp-help-width: 960px;
   --omp-help-column: 23rem;
 }
 
-[data-role="omp.hud.jobs"] { gap: calc(var(--omp-role-gap) / 2); }
-[data-role="omp.hud.job"], [data-role="omp.hud.job.more"] { gap: var(--omp-role-gap); }
-[data-role="omp.hud.job.hook"] { flex: 0 0 var(--omp-role-gap); }
-[data-role="omp.hud.job.dot"] {
-  flex: 0 0 var(--omp-jobs-dot);
-  aspect-ratio: 1;
-  background: var(--theme-accent);
-  border-radius: 50%;
-}
-[data-role="omp.hud.job.time"] { flex: none; color: var(--theme-muted); font-variant-numeric: var(--theme-numbers); }
-[data-role="omp.hud.job.more"] > :last-child { padding-inline-start: calc(var(--omp-jobs-dot) + var(--omp-role-gap)); }
-
 /* The closing note's icon is as tall as its first text line, so it centres on it. */
 .sf-reader [data-role="omp.recap"] > .sf-icon { height: var(--theme-prose-line); }
 
 [data-role="omp.autocomplete"].at-caret > .sf-ov-card { width: var(--omp-completion-width); }
-[data-role="omp.composer.to"] { gap: var(--omp-role-gap); padding-inline: var(--omp-role-gap); }
-[data-role="omp.composer.to.name"] {
-  padding-inline: var(--omp-role-gap);
-  border-radius: var(--theme-radius-round);
-  color: var(--theme-accent-on-tint);
-  background: color-mix(in srgb, var(--theme-accent) 10%, var(--page));
-}
-[data-role="omp.composer.to.doing"] { color: var(--theme-muted); }
-[data-role="omp.composer.to"] > .sf-button { margin-inline-start: auto; }
-[data-role="omp.composer.bar"] > .sf-status { min-width: 0; }
-
 [data-role="omp.overlay.hotkeys"].sz-lg > .sf-ov-card { width: var(--omp-help-width); }
 [data-role="omp.overlay.hotkeys"] .sf-ov-body { padding: var(--omp-role-inset); }
 [data-role="omp.overlay.hotkeys"] .sf-ov-body > .sf-col {
