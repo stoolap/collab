@@ -446,6 +446,9 @@ impl Conn {
                 };
                 super::task_waits::wait_saved(&self.hub, &self.root, wait, &cancelled).map_err(db)?;
                 let _ = write!(b.text, "added task {n}");
+                if let Some(writer) = wake {
+                    let _ = write!(b.text, "; woke @{writer} to claim it");
+                }
                 if let Some((at, _)) = due {
                     let _ = write!(b.text, ", scheduled for {}: collab wakes you then", crate::text::local_time(at));
                 }

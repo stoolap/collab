@@ -1964,6 +1964,38 @@ fn a_done_of_a_task_the_clear_dropped_says_why() {
 }
 
 #[test]
+fn task_names_the_writer_woken_by_its_notice() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    assert!(git(root, &["init", "-q", "-b", "main"]).is_some());
+    assert!(git(root, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"]).is_some());
+    let paths = Paths::new(root.to_owned(), root.join("sock"));
+    let (hub, _server) = start(&paths).unwrap();
+    let mut ann = Local::join(hub.clone(), &paths, "ann").unwrap();
+    hub.set_roster(vec!["ann".into(), "bob".into()]);
+    hub.set_roles(vec![("ann".into(), Role::Advisor), ("bob".into(), Role::Writer)]);
+    let (tx, posts) = mpsc::channel();
+    hub.set_listener(tx);
+    let mut add = |id: i64, json: &str, writer: Option<&str>| {
+        let args = RawValue::from_string(json.to_owned()).unwrap();
+        let (text, error) = ann.call("task", Some(&args), &id.to_string(), &AtomicBool::new(false));
+        assert!(!error, "{text}");
+        let post = posts.try_iter().find(|post| post.kind == "task").expect("task notice");
+        assert_eq!(post.about.task, Some(id));
+        assert_eq!(post.about.whom.as_deref(), writer);
+        assert_eq!(post.mentions.first().map(String::as_str), writer);
+        assert_eq!(text.contains("; woke @"), writer.is_some(), "{text}");
+        text
+    };
+    assert_eq!(add(1, r#"{"title":"Add a parser"}"#, Some("bob")), "added task 1; woke @bob to claim it");
+    assert!(add(2, r#"{"title":"Add a test","claim":true}"#, None).starts_with("added task 2; claimed task 2"));
+    assert!(add(3, r#"{"title":"Check tomorrow","at":"+1d"}"#, None).starts_with("added task 3, scheduled for "));
+    assert!(add(4, r#"{"title":"Follow up","wait_for_task":1}"#, None).starts_with("added task 4"));
+    hub.set_role("bob", None);
+    assert!(add(5, r#"{"title":"Add a fixture"}"#, None).starts_with("added task 5"));
+}
+
+#[test]
 fn task_accept_edits_only_the_authors_open_claimed_or_scheduled_task() {
     let tmp = tempfile::tempdir().unwrap();
     let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
