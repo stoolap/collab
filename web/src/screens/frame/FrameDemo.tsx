@@ -1,17 +1,33 @@
 import { useState } from "react";
 import { Button, Choices, Composer, Member, Popover, type Suggestion } from "../../core";
-import { DayStream, type Recording } from "./DayStream";
 import { Desk } from "./Desk";
 import { Frame } from "./Frame";
 import { Icon } from "./icons";
-import { Crew, KIND_WORD, Rail, SampleTalk, Waits } from "./parts";
-import { arriving, sample, type Decision } from "./sample";
+import { Crew, KIND_WORD, Rail, SampleTalk, Waits, waitItem } from "./parts";
+import { arriving, sample, type Decision, type Person } from "./sample";
 
 const THEMES = [
   { value: "system", label: "Same as the system" },
   { value: "github-light", label: "GitHub Light" },
   { value: "github-dark", label: "GitHub Dark" },
 ];
+
+/** The top bar's appearance button: the theme. */
+export function Appearance({ theme, onTheme }: { theme: string; onTheme: (t: string) => void }) {
+  const [look, setLook] = useState(false);
+  return (
+    <Popover label="Appearance" open={look} onOpenChange={setLook} trigger={<button type="button" className="f-icon" aria-label="Appearance"><Icon name="look" /></button>}>
+      <Choices label="Theme" choices={THEMES} value={theme} onValueChange={onTheme} />
+    </Popover>
+  );
+}
+
+/** The composer's "@" list from the members and "#" list from the tasks. */
+export const suggestFrom = (people: Person[], tasks: { id: number | null; title: string }[], colourOf: (n: string) => number) =>
+  (trigger: "@" | "#", q: string): Suggestion[] =>
+    trigger === "@"
+      ? people.filter((p) => p.name.startsWith(q.toLowerCase())).map((p) => ({ id: p.name, label: <Member name={p.name} colour={colourOf(p.name)} />, detail: p.role, insert: "@" + p.name }))
+      : tasks.filter((t) => t.id != null && String(t.id).startsWith(q)).map((t) => ({ id: String(t.id), label: <span className="c-mono">#{t.id}</span>, detail: t.title, insert: "#" + t.id }));
 
 export interface FrameDemoProps {
   theme: string;
@@ -20,18 +36,15 @@ export interface FrameDemoProps {
   desk?: number | null;
   /** What a button sends; the sample only records it. */
   onSend?: (what: string) => void;
-  /** The talk plays this recording instead of the sample talk. */
-  day?: Recording;
 }
 
-/** The frame filled with the sample: what 1957 fills with the replayed recording instead. */
-export function FrameDemo({ theme, onTheme, desk = null, onSend, day }: FrameDemoProps) {
+/** The frame filled with the sample; DayFrame fills it from the recording. */
+export function FrameDemo({ theme, onTheme, desk = null, onSend }: FrameDemoProps) {
   const [extra, setExtra] = useState<Decision[]>([]);
   const [answers, setAnswers] = useState<Record<number, string>>({});
   const [open, setOpen] = useState<number | null>(desk);
   const [draft, setDraft] = useState(sample.draft);
   const [sent, setSent] = useState<string[]>([]);
-  const [look, setLook] = useState(false);
 
   const all = [...sample.decisions, ...extra];
   const waiting = all.filter((d) => !(d.id in answers));
@@ -48,25 +61,16 @@ export function FrameDemo({ theme, onTheme, desk = null, onSend, day }: FrameDem
     const rest = waiting.filter((x) => x.id !== d.id);
     setOpen(rest.length ? rest[Math.min(at, rest.length - 1)].id : null);
   };
-  const suggest = (trigger: "@" | "#", q: string): Suggestion[] =>
-    trigger === "@"
-      ? people.filter((p) => p.name.startsWith(q.toLowerCase())).map((p) => ({ id: p.name, label: <Member name={p.name} colour={colourOf(p.name)} />, detail: p.role, insert: "@" + p.name }))
-      : sample.tasks.filter((t) => t.id != null && String(t.id).startsWith(q)).map((t) => ({ id: String(t.id), label: <span className="c-mono">#{t.id}</span>, detail: t.title, insert: "#" + t.id }));
+  const suggest = suggestFrom(people, sample.tasks, colourOf);
 
   return (
     <Frame
       brand={<><span className="f-grp">{sample.group}</span><span className="f-day">{sample.day}</span></>}
       crew={<Crew people={people} colourOf={colourOf} />}
-      tools={
-        <Popover label="Appearance" open={look} onOpenChange={setLook} trigger={<button type="button" className="f-icon" aria-label="Appearance"><Icon name="look" /></button>}>
-          <Choices label="Theme" choices={THEMES} value={theme} onValueChange={onTheme} />
-        </Popover>
-      }
+      tools={<Appearance theme={theme} onTheme={onTheme} />}
       rail={<Rail s={sample} waiting={waiting} onOpen={setOpen} open={on?.id ?? null} />}
-      stream={day
-        ? <DayStream {...day} onAction={(a) => record(`recorded action ${a}`)} />
-        : <SampleTalk all={all} answers={answers} open={on?.id ?? null} onOpen={setOpen} colourOf={colourOf} roleOf={roleOf} />}
-      waits={<Waits items={waiting} open={on?.id ?? null} onOpen={setOpen} />}
+      stream={<SampleTalk all={all} answers={answers} open={on?.id ?? null} onOpen={setOpen} colourOf={colourOf} roleOf={roleOf} />}
+      waits={<Waits items={waiting.map((d) => waitItem(d))} open={on ? String(on.id) : null} onOpen={(key) => setOpen(Number(key))} />}
       composer={
         <Composer
           value={draft}

@@ -1,9 +1,11 @@
-import { Fragment, type ReactNode } from "react";
-import { Button, Card, Member, Row, Status, Steps, type Tone } from "../../core";
+import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Button, Card, Member, Popover, Row, Status, Steps, type Tone } from "../../core";
 import "../tsp-stream.css";
 import type { Decision, Person, Sample, TaskLine } from "./sample";
 
 export const KIND_WORD: Record<Decision["type"], string> = { delivery: "Review", plan: "Plan", permission: "Permission" };
+/** A sample decision as what waits. */
+export const waitItem = (d: Decision, sample?: boolean): WaitItem => ({ key: String(d.id), kind: KIND_WORD[d.type], title: d.title, sample });
 const TONE: Record<Person["state"], Tone> = { working: "working", waits: "wait", stopped: "bad", idle: "idle" };
 const SAID: Record<Person["state"], string> = { working: "working", waits: "waits for you", stopped: "stopped", idle: "idle" };
 
@@ -17,9 +19,9 @@ export function Crew({ people, colourOf }: { people: Person[]; colourOf: (name: 
     <span className="f-crew-sum">{people.length} members{stopped ? <> · <strong>{stopped} stopped</strong></> : null}</span>
     <ul className="f-crew" aria-label="Members">
       {people.map((p) => (
-        <li key={p.name} data-loud={loud(p) || undefined} title={`${p.name} · ${p.role} · ${SAID[p.state]}`}>
+        <li key={p.name} data-loud={loud(p) || undefined} title={`${p.name} · ${p.role} · ${p.doing ?? SAID[p.state]}`}>
           <Member name={p.name} colour={colourOf(p.name)} compact={!loud(p)} />
-          {loud(p) ? <Status tone={TONE[p.state]}>{SAID[p.state]}</Status> : <span className="c-sr">{SAID[p.state]}</span>}
+          {loud(p) ? <Status tone={TONE[p.state]}>{p.doing ?? SAID[p.state]}</Status> : <span className="c-sr">{p.doing ?? SAID[p.state]}</span>}
           {p.state === "working" ? <span className="f-dot" aria-hidden="true" /> : null}
         </li>
       ))}
@@ -28,20 +30,30 @@ export function Crew({ people, colourOf }: { people: Person[]; colourOf: (name: 
   );
 }
 
-/** The rail: what happened while the person was away, then each task on its steps. */
-export function Rail({ s, waiting, onOpen, open }: { s: Sample; waiting: Decision[]; onOpen: (id: number) => void; open: number | null }) {
+/** Marks what the draft draws from its sample, not from the recording. */
+export const SampleMark = () => <span className="f-sample">Sample</span>;
+
+/** What happened while the person was away. */
+export function Away({ s, waiting, sample }: { s: Sample; waiting: number; sample?: boolean }) {
   const ids = (xs: number[]) => xs.map((x) => <span key={x} className="f-task">#{x}</span>);
   return (
+    <section className="f-away" aria-label="While you were away">
+      <div className="f-away-hd"><span><strong>While you were away</strong>{sample ? <SampleMark /> : null}</span><span className="f-muted">{s.away.from}–{s.away.to}</span></div>
+      <dl>
+        <dt>Finished</dt><dd>{ids(s.away.finished)}</dd>
+        <dt>Merged</dt><dd>{ids(s.away.merged)}</dd>
+        <dt>Stopped</dt><dd>{s.away.stopped.map((n) => <span key={n}>{n}</span>)}</dd>
+        <dt>For you</dt><dd>{waiting} waiting</dd>
+      </dl>
+    </section>
+  );
+}
+
+/** The rail: what happened while the person was away, then each task on its steps. */
+export function Rail({ s, waiting, onOpen, open }: { s: Sample; waiting: Decision[]; onOpen: (id: number) => void; open: number | null }) {
+  return (
     <>
-      <section className="f-away" aria-label="While you were away">
-        <div className="f-away-hd"><strong>While you were away</strong><span className="f-muted">{s.away.from}–{s.away.to}</span></div>
-        <dl>
-          <dt>Finished</dt><dd>{ids(s.away.finished)}</dd>
-          <dt>Merged</dt><dd>{ids(s.away.merged)}</dd>
-          <dt>Stopped</dt><dd>{s.away.stopped.map((n) => <span key={n}>{n}</span>)}</dd>
-          <dt>For you</dt><dd>{waiting.length} waiting</dd>
-        </dl>
-      </section>
+      <Away s={s} waiting={waiting.length} />
       <section className="f-tasks" aria-label="Tasks">
         <h2 className="f-rail-h"><span>Tasks</span><span>{s.tasks.filter((t) => t.id != null).length}</span></h2>
         {s.tasks.map((t, i) => <TaskRow key={i} t={t} waiting={waiting} onOpen={onOpen} open={open} />)}
@@ -68,21 +80,50 @@ function TaskRow({ t, waiting, onOpen, open }: { t: TaskLine; waiting: Decision[
   );
 }
 
-/** What waits for the person: one button each, the one on the desk marked. */
-export function Waits({ items, open, onOpen }: { items: Decision[]; open: number | null; onOpen: (id: number) => void }) {
+/** One thing that waits for the person, by the key the desk opens it with. */
+export interface WaitItem { key: string; kind: string; title: string; sample?: boolean }
+
+/**
+ * What waits for the person: one button each, the one on the desk marked. The strip holds one line:
+ * what does not fit whole goes behind a "+N" button, never cut in half.
+ */
+export function Waits({ items, open, onOpen }: { items: WaitItem[]; open: string | null; onOpen: (key: string) => void }) {
+  const list = useRef<HTMLUListElement>(null);
+  const [hidden, setHidden] = useState(0);
+  const [more, setMore] = useState(false);
+  // the list wraps; an item on a line below the first is out of sight
+  useLayoutEffect(() => {
+    const ul = list.current;
+    if (!ul) return;
+    const count = () => {
+      const lis = [...ul.children] as HTMLElement[];
+      const top = lis[0]?.offsetTop ?? 0;
+      setHidden(lis.filter((li) => li.offsetTop > top).length);
+    };
+    count();
+    const watch = new ResizeObserver(count);
+    watch.observe(ul);
+    return () => watch.disconnect();
+  }, [items]);
+  const shown = items.length - hidden;
+  const item = (d: WaitItem, then?: () => void) => (
+    <button type="button" aria-current={d.key === open || undefined} onClick={() => { then?.(); onOpen(d.key); }}>
+      <span className="f-muted">{d.kind}</span> {d.title}{d.sample ? <SampleMark /> : null}
+    </button>
+  );
   return (
     <div className="f-waits-in" role="group" aria-label="What waits for you">
       <span className="f-wlbl"><span className="f-n">{items.length}</span> for you</span>
       {items.length === 0 ? <span className="f-muted">Nothing waits for you.</span> : null}
-      <ul>
-        {items.map((d) => (
-          <li key={d.id}>
-            <button type="button" aria-current={d.id === open || undefined} onClick={() => onOpen(d.id)}>
-              <span className="f-muted">{KIND_WORD[d.type]}</span> {d.title}
-            </button>
-          </li>
-        ))}
+      <ul ref={list}>
+        {items.map((d, i) => <li key={d.key} inert={i >= shown || undefined}>{item(d)}</li>)}
       </ul>
+      {hidden ? (
+        <Popover label="More that waits for you" open={more} onOpenChange={setMore}
+          trigger={<button type="button" className="f-more" aria-label={`${hidden} more waiting`}>+{hidden}</button>}>
+          <ul className="f-more-list">{items.slice(shown).map((d) => <li key={d.key}>{item(d, () => setMore(false))}</li>)}</ul>
+        </Popover>
+      ) : null}
     </div>
   );
 }

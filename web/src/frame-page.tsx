@@ -1,7 +1,9 @@
-import { useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import registry from "../registry.json";
 import { applyValues, values } from "./core";
+import { parseRecording, type RecordedMessage } from "./link";
+import { DayFrame } from "./screens/frame/DayFrame";
 import "./screens/frame/frame.css";
 import { FrameDemo } from "./screens/frame/FrameDemo";
 
@@ -28,7 +30,18 @@ function App() {
   }, []);
   const id = theme === "system" ? system : theme;
   useLayoutEffect(() => applyValues(values, id), [id]);
-  return <FrameDemo theme={theme} onTheme={setTheme} desk={desk ? Number(desk) : null} day={params.has("day") ? { registry, source: DAY } : undefined} />;
+  if (!params.has("day")) return <FrameDemo theme={theme} onTheme={setTheme} desk={desk ? Number(desk) : null} />;
+  return <Day theme={theme} onTheme={setTheme} />;
+}
+
+function Day({ theme, onTheme }: { theme: string; onTheme: (t: string) => void }) {
+  const [day, setDay] = useState<RecordedMessage[] | string>();
+  useEffect(() => {
+    fetch(DAY).then((r) => (r.ok ? r.text() : Promise.reject(new Error(`${r.status} ${r.statusText}`))))
+      .then((text) => setDay([...parseRecording(text)]), (e: unknown) => setDay(`The recording did not load: ${String(e)}`));
+  }, []);
+  if (typeof day === "string") return <p className="c-root" role="alert">{day}</p>;
+  return day ? <DayFrame registry={registry} messages={day} theme={theme} onTheme={onTheme} /> : null;
 }
 
 const root = document.getElementById("root");

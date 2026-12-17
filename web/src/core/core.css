@@ -114,6 +114,8 @@
   background: var(--inset); border-radius: var(--radius-control); white-space: pre; tab-size: 2;
 }
 .c-code-label { display: block; color: var(--muted); font-family: var(--font-sans); margin-bottom: var(--space-1); }
+/* the browser's own code rule would set its monospace font here */
+.c-code > code { font: inherit; }
 
 /* ---- Diff ---- */
 .c-diff { overflow: auto; border-radius: var(--radius-control); background: var(--inset); font-family: var(--font-mono); font-size: var(--size-meta); line-height: var(--lh-code); font-variant-ligatures: none; }

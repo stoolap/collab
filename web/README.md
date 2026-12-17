@@ -36,10 +36,26 @@ engine or TSP. `sample.ts` holds the sample; `NOT_IN_TSP` names each field it
 shows that TSP does not send today. The frame uses the values only, as the
 core does, and the same test checks it.
 
-Add `?day` to play `fixtures/paper-kite.jsonl` in the talk at its own pace,
-with **Pause** and **Start again**. The talk is drawn as the design draws it
-(`src/screens/tsp-stream.tsx`); the dock's waiting decisions follow it. The
-rail, what waits and the desk keep the sample until task 1957 binds them.
+## The clickable draft
+
+Run `sh web/day.sh` from the repository root. It builds the draft and prints
+the address to open, `http://127.0.0.1:4780/frame.html?day` or the next free
+port. VS Code forwards that port over Remote-SSH; open it in the Simple Browser
+for the narrow panel. Ctrl+C stops the server and removes its build.
+`sh web/day.sh --record` records the day again with the Rust test first; its
+build goes to `/tmp/collab-web-<uid>/target` unless `CARGO_TARGET_DIR` is set.
+The server uses Node only, so `sh web/check.sh` runs while the draft is open.
+
+`frame.html?day` plays `fixtures/paper-kite.jsonl` at its own pace, with
+**Pause** and **Start again**, in every part of the frame
+(`src/screens/frame/DayFrame.tsx`): the talk, the members (the tray), the
+tasks (the task list), what waits, the desk, the queue and the bar. Each click
+goes to a fake end (`fake-end.ts`) that records its node and action; **Sent**
+in the replay's bar lists them, and nothing leaves the page. A decision sent
+stays closed, saying what was sent, until the recording closes it. The fake end
+echoes each edit of the draft 100 ms later; only the newest echo counts. What
+the recording does not carry (while you were away, the review with its
+criteria and files, the cost) comes from the sample and says **Sample**.
 
 ## TSP replay playground
 

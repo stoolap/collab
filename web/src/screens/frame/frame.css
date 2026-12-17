@@ -54,27 +54,61 @@ html, body { margin: 0; height: 100%; background: var(--surface); }
 .f-talk { display: grid; grid-template-rows: minmax(0, 1fr) auto; min-width: 0; min-height: 0; overflow: hidden; border-radius: var(--radius-pane); background: var(--bg); box-shadow: var(--shadow-rest); }
 .f-stream { min-height: 0; overflow-y: auto; padding: var(--space-5) var(--space-5) var(--space-6); }
 .f-stream:focus-visible { outline-offset: calc(-1 * var(--line-focus)); }
-.f-col, .f-dock > * { width: 100%; max-width: calc(var(--measure) + var(--space-6) + var(--space-2)); margin: 0 auto; }
+/* one column for the talk and the dock: a card is the measure wide after the avatar's indent, so the
+   cards, the folded rows, what waits and the composer all end at the same right edge */
+.f-col, .f-dock > * { width: 100%; max-width: calc(var(--measure) + var(--mark-avatar) + var(--space-2)); margin: 0 auto; }
 .f-col { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
 .f-say { margin: 0; max-width: var(--measure); font-size: var(--size-read); line-height: var(--lh-read); }
 .f-replay > .t-item > [data-kind] > .c-card { margin-left: calc(var(--mark-avatar) + var(--space-2)); }
-.f-replay-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); color: var(--muted); font-size: var(--size-meta); }
+.f-replay-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; color: var(--muted); font-size: var(--size-meta); }
 .f-sys { display: flex; align-items: center; gap: var(--space-2); margin: 0; padding-left: calc(var(--mark-avatar) + var(--space-2)); color: var(--muted); font-size: var(--size-meta); }
 
 .f-dock { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); padding: var(--space-2) var(--space-5) var(--space-3); }
 .f-waits-in { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .f-wlbl { display: inline-flex; align-items: center; gap: var(--space-1); flex: none; font-size: var(--size-meta); font-weight: var(--weight-medium); }
 .f-n { display: inline-grid; place-items: center; min-width: var(--mark-avatar); height: var(--mark-avatar); padding: 0 var(--space-1); border-radius: var(--radius-pill); background: var(--text); color: var(--bg); font-size: var(--size-cap); }
-.f-waits-in ul { display: flex; gap: var(--space-1); min-width: 0; margin: 0; padding: var(--line-mark); list-style: none; overflow-x: auto; scrollbar-width: none; }
-.f-waits-in li { flex: none; }
-.f-waits-in button {
+/* one line: an item that does not fit wraps below it, out of sight, and +N names how many */
+.f-waits-in ul {
+  display: flex; flex-wrap: wrap; flex: 0 1 auto; gap: var(--space-1); min-width: 0; margin: 0; padding: var(--line-mark); list-style: none;
+  height: calc(var(--control-small) + 2 * var(--line-mark)); overflow: hidden;
+}
+.f-waits-in li { flex: none; max-width: 100%; }
+.f-waits-in button, .f-more-list button {
   display: inline-flex; gap: var(--space-1); align-items: center; max-width: calc(var(--frame-rail) + var(--space-6)); height: var(--control-small);
   padding: 0 var(--space-2); border: 0; border-radius: var(--radius-pill); background: var(--l1); box-shadow: var(--shadow-rest);
   color: var(--text); font: inherit; font-size: var(--size-meta); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   transition: background-color var(--motion-fast) var(--motion-ease);
 }
-.f-waits-in button:hover { background: var(--l3); }
-.f-waits-in button[aria-current="true"] { box-shadow: inset 0 0 0 var(--line-mark) var(--accent); }
+.f-waits-in li > button { max-width: 100%; }
+.f-waits-in button:hover, .f-more-list button:hover { background: var(--l3); }
+.f-waits-in button[aria-current="true"], .f-more-list button[aria-current="true"] { box-shadow: inset 0 0 0 var(--line-mark) var(--accent); }
+.f-waits-in .f-more { flex: none; font-weight: var(--weight-medium); }
+.f-more-list { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
+.f-more-list button { max-width: 100%; }
+.f-sample {
+  display: inline-flex; align-items: center; margin-left: var(--space-1); padding: 0 var(--space-1); border-radius: var(--radius-chip);
+  box-shadow: inset 0 0 0 var(--line-hair) var(--muted); color: var(--muted); font-size: var(--size-cap); font-weight: var(--weight-regular);
+}
+
+/* ---- the day: the replay's bar, what the draft sent, the queue, collab's choices ---- */
+.f-replay-bar { position: sticky; top: calc(-1 * var(--space-5)); z-index: 2; margin: calc(-1 * var(--space-2)) 0 0; padding: var(--space-2) 0; background: var(--bg); }
+.f-toasts { display: inline-flex; flex-wrap: wrap; gap: var(--space-2); margin-left: auto; }
+.f-toast { display: inline-flex; align-items: center; gap: var(--space-2); }
+.f-sent { max-width: 100%; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-pill); background: var(--l1); color: var(--text); font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.f-sent:hover { background: var(--l3); }
+.f-sent-list { display: grid; gap: var(--space-1); max-height: calc(var(--frame-desk) * .6); margin: 0; padding: 0 0 0 var(--space-5); overflow-y: auto; font-size: var(--size-meta); }
+.f-queue [data-kind="row"] { display: flex; align-items: center; gap: var(--space-2); min-width: 0; color: var(--muted); font-size: var(--size-meta); }
+.f-queue [data-kind="row"] > * { flex: none; }
+.f-queue [data-kind="row"] > [data-kind="text"] { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.f-queue [data-kind="col"] { display: grid; gap: var(--space-1); }
+.f-queue:not(:has([data-kind="row"])) { display: none; }
+.f-choice { display: grid; gap: var(--space-2); max-width: var(--measure); margin-left: calc(var(--mark-avatar) + var(--space-2)); padding: var(--space-3); border-radius: var(--radius-card); background: var(--bg); box-shadow: var(--shadow-rest); }
+.f-desk .f-choice { margin-left: 0; }
+.f-choice-col { display: grid; gap: var(--space-2); }
+.f-choice-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.f-choice-row:has(> [data-node$=".foot"]), .f-choice [data-node$=".foot"] { justify-content: flex-end; }
+.f-closed { display: grid; gap: var(--space-3); }
+.f-segs [data-kind="status"] { display: inline-flex; gap: var(--space-3); }
 
 /* ---- the desk ---- */
 .f-desk, .f-desk-in, .f-db { grid-template-columns: minmax(0, 1fr); }

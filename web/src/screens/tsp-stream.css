@@ -11,6 +11,8 @@
 
 .t-event, .t-notice, .t-fold { padding-left: calc(var(--mark-avatar) + var(--space-2)); }
 .t-event { display: grid; gap: var(--space-1); color: var(--muted); font-size: var(--size-meta); }
+/* an event's line stays quiet: its dot alone carries the tone */
+.t-event .c-status[data-tone] { color: inherit; }
 .t-event .c-group-trigger { width: auto; max-width: 100%; margin-left: calc(-1 * var(--space-2)); padding-top: 0; padding-bottom: 0; font-size: var(--size-meta); }
 .t-stream > .t-item:has(> [data-kind="tool"] > .t-event) + .t-item:has(> [data-kind="tool"] > .t-event) { margin-top: calc(-1 * var(--space-2)); }
 .t-notice { margin: 0; color: var(--muted); font-size: var(--size-meta); }

@@ -104,7 +104,7 @@ export const bindings: Readonly<Record<string, Binding>> = {
   row: binding(["key", "role"], (_, children) => children),
   section: binding(["chatPart", "collapsed", "collapsible", "head", "key", "role"], ({ props }, children) =>
     <Group summary={text(props.head) ?? "Thinking"} defaultOpen={!props.collapsed}>{children}</Group>, true),
-  seg: binding(["key", "text", "title"], ({ props }, children) => <span title={text(props.title)}>{text(props.text)}{children}</span>),
+  seg: binding(["key", "spans", "text", "title"], ({ props }, children) => <span title={text(props.title)}>{text(props.text) ?? spans(props.spans)}{children}</span>),
   status: binding(["key", "role"], (_, children) => children),
   text: binding(["chatPart", "key", "role", "spans", "text", "title"], ({ props }, children) => props.chatPart === "notice"
     ? <p className="t-notice">{text(props.text) ?? spans(props.spans)}{children}</p>
@@ -138,11 +138,14 @@ export const roleBadges: Readonly<Record<string, { label: string; tone: Tone }>>
 function Controls({ store, node, choices }: { store: TspStore; node: Node; choices: ReturnType<typeof actions> }) {
   const subscribe = useCallback((notify: () => void) => store.subscribe(node.id, notify), [store, node.id]);
   const enabled = useSyncExternalStore(subscribe, () => store.canAct(node.id));
+  const sent = useSyncExternalStore(subscribe, () => store.sent(node.id));
   const pending = store.pendingControls(node);
   const variant = node.props.variant === "quiet" || node.props.variant === "primary" ? node.props.variant : undefined;
-  // a button with only an icon is named by its title
+  const title = text(node.props.title);
+  // Tern draws an icon for a button without text; the web names it by its title's first words ("Steer: …")
+  const shown = (label: string) => label || title?.split(":")[0];
   return <>{choices.map(({ action, label }) => <Button key={action} disabled={!enabled} size={node.props.size === "sm" ? "small" : "normal"}
-    variant={variant} title={text(node.props.title)} aria-label={label ? undefined : text(node.props.title)}
+    variant={variant} title={title} aria-label={label ? undefined : title}
     onPointerDown={event => { if (event.button === 0) store.press(node.id, action, label, event.currentTarget); }}
     onPointerCancel={event => store.cancel(event.currentTarget)}
     onBlur={event => store.cancel(event.currentTarget)}
@@ -156,7 +159,8 @@ function Controls({ store, node, choices }: { store: TspStore; node: Node; choic
       event.preventDefault();
       store.activate(node.id, action, label, event.currentTarget, event.key);
     }}
-    onClick={event => store.activate(node.id, action, label, event.currentTarget, undefined, event.detail === 0)}>{label}</Button>)}
+    onClick={event => store.activate(node.id, action, label, event.currentTarget, undefined, event.detail === 0)}>{shown(label)}</Button>)}
+    {sent ? <Status tone="ok">{sent}</Status> : null}
     {pending.length ? <Status tone="wait">Actions disabled: unsupported {pending.join(", ")}.</Status> : null}
   </>;
 }

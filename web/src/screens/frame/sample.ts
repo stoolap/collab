@@ -2,7 +2,8 @@
 // does not send today is named in NOT_IN_TSP, with what TSP has instead; 1957 starts from that list.
 import type { DiffLine, StepState } from "../../core";
 
-export interface Person { name: string; role: string; state: "working" | "waits" | "stopped" | "idle" }
+/** `doing`: what the member does now, in the recording's words ("asks you"); it replaces the state's word. */
+export interface Person { name: string; role: string; state: "working" | "waits" | "stopped" | "idle"; doing?: string }
 
 export interface Criterion {
   text: string;
@@ -34,6 +35,7 @@ export interface Sample {
 /** Fields drawn here that TSP does not carry today, by path, with what it has instead. */
 export const NOT_IN_TSP: Record<string, string> = {
   "people[].state": "TSP draws the members' tray as cards with text; no state field per member",
+  "people[].role": "the tray card has the member's name, what it does and its task; no role",
   "away": "nothing: collab has no 'while you were away' summary",
   "tasks[].steps": "the board is text lines (open, claimed, in review, done); no steps",
   "tasks[].forYou": "nothing: counted from the board's text today",

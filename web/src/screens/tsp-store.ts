@@ -65,6 +65,15 @@ export class TspStore {
 
   #notify(id: string) { this.#listeners.get(id)?.forEach(notify => notify()); }
 
+  /** Redraws a node and every node under it. */
+  protected redraw(id: string) {
+    this.#notify(id);
+    for (const child of this.node(id)?.children ?? empty) this.redraw(child);
+  }
+
+  /** What the page already sent from this node while the recording has not answered it; this store keeps none. */
+  sent(_id: string): string | undefined { return undefined; }
+
   update(surface?: Surface, delta?: Delta) {
     const reset = this.#surface !== surface || !delta || delta.reset;
     this.#surface = surface;
