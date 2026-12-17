@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { licenses } from "../build/licenses";
+import { licenses } from "../../tools/licenses";
 
 test("the build's licenses.txt carries runtime and layout licenses only", () => {
   const text = licenses(process.cwd());

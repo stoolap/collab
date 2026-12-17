@@ -1,8 +1,8 @@
 import { createContext, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
 import type { Node } from "../engine";
-import { ToastLayer, ToastProvider } from "./chrome";
+import { ToastLayer, ToastProvider } from "./kinds/chrome";
 import { attrsFor, classes, text, type Renderer } from "./common";
-import { attach } from "./fields";
+import { attach } from "./input/fields";
 import type { ViewStore } from "./store";
 
 const regionIds = ["main", "dock", "layer"] as const;

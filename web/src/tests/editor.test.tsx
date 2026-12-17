@@ -4,7 +4,7 @@ import { act, fireEvent } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { parseRecording } from "../link";
 import { mountTsp } from "../tsp";
-import { encode, paste } from "../tsp/keys";
+import { encode, paste } from "../tsp/input/keys";
 import { aheadMs } from "../tsp/store";
 import { isPaneReport } from "./tsp-fixture";
 

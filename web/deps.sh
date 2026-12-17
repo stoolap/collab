@@ -40,7 +40,7 @@ trap 'rm -rf "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 
 cp package.json package-lock.json tsconfig.json vite.config.ts ./*.html "$work/"
-cp -R src "$work/"
+cp -R src tools "$work/"
 [ ! -f registry.json ] || cp registry.json "$work/"
 [ ! -d fixtures ] || cp -R fixtures "$work/"
 cd "$work"

@@ -2,8 +2,8 @@
 import { act } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { mountTsp, type NodeView } from "../tsp";
-import { MarkdownView } from "../tsp/markdown";
-import { TextView } from "../tsp/text";
+import { MarkdownView } from "../tsp/kinds/markdown";
+import { TextView } from "../tsp/kinds/text";
 
 test("streaming text and Markdown keep their neighbors and finished blocks", () => {
   const host = document.createElement("main");

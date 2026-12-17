@@ -6,7 +6,7 @@ import { expect, test } from "vitest";
 import { parseRecording } from "../link";
 import { mountTsp } from "../tsp";
 import { isPaneReport } from "./tsp-fixture";
-import { hits } from "../tsp/controls";
+import { hits } from "../tsp/kinds/controls";
 
 const kinds = "fixtures/kinds/";
 const out = (verb: string, body: unknown) => ({ dir: "out" as const, verb, body });

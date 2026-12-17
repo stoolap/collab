@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { linkKind, splitBlocks } from "../tsp/markdown-tokens";
+import { linkKind, splitBlocks } from "../tsp/content/markdown-tokens";
 
 test("the tokenizer distinguishes web links, local paths and unsupported schemes", () => {
   expect(linkKind(" javascript:x")).toBe("none");

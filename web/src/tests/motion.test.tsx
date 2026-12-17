@@ -4,8 +4,8 @@ import { act, fireEvent } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { parseRecording } from "../link";
 import { mountTsp } from "../tsp";
-import { short, withUnit } from "../tsp/chart";
-import { formatElapsed } from "../tsp/motion";
+import { short, withUnit } from "../tsp/kinds/chart";
+import { formatElapsed } from "../tsp/kinds/motion";
 
 const out = (verb: string, body: unknown) => ({ dir: "out" as const, verb, body });
 const node = (id: string, k: string, p = {}) => ({ id, k, p });

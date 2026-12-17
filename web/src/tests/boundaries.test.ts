@@ -1,0 +1,259 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
+import { expect, test } from "vitest";
+import { rendererFamilies } from "../tsp";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const layers = {
+  engine: ["engine"],
+  link: ["link"],
+  tsp: ["tsp", "engine"],
+};
+type Layer = keyof typeof layers;
+
+function canImport(layer: Layer, file: string, name: string) {
+  if (name.startsWith(".")) {
+    const path = relative(root, resolve(dirname(file), name));
+    const from = relative(root, file).split(sep);
+    const to = path.split(sep);
+    if (from[0] === "tsp" && (from[1] === "input" || from[1] === "content") && to[0] === "tsp" && to[1] === "kinds") {
+      return false;
+    }
+    return layers[layer].includes(path.split(sep)[0]);
+  }
+  if (isAbsolute(name) || name.startsWith("#")) return false;
+  return layer === "tsp" && !/(?:^|[\/@_-])(?:collab|tern|tsp)(?:$|[\/@_-])/i.test(name);
+}
+
+const hasAppIdentity = (source: string) => /\b(?:collab|dock\.(?:line|tray))\b/i.test(source);
+
+test("the engine and link are independent of the TSP view", () => {
+  const violations: string[] = [];
+  for (const layer of Object.keys(layers) as Layer[]) {
+    const dir = resolve(root, layer);
+    for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const file = resolve(entry.parentPath, entry.name);
+      const code = /\.[cm]?[jt]sx?$/.test(entry.name);
+      if (!code && !(layer === "tsp" && file.endsWith(".css"))) continue;
+      const source = readFileSync(file, "utf8");
+      if (layer === "tsp" && hasAppIdentity(source)) violations.push(`${relative(root, file)} → application identity`);
+      if (!code) continue;
+      if ((layer === "engine" || layer === "link") && /\.[jt]sx$/.test(entry.name)) {
+        violations.push(`${relative(root, file)} → JSX`);
+      }
+      const { importedFiles, referencedFiles, typeReferenceDirectives } = ts.preProcessFile(source, true, true);
+      for (const { fileName } of [...importedFiles, ...referencedFiles, ...typeReferenceDirectives]) {
+        if (!canImport(layer, file, fileName)) violations.push(`${relative(root, file)} → ${fileName}`);
+      }
+    }
+  }
+  expect(violations).toEqual([]);
+});
+
+test("the TSP identity guard rejects app IDs and roles, not protocol regions", () => {
+  expect(hasAppIdentity(`child("dock.line.ed")`)).toBe(true);
+  expect(hasAppIdentity(`[data-id="dock.tray"]{}`)).toBe(true);
+  expect(hasAppIdentity(`[data-role="collab.task"]{}`)).toBe(true);
+  expect(hasAppIdentity(`"main", "dock", "layer", ".sf-main"`)).toBe(false);
+});
+
+test("engine cannot import a view and TSP cannot import an app or transport", () => {
+  expect(canImport("engine", resolve(root, "engine/index.ts"), "react/jsx-runtime")).toBe(false);
+  expect(canImport("engine", resolve(root, "engine/index.ts"), "../tsp")).toBe(false);
+  expect(canImport("tsp", resolve(root, "tsp/index.tsx"), "../link")).toBe(false);
+  expect(canImport("tsp", resolve(root, "tsp/index.tsx"), "@tern/tsp")).toBe(false);
+  expect(canImport("tsp", resolve(root, "tsp/index.tsx"), "react")).toBe(true);
+  expect(canImport("tsp", resolve(root, "tsp/index.tsx"), "../engine")).toBe(true);
+});
+
+test("TSP input and content cannot import kinds", () => {
+  expect(canImport("tsp", resolve(root, "tsp/input/fields.ts"), "../kinds/editor")).toBe(false);
+  expect(canImport("tsp", resolve(root, "tsp/content/blobs.ts"), "../kinds/image")).toBe(false);
+  expect(canImport("tsp", resolve(root, "tsp/input/fields.ts"), "../store")).toBe(true);
+});
+
+function misplacedFiles(files: string[]): string[] {
+  const support = new Set([
+    "tsp/index.tsx", "tsp/view.tsx", "tsp/store.ts", "tsp/common.tsx", "tsp/parts.ts", "tsp/effects.ts",
+    "tsp/terminal.ts", "tsp/sheet.ts", "tsp/TERN-LICENSE.txt",
+    "tsp/input/fields.ts", "tsp/input/form.ts", "tsp/input/keys.ts", "tsp/input/tray-keys.ts",
+    "tsp/content/blobs.ts", "tsp/content/highlight.tsx", "tsp/content/markdown-tokens.ts", "tsp/content/svg.ts",
+  ]);
+  return files.flatMap(file => {
+    if (!file.includes("/")) return [`src/${file}: use a source subdirectory`];
+    if (file.startsWith("tsp/") && !file.startsWith("tsp/kinds/") && !support.has(file)) {
+      return [`src/${file}: only core, input, and content support files belong outside tsp/kinds/`];
+    }
+    return [];
+  });
+}
+
+test("source files have a subdirectory and TSP renderers belong in kinds", () => {
+  const files = readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter(entry => !entry.isDirectory())
+    .map(entry => relative(root, resolve(entry.parentPath, entry.name)).split(sep).join("/"));
+  expect(misplacedFiles(files)).toEqual([]);
+  expect(misplacedFiles([
+    "live-page.ts", "tsp/index.tsx", "tsp/content/highlight.tsx", "tsp/kinds/controls.tsx",
+    "tsp/button.tsx", "tsp/other/chart.tsx", "tsp/input/editor.tsx",
+  ])).toEqual([
+    "src/live-page.ts: use a source subdirectory",
+    "src/tsp/button.tsx: only core, input, and content support files belong outside tsp/kinds/",
+    "src/tsp/other/chart.tsx: only core, input, and content support files belong outside tsp/kinds/",
+    "src/tsp/input/editor.tsx: only core, input, and content support files belong outside tsp/kinds/",
+  ]);
+});
+
+function runtimeImports(file: string, source: string): string[] {
+  const imports: string[] = [];
+  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const onlyTypes = (elements: readonly (ts.ImportSpecifier | ts.ExportSpecifier)[]) =>
+    elements.length > 0 && elements.every(element => element.isTypeOnly);
+  function visit(node: ts.Node) {
+    let from: ts.Node | undefined;
+    if (ts.isImportDeclaration(node)) {
+      const clause = node.importClause;
+      const names = clause?.namedBindings;
+      if (!clause?.isTypeOnly && (clause?.name || !names || !ts.isNamedImports(names) || !onlyTypes(names.elements))) {
+        from = node.moduleSpecifier;
+      }
+    } else if (ts.isExportDeclaration(node)) {
+      const names = node.exportClause;
+      if (!node.isTypeOnly && (!names || !ts.isNamedExports(names) || !onlyTypes(names.elements))) from = node.moduleSpecifier;
+    } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      from = node.arguments[0];
+    }
+    if (from && ts.isStringLiteralLike(from)) imports.push(from.text);
+    ts.forEachChild(node, visit);
+  }
+  visit(tree);
+  return imports;
+}
+
+function sourceTarget(files: ReadonlyMap<string, string>, from: string, name: string) {
+  if (!name.startsWith(".")) return;
+  const path = relative(root, resolve(root, dirname(from), name)).split(sep).join("/");
+  return [path, `${path}.ts`, `${path}.tsx`, `${path}/index.ts`, `${path}/index.tsx`].find(candidate => files.has(candidate));
+}
+
+function structureViolations(files: ReadonlyMap<string, string>, entries: string[]): string[] {
+  const violations: string[] = [];
+  const graph = new Map<string, string[]>();
+  for (const [file, source] of files) {
+    if (file.endsWith(".css")) continue;
+    const edges: string[] = [];
+    graph.set(file, edges);
+    for (const specifier of runtimeImports(file, source)) {
+      const [name, query] = specifier.split("?");
+      if (file.startsWith("tsp/") && name.endsWith(".css") && query !== "raw") {
+        violations.push(`${file}: surface CSS requires ?raw (${specifier})`);
+      }
+      const target = sourceTarget(files, file, name);
+      if (target) edges.push(target);
+    }
+  }
+
+  const visited = new Set<string>();
+  const stack: string[] = [];
+  function walk(file: string) {
+    const at = stack.indexOf(file);
+    if (at !== -1) {
+      violations.push(`${file}: runtime import cycle (${[...stack.slice(at), file].join(" → ")})`);
+      return;
+    }
+    if (visited.has(file)) return;
+    visited.add(file);
+    stack.push(file);
+    for (const target of graph.get(file) ?? []) walk(target);
+    stack.pop();
+  }
+  for (const entry of entries) walk(entry);
+  for (const file of files.keys()) {
+    if (!visited.has(file)) violations.push(`${file}: not reachable from a page`);
+  }
+  // Also detect cycles in files that are not on either page.
+  for (const file of files.keys()) walk(file);
+  return violations;
+}
+
+function runtimeDependencyViolations(dependencies: Record<string, string>): string[] {
+  const allowed = ["marked", "react", "react-dom"];
+  return [
+    ...Object.keys(dependencies).filter(name => !allowed.includes(name)).map(name => `package.json: unexpected runtime dependency ${name}`),
+    ...allowed.filter(name => !Object.hasOwn(dependencies, name)).map(name => `package.json: missing runtime dependency ${name}`),
+  ];
+}
+
+function duplicateKinds(families: Record<string, object>): string[] {
+  const seen = new Map<string, string>();
+  const violations: string[] = [];
+  for (const [family, table] of Object.entries(families)) {
+    for (const kind of Object.keys(table)) {
+      const previous = seen.get(kind);
+      if (previous) violations.push(`tsp/index.tsx: kind ${kind} belongs to both ${previous} and ${family}`);
+      else seen.set(kind, family);
+    }
+  }
+  return violations;
+}
+
+function pageSources() {
+  const files = new Map<string, string>();
+  for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || !/\.(?:tsx?|css)$/.test(entry.name) || /\.(?:test|d)\.tsx?$/.test(entry.name)) continue;
+    const path = resolve(entry.parentPath, entry.name);
+    const file = relative(root, path).split(sep).join("/");
+    if (file.startsWith("tests/")) continue;
+    files.set(file, readFileSync(path, "utf8"));
+  }
+  return files;
+}
+
+test("page sources are reachable, acyclic, and keep TSP CSS on the surface", () => {
+  const entries = ["live.html", "framework.html"].flatMap(page => {
+    const html = readFileSync(resolve(root, "..", page), "utf8");
+    return [...html.matchAll(/<(?:script|link)\b[^>]*\b(?:src|href)=["']\/src\/([^"']+)["']/g)].map(match => match[1]);
+  });
+  expect(structureViolations(pageSources(), entries)).toEqual([]);
+});
+
+test("page source rules catch cycles, unused modules, and global TSP CSS", () => {
+  const files = new Map([
+    ["live-page.ts", `import "./tsp/view"; import type { T } from "./unused";`],
+    ["tsp/view.tsx", `import "./view.css"; export { x } from "./child";`],
+    ["tsp/child.ts", `export const x = import("./view");`],
+    ["tsp/view.css", ""],
+    ["unused.ts", "export type T = number;"],
+  ]);
+  expect(structureViolations(files, ["live-page.ts"])).toEqual([
+    "tsp/view.tsx: surface CSS requires ?raw (./view.css)",
+    "tsp/view.tsx: runtime import cycle (tsp/view.tsx → tsp/child.ts → tsp/view.tsx)",
+    "unused.ts: not reachable from a page",
+  ]);
+  files.set("tsp/view.tsx", `import "./view.css?raw"; export { x } from "./child";`);
+  files.set("tsp/child.ts", `import type { V } from "./view"; import { type W } from "./view"; export type { V } from "./view";`);
+  expect(structureViolations(files, ["live-page.ts"])).toEqual(["unused.ts: not reachable from a page"]);
+});
+
+test("package.json has only the approved runtime dependencies", () => {
+  const { dependencies } = JSON.parse(readFileSync(resolve(root, "../package.json"), "utf8"));
+  expect(runtimeDependencyViolations(dependencies)).toEqual([]);
+  expect(runtimeDependencyViolations({ marked: "1", react: "1", extra: "1" })).toEqual([
+    "package.json: unexpected runtime dependency extra",
+    "package.json: missing runtime dependency react-dom",
+  ]);
+});
+
+test("built-in renderer families do not claim the same kind", () => {
+  expect(duplicateKinds(rendererFamilies)).toEqual([]);
+  // Controls is imported; prose and conversation are declared in tsp/index.tsx.
+  const { text } = rendererFamilies.prose;
+  const { seg } = rendererFamilies.conversation;
+  expect(duplicateKinds({ ...rendererFamilies, controls: { ...rendererFamilies.controls, text, seg } })).toEqual([
+    "tsp/index.tsx: kind text belongs to both controls and prose",
+    "tsp/index.tsx: kind seg belongs to both controls and conversation",
+  ]);
+});

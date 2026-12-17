@@ -1,0 +1,327 @@
+// The keys of a surface, and native editing in its `editor` and `input` fields
+// (Tern protocol/input). The program owns the text: keys go to it as Tern
+// writes them to the pty, and native editing sends `edit` events. Nothing here
+// changes a field's text; a frame does.
+import type { Node } from "../../engine";
+import { clean, encode, paste } from "./keys";
+import type { FieldLocal, ViewStore } from "../store";
+
+export const isField = (node?: Node) => node?.kind === "editor" || node?.kind === "input";
+const str = (value: unknown) => typeof value === "string" ? value : "";
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const words = new Intl.Segmenter(undefined, { granularity: "word" });
+
+/** An offset inside a surrogate pair rounds down; one past the end clamps to it. */
+export function clamp(text: string, offset: unknown) {
+  if (typeof offset !== "number" || !Number.isFinite(offset)) return text.length;
+  const at = Math.max(0, Math.min(text.length, Math.floor(offset)));
+  return at > 0 && at < text.length && /[\udc00-\udfff]/.test(text[at]) && /[\ud800-\udbff]/.test(text[at - 1]) ? at - 1 : at;
+}
+
+/** Native editing is on for a field of a program with `edit`, without a vim `mode`, not read-only. */
+export const native = (store: ViewStore, node?: Node): node is Node => isField(node) && store.program.features.has("edit") &&
+  node!.props.mode === undefined && node!.props.readonly !== true && node!.props.disabled !== true && store.canAct(node!.id);
+
+/** The text and caret the program will hold once it applies the `edit` events sent since its last frame. */
+export function model(store: ViewStore, node: Node) {
+  const text = str(node.props.text);
+  const local = store.local(node.id).model;
+  return local?.source === text ? local : { text, cursor: clamp(text, node.props.cursor) };
+}
+
+/** The native selection, while the text it was made over stands. */
+export function selection(store: ViewStore, node: Node) {
+  const sel = store.local(node.id).sel;
+  return sel?.source === str(node.props.text) && sel.anchor !== sel.cursor ? sel : undefined;
+}
+
+const patch = (store: ViewStore, id: string, next: Partial<FieldLocal>) => store.setLocal(id, { ...store.local(id), ...next });
+
+export function select(store: ViewStore, node: Node, anchor: number, cursor: number) {
+  patch(store, node.id, { sel: { anchor, cursor, source: str(node.props.text) } });
+}
+
+/** One `edit` event: replace `from..to` with `text`, caret at `cursor`, `len` the text it was measured on. */
+export function edit(store: ViewStore, node: Node, from: number, to: number, text = "", cursor = from + text.length) {
+  const current = model(store, node);
+  store.emit({ ev: "edit", id: node.id, from, to, text, cursor, len: current.text.length });
+  const next = current.text.slice(0, from) + text + current.text.slice(to);
+  patch(store, node.id, { sel: undefined, model: { text: next, cursor, source: str(node.props.text) } });
+}
+
+/** Move the caret: an `edit` that replaces nothing, sent only when the caret moves. */
+export function place(store: ViewStore, node: Node, offset: number) {
+  const sel = selection(store, node);
+  offset = clamp(model(store, node).text, offset);
+  if (sel || model(store, node).cursor !== offset) edit(store, node, offset, offset);
+  else if (store.local(node.id).sel) patch(store, node.id, { sel: undefined });
+}
+
+/** `send` submits text through a `sendable` composer, as Tern's atomic send. */
+export function send(store: ViewStore, id: string, text: string) {
+  const node = store.node(id);
+  if (!store.program.features.has("send") || !isField(node) || node!.props.sendable !== true || node!.props.readonly === true ||
+    !store.canAct(id)) return false;
+  store.emit({ ev: "send", id, text });
+  return true;
+}
+
+const next = (text: string, at: number) => {
+  for (const { index } of graphemes.segment(text)) if (index > at) return index;
+  return text.length;
+};
+const previous = (text: string, at: number) => {
+  let last = 0;
+  for (const { index } of graphemes.segment(text)) { if (index >= at) break; last = index; }
+  return last;
+};
+function word(text: string, at: number, dir: -1 | 1) {
+  const spans = [...words.segment(text)].filter(part => part.isWordLike).map(part => [part.index, part.index + part.segment.length]);
+  if (dir < 0) return spans.reverse().find(([start]) => start < at)?.[0] ?? 0;
+  return spans.find(([, end]) => end > at)?.[1] ?? text.length;
+}
+/** The word around `at`, for a double click. */
+export function wordAt(text: string, at: number): [number, number] {
+  for (const part of words.segment(text)) {
+    const end = part.index + part.segment.length;
+    if (at >= part.index && at < end || at === end && end === text.length) return [part.index, end];
+  }
+  return [at, at];
+}
+
+export interface Keyboard { dispose(): void; focus(): void }
+
+/**
+ * Take the keys of one surface. `root` is the surface's element, `input` the hidden
+ * text area that holds the keys and composes IME text at the focused caret.
+ */
+export function attach(store: ViewStore, root: HTMLElement, input: HTMLTextAreaElement, page: () => HTMLElement | null): Keyboard {
+  const { program } = store;
+  const own = () => root.getRootNode() as ShadowRoot | Document;
+  const focused = () => { const node = store.focus ? store.node(store.focus) : undefined; return isField(node) ? node : undefined; };
+  const writable = () => { const node = focused(); return node && node.props.readonly !== true && store.canAct(node.id) ? node : undefined; };
+  const picked = () => {
+    const sel = (own() as Document).getSelection?.() ?? root.ownerDocument.getSelection();
+    return sel && !sel.isCollapsed && root.contains(sel.anchorNode) ? sel.toString() : "";
+  };
+  const write = (data: string) => { if (data && store.canAct()) program.write(data); };
+  const keys = () => { if (own().activeElement !== input) input.focus({ preventScroll: true }); };
+  const secret = (node: Node) => node.kind === "input" && node.props.secret === true;
+  const blankDraft = () => {
+    const node = focused();
+    return node?.kind === "editor" && inDock(store, node) && !model(store, node).text.trim() && !store.local(node.id).ahead?.text.trim();
+  };
+
+  // Typed text: an `edit` over the native selection, else bytes for the program, drawn ahead at its caret.
+  const typed = (text: string) => {
+    text = clean(text);
+    if (!text) return;
+    const node = focused();
+    const sel = native(store, node) ? selection(store, node) : undefined;
+    if (node && sel) return edit(store, node, Math.min(sel.anchor, sel.cursor), Math.max(sel.anchor, sel.cursor), text);
+    write(text);
+    if (!native(store, node) || /[\r\n\t]/.test(text)) return;
+    const ahead = store.local(node.id).ahead;
+    store.typeAhead(node.id, { at: ahead?.at ?? model(store, node).cursor, text: (ahead?.text ?? "") + text });
+  };
+
+  const copy = (node: Node, from: number, to: number) => {
+    const text = model(store, node).text.slice(from, to);
+    // A secret's selection copies its dots, never its text.
+    void navigator.clipboard?.writeText(secret(node) ? "•".repeat(text.length) : text).catch(() => undefined);
+  };
+
+  // A key that native editing takes; true when it was taken.
+  const editKey = (e: KeyboardEvent, node: Node) => {
+    const dom = store.fields.get(node.id);
+    const { text } = model(store, node);
+    const sel = selection(store, node);
+    const caret = sel?.cursor ?? model(store, node).cursor;
+    const primary = program.mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+    const plain = !e.metaKey && !e.ctrlKey && !e.altKey;
+    const wordMod = program.mac ? e.altKey && !e.metaKey && !e.ctrlKey : e.ctrlKey && !e.altKey && !e.metaKey;
+    const from = sel ? Math.min(sel.anchor, sel.cursor) : caret, to = sel ? Math.max(sel.anchor, sel.cursor) : caret;
+    const extend = (target: number | undefined) => {
+      if (target === undefined) return false;
+      select(store, node, sel?.anchor ?? caret, target);
+      return true;
+    };
+    // An empty field has nothing to select: its keys stay the program's.
+    if (!text) return false;
+    if (primary && !e.shiftKey && !e.altKey && e.code === "KeyA") return select(store, node, 0, text.length), true;
+    if (e.shiftKey) {
+      const lineEdge = program.mac ? e.metaKey && !e.altKey && !e.ctrlKey : plain;
+      if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && (plain || wordMod)) {
+        const dir = e.key === "ArrowLeft" ? -1 : 1;
+        return extend(wordMod ? word(text, caret, dir) : dir < 0 ? previous(text, caret) : next(text, caret));
+      }
+      if (program.mac && lineEdge && (e.key === "ArrowLeft" || e.key === "ArrowRight")) return extend(dom?.edge(caret, e.key === "ArrowLeft" ? -1 : 1));
+      if (!program.mac && lineEdge && (e.key === "Home" || e.key === "End")) return extend(dom?.edge(caret, e.key === "Home" ? -1 : 1));
+      const whole = program.mac ? e.metaKey && (e.key === "ArrowUp" || e.key === "ArrowDown") : e.ctrlKey && (e.key === "Home" || e.key === "End");
+      if (whole) return extend(e.key === "ArrowUp" || e.key === "Home" ? 0 : text.length);
+      if (plain && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+        const dir = e.key === "ArrowUp" ? -1 : 1;
+        return extend(dom?.line(caret, dir) ?? (dir < 0 ? 0 : text.length));
+      }
+      return false;
+    }
+    if (sel) {
+      if (plain && (e.key === "ArrowLeft" || e.key === "ArrowUp")) return edit(store, node, from, from), true;
+      if (plain && (e.key === "ArrowRight" || e.key === "ArrowDown")) return edit(store, node, to, to), true;
+      if (e.key === "Backspace" || e.key === "Delete") return edit(store, node, from, to), true;
+      if ((primary || !program.mac && e.ctrlKey) && !e.altKey && e.code === "KeyX") return copy(node, from, to), edit(store, node, from, to), true;
+      if (primary && !e.altKey && e.code === "KeyC") return copy(node, from, to), true;
+      return false;
+    }
+    if (plain && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      const target = dom?.line(caret, e.key === "ArrowUp" ? -1 : 1);
+      return target !== undefined && (place(store, node, target), true);
+    }
+    const edgeKey = program.mac ? e.metaKey && !e.altKey && !e.ctrlKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")
+      : plain && (e.key === "Home" || e.key === "End");
+    if (edgeKey && dom) return place(store, node, dom.edge(caret, e.key === "ArrowLeft" || e.key === "Home" ? -1 : 1)), true;
+    if (program.mac && e.altKey && !e.metaKey && !e.ctrlKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      // ⌥↑/⌥↓ go to the paragraph's start or end, or the next one's when already there.
+      const up = e.key === "ArrowUp";
+      if (up ? caret === 0 : caret === text.length) return false;
+      const target = up ? text.lastIndexOf("\n", caret - (caret > 0 && text[caret - 1] === "\n" ? 2 : 1)) + 1
+        : (text.indexOf("\n", caret + (text[caret] === "\n" ? 1 : 0)) + 1 || text.length + 1) - 1;
+      return place(store, node, target), true;
+    }
+    return false;
+  };
+
+  const keydown = (e: KeyboardEvent) => {
+    if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+    const target = e.target as HTMLElement;
+    if (target !== input && target.matches("input, textarea, select, [contenteditable]")) return;
+    if (store.tape?.(e)) return e.preventDefault(), keys();
+    if (store.tray.key(e, blankDraft)) return e.preventDefault(), keys();
+    const node = focused();
+    const primary = program.mac ? e.metaKey : e.ctrlKey;
+    // Copy a selection of the page in the browser; paste goes as a paste, not as a key.
+    if (primary && !e.altKey && e.code === "KeyC" && !(native(store, node) && selection(store, node)) && picked()) return;
+    if (primary && !e.altKey && !e.shiftKey && e.code === "KeyV") return keys();
+    if (native(store, node) && editKey(e, node)) return e.preventDefault(), keys();
+    const undo = program.features.has("undo") && native(store, node) && e.code === "KeyZ" && !e.shiftKey && !e.altKey &&
+      (primary || program.mac && e.ctrlKey);
+    if (undo) {
+      e.preventDefault();
+      store.emit({ ev: "undo", id: node!.id });
+      store.setLocal(node!.id, { ...store.local(node!.id), model: undefined, sel: undefined });
+      return keys();
+    }
+    // In an inline surface's dock composer, PgUp and PgDn page `main` unless an overlay is open at its caret.
+    if ((e.key === "PageUp" || e.key === "PageDown") && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && node?.kind === "editor" &&
+      (store.surface.options.mode ?? "inline") === "inline" && inDock(store, node) && !caretOverlay(store, node.id)) {
+      const view = page();
+      if (view) {
+        e.preventDefault();
+        view.scrollBy({ top: (e.key === "PageUp" ? -1 : 1) * view.clientHeight * 0.9 });
+        return;
+      }
+    }
+    const data = encode(e, program.keys);
+    if (data === undefined) return;
+    // Plain text waits for the text area's `input`, which composes dead keys. AltGr text on Windows comes with Ctrl and Alt.
+    const text = [...e.key].length === 1 && (e.getModifierState("AltGraph") || !e.ctrlKey && !e.metaKey && (!e.altKey || program.mac));
+    if (text && target === input) return;
+    e.preventDefault();
+    if (text) return keys(), typed(e.key);
+    const ahead = node && store.local(node.id).ahead;
+    if (e.key === "Backspace" && ahead && !e.altKey && !e.ctrlKey && !e.metaKey) {
+      const left = ahead.text.slice(0, previous(ahead.text, ahead.text.length));
+      store.typeAhead(node!.id, left ? { ...ahead, text: left } : undefined);
+    }
+    write(data);
+    keys();
+  };
+
+  const inputted = (e: Event) => {
+    if ((e as InputEvent).isComposing || composing) return;
+    const value = input.value;
+    input.value = "";
+    typed(value);
+  };
+  let composing = false;
+  // The composed text belongs to the field it started in: once the store ends the composition, it goes nowhere.
+  const start = () => {
+    composing = true;
+    const node = focused();
+    store.composition = { id: node?.id ?? null, secret: node?.props.secret === true };
+  };
+  const update = (e: CompositionEvent) => {
+    const id = store.composition?.id;
+    if (id) store.setLocal(id, { ...store.local(id), preedit: e.data || undefined });
+  };
+  const end = (e: CompositionEvent) => {
+    composing = false;
+    input.value = "";
+    const owned = !!store.composition;
+    store.endComposition();
+    if (owned) typed(e.data);
+  };
+  const pasted = (e: ClipboardEvent) => {
+    const target = e.target as HTMLElement;
+    if (target !== input && target.matches("input, textarea, select, [contenteditable]")) return;
+    e.preventDefault();
+    const text = e.clipboardData?.getData("text/plain") ?? "";
+    if (!text) return;
+    const node = focused();
+    const sel = native(store, node) ? selection(store, node) : undefined;
+    if (node && sel) edit(store, node, Math.min(sel.anchor, sel.cursor), Math.max(sel.anchor, sel.cursor), clean(text));
+    else write(paste(text, program.keys));
+    keys();
+  };
+  const copied = (e: ClipboardEvent) => {
+    // A cut or copy of the hidden text area holds nothing: a secret's text never stays there.
+    if (e.target === input) e.preventDefault();
+  };
+  // A press on the surface gives it the keys, unless it selected text of the page.
+  const released = (e: PointerEvent) => {
+    if (e.button !== 0) return;
+    setTimeout(() => {
+      const active = own().activeElement as HTMLElement | null;
+      if (!root.isConnected || picked() || active?.matches("input, textarea, select, [contenteditable]") && active !== input) return;
+      keys();
+    });
+  };
+  // On the root of the surface's tree, so the views' own handlers (a button's Enter) run first.
+  const top = own();
+  const inside = (listener: (e: never) => void) => ((e: Event) => { if (root.contains(e.target as globalThis.Node)) listener(e as never); }) as EventListener;
+  const listeners: [string, EventListener][] = [
+    ["keydown", inside(keydown)], ["paste", inside(pasted)], ["copy", inside(copied)], ["cut", inside(copied)], ["pointerup", inside(released)],
+  ];
+  for (const [type, listener] of listeners) top.addEventListener(type, listener);
+  input.addEventListener("input", inputted);
+  input.addEventListener("compositionstart", start);
+  input.addEventListener("compositionupdate", update as EventListener);
+  input.addEventListener("compositionend", end as EventListener);
+  return {
+    focus: keys,
+    dispose() {
+      for (const [type, listener] of listeners) top.removeEventListener(type, listener);
+      input.removeEventListener("input", inputted);
+      input.removeEventListener("compositionstart", start);
+      input.removeEventListener("compositionupdate", update as EventListener);
+      input.removeEventListener("compositionend", end as EventListener);
+    },
+  };
+}
+
+function inDock(store: ViewStore, node: Node) {
+  for (let at: Node | undefined = node; at; at = store.node(at.parent)) if (at.id === "dock" && at.parent === store.surface.id) return true;
+  return false;
+}
+
+// An `overlay` or `picker` whose `anchor` is this editor's caret keeps PgUp and PgDn (Tern elements/lists).
+function caretOverlay(store: ViewStore, id: string) {
+  const open = (nodeId: string): boolean => {
+    const node = store.node(nodeId);
+    if (!node) return false;
+    const anchor = node.props.anchor;
+    if (typeof anchor === "object" && anchor !== null && (anchor as Record<string, unknown>).caret === id && node.props.hidden !== true) return true;
+    return node.children.some(open);
+  };
+  return open("layer");
+}

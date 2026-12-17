@@ -1,5 +1,5 @@
 import { defineConfig } from "vite";
-import { licenses } from "./src/build/licenses.ts";
+import { licenses } from "./tools/licenses.ts";
 
 const liveOnly = process.env.COLLAB_WEB_LIVE === "1";
 

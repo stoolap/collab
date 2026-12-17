@@ -1,9 +1,9 @@
 import { type Delta, type Node, type Surface } from "../engine";
 import type { EventBody, NodeView, Renderers } from "./common";
-import { clamp } from "./fields";
-import { Controls } from "./form";
-import type { KeyModes } from "./keys";
-import { TrayKeys } from "./tray-keys";
+import { clamp } from "./input/fields";
+import { Controls } from "./input/form";
+import type { KeyModes } from "./input/keys";
+import { TrayKeys } from "./input/tray-keys";
 
 const empty: readonly string[] = [];
 const regions = new Set(["main", "dock", "layer"]);

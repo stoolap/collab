@@ -4,7 +4,7 @@ import { act, fireEvent } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { parseRecording } from "../link";
 import { mountTsp } from "../tsp";
-import { killMs } from "../tsp/tray";
+import { killMs } from "../tsp/kinds/tray";
 import { isPaneReport } from "./tsp-fixture";
 
 const fixture = [...parseRecording(readFileSync("fixtures/kinds/tray.jsonl", "utf8"))].filter(message => message.dir === "out");

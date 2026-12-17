@@ -1,0 +1,383 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import type { Node } from "../../engine";
+import { classes, number, plain, text, type NodeAttrs, type NodeView, type Renderers } from "../common";
+import { layout } from "./layout";
+import type { ViewStore } from "../store";
+import { Icon } from "./symbols";
+import { useStore } from "../view";
+
+// The tray as Tern draws `omp.tray` (protocol/surfaces, Tray): the cards in the order sent, a
+// lane of their states, a closer look above them, and a menu per card. Every action goes on the
+// tray node as Tern sends it, field by field: `{"ev":"action","id":tray,"act","value"}`.
+
+/** The props each tray role takes, on top of its kind's. */
+export const trayRoleProps = {
+  "omp.tray": ["main", "quiet", "focus", "peek", "readonly"],
+  "omp.tray.card": ["item", "ref", "status", "acted", "look", "count", "waiting"],
+  "omp.tray.dot": ["status"],
+  "omp.tray.peek": ["ref"],
+  "omp.tray.ev": ["state"],
+  "omp.tray.done.item": ["ref", "status"],
+} as const;
+
+const statuses = ["failed", "queued", "running", "done", "stopped"] as const;
+type Status = typeof statuses[number];
+const status = (value: unknown): Status => statuses.find(s => s === value) ?? "stopped";
+// Tern lets the tray settle before it switches: the cards come in a quarter second after the
+// tray stops being quiet and fold nearly a second after it turns quiet.
+const comeInMs = 250, foldMs = 950;
+/** A Kill waits this long for its second press. */
+export const killMs = 3000;
+// The cards' row and the closer look, in px; the transcript keeps 200 px.
+const cardsPx = 78, rowPx = 28, peekPx = 152, transcriptPx = 200, cardMinPx = 220;
+
+interface Card { id: string; ref: string; status: Status; item: string; look: boolean; count: number; waiting: boolean }
+type Tier = "full" | "row" | "dots";
+
+// One line per child of the tray: a string keeps the snapshot stable while nothing changed.
+function summary(store: ViewStore, ids: readonly string[]) {
+  return ids.map(id => {
+    const p = store.node(id)?.props ?? {};
+    return [id, text(p.role) ?? "", text(p.ref) ?? "", text(p.status) ?? "", text(p.item) ?? "", p.look === false ? "" : "1",
+      String(Math.floor(number(p.count) ?? 1)), p.waiting === true ? "1" : ""].join("\t");
+  }).join("\n");
+}
+
+function useChildren(store: ViewStore, ids: readonly string[]) {
+  const subscribe = useCallback((notify: () => void) => {
+    const off = ids.map(id => store.subscribe(id, notify));
+    return () => off.forEach(stop => stop());
+  }, [store, ids]);
+  const snapshot = useSyncExternalStore(subscribe, () => summary(store, ids));
+  return useMemo(() => {
+    const cards: Card[] = [];
+    let peek: { id: string; ref: string } | undefined;
+    for (const line of snapshot ? snapshot.split("\n") : []) {
+      const [id, role, ref, state, item, look, count, waiting] = line.split("\t");
+      if (role === "omp.tray.peek") peek ??= { id, ref };
+      else if (role === "omp.tray.card" && ref) cards.push({ id, ref, status: status(state), item, look: look === "1", count: Number(count), waiting: waiting === "1" });
+    }
+    return { cards, peek };
+  }, [snapshot]);
+}
+
+// The composer's viewing header among the tray's siblings: the agent it names, the node of its way
+// back, and whether it names levels above the agent. The first line lists the nodes it was read from.
+function viewing(store: ViewStore, parent: string) {
+  const ids = [parent];
+  let name = "", exit = "", crumb = "";
+  for (const editorId of store.node(parent)?.children ?? []) {
+    const editor = store.node(editorId);
+    if (!text(editor?.props.role)?.startsWith("omp.editor")) continue;
+    ids.push(editorId);
+    for (const focusId of editor!.children) {
+      const focus = store.node(focusId);
+      if (focus?.props.role !== "omp.composer.focus") continue;
+      ids.push(focusId, ...focus.children);
+      for (const id of focus.children) {
+        const node = store.node(id);
+        if (node?.props.role === "omp.composer.agent") name = plain(node.props.text);
+        else if (node?.props.role === "omp.composer.exit") exit = id;
+        else if (node?.props.role === "omp.composer.crumb") crumb = "1";
+      }
+    }
+  }
+  return [ids.join(" "), name, exit, crumb].join("\n");
+}
+
+function useViewing(store: ViewStore, parent: string) {
+  const [ids, setIds] = useState(() => viewing(store, parent).split("\n")[0]);
+  const subscribe = useCallback((notify: () => void) => {
+    const off = ids.split(" ").map(id => store.subscribe(id, notify));
+    return () => off.forEach(stop => stop());
+  }, [store, ids]);
+  const [read, name, exit, crumb] = useSyncExternalStore(subscribe, () => viewing(store, parent)).split("\n");
+  if (read !== ids) setIds(read);
+  return { name, exit, crumb: crumb === "1" };
+}
+
+type Entry = { label: string; act: string; icon: string; danger?: boolean };
+
+/** What a card's menu offers, by its item and state, as Tern 0.9.59 draws it; the done card has none, a read-only tray offers only Open. */
+export function menuFor(card: Card, readonly: boolean): Entry[] {
+  if (card.item === "done") return [];
+  const open = { label: card.item === "agent" ? "Open chat" : "Open", act: "tray.open", icon: "open" };
+  if (readonly) return [open];
+  const live = card.status === "running" || card.status === "queued";
+  const dismiss = [{ label: "Dismiss", act: "tray.dismiss", icon: "x" }, { label: "Dismiss All Finished", act: "tray.dismiss_all", icon: "x" }];
+  if (card.item !== "agent") return live ? [open, { label: "Cancel", act: "tray.stop", icon: "x", danger: true }] : [open, ...dismiss];
+  const kill = { label: "Kill", act: "tray.kill", icon: "x", danger: true };
+  if (live) return [open, { label: "Steer…", act: "agent.steer", icon: "message" }, { label: "Stop turn", act: "tray.stop", icon: "square" }, kill];
+  return card.status === "stopped" ? [open, ...dismiss] : [open, kill, ...dismiss];
+}
+
+function Menu({ at, entries, pick, close }: { at: { x: number; y: number }; entries: Entry[]; pick(entry: Entry): void; close(): void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [style, setStyle] = useState<CSSProperties>({ left: at.x, top: at.y, visibility: "hidden" });
+  // Above the pointer, as Tern draws it, kept inside the surface.
+  useLayoutEffect(() => {
+    const el = box.current!;
+    const room = (el.offsetParent as HTMLElement | null)?.getBoundingClientRect();
+    const width = room?.width ?? Infinity;
+    setStyle({ left: Math.max(0, Math.min(at.x, width - el.offsetWidth)), top: Math.max(0, at.y - el.offsetHeight) });
+    el.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
+  }, [at]);
+  return <>
+    <div className="sf-tray-backdrop" onPointerDown={close} onContextMenu={e => { e.preventDefault(); close(); }} />
+    <div className="pop sf-tray-menu" ref={box} role="menu" style={style}
+      // The menu's own keys: they never reach the program, as in Tern's menu.
+      onKeyDown={e => {
+        e.stopPropagation();
+        const items = [...e.currentTarget.querySelectorAll<HTMLElement>("button")];
+        const at = items.indexOf(e.target as HTMLElement);
+        if (e.key === "Escape") close();
+        else if (e.key === "ArrowDown" || e.key === "ArrowUp") items[(at + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+        else return;
+        e.preventDefault();
+      }}>
+      {entries.map(entry => <button key={entry.act} type="button" role="menuitem" className={classes("mi", entry.danger && "danger")}
+        onClick={e => { e.stopPropagation(); pick(entry); }}>
+        <span className="mi-lead"><Icon name={entry.icon} /></span>{entry.label}
+      </button>)}
+    </div>
+  </>;
+}
+
+function Head({ id, state, viewed, useNodeValue, child }: { id: string; state: Status; viewed: boolean } & Pick<NodeView, "useNodeValue" | "child">) {
+  const ids = useNodeValue(id, node => node?.children);
+  return <div data-id={id} className="sf sf-row gap-none" data-role="omp.tray.head">
+    <i className="sf-fg sf-deco sf-tray-g" data-g={state} />
+    {viewed && <span className="sf-tray-eye"><Icon name="eye" /></span>}
+    {ids?.map(child)}
+    <span className="sf-deco sf-tray-word">{state}</span>
+  </div>;
+}
+
+interface CardProps extends Pick<NodeView, "useNodeValue" | "child"> {
+  card: Card; selected: boolean; viewed: boolean; line: boolean; kill: boolean;
+  onClick(card: Card): void; onOpen(card: Card): void; onMenu(card: Card, e: MouseEvent): void; onKill(card: Card): void;
+}
+
+function TrayCard({ card, selected, viewed, line, kill, onClick, onOpen, onMenu, onKill, useNodeValue, child }: CardProps) {
+  const node = useNodeValue(card.id, (node: Node | undefined) => node);
+  const head = useNodeValue(card.id, (node, lookup) => node?.children.find(id => lookup(id)?.props.role === "omp.tray.head"));
+  if (!node) return null;
+  const p = node.props;
+  return <div data-id={card.id} data-role="omp.tray.card" data-status={card.status} data-item={card.item} data-tone={text(p.tone)}
+    data-look={card.look ? undefined : "false"} data-waiting={card.waiting ? "" : undefined} aria-selected={selected} aria-label={text(p.aria)}
+    title={text(p.title)} className={classes("sf sf-col gap-none sf-tray-card", line && "line", kill && "kill", viewed && "viewed")}
+    onClick={() => onClick(card)} onDoubleClick={() => onOpen(card)} onContextMenu={e => onMenu(card, e)}>
+    {node.children.map(id => id === head ? <Head key={id} id={id} state={card.status} viewed={viewed} useNodeValue={useNodeValue} child={child} /> : child(id))}
+    {card.look && <span className="sf-deco sf-tray-cue"><Icon name="chev" /></span>}
+    {kill && <button type="button" className="sf-deco sf-tray-kill" onClick={e => { e.stopPropagation(); onKill(card); }}>Kill? Press again</button>}
+  </div>;
+}
+
+function Lane({ cards, selected, viewed, readonly, tape }: { cards: Card[]; selected?: string; viewed: string; readonly: boolean; tape(): void }) {
+  const counts = new Map<Status, number>();
+  for (const card of cards) counts.set(card.status, (counts.get(card.status) ?? 0) + (card.item === "done" ? card.count : 1));
+  return <div className="sf-tray-lane">
+    <div className="sf-tray-scrub"><div className="sf-tray-segs">
+      {cards.map(card => <i key={card.id} data-status={card.status} className={classes(card.ref === selected && "sel", card.ref === viewed && "viewed")}>
+        {card.status === "failed" && <i className="sf-fg" data-g="failed" />}
+      </i>)}
+    </div></div>
+    <div className="sf-tray-counts">
+      {statuses.filter(s => counts.get(s)).map(s => <span key={s} data-status={s}><i className="sf-fg" data-g={s} />{counts.get(s)}</span>)}
+    </div>
+    {!readonly && <button type="button" className="sf-tray-tape" onClick={tape}>Tape</button>}
+  </div>;
+}
+
+function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
+  const store = useStore();
+  const p = node.props;
+  const { cards, peek } = useChildren(store, node.children);
+  const viewed = useViewing(store, node.parent);
+  const readonly = p.readonly === true;
+  const root = useRef<HTMLDivElement>(null);
+  const strip = useRef<HTMLDivElement>(null);
+  const keyboard = useSyncExternalStore(store.tray.subscribe, store.tray.snapshot);
+  const selected = keyboard.card ?? undefined;
+  const inTray = keyboard.card !== undefined;
+  const looking = peek && (text(p.peek) ?? peek.ref);
+  useLayoutEffect(() => {
+    store.tray.update({ id: node.id, cards, viewed: viewed.name, exit: viewed.exit,
+      peek: peek && { id: peek.id, ref: looking ?? peek.ref }, focus: p.focus });
+  }, [store, node.id, cards, viewed.name, viewed.exit, peek, looking, p.focus]);
+  useLayoutEffect(() => () => store.tray.remove(node.id), [store, node.id]);
+  const [kill, setKill] = useState<string>();
+  const [menu, setMenu] = useState<{ card: Card; x: number; y: number }>();
+  const [inside, setInside] = useState(false);
+  const [summoned, setSummoned] = useState(false);
+  const [tier, setTier] = useState<{ tier: Tier; peek: boolean }>({ tier: "full", peek: true });
+  const [width, setWidth] = useState(0);
+  const [more, setMore] = useState({ l: false, r: false });
+  const act = (name: string, value: string) => emit({ ev: "action", act: name, value });
+  // A menu and a kill confirm hold only while their card is there and still offers them: a frame
+  // that drops the card, settles it or makes the tray read-only disarms them.
+  const current = (ref?: string) => ref === undefined ? undefined : cards.find(card => card.ref === ref);
+  const menuCard = current(menu?.card.ref);
+  const entries = menuCard ? menuFor(menuCard, readonly) : [];
+  const killCard = current(kill);
+  const armed = killCard && menuFor(killCard, readonly).some(entry => entry.act === "tray.kill") ? kill : undefined;
+  useEffect(() => {
+    if (menu && !entries.length) setMenu(undefined);
+    if (kill && !armed) setKill(undefined);
+  }, [menu, entries.length, kill, armed]);
+
+  // While the composer views an agent, the tray holds its cards up and marks that agent's card.
+  const live = cards.length > 0 && (p.quiet !== true || !!viewed.name);
+  const [shown, setShown] = useState(live);
+  const held = inTray || inside || summoned || !!entries.length || !!armed;
+  useEffect(() => {
+    if (live === shown || (!live && held)) return;
+    const timer = setTimeout(() => setShown(live), live ? comeInMs : foldMs);
+    return () => clearTimeout(timer);
+  }, [live, shown, held]);
+  useEffect(() => {
+    if (!kill) return;
+    const timer = setTimeout(() => setKill(undefined), killMs);
+    return () => clearTimeout(timer);
+  }, [kill]);
+
+  // A short pane shrinks the cards to one line, then to the dots, so the transcript keeps its room.
+  useLayoutEffect(() => {
+    const el = root.current;
+    const dock = el?.parentElement;
+    const viewport = el?.closest(".sf-surface")?.querySelector(".sf-main-viewport");
+    if (!el || !dock || !viewport || typeof ResizeObserver === "undefined") return;
+    const measure = () => {
+      // The pane's height less the dock's other rows (the dock may scroll them) and the transcript's room.
+      const room = viewport.clientHeight + dock.clientHeight - (dock.scrollHeight - el.offsetHeight) - transcriptPx;
+      const next: Tier = room >= cardsPx ? "full" : room >= rowPx ? "row" : "dots";
+      const look = room >= cardsPx + peekPx;
+      setTier(was => was.tier === next && was.peek === look ? was : { tier: next, peek: look });
+      const across = strip.current?.clientWidth ?? 0;
+      setWidth(was => was === across ? was : across);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(viewport);
+    observer.observe(dock);
+    observer.observe(el);
+    measure();
+    return () => observer.disconnect();
+  }, []);
+  const scrolled = useCallback(() => {
+    const el = strip.current;
+    if (!el) return;
+    const l = el.scrollLeft > 1, r = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+    setMore(was => was.l === l && was.r === r ? was : { l, r });
+  }, []);
+  const mode = inTray && tier.tier === "dots" ? "row" : tier.tier;
+  const open = cards.length > 0 && (shown || summoned || inTray) && mode !== "dots";
+  useLayoutEffect(scrolled, [scrolled, cards.length, width, open, mode]);
+  // Bring a keyboard selection into view. Viewing alone does not move the strip.
+  const selectedId = selected === undefined ? undefined : cards.find(card => card.ref === selected)?.id;
+  useLayoutEffect(() => {
+    if (keyboard.card === undefined) return;
+    const el = strip.current;
+    if (el && keyboard.card === null) { el.scrollLeft = 0; return; }
+    const card = [...el?.children ?? []].find(child => child instanceof HTMLElement && child.dataset.id === selectedId) as HTMLElement | undefined;
+    if (!el || !card) return;
+    if (card.offsetLeft < el.scrollLeft || card.offsetLeft + card.offsetWidth > el.scrollLeft + el.clientWidth) el.scrollLeft = card.offsetLeft;
+  }, [selectedId, keyboard.card, open, mode]);
+  useLayoutEffect(() => {
+    if (keyboard.row && tier.peek) root.current?.querySelector("[data-key-selected]")?.scrollIntoView?.({ block: "nearest" });
+  }, [keyboard.row, tier.peek]);
+
+  // The one-line tier shows the selected card, the viewed one, at rest the first.
+  const line = [selected, viewed.name].find(ref => cards.some(card => card.ref === ref)) ?? cards[0]?.ref;
+  const visible = Math.max(1, Math.min(cards.length, Math.floor(width / cardMinPx)));
+  const cardWidth = width ? Math.floor(width / visible) : undefined;
+
+  // The card whose closer look shows: a click on it closes the look.
+  const openCard = (card: Card) => {
+    store.tray.select(card.item === "agent" ? card.ref : undefined);
+    act("tray.open", card.ref);
+  };
+  const click = (card: Card) => {
+    if (card.look && tier.peek && mode === "full") {
+      store.tray.select(card.ref);
+      act("tray.peek", card.ref === looking ? "" : card.ref);
+    }
+    else {
+      // A card that has no closer look, or no room for one, opens; a look that shows closes first.
+      if (looking) act("tray.peek", "");
+      openCard(card);
+    }
+  };
+  const press = (card: Card) => {
+    if (armed === card.ref) {
+      setKill(undefined);
+      act("tray.kill", card.ref);
+    } else setKill(card.ref);
+  };
+  const surface = root.current?.closest<HTMLElement>(".sf-surface");
+  const pick = (entry: Entry) => {
+    const card = menuCard!;
+    setMenu(undefined);
+    if (entry.act === "tray.kill") press(card);
+    else if (entry.act === "tray.open") openCard(card);
+    else act(entry.act, entry.act === "tray.dismiss_all" ? "" : card.ref);
+  };
+  const dot = (card: Card) => {
+    if (mode === "dots") openCard(card);
+    else { setSummoned(true); store.tray.select(card.ref); }
+  };
+
+  let body: ReactNode;
+  if (open) {
+    body = <div className="sf-tray-cards">
+      <button type="button" className={classes("sf-tray-main", !!viewed.exit && "live", keyboard.card === null && "sel")}
+        onClick={viewed.exit ? () => store.tray.back() : undefined}
+        title={viewed.exit ? "Main session" : undefined}><span className="sf-tray-main-label">Main</span></button>
+      <div className="sf-tray-strip" ref={strip} onScroll={scrolled} style={cardWidth ? { "--sf-tray-cw": `${cardWidth}px` } as CSSProperties : undefined}>
+        {cards.map(card => <TrayCard key={card.id} card={card} selected={card.ref === selected} viewed={card.ref === viewed.name} line={card.ref === line}
+          kill={card.ref === armed} onClick={click} onOpen={openCard} onKill={press} useNodeValue={useNodeValue} child={child}
+          onMenu={(card, e) => {
+            e.preventDefault();
+            if (!menuFor(card, readonly).length) return;
+            const box = surface?.getBoundingClientRect();
+            setMenu({ card, x: e.clientX - (box?.left ?? 0), y: e.clientY - (box?.top ?? 0) });
+          }} />)}
+      </div>
+      <button type="button" className="sf-tray-chev prev" aria-label="Previous" onClick={() => strip.current?.scrollBy({ left: -(cardWidth ?? cardMinPx) })}><Icon name="chev" /></button>
+      <button type="button" className="sf-tray-chev next" aria-label="Next" onClick={() => strip.current?.scrollBy({ left: cardWidth ?? cardMinPx })}><Icon name="chev" /></button>
+      <Lane cards={cards} selected={selected} viewed={viewed.name} readonly={readonly} tape={() => act("fleet.tape", "on")} />
+    </div>;
+  } else if (cards.length) {
+    body = <div className="sf-deco sf-tray-dots">
+      {cards.map(card => <span key={card.id} className="sf-tray-pip" data-status={card.status} data-waiting={card.waiting ? "" : undefined} title={card.ref}
+        onClick={() => dot(card)}><i className="sf-fg" data-g={card.status} /></span>)}
+    </div>;
+  }
+  return <div {...attrs} ref={root} data-keyboard={inTray ? "" : undefined}
+    className={classes(attrs.className, "sf-tray", `tier-${open ? mode : "dots"}`, open && !!peek && tier.peek && "peek",
+      more.l && "more-l", more.r && "more-r", !!viewed.name && "viewing", viewed.crumb && "crumb", !cards.length && "sf-void")}
+    onPointerEnter={() => setInside(true)} onPointerLeave={() => { setInside(false); setSummoned(false); }}>
+    <div className="sf-tray-peek">{peek && child(peek.id)}</div>
+    {body}
+    {menu && entries.length > 0 && surface && createPortal(<Menu at={menu} entries={entries} pick={pick} close={() => setMenu(undefined)} />, surface)}
+  </div>;
+}
+
+// A step of a closer look and a finished agent's row: a `row` whose state colors its mark.
+const Row = layout.row.View;
+function Stated({ attrs, ...view }: NodeView) {
+  const p = view.node.props;
+  return <Row {...view} attrs={{ ...attrs, "data-state": text(p.state), "data-status": text(p.status) } as NodeAttrs} />;
+}
+
+function DoneRow({ attrs, ...view }: NodeView) {
+  const { tray } = useStore();
+  const selected = useSyncExternalStore(tray.subscribe, () => tray.snapshot().row === view.node.id);
+  return <Stated {...view} attrs={{ ...attrs, "data-key-selected": selected ? "" : undefined } as NodeAttrs} />;
+}
+
+export const trayRoles = {
+  "omp.tray": { View: Tray, props: [] },
+  "omp.tray.ev": { View: Stated, props: [] },
+  "omp.tray.done.item": { View: DoneRow, props: [] },
+} satisfies Renderers;

@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, test } from "vitest";
 import { parseRecording } from "../link";
 import { mountTsp } from "../tsp";
-import { axisStep, clock, duration } from "../tsp/tape";
+import { axisStep, clock, duration } from "../tsp/kinds/tape";
 import { isPaneReport } from "./tsp-fixture";
 
 const kinds = "fixtures/kinds/";

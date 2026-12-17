@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, test } from "vitest";
-import { mountSvg, parseSvg } from "../tsp/svg";
+import { mountSvg, parseSvg } from "../tsp/content/svg";
 
 const svg = (body: string, attrs = 'viewBox="0 0 20 10"') => `<svg xmlns="http://www.w3.org/2000/svg" ${attrs}>${body}</svg>`;
 

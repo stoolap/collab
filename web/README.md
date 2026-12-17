@@ -45,7 +45,7 @@ The check skips that case if the variable is absent.
 10. Add a shared helper or setting only when a second caller needs it.
     (Checked in review.)
 
-[boundaries]: src/boundaries.test.ts
+[boundaries]: src/tests/boundaries.test.ts
 
 ## TSP component library
 
@@ -80,7 +80,7 @@ Layout hooks and extents are based on `tern docs elements/layout` and
 `tern docs protocol/surfaces` from Tern 0.9.59 (`121fc3e`). Scroll uses native
 browser bars and anchoring. The `badge`, `kbd`, `icon` and `avatar` renderers
 use browser fonts and web drawings. Other renderers can use `Icon({ name })`
-and `Keys({ keys })` from `src/tsp/symbols.tsx` without creating a TSP node.
+and `Keys({ keys })` from `src/tsp/kinds/symbols.tsx` without creating a TSP node.
 The icon map covers the standalone fixture and current SDK icon nodes, not
 Tern's app, provider and file icon packs. Other names follow the unknown-icon
 fallback. Avatars use the same blob store as images and keep their initials
@@ -123,7 +123,7 @@ The ANSI view handles SGR, carriage returns, backspace, tabs, erase-line and
 OSC 8 labels. It does not run a terminal, open links, implement terminal cell
 selection or execute cursor commands. It uses CSS wrapping at pane width and
 counts code points for an explicit `cols` cap, so wide glyphs can wrap differently.
-See [chat roles](src/tsp/chat.md) and [work cards](src/tsp/work.md) for the
+See [chat roles](src/tsp/kinds/chat.md) and [work cards](src/tsp/kinds/work.md) for the
 behavior and limits of the agent renderers.
 
 This entry does not emulate terminal scrollback, `adopt`, or the terminal's
@@ -278,7 +278,7 @@ Run `sh web/check.sh` for the unit tests and build. With a Vite dev server on
 loopback, run the CSS and layout checks in Chromium:
 
 ```sh
-CHROMIUM=/path/to/chrome node web/framework-browser.mjs http://127.0.0.1:5173
+CHROMIUM=/path/to/chrome node web/tools/framework-browser.mjs http://127.0.0.1:5173
 ```
 
 The same run draws each kind fixture that has a gesture file in

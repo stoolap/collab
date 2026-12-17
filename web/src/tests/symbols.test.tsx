@@ -2,7 +2,7 @@
 import { act, render } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { mountTsp } from "../tsp";
-import { Icon, Keys } from "../tsp/symbols";
+import { Icon, Keys } from "../tsp/kinds/symbols";
 
 test("keycaps and icons work without a TSP node or a platform mapping", () => {
   const view = render(<><Keys keys={["Control", "alternate", 55, "shift", "f5", "x"]} /><Icon name="status.error" /></>);

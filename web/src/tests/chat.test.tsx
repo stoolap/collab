@@ -7,7 +7,7 @@ import questions from "../../fixtures/kinds/questions.jsonl?raw";
 import seg from "../../fixtures/kinds/seg.jsonl?raw";
 import suggestions from "../../fixtures/kinds/suggestions.jsonl?raw";
 import toast from "../../fixtures/kinds/toast.jsonl?raw";
-import { Message } from "../tsp/chat";
+import { Message } from "../tsp/kinds/chat";
 import { fixture } from "./tsp-fixture";
 
 test("the three message looks keep avatar, status and streamed body separate", async () => {
