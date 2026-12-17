@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { object } from "../engine";
-import { classes, number, pick, spans, text, type NodeView, type Renderers } from "./common";
+import { classes, number, ownClick, pick, spans, text, type NodeView, type Renderers } from "./common";
 import { Icon, Keys } from "./symbols";
 
 const records = (value: unknown) => Array.isArray(value) ? value.filter(object) : [];
@@ -45,7 +45,7 @@ function useFold({ node, canAct, emit, press }: NodeView) {
     const key = text(node.props.key);
     emit({ ev: "toggle", collapsed: !closed, ...(key !== undefined && { key }) });
   };
-  const events = press(current => current.props.collapsible === true ? "toggle" : undefined, toggle);
+  const events = ownClick(press(current => current.props.collapsible === true ? "toggle" : undefined, toggle));
   return { closed, enabled, events, head: enabled ? { role: "button", tabIndex: 0, "aria-expanded": !closed, ...events } : {} };
 }
 
@@ -73,9 +73,9 @@ function ToolApproval({ view, look }: { view: NodeView; look: string }) {
       return JSON.stringify([act, current.scope, current.scopes, current[act], current.text, node.props.command, node.props.target]);
     };
     const handlers = view.press(resolve, () => view.emit({ ev: "action", act, ...(sentScope !== undefined && { value: sentScope }) }));
-    return <button type="button" className="sf-button sf-tool-ask-btn" data-variant={act === "allow" ? "primary" : "quiet"} {...handlers}
-      onPointerDown={e => { e.stopPropagation(); e.preventDefault(); handlers.onPointerDown(e); }}
-      onClick={e => { e.stopPropagation(); handlers.onClick(e); }}><span className="sf-btn-label">{label}</span>{act === "allow" && look !== "strip" && <span aria-hidden="true"><Keys keys="enter" /></span>}</button>;
+    return <button type="button" className="sf-button sf-tool-ask-btn" data-variant={act === "allow" ? "primary" : "quiet"}
+      {...ownClick({ ...handlers, onPointerDown: e => { e.preventDefault(); handlers.onPointerDown(e); } })}>
+      <span className="sf-btn-label">{label}</span>{act === "allow" && look !== "strip" && <span aria-hidden="true"><Keys keys="enter" /></span>}</button>;
   };
   const question = text(ask.text) ?? (look === "card" ? undefined : look === "strip" ? "Allow this command?" : "Allow this?");
   return <div className={`sf-tool-ask ${look}`}>
@@ -83,10 +83,8 @@ function ToolApproval({ view, look }: { view: NodeView; look: string }) {
     {scopes.length > 0 && <div className="sf-tool-scopes" role="radiogroup">{scopes.map(scope => {
       const id = text(scope.id);
       return id !== undefined && <button type="button" key={id} className={classes("sf-tool-scope", sentScope === id && "on")} role="radio" aria-checked={sentScope === id}
-        onPointerDown={e => { e.stopPropagation(); e.preventDefault(); }} onClick={e => {
-          e.stopPropagation();
-          if (view.canAct()) setSelection({ offered, value: id });
-        }}><i className="radio" /><span className="label">{text(scope.label) ?? id}</span></button>;
+        {...ownClick({ onPointerDown: e => e.preventDefault(), onClick: () => { if (view.canAct()) setSelection({ offered, value: id }); } })}>
+        <i className="radio" /><span className="label">{text(scope.label) ?? id}</span></button>;
     })}</div>}
     <div className="sf-tool-ask-foot">{control("deny", text(ask.deny) ?? "Deny")}<span className="sf-tool-sp" />
       {look === "card" && ask.always !== false && control("always", text(ask.always) ?? "Always")}{control("allow", text(ask.allow) ?? "Allow")}</div>
@@ -176,10 +174,9 @@ function Tool(view: NodeView) {
       {status === "error" && <span className="sf-tool-st" aria-label="Error">⊗</span>}
       {status === "cancelled" && <span className="sf-tool-st" aria-label="Cancelled">⊘</span>}
       {fold.enabled && <span className="sf-chev" aria-hidden="true" />}
-      {command && <button type="button" className="sf-tool-copy" onPointerDown={e => e.stopPropagation()} onClick={e => {
-        e.stopPropagation();
+      {command && <button type="button" className="sf-tool-copy" {...ownClick({ onClick: () => {
         if (canAct()) navigator.clipboard?.writeText(command).catch(() => {});
-      }}>Copy command</button>}
+      } })}>Copy command</button>}
       <span className="sf-tool-acts">{records(p.tools).map(button => {
         const id = text(button.id);
         if (id === undefined) return null;
@@ -190,8 +187,9 @@ function Tool(view: NodeView) {
           } else if (act === "select" || act === "activate") emit({ ev: act, item: node.id });
           else if (act !== "open" && act !== "zoom") emit({ ev: "action", act, ...(mods.current.length && { mods: mods.current }) });
         });
-        return <button type="button" key={id} className="sf-tool-act" {...handlers} onPointerDown={e => { e.stopPropagation(); handlers.onPointerDown(e); }}
-          onKeyUp={e => { readMods(e); handlers.onKeyUp(e); }} onClick={e => { e.stopPropagation(); readMods(e); handlers.onClick(e); }}>{text(button.label) ?? id}{button.keys !== undefined && <Keys keys={button.keys} />}</button>;
+        return <button type="button" key={id} className="sf-tool-act" {...ownClick({ ...handlers,
+          onKeyUp: e => { readMods(e); handlers.onKeyUp(e); }, onClick: e => { readMods(e); handlers.onClick(e); } })}>
+          {text(button.label) ?? id}{button.keys !== undefined && <Keys keys={button.keys} />}</button>;
       })}</span>
     </div>
     {status === "ask" && <ToolApproval view={view} look={confirm} />}
@@ -269,10 +267,10 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
   const [open, setOpen] = useState(false);
   const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   const current = items.find(item => item.status === "active") ?? items.find(item => (pick(item.status, itemStates) ?? "pending") === "pending");
-  const hud = press(currentNode => currentNode.props.mode === "hud" ? "hud" : undefined, () => {
+  const hud = ownClick(press(currentNode => currentNode.props.mode === "hud" ? "hud" : undefined, () => {
     setOpen(!open);
     emit({ ev: "activate", item: "hud" });
-  });
+  }));
   const list = () => phases.map((phase, i) => {
     const id = text(phase.id) ?? "";
     const group = itemsOf(phase.items);
@@ -281,7 +279,7 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
     const titled = phases.length !== 1 || phase.title !== undefined;
     const closed = titled && (folds.get(id) ?? (typeof phase.collapsed === "boolean" ? phase.collapsed : complete));
     return <div className={classes("sf-ck-phase", complete && "done", closed && "folded")} key={`${id}:${i}`}>
-      {titled && <button className="sf-ck-ph" type="button" aria-expanded={!closed} onClick={() => setFolds(new Map(folds).set(id, !closed))}>
+      {titled && <button className="sf-ck-ph" type="button" aria-expanded={!closed} {...ownClick({ onClick: () => setFolds(new Map(folds).set(id, !closed)) })}>
         <Ring done={count} total={group.length} /><span className="t">{spans(phase.title)}</span><span className="n">{count}/{group.length}</span></button>}
       {!closed && <Items items={group} />}
     </div>;
@@ -290,7 +288,7 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
     {mode === "hud" ? <><button className="sf-ck-pill" type="button" aria-expanded={open} {...hud}>
       <Ring done={done} total={items.length} /><span className="t">{current ? spans(current.text) : items.length === done && items.length ? "All done" : "Todos"}</span><span className="n">{done}/{items.length}</span></button>
       {open && <div className="sf-ck-pop">{list()}</div>}</> : mode === "reminder" ? <>
-      <button className="sf-ck-rh" type="button" aria-expanded={open} onClick={() => { if (canAct()) setOpen(!open); }}>
+      <button className="sf-ck-rh" type="button" aria-expanded={open} {...ownClick({ onClick: () => { if (canAct()) setOpen(!open); } })}>
         <span className="ic" aria-hidden="true">△</span><span className="t">{items.length - done} todos still open</span><span className="n">{spans(p.note)}</span><span className="sf-chev" /></button>
       {open && <Items items={items.filter(item => !settled(item))} />}</> : list()}
   </div>;
@@ -298,9 +296,14 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
 
 function Block({ attrs, node, child, useNodeValue }: NodeView) {
   const p = node.props;
-  const last = node.children.at(-1) ?? "";
-  const rawKind = useNodeValue(last, current => current?.kind);
-  const raw = node.children.find(id => id === "raw" || id.endsWith(".raw")) ?? (rawKind === "ansi" ? last : undefined);
+  const raw = useNodeValue(node.id, (current, lookup) => {
+    let lastAnsi: string | undefined;
+    for (const id of current?.children ?? []) {
+      if (id === "raw" || id.endsWith(".raw")) return id;
+      if (lookup(id)?.kind === "ansi") lastAnsi = id;
+    }
+    return lastAnsi;
+  });
   const rawText = useNodeValue(raw ?? "", current => text(current?.props.text));
   const native = node.children.find(id => id !== raw);
   const [showRaw, setShowRaw] = useState(false);
@@ -315,11 +318,11 @@ function Block({ attrs, node, child, useNodeValue }: NodeView) {
     data-role={attrs["data-role"] ?? (lens ? `lens.${lens}` : undefined)} data-state={running ? "running" : "done"} data-view={isRaw ? "raw" : "native"}>
     <div className="sf-block-bar"><span className="sf-block-lens" title={text(p.cmd)}><span className="sf-block-ic" aria-hidden="true"><ToolIcon name={lens?.split(/[. ]/)[0]} /></span><span className="lbl">{label}</span></span>
       {native && raw && <div className="sf-block-seg" role="group" aria-label="Output">
-        <button type="button" className={classes("sf-block-opt", !isRaw && "on")} aria-pressed={!isRaw} onClick={() => setShowRaw(false)}>Native</button>
-        <button type="button" className={classes("sf-block-opt", isRaw && "on")} aria-pressed={isRaw} onClick={() => setShowRaw(true)}>Raw</button></div>}
-      {rawText && <button type="button" className="sf-block-copy" aria-label="Copy output" onClick={() => {
+        <button type="button" className={classes("sf-block-opt", !isRaw && "on")} aria-pressed={!isRaw} {...ownClick({ onClick: () => setShowRaw(false) })}>Native</button>
+        <button type="button" className={classes("sf-block-opt", isRaw && "on")} aria-pressed={isRaw} {...ownClick({ onClick: () => setShowRaw(true) })}>Raw</button></div>}
+      {rawText && <button type="button" className="sf-block-copy" aria-label="Copy output" {...ownClick({ onClick: () => {
         navigator.clipboard?.writeText(rawText.replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "")).catch(() => {});
-      }}>Copy</button>}
+      } })}>Copy</button>}
     </div>
     <div className="sf-block-body">{selected && child(selected)}</div>
     {!running && (exit !== undefined || took > 1000) && <div className="sf-block-foot">

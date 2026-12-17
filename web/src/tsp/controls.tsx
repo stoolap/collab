@@ -1,16 +1,10 @@
 import { createContext, type CSSProperties, useContext, useId, useLayoutEffect, useRef } from "react";
 import { object, type Node } from "../engine";
-import { classes, extent, number, pick, plain, spans, text, type NodeView, type Renderers } from "./common";
+import { classes, extent, number, ownClick, pick, plain, spans, text, type NodeView, type Renderers } from "./common";
 import { Icon, Keys } from "./symbols";
 
 const sizes = ["sm", "md"];
 const action = (node: Node, gesture: "click" | "dblclick") => object(node.props.actions) ? text(node.props.actions[gesture]) || undefined : undefined;
-// A control's press is its own: it neither starts nor ends a press of an ancestor with `actions.click`.
-const own = (handlers: ReturnType<NodeView["press"]>): ReturnType<NodeView["press"]> => ({
-  ...handlers,
-  onPointerDown: e => { e.stopPropagation(); handlers.onPointerDown(e); },
-  onClick: e => { e.stopPropagation(); handlers.onClick(e); },
-});
 
 function Button({ node, attrs, useNodeValue, press, emit }: NodeView) {
   const p = node.props;
@@ -21,7 +15,7 @@ function Button({ node, attrs, useNodeValue, press, emit }: NodeView) {
   const reason = text(p.disabled);
   const disabled = p.disabled === true || !!reason;
   const busy = p.busy === true;
-  const handlers = own(press(current => current.props.disabled === true || text(current.props.disabled) || current.props.busy === true
+  const handlers = ownClick(press(current => current.props.disabled === true || text(current.props.disabled) || current.props.busy === true
     ? undefined : action(current, "click") ?? "click", act => emit({ ev: "action", act })));
   const keys = Array.isArray(p.keys) ? p.keys.map(text).filter(Boolean) : [];
   return <button type="button" {...attrs} {...handlers}
@@ -105,7 +99,7 @@ function Item({ node, attrs, children, useNodeValue, canAct, emit, press }: Node
   const send = (act: string | undefined, gesture: "select" | "activate") =>
     emit(act === undefined ? { ev: gesture, id: list ?? node.id, item: node.id } : { ev: "action", act });
   // "" marks the default gesture: an action name is never empty.
-  const click = own(press(current => current.props.disabled === true ? undefined : itemAction(current, "click") ?? "",
+  const click = ownClick(press(current => current.props.disabled === true ? undefined : itemAction(current, "click") ?? "",
     act => send(act || undefined, "select")));
   const label = plain(p.label);
   const icon = text(p.icon);

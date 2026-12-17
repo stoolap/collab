@@ -54,7 +54,6 @@
 .sf-tool-ask.strip { background: color-mix(in srgb, var(--work-warn) 8%, var(--page)); }
 .sf-tool-ask-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .sf-tool-askchip, .sf-ck-item.st-blocked .sf-ck-note { color: var(--work-warn); }
-.sf-tool-ask-btn[data-variant="primary"] { border-color: var(--sf-c-accent); color: var(--sf-c-accent); }
 .sf-tool-ask-btn .kbd { color: var(--t1); }
 .sf-tool-scopes { display: grid; gap: 4px; margin-block: 4px; }
 .sf-tool-scope { text-align: start; }

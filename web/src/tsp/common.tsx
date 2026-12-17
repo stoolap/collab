@@ -4,6 +4,17 @@ import { object, type Node } from "../engine";
 export type EventBody = { ev: string; id?: string; [field: string]: unknown };
 export type NodeAttrs = HTMLAttributes<HTMLElement> & { "data-id": string; "data-role"?: string; "data-tone"?: string };
 
+type ClickHandlers = Pick<HTMLAttributes<HTMLElement>, "onPointerDown" | "onClick">;
+
+// Neither a local click nor a TSP press should start or end an ancestor's press.
+export function ownClick<T extends ClickHandlers>(handlers: T): T & Required<ClickHandlers> {
+  return {
+    ...handlers,
+    onPointerDown: e => { e.stopPropagation(); handlers.onPointerDown?.(e); },
+    onClick: e => { e.stopPropagation(); handlers.onClick?.(e); },
+  };
+}
+
 export interface NodeView {
   node: Node;
   attrs: NodeAttrs;

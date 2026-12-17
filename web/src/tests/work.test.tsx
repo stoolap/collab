@@ -85,6 +85,46 @@ test("agent collapse, checklist HUD and block tabs only send their documented ev
   expect(b.sent).toHaveLength(blockCount);
 });
 
+test("work controls keep pointer and keyboard presses out of an actionable parent", async () => {
+  const { frame, node, sent } = fixture(tool, { ansi: {
+    props: ["text"], View: ({ node, attrs }) => <pre {...attrs}>{String(node.props.text)}</pre>,
+  } });
+  const phases = [{ id: "p", title: "Ship", items: [{ id: "item", text: "Test", status: "pending" }] }];
+  frame(2, [["add", "host", "main", null, { id: "host", k: "row", p: { actions: { click: "outer" } }, c: [
+    { id: "outer-label", k: "empty", p: { title: "Outer target" } },
+    { id: "fold-tool", k: "tool", p: { title: "Inspect", collapsible: true } },
+    { id: "fold-agent", k: "agent", p: { name: "Worker", collapsible: true } },
+    { id: "todo-hud", k: "checklist", p: { mode: "hud", phases } },
+    { id: "todo-list", k: "checklist", p: { phases } },
+    { id: "remind", k: "checklist", p: { mode: "reminder", phases } },
+    { id: "lens", k: "block", c: [{ id: "ansi-first", k: "ansi", p: { text: "Raw output" } }, { id: "lens-view", k: "empty", p: { title: "Native output" } }] },
+  ] }]]);
+  const user = userEvent.setup();
+  const count = sent.length;
+  await user.click(node("fold-tool").querySelector(".sf-tool-head")!);
+  const head = node("fold-agent").querySelector<HTMLElement>(".sf-agent-row")!;
+  head.focus();
+  await user.keyboard("{Enter}");
+  await user.click(node("todo-hud").querySelector(".sf-ck-pill")!);
+  await user.click(node("todo-list").querySelector(".sf-ck-ph")!);
+  await user.click(node("remind").querySelector(".sf-ck-rh")!);
+  expect(node("todo-list").querySelector(".sf-ck-ph")?.getAttribute("aria-expanded")).toBe("false");
+  expect(node("remind").textContent).toContain("Test");
+  expect(node("lens-view").textContent).toContain("Native output");
+  await user.click(within(node("lens")).getByRole("button", { name: "Raw" }));
+  expect(node("ansi-first").textContent).toBe("Raw output");
+  expect(node("lens-view")).toBeNull();
+  await user.click(within(node("lens")).getByRole("button", { name: "Native" }));
+  expect(node("ansi-first")).toBeNull();
+  await user.click(node("outer-label"));
+  expect(sent.slice(count)).toEqual([
+    { verb: "e", body: { ev: "toggle", id: "fold-tool", sf: "s1", collapsed: true } },
+    { verb: "e", body: { ev: "toggle", id: "fold-agent", sf: "s1", collapsed: true } },
+    { verb: "e", body: { ev: "activate", id: "todo-hud", sf: "s1", item: "hud" } },
+    { verb: "e", body: { ev: "action", id: "host", sf: "s1", act: "outer" } },
+  ]);
+});
+
 test("a tool's hover controls distinguish activation from an action with modifiers", () => {
   const { frame, node, sent } = fixture(tool);
   frame(2, [["set", "main.bash", { tools: [{ id: "activate", label: "Activate" }, { id: "rerun=clean", label: "Rerun" }] }]]);
