@@ -158,6 +158,15 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
       background: band && getComputedStyle(band, '::after').backgroundImage,
       blur: blur?.backdropFilter, mask: blur?.maskImage };
   })()`);
+  const opaqueAt = background => Number(/ (\d+(?:\.\d+)?)px\)$/.exec(background)?.[1]);
+  await resize(360);
+  await draw(scrollScene(), false, true);
+  await end();
+  await wheel(-400);
+  const shallow = await fade();
+  assert.ok(shallow.overlap > 0 && shallow.overlap < 112);
+  assert.ok(Math.abs(opaqueAt(shallow.background) - shallow.height) <= 0.1,
+    "an opacity stop deeper than a short dock ends at the dock's bottom");
   for (const [width, dark] of layouts) {
     sequence = 1;
     await resize(width);
@@ -213,6 +222,8 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
     const dockBox = await rect(dock);
     assert.ok(gradient.overlap > 0 && Math.abs(gradient.overlap - (dockBox.bottom - dockBox.top)) < 1);
     assert.ok(Math.abs(gradient.height - 64 - gradient.overlap) < 1);
+    assert.ok(Math.abs(opaqueAt(gradient.background) - (64 + Math.min(112, gradient.overlap))) <= 0.1,
+      `the fade becomes opaque 112px into the dock, or at its bottom: ${gradient.background}`);
     assert.ok(Math.abs(gradient.bottom - dockBox.bottom) < 1, "the transcript fades to the bottom of the dock");
     assert.equal(gradient.blur, "blur(4px)");
     assert.match(gradient.mask, /^linear-gradient\(/);
@@ -323,7 +334,7 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
     const tall = await fade();
     await apply([["del", "decision"]]);
     const short = await fade();
-    assert.ok(tall.overlap > short.overlap && short.overlap >= 96, "compare a draft with and without a long approval");
+    assert.ok(tall.overlap > short.overlap && short.overlap >= 112, "compare a draft with and without a long approval");
     assert.equal(tall.background, short.background, "the opacity at a fixed depth does not depend on the dock height");
     await apply([approval]);
     const beforePaging = (await state()).top;

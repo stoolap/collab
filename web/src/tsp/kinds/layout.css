@@ -64,6 +64,7 @@
   --sf-dock-cover: var(--sf-dock-height);
   --sf-fade-size: calc(var(--theme-transcript-fade) + var(--sf-dock-cover));
   --sf-dock-fade-end: min(var(--sf-dock-cover), var(--theme-transcript-dock-fade-end));
+  --sf-dock-opaque-at: min(var(--sf-dock-cover), calc(var(--sf-dock-fade-end) + var(--theme-space-16)));
   --sf-blur-lead: var(--theme-space-24);
   --sf-blur-size: calc(var(--sf-blur-lead) + var(--sf-dock-fade-end));
 }
@@ -101,7 +102,7 @@
     color-mix(in srgb, var(--page) 18%, transparent) var(--theme-transcript-fade),
     color-mix(in srgb, var(--page) 52%, transparent) calc(var(--theme-transcript-fade) + min(var(--theme-transcript-dock-fade-mid), var(--sf-dock-fade-end) * .4)),
     color-mix(in srgb, var(--page) 76%, transparent) calc(var(--theme-transcript-fade) + min(var(--theme-transcript-dock-fade-low), var(--sf-dock-fade-end) * .72)),
-    var(--page) calc(var(--theme-transcript-fade) + var(--sf-dock-fade-end)));
+    var(--page) calc(var(--theme-transcript-fade) + var(--sf-dock-opaque-at)));
 }
 @supports (backdrop-filter: blur(1px)) {
   .sf-main-fade::before {
