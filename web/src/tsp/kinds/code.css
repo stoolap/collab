@@ -20,6 +20,8 @@
 .sf-code.matches .sf-ln:not(.mk) .sf-lt { color: var(--theme-muted); }
 .sf-ln.mk .sf-em, .sf-dl .sf-em { background: color-mix(in srgb, var(--change, var(--tc, var(--accent))) 29%, transparent); }
 .sf-code-more, .sf-ansi-more { margin-block: var(--theme-space-1); }
+/* A finger opens code and terminal output from anywhere on the button's row, as before the row went quiet. */
+@media (any-pointer: coarse) { .sf-code-more, .sf-ansi-more { width: 100%; } }
 .sf-code.clamped .sf-code-body, .sf-term-clip.fade-bottom { mask-image: linear-gradient(#000 70%, transparent); }
 .sf-term-clip.fade-top { mask-image: linear-gradient(transparent, #000 28%); }
 .tk-comment { color: var(--tk-comment, var(--theme-syntax-comment)); }

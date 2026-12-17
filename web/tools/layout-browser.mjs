@@ -1098,6 +1098,21 @@ async function verifyToolPreview({ evaluate, send, shots, capture }) {
     await evaluate(settle);
     check(await evaluate(measure), name);
     for (const [id, look] of Object.entries(await evaluate(looks))) assertQuiet(look, `${name} ${id}`);
+    // On touch, code and terminal output open from the right end of the button's row too, with a full button's height.
+    await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+    await evaluate(settle);
+    const touch = await evaluate(`(() => {
+      const root = document.querySelector('main .tsp-surface').shadowRoot;
+      const tall = parseFloat(getComputedStyle(root.querySelector('.sf-surface')).getPropertyValue('--theme-button-height'));
+      return Object.fromEntries(['.sf-code-more', '.sf-ansi-more'].map(sel => {
+        const button = root.querySelector(sel), row = button.parentElement.getBoundingClientRect(), b = button.getBoundingClientRect();
+        const mid = b.top + b.height / 2, x = row.right - 2;
+        return [sel, [mid, mid - tall / 2 + 1, mid + tall / 2 - 1].map(y => root.elementFromPoint(x, y)?.closest(sel) === button)];
+      }));
+    })()`);
+    await send("Emulation.setTouchEmulationEnabled", { enabled: false });
+    await evaluate(settle);
+    assert.ok(Object.values(touch).flat().every(Boolean), `${name}: on touch, code and terminal "more lines" open from the row's right end: ${JSON.stringify(touch)}`);
     if (shots) await capture(name);
     // The output grows while folded: the cut and the count follow.
     await evaluate(`window.recording.accept(${JSON.stringify({ dir: "out", verb: "f", body: { sf: "preview", s: 2, ops: [
