@@ -28,7 +28,9 @@ const Item = memo(function Item({ store, id }: { store: ViewStore; id: string })
   const ids = node?.children ?? noChildren;
   const children = useMemo(() => ids.map(child), [ids, child]);
   if (!node) return null;
-  const renderer: Renderer | undefined = Object.hasOwn(store.kinds, node.kind) ? store.kinds[node.kind] : undefined;
+  const role = text(node.props.role);
+  const kind: Renderer | undefined = Object.hasOwn(store.kinds, node.kind) ? store.kinds[node.kind] : undefined;
+  const renderer = kind && role && Object.hasOwn(store.roles, role) ? store.roles[role] : kind;
   const attrs = attrsFor(node, !!renderer);
   if (!renderer) return <div {...attrs} data-kind={node.kind}><div className="sf-unsupported-label">Unsupported: {node.kind}{
     (text(node.props.head) || text(node.props.title)) && <> — {text(node.props.head) || text(node.props.title)}</>}</div>{children}</div>;

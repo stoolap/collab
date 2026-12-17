@@ -12,6 +12,8 @@ const fixtures = readdirSync(dir).filter(name => name.endsWith(".jsonl")).map(na
 // (cards.rs output_node), `effort` (cards.rs, the member row), `field` and
 // `input` (signin.rs, other_endpoints.rs).
 const unlisted = ["block", "effort", "el", "field", "input"];
+// A fixture of a documented role that Tern draws over a kind: the tray is `omp.tray` on a `col`.
+const roleFixtures: Readonly<Record<string, string>> = { tray: "omp.tray" };
 const collabKinds = [...new Set([...Object.keys(registry.kinds), ...Object.keys(registry.pending.kinds), ...unlisted])].sort();
 
 test("every kind collab sends has its own fixture", () => {
@@ -28,7 +30,7 @@ test("every kind, property and role still pending in the registry says why", () 
 });
 
 test.each(fixtures)("%s.jsonl plays in the web's replay without a surface error and holds its kind", name => {
-  const kinds = new Set<string>();
+  const kinds = new Set<string>(), roles = new Set<string>();
   const replay = new Replay(registry, {
     update: surface => {
       expect(surface.error).toBeUndefined();
@@ -44,15 +46,17 @@ test.each(fixtures)("%s.jsonl plays in the web's replay without a surface error 
     replay.accept(message);
     if (message.verb !== "f") continue;
     for (const op of (message.body as { ops: unknown[][] }).ops) {
-      if (op[0] === "add") collect(op[4] as Node, kinds);
+      if (op[0] === "add") collect(op[4] as Node, kinds, roles);
     }
   }
   expect(replay.surface("s1")).toBeDefined();
-  expect(kinds).toContain(name);
+  if (Object.hasOwn(roleFixtures, name)) expect(roles).toContain(roleFixtures[name]);
+  else expect(kinds).toContain(name);
 });
 
-type Node = { k: string; c?: Node[] };
-function collect(node: Node, kinds: Set<string>) {
+type Node = { k: string; p?: { role?: unknown }; c?: Node[] };
+function collect(node: Node, kinds: Set<string>, roles: Set<string>) {
   kinds.add(node.k);
-  for (const child of node.c ?? []) collect(child, kinds);
+  if (typeof node.p?.role === "string") roles.add(node.p.role);
+  for (const child of node.c ?? []) collect(child, kinds, roles);
 }

@@ -128,8 +128,3 @@
 [data-composer-folded="true"] > :is([data-composer-part="fold-row"], [data-composer-part="attachments"]) { display: none; }
 [data-chat-part="notice"]:not(.sf-msg-act) { color: var(--work-dim); }
 [data-chat-part="thought"] { border-inline-start: 1px solid var(--outline); padding-inline-start: 8px; }
-[data-role="omp.tray"] { display: flex; flex-direction: row; overflow: auto; align-items: start; gap: 6px; }
-[data-role="omp.tray.card"] { border: 1px solid var(--outline); border-radius: 8px; background: var(--card); min-width: 120px; padding: 5px 8px; gap: 2px; }
-[data-tray-status="running"] { border-inline-start-color: var(--sf-c-accent); }
-[data-tray-status="failed"] { border-inline-start-color: var(--work-bad); }
-[data-role="omp.tray.dot"] { display: none; }

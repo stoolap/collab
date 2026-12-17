@@ -23,13 +23,16 @@ function mount() {
   return { tsp, sent, shadow, node, done };
 }
 
-test.each(["button", "buttons", "list", "item", "el"])("%s sends the events Tern recorded for the same gestures", async kind => {
+test.each(["button", "buttons", "list", "item", "el", "tray"])("%s sends the events Tern recorded for the same gestures", async kind => {
   const view = mount();
   act(() => { for (const message of parseRecording(readFileSync(`${kinds}${kind}.jsonl`, "utf8"))) if (message.dir === "out") view.tsp.accept(message); });
   const user = userEvent.setup();
   for (const line of readFileSync(`${kinds}events/${kind}.gestures`, "utf8").trim().split("\n")) {
     const [gesture, id] = line.split(" ");
-    await user[gesture === "dblclick" ? "dblClick" : "click"](view.node(id));
+    // A target that starts with `.` or `[` is a CSS selector: a menu row the view draws itself.
+    const target = /^[.[]/.test(id) ? view.shadow().querySelector<HTMLElement>(id)! : view.node(id);
+    if (gesture === "menu") await user.pointer({ keys: "[MouseRight]", target });
+    else await user[gesture === "dblclick" ? "dblClick" : "click"](target);
   }
   const tern = readFileSync(`${kinds}events/${kind}.events`, "utf8").trim().split("\n").map(line => JSON.parse(line));
   expect(view.sent).toEqual(tern);

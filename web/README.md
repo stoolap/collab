@@ -167,6 +167,40 @@ Not done yet, with the reason: an `el` takes only the common `click`
 action, as every kind without its own handler does. `dblclick`, `menu`,
 `mods` and `hovercard` belong to the common props and wait for them.
 
+### Tray
+
+`tray.tsx` draws a `col` with role `omp.tray` as `tern docs protocol/surfaces`
+describes the tray, with `tray.css` adapted from Tern's own sheet. The
+registry's `roleProps` lists the tray props, so the engine lets the node
+act. Every action goes on the `omp.tray` node, as Tern sends it:
+
+- A click peeks a card, or closes the peek it shows; a click on a
+  `look:false` card, or with no room for the peek, opens it. A double-click
+  opens.
+- A right-click opens Tern's menu for the card; `readonly` leaves Open.
+  Kill asks again on the card and sends `tray.kill` only on a second press
+  within 3 s.
+- The cards come in 250 ms after `quiet` clears and fold to dots about 1 s
+  after it is set, never while the pointer or a menu is in the tray.
+- A short pane steps from cards to one row to dots, so the transcript keeps
+  200 px. Tern 0.9.59 keeps an open peek and drops the cards there; the web
+  follows the doc.
+- While `omp.composer.focus` views a card's member, that card is marked,
+  the header hides unless it has a crumb, and MAIN sends the header's exit
+  action.
+
+`events/tray.gestures` replays Tern's recorded clicks and menu picks in
+jsdom and Chromium.
+
+Not done yet, with the reason:
+- The keys (←← into the tray and the moves in it) come with the shared key
+  path in the next part; the Work Tape and the hello `tray` feature come
+  after the overlay, so collab sends no tray to the web until then.
+- The dots draw in the tray's place: the web has no status row.
+- No phone chip (`agents.open`): the web has no phone front end.
+- The lane has no hover tip or scrub yet.
+- Card times show once the `elapsed` kind lands.
+
 Renderers can call `useNodeValue(id, select)` at the top of their component to
 read another node on the same surface. Return a primitive or a stable reference.
 For example, a row can read whether its parent's `selected` value matches the

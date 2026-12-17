@@ -378,7 +378,11 @@ try {
       const point = target.match(/^(\\d+) (\\d+)$/);
       const layer = root().querySelector('.sf-layer').getBoundingClientRect();
       if (point) return { x: layer.x + Number(point[1]) - 11, y: layer.y + Number(point[2]) - 50 };
-      const rect = (/^[.[]/.test(target) ? root().querySelector(target) : element(target)).getBoundingClientRect();
+      const el = /^[.[]/.test(target) ? root().querySelector(target) : element(target);
+      if (!el) throw new Error("No element " + target);
+      // As Tern's harness does, a target out of its scroller's view (a tray card) comes into view first.
+      el.scrollIntoView({ block: "nearest", inline: "nearest" });
+      const rect = el.getBoundingClientRect();
       return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
     };
     window.focusOn = id => element(id).focus();
@@ -418,15 +422,17 @@ try {
     if (shots) await capture(`kind-${kind}`);
     for (const line of readFileSync(new URL(`events/${file}`, fixtures), "utf8").trim().split("\n")) {
       const [gesture, id] = line.split(/ (.*)/s);
-      if (gesture !== "click" && gesture !== "dblclick") {
+      if (gesture !== "click" && gesture !== "dblclick" && gesture !== "menu") {
         await harness(gesture, id);
         continue;
       }
       const { x, y } = await evaluate(`window.centerOf(${JSON.stringify(id)})`);
       await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+      // `menu` is a right click.
+      const [button, buttons] = gesture === "menu" ? ["right", 2] : ["left", 1];
       for (let clickCount = 1; clickCount <= (gesture === "dblclick" ? 2 : 1); clickCount++) {
-        await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount });
-        await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount });
+        await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button, buttons, clickCount });
+        await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button, buttons: 0, clickCount });
       }
     }
     const tern = readFileSync(new URL(`events/${kind}.events`, fixtures), "utf8").trim().split("\n").map(JSON.parse);
@@ -515,6 +521,26 @@ try {
     at = await evaluate(`${boxes}([${JSON.stringify(viewport)}, "main.10"])`);
     assert.ok(at[viewport].scroll > 0 && Math.abs(at["main.10"].top - at[viewport].top) < 1, "the first frame's reveal did not hold");
     console.log("Chromium: reveal and scroll move main's viewport and a dock list as Tern documents, from the first frame on");
+  }
+  // A short pane: the tray's cards shrink to one line, then to dots, and the transcript keeps 200 px.
+  {
+    const records = readFileSync(new URL("tray.jsonl", fixtures), "utf8").trim().split("\n").map(JSON.parse).filter(record => record.dir === "out");
+    const tiers = [];
+    // At 260 px no tray leaves 200 px: the dots leave the transcript what the pane has.
+    for (const [height, tier, room] of [[400, "full", 200], [300, "row", 200], [260, "dots", 150]]) {
+      await evaluate(`document.querySelector('main').style.height = '${height}px'`);
+      await evaluate(`window.drawKind(${JSON.stringify(records)}, false)`);
+      const drawn = await evaluate(`(() => {
+        const root = document.querySelector('main .tsp-surface').shadowRoot;
+        return { tier: root.querySelector('[data-id="dock.tray"]').className.match(/tier-(\\w+)/)[1], transcript: root.querySelector('.sf-main-viewport').clientHeight };
+      })()`);
+      assert.equal(drawn.tier, tier, `tray at ${height} px: ${JSON.stringify(drawn)}`);
+      assert.ok(drawn.transcript >= room, `transcript ${drawn.transcript} px at ${height} px`);
+      if (shots) await capture(`kind-tray-${height}`);
+      tiers.push(`${height} px: ${tier}, transcript ${drawn.transcript} px`);
+    }
+    await evaluate(`document.querySelector('main').style.height = '700px'`);
+    console.log(`Chromium: a short pane folds the tray (${tiers.join("; ")})`);
   }
   // The real keyboard on a focused button: Enter and Space each send its action once; a busy or disabled button sends nothing.
   {

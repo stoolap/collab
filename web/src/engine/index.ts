@@ -7,6 +7,8 @@ interface Vocabulary {
 
 export interface Registry extends Vocabulary {
   pending: Vocabulary;
+  /** The props a node takes for its `role`, on top of its kind's: `omp.tray` takes `quiet`. */
+  roleProps?: Readonly<Record<string, readonly string[]>>;
 }
 
 export interface Node {
@@ -70,11 +72,13 @@ export class Surface {
     const pending = lookup(this.registry.pending, node.kind);
     const known = !!(supported || pending);
     const warnings = known ? [] : [`Unknown kind: ${node.kind}`];
+    const role = node.props.role;
+    const roleProps = typeof role === "string" && this.registry.roleProps && Object.hasOwn(this.registry.roleProps, role)
+      ? this.registry.roleProps[role] : undefined;
     const props = known
-      ? Object.keys(node.props).filter(key => !supported?.includes(key) && !pending?.includes(key))
+      ? Object.keys(node.props).filter(key => !supported?.includes(key) && !pending?.includes(key) && !roleProps?.includes(key))
       : [];
     for (const key of props) warnings.push(`Unknown property: ${node.kind}.${key}`);
-    const role = node.props.role;
     if (typeof role === "string" && !this.registry.roles.includes(role) && !this.registry.pending.roles.includes(role)) {
       warnings.push(`Unknown role: ${role}`);
     }

@@ -24,7 +24,7 @@ export function partsFor(p: Props) {
   const role = typeof p.role === "string" ? p.role : "";
   const composer = part(p.composerPart, composerParts, Object.hasOwn(composerRoles, role) ? composerRoles[role] : undefined);
   const chat = part(p.chatPart, chatParts, role.startsWith("omp.notice.") ? "notice" : Object.hasOwn(chatRoles, role) ? chatRoles[role] : undefined);
-  if (!composer && !chat && role !== "omp.tray.card") return noParts;
+  if (!composer && !chat) return noParts;
   const hostChips = composer === "bar" && Array.isArray(p.hostChips) ? p.hostChips.filter(v => v === "place" || v === "git" || v === "pull").join(" ") : undefined;
   return {
     "data-composer-part": composer,
@@ -35,6 +35,5 @@ export function partsFor(p: Props) {
     "data-chat-part": chat,
     "data-live": chat === "thought" && (p.live === true || p.live === undefined && role === "omp.thinking.live") ? true : undefined,
     "data-interrupted": chat === "reply" && p.interrupted === true ? true : undefined,
-    "data-tray-status": role === "omp.tray.card" && typeof p.status === "string" ? p.status : undefined,
   };
 }

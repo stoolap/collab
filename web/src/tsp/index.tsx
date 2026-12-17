@@ -27,6 +27,7 @@ import { ViewStore, type Program, type SurfaceEvent } from "./store";
 import { symbols } from "./symbols";
 import { FrameCommit, frameReceipt, terminalReports, type TerminalCapabilities, type TerminalEvent } from "./terminal";
 import { TextView } from "./text";
+import { trayRoleProps, trayRoles } from "./tray";
 import { SurfaceView } from "./view";
 import { work } from "./work";
 import chatCss from "./chat.css?raw";
@@ -40,9 +41,10 @@ import workCss from "./work.css?raw";
 import editorCss from "./editor.css?raw";
 import elCss from "./el.css?raw";
 import sheetsCss from "./sheets.css?raw";
+import trayCss from "./tray.css?raw";
 
 // Each family of kinds brings its own sheet.
-const css = layoutCss + symbolsCss + controlsCss + textCss + codeCss + workCss + imageCss + chatCss + editorCss + elCss + sheetsCss;
+const css = layoutCss + symbolsCss + controlsCss + textCss + codeCss + workCss + imageCss + chatCss + editorCss + elCss + sheetsCss + trayCss;
 const prose = {
   text: { View: TextView, props: ["text", "spans", "wrap", "truncate", "lines", "measure"] },
   md: { View: MarkdownView, props: ["text", "stream", "head"] },
@@ -100,7 +102,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
   const kinds = Object.keys(renderers);
   const registry: Registry = {
     kinds: Object.fromEntries(Object.entries(renderers).map(([kind, { props }]) => [kind, [...commonProps, ...props]])),
-    roles: [], pending: { kinds: {}, roles: [] },
+    roles: [], pending: { kinds: {}, roles: [] }, roleProps: trayRoleProps,
   };
   const appearance = doc.defaultView?.matchMedia?.("(prefers-color-scheme: dark)");
   let dark = options.dark ?? appearance?.matches ?? false;
@@ -170,7 +172,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
       const content = doc.createElement("div");
       content.className = "sf-host";
       shadow.append(style, content);
-      const store = new ViewStore(surface, renderers, send, program);
+      const store = new ViewStore(surface, renderers, send, program, trayRoles);
       view = { host: container, shadow, store, root: createRoot(content), scope: `sf${++nextScope}`, sheets: new Map() };
       mounted.set(surface.id, view);
       host.append(container);
