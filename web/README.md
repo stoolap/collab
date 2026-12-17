@@ -71,7 +71,8 @@ Non-modal side sheets stop above the dock so the composer stays reachable, even 
 
 Run `sh web/replay.sh` to open the synthetic Collab screen corpus in the same
 inspector. The command needs Node and `cargo nextest`. It serves on loopback,
-does not start a live group, and removes the exported recordings when it exits.
+and does not start a live group. When it exits, it removes its work directory.
+After `SIGKILL`, the next web tool run removes the abandoned directory.
 
 **Collab screen comparison.** The Chromium corpus check (#2045) checks visible
 content and child order across 31 recordings, including open permission, plan,

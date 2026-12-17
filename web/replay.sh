@@ -15,4 +15,11 @@ node --input-type=module -e '
   const files = readdirSync(dir).filter(file => file.endsWith(".jsonl")).sort();
   writeFileSync(join(dir, "index.json"), JSON.stringify(files));
 ' "$corpus"
-node_modules/.bin/vite --host 127.0.0.1 --open '/framework.html?corpus'
+
+# The listener must have the launcher's PID. Keep the workspace lease across exec.
+if [ -n "$run" ]; then
+    exec 7<"$run"
+else
+    exec 7<&-
+fi
+exec node --import ./tools/replay-cleanup.mjs node_modules/vite/bin/vite.js --host 127.0.0.1 --open '/framework.html?corpus'

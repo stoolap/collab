@@ -95,6 +95,43 @@ async function inheritedLease() {
   assert(!existsSync(run));
 }
 
+async function replayDeath() {
+  const groups = [];
+  async function launch() {
+    const launcher = start("sh", ["replay.sh"], {
+      cwd: web, detached: true, env: { ...process.env, BROWSER: "none", NO_COLOR: "1" },
+    });
+    groups.push(launcher.proc.pid);
+    const url = await until("Replay inspector started", () =>
+      launcher.out.match(/Local:\s+(http:\/\/127\.0\.0\.1:\d+\/)/)?.[1], 120000);
+    const run = dirname(cwd(launcher.proc.pid));
+    assert.match(run, /\/run\.v2\.[A-Za-z0-9]{8}$/);
+    assert.equal((await fetch(`${url}framework.html?corpus`)).status, 200);
+    const index = await (await fetch(`${url}corpus/index.json`)).json();
+    assert(index.includes("activity.jsonl"), "the inspector serves the exported corpus");
+    return { ...launcher, url, run };
+  }
+  try {
+    const killed = await launch(), survivor = await launch();
+    assert(killed.proc.kill("SIGKILL"));
+    assert.deepEqual(await killed.exited, [null, "SIGKILL"]);
+    await until("Replay listener stopped after SIGKILL", async () => !await listening(killed.url), 5000);
+    assert(existsSync(killed.run));
+    await pruneNextRun();
+    assert(!existsSync(killed.run));
+    assert(existsSync(survivor.run) && await listening(survivor.url), "the second inspector is undisturbed");
+    assert(survivor.proc.kill("SIGTERM"));
+    assert.deepEqual(await survivor.exited, [143, null]);
+    assert(!existsSync(survivor.run) && !await listening(survivor.url));
+  } finally {
+    // Kill a regression's orphan too. Both groups belong to this fixture.
+    for (const pid of groups) {
+      try { process.kill(-pid, "SIGKILL"); }
+      catch (error) { if (error.code !== "ESRCH") throw error; }
+    }
+  }
+}
+
 async function legacyRuns() {
   const cache = join(scratch, "legacy");
   mkdirSync(cache);
@@ -165,8 +202,9 @@ try {
   assert.equal(readFileSync(join(supplied, "keep"), "utf8"), "caller-owned");
   await browserDeath();
   await inheritedLease();
+  await replayDeath();
   await liveDeath();
-  console.log("Web lifecycle: live leases, old live directories, Chromium, Vite and Collab builds verified after SIGKILL.");
+  console.log("Web lifecycle: live leases, old live directories, Chromium, Vite, replay and Collab builds verified after SIGKILL.");
 } finally {
   for (const { proc } of children) if (proc.exitCode === null && proc.signalCode === null) proc.kill("SIGKILL");
   await Promise.all(children.map(child => child.exited));
