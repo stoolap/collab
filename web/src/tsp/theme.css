@@ -4,13 +4,14 @@
   --theme-page: light-dark(#ffffff, #0d1117);
   --theme-panel: light-dark(#f6f8fa, #151b23);
   --theme-border: light-dark(#d1d9e0, #3d444d);
-  --theme-accent: light-dark(#0969da, #4493f8);
+  --theme-brand: #00b4ff;
+  --theme-accent: light-dark(#0073a3, var(--theme-brand));
   --theme-on-accent: light-dark(#ffffff, #0d1117);
   --theme-success: light-dark(#1a7f37, #3fb950);
   --theme-warning: light-dark(#9a6700, #d29922);
   --theme-error: light-dark(#d1242f, #f85149);
   --theme-purple: light-dark(#8250df, #ab7df8);
-  --theme-accent-on-tint: light-dark(#0758b3, #70adff);
+  --theme-accent-on-tint: light-dark(#00658f, var(--theme-brand));
   --theme-success-on-tint: light-dark(#11672b, #57cb71);
   --theme-warning-on-tint: light-dark(#7d5300, #e6ad3a);
   --theme-error-on-tint: light-dark(#b51825, #ff766e);

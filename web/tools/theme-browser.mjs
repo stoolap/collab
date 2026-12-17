@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { brandRecording, imagesReady } from "./image-browser.mjs";
 
 // Run in Chromium. Check text nodes, form text and placeholders, not just a sample of CSS variables.
 function visibleContrast(root) {
@@ -18,6 +19,10 @@ function visibleContrast(root) {
     const linear = srgb <= .04045 ? srgb / 12.92 : ((srgb + .055) / 1.055) ** 2.4;
     return sum + linear * [.2126, .7152, .0722][i];
   }, 0);
+  const ratio = (ink, background) => {
+    const a = lum(over(ink, background)), b = lum(background);
+    return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+  };
   const parent = element => element.parentElement ?? element.getRootNode().host;
   const disabled = ':disabled, [aria-disabled="true"], .sf-button.disabled, .sf-in-act.disabled, .sf-item.off, ' +
     '.pk-hact.off, .pk-row.off, .pk-btn.off, .pk-scope.dis, .pk-level.dis';
@@ -66,17 +71,27 @@ function visibleContrast(root) {
       const layered = over(base, color);
       return gradient.length ? gradient.map(stop => over(stop, layered)) : [layered];
     }), [rgba(getComputedStyle(root.host ?? document.documentElement).colorScheme === "dark" ? "#0d1117" : "#fff").slice(0, 3)]);
-    const ratio = Math.min(...backgrounds.flatMap(background => (inks.length ? inks : [ui.color]).map(value => {
+    const contrast = Math.min(...backgrounds.flatMap(background => (inks.length ? inks : [ui.color]).map(value => {
       const ink = rgba(value);
       ink[3] *= alpha * (placeholder ? Number(ui.opacity) : 1);
-      const a = lum(over(ink, background)), b = lum(background);
-      return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+      return ratio(ink, background);
     })));
     checked++;
-    if (ratio < 4.5) low.push([element.dataset.id ?? element.className?.baseVal ?? element.className ?? element.tagName,
-      content.slice(0, 40), Number(ratio.toFixed(2))]);
+    if (contrast < 4.5) low.push([element.dataset.id ?? element.className?.baseVal ?? element.className ?? element.tagName,
+      content.slice(0, 40), Number(contrast.toFixed(2))]);
   }
-  return { checked, low };
+  const slot = root.querySelector('.code-entry:focus-within [data-current]');
+  const focus = slot && (() => {
+    const style = getComputedStyle(slot), panel = getComputedStyle(root.querySelector('#connection'));
+    return style.outlineStyle === 'none' ? 0 : Math.min(...[style, panel].map(back => ratio(rgba(style.outlineColor), rgba(back.backgroundColor).slice(0, 3))));
+  })();
+  return { checked, low, focus };
+}
+
+export async function verifyPairingContrast(evaluate) {
+  const result = await evaluate(`(${visibleContrast})(document)`);
+  assert.ok(result.focus >= 3, `Focused slot must have 3:1 outline contrast, got ${result.focus}`);
+  assert.deepEqual(result.low, [], "Pairing text must have 4.5:1 contrast");
 }
 
 export async function verifyPalette({ corpus, base, capture, evaluate, send }) {
@@ -94,6 +109,20 @@ export async function verifyPalette({ corpus, base, capture, evaluate, send }) {
       cases.push({ name, ...result });
       await capture(`palette-${name}`);
     }
+  }
+  const accents = [
+    { dir: 'out', verb: 'o', body: { id: 'accent' } },
+    { dir: 'out', verb: 'f', body: { sf: 'accent', s: 1, ops: [['add', 'main', 'accent', null, { id: 'main', k: 'col', c: [
+      { id: 'primary', k: 'button', p: { text: 'Primary', variant: 'primary' } },
+      { id: 'toolbar', k: 'buttons', p: { variant: 'toolbar' }, c: [{ id: 'selected', k: 'button', p: { text: 'Selected', on: true } }] },
+    ] }]] } },
+  ];
+  for (const dark of [false, true]) {
+    const name = `accent-${dark ? 'dark' : 'light'}`;
+    await evaluate(`window.drawRecording(${JSON.stringify(accents)}, null, ${dark})`);
+    const result = await evaluate(`(${contrast})(document.querySelector('.tsp-surface').shadowRoot)`);
+    assert.equal(result.checked, 2, `${name}: primary and selected toolbar buttons`);
+    cases.push({ name, ...result });
   }
   const changed = await evaluate(`(async () => {
     const id = 'palette-probe';
@@ -115,6 +144,20 @@ export async function verifyPalette({ corpus, base, capture, evaluate, send }) {
       outside: outside === getComputedStyle(document.body).color,
     };
   })()`);
+  for (const dark of [false, true]) {
+    const scheme = dark ? "dark" : "light";
+    await evaluate(`window.drawRecording(${JSON.stringify(brandRecording())}, null, ${dark})`);
+    await imagesReady(evaluate, '.sf-img-svg', 2);
+    const mark = await evaluate(`(() => {
+      const host = document.querySelector('.tsp-surface');
+      host.style.setProperty('--collab-brand', 'var(--theme-brand)');
+      const logo = host.shadowRoot.querySelector('[data-role="collab.logo"] circle');
+      return getComputedStyle(logo).fill;
+    })()`);
+    assert.equal(mark, 'rgb(0, 180, 255)', `TSP ${scheme}: the Collab sheet honors the live page's mark color`);
+    await evaluate("new Promise(resolve => setTimeout(resolve, 1500))");
+    await capture(`palette-mark-${scheme}`);
+  }
   for (const scheme of ["light", "dark"]) {
     await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
     await send("Page.navigate", { url: `${base}/live.html` });
@@ -124,9 +167,14 @@ export async function verifyPalette({ corpus, base, capture, evaluate, send }) {
       const form = document.querySelector('#pair');
       form.hidden = false;
       form.style.setProperty('display', 'grid', 'important');
-      return (${contrast})(document);
+      const logo = document.querySelector('.connection-logo circle');
+      const mark = document.querySelector('#surface');
+      return { ...(${contrast})(document), logoFill: getComputedStyle(logo).fill,
+        brand: getComputedStyle(mark).getPropertyValue('--collab-brand').trim() };
     })()`);
     assert.ok(result.checked >= 4, `connection-${scheme}: expected the pairing form and connection status`);
+    assert.equal(result.logoFill, "rgb(0, 180, 255)", `connection-${scheme}: mark uses the brand blue`);
+    assert.equal(result.brand, '#00b4ff', `connection-${scheme}: the live surface inherits the mark color`);
     cases.push({ name: `connection-${scheme}`, ...result });
     await capture(`palette-connection-${scheme}`);
   }

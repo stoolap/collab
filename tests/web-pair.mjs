@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { verifyPairingContrast } from "../web/tools/theme-browser.mjs";
 
 const [browser, address, oldCode, newCode, member] = process.argv.slice(2);
 assert(browser && address && oldCode && newCode && member);
@@ -103,6 +104,10 @@ try {
   const empty = { digits: "", cursor: 0, focused: true, fits: true, names: ["Connection code"], inputmode: "numeric" };
   assert.deepEqual(await snapshot(), empty);
   assert(await evaluate(`Boolean(document.querySelector('.connection-logo[aria-label="Collab"] svg circle')?.getBoundingClientRect().width)`));
+  for (const theme of ["light", "dark"]) {
+    await command("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme }] });
+    await verifyPairingContrast(evaluate);
+  }
   await shot("empty");
   await command("Input.insertText", { text: "12" });
   await command("Input.insertText", { text: "x!" });

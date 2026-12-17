@@ -186,6 +186,7 @@ fn collab_css_writes_no_new_rule_on_tern_s_inner_classes() {
 
 /// `tern docs styles/variables` lists the readable theme tokens. The message
 /// fill is documented in `elements/work`, and `--tc` under `styles` → Tones.
+/// The live web page supplies `--collab-brand`. Tern uses the logo's fallback.
 fn undocumented_css_variables(sheet: &str) -> (Vec<String>, Vec<String>) {
     const READ: &[&str] =
         &["accent", "bg-2", "bg-4", "live", "ok", "sf-c-accent", "sf-c-error", "sf-c-muted", "sf-c-success", "sf-c-warning", "t1", "t2", "tc", "warn"];
@@ -215,7 +216,11 @@ fn undocumented_css_variables(sheet: &str) -> (Vec<String>, Vec<String>) {
             }
         }
     }
-    let reads = reads.into_iter().filter(|n| !(READ.contains(n) || WRITE.contains(n) || local(n) && defined.contains(n))).map(str::to_owned).collect();
+    let reads = reads
+        .into_iter()
+        .filter(|n| !(*n == "collab-brand" || READ.contains(n) || WRITE.contains(n) || local(n) && defined.contains(n)))
+        .map(str::to_owned)
+        .collect();
     (reads, writes)
 }
 

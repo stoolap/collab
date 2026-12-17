@@ -66,7 +66,7 @@ box-shadow: 0 18px 48px rgb(from light-dark(var(--t1), var(--bg-2, var(--page)))
 [data-role='collab.stale'] { opacity: 0.45; }
 [data-role='collab.close.hint'] { margin-top: 6px; }
 [data-role='collab.close'] :is([data-role='collab.word'], [data-role='collab.version'], [data-role='collab.logo'], [data-role='collab.logo'] *) { animation: none; }
-[data-role='collab.logo'] { margin: 0 0 8px; color: var(--sf-c-accent); }
+[data-role='collab.logo'] { margin: 0 0 8px; color: var(--collab-brand, var(--sf-c-accent)); }
 /* A short window keeps space for the controls. */
 @media (max-height: 560px) { [data-role='collab.logo'] { max-width: 72px; } }
 /* the working spinner is the bloom in pixels, round: its pixels light one by one from
