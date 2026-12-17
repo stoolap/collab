@@ -131,6 +131,9 @@
 .sf-reader .sf-dock > :is(.sf-tray, .sf-editor, :has(> .sf-editor)) { flex-shrink: 0; }
 .sf-reader .sf-dock:has(> [data-composer-part="composer"]) {
   padding-block-end: calc(var(--theme-composer-bottom) - var(--sf-pane-inset) + env(safe-area-inset-bottom, 0px));
+}
+/* Let raised dock surfaces paint outside the clip without changing the dock's size. */
+.sf-reader .sf-dock:has(> :is([data-composer-part="composer"], .sf-tool.card.ask-card)) {
   overflow-clip-margin: var(--theme-space-24);
 }
 @media (max-width: 480px) {

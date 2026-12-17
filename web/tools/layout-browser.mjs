@@ -1345,6 +1345,62 @@ export async function verifyDockPermissionCommand({ evaluate, send, shots, captu
   console.log("Chromium: a dock permission shows the full command once at 360 and 1100 pixels");
 }
 
+async function verifyDockPermissionShadow({ evaluate, send, shots, capture }) {
+  const command = "cargo nextest run --workspace --all-features";
+  const shell = `document.querySelector('main .tsp-surface').shadowRoot`;
+  const card = `${shell}.querySelector('.sf-dock > [data-id="ask"]')`;
+  const pixels = async points => {
+    const { data } = await send("Page.captureScreenshot", { format: "png" });
+    return evaluate(`(async () => {
+      const bytes = Uint8Array.fromBase64(${JSON.stringify(data)});
+      const image = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+      const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true }); ctx.drawImage(image, 0, 0);
+      image.close();
+      return ${JSON.stringify(points)}.map(([x, y]) => ctx.getImageData(x, y, 1, 1).data[0]);
+    })()`);
+  };
+  const out = (verb, body) => ({ dir: "out", verb, body });
+  const missingShadows = [];
+  for (const width of [360, 1100]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 2, mobile: false });
+    for (const dark of [false, true]) for (const long of [false, true]) {
+      const rows = Array.from({ length: 36 }, (_, i) => ({ id: `row.${i}`, k: "md", p: { text: `**${i + 1}.** A conversation line behind the dock.` } }));
+      const tool = { id: "ask", k: "tool", p: { name: "bash", title: "@ann", status: "ask", confirm: "card", targetKind: "command",
+        command, ask: { text: long ? Array.from({ length: 100 }, () => command).join("\n") : command, allow: "Allow", deny: "Deny" } } };
+      const records = [out("o", { id: "shadow", role: "demo.chat" }), out("f", { sf: "shadow", s: 1, ops: [
+        ["add", "main", "shadow", null, { id: "main", k: "col", c: rows }],
+        ["add", "dock", "shadow", null, { id: "dock", k: "col", c: [tool] }],
+      ] })];
+      await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true)`);
+      await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: width / 2, y: 60, deltaX: 0, deltaY: -400 });
+      const { points, scrolls, withinDock, noSideScroll, behindDock } = await evaluate(`(async () => {
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const card = ${card}, dock = card.parentElement, box = card.getBoundingClientRect();
+        const text = card.querySelector('.sf-tool-ask-text'); text.scrollTop = 64;
+        const x = Math.floor(box.left + box.right), y = Math.floor(box.top + box.bottom);
+        return { points: [[x, Math.floor(2 * box.top) - 1], [Math.floor(2 * box.left) - 1, y],
+          [Math.ceil(2 * box.right), y], [x, Math.ceil(2 * box.bottom)]], scrolls: text.scrollTop > 0,
+          withinDock: box.top >= dock.getBoundingClientRect().top && box.bottom <= dock.getBoundingClientRect().bottom,
+          behindDock: ${shell}.querySelector('.sf-main-fade').getBoundingClientRect().height > box.height,
+          noSideScroll: dock.scrollWidth === dock.clientWidth && text.scrollWidth === text.clientWidth };
+      })()`);
+      const scene = `dock-permission-shadow-${width}-${dark ? "dark" : "light"}-${long ? "long" : "short"}`;
+      if (shots) await capture(scene);
+      const shadow = await pixels(points);
+      await evaluate(`void (${card}.style.boxShadow = 'none')`);
+      const plain = await pixels(points);
+      if (shadow.some((sample, i) => sample >= plain[i])) missingShadows.push(`${scene}: ${shadow} vs ${plain}`);
+      assert.ok(behindDock, `${scene}: the conversation fades behind the card`);
+      assert.equal(scrolls, long, `${scene}: only the long command scrolls inside the card`);
+      assert.ok(withinDock && noSideScroll, `${scene}: the card fits the dock without side scroll`);
+    }
+  }
+  assert.deepEqual(missingShadows, [], "the shadow darkens pixels outside the top, left, right and bottom edges");
+  await evaluate(`window.recording.dispose()`);
+  console.log("Chromium: all four permission shadows paint while long commands scroll inside the dock card");
+}
+
 export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
   await verifyPanelStreams(evaluate);
   await verifyMemberHeader(evaluate);
@@ -1355,6 +1411,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
   await verifyToolPreview({ evaluate, send, shots, capture });
   await verifyApprovalCard({ evaluate, send, shots, capture });
   await verifyDockPermissionCommand({ evaluate, send, shots, capture });
+  await verifyDockPermissionShadow({ evaluate, send, shots, capture });
   for (const width of [360, 768, 1100, 1920]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 440, deviceScaleFactor: 1, mobile: false });
     const reader = await evaluate(`(async () => {
