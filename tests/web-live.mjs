@@ -439,14 +439,20 @@ async function manualUpdates(baseline, live) {
     await send("Input.dispatchKeyEvent", { type, key: "t", code: "KeyT", windowsVirtualKeyCode: 84, modifiers: 2 });
   }
   const tasks = `${root}?.querySelector('[data-id="layer.board"]')`;
-  await until("Tasks opens beside the browser composer", () => dom(`Boolean(${tasks})`));
-  await send("Emulation.setDeviceMetricsOverride", { width: 360, height: 640, deviceScaleFactor: 1, mobile: false });
+  await until("Tasks opens beside the browser composer", () => dom(`Boolean(${tasks}) && ${root}.querySelector('.sf-surface').dataset.sheet === 'beside'`));
   await click(`${root}?.querySelector('[data-id="dock.line.ed"]')`);
   await send("Input.insertText", { text: "@ann web smoke: permission" });
   await until("the browser can type with Tasks open", () => dom(`Boolean(${tasks}) && ${root}.querySelector('[data-id="dock.line.ed"]').textContent.includes('web smoke: permission')`));
   await key("Enter", 13);
   await until("the sent message leaves Tasks open", () => dom(`Boolean(${tasks}) && ${root}.querySelector('.sf-main-viewport').textContent.includes('web smoke: permission')`));
-  await until("permission and Tasks can share the narrow browser", () => dom(`Boolean(${tasks}?.querySelector('.sf-ov-end button') && ${root}.querySelector('.sf-tool-ask-btn'))`));
+  // Narrow, Tasks covers the dock from the top of the surface to its bottom, as in Tern.
+  await send("Emulation.setDeviceMetricsOverride", { width: 360, height: 640, deviceScaleFactor: 1, mobile: false });
+  await until("Tasks covers the narrow browser's permission and composer", () => dom(`(() => {
+    const card = ${tasks}?.querySelector('.sf-ov-card')?.getBoundingClientRect();
+    const layer = ${root}.querySelector('.sf-layer').getBoundingClientRect();
+    return Boolean(card && !${root}.querySelector('.sf-surface').dataset.sheet && ${root}.querySelector('.sf-tool-ask-btn')) &&
+      Math.abs(card.top - layer.top) <= 1 && Math.abs(card.bottom - layer.bottom) <= 1;
+  })()`));
   await shot("web-tasks-and-permission");
   await key("Escape", 27);
   await until("Escape closes Tasks first", () => dom(`!${tasks}`));

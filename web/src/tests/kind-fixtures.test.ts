@@ -14,6 +14,8 @@ const fixtures = readdirSync(dir).filter(name => name.endsWith(".jsonl")).map(na
 const unlisted = ["block", "effort", "el", "field", "input"];
 // A fixture of a documented role that Tern draws over a kind: the tray is `omp.tray` on a `col`.
 const roleFixtures: Readonly<Record<string, string>> = { tray: "omp.tray", tape: "omp.tape" };
+// A second fixture of a kind, for one case Tern's recording checks: `side` is a non-modal side sheet.
+const kindFixtures: Readonly<Record<string, string>> = { side: "overlay" };
 const collabKinds = [...new Set([...Object.keys(registry.kinds), ...Object.keys(registry.pending.kinds), ...unlisted])].sort();
 
 test("every kind collab sends has its own fixture", () => {
@@ -50,7 +52,7 @@ test.each(fixtures)("%s.jsonl plays in the web's replay without a surface error 
   }
   expect(replay.surface("s1")).toBeDefined();
   if (Object.hasOwn(roleFixtures, name)) expect(roles).toContain(roleFixtures[name]);
-  else expect(kinds).toContain(name);
+  else expect(kinds).toContain(kindFixtures[name] ?? name);
 });
 
 type Node = { k: string; p?: { role?: unknown }; c?: Node[] };

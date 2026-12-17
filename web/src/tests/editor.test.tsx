@@ -399,6 +399,66 @@ test("a paste and IME text go as text, a paste cannot end itself, and a selectio
   view.done();
 });
 
+test("the composer takes typed text as an edit only while the surface shows it beside a side sheet", () => {
+  const view = mount();
+  view.frame([
+    ["add", "dock", "s", null, { id: "dock", k: "col", c: [{ id: "ed", k: "editor", p: { text: "", sendable: true } }] }],
+    ["add", "layer", "s", null, { id: "layer", k: "col", c: [{ id: "panel", k: "overlay", p: { side: "right", head: "Tasks" } }] }],
+    ["focus", "ed"],
+  ]);
+  // Over the dock (no data-sheet), the keys are the program's, as in Tern.
+  view.type("a");
+  expect(view.keys()).toBe("a");
+  expect(view.events()).toEqual([]);
+  view.shadow().querySelector<HTMLElement>(".sf-surface")!.dataset.sheet = "beside";
+  view.type("b");
+  expect(view.keys()).toBe("a");
+  expect(view.events()).toEqual([expect.objectContaining({ ev: "edit", id: "ed", text: "b" })]);
+  // A modal over both covers the dock: the keys are the program's again.
+  view.frame([["add", "modal", "layer", null, { id: "modal", k: "overlay", p: { head: "Modal", modal: true } }]]);
+  view.type("c");
+  expect(view.keys()).toBe("ac");
+  expect(view.events()).toHaveLength(1);
+  view.done();
+});
+
+test("a selected composer draft under a side sheet edits nothing; the sheet's own field and the draft beside it still edit", () => {
+  const view = mount();
+  view.frame([
+    ["add", "dock", "s", null, { id: "dock", k: "col", c: [{ id: "ed", k: "editor", p: { text: "draft", sendable: true } }] }],
+    ["add", "layer", "s", null, { id: "layer", k: "col", c: [{ id: "panel", k: "overlay", p: { side: "right", head: "Tasks" },
+      c: [{ id: "reply", k: "editor", p: { text: "hi" } }] }] }],
+    ["focus", "ed"],
+  ]);
+  const surface = view.shadow().querySelector<HTMLElement>(".sf-surface")!;
+  const pasteText = (text: string) => act(() => {
+    const event = new Event("paste", { bubbles: true, cancelable: true, composed: true });
+    Object.assign(event, { clipboardData: { getData: () => text } });
+    view.ime().dispatchEvent(event);
+  });
+  surface.dataset.sheet = "beside";
+  view.key("a", { ctrlKey: true });
+  // The window narrows: the sheet now covers the dock, and the selection must not take the keys.
+  delete surface.dataset.sheet;
+  view.type("x");
+  view.key("Backspace");
+  pasteText("y");
+  view.key("ArrowLeft", { shiftKey: true });
+  expect(view.events()).toEqual([]);
+  expect(view.keys()).toBe("x\x7f\x1b[200~y\x1b[201~\x1b[1;2D");
+  // Wide again: the kept selection takes the next key as one edit.
+  surface.dataset.sheet = "beside";
+  view.type("z");
+  expect(view.events()).toEqual([expect.objectContaining({ ev: "edit", id: "ed", from: 0, to: 5, text: "z" })]);
+  // Over the dock, the sheet's own field still edits its selection.
+  delete surface.dataset.sheet;
+  view.frame([["focus", "reply"]]);
+  view.key("a", { ctrlKey: true });
+  view.type("o");
+  expect(view.events()[1]).toEqual(expect.objectContaining({ ev: "edit", id: "reply", from: 0, to: 2, text: "o" }));
+  view.done();
+});
+
 test("the keys stay the program's with no field focused, and a button press does not take them", () => {
   const view = mount([], [{ id: "go", k: "button", p: { text: "Go" } }]);
   view.frame([["focus", null]]);

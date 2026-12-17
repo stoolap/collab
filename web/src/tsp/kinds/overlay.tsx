@@ -70,22 +70,6 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
   const field = useNodeValue(anchor?.id ?? "", target => target?.kind === "editor" || target?.kind === "input");
   useCover(root, modal || size === "full");
   useNoticeCover(p.hidden !== true);
-  useLayoutEffect(() => {
-    const sheet = root.current;
-    const layer = sheet?.parentElement;
-    const dock = layer?.previousElementSibling;
-    if (modal || (side !== "left" && side !== "right") || !sheet || !layer?.classList.contains("sf-layer") || !dock?.classList.contains("sf-dock")) return;
-    // The non-modal sheet and its outside target stop above the dock.
-    const fit = () => {
-      const bounds = dock.getBoundingClientRect();
-      sheet.style.bottom = bounds.height ? `${Math.max(0, layer.getBoundingClientRect().bottom - bounds.top)}px` : "";
-    };
-    fit();
-    const sizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(fit);
-    sizes?.observe(layer);
-    sizes?.observe(dock);
-    return () => { sizes?.disconnect(); sheet.style.removeProperty("bottom"); };
-  }, [modal, side]);
   const spot = useRef(() => {});
   spot.current = () => { if (anchor && root.current && card.current) place(root.current, card.current, anchor, field); };
   useLayoutEffect(() => spot.current());
@@ -108,18 +92,49 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
   }, [key]);
   const away = outside(node);
   const events = press(outside, act => emit({ ev: "action", act }));
+  // As in Tern 0.9.60 (fixtures/kinds/events/side.events), a press outside a non-modal left or right
+  // sheet sends its outside action first and then still reaches what it pressed, in main or the dock.
+  // Beside the conversation (view.tsx fitReaderPanels), the dock is the composer's and a press there
+  // leaves the sheet open.
+  const through = !!away && !modal && (side === "left" || side === "right");
+  const sent = useRef(emit);
+  sent.current = emit;
+  useLayoutEffect(() => {
+    const surface = root.current?.closest<HTMLElement>(".sf-surface");
+    const layer = root.current?.closest(".sf-layer");
+    if (!through || !surface || !layer) return;
+    let pressed = false;
+    // A press on this card, on any other sheet, picker or popup of the layer, in an open dialog of the
+    // view (an image preview), or on the dock beside it.
+    const keeps = (e: Event) => {
+      const path = e.composedPath();
+      if (path.includes(layer) || path.some(n => n instanceof HTMLDialogElement && n.open)) return true;
+      const dock = surface.querySelector(".sf-dock");
+      return surface.dataset.sheet === "beside" && !!dock && path.includes(dock);
+    };
+    const down = (e: PointerEvent) => { pressed = e.button === 0 && !keeps(e); };
+    const click = (e: MouseEvent) => {
+      const act = pressed && e.detail <= 1 && !keeps(e) ? away : undefined;
+      pressed = false;
+      if (act) sent.current({ ev: "action", act });
+    };
+    surface.addEventListener("pointerdown", down, true);
+    surface.addEventListener("click", click, true);
+    return () => { surface.removeEventListener("pointerdown", down, true); surface.removeEventListener("click", click, true); };
+  }, [through, away]);
   const head = plain(p.head).trim() ? p.head : undefined;
   const endId = node.children.find(id => id === p.end);
   const footId = node.children.find(id => id === p.foot && id !== endId);
   const icon = text(p.icon) ?? (text(p.role)?.startsWith("omp.overlay.") ? text(p.role) : undefined);
-  // A press outside the card: only the card's own presses reach its nodes.
+  // Any other overlay takes a press outside its card: only the card's own presses reach its nodes.
+  const takes = !!away && !through;
   const inCard = (target: EventTarget) => target instanceof globalThis.Node && !!card.current?.contains(target);
   return <div {...attrs} ref={root}
     className={classes(attrs.className, size && `sz-${size}`, `at-${at}`, side && `side-${side}`, side && p.variant === "inset" && "inset", modal && "modal")}
-    style={{ ...attrs.style, pointerEvents: away ? "auto" : undefined }}
-    onPointerDown={away ? e => { if (!inCard(e.target)) events.onPointerDown(e); } : undefined}
-    onPointerCancel={away ? events.onPointerCancel : undefined}
-    onClick={away ? e => { if (!inCard(e.target)) events.onClick(e); } : undefined}>
+    style={{ ...attrs.style, pointerEvents: takes ? "auto" : undefined }}
+    onPointerDown={takes ? e => { if (!inCard(e.target)) events.onPointerDown(e); } : undefined}
+    onPointerCancel={takes ? events.onPointerCancel : undefined}
+    onClick={takes ? e => { if (!inCard(e.target)) events.onClick(e); } : undefined}>
     {modal && <div className="sf-ov-dim" aria-hidden="true" />}
     <div ref={card} className={classes("sf-ov-card", !head && "nohead", !!footId && "foot")} role="dialog" aria-modal={modal || undefined}
       aria-label={text(p.aria) ?? (plain(head) || undefined)} style={fraction ? { "--ov-size": `${Math.round(fraction * 10000) / 100}%` } as CSSProperties : undefined}>

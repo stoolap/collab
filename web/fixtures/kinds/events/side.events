@@ -1,0 +1,7 @@
+{"ev":"action","id":"layer.side.open","act":"open","sf":"s1"}
+{"k":"x"}
+{"ev":"action","id":"layer.side","act":"close","sf":"s1"}
+{"ev":"action","id":"dock.go","act":"go","sf":"s1"}
+{"ev":"action","id":"layer.side","act":"close","sf":"s1"}
+{"ev":"action","id":"layer.side","act":"close","sf":"s1"}
+{"ev":"action","id":"main.go","act":"main","sf":"s1"}

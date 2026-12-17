@@ -1,0 +1,5 @@
+click layer.side.open
+type x
+click dock.go
+click main.0
+click main.go

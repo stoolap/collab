@@ -173,9 +173,14 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     const node = focused();
     return node?.kind === "editor" && inDock(store, node) && !model(store, node).text.trim() && !store.local(node.id).ahead?.text.trim();
   };
-  // With a side sheet open, unaddressed keys still belong to the sheet.
+  // Only while the dock shows beside a side sheet (view.tsx fitReaderPanels) does the composer take
+  // addressed edits; over the dock, unaddressed keys still belong to the sheet.
   const besideSheet = (node: Node) => node.kind === "editor" && inDock(store, node) &&
-    !!root.querySelector(":scope > .sf-dock:not(.sf-covered) + .sf-layer > .at-side:is(.side-left, .side-right):not(.modal, .sf-hidden)");
+    root.dataset.sheet === "beside" && !root.querySelector(".sf-dock.sf-covered");
+  // A dock field under a sheet keeps its focus but edits nothing locally: its keys go to the program.
+  const underSheet = (node: Node) => inDock(store, node) && (!!root.querySelector(".sf-dock.sf-covered") ||
+    root.dataset.sheet !== "beside" && !!root.querySelector(".sf-layer > .sf-overlay.at-side:is(.side-left, .side-right):not(.sf-hidden)"));
+  const local = (node?: Node): node is Node => native(store, node) && !underSheet(node);
 
   // Address an edit to the field when it has a selection or shares the pane with a side sheet.
   // Otherwise send bytes for the program and draw them ahead at its caret.
@@ -183,7 +188,7 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     text = clean(text);
     if (!text) return;
     const node = focused();
-    if (native(store, node)) {
+    if (local(node)) {
       const sel = selection(store, node);
       if (sel) return edit(store, node, Math.min(sel.anchor, sel.cursor), Math.max(sel.anchor, sel.cursor), text);
       if (besideSheet(node)) {
@@ -192,7 +197,7 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
       }
     }
     write(text);
-    if (!native(store, node) || /[\r\n\t]/.test(text)) return;
+    if (!local(node) || /[\r\n\t]/.test(text)) return;
     const ahead = store.local(node.id).ahead;
     store.typeAhead(node.id, { at: ahead?.at ?? model(store, node).cursor, text: (ahead?.text ?? "") + text });
   };
@@ -280,7 +285,7 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     if (target === page() && (plain || e.key === " " && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) &&
       ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key)) return;
     // Copy a selection of the page in the browser; paste goes as a paste, not as a key.
-    if (primary && !e.altKey && e.code === "KeyC" && !(native(store, node) && selection(store, node)) && picked()) return;
+    if (primary && !e.altKey && e.code === "KeyC" && !(local(node) && selection(store, node)) && picked()) return;
     if (primary && !e.altKey && !e.shiftKey && e.code === "KeyV") return keys();
     if (isBox(target) && e.key === "Enter" && !e.metaKey && !e.ctrlKey && native(store, node) && besideSheet(node)) {
       if (e.shiftKey || e.altKey) return e.preventDefault(), typed("\n");
@@ -293,8 +298,8 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
         return;
       }
     }
-    if (native(store, node) && editKey(e, node)) return e.preventDefault(), keys();
-    const undo = program.features.has("undo") && native(store, node) && e.code === "KeyZ" && !e.shiftKey && !e.altKey &&
+    if (local(node) && editKey(e, node)) return e.preventDefault(), keys();
+    const undo = program.features.has("undo") && local(node) && e.code === "KeyZ" && !e.shiftKey && !e.altKey &&
       (primary || program.mac && e.ctrlKey);
     if (undo) {
       e.preventDefault();
@@ -363,7 +368,7 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     const text = e.clipboardData?.getData("text/plain") ?? "";
     if (!text) return;
     const node = focused();
-    const sel = native(store, node) ? selection(store, node) : undefined;
+    const sel = local(node) ? selection(store, node) : undefined;
     if (node && sel) edit(store, node, Math.min(sel.anchor, sel.cursor), Math.max(sel.anchor, sel.cursor), clean(text));
     else if (native(store, node) && besideSheet(node)) typed(text);
     else write(paste(text, program.keys));

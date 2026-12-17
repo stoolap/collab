@@ -83,6 +83,9 @@ function Region({ store, id, scope, app, fold, reveal }: {
   </div>;
 }
 
+// The one place that decides whether a side panel sits beside the conversation or over it. Beside, the
+// conversation and the dock move aside (`--sf-reader-left` and `--sf-reader-right`) and the surface has
+// `data-sheet="beside"`, so the composer keeps its typing. Over, the full-height panel covers the dock as in Tern.
 function fitReaderPanels(surface: HTMLElement, layer: HTMLElement) {
   if (typeof ResizeObserver === "undefined") return;
   const side = ":scope > .sf-overlay.at-side:is(.side-left, .side-right):not(.modal, .sf-hidden)";
@@ -103,6 +106,8 @@ function fitReaderPanels(surface: HTMLElement, layer: HTMLElement) {
     }
     if (left !== start) surface.style.setProperty("--sf-reader-left", `${start}px`);
     if (right !== end) surface.style.setProperty("--sf-reader-right", `${end}px`);
+    if (start || end) surface.dataset.sheet = "beside";
+    else delete surface.dataset.sheet;
     left = start; right = end;
   };
   // Watch the layer and the cards, not the conversation whose width they change.
@@ -130,6 +135,7 @@ function fitReaderPanels(surface: HTMLElement, layer: HTMLElement) {
     sizes.disconnect(); changed.disconnect();
     surface.style.removeProperty("--sf-reader-left");
     surface.style.removeProperty("--sf-reader-right");
+    delete surface.dataset.sheet;
   };
 }
 

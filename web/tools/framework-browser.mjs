@@ -1039,37 +1039,89 @@ run: try {
       ["focus", "dock.line.ed"],
     ])];
     const render = draft => evaluate(`window.drawKind(${JSON.stringify(draw(draft))}, false, 0, { height: ${height}, reader: true })`);
-    const layout = () => evaluate(`(() => {
+    const layout = () => evaluate(`(async () => {
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
       const root = document.querySelector('.tsp-surface').shadowRoot;
       const scroll = root.querySelector('.sf-ed-scroll');
       const line = parseFloat(getComputedStyle(scroll).lineHeight);
       const dock = root.querySelector('.sf-dock').getBoundingClientRect();
       const bar = root.querySelector('[data-id="dock.line.bar"]').getBoundingClientRect();
       const card = root.querySelector('.sf-ov-card').getBoundingClientRect();
+      const layer = root.querySelector('.sf-layer').getBoundingClientRect();
       const first = root.querySelector('[data-id="layer.tasks.first"]').getBoundingClientRect();
       const caret = scroll.querySelector('.sf-caret').getBoundingClientRect();
       const visible = scroll.getBoundingClientRect();
       const pane = root.querySelector('.sf-surface');
       const css = getComputedStyle(pane);
+      // The point of the dock under the panel's middle.
+      const hit = root.elementFromPoint(card.x + card.width / 2, dock.y + dock.height / 2);
+      const beside = pane.dataset.sheet === 'beside';
       return { line, pane: pane.clientHeight - parseFloat(css.paddingTop) - parseFloat(css.paddingBottom),
         height: visible.height, inner: scroll.scrollHeight, fits: bar.bottom <= dock.bottom + 1,
-        above: card.bottom <= dock.top + 1, room: first.bottom <= card.bottom + 1,
+        beside, card: card.height, full: Math.abs(card.top - layer.top) <= 1 && Math.abs(card.bottom - layer.bottom) <= 1,
+        // Beside, nothing of the dock is under the panel. Over, the panel draws and takes presses over the dock.
+        clear: beside ? card.left >= dock.right - 1 : !!hit?.closest('.sf-ov-card'),
+        room: first.bottom <= card.bottom + 1,
         caret: caret.bottom <= visible.bottom + 1 && caret.top >= visible.top - 1 };
     })()`);
     await render("Done");
-    assert.ok((await layout()).above, `side panel leaves the dock reachable at ${width}px`);
-    await clickKind("dock.line.ed");
-    await harness("type", "x");
-    const edited = (await evaluate("window.kindEvents")).at(-1);
-    assert.equal(edited?.ev, "edit", "type into the editor without sending a key to the side panel");
-    assert.equal(edited?.id, "dock.line.ed");
-    assert.equal(edited?.text, "x");
-    await harness("key", "Enter");
-    assert.equal((await evaluate("window.kindEvents")).at(-1)?.ev, "send", "Enter submits the editor instead of closing the panel");
-    await clickKind("dock.line.bar.send");
-    assert.deepEqual((await evaluate("window.kindEvents")).at(-1),
-      { ev: "action", id: "dock.line.bar.send", act: "send", sf: "s1" });
-    if (width === 360) {
+    const opened = await layout();
+    assert.ok(opened.full && opened.clear, `the side panel is full height and beside or over the whole dock at ${width}px: ${JSON.stringify(opened)}`);
+    assert.equal(opened.beside, width >= 1000, `the panel sits beside the conversation only where it leaves 520px at ${width}px`);
+    if (opened.beside) {
+      await clickKind("dock.line.ed");
+      await harness("type", "x");
+      const edited = (await evaluate("window.kindEvents")).at(-1);
+      assert.equal(edited?.ev, "edit", "type into the editor without sending a key to the side panel");
+      assert.equal(edited?.id, "dock.line.ed");
+      assert.equal(edited?.text, "x");
+      await harness("key", "Enter");
+      assert.equal((await evaluate("window.kindEvents")).at(-1)?.ev, "send", "Enter submits the editor instead of closing the panel");
+      await clickKind("dock.line.bar.send");
+      assert.deepEqual((await evaluate("window.kindEvents")).at(-1),
+        { ev: "action", id: "dock.line.bar.send", act: "send", sf: "s1" });
+      assert.ok((await evaluate("window.kindEvents")).every(event => event.act !== "close"),
+        "a press on the composer or Send beside the panel leaves it open");
+    } else {
+      // Over the dock, as in Tern, the keys are the program's, for the panel.
+      await harness("type", "x");
+      assert.deepEqual((await evaluate("window.kindEvents")).at(-1), { k: "x" }, "typed text over the dock goes to the program");
+      await harness("key", "Escape");
+      assert.ok("k" in (await evaluate("window.kindEvents")).at(-1), "Esc goes to the program, which closes the panel");
+      assert.ok((await evaluate("window.kindEvents")).every(event => event.ev !== "edit" && event.ev !== "send"),
+        "the covered composer neither edits nor sends");
+    }
+    if (width === 1000) {
+      // A half-typed draft and its focus survive the panel moving from beside to over and back.
+      const echo = (text, s) => evaluate(`window.kind.accept(${JSON.stringify(frame(s, [["set", "dock.line.ed", { text, cursor: text.length }]]))})`);
+      const focused = () => evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-editor.focused')?.dataset.id ?? null`);
+      await render("");
+      await harness("type", "ab");
+      await echo("ab", 2);
+      // A selected draft keeps its selection but takes no key under the panel.
+      // The primary key, as the recorded gestures write it: Chromium gets Ctrl.
+      await harness("key", "Meta+a");
+      const before = (await evaluate("window.kindEvents")).length;
+      await send("Emulation.setDeviceMetricsOverride", { width: 700, height, deviceScaleFactor: 1, mobile: false });
+      const over = await layout();
+      assert.ok(!over.beside && over.full && over.clear, `narrowed to 700px, the panel covers the dock: ${JSON.stringify(over)}`);
+      assert.equal(await focused(), "dock.line.ed", "the composer keeps the focus over the dock");
+      assert.equal(await evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelector('[data-id="dock.line.ed"] .sf-ed-text').textContent`), "ab",
+        "the half-typed draft stays");
+      await harness("type", "c");
+      assert.deepEqual((await evaluate("window.kindEvents")).at(-1), { k: "c" });
+      await harness("key", "Backspace");
+      const under = (await evaluate("window.kindEvents")).slice(before);
+      assert.ok(under.length === 2 && under.every(event => "k" in event), `the covered selection edits nothing: ${JSON.stringify(under)}`);
+      assert.equal(await evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelector('[data-id="dock.line.ed"] .sf-ed-text').textContent`), "ab");
+      await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+      assert.ok((await layout()).beside);
+      assert.equal(await focused(), "dock.line.ed", "the composer keeps the focus beside the panel again");
+      await harness("type", "d");
+      const edited = (await evaluate("window.kindEvents")).at(-1);
+      assert.ok(edited.ev === "edit" && edited.id === "dock.line.ed" && edited.text === "d" && edited.from === 0 && edited.to === 2, `beside the panel again, typing edits the draft: ${JSON.stringify(edited)}`);
+    }
+    if (width === 1000) {
       let seq = 1;
       const echo = (text, cursor = text.length) => evaluate(`window.kind.accept(${JSON.stringify(frame(++seq, [["set", "dock.line.ed", { text, cursor }]]))})`);
       const lastFieldEvent = () => evaluate(`window.kindEvents.filter(e => e.id === "dock.line.ed").at(-1)`);
@@ -1113,7 +1165,8 @@ run: try {
       const state = await layout();
       assert.ok(Math.abs(state.height - Math.min(count * state.line, 12 * state.line, state.pane * .4)) <= 1,
         `draft uses its lines up to the pane cap at ${width}px: ${JSON.stringify(state)}`);
-      assert.ok(state.fits && state.caret && state.above && state.room, "the footer, caret and side panel remain reachable");
+      assert.ok(state.fits && state.caret && state.full && state.clear && state.room, "the footer, caret and side panel remain reachable");
+      assert.equal(state.card, opened.card, `a short or tall dock leaves the panel's height alone at ${width}px`);
       if (count === 40) {
         assert.ok(state.inner > state.height, "only the long draft needs an internal scrollbar");
         if (shots) await capture(`composer-and-panel-${width}`);
@@ -1163,7 +1216,8 @@ run: try {
       const view = root.querySelector('[data-id="${thread}"] .sf-scroll-view');
       ${body}
     })()`);
-    await inside("view.scrollTop -= 52;");
+    // The scroll event comes a frame later: the reply after it arrives once the reader has left the end.
+    await inside("view.scrollTop -= 52; await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));");
     const newer = message(10, true);
     await evaluate(`window.kind.accept(${JSON.stringify(frame(2, [["add", newer.id, thread, null, newer]]))})`);
     const reading = await inside(`
@@ -1214,7 +1268,8 @@ run: try {
       const view = root.querySelector('.sf-main-viewport');
       const box = selector => root.querySelector(selector)?.getBoundingClientRect().toJSON();
       return { view: box('.sf-main-viewport'), main: box('.sf-main'), dock: box('[data-id="dock.editor"]'),
-        card: box('[data-id="layer.side"] > .sf-ov-card'), row: box('[data-id="main.19"]'),
+        card: box('[data-id="layer.side"] > .sf-ov-card'), row: box('[data-id="main.19"]'), layer: box('.sf-layer'),
+        beside: root.querySelector('.sf-surface').dataset.sheet === 'beside',
         gap: view.scrollHeight - view.scrollTop - view.clientHeight, following: view.hasAttribute('data-following'),
         spill: view.scrollWidth - view.clientWidth };
     })()`);
@@ -1223,7 +1278,11 @@ run: try {
     };
     const sideFits = (state, side, reserve) => {
       centered(state);
-      assert.ok(state.card.bottom <= state.dock.top + 1, "the main editor stays below the panel");
+      assert.ok(Math.abs(state.card.top - state.layer.top) <= 1 && Math.abs(state.card.bottom - state.layer.bottom) <= 1,
+        `the ${side} panel runs the surface's full height at ${width}px: ${JSON.stringify(state)}`);
+      assert.equal(state.beside, reserve, "the surface says whether the panel sits beside the conversation");
+      if (reserve) assert.ok(side === "right" ? state.dock.right <= state.card.left : state.dock.left >= state.card.right,
+        `the main editor stays beside the ${side} panel at ${width}px`);
       assert.ok(state.spill <= 1, "the transcript wraps without horizontal overflow");
       if (reserve) assert.ok(side === "right" ? state.view.right <= state.card.left : state.view.left >= state.card.right,
         `conversation overlaps the ${side} panel at ${width}px: ${JSON.stringify(state)}`);
@@ -1305,6 +1364,27 @@ run: try {
     }
   }
   console.log(`Chromium: the real mouse and keyboard send Tern's recorded events and key bytes (${checked.join(", ")})`);
+  {
+    // The live web's reader. Over the dock at 900px, a press outside the side sheet sends `close` and
+    // still reaches the dock or the conversation, as in Tern. Beside the conversation at 1400px, the dock
+    // is the composer's: its button sends only its own action, and the sheet stays open.
+    // (Narrower, the gestures' targets are under the sheet, whose card takes the press.)
+    const records = readKind("side");
+    const tern = readFileSync(new URL("events/side.events", fixtures), "utf8").trim().split("\n").map(JSON.parse);
+    const dockPress = tern.findIndex(event => event.id === "dock.go");
+    assert.equal(tern[dockPress - 1]?.act, "close", "Tern closes the sheet before the dock button's action");
+    for (const width of [900, 1400]) {
+      await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+      await evaluate(`window.drawKind(${JSON.stringify(records)}, false, 0, { height: 700, reader: true })`);
+      const beside = await evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-surface').dataset.sheet === 'beside'`);
+      assert.equal(beside, width === 1400, `the side sheet sits ${width === 1400 ? "beside" : "over"} the conversation at ${width}px`);
+      for (const line of readFileSync(new URL("events/side.gestures", fixtures), "utf8").trim().split("\n")) await makeGesture(line);
+      const expected = beside ? tern.filter((_, i) => i !== dockPress - 1) : tern;
+      assert.deepEqual(joinKeys(await evaluate("window.kindEvents")), joinKeys(expected), `side sheet in the reader at ${width}px`);
+    }
+    await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+    console.log("Chromium: in the reader, a side sheet's outside press matches Tern's recording over the dock (900px); beside it (1400px) the dock keeps it open");
+  }
   if (corpusRecords.size) {
     for (const [name, { gestures, events }] of Object.entries(corpusGestures)) {
       const records = corpusRecords.get(name);

@@ -32,18 +32,20 @@ function mount() {
   return { tsp, sent, shadow, $, node, play, done };
 }
 
-test.each(["overlay", "picker"])("%s sends the events Tern recorded for the same gestures", async kind => {
+test.each(["overlay", "picker", "side"])("%s sends the events Tern recorded for the same gestures", async kind => {
   const view = mount();
   view.play(kind);
   const user = userEvent.setup();
   for (const line of readFileSync(`${kinds}events/${kind}.gestures`, "utf8").trim().split("\n")) {
     const [gesture, ...rest] = line.split(" ");
     const target = rest.join(" ");
+    // Key commands and their bytes are checked in Chromium (framework-browser.mjs).
+    if (gesture !== "click" && gesture !== "dblclick") continue;
     const el = /^\d/.test(target) ? view.$(points[`${kind} ${target}`]) : /^[.[]/.test(target) ? view.$(target) : view.node(target);
     await user[gesture === "dblclick" ? "dblClick" : "click"](el);
   }
   const tern = readFileSync(`${kinds}events/${kind}.events`, "utf8").trim().split("\n").map(line => JSON.parse(line));
-  expect(view.sent).toEqual(tern);
+  expect(view.sent).toEqual(tern.filter(event => !("k" in event)));
   view.done();
 });
 
@@ -99,12 +101,12 @@ test("an overlay docks to a side, takes its size and anchor, and has no title ro
   view.done();
 });
 
-test("an outside press without a modal takes the pointer, and a press in the card sends nothing", async () => {
+test("an outside press on a centered sheet without a modal takes the pointer, and a press in the card sends nothing", async () => {
   const view = mount();
   act(() => {
     view.tsp.accept(out("o", { id: "s" }));
     view.tsp.accept(out("f", { sf: "s", s: 1, ops: [add("layer", "s", "col", {}, [
-      { id: "inbox", k: "overlay", p: { side: "right", head: "Inbox", actions: { outside: "close" } }, c: [{ id: "inbox.0", k: "text", p: { text: "hi" } }] },
+      { id: "inbox", k: "overlay", p: { head: "Inbox", actions: { outside: "close" } }, c: [{ id: "inbox.0", k: "text", p: { text: "hi" } }] },
     ])] }));
   });
   const user = userEvent.setup();
@@ -112,6 +114,21 @@ test("an outside press without a modal takes the pointer, and a press in the car
   await user.click(view.node("inbox.0"));
   await user.click(view.node("inbox"));
   expect(view.sent).toEqual([{ ev: "action", id: "inbox", act: "close", sf: "s" }]);
+  view.done();
+});
+
+test("a press in an open dialog of the view, as an image preview over a side sheet, does not close the sheet", async () => {
+  const view = mount();
+  view.play("side");
+  const dialog = view.$(".sf-surface").appendChild(document.createElement("dialog"));
+  const zoom = dialog.appendChild(document.createElement("button"));
+  dialog.open = true;
+  const user = userEvent.setup();
+  await user.click(zoom);
+  expect(view.sent).toEqual([]);
+  dialog.remove();
+  await user.click(view.node("main.0"));
+  expect(view.sent).toEqual([expect.objectContaining({ ev: "action", act: "close" })]);
   view.done();
 });
 
