@@ -44,6 +44,10 @@
   --theme-numbers: tabular-nums;
   --theme-avatar-xs: 8px;
   --theme-avatar-sm: 9px;
+  /* A message avatar's initials and status dot, as parts of its edge (Tern's .sf-msg-pic). */
+  --theme-avatar-letter-ratio: 0.39;
+  --theme-avatar-dot-ratio: 0.3;
+  --theme-avatar-tracking: 0.02em;
   --theme-code-digit: clamp(24px, 7vw, 32px);
   --theme-space-2: 2px;
   --theme-space-4: 4px;

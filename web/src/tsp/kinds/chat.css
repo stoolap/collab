@@ -22,6 +22,12 @@
 .sf-message[data-variant="flat"]:hover { background: var(--theme-hover-fill); }
 .sf-msg-av { grid-area: avatar; align-self: start; }
 .sf-msg-pic, .sf-msg-pic > .sf { height: var(--msg-av); width: var(--msg-av); }
+/* The face, its initials, icon and status dot all scale with the message's avatar edge; the initials never go below the small avatar's. */
+.sf-msg-pic > .sf-avatar.sf-avatar {
+  --av: var(--msg-av); --av-fs: max(var(--theme-avatar-sm), calc(var(--theme-avatar-letter-ratio) * var(--msg-av)));
+  --av-dot: calc(var(--theme-avatar-dot-ratio) * var(--msg-av));
+}
+.sf-msg-pic > .sf-avatar > .av-face { letter-spacing: var(--theme-avatar-tracking); }
 .sf-msg-stamp { opacity: 0; }
 .sf-message:hover .sf-msg-stamp { opacity: 1; }
 .sf-msg-head { grid-area: head; display: flex; align-items: center; gap: var(--theme-space-8); }
