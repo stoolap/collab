@@ -9,6 +9,7 @@
   --sf-mono: var(--theme-mono);
   --sf-pane-inset: var(--theme-space-10);
   --sf-c-accent: var(--theme-accent);
+  --sf-c-accent-fill: var(--theme-accent-fill);
   --t1: var(--theme-text);
   --card: var(--theme-panel);
   --page: var(--theme-page);

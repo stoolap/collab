@@ -73,7 +73,7 @@ body { margin: 0; }
   font: inherit;
   font-weight: var(--theme-medium);
   color: var(--on-accent);
-  background: var(--accent);
+  background: var(--theme-accent-fill);
   cursor: pointer;
 }
 #pair button:focus-visible, #offer button:focus-visible { outline: var(--code-focus) solid var(--accent); outline-offset: var(--code-focus); }
@@ -100,4 +100,4 @@ body { margin: 0; }
   background: transparent;
   cursor: pointer;
 }
-#offer #offer-on { border-color: transparent; color: var(--on-accent); background: var(--accent); font-weight: var(--theme-medium); }
+#offer #offer-on { border-color: transparent; color: var(--on-accent); background: var(--theme-accent-fill); font-weight: var(--theme-medium); }

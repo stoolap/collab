@@ -31,7 +31,7 @@
 }
 .sf-button:hover, :where(button.sf-el:hover) { color: var(--t1); background: var(--theme-press-fill); }
 .sf-button:active:not(.disabled, .busy) { scale: .98; transition: none; }
-.sf-button[data-variant="primary"], :where(button.sf-el.primary) { color: var(--theme-on-accent); background: var(--sf-c-accent); box-shadow: none; }
+.sf-button[data-variant="primary"], :where(button.sf-el.primary) { color: var(--theme-on-accent); background: var(--sf-c-accent-fill); box-shadow: none; }
 .sf-button[data-variant="quiet"], :where(button.sf-el.quiet) { background: none; box-shadow: none; }
 .sf-button[data-variant="quiet"]:hover, :where(button.sf-el.quiet:hover) { background: var(--theme-hover-fill); }
 .sf-button[data-variant="quiet"]:active, :where(button.sf-el.quiet:active) { background: var(--theme-press-fill); }
@@ -50,7 +50,7 @@
 .sf-btn-ic:empty, .sf-item-ic:empty { display: none; }
 .sf-button[data-variant="primary"] .sf-kbd { color: var(--theme-on-accent-key); }
 .sf-reader .sf-button:is([data-role="omp.composer.stop"], [data-role="omp.composer.send"]) {
-  --sf-composer-action-fill: var(--sf-c-accent);
+  --sf-composer-action-fill: var(--sf-c-accent-fill);
   width: var(--theme-composer-action-size); height: var(--theme-composer-action-size);
   border-radius: 50%; background: var(--sf-composer-action-fill);
 }
@@ -71,7 +71,7 @@
 .sf-buttons > .sf-button { align-self: stretch; height: auto; }
 .sf-buttons:not([data-variant="toolbar"]) > .sf-button { border-radius: 0; box-shadow: none; }
 .sf-buttons:not([data-variant="toolbar"]) > .sf-button:not([data-variant="primary"], [data-variant="danger"], .on) { background: none; }
-.sf-buttons:not([data-variant="toolbar"]) > .sf-button:hover { background: var(--theme-hover-fill); }
+.sf-buttons:not([data-variant="toolbar"]) > .sf-button:hover:where(:not([data-variant="primary"])) { background: var(--theme-hover-fill); }
 .sf-buttons:not([data-variant="toolbar"]) > .sf-button + .sf-button { box-shadow: -1px 0 0 color-mix(in srgb, var(--t1) 8%, transparent); }
 .sf-buttons > .sf-button:first-child { border-start-start-radius: inherit; border-end-start-radius: inherit; }
 .sf-buttons > .sf-button:last-child { border-start-end-radius: inherit; border-end-end-radius: inherit; }

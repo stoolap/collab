@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { verifyAccentFills } from "./accent-browser.mjs";
 import { readJsonl, readKind } from "./kind-browser.mjs";
 import { verifyPalette, visibleContrast } from "./theme-browser.mjs";
 import { verifyTypography } from "./type-browser.mjs";
@@ -160,6 +161,7 @@ async function verifyInteractionFills({ evaluate, send }, { harness }) {
 
 export async function verifyKindStyles(ctx, gestures) {
   const { evaluate, send, requests } = ctx;
+  await verifyAccentFills(ctx, gestures);
   await verifyThoughtTitles(ctx, gestures);
   await verifyInteractionFills(ctx, gestures);
   await verifyTypography({ evaluate, send });

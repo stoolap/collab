@@ -181,9 +181,11 @@
   --theme-picker-scope-selected: light-dark(var(--theme-panel), var(--theme-page));
   --theme-brand: #00b4ff;
   --theme-accent: light-dark(#0073a3, var(--theme-brand));
-  --theme-on-accent: light-dark(#ffffff, #0d1117);
-  /* A key hint on an accent button: a little under its label, 4.5:1 still holds (light 4.6, dark 7.0). */
-  --theme-on-accent-key: color-mix(in srgb, var(--theme-on-accent) 90%, var(--theme-accent));
+  --theme-accent-fill: #0073a3;
+  --theme-on-accent: #ffffff;
+  /* The key hint stays above 4.5:1 on the filled button in both themes. */
+  --theme-on-accent-key: color-mix(in srgb, var(--theme-on-accent) 90%, var(--theme-accent-fill));
+  --theme-tape-category-ink: light-dark(var(--theme-on-accent), var(--theme-page));
   --theme-success: light-dark(#1a7f37, #3fb950);
   --theme-warning: light-dark(#9a6700, #d29922);
   --theme-warning-on-interaction: light-dark(#825600, var(--theme-warning));
