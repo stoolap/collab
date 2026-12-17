@@ -73,7 +73,7 @@ function ToolApproval({ view, look }: { view: NodeView; look: string }) {
     const handlers = view.press(resolve, () => view.emit({ ev: "action", act, ...(sentScope !== undefined && { value: sentScope }) }));
     return <button type="button" className="sf-button sf-tool-ask-btn" data-variant={act === "allow" ? "primary" : "quiet"}
       {...ownClick({ ...handlers, onPointerDown: e => { e.preventDefault(); handlers.onPointerDown(e); } })}>
-      <span className="sf-btn-label">{label}</span>{act === "allow" && look !== "strip" && <span aria-hidden="true"><Keys keys="enter" /></span>}</button>;
+      <span className="sf-btn-label">{label}</span>{act === "allow" && look !== "strip" && <span aria-hidden="true"><Keys keys="enter" attrs={{ className: "sf-kbd" }} /></span>}</button>;
   };
   const question = text(ask.text) ?? (look === "card" ? undefined : look === "strip" ? "Allow this command?" : "Allow this?");
   return <div className={`sf-tool-ask ${look}`}>
@@ -171,11 +171,12 @@ function Tool(view: NodeView) {
         if (count && !count[0] && !count[1]) return null;
         return <span className="sf-tool-meta" key={i}>{count ? <ChangeCounts added={count[0]} removed={count[1]} /> : spans(item)}</span>;
       })}
-      <Badges value={p.badges} /><span className="sf-tool-sp" />
+      <Badges value={p.badges} />
+      {status === "ask" && confirm === "card" && <span className="sf-tool-askchip"><i className="dot" aria-hidden="true" />Needs your approval</span>}
+      <span className="sf-tool-sp" />
       {p.note !== undefined && <span className="sf-tool-note">{spans(p.note)}</span>}
       {exit !== undefined && <span className="sf-chip st-error sf-tool-exit">exit {exit}</span>}
       <Clock className={classes("sf-tool-time", !live && (number(p.took) ?? number(p.age) ?? 1000) < 1000 && "fast")} age={number(p.age)} took={number(p.took)} live={live} />
-      {status === "ask" && confirm === "card" && <span className="sf-tool-askchip">Needs your approval</span>}
       {approved && <span className="sf-tool-approved" data-tone={approved === "denied" ? "bad" : "ok"}>{approvalLabel[approved]}</span>}
       {status === "error" && <span className="sf-tool-st" aria-label="Error">⊗</span>}
       {status === "cancelled" && <span className="sf-tool-st" aria-label="Cancelled">⊘</span>}

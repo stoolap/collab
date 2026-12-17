@@ -1150,6 +1150,81 @@ async function verifyToolPreview({ evaluate, send, shots, capture }) {
   console.log("Chromium: a command's folded output ends at whole lines and counts the hidden ones, from the start and the end, at 1100 and 360 pixels, with larger text and as it grows");
 }
 
+// A plan's approval card in a message, as collab sends it: the card and its Review row in one column without a gap.
+async function verifyApprovalCard({ evaluate, send, shots, capture }) {
+  const records = [{ dir: "out", verb: "o", body: { id: "plan", role: "demo.chat" } },
+    { dir: "out", verb: "f", body: { sf: "plan", s: 1, ops: [["add", "main", "plan", null, { id: "main", k: "col", c: [
+      { id: "m", k: "message", p: { author: "@luna", time: "21:43", chatPart: "reply", side: "start" }, c: [
+        { id: "m.t", k: "md", p: { text: "#2254: the fade goes under the stream." } },
+        { id: "m.plan", k: "col", p: { key: "plan" }, c: [
+          { id: "ask", k: "tool", p: { name: "plan", title: "@luna's plan #29331", status: "ask", confirm: "card",
+            ask: { allow: "Approve", deny: "Send back", always: false } } },
+          { id: "m.row", k: "row", p: { gap: "sm" }, c: [{ id: "review", k: "button", p: { text: "Review", size: "sm" } }] }] }] }] }]] } }];
+  const root = "document.querySelector('main .tsp-surface').shadowRoot";
+  // The buttons ease their colors; the badge's dot breathes forever, so only the buttons are waited for.
+  const settle = `new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))
+    .then(() => Promise.all([...${root}.querySelectorAll('.sf-tool-ask-btn')].flatMap(b => b.getAnimations().map(a => a.finished))))`;
+  const measure = `(() => {
+    const root = ${root}, item = s => root.querySelector(s), rect = s => item(s).getBoundingClientRect();
+    const paint = value => { const probe = document.createElement('i'); probe.style.color = value; item('.sf-surface').append(probe);
+      const color = getComputedStyle(probe).color; probe.remove(); return color; };
+    const back = item('.sf-tool-ask-btn'), label = back.querySelector('.sf-btn-label').getBoundingClientRect(), box = back.getBoundingClientRect();
+    const chip = item('.sf-tool-askchip'), dot = chip.querySelector('.dot'), title = item('.sf-tool-title'), key = item('.sf-tool-ask-btn[data-variant="primary"] .kbd');
+    const chipBox = chip.getBoundingClientRect(), titleBox = title.getBoundingClientRect(), s = getComputedStyle(chip);
+    return { gap: rect('[data-id="m.row"]').top - rect('.sf-tool.ask-card').bottom,
+      back: { color: getComputedStyle(back).color, fill: getComputedStyle(back).backgroundColor, left: label.left - box.left, right: box.right - label.right,
+        icon: label.left - rect('.sf-tool-ic').left },
+      muted: paint('var(--theme-muted)'), text: paint('var(--theme-text)'),
+      key: { color: getComputedStyle(key).color, cap: getComputedStyle(key).backgroundColor, want: paint('var(--theme-on-accent-key)') },
+      chip: { after: chipBox.left - titleBox.right, sameRow: Math.abs((chipBox.top + chipBox.bottom) - (titleBox.top + titleBox.bottom)) <= 2,
+        below: chipBox.top >= titleBox.bottom - 1, fill: s.backgroundColor, font: [s.fontSize, s.lineHeight, s.fontWeight].join(' '),
+        cut: title.scrollWidth > title.clientWidth, dot: dot && getComputedStyle(dot).animationName },
+      contrast: (${visibleContrast})(root, '.sf-tool.ask-card *') };
+  })()`;
+  const center = async selector => evaluate(`(() => { const b = ${root}.querySelector('${selector}').getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height / 2]; })()`);
+  for (const width of [1100, 360]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, false, true)`);
+    for (const theme of ["light", "dark"]) {
+      const name = `approval-card-${width}-${theme}`;
+      await evaluate(`(() => { ${root}.querySelector('.sf-surface').dataset.theme = '${theme}'; })()`);
+      await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
+      await evaluate(settle);
+      const got = await evaluate(measure), where = JSON.stringify(got);
+      assert.ok(Math.abs(got.gap - 8) <= 0.5, `${name}: Review keeps 8 px under the card: ${where}`);
+      assert.equal(got.back.color, got.muted, `${name}: Send back rests in the secondary text color: ${where}`);
+      assert.equal(got.back.fill, "rgba(0, 0, 0, 0)", `${name}: Send back rests without a fill: ${where}`);
+      assert.ok(Math.abs(got.back.icon) <= 0.5, `${name}: Send back's text starts under the head's icon: ${where}`);
+      assert.ok(got.back.left >= 8 && got.back.right >= 8, `${name}: Send back's fill reaches past its text on both sides: ${where}`);
+      assert.equal(got.key.cap, "rgba(0, 0, 0, 0)", `${name}: the Enter key has no box: ${where}`);
+      assert.equal(got.key.color, got.key.want, `${name}: the Enter key takes the button's ink, a little under it: ${where}`);
+      assert.equal(got.chip.font, "12px 16px 500", `${name}: the badge is badge text: ${where}`);
+      assert.notEqual(got.chip.fill, "rgba(0, 0, 0, 0)", `${name}: the badge has a tint: ${where}`);
+      assert.equal(got.chip.dot, "sf-tray-breathe", `${name}: the badge's dot breathes: ${where}`);
+      assert.ok(!got.chip.cut, `${name}: the title is whole: ${where}`);
+      assert.ok(width === 360 ? got.chip.below : got.chip.sameRow && got.chip.after >= 4 && got.chip.after <= 12,
+        `${name}: the badge follows the title, or goes under it in a narrow panel: ${where}`);
+      assert.ok(got.contrast.checked >= 4 && got.contrast.low.length === 0, `${name}: the card's text meets 4.5:1: ${where}`);
+      if (shots) await capture(name);
+      const [x, y] = await center(".sf-tool-ask-btn");
+      await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+      await evaluate(settle);
+      const hovered = await evaluate(measure);
+      assert.equal(hovered.back.color, hovered.text, `${name}: Send back takes the main text color on hover: ${JSON.stringify(hovered)}`);
+      assert.equal(hovered.back.fill, await evaluate(`(() => { const p = document.createElement('i'); p.style.backgroundColor = 'var(--theme-hover-fill)';
+        ${root}.querySelector('.sf-surface').append(p); const c = getComputedStyle(p).backgroundColor; p.remove(); return c; })()`),
+      `${name}: Send back's hover fill is the shared one: ${JSON.stringify(hovered)}`);
+      if (shots) await capture(`${name}-hover`);
+    }
+  }
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  assert.equal((await evaluate(measure)).chip.dot, "none", "the badge's dot holds still under reduced motion");
+  await send("Emulation.setEmulatedMedia", { features: [] });
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
+  await evaluate(`window.recording.dispose()`);
+  console.log("Chromium: a plan's approval card keeps Review clear, a quiet Send back, a plain Enter key and a breathing badge, at 1100 and 360 pixels in both themes");
+}
+
 export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
   await verifyPanelStreams(evaluate);
   await verifyMemberHeader(evaluate);
@@ -1157,6 +1232,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
   await verifyStreamRhythm({ evaluate, send, shots, capture });
   await verifyBubbleFills({ evaluate, send, shots, capture });
   await verifyToolPreview({ evaluate, send, shots, capture });
+  await verifyApprovalCard({ evaluate, send, shots, capture });
   for (const width of [360, 768, 1100, 1920]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 440, deviceScaleFactor: 1, mobile: false });
     const reader = await evaluate(`(async () => {

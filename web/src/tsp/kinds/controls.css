@@ -49,7 +49,7 @@
 .sf-button .sf-kbd .kbd { height: auto; min-width: 0; padding: 0; background: none; box-shadow: none; font: inherit; }
 /* An unknown icon name draws nothing and keeps no slot. */
 .sf-btn-ic:empty, .sf-item-ic:empty { display: none; }
-.sf-button[data-variant="primary"] .sf-kbd { color: inherit; }
+.sf-button[data-variant="primary"] .sf-kbd { color: var(--theme-on-accent-key); }
 .sf-reader .sf-button:is([data-role="omp.composer.stop"], [data-role="omp.composer.send"]) {
   --sf-composer-action-fill: var(--sf-c-accent);
   width: var(--theme-composer-action-size); height: var(--theme-composer-action-size);

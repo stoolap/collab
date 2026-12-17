@@ -178,6 +178,8 @@
   --theme-brand: #00b4ff;
   --theme-accent: light-dark(#0073a3, var(--theme-brand));
   --theme-on-accent: light-dark(#ffffff, #0d1117);
+  /* A key hint on an accent button: a little under its label, 4.5:1 still holds (light 4.6, dark 7.0). */
+  --theme-on-accent-key: color-mix(in srgb, var(--theme-on-accent) 90%, var(--theme-accent));
   --theme-success: light-dark(#1a7f37, #3fb950);
   --theme-warning: light-dark(#9a6700, #d29922);
   --theme-warning-on-interaction: light-dark(#825600, var(--theme-warning));
@@ -191,6 +193,10 @@
   --theme-permission-fill: color-mix(in srgb, var(--theme-warning) 8%, var(--theme-panel));
   --theme-permission-edge: color-mix(in srgb, var(--theme-warning) 55%, var(--theme-panel));
   --theme-permission-secondary-fill: color-mix(in srgb, var(--theme-text) 7%, transparent);
+  /* "Needs your approval": a tinted badge with a breathing dot, as Tern draws it, and the room under its card. */
+  --theme-permission-badge-fill: color-mix(in srgb, var(--theme-warning) 12%, transparent);
+  --theme-permission-dot-size: 6px;
+  --theme-permission-card-gap: var(--theme-space-8);
   --theme-permission-draft-cap: 28cqh;
   --theme-black: #000;
   --theme-white: #fff;

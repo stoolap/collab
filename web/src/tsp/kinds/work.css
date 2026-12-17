@@ -123,15 +123,31 @@
   justify-self: start; align-self: center; min-height: var(--theme-button-height); height: auto; max-width: 100%;
   padding-block: var(--theme-space-2); white-space: normal; overflow-wrap: anywhere; text-align: start;
 }
-.sf-reader .sf-tool-ask.card .sf-tool-ask-btn:first-child { padding-inline-start: 0; white-space: nowrap; }
+/* Deny and Send back are quiet text, as in Tern. The text starts under the head's icon; its hover fill reaches past it on both sides. */
+.sf-reader .sf-tool-ask.card .sf-tool-ask-btn:first-child {
+  margin-inline-start: calc(-1 * var(--theme-space-10)); white-space: nowrap; color: var(--theme-muted);
+}
+.sf-reader .sf-tool-ask.card .sf-tool-ask-btn:first-child:is(:hover, :focus-visible) { color: var(--theme-text); background: var(--theme-hover-fill); }
 .sf-reader .sf-tool-ask.card .sf-tool-ask-btn[data-variant="quiet"]:not(:first-child, :hover) {
   background: var(--theme-permission-secondary-fill);
 }
+/* A card frames the ask on the web, so what follows it in the same column keeps clear of its edge. */
+.sf-reader .sf-col.gap-none > .sf-tool.ask-card + * { margin-block-start: var(--theme-permission-card-gap); }
 .sf-tool-ask.strip .sf-tool-ask-foot { margin-inline-start: auto; }
 .sf-tool-ask.strip { background: color-mix(in srgb, var(--work-warn) 8%, var(--page)); }
 .sf-tool-ask-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .sf-tool-askchip, .sf-ck-item.st-blocked .sf-ck-note { color: var(--work-warn); }
-.sf-tool-ask-btn .kbd { color: var(--t1); }
+/* As in Tern: a tinted badge beside the title, its dot breathing; it moves under the title when the line is full. */
+.sf-tool-askchip {
+  display: inline-flex; align-items: center; gap: var(--theme-space-6); flex: none; white-space: nowrap;
+  min-height: calc(var(--theme-badge-line) + 2 * var(--theme-space-2)); padding-inline: var(--theme-space-8);
+  border-radius: var(--theme-radius-small); background: var(--theme-permission-badge-fill);
+}
+.sf-tool-askchip > .dot {
+  width: var(--theme-permission-dot-size); height: var(--theme-permission-dot-size); border-radius: 50%; background: currentColor;
+  animation: sf-tray-breathe var(--theme-motion-breathe) ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) { .sf-tool-askchip > .dot { animation: none; } }
 .sf-tool-scopes { display: grid; gap: var(--theme-space-4); margin-block: var(--theme-space-4); }
 .sf-tool-scope { text-align: start; }
 .sf-tool-scope .radio { display: inline-block; width: .9em; height: .9em; border-radius: 50%; border: 1px solid currentColor; margin-inline: var(--theme-space-3) var(--theme-space-6); vertical-align: middle; }
