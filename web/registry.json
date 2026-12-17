@@ -93,7 +93,7 @@
       "checklist": ["mode","role"],
       "code": ["actions","numbers"],
       "col": ["actions","align","at","chatPart","follow","gap","grow","item","kind","look","meta","name","now","peek","quiet","ref","start","status","tone","waiting"],
-      "editor": ["anchor","cursor","ghost","maxLines","readonly","ref","role","sendable","variant"],
+      "editor": ["anchor","aria","cursor","ghost","maxLines","readonly","ref","role","sendable","variant"],
       "diff": ["text"],
       "effort": ["key","level","shrink","title"],
       "el": ["checked","key","name","tag","text","type","value"],

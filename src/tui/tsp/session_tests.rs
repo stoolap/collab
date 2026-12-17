@@ -285,6 +285,81 @@ fn a_hidden_message_is_drawn_before_the_pane_is_shown() {
     }
 }
 
+/// A click in the project check's command asks Tern for the keys (#27492):
+/// collab gives them, and typing, a paste, Cmd+A and Esc go to the
+/// command, not to the group's draft; Esc closes the card only, and the
+/// main editor has the keys again.
+#[test]
+fn a_click_in_the_check_command_gives_it_the_keys() {
+    use serde_json::json;
+    let focus = json!({"ev":"focus","sf":"s1","id":CHECK_FIELD});
+    let mut app = conversation();
+    app.input.set("the group's draft".into());
+    app.show_project_check("");
+    // the bytes Tern writes for a paste, ←, Backspace and Enter (web/fixtures/keys.jsonl)
+    let events = vec![
+        focus.clone(),
+        json!({"ev":"edit","sf":"s1","id":CHECK_FIELD,"from":0,"to":0,"text":"cargo","cursor":5,"len":0}),
+        json!("\u{1b}[200~ test\u{1b}[201~"),
+        json!("\u{1b}[D"),
+        json!("\u{7f}"),
+        json!("\r"),
+    ];
+    let output = run_with_member_event(&mut app, true, events, None).concat();
+    assert!(output.contains(&format!(r#"["focus","{CHECK_FIELD}"]"#)), "{output}");
+    assert_eq!(app.project_check_draft(), Some("cargo tet"), "Enter does not save");
+    assert_eq!(app.input.text(), "the group's draft");
+
+    // Cmd+A, then x
+    run_with_member_event(&mut app, true, vec![focus.clone(), json!("\u{1b}[97;9u"), json!("x")], None);
+    assert_eq!(app.project_check_draft(), Some("x"), "Cmd+A selected the command");
+    assert!(!app.input.all());
+
+    // a click in the main editor takes the keys back
+    let output =
+        run_with_member_event(&mut app, true, vec![focus.clone(), json!({"ev":"focus","sf":"s1","id":EDITOR}), json!("\u{1b}[200~!\u{1b}[201~")], None)
+            .concat();
+    let last = output.rfind(r#"["focus","#).unwrap();
+    assert!(output[last..].starts_with(&format!(r#"["focus","{EDITOR}"]"#)), "{}", &output[last..]);
+    assert_eq!(app.input.text(), "the group's draft!");
+    assert_eq!(app.project_check_draft(), Some("x"));
+
+    let events = vec![focus, json!("\u{1b}[27u")];
+    let output = run_with_member_event(&mut app, true, events, None).concat();
+    assert_eq!(app.project_check_draft(), None, "Esc closes the card");
+    assert_eq!(app.input.text(), "the group's draft!", "Esc leaves the group's draft");
+    let check = output.rfind(&format!(r#"["focus","{CHECK_FIELD}"]"#)).expect("the command has the keys");
+    let back = output.rfind(&format!(r#"["focus","{EDITOR}"]"#)).expect("the main editor has the keys again");
+    assert!(check < back, "{output}");
+}
+
+/// A field that lost the keys to the check's command takes them back on a
+/// click, as the main editor does: here the reply under a message.
+#[test]
+fn a_click_in_a_reply_takes_the_keys_from_the_check_command() {
+    use serde_json::json;
+    let mut app = conversation();
+    app.tern = true;
+    app.posted(crate::runtime::hub::Posted {
+        id: 1,
+        author: "bob".into(),
+        kind: "question".into(),
+        body: "@robin which way?".into(),
+        mentions: vec!["robin".into()],
+        about: Default::default(),
+    });
+    app.on_msg(Msg::Inbox);
+    let i = app.inbox()[0].0;
+    app.on_msg(Msg::Read(Some(i)));
+    app.show_project_check("");
+    let events = vec![json!({"ev":"focus","sf":"s1","id":CHECK_FIELD}), json!({"ev":"focus","sf":"s1","id":REPLY}), json!("\u{1b}[200~left\u{1b}[201~")];
+    let output = run_with_member_event(&mut app, true, events, None).concat();
+    let last = output.rfind(r#"["focus","#).unwrap();
+    assert!(output[last..].starts_with(&format!(r#"["focus","{REPLY}"]"#)), "{}", &output[last..]);
+    assert_eq!(app.input.text(), "left", "the paste went to the reply");
+    assert_eq!(app.project_check_draft(), Some(""));
+}
+
 /// Back on the pane, the keys Tern still sends to the main editor before
 /// it moves the caret go into the reply that opened itself, in order; the
 /// main editor's Enter sends nothing to the group (#26533).
@@ -344,6 +419,22 @@ fn edits_to_the_main_editor_of_a_returned_reply_keep_their_selection() {
 
 /// A question to the person comes 5 s in, while tests/tern-returned-reply.sh
 /// shows another tab; back on this one, its reply has the keys (#26518).
+/// The project check card open on an empty command over a draft of the
+/// person's own, for tests/tern-check-field.sh.
+#[test]
+#[ignore = "run in a Tern pane"]
+fn check_field_fixture() {
+    let mut app = conversation();
+    let (hub, server) = crate::runtime::server::start(&app.paths).unwrap();
+    app.hub = hub;
+    app.input.set("a draft for the group".into());
+    app.show_project_check("");
+    let (session, frames) = connect_counted().expect("run in a Tern pane");
+    app.surface.wire = frames;
+    let (_tx, rx) = mpsc::sync_channel(0);
+    app.run_tsp(session, rx, &mut Some(server), &mut false, None).unwrap();
+}
+
 #[test]
 #[ignore = "run in a Tern pane"]
 fn returned_reply_fixture() {

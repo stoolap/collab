@@ -559,6 +559,7 @@ impl App {
                 .max_lines(4u32)
                 .sendable(true)
                 .on_send(move |t| if back { Msg::PlanSendBack(post, t.to_owned()) } else { Msg::Send(t.to_owned()) })
+                .on_focus(Msg::FocusField(PLAN_NOTE))
                 .on_edit(|e| Msg::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len));
             body = body.child(field);
         }
@@ -1091,6 +1092,7 @@ impl App {
                 .max_lines(4u32)
                 .sendable(true)
                 .on_send(|t| Msg::Send(t.to_owned()))
+                .on_focus(Msg::FocusField(NOTE))
                 .on_edit(|e| Msg::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len));
             body = body.child(field);
         }

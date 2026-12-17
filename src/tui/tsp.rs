@@ -117,6 +117,10 @@ pub(super) struct ScreenState {
     /// brought to the middle stays (#22912). None once the person replies
     /// or Tern hides the pane.
     pub(super) held: Option<u64>,
+    /// The project check's command was the last field given this screen's
+    /// keys. Tern sends raw keys whichever field has them, so they go to
+    /// the command, not to the composer (#27492).
+    pub(super) check_keys: bool,
     /// The person expanded My messages during this session.
     inbox_wide: bool,
     /// The last copy and its sequence number, for the toast.
@@ -235,6 +239,8 @@ const LIST: &str = "layer.ac.sel.list";
 const NOTE: &str = "layer.diff.body.note";
 /// The same in the Plan panel.
 const PLAN_NOTE: &str = "layer.plan.body.note";
+/// The command field of the project check card, over the composer.
+pub(super) const CHECK_FIELD: &str = "dock.project-check.body.command";
 /// How tall the / and @ list grows at most.
 const LIST_LINES: u32 = 8;
 /// The role of a post to the person, which collab's sheet marks.
@@ -346,6 +352,9 @@ pub(super) enum Msg {
     ClearAddress(String),
     /// A click asked for the keys.
     Focus,
+    /// A click in a field that is not the focus asked for the keys: the
+    /// field's id. Tern moves its caret only when collab says so.
+    FocusField(&'static str),
     /// A button of the permission ask: the ask's entry, allow, and whether always.
     Answer(u64, bool, bool),
     /// A member's card in the tray: its stream, or everything again.
@@ -537,6 +546,7 @@ pub(super) fn button(m: &Msg) -> Option<String> {
             | Msg::EndpointField(..)
             | Msg::Submit(_)
             | Msg::Focus
+            | Msg::FocusField(_)
             | Msg::Review(..)
             | Msg::Model(_)
             | Msg::Effort(_)

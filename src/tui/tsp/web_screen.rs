@@ -540,6 +540,7 @@ impl Browser {
         self.dirty = false;
         std::mem::swap(&mut app.surface.screen, &mut self.state);
         self.caret = app.open_returned(None).or(self.caret);
+        self.caret = app.check_caret(self.caret);
         let blobs = self.shots(app);
         let before = app.surface.wire.seen(&self.surface);
         let view = app.view_for_web(before, now, &self.folder);
@@ -547,7 +548,11 @@ impl Browser {
         let (reveal, focus) = if app.close_screen.confirming {
             (None, None)
         } else {
-            (self.reveal.take().and_then(|serial| app.reveal_target(serial)), self.caret.take().map(|id| app.focus_node(id).into_owned()))
+            let focus = self.caret.take().map(|id| {
+                app.surface.check_keys = id == super::CHECK_FIELD;
+                app.focus_node(id).into_owned()
+            });
+            (self.reveal.take().and_then(|serial| app.reveal_target(serial)), focus)
         };
         std::mem::swap(&mut app.surface.screen, &mut self.state);
         if let Some(worker) = self.worker.as_ref().filter(|worker| worker.current(&self.inbox)) {

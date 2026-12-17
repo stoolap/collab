@@ -34,7 +34,7 @@ impl App {
         self.reply_index().is_some_and(|i| !self.inbox_failure(i))
     }
 
-    pub(super) fn editor_focus(&self) -> &'static str {
+    pub(in crate::tui) fn editor_focus(&self) -> &'static str {
         if self.reply_editor_open() {
             REPLY
         } else if self.voting().is_some() && self.why_open() {
@@ -250,7 +250,9 @@ impl App {
             }
             return fx;
         }
-        if self.secret_window() && matches!(&m, Msg::Edit(..) | Msg::WhyEdit(..) | Msg::ComposerSend(..) | Msg::Send(_) | Msg::Focus | Msg::Submit(_)) {
+        if self.secret_window()
+            && matches!(&m, Msg::Edit(..) | Msg::WhyEdit(..) | Msg::ComposerSend(..) | Msg::Send(_) | Msg::Focus | Msg::FocusField(_) | Msg::Submit(_))
+        {
             if let Msg::ComposerSend(text, _) | Msg::Send(text) = &m
                 && (text == "/stop" || text.starts_with("/stop "))
             {
@@ -275,7 +277,14 @@ impl App {
                 focus_editor = true;
             }
             Msg::NewBrowserCode | Msg::CloseBrowserInvite => {}
-            Msg::ProjectCheck(id, action) => self.project_check_action(id, action),
+            Msg::ProjectCheck(id, action) => {
+                // Edit gives the command it shows the keys
+                let focus = action == super::super::project_check::Action::Edit;
+                self.project_check_action(id, action);
+                if focus && self.check_field_shown() {
+                    fx.caret = Some(CHECK_FIELD);
+                }
+            }
             Msg::SignIn(provider) => self.open_sign_in(provider),
             Msg::SignInAction(super::super::signin::Action::Cancel) => {
                 self.cancel_sign_in();
@@ -455,6 +464,7 @@ impl App {
                 }
             }
             Msg::Focus => focus_editor = true,
+            Msg::FocusField(id) => fx.caret = Some(id),
             // a click answers the ask it was drawn for, not one that took its place
             Msg::Answer(serial, allow, always) => {
                 if self.ask_serial() == Some(serial) {
@@ -972,6 +982,7 @@ impl App {
                     drawn_at = now;
                     preview = None;
                     caret = self.open_returned(None).or(caret);
+                    caret = self.check_caret(caret);
                 }
                 // a done's png goes to tern once, as the blob its card shows;
                 // looked for only when entries came
@@ -1025,6 +1036,7 @@ impl App {
                         s.reveal(*sf, &target, RevealAt::Start).map_err(io::Error::other)?;
                     }
                     if let Some(id) = caret.take() {
+                        self.surface.check_keys = id == CHECK_FIELD;
                         s.focus(*sf, Some(&self.focus_node(id))).map_err(io::Error::other)?;
                     }
                 }
@@ -1257,6 +1269,17 @@ impl App {
                     if !self.secret_window() {
                         effect.caret = Some(self.editor_focus());
                     }
+                }
+            }
+            // Tern sends raw keys whichever field has the caret: the
+            // command's go to it, not to the composer or a member
+            Input::Key(k) if self.check_has_keys() => {
+                if k.name == "paste" {
+                    self.check_paste(&k.text.unwrap_or_default());
+                } else if let Some(k) = if k.meta && k.name == "a" { Some(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::CONTROL)) } else { key_event(&k) }
+                    && self.check_field_key(k)
+                {
+                    effect.caret = Some(self.editor_focus());
                 }
             }
             Input::Key(k) if k.meta && k.name == "a" => {

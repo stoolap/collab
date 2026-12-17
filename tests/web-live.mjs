@@ -119,6 +119,32 @@ async function enter(text) {
   await send("Input.insertText", { text });
   await key("Enter", 13);
 }
+// /check opens the project check with the keys in its command; a click moves them between it and the composer,
+// and Esc closes the card only, the composer's draft kept (#27492).
+async function checkField() {
+  const field = id => `${root}?.querySelector('[data-id="${id}"]')`;
+  const command = field("dock.project-check.body.command"), composer = field("dock.line.ed");
+  const text = node => dom(`${node}?.querySelector('.sf-ed-text')?.textContent ?? null`);
+  const focused = node => dom(`Boolean(${node}?.classList.contains('focused'))`);
+  await enter("/check");
+  await until("/check gives the command the keys", () => focused(command));
+  await send("Input.insertText", { text: "cargo test" });
+  await until("typing goes to the command", async () => await text(command) === "cargo test");
+  await click(composer);
+  await until("a click gives the composer the keys", () => focused(composer));
+  await send("Input.insertText", { text: "a draft" });
+  await until("typing goes to the composer", async () => await text(composer) === "a draft");
+  await click(command);
+  await until("a click gives the command the keys back", () => focused(command));
+  await send("Input.insertText", { text: " -q" });
+  await until("the command takes the rest", async () => await text(command) === "cargo test -q");
+  assert.equal(await text(composer), "a draft");
+  await shot("web-check-field");
+  await key("Escape", 27);
+  await until("Esc closes the card", async () => !await dom(`Boolean(${command})`));
+  await until("the composer has the keys again", () => focused(composer));
+  assert.equal(await text(composer), "a draft", "Esc keeps the composer's draft");
+}
 async function favicon(address) {
   assert.equal(await dom(`(async () => {
     const link = document.head.querySelector('link[rel="icon"][type="image/svg+xml"]');
@@ -566,6 +592,7 @@ async function manualUpdates(baseline, live) {
   await until("headless conversation", () => has("Web smoke: worked without a tab."));
   assert(await has("Web smoke: permission denied."), "Headless mode continues the ordinary terminal group's conversation");
   assert.deepEqual(traffic(), ["message", "deny", "no-tab"]);
+  await checkField();
   headless.proc.kill("SIGINT");
   await until("headless end page", () => dom(`document.querySelector('#status')?.textContent.includes('ended')`));
   assert(await dom("webCloseCodes.at(-1) === 4001"));

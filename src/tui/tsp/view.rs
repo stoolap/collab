@@ -437,6 +437,7 @@ impl App {
                 .readonly(picked.is_none())
                 .sendable(true)
                 .on_send(move |_| Msg::Cast(id))
+                .on_focus(Msg::FocusField(WHY))
                 .on_edit(|e| Msg::WhyEdit(e.from, e.to, e.text.clone(), e.cursor, e.len));
             // Enter sends the composer's "/vote N n why", as Vote does
             let vote = ui::button("Vote")
@@ -601,6 +602,7 @@ impl App {
                     .max_lines(8u32)
                     .sendable(true)
                     .on_send(|t| Msg::Send(t.to_owned()))
+                    .on_focus(Msg::FocusField(REPLY))
                     .on_edit(|e| Msg::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len));
                 if self.surface.browser {
                     reply = reply.prop("ref", format!("reply:{}", e.post));

@@ -28,6 +28,9 @@ pub(super) struct State {
     automatic_done: bool,
     refresh_again: bool,
     scroll: u16,
+    /// The screen (true: the browser) whose /check is loading the card:
+    /// the command gets that screen's keys when the card opens on it.
+    focus_on_open: Option<bool>,
 }
 
 impl Drop for State {
@@ -73,6 +76,9 @@ impl App {
         let Some(tx) = self.tx.clone() else { return };
         if let Some(work) = check.work.take() {
             work.store(true, Ordering::Release);
+        }
+        if manual && self.tern {
+            check.focus_on_open = Some(self.surface.browser);
         }
         let work = Arc::new(AtomicBool::new(false));
         check.work = Some(work.clone());
@@ -131,6 +137,7 @@ impl App {
         match reply {
             Reply::Load(work, manual, got) if same(&work) => {
                 check.work = None;
+                let asked = check.focus_on_open.take();
                 match got {
                     Ok(Some(Loaded { file: CheckFile::Configured(command), .. })) => {
                         check.automatic_done = true;
@@ -157,6 +164,7 @@ impl App {
                         }
                         check.automatic_done = offer.is_some();
                         check.visible = true;
+                        check.focus_on_open = asked.filter(|_| check.editing);
                         check.terminal_open |= manual && !self.tern;
                         if check.terminal_open {
                             self.panel = None;
@@ -227,6 +235,7 @@ impl App {
         }
         check.id += 1;
         check.answering = false;
+        check.focus_on_open = None;
         check.visible = false;
         check.terminal_open = false;
         check.automatic_done = true;
@@ -326,6 +335,51 @@ impl App {
             }
         }
         true
+    }
+
+    /// The card's command field is drawn on Tern or the web.
+    pub(super) fn check_field_shown(&self) -> bool {
+        self.project_check.visible && self.project_check.editing && !self.secret_window()
+    }
+
+    /// The command field has this screen's keys.
+    pub(super) fn check_has_keys(&self) -> bool {
+        self.surface.check_keys && self.check_field_shown()
+    }
+
+    /// The field to give this screen's keys to as the card changes: the
+    /// command once this screen's /check opened the card on it, the main
+    /// editor once the command had them and is gone. Else `caret`.
+    pub(super) fn check_caret(&mut self, caret: Option<&'static str>) -> Option<&'static str> {
+        let shown = self.check_field_shown();
+        if shown && self.project_check.focus_on_open == Some(self.surface.browser) {
+            self.project_check.focus_on_open = None;
+            return Some(tsp::CHECK_FIELD);
+        }
+        if !shown && self.surface.check_keys {
+            return caret.or(Some(self.editor_focus()));
+        }
+        caret
+    }
+
+    /// A key Tern or the web sends while the command field has the keys.
+    /// It edits the command. Esc closes the card only and returns true.
+    /// Enter saves nothing.
+    pub(super) fn check_field_key(&mut self, k: KeyEvent) -> bool {
+        let check = &mut self.project_check;
+        if k.code == KeyCode::Esc {
+            let id = check.id;
+            self.project_check_action(id, Action::Close);
+            return true;
+        }
+        if !check.answering && !check.draft.edit_key(k) {
+            match k.code {
+                KeyCode::Up => _ = check.draft.up(),
+                KeyCode::Down => _ = check.draft.down(),
+                _ => {}
+            }
+        }
+        false
     }
 
     pub(super) fn check_paste(&mut self, text: &str) {
@@ -445,6 +499,7 @@ impl App {
                     .max_lines(4u32)
                     .sendable(false)
                     .readonly(check.answering)
+                    .on_focus(tsp::Msg::FocusField(tsp::CHECK_FIELD))
                     .on_edit(move |e| tsp::Msg::ProjectCheck(id, Action::Change(e.from, e.to, e.text.clone(), e.cursor))),
             );
         } else {
@@ -470,6 +525,24 @@ impl App {
                 .on_click(act(Action::Save(command.to_owned()))),
         );
         Some(ui::col().key("project-check").role("collab.choice").child(ui::col().key("header").child(title)).child(body).child(foot).into())
+    }
+}
+
+#[cfg(test)]
+impl App {
+    /// The card open on an empty command, as a first delivery opens it.
+    pub(in crate::tui) fn show_project_check(&mut self, command: &str) {
+        let check = &mut self.project_check;
+        check.id += 1;
+        check.editor_id = check.id;
+        check.visible = true;
+        check.editing = true;
+        check.draft.set(command.into());
+    }
+
+    /// The command while the card is open.
+    pub(in crate::tui) fn project_check_draft(&self) -> Option<&str> {
+        self.project_check.visible.then(|| self.project_check.draft.text())
     }
 }
 
@@ -674,5 +747,55 @@ mod tests {
         assert!(app.project_check_card().is_none());
         assert_eq!(app.hub.read(Session::check_offer).unwrap(), None);
         assert!(!path.exists());
+    }
+
+    /// The command gets the keys when the person opens the card on it, by
+    /// /check or Edit, never when the card opens itself; once it is gone,
+    /// closed, saved or no longer edited, the main editor gets them back.
+    #[test]
+    fn tern_project_check_moves_the_keys_only_when_the_person_asks() {
+        use tsp::{CHECK_FIELD, Msg};
+        let dir = tempfile::tempdir().unwrap();
+        let (mut app, rx) = app(true, dir.path());
+        let editor = app.editor_focus();
+        app.show_project_check("");
+        assert_eq!(app.check_caret(None), None, "a card that opens itself leaves the keys");
+        app.close_project_check();
+
+        app.submit("/check");
+        answer_event(&mut app, &rx);
+        assert_eq!(app.check_caret(None), Some(CHECK_FIELD));
+        assert_eq!(app.check_caret(None), None, "once");
+        app.surface.check_keys = true;
+        assert!(app.check_has_keys());
+        // a refresh keeps the field and its keys
+        app.project_check_reply(Reply::Probe(app.project_check.id, Ok(CheckFile::Missing)));
+        assert_eq!(app.check_caret(None), None);
+        app.on_msg(Msg::ProjectCheck(app.project_check.id, Action::Close));
+        assert!(!app.check_has_keys());
+        assert_eq!(app.check_caret(None), Some(editor));
+
+        // Edit on a proposed command
+        app.surface.check_keys = false;
+        app.show_project_check("cargo test");
+        app.project_check.editing = false;
+        app.project_check.proposed = Some("cargo test");
+        let id = app.project_check.id;
+        assert_eq!(app.on_msg(Msg::ProjectCheck(id, Action::Edit)).caret, Some(CHECK_FIELD));
+        app.surface.check_keys = true;
+        app.on_msg(Msg::ProjectCheck(id, Action::CancelEdit));
+        assert_eq!(app.check_caret(None), Some(editor), "Cancel edit hides the field");
+
+        // Save: the card goes once the answer comes
+        app.surface.check_keys = false;
+        let id = app.project_check.id;
+        app.on_msg(Msg::ProjectCheck(id, Action::Edit));
+        app.surface.check_keys = true;
+        app.on_msg(Msg::ProjectCheck(id, Action::Save("cargo test".into())));
+        assert_eq!(app.check_caret(None), None, "the field stays while it saves");
+        answer_event(&mut app, &rx);
+        assert!(!app.project_check.visible);
+        assert_eq!(app.check_caret(Some("layer.inbox.foot")), Some("layer.inbox.foot"), "a field asked for already wins");
+        assert_eq!(app.check_caret(None), Some(editor));
     }
 }
