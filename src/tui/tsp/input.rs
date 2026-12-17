@@ -1080,6 +1080,7 @@ impl App {
                         // turn its key or click into a conversation action.
                         self.surface.hidden_from = None;
                     }
+                    self.surface.hidden = false;
                 }
                 super::frames::show(&mut visible, true, "input");
             }
@@ -1267,6 +1268,7 @@ impl App {
             }
             _ => {}
         }
+        self.surface.hidden = !*visible;
         // hidden by Tern: what comes from now on opens when it shows the
         // pane again; a hide that ends before a frame keeps the first mark
         if was && !*visible {

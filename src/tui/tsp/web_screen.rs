@@ -454,7 +454,7 @@ impl Browser {
         // The queue and this batch are bounded. Recheck generation for each
         // input: an authenticated tab can replace this one during dispatch.
         for _ in 0..32 {
-            if !worker.current(&self.inbox) {
+            if app.quit || !worker.current(&self.inbox) {
                 break;
             }
             match worker.notices.try_recv() {
@@ -476,6 +476,7 @@ impl Browser {
                     Self::ack(app, &self.surface, &mut self.last_ack);
                     if frames::shown_by(&input) && !self.visible {
                         app.surface.hidden_from = None;
+                        app.surface.hidden = false;
                         self.visible = true;
                     }
                     if let Input::Msg(msg, _) = &*input

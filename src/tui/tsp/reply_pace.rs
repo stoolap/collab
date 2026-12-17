@@ -72,7 +72,7 @@ impl Replies {
 impl App {
     pub(in crate::tui) fn finish_paced_reply(&mut self, index: usize) {
         let entry = &self.entries[index];
-        if self.tern && self.surface.pace && self.surface.hidden_from.is_none() && !entry.text.trim().is_empty() {
+        if self.tern && self.surface.pace && !self.surface.hidden && !entry.text.trim().is_empty() {
             self.surface.replies.0.push(Reply { serial: entry.serial, duration: duration(entry.text.len()), deadline: None, awaiting_frame: None });
         }
     }

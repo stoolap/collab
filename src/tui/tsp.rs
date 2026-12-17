@@ -97,6 +97,8 @@ pub(super) struct ScreenState {
     no_tray: bool,
     hour12: bool,
     pace: bool,
+    /// Screen visibility, independent of the group's hidden interval.
+    hidden: bool,
     replies: reply_pace::Replies,
     /// A local reply to a tray action Collab cannot carry out.
     tray_notice: Option<(usize, String, Instant)>,

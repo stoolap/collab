@@ -24,7 +24,10 @@ impl Terminal for Memory {
     }
 
     fn read(&mut self, buf: &mut [u8], timeout: Option<Duration>) -> io::Result<Option<usize>> {
-        match self.input.recv_timeout(timeout.unwrap_or(WAIT)) {
+        // Unlike a real terminal, this channel cannot wait on the SDK's
+        // waker. Return regularly so Session::next can check it.
+        let poll = Duration::from_millis(10);
+        match self.input.recv_timeout(timeout.map_or(poll, |wait| wait.min(poll))) {
             Ok(Some(bytes)) => {
                 buf[..bytes.len()].copy_from_slice(&bytes);
                 Ok(Some(bytes.len()))
@@ -66,11 +69,15 @@ impl Tab {
         self.input.send(Some(format!("\x1b_tsp;e;{value}\x1b\\").into_bytes())).unwrap();
     }
 
+    #[track_caller]
     fn until(&self, find: impl Fn(&str) -> bool) -> String {
         let until = Instant::now() + WAIT;
         let mut last = String::new();
         loop {
-            let bytes = self.output.recv_timeout(until.saturating_duration_since(Instant::now())).unwrap_or_else(|e| panic!("{e}; last packet: {last}"));
+            let bytes = match self.output.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                Ok(bytes) => bytes,
+                Err(e) => panic!("{e}; last packet: {last}"),
+            };
             let text = String::from_utf8_lossy(&bytes);
             if find(&text) {
                 return text.into_owned();
@@ -79,6 +86,7 @@ impl Tab {
         }
     }
 
+    #[track_caller]
     fn frame_with(&self, text: &str) -> Value {
         let frame = self.until(|s| s.starts_with("\x1b_tsp;f;") && s.contains(text));
         serde_json::from_str(frame.strip_prefix("\x1b_tsp;f;").unwrap().strip_suffix("\x1b\\").unwrap()).unwrap()
@@ -171,6 +179,36 @@ fn browser_never_dispatches_input_from_a_connection_that_lost_its_slot() {
     tab.frame_with(EDITOR);
     tab.send("/quit");
     wake_loop(&mut browser, &mut app, &events, |_, app| app.quit);
+}
+
+#[test]
+fn the_browser_does_not_edit_the_draft_after_quit_in_the_same_batch() {
+    let mut app = app();
+    let inbox = WebScreenInbox::default();
+    let (tab, terminal, wake) = Tab::new("collab-web", 8, 80);
+    assert!(inbox.attach(inbox.reserve(), Box::new(terminal), wake));
+    let (notify, events) = mpsc::channel();
+    let mut browser = Browser::new(
+        inbox,
+        Arc::new(move || {
+            let _ = notify.send(());
+        }),
+    );
+    browser.update(&mut app);
+    events.recv_timeout(WAIT).unwrap(); // opened
+    events.recv_timeout(WAIT).unwrap(); // first scene credit
+    browser.update(&mut app);
+    assert!(browser.draw(&mut app, true, Instant::now()));
+    tab.frame_with(EDITOR);
+    events.recv_timeout(WAIT).unwrap(); // next scene credit
+
+    tab.send("/quit");
+    tab.event(json!({"ev":"edit","sf":"s1","id":EDITOR,"from":0,"to":0,"text":"too late","cursor":8,"len":0}));
+    events.recv_timeout(WAIT).unwrap(); // quit is queued
+    events.recv_timeout(WAIT).unwrap(); // edit is queued
+    assert!(browser.update(&mut app));
+    assert!(app.quit);
+    assert!(app.input.is_empty());
 }
 
 #[test]
@@ -270,6 +308,46 @@ fn tern_and_the_browser_share_a_draft_post_and_permission() {
     driver.join().unwrap().unwrap();
     assert_eq!(app.entries.iter().filter(|entry| entry.text == "shared draft from Tern").count(), 1);
     assert_eq!(app.surface.cols, 100);
+}
+
+#[test]
+fn a_reply_completed_while_tern_is_hidden_does_not_stream_on_return() {
+    use crate::runtime::agents::AgentEvent;
+
+    let mut app = app();
+    let (hub, server) = crate::runtime::server::start(&app.paths).unwrap();
+    app.hub = hub;
+    app.tern = true;
+    let (tern, terminal, _) = Tab::new("tern", 128, 100);
+    let session = Session::with_terminal(frames::Counted::new(terminal, app.surface.wire.clone()), super::super::options().record(None)).unwrap().unwrap();
+    let inbox = WebScreenInbox::default();
+    let (web, terminal, wake) = Tab::new("collab-web", 128, 62);
+    assert!(inbox.attach(inbox.reserve(), Box::new(terminal), wake));
+    let (tx, rx) = mpsc::channel();
+    let driver = thread::spawn(move || {
+        std::panic::catch_unwind(|| {
+            tern.frame_with(EDITOR);
+            web.frame_with(EDITOR);
+            tern.event(json!({"ev":"features","features":["pace","tray"]}));
+            tern.event(json!({"ev":"visible","sf":"s1","visible":false}));
+            // An editor update does not imply visibility. Wait for a web
+            // frame to make sure the group loop handled the hide first.
+            tern.event(json!({"ev":"edit","sf":"s1","id":EDITOR,"from":0,"to":0,"text":"hidden draft","cursor":12,"len":0}));
+            web.frame_with("hidden draft");
+            let text = "This reply finished while only the web screen was visible.";
+            tx.send(Ev::Agent(0, AgentEvent::Text(text.into()))).unwrap();
+            web.frame_with(text);
+            tern.event(json!({"ev":"visible","sf":"s1","visible":true}));
+            assert!(!tern.frame_with(text).to_string().contains(r#""stream":true"#));
+            tern.send("/quit");
+        })
+        .inspect_err(|_| {
+            let _ = tx.send(Ev::KeyReadFailed(io::Error::other("hidden-screen test failed")));
+        })
+    });
+    app.run_tsp_screens(Some(session), Some(inbox), rx, &mut Some(server), &mut false, None).unwrap();
+    driver.join().unwrap().unwrap();
+    assert!(app.surface.pace);
 }
 
 #[test]
