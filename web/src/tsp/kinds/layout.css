@@ -32,6 +32,7 @@
 :where(.sf-surface *) { box-sizing: border-box; }
 /* Every scrolled area takes the thin bar; a rule that hides a bar still wins. */
 :where(.sf-surface, .sf-surface *) { scrollbar-width: thin; }
+.sf-main-area { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
 .sf-main-viewport { flex: 1; min-height: 0; overflow: auto; }
 /* While following, only the tail anchors the viewport. While reading, the browser anchors the visible text. */
 .sf-main-viewport[data-following] { overflow-anchor: none; }
@@ -51,7 +52,7 @@
 .sf-reader { font: var(--theme-ui-size) / var(--theme-ui-line) var(--sf-sans); letter-spacing: var(--theme-tracking); font-variant-numeric: var(--theme-numbers); --sf-reader-column: 720px; }
 :where(.sf-surface :is(button, input, select, textarea)) { font: inherit; letter-spacing: inherit; }
 :where(.sf-surface button) { font-weight: var(--theme-medium); }
-.sf-reader > :is(.sf-main-viewport, .sf-dock) { margin-left: var(--sf-reader-left, 0px); margin-right: var(--sf-reader-right, 0px); }
+.sf-reader > :is(.sf-main-area, .sf-dock) { margin-left: var(--sf-reader-left, 0px); margin-right: var(--sf-reader-right, 0px); }
 .sf-reader .sf-main-viewport { scrollbar-gutter: stable both-edges; }
 .sf-reader .sf-main { width: min(880px, calc(100% - var(--theme-space-12))); margin-inline: auto; gap: var(--theme-space-20); padding-block: var(--theme-space-24) var(--theme-space-20); }
 .sf-reader .sf-main > * { min-width: 0; }
@@ -219,3 +220,17 @@
 .sf-scroll.fade .sf-scroll-view.up.down { mask-image: linear-gradient(transparent, black 20px, black calc(100% - 20px), transparent); }
 .sf-scroll-more, .sf-scroll-dock { position: absolute; inset-inline-end: var(--theme-space-6); inset-block-end: var(--theme-space-4); }
 .sf-scroll-jump, .sf-scroll-more, .sf-more { border: 1px solid var(--outline); border-radius: var(--theme-radius-round); background: var(--card); color: var(--t1); cursor: pointer; }
+.sf-scroll-jump:not([hidden]) { display: flex; align-items: center; justify-content: center; }
+.sf-scroll-dock .sf-scroll-jump { gap: var(--theme-space-4); }
+.sf-scroll-arrow { line-height: var(--theme-lh-tight); }
+.sf-main-floats { position: absolute; inset: auto 0 0; display: flex; flex-direction: column; z-index: 2; pointer-events: none; }
+.sf-main-jump {
+  align-self: end; pointer-events: auto; min-block-size: var(--theme-jump-size); min-inline-size: var(--theme-jump-size);
+  margin: 0 var(--theme-jump-inset) var(--theme-space-8); padding: 0 var(--theme-space-8);
+  font: var(--theme-medium) var(--theme-detail-size) / var(--theme-detail-line) var(--sf-sans); white-space: nowrap;
+}
+.sf-main-jump .sf-scroll-arrow { font-size: var(--theme-ui-line); }
+.sf-jump-label { max-inline-size: 0; overflow: hidden; opacity: 0; transition:
+  max-inline-size var(--theme-motion-quick), margin-inline-end var(--theme-motion-quick), opacity var(--theme-motion-quick); }
+.sf-main-jump[data-expanded] .sf-jump-label { max-inline-size: var(--theme-jump-label-size); margin-inline-end: var(--theme-space-8); opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .sf-jump-label { transition: none; } }

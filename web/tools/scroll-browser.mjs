@@ -1,5 +1,151 @@
 import assert from "node:assert/strict";
 import { readKind } from "./kind-browser.mjs";
+import { scrollFrame, scrollScene } from "./scroll-scene.mjs";
+
+async function verifyScrollJump({ evaluate, send, shots, capture }) {
+  const root = "document.querySelector('.tsp-surface').shadowRoot";
+  const get = selector => `${root}.querySelector(${JSON.stringify(selector)})`;
+  const view = get(".sf-main-viewport"), jump = get(".sf-main-jump:not([hidden])");
+  const ticks = () => evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
+  const resize = width => send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+  const draw = (records, dark = false, reader = false) => evaluate(`drawKind(${JSON.stringify(records)}, ${dark}, 0, { reader: ${reader} })`);
+  const wheel = async deltaY => {
+    await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 150, y: 175, deltaX: 0, deltaY });
+    await ticks();
+  };
+  const point = selector => evaluate(`(() => {
+    const r = ${selector}.getBoundingClientRect(); return { x: r.right - 16, y: r.top + r.height / 2 };
+  })()`);
+  const move = position => send("Input.dispatchMouseEvent", { type: "mouseMoved", ...position });
+  const key = async (key, windowsVirtualKeyCode) => {
+    for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, code: key, windowsVirtualKeyCode,
+      text: type === "keyDown" && key === "Enter" ? "\r" : undefined });
+    await ticks();
+  };
+  const state = () => evaluate(`(() => {
+    const view = ${view}, button = ${jump};
+    return { top: view.scrollTop, gap: view.scrollHeight - view.clientHeight - view.scrollTop,
+      follows: view.hasAttribute('data-following'), button: !!button, name: button?.getAttribute('aria-label') };
+  })()`);
+  const end = async () => {
+    await ticks();
+    const s = await state();
+    assert.ok(s.gap <= 2 && s.follows && !s.button, JSON.stringify(s));
+    assert.ok(await evaluate(`(() => {
+      const last = ${view}.querySelector('.sf-main > :last-child').getBoundingClientRect();
+      const pane = ${view}.getBoundingClientRect(); return last.bottom <= pane.bottom + 2 && last.bottom >= pane.top;
+    })()`), "the last row ends inside the viewport after layout settles");
+    assert.deepEqual(await evaluate("kindEvents"), [], "the scroll control sends no event or key");
+  };
+  const add = (id, parent, node) => ["add", id, parent, null, { id, ...node }];
+  let sequence = 1;
+  const apply = async ops => {
+    await evaluate(`kind.accept(${JSON.stringify(scrollFrame(++sequence, ops))})`);
+    await ticks();
+  };
+
+  await resize(1100);
+  await draw(scrollScene(1));
+  await end();
+  await draw(scrollScene());
+  assert.ok(await evaluate(`!${get(".sf-reader")}`), "test the independent surface, not Reader");
+  await end();
+  await wheel(-640);
+  const reading = await state();
+  assert.ok(reading.gap > 500 && !reading.follows && reading.button, "the wheel shows the jump on an independent surface");
+  const xy = await point(jump);
+  await move(xy);
+  await ticks();
+  const hovered = await state();
+  assert.match(hovered.name, /^\d+ lines below$/);
+  assert.equal(Number.parseInt(hovered.name, 10), Math.ceil(hovered.gap / await evaluate(`parseFloat(getComputedStyle(${view}).getPropertyValue('--theme-prose-line'))`)));
+  for (let i = 0; i < 3; i++) await apply([["text", "row.299", "append", "\n" + "Streaming text\n".repeat(8)]]);
+  const streamed = await state();
+  assert.equal(streamed.top, reading.top);
+  assert.ok(streamed.button && Number.parseInt(streamed.name, 10) > Number.parseInt(hovered.name, 10));
+  const draft = () => evaluate(`(() => {
+    const draft = ${get('[data-id="draft"]')}, caret = draft.querySelector('.sf-caret').getBoundingClientRect();
+    return { focus: ${root}.activeElement?.className, text: draft.textContent, cursor: caret.left - draft.getBoundingClientRect().left };
+  })()`);
+  const before = await draft();
+  assert.equal(before.focus, "sf-ime");
+  for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, ...xy, button: "left", clickCount: 1 });
+  await end();
+  assert.deepEqual(await draft(), before, "mouse activation keeps composer focus and draft");
+  await apply([["text", "row.299", "append", "\nFollowing again"]]);
+  await end();
+
+  await move({ x: 10, y: 10 });
+  await wheel(-16);
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  await evaluate(`${view}.focus({preventScroll: true})`);
+  await key("Tab", 9);
+  assert.equal(await evaluate(`${root}.activeElement === ${jump}`), true, "Tab reaches the jump after the viewport");
+  assert.equal((await state()).name, "1 line below");
+  assert.equal(await evaluate(`getComputedStyle(${jump}.querySelector('.sf-jump-label')).transitionDuration`), "0s");
+  await key("Enter", 13);
+  await end();
+  assert.equal(await evaluate(`${root}.activeElement === ${view}`), true, "keyboard returns focus to the viewport");
+  await send("Emulation.setEmulatedMedia", { features: [] });
+
+  await resize(360);
+  await send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  try {
+    await evaluate(`${get(".sf-ime")}.focus({preventScroll: true})`);
+    await wheel(-300);
+    const touch = await point(jump);
+    const before = await draft();
+    await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [touch] });
+    await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await end();
+    assert.deepEqual(await draft(), before, "one tap jumps without changing focus or draft");
+  } finally { await send("Emulation.setTouchEmulationEnabled", { enabled: false }); }
+
+  const screen = scrollScene(0);
+  screen[0].body.mode = "screen";
+  screen[1].body.ops[0][4].c = [{ id: "stick", k: "scroll", p: { stick: "end", max: { h: "34lines" }, pinned: false }, c: scrollScene(50)[1].body.ops[0][4].c }];
+  await draw(screen);
+  assert.ok(await evaluate(`!!${get(".sf-scroll-dock .sf-scroll-jump")} && !${jump}`), "a full-height stick scroll has only its own jump");
+
+  const side = add("side", "layer", { k: "overlay", p: { head: "Messages", side: "right", end: "close", actions: { outside: "close" } }, c: [{ id: "close", k: "button", p: { label: "Close" } }] });
+  const rect = selector => evaluate(`(() => { const r = ${selector}.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right }; })()`);
+  const outside = async (upper, lower) => assert.ok((await rect(upper)).bottom <= (await rect(lower)).top, "vertical bounds do not overlap");
+  const layouts = shots ? [[1100, false], [1100, true], [360, false], [360, true], [1440, false]] : [[360, false], [1440, true]];
+  for (const [width, dark] of layouts) {
+    sequence = 1;
+    await resize(width);
+    await draw(scrollScene(), dark, true);
+    await move({ x: 10, y: 10 });
+    await wheel(-400);
+    const dock = get(".sf-dock");
+    const name = `jump-${width}-${dark ? "dark" : "light"}`;
+    if (shots) await capture(`${name}-round`);
+    await move(await point(jump));
+    await ticks();
+    if (shots) await evaluate(`Promise.all(${jump}.querySelector('.sf-jump-label').getAnimations().map(a => a.finished))`);
+    if (shots) await capture(`${name}-expanded`);
+    await outside(jump, dock);
+    await apply([add("approval", "dock", { k: "text", p: { text: "Approval\n".repeat(5) } })]);
+    await outside(jump, dock);
+    await apply([add("notice", "dock", { k: "toast", p: { head: "Notice", text: "A notice next to the composer", ttl: 10000 } })]);
+    await outside(jump, get(".sf-toast-layer > .toast"));
+    await apply([["del", "notice"], ["del", "approval"], side]);
+    await evaluate(`Promise.all([...${root}.querySelectorAll('.sf-main-area, .sf-ov-card')].flatMap(el => el.getAnimations().map(a => a.finished)))`);
+    await ticks();
+    if (width >= 1440) {
+      assert.ok((await rect(jump)).right <= (await rect(get(".sf-ov-card"))).left, "beside panel leaves the jump on its left");
+      if (shots) await capture(`${name}-panel`);
+      const xy = await point(jump);
+      for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, ...xy, button: "left", clickCount: 1 });
+      await end();
+    } else {
+      const { x, y } = await point(jump);
+      assert.equal(await evaluate(`!!${root}.elementFromPoint(${x}, ${y})?.closest('.sf-ov-card')`), true, "covering panel owns the point");
+      if (shots) await capture(`${name}-panel`);
+    }
+  }
+  console.log("Chromium: return to end follows again, preserves draft and respects scroll, input, notices and panels");
+}
 
 async function verifySteps({ evaluate, send, shots, capture }) {
   // The approval is synthetic; clicks only collect local TSP events.
@@ -77,6 +223,8 @@ async function verifySteps({ evaluate, send, shots, capture }) {
 
 export async function verifyScrolling({ evaluate, send, shots, capture }) {
   await verifySteps({ evaluate, send, shots, capture });
+  await verifyScrollJump({ evaluate, send, shots, capture });
+  await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
   // Overlay placement, a picker window's `range`, and the `reveal` and `scroll` operations on Chromium's layout.
   {
     const open = { dir: "out", verb: "o", params: {}, body: { id: "s1", mode: "screen" } };

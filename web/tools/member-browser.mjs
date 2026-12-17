@@ -42,7 +42,7 @@ async function panel({ id, stream, gap, size, task, font, recorded }) {
   const space = rect(view.children[1]).top - rect(view.children[0]).bottom;
   view.scrollTop = 0;
   await tick();
-  const jump = root.querySelector(".sf-scroll-jump");
+  const jump = view.parentElement.querySelector(".sf-scroll-jump");
   const clear = rect(jump).top >= rect(view).bottom;
   jump.click();
   await tick();

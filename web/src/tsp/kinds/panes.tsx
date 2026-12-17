@@ -2,6 +2,7 @@ import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { object } from "../../engine";
 import { classes, extent, number, pick, text, type NodeView, type Renderers } from "../common";
 import { gap } from "./layout";
+import { ScrollJump } from "./scroll-jump";
 
 function sizes(raw: unknown, count: number) {
   const offered = Array.from({ length: count }, (_, i) => Array.isArray(raw) ? number(raw[i]) ?? 0 : 0);
@@ -161,11 +162,11 @@ function Scroll({ node: { props: p }, attrs, children, emit }: NodeView) {
         report.current = setTimeout(() => notify.current({ ev: "scroll", value: { top: el.scrollTop, left: el.scrollLeft,
           view: { w: el.clientWidth, h: el.clientHeight }, content: { w: el.scrollWidth, h: el.scrollHeight } } }), 120);
       }}>{children}</div>
-    {edges.down && dock ? <div className="sf-scroll-dock"><button type="button" className="sf-scroll-jump on" onClick={() => {
+    {edges.down && dock ? <div className="sf-scroll-dock"><ScrollJump aria-label={unread ? `Jump to end, ${unread} new` : "Jump to end"} onClick={() => {
       pin.current.active = true;
       followEnd(view.current!);
       setUnread(0);
-    }}>{unread ? `${unread} new ↓` : "↓"}</button></div> : edges.down && fade &&
+    }}>{unread ? `${unread} new ` : null}</ScrollJump></div> : edges.down && fade &&
       <button type="button" className="sf-scroll-more on" onClick={() => view.current!.scrollBy({ top: view.current!.clientHeight * 0.85 })}>
         {edges.more ? `${edges.more} more${noun ? ` ${noun}` : ""}` : "More"} ↓</button>}
   </div>;

@@ -1,10 +1,11 @@
-import { createContext, Fragment, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
+import { createContext, Fragment, memo, useCallback, useContext, useLayoutEffect, useMemo, useRef, useSyncExternalStore, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject, type UIEvent } from "react";
 import type { Node } from "../engine";
 import { ToastLayer, ToastProvider } from "./kinds/chrome";
 import { attrsFor, classes, text, type Renderer } from "./common";
 import { attach, describe } from "./input/fields";
 import { FoldedMain, type FoldOptions, type FoldSlots, type RevealFold } from "./kinds/fold";
 import { ImagePreview } from "./kinds/image-preview";
+import { ScrollJump } from "./kinds/scroll-jump";
 import { reduceSheetMotion, sheetTiming } from "./kinds/sheet-motion";
 import type { ViewStore } from "./store";
 
@@ -17,6 +18,15 @@ const showTabFocus = (event: KeyboardEvent<HTMLDivElement>) => {
   if (event.key === "Tab") event.currentTarget.setAttribute("data-tab-focus", "");
 };
 const hideTabFocus = (event: PointerEvent<HTMLDivElement>) => event.currentTarget.removeAttribute("data-tab-focus");
+
+const jumpName = "Jump to end";
+function describeJump(button: HTMLButtonElement, lines?: number) {
+  const label = lines === undefined ? "" : `${lines} ${lines === 1 ? "line" : "lines"} below`;
+  const name = label || jumpName;
+  if (button.getAttribute("aria-label") === name) return;
+  button.setAttribute("aria-label", name);
+  button.firstElementChild!.textContent = label;
+}
 
 function useSelection<T>(store: ViewStore, id: string, select: (node: Node | undefined, lookup: ViewStore["node"]) => T) {
   const subscribe = useCallback((notify: () => void) => store.subscribe(id, notify), [store, id]);
@@ -128,7 +138,7 @@ function fitReaderPanels(surface: HTMLElement, layer: HTMLElement, store: ViewSt
     const dx = before.left - after.left;
     if (Math.abs(dx) < 1 || Math.abs(before.width - after.width) > 1) return;
     const timing = sheetTiming(surface, kind);
-    const parts = surface.querySelectorAll<HTMLElement>(":scope > :is(.sf-main-viewport, .sf-dock)");
+    const parts = surface.querySelectorAll<HTMLElement>(":scope > :is(.sf-main-area, .sf-dock)");
     moving = Array.from(parts, part => part.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], timing));
   };
   // Watch the layer and the cards, not the conversation whose width they change.
@@ -169,6 +179,8 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader }: {
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
+  const jump = useRef<HTMLButtonElement>(null);
+  const jumpLine = useRef(0);
   const surface = useRef<HTMLDivElement>(null);
   const ime = useRef<HTMLTextAreaElement>(null);
   const imeRef = useCallback((el: HTMLTextAreaElement | null) => {
@@ -184,13 +196,37 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader }: {
     describe(el);
   }, [store]);
   const scroll = useRef({ top: 0, end: 0 });
+  const updateJump = useCallback((view: HTMLElement, gap: number, resized = false) => {
+    const button = jump.current;
+    if (!button) return;
+    const hidden = gap <= 2 || view.hasAttribute("data-following");
+    if (hidden !== button.hidden) {
+      if (hidden) {
+        if ((view.getRootNode() as ShadowRoot).activeElement === button) view.focus({ preventScroll: true });
+        button.removeAttribute("data-expanded");
+        describeJump(button);
+      }
+      button.hidden = hidden;
+    }
+    if (hidden || !button.hasAttribute("data-expanded")) return;
+    if (resized) jumpLine.current = parseFloat(getComputedStyle(view).getPropertyValue("--theme-prose-line"));
+    describeJump(button, Math.ceil(gap / jumpLine.current));
+  }, []);
+  const expandJump = (button: HTMLButtonElement, open: boolean) => {
+    if (button.hidden || button.hasAttribute("data-expanded") === open) return;
+    button.toggleAttribute("data-expanded", open);
+    const view = scroller.current!;
+    if (open) updateJump(view, view.scrollHeight - view.clientHeight - view.scrollTop, true);
+    else describeJump(button);
+  };
   const followEnd = useCallback(() => {
     const view = scroller.current;
     if (!view) return;
     view.toggleAttribute("data-following", true);
     view.scrollTop = view.scrollHeight;
     scroll.current.top = scroll.current.end = view.scrollTop;
-  }, []);
+    updateJump(view, 0);
+  }, [updateJump]);
   useLayoutEffect(() => {
     const boxes = store.ime!;
     const keyboard = attach(store, surface.current!, boxes, () => scroller.current, followEnd);
@@ -213,12 +249,15 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader }: {
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
       if (view.hasAttribute("data-following")) followEnd();
-      else scroll.current.end = Math.max(0, view.scrollHeight - view.clientHeight);
+      else {
+        scroll.current.end = Math.max(0, view.scrollHeight - view.clientHeight);
+        updateJump(view, scroll.current.end - view.scrollTop, true);
+      }
     });
     observer.observe(content);
     observer.observe(view);
     return () => observer.disconnect();
-  }, [followEnd]);
+  }, [followEnd, updateJump]);
   const mode = text(store.surface.options.mode) ?? "inline";
   useLayoutEffect(() => {
     const el = surface.current!;
@@ -230,34 +269,50 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader }: {
     onKeyDownCapture={reading ? showTabFocus : undefined} onPointerDownCapture={reading ? hideTabFocus : undefined}><ImagePreview store={store}>
     <textarea className="sf-ime" ref={imeRef} tabIndex={-1} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} />
     <input className="sf-ime" type="password" ref={secretRef} tabIndex={-1} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} />
-    <div className="sf-main-viewport" ref={scroller} tabIndex={0} data-following="" onScroll={e => {
-      const view = e.currentTarget;
-      const top = view.scrollTop;
-      const last = scroll.current;
-      const following = view.hasAttribute("data-following");
-      if (e.nativeEvent.isTrusted && following && top === last.top) return;
-      const end = Math.max(0, view.scrollHeight - view.clientHeight);
-      if (!e.nativeEvent.isTrusted) {
-        // Explicit scroll, reveal and position restoration report the position immediately.
-        last.top = top;
-        last.end = end;
-        view.toggleAttribute("data-following", end - top <= 2);
-      } else if (following) {
-        // Reducing the scroll range clamps the last write. Only movement above that point unpins.
-        if (Math.min(last.top, end) - top <= 1) return;
-        last.top = top;
-        view.removeAttribute("data-following");
-      } else if (top > last.top && Math.min(last.end, end) - top <= 2) {
-        // The person reached the last drawn end. Content can grow before this event arrives.
-        followEnd();
-      } else {
-        last.top = top;
-      }
-    }}>
-      <div className="sf-main-content" ref={body}><Region store={store} id="main" scope={scope} app={app} fold={fold} reveal={reveal} /></div>
+    <div className="sf-main-area">
+      <div className="sf-main-viewport" ref={scroller} tabIndex={0} data-following="" onScroll={onScroll}>
+        <div className="sf-main-content" ref={body}><Region store={store} id="main" scope={scope} app={app} fold={fold} reveal={reveal} /></div>
+      </div>
+      <div className="sf-main-floats">
+        <ScrollJump className="sf-main-jump" ref={jump} hidden aria-label={jumpName}
+          onPointerEnter={e => { if (e.pointerType !== "touch") expandJump(e.currentTarget, true); }}
+          onPointerLeave={e => { if (!e.currentTarget.matches(":focus-visible")) expandJump(e.currentTarget, false); }}
+          onFocus={e => { if (e.currentTarget.matches(":focus-visible")) expandJump(e.currentTarget, true); }}
+          onBlur={e => { if (!e.currentTarget.matches(":hover")) expandJump(e.currentTarget, false); }}
+          onPointerDown={e => { if (e.button === 0) e.preventDefault(); }}
+          onPointerUp={e => e.stopPropagation()}
+          onClick={e => { e.stopPropagation(); followEnd(); }}><span className="sf-jump-label" aria-hidden="true" /></ScrollJump>
+        <ToastLayer />
+      </div>
     </div>
-    <ToastLayer />
     <Region store={store} id="dock" scope={scope} app={app} />
     <Region store={store} id="layer" scope={scope} app={app} />
   </ImagePreview></div></ToastProvider></StoreContext.Provider>;
+
+  function onScroll(e: UIEvent<HTMLDivElement>) {
+    const view = e.currentTarget;
+    const top = view.scrollTop;
+    const last = scroll.current;
+    const following = view.hasAttribute("data-following");
+    if (e.nativeEvent.isTrusted && following && top === last.top) return;
+    const end = Math.max(0, view.scrollHeight - view.clientHeight);
+    if (!e.nativeEvent.isTrusted) {
+      // Explicit scroll, reveal and position restoration report the position immediately.
+      last.top = top;
+      last.end = end;
+      view.toggleAttribute("data-following", end - top <= 2);
+    } else if (following) {
+      // Reducing the scroll range clamps the last write. Only movement above that point unpins.
+      if (Math.min(last.top, end) - top <= 1) return;
+      last.top = top;
+      view.removeAttribute("data-following");
+    } else if (top > last.top && Math.min(last.end, end) - top <= 2) {
+      // The person reached the last drawn end. Content can grow before this event arrives.
+      followEnd();
+      return;
+    } else {
+      last.top = top;
+    }
+    updateJump(view, end - top);
+  }
 }

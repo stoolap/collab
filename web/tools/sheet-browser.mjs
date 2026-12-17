@@ -13,7 +13,7 @@ export async function verifySheetMotion({ evaluate, send, shots, capture }, { cl
     const main = select('.sf-main');
     const dock = select('.sf-dock');
     const parts = [card, live?.querySelector('.sf-ov-dim') ?? exit?.querySelector('.sf-ov-dim'), view, dock].filter(Boolean);
-    const moving = () => [...root.querySelectorAll('.sf-ov-card, .sf-ov-dim'), view, dock].flatMap(el => el.getAnimations());
+    const moving = () => [...root.querySelectorAll('.sf-ov-card, .sf-ov-dim'), select('.sf-main-area'), dock].flatMap(el => el.getAnimations());
     const box = el => el.getBoundingClientRect();
     const tick = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
     ${body}

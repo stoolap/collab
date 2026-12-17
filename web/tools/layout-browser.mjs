@@ -368,20 +368,20 @@ export async function verifyComposerLayout({ evaluate, send, shots, capture }, {
     const newer = message(10, true);
     await evaluate(`window.kind.accept(${JSON.stringify(frame(2, [["add", newer.id, thread, null, newer]]))})`);
     const reading = await inside(`
-      const jump = root.querySelector('.sf-scroll-jump');
+      const jump = view.parentElement.querySelector('.sf-scroll-jump');
       const field = root.querySelector('[data-id="layer.inbox.foot"]');
       return { label: jump.textContent, below: jump.getBoundingClientRect().top >= view.getBoundingClientRect().bottom - 1,
         caret: field.querySelector('.sf-caret').getBoundingClientRect().right,
         hint: field.querySelector('.sf-ed-ph').getBoundingClientRect().left };
     `);
     if (shots) await capture(`reader-reply-${width}${dark ? "-dark" : ""}`);
-    await clickKind(".sf-scroll-jump");
+    await clickKind(`[data-id="${thread}"] .sf-scroll-jump`);
     const end = await inside(`
       const last = view.lastElementChild.getBoundingClientRect();
       const viewport = view.getBoundingClientRect();
       return { gap: view.scrollHeight - view.scrollTop - view.clientHeight,
         lastVisible: last.bottom <= viewport.bottom + 1 && last.bottom > viewport.top,
-        jump: !!root.querySelector('.sf-scroll-jump') };
+        jump: !!view.parentElement.querySelector('.sf-scroll-jump') };
     `);
     replyLayouts.push({ width, reading, end });
   }

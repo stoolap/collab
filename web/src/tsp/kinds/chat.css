@@ -110,13 +110,12 @@
 .sf-seg :is(.sf-seg-k, .sf-seg-t):empty, .sf-seg-ic:not(:has(svg)) { display: none; }
 
 .sf-toast { display: none; }
-.sf-toast-layer { position: relative; height: 0; z-index: 2; pointer-events: none; }
 .sf-toast-layer > .toast {
-  position: absolute; pointer-events: auto; bottom: var(--theme-space-12); left: 50%; translate: -50% 0;
+  pointer-events: auto; margin: 0 auto var(--theme-space-12);
   display: flex; align-items: center; gap: var(--theme-space-8); padding: var(--theme-space-8) var(--theme-space-12); width: max-content; max-width: min(560px, calc(100% - 2 * var(--theme-space-16)));
   background: var(--card); border: 1px solid var(--outline); border-radius: var(--theme-radius-card); overflow-wrap: anywhere;
 }
-.sf-toast-layer:has(+ .sf-dock:empty) > .toast { bottom: var(--theme-toast-empty-bottom); }
+.sf-main-area:has(+ .sf-dock:empty) .sf-toast-layer > .toast { margin-block-end: var(--theme-toast-empty-bottom); }
 .toast > .ico { color: var(--work-good); }
 .toast.info > .ico { color: var(--sf-c-accent); }
 .toast.warn > .ico { color: var(--work-warn); }

@@ -27,9 +27,9 @@ try {
   if (value) initialPosition = asPosition(JSON.parse(value));
 } catch { /* Position restoration is optional. */ }
 
-// The notice sits above the dock and an open panel's foot, so it covers no field, Send or Stop.
+// The notice sits above the dock, the local scroll jump and an open panel's foot.
 const clearOf = () => surface.hidden ? [] : [...surface.querySelectorAll(".tsp-surface")]
-  .flatMap(host => [...host.shadowRoot?.querySelectorAll(".sf-dock, .sf-ov-foot") ?? []]);
+  .flatMap(host => [...host.shadowRoot?.querySelectorAll(".sf-dock, .sf-main-jump, .sf-ov-foot") ?? []]);
 // A panel without a foot can hold the focused field low on the screen. The keys go to a hidden 1 px box; this is the drawn field.
 const focusedField = () => surface.hidden ? undefined : [...surface.querySelectorAll(".tsp-surface")]
   .map(host => host.shadowRoot?.querySelector(".sf-editor.focused, .sf-input.focused")).find(Boolean);

@@ -119,6 +119,9 @@
   --theme-tape-command-indent: 58px;
   --theme-tape-span-top: 11px;
   --theme-toast-empty-bottom: 28px;
+  --theme-jump-size: 34px;
+  --theme-jump-inset: var(--theme-space-20);
+  --theme-jump-label-size: 20ch;
   --theme-orbit-size: 12px;
   --theme-orbit-size-small: 10px;
   --theme-orbit-dot-size: 3px;

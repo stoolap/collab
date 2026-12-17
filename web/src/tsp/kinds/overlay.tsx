@@ -117,10 +117,11 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
     if (!through || !surface || !layer) return;
     let pressed = false;
     // A press on this card, on any other sheet, picker or popup of the layer, in an open dialog of the
-    // view (an image preview), or on the dock beside it.
+    // view (an image preview), the local scroll jump, or the dock beside the sheet.
     const keeps = (e: Event) => {
       const path = e.composedPath();
-      if (path.includes(layer) || path.some(n => n instanceof HTMLDialogElement && n.open)) return true;
+      if (path.includes(layer) || path.some(n => n instanceof HTMLDialogElement && n.open ||
+        n instanceof HTMLButtonElement && n.classList.contains("sf-main-jump"))) return true;
       const dock = surface.querySelector(".sf-dock");
       return surface.dataset.sheet === "beside" && !!dock && path.includes(dock);
     };
