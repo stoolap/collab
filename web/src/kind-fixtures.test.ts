@@ -13,7 +13,7 @@ const fixtures = readdirSync(dir).filter(name => name.endsWith(".jsonl")).map(na
 // `input` (signin.rs, other_endpoints.rs).
 const unlisted = ["block", "effort", "el", "field", "input"];
 // A fixture of a documented role that Tern draws over a kind: the tray is `omp.tray` on a `col`.
-const roleFixtures: Readonly<Record<string, string>> = { tray: "omp.tray" };
+const roleFixtures: Readonly<Record<string, string>> = { tray: "omp.tray", tape: "omp.tape" };
 const collabKinds = [...new Set([...Object.keys(registry.kinds), ...Object.keys(registry.pending.kinds), ...unlisted])].sort();
 
 test("every kind collab sends has its own fixture", () => {

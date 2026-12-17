@@ -26,6 +26,7 @@ import { scopeSheet } from "./sheet";
 import { ViewStore, type Program, type SurfaceEvent } from "./store";
 import { symbols } from "./symbols";
 import { FrameCommit, frameReceipt, terminalReports, type TerminalCapabilities, type TerminalEvent } from "./terminal";
+import { tapeRoleProps, tapeRoles } from "./tape";
 import { TextView } from "./text";
 import { trayRoleProps, trayRoles } from "./tray";
 import { SurfaceView } from "./view";
@@ -42,9 +43,13 @@ import editorCss from "./editor.css?raw";
 import elCss from "./el.css?raw";
 import sheetsCss from "./sheets.css?raw";
 import trayCss from "./tray.css?raw";
+import tapeCss from "./tape.css?raw";
 
 // Each family of kinds brings its own sheet.
-const css = layoutCss + symbolsCss + controlsCss + textCss + codeCss + workCss + imageCss + chatCss + editorCss + elCss + sheetsCss + trayCss;
+const css = layoutCss + symbolsCss + controlsCss + textCss + codeCss + workCss + imageCss + chatCss + editorCss + elCss + sheetsCss + trayCss + tapeCss;
+// The documented roles drawn by their own views: the tray and the Work Tape.
+const roleProps = { ...trayRoleProps, ...tapeRoleProps };
+const roleViews = { ...trayRoles, ...tapeRoles };
 const prose = {
   text: { View: TextView, props: ["text", "spans", "wrap", "truncate", "lines", "measure"] },
   md: { View: MarkdownView, props: ["text", "stream", "head"] },
@@ -102,7 +107,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
   const kinds = Object.keys(renderers);
   const registry: Registry = {
     kinds: Object.fromEntries(Object.entries(renderers).map(([kind, { props }]) => [kind, [...commonProps, ...props]])),
-    roles: [], pending: { kinds: {}, roles: [] }, roleProps: trayRoleProps,
+    roles: [], pending: { kinds: {}, roles: [] }, roleProps,
   };
   const appearance = doc.defaultView?.matchMedia?.("(prefers-color-scheme: dark)");
   let dark = options.dark ?? appearance?.matches ?? false;
@@ -172,7 +177,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
       const content = doc.createElement("div");
       content.className = "sf-host";
       shadow.append(style, content);
-      const store = new ViewStore(surface, renderers, send, program, trayRoles);
+      const store = new ViewStore(surface, renderers, send, program, roleViews);
       view = { host: container, shadow, store, root: createRoot(content), scope: `sf${++nextScope}`, sheets: new Map() };
       mounted.set(surface.id, view);
       host.append(container);
@@ -224,7 +229,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
         const first = !greeted;
         greeted = true;
         options.send({ verb: "r", body: { r: "hello", v: 1, term: options.term ?? "web", kinds: [...kinds],
-          features: ["dock", "styles", "font", "scroll", "window", "motion"], dark, ...reports.capabilities() } });
+          features: ["dock", "styles", "font", "scroll", "window", "motion", "tray"], dark, ...reports.capabilities() } });
         if (first && listening) reports.setActive(true);
       }
     },

@@ -1,0 +1,13 @@
+{"ev":"action","id":"layer.tape.t","act":"tray.retry","value":"finch","sf":"s1"}
+{"ev":"action","id":"layer.tape.t","act":"tray.thread","value":"finch","sf":"s1"}
+{"ev":"action","id":"layer.tape.t","act":"fleet.tape","value":"off","sf":"s1"}
+{"ev":"action","id":"layer.tape.t","act":"tray.thread","value":"cedar","sf":"s1"}
+{"ev":"action","id":"layer.tape.t","act":"fleet.tape","value":"off","sf":"s1"}
+{"ev":"action","id":"layer.tape.t","act":"fleet.tape","value":"off","sf":"s1"}
+{"ev":"action","id":"layer.tape.t","act":"fleet.tape","value":"off","sf":"s1"}
+{"ev":"action","id":"layer.tape.t","act":"tray.thread","value":"cedar","sf":"s1"}
+{"ev":"action","id":"layer.tape.t","act":"fleet.tape","value":"off","sf":"s1"}
+{"ev":"action","id":"layer.tape.t","act":"tray.thread","value":"cedar/b1","sf":"s1"}
+{"ev":"action","id":"layer.tape.t","act":"fleet.tape","value":"off","sf":"s1"}
+{"ev":"action","id":"layer.tape.t","act":"tray.thread","value":"juniper","sf":"s1"}
+{"ev":"action","id":"layer.tape.t","act":"fleet.tape","value":"off","sf":"s1"}

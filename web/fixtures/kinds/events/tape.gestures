@@ -1,0 +1,27 @@
+key x
+type hi
+key Tab
+key Backspace
+key ArrowDown
+click .sf-tape-retry
+click .sf-tape-open
+key ArrowUp
+key Enter
+key Escape
+click .sf-tape-back
+key Home
+key ArrowDown
+key ArrowRight
+key ArrowRight
+key ArrowRight
+key ArrowRight
+key ArrowRight
+key ArrowRight
+key ArrowRight
+key ArrowRight
+click .sf-tape-door-go
+key End
+key ArrowDown
+key ArrowDown
+key Enter
+dblclick .sf-tape-lane:nth-of-type(6) .sf-tape-label

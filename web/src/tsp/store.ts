@@ -71,6 +71,8 @@ export class ViewStore {
   ime?: HTMLTextAreaElement;
   /** Gives the surface the keys. */
   keys?: () => void;
+  /** The Work Tape's keys while it shows: true when it took the key. It takes them before every other view. */
+  tape?: (e: KeyboardEvent) => boolean;
   /**
    * The field an IME composition started in, null for the program's keys, and whether it was a secret.
    * A change of focus, of the node or of its secret ends it: its text then goes nowhere.

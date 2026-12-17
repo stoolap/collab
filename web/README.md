@@ -199,12 +199,38 @@ cards and finished rows, and Escape closes the peek. The selection ring is
 only visible while the tray has the keyboard.
 
 Not done yet, with the reason:
-- The Work Tape still needs its events. Until it is ready, the web does not
-  announce the `tray` feature in hello, so collab sends no tray.
 - The dots draw in the tray's place: the web has no status row.
 - No phone chip (`agents.open`): the web has no phone front end.
 - The lane has no hover tip or scrub yet.
 - Card times show once the `elapsed` kind lands.
+
+### Work Tape
+
+`tape.tsx` draws a `col` with role `omp.tape` as the Tape section of
+`tern docs protocol/surfaces` describes it, laid out like Tern's, with
+`tape.css` adapted from Tern's sheet. Its lanes, spans and commands are data:
+the view reads them and redraws when any of them changes. The hello reply
+lists the `tray` feature, so collab sends the web its tray and its Tape.
+
+- The cursor rides the live edge until the user moves it: ←/→ by 30 s, Home
+  to the start, End or Follow live back to the edge, or a press or drag on a
+  track. ↑/↓ choose a lane. While the Tape shows it takes every key, as Tern
+  does: `fields.ts` asks it first (`store.tape`).
+- The inspector shows the selected lane's span at the cursor, else the last
+  one that ended before it, with its door.
+- What the user does arrives on the `omp.tape` node, as Tern sends it: ⏎,
+  a double click on a lane's name, Open and an agent's or job's door send
+  `tray.thread` then `fleet.tape=off`; Esc and Back send `fleet.tape=off`;
+  Retry on a failed lane sends `tray.retry`.
+
+`events/tape.gestures` replays Tern's recorded keys and clicks in jsdom and
+Chromium.
+
+Not done yet, with the reason:
+- Zoom, pan, step to step, focus, fit, the overview strip, the span
+  categories and the Steps list (with a step's commands) come in task 2034:
+  the Tape shows only what works.
+- A file door opens nothing: the browser cannot open the pane's files.
 
 Renderers can call `useNodeValue(id, select)` at the top of their component to
 read another node on the same surface. Return a primitive or a stable reference.

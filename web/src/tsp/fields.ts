@@ -195,6 +195,7 @@ export function attach(store: ViewStore, root: HTMLElement, input: HTMLTextAreaE
     if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
     const target = e.target as HTMLElement;
     if (target !== input && target.matches("input, textarea, select, [contenteditable]")) return;
+    if (store.tape?.(e)) return e.preventDefault(), keys();
     if (store.tray.key(e, blankDraft)) return e.preventDefault(), keys();
     const node = focused();
     const primary = program.mac ? e.metaKey : e.ctrlKey;

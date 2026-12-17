@@ -1,7 +1,7 @@
 /* The tray (`omp.tray`): layout and hooks adapted from Tern 0.9.59 (121fc3e), omp-tray.css and omp-fleet.css.
  * MIT, Copyright (c) 2026 Stencil Labs, Inc. See TERN-LICENSE.txt.
  * The palette maps Tern's tokens onto the web's own. */
-.sf-col.sf-tray, .sf-tray-menu {
+.sf-col.sf-tray, .sf-tray-menu, .sf-col.sf-tape {
   --t2: color-mix(in srgb, var(--t1) 74%, var(--page));
   --t3: color-mix(in srgb, var(--t1) 56%, var(--page));
   --t4: color-mix(in srgb, var(--t1) 40%, var(--page));
@@ -29,29 +29,29 @@
   --tray-out: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* Each state's color: failed, running, done; queued and stopped are dim. */
-.sf-tray [data-status], .sf-tray-dots [data-status] { --fleet-c: var(--t4); --fleet-ink: var(--t2); }
-.sf-tray [data-status="failed"], .sf-tray-dots [data-status="failed"] { --fleet-c: var(--bad); --fleet-ink: var(--bad); }
-.sf-tray [data-status="running"], .sf-tray-dots [data-status="running"] { --fleet-c: var(--accent); --fleet-ink: var(--accent); }
-.sf-tray [data-status="done"], .sf-tray-dots [data-status="done"] { --fleet-c: var(--ok); --fleet-ink: var(--ok); }
+/* Each state's color: failed, running, done; queued and stopped are dim. The Work Tape shares them. */
+:is(.sf-tray, .sf-tray-dots, .sf-tape) [data-status] { --fleet-c: var(--t4); --fleet-ink: var(--t2); }
+:is(.sf-tray, .sf-tray-dots, .sf-tape) [data-status="failed"] { --fleet-c: var(--bad); --fleet-ink: var(--bad); }
+:is(.sf-tray, .sf-tray-dots, .sf-tape) [data-status="running"] { --fleet-c: var(--accent); --fleet-ink: var(--accent); }
+:is(.sf-tray, .sf-tray-dots, .sf-tape) [data-status="done"] { --fleet-c: var(--ok); --fleet-ink: var(--ok); }
 .sf-tray [data-status="running"][data-waiting], .sf-tray-dots [data-status="running"][data-waiting] { --fleet-c: var(--accent-ring); }
 
 /* The state's shape: ▲ failed, ○ queued, ● running, ✓ done, ■ stopped. */
-.sf-tray .sf-fg, .sf-tray-dots .sf-fg {
+:is(.sf-tray, .sf-tray-dots, .sf-tape) .sf-fg {
   --fg: var(--fleet-c, var(--t4));
   flex: none; display: inline-block; box-sizing: border-box; width: 8px; height: 8px; background: var(--fg);
 }
-.sf-tray .sf-fg[data-g="failed"], .sf-tray-dots .sf-fg[data-g="failed"] {
+:is(.sf-tray, .sf-tray-dots, .sf-tape) .sf-fg[data-g="failed"] {
   --fg: var(--bad); width: 0; height: 0; background: none;
   border-style: solid; border-color: transparent transparent var(--fg); border-width: 0 4.5px 8px;
 }
-.sf-tray .sf-fg[data-g="queued"], .sf-tray-dots .sf-fg[data-g="queued"] { background: none; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--fg); }
-.sf-tray .sf-fg[data-g="running"], .sf-tray-dots .sf-fg[data-g="running"] { border-radius: 50%; }
-.sf-tray .sf-fg[data-g="done"], .sf-tray-dots .sf-fg[data-g="done"] {
+:is(.sf-tray, .sf-tray-dots, .sf-tape) .sf-fg[data-g="queued"] { background: none; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--fg); }
+:is(.sf-tray, .sf-tray-dots, .sf-tape) .sf-fg[data-g="running"] { border-radius: 50%; }
+:is(.sf-tray, .sf-tray-dots, .sf-tape) .sf-fg[data-g="done"] {
   --fg: var(--ok); width: 4.5px; height: 8px; background: none;
   border: solid var(--fg); border-width: 0 1.6px 1.6px 0; transform: translateY(-1px) rotate(45deg);
 }
-.sf-tray .sf-fg[data-g="stopped"], .sf-tray-dots .sf-fg[data-g="stopped"] { width: 7px; height: 7px; border-radius: 1.5px; }
+:is(.sf-tray, .sf-tray-dots, .sf-tape) .sf-fg[data-g="stopped"] { width: 7px; height: 7px; border-radius: 1.5px; }
 
 .sf-col.sf-tray {
   position: relative; flex: none; display: flex; flex-direction: column; gap: 0;
