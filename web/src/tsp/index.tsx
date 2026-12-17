@@ -11,13 +11,15 @@ import { ViewStore, type SurfaceEvent } from "./store";
 import { symbols } from "./symbols";
 import { TextView } from "./text";
 import { SurfaceView } from "./view";
+import { work } from "./work";
 import controlsCss from "./controls.css?raw";
 import layoutCss from "./layout.css?raw";
 import symbolsCss from "./symbols.css?raw";
 import textCss from "./text.css?raw";
+import workCss from "./work.css?raw";
 
 // Each family of kinds brings its own sheet.
-const css = layoutCss + symbolsCss + controlsCss + textCss;
+const css = layoutCss + symbolsCss + controlsCss + textCss + workCss;
 const prose = {
   text: { View: TextView, props: ["text", "spans", "wrap", "truncate", "lines", "measure"] },
   md: { View: MarkdownView, props: ["text", "stream", "head"] },
@@ -48,7 +50,7 @@ let nextScope = 0;
 export function mountTsp(host: HTMLElement, options: Options) {
   const doc = host.ownerDocument;
   const mounted = new Map<string, Mounted>();
-  const renderers = { ...layout, ...panes, ...symbols, ...controls, ...prose, ...options.renderers };
+  const renderers = { ...layout, ...panes, ...symbols, ...controls, ...prose, ...work, ...options.renderers };
   const kinds = Object.keys(renderers);
   const registry: Registry = {
     kinds: Object.fromEntries(Object.entries(renderers).map(([kind, { props }]) => [kind, [...commonProps, ...props]])),
