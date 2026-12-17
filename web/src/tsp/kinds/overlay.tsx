@@ -1,7 +1,9 @@
 import { useLayoutEffect, useRef, type CSSProperties, type RefObject } from "react";
 import { object, type Node } from "../../engine";
 import { byData, classes, pick, plain, text, type NodeView, type Renderers } from "../common";
+import { useStore } from "../view";
 import { useNoticeCover } from "./chrome";
+import { SheetMotion } from "./sheet-motion";
 import { spans } from "./text";
 import { Icon } from "./symbols";
 
@@ -57,6 +59,7 @@ function place(root: HTMLElement, card: HTMLElement, anchor: Anchor, field: bool
 
 function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
   const p = node.props;
+  const store = useStore();
   const root = useRef<HTMLDivElement>(null);
   const card = useRef<HTMLDivElement>(null);
   const side = pick(p.side, ["right", "left", "bottom"]);
@@ -68,8 +71,17 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
   const modal = p.modal === true;
   // A caret anchor counts only on an editor or input.
   const field = useNodeValue(anchor?.id ?? "", target => target?.kind === "editor" || target?.kind === "input");
-  useCover(root, modal || size === "full");
+  useCover(root, p.hidden !== true && (modal || size === "full"));
   useNoticeCover(p.hidden !== true);
+  useLayoutEffect(() => {
+    const el = root.current!;
+    if (!anchor) (store.sheets ??= new SheetMotion()).draw(node.id, el, !el.closest(".sf-hidden"), store.sheetMotionReady);
+    else store.sheets?.forget(node.id, el);
+  });
+  useLayoutEffect(() => {
+    const el = root.current!;
+    return () => store.sheets?.forget(node.id, el);
+  }, [store, node.id]);
   const spot = useRef(() => {});
   spot.current = () => { if (anchor && root.current && card.current) place(root.current, card.current, anchor, field); };
   useLayoutEffect(() => spot.current());
@@ -96,7 +108,7 @@ function Overlay({ node, attrs, child, useNodeValue, press, emit }: NodeView) {
   // sheet sends its outside action first and then still reaches what it pressed, in main or the dock.
   // Beside the conversation (view.tsx fitReaderPanels), the dock is the composer's and a press there
   // leaves the sheet open.
-  const through = !!away && !modal && (side === "left" || side === "right");
+  const through = !!away && !modal && p.hidden !== true && (side === "left" || side === "right");
   const sent = useRef(emit);
   sent.current = emit;
   useLayoutEffect(() => {

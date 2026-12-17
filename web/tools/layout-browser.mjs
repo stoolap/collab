@@ -392,6 +392,8 @@ export async function verifyComposerLayout({ evaluate, send, shots, capture }, {
     assert.ok(end.gap <= 1 && end.lastVisible && !end.jump, `jump shows the whole last line at ${width}px: ${JSON.stringify(end)}`);
   }
   console.log("Chromium: the unread button and Tab hint stay clear of the reply thread and caret");
+  // Measure final geometry without translating the card or reader. Motion has its own checks.
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   for (const width of [360, 768, 1100, 1280, 1440, 1920]) {
     const resize = width => send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
     await resize(width);
@@ -476,6 +478,7 @@ export async function verifyComposerLayout({ evaluate, send, shots, capture }, {
     assert.ok(Math.abs((await layout()).row.top - reading.row.top) <= 2, "the row being read stays in place on close");
   }
   console.log("Chromium: side panels reserve space only where the composer's 720px column fits whole, else open over; neither loses the reading position");
+  await send("Emulation.setEmulatedMedia", { features: [] });
   await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
 }
 

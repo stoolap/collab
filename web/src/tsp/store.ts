@@ -4,6 +4,7 @@ import { clamp, masked, type FieldFiles, type FieldName, type KeyBoxes } from ".
 import { Controls } from "./input/form";
 import type { KeyModes } from "./input/keys";
 import { TrayKeys } from "./input/tray-keys";
+import type { SheetMotion } from "./kinds/sheet-motion";
 
 const empty: readonly string[] = [];
 const regions = new Set(["main", "dock", "layer"]);
@@ -58,6 +59,9 @@ export class ViewStore {
   readonly #local = new Map<string, FieldLocal>();
   readonly fields = new Map<string, FieldDom>();
   readonly tray = new TrayKeys(this);
+  sheets?: SheetMotion;
+  sheetMotionReady = false;
+  #firstPaint = 0;
   #press?: Press;
   /** The `el` checkboxes and radios the user flipped. */
   readonly controls: Controls = new Controls(this);
@@ -144,6 +148,7 @@ export class ViewStore {
 
   update(delta?: Delta) {
     this.#roots = this.surface.roots;
+    if (delta && !delta.error) this.sheets?.beforeDraw(this, delta);
     const press = this.#press;
     if (press && (!delta || delta.reset || !this.#matches(press) ||
       delta.changes.some(change => change.type === "del" && press.branch.includes(change.id)))) press.cancelled = true;
@@ -162,10 +167,23 @@ export class ViewStore {
     for (const id of touched) this.#listeners.get(id)?.forEach(notify => notify());
   }
 
+  enableSheetMotionAfterPaint() {
+    if (!this.#firstPaint) this.#firstPaint = requestAnimationFrame(() => { this.sheetMotionReady = true; });
+  }
+
   close() {
     this.#live = false;
+    cancelAnimationFrame(this.#firstPaint);
+    this.sheets?.dispose();
     this.#press = undefined;
     this.#aheadTimers.forEach(clearTimeout);
+  }
+
+  restoreComposer(surface: HTMLElement) {
+    const editor = Array.from(surface.querySelectorAll<HTMLElement>(".sf-dock .sf-editor[data-id]"))
+      .find(el => this.canAct(el.dataset.id))?.dataset.id;
+    this.#focus(editor ?? null);
+    this.keys?.();
   }
 
   #reconcileField(id: string, node: Node | undefined, local: FieldLocal) {

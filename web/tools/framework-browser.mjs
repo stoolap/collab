@@ -15,6 +15,7 @@ import { pageFault } from "./page-faults.mjs";
 import { captureField, capturePreview, captureRecordings, installRecordingPage, verifyContent,
   verifyGestures, verifyStandalone } from "./recording-browser.mjs";
 import { verifyScrolling } from "./scroll-browser.mjs";
+import { verifySheetMotion } from "./sheet-browser.mjs";
 import { capturePalette, verifyKindStyles, verifyRichSpans, verifyStyles } from "./style-browser.mjs";
 import { verifyThemeMeasures } from "./theme-browser.mjs";
 
@@ -100,6 +101,7 @@ try {
     if (run("layout")) {
       await verifySpendLayout(ctx, gestures);
       await verifyComposerLayout(ctx, gestures);
+      await verifySheetMotion(ctx, gestures);
     }
     if (run("recordings")) await verifyGestures(ctx, gestures, corpusRecords);
     if (run("input")) await verifyComposerActions(ctx);

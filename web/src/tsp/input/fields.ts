@@ -209,7 +209,7 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     root.dataset.sheet === "beside" && !root.querySelector(".sf-dock.sf-covered");
   // A dock field under a sheet keeps its focus but edits nothing locally: its keys go to the program.
   const underSheet = (node: Node) => inDock(store, node) && (!!root.querySelector(".sf-dock.sf-covered") ||
-    root.dataset.sheet !== "beside" && !!root.querySelector(".sf-layer > .sf-overlay.at-side:is(.side-left, .side-right):not(.sf-hidden)"));
+    root.dataset.sheet !== "beside" && !!root.querySelector(".sf-layer > .sf-overlay.at-side:is(.side-left, .side-right):not(.sf-hidden, .sf-sheet-exit)"));
   const local = (node?: Node): node is Node => native(store, node) && !underSheet(node);
 
   // Address an edit to the field when it has a selection or shares the pane with a side sheet.

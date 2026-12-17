@@ -85,6 +85,12 @@
   --theme-motion-text-pulse: 1.6s;
   --theme-motion-fade: .12s;
   --theme-motion-dismiss: .18s;
+  --theme-motion-sheet-slide: .32s;
+  --theme-motion-sheet-enter: .22s;
+  --theme-motion-sheet-dim: .2s;
+  --theme-motion-sheet-exit: var(--theme-motion-dismiss);
+  --theme-motion-sheet-fade: var(--theme-motion-fade);
+  --theme-motion-sheet-easing: cubic-bezier(.16, 1, .3, 1);
   --theme-motion-reveal: .4s;
   --theme-motion-draw: .6s;
   --theme-motion-trace: .9s;

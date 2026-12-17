@@ -5,6 +5,7 @@ import { attrsFor, classes, text, type Renderer } from "./common";
 import { attach, describe } from "./input/fields";
 import { FoldedMain, type FoldOptions, type FoldSlots, type RevealFold } from "./kinds/fold";
 import { ImagePreview } from "./kinds/image-preview";
+import { reduceSheetMotion, sheetTiming } from "./kinds/sheet-motion";
 import type { ViewStore } from "./store";
 
 const regionIds = ["main", "dock", "layer"] as const;
@@ -74,6 +75,10 @@ function Region({ store, id, scope, app, fold, reveal }: {
   const rootId = store.surface.id;
   const subscribe = useCallback((notify: () => void) => store.subscribe(rootId, notify), [store, rootId]);
   const roots = useSyncExternalStore(subscribe, store.roots);
+  // Wait for React to commit the first scene, not just for the first frame to reach the store.
+  useLayoutEffect(() => {
+    if (node || roots.length) store.enableSheetMotionAfterPaint();
+  }, [store, node, roots]);
   return <div ref={region} className={classes("sf-region", `sf-${id}`, store.surface.options.font === "sans" && "sf-sans")}
     data-scope={scope} data-surface={text(store.surface.options.role)} data-role={text(node?.props.role)} data-app={app}>
     {id === "main" && fold && (fold.foldWork || fold.foldThinking)
@@ -86,55 +91,73 @@ function Region({ store, id, scope, app, fold, reveal }: {
 // The one place that decides whether a side panel sits beside the conversation or over it. Beside, the
 // conversation and the dock move aside (`--sf-reader-left` and `--sf-reader-right`) and the surface has
 // `data-sheet="beside"`, so the composer keeps its typing. Over, the full-height panel covers the dock as in Tern.
-function fitReaderPanels(surface: HTMLElement, layer: HTMLElement) {
+function fitReaderPanels(surface: HTMLElement, layer: HTMLElement, store: ViewStore) {
   if (typeof ResizeObserver === "undefined") return;
-  const side = ":scope > .sf-overlay.at-side:is(.side-left, .side-right):not(.modal, .sf-hidden)";
-  let panels: [Element, Element][] = [];
+  const side = ":scope > .sf-overlay.at-side:is(.side-left, .side-right):not(.modal, .sf-hidden, .sf-sheet-exit)";
+  let panels: [HTMLElement, HTMLElement][] = [];
   let left = 0, right = 0;
-  const fit = () => {
+  let moving: Animation[] = [];
+  const fit = (kind?: "slide" | "exit") => {
     let start = 0, end = 0;
     if (panels.length) {
-      const bounds = layer.getBoundingClientRect();
       for (const [panel, card] of panels) {
-        const rect = card.getBoundingClientRect();
-        if (!rect.width) continue;
-        if (panel.classList.contains("side-left")) start = Math.max(start, rect.right - bounds.left);
-        else end = Math.max(end, bounds.right - rect.left);
+        // Transforms do not change offsetWidth or the padding that sets the card's inset.
+        const width = card.offsetWidth;
+        if (!width) continue;
+        const css = getComputedStyle(panel);
+        if (panel.classList.contains("side-left")) start = Math.max(start, width + parseFloat(css.paddingLeft));
+        else end = Math.max(end, width + parseFloat(css.paddingRight));
       }
       // Beside only while the composer's whole column still fits; otherwise the panel opens over and nothing moves.
       const css = getComputedStyle(surface);
       const column = parseFloat(css.getPropertyValue("--sf-reader-column"));
-      if (bounds.width - start - end - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) < column) start = end = 0;
+      if (layer.clientWidth - start - end - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight) < column) start = end = 0;
     }
+    if (left === start && right === end) return;
+    const main = kind && store.sheetMotionReady && !reduceSheetMotion(surface) && surface.querySelector<HTMLElement>(".sf-main");
+    const before = main && main.getBoundingClientRect();
+    moving.forEach(animation => animation.cancel());
+    moving = [];
     if (left !== start) surface.style.setProperty("--sf-reader-left", `${start}px`);
     if (right !== end) surface.style.setProperty("--sf-reader-right", `${end}px`);
     if (start || end) surface.dataset.sheet = "beside";
     else delete surface.dataset.sheet;
     left = start; right = end;
+    if (!main || !before || !kind || typeof main.animate !== "function") return;
+    const after = main.getBoundingClientRect();
+    const dx = before.left - after.left;
+    if (Math.abs(dx) < 1 || Math.abs(before.width - after.width) > 1) return;
+    const timing = sheetTiming(surface, kind);
+    const parts = surface.querySelectorAll<HTMLElement>(":scope > :is(.sf-main-viewport, .sf-dock)");
+    moving = Array.from(parts, part => part.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], timing));
   };
   // Watch the layer and the cards, not the conversation whose width they change.
-  const sizes = new ResizeObserver(fit);
+  const sizes = new ResizeObserver(() => fit());
   const changed = new MutationObserver(watch);
   function watch() {
     changed.disconnect();
     changed.observe(layer, { childList: true });
-    for (const el of layer.children) if (el.classList.contains("sf-overlay")) {
+    for (const el of layer.children) if (el.classList.contains("sf-overlay") && !el.classList.contains("sf-sheet-exit")) {
       changed.observe(el, { attributes: true, attributeFilter: ["class"] });
     }
     sizes.disconnect();
+    const previous = panels;
     panels = [];
-    for (const panel of layer.querySelectorAll(side)) {
-      const card = panel.querySelector(":scope > .sf-ov-card");
+    for (const panel of layer.querySelectorAll<HTMLElement>(side)) {
+      const card = panel.querySelector<HTMLElement>(":scope > .sf-ov-card");
       if (!card) continue;
       panels.push([panel, card]);
       sizes.observe(card, { box: "border-box" });
     }
     if (panels.length) sizes.observe(layer);
-    fit();
+    const opened = panels.some(([panel]) => !previous.some(([old]) => old === panel));
+    const closed = previous.some(([panel]) => !panels.some(([next]) => next === panel));
+    fit(opened ? "slide" : closed ? "exit" : undefined);
   }
   watch();
   return () => {
     sizes.disconnect(); changed.disconnect();
+    moving.forEach(animation => animation.cancel());
     surface.style.removeProperty("--sf-reader-left");
     surface.style.removeProperty("--sf-reader-right");
     delete surface.dataset.sheet;
@@ -200,8 +223,8 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader }: {
   useLayoutEffect(() => {
     const el = surface.current!;
     const layer = reader && mode === "inline" && el.querySelector<HTMLElement>(":scope > .sf-layer");
-    if (layer) return fitReaderPanels(el, layer);
-  }, [reader, mode]);
+    if (layer) return fitReaderPanels(el, layer, store);
+  }, [reader, mode, store]);
   const reading = reader && mode === "inline";
   return <StoreContext.Provider value={store}><ToastProvider><div className={classes("sf-surface", reading && "sf-reader")} ref={surface} tabIndex={-1} data-theme={dark ? "dark" : "light"} data-mode={text(store.surface.options.mode)}
     onKeyDownCapture={reading ? showTabFocus : undefined} onPointerDownCapture={reading ? hideTabFocus : undefined}><ImagePreview store={store}>

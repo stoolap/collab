@@ -15,6 +15,12 @@
 .sf-overlay.at-center { justify-content: center; }
 .sf-overlay.at-top { justify-content: flex-start; padding-top: var(--theme-overlay-start); }
 .sf-overlay.at-bottom { justify-content: flex-end; padding-bottom: var(--theme-space-16); }
+.sf-overlay { --sf-sheet-offset: scale(.96); }
+.sf-overlay:is(.at-bottom, .side-bottom) { --sf-sheet-offset: translateY(calc(100% + var(--theme-space-16))); }
+.sf-overlay.at-top { --sf-sheet-offset: translateY(calc(-100% - var(--theme-overlay-start))); }
+.sf-overlay.side-left { --sf-sheet-offset: translateX(calc(-100% - var(--theme-space-8))); }
+.sf-overlay.side-right { --sf-sheet-offset: translateX(calc(100% + var(--theme-space-8))); }
+.sf-overlay.sf-sheet-exit, .sf-sheet-exit * { pointer-events: none !important; }
 .sf-ov-dim { position: absolute; inset: 0; background: var(--sf-dim); pointer-events: auto; }
 .sf-ov-card {
   position: relative; display: flex; flex-direction: column; min-height: 0; max-height: 100%;
