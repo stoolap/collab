@@ -1,6 +1,7 @@
 import { type CSSProperties, useLayoutEffect, useRef, useState } from "react";
 import { object } from "../engine";
-import { classes, extent, number, pick, spans, text, token, type NodeView, type Renderers } from "./common";
+import { classes, extent, number, pick, text, token, type NodeView, type Renderers } from "./common";
+import { spans } from "./text";
 import { Icon } from "./symbols";
 
 const gap = (value: unknown) => `gap-${token(value) ?? "none"}`;

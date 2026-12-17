@@ -2,7 +2,7 @@ import { useId, type CSSProperties, type ReactNode } from "react";
 import { object } from "../engine";
 import { classes, pick, plain, text, tone, type NodeView, type Renderers } from "./common";
 import { clamp01 } from "./motion";
-import { ink, styled } from "./text";
+import { ink, spans } from "./text";
 
 const finite = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : undefined;
 const records = (value: unknown) => Array.isArray(value) ? value.filter(object) : [];
@@ -128,7 +128,7 @@ function Line({ p, area }: { p: Record<string, unknown>; area: boolean }) {
     while (i >= 0 && s.points[i].value === undefined) i--;
     return i < 0 ? undefined : { x: x(i), v: place(s.points[i].value!), value: s.points[i].value! };
   });
-  const lastValue = !several && ends[0] ? (p.last === false ? undefined : p.last === undefined || p.last === true ? withUnit(ends[0].value, unit) : styled(p.last)) : undefined;
+  const lastValue = !several && ends[0] ? (p.last === false ? undefined : p.last === undefined || p.last === true ? withUnit(ends[0].value, unit) : spans(p.last)) : undefined;
   // More than 8 labels are thinned evenly; the first aligns left and the last right.
   const named = labels.map((label, i) => ({ label, i })).filter(entry => entry.label);
   const every = Math.ceil(named.length / 8);
@@ -211,9 +211,9 @@ function Donut({ p, size }: { p: Record<string, unknown>; size: string }) {
               style={vars({ "--sc": part.color, "--i": i })}><title>{tip(part)}</title></circle>;
           })}
         </svg>
-        <div className="ctr"><span className="tot">{p.total != null ? styled(p.total) : withUnit(total, unit)}</span></div>
+        <div className="ctr"><span className="tot">{p.total != null ? spans(p.total) : withUnit(total, unit)}</span></div>
       </div>
-      <span className={classes("cap", plain(p.caption) === "" && "off")}>{styled(p.caption)}</span>
+      <span className={classes("cap", plain(p.caption) === "" && "off")}>{spans(p.caption)}</span>
     </div>
     <div className="leg">{parts.map((part, i) => <div key={i} className="lr" title={tip(part)} style={vars({ "--sc": part.color, "--i": i })}>
       <i className="dot" /><span className="t">{part.label}</span><span className="v">{part.shown === undefined ? "" : withUnit(part.shown, unit)}</span>
@@ -235,7 +235,7 @@ function Chart({ node: { props: p }, attrs }: NodeView) {
   return <div {...attrs} data-kind={kind} data-size={size} role="figure" aria-label={attrs["aria-label"] ?? (summary || undefined)}
     style={{ ...attrs.style, ...vars({ "--chart-c": ink(p.token) }) }}>
     {body}
-    {summary && <div className="sum">{styled(p.summary)}</div>}
+    {summary && <div className="sum">{spans(p.summary)}</div>}
   </div>;
 }
 

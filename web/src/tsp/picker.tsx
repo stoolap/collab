@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { object } from "../engine";
-import { byData, classes, number, pick, plain, spans, text, type NodeView, type Renderers } from "./common";
+import { byData, classes, number, pick, plain, text, type NodeView, type Renderers } from "./common";
+import { spans } from "./text";
 import { useCover } from "./overlay";
 import { Icon } from "./symbols";
 

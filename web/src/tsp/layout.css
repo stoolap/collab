@@ -76,7 +76,7 @@
 .sf-card.bare > .sf-card-head, .sf-card.inset > .sf-card-body { padding: 0; }
 .sf-section-body, .sf-card.bare > .sf-card-body { padding-inline-start: 24px; }
 .sf-card-end { margin-inline-start: auto; }
-.sf-card-meta, .sf-empty-text, .sf-rule-time, [data-span="muted"] { color: color-mix(in srgb, currentColor 65%, transparent); }
+.sf-card-meta, .sf-empty-text, .sf-rule-time { color: color-mix(in srgb, currentColor 65%, transparent); }
 .sf-head, .sf-empty-title { font-weight: 600; }
 .sf-chip { margin-inline-start: auto; border-radius: 1em; padding-inline: .5em; background: var(--outline); }
 .sf-chev { border: solid currentColor; border-width: 0 1px 1px 0; padding: 3px; margin-inline: 3px; rotate: 45deg; }

@@ -1,7 +1,7 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { object } from "../engine";
 import { classes, pick, plain, text, tone, type NodeView, type Renderers } from "./common";
-import { ink, styled } from "./text";
+import { ink, spans } from "./text";
 
 const finite = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : undefined;
 export const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
@@ -18,7 +18,7 @@ function Spinner({ node: { props: p }, attrs }: NodeView) {
       : style === "orbit" ? <span className="sf-orbit" aria-hidden="true"><i /></span>
       : style === "mark" ? <span className="sf-spindle" aria-hidden="true"><i /><i /><i /></span>
       : <span className={`sf-spin ${style}`} aria-hidden="true"><span className="strip">{Array.from(frames[style], (glyph, i) => <span key={i}>{glyph}</span>)}</span></span>}
-    <span className={classes("lbl", !label && "sf-hidden")}>{styled(p.label)}</span>
+    <span className={classes("lbl", !label && "sf-hidden")}>{spans(p.label)}</span>
   </span>;
 }
 
@@ -28,7 +28,7 @@ function Shimmer({ node: { props: p }, attrs }: NodeView) {
   const colors = { "--sh-lo": ink(palette.low), "--sh-mid": ink(palette.mid), "--sh-hi": ink(palette.high) };
   return <span {...attrs} className={classes(attrs.className, p.mode === "kitt" && "kitt")} aria-label={attrs["aria-label"] ?? plain(value)}
     style={{ ...attrs.style, ...colors } as CSSProperties}>
-    <span className="sf-fx-shimmer">{styled(value)}</span>
+    <span className="sf-fx-shimmer">{spans(value)}</span>
   </span>;
 }
 
@@ -89,7 +89,7 @@ function Progress({ node: { props: p }, attrs }: NodeView) {
   return <div {...attrs} className={classes(attrs.className, value === undefined && "indeterminate")} role="progressbar"
     aria-valuemin={0} aria-valuemax={100} aria-valuenow={value} style={{ ...attrs.style, "--v": value === undefined ? undefined : value / 100 } as CSSProperties}>
     <div className="track"><div className="fill" /></div>
-    <span className={classes("lbl", !hasSpans(p.label) && "sf-hidden")}>{styled(p.label)}</span>
+    <span className={classes("lbl", !hasSpans(p.label) && "sf-hidden")}>{spans(p.label)}</span>
   </div>;
 }
 
@@ -121,9 +121,9 @@ function Stats({ node: { props: p }, attrs }: NodeView) {
   const items = Array.isArray(p.items) ? p.items.filter(object) : [];
   return <div {...attrs} role="list">
     {items.map((item, i) => <div key={i} className="sf-stat" role="listitem" data-tone={tone(item.tone)} title={text(item.title)}>
-      <div className="sf-stat-label">{styled(item.label)}</div>
-      <div className="sf-stat-value">{styled(item.value)}</div>
-      {item.sub != null && <div className="sf-stat-sub">{styled(item.sub)}</div>}
+      <div className="sf-stat-label">{spans(item.label)}</div>
+      <div className="sf-stat-value">{spans(item.value)}</div>
+      {item.sub != null && <div className="sf-stat-sub">{spans(item.sub)}</div>}
     </div>)}
   </div>;
 }

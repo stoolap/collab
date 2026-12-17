@@ -1,6 +1,7 @@
 import { createContext, type CSSProperties, useContext, useId, useLayoutEffect, useRef } from "react";
 import { object, type Node } from "../engine";
-import { classes, extent, number, ownClick, pick, plain, spans, text, type NodeView, type Renderers } from "./common";
+import { classes, extent, number, ownClick, pick, plain, text, type NodeView, type Renderers } from "./common";
+import { spans } from "./text";
 import { Icon, Keys } from "./symbols";
 
 const sizes = ["sm", "md"];

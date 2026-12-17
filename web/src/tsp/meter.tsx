@@ -3,7 +3,7 @@ import { object } from "../engine";
 import { classes, pick, plain, text, tone, type NodeView, type Renderers } from "./common";
 import { clamp01 } from "./motion";
 import { Icon } from "./symbols";
-import { ink, styled } from "./text";
+import { ink, spans } from "./text";
 
 const finite = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : undefined;
 type Part = { start: number; size: number; color?: string; gap: boolean; hatch: boolean; label?: string };
@@ -176,8 +176,8 @@ function Meter(view: NodeView) {
       : style === "blocks" ? <Blocks parts={drawn} value={value} cells={stepped ?? blockRows[size] * 10} />
       : style === "wave" ? <Wave value={whole ?? 0} />
       : <Bar view={view} parts={drawn} value={value} marks={marks} />}
-    {plain(p.label) !== "" && <span className="sf-mt-lbl">{styled(p.label)}</span>}
-    {plain(p.total) !== "" && <span className="sf-mt-total">{styled(p.total)}</span>}
+    {plain(p.label) !== "" && <span className="sf-mt-lbl">{spans(p.label)}</span>}
+    {plain(p.total) !== "" && <span className="sf-mt-total">{spans(p.total)}</span>}
   </div>;
 }
 

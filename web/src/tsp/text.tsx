@@ -5,6 +5,8 @@ import { linkKind } from "./markdown-tokens";
 import { KeyChord } from "./symbols";
 
 type Run = { t: string; s?: string; href?: string; title?: string; fx?: string };
+type Hits = readonly (readonly [number, number])[];
+const noHits: Hits = [];
 const semantic = new Set("muted dim strong em accent success warning error info pending title code mono path key link num ins del mark typo icon hide".split(" "));
 const aliases: Record<string, string> = {
   borderAccent: "accent", customMessageLabel: "accent", mdListBullet: "accent", statusLineModel: "accent", syntaxFunction: "accent", thinkingMedium: "accent",
@@ -42,39 +44,42 @@ export function ProseLink({ href, children, className }: { href: string; childre
     : <span className={className} data-href={href} title={href}>{children}</span>;
 }
 
-function paint(run: Run): ReactNode {
+function paint(run: Run, from: number, hits: Hits): ReactNode {
   const { t, s, fx, href } = run;
-  if (!s && !fx && !href && !run.title) return t;
-  const mapped = tokens(s).flatMap(token => semantic.has(token) ? [token] : Object.hasOwn(aliases, token) ? [aliases[token]] : []);
-  const themed = tokens(s).find(token => Object.hasOwn(aliases, token));
+  if (!s && !fx && !href && !run.title) return hits.length ? marked(t, from, hits) : t;
+  const names = tokens(s);
+  const mapped = names.flatMap(token => semantic.has(token) ? [token] : Object.hasOwn(aliases, token) ? [aliases[token]] : []);
+  const themed = names.find(token => Object.hasOwn(aliases, token));
   const dir = mapped.includes("path") ? t.lastIndexOf("/") + 1 : 0;
-  const contents = mapped.includes("key") && /^[\w-]+(?:\+[\w-]+)*$/.test(t) ? <KeyChord keys={t} />
-    : dir ? <><span className="dir">{t.slice(0, dir)}</span>{t.slice(dir)}</> : t;
-  const cls = classes([...new Set(mapped)].map(token => `sf-t-${token}`).join(" "), fx && `sf-fx-${fx}`);
-  const span = <span className={cls || undefined} title={run.title ?? (mapped.includes("key") ? t : undefined)} aria-hidden={mapped.includes("icon") || undefined}
+  const contents = !hits.length && mapped.includes("key") && /^[\w-]+(?:\+[\w-]+)*$/.test(t) ? <KeyChord keys={t} />
+    : dir ? <><span className="dir">{marked(t.slice(0, dir), from, hits)}</span>{marked(t.slice(dir), from + dir, hits)}</> : marked(t, from, hits);
+  const cls = classes("sf-run", [...new Set(mapped)].map(token => `sf-t-${token}`).join(" "), fx && `sf-fx-${fx}`);
+  const span = <span className={cls} title={run.title ?? (mapped.includes("key") ? t : undefined)} aria-hidden={mapped.includes("icon") || undefined}
     style={themed ? { color: `var(--omp-${themed}, var(--sf-ink, currentColor))` } : undefined}>{contents}</span>;
   return href ? <ProseLink href={href}>{span}</ProseLink> : span;
 }
 
-const paintRuns = (runs: Run[]) => runs.map((run, i) => <Fragment key={i}>{paint(run)}</Fragment>);
-/** Spans (a string or a span list) with their style tokens and `fx`, as `text` draws them. */
-export const styled = (value: unknown): ReactNode => paintRuns(readRuns(value));
-
-// The color a span token draws text in; the same defaults as the `.sf-t-*` rules in text.css.
-const inks: Readonly<Record<string, string>> = {
-  muted: "var(--sf-c-muted, color-mix(in srgb, var(--t1) 68%, var(--page)))",
-  dim: "var(--sf-c-dim, color-mix(in srgb, var(--t1) 53%, var(--page)))",
-  accent: "var(--sf-c-accent)", link: "var(--sf-c-link, var(--sf-c-accent))", path: "var(--sf-c-path, var(--sf-c-accent))",
-  success: "var(--sf-c-success, light-dark(#236349, #89d2a8))", warning: "var(--sf-c-warning, light-dark(#775114, #edc277))",
-  error: "var(--sf-c-error, light-dark(#a13049, #ffa1ad))", info: "var(--sf-c-info, light-dark(#245b85, #8bc6f2))",
-};
-Object.assign(inks, { ins: inks.success, pending: inks.warning, del: inks.error, num: inks.info });
-/** The color of a span token (its first word, an omp theme token maps to its own), or undefined for one that names no color. */
+const inkNames = new Set(["muted", "dim", "accent", "link", "path", "success", "warning", "error", "info", "ins", "pending", "del", "num"]);
+/** Resolve the first token against the span palette. No ink lets the caller use its default. */
 export function ink(value: unknown): string | undefined {
   const first = tokens(text(value))[0];
   const name = first && Object.hasOwn(aliases, first) ? aliases[first] : first;
-  return name && Object.hasOwn(inks, name) ? inks[name] : undefined;
+  return name && inkNames.has(name) ? `var(--sf-ink-${name})` : undefined;
 }
+
+function paintRuns(runs: Run[], hits: Hits = noHits) {
+  let from = 0;
+  return runs.map((run, i) => {
+    const contents = paint(run, from, hits);
+    from += run.t.length;
+    return <Fragment key={i}>{contents}</Fragment>;
+  });
+}
+
+export function spans(value: unknown, hits: Hits = noHits): ReactNode {
+  return Array.isArray(value) ? paintRuns(readRuns(value), hits) : hits.length ? marked(text(value) ?? "", 0, hits) : text(value);
+}
+
 const visible = (runs: Run[]) => runs.filter(run => !has(run, "hide"));
 export const visibleText = (value: unknown) => typeof value === "string" ? value : visible(readRuns(value)).map(run => run.t).join("");
 const size = (value: string) => Array.from(value).length;
@@ -143,4 +148,20 @@ export function TextView({ node: { props: p }, attrs }: NodeView) {
     title={title}>
     {runs && single && edge ? <FitText runs={runs} mode={edge} /> : runs ? paintRuns(runs) : plain}
   </div>;
+}
+// `hits` are sorted, disjoint UTF-16 ranges over the whole value; `from` is where `t` starts in it.
+function marked(t: string, from: number, hits: Hits): ReactNode {
+  if (!hits.length) return t;
+  const parts: ReactNode[] = [];
+  let at = 0;
+  for (const [start, end] of hits) {
+    const a = Math.max(start - from, at), b = Math.min(end - from, t.length);
+    if (b <= a) continue;
+    if (a > at) parts.push(t.slice(at, a));
+    parts.push(<mark key={a} className="sf-mark">{t.slice(a, b)}</mark>);
+    at = b;
+  }
+  if (!parts.length) return t;
+  if (at < t.length) parts.push(t.slice(at));
+  return parts;
 }

@@ -393,6 +393,42 @@ try {
     else all.push({ ...event });
     return all;
   }, []);
+  const readKind = kind => readFileSync(new URL(`${kind}.jsonl`, fixtures), "utf8").trim().split("\n").map(JSON.parse)
+    .filter(record => record.dir === "out");
+  const paint = async (kind, dark, selector, read) => {
+    await evaluate(`window.drawKind(${JSON.stringify(readKind(kind))}, ${dark})`);
+    return evaluate(`(${read})(document.querySelector('.tsp-surface').shadowRoot, ${JSON.stringify(selector)})`);
+  };
+  for (const dark of [false, true]) {
+    const { diff, highlighted } = await paint("item", dark, ".sf-item-label", (root, selector) => {
+      const labels = ["main.add", "main.del"].map(id => root.querySelector(`[data-id="${id}"] ${selector}`));
+      const diff = labels.map(label => {
+        const sign = getComputedStyle(label.firstElementChild);
+        return { color: sign.color, font: sign.fontFamily, normal: getComputedStyle(label).color };
+      });
+      return { diff, highlighted: [...labels[0].querySelectorAll("mark")].map(mark => mark.textContent).join("") };
+    });
+    const warning = await paint("seg", dark, '[data-id="dock.bar.spans"] .sf-seg-t', (root, selector) => {
+      const label = root.querySelector(selector);
+      return [getComputedStyle(label.lastElementChild).color, getComputedStyle(label).color];
+    });
+    if (shots) await capture(`kind-seg${dark ? "-dark" : ""}`);
+    const statFont = await paint("stats", dark, '[data-id="main.four"] .sf-stat-value .sf-t-mono', (root, selector) =>
+      getComputedStyle(root.querySelector(selector)).fontFamily);
+    const meterColors = await paint("meter", dark, '[data-id="main.bars.parts.m"] .sf-mt-part', (root, selector) =>
+      [...root.querySelectorAll(selector)].map(part => getComputedStyle(part).backgroundColor));
+    assert.notEqual(diff[0].color, diff[1].color, "diff signs use distinct addition and removal colors");
+    for (const sign of diff) {
+      assert.notEqual(sign.color, sign.normal, "diff signs are not the default label color");
+      assert.match(sign.font, /monospace/, "diff signs use a monospace font");
+    }
+    assert.notEqual(warning[0], warning[1], "a warning span in seg has its own color");
+    assert.match(statFont, /monospace/, "a stat value uses the shared mono style");
+    assert.equal(meterColors[1], diff[0].color, "the success meter fill and ins span share a palette");
+    assert.equal(new Set(meterColors).size, 3, "meter parts keep distinct token colors");
+    assert.equal(highlighted, "changed line", "list search highlights a match across formatted spans");
+  }
+  console.log("Chromium: rich spans keep the diff colors, mono and segment warning in both themes");
   // Tern's harness key commands, made with the real keyboard and IME. The harness names Ctrl `Meta` and Super `Control`.
   const harness = async (command, text) => {
     if (command === "type") {
@@ -417,7 +453,7 @@ try {
   const checked = [];
   for (const file of readdirSync(new URL("events/", fixtures)).filter(name => name.endsWith(".gestures"))) {
     const kind = file.slice(0, -".gestures".length);
-    const records = readFileSync(new URL(`${kind}.jsonl`, fixtures), "utf8").trim().split("\n").map(JSON.parse).filter(record => record.dir === "out");
+    const records = readKind(kind);
     await evaluate(`window.drawKind(${JSON.stringify(records)}, false)`);
     if (shots) await capture(`kind-${kind}`);
     for (const line of readFileSync(new URL(`events/${file}`, fixtures), "utf8").trim().split("\n")) {

@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { object } from "../engine";
-import { classes, number, ownClick, pick, spans, text, type NodeView } from "./common";
+import { classes, number, ownClick, pick, text, type NodeView } from "./common";
+import { spans } from "./text";
 import { Icon } from "./symbols";
 
 function Slot({ id, right, view }: { id: string; right: boolean; view: NodeView }) {

@@ -3,3 +3,5 @@
 {"ev":"select","id":"main","item":"main.spans","sf":"s1"}
 {"ev":"activate","id":"main","item":"main.spans","sf":"s1"}
 {"ev":"action","id":"main.action","act":"open","sf":"s1"}
+{"ev":"action","id":"main.add","act":"mark-added","sf":"s1"}
+{"ev":"action","id":"main.link","act":"open-linked-row","sf":"s1"}

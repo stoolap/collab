@@ -2,3 +2,6 @@ click main.plain
 dblclick main.spans
 click main.disabled
 click main.action
+click [data-id="main.add"] .sf-t-ins
+click [data-id="main.link"] .sf-t-strong
+click [data-id="main.link"] .sf-link

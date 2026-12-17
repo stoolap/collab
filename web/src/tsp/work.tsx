@@ -1,6 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { object } from "../engine";
-import { classes, number, ownClick, pick, spans, text, type NodeView, type Renderers } from "./common";
+import { classes, number, ownClick, pick, text, type NodeView, type Renderers } from "./common";
+import { spans } from "./text";
 import { Icon, Keys } from "./symbols";
 
 const records = (value: unknown) => Array.isArray(value) ? value.filter(object) : [];

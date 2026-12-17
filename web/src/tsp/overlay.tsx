@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, type CSSProperties, type RefObject } from "react";
 import { object, type Node } from "../engine";
-import { byData, classes, pick, plain, spans, text, type NodeView, type Renderers } from "./common";
+import { byData, classes, pick, plain, text, type NodeView, type Renderers } from "./common";
+import { spans } from "./text";
 import { Icon } from "./symbols";
 
 /** While `active`, mark the surface's `main` and `dock` as covered by a sheet (`.sf-covered`). */

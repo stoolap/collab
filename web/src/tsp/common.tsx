@@ -78,32 +78,5 @@ export function attrsFor({ id, kind, props: p }: Node, implemented: boolean): No
   };
 }
 
-export function spans(value: unknown, hits: readonly (readonly [number, number])[] = []): ReactNode {
-  if (!Array.isArray(value)) return hits.length ? marked(text(value) ?? "", 0, hits) : text(value);
-  let at = 0;
-  return value.map((span, i) => {
-    if (!object(span)) return null;
-    const t = text(span.t) ?? "";
-    at += t.length;
-    return <span key={i} data-span={text(span.s)}>{hits.length ? marked(t, at - t.length, hits) : t}</span>;
-  });
-}
-
 /** The plain text of a string or spans value. */
-export const plain = (value: unknown) => Array.isArray(value) ? value.map(span => object(span) ? text(span.t) ?? "" : "").join("") : text(value) ?? "";
-
-// `hits` are sorted, disjoint UTF-16 ranges over the whole value; `from` is where `t` starts in it.
-function marked(t: string, from: number, hits: readonly (readonly [number, number])[]): ReactNode {
-  const parts: ReactNode[] = [];
-  let at = 0;
-  for (const [start, end] of hits) {
-    const a = Math.max(start - from, at), b = Math.min(end - from, t.length);
-    if (b <= a) continue;
-    if (a > at) parts.push(t.slice(at, a));
-    parts.push(<mark key={a} className="sf-mark">{t.slice(a, b)}</mark>);
-    at = b;
-  }
-  if (!parts.length) return t;
-  if (at < t.length) parts.push(t.slice(at));
-  return parts;
-}
+export const plain = (value: unknown) => Array.isArray(value) ? value.map(span => text(object(span) ? span.t : span) ?? "").join("") : text(value) ?? "";

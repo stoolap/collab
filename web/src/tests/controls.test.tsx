@@ -28,7 +28,7 @@ test.each(["button", "buttons", "list", "item", "el", "tray"])("%s sends the eve
   act(() => { for (const message of parseRecording(readFileSync(`${kinds}${kind}.jsonl`, "utf8"))) if (message.dir === "out") view.tsp.accept(message); });
   const user = userEvent.setup();
   for (const line of readFileSync(`${kinds}events/${kind}.gestures`, "utf8").trim().split("\n")) {
-    const [gesture, id] = line.split(" ");
+    const [gesture, id] = line.split(/ (.*)/s);
     // A target that starts with `.` or `[` is a CSS selector: a menu row the view draws itself.
     const target = /^[.[]/.test(id) ? view.shadow().querySelector<HTMLElement>(id)! : view.node(id);
     if (gesture === "menu") await user.pointer({ keys: "[MouseRight]", target });
@@ -195,7 +195,8 @@ test("a list marks its filter, shows its empty line and keeps the selection in i
     ])] }));
   });
   const a = view.node("a");
-  expect(a.querySelector(".sf-item-label")!.innerHTML).toBe('<span>ma</span><span data-span="strong">in.<mark class="sf-mark">rs</mark></span>');
+  expect(a.querySelector(".sf-item-label")!.textContent).toBe("main.rs");
+  expect(a.querySelector(".sf-item-label .sf-t-strong mark")?.textContent).toBe("rs");
   expect(a.querySelector(".sf-item-value")!.className).toContain("sf-hidden");
   expect(view.node("b").querySelector(".sf-item-hint")!.textContent).toBe("⌘");
   expect(view.node("b").querySelector(".sf-item-ic")!.childElementCount).toBe(0);

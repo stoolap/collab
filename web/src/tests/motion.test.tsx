@@ -184,7 +184,7 @@ test("spinner, shimmer, effort and stats draw Tern's DOM and names", () => {
   s.play("shimmer");
   expect(s.node("main.kitt").className).toContain("kitt");
   expect(s.node("main.live").getAttribute("aria-label")).toBe("Text appended later");
-  expect(s.node("main.palette").style.getPropertyValue("--sh-hi")).toBe("var(--sf-c-accent)");
+  expect(s.node("main.palette").style.getPropertyValue("--sh-hi")).toBe("var(--sf-ink-accent)");
   expect(s.node("main.spans").querySelector(".sf-fx-shimmer .sf-t-path")!.textContent).toBe("src/lib.rs");
   view!.done();
 
