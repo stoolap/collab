@@ -24,6 +24,7 @@ use std::collections::VecDeque;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -72,8 +73,6 @@ enum End {
 /// A job's end that the member has not read.
 #[derive(Debug)]
 pub struct Ended {
-    /// The session it started in: its row's key with `id`.
-    session: String,
     pub id: String,
     pub text: String,
     path: PathBuf,
@@ -88,7 +87,6 @@ struct Tail {
 
 struct Running {
     id: String,
-    session: String,
     command: String,
     path: PathBuf,
     since: Instant,
@@ -97,13 +95,23 @@ struct Running {
     tail: Arc<Mutex<Tail>>,
 }
 
+/// The jobs' rows: their connection, and the session that keeps them, the
+/// member's (a compaction that rotates it moves them, `Jobs::moving`).
+struct Kept {
+    db: Session,
+    session: String,
+}
+
 struct Inner {
     ix: usize,
     tx: Sender<(usize, AgentEvent)>,
     /// Where the output files go; none: no job can start.
     dir: Option<PathBuf>,
-    store: Mutex<Session>,
+    store: Mutex<Kept>,
     running: Mutex<Vec<Running>>,
+    /// The member is ending (`stop_all`): no job starts. Set and read
+    /// under `running`'s lock.
+    closed: AtomicBool,
     inbox: Mutex<Vec<Ended>>,
     /// The files of jobs whose ends were read, oldest first.
     read: Mutex<VecDeque<PathBuf>>,
@@ -119,9 +127,19 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Jobs {
     /// The jobs of member `ix`, which tells the screen on `tx`; `store` is
-    /// a connection of their own, `dir` where their files go.
-    pub fn new(ix: usize, tx: Sender<(usize, AgentEvent)>, store: Session, dir: Option<PathBuf>) -> Self {
-        Self(Arc::new(Inner { ix, tx, dir, store: Mutex::new(store), running: Mutex::default(), inbox: Mutex::default(), read: Mutex::default() }))
+    /// a connection of their own, `session` the member's, `dir` where
+    /// their files go.
+    pub fn new(ix: usize, tx: Sender<(usize, AgentEvent)>, store: Session, session: &str, dir: Option<PathBuf>) -> Self {
+        Self(Arc::new(Inner {
+            ix,
+            tx,
+            dir,
+            store: Mutex::new(Kept { db: store, session: session.to_owned() }),
+            running: Mutex::default(),
+            closed: AtomicBool::new(false),
+            inbox: Mutex::default(),
+            read: Mutex::default(),
+        }))
     }
 
     /// The jobs' directory of member `name`: `jobs` in its scratch.
@@ -132,55 +150,83 @@ impl Jobs {
         Some(dir)
     }
 
-    /// Takes in the ends of `session`'s jobs that its conversation has not
-    /// read, as a start after a restart finds them, and removes the files
-    /// of the others but the newest few. True if any end waits.
-    pub fn load(&self, session: &str) -> bool {
-        let untold = lock(&self.0.store).jobs_untold(session).unwrap_or_default();
+    /// Takes in the ends of the session's jobs that its conversation has
+    /// not read, as a start after a restart finds them, and removes the
+    /// files of the others but the newest few. True if any end waits.
+    pub fn load(&self) -> bool {
+        let untold = {
+            let kept = lock(&self.0.store);
+            kept.db.jobs_untold(&kept.session).unwrap_or_default()
+        };
         let mut inbox = lock(&self.0.inbox);
         for (id, text) in untold {
             if inbox.iter().all(|e| e.id != id) {
                 let path = self.0.dir.as_ref().map(|d| d.join(format!("{id}.log"))).unwrap_or_default();
-                inbox.push(Ended { session: session.to_owned(), id, text, path });
+                inbox.push(Ended { id, text, path });
             }
         }
         let waiting: Vec<PathBuf> = inbox.iter().map(|e| e.path.clone()).collect();
         drop(inbox);
         if let Some(dir) = &self.0.dir {
-            prune(dir, &waiting);
+            // the files left count to the few kept, as those read here
+            *lock(&self.0.read) = prune(dir, &waiting).into();
         }
         !waiting.is_empty()
     }
 
-    /// Starts `command` in `dir` for `session`, ended after `limit`;
-    /// `target` its CARGO_TARGET_DIR. Its id and output file, or why not.
-    pub fn start(&self, session: &str, command: &str, dir: &Path, target: Option<&Path>, limit: Duration) -> Result<(String, PathBuf), String> {
+    /// Moves the jobs to session `to` as `rotate`, a transaction that
+    /// moves their rows, keeps it: no job's end is kept between the two.
+    pub fn moving<T, E>(&self, to: &str, rotate: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+        let mut kept = lock(&self.0.store);
+        let rotated = rotate();
+        if rotated.is_ok() {
+            to.clone_into(&mut kept.session);
+        }
+        rotated
+    }
+
+    /// Starts `command` in `dir`, ended after `limit`; `target` its
+    /// CARGO_TARGET_DIR. None starts once `stop` (the turn's /stop) is set
+    /// or the member ends. Its id and output file, or why not.
+    pub fn start(&self, command: &str, dir: &Path, target: Option<&Path>, limit: Duration, stop: &AtomicBool) -> Result<(String, PathBuf), String> {
         let mut running = lock(&self.0.running);
+        if self.0.closed.load(Ordering::SeqCst) {
+            return Err("collab is ending this member, so the job did not start.".into());
+        }
+        if stop.load(Ordering::SeqCst) {
+            return Err("the person stopped the turn, so the job did not start.".into());
+        }
         if running.len() >= MOST {
             return Err(format!("{MOST} background jobs run already. Stop one with stop_job, or wait for one to end."));
         }
         let out = self.0.dir.as_ref().ok_or("collab has no scratch directory for the job's output.")?;
-        let store = lock(&self.0.store);
+        let kept = lock(&self.0.store);
+        let (store, session) = (&kept.db, kept.session.as_str());
         let id = loop {
             let id = new_id();
-            if !running.iter().any(|r| r.id == id) && matches!(store.call_of(session, &id), Ok(None)) && !out.join(format!("{id}.log")).exists() {
-                break id;
+            if running.iter().any(|r| r.id == id) || out.join(format!("{id}.log")).exists() {
+                continue;
+            }
+            match store.call_of(session, &id) {
+                Ok(None) => break id,
+                Ok(Some(_)) => {}
+                Err(e) => return Err(format!("collab cannot read its calls: {e}")),
             }
         };
         let path = out.join(format!("{id}.log"));
         let file = std::fs::File::create(&path).map_err(|e| format!("collab cannot make the output file {}: {e}", path.display()))?;
         store.job_started(session, &id, command, &path.to_string_lossy()).map_err(|e| format!("collab cannot keep the job: {e}"))?;
-        let failed = |store: &Session, why: String| {
-            let _ = store.call_done(session, &id, &format!("[collab] Background job {id} did not start: {why}"), true);
+        let failed = |why: String| {
+            let _ = store.call_done(session, &id, &not_started(&id, &why), true);
             why
         };
-        let (read, write) = io::pipe().map_err(|e| failed(&store, e.to_string()))?;
+        let (read, write) = io::pipe().map_err(|e| failed(e.to_string()))?;
         let mut cmd = crate::platform::command_shell::merged(command);
         cmd.current_dir(dir).stdin(Stdio::null()).stdout(Stdio::from(write)).stderr(Stdio::null());
         if let Some(target) = target {
             cmd.env(crate::harness::TARGET_VAR, target);
         }
-        let mut child = proc::spawn_tied(&mut cmd).map_err(|e| failed(&store, e.to_string()))?;
+        let mut child = proc::spawn_tied(&mut cmd).map_err(|e| failed(e.to_string()))?;
         // its write end closes here: the pipe ends with the group
         drop(cmd);
         let pid = child.id();
@@ -189,19 +235,11 @@ impl Jobs {
             let _ = proc::kill_groups(&[pid], false);
             let _ = child.wait();
             proc::ended(pid);
-            return Err(failed(&store, format!("collab cannot keep its process group: {e}")));
+            return Err(failed(format!("collab cannot keep its process group: {e}")));
         }
-        drop(store);
-        let job = Running {
-            id: id.clone(),
-            session: session.to_owned(),
-            command: command.to_owned(),
-            path: path.clone(),
-            since: Instant::now(),
-            pid,
-            stop: Arc::default(),
-            tail: Arc::default(),
-        };
+        drop(kept);
+        let job =
+            Running { id: id.clone(), command: command.to_owned(), path: path.clone(), since: Instant::now(), pid, stop: Arc::default(), tail: Arc::default() };
         let (stop, tail) = (job.stop.clone(), job.tail.clone());
         running.push(job);
         let list = listed(&running);
@@ -217,7 +255,10 @@ impl Jobs {
             let _ = proc::kill_groups(&[pid], false);
             proc::ended(pid);
             lock(&self.0.running).retain(|r| r.id != id);
-            return Err(failed(&lock(&self.0.store), format!("collab cannot watch it: {e}")));
+            let why = format!("collab cannot watch it: {e}");
+            let kept = lock(&self.0.store);
+            let _ = kept.db.call_done(&kept.session, &id, &not_started(&id, &why), true);
+            return Err(why);
         }
         Ok((id, path))
     }
@@ -232,18 +273,20 @@ impl Jobs {
 
     /// Stops every job as the member ends: each is kept done first, with
     /// what the member reads after the restart, then its group is ended.
+    /// No job starts after it.
     pub fn stop_all(&self) {
         let running = lock(&self.0.running);
+        self.0.closed.store(true, Ordering::SeqCst);
         if running.is_empty() {
             return;
         }
-        let store = lock(&self.0.store);
+        let kept = lock(&self.0.store);
         for job in running.iter() {
             lock(&job.stop).get_or_insert(Why::Closed);
             let text = said(&job.id, &job.command, &job.path, End::Stopped(Why::Closed), job.since.elapsed(), &lock(&job.tail));
-            let _ = store.call_done(&job.session, &job.id, &text, true);
+            let _ = kept.db.call_done(&kept.session, &job.id, &text, true);
         }
-        drop(store);
+        drop(kept);
         let pids: Vec<u32> = running.iter().map(|r| r.pid).collect();
         let _ = proc::kill_groups(&pids, false);
     }
@@ -261,15 +304,15 @@ impl Jobs {
     }
 
     /// Ends a turn took: those its conversation kept are read, the others
-    /// wait again.
+    /// wait again. One the store cannot say is read: a restart's start
+    /// finds it if it was not.
     pub fn settle(&self, ended: Vec<Ended>) {
         if ended.is_empty() {
             return;
         }
-        let store = lock(&self.0.store);
-        let untold = |e: &Ended| store.jobs_untold(&e.session).unwrap_or_default().iter().any(|(id, _)| *id == e.id);
-        let (back, read): (Vec<_>, Vec<_>) = ended.into_iter().partition(untold);
-        drop(store);
+        let kept = lock(&self.0.store);
+        let (read, back): (Vec<_>, Vec<_>) = ended.into_iter().partition(|e| kept.db.job_is_told(&kept.session, &e.id).unwrap_or(true));
+        drop(kept);
         if !back.is_empty() {
             self.put_back(back);
         }
@@ -305,9 +348,13 @@ pub fn message(ended: &[Ended]) -> String {
     ended.iter().map(|e| e.text.as_str()).collect::<Vec<_>>().join("\n\n")
 }
 
-/// The keys of `ended`, as `items_add_told` takes them.
-pub fn ids(ended: &[Ended]) -> Vec<(&str, &str)> {
-    ended.iter().map(|e| (e.session.as_str(), e.id.as_str())).collect()
+/// The ids of `ended`, as `items_add_told` takes them.
+pub fn ids(ended: &[Ended]) -> Vec<&str> {
+    ended.iter().map(|e| e.id.as_str()).collect()
+}
+
+fn not_started(id: &str, why: &str) -> String {
+    format!("[collab] Background job {id} did not start: {why}")
 }
 
 /// The jobs as the screen lists them: each its id and command's first
@@ -395,8 +442,13 @@ fn watch(inner: &Arc<Inner>, id: &str, mut child: Child, limit: Duration, stop: 
     }
     let text = said(id, &job.command, &job.path, end, start.elapsed(), &lock(&job.tail));
     let is_error = end != End::Exited(Some(0));
-    let _ = lock(&inner.store).call_done(&job.session, id, &text, is_error);
-    lock(&inner.inbox).push(Ended { session: job.session, id: id.to_owned(), text, path: job.path });
+    // one the store cannot keep done is still read: its row is told from
+    // started, and a restart before that says its end is unknown
+    {
+        let kept = lock(&inner.store);
+        let _ = kept.db.call_done(&kept.session, id, &text, is_error);
+    }
+    lock(&inner.inbox).push(Ended { id: id.to_owned(), text, path: job.path });
     let _ = inner.tx.send((inner.ix, AgentEvent::JobEnded));
 }
 
@@ -425,24 +477,28 @@ fn said(id: &str, command: &str, path: &Path, end: End, ran: Duration, tail: &Ta
     let mut text = format!("[collab] Background job {id} (`{}`) {how}", first_line(command, SHOWN));
     let last: Vec<u8> = tail.last.iter().copied().collect();
     let shown = String::from_utf8_lossy(&last);
-    // a cut first line is not the command's
-    let shown = if tail.total > last.len() as u64 { shown.split_once('\n').map_or("", |(_, rest)| rest) } else { &shown };
     let lines: Vec<&str> = shown.trim_end().lines().collect();
     if lines.is_empty() {
         text.push_str(&format!(" It wrote no output to {}.", path.display()));
         return text;
     }
     text.push_str(&format!(" The last lines of {}:\n", path.display()));
-    text.push_str(&lines[lines.len().saturating_sub(LINES)..].join("\n"));
+    let from = lines.len().saturating_sub(LINES);
+    // a line whose start the last bytes lost shows its end, marked cut
+    if from == 0 && tail.total > last.len() as u64 {
+        text.push('…');
+    }
+    text.push_str(&lines[from..].join("\n"));
     if tail.total > FILE_MAX {
         text.push_str(&format!("\n[The file stopped at {} MB; these lines are the command's last.]", FILE_MAX >> 20));
     }
     text
 }
 
-/// Removes the files in `dir` but `keep` and the newest `KEPT` others.
-fn prune(dir: &Path, keep: &[PathBuf]) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
+/// Removes the files in `dir` but `keep` and the newest `KEPT` others:
+/// those, oldest first.
+fn prune(dir: &Path, keep: &[PathBuf]) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut files: Vec<(std::time::SystemTime, PathBuf)> = entries
         .flatten()
         .map(|e| e.path())
@@ -454,6 +510,7 @@ fn prune(dir: &Path, keep: &[PathBuf]) {
     for (_, p) in files.drain(..old) {
         let _ = std::fs::remove_file(p);
     }
+    files.into_iter().map(|(_, p)| p).collect()
 }
 
 #[cfg(all(test, unix))]

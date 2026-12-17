@@ -412,7 +412,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         ),
     };
     let job_store = Session::new(stoolap::Database::open(&l.paths.dsn).map_err(io::Error::other)?).map_err(io::Error::other)?;
-    let _ = own.live.jobs.set(native::jobs::Jobs::new(ix, tx.clone(), job_store, native::jobs::Jobs::dir(&l.paths.data, l.name)));
+    let _ = own.live.jobs.set(native::jobs::Jobs::new(ix, tx.clone(), job_store, &own.session, native::jobs::Jobs::dir(&l.paths.data, l.name)));
     let live = own.live.clone();
     let hub = l.hub.cloned();
     let thread = std::thread::Builder::new().name(thread_name).spawn(move || {
@@ -446,7 +446,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
             let _ = tx.send((ix, AgentEvent::Reply(id)));
         }
         // the ends of jobs a restart stopped, or that it did not read
-        if own.live.jobs.get().is_some_and(|jobs| jobs.load(&own.session)) {
+        if own.live.jobs.get().is_some_and(|jobs| jobs.load()) {
             let _ = tx.send((ix, AgentEvent::JobEnded));
         }
         run(own, items, &rx, &answered, &flag, &hint_, &cut_, &mut |e| {
@@ -891,7 +891,7 @@ fn offer_mcp(own: &mut Own, items: &[Box<RawValue>], stop: &AtomicBool, emit: &m
 fn turn(
     own: &mut Own,
     (text, wake, read): (Option<&str>, Option<&crate::runtime::hub::QuestionWake>, Option<crate::runtime::hub::ReadMark>),
-    told: &[(&str, &str)],
+    told: &[&str],
     set: &Settings,
     items: &mut Vec<Box<RawValue>>,
     answers: &Receiver<Answered>,

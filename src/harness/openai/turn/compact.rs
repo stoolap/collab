@@ -157,9 +157,15 @@ impl Member<'_> {
         let new = retained(self.store, items, kept_summary);
         let session = super::super::member::new_session();
         let route = self.login.route();
-        if let Err(e) =
+        let rotate = || {
             self.store.rotate_openai_session(self.name, &self.session, &session, &new, (self.instructions.as_str(), self.specs.get()), row, route, self.stop)
-        {
+        };
+        // its background jobs go on in the new session, their rows too
+        let rotated = match self.live.jobs.get() {
+            Some(jobs) => jobs.moving(&session, rotate),
+            None => rotate(),
+        };
+        if let Err(e) = rotated {
             return Err(if self.stop.load(Ordering::Relaxed) { String::new() } else { format!("Collab could not keep the conversation summary: {e}") });
         }
         self.session = Cow::Owned(session);

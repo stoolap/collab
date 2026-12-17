@@ -114,6 +114,13 @@ impl Session {
         Ok(v["command"].as_str().zip(v["output"].as_str()).map(|(c, o)| (c.to_owned(), o.to_owned())))
     }
 
+    /// Whether `session`'s conversation took background job `call`'s end.
+    pub fn job_is_told(&self, session: &str, call: &str) -> Result<bool> {
+        let mut rows = self.db.query("SELECT 1 FROM calls WHERE session = $1 AND call = $2 AND tool = 'job' AND status = 'told'", (session, call))?;
+        let told = rows.advance();
+        rows.error().map_or(Ok(told), Err)
+    }
+
     /// `session`'s background jobs that ended and that its conversation
     /// has not taken yet: (call, what the member reads), oldest first.
     pub fn jobs_untold(&self, session: &str) -> Result<Vec<(String, String)>> {
@@ -131,19 +138,20 @@ impl Session {
         self.items_add_told(session, items, &[])
     }
 
-    /// Adds `items` to `session`'s conversation and keeps background jobs
-    /// `told` (each its session and call: one started before a compaction
-    /// moved the conversation is the old session's) as taken by it, all or
-    /// none: a job's end goes in once.
-    pub fn items_add_told(&self, session: &str, items: &[Box<RawValue>], told: &[(&str, &str)]) -> Result<()> {
+    /// Adds `items` to `session`'s conversation and keeps its background
+    /// jobs `told` as taken by it, all or none: a job's end goes in once.
+    /// A job not kept in `session` is an error: nothing is added.
+    pub fn items_add_told(&self, session: &str, items: &[Box<RawValue>], told: &[&str]) -> Result<()> {
         if items.is_empty() {
             return Ok(());
         }
         self.db.execute("BEGIN", ())?;
-        let added = items
-            .iter()
-            .try_for_each(|i| self.item_add.execute((session, i.get())).map(drop))
-            .and_then(|()| told.iter().try_for_each(|&(session, call)| self.job_told.execute((session, call)).map(drop)));
+        let added = items.iter().try_for_each(|i| self.item_add.execute((session, i.get())).map(drop)).and_then(|()| {
+            told.iter().try_for_each(|&call| match self.job_told.execute((session, call))? {
+                1 => Ok(()),
+                _ => Err(stoolap::Error::internal(format!("background job {call} is not kept in session {session}"))),
+            })
+        });
         match added {
             Ok(()) => self.db.execute("COMMIT", ()).map(drop),
             Err(e) => {
@@ -264,6 +272,8 @@ impl Session {
                 self.item_add.execute((new, item.get()))?;
             }
             self.save_session(name, new, origin.as_deref())?;
+            // the jobs go on in the new session: their ends are its
+            self.jobs_move.execute((new, old))?;
             if stop.load(std::sync::atomic::Ordering::Relaxed) {
                 return Err(stoolap::Error::internal("stopped"));
             }

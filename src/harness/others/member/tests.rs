@@ -175,7 +175,7 @@ fn own(dir: &Path, home: &Path, db: &stoolap::Database, model: &str, session: &s
     let live = Arc::new(Live::default());
     let jobs = dir.join("jobs");
     std::fs::create_dir_all(&jobs).unwrap();
-    let _ = live.jobs.set(Jobs::new(0, mpsc::channel().0, Session::new(db.clone()).unwrap(), Some(jobs)));
+    let _ = live.jobs.set(Jobs::new(0, mpsc::channel().0, Session::new(db.clone()).unwrap(), session, Some(jobs)));
     Own {
         name: "ann".into(),
         dir: dir.into(),

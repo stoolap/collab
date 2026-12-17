@@ -82,7 +82,7 @@ fn member_on_session(
     let dir = tempfile::tempdir().unwrap();
     let (tx, events) = mpsc::channel();
     // its jobs, as start() makes them: a connection of their own
-    let jobs = native::jobs::Jobs::new(0, tx.clone(), Session::new(db.clone()).unwrap(), Some(dir.path().to_path_buf()));
+    let jobs = native::jobs::Jobs::new(0, tx.clone(), Session::new(db.clone()).unwrap(), session, Some(dir.path().to_path_buf()));
     let (own, items) = own_of(url, model, db, login, session, dir.path(), &tx);
     let _ = own.live.jobs.set(jobs);
     let live = own.live.clone();

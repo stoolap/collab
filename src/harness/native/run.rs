@@ -444,7 +444,7 @@ impl Runner<'_> {
         let target = crate::harness::shell_target(self.data, self.name);
         if let Some(jobs) = self.jobs.filter(|_| args["run_in_background"] == true) {
             let ms = args["timeout_ms"].as_u64().unwrap_or(super::jobs::TIME).min(super::jobs::TIME_MAX);
-            return match jobs.start(self.session, cmd, self.dir, target.as_deref(), Duration::from_millis(ms)) {
+            return match jobs.start(cmd, self.dir, target.as_deref(), Duration::from_millis(ms), self.stop) {
                 // as Claude Code says it: the screen reads the job's file from it
                 Ok((id, path)) => {
                     Output { text: format!("Command running in background with ID: {id}. Output is being written to: {}", path.display()), is_error: false }

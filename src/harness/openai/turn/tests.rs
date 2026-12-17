@@ -3370,7 +3370,7 @@ fn a_background_command_is_refused_and_asked_as_in_the_foreground() {
         let dir = tempfile::tempdir().unwrap();
         let (tx, jobs_told) = channel();
         let live = Live::default();
-        let _ = live.jobs.set(crate::harness::native::jobs::Jobs::new(0, tx, db(), Some(dir.path().to_path_buf())));
+        let _ = live.jobs.set(crate::harness::native::jobs::Jobs::new(0, tx, db(), "s1", Some(dir.path().to_path_buf())));
         let job = serde_json::json!({"command": "touch made", "run_in_background": true});
         let (url, got) = server(vec![Some(calls("c1", "shell", job)), Some(answer("ok"))]);
         let mut card = None;

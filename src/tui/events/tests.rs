@@ -139,3 +139,38 @@ fn a_job_s_end_wakes_an_idle_member_or_waits_for_its_turn_s_end() {
     app.agent_event(0, AgentEvent::JobEnded);
     assert_eq!((wakes.load(SeqCst), app.agents[0].jobs_due), (3, true));
 }
+
+/// A job's end that came under /pause or a waiting restart wakes its idle
+/// member once the wait lifts: /resume, a failed build, a restart given
+/// up; with nothing held for it too.
+#[test]
+fn a_job_s_end_held_by_a_pause_or_a_restart_wakes_its_member_as_the_wait_lifts() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let end = || AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: agents::TurnRetry::Never };
+    let mut app = App::offline(&["ann", "bob"]);
+    app.agents[0].harness = harness::Kind::OpenAi;
+    let wakes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    app.agents[0].run_on(Box::new(Wakes(wakes.clone())));
+    app.agents[0].status = Status::Idle;
+    app.agents[1].status = Status::Idle;
+    app.pause(true);
+    app.agent_event(0, AgentEvent::JobEnded);
+    assert_eq!((wakes.load(SeqCst), app.agents[0].jobs_due), (0, true));
+    app.pause(false);
+    assert_eq!((wakes.load(SeqCst), app.agents[0].jobs_due), (1, false));
+    // a restart waits, and its build fails
+    app.agent_event(0, end());
+    app.waiting = true;
+    app.agent_event(0, AgentEvent::JobEnded);
+    app.handle(Ev::Built(Err("error".into())));
+    assert_eq!((wakes.load(SeqCst), app.agents[0].jobs_due), (2, false));
+    // a restart waits past its time behind bob's turn, and gives up
+    app.agent_event(0, end());
+    app.waiting = true;
+    app.asked = Some("bob".into());
+    app.agents[1].works();
+    app.agent_event(0, AgentEvent::JobEnded);
+    app.commands.waited = Some(std::time::Instant::now() - RESTART_WAIT - std::time::Duration::from_secs(1));
+    app.restart_if_idle();
+    assert_eq!((wakes.load(SeqCst), app.waiting, app.agents[0].jobs_due), (3, false, false));
+}

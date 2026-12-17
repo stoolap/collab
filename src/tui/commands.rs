@@ -746,11 +746,18 @@ impl App {
         }
     }
 
-    /// Sends members what was held for them, in order.
+    /// Sends members what was held for them, in order, then wakes each
+    /// idle member a background job's end waits for.
     pub(super) fn deliver_held(&mut self) {
         for (name, about, text) in std::mem::take(&mut self.held) {
             if let Some(i) = agents::find(&self.agents, &name) {
                 self.tell(i, about, text);
+            }
+        }
+        for i in 0..self.agents.len() {
+            if let Err(e) = self.agents[i].wake_jobs() {
+                let name = self.agents[i].name.clone();
+                self.error(format!("could not reach @{name}: {e}"));
             }
         }
     }

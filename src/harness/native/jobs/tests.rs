@@ -13,6 +13,7 @@
 // limitations under the License.
 
 use super::*;
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::{self, Receiver};
 
 use serde_json::value::RawValue;
@@ -29,14 +30,15 @@ fn fixture() -> Fixture {
     let db = stoolap::Database::open_in_memory().unwrap();
     crate::store::init_schema(&db).unwrap();
     let out = tempfile::tempdir().unwrap();
-    let (jobs, rx) = on(&db, out.path());
+    let (jobs, rx) = on(&db, out.path(), "s");
     Fixture { jobs, rx, db, out, work: tempfile::tempdir().unwrap() }
 }
 
-/// A member's jobs over `db`, as a start (or a restart) makes them.
-fn on(db: &stoolap::Database, out: &Path) -> (Jobs, Receiver<(usize, AgentEvent)>) {
+/// A member's jobs over `db` in `session`, as a start (or a restart)
+/// makes them.
+fn on(db: &stoolap::Database, out: &Path, session: &str) -> (Jobs, Receiver<(usize, AgentEvent)>) {
     let (tx, rx) = mpsc::channel();
-    (Jobs::new(0, tx, Session::new(db.clone()).unwrap(), Some(out.to_path_buf())), rx)
+    (Jobs::new(0, tx, Session::new(db.clone()).unwrap(), session, Some(out.to_path_buf())), rx)
 }
 
 impl Fixture {
@@ -45,7 +47,12 @@ impl Fixture {
     }
 
     fn start(&self, command: &str, limit: Duration) -> (String, PathBuf) {
-        self.jobs.start("s", command, self.work.path(), None, limit).unwrap()
+        self.jobs.start(command, self.work.path(), None, limit, &AtomicBool::new(false)).unwrap()
+    }
+
+    /// A job started by a turn `stopped` or not; why not, if none.
+    fn try_start(&self, stopped: bool) -> Result<(String, PathBuf), String> {
+        self.jobs.start(GROUP, self.work.path(), None, Duration::from_secs(300), &AtomicBool::new(stopped))
     }
 
     /// The events up to the next job's end; panics if none comes.
@@ -130,7 +137,7 @@ fn a_job_returns_at_once_and_its_end_is_read_once() {
     f.jobs.settle(ended);
     assert!(s.jobs_untold("s").unwrap().is_empty());
     assert!(f.jobs.take().is_empty());
-    assert!(!f.jobs.load("s"));
+    assert!(!f.jobs.load());
     assert!(path.exists(), "a read job's file goes only past the newest few");
 }
 
@@ -171,7 +178,7 @@ fn a_fifth_job_is_refused_and_the_four_run_on() {
     for _ in 0..MOST {
         f.start("sleep 300", Duration::from_secs(300));
     }
-    let refused = f.jobs.start("s", "true", f.work.path(), None, Duration::from_secs(30)).unwrap_err();
+    let refused = f.try_start(false).unwrap_err();
     assert_eq!(refused, "4 background jobs run already. Stop one with stop_job, or wait for one to end.");
     assert_eq!(lock(&f.jobs.0.running).len(), MOST);
     f.jobs.stop_all();
@@ -219,8 +226,8 @@ fn a_member_s_end_keeps_each_job_stopped_before_its_group_ends() {
     }
     assert!(f.jobs.take().is_empty());
     // its next start reads it, once
-    let (restarted, _rx) = on(&f.db, f.out.path());
-    assert!(restarted.load("s"));
+    let (restarted, _rx) = on(&f.db, f.out.path(), "s");
+    assert!(restarted.load());
     let ended = restarted.take();
     assert_eq!((ended.len(), &*ended[0].id, &*ended[0].text), (1, &*id, &*kept[0].1));
     assert_eq!(ended[0].path, path);
@@ -249,7 +256,7 @@ fn collab_s_start_answers_a_job_it_died_under_naming_its_command() {
     );
     assert!(untold[1].1.starts_with("[collab] Background job b654321 (`make`, output in /tmp/x/b654321.log) has an unknown result"), "{untold:?}");
     // the command does not run again: the member reads the notes
-    assert!(f.jobs.load("s"));
+    assert!(f.jobs.load());
     assert_eq!(f.jobs.take().len(), 2);
     assert_eq!(super::super::group::sweep(&s).unwrap(), 0);
 }
@@ -259,8 +266,8 @@ fn a_restarted_member_s_jobs_take_new_ids_and_leave_the_old_files() {
     let f = fixture();
     let (first, path) = f.start("echo first", Duration::from_secs(30));
     f.ended();
-    let (restarted, rx) = on(&f.db, f.out.path());
-    let (second, _) = restarted.start("s", "echo second", f.work.path(), None, Duration::from_secs(30)).unwrap();
+    let (restarted, rx) = on(&f.db, f.out.path(), "s");
+    let (second, _) = restarted.start("echo second", f.work.path(), None, Duration::from_secs(30), &AtomicBool::new(false)).unwrap();
     while !matches!(rx.recv_timeout(Duration::from_secs(20)).unwrap().1, AgentEvent::JobEnded) {}
     assert_ne!(first, second);
     assert_eq!(std::fs::read_to_string(path).unwrap(), "first\n");
@@ -281,12 +288,29 @@ fn a_start_keeps_the_files_of_ends_not_read_and_the_newest_others() {
     // the oldest: its end not read yet
     s.job_started("s", "b000000", "true", "").unwrap();
     s.call_done("s", "b000000", "[collab] ended", false).unwrap();
-    assert!(f.jobs.load("s"));
-    let mut left: Vec<String> = std::fs::read_dir(f.out.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
-    left.sort();
+    assert!(f.jobs.load());
+    let left = |f: &Fixture| {
+        let mut left: Vec<String> = std::fs::read_dir(f.out.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        left
+    };
     let mut kept = vec!["b000000.log".to_owned()];
     kept.extend((4..12).map(|n| format!("b{n:06}.log")));
-    assert_eq!(left, kept);
+    assert_eq!(left(&f), kept);
+    // the eight left count as read: an end read now takes the oldest's place
+    let waiting = f.jobs.take();
+    s.items_add_told("s", &[item()], &ids(&waiting)).unwrap();
+    f.jobs.settle(waiting);
+    let (id, _) = f.start("true", Duration::from_secs(30));
+    f.ended();
+    let ended = f.jobs.take();
+    s.items_add_told("s", &[item()], &ids(&ended)).unwrap();
+    f.jobs.settle(ended);
+    let mut kept: Vec<String> = (6..12).map(|n| format!("b{n:06}.log")).collect();
+    kept.push(format!("{id}.log"));
+    kept.push("b000000.log".to_owned());
+    kept.sort();
+    assert_eq!(left(&f), kept, "eight read files at most");
 }
 
 #[test]
@@ -316,4 +340,106 @@ fn a_turn_s_stop_leaves_a_job_running_and_the_card_s_stop_ends_it() {
     crate::harness::Harness::kill(&mut h);
     assert!(!alive(-leader));
     assert!(f.store().jobs_untold("s").unwrap().iter().any(|(_, t)| t.contains("collab closed or restarted")));
+    // a turn's call that comes after the end starts none
+    assert_eq!(f.try_start(false).unwrap_err(), "collab is ending this member, so the job did not start.");
+}
+
+/// A member that ends, or a turn the person stopped before its call ran,
+/// starts no process: no file, no row, no screen's list.
+#[test]
+fn an_ended_member_or_a_stopped_turn_starts_no_job() {
+    let f = fixture();
+    assert_eq!(f.try_start(true).unwrap_err(), "the person stopped the turn, so the job did not start.");
+    f.jobs.stop_all();
+    assert_eq!(f.try_start(false).unwrap_err(), "collab is ending this member, so the job did not start.");
+    assert_eq!(std::fs::read_dir(f.out.path()).unwrap().count(), 0);
+    assert!(!f.work.path().join("pids").exists(), "the command ran");
+    let mut open = Vec::new();
+    f.store().calls_started("job", &mut open).unwrap();
+    assert!(open.is_empty() && f.store().jobs_untold("s").unwrap().is_empty());
+    assert!(f.rx.try_recv().is_err());
+}
+
+/// A credential's compaction moves the conversation to a new session as a
+/// job runs: its end is the new session's, read once, there and after a
+/// restart; nothing runs again.
+#[test]
+fn a_job_a_compaction_moved_ends_once_in_the_new_session() {
+    use crate::openai_accounting::Route;
+    let f = fixture();
+    let s = f.store();
+    s.save_session("ann", "s", None).unwrap();
+    s.prompt_set("s", "Work.", None).unwrap();
+    let usage = crate::openai_accounting::Usage::default();
+    // the compaction's request, kept as its summary is not yet
+    let done = crate::store::Ended { usage: &usage, status: Some(200), error: Some("unkept"), tries: 1, ms: 1 };
+    let row = crate::store::Request { name: "ann", session: "s", turn: 1, seq: 1, kind: "transition", model: "gpt-5.4", effort: None };
+    let row = s.request_add_on(&row, &done, Route::Api).unwrap();
+    let (late, _) = f.start("sleep 0.5; echo late", Duration::from_secs(30));
+    let (running, _) = f.start(GROUP, Duration::from_secs(300));
+    let summary = [item()];
+    f.jobs.moving("s2", || s.rotate_openai_session("ann", "s", "s2", &summary, ("Work.", "[]"), row, Route::Api, &AtomicBool::new(false))).unwrap();
+    f.ended();
+    let ended = f.jobs.take();
+    assert_eq!(ended.iter().map(|e| &*e.id).collect::<Vec<_>>(), [&*late]);
+    assert_eq!(s.jobs_untold("s2").unwrap().len(), 1);
+    s.items_add_told("s2", &[item()], &ids(&ended)).unwrap();
+    f.jobs.settle(ended);
+    assert!(f.jobs.take().is_empty());
+    // collab restarts: the job that ran is the new session's to read, once
+    f.jobs.stop_all();
+    assert!(s.jobs_untold("s").unwrap().is_empty());
+    let (restarted, _rx) = on(&f.db, f.out.path(), "s2");
+    assert!(restarted.load());
+    let ended = restarted.take();
+    assert_eq!(ended.iter().map(|e| &*e.id).collect::<Vec<_>>(), [&*running]);
+    assert!(ended[0].text.contains("collab closed or restarted"));
+    assert_eq!(super::super::group::sweep(&s).unwrap(), 0, "nothing is left to answer again");
+}
+
+/// An end the store could not keep done is still read once: its row goes
+/// told from started, and no restart's sweep says it ended again. A job
+/// the session does not keep adds nothing; a store that cannot say which
+/// ids are taken refuses the start at once.
+#[test]
+fn an_end_the_store_did_not_keep_is_read_once_and_a_failing_store_starts_none() {
+    let f = fixture();
+    let s = f.store();
+    s.job_started("s", "b000001", "make", "/tmp/x/b000001.log").unwrap();
+    f.jobs.put_back(vec![Ended { id: "b000001".into(), text: "[collab] ended".into(), path: PathBuf::new() }]);
+    let ended = f.jobs.take();
+    s.items_add_told("s", &[item()], &ids(&ended)).unwrap();
+    f.jobs.settle(ended);
+    assert!(f.jobs.take().is_empty());
+    assert_eq!(super::super::group::sweep(&s).unwrap(), 0);
+    let mut items = Vec::new();
+    s.items_of("s", &mut items).unwrap();
+    assert!(s.items_add_told("s", &[item()], &["b999999"]).is_err());
+    let mut after = Vec::new();
+    s.items_of("s", &mut after).unwrap();
+    assert_eq!(after.len(), items.len(), "an item was added with no job kept");
+    // the reopened store fails: the start says so, and runs nothing
+    s.exec("DROP TABLE calls").unwrap();
+    let begun = Instant::now();
+    assert!(f.try_start(false).unwrap_err().starts_with("collab cannot read its calls"));
+    assert!(begun.elapsed() < Duration::from_secs(5));
+    assert!(!f.work.path().join("pids").exists());
+}
+
+/// The last bytes may hold no line's start: a line longer than them
+/// shows its end, marked cut, with or without a line break after it.
+#[test]
+fn a_line_longer_than_the_kept_end_shows_its_end_marked_cut() {
+    let path = Path::new("/tmp/x/b1.log");
+    for end in ["", "\n"] {
+        let mut tail = Tail { total: 10_000, ..Tail::default() };
+        tail.last.extend(std::iter::repeat_n(b'a', TAIL - end.len()).chain(end.bytes()));
+        let text = said("b1", "gen", path, End::Exited(Some(0)), Duration::ZERO, &tail);
+        assert!(text.ends_with(&format!(":\n…{}", "a".repeat(TAIL - end.len()))), "{end:?}: {}", &text[..200]);
+    }
+    let f = fixture();
+    f.start("head -c 10000 /dev/zero | tr '\\0' a", Duration::from_secs(30));
+    f.ended();
+    let text = f.one().text;
+    assert!(text.ends_with(&format!("…{}", "a".repeat(TAIL))), "{}", &text[..300]);
 }

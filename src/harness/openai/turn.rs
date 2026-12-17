@@ -496,7 +496,7 @@ impl Member<'_> {
         text: &str,
         wake: Option<&crate::runtime::hub::QuestionWake>,
         read: Option<crate::runtime::hub::ReadMark>,
-        told: &[(&str, &str)],
+        told: &[&str],
         set: &Settings,
         items: &mut Vec<Box<RawValue>>,
         emit: &mut dyn FnMut(AgentEvent),

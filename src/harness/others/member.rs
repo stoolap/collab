@@ -235,7 +235,7 @@ fn start_in(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>, home: PathB
     let (stop, hint) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
     let cut = Arc::new(AtomicU64::new(0));
     let job_store = Session::new(stoolap::Database::open(&l.paths.dsn).map_err(io::Error::other)?).map_err(io::Error::other)?;
-    let _ = own.live.jobs.set(Jobs::new(ix, tx.clone(), job_store, Jobs::dir(&l.paths.data, l.name)));
+    let _ = own.live.jobs.set(Jobs::new(ix, tx.clone(), job_store, &own.session, Jobs::dir(&l.paths.data, l.name)));
     let (tx, flag, cut_) = (tx.clone(), stop.clone(), cut.clone());
     let live = own.live.clone();
     let hub = l.hub.cloned();
@@ -255,7 +255,7 @@ fn start_in(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>, home: PathB
         }
         let _ = tx.send((ix, AgentEvent::Session(own.session.clone())));
         // the ends of jobs a restart stopped, or that it did not read
-        if own.live.jobs.get().is_some_and(|jobs| jobs.load(&own.session)) {
+        if own.live.jobs.get().is_some_and(|jobs| jobs.load()) {
             let _ = tx.send((ix, AgentEvent::JobEnded));
         }
         run(own, items, &rx, &answered, &flag, &cut_, &mut |e| {
@@ -452,7 +452,7 @@ struct Turn<'a> {
 fn turn(
     own: &mut Own,
     (text, wake, read): (Option<&str>, Option<&crate::runtime::hub::QuestionWake>, Option<crate::runtime::hub::ReadMark>),
-    told: &[(&str, &str)],
+    told: &[&str],
     model: &str,
     items: &mut Vec<Box<RawValue>>,
     answers: &Receiver<Answered>,
@@ -573,7 +573,7 @@ impl Turn<'_> {
         text: &str,
         wake: Option<&crate::runtime::hub::QuestionWake>,
         read: Option<crate::runtime::hub::ReadMark>,
-        told: &[(&str, &str)],
+        told: &[&str],
         items: &mut Vec<Box<RawValue>>,
         emit: &mut dyn FnMut(AgentEvent),
     ) -> bool {

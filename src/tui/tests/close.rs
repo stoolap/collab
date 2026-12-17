@@ -646,7 +646,7 @@ fn close_keeps_a_native_member_s_job_stopped_and_ends_its_group() {
     let store = || crate::store::Session::new(stoolap::Database::open(&dsn).unwrap()).unwrap();
     let work = tempfile::tempdir().unwrap();
     let (tx, _events) = mpsc::channel();
-    let jobs = harness::native::jobs::Jobs::new(0, tx, store(), Some(work.path().to_path_buf()));
+    let jobs = harness::native::jobs::Jobs::new(0, tx, store(), "s1", Some(work.path().to_path_buf()));
     let live = Arc::new(harness::native::run::Live::default());
     let _ = live.jobs.set(jobs.clone());
     let (cmds, _cmds) = mpsc::channel();
@@ -654,7 +654,7 @@ fn close_keeps_a_native_member_s_job_stopped_and_ends_its_group() {
     let flag = || Arc::new(AtomicBool::new(false));
     let handle = harness::native::thread::Handle::new(cmds, answers, flag(), flag(), Arc::default(), live, thread::spawn(|| {}));
     app.agents[0].run_on(Box::new(handle));
-    jobs.start("s1", "sleep 300 & echo $$ $! > pids; sleep 300", work.path(), None, Duration::from_secs(300)).unwrap();
+    jobs.start("sleep 300 & echo $$ $! > pids; sleep 300", work.path(), None, Duration::from_secs(300), &AtomicBool::new(false)).unwrap();
     let until = Instant::now() + Duration::from_secs(5);
     let pids = loop {
         if let Some((a, b)) = std::fs::read_to_string(work.path().join("pids")).unwrap_or_default().trim().split_once(' ') {
