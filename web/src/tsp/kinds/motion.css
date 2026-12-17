@@ -2,8 +2,8 @@
  * Tern 0.9.59 (121fc3e). MIT, Copyright (c) 2026 Stencil Labs, Inc. See TERN-LICENSE.txt.
  * Fonts, palette and glyphs below are web defaults, not Tern assets. */
 .sf-surface {
-  --sf-t2: color-mix(in srgb, var(--t1) 75%, transparent);
-  --sf-t4: color-mix(in srgb, var(--t1) 40%, transparent);
+  --sf-t2: var(--theme-muted);
+  --sf-t4: var(--theme-muted);
   --sf-track: color-mix(in srgb, var(--t1) 10%, transparent);
   --sf-track-2: color-mix(in srgb, var(--t1) 15%, transparent);
 }
@@ -40,7 +40,7 @@
 /* One band of light crosses the text in 2 s, from a band's width before it to as far past it. */
 .sf-fx-shimmer {
   /* Opaque, as the band is drawn over the low color. */
-  --sh-lo: color-mix(in srgb, var(--t1) 50%, var(--page)); --sh-mid: color-mix(in srgb, var(--t1) 72%, var(--page)); --sh-hi: var(--t1); --sh-band: 5em;
+  --sh-lo: var(--theme-muted); --sh-mid: var(--theme-muted); --sh-hi: var(--t1); --sh-band: 5em;
   color: transparent;
   background: linear-gradient(90deg, var(--sh-lo), var(--sh-mid) 25%, var(--sh-hi) 50%, var(--sh-mid) 75%, var(--sh-lo))
     no-repeat var(--sh-lo);
@@ -108,7 +108,7 @@
 .sf-mt-part.first.last { border-radius: 999px; }
 .sf-mt-part.gap { background: none; }
 .sf-mt-ring .arc.gap { stroke-opacity: 0; }
-.sf-mt-part.hatch, .sf-mt-blocks i.hatch { background-image: repeating-linear-gradient(135deg, rgb(255 255 255 / 45%) 0 1.5px, transparent 1.5px 4px); }
+.sf-mt-part.hatch, .sf-mt-blocks i.hatch { background-image: repeating-linear-gradient(135deg, var(--theme-hatch) 0 1.5px, transparent 1.5px 4px); }
 .sf-mt-mark { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; border-radius: 1px; background: var(--sf-t2); box-shadow: 0 0 0 1px var(--page); }
 .sf-mt-mark[data-tone] { background: var(--tc); }
 .sf-mt-mark.sf-act { cursor: pointer; }

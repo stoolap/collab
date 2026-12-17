@@ -1,11 +1,12 @@
+// @vitest-environment jsdom
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { parse } from "postcss";
 import ts from "typescript";
 import { expect, test } from "vitest";
 import { rendererFamilies } from "../tsp";
 
-const root = fileURLToPath(new URL("../", import.meta.url));
+const root = resolve("src");
 const layers = {
   engine: ["engine"],
   link: ["link"],
@@ -78,7 +79,7 @@ test("TSP input and content cannot import kinds", () => {
 function misplacedFiles(files: string[]): string[] {
   const support = new Set([
     "tsp/index.tsx", "tsp/view.tsx", "tsp/store.ts", "tsp/common.tsx", "tsp/parts.ts", "tsp/effects.ts",
-    "tsp/terminal.ts", "tsp/sheet.ts", "tsp/TERN-LICENSE.txt",
+    "tsp/terminal.ts", "tsp/sheet.ts", "tsp/theme.css", "tsp/TERN-LICENSE.txt",
     "tsp/input/fields.ts", "tsp/input/form.ts", "tsp/input/keys.ts", "tsp/input/position.ts", "tsp/input/tray-keys.ts",
     "tsp/content/blobs.ts", "tsp/content/highlight.tsx", "tsp/content/markdown-tokens.ts", "tsp/content/svg.ts",
   ]);
@@ -104,6 +105,62 @@ test("source files have a subdirectory and TSP renderers belong in kinds", () =>
     "src/tsp/button.tsx: only core, input, and content support files belong outside tsp/kinds/",
     "src/tsp/other/chart.tsx: only core, input, and content support files belong outside tsp/kinds/",
     "src/tsp/input/editor.tsx: only core, input, and content support files belong outside tsp/kinds/",
+  ]);
+});
+
+const disabledOpacity = /\b(?:aria-disabled|disabled)\b|\.sf-item\.off\b|\.pk-(?:hact|row|btn)\.off\b|\.pk-(?:scope|level)\.dis\b/;
+const shapeOpacity = new Set([
+  '.sf-chart[data-kind="spark"] .b', ".sf-chart .mk::before", ".sf-code-file", ".sf-tape .sf-tape-cur",
+  ".sf-tape .sf-tape-cmdtick", ".sf-tape .sf-tape-cmdtick.alt", ".sf-caret", ".sf-spindle > i:nth-child(2)",
+  ".sf-spindle > i:nth-child(3)", ".sf-progress.indeterminate .fill",
+]);
+const shapeAnimations = new Set(["sf-dot", "sf-ember", "sf-tape-breathe", "sf-tray-breathe"]);
+
+function colorViolations(css: string, file: string): string[] {
+  const violations: string[] = [];
+  const probe = document.createElement("span").style;
+  parse(css, { from: file }).walkDecls(({ prop, value, parent, source }) => {
+    const selector = parent?.type === "rule" ? parent.selector : "";
+    if (/^(-webkit-)?mask(?:-|$)/.test(prop) ||
+        (file === "tsp/kinds/code.css" && selector === ".sf-ansi" && /^--ansi(?:[0-9]|1[0-5])$/.test(prop))) return;
+    const at = `${file}:${source?.start?.line}`;
+    const values = value.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|url\([^)]+\)/g, "");
+    const literal = /#[\da-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|color|light-dark)\(|\boklch\((?!from\s+var\()/i;
+    const paints = /^(?:--|(?:background|border|outline|shadow|fill|stroke|color|text-(?:decoration|emphasis|shadow)|caret-color|filter|stop-color|accent-color|column-rule|box-shadow)\b)/;
+    const named = paints.test(prop) && (values.match(/(?<![\w-])[a-z]+(?![\w(-])/gi) ?? []).some(word => {
+      if (/^(?:inherit|initial|unset|revert|currentcolor|transparent)$/i.test(word)) return false;
+      probe.color = "";
+      probe.color = word;
+      return !!probe.color;
+    });
+    if (literal.test(values) || named) violations.push(`${at}: use a theme color (${prop})`);
+    const animation = parent?.parent?.type === "atrule" && parent.parent.name === "keyframes" &&
+      shapeAnimations.has(parent.parent.params);
+    if ((prop === "color" && /\bcolor-mix\(/i.test(values)) ||
+        (prop === "opacity" && !/^(?:0|1|0%|100%)$/.test(values) &&
+          !disabledOpacity.test(selector) && !shapeOpacity.has(selector) && !animation)) {
+      violations.push(`${at}: do not fade readable text (${prop})`);
+    }
+  });
+  return violations;
+}
+
+test("family and connection CSS use the palette and keep readable text opaque", () => {
+  const files = [...pageSources()].filter(([file]) => file === "pages/live.css" ||
+    (file.startsWith("tsp/kinds/") && file.endsWith(".css")));
+  expect(files.flatMap(([file, css]) => colorViolations(css, file))).toEqual([]);
+  expect(colorViolations(`.label {
+    background: linear-gradient(rebeccapurple, var(--theme-page));
+    color: color-mix(in srgb, var(--theme-text) 60%, transparent);
+    opacity: .6;
+  }
+  .button:disabled { opacity: .4; }
+  .mask { mask-image: linear-gradient(#000, transparent); }
+  .ansi { color: rgb(0 0 0 / 60%); }`, "tsp/kinds/sample.css")).toEqual([
+    "tsp/kinds/sample.css:2: use a theme color (background)",
+    "tsp/kinds/sample.css:3: do not fade readable text (color)",
+    "tsp/kinds/sample.css:4: do not fade readable text (opacity)",
+    "tsp/kinds/sample.css:8: use a theme color (color)",
   ]);
 });
 

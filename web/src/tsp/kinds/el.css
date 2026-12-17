@@ -21,9 +21,9 @@
 :where(.sf-el[aria-checked="true"])::after { content: ""; position: absolute; animation: sf-el-in .15s ease-out; }
 :where(.sf-el[role="checkbox"][aria-checked="true"])::after {
   left: 5px; top: 2px; width: 4px; height: 8px;
-  border: solid #fff; border-width: 0 2px 2px 0; rotate: 45deg;
+  border: solid var(--theme-on-accent); border-width: 0 2px 2px 0; rotate: 45deg;
 }
-:where(.sf-el[role="radio"][aria-checked="true"])::after { inset: 5px; border-radius: 50%; background: #fff; }
+:where(.sf-el[role="radio"][aria-checked="true"])::after { inset: 5px; border-radius: 50%; background: var(--theme-on-accent); }
 :where(.sf-el[aria-disabled="true"]) { opacity: .45; cursor: default; }
 @keyframes sf-el-in { from { scale: .4; opacity: 0; } }
 
@@ -32,7 +32,7 @@
   padding: 0 7px;
   font: 500 11.5px / 24px var(--sf-sans);
   text-align: left;
-  color: color-mix(in srgb, var(--t1) 60%, transparent);
+  color: var(--theme-muted);
   border-bottom: 1px solid color-mix(in srgb, var(--t1) 14%, transparent);
 }
 :where(td.sf-el) { padding: 3px 7px; border-bottom: 1px solid color-mix(in srgb, var(--t1) 8%, transparent); }

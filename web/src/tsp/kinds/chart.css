@@ -9,10 +9,10 @@
   --chart-4: oklch(from var(--chart-c) l max(c, .11) calc(h + 60));
   --chart-5: oklch(from var(--chart-c) l max(c, .11) calc(h + 180));
   --chart-6: oklch(from var(--chart-c) l max(c, .11) calc(h + 300));
-  --chart-7: light-dark(#8a5a2b, #d9a873);
-  --chart-8: light-dark(#2f6f6a, #7fc9c1);
-  --chart-9: light-dark(#7a3d6b, #d59cc8);
-  --chart-10: light-dark(#5b6420, #bcc77a);
+  --chart-7: var(--theme-chart-earth);
+  --chart-8: var(--theme-chart-teal);
+  --chart-9: var(--theme-chart-berry);
+  --chart-10: var(--theme-chart-olive);
   --cell: 11px; --gap: 3px; --rls: 19px; --ph: 112px; --ring: 112px;
   display: flex; flex-direction: column; gap: 10px; min-width: 0;
 }

@@ -1,3 +1,5 @@
+@import "../tsp/theme.css";
+
 /* Only the upright Latin and Latin Extended cuts, with the package's ranges. */
 @font-face {
   font-family: "Geist";
@@ -31,13 +33,13 @@
   --tsp-sans: "Geist", system-ui, sans-serif;
   --tsp-mono: "Geist Mono", ui-monospace, monospace;
   color-scheme: light dark;
-  --page: light-dark(#f5f7fa, #171a21);
-  --panel: light-dark(#fff, #20252e);
-  --ink: light-dark(#192231, #eef2fb);
-  --muted: light-dark(#43536a, #b0bdd2);
-  --border: light-dark(#ccd6e3, #414c60);
-  --accent: light-dark(#234c9e, #9ab9ff);
-  --on-accent: light-dark(#fff, #111c30);
+  --page: var(--theme-page);
+  --panel: var(--theme-panel);
+  --ink: var(--theme-text);
+  --muted: var(--theme-muted);
+  --border: var(--theme-border);
+  --accent: var(--theme-accent);
+  --on-accent: var(--theme-on-accent);
   --code-size: 1.25rem;
   background: var(--page);
   color: var(--ink);

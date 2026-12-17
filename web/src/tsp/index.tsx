@@ -52,9 +52,10 @@ import tapeCss from "./kinds/tape.css?raw";
 import motionCss from "./kinds/motion.css?raw";
 import chartCss from "./kinds/chart.css?raw";
 import foldCss from "./kinds/fold.css?raw";
+import themeCss from "./theme.css?raw";
 
 // Each family of kinds brings its own sheet.
-const css = layoutCss + symbolsCss + controlsCss + textCss + codeCss + workCss + imageCss + chatCss + editorCss + elCss + sheetsCss
+const css = themeCss + layoutCss + symbolsCss + controlsCss + textCss + codeCss + workCss + imageCss + chatCss + editorCss + elCss + sheetsCss
   + trayCss + tapeCss + motionCss + chartCss + foldCss;
 // Documented roles drawn by their own views.
 const roleProps = { ...trayRoleProps, ...tapeRoleProps };

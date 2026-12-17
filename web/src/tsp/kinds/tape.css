@@ -9,18 +9,18 @@
   --fill-1: color-mix(in srgb, var(--t1) 3%, transparent);
   --l3: color-mix(in srgb, var(--t1) 24%, transparent);
   --bg-4: var(--card);
-  --card-shadow: 0 0 0 1px var(--l1), 0 1px 2px rgb(0 0 0 / 8%);
+  --card-shadow: 0 0 0 1px var(--l1), 0 1px 2px var(--theme-shadow-faint);
   --accent-border: color-mix(in srgb, var(--accent) 35%, transparent);
   --accent-ink: var(--accent);
   --accent-fill: var(--accent);
-  --accent-fill-hover: color-mix(in srgb, var(--accent) 88%, black);
+  --accent-fill-hover: color-mix(in srgb, var(--accent) 88%, var(--theme-black));
   --bad-ink: var(--bad);
   --bad-fill: var(--bad);
   /* The span categories, one set: the overview, the legend, the blocks, the steps and the chip. */
-  --tc-explore: light-dark(#1d87ad, #5bbfe0);
-  --tc-edit: light-dark(#7f8714, #bcc556);
-  --tc-run: light-dark(#7a5ccc, #a58cf0);
-  --tc-agents: light-dark(#a24a9e, #da8dd5);
+  --tc-explore: var(--theme-accent);
+  --tc-edit: var(--theme-success);
+  --tc-run: var(--theme-purple);
+  --tc-agents: var(--theme-warning);
   --tc-other: var(--t4);
   --row-r: 6px;
   --tape-sans: var(--sf-sans);
@@ -104,7 +104,7 @@
 .sf-tape:not(.follow) .sf-tape-tick.now { color: var(--t3); }
 .sf-tape .sf-tape-ph {
   position: absolute; z-index: 2; top: 2px; transform: translateX(-50%); padding: 0 6px; border-radius: 5px;
-  background: var(--accent-fill); color: #fff; font: 600 11px/18px var(--tape-sans); white-space: nowrap;
+  background: var(--accent-fill); color: var(--theme-on-accent); font: 600 11px/18px var(--tape-sans); white-space: nowrap;
 }
 
 .sf-tape .sf-tape-body { flex: 0 1 auto; min-height: 0; max-height: 58%; position: relative; overflow-y: auto; scrollbar-width: thin; padding: 0 22px 10px; }
@@ -130,19 +130,19 @@
 
 .sf-tape .sf-tape-span {
   position: absolute; top: 11px; min-width: 2px; height: 22px; box-sizing: border-box; display: flex; align-items: center; gap: 5px;
-  padding: 0 6px; border-radius: 4px; background: var(--cat); box-shadow: inset -1px 0 0 rgb(0 0 0 / 24%);
-  color: light-dark(#fff, #000); font: 560 11px/14px var(--tape-sans); white-space: nowrap; overflow: hidden;
+  padding: 0 6px; border-radius: 4px; background: var(--cat); box-shadow: inset -1px 0 0 var(--theme-shadow-strong);
+  color: var(--theme-on-accent); font: 560 11px/14px var(--tape-sans); white-space: nowrap; overflow: hidden;
 }
 .sf-tape .sf-tape-span[data-state="err"] { background: var(--bad-fill); }
 .sf-tape .sf-tape-span > .sf-fg[data-g] { --fg: currentColor; scale: 0.9; }
 .sf-tape .sf-tape-span[data-state="ok"] > .sf-fg { display: none; }
 .sf-tape .sf-tape-sl { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.sf-tape .sf-tape-span.open { background-image: repeating-linear-gradient(-45deg, rgb(255 255 255 / 22%) 0 5px, transparent 5px 10px); }
+.sf-tape .sf-tape-span.open { background-image: repeating-linear-gradient(-45deg, var(--theme-stripe) 0 5px, transparent 5px 10px); }
 .sf-tape .sf-tape-span.open::after {
   content: ""; position: absolute; top: 5px; bottom: 5px; right: 0; width: 2px; border-radius: 1px;
   background: currentColor; animation: sf-tape-breathe 2.4s var(--tape-ease) infinite;
 }
-.sf-tape .sf-tape-span:hover { background-image: linear-gradient(rgb(255 255 255 / 20%), rgb(255 255 255 / 20%)); }
+.sf-tape .sf-tape-span:hover { background-image: linear-gradient(var(--theme-highlight), var(--theme-highlight)); }
 .sf-tape .sf-tape-cmdtick { position: absolute; bottom: 2px; height: 3px; min-width: 1px; border-radius: 1.5px; background: currentColor; opacity: 0.55; }
 .sf-tape .sf-tape-cmdtick.alt { opacity: 0.3; }
 .sf-tape .sf-tape-cmdtick[data-state="err"] { background: var(--bad-ink); opacity: 1; }
@@ -214,9 +214,9 @@
 }
 .sf-tape .sf-tape-acts > button:hover { background: var(--fill-3); }
 .sf-tape .sf-tape-acts > button:active { transform: scale(0.97); }
-.sf-tape .sf-tape-acts > .sf-tape-open { background: var(--accent-fill); box-shadow: 0 1px 2px light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 30%)); color: #fff; }
+.sf-tape .sf-tape-acts > .sf-tape-open { background: var(--accent-fill); box-shadow: 0 1px 2px var(--theme-shadow-raised); color: var(--theme-on-accent); }
 .sf-tape .sf-tape-acts > .sf-tape-open:hover { background: var(--accent-fill-hover); }
-.sf-tape .sf-tape-open .kbd { min-width: 0; height: auto; padding: 0; background: none; box-shadow: none; color: #fff; opacity: 0.72; font: 500 12px/1 var(--tape-sans); }
+.sf-tape .sf-tape-open .kbd { min-width: 0; height: auto; padding: 0; background: none; box-shadow: none; color: inherit; font: 500 12px/1 var(--tape-sans); }
 
 .sf-tape .sf-tape-foot {
   flex: none; display: flex; align-items: center; gap: 10px; padding: 9px 22px 10px; background: var(--fill-1);

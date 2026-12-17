@@ -3,7 +3,7 @@
  * Fonts, palette and glyphs below are web defaults, not Tern assets. */
 .sf-surface {
   --sf-well: color-mix(in srgb, var(--t1) 7%, var(--page));
-  --sf-faint: color-mix(in srgb, var(--t1) 55%, transparent);
+  --sf-faint: var(--theme-muted);
   --sf-ring: color-mix(in srgb, var(--t1) 14%, transparent);
 }
 /* The text area that holds the keys: unseen, at the focused caret so the IME composes there. */
@@ -43,7 +43,7 @@
 .sf-sans .sf-input[data-variant="field"]:not(.focused) .sf-caret { display: none; }
 
 .sf-ed-prompt { color: var(--sf-faint); }
-.sf-ed-ghost, .sf-ed-ph { color: color-mix(in srgb, var(--t1) 50%, transparent); }
+.sf-ed-ghost, .sf-ed-ph { color: var(--theme-muted); }
 .sf-ed-sel { background: color-mix(in srgb, var(--sf-c-accent) 20%, transparent); }
 .sf-surface[data-theme="dark"] .sf-ed-sel { background: color-mix(in srgb, var(--sf-c-accent) 34%, transparent); }
 .sf-ed-preedit { text-decoration: underline; }

@@ -2,9 +2,9 @@
  * MIT, Copyright (c) 2026 Stencil Labs, Inc. See TERN-LICENSE.txt.
  * The palette maps Tern's tokens onto the web's own. */
 .sf-col.sf-tray, .sf-tray-menu, .sf-col.sf-tape {
-  --t2: color-mix(in srgb, var(--t1) 74%, var(--page));
-  --t3: color-mix(in srgb, var(--t1) 56%, var(--page));
-  --t4: color-mix(in srgb, var(--t1) 40%, var(--page));
+  --t2: var(--theme-muted);
+  --t3: var(--theme-muted);
+  --t4: var(--theme-muted);
   --l1: color-mix(in srgb, var(--t1) 10%, transparent);
   --l2: color-mix(in srgb, var(--t1) 16%, transparent);
   --fill-2: color-mix(in srgb, var(--t1) 5%, transparent);
@@ -23,7 +23,7 @@
   --warn-tint-strong: color-mix(in srgb, var(--work-warn) 16%, transparent);
   --warn-border: color-mix(in srgb, var(--work-warn) 45%, transparent);
   --pop-fill: var(--card);
-  --pop-shadow: 0 0 0 1px var(--l2), 0 8px 20px -8px rgb(0 0 0 / 25%);
+  --pop-shadow: 0 0 0 1px var(--l2), 0 8px 20px -8px var(--theme-shadow-strong);
   --tray-sans: var(--sf-sans);
   --tray-ease: cubic-bezier(0.2, 0, 0, 1);
   --tray-out: cubic-bezier(0.16, 1, 0.3, 1);

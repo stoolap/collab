@@ -1,0 +1,44 @@
+:root, :host {
+  --theme-text: light-dark(#1f2328, #f0f6fc);
+  --theme-muted: light-dark(#59636e, #9198a1);
+  --theme-page: light-dark(#ffffff, #0d1117);
+  --theme-panel: light-dark(#f6f8fa, #151b23);
+  --theme-border: light-dark(#d1d9e0, #3d444d);
+  --theme-accent: light-dark(#0969da, #4493f8);
+  --theme-on-accent: light-dark(#ffffff, #0d1117);
+  --theme-success: light-dark(#1a7f37, #3fb950);
+  --theme-warning: light-dark(#9a6700, #d29922);
+  --theme-error: light-dark(#d1242f, #f85149);
+  --theme-purple: light-dark(#8250df, #ab7df8);
+  --theme-accent-on-tint: light-dark(#0758b3, #70adff);
+  --theme-success-on-tint: light-dark(#11672b, #57cb71);
+  --theme-warning-on-tint: light-dark(#7d5300, #e6ad3a);
+  --theme-error-on-tint: light-dark(#b51825, #ff766e);
+  --theme-purple-on-tint: light-dark(#6941bc, #c297ff);
+  --theme-black: #000;
+  --theme-white: #fff;
+  --theme-dim: light-dark(rgb(0 0 0 / 18%), rgb(0 0 0 / 45%));
+  --theme-shadow-faint: rgb(0 0 0 / 8%);
+  --theme-shadow-soft: rgb(0 0 0 / 10%);
+  --theme-shadow-medium: rgb(0 0 0 / 18%);
+  --theme-shadow-strong: rgb(0 0 0 / 25%);
+  --theme-shadow-raised: light-dark(rgb(0 0 0 / 10%), rgb(0 0 0 / 30%));
+  --theme-hatch: rgb(255 255 255 / 45%);
+  --theme-stripe: rgb(255 255 255 / 22%);
+  --theme-highlight: rgb(255 255 255 / 20%);
+  --theme-chart-earth: light-dark(#8a5a2b, #d9a873);
+  --theme-chart-teal: light-dark(#2f6f6a, #7fc9c1);
+  --theme-chart-berry: light-dark(#7a3d6b, #d59cc8);
+  --theme-chart-olive: light-dark(#5b6420, #bcc77a);
+  --theme-syntax-comment: light-dark(#3f634d, #9bc2a6);
+  --theme-syntax-number: light-dark(#205a53, #78cdbb);
+  --theme-syntax-string: light-dark(#854334, #eea68d);
+}
+
+:host .av-face {
+  --theme-avatar-fill: linear-gradient(135deg, hsl(var(--av-h) 57% 29%), hsl(calc(var(--av-h) + 40) 56% 29%));
+  --theme-avatar-tint: color-mix(in srgb, hsl(var(--av-h) 55% 50%) 18%, var(--theme-page));
+}
+:host .pk-mark {
+  --theme-picker-avatar: linear-gradient(135deg, hsl(var(--pk-h, 210) 60% 28%), hsl(calc(var(--pk-h, 210) + 40) 60% 28%));
+}

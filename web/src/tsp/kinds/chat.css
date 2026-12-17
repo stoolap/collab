@@ -33,7 +33,6 @@
 }
 .sf-message[data-variant="bubble"].continued[data-side="end"] > .sf-msg-body { border-start-end-radius: 6px; }
 .sf-message[data-variant="bubble"].continued[data-side="start"] > .sf-msg-body { border-start-start-radius: 6px; }
-.sf-message.pending[data-side="end"] .sf-msg-body { opacity: .75; }
 .sf-msg-reacts { grid-area: reacts; flex-wrap: wrap; }
 .sf-msg-foot { grid-area: foot; }
 .sf-msg-foot, .sf-msg-reacts, .sf-msg-acts { display: flex; align-items: center; gap: 4px; }

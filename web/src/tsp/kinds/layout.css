@@ -8,12 +8,12 @@
   --sf-sans: var(--tsp-sans, system-ui, sans-serif);
   --sf-mono: var(--tsp-mono, ui-monospace, monospace);
   --sf-pane-inset: 10px;
-  --sf-c-accent: light-dark(#234c9e, #9ab9ff);
-  --t1: light-dark(#151924, #e6e9f0);
-  --card: light-dark(#f5f7fc, #262c37);
-  --page: light-dark(#fff, #1a1d26);
+  --sf-c-accent: var(--theme-accent);
+  --t1: var(--theme-text);
+  --card: var(--theme-panel);
+  --page: var(--theme-page);
   --tc: var(--t1);
-  --outline: color-mix(in srgb, currentColor 20%, transparent);
+  --outline: var(--theme-border);
   color-scheme: light;
   position: relative;
   isolation: isolate;
@@ -102,7 +102,7 @@
 .sf-card.bare > .sf-card-head, .sf-card.inset > .sf-card-body { padding: 0; }
 .sf-section-body, .sf-card.bare > .sf-card-body { padding-inline-start: 24px; }
 .sf-card-end { margin-inline-start: auto; }
-.sf-card-meta, .sf-empty-text, .sf-rule-time { color: color-mix(in srgb, currentColor 65%, transparent); }
+.sf-card-meta, .sf-empty-text, .sf-rule-time { color: var(--theme-muted); }
 .sf-head, .sf-empty-title { font-weight: 600; }
 .sf-chip { margin-inline-start: auto; border-radius: 1em; padding-inline: .5em; background: var(--outline); }
 .sf-chev { border: solid currentColor; border-width: 0 1px 1px 0; padding: 3px; margin-inline: 3px; rotate: 45deg; }

@@ -3,7 +3,7 @@
   background: transparent;
   border: 0;
   border-radius: 4px;
-  color: color-mix(in srgb, currentColor 76%, transparent);
+  color: var(--t1);
   display: flex;
   gap: 8px;
   align-items: center;
@@ -34,17 +34,17 @@ button:is(.sf-work-head, .sf-work-line, .sf-thinking-head):focus-visible { outli
   border-radius: 50%;
   background: var(--sf-c-accent);
 }
-.sf-fold-icon[data-access="write"]::after { background: light-dark(#855e14, #e9ba61); }
-.sf-fold-icon[data-status="error"] { color: light-dark(#923737, #ff9191); }
+.sf-fold-icon[data-access="write"]::after { background: var(--theme-warning); }
+.sf-fold-icon[data-status="error"] { color: var(--theme-error); }
 .sf-fold-icon, .sf-fold-stat { flex: none; }
 .sf-fold-stat { white-space: nowrap; }
-.sf-fold-stat > :first-child { color: light-dark(#326443, #8cdcaa); }
-.sf-fold-stat > :last-child { color: light-dark(#923737, #ff9191); }
+.sf-fold-stat > :first-child { color: var(--theme-success); }
+.sf-fold-stat > :last-child { color: var(--theme-error); }
 /* A step line is one line. The detail takes only the room the name leaves; a name wider than the line ends in "…" too. */
 .sf-fold-label, .sf-fold-detail { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
 .sf-fold-detail { flex: 1 1 0; }
 .sf-thinking > .sf-section-head { display: none; }
 .sf-thinking > .sf-section-body.sf-stack { display: flex; }
-.sf-thinking-rail { position: relative; font-style: italic; color: color-mix(in srgb, currentColor 76%, transparent); }
+.sf-thinking-rail { position: relative; font-style: italic; color: var(--theme-muted); }
 .sf-thinking-rail::before { content: "•"; position: absolute; inset-inline-start: 7px; }
 .sf-thinking-first.sf-thinking-rail::before { content: "◈"; }
