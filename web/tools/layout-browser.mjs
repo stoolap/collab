@@ -1472,6 +1472,8 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
           inRow: [...activity.querySelectorAll('[data-role="omp.working"] > *, .sf-ck-pill, .sf-ck-pill > *')].every(el => box(el).width === 0 || inside(row, box(el))),
           bars: new Set(bars.map(b => Math.round(b.left) + ':' + Math.round(b.right))).size, whole: whole.length > 0, faded, padded,
           times, memberTimes: ['fable', 'web1', 'opus'].map(time), wrongShade, tinted, task,
+          // each check's time ends where the task label's count ends
+          edge: checks.map(check => box(check.lastElementChild).right - box(count).right).filter(d => Math.abs(d) > 1),
           main: ${member} ? box(root.querySelector('.sf-tray-main')).width > 0 && lane.left > box(tray).left + 1
             : getComputedStyle(root.querySelector('.sf-tray-main')).display === 'none' && Math.round(lane.left) === Math.round(box(tray).left) + 1,
           layered: Math.abs(trayBox.left - composer.left - 8) <= 1 && Math.abs(composer.right - trayBox.right - 8) <= 1
@@ -1489,7 +1491,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
         cut: "1 · Canlı web sayfasında mesajlardaki görseller yüklenmiyor: sayfa kuralı (CSP) data: adreslerini reddediyor (from #26771)",
         bars: 1, times: ["51.7s", "1m 20s", "10m 20s", "12h 05m"], tinted: [], whole: true, faded: 0, padded: [], main: true, layered: true,
         memberTimes: ["59.9s", "1m", "1h 02m"], wrongShade: [],
-        task: { wide: true, clear: true, frame: "0px rgba(0, 0, 0, 0)", name: true, count: true },
+        task: { wide: true, clear: true, frame: "0px rgba(0, 0, 0, 0)", name: true, count: true }, edge: [],
         trayOverlap: 8, barGap: 8, barInset: 10,
         bottom: width === 360 ? 16 : 24, stop: "50%",
         well: "rgba(0, 0, 0, 0)", caret: true, spill: false },
