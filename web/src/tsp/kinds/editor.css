@@ -19,6 +19,9 @@
 }
 .sf-editor { padding: var(--theme-space-6) var(--theme-space-10); }
 .sf-reader .sf-editor { --sf-lh: var(--theme-compose-line); font-size: var(--theme-prose-size); line-height: var(--sf-lh); }
+.sf-reader :is(.sf-input, .sf-editor)[data-variant="field"] { --sf-lh: var(--theme-ui-line); font-size: var(--theme-ui-size); line-height: var(--sf-lh); }
+.sf-reader .sf-overlay.at-side .sf-ov-foot > .sf-editor { --sf-lh: var(--theme-panel-prose-line); font-size: var(--theme-panel-prose-size); }
+.sf-reader .sf-overlay.at-side .sf-ov-foot > .sf-editor .sf-ed-text { font-size: inherit; }
 .sf-surface :is(.sf-editor, .sf-input).mono { font-family: var(--sf-mono); letter-spacing: var(--theme-tracking); }
 .sf-input { align-items: center; height: calc(var(--sf-lh) + var(--theme-space-8)); padding: 0 var(--theme-space-8); }
 .sf-editor.focused, .sf-input.focused { box-shadow: 0 0 0 1px var(--sf-c-accent); }

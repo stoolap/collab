@@ -83,6 +83,17 @@
 }
 .sf-overlay.at-side.side-bottom .sf-ov-head { min-height: 44px; }
 .sf-overlay.at-side.inset > .sf-ov-card { border-radius: var(--theme-radius-card); }
+/* Side sheets use the panel's text measure, not the main stream's. */
+.sf-reader .sf-overlay.at-side {
+  --sf-prose-size: var(--theme-panel-prose-size);
+  --sf-prose-line: var(--theme-panel-prose-line);
+  --sf-md-title-size: var(--theme-panel-title-size);
+  --sf-md-title-line: var(--theme-panel-title-line);
+  --sf-md-subtitle-size: var(--theme-panel-subtitle-size);
+  --sf-md-subtitle-line: var(--theme-panel-subtitle-line);
+  --sf-md-code-size: var(--theme-panel-code-size);
+  --sf-md-code-line: var(--theme-panel-code-line);
+}
 /* Keep the jump button below the panel's scroll view instead of over its text. */
 .sf-reader .sf-overlay.at-side .sf-scroll.stick > .sf-scroll-dock {
   position: static; align-self: end; flex: none; margin: 0 var(--theme-space-6) var(--theme-space-4);

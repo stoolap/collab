@@ -34,7 +34,8 @@ export function typographyRecording(panel) {
   ])]);
   const layer = node("layer", "col", {}, [node("layer.inbox", "overlay", { head: "@claude", side: "right", role: "collab.inbox",
     end: "layer.inbox.end", foot: "layer.inbox.reply" }, [
-    md("layer.inbox.plan", "### Check the layout\n\nUpdate `panel.css` without changing the text scale."),
+    md("layer.inbox.plan", "# Check the layout\n\n### Before approval\n\nUpdate **the rules** in `panel.css` without changing the text scale.\n\n```css\nbody { color: inherit; }\n```"),
+    node("layer.inbox.form", "input", { variant: "field", placeholder: "Search" }),
     ask("layer.inbox.approve", "Approve", "Send back"),
     node("layer.inbox.end", "row", { gap: "sm" }, [button("layer.inbox.end.back", "← Back", "sm", { keys: ["esc"] }),
       button("layer.inbox.end.show", "Show in stream", "sm"), button("layer.inbox.end.width", "Expand", "sm"),
@@ -81,11 +82,16 @@ export async function verifyTypography({ evaluate, send }) {
           const head = title.parentElement;
           const nav = [...head.querySelectorAll('button')];
           const ask = pick('layer.inbox.approve');
+          const body = pick('layer.inbox.plan');
+          const measure = node => [...type(node), css(node).lineHeight];
           return { title: [title.textContent, type(title), title.scrollWidth <= title.clientWidth + 1],
             room: [title.scrollWidth, title.clientWidth, box(head).width, css(head).gap, css(head).paddingInline, ...nav.map(el => box(el).width)],
             actions: nav.map(el => [el.textContent || el.getAttribute('aria-label'), ...button(el)]),
             fits: nav.every(el => box(el).right <= box(head).right && box(el).left >= box(title).right),
             plan: [...ask.querySelectorAll('.sf-tool-ask-btn')].map(button),
+            prose: ['p', 'h3', 'strong'].map(selector => measure(body.querySelector(selector))),
+            scaled: ['h1', 'p code', 'pre'].map(selector => css(body.querySelector(selector)).fontSize),
+            fields: ['layer.inbox.reply', 'layer.inbox.form'].map(id => measure(pick(id).querySelector('.sf-ed-text'))),
             variants: [...ask.querySelectorAll('.sf-tool-ask-btn')].map(el => [css(el).backgroundColor, css(el).borderTopWidth]),
           };`);
         const label = `reply panel at ${width}px (${dark ? "dark" : "light"})`;
@@ -94,6 +100,9 @@ export async function verifyTypography({ evaluate, send }) {
         assert.deepEqual(panel.title, ["@claude", ["14px", "600"], true], `${label}: ${panel.room}`);
         assert.ok(panel.fits, label);
         assert.deepEqual(panel.plan, [[28, "14px", "500"], [28, "14px", "500"]], label);
+        assert.deepEqual(panel.prose, [["14px", "400", "22px"], ["14px", "600", "22px"], ["14px", "600", "22px"]], label);
+        assert.deepEqual(panel.scaled, ["19.25px", "12.6px", "12.25px"], label);
+        assert.deepEqual(panel.fields, [["14px", "400", "22px"], ["14px", "400", "20px"]], label);
         assert.deepEqual(panel.variants.map(([bg, edge]) => [bg === "rgba(0, 0, 0, 0)", edge]), [[true, "0px"], [false, "0px"]], label);
 
         for (const white of dark ? [false] : [false, true]) {

@@ -13,7 +13,7 @@ import { verifyComposerLayout, verifyReaderLayout, verifySpendLayout } from "./l
 import { ownedCwd } from "./owned-directory.mjs";
 import { pageFault } from "./page-faults.mjs";
 import { captureField, capturePreview, captureRecordings, installRecordingPage, verifyContent,
-  verifyGestures, verifyStandalone } from "./recording-browser.mjs";
+  verifyGestures, verifyReaderTypography, verifyStandalone } from "./recording-browser.mjs";
 import { verifyScrolling, verifyThoughtScrolling, verifyThoughtSteps } from "./scroll-browser.mjs";
 import { verifySheetMotion } from "./sheet-browser.mjs";
 import { verifyTaskList, verifyWorkRows } from "./work-browser.mjs";
@@ -87,7 +87,10 @@ try {
   if (run("recordings") || palette) await verifyStandalone(ctx);
   if (run("styles")) await verifyStyles(ctx);
   if (run("styles") || run("layout") || run("recordings")) await installRecordingPage(evaluate);
-  if (run("styles")) await verifyThemeMeasures(evaluate);
+  if (run("styles")) {
+    await verifyThemeMeasures(evaluate);
+    await verifyReaderTypography(ctx);
+  }
   if (palette) await capturePalette(ctx);
   else {
     if (run("styles")) await verifyContent(evaluate);

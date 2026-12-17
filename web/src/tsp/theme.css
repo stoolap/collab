@@ -7,6 +7,15 @@
   --theme-compose-line: 24px;
   --theme-ui-size: 14px;
   --theme-ui-line: 20px;
+  --theme-panel-prose-size: var(--theme-ui-size);
+  --theme-panel-prose-line: 22px;
+  /* Markdown blocks scale with the panel prose, not the root text measure. */
+  --theme-panel-title-size: 1.375em;
+  --theme-panel-title-line: calc(var(--theme-panel-prose-line) * 30 / 26);
+  --theme-panel-subtitle-size: 1.1875em;
+  --theme-panel-subtitle-line: calc(var(--theme-panel-prose-line) * 27 / 26);
+  --theme-panel-code-size: .875em;
+  --theme-panel-code-line: calc(var(--theme-panel-prose-line) * 21 / 26);
   --theme-detail-size: 13px;
   --theme-detail-line: 18px;
   --theme-button-small-line: max(var(--theme-detail-line), 1.25em);
@@ -15,6 +24,7 @@
   --theme-code-size: 14px;
   --theme-code-line: 21px;
   --theme-inline-code-size: .9em;
+  --theme-reader-inline-code-size: max(12px, var(--theme-inline-code-size));
   --theme-title-size: 22px;
   --theme-title-line: 30px;
   --theme-subtitle-size: 19px;

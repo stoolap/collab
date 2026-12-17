@@ -103,6 +103,48 @@ export async function verifyGestures({ corpus, shots, capture, evaluate, send },
 
 const corpusScenes = () => JSON.parse(readFileSync(new URL("../fixtures/corpus-gestures.json", import.meta.url), "utf8"));
 
+export async function verifyReaderTypography({ corpus, shots, capture, evaluate, send }) {
+  if (!corpus) return;
+  const results = [];
+  for (const [name, panel] of [["browser-reply", "layer.inbox"], ["member", "layer.member"]]) {
+    const records = withoutClose(join(corpus, `${name}.jsonl`));
+    // The member recording was exported from a full screen. Test the same tree in the web reader.
+    for (const record of records) if (record.verb === "o") record.body.mode = "inline";
+    for (const [width, dark] of [[1440, false], [1440, true], [360, false], [360, true]]) {
+      await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
+      await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true)`);
+      if (shots) await capture(`reader-type-${name}-${width}-${dark ? "dark" : "light"}`);
+      const actual = await evaluate(`(() => {
+        const root = document.querySelector('.tsp-surface').shadowRoot;
+        const panel = '[data-id="${panel}"]';
+        const measure = selector => {
+          const node = root.querySelector(selector);
+          if (!node) return null;
+          const s = getComputedStyle(node);
+          return [s.fontSize, s.lineHeight, s.fontWeight].join('/');
+        };
+        return {
+          main: measure('.sf-main .sf-msg-body .sf-md'),
+          composer: measure('.sf-dock .sf-editor .sf-ed-text'),
+          body: measure(panel + ' .sf-msg-body .sf-md'),
+          reply: measure(panel + ' .sf-editor .sf-ed-text'),
+        };
+      })()`);
+      results.push({ name, width, dark, actual });
+    }
+  }
+  await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
+  for (const { name, width, dark, actual } of results) {
+    assert.deepEqual(actual, {
+      main: "16px/26px/400",
+      composer: "16px/24px/400",
+      body: "14px/22px/400",
+      reply: name === "browser-reply" ? "14px/22px/400" : null,
+    }, `${name}, ${width}px, ${dark ? "dark" : "light"}`);
+  }
+  console.log("Chromium: main conversation, composer, member panel and reply use their text roles");
+}
+
 export async function captureRecordings({ corpus, shots, kinds, capture, evaluate, send, requests }) {
   const corpusRecords = new Map();
   if (corpus && shots && process.env.READER_SHOTS === "1") {
