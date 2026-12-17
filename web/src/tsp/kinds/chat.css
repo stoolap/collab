@@ -10,6 +10,8 @@
 }
 .sf-surface[data-theme="dark"] .sf-message { --msg-bubble: color-mix(in srgb, var(--sf-c-accent) 24%, var(--page)); --msg-other: color-mix(in srgb, var(--t1) 8.5%, var(--page)); }
 .sf-message.continued { margin-block-start: var(--theme-space-2); }
+/* In the reader the conversation's own gap is the whole space between items. */
+.sf-reader .sf-main > .sf-message { margin-block-start: 0; }
 .sf-message[data-variant="auto"].has-av { grid-template-columns: var(--msg-av) minmax(0, 1fr); grid-template-areas: "avatar head" "body body" "reacts reacts" "foot foot"; }
 .sf-message[data-variant="flat"], .sf-message[data-variant="bubble"][data-side="start"] {
   grid-template-columns: var(--msg-av) minmax(0, 1fr); grid-template-areas: "avatar head" "avatar body" "avatar reacts" "avatar foot";
@@ -27,10 +29,10 @@
 .sf-msg-body { grid-area: body; display: flex; flex-direction: column; gap: var(--theme-space-8); min-width: 0; overflow-wrap: anywhere; }
 .sf-reader .sf-msg-body { font-size: var(--theme-prose-size); line-height: var(--theme-prose-line); }
 .sf-message:is([data-variant="auto"], [data-variant="bubble"])[data-side="end"] > .sf-msg-body {
-  justify-self: end; max-width: min(78%, 560px); padding: var(--theme-space-6) var(--theme-space-12); border-radius: var(--theme-radius-raised) var(--theme-radius-raised) var(--theme-radius-small) var(--theme-radius-raised); background: var(--msg-bubble);
+  justify-self: end; max-width: min(78%, 560px); padding: var(--theme-message-bubble-padding); border-radius: var(--theme-radius-raised) var(--theme-radius-raised) var(--theme-radius-small) var(--theme-radius-raised); background: var(--msg-bubble);
 }
 .sf-message[data-variant="bubble"][data-side="start"] > .sf-msg-body {
-  justify-self: start; max-width: min(78%, 560px); padding: var(--theme-space-6) var(--theme-space-12); border-radius: var(--theme-radius-raised) var(--theme-radius-raised) var(--theme-radius-raised) var(--theme-radius-small); background: var(--msg-other);
+  justify-self: start; max-width: min(78%, 560px); padding: var(--theme-message-bubble-padding); border-radius: var(--theme-radius-raised) var(--theme-radius-raised) var(--theme-radius-raised) var(--theme-radius-small); background: var(--msg-other);
 }
 .sf-message[data-variant="bubble"].continued[data-side="end"] > .sf-msg-body { border-start-end-radius: var(--theme-radius-small); }
 .sf-message[data-variant="bubble"].continued[data-side="start"] > .sf-msg-body { border-start-start-radius: var(--theme-radius-small); }

@@ -163,7 +163,9 @@
 .sf-card.bare { border: 0; border-radius: 0; background: none; }
 .sf-card.selected { outline: 1px solid var(--sf-c-accent); box-shadow: 0 0 0 var(--theme-focus-spread) color-mix(in srgb, var(--sf-c-accent) 25%, transparent); }
 .sf-card-head, .sf-section-head { display: flex; align-items: center; gap: var(--theme-space-6); min-width: 0; }
-.sf-card-head { padding: var(--theme-space-6) var(--theme-space-10); }
+.sf-card-head { padding: var(--theme-space-6) var(--theme-space-12); }
+/* A folding card's title is plain text that fills the row, so its arrow ends the row. */
+.sf-card.collapsible > .sf-card-head > .sf-head { flex: 1; min-width: 0; font-weight: inherit; }
 .sf-card-body { padding: 0 var(--theme-space-12) var(--theme-space-10) var(--theme-card-icon-indent); }
 .sf-card.noic > .sf-card-body { padding-inline-start: var(--theme-space-12); }
 .sf-card.nohead > .sf-card-body { padding: var(--theme-space-10) var(--theme-space-12); }
@@ -178,7 +180,9 @@
 .collapsed > :is(.sf-card-head, .sf-section-head) > .sf-chev { rotate: -45deg; }
 .collapsible > :is(.sf-card-head, .sf-section-head) { cursor: pointer; }
 .nopreview > :is(.sf-card-body, .sf-section-body) { display: none; }
-.clamped > .sf-card-body { max-height: var(--sf-clamp); overflow: hidden; }
+/* The bottom padding sits outside the clip, so no part of a hidden line shows in it. */
+.clamped > .sf-card-body { max-height: var(--sf-clamp); overflow: hidden; padding-block-end: 0; }
+.clamped > .sf-card-body:last-child { margin-block-end: var(--theme-space-10); }
 .sf-more { align-self: end; margin: var(--theme-space-4); }
 
 .sf-rule { display: flex; align-items: center; gap: var(--theme-space-8); }

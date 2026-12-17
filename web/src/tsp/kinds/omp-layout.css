@@ -20,6 +20,9 @@
 [data-role="omp.hud.job.time"] { flex: none; color: var(--theme-muted); font-variant-numeric: var(--theme-numbers); }
 [data-role="omp.hud.job.more"] > :last-child { padding-inline-start: calc(var(--omp-jobs-dot) + var(--omp-role-gap)); }
 
+/* The closing note's icon is as tall as its first text line, so it centres on it. */
+.sf-reader [data-role="omp.recap"] > .sf-icon { height: var(--theme-prose-line); }
+
 [data-role="omp.autocomplete"].at-caret > .sf-ov-card { width: var(--omp-completion-width); }
 [data-role="omp.composer.to"] { gap: var(--omp-role-gap); padding-inline: var(--omp-role-gap); }
 [data-role="omp.composer.to.name"] {

@@ -59,7 +59,8 @@
 .sf-md { display: flex; flex-direction: column; gap: calc(.5 * var(--sf-lh)); min-width: 0; overflow-wrap: anywhere; }
 .sf-md :where(p, blockquote, ul, ol, pre, h1, h2, h3, h4) { margin: 0; }
 .sf-md .md { min-width: 0; }
-.sf-reader .sf-md { font-size: var(--theme-prose-size); line-height: var(--theme-prose-line); }
+.sf-reader .sf-md { --sf-lh: var(--theme-prose-line); font-size: var(--theme-prose-size); line-height: var(--sf-lh); }
+.sf-md > .md:not(:first-child) > :is(h1, h2, h3, h4) { margin-block-start: calc(var(--theme-markdown-heading-lines) * var(--sf-lh)); }
 .sf-md .streaming > :is(p, h1, h2, h3, h4)::after { content: ""; display: inline-block; height: .85em; border-inline-start: 2px solid var(--sf-c-accent); margin-inline-start: var(--theme-space-2); }
 .sf-md :where(p, .li-t, blockquote) { white-space: pre-wrap; }
 .sf-md :where(h1, h2, h3, h4) { font: inherit; font-weight: var(--theme-semibold); }

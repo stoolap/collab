@@ -61,7 +61,8 @@
   --theme-meter-radius: 2px;
   --theme-focus-spread: 3px;
   --theme-editor-actions-room: 36px;
-  --theme-card-icon-indent: 36px;
+  /* Card inset, icon and gap: the body starts where the head's title does. */
+  --theme-card-icon-indent: 34px;
   --theme-chip-inline: .5em;
   --theme-rule-pill-inline: .6em;
   --theme-fold-mark-end: -2px;
@@ -78,6 +79,9 @@
   --theme-expand-mark-gap: .6ch;
   --theme-diff-path-gap: 1ch;
   --theme-markdown-list-indent: 2ch;
+  /* Extra space above a heading that is not the first block, in text lines. */
+  --theme-markdown-heading-lines: .85;
+  --theme-message-bubble-padding: var(--theme-space-10) var(--theme-space-16);
   --theme-motion-quick: .15s;
   --theme-motion-standard: .3s;
   --theme-motion-note: .22s;

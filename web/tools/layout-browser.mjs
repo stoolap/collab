@@ -808,10 +808,125 @@ async function verifyCodeFence({ evaluate, send, shots, capture }) {
   console.log("Chromium: code block head on hover, Copied with the draft's caret kept, in the flow without hover at 1100 and 360 pixels");
 }
 
+// Every neighbour pair the conversation can have, Markdown blocks in a message, and folded closing notes, as transcript.rs draws them.
+function rhythmScenes() {
+  const n = (id, k, p, c) => ({ id, k, p, ...(c ? { c } : {}) });
+  const avatar = (id, who) => n(`${id}.avatar`, "avatar", { text: who, seed: who, size: "sm", key: "avatar" });
+  const msg = (who, text, p = {}) => id => {
+    const own = who === "robin", head = !own && !p.continued;
+    return n(id, "message", { key: id, author: `@${who}`, time: "09:05:00", chatPart: own ? "prompt" : "reply", continued: false, actions: [{ act: "copy" }],
+      side: own ? "end" : "start", ...(own ? {} : { variant: "bubble" }), ...(head ? { avatar: `${id}.avatar` } : {}), ...p },
+    [n(`${id}.t`, "md", { text, key: "t" }), ...(head ? [avatar(id, who)] : [])]);
+  };
+  const tool = (name, target) => id => n(id, "tool", { key: id, name: name.toLowerCase(), title: `@cedar · ${name}`, target, targetKind: "path", meta: [],
+    status: "done", at: 4000, took: 900, collapsible: true, collapsed: true }, [n(`${id}.out`, "ansi", { text: "ok", key: "out" })]);
+  const receipt = who => id => n(id, "col", { key: id }, [n(`${id}.r`, "col", { key: "receipt", role: "omp.fleet.receipt", ref: who, status: "done" }, [
+    n(`${id}.r.head`, "row", { key: "head", role: "omp.fleet.receipt.head" }, [["name", `@${who}`], ["verb", "· turn ended"], ["meta", "12s"]]
+      .map(([key, text]) => n(`${id}.r.head.${key}`, "text", { text, key, role: `omp.fleet.receipt.${key}` }))),
+    n(`${id}.r.line`, "text", { text: "", key: "line", role: "omp.fleet.receipt.line" }),
+    n(`${id}.r.acts`, "row", { key: "acts", role: "omp.fleet.receipt.acts" }, [n(`${id}.r.acts.show`, "button", { text: "Show", key: "show", actions: { click: "peek" } })])])]);
+  const notice = text => id => n(id, "text", { spans: [{ t: text, s: "dim" }], key: id, chatPart: "notice" });
+  const rule = label => id => n(id, "rule", { key: id, label, time: "09:05", chatPart: "notice" });
+  const recap = text => id => n(id, "row", { key: id, role: "omp.recap", title: "Closing note", gap: "sm", align: "start", chatPart: "notice" },
+    [n(`${id}.icon`, "icon", { name: "note", key: "icon" }), n(`${id}.t`, "md", { text, key: "t" })]);
+  const note = text => id => n(id, "message", { key: id, author: "@web4", time: "09:05:00", chatPart: "reply", continued: false, actions: [{ act: "copy" }],
+    side: "start", avatar: `${id}.avatar` }, [n(`${id}.fold`, "card", { key: "fold", head: "Closing note", collapsible: true, collapsed: true, preview: { lines: 2 } },
+    [n(`${id}.fold.t`, "md", { text, key: "t" })]), avatar(id, "web4")]);
+  const two = "The receipt lines fit one line when wide and wrap when narrow. The three status colours and Show were checked.";
+  const scenes = {
+    flow: [msg("robin", "Prompt one"), msg("cedar", "Reply after a prompt"), msg("cedar", "Continued reply", { continued: true }), msg("pebble", "Palet ayrı görevde bitiyor."),
+      tool("Read", "demo/a.ts"), tool("Read", "demo/b.ts"), msg("pebble", "Reply after work"), receipt("pebble"), notice("@wren joined the group"),
+      recap("@pebble · Nothing left."), receipt("cedar"), msg("robin", "Palet ayrı görevde bitiyor."), rule("Earlier"), msg("cedar", "Reply after a rule")],
+    markdown: [msg("cedar", "First paragraph.\n\nSecond paragraph.\n\n- item one\n- item two\n\nAfter the list.\n\n## Heading\n\nAfter the heading.\n\n```ts\nconst a = 1;\n```\n\n" +
+      "After the code with **bold**, a [link](https://example.com) and `code` on one line.\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nAfter the table.\n\n> quote\n\nAfter the quote.")],
+    notes: [note("Two short lines.\nThe second one."), note(`${two} ${two} ${two}`), note("## Result\n\nA note that does not fit:\n\n- first item\n- second item\n- third item"),
+      note("**Bold**, a [link](https://example.com), `code`.\n\n| a | b |\n|---|---|\n| 1 | 2 |"), recap("@pebble · Nothing left.")],
+  };
+  return Object.entries(scenes).map(([name, nodes]) => [name, [
+    { dir: "out", verb: "o", body: { id: "rhythm", role: "demo.chat" } },
+    { dir: "out", verb: "f", body: { sf: "rhythm", s: 1, ops: [["add", "main", "rhythm", null, n("main", "col", {}, nodes.map((make, i) => make(`m${i}`)))]] } },
+  ]]);
+}
+
+// The reader's conversation keeps one rhythm: 20 px between items, half a text line between Markdown blocks, and folded notes cut at whole lines.
+async function verifyStreamRhythm({ evaluate, send, shots, capture }) {
+  const measure = `(() => {
+    const root = document.querySelector('main .tsp-surface').shadowRoot, main = root.querySelector('.sf-main');
+    const box = el => el.getBoundingClientRect();
+    const px = (el, prop) => Number.parseFloat(getComputedStyle(el)[prop]);
+    const items = [...main.children].filter(el => el.checkVisibility() && box(el).height);
+    const gaps = items.slice(1).map((el, i) => ({ gap: Math.round((box(el).top - box(items[i]).bottom) * 10) / 10,
+      pair: [items[i], el].map(e => String(e.className).split(' ').filter(c => c !== 'sf').slice(0, 2).join('.')).join(' > '),
+      work: el.matches('.sf-work-line') }));
+    const md = main.querySelector('.sf-message .sf-md'), line = md && px(md, 'lineHeight');
+    const blocks = md ? [...md.children] : [];
+    const blockGaps = blocks.slice(1).map((el, i) => Math.round((box(el).top - box(blocks[i]).bottom) * 10) / 10);
+    const h = md?.querySelector('h2');
+    const heading = h && { above: box(h).top - box(h.closest('.md').previousElementSibling).bottom, below: box(h.closest('.md').nextElementSibling).top - box(h).bottom };
+    const bubbles = [...main.querySelectorAll('.sf-message > .sf-msg-body')].filter(b => getComputedStyle(b).backgroundColor !== 'rgba(0, 0, 0, 0)')
+      .map(b => ({ pad: getComputedStyle(b).padding, text: b.innerText, lines: Math.round((box(b).height - px(b, 'paddingTop') - px(b, 'paddingBottom')) / px(b, 'lineHeight')) }));
+    const notes = [...main.querySelectorAll('.sf-card.collapsible')].map(card => {
+      const body = card.querySelector('.sf-card-body'), head = card.querySelector('.sf-card-head'), title = head.querySelector('.sf-head');
+      const first = body.querySelector('p, h2'), chev = head.querySelector('.sf-chev');
+      const text = body.querySelector('.sf-md'), lh = px(text, 'lineHeight');
+      return { shown: body.clientHeight, full: body.scrollHeight, lh, heading: body.querySelector('h2') && px(body.querySelector('h2'), 'lineHeight'),
+        more: card.querySelector('.sf-more')?.textContent ?? '', weight: getComputedStyle(title).fontWeight,
+        arrowAtEnd: box(head).right - box(chev).right <= px(head, 'paddingRight') + 8, aligned: Math.abs(box(title).left - box(first).left) <= 1 };
+    });
+    const recaps = [...main.querySelectorAll('[data-role="omp.recap"]')].map(row => {
+      const icon = box(row.querySelector(':scope > .sf-icon')), range = document.createRange();
+      range.selectNodeContents(row.querySelector('p').firstChild);
+      const glyph = range.getClientRects()[0];
+      return Math.abs((icon.top + icon.bottom) - (glyph.top + glyph.bottom)) / 2;
+    });
+    return { gaps, line, blockGaps, heading, bubbles, notes, recaps };
+  })()`;
+  for (const [width, big] of [[900, false], [360, false], [900, true]]) for (const [scene, records] of rhythmScenes()) {
+    const name = `stream-rhythm-${scene}-${width}${big ? "-big" : ""}`;
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 1600, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, false, true)`);
+    // Larger text: the theme's prose size and line grow, as a user's text setting would.
+    if (big) await evaluate(`(() => { const s = document.querySelector('main .tsp-surface').shadowRoot.querySelector('.sf-surface').style;
+      s.setProperty('--theme-prose-size', '20px'); s.setProperty('--theme-prose-line', '32px'); })()`);
+    await evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
+    const got = await evaluate(measure);
+    const where = `${name}: ${JSON.stringify(got)}`;
+    for (const { gap, pair, work } of got.gaps) if (!work) assert.ok(Math.abs(gap - 20) <= 0.5, `${name}: ${pair} is ${gap} px apart, not 20`);
+    if (scene === "markdown") {
+      const half = got.line / 2;
+      assert.ok(got.blockGaps.length > 8 && got.blockGaps.every(gap => Math.abs(gap - half) <= 0.5 || gap > half), `${name}: Markdown blocks are half a line apart: ${where}`);
+      assert.ok(got.heading.above > got.heading.below + 4 && Math.abs(got.heading.below - half) <= 0.5, `${name}: a heading has more space above than below: ${where}`);
+    }
+    if (scene === "flow") {
+      assert.ok(got.bubbles.length >= 4 && got.bubbles.every(b => b.pad === "10px 16px"), `${name}: bubbles are padded 10 by 16 px: ${where}`);
+      // The prompt's bubble; a reply's narrower width limit at 360 px belongs to #2057.
+      assert.ok(got.bubbles.filter(b => b.text.startsWith("Palet")).at(-1).lines === 1, `${name}: a short sentence stays on one line: ${where}`);
+    }
+    for (const offset of got.recaps) assert.ok(offset <= 1, `${name}: the closing note's icon centres on its first line: ${where}`);
+    if (scene === "notes") {
+      const [fits, long, headed, mixed] = got.notes;
+      // Bold, link and code share their line; the table's two rows are two lines.
+      assert.equal(mixed.more, "1 more line", `${name}: a mixed line counts once: ${where}`);
+      for (const note of got.notes) assert.ok(note.weight === "400" && note.arrowAtEnd && note.aligned, `${name}: the card's plain title, arrow at its end and aligned body: ${where}`);
+      // A note of plain paragraphs: every line is lh tall, so the preview is two whole lines and the count is the rest.
+      for (const note of [fits, long]) {
+        const lines = Math.round(note.full / note.lh), hidden = Math.max(0, lines - 2);
+        assert.ok(note.shown === Math.min(lines, 2) * note.lh, `${name}: the preview shows whole lines only: ${where}`);
+        assert.equal(note.more, hidden ? `${hidden} more ${hidden === 1 ? "line" : "lines"}` : "", `${name}: the count is the hidden lines: ${where}`);
+      }
+      assert.ok(long.more, `${name}: the long note is cut: ${where}`);
+      assert.ok(headed.shown === headed.heading + headed.lh / 2 + headed.lh && headed.more === "3 more lines", `${name}: the heading note shows its heading and one line: ${where}`);
+    }
+    if (shots) await capture(name);
+  }
+  console.log("Chromium: 20 px between conversation items, half-line Markdown gaps, closing notes cut at whole lines, at 900 and 360 pixels and with larger text");
+}
+
 export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
   await verifyPanelStreams(evaluate);
   await verifyMemberHeader(evaluate);
   await verifyCodeFence({ evaluate, send, shots, capture });
+  await verifyStreamRhythm({ evaluate, send, shots, capture });
   for (const width of [360, 768, 1100, 1920]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 440, deviceScaleFactor: 1, mobile: false });
     const reader = await evaluate(`(async () => {
