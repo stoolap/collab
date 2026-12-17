@@ -186,6 +186,7 @@ export async function verifyPreview({ evaluate, send, click, harness, capture })
   await setViewport(1100);
   await draw(conversation);
   await imagesReady(evaluate, ".sf-main img", 4);
+  await send("Page.bringToFront");
   await send("Browser.grantPermissions", { origin: await evaluate("location.origin"),
     permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
   await evaluate("navigator.clipboard.writeText('clipboard text')");

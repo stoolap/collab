@@ -835,6 +835,11 @@ function rhythmScenes() {
   const note = text => id => n(id, "message", { key: id, author: "@web4", time: "09:05:00", chatPart: "reply", continued: false, actions: [{ act: "copy" }],
     side: "start", avatar: `${id}.avatar` }, [n(`${id}.fold`, "card", { key: "fold", head: "Closing note", collapsible: true, collapsed: true, preview: { lines: 2 } },
     [n(`${id}.fold.t`, "md", { text, key: "t" })]), avatar(id, "web4")]);
+  const picture = (who, caption, bounds) => id => {
+    const message = msg(who, caption)(id);
+    message.c.splice(1, 0, n(`${id}.img`, "image", { blob: png, alt: "screenshot", key: "img", ...bounds }));
+    return message;
+  };
   const two = "The receipt lines fit one line when wide and wrap when narrow. The three status colours and Show were checked.";
   const scenes = {
     flow: [msg("robin", "Prompt one"), msg("cedar", "Reply after a prompt"), msg("cedar", "Continued reply", { continued: true }), msg("pebble", "Palet ayrı görevde bitiyor."),
@@ -847,7 +852,8 @@ function rhythmScenes() {
     bubbles: [msg("robin", "Palet ayrı görevde bitiyor."), msg("cedar", "Palet ayrı görevde bitiyor."),
       msg("robin", "A longer prompt that wraps onto a second line at narrow widths and onto more lines when the window is a phone's."),
       msg("cedar", "- first item\n- second item"), msg("cedar", "```ts\nconst bubble = { padding: \"10px 16px\" };\n```"),
-      ...["robin", "cedar"].map(who => id => { const made = msg(who, "The screenshot:")(id); made.c.splice(1, 0, n(`${id}.img`, "image", { blob: png, alt: "screenshot", w: 480, h: 320, key: "img" })); return made; })],
+      ...["robin", "cedar"].map(who => picture(who, "The screenshot:", { w: 480, h: 320 })),
+      picture("cedar", "Tall:", { w: 480, h: 1280, max: { h: "10lines" } })],
   };
   return Object.entries(scenes).map(([name, nodes]) => [name, [
     ...(name === "bubbles" ? [image] : []),
@@ -930,8 +936,9 @@ async function verifyStreamRhythm({ evaluate, send, shots, capture }) {
         const row = box(b.parentElement), column = parseFloat(getComputedStyle(b.parentElement).gridTemplateColumns.split(' ').at(-1));
         return { pad: getComputedStyle(b).padding, text: b.innerText, inset, ratio: Math.round(outer.width / box(main).width * 100) / 100,
           fitsColumn: outer.left >= row.right - column - 0.5 && outer.right <= row.right + 0.5,
-          columnUse: outer.width / column, code: !!b.querySelector('pre'),
-          image: img && { loaded: img.complete && img.naturalWidth > 0, width: Math.round(box(img).width) },
+          column, columnUse: outer.width / column, code: !!b.querySelector('pre'),
+          image: img && { width: box(img).width, height: box(img).height,
+            cellLine: parseFloat(getComputedStyle(img).getPropertyValue('--sf-lh')) },
           lines: Math.round((outer.height - px(b, 'paddingTop') - px(b, 'paddingBottom')) / px(b, 'lineHeight')) };
       });
     const notes = [...main.querySelectorAll('.sf-card.collapsible')].map(card => {
@@ -952,6 +959,7 @@ async function verifyStreamRhythm({ evaluate, send, shots, capture }) {
   })()`;
   const runs = rhythmScenes().flatMap(([scene, records]) => (scene === "bubbles" ? [[1100, false], [360, false]] : [[900, false], [360, false], [900, true]])
     .map(([width, big]) => [width, big, scene, records]));
+  const imageErrors = [];
   for (const [width, big, scene, records] of runs) {
     const name = `stream-rhythm-${scene}-${width}${big ? "-big" : ""}`;
     await send("Emulation.setDeviceMetricsOverride", { width, height: 1600, deviceScaleFactor: 1, mobile: false });
@@ -959,7 +967,7 @@ async function verifyStreamRhythm({ evaluate, send, shots, capture }) {
     // Larger text: the theme's prose size and line grow, as a user's text setting would.
     if (big) await evaluate(`(() => { const s = document.querySelector('main .tsp-surface').shadowRoot.querySelector('.sf-surface').style;
       s.setProperty('--theme-prose-size', '20px'); s.setProperty('--theme-prose-line', '32px'); })()`);
-    if (scene === "bubbles") await imagesReady(evaluate, ".sf-img-frame", 2);
+    if (scene === "bubbles") await imagesReady(evaluate, ".sf-img-frame", 3);
     await evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
     const got = await evaluate(measure);
     const where = `${name}: ${JSON.stringify(got)}`;
@@ -975,7 +983,7 @@ async function verifyStreamRhythm({ evaluate, send, shots, capture }) {
       assert.ok(short.length === 2 && short.every(b => b.lines === 1), `${name}: a short sentence stays on one line on either side: ${where}`);
     }
     if (scene === "bubbles") {
-      assert.equal(got.bubbles.length, 7, `${name}: every message has a bubble: ${where}`);
+      assert.equal(got.bubbles.length, 8, `${name}: every message has a bubble: ${where}`);
       for (const b of got.bubbles) {
         assert.equal(b.pad, "10px 16px", `${name}: bubble padding: ${where}`);
         assert.ok(b.fitsColumn && (width === 360 || b.ratio <= 0.78 + 0.01), `${name}: bubble fits its column and keeps the wide-screen cap: ${where}`);
@@ -984,9 +992,12 @@ async function verifyStreamRhythm({ evaluate, send, shots, capture }) {
           `${name}: the content keeps the padding on every side: ${where}`);
       }
       if (width === 360) assert.ok(got.bubbles.find(b => b.code)?.columnUse > 0.95, `${name}: the code bubble can use the narrow column: ${where}`);
-      const images = got.bubbles.filter(b => b.image);
-      assert.ok(images.length === 2 && images.every(b => b.image.loaded && b.image.width > 0 && Math.abs(b.inset[1] - 16) <= 0.5),
-        `${name}: an image fills its bubble inside the padding: ${where}`);
+      for (const b of got.bubbles.filter(b => b.image)) {
+        const tall = b.text.startsWith("Tall:"), ratio = tall ? 480 / 1280 : 480 / 320;
+        const expected = tall ? 10 * b.image.cellLine * ratio : Math.min(480, b.column - 32);
+        if (Math.abs(b.image.width - expected) > 0.5 || Math.abs(b.image.height - expected / ratio) > 0.5 || Math.abs(b.inset[1] - 16) > 0.5)
+          imageErrors.push({ name, caption: b.text, expected, actual: b.image });
+      }
       assert.equal(got.bubbles.filter(b => b.text.startsWith("Palet"))[0].lines, 1, `${name}: the prompt's short sentence stays on one line: ${where}`);
     }
     for (const offset of got.recaps) assert.ok(offset <= 1, `${name}: the closing note's icon centres on its first line: ${where}`);
@@ -1006,7 +1017,8 @@ async function verifyStreamRhythm({ evaluate, send, shots, capture }) {
     }
     if (shots) await capture(name);
   }
-  console.log("Chromium: 20 px between conversation items, half-line Markdown gaps, closing notes cut at whole lines, at 900 and 360 pixels and with larger text");
+  assert.deepEqual(imageErrors, [], "bubble images use their requested width up to the column or height limit, not the caption width");
+  console.log("Chromium: conversation rhythm, whole-line notes, and bubble image size at wide and narrow widths");
 }
 
 // A command's folded output: the preview shows whole lines of the output's own line height, and the count is the lines it hides.

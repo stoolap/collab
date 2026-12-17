@@ -1,6 +1,7 @@
 .sf-image { position: relative; object-fit: contain; }
+/* Contribute the requested width to shrink-to-fit parents before applying the column limit. */
 .sf-image > :is(.sf-img-frame, .sf-img-svg, .sf-img-card, .sf-img-open) {
-  display: block; width: min(100%, var(--img-w, 100%)); max-width: calc(var(--img-max-h, 100000px) * var(--img-ratio, 1));
+  display: block; width: min(var(--img-w, 100%), calc(var(--img-max-h, 100000px) * var(--img-ratio, 1))); max-width: 100%;
   height: auto; aspect-ratio: var(--img-ratio, auto); object-fit: inherit; image-rendering: inherit; border-radius: var(--theme-radius-small);
 }
 .sf-img-open { border: 0; padding: 0; background: none; color: inherit; cursor: zoom-in; }
