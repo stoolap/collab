@@ -226,6 +226,9 @@
   --theme-task-group-gap: 6px;
   --theme-task-mark-size: 12px;
   --theme-task-check-size: 10px;
+  --theme-task-check-line: 3;
+  --theme-task-ring-line: 1.5px;
+  --theme-task-dot-size: 4px;
   --theme-chart-earth: light-dark(#8a5a2b, #d9a873);
   --theme-chart-teal: light-dark(#2f6f6a, #7fc9c1);
   --theme-chart-berry: light-dark(#7a3d6b, #d59cc8);

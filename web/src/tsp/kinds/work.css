@@ -170,16 +170,17 @@
 .sf-ck-t, .sf-ck-note { overflow-wrap: anywhere; }
 .sf-ck-note { grid-column: 2; color: var(--theme-faint); font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); }
 .sf-ck-item:is(.st-done, .st-dropped) .sf-ck-t { color: var(--theme-faint); }
-.sf-ck-item.st-done .sf-ck-t { text-decoration: line-through var(--outline); }
+/* As in Tern: a dropped item is struck through; a done item only fades. */
+.sf-ck-item.st-dropped .sf-ck-t { text-decoration: line-through; }
 .sf-ck-item.st-active .sf-ck-t { color: var(--theme-text); font-weight: var(--theme-semibold); }
 /* The marks: a thin ring waits, the accent ring and dot run, a filled check is done, a dash dropped, a triangle blocked. */
 .sf-ck-g { display: grid; place-items: center; width: var(--theme-task-ring-size); height: var(--theme-task-ring-size); border-radius: 50%; }
 .sf-ck-g .ico { width: var(--theme-task-mark-size); height: var(--theme-task-mark-size); }
-.sf-ck-item:is(.st-pending, .st-active) .sf-ck-g { border: 1.5px solid var(--theme-faint); }
+.sf-ck-item:is(.st-pending, .st-active) .sf-ck-g { border: var(--theme-task-ring-line) solid var(--theme-faint); }
 .sf-ck-item.st-active .sf-ck-g { border-color: var(--sf-c-accent); }
-.sf-ck-g .dot { width: 4px; height: 4px; border-radius: 50%; background: var(--sf-c-accent); }
+.sf-ck-g .dot { width: var(--theme-task-dot-size); height: var(--theme-task-dot-size); border-radius: 50%; background: var(--sf-c-accent); }
 .sf-ck-item.st-done .sf-ck-g { background: var(--work-good); color: var(--theme-page); }
-.sf-ck-item.st-done .sf-ck-g .ico { width: var(--theme-task-check-size); height: var(--theme-task-check-size); stroke-width: 3; }
+.sf-ck-item.st-done .sf-ck-g .ico { width: var(--theme-task-check-size); height: var(--theme-task-check-size); stroke-width: var(--theme-task-check-line); }
 .sf-ck-item.st-dropped .sf-ck-g { color: var(--theme-faint); }
 .sf-ck-item.st-blocked .sf-ck-g, .sf-ck-rh .ic { color: var(--work-warn); }
 .sf-ck-rh .ic { display: inline-grid; }
