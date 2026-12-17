@@ -66,7 +66,7 @@ function selected(root: HTMLElement) {
 
 function reading(root: HTMLElement): Anchor | undefined {
   const viewport = root.closest<HTMLElement>(".sf-main-viewport");
-  if (!viewport?.clientHeight) return;
+  if (!viewport || viewport.hasAttribute("data-following") || !viewport.clientHeight) return;
   const range = selected(root);
   const focus = (root.getRootNode() as ShadowRoot).activeElement;
   const point = range?.startContainer;

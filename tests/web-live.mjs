@@ -193,7 +193,7 @@ const bound = setTimeout(() => {
 async function automaticUpdates() {
   const meta = name => `document.querySelector('meta[name=fixture-update]')?.content === ${JSON.stringify(name)}`;
   const viewport = `${root}?.querySelector('.sf-main-viewport')`;
-  const atEnd = () => dom(`(() => { const pane = ${viewport}; return pane && pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 2; })()`);
+  const atEnd = () => dom(`(() => { const pane = ${viewport}; return pane?.hasAttribute('data-following') && pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 2; })()`);
   const member = () => sourceGit("worktree", "list", "--porcelain").split("\n\n")
     .find(tree => tree.includes("\nbranch refs/heads/collab/ann"))?.split("\n")[0].slice("worktree ".length);
   const commit = (path, contents) => {
@@ -261,7 +261,12 @@ async function automaticUpdates() {
   assert(await dom(`Boolean(${root}?.activeElement?.matches('.sf-ime'))`));
   await until("transcript follows the live end", atEnd);
   await dom(`${viewport}.focus({ preventScroll: true })`);
-  await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 560, y: 280, deltaX: 0, deltaY: -610 });
+  // The queue can make the conversation shorter than its usual input coordinates.
+  const point = await dom(`(() => {
+    const box = ${viewport}.getBoundingClientRect();
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+  })()`);
+  await send("Input.dispatchMouseEvent", { type: "mouseWheel", ...point, deltaX: 0, deltaY: -610 });
   const position = await until("reading an older row", () => dom(`(() => {
     const pane = ${viewport};
     if (!pane || pane.hasAttribute('data-following')) return null;

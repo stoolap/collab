@@ -588,11 +588,11 @@ try {
     host.style.height = '700px';
     document.body.replaceChildren(host);
     const tick = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-    window.drawKind = async (records, dark, settle = 300) => {
+    window.drawKind = async (records, dark, settle = 300, reader = false) => {
       window.kind?.dispose();
       window.kindEvents = [];
       // Key bytes join the events as {k}, in the order they went, as the Tern recorder writes them.
-      window.kind = mountTsp(host, { dark, send: msg => {
+      window.kind = mountTsp(host, { dark, reader, send: msg => {
         if (msg.verb === 'e' && !['ack', 'resize', 'visible', 'motion', 'theme'].includes(msg.body.ev)) window.kindEvents.push(msg.body);
         else if (msg.verb === 'k') window.kindEvents.push({ k: msg.body.data });
       } });
@@ -1007,6 +1007,7 @@ try {
     let s = 0;
     const frame = ops => out("f", { sf: "follow", s: ++s, ops });
     const rows = Array.from({ length: 100 }, (_, i) => ({ id: `row${i}`, k: "text", p: { text: `History row ${i}` } }));
+    await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 2, mobile: false });
     await evaluate(`window.drawKind(${JSON.stringify([
       out("o", { id: "follow", mode: "inline" }), frame([
         ["add", "main", "follow", null, { id: "main", k: "col", c: rows }],
@@ -1016,7 +1017,7 @@ try {
           ] },
         ] }], ["focus", "draft"],
       ]),
-    ])}, false)`);
+    ])}, false, 300, true)`);
     await evaluate(`void (window.followView = document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-main-viewport'))`);
     const tick = () => evaluate(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`);
     const settle = async () => { await new Promise(r => setTimeout(r, 300)); await tick(); };
@@ -1026,6 +1027,7 @@ try {
     const end = async label => {
       const distance = await gap();
       assert.ok(distance <= 2, `${label}: ${distance} px from the end`);
+      assert.ok(await evaluate("followView.hasAttribute('data-following')"), `${label}: following is off`);
     };
     const key = async (key, code = key, modifiers = 0) => {
       const windowsVirtualKeyCode = { ArrowUp: 38, Home: 36, End: 35, PageUp: 33, Enter: 13, " ": 32 }[key];
@@ -1040,15 +1042,44 @@ try {
     const preserves = async label => {
       const before = await top();
       assert.ok((await gap()) > 2, `${label} must leave the end`);
+      assert.equal(await evaluate("followView.hasAttribute('data-following')"), false, `${label} must stop following`);
       await apply([["text", "row99", "append", "\nNew line while reading"]]);
       assert.equal(await top(), before, `${label} must keep the reading position`);
     };
 
     await end("first frame follows");
+    const beforeClamp = await top();
+    await evaluate(`followView.style.cssText = 'height:900px;flex:none'`);
+    await tick();
+    const clamped = { top: await top(), gap: await gap(), following: await evaluate("followView.hasAttribute('data-following')") };
+    console.log("Chromium: native clamp without a selection", { beforeClamp, ...clamped });
+    assert.ok(clamped.top < beforeClamp && clamped.gap <= 2 && clamped.following, "layout clamps the position without unpinning");
+    await evaluate(`followView.style.cssText = ''`);
+    await tick();
+    await end("the viewport follows again after the clamp");
+
+    const selected = await evaluate(`(() => {
+      const range = document.createRange();
+      range.selectNodeContents(followView.querySelector('[data-id="row98"]'));
+      const selection = followView.getRootNode().getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return selection.toString();
+    })()`);
+    assert.equal(selected, "History row 98");
+    await apply([["del", "row0"], ["text", "row99", "append", "\n" + "Streamed line\n".repeat(8)]]);
+    assert.equal(await evaluate("followView.getRootNode().getSelection().toString()"), selected, "following keeps the text selection");
+    const selectionGap = await gap();
+    await evaluate("followView.getRootNode().getSelection().removeAllRanges()");
+    await apply([["scroll", "row99", "end"]]);
+
     await apply([["text", "row99", "append", "\nMore lines".repeat(12)]]);
     await end("one expanding message follows");
     await apply([["add", "approval", "dock", "composer", { id: "approval", k: "text", p: { text: "Approval\n".repeat(10) } }]]);
     await end("a growing dock follows");
+    assert.ok(await evaluate(`followView.querySelector('[data-id="row99"]').getBoundingClientRect().bottom <=
+      followView.getBoundingClientRect().bottom + 1`), "the dock does not cover the final line");
+    if (shots) await capture("following-with-approval");
     await apply([["del", "approval"]]);
     await end("a shrinking dock follows");
     const initialHeight = await evaluate("followView.scrollHeight");
@@ -1062,12 +1093,42 @@ try {
     await evaluate(`followView.style.cssText = ''`);
     await tick();
 
+    const { targetId } = await send("Target.createTarget", { url: "about:blank" });
+    try {
+      await send("Target.activateTarget", { targetId });
+      await evaluate("new Promise(r => setTimeout(r, 100))");
+      if (await evaluate("document.hidden")) {
+        await evaluate(`window.kind.accept(${JSON.stringify(frame([["text", "row99", "append", "\nWhile hidden".repeat(8)]]))})`);
+        await send("Page.bringToFront");
+        await tick();
+        assert.equal(await evaluate("document.hidden"), false);
+        await end("messages received in a hidden tab follow on return");
+        console.log("Chromium: messages received in a hidden tab follow on return");
+      } else {
+        console.log("Chromium: this build does not hide background tabs; visibility check skipped");
+      }
+    } finally {
+      await send("Target.closeTarget", { targetId });
+    }
+
     await wheel(-400);
     await preserves("wheel");
     if (shots) await capture("following-while-reading");
+    // A frame can commit between the native arrival at the bottom and the scroll handler.
+    await evaluate(`followView.addEventListener('scroll', function atBottom(e) {
+      if (!e.isTrusted || followView.scrollHeight - followView.clientHeight - followView.scrollTop > 2) return;
+      followView.removeEventListener('scroll', atBottom, true);
+      window.kind.accept({dir:'out',verb:'f',body:{sf:'follow',s:++window.followSeq,ops:${JSON.stringify([
+        ["text", "row99", "append", "\nResumed by wheel".repeat(8)], ["focus", "draft"],
+      ])}}});
+    }, true)`);
+    await evaluate(`window.followStream = setInterval(() => window.kind.accept({dir:'out',verb:'f',body:{sf:'follow',s:++window.followSeq,ops:[['text','row99','append','\\nLive line']]}}), 30); window.followSeq = ${s};`);
     await wheel(10000);
-    await apply([["text", "row99", "append", "\nResumed by wheel"]]);
-    await end("wheel to the end resumes following");
+    s = await evaluate("clearInterval(window.followStream); window.followSeq");
+    const arrivalGap = await gap();
+    assert.ok(selectionGap <= 2 && arrivalGap <= 2,
+      `selection and first wheel arrival at 30 ms must follow: ${selectionGap}, ${arrivalGap} px from the end`);
+    await end("the first wheel arrival in a 30 ms stream");
 
     for (const [button, code, modifiers] of [["PageUp"], ["ArrowUp"], ["Home"], [" ", "Space", 8]]) {
       await focus("main");
@@ -1122,6 +1183,7 @@ try {
     await apply([["text", "row99", "append", "\nSubmitted message"]]);
     await end("plain Return keeps following after the submitted message arrives");
     if (shots) await capture("following-after-return");
+    await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
     console.log("Chromium: following survives message, dock and font reflow; wheel, scrollbar, touch and keys preserve Tern behavior");
   }
   // A clamped message preview passes the top edge of a view that follows the end, and the view holds

@@ -84,13 +84,13 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader }: {
   const body = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
   const ime = useRef<HTMLTextAreaElement>(null);
-  const followedTop = useRef<number | undefined>(undefined);
+  const scroll = useRef({ top: 0, end: 0 });
   const followEnd = useCallback(() => {
     const view = scroller.current;
     if (!view) return;
     view.toggleAttribute("data-following", true);
     view.scrollTop = view.scrollHeight;
-    followedTop.current = view.scrollTop;
+    scroll.current.top = scroll.current.end = view.scrollTop;
   }, []);
   useLayoutEffect(() => {
     const keyboard = attach(store, surface.current!, ime.current!, () => scroller.current, followEnd);
@@ -110,7 +110,10 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader }: {
     const view = scroller.current!;
     const content = body.current!;
     if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => { if (view.hasAttribute("data-following")) followEnd(); });
+    const observer = new ResizeObserver(() => {
+      if (view.hasAttribute("data-following")) followEnd();
+      else scroll.current.end = Math.max(0, view.scrollHeight - view.clientHeight);
+    });
     observer.observe(content);
     observer.observe(view);
     return () => observer.disconnect();
@@ -121,11 +124,26 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader }: {
     <div className="sf-main-viewport" ref={scroller} tabIndex={0} data-following="" onScroll={e => {
       const view = e.currentTarget;
       const top = view.scrollTop;
-      // More content can arrive after our write but before its scroll event. Compare the
-      // written position, not the new height. An explicit scroll/reveal can still unpin.
-      if (e.nativeEvent.isTrusted && top === followedTop.current) return;
-      followedTop.current = undefined;
-      view.toggleAttribute("data-following", view.scrollHeight - view.clientHeight - top <= 2);
+      const last = scroll.current;
+      const following = view.hasAttribute("data-following");
+      if (e.nativeEvent.isTrusted && following && top === last.top) return;
+      const end = Math.max(0, view.scrollHeight - view.clientHeight);
+      if (!e.nativeEvent.isTrusted) {
+        // Explicit scroll, reveal and position restoration report the position immediately.
+        last.top = top;
+        last.end = end;
+        view.toggleAttribute("data-following", end - top <= 2);
+      } else if (following) {
+        // Reducing the scroll range clamps the last write. Only movement above that point unpins.
+        if (Math.min(last.top, end) - top <= 1) return;
+        last.top = top;
+        view.removeAttribute("data-following");
+      } else if (top > last.top && Math.min(last.end, end) - top <= 2) {
+        // The person reached the last drawn end. Content can grow before this event arrives.
+        followEnd();
+      } else {
+        last.top = top;
+      }
     }}>
       <div className="sf-main-content" ref={body}><Region store={store} id="main" scope={scope} app={app} fold={fold} reveal={reveal} /></div>
     </div>
