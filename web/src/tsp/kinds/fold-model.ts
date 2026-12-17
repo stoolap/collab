@@ -61,7 +61,7 @@ function toolStep(node: Node, lookup: Lookup): Step {
   const target = text(p.command) ?? text(p.target);
   const intent = text(p.intent);
   return { id: node.id, members: [node.id], label: intent ?? text(p.title) ?? name ?? "Tool", detail: intent ? undefined : target,
-    icon: text(p.icon) ?? toolIcon(name, p.targetKind, p.access), access: text(p.access),
+    icon: toolIcon(name), access: text(p.access),
     at: number(p.at), took: number(p.took) ?? 0, added, removed, status: text(p.status) };
 }
 

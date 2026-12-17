@@ -11,9 +11,6 @@ const formatTime = (ms: number) => ms < 1000 ? `${Math.round(ms)}ms` : ms < 6000
 const agentGlyph: Readonly<Record<string, string>> = { running: "●", done: "✓", failed: "△", aborted: "□" };
 const itemGlyph: Readonly<Record<string, string>> = { active: "◉", done: "✓", dropped: "−", blocked: "△" };
 const compact = new Intl.NumberFormat("en", { notation: "compact" });
-function ToolIcon({ name }: { name: unknown }) {
-  return <Icon name={toolIcon(name)} />;
-}
 
 function Clock({ age, took, live, countdown, className }: {
   age?: number; took?: number; live?: boolean; countdown?: number; className: string;
@@ -161,7 +158,7 @@ function Tool(view: NodeView) {
       hidden && "nopreview", clamped && "clamped", clamped && tail !== undefined && "tail", p.preview === "children" && "clamp-children", status === "ask" && `ask-${confirm}`)}
     style={{ ...attrs.style, ...(clamped && { "--sf-clamp": `calc(${Math.floor(limit)} * var(--sf-lh))` }) } as CSSProperties}>
     <div className="sf-tool-head" {...fold.head}>
-      <span className="sf-tool-ic" aria-hidden="true"><Icon name={text(p.icon) ?? toolIcon(p.name, target, p.access)} /></span>
+      <span className="sf-tool-ic" aria-hidden="true"><Icon name={toolIcon(p.name)} /></span>
       <span className="sf-tool-title">{spans(p.title)}</span>
       <span className={classes("sf-tool-target", target)} title={text(p.href)}><Target kind={target} value={p.target ?? command} /></span>
       {Array.isArray(p.meta) && p.meta.map((item, i) => {
@@ -239,7 +236,7 @@ function Agent(view: NodeView) {
       </span>
     </div>
     {retry ? <div className="sf-agent-now" title={text(retry.error)}>↻ retry {number(retry.attempt)}/{number(retry.max)} in <Clock className="time" age={number(retry.age) ?? 0} countdown={number(retry.delay) ?? 0} live /></div>
-      : tool && <div className="sf-agent-now"><span className="ic" aria-hidden="true"><ToolIcon name={tool.name} /></span><span className="tn">{text(tool.name)}</span>
+      : tool && <div className="sf-agent-now"><span className="ic" aria-hidden="true"><Icon name={toolIcon(tool.name)} /></span><span className="tn">{text(tool.name)}</span>
         <span className="intent">{spans(tool.intent)}</span><Clock className="time" age={number(tool.age)} live /></div>}
     {children.length > 0 && <div className="sf-agent-kids" hidden={fold.closed}>{children}</div>}
   </div>;
@@ -363,10 +360,11 @@ function Block({ attrs, node, child, useNodeValue }: NodeView) {
   const exit = typeof p.exit === "number" && Number.isInteger(p.exit) && p.exit !== 0 ? p.exit : undefined;
   const took = number(p.took) ?? 0;
   const lens = text(p.lens);
+  const lensIcon = lens?.split(/[. ]/)[0] === "git" ? "git" : "cpu";
   const label = text(p.line) ?? text(p.cmd);
   return <div {...attrs} className={classes(attrs.className, !running && exit !== undefined && "failed")}
     data-role={attrs["data-role"] ?? (lens ? `lens.${lens}` : undefined)} data-state={running ? "running" : "done"} data-view={isRaw ? "raw" : "native"}>
-    <div className="sf-block-bar"><span className="sf-block-lens" title={text(p.cmd)}><span className="sf-block-ic" aria-hidden="true"><ToolIcon name={lens?.split(/[. ]/)[0]} /></span><span className="lbl">{label}</span></span>
+    <div className="sf-block-bar"><span className="sf-block-lens" title={text(p.cmd)}><span className="sf-block-ic" aria-hidden="true"><Icon name={lensIcon} /></span><span className="lbl">{label}</span></span>
       {native && raw && <div className="sf-block-seg" role="group" aria-label="Output">
         <button type="button" className={classes("sf-block-opt", !isRaw && "on")} aria-pressed={!isRaw} {...ownClick({ onClick: () => setShowRaw(false) })}>Native</button>
         <button type="button" className={classes("sf-block-opt", isRaw && "on")} aria-pressed={isRaw} {...ownClick({ onClick: () => setShowRaw(true) })}>Raw</button></div>}

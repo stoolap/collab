@@ -6,8 +6,30 @@ import agent from "../../fixtures/kinds/agent.jsonl?raw";
 import block from "../../fixtures/kinds/block.jsonl?raw";
 import checklist from "../../fixtures/kinds/checklist.jsonl?raw";
 import tool from "../../fixtures/kinds/tool.jsonl?raw";
+import folded from "../../fixtures/kinds/work-fold.jsonl?raw";
 import type { NodeView } from "../tsp";
 import { fixture } from "./tsp-fixture";
+
+test("tool heads, approvals, agent rows and folded steps choose the icon from the tool name", () => {
+  const bare = fixture(tool, undefined, { foldWork: false });
+  const foldedView = fixture(folded);
+  const unknown = { name: "deploy", targetKind: "command", access: "execute", icon: "rocket" };
+  bare.frame(2, [
+    ["set", "main.read", unknown],
+    ["set", "main.card", { ...unknown, targetKind: "path", access: "write", icon: "check" }],
+    ["add", "worker", "main", null, { id: "worker", k: "agent", p: { name: "Worker", status: "running", tool: unknown } }],
+    ["add", "reference-plug", "main", null, { id: "reference-plug", k: "icon", p: { name: "plug" } }],
+  ]);
+  foldedView.frame(2, [["set", "edit", { ...unknown, targetKind: "path", access: "write" }]]);
+  const plug = bare.node("reference-plug").querySelector("svg")?.innerHTML;
+  expect(plug).toBeTruthy();
+  for (const [surface, glyph] of Object.entries({
+    tool: bare.node("main.read").querySelector(".sf-tool-ic svg"),
+    approval: bare.node("main.card").querySelector(".sf-tool-ic svg"),
+    member: bare.node("worker").querySelector(".sf-agent-now .ic svg"),
+    folded: foldedView.shadow.querySelector('.sf-fold-icon[data-access="write"] svg'),
+  })) expect(glyph?.innerHTML, surface).toBe(plug);
+});
 
 test("tool heads, previews and the three approval looks use the reported labels", async () => {
   const { sent, node, shadow } = fixture(tool);

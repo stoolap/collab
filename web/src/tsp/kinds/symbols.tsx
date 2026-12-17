@@ -1,15 +1,25 @@
 import { createElement, type CSSProperties, type ReactNode } from "react";
 import {
-  ArrowUpRight, Bell, Bold, Brain, Check, ChevronDown, ChevronLeft, ChevronRight, CircleDot, CircleX, Clock, Code, Copy, CornerDownRight, Cpu, Download, Eye,
-  File, Folder, FunnelX, Gauge, GitBranch, GitCommitHorizontal, GitPullRequest, History, Image, Inbox, Info, Italic, Keyboard, Link,
-  List, ListChecks, Lock, MessageSquare, Minus, Pause, Pen, Plus, Repeat, Reply, Search, Send, Server, Settings, SlidersHorizontal, Sparkles,
-  Square, StickyNote, Terminal, TriangleAlert, User, Users, X, type IconNode,
+  Activity, ArrowUpRight, Bell, Bold, Braces, Brain, Check, ChevronDown, ChevronLeft, ChevronRight, CircleDot, CircleX, Clock, Code, Copy,
+  CornerDownRight, Cpu, Download, Eye, File, FilePlus, FileText, Folder, FunnelX, Gauge, GitBranch, GitCommitHorizontal, GitPullRequest, Globe,
+  History, Image, Inbox, Info, Italic, Keyboard, Link, List, ListChecks, Lock, MessageSquare, Minus, Pause, Pen, Plug, Plus, Repeat, Reply, Search,
+  Send, Server, Settings, SlidersHorizontal, Sparkles, Square, SquareTerminal, StickyNote, Terminal, TriangleAlert, User, Users, X, Zap, type IconNode,
 } from "lucide";
 import { useBlob } from "../content/blobs";
 import { classes, pick, text, type NodeAttrs, type NodeView, type Renderers } from "../common";
 
+// Tern uses the two-snake Python mark. Lucide has no Python glyph.
+const pythonHalf = "M6 7V5a3 3 0 0 1 3-3h4a3 3 0 0 1 3 3v4a3 3 0 0 1-3 3h-3a3 3 0 0 0-3 3v3H5a3 3 0 0 1-3-3v-4a4 4 0 0 1 4-4h5";
+const python: IconNode = [
+  ["path", { d: pythonHalf }],
+  ["path", { d: pythonHalf, transform: "rotate(180 12 12)" }],
+  ["path", { d: "M10 5h.01m4 14h.01" }],
+];
+
 // Keep the accepted names and aliases explicit so the bundle only carries these icons.
 const icons: Record<string, IconNode> = {
+  activity: Activity, braces: Braces, "file-plus": FilePlus, "file-text": FileText, globe: Globe,
+  plug: Plug, python, "square-terminal": SquareTerminal, zap: Zap,
   bell: Bell, bold: Bold, brain: Brain, branch: GitBranch, check: Check, chev: ChevronDown, "chevron-down": ChevronDown,
   "chevron-left": ChevronLeft, "chevron-right": ChevronRight,
   "circle-dot": CircleDot, clock: Clock, code: Code, commit: GitCommitHorizontal, copy: Copy, cpu: Cpu,
@@ -41,14 +51,14 @@ export function Icon({ name: value }: { name: unknown }) {
 }
 
 const toolIcons: Readonly<Record<string, string>> = {
-  bash: "terminal", shell: "terminal", read: "file", edit: "pen", write: "pen", grep: "search", glob: "search",
-  search: "search", find: "sparkle", ls: "folder", web: "search", fetch: "search", todo: "list-checks", task: "users", git: "git",
+  bash: "square-terminal", shell: "square-terminal", read: "file-text", write: "file-plus", edit: "pen",
+  grep: "search", glob: "search", search: "search", find: "sparkle", ls: "folder", web: "globe", fetch: "globe", browser: "globe",
+  todo: "list-checks", task: "users", eval: "code", python: "python", lsp: "braces", proc: "activity", image: "image", memory: "brain", skill: "zap",
 };
 
-export function toolIcon(name: unknown, kind?: unknown, access?: unknown) {
+export function toolIcon(name: unknown) {
   const key = text(name);
-  if (key && Object.hasOwn(toolIcons, key)) return toolIcons[key];
-  return kind === "command" ? "terminal" : kind === "path" ? access === "write" ? "pen" : "file" : "cpu";
+  return key && Object.hasOwn(toolIcons, key) ? toolIcons[key] : "plug";
 }
 
 const keyNames = new Map<string, [string, string?]>([

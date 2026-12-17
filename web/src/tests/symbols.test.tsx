@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { act, render } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { mountTsp } from "../tsp";
-import { Icon, initialsOf, Keys, seedHue } from "../tsp/kinds/symbols";
+import { Icon, initialsOf, Keys, seedHue, toolIcon } from "../tsp/kinds/symbols";
 
 test("an avatar takes Tern's hue for its seed and numbered names keep their number", () => {
   // the hues Tern 0.9.60 draws for these seeds
@@ -43,6 +43,18 @@ test("reuses the immutable drawing when an icon or its alias repeats", () => {
   expect(icon).not.toBeNull();
   expect(Icon({ name: "branch" })).toBe(icon);
   expect(Icon({ name: "git-branch" })).toBe(icon);
+});
+
+test.each([
+  ["bash", "square-terminal"], ["shell", "square-terminal"], ["read", "file-text"], ["write", "file-plus"],
+  ["edit", "pen"], ["grep", "search"], ["glob", "search"], ["search", "search"], ["find", "sparkle"], ["ls", "folder"],
+  ["web", "globe"], ["fetch", "globe"], ["browser", "globe"], ["todo", "list-checks"], ["task", "users"],
+  ["eval", "code"], ["python", "python"], ["lsp", "braces"], ["proc", "activity"], ["image", "image"],
+  ["memory", "brain"], ["skill", "zap"], ["git", "plug"], ["collab", "plug"], ["constructor", "plug"],
+  ["deploy", "plug"], [undefined, "plug"],
+])("uses Tern's tool glyph for %s", (name, glyph) => {
+  expect(toolIcon(name)).toBe(glyph);
+  expect(Icon({ name: glyph })).not.toBeNull();
 });
 
 test("existing, emitted, and recorded icon names have a drawing", () => {
