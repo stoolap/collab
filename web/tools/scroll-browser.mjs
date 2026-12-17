@@ -221,6 +221,52 @@ async function verifySteps({ evaluate, send, shots, capture }) {
   console.log("Chromium: Steps follows on open and growth, keeps approval buttons clickable, and preserves manual scroll");
 }
 
+export async function verifyThoughtScrolling({ evaluate }) {
+  const result = await evaluate(`(async () => {
+    const { mountTsp } = await import('/src/tsp/index.tsx');
+    const host = document.createElement('main');
+    host.style.cssText = 'position:fixed;inset:0';
+    document.body.append(host);
+    const tsp = mountTsp(host, { reader: true, dark: false, send() {} });
+    const send = (verb, body) => tsp.accept({ dir: 'out', verb, body });
+    const frame = (s, ops) => send('f', { sf: 'thinking', s, ops });
+    const draw = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    try {
+      send('o', { id: 'thinking', mode: 'inline' });
+      frame(1, [['add', 'main', 'thinking', null, { id: 'main', k: 'col', c: [
+        ...Array.from({ length: 80 }, (_, i) => ({ id: 'history.' + i, k: 'text', p: { text: 'History ' + i } })),
+        { id: 'reason', k: 'col', p: { chatPart: 'reply' }, c: [
+          { id: 'thought', k: 'section', p: { chatPart: 'thought', head: 'Thinking', live: true, collapsible: true, collapsed: true }, c: [
+            { id: 'body', k: 'md', p: { text: 'The first thought.' } },
+          ] },
+        ] },
+      ] }]]);
+      await draw();
+      const root = host.querySelector('.tsp-surface').shadowRoot;
+      const pane = root.querySelector('.sf-main-viewport');
+      const height = () => root.querySelector('.sf-section-body').getBoundingClientRect().height;
+      const first = height();
+      const grow = (s, text) => frame(s, [['text', 'body', 'append', ('\\n\\n' + text).repeat(12)]]);
+      grow(2, 'More thought');
+      await draw();
+      const grew = height() > first;
+      const gap = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
+      pane.scrollTop = 200;
+      await draw();
+      const before = pane.scrollTop;
+      grow(3, 'The next thought');
+      frame(4, [['set', 'thought', { live: false }], ['add', 'next', 'main', null, { id: 'next', k: 'tool', p: { title: 'Read', status: 'running' } }]]);
+      await draw();
+      return { first, grew, gap, before, after: pane.scrollTop, settled: height() };
+    } finally {
+      tsp.dispose(); host.remove();
+    }
+  })()`);
+  assert.ok(result.first > 0 && result.grew && result.settled > result.first, JSON.stringify(result));
+  assert.ok(Math.abs(result.gap) < 2 && result.before > 0 && Math.abs(result.before - result.after) < 2, JSON.stringify(result));
+  console.log("Chromium: thought chunks grow in place, follow the end and leave the reading position alone");
+}
+
 export async function verifyScrolling({ evaluate, send, shots, capture }) {
   await verifySteps({ evaluate, send, shots, capture });
   await verifyScrollJump({ evaluate, send, shots, capture });

@@ -15,6 +15,7 @@ export type Step = {
   added: number;
   removed: number;
   status?: string;
+  inlineThought?: boolean;
 };
 
 export type Run = { steps: Step[]; working: boolean; took: number; added: number; removed: number; before: string };
@@ -79,7 +80,7 @@ function streaming(node: Node, lookup: Lookup): boolean {
 }
 
 /** Derive presentation only. Members always keep their original parent and order. */
-export function foldLayout(ids: readonly string[], lookup: Lookup, foldWork: boolean): FoldLayout {
+export function foldLayout(ids: readonly string[], lookup: Lookup, foldWork: boolean, foldThinking: boolean): FoldLayout {
   const runs: Run[] = [], chains: string[][] = [];
   let steps: Step[] = [], chain: string[] = [], lastWasThought = false;
   const flushChain = () => { if (chain.length) chains.push(chain); chain = []; };
@@ -105,10 +106,12 @@ export function foldLayout(ids: readonly string[], lookup: Lookup, foldWork: boo
     const kids = reply ? childrenOf(node, lookup) : [];
     const leading = kids.findIndex(child => chatPart(child.props) !== "thought");
     const thoughts = leading < 0 ? kids : kids.slice(0, leading);
-    if (!reply) flushChain();
-    else for (const child of kids) {
-      if (child.kind === "section" && chatPart(child.props) === "thought" && !streaming(child, lookup)) chain.push(child.id);
-      else flushChain();
+    if (foldThinking) {
+      if (!reply) flushChain();
+      else for (const child of kids) {
+        if (child.kind === "section" && chatPart(child.props) === "thought" && !streaming(child, lookup)) chain.push(child.id);
+        else flushChain();
+      }
     }
     if (!foldWork) continue;
     if (isTool(node)) {
@@ -118,13 +121,14 @@ export function foldLayout(ids: readonly string[], lookup: Lookup, foldWork: boo
       steps.at(-1)?.members.push(id);
     } else if (reply && thoughts.length && leading < 0) {
       const took = thoughtTime(thoughts);
-      const prior = lastWasThought ? steps.at(-1) : undefined;
+      const inlineThought = !foldThinking || thoughts.some(child => streaming(child, lookup));
+      const prior = !inlineThought && lastWasThought ? steps.at(-1) : undefined;
       if (prior) {
         prior.members.push(id);
         prior.took += took;
         prior.label = thoughtLabel(prior.took);
-      } else steps.push({ id, members: [id], label: thoughtLabel(took), icon: "brain", at: number(node.props.at), took, added: 0, removed: 0 });
-      lastWasThought = true;
+      } else steps.push({ id, members: [id], label: thoughtLabel(took), icon: "brain", at: number(node.props.at), took, added: 0, removed: 0, inlineThought });
+      lastWasThought = !inlineThought;
     } else {
       const interrupted = reply && node.props.interrupted === true;
       if (interrupted) { steps = []; lastWasThought = false; }

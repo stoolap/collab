@@ -1,6 +1,7 @@
 // CHROMIUM=chromium node tests/web-live.mjs /path/to/collab [shot-directory]
 // Set COLLAB_WEB_TEST_AUTO=1 to test updates in the binary's own source repo.
 // Set COLLAB_WEB_TEST_ATTACHMENTS=1 to test image attachments on the packaged page.
+// Set COLLAB_WEB_TEST_THOUGHT=1 to test thought streaming on the packaged page.
 // Uses a private Tern daemon, disposable repository and a scripted Claude member.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -18,6 +19,7 @@ const dir = realpathSync(mkdtempSync(join(tmpdir(), "collab-live-e2e-")));
 const source = join(dir, "source"), collab = join(source, "target", "debug", "collab");
 const automatic = process.env.COLLAB_WEB_TEST_AUTO === "1";
 const attachments = process.env.COLLAB_WEB_TEST_ATTACHMENTS === "1";
+const thoughtOnly = process.env.COLLAB_WEB_TEST_THOUGHT === "1";
 const repo = automatic ? source : join(dir, "project-with-a-long-directory-name", "repo"), home = join(dir, "collab"), control = join(dir, "control.sock");
 const shots = output ? resolve(output) : join(dir, "shots");
 const fixtures = join(import.meta.dirname, "shots");
@@ -429,10 +431,28 @@ async function manualUpdates(baseline, live) {
   const code = pairingCode = await until("Tern pairing code", () => nodes('[data-role="collab.web.code"]')[0]?.text.match(/\d{3} \d{3}/)?.[0]);
   const group = join(home, "repo", readdirSync(join(home, "repo"))[0]);
   const installed = join(group, "web", baseline);
-  assert.equal(statSync(installed).mode & 0o777, 0o700);
-  assert(!readFileSync(join(installed, "live.html"), "utf8").includes("fixture-update"), "Do not serve the dirty source tree");
+  if (!thoughtOnly) {
+    assert.equal(statSync(installed).mode & 0o777, 0o700);
+    assert(!readFileSync(join(installed, "live.html"), "utf8").includes("fixture-update"), "Do not serve the dirty source tree");
+  }
   ctl("shot", "tern-pair");
   await pair(url, code.replace(" ", ""));
+  if (thoughtOnly) {
+    request(collab, ["say", "@ann", "web smoke: thought"]);
+    const thought = (text, live) => dom(`Array.from(${root}.querySelectorAll('.sf-section[data-chat-part="thought"]')).some(section => {
+      const body = section.querySelector('.sf-section-body');
+      return section.hasAttribute('data-live') === ${live} && body.textContent.includes(${JSON.stringify(text)}) && body.getBoundingClientRect().height > 0;
+    })`);
+    await until("the first thought chunk is visible before the provider finishes", () => thought("First thought chunk.", true));
+    await shot("thought-live-light");
+    await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
+    await until("dark thought view", () => dom(`${root}.querySelector('.sf-surface').dataset.theme === 'dark'`));
+    await shot("thought-live-dark");
+    writeFileSync(join(home, "finish-thought"), "");
+    await until("the thought remains open after the answer", async () => await has("Reply after thought.") && await thought("Settled thought.", false));
+    console.log("Live web: first thought chunk, continued display and streamed thought appearance verified.");
+    return;
+  }
   await verifyFonts();
   await until("Tern pairing window closed", () => !nodes('[data-role="collab.web.code"]').length);
   if (attachments) {

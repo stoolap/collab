@@ -60,8 +60,55 @@ test("a run shows five lines, then all on request; a nested call is not a step",
   expect(node("nested").classList.contains("sf-work")).toBe(false);
 });
 
+test.each([false, true])("a live thought can close locally and settles according to foldThinking=%s", async foldThinking => {
+  const { node, shadow, frame } = fixture(recording, undefined, { foldThinking });
+  const add = (id: string) => ["add", id, "main", null, { id, k: "col", p: { chatPart: "reply" }, c: [
+    { id: `${id}-thought`, k: "section", p: { chatPart: "thought", head: "Thinking", live: true, collapsed: true, collapsible: true }, c: [
+      { id: `${id}-body`, k: "md", p: { text: "First chunk" } },
+    ] },
+  ] }];
+  const first = () => node("reason-thought").querySelector(".sf-section-head")!;
+  frame(2, [add("reason")]);
+  expect(first().getAttribute("aria-expanded")).toBe("true");
+  const user = userEvent.setup();
+  await user.click(first());
+  frame(3, [["text", "reason-body", "append", " and more"]]);
+  expect(first().getAttribute("aria-expanded")).toBe("false");
+  frame(4, [["set", "reason-thought", { live: false }], add("next-reason")]);
+  expect(node("next-reason-thought").querySelector(".sf-section-head")?.getAttribute("aria-expanded")).toBe("true");
+  frame(5, [["set", "next-reason-thought", { live: false }],
+    ["add", "command", "main", null, { id: "command", k: "tool", p: { title: "Command", status: "running" } }]]);
+  expect(node("reason").classList.contains("sf-folded")).toBe(foldThinking);
+  expect(node("next-reason").classList.contains("sf-folded")).toBe(foldThinking);
+  expect(shadow.textContent?.includes("First chunk and more")).toBe(true);
+  frame(6, [["add", "response", "main", null, { id: "response", k: "col", p: { chatPart: "reply" }, c: [
+    { id: "response-md", k: "md", p: { text: "Answer" } },
+  ] }]]);
+  if (!foldThinking) {
+    expect(first().getAttribute("aria-expanded")).toBe("false");
+    expect(node("next-reason-thought").querySelector(".sf-section-head")?.getAttribute("aria-expanded")).toBe("true");
+  }
+});
+
+test("open thoughts stay visible without taking slots from the five work steps", async () => {
+  const { node, shadow, frame } = fixture(recording);
+  frame(2, [
+    ...Array.from({ length: 2 }, (_, i) => ["add", `think-${i}`, "main", null, { id: `think-${i}`, k: "col", p: { chatPart: "reply" }, c: [
+      { id: `thought-${i}`, k: "section", p: { chatPart: "thought", head: `Thought ${i}`, collapsible: true, collapsed: true } },
+    ] }]),
+    ...Array.from({ length: 6 }, (_, i) => ["add", `last-${i}`, "main", null, { id: `last-${i}`, k: "tool", p: { title: `Work ${i}`, status: "done" } }]),
+    ["add", "boundary", "main", null, { id: "boundary", k: "text", p: { text: "Answer" } }],
+  ]);
+  const lines = () => [...shadow.querySelectorAll(".sf-work-line")].map(line => line.textContent).filter(label => label?.startsWith("Work "));
+  expect(lines()).toEqual(["Work 1", "Work 2", "Work 3", "Work 4", "Work 5"]);
+  for (let i = 0; i < 2; i++) expect(node(`think-${i}`).classList.contains("sf-folded")).toBe(false);
+  await userEvent.setup().click(shadow.querySelector("button.sf-work-head")!);
+  expect(lines()).toEqual(["Work 0", "Work 1", "Work 2", "Work 3", "Work 4", "Work 5"]);
+});
+
 test("toasts stay above the run and an unknown explicit part takes precedence over a reply role", () => {
-  const { frame, node, shadow } = fixture(recording);
+  const { frame, node, shadow } = fixture(recording, undefined, { foldThinking: true });
+  expect(node("first-thought").classList.contains("sf-thinking")).toBe(true);
   frame(2, [["add", "transient", "main", "edit", { id: "transient", k: "toast", p: { text: "A toast", ttl: 10000 } }]]);
   expect(shadow.querySelectorAll(".sf-work-head")).toHaveLength(2);
   expect(shadow.querySelector(".sf-toast-layer")?.textContent).toContain("A toast");

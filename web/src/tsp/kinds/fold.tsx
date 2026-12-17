@@ -20,7 +20,7 @@ const same = (before: Node | undefined, next: Node | undefined) => before === ne
 function observe(store: ViewStore, options: FoldOptions, before: () => void) {
   const collect = () => {
     const ids = store.node("main")?.children ?? empty;
-    return { ids, ...foldLayout(ids, store.node, options.foldWork) };
+    return { ids, ...foldLayout(ids, store.node, options.foldWork, options.foldThinking) };
   };
   let snapshot = collect();
   return {
@@ -143,12 +143,12 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
     if (slots) slots.set(id, { ...slots.get(id), ...slot });
   };
   for (const chain of layout.chains) {
-    const shown = !options.foldThinking || chain.some(id => open.has(id)) || protectedStep(chain);
+    const shown = chain.some(id => open.has(id)) || protectedStep(chain);
     for (const [i, id] of chain.entries()) {
       const owner = store.node(id)?.parent;
       if (!owner) continue;
-      if (options.foldThinking) opening.set(id, chain);
-      mark(id, { mark: classes("sf-thinking", !shown && "sf-folded", chain.length > 1 && "sf-thinking-rail", !i && "sf-thinking-first"), before: options.foldThinking && !i &&
+      opening.set(id, chain);
+      mark(id, { mark: classes("sf-thinking", !shown && "sf-folded"), before: !i &&
         <button type="button" className="sf-thinking-head" aria-expanded={shown} {...localButton(() => change(setOpen, chain, !shown))}>
           <Icon name="brain" /> Thought{chain.length > 1 ? `s · ${chain.length}` : ""}
         </button> }, owner);
@@ -156,7 +156,7 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
   }
   for (const run of layout.runs) {
     const keys = run.steps.map(step => step.id);
-    const earlier = Math.max(0, run.steps.length - 5);
+    const earlier = Math.max(0, run.steps.reduce((count, step) => count + (step.inlineThought ? 0 : 1), 0) - 5);
     const all = earlier > 0 && keys.some(id => rows.has(id));
     const label = <>
       <span className={run.working ? "sf-fx-shimmer" : undefined}>{run.working ? "Working" : run.took ? `Worked for ${seconds(run.took)}` : "Worked"}</span>
@@ -164,12 +164,14 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
     </>;
     mark(run.before, { before: earlier ? <button type="button" className="sf-work-head" aria-expanded={all}
       {...localButton(() => change(setRows, keys, !all))}>
-      {label}{!all && <span className="sf-fold-older"><Icon name={run.steps[0].icon} />+{earlier}</span>}<span aria-hidden="true">{all ? "⌄" : "›"}</span>
+      {label}{!all && <span className="sf-fold-older"><Icon name={run.steps.find(step => !step.inlineThought)?.icon} />+{earlier}</span>}<span aria-hidden="true">{all ? "⌄" : "›"}</span>
     </button> : <div className="sf-work-head">{label}</div> });
+    let skip = earlier;
     for (const [i, step] of run.steps.entries()) {
       const now = run.working && i === run.steps.length - 1;
-      const shown = now || step.members.some(id => open.has(id)) || protectedStep(step.members);
-      const line = !now && (shown || all || i >= earlier) && <StepLine step={step} open={shown} toggle={() => change(setOpen, step.members, !shown)} />;
+      const inWindow = all || step.inlineThought || skip-- <= 0;
+      const shown = now || step.inlineThought || step.members.some(id => open.has(id)) || protectedStep(step.members);
+      const line = !now && !step.inlineThought && (shown || inWindow) && <StepLine step={step} open={shown} toggle={() => change(setOpen, step.members, !shown)} />;
       if (line) mark(step.id, { before: <>{main.get(step.id)?.before}{line}</> });
       for (const id of step.members) {
         opening.set(id, step.members);

@@ -1,6 +1,7 @@
 import { type CSSProperties, useLayoutEffect, useRef, useState } from "react";
 import { object } from "../../engine";
 import { classes, extent, number, pick, text, token, type NodeView, type Renderers } from "../common";
+import { chatPart } from "../parts";
 import { spans } from "./text";
 import { Icon } from "./symbols";
 
@@ -16,7 +17,8 @@ function Stack({ node: { props: p, kind }, attrs, children }: NodeView) {
 function Disclosure({ node, attrs, child, canAct, emit, press }: NodeView) {
   const { kind, props: p } = node;
   const card = kind === "card";
-  const initial = p.collapsed === true;
+  const thought = kind === "section" && chatPart(p) === "thought";
+  const initial = !thought && p.collapsed === true;
   const [fold, setFold] = useState({ initial, closed: initial });
   if (fold.initial !== initial) setFold({ initial, closed: initial });
   const collapsible = p.collapsible === true;
@@ -59,7 +61,7 @@ function Disclosure({ node, attrs, child, canAct, emit, press }: NodeView) {
       className={classes(`sf-${kind}-head`, card && !!p.meta && "meta")}
       role={collapsible ? "button" : undefined} tabIndex={collapsible ? 0 : undefined} aria-expanded={collapsible ? !closed : undefined}
       {...(collapsible ? handlers : {})}>
-      {!card && collapsible && <span className="sf-chev" aria-hidden="true" />}
+      {thought ? <Icon name="brain" /> : !card && collapsible && <span className="sf-chev" aria-hidden="true" />}
       {icon && <span className="sf-card-ic" aria-hidden="true"><Icon name={icon} /></span>}
       <div className="sf-head">{head}</div>
       {card && p.meta != null && <span className="sf-card-meta">{spans(p.meta)}</span>}

@@ -9845,6 +9845,22 @@ fn a_thought_keeps_its_fold_and_streams_until_tern_finishes() {
 }
 
 #[test]
+fn browser_marks_an_active_thought_without_advertising_pace() {
+    use crate::runtime::agents::Preview;
+    let mut app = app();
+    app.tern = true;
+    app.agent_event(0, AgentEvent::Preview(Preview::ThoughtDelta("Check the parser.".into())));
+    let row = app.thoughts[0].row.unwrap();
+    let thought = |app: &App| app.transcript_node(row, false, false, false).to_json()["c"][0].clone();
+    assert!(thought(&app)["p"]["live"].is_null());
+    app.surface.browser = true;
+    assert_eq!(thought(&app)["p"]["live"], true);
+    assert!(thought(&app)["c"][0]["p"]["stream"].is_null());
+    app.agent_event(0, AgentEvent::Thinking("Check the parser and lexer.".into()));
+    assert!(thought(&app)["p"]["live"].is_null());
+}
+
+#[test]
 fn paced_replies_keep_separate_deadlines_across_tools_and_transcript_trimming() {
     let mut app = app();
     app.tern = true;

@@ -130,4 +130,4 @@
 .sf-reader [data-composer-part="extras"] .sf-seg-ic { color: var(--theme-muted); }
 [data-composer-folded="true"] > :is([data-composer-part="fold-row"], [data-composer-part="attachments"]) { display: none; }
 [data-chat-part="notice"]:not(.sf-msg-act) { color: var(--work-dim); }
-[data-chat-part="thought"] { border-inline-start: 1px solid var(--outline); padding-inline-start: var(--theme-space-8); }
+[data-chat-part="thought"]:not(.sf-section) { border-inline-start: 1px solid var(--outline); padding-inline-start: var(--theme-space-8); }

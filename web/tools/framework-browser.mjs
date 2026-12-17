@@ -14,7 +14,7 @@ import { ownedCwd } from "./owned-directory.mjs";
 import { pageFault } from "./page-faults.mjs";
 import { captureField, capturePreview, captureRecordings, installRecordingPage, verifyContent,
   verifyGestures, verifyStandalone } from "./recording-browser.mjs";
-import { verifyScrolling } from "./scroll-browser.mjs";
+import { verifyScrolling, verifyThoughtScrolling } from "./scroll-browser.mjs";
 import { verifySheetMotion } from "./sheet-browser.mjs";
 import { capturePalette, verifyKindStyles, verifyRichSpans, verifyStyles } from "./style-browser.mjs";
 import { verifyThemeMeasures } from "./theme-browser.mjs";
@@ -105,7 +105,10 @@ try {
     }
     if (run("recordings")) await verifyGestures(ctx, gestures, corpusRecords);
     if (run("input")) await verifyComposerActions(ctx);
-    if (run("layout")) await verifyScrolling(ctx);
+    if (run("layout")) {
+      await verifyThoughtScrolling(ctx);
+      await verifyScrolling(ctx);
+    }
     if (run("input")) await verifyEditing(ctx, gestures);
     if (run("styles")) await verifyKindStyles(ctx);
     if (run("recordings")) await captureField(ctx);

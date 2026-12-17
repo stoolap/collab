@@ -4,6 +4,7 @@ while IFS= read -r line; do
     if .type == "user" and (.message.content | type) == "string" then
       if .message.content | contains("web smoke: permission") then "ask"
       elif .message.content | contains("web smoke: no tab") then "no-tab"
+      elif .message.content | contains("web smoke: thought") then "thought"
       else "" end
     elif .type == "control_response" and .response.request_id == "r1" then
       .response.response.behavior
@@ -17,6 +18,16 @@ while IFS= read -r line; do
       printf '%s\n' deny >> "$COLLAB_HOME/web-smoke.events"
       printf '%s\n' \
         '{"type":"assistant","message":{"content":[{"type":"text","text":"Web smoke: permission denied."}]}}' \
+        '{"type":"result","is_error":false,"total_cost_usd":0}'
+      ;;
+    thought)
+      printf '%s\n' '{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"First thought chunk."}}}'
+      for _ in $(seq 1 120); do
+        [ ! -f "$COLLAB_HOME/finish-thought" ] || break
+        sleep .1
+      done
+      printf '%s\n' \
+        '{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"First thought chunk. Settled thought."},{"type":"text","text":"Reply after thought."}]}}' \
         '{"type":"result","is_error":false,"total_cost_usd":0}'
       ;;
     no-tab)

@@ -43,8 +43,10 @@ button:is(.sf-work-head, .sf-work-line, .sf-thinking-head):focus-visible { outli
 /* A step line is one line. The detail takes only the room the name leaves; a name wider than the line ends in "…" too. */
 .sf-fold-label, .sf-fold-detail { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; min-width: 0; }
 .sf-fold-detail { flex: 1 1 0; }
-.sf-thinking > .sf-section-head { display: none; }
-.sf-thinking > .sf-section-body.sf-stack { display: flex; }
-.sf-thinking-rail { position: relative; font-style: italic; color: var(--theme-muted); }
-.sf-thinking-rail::before { content: "•"; position: absolute; inset-inline-start: var(--theme-space-7); }
-.sf-thinking-first.sf-thinking-rail::before { content: "◈"; }
+.sf-section[data-chat-part="thought"] {
+  color: var(--theme-muted);
+  font-size: var(--theme-ui-size);
+  line-height: var(--theme-ui-line);
+  font-style: italic;
+}
+.sf-reader .sf-section[data-chat-part="thought"] .sf-md { font: inherit; }
