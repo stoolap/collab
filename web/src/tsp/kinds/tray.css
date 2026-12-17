@@ -24,7 +24,7 @@
   --warn-border: color-mix(in srgb, var(--work-warn) 45%, transparent);
   --pop-fill: var(--card);
   --pop-shadow: 0 0 0 1px var(--l2), 0 8px 20px -8px rgb(0 0 0 / 25%);
-  --tray-sans: system-ui, sans-serif;
+  --tray-sans: var(--sf-sans);
   --tray-ease: cubic-bezier(0.2, 0, 0, 1);
   --tray-out: cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -170,7 +170,7 @@
 .sf-tray [data-role="omp.tray.stats"] { flex: none; margin-left: auto; color: var(--t4); }
 .sf-tray [data-role="omp.tray.glance"] { flex-wrap: wrap; align-items: center; column-gap: 6px; row-gap: 0; min-width: 0; height: 32px; overflow: hidden; font: 12px/17px var(--tray-sans); color: var(--t2); }
 .sf-tray [data-role="omp.tray.stage"] { flex: 1 0 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 12px/15px var(--tray-sans); color: var(--t3); }
-.sf-tray [data-role="omp.tray.out"] { flex: none; min-width: 0; overflow: hidden; white-space: pre; text-overflow: ellipsis; font: 11px/16px ui-monospace, monospace; color: var(--t3); }
+.sf-tray [data-role="omp.tray.out"] { flex: none; min-width: 0; overflow: hidden; white-space: pre; text-overflow: ellipsis; font: 11px/16px var(--sf-mono); color: var(--t3); }
 
 /* Kill's second press, drawn over the card for three seconds. */
 .sf-tray .sf-tray-kill {

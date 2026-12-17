@@ -59,3 +59,40 @@ test("hello and pane reports use SDK field names and stop when the last surface 
   reports.theme(false);
   expect(sent).toHaveLength(5);
 });
+
+test("the mounted mono font updates the cell after loading and stops after dispose", () => {
+  const host = document.createElement("main");
+  host.style.setProperty("--tsp-mono", '"Page Mono", monospace');
+  vi.spyOn(host, "clientWidth", "get").mockReturnValue(1100);
+  const fonts = Object.assign(new EventTarget(), { load: vi.fn().mockResolvedValue([]) });
+  vi.stubGlobal("ResizeObserver", undefined);
+  const doc = host.ownerDocument;
+  Object.defineProperty(doc, "fonts", { configurable: true, value: fonts });
+  let advance = 8;
+  const ctx = { font: "", measureText: () => ({ width: advance }) };
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+  const sent: TerminalEvent[] = [];
+  const reports = terminalReports(host, event => sent.push(event));
+  try {
+    expect(reports.capabilities().cols).toBe(137); // Pane width, not the 880px Reader measure.
+    expect(ctx.font).toBe('13px "Page Mono", monospace');
+    reports.setActive(true);
+    expect(fonts.load).toHaveBeenCalledWith(ctx.font, "0");
+    advance = 7.8;
+    fonts.dispatchEvent(new Event("loadingdone"));
+    expect(sent.at(-1)).toMatchObject({ ev: "resize", cols: 141, cell: { w: 7.8, h: 18 } });
+    // A different cell still merits a report when rounding keeps the same cols.
+    advance = 7.79;
+    fonts.dispatchEvent(new Event("loadingdone"));
+    fonts.dispatchEvent(new Event("loadingdone"));
+    expect(sent).toHaveLength(3);
+    expect(sent.at(-1)).toMatchObject({ ev: "resize", cols: 141, cell: { w: 7.79, h: 18 } });
+    reports.dispose();
+    advance = 7;
+    fonts.dispatchEvent(new Event("loadingdone"));
+    expect(sent).toHaveLength(3);
+  } finally {
+    reports.dispose();
+    Reflect.deleteProperty(doc, "fonts");
+  }
+});

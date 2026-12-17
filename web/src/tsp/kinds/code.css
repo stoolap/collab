@@ -1,5 +1,5 @@
 /* Structural hooks follow Tern 0.9.59 elements/text. Colors use web theme tokens. */
-.sf-code, .sf-diff, .sf-ansi { --out-muted: color-mix(in srgb, currentColor 65%, transparent); min-width: 0; font: var(--sf-fs, 13px)/var(--sf-lh) var(--sf-mono, ui-monospace, monospace); tab-size: var(--sf-tab, 3); }
+.sf-code, .sf-diff, .sf-ansi { --out-muted: color-mix(in srgb, currentColor 65%, transparent); min-width: 0; font: var(--sf-fs, 13px)/var(--sf-lh) var(--sf-mono); font-variant-ligatures: none; tab-size: var(--sf-tab, 3); }
 .sf-code, .sf-diff { background: var(--bg-4, var(--card)); border: 1px solid var(--l1, var(--outline)); border-radius: 5px; }
 .sf-card .sf-diff { border: 0; background: transparent; }
 .sf-code-head { display: flex; align-items: center; gap: 5px; padding: 4px 8px; border-bottom: 1px solid var(--l1, var(--outline)); }

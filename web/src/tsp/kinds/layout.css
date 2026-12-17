@@ -5,6 +5,8 @@
 .sf-surface {
   --sf-cw: 1ch;
   --sf-lh: 18px;
+  --sf-sans: var(--tsp-sans, system-ui, sans-serif);
+  --sf-mono: var(--tsp-mono, ui-monospace, monospace);
   --sf-pane-inset: 10px;
   --sf-c-accent: light-dark(#234c9e, #9ab9ff);
   --t1: light-dark(#151924, #e6e9f0);
@@ -23,7 +25,7 @@
   padding: var(--sf-pane-inset);
   color: var(--t1);
   background: var(--page);
-  font: 13px / var(--sf-lh) ui-monospace, monospace;
+  font: 13px / var(--sf-lh) var(--sf-mono);
 }
 .sf-surface[data-theme="dark"] { color-scheme: dark; }
 :where(.sf-surface *) { box-sizing: border-box; }
@@ -35,7 +37,7 @@
 .sf-main { gap: var(--sf-block-gap, 16px); padding-block: 6px; }
 .sf-surface[data-mode="screen"] .sf-main-content { display: flex; flex-direction: column; min-height: 100%; }
 .sf-surface[data-mode="screen"] .sf-main { flex: 1; }
-.sf-region.sf-sans { font-family: system-ui, sans-serif; }
+.sf-region.sf-sans { font-family: var(--sf-sans); }
 /* Sheets and their controls paint above the dock and its floating notices. */
 .sf-layer { position: absolute; inset: 0; z-index: 3; pointer-events: none; }
 .sf-surface[data-mode="screen"] .sf-layer { inset: var(--sf-pane-inset); }

@@ -5,7 +5,6 @@
   --sf-row: calc(var(--sf-lh) + 6px);
   --bad: light-dark(#a24e4e, #e58f8f);
   --warn: light-dark(#8a6a1f, #e0bd6a);
-  --sf-sans: system-ui, sans-serif;
 }
 
 /* An `el` button looks like the button kind; its classes pick the variant and size, below a program's sheet. */

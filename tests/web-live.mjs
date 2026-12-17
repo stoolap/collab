@@ -120,6 +120,69 @@ async function pair(address, code) {
   await click("document.querySelector('#pair button')");
   await until("paired surface", () => dom(`Boolean(${root})`));
 }
+async function verifyFonts(address) {
+  const letters = "ğüşöçıİĞŞ";
+  const families = ["Geist", "Geist Mono"];
+  const url = new URL(address);
+  const probes = families.flatMap(family => [400, 600].map(weight => ({ family, weight })));
+  const assets = await dom(`(async () => {
+    const sample = document.createElement('div');
+    sample.id = 'fixture-fonts';
+    sample.style.cssText = 'position:absolute;top:0;left:0;opacity:0;pointer-events:none';
+    document.body.append(sample);
+    await Promise.all(${JSON.stringify(probes)}.map(async ({ family, weight }) => {
+      const run = document.createElement('div');
+      run.style.font = weight + ' 13px "' + family + '"';
+      run.textContent = ${JSON.stringify(letters)};
+      sample.append(run);
+      await document.fonts.load(run.style.font, run.textContent);
+    }));
+    await document.fonts.ready;
+    return performance.getEntriesByType('resource').map(entry => entry.name).filter(name => name.endsWith('.woff2'));
+  })()`);
+  assert.equal(new Set(assets).size, 4, "Only the four upright Latin/Latin Extended fonts load");
+  for (const asset of assets) {
+    assert.equal(new URL(asset).origin, url.origin);
+    const reply = await fetch(asset);
+    assert.equal(reply.status, 200);
+    assert.equal(reply.headers.get("content-type"), "font/woff2");
+    await reply.arrayBuffer();
+  }
+  const page = await fetch(url);
+  assert.match(page.headers.get("content-security-policy"), /font-src 'self';/);
+  await page.arrayBuffer();
+  await send("DOM.enable");
+  await send("CSS.enable");
+  const { root: { nodeId: doc } } = await send("DOM.getDocument");
+  for (const [i, { family, weight }] of probes.entries()) {
+    const { nodeId } = await send("DOM.querySelector", { nodeId: doc, selector: `#fixture-fonts > :nth-child(${i + 1})` });
+    const { fonts } = await send("CSS.getPlatformFontsForNode", { nodeId });
+    assert.equal(fonts.reduce((count, font) => count + font.glyphCount, 0), letters.length);
+    assert(fonts.every(font => font.isCustomFont && font.familyName.startsWith(family)), `${family} ${weight}: ${JSON.stringify(fonts)}`);
+  }
+  await dom("document.querySelector('#fixture-fonts').remove()");
+  assert.match(await dom(`getComputedStyle(${root}.querySelector('.sf-reader')).fontFamily`), /^Geist,/);
+  const monoStyles = await dom(`(() => {
+    const reader = ${root}.querySelector('.sf-reader');
+    const sample = document.createElement('div');
+    sample.style.display = 'none';
+    sample.innerHTML = '<div class="sf-code">!= -&gt;</div><div class="sf-diff">!= -&gt;</div>'
+      + '<div class="sf-ansi">!= -&gt;</div><span class="sf-t-code">!= -&gt;</span><div class="sf-md"><code>!= -&gt;</code></div>';
+    reader.append(sample);
+    const styles = Array.from(sample.querySelectorAll('.sf-code, .sf-diff, .sf-ansi, .sf-t-code, code'), node => {
+      const { fontFamily, fontVariantLigatures } = getComputedStyle(node);
+      return { fontFamily, fontVariantLigatures };
+    });
+    sample.remove();
+    return styles;
+  })()`);
+  assert.equal(monoStyles.length, 5);
+  for (const { fontFamily, fontVariantLigatures } of monoStyles) {
+    assert.match(fontFamily, /^"Geist Mono",/);
+    assert.equal(fontVariantLigatures, "none");
+  }
+  console.log("Live web: Geist and Geist Mono draw Turkish at 400 and 600; four same-origin WOFF2 files, MIME and CSP verified.");
+}
 const shot = async name => writeFileSync(join(shots, `${name}.png`), Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64"));
 const traffic = () => readFileSync(join(home, "web-smoke.events"), "utf8").trim().split("\n");
 const bound = setTimeout(() => {
@@ -268,6 +331,7 @@ async function manualUpdates(baseline, live) {
   assert(!readFileSync(join(installed, "live.html"), "utf8").includes("fixture-update"), "Do not serve the dirty source tree");
   ctl("shot", "tern-pair");
   await pair(url, code.replace(" ", ""));
+  await verifyFonts(url);
   await until("Tern pairing window closed", () => !nodes('[data-role="collab.web.code"]').length);
   await enter("@ann web smoke: permission");
   await until("browser permission", () => dom(`${root}?.querySelector('.sf-tool-ask-btn')?.textContent.includes('Deny')`));

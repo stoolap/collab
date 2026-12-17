@@ -23,8 +23,8 @@
   --tc-agents: light-dark(#a24a9e, #da8dd5);
   --tc-other: var(--t4);
   --row-r: 6px;
-  --tape-sans: system-ui, sans-serif;
-  --tape-mono: ui-monospace, monospace;
+  --tape-sans: var(--sf-sans);
+  --tape-mono: var(--sf-mono);
   --tape-ease: cubic-bezier(0.2, 0, 0, 1);
   flex: 1 1 auto; align-self: stretch; display: flex; flex-direction: column; gap: 0;
   min-height: 0; min-width: 0; height: 100%;

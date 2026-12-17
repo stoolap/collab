@@ -7,6 +7,8 @@
     "check": "tsc --noEmit && vitest run && vite build"
   },
   "dependencies": {
+    "@fontsource-variable/geist": "5.3.1",
+    "@fontsource-variable/geist-mono": "5.3.1",
     "marked": "18.4.2",
     "react": "19.3.1",
     "react-dom": "19.3.1"

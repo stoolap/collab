@@ -11,10 +11,10 @@
 
 .sf-badge, .kbds, .sf-icon { display: inline-flex; align-items: center; flex: none; white-space: nowrap; }
 .sf-col > :is(.sf-badge, .kbds, .sf-icon, .sf-avatar) { align-self: flex-start; }
-.sf-badge { height: 18px; padding-inline: 7px; border-radius: 999px; color: var(--tc); font: 500 11px system-ui, sans-serif; background: color-mix(in srgb, var(--tc) 10%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tc) 22%, transparent); }
+.sf-badge { height: 18px; padding-inline: 7px; border-radius: 999px; color: var(--tc); font: 500 11px var(--sf-sans); background: color-mix(in srgb, var(--tc) 10%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tc) 22%, transparent); }
 .kbds { gap: 3px; }
 .kbds:empty { display: none; }
-.kbd { display: inline-grid; place-items: center; height: 18px; min-width: 18px; padding-inline: 3px; border-radius: 4px; background: var(--card); box-shadow: inset 0 0 0 1px var(--outline); font: 500 10.5px system-ui, sans-serif; }
+.kbd { display: inline-grid; place-items: center; height: 18px; min-width: 18px; padding-inline: 3px; border-radius: 4px; background: var(--card); box-shadow: inset 0 0 0 1px var(--outline); font: 500 10.5px var(--sf-sans); }
 .sf-surface .ico { width: 14px; height: 14px; flex: none; vertical-align: middle; }
 .sf-icon { justify-content: center; width: 16px; height: 16px; }
 .sf-icon[data-tone] { color: var(--tc); }
@@ -24,7 +24,7 @@
 .sf-avatar.s-xs { --av: 16px; --av-fs: 8px; --av-dot: 5px; }
 .sf-avatar.s-sm { --av: 20px; --av-fs: 9px; --av-dot: 6px; }
 .sf-avatar.s-lg { --av: 36px; --av-fs: 14px; --av-dot: 9px; }
-.av-face { width: 100%; height: 100%; display: grid; place-items: center; overflow: hidden; border-radius: 50%; font: 600 var(--av-fs) system-ui, sans-serif; color: white; background: linear-gradient(135deg, hsl(var(--av-h) 57% 37%), hsl(calc(var(--av-h) + 40) 56% 37%)); }
+.av-face { width: 100%; height: 100%; display: grid; place-items: center; overflow: hidden; border-radius: 50%; font: 600 var(--av-fs) var(--sf-sans); color: white; background: linear-gradient(135deg, hsl(var(--av-h) 57% 37%), hsl(calc(var(--av-h) + 40) 56% 37%)); }
 .sf-avatar.square > .av-face { border-radius: 30%; color: light-dark(hsl(var(--av-h) 60% 27%), hsl(var(--av-h) 52% 80%)); background: color-mix(in srgb, hsl(var(--av-h) 55% 50%) 18%, var(--page)); }
 .sf-avatar:is(.logo, .blank) > .av-face { color: var(--t1); background: var(--card); }
 .sf-avatar .ico { width: calc(var(--av) * .62); height: calc(var(--av) * .62); }

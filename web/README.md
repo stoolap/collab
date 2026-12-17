@@ -35,9 +35,10 @@ See [fixtures/README.md](fixtures/README.md) to export SDK recordings.
    dependencies. ([Boundary tests][boundaries].)
 7. Each runtime source file must be reachable from the live page or the framework
    page. Keep unfinished source files off `main`. ([Boundary tests][boundaries].)
-8. The only runtime packages are `marked`, `react`, and `react-dom`. Post a design
-   note before adding a package. (Package list: [boundary tests][boundaries];
-   design note is checked in review.)
+8. The only runtime packages are `marked`, `react`, `react-dom`, and the
+   `@fontsource-variable/geist` and `@fontsource-variable/geist-mono` font files.
+   Post a design note before adding a package. (Package list:
+   [boundary tests][boundaries]; design note is checked in review.)
 9. Use Tern recordings to establish behavior. Keep the recordings in `fixtures/`.
    (Checked in review.)
 10. Add a shared helper or setting only when a second caller needs it.
@@ -53,6 +54,11 @@ body })`; `send` receives `r`, `e` and `k` messages, in the order they
 happened. The caller owns the transport.
 Set `reader: true` for a centered inline transcript and a dock that keeps the
 editor in view. Screen and flow surfaces keep their ordinary layout.
+Set `--tsp-sans` and `--tsp-mono` on the mount element to supply the page's
+fonts; the defaults are `system-ui, sans-serif` and `ui-monospace, monospace`.
+The live page serves Geist for prose and Geist Mono for code, diff, terminal
+output, and Markdown code. The four upright Latin and Latin Extended faces
+are local WOFF2 files; the browser may synthesize italics.
 Use `theme(dark)` to change appearance and `dispose()` to remove the view.
 `framework.html` starts with an independent layout demo. Pick an SDK JSONL
 recording to inspect its last drawn frame. Move the **Frame** slider, or focus

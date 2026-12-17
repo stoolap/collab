@@ -180,7 +180,7 @@ function structureViolations(files: ReadonlyMap<string, string>, entries: string
 }
 
 function runtimeDependencyViolations(dependencies: Record<string, string>): string[] {
-  const allowed = ["marked", "react", "react-dom"];
+  const allowed = ["@fontsource-variable/geist", "@fontsource-variable/geist-mono", "marked", "react", "react-dom"];
   return [
     ...Object.keys(dependencies).filter(name => !allowed.includes(name)).map(name => `package.json: unexpected runtime dependency ${name}`),
     ...allowed.filter(name => !Object.hasOwn(dependencies, name)).map(name => `package.json: missing runtime dependency ${name}`),
@@ -241,7 +241,8 @@ test("page source rules catch cycles, unused modules, and global TSP CSS", () =>
 test("package.json has only the approved runtime dependencies", () => {
   const { dependencies } = JSON.parse(readFileSync(resolve(root, "../package.json"), "utf8"));
   expect(runtimeDependencyViolations(dependencies)).toEqual([]);
-  expect(runtimeDependencyViolations({ marked: "1", react: "1", extra: "1" })).toEqual([
+  const { "react-dom": _reactDom, ...withoutReactDom } = dependencies;
+  expect(runtimeDependencyViolations({ ...withoutReactDom, extra: "1" })).toEqual([
     "package.json: unexpected runtime dependency extra",
     "package.json: missing runtime dependency react-dom",
   ]);

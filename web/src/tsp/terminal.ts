@@ -23,19 +23,21 @@ export function terminalReports(host: HTMLElement, send: (event: TerminalEvent) 
   const doc = host.ownerDocument;
   const win = doc.defaultView;
   const motion = win?.matchMedia?.("(prefers-reduced-motion: reduce)");
+  const fonts = doc.fonts;
   // The surface uses a 13px monospace font with an 18px line height (layout.css).
   const cell: Cell = { w: 8, h: 18 };
   let measured = false;
   let cols = 1;
   let active = false;
   let visible = !doc.hidden;
+  const monoFont = () => `13px ${win?.getComputedStyle(host).getPropertyValue("--tsp-mono").trim() || "ui-monospace, monospace"}`;
   const measure = () => {
     const width = host.clientWidth;
     if (width <= 0) return cols;
     if (!measured) {
       const ctx = doc.createElement("canvas").getContext("2d");
       if (ctx) {
-        ctx.font = "13px ui-monospace, monospace";
+        ctx.font = monoFont();
         cell.w = ctx.measureText("0").width || cell.w;
       }
       measured = true;
@@ -43,8 +45,9 @@ export function terminalReports(host: HTMLElement, send: (event: TerminalEvent) 
     return Math.max(1, Math.floor(width / cell.w));
   };
   const resize = (force = false) => {
+    const previousWidth = cell.w;
     const next = measure();
-    if (!force && next === cols) return;
+    if (!force && next === cols && previousWidth === cell.w) return;
     cols = next;
     send({ ev: "resize", cols, cell: { ...cell }, visible: !doc.hidden });
   };
@@ -56,6 +59,11 @@ export function terminalReports(host: HTMLElement, send: (event: TerminalEvent) 
     send({ ev: "visible", visible });
   };
   const reduced = () => send({ ev: "motion", reduce: motion?.matches ?? false });
+  const fontsChanged = () => {
+    if (!active) return;
+    measured = false;
+    resize();
+  };
   const observer = win?.ResizeObserver && new win.ResizeObserver(() => { if (active) resize(); });
 
   function setActive(value: boolean) {
@@ -67,11 +75,16 @@ export function terminalReports(host: HTMLElement, send: (event: TerminalEvent) 
     if (active) {
       visible = !doc.hidden;
       motion?.addEventListener?.("change", reduced);
+      fonts?.addEventListener("loadingdone", fontsChanged);
       observer?.observe(host);
       resize(true);
+      // Get the cell font even when the document starts with prose only.
+      void fonts?.load(monoFont(), "0").catch(() => {});
     } else {
       motion?.removeEventListener?.("change", reduced);
+      fonts?.removeEventListener("loadingdone", fontsChanged);
       observer?.disconnect();
+      measured = false;
     }
   }
 
