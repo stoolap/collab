@@ -1,5 +1,6 @@
 // CHROMIUM=chromium node tests/web-live.mjs /path/to/collab [shot-directory]
 // Set COLLAB_WEB_TEST_AUTO=1 to test updates in the binary's own source repo.
+// Set COLLAB_WEB_TEST_ATTACHMENTS=1 to test image attachments on the packaged page.
 // Uses a private Tern daemon, disposable repository and a scripted Claude member.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
@@ -9,12 +10,14 @@ import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { launchChromium, onInterrupt } from "../web/tools/chromium.mjs";
 import { pageFault } from "../web/tools/page-faults.mjs";
+import { verifyAttachments } from "./web-attachments.mjs";
 
 const [exe, output] = process.argv.slice(2);
 assert(exe, "Pass the Collab executable.");
 const dir = realpathSync(mkdtempSync(join(tmpdir(), "collab-live-e2e-")));
 const source = join(dir, "source"), collab = join(source, "target", "debug", "collab");
 const automatic = process.env.COLLAB_WEB_TEST_AUTO === "1";
+const attachments = process.env.COLLAB_WEB_TEST_ATTACHMENTS === "1";
 const repo = automatic ? source : join(dir, "project-with-a-long-directory-name", "repo"), home = join(dir, "collab"), control = join(dir, "control.sock");
 const shots = output ? resolve(output) : join(dir, "shots");
 const fixtures = join(import.meta.dirname, "shots");
@@ -406,6 +409,17 @@ async function manualUpdates(baseline, live) {
   await pair(url, code.replace(" ", ""));
   await verifyFonts();
   await until("Tern pairing window closed", () => !nodes('[data-role="collab.web.code"]').length);
+  if (attachments) {
+    await verifyAttachments({ url, root, dir, group, send, dom, key, click, until, shot,
+      post: body => execFileSync("sh", [join(fixtures, "mcp.sh"), "cam", "post", JSON.stringify({ kind: "answer", body })],
+        { cwd: repo, env: { ...env, COLLAB: collab }, timeout: 12000 }),
+      ask: () => child("env", [`COLLAB=${collab}`, "MCP_MODE=--managed --ask", "STAY=30", "sh", join(fixtures, "mcp.sh"), "cam", "ask",
+        JSON.stringify({ questions: [{ header: "Attachment", question: "What is your screenshot?",
+          options: [{ label: "None", description: "No screenshot" }, { label: "Later", description: "Send it later" }] }] })]),
+      read: () => request(collab, ["read", "-n", "25"]),
+    });
+    return;
+  }
   await send("Browser.grantPermissions", { origin: new URL(url).origin, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
   await verifyProjectFolder();
   // Tasks sits beside the conversation only where the composer's 720px column still fits next to it.

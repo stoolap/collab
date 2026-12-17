@@ -1,6 +1,6 @@
 import { type Delta, type Node, type Surface } from "../engine";
 import type { EventBody, NodeView, Renderers } from "./common";
-import { clamp, masked, type FieldName, type KeyBoxes } from "./input/fields";
+import { clamp, masked, type FieldFiles, type FieldName, type KeyBoxes } from "./input/fields";
 import { Controls } from "./input/form";
 import type { KeyModes } from "./input/keys";
 import { TrayKeys } from "./input/tray-keys";
@@ -84,7 +84,7 @@ export class ViewStore {
 
   /** `roles` draw a node of a known kind by its `role` instead: `omp.tray` on a `col`. */
   constructor(readonly surface: Surface, readonly kinds: Renderers, private readonly send: (event: SurfaceEvent) => void, readonly program: Program,
-    readonly roles: Renderers = {}) {}
+    readonly roles: Renderers = {}, readonly files?: FieldFiles) {}
 
   local = (id: string) => this.#local.get(id) ?? none;
 

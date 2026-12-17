@@ -118,6 +118,10 @@ impl Link {
         }
     }
 
+    pub(super) fn is_attachment(&self, path: &Path) -> bool {
+        self.server.as_ref().is_some_and(|server| server.is_attachment(path))
+    }
+
     pub(super) fn group_closing(&self, restart: bool) {
         if let Some(worker) = &self.worker {
             worker.stop.store(true, Ordering::Relaxed);

@@ -178,6 +178,12 @@ impl Server {
         }
     }
 
+    pub(crate) fn is_attachment(&self, path: &Path) -> bool {
+        self.shared.attachments.as_deref().is_some_and(|dir| path.parent() == Some(dir))
+            && path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with("image-"))
+            && path.is_file()
+    }
+
     /// A new package keeps the port and credential. A validated reconnect sees
     /// the new page hash and can reload without restarting the group.
     pub fn replace_assets(&self, assets: Assets) -> bool {

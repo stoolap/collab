@@ -50,10 +50,10 @@ export function select(store: ViewStore, node: Node, anchor: number, cursor: num
 }
 
 /** One `edit` event: replace `from..to` with `text`, caret at `cursor`, `len` the text it was measured on. */
-export function edit(store: ViewStore, node: Node, from: number, to: number, text = "", cursor = from + text.length) {
+export function edit(store: ViewStore, node: Node, from: number, to: number, text = "", cursor = from + text.length, drawn = text) {
   const current = model(store, node);
   store.emit({ ev: "edit", id: node.id, from, to, text, cursor, len: current.text.length });
-  const next = current.text.slice(0, from) + text + current.text.slice(to);
+  const next = current.text.slice(0, from) + drawn + current.text.slice(to);
   expect(store, node, { text: next, cursor });
 }
 
@@ -108,6 +108,20 @@ export interface FieldName { label: string; placeholder?: string; multiline: boo
  * input shows dots. The one that does not hold the keys is hidden, so a screen reader finds one field.
  */
 export interface KeyBoxes { text: HTMLTextAreaElement; secret: HTMLInputElement }
+
+export interface FileTarget {
+  readonly id: string;
+  current(): boolean;
+  /** Insert at the current caret without replacing the selection. */
+  insert(text: string, display?: string): boolean;
+}
+
+/** Optional page-owned file handling. The library does not read or upload the files. */
+export interface FieldFiles {
+  accepts(id: string, reference: unknown): boolean;
+  add(target: FileTarget, files: readonly File[]): void;
+  wait(id: string): boolean;
+}
 
 /**
  * Whether a field's keys go to the password box and its composed text is drawn as dots: a secret, or a
@@ -282,6 +296,7 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     const node = focused();
     const primary = program.mac ? e.metaKey : e.ctrlKey;
     const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
+    if (e.key === "Enter" && plain && node && store.files?.wait(node.id)) return e.preventDefault();
     if (target === page() && (plain || e.key === " " && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) &&
       ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key)) return;
     // Copy a selection of the page in the browser; paste goes as a paste, not as a key.
@@ -361,18 +376,67 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     store.endComposition();
     if (owned) typed(e.data);
   };
+  const fileField = (node?: Node): node is Node => node?.kind === "editor" && native(store, node) && !!store.files?.accepts(node.id, node.props.ref);
+  const addFiles = (node: Node, files: FileList) => {
+    const field = store.fields.get(node.id), focus = store.focus, ref = node.props.ref;
+    if (!field || !store.files) return;
+    const at = () => {
+      const current = store.node(node.id);
+      return field === store.fields.get(node.id) && focus === store.focus && fileField(current) && current.props.ref === ref ? current : undefined;
+    };
+    store.files.add({ id: node.id, current: () => !!at(), insert(text, display = text) {
+      const current = at();
+      if (!current) return false;
+      const cursor = selection(store, current)?.cursor ?? model(store, current).cursor;
+      edit(store, current, cursor, cursor, text, cursor + display.length, display);
+      return true;
+    } }, Array.from(files));
+  };
   const pasted = (e: ClipboardEvent) => {
+    if (e.defaultPrevented) return;
     const target = e.target as HTMLElement;
     if (!isBox(target) && target.matches("input, textarea, select, [contenteditable]")) return;
     e.preventDefault();
     const text = e.clipboardData?.getData("text/plain") ?? "";
-    if (!text) return;
     const node = focused();
+    const files = e.clipboardData?.files;
+    if (!text && files?.length && fileField(node)) return addFiles(node, files);
+    if (!text) return;
     const sel = local(node) ? selection(store, node) : undefined;
     if (node && sel) edit(store, node, Math.min(sel.anchor, sel.cursor), Math.max(sel.anchor, sel.cursor), clean(text));
     else if (native(store, node) && besideSheet(node)) typed(text);
     else write(paste(text, program.keys));
     keys();
+  };
+  let highlighted: HTMLElement | null = null;
+  const highlight = (element: HTMLElement | null) => {
+    if (highlighted === element) return;
+    highlighted?.removeAttribute("data-file-drop");
+    highlighted = element;
+    highlighted?.setAttribute("data-file-drop", "");
+  };
+  const over = (e: DragEvent) => {
+    const transfer = e.dataTransfer;
+    if (!transfer?.types.includes("Files")) return;
+    const el = (e.target as Element).closest<HTMLElement>(".sf-editor[data-id]");
+    const node = el?.dataset.id ? store.node(el.dataset.id) : undefined;
+    if (!el || !fileField(node)) return highlight(null);
+    e.preventDefault();
+    transfer.dropEffect = "copy";
+    highlight(el);
+  };
+  const drop = (e: DragEvent) => {
+    const files = e.dataTransfer?.files;
+    highlight(null);
+    if (!files?.length) return;
+    const el = (e.target as Element).closest<HTMLElement>(".sf-editor[data-id]");
+    const node = el?.dataset.id ? store.node(el.dataset.id) : undefined;
+    if (!fileField(node)) return;
+    e.preventDefault();
+    addFiles(node, files);
+  };
+  const leave = (e: DragEvent) => {
+    if (!highlighted?.contains(e.relatedTarget as globalThis.Node | null)) highlight(null);
   };
   const copied = (e: ClipboardEvent) => {
     // A cut or copy of a hidden key box holds nothing: a secret's text never stays there.
@@ -393,6 +457,7 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
   const listeners: [string, EventListener][] = [
     ["keydown", inside(keydown)], ["paste", inside(pasted)], ["copy", inside(copied)], ["cut", inside(copied)], ["pointerup", inside(released)],
   ];
+  if (store.files) listeners.push(["dragover", inside(over)], ["dragleave", inside(leave)], ["drop", inside(drop)]);
   for (const [type, listener] of listeners) top.addEventListener(type, listener);
   const typing: [string, EventListener][] = [
     ["input", inputted], ["compositionstart", start], ["compositionupdate", update as EventListener], ["compositionend", end as EventListener],
@@ -401,6 +466,7 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
   return {
     focus: keys,
     dispose() {
+      highlight(null);
       for (const [type, listener] of listeners) top.removeEventListener(type, listener);
       for (const box of [boxes.text, boxes.secret]) for (const [type, listener] of typing) box.removeEventListener(type, listener);
     },

@@ -1,0 +1,82 @@
+import type { AttachmentAccess } from "../link/live";
+import AttachmentWorker from "./attachment-worker?worker";
+
+export class Attachments {
+  #batch?: { field: string; stop: AbortController };
+
+  constructor(private readonly grant: AttachmentAccess | undefined, private readonly notice: (text: string) => void) {}
+
+  pending(field: string) { return this.#batch?.field === field; }
+
+  wait(field: string) {
+    if (!this.pending(field)) return false;
+    this.notice("Wait for the image to finish uploading, then send again.");
+    return true;
+  }
+
+  cancel(message?: string) {
+    if (!this.#batch) return false;
+    const { stop } = this.#batch;
+    this.#batch = undefined;
+    stop.abort();
+    if (message) this.notice(message);
+    return true;
+  }
+
+  async add(field: string, files: readonly File[], current: () => boolean, insert: (path: string) => boolean) {
+    const grant = this.grant;
+    if (!grant) return this.notice("Restart Collab to attach images from this browser.");
+    if (this.#batch) return this.notice("Wait for the current image upload.");
+    const batch = { field, stop: new AbortController() };
+    this.#batch = batch;
+    const { signal } = batch.stop;
+    const valid = () => {
+      if (signal.aborted) return false;
+      if (current()) return true;
+      this.notice("Image attachment canceled because the editor changed.");
+      return false;
+    };
+    try {
+      for (const file of files) {
+        if (!valid()) break;
+        try {
+          const image = await prepare(file, grant.max_bytes, signal);
+          if (!valid()) break;
+          const reply = await fetch("/attachment", {
+            method: "POST", credentials: "omit", redirect: "error", signal, body: image,
+            headers: { "X-Collab-Attachment": grant.token },
+          });
+          if (!reply.ok) {
+            if (reply.status === 413) throw Error("The image exceeds the attachment limit.");
+            throw Error("Could not upload the image.");
+          }
+          const { path } = await reply.json() as { path?: unknown };
+          if (typeof path !== "string" || !path) throw Error("Collab did not return an attachment path.");
+          if (!valid() || !insert(path)) break;
+        } catch (error) {
+          if (signal.aborted) break;
+          this.notice(`${file.name || "Pasted image"}: ${error instanceof Error ? error.message : "Could not attach the image."}`);
+        }
+      }
+    } finally {
+      if (this.#batch === batch) this.#batch = undefined;
+    }
+  }
+}
+
+function prepare(file: File, limit: number, signal: AbortSignal): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted();
+    const worker = new AttachmentWorker();
+    const done = () => { worker.terminate(); signal.removeEventListener("abort", abort); };
+    const abort = () => { done(); reject(signal.reason); };
+    signal.addEventListener("abort", abort, { once: true });
+    worker.onmessage = ({ data }: MessageEvent<{ image?: Blob; error?: string }>) => {
+      done();
+      if (data.image) resolve(data.image);
+      else reject(Error(data.error ?? "Could not prepare the image."));
+    };
+    worker.onerror = () => { done(); reject(Error("Could not prepare the image.")); };
+    worker.postMessage({ file, limit });
+  });
+}

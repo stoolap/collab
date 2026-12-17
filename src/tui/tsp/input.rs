@@ -429,6 +429,12 @@ impl App {
                     return fx;
                 }
                 if len == self.input.text().encode_utf16().count() {
+                    if self.surface.browser && text.len() >= 33 && self.commands.web.as_ref().is_some_and(|web| web.is_attachment(std::path::Path::new(&text)))
+                    {
+                        let mark = self.mark_image(&text);
+                        self.input.edit(from, to, &mark, from + mark.encode_utf16().count());
+                        return fx;
+                    }
                     // a Backspace into a reference ("pr://1364") takes it whole
                     let (from, to, cursor) = match text.is_empty() {
                         true => {

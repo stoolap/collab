@@ -96,3 +96,8 @@
 .sf-editor:has(.sf-ed-btns) { padding-bottom: 36px; }
 .sf-ed-btns .sf-in-seg { box-shadow: none; padding: 0 6px; height: 24px; border-radius: 6px; }
 .sf-ed-btns .sf-button[data-size="sm"] { height: 24px; }
+.sf-editor[data-file-drop] {
+  outline: 2px dashed var(--sf-c-accent);
+  outline-offset: -2px;
+  background: color-mix(in srgb, var(--sf-c-accent) 12%, var(--sf-well));
+}

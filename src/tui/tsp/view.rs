@@ -593,7 +593,7 @@ impl App {
                 } else {
                     format!("Reply to @{}", e.who)
                 };
-                let reply = ui::editor()
+                let mut reply = ui::editor()
                     .text(text.to_owned())
                     .cursor(cursor)
                     .placeholder(placeholder)
@@ -602,6 +602,9 @@ impl App {
                     .sendable(true)
                     .on_send(|t| Msg::Send(t.to_owned()))
                     .on_edit(|e| Msg::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len));
+                if self.surface.browser {
+                    reply = reply.prop("ref", format!("reply:{}", e.post));
+                }
                 let body = if waiting.is_empty() { posts.into() } else { ui::col().key("conversation").children(waiting).child(posts).into() };
                 layer.push(inbox(format!("@{}", e.who), body, nav, close_x(false)).foot(reply).into());
             }
@@ -896,6 +899,9 @@ impl App {
         };
         if reviewing || replying || self.tern_question_editing() {
             ed = ed.readonly(true);
+        }
+        if self.surface.browser && self.searching.is_none() {
+            ed = ed.prop("ref", self.watched().unwrap_or("main"));
         }
         if self.input.all() && !text.is_empty() {
             ed = ed.anchor(0usize);

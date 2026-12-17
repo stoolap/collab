@@ -170,6 +170,10 @@ fn sdk_web_screen_corpus() {
         save(name, record(&temp.path().join(name), &mut app), marker);
     }
 
+    let mut browser = staged("message").unwrap();
+    browser.surface.browser = true;
+    save("browser-reply", record_as(&temp.path().join("browser-reply"), &mut browser, SurfaceOptions::inline()), "\"ref\":\"reply:");
+
     let mut app = staged("group").unwrap();
     app.input.clear();
     app.diff = Some((Some(1), "Review fixture".into(), vec![("demo.txt".into(), "@@ -1 +1 @@\n-old\n+new\n".into(), "+1 −1".into())], 0));

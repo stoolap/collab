@@ -2,6 +2,7 @@ import { LiveLink } from "../link/live";
 import { TerminalWire, terminalInput } from "../link/terminal";
 import { asPosition, mountTsp, type Position } from "../tsp";
 import { passiveImage } from "../tsp/kinds/image";
+import { Attachments } from "./attachments";
 
 const surface = document.querySelector<HTMLElement>("#surface")!;
 const panel = document.querySelector<HTMLElement>("#connection")!;
@@ -12,12 +13,14 @@ const slots = [...form.querySelectorAll(".code-slots span")];
 const notice = document.querySelector<HTMLElement>("#notice")!;
 const storage = "collab-web.1 key";
 const viewStorage = "collab-web.1 position";
+const composer = "dock.line.ed", reply = "layer.inbox.foot", answer = "dock.question.body.other";
 
 let view: ReturnType<typeof mountTsp> | undefined;
 let wire: TerminalWire | undefined;
 let noticeTimer: ReturnType<typeof setTimeout> | undefined;
 let disconnectedPosition: Position | undefined;
 let initialPosition: Position | undefined;
+let attachments: Attachments | undefined;
 try {
   const value = sessionStorage.getItem(viewStorage);
   sessionStorage.removeItem(viewStorage);
@@ -32,6 +35,8 @@ function showNotice(text: string) {
 }
 
 function closeSurface() {
+  const interrupted = attachments?.cancel();
+  attachments = undefined;
   wire = undefined;
   view?.dispose();
   view = undefined;
@@ -39,6 +44,7 @@ function closeSurface() {
   notice.hidden = true;
   surface.hidden = true;
   panel.hidden = false;
+  if (interrupted) showNotice("Image upload canceled. Your draft is unchanged.");
 }
 
 function markCode() {
@@ -74,7 +80,7 @@ const link = new LiveLink(endpoint, saved, {
     clearCode();
     if (ask) code.focus();
   },
-  open() {
+  open(access) {
     panel.hidden = true;
     form.hidden = true;
     clearCode();
@@ -82,13 +88,34 @@ const link = new LiveLink(endpoint, saved, {
     const position = initialPosition;
     initialPosition = disconnectedPosition = undefined;
     let greeted = false;
-    const term = mountTsp(surface, { position, reader: true, roles: { "collab.spin": passiveImage }, send(message) {
-      if (message.verb === "r" && message.body.r === "hello") {
-        if (greeted) return;
-        greeted = true;
-        link.send(terminalInput({ verb: "r", body: { ...message.body, term: "collab-web" } }));
-      } else link.send(terminalInput(message));
-    } });
+    const images = attachments = new Attachments(access, showNotice);
+    const term = mountTsp(surface, { position, reader: true, roles: { "collab.spin": passiveImage },
+      files: {
+        accepts: (field, ref) => (!access || typeof ref === "string") && (field === composer || field === reply || field === answer),
+        add(target, files) {
+          void images.add(target.id, files, target.current, path => {
+            if (target.id === answer) return target.insert(` ${path.replaceAll(" ", "\\ ")} `);
+            const name = path.split(/[/\\]/).at(-1);
+            return target.insert(path, `[image ${name}]`);
+          });
+        },
+        wait: id => images.wait(id),
+      },
+      send(message) {
+        if (message.verb === "r" && message.body.r === "hello") {
+          if (greeted) return;
+          greeted = true;
+          link.send(terminalInput({ verb: "r", body: { ...message.body, term: "collab-web" } }));
+        } else {
+          if (message.verb === "e" && "id" in message.body && typeof message.body.id === "string") {
+            const id = message.body.id;
+            const field = message.body.ev === "send" ? id : id === "dock.line.bar.send" ? composer : id === "dock.question.foot.save" ? answer : undefined;
+            if (field && images.wait(field)) return;
+          }
+          link.send(terminalInput(message));
+        }
+      },
+    });
     view = term;
     wire = new TerminalWire({
       message: message => term.accept(message),
@@ -101,6 +128,7 @@ const link = new LiveLink(endpoint, saved, {
     // The server needs these capabilities before its SDK session can send its own query.
     term.accept({ dir: "out", verb: "q", body: { q: "hello", v: [1] } });
   },
+  attachmentStopped() { attachments?.cancel("Image upload stopped. Your draft is unchanged."); },
   bytes: bytes => wire?.feed(bytes),
   closed() {
     disconnectedPosition = view?.position();
@@ -119,6 +147,15 @@ const link = new LiveLink(endpoint, saved, {
     location.reload();
   },
 });
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) attachments?.cancel("Image upload canceled when you left the tab.");
+});
+for (const type of ["dragover", "drop"] as const) {
+  window.addEventListener(type, event => {
+    if (!event.defaultPrevented && event.dataTransfer?.types.includes("Files")) event.preventDefault();
+  });
+}
 
 form.addEventListener("submit", event => {
   event.preventDefault();

@@ -319,6 +319,6 @@ const fieldProps = ["text", "cursor", "anchor", "decor", "ghost", "placeholder",
   "typeahead", "hold", "variant", "buttons", "disabled"] as const;
 
 export const editor: Renderers = {
-  editor: { props: [...fieldProps, "maxLines", "nowrap", "topline", "followCursor", "gutter", "virt", "markdown"], View: Field },
+  editor: { props: [...fieldProps, "maxLines", "nowrap", "topline", "followCursor", "gutter", "virt", "markdown", "ref"], View: Field },
   input: { props: [...fieldProps, "icon", "keys", "mono", "clear", "prefix", "suffix", "unit", "stepper", "secret", "reveal"], View: Field },
 };

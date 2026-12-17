@@ -84,6 +84,7 @@ const builtInRenderers: Renderers = Object.assign({}, ...Object.values(rendererF
 
 export type { Message, Renderers, SurfaceEvent };
 export type { NodeView, Renderer } from "./common";
+export type { FieldFiles } from "./input/fields";
 export { asPosition, type Position } from "./input/position";
 export type Reply = TerminalCapabilities & { r: "hello"; v: 1; term: string; kinds: string[]; features: string[]; dark: boolean };
 
@@ -102,6 +103,7 @@ interface Options {
   dark?: boolean;
   /** How keys and pastes are written: kitty keys (flag 1) and bracketed paste, as the TSP SDK asks for. Both default on. */
   keys?: Partial<KeyModes>;
+  files?: import("./input/fields").FieldFiles;
   foldWork?: boolean;
   foldThinking?: boolean;
   position?: Position;
@@ -212,7 +214,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
       const content = doc.createElement("div");
       content.className = "sf-host";
       shadow.append(style, content);
-      const store = new ViewStore(surface, renderers, send, program, roles);
+      const store = new ViewStore(surface, renderers, send, program, roles, options.files);
       view = { host: container, shadow, store, root: createRoot(content), scope: `sf${++nextScope}`, sheets: new Map(), reveal: { current: null } };
       mounted.set(surface.id, view);
       host.append(container);

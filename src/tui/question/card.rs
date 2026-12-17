@@ -59,6 +59,9 @@ impl App {
                 .sendable(true)
                 .on_send(move |text| Msg::Question(id, page, Action::Other(text.to_owned())))
                 .on_edit(move |e| Msg::Question(id, page, Action::EditText { from: e.from, to: e.to, text: e.text.clone(), cursor: e.cursor, len: e.len }));
+            if self.surface.browser {
+                editor = editor.prop("ref", format!("question:{id}:{page}"));
+            }
             if prompt.all() && !prompt.text().is_empty() {
                 editor = editor.anchor(0usize);
             }

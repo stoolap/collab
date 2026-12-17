@@ -415,6 +415,18 @@ impl App {
         refs::written(&self.unmarked(attachments(text)))
     }
 
+    pub(super) fn mark_image(&mut self, path: &str) -> String {
+        let name = Path::new(path).file_name().map_or_else(|| path.into(), |name| name.to_string_lossy());
+        let mut mark = format!("[image {name}]");
+        let mut n = 2;
+        while self.input.text().contains(&mark) || self.pasted.iter().any(|(used, _)| *used == mark) {
+            mark = format!("[image {name} #{n}]");
+            n += 1;
+        }
+        self.pasted.push((mark.clone(), format!("[image: {path} (open it with Read)]")));
+        mark
+    }
+
     /// The post what is written answers: in the conversation read in My
     /// messages, its newest not the person's.
     pub(super) fn replying(&self) -> Option<&Entry> {
