@@ -366,6 +366,34 @@ run: try {
   console.log("Chromium: scope, nested styles, animation names, CSS rejection, visibility, deletion and close/reopen passed");
   console.log("Chromium: screen split, dock, padding and gaps passed", result.dimensions);
 
+  const receipt = readFileSync(new URL("../fixtures/turn-receipt.jsonl", import.meta.url), "utf8").trim().split("\n").map(JSON.parse);
+  for (const width of [1100, 360]) for (const dark of [false, true]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 420, deviceScaleFactor: 1, mobile: false });
+    const layout = await evaluate(`(async () => {
+      await window.drawRecording(${JSON.stringify(receipt)}, null, ${dark}, true);
+      const root = document.querySelector('main .tsp-surface').shadowRoot;
+      const part = (suffix = '') => root.querySelector('[data-role="omp.fleet.receipt' + suffix + '"]');
+      const box = node => node.getBoundingClientRect();
+      const card = box(part()), head = box(part('.head')), line = box(part('.line'));
+      const show = box(part('.acts').querySelector('button'));
+      const name = box(part('.name')), verb = box(part('.verb')), meta = box(part('.meta'));
+      return {
+        spaced: follows(name, verb) && follows(verb, meta),
+        startsTogether: name.top < show.bottom && name.bottom > show.top,
+        sameLine: Math.abs(name.top - verb.top) <= 1 && Math.abs(verb.top - meta.top) <= 1,
+        fits: head.right < show.left && Math.abs(show.right - card.right) <= 1 && card.right <= ${width},
+        changesBelow: line.height > 0 && line.top >= Math.max(head.bottom, show.bottom),
+        theme: getComputedStyle(root.querySelector('.sf-surface')).colorScheme,
+      };
+      function follows(a, b) { return b.top >= a.bottom || b.left > a.right; }
+    })()`);
+    if (shots) await capture(`turn-receipt-${width}-${dark ? "dark" : "light"}`);
+    assert.equal(layout.theme, dark ? "dark" : "light");
+    assert.ok(layout.spaced && layout.startsTogether && layout.fits && layout.changesBelow && (width === 360 || layout.sameLine),
+      `${width}px ${dark ? "dark" : "light"} turn receipt: ${JSON.stringify(layout)}`);
+  }
+  console.log("Chromium: turn receipt gaps, Show alignment and file line passed at 1100 and 360 pixels");
+
   for (const width of [360, 768, 1100, 1920]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 440, deviceScaleFactor: 1, mobile: false });
     const reader = await evaluate(`(async () => {
