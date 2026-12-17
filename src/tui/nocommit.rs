@@ -41,7 +41,7 @@ const TICK: Duration = Duration::from_millis(50);
 pub(crate) const SHARED: &str = "shared";
 const CANCELLED: &str = "Cancelled.";
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Action {
     Create,
     Shared,

@@ -30,25 +30,6 @@ pub(super) struct State {
     pub(super) retries: HashMap<String, u32>,
 }
 
-pub(super) fn selection_hint(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> &'static str {
-    let fallback = "Use /copy to copy text.";
-    let term = var("TERM");
-    if ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "TMUX", "STY"].iter().any(|key| var(key).is_some())
-        || term.as_deref().and_then(std::ffi::OsStr::to_str).is_some_and(|term| term.starts_with("screen") || term.starts_with("tmux"))
-    {
-        return fallback;
-    }
-    let program = var("TERM_PROGRAM");
-    let shift = "Hold Shift and drag to select text, or use /copy.";
-    match program.as_deref() {
-        Some(name) if name == "iTerm.app" => "Hold Option and drag to select text, or use /copy.",
-        Some(name) if name == "kitty" => shift,
-        // A terminal launched from another can inherit the outer terminal's variables.
-        None if ["WT_SESSION", "GNOME_TERMINAL_SCREEN", "KITTY_WINDOW_ID"].iter().any(|key| var(key).is_some_and(|v| !v.is_empty())) => shift,
-        _ => fallback,
-    }
-}
-
 fn suggestion_body<'a>(name: &str, text: &'a str) -> Option<&'a str> {
     let delimiter = |c: char| c.is_whitespace() || matches!(c, ',' | ':');
     let mut line = text.lines().next()?.trim();
@@ -72,6 +53,9 @@ impl App {
     /// Handles `ev`, and says if the screen can show it. A member's request
     /// state changes only its wait label: false when that label stays the same.
     pub(super) fn handle_drawn(&mut self, ev: Ev) -> bool {
+        if let Ev::Mouse(m) = ev {
+            return !self.close_screen.confirming && self.terminal_mouse(m);
+        }
         if let Ev::ProjectCheck(reply) = ev {
             return self.project_check_reply(reply);
         }
@@ -90,6 +74,9 @@ impl App {
     }
 
     pub(super) fn handle(&mut self, ev: Ev) {
+        if matches!(ev, Ev::Key(_) | Ev::Paste(_) | Ev::TerminalResize) || self.close_screen.confirming {
+            self.layout.mouse.clear();
+        }
         if self.close_screen.confirming {
             match ev {
                 Ev::Key(k) => {
@@ -97,7 +84,9 @@ impl App {
                     self.close_key(k);
                     return;
                 }
-                Ev::Paste(_) | Ev::Click(..) | Ev::Scroll(_) => return,
+                Ev::Paste(_) | Ev::Mouse(_) | Ev::Scroll(_) => return,
+                #[cfg(test)]
+                Ev::Click(..) => return,
                 _ => {}
             }
         }
@@ -165,11 +154,10 @@ impl App {
                     self.terminal_hint = None;
                 }
             }
+            #[cfg(test)]
             Ev::Click(column, row) => self.click(Position { x: column, y: row }),
-            Ev::FirstSelectionDrag => {
-                if !self.tern {
-                    self.terminal_hint = Some(selection_hint(|key| std::env::var_os(key)));
-                }
+            Ev::Mouse(event) => {
+                self.terminal_mouse(event);
             }
             Ev::Scroll(by) if self.other_endpoints.is_some() => {
                 for _ in 0..by.unsigned_abs() {
@@ -262,7 +250,7 @@ impl App {
                 self.sel = None;
                 self.refresh_review_draft();
             }
-            Ev::Redraw => {}
+            Ev::Redraw | Ev::TerminalResize => {}
             Ev::Pr(url, read) => self.pr_read(url, read),
             Ev::BranchRead(log) => self.branch_read_ready(log),
             Ev::BranchPreview(id, got) => self.branch_preview_ready(id, got),

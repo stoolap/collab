@@ -28,7 +28,7 @@ pub(super) const NO_TOOLS: &str = "The tool check found no tool calls. A member 
 #[cfg(test)]
 mod tests;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Action {
     Pick(usize),
     Add,
@@ -41,7 +41,7 @@ pub(super) enum Action {
 
 /// A change Tern's native editing made in a field: UTF-16 `[from, to)`
 /// became `text`, and the caret went to `cursor`.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Edit {
     from: usize,
     to: usize,

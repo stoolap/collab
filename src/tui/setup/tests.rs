@@ -1,6 +1,28 @@
 use super::*;
 
 #[test]
+fn setup_releases_only_a_click_and_preserves_shift_bypass() {
+    use event::{MouseButton::Left, MouseEvent, MouseEventKind::*};
+    let mut step = Step::Routes;
+    let mut pointer = mouse::Mouse::default();
+    let route = Action::Open(Row::Claude);
+    let hits = [(Rect::new(2, 3, 12, 1), route)];
+    let mut input = |kind, column, modifiers| {
+        terminal_action(&mut step, &mut pointer, &hits, Event::Mouse(MouseEvent { kind, column, row: 3, modifiers }), |_| unreachable!())
+    };
+    let plain = KeyModifiers::NONE;
+    assert_eq!(input(Down(Left), 2, plain), None);
+    assert_eq!(input(Drag(Left), 4, plain), None);
+    assert_eq!(input(Up(Left), 4, plain), None);
+    assert_eq!(input(Down(Left), 2, KeyModifiers::SHIFT), None);
+    assert_eq!(input(Up(Left), 2, plain), None);
+    assert_eq!(input(Down(Left), 2, plain), None);
+    assert_eq!(input(Up(Left), 4, plain), None);
+    assert_eq!(input(Down(Left), 2, plain), None);
+    assert_eq!(input(Up(Left), 2, plain), Some(route));
+}
+
+#[test]
 fn brand_text_and_controls_size_the_same_centered_block_independently() {
     let short = "Session ready";
     let long = "The browser goes back to the sign-in page. Copy the address from the browser and paste it here.";

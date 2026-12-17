@@ -72,6 +72,7 @@ impl App {
     }
 
     fn move_entry_indexes(&mut self, moved: impl Fn(usize) -> Option<usize>) {
+        self.layout.mouse.clear();
         let keep = |i: &mut usize| {
             moved(*i).is_some_and(|to| {
                 *i = to;

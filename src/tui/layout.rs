@@ -53,6 +53,7 @@ pub(super) struct State {
     /// The terminal screen's buttons as last drawn: where each is and the
     /// message its click sends, as tern's do; the last drawn is on top.
     pub(super) hits: std::cell::RefCell<Vec<(Rect, tsp::Msg)>>,
+    pub(super) mouse: mouse::Mouse<tsp::Msg>,
     /// How far an entry's open box scrolls, as last drawn.
     pub(super) detail_end: std::cell::Cell<u16>,
     /// The / or @ list's first row shown, as last drawn: it moves only when
@@ -384,6 +385,7 @@ impl App {
     }
 
     /// What a click at `at` sends: the button drawn last under it.
+    #[cfg(test)]
     pub(super) fn hit_at(&self, at: Position) -> Option<tsp::Msg> {
         self.layout.hits.borrow().iter().rev().find(|(r, _)| r.contains(at)).map(|(_, m)| m.clone())
     }

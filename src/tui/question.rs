@@ -20,7 +20,7 @@ use crate::store::questions::{Answer, PendingQuestion};
 mod card;
 pub(super) use card::OTHER;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Action {
     Go(usize),
     Toggle(usize),

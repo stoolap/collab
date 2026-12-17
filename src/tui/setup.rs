@@ -31,7 +31,7 @@ use ratatui::widgets::{Paragraph, Widget, Wrap};
 use tern_sdk::{Input, Session, SurfaceOptions, ui};
 
 use super::tsp::Msg;
-use super::{other_endpoints, signin};
+use super::{mouse, other_endpoints, signin};
 use crate::cli::doctor::{ClaudeStatus, probe_claude};
 use crate::harness::sign_in::Model;
 use crate::harness::{
@@ -68,7 +68,7 @@ pub(super) enum Row {
     Others,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Action {
     Recheck,
     Redraw,
@@ -674,8 +674,13 @@ pub(super) fn run(session: Option<&mut Session<Msg>>) -> io::Result<Start> {
     }
     let mut term = ratatui::try_init()?;
     let mut out = io::stdout();
-    let _ = crossterm::execute!(out, event::EnableBracketedPaste, event::EnableMouseCapture);
+    let capture = mouse::capture();
+    let _ = crossterm::execute!(out, event::EnableBracketedPaste);
+    if capture {
+        let _ = crossterm::execute!(out, event::EnableMouseCapture);
+    }
     let hits = std::cell::RefCell::new(Vec::new());
+    let mut pointer = mouse::Mouse::default();
     let result = choose(
         false,
         check_routes,
@@ -700,24 +705,37 @@ pub(super) fn run(session: Option<&mut Session<Msg>>) -> io::Result<Start> {
             if !event::poll(TICK)? {
                 return Ok(None);
             }
-            match event::read()? {
-                Event::Key(key) if key.kind != KeyEventKind::Release => Ok(key_action(step, key, copy_terminal)),
-                Event::Paste(text) => Ok(paste(step, text)),
-                Event::Mouse(m) if m.kind == event::MouseEventKind::Down(event::MouseButton::Left) => {
-                    let action = hits.borrow().iter().find(|(area, _)| area.contains(ratatui::layout::Position::new(m.column, m.row))).map(|(_, a)| *a);
-                    Ok(action.and_then(|a| match a {
-                        Action::SignIn(a) => sign_in_action(step, a, copy_terminal),
-                        _ => Some(a),
-                    }))
-                }
-                Event::Resize(..) => Ok(Some(Action::Redraw)),
-                _ => Ok(None),
-            }
+            Ok(terminal_action(step, &mut pointer, &hits.borrow(), event::read()?, copy_terminal))
         },
     );
-    let _ = crossterm::execute!(out, event::DisableBracketedPaste, event::DisableMouseCapture);
+    if capture {
+        let _ = crossterm::execute!(out, event::DisableMouseCapture);
+    }
+    let _ = crossterm::execute!(out, event::DisableBracketedPaste);
     let restored = ratatui::try_restore();
     result.and_then(|start| restored.map(|()| start))
+}
+
+fn terminal_action(step: &mut Step, pointer: &mut mouse::Mouse<Action>, hits: &[(Rect, Action)], event: Event, copy: impl FnOnce(&str)) -> Option<Action> {
+    match event {
+        Event::Key(key) if key.kind != KeyEventKind::Release => {
+            pointer.clear();
+            key_action(step, key, copy)
+        }
+        Event::Paste(text) => {
+            pointer.clear();
+            paste(step, text)
+        }
+        Event::Mouse(m) => match pointer.update(m, hits.iter(), |a| !matches!(a, Action::Open(_) | Action::Endpoint(other_endpoints::Action::Pick(_))))? {
+            Action::SignIn(a) => sign_in_action(step, a, copy),
+            action => Some(action),
+        },
+        Event::Resize(..) => {
+            pointer.clear();
+            Some(Action::Redraw)
+        }
+        _ => None,
+    }
 }
 
 fn copy_terminal(osc: &str) {

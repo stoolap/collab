@@ -364,7 +364,7 @@ impl App {
                     // The workers are done. Do not wait out the animation.
                     animate = false;
                 }
-                Ok(Ev::Redraw) => last = None,
+                Ok(Ev::Redraw | Ev::TerminalResize) => last = None,
                 Err(mpsc::RecvTimeoutError::Disconnected) => return result.unwrap_or_else(|| closing.wait()),
                 _ => {}
             }
@@ -379,7 +379,6 @@ pub(super) fn read_keys(tx: Sender<Ev>) -> io::Result<()> {
 
 pub(super) fn read_keys_using(tx: Sender<Ev>, mut read: impl FnMut() -> io::Result<TermEvent> + Send + 'static) -> io::Result<()> {
     thread::Builder::new().name("keys".into()).spawn(move || {
-        let mut reported_drag = false;
         loop {
             let e = match read() {
                 Ok(e) => e,
@@ -391,15 +390,11 @@ pub(super) fn read_keys_using(tx: Sender<Ev>, mut read: impl FnMut() -> io::Resu
             let ev = match e {
                 TermEvent::Key(k) if k.kind != KeyEventKind::Release => Ev::Key(k),
                 TermEvent::Paste(s) => Ev::Paste(s),
-                TermEvent::Resize(..) => Ev::Redraw,
+                TermEvent::Resize(..) => Ev::TerminalResize,
                 TermEvent::Mouse(m) => match m.kind {
-                    MouseEventKind::Down(MouseButton::Left) => Ev::Click(m.column, m.row),
                     MouseEventKind::ScrollUp => Ev::Scroll(-1),
                     MouseEventKind::ScrollDown => Ev::Scroll(1),
-                    MouseEventKind::Drag(MouseButton::Left) if !reported_drag && m.modifiers.is_empty() => {
-                        reported_drag = true;
-                        Ev::FirstSelectionDrag
-                    }
+                    kind if mouse::left(kind) => Ev::Mouse(m),
                     _ => continue,
                 },
                 _ => continue,

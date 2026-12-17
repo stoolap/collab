@@ -50,7 +50,7 @@ pub(super) struct Loaded {
     suggestion: Option<&'static str>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Action {
     Close,
     Edit,

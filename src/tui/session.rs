@@ -294,7 +294,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool, res
         // a paste arrives whole, not as keys that would send each line; a
         // click reaches the buttons, as tern's do (Shift+drag still
         // selects), unless COLLAB_MOUSE=0 leaves the mouse to the terminal (poll 20)
-        let mouse = std::env::var_os("COLLAB_MOUSE").is_none_or(|v| v != "0");
+        let mouse = mouse::capture();
         let _ = crossterm::execute!(io::stdout(), crossterm::event::EnableBracketedPaste);
         if mouse {
             let _ = crossterm::execute!(io::stdout(), crossterm::event::EnableMouseCapture);

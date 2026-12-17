@@ -52,7 +52,7 @@ const API_RECORDING: &str = "This session records input. Open a session without 
 pub(super) const FIELD_ID: &str = "layer.sign-in.body.field.input";
 pub(super) const SETUP_FIELD_ID: &str = "main.setup.body.field.input";
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Action {
     Begin,
     ApiKey,

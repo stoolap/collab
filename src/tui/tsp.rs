@@ -236,7 +236,7 @@ const TAPE_FLOW: i64 = 400;
 /// How many tasks the Tape shows a lane for, the latest.
 const TAPE_TASKS: usize = 12;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum EntryAction {
     Goto,
     Read,
@@ -249,7 +249,7 @@ pub(super) enum EntryAction {
 }
 
 // Debug: a button's use is counted by its variant's name
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Msg {
     /// First-run actions, before the group is open.
     Setup(setup::Action),
@@ -522,7 +522,7 @@ fn log_terminal_error(error: &tern_sdk::wire::ErrorEvent) {
     );
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum TrayAction {
     Kill,
     Dismiss,

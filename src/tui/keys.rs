@@ -583,11 +583,41 @@ impl App {
 
     /// A click on the terminal screen: the button drawn last under it
     /// does what tern's click on it does.
+    #[cfg(test)]
     pub(super) fn click(&mut self, at: Position) {
+        if let Some(m) = self.hit_at(at) {
+            self.click_target(m);
+        }
+    }
+
+    pub(super) fn terminal_mouse(&mut self, event: MouseEvent) -> bool {
+        if self.tern || matches!(self.panel, Some((Panel::MemberCommand, _))) {
+            self.layout.mouse.clear();
+            return false;
+        }
+        let target = self.layout.mouse.update(event, self.layout.hits.borrow().iter().rev(), |m| {
+            !matches!(
+                m,
+                tsp::Msg::Unfold(..)
+                    | tsp::Msg::Goto(_)
+                    | tsp::Msg::Pick(_)
+                    | tsp::Msg::Read(_)
+                    | tsp::Msg::DiffLine(_)
+                    | tsp::Msg::PlanLine(_)
+                    | tsp::Msg::ClosePanel
+            )
+        });
+        if let Some(m) = target {
+            self.click_target(m);
+            return true;
+        }
+        false
+    }
+
+    fn click_target(&mut self, m: tsp::Msg) {
         if matches!(self.panel, Some((Panel::MemberCommand, _))) {
             return;
         }
-        let Some(m) = self.hit_at(at) else { return };
         if let Some(name) = tsp::button(&m) {
             self.used(&name);
         }

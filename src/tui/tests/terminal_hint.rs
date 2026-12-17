@@ -1,5 +1,5 @@
 use super::*;
-use crossterm::event::MouseEvent;
+use crossterm::event::MouseButton;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
@@ -113,53 +113,95 @@ fn tern_has_no_terminal_hints() {
     app.agents[0].status = Status::Working;
     ctrl_c(&mut app);
     press(&mut app, KeyCode::Esc);
-    app.handle(Ev::FirstSelectionDrag);
     assert!(app.terminal_hint.is_none() && !app.agents[0].stopped && !app.quit);
 }
 
 #[test]
-fn input_reader_sends_only_the_first_plain_left_drag_and_keeps_clicks_and_wheel() {
+fn input_reader_sends_left_gestures_and_wheel() {
     let mouse = |kind, modifiers| TermEvent::Mouse(MouseEvent { kind, column: 3, row: 2, modifiers });
     let left = MouseEventKind::Drag(MouseButton::Left);
     let plain = KeyModifiers::NONE;
     let mut input = [
-        mouse(left, KeyModifiers::SHIFT),
-        mouse(left, KeyModifiers::ALT),
-        mouse(MouseEventKind::Drag(MouseButton::Right), plain),
         mouse(MouseEventKind::Down(MouseButton::Left), plain),
+        mouse(MouseEventKind::Drag(MouseButton::Right), plain),
         mouse(left, plain),
-        mouse(left, plain),
+        mouse(left, KeyModifiers::SHIFT),
+        mouse(MouseEventKind::Up(MouseButton::Left), plain),
         mouse(MouseEventKind::ScrollUp, plain),
         mouse(MouseEventKind::ScrollDown, plain),
+        TermEvent::Resize(80, 25),
     ]
     .into_iter();
     let (tx, rx) = mpsc::channel();
     startup::read_keys_using(tx, move || input.next().ok_or(io::Error::other("end"))).unwrap();
     let events: Vec<_> = rx.into_iter().collect();
-    assert!(matches!(events.as_slice(), [Ev::Click(3, 2), Ev::FirstSelectionDrag, Ev::Scroll(-1), Ev::Scroll(1), Ev::KeyReadFailed(_)]));
-    let mut app = app();
-    app.handle(Ev::FirstSelectionDrag);
-    assert!(app.terminal_hint.is_some_and(|text| text.contains("/copy")));
-    press(&mut app, KeyCode::Char('x'));
-    assert!(app.terminal_hint.is_none());
+    assert!(matches!(
+        events.as_slice(),
+        [
+            Ev::Mouse(MouseEvent { kind: MouseEventKind::Down(_), .. }),
+            Ev::Mouse(MouseEvent { kind: MouseEventKind::Drag(_), .. }),
+            Ev::Mouse(MouseEvent { kind: MouseEventKind::Drag(_), modifiers: KeyModifiers::SHIFT, .. }),
+            Ev::Mouse(MouseEvent { kind: MouseEventKind::Up(_), .. }),
+            Ev::Scroll(-1),
+            Ev::Scroll(1),
+            Ev::TerminalResize,
+            Ev::KeyReadFailed(_)
+        ]
+    ));
 }
 
 #[test]
-fn selection_hint_uses_only_known_terminal_keys() {
-    let hint = |env: &[(&str, &str)]| events::selection_hint(|key| env.iter().find(|(name, _)| *name == key).map(|(_, val)| (*val).into()));
-    let fallback = "Use /copy to copy text.";
-    let shift = "Hold Shift and drag to select text, or use /copy.";
-    assert_eq!(hint(&[("TERM_PROGRAM", "iTerm.app")]), "Hold Option and drag to select text, or use /copy.");
-    assert_eq!(hint(&[("TERM_PROGRAM", "Apple_Terminal")]), fallback);
-    assert_eq!(hint(&[("TERM_PROGRAM", "kitty")]), shift);
-    assert_eq!(hint(&[("TERM_PROGRAM", "tern"), ("KITTY_WINDOW_ID", "1")]), fallback);
-    for key in ["WT_SESSION", "GNOME_TERMINAL_SCREEN", "KITTY_WINDOW_ID"] {
-        assert_eq!(hint(&[(key, "id")]), shift);
-    }
-    for key in ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "TMUX", "STY"] {
-        assert_eq!(hint(&[(key, "outer"), ("TERM_PROGRAM", "iTerm.app")]), fallback);
-    }
-    for term in ["tmux-256color", "screen-256color", "xterm-256color"] {
-        assert_eq!(hint(&[("TERM", term), ("VTE_VERSION", "8000")]), fallback);
-    }
+fn a_drag_does_not_click_but_releasing_inside_the_same_button_does() {
+    use tsp::Msg::Keys;
+    let mut app = app();
+    let hit = |y, target| (Rect::new(3, y, 8, 1), target);
+    let mouse = |kind, column| Ev::Mouse(MouseEvent { kind, column, row: 2, modifiers: KeyModifiers::NONE });
+    let down = MouseEventKind::Down(MouseButton::Left);
+    let drag = MouseEventKind::Drag(MouseButton::Left);
+    let up = MouseEventKind::Up(MouseButton::Left);
+
+    *app.layout.hits.borrow_mut() = vec![hit(2, Keys)];
+    assert!(!app.handle_drawn(mouse(down, 3)));
+    assert!(!app.handle_drawn(mouse(drag, 4)));
+    assert!(!app.handle_drawn(mouse(up, 4)));
+    assert!(app.panel.is_none());
+    assert!(!app.handle_drawn(mouse(down, 3)));
+    assert!(app.handle_drawn(mouse(up, 4)));
+    assert!(matches!(app.panel, Some((Panel::Keys, _))));
+}
+
+#[test]
+fn release_answers_the_pressed_permission_not_the_one_that_moved_under_it() {
+    use tsp::Msg::Answer;
+    let mut app = app();
+    app.agents[0].status = Status::Working;
+    app.opts.permission_mode = Some("default".into());
+    app.agent_event(
+        0,
+        AgentEvent::Ask {
+            request_id: "r".into(),
+            tool: "Bash".into(),
+            input: serde_json::json!({"command": "echo test"}),
+            suggestions: Value::Null,
+            why: String::new(),
+        },
+    );
+    let ix = app.asks[0];
+    let serial = app.ask_serial().unwrap();
+    let old = Rect::new(3, 2, 8, 1);
+    let moved = Rect::new(3, 3, 8, 1);
+    let press = MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: 3, row: 2, modifiers: KeyModifiers::NONE };
+    let release = MouseEvent { kind: MouseEventKind::Up(MouseButton::Left), ..press };
+    *app.layout.hits.borrow_mut() = vec![(old, Answer(serial, true, false))];
+    assert!(!app.handle_drawn(Ev::Mouse(press)));
+    *app.layout.hits.borrow_mut() = vec![(old, Answer(serial, false, false))];
+    assert!(!app.handle_drawn(Ev::Mouse(release)));
+    assert_eq!(app.ask_serial(), Some(serial));
+
+    *app.layout.hits.borrow_mut() = vec![(old, Answer(serial, true, false))];
+    assert!(!app.handle_drawn(Ev::Mouse(press)));
+    *app.layout.hits.borrow_mut() = vec![(old, Answer(serial, false, false)), (moved, Answer(serial, true, false))];
+    assert!(app.handle_drawn(Ev::Mouse(release)));
+    assert!(app.asks.is_empty());
+    assert!(matches!(app.entries[ix].kind, Kind::Ask(AskState::Allowed)));
 }

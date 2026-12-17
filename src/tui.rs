@@ -25,7 +25,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{self, Event as TermEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind};
+use crossterm::event::{self, Event as TermEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -62,6 +62,7 @@ mod matches;
 mod member_command;
 mod members;
 mod model_picker;
+mod mouse;
 pub mod nocommit;
 mod other_endpoints;
 mod panels;
@@ -146,10 +147,12 @@ enum Ev {
     KeyReadFailed(io::Error),
     Paste(String),
     /// A left click in the terminal, at its column and row.
+    #[cfg(test)]
     Click(u16, u16),
+    Mouse(MouseEvent),
+    TerminalResize,
     /// The mouse wheel: -1 up, 1 down.
     Scroll(isize),
-    FirstSelectionDrag,
     Redraw,
     Post(Posted),
     Agent(usize, AgentEvent),
@@ -1370,7 +1373,11 @@ pub fn try_screen(scene: &str) -> io::Result<()> {
         return app.run_tsp(session, rx, &mut None, &mut false, None);
     }
     let mut term = ratatui::init();
-    let _ = crossterm::execute!(io::stdout(), crossterm::event::EnableBracketedPaste, crossterm::event::EnableMouseCapture);
+    let capture = mouse::capture();
+    let _ = crossterm::execute!(io::stdout(), crossterm::event::EnableBracketedPaste);
+    if capture {
+        let _ = crossterm::execute!(io::stdout(), crossterm::event::EnableMouseCapture);
+    }
     let mut result = read_keys(tx);
     while result.is_ok() && !app.quit {
         app.poll_endpoints();
@@ -1385,7 +1392,10 @@ pub fn try_screen(scene: &str) -> io::Result<()> {
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
-    let _ = crossterm::execute!(io::stdout(), crossterm::event::DisableMouseCapture, crossterm::event::DisableBracketedPaste);
+    if capture {
+        let _ = crossterm::execute!(io::stdout(), crossterm::event::DisableMouseCapture);
+    }
+    let _ = crossterm::execute!(io::stdout(), crossterm::event::DisableBracketedPaste);
     ratatui::restore();
     result.and(app.events.key_error.take().map_or(Ok(()), Err))
 }
