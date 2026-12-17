@@ -408,6 +408,8 @@ async function manualUpdates(baseline, live) {
   await until("Tern pairing window closed", () => !nodes('[data-role="collab.web.code"]').length);
   await send("Browser.grantPermissions", { origin: new URL(url).origin, permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
   await verifyProjectFolder();
+  // Tasks sits beside the conversation only where the composer's 720px column still fits next to it.
+  await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 700, deviceScaleFactor: 1, mobile: false });
   for (const type of ["rawKeyDown", "keyUp"]) {
     await send("Input.dispatchKeyEvent", { type, key: "t", code: "KeyT", windowsVirtualKeyCode: 84, modifiers: 2 });
   }
