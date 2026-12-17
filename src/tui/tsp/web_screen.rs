@@ -25,6 +25,7 @@ use std::time::{Duration, Instant};
 
 use tern_sdk::term::{Terminal, Waker};
 use tern_sdk::ui::{self, Node};
+use tern_sdk::wire::ScrollBy;
 
 use super::{App, Input, Msg, RevealAt, ScreenState, Session, SurfaceOptions, View, frames};
 
@@ -164,6 +165,7 @@ pub(super) struct Scene {
 
 pub(super) enum Command {
     Scene(Box<Scene>),
+    Scroll(String, ScrollBy),
     /// Bytes for the tab as they are: an OSC 52 copy or an OSC 7501 status.
     Raw(String),
     Close(Box<View<Msg>>),
@@ -355,6 +357,7 @@ impl Drive {
                         grant = true;
                     }
                     Command::Raw(bytes) => session.write_raw(bytes.as_bytes())?,
+                    Command::Scroll(target, by) => session.scroll(sf, &target, by)?,
                     Command::Close(view) => {
                         let until = Instant::now() + CLOSE_WAIT / 2;
                         while self.active() && frames.seen(&surface).is_some_and(|s| s.written.saturating_sub(s.acked) >= credits) {
@@ -573,6 +576,9 @@ impl Browser {
                     let fx = app.tsp_input(*input, &self.surface, &mut self.visible);
                     if let Some(copy) = fx.copy {
                         worker.send(Command::Raw(copy));
+                    }
+                    if let Some((target, by)) = fx.scroll {
+                        worker.send(Command::Scroll(target, by));
                     }
                     let field = app.window_field().filter(|field| Some(*field) != previous);
                     self.caret = field.or(fx.caret).or(self.caret);

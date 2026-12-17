@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { launchChromium, onInterrupt } from "./chromium.mjs";
+import { verifyBranchSplit } from "./branch-browser.mjs";
 import { verifyCursors } from "./cursor-browser.mjs";
 import { verifyComposerActions, verifyEditing, verifyFlow } from "./input-browser.mjs";
 import { installKindPage } from "./kind-browser.mjs";
@@ -108,6 +109,7 @@ try {
     if (run("recordings")) await capturePreview(ctx, gestures);
     if (run("layout")) {
       await verifySpendLayout(ctx, gestures);
+      await verifyBranchSplit(ctx, gestures);
       await verifyComposerLayout(ctx, gestures);
       await verifySheetMotion(ctx, gestures);
     }

@@ -1177,6 +1177,9 @@ impl App {
                     if let (Some(osc), Some((s, _))) = (&fx.copy, &mut tern) {
                         s.write_raw(osc.as_bytes()).map_err(io::Error::other)?;
                     }
+                    if let (Some((target, by)), Some((s, sf))) = (fx.scroll, &mut tern) {
+                        s.scroll(*sf, &target, by).map_err(io::Error::other)?;
+                    }
                     reveal = fx.reveal.or(reveal);
                     caret = fx.caret.or(caret);
                 }
@@ -1464,6 +1467,18 @@ impl App {
     }
 
     pub(super) fn tern_key_at(&mut self, k: KeyEvent, now: Instant) -> Effect {
+        use tern_sdk::wire::ScrollBy;
+        if matches!(self.panel, Some((Panel::Branch, _)))
+            && k.modifiers.is_empty()
+            && let Some(by) = match k.code {
+                KeyCode::PageUp => Some(ScrollBy::PageUp),
+                KeyCode::PageDown => Some(ScrollBy::PageDown),
+                _ => None,
+            }
+        {
+            let target = format!("layer.branch-screen.branch-split.{}.content", self.branch_scroll_key());
+            return Effect { scroll: Some((target, by)), ..Effect::default() };
+        }
         let had_reply = self.reply_index().is_some();
         if !self.input.consume_key_selection(k) {
             self.key_at(k, now);

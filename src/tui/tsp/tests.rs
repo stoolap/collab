@@ -8122,6 +8122,39 @@ fn a_branch_preview_does_not_read_git_on_the_input_thread() {
 }
 
 #[test]
+fn branch_keeps_the_picker_and_split_when_the_width_or_selection_changes() {
+    let mut app = app();
+    app.head = "main · 202 ahead of origin/main".into();
+    app.branch_pick = "m:alice".into();
+    app.surface.cols = 110;
+    let wide = app.branch_picker().to_json();
+    let split = &wide["c"][0];
+    assert_eq!(split["k"], "split");
+    assert_eq!(split["p"]["dir"], "row");
+    assert_eq!(split["p"]["sizes"], serde_json::json!([0.4, 0.6]));
+    assert_eq!(split["c"][0]["p"]["preview"], "none");
+    assert_eq!(split["c"][0]["p"]["selected"], "m:alice");
+    assert!(wide.to_string().contains("202 ahead of origin/main"));
+
+    app.surface.cols = 109;
+    let narrow = app.branch_picker().to_json();
+    assert_eq!(narrow["c"][0]["p"]["dir"], "col");
+    assert_eq!(narrow["c"][0]["p"]["key"], split["p"]["key"]);
+    assert_eq!(narrow["c"][0]["c"], split["c"]);
+    app.branch_pick = "c:head".into();
+    let changed = app.branch_picker().to_json();
+    assert_eq!(changed["c"][0]["p"], narrow["c"][0]["p"]);
+    assert_eq!(changed["c"][0]["c"][0]["p"]["key"], split["c"][0]["p"]["key"]);
+    assert_ne!(changed["c"][0]["c"][1]["p"]["key"], split["c"][1]["p"]["key"]);
+
+    app.tern = true;
+    app.panel = Some((Panel::Branch, 0));
+    let scroll = app.tern_key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE)).scroll;
+    assert!(matches!(scroll, Some((ref id, tern_sdk::wire::ScrollBy::PageDown)) if id == "layer.branch-screen.branch-split.change:c:head.content"));
+    assert_eq!(app.branch_pick, "c:head");
+}
+
+#[test]
 fn the_branch_seg_opens_the_commits_and_the_members_branches() {
     let dir = tempfile::tempdir().unwrap();
     let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(dir.path()).args(args).output().unwrap().status.success(), "{args:?}");
@@ -8173,8 +8206,8 @@ fn the_branch_seg_opens_the_commits_and_the_members_branches() {
     for want in [
         r#""role":"collab.branch""#,
         r#""size":"screen""#,
-        r#""title":"main""#,
-        r#""subtitle":"1 file not committed""#,
+        r#""head":"main""#,
+        r#""meta":"1 file not committed · "#,
         // a member: its avatar, the task it holds, its branch and tasks in full the tooltip, its state as badges
         r#""label":"@alice""#,
         r#""detail":"task 1 · Lexer: numbers""#,
@@ -8272,7 +8305,7 @@ fn a_slow_branch_status_does_not_block_keys_or_stop() {
     app.on_msg(Msg::Branch);
     assert!(app.log.is_none(), "Branch read Git on the input thread in {:?}", start.elapsed());
     let picker = app.branch_picker().to_json().to_string();
-    assert!(picker.contains(r#""subtitle":"Reading changes…""#), "{picker}");
+    assert!(picker.contains(r#""meta":"Reading changes… · "#), "{picker}");
     let deadline = Instant::now() + Duration::from_secs(5);
     while !started.exists() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(5));
@@ -8308,7 +8341,7 @@ fn branch_badge_requires_a_clean_member_status() {
 
     let rows = app.branch_rows();
     let picker = app.branch_picker().to_json();
-    let items = picker["c"][0]["p"]["items"].as_array().unwrap();
+    let items = picker["c"][0]["c"][0]["p"]["items"].as_array().unwrap();
     for (id, clean) in [("m:alice", true), ("m:bob", false)] {
         let item = items.iter().find(|item| item["id"] == id).unwrap();
         let (_, row) = rows.iter().find(|(key, _)| key.as_deref() == Some(id)).unwrap();

@@ -956,16 +956,16 @@ impl App {
             actions.push(PickerAction { id: "merge".into(), label: Some(format!("Merge @{name}")), primary: Some(true), ..Default::default() });
         }
         let (name, state) = head.split_once(" · ").unwrap_or((head, ""));
+        let state = if self.branch_reading() { "Reading changes…" } else { state };
+        let rows = items.len();
+        let count = format!("{rows} {}", if rows == 1 { "row" } else { "rows" });
+        let meta = if state.is_empty() { count } else { format!("{state} · {count}") };
         let picker = ui::picker()
             .key("branch")
             .role("collab.branch")
-            // the whole sheet, as omp's git app: "screen" has no background
-            // of its own (1703), the full overlay round it gives it one (1723)
             .size(ui::PickerSize::Screen)
-            .preview(ui::PickerPreview::Side)
-            .title(name.to_owned())
-            .subtitle(if self.branch_reading() { "Reading changes…".into() } else { state.to_owned() })
-            .icon("git-branch")
+            .preview(ui::PickerPreview::None)
+            .title("History")
             .noun("rows")
             .items(items)
             .order(order)
@@ -975,27 +975,44 @@ impl App {
             .on_select(|id| Msg::BranchPick(id.to_owned()))
             .on_activate(|id| Msg::BranchPick(id.to_owned()))
             .on_action("merge", Msg::BranchMerge)
-            .on_action("close", Msg::ClosePanel)
-            .child(self.branch_preview());
+            .on_action("close", Msg::ClosePanel);
+        // Give the list 42 cells and the diff 60. Leave room for the divider
+        // and both pane bodies' padding before putting them side by side.
+        let narrow = self.surface.cols != 0 && self.surface.cols < 110;
+        let (dir, min) = if narrow {
+            (ui::SplitDir::Col, [ui::Extent::Lines(5.0), ui::Extent::Lines(3.0)])
+        } else {
+            (ui::SplitDir::Row, [ui::Extent::Ch(42.0), ui::Extent::Ch(60.0)])
+        };
+        let detail = ui::scroll().key(self.branch_scroll_key()).grow(1.0).child(self.branch_preview());
+        let split =
+            ui::split().key("branch-split").dir(dir).sizes(vec![0.4, 0.6]).min(ui::PaneMin::Each(min.map(Some).to_vec())).grow(1.0).child(picker).child(detail);
         ui::overlay()
             .key("branch-screen")
             .role("omp.app.screen")
             .size(ui::OverlaySize::Full)
             .modal(true)
+            .head(name.to_owned())
+            .icon("git-branch")
+            .meta(meta)
             .prop("actions", serde_json::json!({"outside": "close"}))
             .on_action("close", Msg::ClosePanel)
-            .child(picker)
+            .child(split)
             .into()
+    }
+
+    pub(super) fn branch_scroll_key(&self) -> String {
+        format!("change:{}", self.branch_pick)
     }
 
     /// The Branch picker's preview: the picked branch's or commit's change,
     /// file by file, or a pull request's summary with its link.
     fn branch_preview(&self) -> Node<Msg> {
         if let Some(n) = self.branch_pick.strip_prefix("p:") {
-            let Some([_, who, url, _]) = self.pr(n) else { return ui::empty("").key("none").into() };
+            let Some([_, who, url, _]) = self.pr(n) else { return ui::empty("").key("content").into() };
             let (title, state) = self.pr_said(url, who);
             return ui::col()
-                .key("pr")
+                .key("content")
                 .gap(ui::Gap::Sm)
                 .child(ui::text(ui::span(format!("#{n} {title}")).style(ui::Token::Strong)).key("title"))
                 .child(ui::text(if state.is_empty() { format!("@{who}") } else { format!("@{who} · {state}") }).key("who"))
@@ -1003,19 +1020,19 @@ impl App {
                 .into();
         }
         if let Some(note) = self.branch_preview_note() {
-            return ui::empty(note).key("note").into();
+            return ui::empty(note).key("content").into();
         }
         let files = self.diff.as_ref().map_or(&[][..], |d| d.2.as_slice());
         if files.is_empty() {
             let what = if self.branch_pick.starts_with("m:") { "Nothing changed against the main checkout" } else { "This commit changes no file" };
-            return ui::empty(what).key("none").into();
+            return ui::empty(what).key("content").into();
         }
         // each file's name over its change
         let diffs = files.iter().enumerate().map(|(i, (path, patch, lines))| {
             let name = ui::text(vec![ui::span(path.clone()).style(ui::Token::Path), ui::span(format!("  {lines}")).style(ui::Token::Dim)]).key("name");
             ui::col().key(i).gap(ui::Gap::Sm).child(name).child(ui::diff().key("d").text(patch.clone()).path(path.clone()))
         });
-        ui::scroll().key("files").child(ui::col().key("list").gap(ui::Gap::Md).children(diffs)).into()
+        ui::col().key("content").gap(ui::Gap::Md).children(diffs).into()
     }
 
     /// The Diff panel: the files at the left with their +/− lines, the

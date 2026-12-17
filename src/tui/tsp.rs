@@ -632,6 +632,7 @@ pub(super) struct Effect {
     pub(super) caret: Option<&'static str>,
     /// The entry serial, since more entries may arrive before the next frame.
     pub(super) reveal: Option<u64>,
+    pub(super) scroll: Option<(String, tern_sdk::wire::ScrollBy)>,
     pub(super) copy: Option<String>,
 }
 
