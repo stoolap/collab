@@ -231,6 +231,18 @@ fn tell(
     turn(a, rx, |_, _| {})
 }
 
+/// The worker drops its hub connection before it sends `Exited`.
+fn wait_for_exit(a: &mut Agent, rx: &Receiver<(usize, AgentEvent)>) {
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        let (_, event) = rx.recv_timeout(end.saturating_duration_since(Instant::now())).expect("the old member did not exit in time");
+        if matches!(event, AgentEvent::Exited) {
+            a.on_exit();
+            return;
+        }
+    }
+}
+
 #[test]
 fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     let tmp = tempfile::tempdir().unwrap();
@@ -419,7 +431,7 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     let rule = "Write a test for each fix.";
     std::fs::write(root.join("AGENTS.md"), rule).unwrap();
     a.kill();
-    a.status = Status::Exited;
+    wait_for_exit(&mut a, &rx);
     let n = fake.requests();
     let (text, failed) = tell(&mut a, "Which file was it?", &paths, &opts, &tx, &rx);
     assert!(failed.is_none(), "resumed: {text:?} {failed:?}");
@@ -440,12 +452,7 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     a.tell(0, "Start fresh.".into(), &paths, &opts, 0, &tx).unwrap();
     assert_eq!(a.queue.len(), 1);
     let n = fake.requests();
-    loop {
-        if matches!(rx.recv_timeout(Duration::from_secs(5)).unwrap().1, AgentEvent::Exited) {
-            a.on_exit();
-            break;
-        }
-    }
+    wait_for_exit(&mut a, &rx);
     assert_eq!(fake.requests(), n, "the old process received a message after /clear");
     for (about, text) in std::mem::take(&mut a.queue) {
         a.tell(about, text, &paths, &opts, 0, &tx).unwrap();
@@ -555,7 +562,7 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     // kept as the screen keeps a member's session (tui.rs, AgentEvent::Session)
     hub.write(|s| s.save_session("alice", &fresh, None)).unwrap();
     a.kill();
-    a.on_exit();
+    wait_for_exit(&mut a, &rx);
     a.status = Status::NotStarted;
     hub.rename_member("alice", "ann").unwrap();
     a.name = "ann".into();
@@ -608,7 +615,7 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     assert!(!instructions(&renamed).contains("You are @ann"));
     // and a restart after it keeps the new ones
     a.kill();
-    a.on_exit();
+    wait_for_exit(&mut a, &rx);
     let n = fake.requests();
     let (_, failed) = tell(&mut a, "Still there?", &paths, &opts, &tx, &rx);
     assert!(failed.is_none(), "after restart: {failed:?}");
