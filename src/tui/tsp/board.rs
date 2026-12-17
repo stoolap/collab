@@ -66,8 +66,8 @@ impl App {
                 }
                 continue;
             }
-            // newest first, as the person reads it
-            parts.sort_by_key(|p| std::cmp::Reverse(number(&p["id"])));
+            // Open parts first, newest first within each group.
+            parts.sort_by_key(|p| (matches!(p["status"].as_str(), Some("done" | "dropped")), std::cmp::Reverse(number(&p["id"]))));
             let title = match head {
                 Some((state, title)) => {
                     let (title, reason) = super::super::task_title_wait(title);

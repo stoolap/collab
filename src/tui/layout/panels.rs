@@ -373,9 +373,9 @@ impl App {
     }
 
     fn task_panel_lines(&self, board: &str, lines: &mut Vec<Line<'_>>) -> &'static str {
-        // tern's checklist: a task with parts a phase, its done
-        // and dropped parts too, newest first; the rest "other
-        // tasks"; each item's holder and measurements its note
+        // Tern's checklist: a phase for each task with parts, open parts
+        // first. Other tasks have their own phase. Notes show the holder
+        // and measurements.
         let phases = {
             let mut cache = self.phases.borrow_mut();
             if cache.0 != board {

@@ -306,7 +306,7 @@ fn a_scheduled_task_waits_off_the_board_then_wakes_its_owner() {
     hub.write(|s| s.release("bob", &mut ids)).unwrap();
     board.clear();
     hub.board(&mut board).unwrap();
-    assert!(board.contains(&format!("task {part} (scheduled for {}) decide", local_time(9000))), "{board}");
+    assert!(board.contains(&format!("task {part} (scheduled for {}) [part of {trial}] decide", local_time(9000))), "{board}");
     assert_eq!(hub.fire_due(9500).unwrap(), 1);
     board.clear();
     hub.board(&mut board).unwrap();

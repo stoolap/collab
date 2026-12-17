@@ -2780,6 +2780,54 @@ fn the_board_lists_the_last_tasks_done_under_finished() {
     assert_eq!(app.board_phases("").unwrap()[0]["title"], "finished");
 }
 
+#[test]
+fn task_groups_show_open_parts_before_closed_parts() {
+    let mut app = App::offline(&["alice", "bob"]);
+    app.hub.write(|s| {
+        let mut text = String::new();
+        s.add_task(1, "Parser", "robin", None, None).unwrap();
+        s.add_task(2, "Check input", "robin", Some(1), None).unwrap();
+        s.add_task_due(3, "Check corner cases", "robin", Some(1), None, Some((2_000_000_000, Some("bob")))).unwrap();
+        s.add_task(4, "Validate the grammar", "robin", Some(1), None).unwrap();
+        s.add_task(5, "Try the old grammar", "robin", Some(1), None).unwrap();
+        s.add_task(6, "Review the error messages", "robin", Some(1), None).unwrap();
+        s.claim(4, "alice", &mut text).unwrap();
+        s.drop_task(5, "robin", "No longer needed", &mut text).unwrap();
+        s.claim(6, "alice", &mut text).unwrap();
+        s.done(6, "alice", None, Some("bob"), &mut text).unwrap();
+        for id in 7..=20 {
+            s.add_task(id, &format!("Check fixture {}", id - 6), "robin", Some(1), None).unwrap();
+            s.claim(id, "alice", &mut text).unwrap();
+            s.done(id, "alice", None, None, &mut text).unwrap();
+        }
+    });
+    app.panel = Some((Panel::Tasks, 0));
+
+    let mut board = String::new();
+    app.hub.board(&mut board).unwrap();
+    let phases = app.board_phases(&board).unwrap();
+    assert_eq!(phases.as_array().unwrap().len(), 1, "{phases}");
+    let items = phases[0]["items"].as_array().unwrap();
+    let ids: Vec<_> = items.iter().map(|item| number(&item["id"]).unwrap()).collect();
+    assert_eq!(ids, [6, 4, 3, 2, 20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 5]);
+    assert_eq!(items[0]["note"], "@alice, in review by @bob");
+    assert_eq!(items[1]["note"], "@alice");
+    assert!(items[2]["note"].as_str().unwrap().starts_with("scheduled for "));
+    assert_eq!(items[3]["status"], "pending");
+    assert_eq!(items[18]["status"], "dropped");
+
+    for mode in ["full", "hud"] {
+        assert_eq!(app.checklist(&board, mode).unwrap().props()["phases"], phases);
+    }
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 28)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let text = super::super::buffer_text(term.backend().buffer(), false);
+    assert!(text.contains("14/19 done"), "{text}");
+    assert!(text.find("Check input").unwrap() < text.find("Check fixture 14").unwrap(), "{text}");
+    let plans = app.plan_approval(&board).unwrap().to_json().to_string();
+    assert!(plans.contains("task 1 · Parser") && !plans.contains("Check corner cases"), "{plans}");
+}
+
 fn task_wait_scene() -> (App, i64) {
     let mut app = App::offline(&["alice", "bob"]);
     app.opts.human = "robin".into();

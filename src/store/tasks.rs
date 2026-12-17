@@ -570,30 +570,34 @@ impl Session {
             let r = rows.current_row();
             n += 1;
             let _ = write!(out, "task {} ", int(r, 0));
-            if text(r, 1) == "scheduled" {
-                let at = r.get(7).and_then(Value::as_int64).map(local_time).unwrap_or_default();
-                let _ = write!(out, "(scheduled for {at}");
-                if let Some(owner) = r.get(2).and_then(Value::as_str) {
-                    let _ = write!(out, ", @{owner}");
+            let status = text(r, 1);
+            match (status, r.get(2).and_then(Value::as_str)) {
+                ("scheduled", owner) => {
+                    let at = r.get(7).and_then(Value::as_int64).map(local_time).unwrap_or_default();
+                    let _ = write!(out, "(scheduled for {at}");
+                    if let Some(owner) = owner {
+                        let _ = write!(out, ", @{owner}");
+                    }
+                    out.push(')');
                 }
-                let _ = writeln!(out, ") {}", text(r, 3));
-                continue;
-            }
-            match (r.get(2).and_then(Value::as_str), text(r, 1) == "review") {
-                (Some(owner), false) => {
-                    let _ = write!(out, "(@{owner})");
-                }
-                (Some(owner), true) => {
+                ("review", Some(owner)) => {
                     let _ = write!(out, "(@{owner}, in review");
                     if let Some(rv) = r.get(4).and_then(Value::as_str) {
                         let _ = write!(out, " by @{rv}");
                     }
                     out.push(')');
                 }
-                (None, _) => out.push_str("(open)"),
+                (_, Some(owner)) => {
+                    let _ = write!(out, "(@{owner})");
+                }
+                (_, None) => out.push_str("(open)"),
             }
             if let Some(p) = r.get(5).and_then(Value::as_int64) {
                 let _ = write!(out, " [part of {p}]");
+            }
+            if status == "scheduled" {
+                let _ = writeln!(out, " {}", text(r, 3));
+                continue;
             }
             if let Some(n) = r.get(6).and_then(Value::as_int64) {
                 let _ = write!(out, " [PR #{n}]");
