@@ -223,6 +223,8 @@
 .sf-split-body:has(> :is(.sf-picker.sz-screen, .sf-scroll.sf-viewport)) { display: flex; flex-direction: column; }
 .sf-split-body > .sf-picker.sz-screen { position: relative; flex: 1; min-height: 0; }
 .sf-split[data-variant="hairline"] .sf-split-box, .sf-split:not([data-variant="hairline"]) .sf-split-pane { border: 1px solid var(--outline); border-radius: var(--theme-radius-small); }
+/* In a panel the head's line and the divider are enough: no frame around the panes. */
+.sf-ov-body .sf-split[data-variant="hairline"] .sf-split-box { border: 0; }
 .sf-split-handle { position: relative; flex: none; display: grid; place-items: center; width: 6px; cursor: col-resize; touch-action: none; }
 .sf-split[data-dir="col"] .sf-split-handle { width: auto; height: 6px; cursor: row-resize; }
 .sf-split[data-variant="tiles"] .sf-split-handle { min-width: 8px; min-height: 8px; }

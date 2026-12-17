@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 
 export async function verifyBranchSplit({ evaluate, send }, { harness, makeGesture }) {
-  const list = { id: "branch.list", k: "picker", p: { size: "screen", preview: "none", title: "History", selected: "r0",
+  // As collab sends it: the list draws no head row; the panel's head has the one close button.
+  const list = { id: "branch.list", k: "picker", p: { size: "screen", preview: "none", search: "list", title: "History", selected: "r0",
     items: Array.from({ length: 30 }, (_, i) => ({ id: `r${i}`, label: `Commit ${i}` })) } };
   const detail = id => ({ id, k: "scroll", p: { grow: 1 }, c: [{ id: `${id}.diff`, k: "diff", p: {
     hunks: [{ lines: Array.from({ length: 60 }, (_, i) => `+A line of changed code at ${i}`) }],
@@ -9,7 +10,8 @@ export async function verifyBranchSplit({ evaluate, send }, { harness, makeGestu
   const split = { id: "branch.split", k: "split", p: { dir: "row", grow: 1, sizes: [0.4, 0.6], min: ["42ch", "60ch"] },
     c: [list, detail("branch.diff")] };
   const overlay = content => ({ id: "branch", k: "overlay", p: { size: "full", modal: true, head: "main", meta: "202 ahead · 30 rows",
-    actions: { close: "close", outside: "close" } }, c: [content] });
+    actions: { close: "close", outside: "close" }, end: "branch.close" },
+    c: [{ id: "branch.close", k: "button", p: { key: "close", text: "esc", size: "sm", title: "Close", aria: "Close" } }, content] });
   const frame = (s, ops) => ({ dir: "out", verb: "f", body: { sf: "s1", s, ops } });
   const draw = content => evaluate(`window.drawKind(${JSON.stringify([
     { dir: "out", verb: "o", body: { id: "s1", mode: "inline" } },
@@ -36,6 +38,15 @@ export async function verifyBranchSplit({ evaluate, send }, { harness, makeGestu
   const wide = await bounds();
   assert.ok(wide.list.right <= wide.detail.left && wide.list.width < wide.detail.width && wide.detail.width > 700,
     `list and diff share the available width: ${JSON.stringify(wide)}`);
+  // One esc, at the right end of the panel's head; one line under the head, one between the panes, no frame around them.
+  const edges = () => inspect(`
+    const head = box('.sf-ov-head'), esc = [...root.querySelectorAll('.sf-ov-card button')].filter(b => b.textContent.trim() === 'esc');
+    const edge = getComputedStyle(get('.sf-split-box'));
+    return { escs: esc.length, inHead: !!esc[0]?.closest('.sf-ov-head'), gap: Math.round(head.right - esc[0].getBoundingClientRect().right),
+      listHead: !!get('.pk-head'), frame: edge.borderTopWidth + ' ' + edge.borderLeftWidth, grips: root.querySelectorAll('.sf-split-grip').length };`);
+  const wideEdges = await edges();
+  assert.ok(wideEdges.escs === 1 && wideEdges.inHead && wideEdges.gap < 40 && !wideEdges.listHead && wideEdges.frame === "0px 0px" && wideEdges.grips === 1,
+    `one esc at the head's end and no frame or list head: ${JSON.stringify(wideEdges)}`);
   const { x, y } = await evaluate("window.centerOf('.sf-split-handle')");
   await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
   await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: x - 85, y, button: "left", buttons: 1 });
@@ -53,14 +64,17 @@ export async function verifyBranchSplit({ evaluate, send }, { harness, makeGestu
   await evaluate("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))");
   const pickerState = () => inspect(`return { same: get('.pk-scroll') === window.branchRows, top: get('.pk-scroll').scrollTop,
     focus: root.activeElement?.className };`);
-  await inspect(`window.branchRows = get('.pk-scroll'); window.branchRows.scrollTop = 90; get('.pk-esc').focus({preventScroll:true});`);
+  await inspect(`window.branchRows = get('.pk-scroll'); window.branchRows.scrollTop = 90; window.branchRows.tabIndex = -1; window.branchRows.focus({preventScroll:true});`);
   const beforeResize = await pickerState();
-  assert.ok(beforeResize.top > 0 && beforeResize.focus?.includes("pk-esc"), JSON.stringify(beforeResize));
+  assert.ok(beforeResize.top > 0 && beforeResize.focus?.includes("pk-scroll"), JSON.stringify(beforeResize));
   await resize(390);
   await apply(3, ["set", "branch.split", { dir: "col", min: ["5lines", "3lines"] }]);
   const narrow = await bounds();
   assert.ok(narrow.list.bottom <= narrow.detail.top && Math.abs(narrow.detail.width - narrow.list.width) <= 2 && narrow.detail.width > narrow.split.width * 0.9,
     `narrow layout puts the diff below at full width: ${JSON.stringify(narrow)}`);
+  const narrowEdges = await edges();
+  assert.ok(narrowEdges.escs === 1 && narrowEdges.inHead && narrowEdges.frame === "0px 0px" && narrowEdges.grips === 1,
+    `stacked panes keep one esc and one divider: ${JSON.stringify(narrowEdges)}`);
   assert.equal(await inspect(`return get('.pk-row.sel').textContent;`), "Commit 1");
   assert.deepEqual(await pickerState(), beforeResize,
     "the same picker keeps its scroll and focus when the split changes direction");
@@ -71,12 +85,12 @@ export async function verifyBranchSplit({ evaluate, send }, { harness, makeGestu
   assert.ok(await inspect(`return new Promise(resolve => setTimeout(() => resolve(get('.sf-scroll-view').scrollTop), 250));`),
     "the diff pages down from the keyboard");
   await makeGesture("click .pk-row[data-v='r5']");
-  await makeGesture("click .pk-esc");
+  await makeGesture("click .sf-ov-end .sf-button");
   await send("Input.dispatchMouseEvent", { type: "mousePressed", x: 2, y: 2, button: "left", buttons: 1, clickCount: 1 });
   await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: 2, y: 2, button: "left", clickCount: 1 });
   const events = await evaluate("window.kindEvents");
   assert.ok(events.some(event => event.ev === "select" && event.item === "r5"), "click selects a row inside the pane");
-  assert.ok(events.some(event => event.ev === "action" && event.id === "branch.list" && event.act === "close"), "the Esc button closes");
+  assert.ok(events.some(event => event.ev === "action" && event.id === "branch.close"), "the head's esc button closes");
   assert.ok(events.some(event => event.ev === "action" && event.id === "branch" && event.act === "close"), "the backdrop closes");
   await evaluate("window.drawKind([], false, 0, {height: 700})");
   console.log("Chromium: screen picker containment, Branch split, drag, reset, row selection and keyboard scrolling passed");

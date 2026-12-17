@@ -112,7 +112,7 @@
       "message": ["actions","reveal","variant"],
       "meter": ["key","label","max","role","shrink","size","style","thresholds","value"],
       "overlay": ["actions","anchor","end","foot","head","icon","key","meta","modal","role","side","size"],
-      "picker": ["actions","columns","current","icon","items","key","noun","order","preview","role","scope","scopes","selected","size","subtitle","title"],
+      "picker": ["actions","columns","current","icon","items","key","noun","order","preview","role","scope","scopes","search","selected","size","subtitle","title"],
       "progress": ["key","max","value"],
       "questions": ["answers","hint","step","submit","variant"],
       "row": ["actions","align","chatPart","gap","justify","label","min","ref","shrink","state","status","t0","t1","target","title","tone","tool","wrap"],

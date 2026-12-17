@@ -9,8 +9,8 @@ import { useCover } from "./overlay";
 import { faceStyle, Icon, initialsOf } from "./symbols";
 
 // Not drawn yet, as no recorded program sends them (task 1984 takes the rest of the kind): the props
-// `anchor`, `search`, `density`, `scopeStyle`, `itemsAdd` and `itemsDel` (left unclaimed, so they
-// warn); the `timeline`, `tree` and `tiles` layouts (drawn as `rows`); the `aside` preview (drawn
+// `anchor`, `density`, `scopeStyle`, `itemsAdd` and `itemsDel` (left unclaimed, so they warn), and
+// `search` but its `"list"` value; the `timeline`, `tree` and `tiles` layouts (drawn as `rows`); the `aside` preview (drawn
 // `side`); the running timer of an `elapsed` fact; a `text` column growing to its values; the
 // sticky group header; the level slider's drag and shader (its steps are buttons); the motion.
 // Rows are not virtualized but under a `window`.
@@ -318,6 +318,13 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
   const retry = actions.find(a => a.id === "retry");
   const title = p.title != null && plain(p.title) !== "";
   const cursor = query === undefined ? 0 : Math.min(number(p.cursor) ?? query.length, query.length);
+  // search = "list": no head row; the query, if any, leads the list. The backdrop still sends the escape action.
+  const headless = p.search === "list";
+  const searchRow = query !== undefined && <div className="pk-search" id={searchId}>
+    {headless && <span className="pk-ic"><Icon name="search" /></span>}
+    <span className="q">{query.slice(0, cursor)}</span><span className="caret" />
+    {query ? <span className="q">{query.slice(cursor)}</span> : <span className="ph" aria-hidden="true">{text(p.placeholder) ?? `Search ${noun}…`}</span>}
+  </div>;
 
   return <div {...attrs} ref={root} className={classes(attrs.className, `sz-${size}`, `lay-${layout}`, `pv-${preview}`, current.size > 0 && "has-cur",
     !title && "no-title", query === undefined && "no-query", state && `st-${state}`, narrow && "narrow", below && "pv-below-auto", hide && "pv-hide",
@@ -325,20 +332,17 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
     {size !== "screen" && <div className="pk-dim" aria-hidden="true" onClick={e => { e.stopPropagation(); action(escape); }} />}
     <div ref={sheet} className={`pk-sheet f-${pick(p.focus, ["list", "scopes", "tabs", "strip", "preview"]) ?? "list"}`} role="dialog" aria-modal="true"
       aria-label={plain(p.title) || text(p.placeholder) || noun}>
-      <div className="pk-head">
+      {!headless && <div className="pk-head">
         <span className="pk-ic"><Icon name={text(p.icon) ?? "list"} /></span>
         {title && <div className="pk-title"><span className="t">{spans(p.title)}</span>{p.subtitle != null && <span className="sub">{spans(p.subtitle)}</span>}</div>}
         {scopes.length > 0 && <button type="button" className="pk-scopebtn has sf-act" data-pk="menu" aria-expanded={menu}
           onClick={e => { e.stopPropagation(); setMenu(open => !open); }}><span className="lbl">{spans(active?.label)}</span><Icon name="chev" /></button>}
-        {query !== undefined && <div className="pk-search" id={searchId}>
-          <span className="q">{query.slice(0, cursor)}</span><span className="caret" />
-          {query ? <span className="q">{query.slice(cursor)}</span> : <span className="ph" aria-hidden="true">{text(p.placeholder) ?? `Search ${noun}…`}</span>}
-        </div>}
+        {searchRow}
         <span className="pk-count">{state === "loading" ? "…" : total !== undefined && total !== shown ? `${thousands(shown)} of ${thousands(total)}` : thousands(shown)}</span>
         {headActions.length > 0 && <span className="pk-hacts">{headActions.map(a => actionButton(a, "pk-hact"))}</span>}
         {!actions.some(escapes) && <button type="button" className="pk-esc sf-act" data-pk="act" data-v={escape} title="Close  esc"
           onClick={e => { e.stopPropagation(); action(escape); }}><span className="kbd">esc</span></button>}
-      </div>
+      </div>}
       {narrow && menu && <div className="pk-scopemenu" role="menu">{scopeList()}</div>}
       <div className="pk-body">
         {scopes.length > 0 && <div className="pk-scopes" role="tablist">{scopeList()}</div>}
@@ -350,6 +354,7 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
                 <span className="pk-tab-t">{spans(tab.label)}{number(tab.count) !== undefined && <span className="n">{thousands(tab.count as number)}</span>}</span>
               </button>)}
             </div></div>}
+            {headless && searchRow}
             {colhead && <div className="pk-colhead"><span className="pk-ch-fill" />{headFacts}{curSlot(false)}</div>}
             <div className={classes("pk-list", (empty || !!state) && "sf-hidden")}>
               <div className="pk-scroll" ref={scroller} onScroll={e => { const el = e.currentTarget; setView({ top: el.scrollTop, height: el.clientHeight }); }}>
@@ -404,7 +409,7 @@ function Picker({ node, attrs, child, emit, canAct }: NodeView) {
 
 export const picker = {
   picker: {
-    props: ["size", "layout", "preview", "subtitle", "icon", "query", "cursor", "placeholder", "noun", "focus", "state", "message", "empty",
+    props: ["size", "layout", "preview", "subtitle", "icon", "query", "cursor", "placeholder", "noun", "focus", "search", "state", "message", "empty",
       "total", "items", "order", "window", "selected", "current", "hits", "columns", "confirm", "scopes", "scope", "tabs", "tab", "strip", "level"],
     View: Picker, ownClick: true,
   },

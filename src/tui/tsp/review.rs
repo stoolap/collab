@@ -966,6 +966,8 @@ impl App {
             .size(ui::PickerSize::Screen)
             .preview(ui::PickerPreview::None)
             .title("History")
+            // no head row of its own: the panel's head has the close button (2305)
+            .prop("search", "list")
             .noun("rows")
             .items(items)
             .order(order)
@@ -998,6 +1000,7 @@ impl App {
             .prop("actions", serde_json::json!({"outside": "close"}))
             .on_action("close", Msg::ClosePanel)
             .child(split)
+            .end(close_x(true))
             .into()
     }
 
