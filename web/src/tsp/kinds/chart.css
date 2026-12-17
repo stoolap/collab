@@ -107,7 +107,7 @@
 .sf-chart[data-size="lg"] .cap { font-size: var(--theme-ui-size); }
 .sf-chart .leg { display: flex; flex-direction: column; gap: var(--theme-space-2); flex: 1 1 auto; min-width: 120px; max-width: 260px; }
 .sf-chart .lr { display: flex; align-items: center; gap: var(--theme-space-10); height: 26px; margin: 0 calc(-1 * var(--theme-space-8)); padding: 0 var(--theme-space-8); border-radius: var(--theme-radius-small); transition: background var(--theme-motion-fade); }
-.sf-chart .lr:hover { background: var(--sf-fill); }
+.sf-chart .lr:hover { background: var(--theme-hover-fill); }
 .sf-chart .lr .dot { width: 8px; height: 8px; }
 .sf-chart .lr .t { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--theme-ui-size); color: var(--t1); }
 .sf-chart .lr .v { font: var(--theme-detail-size) / var(--theme-detail-line) var(--sf-sans); color: var(--sf-t2); font-variant-numeric: var(--theme-numbers); }

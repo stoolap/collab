@@ -77,8 +77,8 @@
 .sf-tray [data-role="omp.tray.peek.head"] > [data-role="omp.tray.name"] + .sf-button { margin-left: auto; }
 .sf-tray [data-role="omp.tray.peek.head"] [data-role="omp.tray.time"] { margin-left: 0; }
 .sf-tray [data-role="omp.tray.peek.head"] .sf-button { flex: none; min-height: calc(var(--theme-ui-line) + var(--theme-space-2)); gap: var(--theme-space-5); padding: 0 var(--theme-space-8); border: 0; border-radius: var(--theme-radius-small); font: var(--theme-medium) var(--theme-ui-size)/var(--theme-ui-line) var(--tray-sans); color: var(--t2); background: none; box-shadow: none; }
-.sf-tray [data-role="omp.tray.peek.head"] .sf-button:hover { color: var(--t1); background: var(--fill-3); }
-.sf-tray [data-role="omp.tray.peek.head"] .sf-button:active { background: var(--fill-4); }
+.sf-tray [data-role="omp.tray.peek.head"] .sf-button:hover { color: var(--t1); background: var(--theme-hover-fill); }
+.sf-tray [data-role="omp.tray.peek.head"] .sf-button:active { background: var(--theme-press-fill); }
 .sf-tray [data-role="omp.tray.peek.meta"] { flex: 0 3 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: var(--theme-detail-size)/var(--theme-detail-line) var(--tray-sans); font-variant-numeric: var(--theme-numbers); color: var(--t3); }
 .sf-tray [data-role="omp.tray.peek.task"] { margin-bottom: var(--theme-space-2); overflow: hidden; text-overflow: ellipsis; font: var(--theme-detail-size)/var(--theme-detail-line) var(--tray-sans); color: var(--t2); }
 .sf-tray [data-role="omp.tray.tail"] { gap: 0; min-width: 0; }
@@ -89,7 +89,7 @@
 .sf-tray [data-role="omp.tray.ev"][data-state="run"]::before { content: "●"; font-size: var(--theme-badge-size); color: var(--accent); animation: sf-tray-breathe var(--theme-motion-breathe) ease-in-out infinite; }
 .sf-tray [data-role="omp.tray.done"] { flex: 1 1 0; min-height: 0; gap: 0; margin: 0 0 0 calc(-1 * var(--theme-space-6)); overflow-y: auto; overscroll-behavior-y: contain; scrollbar-width: none; }
 .sf-tray [data-role="omp.tray.done.item"] { flex: none; align-self: stretch; align-items: center; gap: var(--theme-space-8); height: 24px; min-width: 0; padding: 0 var(--theme-space-6); border-radius: var(--theme-radius-small); white-space: nowrap; }
-.sf-tray [data-role="omp.tray.done.item"]:hover { background-color: var(--fill-2); }
+.sf-tray [data-role="omp.tray.done.item"]:hover { background-color: var(--theme-hover-fill); }
 .sf-tray [data-role="omp.tray.done.item"][data-key-selected] { background-color: var(--row-cur); }
 .sf-tray [data-role="omp.tray.done.item"] [data-role="omp.tray.name"] { flex: 0 1 auto; max-width: 38%; }
 .sf-tray [data-role="omp.tray.done.item"] [data-role="omp.tray.line"] { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: var(--theme-detail-size)/var(--theme-detail-line) var(--tray-sans); color: var(--t2); }
@@ -125,8 +125,8 @@
 .sf-tray .sf-tray-main:not(.live) .sf-tray-main-label { visibility: hidden; }
 .sf-tray .sf-tray-main-label { display: block; white-space: nowrap; transform: rotate(-90deg); }
 .sf-tray .sf-tray-main.live { background-color: var(--fill-2); color: var(--t1); }
-.sf-tray .sf-tray-main.live:hover { background-color: var(--fill-3); }
-.sf-tray .sf-tray-main.live:active { background-color: var(--fill-4); }
+.sf-tray .sf-tray-main.live:hover { background-color: var(--theme-hover-fill); }
+.sf-tray .sf-tray-main.live:active { background-color: var(--theme-press-fill); }
 .sf-tray .sf-tray-main.live.sel { outline: 1px solid var(--accent); outline-offset: -1px; }
 
 .sf-tray .sf-tray-card {
@@ -136,8 +136,8 @@
   scroll-snap-align: start; white-space: nowrap;
 }
 .sf-tray .sf-tray-card + .sf-tray-card::before { content: ""; position: absolute; left: 0; top: var(--theme-space-12); bottom: var(--theme-space-8); width: 1px; background: var(--l1); }
-.sf-tray .sf-tray-card:hover { background-color: var(--fill-2); }
-.sf-tray .sf-tray-card:active { background-color: var(--fill-3); }
+.sf-tray .sf-tray-card:hover { background-color: var(--theme-hover-fill); }
+.sf-tray .sf-tray-card:active { background-color: var(--theme-press-fill); }
 .sf-tray .sf-tray-card[aria-selected="true"] { background-color: var(--theme-tray-selection); }
 .sf-tray[data-keyboard] .sf-tray-card[aria-selected="true"] { outline: 1px solid var(--accent-ring); outline-offset: -1px; }
 .sf-tray .sf-tray-card[aria-selected="true"]::before, .sf-tray .sf-tray-card[aria-selected="true"] + .sf-tray-card::before { opacity: 0; }
@@ -221,7 +221,7 @@
 .sf-tray .sf-tray-counts > span { display: inline-flex; align-items: center; gap: var(--theme-space-3); color: var(--fleet-ink); }
 .sf-tray .sf-tray-counts > span > .sf-fg { scale: 0.85; }
 .sf-tray .sf-tray-tape { flex: none; display: inline-flex; align-items: center; gap: var(--theme-space-4); min-height: var(--theme-badge-line); padding: 0 var(--theme-space-6); border: 0; border-radius: var(--theme-radius-small); font: var(--theme-medium) var(--theme-badge-size)/var(--theme-badge-line) var(--tray-sans); color: var(--t3); background: none; }
-.sf-tray .sf-tray-tape:hover { color: var(--t1); background: var(--fill-2); }
+.sf-tray .sf-tray-tape:hover { color: var(--t1); background: var(--theme-hover-fill); }
 
 /* A short pane: each card on one line, the selected one (at rest the first) shown, then the counts. */
 .sf-tray.tier-row .sf-tray-cards { display: flex; align-items: center; height: 28px; }
@@ -270,7 +270,8 @@
   display: flex; align-items: center; gap: var(--theme-space-8); height: 24px; padding: 0 var(--theme-space-8) 0 var(--theme-space-5); border: 0; border-radius: var(--theme-radius-small);
   font: inherit; font-weight: var(--theme-medium); color: inherit; text-align: left; white-space: nowrap; background: none;
 }
-.sf-tray-menu > .mi:is(:hover, :focus-visible) { background: var(--fill-3); outline: none; }
+.sf-tray-menu > .mi:hover { background: var(--theme-hover-fill); }
+.sf-tray-menu > .mi:focus-visible { background: var(--fill-3); outline: none; }
 .sf-tray-menu > .mi.danger { color: var(--bad); }
 .sf-tray-menu .mi-lead { display: inline-grid; place-items: center; width: 20px; height: 20px; }
 .sf-tray-menu .mi-lead .ico { width: 16px; height: 16px; }

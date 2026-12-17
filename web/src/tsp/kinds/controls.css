@@ -30,11 +30,12 @@
 @media (any-pointer: coarse) {
   .sf-button[data-size="sm"], :where(button.sf-el.sm) { min-height: max(var(--theme-button-height), var(--theme-button-small-height)); }
 }
-.sf-button:hover, :where(button.sf-el:hover) { color: var(--t1); background: color-mix(in srgb, var(--t1) 10%, transparent); }
+.sf-button:hover, :where(button.sf-el:hover) { color: var(--t1); background: var(--theme-press-fill); }
 .sf-button:active:not(.disabled, .busy) { scale: .98; transition: none; }
 .sf-button[data-variant="primary"], :where(button.sf-el.primary) { color: var(--theme-on-accent); background: var(--sf-c-accent); box-shadow: none; }
 .sf-button[data-variant="quiet"], :where(button.sf-el.quiet) { background: none; box-shadow: none; }
-.sf-button[data-variant="quiet"]:hover, :where(button.sf-el.quiet:hover) { background: color-mix(in srgb, var(--t1) 6%, transparent); }
+.sf-button[data-variant="quiet"]:hover, :where(button.sf-el.quiet:hover) { background: var(--theme-hover-fill); }
+.sf-button[data-variant="quiet"]:active, :where(button.sf-el.quiet:active) { background: var(--theme-press-fill); }
 .sf-button[data-variant="danger"], :where(button.sf-el.danger) { color: var(--bad); background: color-mix(in srgb, var(--bad) 9%, transparent); box-shadow: none; }
 .sf-button[data-variant="danger"]:hover, :where(button.sf-el.danger:hover) { background: color-mix(in srgb, var(--bad) 15%, transparent); }
 .sf-button.on { color: var(--theme-accent-on-tint); background: color-mix(in srgb, var(--sf-c-accent) 10%, transparent); }
@@ -71,7 +72,7 @@
 .sf-buttons > .sf-button { align-self: stretch; height: auto; }
 .sf-buttons:not([data-variant="toolbar"]) > .sf-button { border-radius: 0; box-shadow: none; }
 .sf-buttons:not([data-variant="toolbar"]) > .sf-button:not([data-variant="primary"], [data-variant="danger"], .on) { background: none; }
-.sf-buttons:not([data-variant="toolbar"]) > .sf-button:hover { background: color-mix(in srgb, var(--t1) 6%, transparent); }
+.sf-buttons:not([data-variant="toolbar"]) > .sf-button:hover { background: var(--theme-hover-fill); }
 .sf-buttons:not([data-variant="toolbar"]) > .sf-button + .sf-button { box-shadow: -1px 0 0 color-mix(in srgb, var(--t1) 8%, transparent); }
 .sf-buttons > .sf-button:first-child { border-start-start-radius: inherit; border-end-start-radius: inherit; }
 .sf-buttons > .sf-button:last-child { border-start-end-radius: inherit; border-end-end-radius: inherit; }
@@ -87,7 +88,7 @@
 .sf-buttons[data-variant="toolbar"] > .sf-button.only-ic { width: 26px; }
 .sf-buttons[data-variant="toolbar"][data-size="sm"] > .sf-button { height: var(--theme-button-small-height); }
 .sf-buttons[data-variant="toolbar"][data-size="sm"] > .sf-button.only-ic { width: var(--theme-button-small-height); }
-.sf-buttons[data-variant="toolbar"] > .sf-button:hover { background: color-mix(in srgb, var(--t1) 8%, transparent); }
+.sf-buttons[data-variant="toolbar"] > .sf-button:hover { background: var(--theme-hover-fill); }
 .sf-buttons[data-variant="toolbar"] > .sf-button.on { color: var(--theme-accent-on-tint); background: color-mix(in srgb, var(--sf-c-accent) 14%, transparent); }
 .sf-buttons[data-variant="toolbar"] > .sf-button.disabled { opacity: .4; }
 
@@ -97,7 +98,7 @@
 .sf-list-slot { display: flex; flex-direction: column; cursor: default; }
 .sf-list-empty { display: flex; align-items: center; min-height: var(--sf-row); padding: 0 var(--theme-space-10); color: var(--theme-muted); }
 .sf-item { display: flex; align-items: center; gap: var(--theme-space-8); min-width: 0; min-height: var(--sf-row); padding: 0 var(--theme-space-8) 0 var(--theme-space-10); border-radius: var(--theme-radius-small); white-space: nowrap; }
-.sf-list .sf-item:hover:not(.off) { background: color-mix(in srgb, var(--t1) 5%, transparent); }
+.sf-list .sf-item:hover:not(.off) { background: var(--theme-hover-fill); }
 .sf-list .sf-item.sel { background: color-mix(in srgb, var(--t1) 7%, transparent); }
 .sf-item-ic { display: grid; place-items: center; width: 16px; height: 16px; flex: none; color: var(--theme-muted); }
 .sf-item[data-tone] .sf-item-ic { color: var(--tc); }

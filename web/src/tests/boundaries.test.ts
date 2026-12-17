@@ -116,6 +116,26 @@ const shapeOpacity = new Set([
 ]);
 const shapeAnimations = new Set(["sf-dot", "sf-ember", "sf-tape-breathe", "sf-tray-breathe"]);
 
+function interactionBackgroundViolations(css: string, file: string): string[] {
+  const violations: string[] = [];
+  parse(css, { from: file }).walkDecls(/^background(?:-|$)/, ({ value, parent, source }) => {
+    if (parent?.type === "rule" && /:(?:hover|active)\b/.test(parent.selector) &&
+        /\bvar\(\s*--(?:outline|theme-border)\s*[,)]/.test(value)) {
+      violations.push(`${file}:${source?.start?.line}: use an interaction fill, not a border color`);
+    }
+  });
+  return violations;
+}
+
+test("hover and active backgrounds do not use border colors", () => {
+  const files = [...pageSources()].filter(([file]) => file.endsWith(".css"));
+  expect(files.flatMap(([file, css]) => interactionBackgroundViolations(css, file))).toEqual([]);
+  expect(interactionBackgroundViolations(`.item { background: var(--outline); }
+.item:hover { border: 1px solid var(--outline); }
+.item:is(:hover, :active) { background-color: var(--fill, var(--theme-border)); }`, "sample.css"))
+    .toEqual(["sample.css:3: use an interaction fill, not a border color"]);
+});
+
 function colorViolations(css: string, file: string): string[] {
   const violations: string[] = [];
   const probe = document.createElement("span").style;

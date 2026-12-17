@@ -37,4 +37,4 @@
 }
 :where(td.sf-el) { padding: var(--theme-space-3) var(--theme-space-7); border-bottom: 1px solid color-mix(in srgb, var(--t1) 8%, transparent); }
 :where(tr.sf-el:last-child > td.sf-el) { border-bottom: 0; }
-:where(tr.sf-el.sf-act:hover) { background: color-mix(in srgb, var(--t1) 5%, transparent); }
+:where(tr.sf-el.sf-act:hover) { background: var(--theme-hover-fill); }

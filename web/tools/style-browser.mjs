@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { readKind } from "./kind-browser.mjs";
-import { verifyPalette } from "./theme-browser.mjs";
+import { readJsonl, readKind } from "./kind-browser.mjs";
+import { verifyPalette, visibleContrast } from "./theme-browser.mjs";
 import { verifyTypography } from "./type-browser.mjs";
 
 async function verifyThoughtTitles({ evaluate, shots, capture }, { clickKind }) {
@@ -68,9 +68,100 @@ async function verifyThoughtTitles({ evaluate, shots, capture }, { clickKind }) 
   console.log("Chromium: opened thought titles are small and muted; body and reply styles are unchanged");
 }
 
+async function verifyInteractionFills({ evaluate, send }, { harness }) {
+  const records = readKind("work-fold");
+  records.find(record => record.verb === "o").body.mode = "inline";
+  const dock = readJsonl(new URL("../fixtures/dock.jsonl", import.meta.url))
+    .find(record => record.verb === "f").body.ops.find(op => op[1] === "dock");
+  const bar = dock[4].c.find(node => node.id === "dock.line").c
+    .find(node => node.id === "dock.line.bar").c.find(node => node.id === "dock.line.bar.extras");
+  const unread = bar.c.find(node => node.id.endsWith(".unread"));
+  Object.assign(unread.p, { tone: "warning", text: undefined });
+  unread.c = [{ id: `${unread.id}.label`, k: "text", p: { spans: [{ t: "messages · 1 new", s: "warning" }] } }];
+  const branch = { id: `${bar.id}.head`, k: "seg", p: { text: "main", icon: "branch", actions: { click: "branch" } } };
+  bar.c.splice(1, 0, branch);
+  const frame = records.find(record => record.verb === "f");
+  const rows = frame.body.ops[0][4].c;
+  const older = i => ({ id: `old-${i}`, k: "tool", p: { name: "read", status: "done", target: `sample-${i}.txt` } });
+  rows.splice(1, 0, ...Array.from({ length: 5 }, (_, i) => older(i)));
+  rows.find(row => row.id === "answer").c[0].c[0].p.text = "**Check the edge case**\n\nThe input can be empty.";
+  frame.body.ops.push(dock);
+
+  const neutral = `[data-id="${branch.id}"]`;
+  const warning = '[data-id="dock.line.bar.extras.unread"]';
+  const sample = selector => evaluate(`(() => {
+    const root = document.querySelector('.tsp-surface').shadowRoot;
+    const selector = ${JSON.stringify(selector)};
+    const el = root.querySelector(selector);
+    const style = getComputedStyle(el);
+    const canvas = new OffscreenCanvas(1, 1).getContext('2d');
+    canvas.fillStyle = style.backgroundColor;
+    canvas.fillRect(0, 0, 1, 1);
+    return { alpha: canvas.getImageData(0, 0, 1, 1).data[3], background: style.backgroundColor,
+      ink: getComputedStyle(el.querySelector('.sf-t-warning, .sf-fold-label') ?? el).color,
+      text: getComputedStyle(root.querySelector('.sf-surface')).color,
+      outline: [style.outlineWidth, style.outlineStyle], contrast: (${visibleContrast})(root, selector + ', ' + selector + ' *') };
+  })()`);
+  const away = () => send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
+  const hover = async selector => {
+    const point = await evaluate(`window.centerOf(${JSON.stringify(selector)})`);
+    await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...point });
+    return point;
+  };
+  const contrast = ({ contrast }, label) => {
+    assert.ok(contrast.checked > 0, `${label}: visible text`);
+    assert.deepEqual(contrast.low, [], `${label}: 4.5:1 contrast`);
+  };
+  const mouse = (type, point, buttons) => send("Input.dispatchMouseEvent", { type, ...point, button: "left", buttons, clickCount: 1 });
+
+  for (const dark of [false, true]) {
+    await away();
+    await evaluate(`window.drawKind(${JSON.stringify(records)}, ${dark}, 0, { reader: true })`);
+    for (const selector of [neutral, warning]) {
+      const rest = await sample(selector);
+      const point = await hover(selector);
+      const hovered = await sample(selector);
+      assert.equal(rest.alpha, 0);
+      assert.equal(hovered.alpha, Math.round(255 * .06));
+      if (selector === neutral) {
+        assert.notEqual(rest.ink, hovered.ink);
+        assert.equal(hovered.ink, hovered.text);
+      } else assert.notEqual(hovered.ink, hovered.text, "the warning keeps its meaning color");
+      contrast(hovered, selector);
+      await mouse("mousePressed", point, 1);
+      const pressed = await sample(selector);
+      assert.equal(pressed.alpha, Math.round(255 * .10));
+      contrast(pressed, selector);
+      await mouse("mouseReleased", point, 0);
+    }
+    for (const selector of [".sf-work-head[aria-expanded]", ".sf-work-line", ".sf-thought-step > .sf-section-head"]) {
+      await hover(selector);
+      const row = await sample(selector);
+      assert.equal(row.alpha, 0, `${selector} does not paint a hover background`);
+      if (selector === ".sf-work-line") assert.equal(row.ink, row.text);
+    }
+  }
+  await away();
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });
+  try {
+    const rest = await sample(neutral);
+    await hover(neutral);
+    const hovered = await sample(neutral);
+    assert.equal(hovered.background.match(/\d+/g).slice(0, 3).join(),
+      rest.background.match(/\d+/g).slice(0, 3).join(), "hover uses the system background in forced colors");
+    await harness("key", "Tab");
+    await evaluate(`document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-work-line').focus()`);
+    assert.deepEqual((await sample(".sf-work-line")).outline, ["2px", "solid"]);
+  } finally {
+    await send("Emulation.setEmulatedMedia", { features: [] });
+  }
+  console.log("Chromium: status hover and press use 6% and 10%; work rows stay clear, and warnings and focus remain readable");
+}
+
 export async function verifyKindStyles(ctx, gestures) {
   const { evaluate, send, requests } = ctx;
   await verifyThoughtTitles(ctx, gestures);
+  await verifyInteractionFills(ctx, gestures);
   await verifyTypography({ evaluate, send });
   // `el`: its forms submit nothing, its text and dropped attributes run nothing and load nothing.
   {

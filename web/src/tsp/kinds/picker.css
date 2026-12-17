@@ -49,7 +49,7 @@
 .pk-scopes { flex: none; width: 220px; display: flex; flex-direction: column; gap: var(--theme-space-1); padding: var(--theme-space-10) var(--theme-space-8); overflow-y: auto; box-shadow: inset -1px 0 0 var(--sf-l1); }
 .sf-picker.narrow .pk-scopes { display: none; }
 .pk-scope { position: relative; flex: none; display: flex; align-items: center; gap: var(--theme-space-9); height: 30px; padding: 0 var(--theme-space-8); border-radius: var(--theme-radius-small); text-align: start; color: var(--sf-t3); }
-.pk-scope:hover { background: var(--sf-fill); }
+.pk-scope:hover { background: var(--theme-hover-fill); }
 .pk-scope.on { color: var(--t1); background: var(--theme-picker-scope-selected); box-shadow: var(--theme-elevation-low); }
 .pk-scope .ico { width: 15px; height: 15px; flex: none; }
 .pk-scope .lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t1); }
@@ -78,7 +78,7 @@
 .pk-rows { position: relative; margin: 0 var(--theme-space-8); }
 .pk-row { position: relative; display: flex; align-items: center; gap: var(--theme-space-10); height: 36px; padding: 0 var(--theme-space-10) 0 var(--theme-space-12); border-radius: var(--theme-radius-small); white-space: nowrap; }
 .sf-picker.lay-cards .pk-row:not(.grp) { height: 54px; }
-.pk-row:not(.grp, .pend):hover { background: var(--sf-fill); }
+.pk-row:not(.grp, .pend):hover { background: var(--theme-hover-fill); }
 .pk-row.sel, .pk-row.sel:hover { background: color-mix(in srgb, var(--t1) 7%, transparent); }
 .pk-row.off :is(.pk-txt, .pk-lead, .pk-facts) { opacity: .5; }
 .pk-row.grp { height: 32px; align-items: flex-end; padding-bottom: var(--theme-space-7); border-radius: 0; }
@@ -142,7 +142,7 @@
 .pk-bar { flex: none; display: flex; align-items: center; gap: var(--theme-space-2); height: 48px; padding: 0 var(--theme-space-10) 0 var(--theme-space-12); box-shadow: inset 0 1px 0 var(--sf-l1); }
 .pk-bar-fill { flex: 1; }
 .pk-btn { flex: none; display: inline-flex; align-items: center; gap: var(--theme-space-8); height: 28px; padding: 0 var(--theme-space-10); border-radius: var(--theme-radius-small); }
-.pk-btn:hover { background: var(--sf-fill); }
+.pk-btn:hover { background: var(--theme-hover-fill); }
 .pk-btn.primary { color: var(--theme-on-accent); background: var(--sf-c-accent); }
 .pk-btn.danger { color: var(--bad); }
 .pk-btn.on { color: var(--sf-c-accent); }

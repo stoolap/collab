@@ -85,7 +85,7 @@
 .sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill { max-width: 100%; min-height: var(--theme-task-label-min-height);
   padding: 0 var(--theme-task-label-inset); gap: var(--theme-task-label-gap); border: 0;
   background: none; color: var(--theme-muted); font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); }
-.sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill:hover { background: var(--theme-task-label-hover); color: var(--t1); }
+.sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill:hover { background: var(--theme-hover-fill); color: var(--t1); }
 .sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill > .t { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill > .n { flex: none; color: var(--theme-faint); }
 /* The checks share three columns: name, bar and time. A bar does not move when a name or a time changes length:
@@ -198,7 +198,7 @@
   padding: 0 var(--theme-space-6); border: 0; border-radius: var(--theme-radius-small); background: none; color: var(--t3, var(--theme-muted));
   font: var(--theme-medium) var(--theme-detail-size) / var(--theme-detail-line) var(--sf-sans); white-space: nowrap; text-align: start; cursor: pointer;
 }
-.sf-more:hover { background: var(--theme-quiet-hover); color: var(--t1, var(--theme-text)); }
+.sf-more:hover { background: var(--theme-hover-fill); color: var(--t1, var(--theme-text)); }
 .sf-more:focus-visible { outline: 2px solid var(--sf-c-accent); }
 .sf-more > svg.ico { width: 12px; height: 12px; }
 /* A finger gets a full button's height; the row looks the same. */
