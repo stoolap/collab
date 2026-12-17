@@ -83,20 +83,34 @@ function AvatarPicture({ id, fallback }: { id: string; fallback: ReactNode }) {
   return blob ? <img src={blob.src} alt="" draggable={false} /> : fallback;
 }
 
+const utf8 = new TextEncoder();
+
+/** The hue a seed's avatar takes, as Tern picks it: FNV-1a over the seed's UTF-8 bytes, modulo 360. */
+export function seedHue(seed: string) {
+  let hash = 0x811c9dc5;
+  for (const byte of utf8.encode(seed)) hash = Math.imul(hash ^ byte, 0x01000193);
+  return (hash >>> 0) % 360;
+}
+
+/** Two letters for a mark: the first letter and the last digit of a name that ends in one (web1 → w1), else the first two. */
+export function initialsOf(name: string) {
+  const chars = [...name].filter(c => !/\s/u.test(c));
+  const last = chars.at(-1) ?? "";
+  return chars.length > 2 && /\d/u.test(last) && !/\d/u.test(chars[0]) ? chars[0] + last : chars.slice(0, 2).join("");
+}
+
 function Avatar({ node: { props: p }, attrs }: NodeView) {
   const name = text(p.text) ?? "";
   const label = attrs.title ?? name;
-  const initials = [...name].filter(c => !/\s/u.test(c)).slice(0, 2).join("");
+  const initials = initialsOf(name);
   const square = p.variant === "square";
   const logo = Icon({ name: p.icon });
   const blank = !initials && !logo;
   const fallback = logo ?? (blank ? glyphs.get(User) : square ? initials : initials.toUpperCase());
-  let hash = 0;
-  for (const char of text(p.seed) ?? name) hash = Math.imul(hash, 31) + char.codePointAt(0)! | 0;
   const status = pick(p.status, ["neutral", "accent", "info", "success", "warning", "error", "pending", "muted", "user"]);
   return <div {...attrs} className={classes(attrs.className, square ? "square" : "circle", `s-${pick(p.size, ["xs", "sm", "md", "lg"]) ?? "md"}`, !!logo && "logo", blank && "blank")}
     role="img" aria-label={attrs["aria-label"] ?? (label || "Avatar")} title={label || undefined}>
-    <span className="av-face" aria-hidden="true" style={{ "--av-h": (hash >>> 0) % 360 } as CSSProperties}>
+    <span className="av-face" aria-hidden="true" style={{ "--av-h": seedHue(text(p.seed) ?? name) } as CSSProperties}>
       {typeof p.blob === "string" ? <AvatarPicture id={p.blob} fallback={fallback} /> : fallback}
     </span>
     {status && <span className="av-dot" data-tone={status} aria-hidden="true" />}

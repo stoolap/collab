@@ -4,7 +4,14 @@ import { join, resolve } from "node:path";
 import { act, render } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { mountTsp } from "../tsp";
-import { Icon, Keys } from "../tsp/kinds/symbols";
+import { Icon, initialsOf, Keys, seedHue } from "../tsp/kinds/symbols";
+
+test("an avatar takes Tern's hue for its seed and numbered names keep their number", () => {
+  // the hues Tern 0.9.60 draws for these seeds
+  expect(["astra", "web1", "web2", "web3", "şule"].map(seedHue)).toEqual([150, 280, 97, 278, 355]);
+  expect(["web1", "web12", "Robin", " ş u le", "a", "a1", "42", "7up", ""].map(initialsOf))
+    .toEqual(["w1", "w2", "Ro", "şu", "a", "a1", "42", "7u", ""]);
+});
 
 test("keycaps and icons work without a TSP node or a platform mapping", () => {
   const view = render(<><Keys keys={["Control", "alternate", 55, "shift", "f5", "x"]} /><Icon name="status.error" /></>);
