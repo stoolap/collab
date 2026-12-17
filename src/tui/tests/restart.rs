@@ -403,6 +403,25 @@ fn a_wake_held_over_a_restart_goes_if_its_member_read_past_it() {
 }
 
 #[test]
+fn restart_updates_the_saved_advisor_instruction_without_losing_the_message() {
+    let app = App::offline(&["bob"]);
+    const OLD: &str = "\n\nPlan it and add its tasks; the writer claims them.";
+    let message = format!("Did it say this?{OLD}");
+    let raw = format!("[collab] #7 @robin wrote to everyone, for you to plan:\n{message}{OLD}{}", agents::READ_FIRST);
+    let quote = format!("[collab] #8 @robin wrote to you:\n{raw}");
+    let saved = [("bob".to_owned(), 7, raw), ("bob".to_owned(), 8, quote.clone())];
+    let mut told: Vec<(String, i64, String)> = serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+    app.unread_wakes(&mut told);
+    let head = "[collab] #7 @robin wrote to everyone, for you to handle";
+    assert_eq!(told[0].2, format!("{head}:\n{message}{}{}", agents::ADVISOR_ACTION, agents::READ_FIRST));
+    assert_eq!(told[1].2, quote);
+    let read = "No new messages.";
+    let wake = agents::woken(&[(7, told[0].2.clone())], read);
+    assert!(wake.starts_with(&format!("{head}:\n{message}{}", agents::ADVISOR_ACTION)), "{wake}");
+    assert_eq!(wake.matches(OLD).count(), 1);
+}
+
+#[test]
 fn after_a_restart_every_member_goes_on() {
     let mut app = App::offline(&["alice", "bob"]);
     let mut t = String::new();
@@ -1065,8 +1084,8 @@ fn the_user_s_message_to_no_one_wakes_the_advisors_first() {
     say(&mut app, "add a lexer");
     let w = woken(&mut app);
     assert_eq!(w.len(), 3, "{w:?}");
-    assert!(w.iter().all(|t| !t.contains("Plan it")), "{w:?}");
-    // an advisor: only it, told to plan; the others read it in their next
+    assert!(w.iter().all(|t| !t.contains(agents::ADVISOR_ACTION)), "{w:?}");
+    // an advisor: only it; the others read the message in their next
     // read, as their read stays where it was
     app.hub.set_roles(vec![("bob".into(), Role::Advisor), ("alice".into(), Role::Writer)]);
     let seen = app.hub.seen("alice");
@@ -1075,7 +1094,7 @@ fn the_user_s_message_to_no_one_wakes_the_advisors_first() {
     assert_eq!(w.len(), 1, "{w:?}");
     assert!(
         w[0].starts_with(&format!(
-            "bob: [collab] #{id} @robin wrote to everyone, for you to plan:\nadd a parser\n\nPlan it and add its tasks; the writer claims them.\n\nCall `read`"
+            "bob: [collab] #{id} @robin wrote to everyone, for you to handle:\nadd a parser\n\nIf it asks for work, plan it and add its tasks. A writer claims them. If it does not, only answer it.\n\nCall `read`"
         )),
         "{w:?}"
     );
@@ -1083,16 +1102,17 @@ fn the_user_s_message_to_no_one_wakes_the_advisors_first() {
     // delivered with its read, the wake is cut to its first line; what it
     // tells the advisor to do stays, as the read does not have it
     let text = w[0].strip_prefix("bob: ").unwrap().to_owned();
+    let read = format!("#{id} robin [say] add a parser");
     assert_eq!(
-        agents::woken(&[(id, text)], "the read"),
+        agents::woken(&[(id, text)], &read),
         format!(
-            "[collab] #{id} @robin wrote to everyone, for you to plan.\n\nPlan it and add its tasks; the writer claims them.\n\nYour read, done for you (no need to call read now):\nthe read"
+            "[collab] #{id} @robin wrote to everyone, for you to handle.\n\nIf it asks for work, plan it and add its tasks. A writer claims them. If it does not, only answer it.\n\nYour read, done for you (no need to call read now):\n{read}"
         )
     );
     // a message that ends with the same words is not told to plan: only
     // collab's first line says so
-    let quote = "@alice it said:\n\nPlan it and add its tasks; the writer claims them.";
-    let id = say(&mut app, quote);
+    let quote = format!("@alice it said:\n[collab] #7 @robin wrote to everyone, for you to handle:\nquote{}", agents::ADVISOR_ACTION);
+    let id = say(&mut app, &quote);
     let w = woken(&mut app);
     assert!(w.len() == 1 && w[0].starts_with("alice: "), "{w:?}");
     let text = w[0].strip_prefix("alice: ").unwrap().to_owned();
@@ -1104,7 +1124,7 @@ fn the_user_s_message_to_no_one_wakes_the_advisors_first() {
     // a mention, or @all: as before, with no plan to make
     say(&mut app, "@alice fix it");
     let w = woken(&mut app);
-    assert!(w.len() == 1 && w[0].starts_with("alice: ") && !w[0].contains("Plan it"), "{w:?}");
+    assert!(w.len() == 1 && w[0].starts_with("alice: ") && !w[0].contains(agents::ADVISOR_ACTION), "{w:?}");
     say(&mut app, "@all look");
     assert_eq!(woken(&mut app).len(), 3);
     // an advisor not started yet (after a restart, one that holds nothing)
@@ -1115,18 +1135,18 @@ fn the_user_s_message_to_no_one_wakes_the_advisors_first() {
     app.agents[2].status = Status::NotStarted;
     say(&mut app, "add tests");
     let w: Vec<String> = app.held.drain(..).map(|(n, _, t)| format!("{n}: {t}")).collect();
-    assert!(w.len() == 2 && w.iter().all(|t| t.contains("Plan it") && !t.starts_with("alice")), "{w:?}");
+    assert!(w.len() == 2 && w.iter().all(|t| t.contains(agents::ADVISOR_ACTION) && !t.starts_with("alice")), "{w:?}");
     // the advisors exited or removed: everyone, as before
     app.agents[1].status = Status::Exited;
     app.agents[2].removed = true;
     say(&mut app, "add docs");
     let mut w = woken(&mut app);
     w.extend(app.held.drain(..).map(|(n, _, t)| format!("{n}: {t}")));
-    assert!(w.len() == 2 && w.iter().all(|t| !t.contains("Plan it")), "{w:?}");
+    assert!(w.len() == 2 && w.iter().all(|t| !t.contains(agents::ADVISOR_ACTION)), "{w:?}");
     // and the tips say so: the advisor that runs is the one they name
     assert_eq!(app.wakes(), "a message wakes everyone, @name only that member");
     app.agents[1].status = Status::Idle;
-    assert_eq!(app.wakes(), "a message wakes the advisor, who plans it; @name only that member");
+    assert_eq!(app.wakes(), "a message wakes the advisor, who answers or plans it; @name only that member");
 }
 
 /// A start as it came: the roles from the data's file, as a start loads
@@ -1139,7 +1159,7 @@ fn after_a_restart_the_user_s_message_to_no_one_wakes_the_advisor_alone() {
     app.paths.keep_roles([("claude", "writer"), ("astra", "reviewer"), ("fable", "advisor"), ("opus", "writer")].into_iter()).unwrap();
     assert_eq!(app.wakes(), "a message wakes everyone, @name only that member");
     load_roles(&app.paths, &app.hub);
-    assert_eq!(app.wakes(), "a message wakes the advisor, who plans it; @name only that member");
+    assert_eq!(app.wakes(), "a message wakes the advisor, who answers or plans it; @name only that member");
     let (tx, rx) = std::sync::mpsc::channel();
     app.hub.set_listener(tx);
     // a restart holds the wakes; then the advisor idle, the others not started
@@ -1151,7 +1171,11 @@ fn after_a_restart_the_user_s_message_to_no_one_wakes_the_advisor_alone() {
     app.posted(p);
     let w: Vec<String> = app.held.drain(..).map(|(n, _, t)| format!("{n}: {t}")).collect();
     assert_eq!(w.len(), 1, "{w:?}");
-    assert!(w[0].starts_with(&format!("fable: [collab] #{id} @robin wrote to everyone, for you to plan:")) && w[0].contains("Plan it"), "{w:?}");
+    assert!(
+        w[0].starts_with(&format!("fable: [collab] #{id} @robin wrote to everyone, for you to handle:\nBu test mesajıdır herkese gitti mi?"))
+            && w[0].contains(agents::ADVISOR_ACTION),
+        "{w:?}"
+    );
     // an @all in a quote, or an @word that is no one, addresses no one too
     for body in ["what does `@all` do?", "ask @allison"] {
         app.hub.post("robin", "say", body).unwrap();

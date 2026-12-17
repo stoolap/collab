@@ -464,8 +464,8 @@ fn a_compacted_member_is_told_what_it_holds_and_owes() {
     let board = note.strip_suffix(agents::COMPACTED_READ).unwrap();
     let message = "User text: Call `read` for the group's news, then go on.";
     let read = format!("New messages:\n#7 robin [say] {message}");
-    let wake = (7, format!("[collab] #7 @robin wrote to {}:\n{message}{}{}", agents::FOR_PLAN, agents::PLAN_IT, agents::READ_FIRST));
-    let prefix = format!("[collab] #7 @robin wrote to {}.{}\n\n", agents::FOR_PLAN, agents::PLAN_IT);
+    let wake = (7, format!("[collab] #7 @robin wrote to {}:\n{message}{}{}", agents::FOR_ADVISOR, agents::ADVISOR_ACTION, agents::READ_FIRST));
+    let prefix = format!("[collab] #7 @robin wrote to {}.{}\n\n", agents::FOR_ADVISOR, agents::ADVISOR_ACTION);
     let supplied = format!("\n\nYour read, done for you (no need to call read now):\n{read}");
     assert_eq!(agents::woken(&[wake.clone(), (0, note.clone())], &read), format!("{prefix}{board}{supplied}"));
     let board_with_quote = board.replacen("a test for tabs", message, 1);

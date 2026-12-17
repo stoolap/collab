@@ -57,7 +57,7 @@ impl App {
         (shown <= include_str!("logo.svg").matches("<circle").count()).then_some(shown)
     }
 
-    /// Whether `a` takes the user's message to no one, to plan it: an
+    /// Whether `a` takes the user's message to no one: an
     /// advisor in the group whose process has not ended.
     pub(super) fn plans(&self, a: &Agent) -> bool {
         !a.removed && a.status != Status::Exited && self.hub.role(&a.name) == Some(Role::Advisor)
@@ -67,7 +67,7 @@ impl App {
     /// when the group has one that runs, else everyone.
     pub(super) fn wakes(&self) -> &'static str {
         if self.agents.iter().any(|a| self.plans(a)) {
-            "a message wakes the advisor, who plans it; @name only that member"
+            "a message wakes the advisor, who answers or plans it; @name only that member"
         } else {
             "a message wakes everyone, @name only that member"
         }

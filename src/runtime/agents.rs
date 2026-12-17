@@ -1505,11 +1505,11 @@ pub(crate) const COMPACTED_READ: &str = "\n\nCall `read` for the group's news, t
 
 /// Whom the user's message to no one is for, in an advisor's wake: its
 /// first line, which collab writes, so no message's text can make it.
-pub const FOR_PLAN: &str = "everyone, for you to plan";
+pub const FOR_ADVISOR: &str = "everyone, for you to handle";
 
 /// What an advisor's wake for the user's message to no one adds, after the
 /// message.
-pub const PLAN_IT: &str = "\n\nPlan it and add its tasks; the writer claims them.";
+pub const ADVISOR_ACTION: &str = "\n\nIf it asks for work, plan it and add its tasks. A writer claims them. If it does not, only answer it.";
 pub(crate) const QUESTION_REPLY: &str = " replied to your question";
 pub(crate) const TASK_WAIT_ENDED: &str = " ended a task wait";
 pub(crate) const OPEN_TASKS: &str = " has open tasks";
@@ -1524,11 +1524,25 @@ pub(crate) fn is_question_reply(id: i64, text: &str) -> bool {
     id > 0 && text.starts_with("[collab] #") && text.split_once(":\n").is_some_and(|(head, _)| saved_wake_header(head))
 }
 
+/// Remove when we no longer load wakes saved by 0.7.2 or older.
+pub(crate) fn refresh_saved_advisor_wake(text: &mut String) {
+    const OLD_DESTINATION: &str = "everyone, for you to plan";
+    const OLD_ACTION: &str = "\n\nPlan it and add its tasks; the writer claims them.";
+    let Some((head, body)) = text.split_once(":\n") else { return };
+    if !head.starts_with("[collab] #") || head.contains('\n') || !head.ends_with(OLD_DESTINATION) {
+        return;
+    }
+    if let Some(body) = body.strip_suffix(READ_FIRST).and_then(|body| body.strip_suffix(OLD_ACTION)) {
+        let head = &head[..head.len() - OLD_DESTINATION.len()];
+        *text = format!("{head}{FOR_ADVISOR}:\n{body}{ADVISOR_ACTION}{READ_FIRST}");
+    }
+}
+
 /// What a member is told with its read: each message's wake ("[collab] #7
 /// @ann wrote to you:\nbody\n\nCall `read` first…", `items` about message 7)
 /// is cut to its first line, as the read after it has the message whole;
 /// collab's own word (about 0) stays except for its request to read
-/// after compaction. Keep an advisor's PLAN_IT, which the read omits.
+/// after compaction. Keep the advisor's instruction, which the read omits.
 pub fn woken(items: &[(i64, String)], read: &str) -> String {
     let mut out = String::new();
     for (about, t) in items {
@@ -1538,11 +1552,19 @@ pub fn woken(items: &[(i64, String)], read: &str) -> String {
                 // the read did not carry its exact text.
                 out.push_str(t.strip_suffix(READ_FIRST).unwrap_or(t));
             }
-            Some((head, _)) => {
+            Some((head, body)) => {
                 out.push_str(head);
-                out.push('.');
-                if head.ends_with(FOR_PLAN) {
-                    out.push_str(PLAN_IT);
+                if head.ends_with(FOR_ADVISOR) && head.starts_with("[collab] #") && !head.contains('\n') {
+                    let body = body.strip_suffix(READ_FIRST).and_then(|body| body.strip_suffix(ADVISOR_ACTION)).unwrap_or(body);
+                    if read.contains(body) {
+                        out.push('.');
+                    } else {
+                        out.push_str(":\n");
+                        out.push_str(body);
+                    }
+                    out.push_str(ADVISOR_ACTION);
+                } else {
+                    out.push('.');
                 }
             }
             None if *about == 0 && t.starts_with(COMPACTED) => out.push_str(t.strip_suffix(COMPACTED_READ).unwrap_or(t)),

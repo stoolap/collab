@@ -350,8 +350,8 @@ impl App {
         } else {
             targets.iter().copied().filter(|&i| self.plans(&self.agents[i])).collect()
         };
-        let plan = all && !advisors.is_empty();
-        if plan || design {
+        let for_advisor = all && !advisors.is_empty();
+        if for_advisor || design {
             targets = advisors;
         }
         for m in p.mentions.iter().filter(|_| !all) {
@@ -373,14 +373,14 @@ impl App {
         if p.author == human && (got || p.kind == "ask") {
             self.delivery.reached.insert(p.id);
         }
-        let whom = if plan {
-            agents::FOR_PLAN
+        let whom = if for_advisor {
+            agents::FOR_ADVISOR
         } else if all || p.mentions.iter().any(|m| m == "all") {
             "everyone"
         } else {
             "you"
         };
-        let plan_it = if plan { agents::PLAN_IT } else { "" };
+        let instruction = if for_advisor { agents::ADVISOR_ACTION } else { "" };
         // a member's design waits for an answer from each advisor it wakes;
         // a newer one of the same author's takes its place
         if p.kind == "design" && p.author != human && self.hub.role(&p.author) != Some(Role::Advisor) {
@@ -395,7 +395,7 @@ impl App {
         for i in targets {
             // sized once: the text is built in one allocation
             use std::fmt::Write as _;
-            let mut text = String::with_capacity(64 + p.author.len() + p.body.len() + plan_it.len() + agents::READ_FIRST.len());
+            let mut text = String::with_capacity(64 + p.author.len() + p.body.len() + instruction.len() + agents::READ_FIRST.len());
             let _ = write!(text, "[collab] #{} @{}", p.id, p.author);
             if let Some(skill) = skill.as_deref().filter(|_| p.author == human && p.kind == "say") {
                 // The read can replace the body of a wake, but keeps its header.
@@ -415,7 +415,7 @@ impl App {
             if member_plan {
                 let _ = write!(text, "\n\n{PLAN_LEFT}");
             }
-            text.push_str(plan_it);
+            text.push_str(instruction);
             text.push_str(agents::READ_FIRST);
             // the person's own post: a turn they may want a next message
             // after; collab's wakes cost a guess for no one
@@ -1167,6 +1167,11 @@ impl App {
     /// read: else an old review's wake comes for a task done long before.
     pub(super) fn unread_wakes(&self, told: &mut Vec<(String, i64, String)>) {
         told.retain(|(name, about, _)| *about == 0 || self.hub.write(|s| s.seen_of(name)).is_ok_and(|seen| *about > seen));
+        for (_, about, text) in told {
+            if *about > 0 {
+                agents::refresh_saved_advisor_wake(text);
+            }
+        }
     }
 
     pub(super) fn recover_question_answers(&mut self, told: &mut Vec<(String, i64, String)>) {
