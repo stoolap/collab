@@ -287,7 +287,7 @@ impl Region {
             return None;
         }
         let x = usize::from(at.x.saturating_sub(self.area.x).min(self.area.width.saturating_sub(1)));
-        Some((range.id?, x.min(range.right.saturating_sub(1))))
+        Some((range.id?, x))
     }
 
     pub(super) fn text(&self) -> Option<String> {
@@ -544,6 +544,18 @@ mod tests {
         region.mouse(pointer(MouseEventKind::Drag(MouseButton::Left), 4, 0));
         region.mouse(pointer(MouseEventKind::Up(MouseButton::Left), 4, 0));
         assert_eq!(region.text().as_deref(), Some("bcdef"));
+    }
+
+    #[test]
+    fn dragging_in_right_padding_copies_nothing() {
+        let area = Rect::new(0, 0, 10, 1);
+        let range = Range { id: Some((0, 0)), left: 0, right: 6, join: LineBreak::Hard };
+        let mut region = Region::default();
+        region.replace_frame(area, vec![Line::raw("abcdef    ")], &[range]);
+        region.mouse(pointer(MouseEventKind::Down(MouseButton::Left), 0, 8));
+        region.mouse(pointer(MouseEventKind::Drag(MouseButton::Left), 0, 9));
+        region.mouse(pointer(MouseEventKind::Up(MouseButton::Left), 0, 9));
+        assert!(region.text().is_none());
     }
 
     #[test]
