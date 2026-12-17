@@ -14,6 +14,11 @@ export function watchScrollIntent(view: HTMLElement, signal: AbortSignal) {
     if (event.isTrusted && !event.defaultPrevented &&
       /^(ArrowUp|ArrowDown|PageUp|PageDown|Home|End| )$/.test(event.key)) mark(event);
   }, { signal });
+  // Tab can enter from outside the viewport. The browser scrolls the new focus into view.
+  view.addEventListener("focusin", event => {
+    if (event.isTrusted && event.target instanceof Element && event.target !== view &&
+      event.target.matches(":focus-visible")) mark(event);
+  }, listen);
   view.addEventListener("pointerdown", event => {
     if (!event.isTrusted || event.pointerType !== "mouse" || event.button !== 0) return;
     pointer = event.pointerId;

@@ -25,7 +25,8 @@ export function applyEffects(root: ShadowRoot, effects: readonly Effect[], befor
       case "reveal":
         if (effect === reveal) {
           beforeReveal?.(effect.id);
-          revealNode(root, effect.id, effect.direction);
+          const target = nodeElement(root, effect.id);
+          if (target) revealElement(target, effect.direction);
         }
         break;
     }
@@ -34,9 +35,7 @@ export function applyEffects(root: ShadowRoot, effects: readonly Effect[], befor
 
 // Scroll every container the node sits in, innermost first, up to the surface: in `main`
 // that ends with the main viewport; in `dock` and `layer` only their own containers move.
-function revealNode(root: ShadowRoot, id: string, position: string) {
-  const target = nodeElement(root, id);
-  if (!target) return;
+export function revealElement(target: HTMLElement, position: string) {
   for (let el = target.parentElement; el && !el.classList.contains("sf-surface"); el = el.parentElement) {
     if (!scrolls(el) || el.scrollHeight <= el.clientHeight) continue;
     const box = el.getBoundingClientRect(), at = target.getBoundingClientRect();

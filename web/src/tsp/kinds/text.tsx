@@ -2,6 +2,7 @@ import { Fragment, useLayoutEffect, useRef, useState, type CSSProperties, type R
 import { object } from "../../engine";
 import { classes, number, pick, text, type NodeView } from "../common";
 import { linkKind } from "../content/markdown-tokens";
+import { revealElement } from "../effects";
 import { KeyChord } from "./symbols";
 
 type Run = { t: string; s?: string; href?: string; title?: string; fx?: string };
@@ -38,8 +39,9 @@ export function ProseLink({ href, children, className }: { href: string; childre
         if (!href.startsWith("#")) return;
         e.preventDefault();
         const slug = href.slice(1);
-        Array.from(e.currentTarget.closest(".sf-md")?.querySelectorAll<HTMLElement>("[id]") ?? [])
-          .find(heading => heading.id === slug || heading.id === `h-${slug}`)?.scrollIntoView({ block: "start" });
+        const heading = Array.from(e.currentTarget.closest(".sf-md")?.querySelectorAll<HTMLElement>("[id]") ?? [])
+          .find(heading => heading.id === slug || heading.id === `h-${slug}`);
+        if (heading) revealElement(heading, "start");
       }}>{children}</a>
     : <span className={className} data-href={href} title={href}>{children}</span>;
 }

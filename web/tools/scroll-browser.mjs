@@ -282,7 +282,50 @@ export async function verifyThoughtScrolling({ evaluate }) {
   console.log("Chromium: thought chunks grow in place, follow the end and leave the reading position alone");
 }
 
+async function verifyFollowNavigation({ evaluate, send, shots, capture }) {
+  const out = (verb, body) => ({ dir: "out", verb, body });
+  const frame = (s, ops) => out("f", { sf: "follow-nav", s, ops });
+  await evaluate(`window.drawKind(${JSON.stringify([out("o", { id: "follow-nav", mode: "inline" }), frame(1, [
+    ["add", "main", "follow-nav", null, { id: "main", k: "col", c: [
+      { id: "nav-prose", k: "md", p: { text: "## Destination\n\n[First link](https://example.test/)\n\n" +
+        "A line of history.\n\n".repeat(90) + "[Jump to heading](#destination)" } },
+    ] }],
+  ])])}, false, 0, { reader: true })`);
+  const tick = () => evaluate(`new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+  await tick();
+  const point = await evaluate(`(() => {
+    const root = document.querySelector('.tsp-surface').shadowRoot;
+    window.navView = root.querySelector('.sf-main-viewport');
+    const link = root.querySelector('a[href="#destination"]').getBoundingClientRect();
+    return { x: link.left + link.width / 2, y: link.top + link.height / 2 };
+  })()`);
+  assert.ok(await evaluate("navView.hasAttribute('data-following') && navView.scrollTop > 100"));
+  for (const type of ["mousePressed", "mouseReleased"])
+    await send("Input.dispatchMouseEvent", { type, ...point, button: "left", clickCount: 1 });
+  await tick();
+  const visible = selector => evaluate(`(() => {
+    const view = navView.getBoundingClientRect();
+    const el = navView.querySelector(${JSON.stringify(selector)});
+    const box = el.getBoundingClientRect();
+    return { visible: box.top >= view.top - 1 && box.bottom <= view.bottom + 1,
+      following: navView.hasAttribute('data-following'), focused: navView.getRootNode().activeElement === el };
+  })()`);
+  const heading = await visible("h2");
+  if (shots) await capture("following-heading-jump");
+
+  await evaluate(`window.kind.accept(${JSON.stringify(frame(2, [["scroll", "nav-prose", "end"]]))}); navView.focus({ preventScroll: true })`);
+  await tick();
+  for (const type of ["keyDown", "keyUp"])
+    await send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+  await tick();
+  const tab = await visible('a[href="https://example.test/"]');
+  if (shots) await capture("following-tab-focus");
+  assert.ok(heading.visible && !heading.following && tab.visible && !tab.following && tab.focused, JSON.stringify({ heading, tab }));
+  console.log("Chromium: a heading link and Tab keep their destinations in view without following them back down");
+}
+
 export async function verifyScrolling({ evaluate, send, shots, capture }) {
+  await verifyFollowNavigation({ evaluate, send, shots, capture });
   await verifySteps({ evaluate, send, shots, capture });
   await verifyScrollJump({ evaluate, send, shots, capture });
   await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
