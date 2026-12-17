@@ -243,6 +243,28 @@ try {
         await capture(`${kind}${dark ? "-dark" : ""}`);
       }
     }
+    if (kinds.includes("ansi") && kinds.includes("code")) {
+      const output = await evaluate(`(async () => {
+        const url = 'https://tsp-test-load.invalid/ansi';
+        window.codeRan = false;
+        const code = '<img src="' + url + '"><script>window.codeRan = true</script>';
+        const log = '\x1b]8;;' + url + '\x07inert link\x1b]8;;\x07';
+        await window.drawRecording([
+          { dir: 'out', verb: 'o', body: { id: 'output' } },
+          { dir: 'out', verb: 'f', body: { sf: 'output', s: 1, ops: [['add', 'main', 'output', null, { id: 'main', k: 'col', c: [
+            { id: 'log', k: 'ansi', p: { text: log } }, { id: 'source', k: 'code', p: { text: code, lang: 'html' } },
+          ] }]] } },
+        ]);
+        const root = document.querySelector('.tsp-surface').shadowRoot;
+        const label = root.querySelector('[data-href="' + url + '"]');
+        label.click();
+        return { text: label.textContent, tag: label.localName, literal: root.querySelector('.sf-lt').textContent === code,
+          inserted: !!root.querySelector('img, script'), ran: window.codeRan };
+      })()`);
+      assert.deepEqual(output, { text: "inert link", tag: "span", literal: true, inserted: false, ran: false });
+      assert.ok(!requests.some(url => url.includes("tsp-test-load.invalid/ansi")), "ANSI and code must not request external resources");
+      console.log("Chromium: ANSI links do not load resources and code stays literal");
+    }
     if (kinds.includes("text") && kinds.includes("md")) {
       const stable = await evaluate(`(async () => {
         const out = (verb, body) => ({ dir: 'out', verb, body });

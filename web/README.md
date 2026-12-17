@@ -145,7 +145,19 @@ wide glyphs and non-monospace spans may differ. Font coverage is the browser's.
 The portable Markdown path draws GFM, quote callouts and inert HTML. It does
 not run fences, fetch image links, resolve files, or draw Tern's custom
 directives, diagram engines, span citations and local action chips; the SDK
-corpus does not require those. Fence highlighting follows with the code family.
+corpus does not require those. Fences, `code` and `diff` use the same lightweight
+line lexer. It covers common Rust, JavaScript/TypeScript, Python, Lua, shell and
+JSON tokens, not Tern's grammar set or multiline highlighting. Unknown
+languages keep the original text. Code supports numbered excerpts, marks and
+preview; heat, wash, folds, overview, viewport virtualization and delegation of
+previews to a parent disclosure are not implemented. Preview counts source
+lines, not soft-wrapped screen rows. Diff supports both explicit modes and
+defaults to unified; it does not read Tern's Edits setting. Word emphasis
+uses the common prefix and suffix rather than Tern's full comparison.
+The ANSI view handles SGR, carriage returns, backspace, tabs, erase-line and
+OSC 8 labels. It does not run a terminal, open links, implement terminal cell
+selection or execute cursor commands. It uses CSS wrapping at pane width and
+counts code points for an explicit `cols` cap, so wide glyphs can wrap differently.
 The agent layer owns `chatPart` and the status of decorative role nodes.
 
 This entry does not emulate terminal scrollback, `adopt`, or the terminal's

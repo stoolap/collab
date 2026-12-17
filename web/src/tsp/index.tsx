@@ -1,8 +1,11 @@
 import { createRoot, type Root } from "react-dom/client";
 import { object, type Delta, type Registry, type Surface } from "../engine";
 import { Replay, type Message } from "../engine/replay";
+import { AnsiView } from "./ansi";
+import { CodeView } from "./code";
 import { commonProps, text, type Renderers } from "./common";
 import { controls } from "./controls";
+import { DiffView } from "./diff";
 import { layout } from "./layout";
 import { MarkdownView } from "./markdown";
 import { panes } from "./panes";
@@ -12,6 +15,7 @@ import { symbols } from "./symbols";
 import { TextView } from "./text";
 import { SurfaceView } from "./view";
 import { work } from "./work";
+import codeCss from "./code.css?raw";
 import controlsCss from "./controls.css?raw";
 import layoutCss from "./layout.css?raw";
 import symbolsCss from "./symbols.css?raw";
@@ -19,10 +23,13 @@ import textCss from "./text.css?raw";
 import workCss from "./work.css?raw";
 
 // Each family of kinds brings its own sheet.
-const css = layoutCss + symbolsCss + controlsCss + textCss + workCss;
+const css = layoutCss + symbolsCss + controlsCss + textCss + codeCss + workCss;
 const prose = {
   text: { View: TextView, props: ["text", "spans", "wrap", "truncate", "lines", "measure"] },
   md: { View: MarkdownView, props: ["text", "stream", "head"] },
+  code: { View: CodeView, props: ["text", "lang", "path", "numbers", "start", "nums", "marks", "wrap", "preview"] },
+  diff: { View: DiffView, props: ["text", "hunks", "path", "lang", "mode", "stream", "wrap"] },
+  ansi: { View: AnsiView, props: ["text", "cols", "preview", "follow"] },
 } satisfies Renderers;
 
 export type { Message, Renderers, SurfaceEvent };

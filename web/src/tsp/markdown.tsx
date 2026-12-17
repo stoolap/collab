@@ -2,6 +2,7 @@ import type { Token, Tokens } from "marked";
 import { Fragment, memo, useRef, type ReactNode } from "react";
 import { splitBlocks, type Split } from "./markdown-tokens";
 import { classes, text, type NodeView } from "./common";
+import { HighlightedFence } from "./highlight";
 import { ProseLink } from "./text";
 
 function inline(tokens?: Token[]): ReactNode {
@@ -43,7 +44,7 @@ function Fence({ part, showHead }: { part: Tokens.Code; showHead: boolean }) {
       e.stopPropagation();
       void navigator.clipboard?.writeText(part.text).catch(() => {});
     }}>Copy</button></div>
-    <pre><code>{part.text}</code></pre>
+    <pre><HighlightedFence source={part.text} lang={lang} /></pre>
   </div>;
 }
 

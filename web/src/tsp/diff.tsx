@@ -1,0 +1,110 @@
+import { Fragment, useMemo, type CSSProperties } from "react";
+import { object } from "../engine";
+import { excerpt } from "./code";
+import { classes, number, text, type NodeView } from "./common";
+import { highlight, language } from "./highlight";
+
+type Hunk = { old: number; next: number; lines: string[]; label?: string };
+type Row = { kind: "ctx" | "add" | "del"; mark: string; old: number; next: number; value: string };
+
+function parse(raw: string, hunks: unknown) {
+  if (Array.isArray(hunks)) return { hunks: hunks.flatMap(h => object(h) && Array.isArray(h.lines) ? [{
+    old: number(h.oldStart) ?? 1, next: number(h.newStart) ?? 1, lines: h.lines.filter(line => typeof line === "string") as string[],
+  }] : []) as Hunk[], path: undefined };
+  const result: Hunk[] = [];
+  let current: Hunk | undefined;
+  let path: string | undefined;
+  const lines = raw.replace(/\r\n/g, "\n").split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  for (const line of lines) {
+    const start = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@\s*(.*)$/.exec(line);
+    if (start) {
+      current = { old: +start[1], next: +start[2], label: start[3], lines: [] };
+      result.push(current);
+    } else if (!current && line.startsWith("+++ ")) {
+      path = line.slice(4).split("\t", 1)[0];
+    } else if (current || /^[+\- ]/.test(line) && !line.startsWith("--- ")) {
+      if (!current) result.push(current = { old: 1, next: 1, lines: [] });
+      current.lines.push(line);
+    }
+  }
+  return { hunks: result, path };
+}
+
+function rows(hunk: Hunk): Row[] {
+  let { old, next } = hunk;
+  return hunk.lines.flatMap(value => {
+    if (value[0] === "\\") return [];
+    const mark = /^[+\- ]/.test(value) ? value[0] : " ";
+    const row: Row = { kind: mark === "+" ? "add" : mark === "-" ? "del" : "ctx", mark, old, next, value: mark === value[0] ? value.slice(1) : value };
+    if (row.kind !== "add") old++;
+    if (row.kind !== "del") next++;
+    return [row];
+  });
+}
+
+function change(value: string, other: string) {
+  if (value === other || value.length > 1000 || other.length > 1000) return;
+  const a = value.match(/\w+|\s+|[^\w\s]/gu) ?? [];
+  const b = other.match(/\w+|\s+|[^\w\s]/gu) ?? [];
+  let head = 0, tail = 0;
+  while (head < a.length && head < b.length && a[head] === b[head]) head++;
+  while (tail < a.length - head && tail < b.length - head && a.at(-1 - tail) === b.at(-1 - tail)) tail++;
+  if (head + tail === 0) return;
+  return [a.slice(0, head).join(""), a.slice(head, a.length - tail).join(""), a.slice(a.length - tail).join("")];
+}
+
+function Line({ row, other, side, lang }: { row?: Row; other?: Row; side?: "old" | "next"; lang: string }) {
+  if (!row) return <div className="sf-dl half nil" />;
+  const { line, extra } = excerpt(row.value);
+  const words = other && row.kind !== "ctx" ? change(row.value, other.value) : undefined;
+  return <div className={classes("sf-dl", row.kind, !!side && "half")}>
+    <span className="sf-dg" aria-hidden="true">{row[side ?? (row.kind === "del" ? "old" : "next")]}</span><span className="sf-dm">{row.mark}</span>
+    <span className="sf-dt">{words ? <>{highlight(words[0], lang)}<span className="sf-em">{highlight(words[1], lang)}</span>{highlight(words[2], lang)}</> : highlight(line, lang)}
+      {extra > 0 && <span className="sf-elided">… {extra} more characters</span>}</span>
+  </div>;
+}
+
+function draw(lines: Row[], split: boolean, lang: string) {
+  const result = [];
+  for (let i = 0; i < lines.length;) {
+    if (lines[i].kind === "ctx") {
+      const row = lines[i];
+      result.push(split ? <div key={i} className="sf-dr"><Line row={row} side="old" lang={lang} /><Line row={row} side="next" lang={lang} /></div>
+        : <Line key={i} row={row} lang={lang} />);
+      i++;
+      continue;
+    }
+    const from = i;
+    while (i < lines.length && lines[i].kind !== "ctx") i++;
+    const group = lines.slice(from, i);
+    const old = group.filter(row => row.kind === "del"), next = group.filter(row => row.kind === "add");
+    if (split) for (let j = 0; j < Math.max(old.length, next.length); j++) {
+      result.push(<div key={from + j} className="sf-dr"><Line row={old[j]} other={next[j]} side="old" lang={lang} /><Line row={next[j]} other={old[j]} side="next" lang={lang} /></div>);
+    } else {
+      let a = 0, b = 0;
+      result.push(...group.map((row, j) => <Line key={from + j} row={row} lang={lang} other={row.kind === "del" ? next[a++] : old[b++]} />));
+    }
+  }
+  return result;
+}
+
+export function DiffView({ node: { props: p }, attrs }: NodeView) {
+  const patch = useMemo(() => parse(text(p.text) ?? "", p.hunks), [p.text, p.hunks]);
+  const split = p.mode === "split";
+  const lang = language(text(p.lang), text(p.path) ?? patch.path);
+  const width = patch.hunks.reduce((max, h) => Math.max(max, String(Math.max(h.old, h.next) + h.lines.length - 1).length), 1);
+  let end = 0;
+  return <div {...attrs} className={classes(attrs.className, split && "split", p.wrap === false && "nowrap")}
+    style={{ ...attrs.style, "--sf-gw": `${width + 1}ch` } as CSSProperties}>
+    <div className="sf-diff-body">{patch.hunks.length ? patch.hunks.map((h, i) => {
+      const lines = rows(h);
+      const gap = h.next - end;
+      end = h.next + lines.filter(row => row.kind !== "del").length;
+      const items = draw(lines, split, lang);
+      return <Fragment key={i}>{i > 0 && <div className="sf-dsep">⋯{gap > 0 ? ` ${gap} unchanged ${gap === 1 ? "line" : "lines"}` : ""}
+        {h.label && <span className="fn">{h.label}</span>}</div>}
+        {items.length > 64 ? Array.from({ length: Math.ceil(items.length / 64) }, (_, j) => <div key={j} className="sf-dgrp">{items.slice(j * 64, (j + 1) * 64)}</div>) : items}</Fragment>;
+    }) : <div className="sf-diff-empty">No changes</div>}</div>
+  </div>;
+}
