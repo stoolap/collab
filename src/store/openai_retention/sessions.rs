@@ -6,7 +6,8 @@ use std::collections::BTreeSet;
 const KEEP_DAYS: i64 = 90;
 const TABLES: [&str; 3] = ["openai_items", "openai_prompts", "calls"];
 const HELD: &str = "SELECT session, origin FROM sessions";
-const STARTED: &str = "SELECT 1 FROM calls WHERE session = $1 AND status = 'started' LIMIT 1";
+// a call still running, or a background job's end its member has not read
+const STARTED: &str = "SELECT 1 FROM calls WHERE session = $1 AND (status = 'started' OR tool = 'job' AND status = 'done') LIMIT 1";
 const WEB_TRYING: &str = "SELECT session FROM openai_web WHERE state = 'trying'";
 
 #[cfg(test)]

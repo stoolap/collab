@@ -441,6 +441,7 @@ impl App {
         window: u64,
         (error, retry): (String, agents::TurnRetry),
     ) {
+        let stopped = self.agents[i].stopped;
         let safe = self.live_masks[i].finish();
         self.append_delta(i, &name, safe);
         self.surface.member_failures.remove(&i);
@@ -647,6 +648,15 @@ impl App {
             self.held.extend(queue.into_iter().map(|(about, t)| (name.clone(), about, t)));
         }
         self.flush_member(i);
+        // a job that ended after the turn's last request: a turn for it,
+        // but not after the person's /stop, when their next turn takes it
+        if !stopped
+            && !self.waiting
+            && !self.paused
+            && let Err(e) = self.agents[i].wake_jobs()
+        {
+            self.error(format!("could not reach @{name}: {e}"));
+        }
     }
 
     pub(super) fn member_compacted(&mut self, i: usize, name: String, auto: bool, before: u64, after: u64, summary: Option<String>) {

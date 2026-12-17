@@ -445,7 +445,7 @@ fn a_tool_the_session_was_not_offered_is_refused() {
 fn a_400_for_an_mcp_tool_ends_the_turn_and_the_session_goes_on_without_them() {
     let (_disk, dir, _, _) = approved();
     let store = db();
-    for why in [format!("Invalid schema for function '{FULL}'."), "Invalid 'tools[0].tools[3].parameters'.".to_owned()] {
+    for why in [format!("Invalid schema for function '{FULL}'."), "Invalid 'tools[0].tools[4].parameters'.".to_owned()] {
         let body = serde_json::json!({"error": {"message": format!("{why} fixture private provider text")}}).to_string();
         let refused =
             format!("HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());

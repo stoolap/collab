@@ -119,7 +119,8 @@ pub(crate) fn tools(set: Option<&str>) -> Option<&str> {
 
 pub(crate) fn brief(name: &str) -> String {
     use crate::runtime::mcp::{Brief, Idle, JOINED};
-    // only Claude Code's background jobs show the user a progress readout
+    // its background jobs show the user a progress readout, as a native
+    // member's do (native::prompt::brief)
     const CLAUDE_CODE: &str = "Asked for what a Claude Code tool you lack does (a subagent, a monitor): say collab \
 starts members with a short list, and `COLLAB_TOOLS=default collab` gives the full set. Start a CI watch or a long \
 test run in the background as a plain command. Do not send its output to /dev/null or a pipe: collab shows the \

@@ -47,6 +47,28 @@ impl Swept {
             Swept::NoGroup => "[collab] collab restarted as this command started; whether it runs still is unknown. Check the files and state before you run it again.".into(),
         }
     }
+
+    /// What the member reads of background job `id`, running `command`
+    /// into `output`, that collab stopped running under.
+    pub fn job_note(&self, id: &str, command: &str, output: &str) -> String {
+        let command = command.trim().lines().next().unwrap_or_default();
+        let command: String = command.chars().take(200).collect();
+        let job = format!("Background job {id} (`{command}`, output in {output})");
+        match self {
+            Swept::Stopped => format!(
+                "[collab] {job} was stopped: collab ended unexpectedly while it ran, and stopped it at its next start. Run it again if you still need it."
+            ),
+            Swept::Gone => format!(
+                "[collab] {job} has an unknown result: collab ended unexpectedly while it ran, and no process of it was left. Read its output file before you run it again."
+            ),
+            Swept::Unknown(pgid) => format!(
+                "[collab] {job} may still run (process group {pgid}): collab ended unexpectedly, and the group could not be proven the job's, so it was not stopped. Check before you run it again."
+            ),
+            Swept::NoGroup => {
+                format!("[collab] {job} has an unknown result: collab ended unexpectedly as it started. Check the files and state before you run it again.")
+            }
+        }
+    }
 }
 
 /// Linux counts a start in ticks since boot, the same again after a reboot
@@ -132,7 +154,23 @@ pub fn sweep(s: &Session) -> stoolap::Result<usize> {
         // not the command's own answer: the model reads it as an error
         s.call_done(session, call, &swept.note(), true)?;
     }
-    Ok(open.len())
+    let shells = open.len();
+    open.clear();
+    // a background job collab died under: its end, which the member reads
+    // as its next turn begins (`jobs::Jobs::load`)
+    s.calls_started("job", &mut open)?;
+    for (session, call, group) in &open {
+        let swept = match *group {
+            None => Swept::NoGroup,
+            #[cfg(unix)]
+            Some((pgid, started)) => sweep_group(pgid, started),
+            #[cfg(windows)]
+            Some(_) => Swept::Gone,
+        };
+        let (command, output) = s.job_of(session, call)?.unwrap_or_default();
+        s.call_done(session, call, &swept.job_note(call, &command, &output), true)?;
+    }
+    Ok(shells + open.len())
 }
 
 #[cfg(all(test, unix))]

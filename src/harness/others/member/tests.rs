@@ -171,6 +171,11 @@ fn member_held(url: Option<&str>, window: Option<u64>, context: u64, retries: [D
 /// Member "ann" in `dir` on `model`, in `session` of `db`, the endpoints
 /// saved under `home`.
 fn own(dir: &Path, home: &Path, db: &stoolap::Database, model: &str, session: &str) -> Own {
+    // its jobs on a connection of their own; their screen is not looked at
+    let live = Arc::new(Live::default());
+    let jobs = dir.join("jobs");
+    std::fs::create_dir_all(&jobs).unwrap();
+    let _ = live.jobs.set(Jobs::new(0, mpsc::channel().0, Session::new(db.clone()).unwrap(), Some(jobs)));
     Own {
         name: "ann".into(),
         dir: dir.into(),
@@ -182,7 +187,7 @@ fn own(dir: &Path, home: &Path, db: &stoolap::Database, model: &str, session: &s
         specs: tools(false).unwrap(),
         model: Some(model.into()),
         mode: "auto".into(),
-        live: Arc::new(Live::default()),
+        live,
         store: Session::new(db.clone()).unwrap(),
         context: 0,
         unkept: false,
@@ -356,6 +361,52 @@ fn a_round_runs_each_call_in_order_and_sends_each_output_back() {
     assert_eq!(kept[n - 1], json!({"role": "assistant", "content": "done"}));
     assert!(seen.iter().any(|e| matches!(e, AgentEvent::Context(60, None))));
     assert!(seen.iter().any(|e| matches!(e, AgentEvent::Text(t) if t == "done")));
+}
+
+/// Another endpoint's member runs a background command as an OpenAI one:
+/// the call returns at once; an end in the turn goes with its next
+/// request, after the call outputs; one after it, with the turn collab
+/// starts for it, once.
+#[test]
+fn a_background_job_s_end_reaches_another_endpoint_s_member_once() {
+    let job = |id, command: &str| call(id, "shell", &json!({"command": command, "run_in_background": true}).to_string());
+    let (url, took, server) = serve(vec![
+        calls(&[job("c1", "echo quick")], None),
+        calls(&[call("c2", "shell", r#"{"command":"sleep 1"}"#)], None),
+        calls(&[job("c3", "sleep 0.3; echo late")], None),
+        said("waiting", None),
+        said("seen", None),
+    ]);
+    let mut r = member(Some(&url), None, 0, QUICK);
+    r.member.send("build it", &NO_MODEL).unwrap();
+    assert_eq!(turn_end(&r.events).1, None);
+    let _ = sent(&took);
+    let second = sent(&took);
+    let started = second["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_owned();
+    assert!(started.starts_with("Command running in background with ID: b"), "{started}");
+    let third = sent(&took);
+    let messages = third["messages"].as_array().unwrap();
+    let n = messages.len();
+    assert_eq!((&messages[n - 2]["tool_call_id"], &messages[n - 1]["role"]), (&json!("c2"), &json!("user")));
+    assert!(messages[n - 1]["content"].as_str().unwrap().contains("(`echo quick`) ended with exit code 0"), "{}", messages[n - 1]);
+    let _ = sent(&took);
+    // the late one ends after the turn: collab's wake reads it
+    let until = Instant::now() + Duration::from_secs(10);
+    while r.store.jobs_untold("others-s1").unwrap().is_empty() {
+        assert!(Instant::now() < until, "the job never ended");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    r.member.wake_jobs(&NO_MODEL).unwrap();
+    assert_eq!(turn_end(&r.events).1, None);
+    let last = sent(&took);
+    let read = last["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_owned();
+    assert!(read.contains("(`sleep 0.3; echo late`) ended with exit code 0") && read.ends_with(":\nlate"), "{read}");
+    // nothing left: the next wake sends nothing
+    r.member.wake_jobs(&NO_MODEL).unwrap();
+    assert_eq!(turn_end(&r.events).1, None);
+    server.join().unwrap();
+    assert!(took.recv_timeout(Duration::from_millis(200)).is_err());
+    assert!(r.store.jobs_untold("others-s1").unwrap().is_empty());
 }
 
 #[test]
@@ -705,7 +756,7 @@ fn a_session_keeps_its_tools_and_a_model_id_is_sent_as_json() {
     assert!(!has_questions(&tools(false).unwrap()));
     let names: Vec<String> =
         serde_json::from_str::<Vec<Value>>(questions.get()).unwrap().iter().map(|t| t["function"]["name"].as_str().unwrap().to_owned()).collect();
-    assert_eq!(names[..2], ["shell", "apply_patch"]);
+    assert_eq!(names[..3], ["shell", "apply_patch", "stop_job"]);
     assert!(!names.iter().any(|n| n == "wait" || n == "view_image"));
     let body = body(r#"a"b\c"#, &system("s"), &tools(false).unwrap(), &[], None);
     let v: Value = serde_json::from_slice(&body).unwrap();

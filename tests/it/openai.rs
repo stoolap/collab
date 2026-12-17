@@ -338,7 +338,8 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     for gone in ["COLLAB_TOOLS", "EnterPlanMode", "ExitPlanMode", "Edit and Write", "Claude Code agents", "call `wait`"] {
         assert!(!told.contains(gone), "{gone}");
     }
-    assert!(told.contains("- Work for later") && !named.contains(&"wait"));
+    assert!(told.contains("collab wakes you when it ends. Work for later") && !named.contains(&"wait"));
+    assert!(named.contains(&"stop_job"));
     // the head: the Responses route, the token, collab by name, the session
     // as codex names it (session-id, thread-id), no other id of its own
     let head = fake.head(0);

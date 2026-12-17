@@ -397,6 +397,9 @@ pub enum AgentEvent {
     /// The shells it runs in the background now (Bash's run_in_background),
     /// each its id and what it does: the whole list, every time it changes.
     Jobs(Vec<(String, String)>),
+    /// A native member's background job ended: its end waits in the
+    /// member's inbox until a turn takes it.
+    JobEnded,
     /// A subagent the Agent call `id` runs in the background is at work:
     /// what it does now, its last tool and how many calls it made.
     SubAgent {
@@ -525,6 +528,9 @@ pub struct Agent {
     pub cache: Option<(Instant, Duration)>,
     /// The shells it runs in the background; its process ending ends them.
     pub jobs: Vec<Job>,
+    /// A native member's job ended since collab last woke it for one: its
+    /// end waits for its next request, or a turn of its own once it is idle.
+    pub jobs_due: bool,
     /// Its plan as its last TodoWrite left it: "2/5 · Running the tests",
     /// the item it works on after the count of those done.
     pub plan: Option<String>,
@@ -744,6 +750,7 @@ impl Agent {
             contexts: Vec::new(),
             cache: None,
             jobs: Vec::new(),
+            jobs_due: false,
             plan: None,
             init: None,
             skills: None,
@@ -916,6 +923,22 @@ impl Agent {
             self.allow_next_plan_turn(hub);
         }
         self.send_user_inner(&text, suggest, wake, mark)
+    }
+
+    /// Starts a turn for its background jobs' ends if one is due and it is
+    /// idle; else the end goes with its next request, or this runs again
+    /// at its turn's end.
+    pub fn wake_jobs(&mut self) -> io::Result<()> {
+        if !self.jobs_due || self.status != Status::Idle || self.joining.is_some() || self.limited {
+            return Ok(());
+        }
+        let turn = harness::Turn { model: self.model.as_deref(), effort: self.effort.as_deref(), planning: self.planning, suggest: None };
+        running(&mut self.proc)?.wake_jobs(&turn)?;
+        self.jobs_due = false;
+        self.works();
+        (self.doing, self.doing_since) = (None, None);
+        self.begin_turn();
+        Ok(())
     }
 
     pub(crate) fn allow_next_plan_turn(&mut self, hub: &super::hub::Hub) {
@@ -1307,6 +1330,8 @@ impl Agent {
         self.since = None;
         self.request_state = None;
         self.jobs.clear();
+        // its next process reads the ends it did not (`Jobs::load`)
+        self.jobs_due = false;
         // a /compact or /context it died in never ends: its next start
         // would refuse a compaction and read its first reply as a sheet
         self.compacting = false;

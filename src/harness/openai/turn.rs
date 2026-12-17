@@ -428,6 +428,7 @@ impl Member<'_> {
             answers: self.answers,
             stop: self.stop,
             live: self.live,
+            jobs: self.live.jobs.get().filter(|_| crate::harness::native::run::offers_jobs(specs.get())),
         };
         runner.run(p, mode, emit)
     }
@@ -484,14 +485,18 @@ impl Member<'_> {
     /// Read them again from the store before the next request.
     #[cfg(test)]
     pub fn turn(&mut self, text: &str, set: &Settings, items: &mut Vec<Box<RawValue>>, emit: &mut dyn FnMut(AgentEvent)) -> bool {
-        self.turn_with_wake(text, None, None, set, items, emit)
+        self.turn_with_wake(text, None, None, &[], set, items, emit)
     }
 
+    /// `told`: the background jobs whose ends `text` gives, kept read with
+    /// it.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn turn_with_wake(
         &mut self,
         text: &str,
         wake: Option<&crate::runtime::hub::QuestionWake>,
         read: Option<crate::runtime::hub::ReadMark>,
+        told: &[(&str, &str)],
         set: &Settings,
         items: &mut Vec<Box<RawValue>>,
         emit: &mut dyn FnMut(AgentEvent),
@@ -506,7 +511,7 @@ impl Member<'_> {
         let kept = match (wake, read) {
             (Some(wake), read) => wake.keep_native(&self.session, &user, read, stop),
             (None, Some(read)) => read.keep_native(&self.session, &user, stop),
-            (None, None) => self.store.items_add(&self.session, std::slice::from_ref(&user)).map(|()| true),
+            (None, None) => self.store.items_add_told(&self.session, std::slice::from_ref(&user), told).map(|()| true),
         };
         match kept {
             Ok(true) => {}
@@ -827,8 +832,16 @@ impl Member<'_> {
             if let Some(error) = failed.or_else(|| (!called || self.stop.load(Ordering::Relaxed)).then(String::new)) {
                 return self.end(error, &items[kept..], emit);
             }
+            // the ends of background jobs since, before the next request
+            let ended = crate::harness::native::jobs::waiting(self.live);
+            if !ended.is_empty() {
+                let text = crate::harness::native::jobs::message(&ended);
+                items.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]})));
+            }
             // the calls ran: their kept results answer them on a read again
-            if let Err(e) = self.store.items_add(&self.session, &items[kept..]) {
+            let added = self.store.items_add_told(&self.session, &items[kept..], &crate::harness::native::jobs::ids(&ended));
+            crate::harness::native::jobs::settle(self.live, ended);
+            if let Err(e) = added {
                 emit(AgentEvent::TurnEnd {
                     is_error: true,
                     cost: None,

@@ -8,8 +8,9 @@ use crate::harness::{Harness, Turn};
 
 #[test]
 fn the_brief_names_the_edit_and_plan_tools() {
-    let b = crate::runtime::mcp::tests::check_workflow(brief, "23122e7e98e4a16425cd685a7e18880f03a2b37cb4cb57396a4ee12c23c26f1c");
+    let b = crate::runtime::mcp::tests::check_workflow(brief, "30f201e37b5b2fa263af1b43f538cef3c5316a3398cfbc7c4b38814d63564aed");
     assert!(b.contains("Change files with apply_patch,") && b.contains("call `plan_mode`"));
+    assert!(b.contains("long test run with run_in_background, as a plain command. Do not send its output to /dev/null or a pipe"));
     assert!(b.contains("several coding agents") && !b.contains("Codex"));
     assert!(b.contains("end your turn: collab sends you"));
 }
@@ -80,7 +81,10 @@ fn member_on_session(
 ) -> (OpenAi, Receiver<(usize, AgentEvent)>, tempfile::TempDir, Sender<()>) {
     let dir = tempfile::tempdir().unwrap();
     let (tx, events) = mpsc::channel();
+    // its jobs, as start() makes them: a connection of their own
+    let jobs = native::jobs::Jobs::new(0, tx.clone(), Session::new(db.clone()).unwrap(), Some(dir.path().to_path_buf()));
     let (own, items) = own_of(url, model, db, login, session, dir.path(), &tx);
+    let _ = own.live.jobs.set(jobs);
     let live = own.live.clone();
     let (cmds, rx) = mpsc::channel();
     let (answers, answered) = mpsc::channel();
@@ -319,6 +323,90 @@ fn label(e: &AgentEvent) -> String {
 
 fn texts(body: &Value) -> Vec<String> {
     body["input"].as_array().unwrap().iter().map(|i| i["content"][0]["text"].as_str().unwrap_or_default().to_owned()).collect()
+}
+
+/// The events up to the next job's end.
+fn job_ended(events: &Receiver<(usize, AgentEvent)>) {
+    while !matches!(events.recv_timeout(Duration::from_secs(10)).unwrap().1, AgentEvent::JobEnded) {}
+}
+
+/// A background command returns at once and the turn ends; its end comes
+/// in the turn collab starts for it, once: a second wake sends nothing.
+#[test]
+fn a_background_job_s_end_wakes_the_member_once() {
+    use super::super::turn::tests::{answer, calls, server};
+    let db = stoolap::Database::open_in_memory().unwrap();
+    crate::store::init_schema(&db).unwrap();
+    let job = serde_json::json!({"command": "sleep 0.3; echo built", "run_in_background": true});
+    let (url, got) = server(vec![Some(calls("c1", "shell", job)), Some(answer("waiting")), Some(answer("seen"))]);
+    let (mut n, events, dir, go) = member_at(&url, Some("openai/gpt-test"), db.clone());
+    drop(go);
+    let begun = Instant::now();
+    n.send("build it", &NO_MODEL).unwrap();
+    assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
+    assert!(begun.elapsed() < Duration::from_millis(300), "the turn waited for the job");
+    let output = got.lock().unwrap()[1]["input"].as_array().unwrap().iter().find(|i| i["type"] == "function_call_output").unwrap()["output"].clone();
+    let output = output.as_str().unwrap();
+    assert!(output.starts_with("Command running in background with ID: b"), "{output}");
+    assert!(output.contains(&format!(". Output is being written to: {}", dir.path().display())), "{output}");
+    job_ended(&events);
+    n.wake_jobs(&NO_MODEL).unwrap();
+    assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
+    let read = texts(&got.lock().unwrap()[2]).pop().unwrap();
+    assert!(read.starts_with("[collab] Background job b") && read.contains("ended with exit code 0 after") && read.ends_with(":\nbuilt"), "{read}");
+    // nothing left to read: no request
+    n.wake_jobs(&NO_MODEL).unwrap();
+    assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
+    assert_eq!(got.lock().unwrap().len(), 3);
+    assert!(Session::new(db).unwrap().jobs_untold("s1").unwrap().is_empty());
+}
+
+/// A job that ends while its member's turn runs is read in that turn's
+/// next request, after the call outputs; the wake after the turn sends
+/// nothing.
+#[test]
+fn a_job_that_ends_in_a_turn_goes_with_its_next_request() {
+    use super::super::turn::tests::{answer, calls, server};
+    let db = stoolap::Database::open_in_memory().unwrap();
+    crate::store::init_schema(&db).unwrap();
+    let job = serde_json::json!({"command": "echo quick", "run_in_background": true});
+    let (url, got) = server(vec![Some(calls("c1", "shell", job)), Some(calls("c2", "shell", serde_json::json!({"command": "sleep 1"}))), Some(answer("done"))]);
+    let (mut n, events, _dir, go) = member_at(&url, Some("openai/gpt-test"), db.clone());
+    drop(go);
+    n.send("build it", &NO_MODEL).unwrap();
+    assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
+    let input = got.lock().unwrap()[2]["input"].as_array().unwrap().clone();
+    let last = &input[input.len() - 1];
+    assert_eq!((&last["role"], &input[input.len() - 2]["call_id"]), (&Value::from("user"), &Value::from("c2")));
+    assert!(last["content"][0]["text"].as_str().unwrap().contains("ended with exit code 0"), "{last}");
+    n.wake_jobs(&NO_MODEL).unwrap();
+    assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
+    assert_eq!(got.lock().unwrap().len(), 3);
+    assert!(Session::new(db).unwrap().jobs_untold("s1").unwrap().is_empty());
+}
+
+/// A session kept from before background jobs offers no such option: a
+/// command asked to run in the background runs as before.
+#[test]
+fn a_session_without_the_option_runs_a_background_command_in_the_foreground() {
+    use super::super::turn::tests::{answer, calls, server_on};
+    let db = stoolap::Database::open_in_memory().unwrap();
+    crate::store::init_schema(&db).unwrap();
+    let old = r#"[{"type":"namespace","name":"functions","description":"","tools":[{"type":"function","name":"shell","parameters":{}}]}]"#;
+    Session::new(db.clone()).unwrap().prompt_set("s1", BASE, Some(old)).unwrap();
+    let job = serde_json::json!({"command": "echo here", "run_in_background": true});
+    let (url, got) = server_on(vec![Some(calls("c1", "shell", job)), Some(answer("ok"))], true);
+    let (mut n, events, _dir, go) = member_at(&url, Some("openai/gpt-test"), db);
+    drop(go);
+    n.send("run it", &NO_MODEL).unwrap();
+    turn_and_next(&events, Duration::ZERO);
+    let bodies = got.lock().unwrap();
+    // the kept tools go as they were, byte for byte
+    for body in bodies.iter() {
+        assert!(body["_raw"].as_str().unwrap().contains(&format!("\"tools\":{old}")), "{}", body["_raw"]);
+    }
+    let output = bodies[1]["input"].as_array().unwrap().iter().find(|i| i["type"] == "function_call_output").unwrap()["output"].clone();
+    assert_eq!(output, "exit code: 0\nhere\n");
 }
 
 #[test]
@@ -1017,8 +1105,8 @@ fn the_tools_are_the_own_then_collab_s_in_order_without_wait() {
     let names: Vec<&str> = list.iter().map(|t| t["name"].as_str().unwrap()).collect();
     let mcp: Value = serde_json::from_str(crate::runtime::mcp::TOOLS).unwrap();
     let collab: Vec<&str> = mcp["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).filter(|n| !matches!(*n, "wait" | "ask")).collect();
-    assert_eq!(names[..3], ["shell", "apply_patch", "view_image"]);
-    assert_eq!(names[3..], collab[..]);
+    assert_eq!(names[..4], ["shell", "apply_patch", "stop_job", "view_image"]);
+    assert_eq!(names[4..], collab[..]);
     assert!(names.contains(&"plan_mode"));
     // one name, one tool: collab's do not take the own tools' names
     let mut unique = names.clone();
@@ -1033,7 +1121,7 @@ fn the_tools_are_the_own_then_collab_s_in_order_without_wait() {
     let old: Value = serde_json::from_str(tools(false, false).get()).unwrap();
     let mut without = all.clone();
     let rest = without[0]["tools"].as_array_mut().unwrap();
-    rest.remove(2);
+    rest.remove(3);
     assert!(rest.iter().any(|t| t["name"] == "query" && t["description"].as_str().unwrap().contains("; asks (id")));
     crate::runtime::mcp::before_asks(rest);
     assert_eq!(old, without);
@@ -1602,7 +1690,7 @@ fn native_question_runs_through_openai_in_plan_and_auto() {
         let stop = AtomicBool::new(false);
         let set = Settings { model: "gpt-test", effort: None, mode, window: None };
         let mut events = Vec::new();
-        assert!(turn(&mut own, (Some("ask for a choice"), None, None), &set, &mut items, &answers, &stop, &mut |e| events.push(e)));
+        assert!(turn(&mut own, (Some("ask for a choice"), None, None), &[], &set, &mut items, &answers, &stop, &mut |e| events.push(e)));
         assert!(!events.iter().any(|e| matches!(e, AgentEvent::Ask { .. })));
         let opening = listener.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(opening.mentions, ["robin"]);
@@ -1611,9 +1699,9 @@ fn native_question_runs_through_openai_in_plan_and_auto() {
         let outcome = listener.recv_timeout(Duration::from_secs(5)).unwrap();
         assert_eq!(outcome.mentions, ["ann"]);
         let wake = crate::runtime::hub::QuestionWake::new(&hub, "ann", vec![outcome.id]);
-        assert!(turn(&mut own, (Some(&outcome.body), Some(&wake), None), &set, &mut items, &answers, &stop, &mut |_| {}));
+        assert!(turn(&mut own, (Some(&outcome.body), Some(&wake), None), &[], &set, &mut items, &answers, &stop, &mut |_| {}));
         assert!(hub.read(Session::question_deliveries).unwrap().is_empty());
-        assert!(!turn(&mut own, (Some(&outcome.body), Some(&wake), None), &set, &mut items, &answers, &stop, &mut |_| {}));
+        assert!(!turn(&mut own, (Some(&outcome.body), Some(&wake), None), &[], &set, &mut items, &answers, &stop, &mut |_| {}));
         assert_eq!(items.iter().filter(|i| i.get().contains("literal here")).count(), 1);
         let http = http.lock().unwrap();
         let requests: Vec<Value> = http.iter().map(|r| serde_json::from_str(r["_raw"].as_str().unwrap()).unwrap()).collect();

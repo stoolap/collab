@@ -752,6 +752,11 @@ pub trait Harness: Send {
     fn stop_job(&mut self, _id: &str) -> io::Result<()> {
         Ok(())
     }
+    /// Starts a turn for its background jobs' ends; a program that wakes
+    /// itself for them (Claude Code) has none to start.
+    fn wake_jobs(&mut self, _turn: &Turn) -> io::Result<()> {
+        Ok(())
+    }
     /// Asks what fills its context, read as its turn's reply.
     fn ask_context(&mut self) -> io::Result<()> {
         Err(io::Error::other("this member's program cannot say what fills its context"))

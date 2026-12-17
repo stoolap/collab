@@ -94,13 +94,56 @@ impl Session {
         rows.error().map_or(Ok(()), Err)
     }
 
+    /// Keeps background job `call` of `session` as started, before its
+    /// command runs: its command and output file, which a note after a
+    /// crash names.
+    pub fn job_started(&self, session: &str, call: &str, command: &str, output: &str) -> Result<()> {
+        let what = serde_json::json!({ "command": command, "output": output }).to_string();
+        self.job_start.execute((session, call, what))?;
+        Ok(())
+    }
+
+    /// The command and output file job `call` of `session` started with;
+    /// none if it was not kept or its row has no such JSON.
+    pub fn job_of(&self, session: &str, call: &str) -> Result<Option<(String, String)>> {
+        let mut rows = self.db.query("SELECT result FROM calls WHERE session = $1 AND call = $2 AND tool = 'job'", (session, call))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(None), Err);
+        }
+        let v: serde_json::Value = serde_json::from_str(text(rows.current_row(), 0)).unwrap_or_default();
+        Ok(v["command"].as_str().zip(v["output"].as_str()).map(|(c, o)| (c.to_owned(), o.to_owned())))
+    }
+
+    /// `session`'s background jobs that ended and that its conversation
+    /// has not taken yet: (call, what the member reads), oldest first.
+    pub fn jobs_untold(&self, session: &str) -> Result<Vec<(String, String)>> {
+        let mut rows = self.jobs_untold.query((session,))?;
+        let mut out = Vec::new();
+        while rows.advance() {
+            let r = rows.current_row();
+            out.push((text(r, 0).to_owned(), text(r, 1).to_owned()));
+        }
+        rows.error().map_or(Ok(out), Err)
+    }
+
     /// Adds `items` to `session`'s conversation, all or none.
     pub fn items_add(&self, session: &str, items: &[Box<RawValue>]) -> Result<()> {
+        self.items_add_told(session, items, &[])
+    }
+
+    /// Adds `items` to `session`'s conversation and keeps background jobs
+    /// `told` (each its session and call: one started before a compaction
+    /// moved the conversation is the old session's) as taken by it, all or
+    /// none: a job's end goes in once.
+    pub fn items_add_told(&self, session: &str, items: &[Box<RawValue>], told: &[(&str, &str)]) -> Result<()> {
         if items.is_empty() {
             return Ok(());
         }
         self.db.execute("BEGIN", ())?;
-        let added = items.iter().try_for_each(|i| self.item_add.execute((session, i.get())).map(drop));
+        let added = items
+            .iter()
+            .try_for_each(|i| self.item_add.execute((session, i.get())).map(drop))
+            .and_then(|()| told.iter().try_for_each(|&(session, call)| self.job_told.execute((session, call)).map(drop)));
         match added {
             Ok(()) => self.db.execute("COMMIT", ()).map(drop),
             Err(e) => {

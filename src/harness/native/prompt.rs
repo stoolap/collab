@@ -60,10 +60,15 @@ mode; read what it touches, write the plan, end the turn; collab posts it, a mem
 user approves it, and collab takes you out of plan mode.",
         edits: format_args!("apply_patch"),
         moves: true,
-        idle: Idle::EndTurn(""),
+        idle: Idle::EndTurn(JOBS),
     }
     .render(name)
 }
+
+/// How a native member runs a long command: as Claude Code's brief says it.
+const JOBS: &str = "Start a CI watch or a long test run with run_in_background, as a plain command. Do not send its \
+output to /dev/null or a pipe: collab shows the user its progress from that output. Then end your turn: collab wakes \
+you when it ends. ";
 
 /// What member `name`'s model is told before its conversation: `base`,
 /// how the harness works; its place in the group, its worktree `dir`'s
@@ -178,10 +183,11 @@ pub fn collab_tools(images: bool, questions: bool) -> Vec<Value> {
     std::mem::take(list)
 }
 
-/// The tools the model calls that are not collab's: a command and a patch,
-/// two function specs as the Responses API takes them, a comma between.
-/// Another wire wraps each as its own.
-pub const OWN_TOOLS: &str = r#"{"type":"function","name":"shell","description":"Run a command in your worktree. Use the command to read files, search, build and test. You get the output and the exit code.","strict":false,"parameters":{"type":"object","properties":{"command":{"type":"string","description":"The command line for the shell."},"timeout_ms":{"type":"integer","description":"The maximum time for the command in milliseconds. The default is 120000. The limit is 600000."}},"required":["command"],"additionalProperties":false}},{"type":"function","name":"apply_patch","description":"Change files in your worktree with a patch. Use apply_patch for each file edit. Write the patch in this format:\n*** Begin Patch\n*** Add File: <path>\n+<line>\n*** Delete File: <path>\n*** Update File: <path>\n*** Move to: <new path>\n@@ <a line before the change>\n <context line>\n-<removed line>\n+<added line>\n*** End Patch\nWrite each path relative to the worktree. Give 3 context lines before and after each change.","strict":false,"parameters":{"type":"object","properties":{"patch":{"type":"string","description":"The patch, from *** Begin Patch to *** End Patch."}},"required":["patch"],"additionalProperties":false}}"#;
+/// The tools the model calls that are not collab's: a command, a patch and
+/// a background job's stop, function specs as the Responses API takes
+/// them, a comma between. Another wire wraps each as its own. A session
+/// keeps the list it began with (`prompt_of`).
+pub const OWN_TOOLS: &str = r#"{"type":"function","name":"shell","description":"Run a command in your worktree. Use the command to read files, search, build and test. You get the output and the exit code.","strict":false,"parameters":{"type":"object","properties":{"command":{"type":"string","description":"The command line for the shell."},"timeout_ms":{"type":"integer","description":"The maximum time for the command in milliseconds. The default is 120000. The limit is 600000."},"run_in_background":{"type":"boolean","description":"Run the command in the background. The call returns a job id and an output file at once, and collab wakes you when the job ends. Here timeout_ms has a default of 1800000 and a limit of 7200000."}},"required":["command"],"additionalProperties":false}},{"type":"function","name":"apply_patch","description":"Change files in your worktree with a patch. Use apply_patch for each file edit. Write the patch in this format:\n*** Begin Patch\n*** Add File: <path>\n+<line>\n*** Delete File: <path>\n*** Update File: <path>\n*** Move to: <new path>\n@@ <a line before the change>\n <context line>\n-<removed line>\n+<added line>\n*** End Patch\nWrite each path relative to the worktree. Give 3 context lines before and after each change.","strict":false,"parameters":{"type":"object","properties":{"patch":{"type":"string","description":"The patch, from *** Begin Patch to *** End Patch."}},"required":["patch"],"additionalProperties":false}},{"type":"function","name":"stop_job","description":"Stop a background job that you started.","strict":false,"parameters":{"type":"object","properties":{"id":{"type":"string","description":"The job id."}},"required":["id"],"additionalProperties":false}}"#;
 
 /// The tool that shows the model an image file, as codex's view_image
 /// (core/src/tools/handlers/view_image.rs): sessions begun since it was added.

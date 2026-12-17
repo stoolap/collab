@@ -41,6 +41,9 @@ pub enum Cmd {
         effort: Option<String>,
         /// The person whose next message it guesses after the turn.
         suggest: Option<String>,
+        /// A wake for background jobs' ends, `text` empty: with none
+        /// waiting (a turn before took them), it ends with no request.
+        jobs: bool,
     },
     Model(Option<String>),
     Effort(Option<String>),
@@ -99,6 +102,17 @@ impl Handle {
         wake: Option<crate::runtime::hub::QuestionWake>,
         read: Option<crate::runtime::hub::ReadMark>,
     ) -> io::Result<()> {
+        self.queue(text, turn, wake, read, false)
+    }
+
+    fn queue(
+        &mut self,
+        text: &str,
+        turn: &Turn,
+        wake: Option<crate::runtime::hub::QuestionWake>,
+        read: Option<crate::runtime::hub::ReadMark>,
+        jobs: bool,
+    ) -> io::Result<()> {
         self.sent += 1;
         // a guess still asked is of no use now
         self.hint.store(true, Ordering::SeqCst);
@@ -113,6 +127,7 @@ impl Handle {
             model: turn.model.map(str::to_owned),
             effort: turn.effort.map(str::to_owned),
             suggest: turn.suggest.map(str::to_owned),
+            jobs,
         })
     }
 }
@@ -128,6 +143,15 @@ impl Harness for Handle {
 
     fn send_read(&mut self, text: &str, turn: &Turn, wake: Option<crate::runtime::hub::QuestionWake>, read: crate::runtime::hub::ReadMark) -> io::Result<()> {
         self.queue_turn(text, turn, wake, Some(read))
+    }
+
+    fn wake_jobs(&mut self, turn: &Turn) -> io::Result<()> {
+        self.queue("", turn, None, None, true)
+    }
+
+    fn stop_job(&mut self, id: &str) -> io::Result<()> {
+        let jobs = self.live.jobs.get().ok_or_else(|| io::Error::other("this member runs no background jobs"))?;
+        jobs.stop(id, super::jobs::Why::Person).map_err(io::Error::other)
     }
 
     fn compact(&mut self) -> io::Result<()> {
@@ -185,6 +209,11 @@ impl Harness for Handle {
     /// Ends the turn and the thread: the stream and a running command see
     /// the stop at once; the thread runs no command still in the channel.
     fn kill(&mut self) {
+        // each job kept stopped before its group ends: a restart's member
+        // reads why
+        if let Some(jobs) = self.live.jobs.get() {
+            jobs.stop_all();
+        }
         self.cut.store(ENDED, Ordering::SeqCst);
         self.stop.store(true, Ordering::SeqCst);
         self.hint.store(true, Ordering::SeqCst);

@@ -22,6 +22,7 @@
 
 pub mod group;
 pub mod image;
+pub mod jobs;
 pub mod patch;
 pub mod permit;
 pub mod plan;

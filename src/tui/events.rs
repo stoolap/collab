@@ -854,6 +854,17 @@ impl App {
                     self.finish_job_output(format!("{name}/{}", j.id));
                 }
             }
+            // a native member's job ended: idle, collab starts its turn for
+            // it; working, its next request or its turn's end takes it
+            AgentEvent::JobEnded => {
+                self.agents[i].jobs_due = true;
+                if !self.waiting
+                    && !self.paused
+                    && let Err(e) = self.agents[i].wake_jobs()
+                {
+                    self.error(format!("could not reach @{name}: {e}"));
+                }
+            }
             // a subagent's step: under its Agent call, for that call's sheet;
             // none of it is the member's own (its doing, runs or turn)
             AgentEvent::Step { parent, event } => {

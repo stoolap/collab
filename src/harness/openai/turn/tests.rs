@@ -976,7 +976,7 @@ fn a_side_question_calls_no_tool_and_keeps_nothing() {
     // the member's tools and cache key, so the prompt cache serves it;
     // no tool may be used, the service's web search neither
     assert_eq!((req["tool_choice"].as_str(), req["prompt_cache_key"].as_str()), (Some("none"), Some("s1")));
-    assert_eq!(req["tools"][0]["tools"].as_array().unwrap().len(), 3);
+    assert_eq!(req["tools"][0]["tools"].as_array().unwrap().len(), 4);
     assert_eq!(req["tools"][1]["type"], "web_search");
     assert_eq!(req["input"][0]["content"][0]["text"], "does it build?");
     session_named(req, "s1");
@@ -1229,7 +1229,7 @@ fn a_text_answer_is_told_and_the_turn_ends() {
     let tools = req["tools"].as_array().unwrap();
     assert_eq!((tools.len(), &tools[0]["type"], &tools[0]["name"]), (1, &Value::from("namespace"), &Value::from("functions")));
     let names: Vec<_> = tools[0]["tools"].as_array().unwrap().iter().map(|t| (t["type"].as_str().unwrap(), t["name"].as_str().unwrap())).collect();
-    assert_eq!(names, [("function", "shell"), ("function", "apply_patch"), ("function", "view_image")]);
+    assert_eq!(names, [("function", "shell"), ("function", "apply_patch"), ("function", "stop_job"), ("function", "view_image")]);
     assert_eq!(r.items.len(), 2, "the user's message and the answer");
     attempts_close(&r.events);
 }
@@ -3359,4 +3359,33 @@ fn a_stop_after_a_post_is_kept_but_a_failed_sign_in_before_a_post_is_not() {
     m.login = &mut login;
     assert!(matches!(m.request("turn", &set, b"{}", |_| {}), (Err(Error::Failed(_)), None, _)));
     assert!(requests(&store).is_empty());
+}
+
+/// A background command waits on the mode and the card as a foreground
+/// one: plan refuses it, default asks with a card that says it runs in
+/// the background and how long it may; refused, no job starts.
+#[test]
+fn a_background_command_is_refused_and_asked_as_in_the_foreground() {
+    for mode in ["plan", "default"] {
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, jobs_told) = channel();
+        let live = Live::default();
+        let _ = live.jobs.set(crate::harness::native::jobs::Jobs::new(0, tx, db(), Some(dir.path().to_path_buf())));
+        let job = serde_json::json!({"command": "touch made", "run_in_background": true});
+        let (url, got) = server(vec![Some(calls("c1", "shell", job)), Some(answer("ok"))]);
+        let mut card = None;
+        turn_on(Vec::new(), true, &url, dir.path(), &db(), mode, &AtomicBool::new(false), &live, |e| {
+            if let AgentEvent::Ask { input, .. } = e {
+                card = Some(input.clone());
+            }
+        });
+        let expected = (mode == "default").then(|| serde_json::json!({"command": "touch made", "run_in_background": true, "timeout": 1_800_000}));
+        assert_eq!(card, expected, "{mode}");
+        let input = got.lock().unwrap()[1]["input"].clone();
+        let output = input.as_array().unwrap().iter().find(|i| i["type"] == "function_call_output").unwrap()["output"].as_str().unwrap().to_owned();
+        assert!(output.starts_with("shell refused"), "{mode}: {output}");
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!dir.path().join("made").exists(), "{mode}: the command ran");
+        assert!(jobs_told.try_recv().is_err(), "{mode}: a job started");
+    }
 }

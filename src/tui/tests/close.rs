@@ -630,3 +630,50 @@ fn close_confirmation_leaves_queued_posts_and_composer_alone() {
     assert!(app.input.is_empty());
     assert!(app.cancellable(id));
 }
+
+/// collab's close (and a restart, which closes the same way) keeps a
+/// native member's running job stopped, with what it reads after, and
+/// ends the job's group: none of it is left, and a forced exit after the
+/// close began finds it kept.
+#[cfg(unix)]
+#[test]
+fn close_keeps_a_native_member_s_job_stopped_and_ends_its_group() {
+    let mut app = app();
+    app.agents[0].harness = harness::Kind::OpenAi;
+    let (hub, server) = server::start(&app.paths).unwrap();
+    app.hub = hub;
+    let dsn = app.paths.dsn.clone();
+    let store = || crate::store::Session::new(stoolap::Database::open(&dsn).unwrap()).unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let (tx, _events) = mpsc::channel();
+    let jobs = harness::native::jobs::Jobs::new(0, tx, store(), Some(work.path().to_path_buf()));
+    let live = Arc::new(harness::native::run::Live::default());
+    let _ = live.jobs.set(jobs.clone());
+    let (cmds, _cmds) = mpsc::channel();
+    let (answers, _answers) = mpsc::channel();
+    let flag = || Arc::new(AtomicBool::new(false));
+    let handle = harness::native::thread::Handle::new(cmds, answers, flag(), flag(), Arc::default(), live, thread::spawn(|| {}));
+    app.agents[0].run_on(Box::new(handle));
+    jobs.start("s1", "sleep 300 & echo $$ $! > pids; sleep 300", work.path(), None, Duration::from_secs(300)).unwrap();
+    let until = Instant::now() + Duration::from_secs(5);
+    let pids = loop {
+        if let Some((a, b)) = std::fs::read_to_string(work.path().join("pids")).unwrap_or_default().trim().split_once(' ') {
+            break [a.parse::<i32>().unwrap(), b.parse::<i32>().unwrap()];
+        }
+        assert!(Instant::now() < until, "the job never started");
+        thread::sleep(Duration::from_millis(20));
+    };
+    let closing = app.begin_close(server).unwrap();
+    closing.result.recv_timeout(Duration::from_secs(10)).unwrap().unwrap();
+    let untold = store().jobs_untold("s1").unwrap();
+    assert_eq!(untold.len(), 1);
+    assert!(untold[0].1.contains("collab closed or restarted while it ran"), "{untold:?}");
+    for (target, what) in [(-pids[0], "group"), (pids[1], "background child")] {
+        let until = Instant::now() + Duration::from_secs(3);
+        // SAFETY: signal 0 only asks whether the target exists
+        while unsafe { libc::kill(target, 0) } == 0 {
+            assert!(Instant::now() < until, "the job's {what} lives on");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+}

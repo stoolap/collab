@@ -144,6 +144,25 @@ mod tests {
         assert_eq!(routine.into_iter().filter(|command| shell("default", command) == Decision::Ask).count(), 1);
     }
 
+    /// The background option changes no decision: the rules and each mode
+    /// decide a command alike, run in the background or not.
+    #[test]
+    fn a_background_command_is_decided_as_in_the_foreground() {
+        let data = tempfile::tempdir().unwrap();
+        std::fs::write(data.path().join(crate::rules::FILE), "Bash | npm publish | not from here\n").unwrap();
+        let cwd = data.path().join("worktrees/ann");
+        let d = |mode, input: &Value| decide(data.path(), "ann", &cwd, mode, "shell", input);
+        for mode in ["plan", "default", "acceptEdits", "auto"] {
+            for command in ["ls", "cargo nextest run", "touch a", "npm publish", "gh run watch 1", "rm -rf /tmp/x"] {
+                let background = json!({"command": command, "run_in_background": true, "timeout_ms": 7_200_000});
+                assert_eq!(d(mode, &background), d(mode, &json!({"command": command})), "{mode}: {command}");
+            }
+        }
+        assert!(matches!(d("auto", &json!({"command": "npm publish", "run_in_background": true})), Decision::Deny(why) if why.contains("not from here")));
+        assert_eq!(d("default", &json!({"command": "touch a", "run_in_background": true})), Decision::Ask);
+        assert!(matches!(d("plan", &json!({"command": "touch a", "run_in_background": true})), Decision::Deny(_)));
+    }
+
     #[test]
     fn move_lines_and_patch_have_the_same_edit_permissions() {
         let data = tempfile::tempdir().unwrap();

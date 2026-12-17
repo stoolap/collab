@@ -68,3 +68,74 @@ fn provider_answers_drop_the_unused_forwarded_sender() {
         assert!(app.entries[first..].iter().any(|entry| entry.text.contains("could not answer @alice")));
     }
 }
+
+/// A process that counts the turns collab starts for its jobs' ends.
+struct Wakes(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl crate::harness::Harness for Wakes {
+    fn send(&mut self, _: &str, _: &crate::harness::Turn) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn wake_jobs(&mut self, _: &crate::harness::Turn) -> std::io::Result<()> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+    fn compact(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn interrupt(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn set_model(&mut self, _: Option<&str>) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn set_effort(&mut self, _: Option<&str>) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn set_mode(&mut self, _: &str) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn answer(&mut self, _: &str, _: crate::harness::Answer) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn kill(&mut self) {}
+    fn wait(&mut self) -> bool {
+        true
+    }
+}
+
+/// A native member's job ends: idle, collab starts its turn for the end
+/// at once; working, at its turn's end (the end may come after the
+/// turn's last request); at the end of a turn the person stopped, not:
+/// their next turn's end does.
+#[test]
+fn a_job_s_end_wakes_an_idle_member_or_waits_for_its_turn_s_end() {
+    use std::sync::atomic::Ordering::SeqCst;
+    let end = || AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: agents::TurnRetry::Never };
+    let mut app = App::offline(&["ann"]);
+    app.agents[0].harness = harness::Kind::OpenAi;
+    let wakes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    app.agents[0].run_on(Box::new(Wakes(wakes.clone())));
+    app.agents[0].status = Status::Idle;
+    app.agent_event(0, AgentEvent::JobEnded);
+    assert_eq!((wakes.load(SeqCst), app.agents[0].status == Status::Working, app.agents[0].jobs_due), (1, true, false));
+    // one more ends while that turn runs: its end starts the next
+    app.agent_event(0, AgentEvent::JobEnded);
+    assert_eq!(wakes.load(SeqCst), 1);
+    app.agent_event(0, end());
+    assert_eq!((wakes.load(SeqCst), app.agents[0].status == Status::Working), (2, true));
+    // the person stops the turn: no turn starts at its end
+    app.agent_event(0, AgentEvent::JobEnded);
+    app.agents[0].interrupt().unwrap();
+    app.agent_event(0, end());
+    assert_eq!((wakes.load(SeqCst), app.agents[0].status == Status::Idle, app.agents[0].jobs_due), (2, true, true));
+    // the person's next turn ends: then
+    app.agents[0].works();
+    app.agent_event(0, end());
+    assert_eq!(wakes.load(SeqCst), 3);
+    // a restart waits: nothing starts
+    app.agent_event(0, end());
+    app.waiting = true;
+    app.agent_event(0, AgentEvent::JobEnded);
+    assert_eq!((wakes.load(SeqCst), app.agents[0].jobs_due), (3, true));
+}

@@ -52,6 +52,9 @@ pub struct Live {
     /// (`PLAN_ASK`). One at most: only the thread that owns the answers'
     /// Receiver, which is not Sync, waits on it, one call after another.
     pub card: std::sync::Mutex<Option<String>>,
+    /// Its background jobs, which its turns start and collab's thread
+    /// stops (the card's Stop, the member's end); set once as it starts.
+    pub jobs: std::sync::OnceLock<super::jobs::Jobs>,
 }
 
 impl Live {
@@ -111,6 +114,15 @@ pub struct Runner<'a> {
     pub stop: &'a AtomicBool,
     /// Its mode as collab sets it now, over the turn's: each call reads it.
     pub live: &'a Live,
+    /// Its background jobs, when its session's shell offers them
+    /// (`offers_jobs`); none: a command asked to run in the background
+    /// runs in the foreground.
+    pub jobs: Option<&'a super::jobs::Jobs>,
+}
+
+/// Whether a session's tools (`specs`, as kept) offer background jobs.
+pub fn offers_jobs(specs: &str) -> bool {
+    specs.contains("\"run_in_background\"")
 }
 
 /// These calls do not change state. A current read advances the cursor;
@@ -145,6 +157,13 @@ pub fn error(text: String) -> Output {
 /// kept items keep the model's own.
 fn shown(name: &str, args: &Value, dir: &Path) -> (String, Value) {
     match name {
+        // a background command's card says so, and how long it may run
+        "shell" if args["run_in_background"] == true => {
+            let (tool, mut input) = crate::harness::bash(args["command"].as_str().unwrap_or_default());
+            input["run_in_background"] = Value::Bool(true);
+            input["timeout"] = Value::from(args["timeout_ms"].as_u64().unwrap_or(super::jobs::TIME).min(super::jobs::TIME_MAX));
+            (tool, input)
+        }
         "shell" => crate::harness::bash(args["command"].as_str().unwrap_or_default()),
         "apply_patch" => patch::shown(args["patch"].as_str().unwrap_or_default(), dir),
         // Claude Code reads an image with Read
@@ -243,6 +262,15 @@ impl Runner<'_> {
         }
         if let Some(pinned) = pinned {
             return self.mcp(p, args, mode, pinned, emit);
+        }
+        // the member's own job: stopping it twice changes nothing, not kept
+        if p.name == "stop_job" {
+            let id = args["id"].as_str().unwrap_or_default();
+            return match self.jobs.map(|jobs| jobs.stop(id, super::jobs::Why::Member)) {
+                Some(Ok(())) => Output { text: format!("Stopping background job {id}. collab tells you when it has ended."), is_error: false },
+                Some(Err(why)) => error(format!("stop_job refused: {why}")),
+                None => error("stop_job refused: this session runs no background jobs.".into()),
+            };
         }
         let collab = p.name != "shell" && p.name != "apply_patch";
         // they change nothing: run again, not kept
@@ -413,8 +441,18 @@ impl Runner<'_> {
 
     fn shell(&self, p: &Pending, args: &Value) -> Output {
         let Some(cmd) = args["command"].as_str() else { return error("shell refused: the call has no command.".into()) };
-        let ms = args["timeout_ms"].as_u64().unwrap_or(SHELL_TIME).min(SHELL_TIME_MAX);
         let target = crate::harness::shell_target(self.data, self.name);
+        if let Some(jobs) = self.jobs.filter(|_| args["run_in_background"] == true) {
+            let ms = args["timeout_ms"].as_u64().unwrap_or(super::jobs::TIME).min(super::jobs::TIME_MAX);
+            return match jobs.start(self.session, cmd, self.dir, target.as_deref(), Duration::from_millis(ms)) {
+                // as Claude Code says it: the screen reads the job's file from it
+                Ok((id, path)) => {
+                    Output { text: format!("Command running in background with ID: {id}. Output is being written to: {}", path.display()), is_error: false }
+                }
+                Err(why) => error(format!("shell refused: {why}")),
+            };
+        }
+        let ms = args["timeout_ms"].as_u64().unwrap_or(SHELL_TIME).min(SHELL_TIME_MAX);
         let ran = shell::run(cmd, self.dir, target.as_deref(), Duration::from_millis(ms), self.stop, |pid| {
             // a start this system cannot say is kept as 0: never proven, never killed
             let started = group::started_at(pid).unwrap_or(0);

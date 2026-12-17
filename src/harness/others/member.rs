@@ -33,6 +33,7 @@ use serde_json::{Value, json};
 
 use super::chat::{self, Answer, Failure};
 use super::endpoint::{self, Endpoint};
+use crate::harness::native::jobs::{self, Jobs};
 use crate::harness::native::plan::{PLAN_ASK, proposed, unplanned};
 use crate::harness::native::prompt::{self, BASE, Collab, RETAINED, SUMMARIZE, SUMMARY, estimated_tokens};
 use crate::harness::native::run::{Answered, Live, Pending, Runner, error, unkept, unknown};
@@ -57,7 +58,7 @@ pub(crate) const FEATURES: Features = Features {
     context: false,
     context_total_only: None,
     rewind: false,
-    jobs: false,
+    jobs: true,
     suggestions: false,
     side_chat: None,
     recap: None,
@@ -233,6 +234,8 @@ fn start_in(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>, home: PathB
     let (answers, answered) = mpsc::channel();
     let (stop, hint) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
     let cut = Arc::new(AtomicU64::new(0));
+    let job_store = Session::new(stoolap::Database::open(&l.paths.dsn).map_err(io::Error::other)?).map_err(io::Error::other)?;
+    let _ = own.live.jobs.set(Jobs::new(ix, tx.clone(), job_store, Jobs::dir(&l.paths.data, l.name)));
     let (tx, flag, cut_) = (tx.clone(), stop.clone(), cut.clone());
     let live = own.live.clone();
     let hub = l.hub.cloned();
@@ -251,6 +254,10 @@ fn start_in(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>, home: PathB
             let _ = tx.send((ix, AgentEvent::Provider(endpoint::provider(name))));
         }
         let _ = tx.send((ix, AgentEvent::Session(own.session.clone())));
+        // the ends of jobs a restart stopped, or that it did not read
+        if own.live.jobs.get().is_some_and(|jobs| jobs.load(&own.session)) {
+            let _ = tx.send((ix, AgentEvent::JobEnded));
+        }
         run(own, items, &rx, &answered, &flag, &cut_, &mut |e| {
             let _ = tx.send((ix, e));
         });
@@ -374,9 +381,9 @@ fn run(
             return;
         }
         // a send's text, or none for /compact
-        let (seq, text, wake, read, model) = match cmd {
-            Cmd::Send { seq, text, wake, read, model, .. } => (seq, Some(text), wake, read, model),
-            Cmd::Compact { seq } => (seq, None, None, None, None),
+        let (seq, text, wake, read, model, for_jobs) = match cmd {
+            Cmd::Send { seq, text, wake, read, model, jobs, .. } => (seq, Some(text), wake, read, model, jobs),
+            Cmd::Compact { seq } => (seq, None, None, None, None, false),
             Cmd::Model(m) => {
                 own.model = m;
                 continue;
@@ -394,8 +401,19 @@ fn run(
             emit(AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: TurnRetry::Never });
             continue;
         }
+        // a wake for jobs' ends reads them; none left (a turn took them),
+        // it ends with no request
+        let waiting = if for_jobs { jobs::waiting(&own.live) } else { Vec::new() };
+        if for_jobs && waiting.is_empty() {
+            emit(AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: TurnRetry::Never });
+            continue;
+        }
+        let text = if for_jobs { Some(jobs::message(&waiting)) } else { text };
         let model = model.or_else(|| own.model.clone()).unwrap_or_default();
-        let done = catch_unwind(AssertUnwindSafe(|| turn(&mut own, (text.as_deref(), wake.as_ref(), read), &model, &mut items, answers, stop, emit)));
+        let told = jobs::ids(&waiting);
+        let done = catch_unwind(AssertUnwindSafe(|| turn(&mut own, (text.as_deref(), wake.as_ref(), read), &told, &model, &mut items, answers, stop, emit)));
+        drop(told);
+        jobs::settle(&own.live, waiting);
         if done.is_err() {
             emit(AgentEvent::TurnEnd {
                 is_error: true,
@@ -434,6 +452,7 @@ struct Turn<'a> {
 fn turn(
     own: &mut Own,
     (text, wake, read): (Option<&str>, Option<&crate::runtime::hub::QuestionWake>, Option<crate::runtime::hub::ReadMark>),
+    told: &[(&str, &str)],
     model: &str,
     items: &mut Vec<Box<RawValue>>,
     answers: &Receiver<Answered>,
@@ -461,7 +480,7 @@ fn turn(
     emit(AgentEvent::Window(window));
     let mut t = Turn { own, endpoint, id, window, answers, stop, status: Default::default() };
     let synced = match text {
-        Some(text) => t.send(text, wake, read, items, emit),
+        Some(text) => t.send(text, wake, read, told, items, emit),
         None => {
             let error = t.compact(items, false, None, emit).err().unwrap_or_default();
             t.ended(error, emit);
@@ -554,6 +573,7 @@ impl Turn<'_> {
         text: &str,
         wake: Option<&crate::runtime::hub::QuestionWake>,
         read: Option<crate::runtime::hub::ReadMark>,
+        told: &[(&str, &str)],
         items: &mut Vec<Box<RawValue>>,
         emit: &mut dyn FnMut(AgentEvent),
     ) -> bool {
@@ -576,7 +596,7 @@ impl Turn<'_> {
         let kept = match (wake, read) {
             (Some(wake), read) => wake.keep_native(&self.own.session, &user, read, stop),
             (None, Some(read)) => read.keep_native(&self.own.session, &user, stop),
-            (None, None) => self.own.store.items_add(&self.own.session, std::slice::from_ref(&user)).map(|()| true),
+            (None, None) => self.own.store.items_add_told(&self.own.session, std::slice::from_ref(&user), told).map(|()| true),
         };
         match kept {
             Ok(true) => {}
@@ -702,8 +722,15 @@ impl Turn<'_> {
             if !called || self.stop.load(Ordering::Relaxed) {
                 return self.end(String::new(), &items[kept..], emit);
             }
+            // the ends of background jobs since, before the next request
+            let ended = jobs::waiting(&self.own.live);
+            if !ended.is_empty() {
+                items.push(message(&json!({"role": "user", "content": jobs::message(&ended)})));
+            }
             // the calls ran: their kept results answer them on a read again
-            if let Err(e) = self.own.store.items_add(&self.own.session, &items[kept..]) {
+            let added = self.own.store.items_add_told(&self.own.session, &items[kept..], &jobs::ids(&ended));
+            jobs::settle(&self.own.live, ended);
+            if let Err(e) = added {
                 self.end(format!("collab cannot keep the conversation: {e}"), &[], emit);
                 return false;
             }
@@ -732,6 +759,7 @@ impl Turn<'_> {
             answers: self.answers,
             stop: self.stop,
             live: &own.live,
+            jobs: own.live.jobs.get().filter(|_| crate::harness::native::run::offers_jobs(own.specs.get())),
         };
         runner.run(p, mode, emit).0
     }

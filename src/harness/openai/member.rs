@@ -32,6 +32,7 @@ use serde_json::value::RawValue;
 use super::auth::{self, Failure, Login};
 use super::rollout;
 use super::turn::{Answered, Live, Member, Settings, WEB, item};
+use crate::harness::native;
 pub use crate::harness::native::prompt::estimated_tokens;
 use crate::harness::native::prompt::{self, AGENTS_HEAD, BASE, Collab};
 use crate::harness::native::thread::{Cmd, ENDED, Handle};
@@ -57,7 +58,7 @@ pub(crate) const FEATURES: Features = Features {
     context: false,
     context_total_only: None,
     rewind: true,
-    jobs: false,
+    jobs: true,
     suggestions: true,
     side_chat: Some(&crate::harness::SideChat { prepare: btw }),
     recap: Some(recap),
@@ -410,6 +411,8 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
             l.hub.map(|h| crate::runtime::server::Local::join(h.clone(), l.paths, l.name).map(|local| local.with_questions(questions))).transpose()?,
         ),
     };
+    let job_store = Session::new(stoolap::Database::open(&l.paths.dsn).map_err(io::Error::other)?).map_err(io::Error::other)?;
+    let _ = own.live.jobs.set(native::jobs::Jobs::new(ix, tx.clone(), job_store, native::jobs::Jobs::dir(&l.paths.data, l.name)));
     let live = own.live.clone();
     let hub = l.hub.cloned();
     let thread = std::thread::Builder::new().name(thread_name).spawn(move || {
@@ -441,6 +444,10 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         // the point before its first message here
         if let Some(id) = reply_id(&items) {
             let _ = tx.send((ix, AgentEvent::Reply(id)));
+        }
+        // the ends of jobs a restart stopped, or that it did not read
+        if own.live.jobs.get().is_some_and(|jobs| jobs.load(&own.session)) {
+            let _ = tx.send((ix, AgentEvent::JobEnded));
         }
         run(own, items, &rx, &answered, &flag, &hint_, &cut_, &mut |e| {
             let _ = tx.send((ix, e));
@@ -764,12 +771,12 @@ fn run(
             return;
         }
         // a send's text, or none for /compact
-        let (seq, text, wake, read, model, effort, suggest) = match cmd {
-            Cmd::Send { seq, text, wake, read, model, effort, suggest } => {
+        let (seq, text, wake, read, model, effort, suggest, jobs) = match cmd {
+            Cmd::Send { seq, text, wake, read, model, effort, suggest, jobs } => {
                 hint.store(false, Ordering::SeqCst);
-                (seq, Some(text), wake, read, model, effort, suggest)
+                (seq, Some(text), wake, read, model, effort, suggest, jobs)
             }
-            Cmd::Compact { seq } => (seq, None, None, None, None, None, None),
+            Cmd::Compact { seq } => (seq, None, None, None, None, None, None, false),
             Cmd::Model(m) => {
                 own.model = m;
                 continue;
@@ -790,27 +797,40 @@ fn run(
             emit(AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: TurnRetry::Never });
             continue;
         }
+        // a wake for jobs' ends reads them; none left (a turn took them),
+        // it ends with no request
+        let waiting = if jobs { native::jobs::waiting(&own.live) } else { Vec::new() };
+        if jobs && waiting.is_empty() {
+            emit(AgentEvent::TurnEnd { is_error: false, cost: None, window: 0, error: String::new(), retry: TurnRetry::Never });
+            continue;
+        }
+        let text = if jobs { Some(native::jobs::message(&waiting)) } else { text };
         let model = model.or_else(|| own.model.clone());
         let effort = effort.or_else(|| own.effort.clone());
         // the turn borrows `own` whole: the mode is its own; plan mode over
         // it is `own.live`, which each call reads
         let mode = own.mode.clone();
         let Some(model) = model.as_deref().map(slug) else {
+            native::jobs::settle(&own.live, waiting);
             emit(AgentEvent::TurnEnd { is_error: true, cost: None, window: 0, error: "no model: pick openai/<model>".into(), retry: TurnRetry::Never });
             continue;
         };
         if let Err(error) = own.login.prepare() {
+            native::jobs::settle(&own.live, waiting);
             emit(AgentEvent::TurnEnd { is_error: !stop.load(Ordering::Acquire), cost: None, window: 0, error: error.to_string(), retry: TurnRetry::Never });
             continue;
         }
         let (window, default_effort) = windows(model, own.login.route());
         let set = Settings { model, effort: effort.as_deref().or(default_effort), mode: &mode, window };
+        let told = native::jobs::ids(&waiting);
         let done = catch_unwind(AssertUnwindSafe(|| {
-            let ended = turn(&mut own, (text.as_deref(), wake.as_ref(), read), &set, &mut items, answers, stop, emit);
+            let ended = turn(&mut own, (text.as_deref(), wake.as_ref(), read), &told, &set, &mut items, answers, stop, emit);
             if let Some(human) = suggest.as_deref().filter(|_| ended) {
                 guess(&mut own, human, &set, &mut items, hint, emit);
             }
         }));
+        drop(told);
+        native::jobs::settle(&own.live, waiting);
         if done.is_err() {
             emit(AgentEvent::TurnEnd {
                 is_error: true,
@@ -871,6 +891,7 @@ fn offer_mcp(own: &mut Own, items: &[Box<RawValue>], stop: &AtomicBool, emit: &m
 fn turn(
     own: &mut Own,
     (text, wake, read): (Option<&str>, Option<&crate::runtime::hub::QuestionWake>, Option<crate::runtime::hub::ReadMark>),
+    told: &[(&str, &str)],
     set: &Settings,
     items: &mut Vec<Box<RawValue>>,
     answers: &Receiver<Answered>,
@@ -953,7 +974,7 @@ fn turn(
     }
     match (text, kept) {
         (Some(_), Err(error)) => hold(AgentEvent::TurnEnd { is_error: true, cost: None, window: 0, error, retry: TurnRetry::Never }),
-        (Some(text), Ok(())) => synced = m.turn_with_wake(text, wake, read, set, items, &mut hold),
+        (Some(text), Ok(())) => synced = m.turn_with_wake(text, wake, read, told, set, items, &mut hold),
         (None, _) => {
             let error = m.compact(set, items, false, &mut hold).err().unwrap_or_default();
             m.ended(error, &mut hold);
