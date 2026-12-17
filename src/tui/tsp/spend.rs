@@ -149,7 +149,14 @@ impl App {
         self.context_chart(&mut rows);
         rows.extend(self.spend.activity.tern(self.surface.cols));
         let listed = self.spend_members();
-        let mut list = ui::list().key("members").on_select(|id| Msg::SpendDetail(id.rsplit('.').next().and_then(|n| n.parse().ok()).unwrap_or(usize::MAX)));
+        let targets: Vec<_> = listed.iter().map(|&(i, a)| (i, a.name.clone())).collect();
+        let mut list = ui::list().key("members").on_select(move |id| {
+            id.rsplit('.')
+                .next()
+                .and_then(|n| n.parse::<usize>().ok())
+                .and_then(|n| targets.iter().find(|(i, _)| *i == n))
+                .map_or(Msg::Ignore, |(_, name)| Msg::SpendMember(name.clone(), false))
+        });
         for (i, a) in listed {
             let shown = self.spend_detail == Some(i);
             let label = format!("@{}", a.name);
@@ -200,7 +207,8 @@ impl App {
             let selected = picked.contains(&i);
             let label = format!("@{}", a.name);
             if open {
-                let check = ui::html::checkbox("member", i.to_string()).checked(selected).on_change(move |_| Msg::SpendContext(i));
+                let name = a.name.clone();
+                let check = ui::html::checkbox("member", i.to_string()).checked(selected).on_change(move |_| Msg::SpendMember(name.clone(), true));
                 boxes = boxes.child(ui::html::label().key(i.to_string()).child(check).child(ui::html::span(label.as_str())));
             }
             if picked.is_empty() || selected {

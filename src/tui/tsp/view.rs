@@ -617,19 +617,22 @@ impl App {
         // tern's composer, as omp builds it: the box is the col's role, the
         // / or @ list rises from the caret in it, the picked item selected
         // as ↑↓ move it
-        let list = self.list();
+        let history = self.searching.is_some().then(|| self.found());
+        let list = history.as_ref().map_or_else(|| self.list(), |found| found.iter().map(|&i| self.history_item(i)).collect());
         if !list.is_empty() {
             let picked = format!("{LIST}.{}", self.pick.min(list.len() - 1));
             // Ctrl+R's words marked in each message it found, each on its
             // own: tern's filter marks the query as one run
             let words: Vec<&str> = if self.searching.is_some() { self.input.text().split_whitespace().collect() } else { Vec::new() };
+            let targets: Vec<_> = if let Some(found) = history {
+                found.into_iter().map(|i| PickTarget::History(self.sent[i].clone())).collect()
+            } else {
+                list.iter().map(|(item, _)| PickTarget::Completion(item.clone())).collect()
+            };
             let items = list.into_iter().enumerate().map(|(n, (a, b))| ui::item(marked(&a, &words)).key(n).detail(b));
-            let list = ui::list()
-                .key("list")
-                .selected(picked)
-                .max_lines(LIST_LINES)
-                .children(items)
-                .on_select(|id| Msg::Pick(id.rsplit('.').next().and_then(|n| n.parse().ok()).unwrap_or(0)));
+            let list = ui::list().key("list").selected(picked).max_lines(LIST_LINES).children(items).on_select(move |id| {
+                id.rsplit('.').next().and_then(|n| n.parse::<usize>().ok()).and_then(|n| targets.get(n)).cloned().map_or(Msg::Ignore, Msg::PickTarget)
+            });
             layer.push(
                 ui::overlay()
                     .key("ac")

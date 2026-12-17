@@ -602,7 +602,7 @@ impl App {
                     | tsp::Msg::Goto(_)
                     | tsp::Msg::Pick(_)
                     | tsp::Msg::Read(_)
-                    | tsp::Msg::DiffLine(_)
+                    | tsp::Msg::DiffLine(..)
                     | tsp::Msg::PlanLine(_)
                     | tsp::Msg::ClosePanel
             )
@@ -749,15 +749,7 @@ impl App {
     /// else what `#` offers.
     pub(super) fn list(&self) -> Vec<(String, String)> {
         if self.searching.is_some() {
-            return self
-                .found()
-                .into_iter()
-                .map(|i| {
-                    let lines = self.sent[i].lines().count();
-                    let more = if lines > 1 { format!("+{} lines", lines - 1) } else { String::new() };
-                    (self.sent[i].lines().next().unwrap_or_default().to_owned(), more)
-                })
-                .collect();
+            return self.found().into_iter().map(|i| self.history_item(i)).collect();
         }
         // a pull request or issue written out, not picked, gets its state's colour too
         if refs::on_github(self.input.text()) {
@@ -830,7 +822,7 @@ impl App {
 
     /// What Ctrl+R's query finds in what was sent: each message with every
     /// word of it, in any case, newest first.
-    fn found(&self) -> Vec<usize> {
+    pub(super) fn found(&self) -> Vec<usize> {
         let words: Vec<String> = self.input.text().split_whitespace().map(str::to_lowercase).collect();
         (0..self.sent.len())
             .rev()
@@ -839,6 +831,12 @@ impl App {
                 words.iter().all(|w| sent.contains(w.as_str()))
             })
             .collect()
+    }
+
+    pub(super) fn history_item(&self, i: usize) -> (String, String) {
+        let lines = self.sent[i].lines().count();
+        let more = if lines > 1 { format!("+{} lines", lines - 1) } else { String::new() };
+        (self.sent[i].lines().next().unwrap_or_default().to_owned(), more)
     }
 
     /// The commands that start with what is typed, while only a `/word` is:

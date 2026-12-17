@@ -1021,19 +1021,25 @@ impl App {
     /// picked one's diff at the right, Approve and Send back under them.
     pub(super) fn diff_panel(&self) -> Option<Node<Msg>> {
         let (id, head, files, pick) = self.diff.as_ref()?;
+        let paths: Vec<_> = files.iter().map(|(path, ..)| path.clone()).collect();
+        let task = *id;
+        let caption = head.clone();
         let items = files.iter().enumerate().map(|(n, (path, _, lines))| {
             let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
             ui::item(name.to_owned()).key(n).detail(dir.to_owned()).value(lines.clone())
         });
-        let list = ui::list()
-            .key("files")
-            .selected(format!("layer.diff.body.split.files.{pick}"))
-            .children(items)
-            .on_select(|s| Msg::DiffFile(s.rsplit('.').next().and_then(|n| n.parse().ok()).unwrap_or(0)));
+        let list = ui::list().key("files").selected(format!("layer.diff.body.split.files.{pick}")).children(items).on_select(move |s| {
+            s.rsplit('.')
+                .next()
+                .and_then(|n| n.parse::<usize>().ok())
+                .and_then(|n| paths.get(n))
+                .map_or(Msg::Ignore, |path| Msg::DiffPath(task, caption.clone(), path.clone()))
+        });
         let shown: Node<Msg> = match (files.get(*pick), *id) {
             // a task in review's lines, as omp's code review: a click on
             // one writes a note on it, shown under it
             (Some((path, patch, _)), Some(task)) => {
+                let target = std::sync::Arc::new(DiffTarget { task, path: path.clone(), patch: patch.clone() });
                 let mut items: Vec<Node<Msg>> = Vec::new();
                 for (n, (mark, num, text)) in patch_rows(patch).into_iter().enumerate() {
                     let Some(num) = num else {
@@ -1048,7 +1054,11 @@ impl App {
                     let label = vec![Span::new(format!("{mark} ")).style(tone), Span::new(text).style("mono")];
                     // its own click: the list's select reaches collab only with the next key
                     items.push(
-                        ui::item(label).key(format!("l{n}")).value(vec![Span::new(num.to_string()).style("muted mono")]).on_click(Msg::DiffLine(n)).into(),
+                        ui::item(label)
+                            .key(format!("l{n}"))
+                            .value(vec![Span::new(num.to_string()).style("muted mono")])
+                            .on_click(Msg::DiffLine(target.clone(), n))
+                            .into(),
                     );
                     for note in self.notes.iter().filter(|x| x.task == task && x.path == *path && x.row == n) {
                         items.push(

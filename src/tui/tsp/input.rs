@@ -307,6 +307,15 @@ impl App {
             }
             Msg::SpendDetail(i) => self.toggle_spend_detail(i),
             Msg::SpendContext(i) => self.toggle_context_selection(i),
+            Msg::SpendMember(name, context) => {
+                if let Some(i) = self.agents.iter().position(|a| !a.removed && a.name == name) {
+                    if context {
+                        self.toggle_context_selection(i);
+                    } else {
+                        self.toggle_spend_detail(i);
+                    }
+                }
+            }
             Msg::SpendMembers(open) => self.spend.context_menu = open,
             Msg::Goto(i) => {
                 self.goto(i);
@@ -500,6 +509,18 @@ impl App {
                 self.key(KeyEvent::from(KeyCode::Tab));
                 focus_editor = true;
             }
+            Msg::PickTarget(target) => {
+                let n = match target {
+                    PickTarget::Completion(item) if self.searching.is_none() => self.list().iter().position(|(label, _)| *label == item),
+                    PickTarget::History(item) if self.searching.is_some() => self.found().iter().position(|&i| self.sent[i] == item),
+                    _ => None,
+                };
+                if let Some(n) = n {
+                    self.pick = n;
+                    focus_editor = self.complete(false);
+                }
+            }
+            Msg::Ignore => return fx,
             Msg::Restart => self.restart(),
             Msg::Resume => self.pause(false),
             Msg::Retry(ix) => self.retry(ix),
@@ -534,10 +555,26 @@ impl App {
                     *row = 0;
                 }
             }
-            Msg::DiffLine(row) => {
-                self.note_on(row);
-                if self.noting.is_some() {
-                    fx.caret = Some(NOTE);
+            Msg::DiffPath(task, head, path) => {
+                if matches!(self.panel, Some((Panel::Diff, _)))
+                    && let Some((current, caption, files, _)) = self.diff.as_ref()
+                    && *current == task
+                    && *caption == head
+                    && let Some(index) = files.iter().position(|(p, ..)| *p == path)
+                {
+                    return self.on_msg(Msg::DiffFile(index));
+                }
+            }
+            Msg::DiffLine(target, row) => {
+                if matches!(self.panel, Some((Panel::Diff, _)))
+                    && let Some((Some(task), _, files, pick)) = self.diff.as_ref()
+                    && *task == target.task
+                    && files.get(*pick).is_some_and(|(path, patch, _)| *path == target.path && *patch == target.patch)
+                {
+                    self.note_on(row);
+                    if self.noting.is_some() {
+                        fx.caret = Some(NOTE);
+                    }
                 }
             }
             Msg::Model(m) => {

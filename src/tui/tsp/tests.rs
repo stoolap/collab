@@ -5,6 +5,7 @@ use super::*;
 use crate::runtime::agents::TurnRetry::{Never, ProviderText};
 use crate::tui::{AgentEvent, Value};
 
+mod targets;
 mod waiting;
 
 fn tray_card(a: &Agent, role: Option<crate::runtime::hub::Role>, board: &str) -> Node<Msg> {

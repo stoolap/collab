@@ -253,7 +253,22 @@ pub(super) enum EntryAction {
 
 // Debug: a button's use is counted by its variant's name
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum PickTarget {
+    Completion(String),
+    History(String),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct DiffTarget {
+    task: i64,
+    path: String,
+    patch: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum Msg {
+    /// The SDK list did not name an item in its rendered tree.
+    Ignore,
     /// First-run actions, before the group is open.
     Setup(setup::Action),
     /// The choice for a directory with no git commit, before the group opens.
@@ -319,6 +334,7 @@ pub(super) enum Msg {
     ShowAll,
     /// A click on an item of the / or @ list: it is picked, as by ↑↓.
     Pick(usize),
+    PickTarget(PickTarget),
     /// A click on the restart seg of a new build: /restart.
     Restart,
     /// Answer the close confirmation.
@@ -335,6 +351,7 @@ pub(super) enum Msg {
     Spend,
     SpendDetail(usize),
     SpendContext(usize),
+    SpendMember(String, bool),
     /// Spend's members menu opened (true) or closed.
     SpendMembers(bool),
     /// A terminal hit in the current frame.
@@ -371,9 +388,10 @@ pub(super) enum Msg {
     Diff(i64),
     /// A file in the Diff panel's list: its patch shown.
     DiffFile(usize),
+    DiffPath(Option<i64>, String, String),
     /// A line of a task's diff (its row in the file's patch): a note on it
     /// is written.
-    DiffLine(usize),
+    DiffLine(std::sync::Arc<DiffTarget>, usize),
     /// A click on the composer's branch seg: the Branch panel opens, or
     /// closes.
     Branch,
@@ -452,6 +470,11 @@ pub(super) fn button(m: &Msg) -> Option<String> {
         Msg::Entry(_, EntryAction::Retry) => "Retry",
         Msg::Entry(_, EntryAction::CopyError) => "CopyError",
         Msg::Entry(_, EntryAction::Unfold(_)) => "Unfold",
+        Msg::PickTarget(_) => "Pick",
+        Msg::DiffPath(..) => "DiffFile",
+        Msg::DiffLine(..) => "DiffLine",
+        Msg::SpendMember(_, false) => "SpendDetail",
+        Msg::SpendMember(_, true) => "SpendContext",
         _ => "",
     };
     if !command.is_empty() {
@@ -459,7 +482,8 @@ pub(super) fn button(m: &Msg) -> Option<String> {
     }
     if matches!(
         m,
-        Msg::ComposerSend(..)
+        Msg::Ignore
+            | Msg::ComposerSend(..)
             | Msg::Send(_)
             | Msg::Edit(..)
             | Msg::WhyEdit(..)
