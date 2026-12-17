@@ -114,7 +114,8 @@ impl Inventory {
         let lines: Vec<Value> = log.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
         let first = |verb| lines.iter().position(|line| line["dir"] == "out" && line["verb"] == verb).unwrap_or_else(|| panic!("{name}: no {verb}"));
         assert!(first("o") < first("s") && first("s") < first("f") && first("f") < first("x"), "{name}: message order");
-        assert_eq!(lines[first("s")]["body"]["css"], SHEET, "{name}");
+        let sheet = if name == "setup" { crate::tui::setup::SETUP_SHEET } else { SHEET };
+        assert_eq!(lines[first("s")]["body"]["css"], sheet, "{name}");
         assert!(log.contains(marker), "{name}: missing {marker}");
         for private in ["/home/", "/Users/", "/tmp/", "file://", "sk-proj-", "eyJhbGci", "access_token", "refresh_token"] {
             assert!(!log.contains(private), "{name}: recording contains {private}");

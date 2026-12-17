@@ -171,12 +171,17 @@ export async function verifyPalette({ corpus, base, capture, evaluate, send }) {
             panelFill(false), "the light reader tray uses the same white fill");
         }
       }
-      // The setup page already uses the page fill. Its existing text contrast is tracked separately.
-      if (scene !== "setup") {
-        const result = await evaluate(`(${contrast})(${root})`);
-        assert.ok(result.checked > 0, `${name}: no visible text checked`);
-        cases.push({ name, ...result });
+      if (scene === "setup") {
+        const setup = await evaluate(`(() => {
+          const root = ${root};
+          const visible = role => root.querySelector('[data-role="' + role + '"]')?.checkVisibility();
+          return { version: visible('collab.version'), note: visible('collab.setup.note') };
+        })()`);
+        assert.deepEqual(setup, { version: true, note: true }, name);
       }
+      const result = await evaluate(`(${contrast})(${root})`);
+      assert.ok(result.checked > 0, `${name}: no visible text checked`);
+      cases.push({ name, ...result });
       await capture(`palette-${name}`);
       if (scene === "members") {
         await resize(680);
