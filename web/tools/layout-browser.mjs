@@ -497,6 +497,11 @@ async function verifyTurnReceipts({ evaluate, send, shots, capture }) {
     card.querySelector('button').checkVisibility({ opacityProperty: true }))`);
   const move = (x, y) => send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
   const contrast = () => evaluate(`(${visibleContrast})(${root})`);
+  const viewport = `${root}.querySelector('.sf-main-viewport')`;
+  const tab = async (back = false) => {
+    for (const type of ["rawKeyDown", "keyUp"])
+      await send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: back ? 8 : 0 });
+  };
   for (const width of [1100, 360]) for (const dark of [false, true]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 420, deviceScaleFactor: 1, mobile: false });
     await evaluate(`window.drawKind(${JSON.stringify(receipt)}, ${dark}, 0, { reader: true, height: 420 })`);
@@ -554,15 +559,13 @@ async function verifyTurnReceipts({ evaluate, send, shots, capture }) {
   const id = "main.turn.receipt.acts.show";
   const event = { ev: "action", id, act: "peek", sf: "s1" };
   await move(0, 0);
-  await evaluate(`${root}.querySelector('.sf-main-viewport').focus()`);
-  for (const type of ["rawKeyDown", "keyUp"])
-    await send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+  await evaluate(`${viewport}.focus()`);
+  await tab();
   assert.deepEqual(await shown(), [true, true, false], "Tab reveals the first Show button with no hover");
   for (const type of ["keyDown", "keyUp"])
     await send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
   assert.deepEqual(await evaluate("window.kindEvents"), [event], "Show works by Enter");
-  for (const type of ["rawKeyDown", "keyUp"])
-    await send("Input.dispatchKeyEvent", { type, key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, modifiers: 8 });
+  await tab(true);
   assert.deepEqual(await shown(), [false, true, false], "Shift+Tab hides Show again with no hover");
   await send("Emulation.setTouchEmulationEnabled", { enabled: true });
   try {
@@ -584,6 +587,33 @@ async function verifyTurnReceipts({ evaluate, send, shots, capture }) {
   } finally {
     await send("Emulation.setTouchEmulationEnabled", { enabled: false });
   }
+  // Use a native button with no TSP role. An unavailable control must not take the program's Tab.
+  turns.length = 0;
+  await evaluate(`window.drawKind(${JSON.stringify(receipt)}, false, 0, { reader: true })`);
+  await evaluate(`(() => {
+    const button = ${viewport}.appendChild(document.createElement('button'));
+    button.textContent = 'Native button';
+    button.disabled = true;
+    button.addEventListener('click', () => { button.textContent = 'Activated'; });
+    ${viewport}.focus();
+  })()`);
+  await tab();
+  assert.match((await evaluate("window.kindEvents"))[0]?.k ?? "", /\t|\[9(?:;\d+)?u/, "Tab still reaches the program without an available control");
+  await evaluate(`(() => {
+    window.kindEvents.length = 0;
+    ${viewport}.querySelector('button').disabled = false;
+    ${viewport}.focus();
+  })()`);
+  await tab();
+  assert.equal(await evaluate(`${root}.activeElement.textContent`), "Native button");
+  for (const type of ["rawKeyDown", "keyUp"])
+    await send("Input.dispatchKeyEvent", { type, key: " ", code: "Space", windowsVirtualKeyCode: 32 });
+  assert.equal(await evaluate(`${root}.activeElement.textContent`), "Activated");
+  await tab(true);
+  assert.ok(await evaluate(`${root}.activeElement === ${viewport}`), "Shift+Tab returns from a native button to the conversation");
+  assert.deepEqual(await evaluate("window.kindEvents"), [], "native focus and activation do not send program keys");
+  await tab(true);
+  assert.equal(typeof (await evaluate("window.kindEvents"))[0]?.k, "string", "a control after the conversation does not consume Shift+Tab");
   await evaluate(`document.querySelector('main').style.height = '700px'`);
   console.log("Chromium: turn receipts align, wrap and use accessible status colors; Show works by keyboard and touch");
 }

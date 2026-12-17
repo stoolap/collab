@@ -160,6 +160,22 @@ export function nameKeys(store: ViewStore, owner: object, box?: HTMLTextAreaElem
   for (const each of new Set([old, box])) if (each) describe(each, names.filter(name => name.box === each).pop()?.field);
 }
 
+function conversationKey(e: KeyboardEvent, target: HTMLElement, view: HTMLElement | null, root: HTMLElement) {
+  if (!view || e.metaKey || e.ctrlKey || e.altKey) return false;
+  const area = view.closest(".sf-main-area") ?? view;
+  if (!area.contains(target)) return false;
+  if (e.key !== "Tab") return !e.shiftKey && (e.key === "Enter" || e.key === " ") && target.matches("button");
+  if (target.tabIndex < 0) return false;
+  // Enter the conversation only if it has a stop in this direction. From a control, Tab can also leave it.
+  const scope = target === view ? area : root;
+  const direction = e.shiftKey ? globalThis.Node.DOCUMENT_POSITION_PRECEDING : globalThis.Node.DOCUMENT_POSITION_FOLLOWING;
+  for (const el of scope.querySelectorAll<HTMLElement>("button, a[href], input, select, textarea, summary, [tabindex]")) {
+    if (el.tabIndex < 0 || el.matches(":disabled") || el.closest("[inert]")) continue;
+    if (target.compareDocumentPosition(el) & direction && el.checkVisibility({ visibilityProperty: true })) return true;
+  }
+  return false;
+}
+
 /**
  * Take the keys of one surface. `root` is the surface's element, `boxes` the hidden
  * elements that hold the keys and compose IME text at the focused caret.
@@ -291,16 +307,13 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
     const target = e.target as HTMLElement;
     if (!isBox(target) && target.matches("input, textarea, select, [contenteditable]")) return;
+    if ((e.key === "Tab" || e.key === "Enter" || e.key === " ") && conversationKey(e, target, page(), root)) return;
     if (store.tape?.(e)) return e.preventDefault(), keys();
     if (store.tray.key(e, blankDraft)) return e.preventDefault(), keys();
     const node = focused();
     const primary = program.mac ? e.metaKey : e.ctrlKey;
     const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
     if (e.key === "Enter" && plain && store.files && local(node) && store.files.wait(node.id)) return e.preventDefault();
-    // Let Tab enter and leave the receipt actions without changing composer Tab keys.
-    if (e.key === "Tab" && !e.metaKey && !e.ctrlKey && !e.altKey &&
-      (target.closest('[data-role="omp.fleet.receipt.acts"]') ||
-        target === page() && target.querySelector('[data-role="omp.fleet.receipt.acts"] button'))) return;
     if (target === page() && (plain || e.key === " " && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) &&
       ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key)) return;
     // Copy a selection of the page in the browser; paste goes as a paste, not as a key.
