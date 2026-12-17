@@ -362,7 +362,8 @@ fn an_ended_member_or_a_stopped_turn_starts_no_job() {
 
 /// A credential's compaction moves the conversation to a new session as a
 /// job runs: its end is the new session's, read once, there and after a
-/// restart; nothing runs again.
+/// restart; nothing runs again. An end told in the old session before the
+/// move stays read, and the next end is told in the new one.
 #[test]
 fn a_job_a_compaction_moved_ends_once_in_the_new_session() {
     use crate::openai_accounting::Route;
@@ -375,10 +376,18 @@ fn a_job_a_compaction_moved_ends_once_in_the_new_session() {
     let done = crate::store::Ended { usage: &usage, status: Some(200), error: Some("unkept"), tries: 1, ms: 1 };
     let row = crate::store::Request { name: "ann", session: "s", turn: 1, seq: 1, kind: "transition", model: "gpt-5.4", effort: None };
     let row = s.request_add_on(&row, &done, Route::Api).unwrap();
+    // an end the turn told in the old session, then the request rotates
+    let (early, _) = f.start("echo early", Duration::from_secs(30));
+    f.ended();
+    let told = f.jobs.take();
+    assert_eq!(told.iter().map(|e| &*e.id).collect::<Vec<_>>(), [&*early]);
+    s.items_add_told("s", &[item()], &ids(&told)).unwrap();
     let (late, _) = f.start("sleep 0.5; echo late", Duration::from_secs(30));
     let (running, _) = f.start(GROUP, Duration::from_secs(300));
     let summary = [item()];
     f.jobs.moving("s2", || s.rotate_openai_session("ann", "s", "s2", &summary, ("Work.", "[]"), row, Route::Api, &AtomicBool::new(false))).unwrap();
+    f.jobs.settle(told);
+    assert!(f.jobs.take().is_empty(), "the end told before the move waits again");
     f.ended();
     let ended = f.jobs.take();
     assert_eq!(ended.iter().map(|e| &*e.id).collect::<Vec<_>>(), [&*late]);

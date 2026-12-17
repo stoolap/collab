@@ -650,7 +650,7 @@ impl Session {
             // a job whose end was not kept done (the store failed) is told
             // from started: no restart's sweep says it ended again
             job_told: db.prepare("UPDATE calls SET status = 'told' WHERE session = $1 AND call = $2 AND tool = 'job' AND status IN ('started', 'done')")?,
-            jobs_move: db.prepare("UPDATE calls SET session = $1 WHERE session = $2 AND tool = 'job' AND status IN ('started', 'done')")?,
+            jobs_move: db.prepare("UPDATE calls SET session = $1 WHERE session = $2 AND tool = 'job'")?,
             jobs_untold: db.prepare("SELECT call, result FROM calls WHERE session = $1 AND tool = 'job' AND status = 'done' ORDER BY id")?,
             item_add: db.prepare("INSERT INTO openai_items (session, item) VALUES ($1, $2)")?,
             items_get: db.prepare("SELECT item FROM openai_items WHERE session = $1 ORDER BY id")?,
