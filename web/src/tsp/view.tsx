@@ -2,7 +2,7 @@ import { createContext, Fragment, memo, useCallback, useContext, useLayoutEffect
 import type { Node } from "../engine";
 import { ToastLayer, ToastProvider } from "./kinds/chrome";
 import { attrsFor, classes, text, type Renderer } from "./common";
-import { attach } from "./input/fields";
+import { attach, describe } from "./input/fields";
 import { FoldedMain, type FoldOptions, type FoldSlots, type RevealFold } from "./kinds/fold";
 import type { ViewStore } from "./store";
 
@@ -134,6 +134,12 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader }: {
   const body = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
   const ime = useRef<HTMLTextAreaElement>(null);
+  // Set before the fields' layout effects run, so a field focused in the first frame names the text area.
+  const imeRef = useCallback((el: HTMLTextAreaElement | null) => {
+    ime.current = el;
+    store.ime = el ?? undefined;
+    if (el) describe(el);
+  }, [store]);
   const scroll = useRef({ top: 0, end: 0 });
   const followEnd = useCallback(() => {
     const view = scroller.current;
@@ -144,7 +150,6 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader }: {
   }, []);
   useLayoutEffect(() => {
     const keyboard = attach(store, surface.current!, ime.current!, () => scroller.current, followEnd);
-    store.ime = ime.current!;
     store.keys = keyboard.focus;
     // A focus op takes the keys only when nothing else on the page holds them.
     store.onFocus = () => {
@@ -154,7 +159,7 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader }: {
       if (store.focus && (!active || active === active.ownerDocument.body || !active.isConnected || active === host)) keyboard.focus();
     };
     store.onFocus();
-    return () => { keyboard.dispose(); store.onFocus = store.keys = store.ime = undefined; };
+    return () => { keyboard.dispose(); store.onFocus = store.keys = undefined; };
   }, [store, followEnd]);
   useLayoutEffect(() => {
     const view = scroller.current!;
@@ -175,7 +180,7 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader }: {
     if (layer) return fitReaderPanels(el, layer);
   }, [reader, mode]);
   return <StoreContext.Provider value={store}><ToastProvider><div className={classes("sf-surface", reader && mode === "inline" && "sf-reader")} ref={surface} tabIndex={-1} data-theme={dark ? "dark" : "light"} data-mode={text(store.surface.options.mode)}>
-    <textarea className="sf-ime" ref={ime} aria-hidden="true" tabIndex={-1} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} />
+    <textarea className="sf-ime" ref={imeRef} tabIndex={-1} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} />
     <div className="sf-main-viewport" ref={scroller} tabIndex={0} data-following="" onScroll={e => {
       const view = e.currentTarget;
       const top = view.scrollTop;

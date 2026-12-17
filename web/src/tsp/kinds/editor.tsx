@@ -1,7 +1,7 @@
-import { useCallback, useLayoutEffect, useRef, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useId, useLayoutEffect, useRef, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { object } from "../../engine";
 import { classes, number, pick, plain, text, token, type NodeView, type Renderers } from "../common";
-import { clamp, native, place, select, selection, wordAt } from "../input/fields";
+import { clamp, describe, native, place, select, selection, wordAt } from "../input/fields";
 import type { FieldDom, ViewStore } from "../store";
 import { Icon, Keys } from "./symbols";
 import { useStore } from "../view";
@@ -148,6 +148,7 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
   const input = node.kind === "input";
   const box = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const textId = useId();
   const presses = useRef<{ time: number; x: number; y: number; count: number }>(undefined);
   const value = text(p.text) ?? "";
   const readonly = p.readonly === true;
@@ -180,8 +181,8 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
     {ahead && <span className="sf-ed-ahead" data-o={cursor} data-pt="">{hidden ? dots(ahead) : ahead}</span>}
     {preedit && <span className="sf-ed-preedit" data-o={cursor} data-pt="">{hidden ? dots(preedit) : preedit}</span>}
     <span className="sf-caret" />
-    {!preedit && !ahead && (ghost && value ? <span className="sf-ed-ghost" data-o={cursor} data-pt="">{ghost}</span>
-      : !value && !ghost && placeholder ? <span className="sf-ed-ph" data-o={0} data-pt="">{runs(placeholder)}</span> : null)}
+    {!preedit && !ahead && (ghost && value ? <span className="sf-ed-ghost" data-o={cursor} data-pt="" aria-hidden="true">{ghost}</span>
+      : !value && !ghost && placeholder ? <span className="sf-ed-ph" data-o={0} data-pt="" aria-hidden="true">{runs(placeholder)}</span> : null)}
   </span>;
   const body = flow({
     text: value, shown: hidden ? dots(value) : value, cursor, sel: range, decor: readDecor(p.decor, value.length),
@@ -272,15 +273,23 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
   });
 
   const aria = text(p.aria) ?? (input ? secret ? "Password" : plain(placeholder) || "Search" : "Message");
+  const hint = plain(placeholder) || undefined;
+  // The focused field is read from the text area that holds the keys: the box is then no second field.
+  useLayoutEffect(() => {
+    const ime = store.ime;
+    if (!focused || !ime) return;
+    describe(ime, { label: aria, placeholder: hint, multiline: !input, readonly, text: secret ? undefined : textId });
+    return () => describe(ime);
+  }, [store, focused, aria, hint, input, readonly, secret, textId]);
+  const field = focused ? {} : { role: "textbox", "aria-multiline": !input, "aria-readonly": readonly || undefined, "aria-label": aria, "aria-placeholder": hint };
   return <div {...attrs} ref={box as never} onPointerDown={down}
     className={classes(attrs.className, focused && "focused", readonly && "readonly", !value && "empty", lang && "code", !!maxLines && "capped",
       (input || p.nowrap === true) && "nowrap", !!sel && "selecting", secret && "secret", secret && !hidden && "revealed", p.mono === true && "mono")}
-    data-variant={variant === "field" ? "field" : undefined} data-mode={mode?.toLowerCase()} role="textbox"
-    aria-multiline={!input} aria-readonly={readonly || undefined} aria-label={aria} aria-placeholder={plain(placeholder) || undefined}>
+    data-variant={variant === "field" ? "field" : undefined} data-mode={mode?.toLowerCase()} {...field}>
     {input && text(p.prefix) && <span className="sf-in-pre sf-in-well">{text(p.prefix)}</span>}
     {input && text(p.icon) && <span className="sf-in-ic" aria-hidden="true"><Icon name={p.icon} /></span>}
     <div className="sf-ed-scroll" ref={scroller} style={maxLines ? { ["--sf-ed-lines" as string]: maxLines } : undefined}>
-      <div className="sf-ed-text">{body}</div>
+      <div className="sf-ed-text" id={textId}>{body}</div>
     </div>
     {input && text(p.unit) && <span className="sf-in-unit">{text(p.unit)}</span>}
     {input && p.clear === true && value && !readonly && part("sf-in-x", "clear", "Clear", <Icon name="x" />)}

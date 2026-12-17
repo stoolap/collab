@@ -87,7 +87,12 @@ test("editor and input draw Tern's DOM and state classes from the fixtures", () 
       expect(el("main.decor").querySelector(".sf-ed-virt")!.textContent).toBe("  1 problem");
       expect(el("dock.composer").className).toBe("sf sf-editor focused capped");
       expect(el("dock.composer").dataset.variant).toBe("field");
-      expect(el("dock.composer").getAttribute("role")).toBe("textbox");
+      // The focused composer is read from the text area that holds the keys, not a second time from its box.
+      expect(el("dock.composer").getAttribute("role")).toBeNull();
+      expect(el("main.empty").getAttribute("role")).toBe("textbox");
+      const ime = shadow.querySelector(".sf-ime")!;
+      expect(ime.getAttribute("aria-label")).toBe("Message");
+      expect(shadow.getElementById(ime.getAttribute("aria-describedby")!)!.textContent).toBe("A draft in the dock, typed on");
       expect(el("dock.composer").textContent).toBe("A draft in the dock, typed on");
     } else {
       expect(el("main.empty").getAttribute("aria-label")).toBe("Search members");
@@ -105,10 +110,12 @@ test("a secret's text is never in the DOM, its attributes or the text area", () 
   const view = mount(["edit"], [{ id: "token", k: "input", p: { text: "hunter2🧪", secret: true, buttons: [{ act: "copy", icon: "copy" }] } }]);
   view.frame([["focus", "token"]]);
   const field = view.node("token");
-  const everything = () => field.outerHTML + view.ime().value;
+  const everything = () => field.outerHTML + view.ime().outerHTML + view.ime().value;
   expect(field.querySelector(".sf-ed-text")!.textContent).toBe("•".repeat("hunter2🧪".length));
   expect(everything()).not.toContain("hunter2");
-  expect(field.getAttribute("aria-label")).toBe("Password");
+  // A screen reader finds the focused secret by its name and reads none of its text, not even its dots.
+  expect(view.ime().getAttribute("aria-label")).toBe("Password");
+  expect(view.ime().hasAttribute("aria-describedby")).toBe(false);
   view.type("abc");
   expect(field.querySelector(".sf-ed-ahead")!.textContent).toBe("•••");
   expect(everything()).not.toContain("abc");
@@ -119,6 +126,43 @@ test("a secret's text is never in the DOM, its attributes or the text area", () 
   view.frame([["set", "token", { reveal: false }]]);
   expect(everything()).not.toContain("hunter2");
   expect(view.events()).toEqual([]);
+  view.done();
+});
+
+test("the text area that holds the keys is the focused field a screen reader finds, once", () => {
+  const view = mount(["edit"], [
+    { id: "draft", k: "editor", p: { text: "", placeholder: "Message the group", aria: "Message" } },
+    { id: "search", k: "input", p: { text: "lu", placeholder: "Search members", readonly: true } },
+  ]);
+  const ime = view.ime();
+  const named = () => Object.fromEntries(["aria-hidden", "aria-label", "aria-placeholder", "aria-multiline", "aria-readonly"]
+    .map(name => [name, ime.getAttribute(name)]));
+  // The text a screen reader reads from the description: its parts hidden from it are left out.
+  const read = () => {
+    const text = view.shadow().getElementById(ime.getAttribute("aria-describedby") ?? "")?.cloneNode(true) as HTMLElement | undefined;
+    text?.querySelectorAll('[aria-hidden="true"]').forEach(el => el.remove());
+    return text?.textContent;
+  };
+  const boxes = () => [...view.shadow().querySelectorAll('[role="textbox"]')].map(el => (el as HTMLElement).dataset.id);
+  // Keys that wait for shortcuts still go to a named field.
+  expect(named()).toEqual({ "aria-hidden": null, "aria-label": "Program keys", "aria-placeholder": null, "aria-multiline": null, "aria-readonly": null });
+  expect(boxes()).toEqual(["draft", "search"]);
+  view.frame([["focus", "draft"]]);
+  expect(named()).toEqual({ "aria-hidden": null, "aria-label": "Message", "aria-placeholder": "Message the group", "aria-multiline": "true", "aria-readonly": null });
+  // The placeholder is the field's placeholder, not its text.
+  expect(read()).toBe("");
+  expect(boxes()).toEqual(["search"]);
+  view.type("Hi");
+  view.frame([["set", "draft", { text: "Hi", cursor: 2 }]]);
+  expect(read()).toBe("Hi");
+  view.frame([["focus", "search"]]);
+  expect(named()).toEqual({ "aria-hidden": null, "aria-label": "Search members", "aria-placeholder": "Search members", "aria-multiline": "false", "aria-readonly": "true" });
+  expect(read()).toBe("lu");
+  expect(boxes()).toEqual(["draft"]);
+  view.frame([["del", "search"]]);
+  expect(named()["aria-label"]).toBe("Program keys");
+  expect(ime.hasAttribute("aria-describedby")).toBe(false);
+  expect(boxes()).toEqual(["draft"]);
   view.done();
 });
 

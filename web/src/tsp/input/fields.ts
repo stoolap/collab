@@ -99,6 +99,25 @@ export function wordAt(text: string, at: number): [number, number] {
 
 export interface Keyboard { dispose(): void; focus(): void }
 
+/** What a screen reader reads for the focused field. `text` is the id of its drawn text; a secret has none. */
+export interface FieldName { label: string; placeholder?: string; multiline: boolean; readonly: boolean; text?: string }
+
+/**
+ * The hidden text area holds the focus, so it is the field a screen reader finds: it takes the focused
+ * field's name and reads the field's drawn text. Without a focused field it names the program's keys.
+ */
+export function describe(input: HTMLTextAreaElement, field?: FieldName) {
+  const set = (name: string, value?: string) => {
+    if (value === undefined) input.removeAttribute(name);
+    else if (input.getAttribute(name) !== value) input.setAttribute(name, value);
+  };
+  set("aria-label", field?.label ?? "Program keys");
+  set("aria-placeholder", field?.placeholder);
+  set("aria-multiline", field && String(field.multiline));
+  set("aria-readonly", field?.readonly ? "true" : undefined);
+  set("aria-describedby", field?.text);
+}
+
 /**
  * Take the keys of one surface. `root` is the surface's element, `input` the hidden
  * text area that holds the keys and composes IME text at the focused caret.

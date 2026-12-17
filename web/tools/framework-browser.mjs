@@ -8,6 +8,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { imagesReady, verifyImages } from "./image-browser.mjs";
+import { pageFault } from "./page-faults.mjs";
 import { verifyPalette } from "./theme-browser.mjs";
 
 const [base, corpus, shots, ...kinds] = process.argv.slice(2);
@@ -35,12 +36,13 @@ run: try {
   socket = new WebSocket(pages.find(page => page.type === "page").webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { socket.addEventListener("open", resolve); socket.addEventListener("error", reject); });
   const wait = new Map();
-  const requests = [], refused = [];
+  const requests = [], faults = [];
   let id = 0;
   socket.addEventListener("message", event => {
     const message = JSON.parse(event.data);
     if (message.method === "Network.requestWillBeSent") requests.push(message.params.request.url);
-    if (message.method === "Log.entryAdded" && message.params.entry.text.includes("Content Security Policy")) refused.push(message.params.entry.text.slice(0, 200));
+    const fault = pageFault(message);
+    if (fault) faults.push(fault);
     if (!wait.has(message.id)) return;
     wait.get(message.id)(message);
     wait.delete(message.id);
@@ -61,6 +63,9 @@ run: try {
   // Block even a regression's requests before they leave the process. Count the attempts below.
   await send("Network.enable");
   await send("Log.enable");
+  await send("Runtime.enable");
+  // Chromium checks ARIA, as a screen reader would find it, only while its accessibility tree is on.
+  await send("Accessibility.enable");
   await send("Network.setBlockedURLs", { urls: ["*tsp-test-load*"] });
   await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
   await send("Page.navigate", { url: `${base}/framework.html` });
@@ -1574,6 +1579,41 @@ run: try {
     assert.deepEqual(joinKeys(await evaluate("window.kindEvents")), [{ k: "a" }], "copy");
   }
   console.log("Chromium: ↑ and ↓ follow drawn lines; a click, a double click and a drag select; Ctrl+C copies a page selection");
+  // A screen reader finds the focused field once, by its name, with its drawn text; a secret's text stays out of the tree.
+  {
+    const draw = focus => evaluate(`window.drawKind(${JSON.stringify([
+      { dir: "out", verb: "q", body: { q: "hello", v: [1], features: ["edit"] } },
+      { dir: "out", verb: "o", body: { id: "s1", mode: "screen" } },
+      { dir: "out", verb: "f", body: { sf: "s1", s: 1, ops: [["add", "main", "s1", null, { id: "main", k: "col", c: [
+        { id: "ed", k: "editor", p: { text: "Hello there", placeholder: "Message the group" } },
+        { id: "find", k: "input", p: { text: "", placeholder: "Search members", readonly: true } },
+        { id: "key", k: "input", p: { text: "hunter2", secret: true } },
+      ] }], ["focus", focus]] } },
+    ])}, false)`);
+    const fields = async () => {
+      const { nodes } = await send("Accessibility.getFullAXTree");
+      const prop = (node, name) => node.properties?.find(p => p.name === name)?.value.value;
+      const boxes = nodes.filter(node => !node.ignored && ["textbox", "searchbox"].includes(node.role?.value));
+      return { tree: JSON.stringify(nodes), boxes: boxes.map(node => ({ name: node.name?.value, focused: !!prop(node, "focused"),
+        description: node.description?.value, multiline: !!prop(node, "multiline"), readonly: !!prop(node, "readonly") })) };
+    };
+    const message = { name: "Message", multiline: true, readonly: false };
+    const search = { name: "Search members", multiline: false, readonly: true };
+    const password = { name: "Password", multiline: false, readonly: false };
+    const sorted = boxes => boxes.toSorted((a, b) => a.name.localeCompare(b.name));
+    await draw("ed");
+    assert.deepEqual(sorted((await fields()).boxes), [{ ...message, focused: true, description: "Hello there" },
+      { ...password, focused: false, description: undefined }, { ...search, focused: false, description: undefined }], "focused editor");
+    await draw("find");
+    assert.deepEqual(sorted((await fields()).boxes), [{ ...message, focused: false, description: undefined },
+      { ...password, focused: false, description: undefined }, { ...search, focused: true, description: undefined }], "focused input");
+    await draw("key");
+    const secret = await fields();
+    assert.deepEqual(sorted(secret.boxes), [{ ...message, focused: false, description: undefined },
+      { ...password, focused: true, description: undefined }, { ...search, focused: false, description: undefined }], "focused secret");
+    assert.ok(!secret.tree.includes("hunter2"), "a secret's text is in the accessibility tree");
+  }
+  console.log("Chromium: the accessibility tree has each field once; the focused one is named, read and never holds a secret");
   // `el`: its forms submit nothing, its text and dropped attributes run nothing and load nothing.
   {
     const records = readFileSync(new URL("el.jsonl", fixtures), "utf8").trim().split("\n").map(JSON.parse).filter(record => record.dir === "out");
@@ -1706,7 +1746,9 @@ run: try {
       await capture(`kind-${kind}${dark ? "-dark" : ""}`);
     }
   }
-  assert.deepEqual(refused, [], "the page's own Content Security Policy refused a load");
+  // The hostile sheet above sends an `@import` on purpose: Chromium drops it with a warning, and the program hears it as dropped.
+  assert.deepEqual(faults.filter(fault => !fault.startsWith("javascript warning: @import rules are not allowed here.")), [],
+    "the page logged a refused load, an accessibility warning or an error");
 } finally {
   socket?.close();
   chrome.kill();

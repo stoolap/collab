@@ -8,6 +8,7 @@ import { copyFileSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { pageFault } from "../web/tools/page-faults.mjs";
 
 const [exe, output] = process.argv.slice(2);
 assert(exe, "Pass the Collab executable.");
@@ -73,7 +74,7 @@ const startTern = async () => {
 
 let cdp, next = 0, disconnects = 0;
 let inviteInBrowser = false;
-const refused = [];
+const faults = [];
 let pairingCode;
 const pending = new Map();
 function send(method, params = {}) {
@@ -557,7 +558,8 @@ try {
   cdp.addEventListener("message", ({ data }) => {
     const reply = JSON.parse(data);
     if (reply.method === "Network.webSocketClosed") disconnects++;
-    if (reply.method === "Log.entryAdded" && reply.params.entry.text.includes("Content Security Policy")) refused.push(reply.params.entry.text.slice(0, 200));
+    const fault = pageFault(reply);
+    if (fault) faults.push(fault);
     if (reply.method === "Network.webSocketFrameReceived" && reply.params.response.opcode === 2 && pairingCode) {
       const bytes = Buffer.from(reply.params.response.payloadData, "base64");
       inviteInBrowser ||= bytes.includes('"role":"collab.web.code"') || bytes.includes(pairingCode);
@@ -567,6 +569,9 @@ try {
   });
   await send("Network.enable");
   await send("Log.enable");
+  await send("Runtime.enable");
+  // Chromium checks ARIA, as a screen reader would find it, only while its accessibility tree is on.
+  await send("Accessibility.enable");
   await send("Page.enable");
   await send("Page.addScriptToEvaluateOnNewDocument", { source: `
     window.webCloseCodes = [];
@@ -581,7 +586,7 @@ try {
 
   if (automatic) await automaticUpdates();
   else await manualUpdates(baseline, live);
-  assert.deepEqual(refused, [], "the live page's Content Security Policy refused a load");
+  assert.deepEqual(faults, [], "the live page logged a refused load, an accessibility warning or an error");
 } catch (error) {
   const hideCode = text => text.replace(/\b\d{3} \d{3}\b/g, "[pairing code hidden]");
   for (const { proc, out, err } of children) console.error(`${proc.spawnfile}:\n${hideCode(out.slice(-4000))}\n${hideCode(err.slice(-4000))}`);
