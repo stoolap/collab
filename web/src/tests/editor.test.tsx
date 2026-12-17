@@ -1,0 +1,228 @@
+// @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { act, fireEvent } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import { parseRecording } from "../link";
+import { mountTsp } from "../tsp";
+import { encode, paste } from "../tsp/keys";
+import { aheadMs } from "../tsp/store";
+
+const out = (verb: string, body: unknown) => ({ dir: "out" as const, verb, body });
+const modes = { kitty: true, paste: true };
+type Sent = { verb: string; body: Record<string, unknown> };
+
+function mount(features: string[] = ["edit", "send"], fields: unknown[] = [], options: { keys?: { kitty?: boolean; paste?: boolean } } = {}) {
+  const host = document.createElement("main");
+  document.body.append(host);
+  const sent: Sent[] = [];
+  const tsp = mountTsp(host, { ...options, send: message => { if (message.verb !== "r") sent.push(message as Sent); } });
+  let sequence = 0;
+  const frame = (ops: unknown[]) => act(() => tsp.accept(out("f", { sf: "s", s: ++sequence, ops })));
+  act(() => {
+    tsp.accept(out("q", { q: "hello", v: [1], features }));
+    tsp.accept(out("o", { id: "s" }));
+  });
+  frame([["add", "main", "s", null, { id: "main", k: "col", c: fields }]]);
+  const shadow = () => host.firstElementChild!.shadowRoot!;
+  const node = (id: string) => shadow().querySelector<HTMLElement>(`[data-id="${id}"]`)!;
+  const ime = () => shadow().querySelector<HTMLTextAreaElement>(".sf-ime")!;
+  const key = (key: string, init: Partial<KeyboardEventInit> = {}) => act(() => {
+    fireEvent.keyDown(ime(), { key, code: key.length === 1 ? `Key${key.toUpperCase()}` : key, ...init });
+  });
+  // A typed key: its keydown, then the text area's input, as a browser types.
+  const type = (text: string) => {
+    for (const ch of text) {
+      key(ch);
+      act(() => { ime().value = ch; fireEvent.input(ime()); });
+    }
+  };
+  const keys = () => sent.filter(m => m.verb === "k").map(m => m.body.data).join("");
+  const events = () => sent.filter(m => m.verb === "e").map(m => m.body);
+  const done = () => { act(() => tsp.dispose()); host.remove(); };
+  return { tsp, sent, frame, shadow, node, ime, key, type, keys, events, done };
+}
+
+const composer = { id: "draft", k: "editor", p: { text: "A draft in the dock, typed on", sendable: true } };
+afterEach(() => vi.useRealTimers());
+
+test("keys and pastes are the bytes Tern writes to the pty", () => {
+  for (const line of readFileSync("fixtures/keys.jsonl", "utf8").trim().split("\n")) {
+    const c = JSON.parse(line);
+    if (c.paste !== undefined) expect(paste(c.paste, modes)).toBe(c.data);
+    else expect(encode({ key: c.key, code: c.code, shiftKey: !!c.shift, ctrlKey: !!c.ctrl, altKey: !!c.alt, metaKey: !!c.meta }, modes), line).toBe(c.data);
+  }
+  // Without kitty keys and bracketed paste: legacy xterm bytes, and still no control characters.
+  const legacy = { kitty: false, paste: false };
+  const k = (key: string, mods: Partial<Record<"shiftKey" | "ctrlKey" | "altKey" | "metaKey", boolean>> = {}) =>
+    encode({ key, code: key.length === 1 ? `Key${key.toUpperCase()}` : key, shiftKey: false, ctrlKey: false, altKey: false, metaKey: false, ...mods }, legacy);
+  expect([k("Escape"), k("c", { ctrlKey: true }), k("b", { altKey: true }), k("Tab", { shiftKey: true }), k("F1"), k("Enter", { shiftKey: true })])
+    .toEqual(["\x1b", "\x03", "\x1bb", "\x1b[Z", "\x1bOP", "\r"]);
+  expect(paste("a\x1b[201~b", legacy)).toBe("a[201~b");
+});
+
+test("editor and input draw Tern's DOM and state classes from the fixtures", () => {
+  const view = mount([], []);
+  view.done();
+  for (const kind of ["editor", "input"]) {
+    const host = document.createElement("main");
+    document.body.append(host);
+    const tsp = mountTsp(host, { send: () => undefined });
+    act(() => { for (const m of parseRecording(readFileSync(`fixtures/kinds/${kind}.jsonl`, "utf8"))) if (m.dir === "out") tsp.accept(m); });
+    const shadow = host.firstElementChild!.shadowRoot!;
+    const el = (id: string) => shadow.querySelector<HTMLElement>(`[data-id="${id}"]`)!;
+    if (kind === "editor") {
+      expect(el("main.empty").className).toBe("sf sf-editor empty");
+      expect(el("main.empty").querySelector(".sf-ed-ph")!.textContent).toBe("Empty: the placeholder shows");
+      expect(el("main.ghost").querySelector(".sf-ed-prompt")!.textContent).toBe("$ ");
+      expect(el("main.ghost").querySelector(".sf-ed-text")!.textContent).toBe("$ git status --short");
+      expect(el("main.ghost").querySelector(".sf-ed-ghost")!.textContent).toBe("tus --short");
+      expect(el("main.select").querySelector(".sf-ed-sel")!.textContent).toBe("word");
+      expect(el("main.code").className).toBe("sf sf-editor readonly code");
+      expect(el("main.capped").className).toBe("sf sf-editor capped");
+      expect(el("main.decor").querySelector(".sf-t-typo")!.textContent).toBe("typo");
+      expect(el("main.decor").querySelector(".sf-ed-virt")!.textContent).toBe("  1 problem");
+      expect(el("dock.composer").className).toBe("sf sf-editor focused capped");
+      expect(el("dock.composer").dataset.variant).toBe("field");
+      expect(el("dock.composer").getAttribute("role")).toBe("textbox");
+      expect(el("dock.composer").textContent).toBe("A draft in the dock, typed on");
+    } else {
+      expect(el("main.empty").getAttribute("aria-label")).toBe("Search members");
+      expect(el("main.empty").getAttribute("aria-multiline")).toBe("false");
+      expect(el("main.picked").querySelector(".sf-ed-sel")!.textContent).toBe("select all of this");
+      expect(el("main.mono").className).toBe("sf sf-input readonly nowrap mono");
+      expect(el("main.masked").querySelector(".sf-in-suf")!.textContent).toBe("10 characters");
+    }
+    act(() => tsp.dispose());
+    host.remove();
+  }
+});
+
+test("a secret's text is never in the DOM, its attributes or the text area", () => {
+  const view = mount(["edit"], [{ id: "token", k: "input", p: { text: "hunter2🧪", secret: true, buttons: [{ act: "copy", icon: "copy" }] } }]);
+  view.frame([["focus", "token"]]);
+  const field = view.node("token");
+  const everything = () => field.outerHTML + view.ime().value;
+  expect(field.querySelector(".sf-ed-text")!.textContent).toBe("•".repeat("hunter2🧪".length));
+  expect(everything()).not.toContain("hunter2");
+  expect(field.getAttribute("aria-label")).toBe("Password");
+  view.type("abc");
+  expect(field.querySelector(".sf-ed-ahead")!.textContent).toBe("•••");
+  expect(everything()).not.toContain("abc");
+  // The eye shows the text, locally; a change of `reveal` owns it again.
+  act(() => fireEvent.click(field.querySelector(".sf-in-eye")!));
+  expect(field.className).toContain("revealed");
+  expect(field.querySelector(".sf-ed-text")!.textContent).toContain("hunter2");
+  view.frame([["set", "token", { reveal: false }]]);
+  expect(everything()).not.toContain("hunter2");
+  expect(view.events()).toEqual([]);
+  view.done();
+});
+
+test("typed text goes to the program and draws at the caret until a frame shows it", () => {
+  vi.useFakeTimers();
+  const view = mount(["edit"], [composer]);
+  view.frame([["focus", "draft"]]);
+  expect(view.shadow().activeElement).toBe(view.ime());
+  view.type("ab");
+  view.key("Backspace");
+  view.type("ğ🧪");
+  expect(view.keys()).toBe("ab\x7fğ🧪");
+  const ahead = () => view.node("draft").querySelector(".sf-ed-ahead")?.textContent;
+  expect(ahead()).toBe("ağ🧪");
+  // A frame that changes other text does not overwrite it; one that shows it ends it.
+  view.frame([["set", "draft", { placeholder: "x" }]]);
+  expect(ahead()).toBe("ağ🧪");
+  act(() => vi.advanceTimersByTime(aheadMs - 1));
+  expect(ahead()).toBe("ağ🧪");
+  view.frame([["text", "draft", "append", "ağ🧪"]]);
+  expect(ahead()).toBeUndefined();
+  // With no frame that shows it, it goes five seconds after the first frame since the last key.
+  view.type("z");
+  act(() => vi.advanceTimersByTime(aheadMs * 2));
+  expect(ahead()).toBe("z");
+  view.frame([["set", "draft", { cursor: 1 }]]);
+  act(() => vi.advanceTimersByTime(aheadMs));
+  expect(ahead()).toBeUndefined();
+  view.done();
+});
+
+test("native editing sends Tern's edit events, measured against the text after the edits before", () => {
+  const view = mount(["edit", "send"], [composer]);
+  view.frame([["focus", "draft"]]);
+  // As recorded in Tern 0.9.59: ⇧← twice and x, then Ctrl+A and ⌫, then ⇧← in the now empty text.
+  view.key("ArrowLeft", { shiftKey: true });
+  view.key("ArrowLeft", { shiftKey: true });
+  view.type("x");
+  view.key("a", { ctrlKey: true });
+  view.key("Backspace");
+  view.key("ArrowLeft", { shiftKey: true });
+  view.key("ArrowLeft");
+  const edit = (from: number, to: number, text: string, cursor: number, len: number) => ({ ev: "edit", id: "draft", from, to, text, cursor, len, sf: "s" });
+  expect(view.events()).toEqual([edit(27, 29, "x", 28, 29), edit(0, 28, "", 0, 28)]);
+  expect(view.keys()).toBe("\x1b[1;2D\x1b[D");
+  // A frame with the program's text ends the model: ⇧← and → collapse to the end, Ctrl+X cuts.
+  view.frame([["set", "draft", { text: "abc", cursor: 3 }]]);
+  view.key("ArrowLeft", { shiftKey: true });
+  expect(view.node("draft").querySelector(".sf-ed-sel")!.textContent).toBe("c");
+  expect(view.node("draft").className).toContain("selecting");
+  view.key("ArrowRight");
+  view.key("ArrowLeft", { shiftKey: true, ctrlKey: true });
+  view.key("x", { ctrlKey: true, code: "KeyX" });
+  expect(view.events().slice(2)).toEqual([edit(3, 3, "", 3, 3), edit(0, 3, "", 0, 3)]);
+  view.done();
+});
+
+test("undo, send and focus go as Tern's events, each only where Tern sends it", () => {
+  const view = mount(["edit", "undo", "send"], [composer, { id: "other", k: "input", p: { text: "x" } }, { id: "ro", k: "editor", p: { text: "r", readonly: true } }]);
+  view.frame([["focus", "draft"]]);
+  view.key("z", { ctrlKey: true });
+  expect(view.tsp.send("s", "draft", "ship it")).toBe(true);
+  expect(view.tsp.send("s", "other", "no")).toBe(false);
+  act(() => fireEvent.pointerDown(view.node("other"), { button: 0 }));
+  act(() => fireEvent.pointerDown(view.node("ro"), { button: 0 }));
+  expect(view.events()).toEqual([
+    { ev: "undo", id: "draft", sf: "s" },
+    { ev: "send", id: "draft", text: "ship it", sf: "s" },
+    { ev: "focus", id: "other", sf: "s" },
+  ]);
+  view.done();
+  // Without `undo` the key is the program's, and without `send` nothing is sent.
+  const plain = mount(["edit"], [composer]);
+  plain.frame([["focus", "draft"]]);
+  plain.key("z", { ctrlKey: true });
+  expect(plain.tsp.send("s", "draft", "x")).toBe(false);
+  expect(plain.sent).toEqual([{ verb: "k", body: { data: "\x1b[122;5u" } }]);
+  plain.done();
+});
+
+test("a paste and IME text go as text, a paste cannot end itself, and a selection takes both as one edit", () => {
+  const view = mount(["edit"], [composer]);
+  view.frame([["focus", "draft"]]);
+  const pasteText = (text: string) => act(() => {
+    const event = new Event("paste", { bubbles: true, cancelable: true, composed: true });
+    Object.assign(event, { clipboardData: { getData: () => text } });
+    view.ime().dispatchEvent(event);
+  });
+  pasteText("x\x1b[201~\x1b_tsp;e;{}\x1b\\");
+  expect(view.keys()).toBe("\x1b[200~x[201~_tsp;e;{}\\\x1b[201~");
+  act(() => fireEvent.compositionStart(view.ime()));
+  act(() => fireEvent.compositionUpdate(view.ime(), { data: "か" }));
+  expect(view.node("draft").querySelector(".sf-ed-preedit")!.textContent).toBe("か");
+  act(() => fireEvent.compositionEnd(view.ime(), { data: "か" }));
+  expect(view.node("draft").querySelector(".sf-ed-preedit")).toBeNull();
+  expect(view.keys().endsWith("か")).toBe(true);
+  view.key("ArrowLeft", { shiftKey: true });
+  pasteText("ş");
+  expect(view.events()).toEqual([{ ev: "edit", id: "draft", from: 28, to: 29, text: "ş", cursor: 29, len: 29, sf: "s" }]);
+  view.done();
+});
+
+test("the keys stay the program's with no field focused, and a button press does not take them", () => {
+  const view = mount([], [{ id: "go", k: "button", p: { text: "Go" } }]);
+  view.frame([["focus", null]]);
+  act(() => view.ime().focus());
+  view.key("Enter");
+  act(() => { fireEvent.pointerUp(view.node("go"), { button: 0 }); });
+  expect(view.keys()).toBe("\r");
+  view.done();
+});

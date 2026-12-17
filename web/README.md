@@ -105,7 +105,8 @@ per frame. It does not measure browser layout or paint.
 
 `src/tsp/index.tsx` exports `mountTsp(element, { send, dark })`. Give it a
 container with a height. Pass decoded TSP messages to `accept({ dir, verb,
-body })`; `send` receives `r` and `e` messages. The caller owns the transport.
+body })`; `send` receives `r`, `e` and `k` messages, in the order they
+happened. The caller owns the transport.
 Use `theme(dark)` to change appearance and `dispose()` to remove the view.
 `framework.html` starts with an independent layout demo. Pick an SDK JSONL
 recording to inspect its last drawn frame. The library itself processes `x`
@@ -178,8 +179,53 @@ counts code points for an explicit `cols` cap, so wide glyphs can wrap different
 The agent layer owns `chatPart` and the status of decorative role nodes.
 
 This entry does not emulate terminal scrollback, `adopt`, or the terminal's
-screen-buffer stacking policy. The input task adds focus, reveal and scroll
-operations. Text and tool renderers are separate tasks.
+screen-buffer stacking policy. Reveal and scroll operations are a separate
+task. Text and tool renderers are separate tasks.
+
+### Keys, `editor` and `input`
+
+`editor.tsx` draws `editor` and `input`; `fields.ts` takes the keys. The
+program owns the text: nothing typed changes a field until a frame does. As
+in Tern (`tern docs protocol/input`), keys go to the program whichever field
+has the focus, even none, as a `k` message whose `data` holds the bytes Tern
+writes to the pty: kitty keys with flag 1 and bracketed paste. Pass `keys: {
+kitty: false, paste: false }` for legacy xterm bytes. Write `data` to the
+program's input unchanged. Pasted and IME text loses ESC and the other C0 and
+C1 controls except tab and line breaks, so a paste cannot end itself or forge
+an event. `fixtures/keys.jsonl` holds the bytes; a web test checks the
+encoder against it, and a Rust test reads each with the SDK.
+
+Each surface has a hidden text area that holds the keys. A press anywhere on
+the surface gives it the keys, unless the press selected page text. A
+`focus` op moves the live caret and puts the text area at it, so the IME
+composes there. It takes the keys only when nothing else on the page has
+them. A click in an editable field that is not the focus sends `focus`.
+
+The program's last `hello` lists the features: with `edit`, a field without
+`mode` and not `readonly` gets native editing, Tern's selection, keys and
+caret moves as `edit` events. `len` counts the text after the edits sent
+since the program last drew the field. With `undo`, Ctrl+Z (⌘Z) sends
+`undo`. `send(sf, id, text)` sends `send` to a `sendable` field of a program
+with `send`. Ctrl is the primary modifier, and ⌘ on a Mac. Ctrl+C or ⌘C
+copies a page selection in the browser; a paste goes only as a paste. The
+browser keeps Ctrl+W, Ctrl+T, Ctrl+N and Ctrl+Tab, so the program never
+gets them. Text typed at the caret draws as `.sf-ed-ahead` until a frame
+shows it, or 5 s after the first frame since the last key. A secret draws a
+• per UTF-16 unit, its text never enters the DOM or the text area, and
+copying its selection copies dots. `framework.html` logs `k` and an edit's
+text as their lengths only.
+
+Not done yet, with the reason:
+
+- `lang` highlighting and `highlight`: the field gets `.code`. The highlighter
+  comes with the code kinds task.
+- `typeahead`, `hold` and paste mode 5522: collab does not use them, and the
+  hello reply does not list `hold`.
+- `decor` `blob`: image blobs wait for the binary `b` message path.
+- A picker's `anchor.query`, `.elides`: that comes with the picker task.
+- The secret eye is kept per node id, not per `key` among siblings.
+- ↑/↓ keep no column goal over a run of moves; each starts at the caret's x.
+- Touch: the field's hold menu and touch caret moves.
 
 Renderers can call `useNodeValue(id, select)` at the top of their component to
 read another node on the same surface. Return a primitive or a stable reference.
@@ -202,8 +248,9 @@ CHROMIUM=/path/to/chrome node web/framework-browser.mjs http://127.0.0.1:5173
 ```
 
 The same run draws each kind fixture that has a gesture file in
-`fixtures/kinds/events/`, makes those gestures with the real mouse and checks
-that the web sends the events Tern sent for them.
+`fixtures/kinds/events/`, makes those gestures with the real mouse, keyboard
+and IME, and checks that the web sends the events and key bytes Tern sent for
+them.
 
 Pass the exported SDK corpus directory and an existing output directory as the
 last two arguments to capture the independent demo, conversation, permission

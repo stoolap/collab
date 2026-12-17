@@ -19,19 +19,27 @@ const out = lines.map((line) => JSON.parse(line)).filter((m) => m.dir === 'out')
 // unknown kind) is appended to that file as one JSON line. With KINDS_EVENTS
 // set, each user event (a click's `action`, `select`, …) is appended to that
 // file the same way; the terminal's own reports (`ack`, `resize`, …) are not.
+// With KINDS_KEYS set, it asks for kitty keys (flag 1) and bracketed paste, as
+// the TSP SDK does, and appends the key bytes between events as {"k": bytes}.
 const reports = new Set(['ack', 'resize', 'theme', 'motion', 'features', 'visible', 'checkout', 'gone', 'error']);
+const keys = process.env.KINDS_KEYS && process.env.KINDS_EVENTS;
 if (process.stdin.isTTY) process.stdin.setRawMode(true);
+if (keys) process.stdout.write('\x1b[>1u\x1b[?2004h');
 process.stdin.resume();
 let input = '';
 process.stdin.on('data', (chunk) => {
   input += chunk.toString('utf8');
-  let end;
-  while ((end = input.indexOf('\x1b\\')) >= 0) {
+  for (;;) {
+    const at = input.indexOf('\x1b_tsp;');
+    const bytes = at < 0 ? input : input.slice(0, at);
+    if (bytes && keys) appendFileSync(process.env.KINDS_EVENTS, `${JSON.stringify({ k: bytes })}\n`);
+    input = at < 0 ? '' : input.slice(at);
+    const end = input.indexOf('\x1b\\');
+    if (end < 0) break;
     const string = input.slice(0, end);
     input = input.slice(end + 2);
-    const at = string.indexOf('\x1b_tsp;e;');
-    if (at < 0) continue;
-    const event = JSON.parse(string.slice(at + 8));
+    if (!string.startsWith('\x1b_tsp;e;')) continue;
+    const event = JSON.parse(string.slice(8));
     if (event.ev === 'error' && process.env.KINDS_ERRORS) appendFileSync(process.env.KINDS_ERRORS, `${JSON.stringify(event)}\n`);
     if (!reports.has(event.ev) && process.env.KINDS_EVENTS) appendFileSync(process.env.KINDS_EVENTS, `${JSON.stringify(event)}\n`);
   }

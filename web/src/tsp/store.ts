@@ -1,20 +1,95 @@
 import { type Delta, type Node, type Surface } from "../engine";
 import type { EventBody, NodeView, Renderers } from "./common";
+import type { KeyModes } from "./keys";
 
 const empty: readonly string[] = [];
 const regions = new Set(["main", "dock", "layer"]);
 export type SurfaceEvent = EventBody & { sf: string };
+
+/** What one program said and asked for, shared by its surfaces. */
+export interface Program {
+  /** The program features of its last `hello`: `edit`, `undo`, `send`. */
+  features: ReadonlySet<string>;
+  keys: KeyModes;
+  /** ⌘ is the primary modifier, else Ctrl. */
+  mac: boolean;
+  /** Writes bytes to the program's input, as Tern writes keys to the pty. */
+  write(data: string): void;
+}
+
+/** A field's state that only the view keeps. Offsets are UTF-16, in the text the program will hold. */
+export interface FieldLocal {
+  readonly focused?: boolean;
+  /** The native selection, drawn instead of `cursor` and `anchor` while the text is `source`. */
+  readonly sel?: { anchor: number; cursor: number; source: string };
+  /** The text and caret after the `edit` events sent since the program last drew the text `source`. */
+  readonly model?: { text: string; cursor: number; source: string };
+  /** Text typed at `at`, drawn until a frame shows it. */
+  readonly ahead?: { at: number; text: string };
+  readonly preedit?: string;
+  /** The secret's eye, flipped while `reveal` was `prop`: a change of the prop owns it again. */
+  readonly revealed?: { on: boolean; prop: unknown };
+}
+
+/** What native editing asks of a field's drawing: only it knows where the text wraps. */
+export interface FieldDom {
+  /** The offset on the drawn line above or below `offset`, or undefined on the first or last one. */
+  line(offset: number, dir: -1 | 1): number | undefined;
+  /** The start or end of the drawn line that holds `offset`. */
+  edge(offset: number, side: -1 | 1): number;
+}
+
+const none: FieldLocal = {};
+const text = (node?: Node) => typeof node?.props.text === "string" ? node.props.text : "";
+// Text typed ahead goes this long after the first frame since the last key, if no frame shows it.
+export const aheadMs = 5000;
 
 type Press = { id: string; element: HTMLElement; branch: string[]; action: string; resolve: (node: Node) => string | undefined; key?: string; cancelled: boolean };
 
 export class ViewStore {
   readonly #listeners = new Map<string, Set<() => void>>();
   readonly #spent = new Set<string>();
+  readonly #local = new Map<string, FieldLocal>();
+  readonly fields = new Map<string, FieldDom>();
   #press?: Press;
   #sequence = 0;
   #live = true;
+  #ahead?: { id: string; timer?: ReturnType<typeof setTimeout> };
+  /** The node the `focus` op named: it shows the live caret and takes IME and native editing. */
+  focus: string | null = null;
+  /** Runs after a frame moved the focus. */
+  onFocus?: () => void;
+  /** The hidden text area that holds the surface's keys and composes IME text at the focused caret. */
+  ime?: HTMLTextAreaElement;
+  /** Gives the surface the keys. */
+  keys?: () => void;
 
-  constructor(readonly surface: Surface, readonly kinds: Renderers, private readonly send: (event: SurfaceEvent) => void) {}
+  constructor(readonly surface: Surface, readonly kinds: Renderers, private readonly send: (event: SurfaceEvent) => void, readonly program: Program) {}
+
+  local = (id: string) => this.#local.get(id) ?? none;
+
+  setLocal(id: string, next: FieldLocal) {
+    if (this.#local.get(id) === next) return;
+    this.#local.set(id, next);
+    this.#notify(id);
+  }
+
+  /** Typed text draws at `at` until a frame shows it; a key starts its wait again. */
+  typeAhead(id: string, ahead: FieldLocal["ahead"]) {
+    if (this.#ahead) clearTimeout(this.#ahead.timer);
+    this.#ahead = ahead ? { id } : undefined;
+    this.setLocal(id, { ...this.local(id), ahead });
+  }
+
+  #focus(id: string | null) {
+    const previous = this.focus;
+    this.focus = id;
+    if (previous) this.setLocal(previous, { ...this.local(previous), focused: undefined, preedit: undefined });
+    if (id) this.setLocal(id, { ...this.local(id), focused: true });
+    this.onFocus?.();
+  }
+
+  #notify(id: string) { this.#listeners.get(id)?.forEach(notify => notify()); }
 
   node = (id: string) => this.surface.node(id);
   roots = () => this.#roots;
@@ -37,6 +112,7 @@ export class ViewStore {
       delta.changes.some(change => change.type === "del" && press.branch.includes(change.id)))) press.cancelled = true;
     if (this.surface.sequence !== this.#sequence) this.#spent.clear();
     this.#sequence = this.surface.sequence;
+    this.#effects(delta);
     if (!delta || delta.reset || delta.error) {
       this.#listeners.forEach(listeners => listeners.forEach(notify => notify()));
       return;
@@ -50,7 +126,24 @@ export class ViewStore {
     for (const id of touched) this.#listeners.get(id)?.forEach(notify => notify());
   }
 
-  close() { this.#live = false; this.#press = undefined; }
+  close() {
+    this.#live = false;
+    this.#press = undefined;
+    if (this.#ahead) clearTimeout(this.#ahead.timer);
+  }
+
+  // The frame's effects reach the view here: `focus` is the field's; `reveal` and `scroll` the viewport's.
+  #effects(delta?: Delta) {
+    for (const effect of delta?.effects ?? []) if (effect.type === "focus") this.#focus(effect.id);
+    // A frame that drops the focused field clears the focus.
+    if (this.focus && !this.node(this.focus)) this.#focus(null);
+    const ahead = this.#ahead;
+    if (!ahead || !delta || delta.error) return;
+    const local = this.local(ahead.id);
+    const shown = local.ahead && text(this.node(ahead.id)).startsWith(local.ahead.text, local.ahead.at);
+    if (!local.ahead || shown) this.typeAhead(ahead.id, undefined);
+    else ahead.timer ??= setTimeout(() => { if (this.#ahead === ahead) this.typeAhead(ahead.id, undefined); }, aheadMs);
+  }
 
   canAct(id?: string) {
     if (!this.#live || this.surface.error || this.surface.options.listen === false) return false;

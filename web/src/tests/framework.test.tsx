@@ -26,7 +26,7 @@ test("the surface takes its regions, theme and implemented kinds from the same e
     tsp.theme(true);
   });
   const shadow = host.firstElementChild!.shadowRoot!;
-  expect(sent[0]).toMatchObject({ verb: "r", body: { kinds: expect.arrayContaining(["col", "row", "section", "card", "rule", "spacer", "empty", "split", "scroll", "button", "buttons", "list", "item", "field"]) } });
+  expect(sent[0]).toMatchObject({ verb: "r", body: { kinds: expect.arrayContaining(["col", "row", "section", "card", "rule", "spacer", "empty", "split", "scroll", "button", "buttons", "list", "item", "field", "editor", "input"]) } });
   expect(shadow.querySelector(".sf-main")?.outerHTML).toContain('class="sf-region sf-main sf-sans"');
   expect(shadow.querySelector(".sf-main")?.outerHTML).not.toContain("gap-lg");
   expect(shadow.querySelector(".sf-main")?.outerHTML).toContain('data-role="feed"');

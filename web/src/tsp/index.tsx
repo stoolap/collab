@@ -9,13 +9,16 @@ import { CodeView } from "./code";
 import { commonProps, text, type Renderers } from "./common";
 import { controls } from "./controls";
 import { DiffView } from "./diff";
+import { editor } from "./editor";
+import { send as sendText } from "./fields";
 import { images } from "./image";
+import type { KeyModes } from "./keys";
 import { layout } from "./layout";
 import { MarkdownView } from "./markdown";
 import { panes } from "./panes";
 import { Questions } from "./questions";
 import { scopeSheet } from "./sheet";
-import { ViewStore, type SurfaceEvent } from "./store";
+import { ViewStore, type Program, type SurfaceEvent } from "./store";
 import { symbols } from "./symbols";
 import { TextView } from "./text";
 import { SurfaceView } from "./view";
@@ -28,9 +31,10 @@ import layoutCss from "./layout.css?raw";
 import symbolsCss from "./symbols.css?raw";
 import textCss from "./text.css?raw";
 import workCss from "./work.css?raw";
+import editorCss from "./editor.css?raw";
 
 // Each family of kinds brings its own sheet.
-const css = layoutCss + symbolsCss + controlsCss + textCss + codeCss + workCss + imageCss + chatCss;
+const css = layoutCss + symbolsCss + controlsCss + textCss + codeCss + workCss + imageCss + chatCss + editorCss;
 const prose = {
   text: { View: TextView, props: ["text", "spans", "wrap", "truncate", "lines", "measure"] },
   md: { View: MarkdownView, props: ["text", "stream", "head"] },
@@ -52,9 +56,17 @@ export type { NodeView, Renderer } from "./common";
 export type Reply = { r: "hello"; v: 1; term: "web"; kinds: string[]; features: string[]; dark: boolean };
 
 interface Options {
-  send(message: { verb: "r"; body: Reply } | { verb: "e"; body: SurfaceEvent | ({ ev: "error"; msg: string; sf?: string; sheet?: string }) }): void;
+  /**
+   * Everything for the program, in the order it happened. `k` is the bytes Tern
+   * would write to the program's pty for keys, a paste and IME text: write them
+   * to its input unchanged.
+   */
+  send(message: { verb: "r"; body: Reply } | { verb: "e"; body: SurfaceEvent | ({ ev: "error"; msg: string; sf?: string; sheet?: string }) } |
+    { verb: "k"; body: { data: string } }): void;
   renderers?: Renderers;
   dark?: boolean;
+  /** How keys and pastes are written: kitty keys (flag 1) and bracketed paste, as the TSP SDK asks for. Both default on. */
+  keys?: Partial<KeyModes>;
 }
 
 interface Mounted {
@@ -73,7 +85,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
   const doc = host.ownerDocument;
   const mounted = new Map<string, Mounted>();
   const blobs = new Blobs();
-  const renderers = { ...layout, ...panes, ...symbols, ...controls, ...prose, ...work, ...images, ...conversation, ...options.renderers };
+  const renderers = { ...layout, ...panes, ...symbols, ...controls, ...prose, ...work, ...images, ...conversation, ...editor, ...options.renderers };
   const kinds = Object.keys(renderers);
   const registry: Registry = {
     kinds: Object.fromEntries(Object.entries(renderers).map(([kind, { props }]) => [kind, [...commonProps, ...props]])),
@@ -82,6 +94,12 @@ export function mountTsp(host: HTMLElement, options: Options) {
   let dark = options.dark ?? doc.defaultView?.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
   let app: string | undefined;
   const send = (body: SurfaceEvent) => options.send({ verb: "e", body });
+  const platform = (doc.defaultView?.navigator as Navigator & { userAgentData?: { platform: string } } | undefined);
+  const program: Program = {
+    features: new Set(), keys: { kitty: options.keys?.kitty ?? true, paste: options.keys?.paste ?? true },
+    mac: /mac|iphone|ipad/i.test(platform?.userAgentData?.platform ?? platform?.platform ?? ""),
+    write: data => options.send({ verb: "k", body: { data } }),
+  };
   const error = (msg: string, sf?: string, sheet?: string) => options.send({ verb: "e", body: { ev: "error", msg, sf, sheet } });
   const render = (view: Mounted) => view.root.render(<BlobContext.Provider value={blobs}><SurfaceView store={view.store} scope={view.scope} dark={dark} app={app} /></BlobContext.Provider>);
   const close = (id: string) => {
@@ -125,7 +143,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
       const content = doc.createElement("div");
       content.className = "sf-host";
       shadow.append(style, content);
-      const store = new ViewStore(surface, renderers, send);
+      const store = new ViewStore(surface, renderers, send, program);
       view = { host: container, shadow, store, root: createRoot(content), scope: `sf${++nextScope}`, sheets: new Map() };
       mounted.set(surface.id, view);
       host.append(container);
@@ -140,6 +158,8 @@ export function mountTsp(host: HTMLElement, options: Options) {
     hello: body => {
       if (!object(body) || body.q !== "hello") return;
       app = text(body.app);
+      // Each hello replaces the program features of the last one.
+      program.features = new Set(Array.isArray(body.features) ? body.features.filter(f => typeof f === "string") : []);
       for (const view of mounted.values()) render(view);
       if (Array.isArray(body.v) && body.v.includes(1)) {
         options.send({ verb: "r", body: { r: "hello", v: 1, term: "web", kinds: [...kinds], features: ["dock", "styles", "font"], dark } });
@@ -153,6 +173,11 @@ export function mountTsp(host: HTMLElement, options: Options) {
     accept(message: Message) {
       if (message.dir === "out" && message.verb === "b") void blobs.accept(message.body, message.params);
       else replay.accept(message);
+    },
+    /** Submit `text` through composer `id` of surface `sf`, as Tern's `send`: only to a `sendable` field of a program with `send`. */
+    send(sf: string, id: string, text: string) {
+      const view = mounted.get(sf);
+      return view ? sendText(view.store, id, text) : false;
     },
     theme(value: boolean) {
       if (dark === value) return;

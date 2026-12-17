@@ -335,7 +335,11 @@ try {
     window.drawKind = async (records, dark) => {
       window.kind?.dispose();
       window.kindEvents = [];
-      window.kind = mountTsp(host, { dark, send: msg => { if (msg.verb === 'e') window.kindEvents.push(msg.body); } });
+      // Key bytes join the events as {k}, in the order they went, as the Tern recorder writes them.
+      window.kind = mountTsp(host, { dark, send: msg => {
+        if (msg.verb === 'e') window.kindEvents.push(msg.body);
+        else if (msg.verb === 'k') window.kindEvents.push({ k: msg.body.data });
+      } });
       for (const record of records) window.kind.accept(record);
       await tick();
       // Entry fades (a field's note) end before a shot.
@@ -348,13 +352,45 @@ try {
     };
     window.focusOn = id => element(id).focus();
   })()`);
+  // The bytes of keys read in one chunk or in several are the same input.
+  const joinKeys = events => events.reduce((all, event) => {
+    if (event.k !== undefined && all.at(-1)?.k !== undefined) all.at(-1).k += event.k;
+    else all.push({ ...event });
+    return all;
+  }, []);
+  // Tern's harness key commands, made with the real keyboard and IME. The harness names Ctrl `Meta` and Super `Control`.
+  const harness = async (command, text) => {
+    if (command === "type") {
+      for (const ch of text) await send("Input.dispatchKeyEvent", { type: "keyDown", key: ch, text: ch, unmodifiedText: ch });
+      return;
+    }
+    if (command === "preedit") return send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+    if (command === "commit") return send("Input.insertText", { text });
+    assert.equal(command, "key");
+    const parts = text.split("+"), name = parts.pop();
+    const mods = { Alt: 1, Meta: 2, Control: 4, Shift: 8 };
+    const modifiers = parts.reduce((sum, part) => sum + mods[part], 0);
+    const named = { Enter: 13, Tab: 9, Escape: 27, Backspace: 8, Delete: 46, Home: 36, End: 35, PageUp: 33, PageDown: 34,
+      ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
+    const letter = name.length === 1;
+    const key = letter && modifiers & 8 ? name.toUpperCase() : name;
+    const event = { key, code: letter ? `Key${name.toUpperCase()}` : name, windowsVirtualKeyCode: named[name] ?? name.toUpperCase().charCodeAt(0), modifiers };
+    const text_ = name === "Enter" ? "\r" : letter && !(modifiers & 7) ? key : undefined;
+    await send("Input.dispatchKeyEvent", { type: text_ ? "keyDown" : "rawKeyDown", ...event, text: text_ });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", ...event });
+  };
+  const checked = [];
   for (const file of readdirSync(new URL("events/", fixtures)).filter(name => name.endsWith(".gestures"))) {
     const kind = file.slice(0, -".gestures".length);
     const records = readFileSync(new URL(`${kind}.jsonl`, fixtures), "utf8").trim().split("\n").map(JSON.parse).filter(record => record.dir === "out");
     await evaluate(`window.drawKind(${JSON.stringify(records)}, false)`);
     if (shots) await capture(`kind-${kind}`);
     for (const line of readFileSync(new URL(`events/${file}`, fixtures), "utf8").trim().split("\n")) {
-      const [gesture, id] = line.split(" ");
+      const [gesture, id] = line.split(/ (.*)/s);
+      if (gesture !== "click" && gesture !== "dblclick") {
+        await harness(gesture, id);
+        continue;
+      }
       const { x, y } = await evaluate(`window.centerOf(${JSON.stringify(id)})`);
       await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
       for (let clickCount = 1; clickCount <= (gesture === "dblclick" ? 2 : 1); clickCount++) {
@@ -363,13 +399,14 @@ try {
       }
     }
     const tern = readFileSync(new URL(`events/${kind}.events`, fixtures), "utf8").trim().split("\n").map(JSON.parse);
-    assert.deepEqual(await evaluate("window.kindEvents"), tern, kind);
+    assert.deepEqual(joinKeys(await evaluate("window.kindEvents")), joinKeys(tern), kind);
+    checked.push(`${kind} ${tern.length}`);
     if (shots) {
       await evaluate(`window.drawKind(${JSON.stringify(records)}, true)`);
       await capture(`kind-${kind}-dark`);
     }
   }
-  console.log("Chromium: the mouse sends Tern's recorded events for each kind fixture with gestures");
+  console.log(`Chromium: the real mouse and keyboard send Tern's recorded events and key bytes (${checked.join(", ")})`);
   // The real keyboard on a focused button: Enter and Space each send its action once; a busy or disabled button sends nothing.
   // Each press gets a new mount, as an action goes once per frame.
   {
@@ -392,6 +429,66 @@ try {
     assert.deepEqual(sent, [action, action], "keyboard");
   }
   console.log("Chromium: Enter and Space on a focused button send one event each; busy and disabled buttons send none");
+  // Native editing needs the browser's layout: ↑ and ↓ move between drawn lines (soft-wrapped too), a double click
+  // selects a word, a drag selects, and typing replaces the selection with one edit.
+  {
+    const text = "line one\nline two\nline three";
+    const records = [
+      { dir: "out", verb: "q", body: { q: "hello", v: [1], features: ["edit"] } },
+      { dir: "out", verb: "o", body: { id: "s1", mode: "screen" } },
+      { dir: "out", verb: "f", body: { sf: "s1", s: 1, ops: [["add", "main", "s1", null, { id: "main", k: "col", c: [
+        { id: "ed", k: "editor", p: { text } },
+        { id: "wrap", k: "editor", p: { text: "word ".repeat(60).trim(), cursor: 0, max: { w: "30ch" } } },
+        { id: "ro", k: "editor", p: { text: "read only text", readonly: true } },
+      ] }], ["focus", "ed"]] } },
+    ];
+    await evaluate(`window.drawKind(${JSON.stringify(records)}, false)`);
+    await harness("key", "ArrowUp");
+    await harness("key", "ArrowUp");
+    await harness("key", "ArrowUp");
+    await harness("key", "Home");
+    // The point inside a word of the drawn text, found the way the browser lays it out.
+    const pointAt = (id, offset) => evaluate(`(() => {
+      const box = [...document.querySelector('main .tsp-surface').shadowRoot.querySelectorAll('[data-id]')].find(el => el.dataset.id === ${JSON.stringify(id)});
+      const run = [...box.querySelectorAll('[data-o]:not([data-pt])')].filter(el => +el.dataset.o <= ${offset}).at(-1);
+      const range = document.createRange();
+      range.setStart(run.firstChild, ${offset} - run.dataset.o);
+      range.setEnd(run.firstChild, ${offset} - run.dataset.o + 1);
+      const r = range.getBoundingClientRect();
+      return { x: r.x + 1, y: r.y + r.height / 2 };
+    })()`);
+    const press = async ({ x, y }, clickCount = 1, to = undefined) => {
+      await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+      await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount });
+      if (to) await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: to.x, y: to.y, button: "left", buttons: 1 });
+      await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...(to ?? { x, y }), button: "left", buttons: 0, clickCount });
+    };
+    const two = await pointAt("ed", 14);
+    await press(two);
+    await press(two, 2);
+    await harness("type", "2");
+    await press(await pointAt("ed", 0), 1, await pointAt("ed", 4));
+    await harness("key", "Backspace");
+    const edit = (from, to, text, cursor, len) => ({ ev: "edit", id: "ed", from, to, text, cursor, len, sf: "s1" });
+    assert.deepEqual(joinKeys(await evaluate("window.kindEvents")), [
+      edit(17, 17, "", 17, 28), edit(8, 8, "", 8, 28), { k: "\x1b[A" }, edit(0, 0, "", 0, 28),
+      edit(14, 14, "", 14, 28), edit(14, 17, "2", 15, 28), edit(0, 0, "", 0, 26), edit(0, 4, "", 0, 26),
+    ], "native editing");
+    // In a soft-wrapped field, ↓ goes to the next drawn line, not the next paragraph.
+    await evaluate(`window.drawKind(${JSON.stringify(records.map(r => r.verb === "f" ? { ...r, body: { ...r.body, ops: [...r.body.ops.slice(0, 1), ["focus", "wrap"]] } } : r))}, false)`);
+    await harness("key", "ArrowDown");
+    const [down] = await evaluate("window.kindEvents");
+    // The text breaks anywhere, as Tern's does: the next drawn line starts inside a word.
+    assert.ok(down.ev === "edit" && down.from > 0 && down.from < 40, `soft-wrapped ↓: ${JSON.stringify(down)}`);
+    // Ctrl+C over a selection of the page copies in the browser and sends no key; the next key goes to the program.
+    await evaluate("window.kindEvents.length = 0");
+    await press(await pointAt("ro", 0), 1, await pointAt("ro", 8));
+    assert.equal(await evaluate("document.querySelector('main .tsp-surface').shadowRoot.getSelection().toString()"), "read onl");
+    await harness("key", "Meta+c");
+    await harness("type", "a");
+    assert.deepEqual(joinKeys(await evaluate("window.kindEvents")), [{ k: "a" }], "copy");
+  }
+  console.log("Chromium: ↑ and ↓ follow drawn lines; a click, a double click and a drag select; Ctrl+C copies a page selection");
   // A field sends no events of its own: only its look is compared.
   for (const kind of shots ? ["field"] : []) {
     const records = readFileSync(new URL(`${kind}.jsonl`, fixtures), "utf8").trim().split("\n").map(JSON.parse).filter(record => record.dir === "out");

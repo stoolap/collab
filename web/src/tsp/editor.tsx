@@ -1,0 +1,310 @@
+import { useCallback, useLayoutEffect, useRef, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { object } from "../engine";
+import { classes, number, pick, plain, text, token, type NodeView, type Renderers } from "./common";
+import { clamp, native, place, select, selection, wordAt } from "./fields";
+import type { FieldDom, ViewStore } from "./store";
+import { Icon, Keys } from "./symbols";
+import { useStore } from "./view";
+
+type Decor = { from: number; to: number; tokens: string[]; fx?: string };
+
+// Span tokens draw as Tern's stable `sf-t-<token>` classes.
+const tokenClasses = (s: unknown) => (text(s)?.split(/\s+/) ?? []).map(token).filter(Boolean).map(name => `sf-t-${name}`);
+
+function runs(value: unknown): ReactNode {
+  if (typeof value === "string") return value;
+  if (!Array.isArray(value)) return null;
+  return value.map((run, i) => typeof run === "string" ? run : object(run) && typeof run.t === "string"
+    ? <span key={i} className={classes(...tokenClasses(run.s)) || undefined}>{run.t}</span> : null);
+}
+
+function readDecor(value: unknown, length: number): Decor[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap(entry => {
+    if (!object(entry)) return [];
+    const from = Math.min(number(entry.from) ?? 0, length), to = Math.min(number(entry.to) ?? 0, length);
+    return to > from ? [{ from, to, tokens: tokenClasses(entry.s), fx: pick(entry.fx, ["shimmer", "pulse"]) }] : [];
+  });
+}
+
+interface Draw {
+  text: string; shown: string; cursor: number; sel?: [number, number]; decor: Decor[];
+  gutter: unknown[]; virt: unknown[]; prompt: ReactNode; atCaret: ReactNode;
+}
+
+/** The text flow: prompt, then per line its gutter, its runs and its end-of-line text; the caret's parts at the caret. */
+function flow({ text, shown, cursor, sel, decor, gutter, virt, prompt, atCaret }: Draw) {
+  const out: ReactNode[] = [];
+  if (prompt) out.push(<span key="prompt" className="sf-ed-prompt" data-o={0} data-pt="">{prompt}</span>);
+  let start = 0;
+  text.split("\n").forEach((line, i, lines) => {
+    const end = start + line.length;
+    if (gutter.length) out.push(<span key={`g${i}`} className="sf-ed-gutter" aria-hidden="true" data-o={start} data-pt="">{runs(gutter[i])}</span>);
+    const points = new Set([start, end]);
+    for (const at of [cursor, ...(sel ?? []), ...decor.flatMap(d => [d.from, d.to])]) if (at > start && at < end) points.add(at);
+    const sorted = [...points].sort((a, b) => a - b);
+    for (let k = 0; k < sorted.length; k++) {
+      const a = sorted[k], b = sorted[k + 1];
+      if (a === cursor) out.push(atCaret);
+      if (b === undefined) break;
+      const marks = decor.filter(d => d.from <= a && d.to >= b);
+      const cls = classes(sel && a >= sel[0] && b <= sel[1] && "sf-ed-sel", ...marks.flatMap(d => [...d.tokens, d.fx && `sf-fx-${d.fx}`]));
+      out.push(<span key={a} className={cls || undefined} data-o={a}>{shown.slice(a, b)}</span>);
+    }
+    if (virt[i] !== undefined && virt[i] !== "") out.push(<span key={`v${i}`} className="sf-ed-virt" aria-hidden="true" data-o={end} data-pt="">{runs(virt[i])}</span>);
+    if (i < lines.length - 1) {
+      out.push(<span key={`n${i}`} className={sel && end >= sel[0] && end < sel[1] ? "sf-ed-sel" : undefined} data-o={end}>{"\n"}</span>);
+    }
+    start = end + 1;
+  });
+  return out;
+}
+
+// The offset of a point: a run's text measured by the browser, a part that is not text (prompt, ghost) by its place.
+function offsetAt(box: HTMLElement, x: number, y: number) {
+  const area = box.getBoundingClientRect();
+  y = Math.min(Math.max(y, area.top + 1), area.bottom - 1);
+  const doc = box.ownerDocument as Document & { caretPositionFromPoint?(x: number, y: number, options?: { shadowRoots: ShadowRoot[] }): CaretPosition | null };
+  const shadow = box.getRootNode();
+  const position = doc.caretPositionFromPoint?.(x, y, { shadowRoots: shadow instanceof ShadowRoot ? [shadow] : [] });
+  const hit = position?.offsetNode.nodeType === 3 ? position.offsetNode.parentElement?.closest<HTMLElement>("[data-o]") : undefined;
+  if (hit && box.contains(hit)) return +hit.dataset.o! + (hit.dataset.pt === undefined ? Math.min(position!.offset, hit.textContent!.length) : 0);
+  // Past a line's end or in the padding: the nearest run on that line.
+  let best: { at: number; distance: number } | undefined;
+  for (const el of box.querySelectorAll<HTMLElement>("[data-o]")) {
+    if (el.dataset.pt !== undefined) continue;
+    for (const rect of el.getClientRects()) {
+      if (y < rect.top || y > rect.bottom) continue;
+      const left = x <= rect.left, distance = left ? rect.left - x : Math.max(0, x - rect.right);
+      const length = el.textContent === "\n" ? 0 : el.textContent!.length;
+      if (!best || distance < best.distance) best = { at: +el.dataset.o! + (left ? 0 : length), distance };
+    }
+  }
+  return best?.at;
+}
+
+// The place of `offset`: the left of its character, the right of the one before at a line's end, or an empty line's break.
+function rectAt(box: HTMLElement, offset: number) {
+  const char = (at: number) => {
+    for (const el of box.querySelectorAll<HTMLElement>("[data-o]:not([data-pt])")) {
+      const o = +el.dataset.o!, node = el.firstChild;
+      if (!node || o > at) break;
+      if (at >= o + node.textContent!.length) continue;
+      const range = box.ownerDocument.createRange();
+      range.setStart(node, at - o);
+      range.setEnd(node, at - o + 1);
+      const rects = range.getClientRects();
+      return { text: node.textContent![at - o], rect: rects[rects.length - 1] };
+    }
+  };
+  const place = (rect: DOMRect | undefined, side: "left" | "right") => rect && { left: rect[side], top: rect.top, bottom: rect.bottom, height: rect.height };
+  const at = char(offset), before = offset > 0 ? char(offset - 1) : undefined;
+  if (at && at.text !== "\n") return place(at.rect, "left");
+  if (before && before.text !== "\n") return place(before.rect, "right");
+  if (at) return place(at.rect, "left");
+  return place(box.querySelector(".sf-caret")?.getBoundingClientRect(), "left");
+}
+
+function dom(box: HTMLElement): FieldDom {
+  return {
+    line(offset, dir) {
+      const rect = rectAt(box, offset);
+      if (!rect) return;
+      const y = dir < 0 ? rect.top - rect.height / 2 : rect.bottom + rect.height / 2;
+      const area = box.getBoundingClientRect();
+      if (y < area.top || y > area.bottom) return;
+      const target = offsetAt(box, rect.left, y);
+      const moved = target === undefined ? undefined : rectAt(box, target);
+      return moved && Math.abs(moved.top - rect.top) >= rect.height / 2 ? target : undefined;
+    },
+    edge(offset, side) {
+      const rect = rectAt(box, offset);
+      if (!rect) return offset;
+      const area = box.getBoundingClientRect();
+      return offsetAt(box, side < 0 ? area.left : area.right, rect.top + rect.height / 2) ?? offset;
+    },
+  };
+}
+
+function useLocal(store: ViewStore, id: string) {
+  const subscribe = useCallback((notify: () => void) => store.subscribe(id, notify), [store, id]);
+  return useSyncExternalStore(subscribe, () => store.local(id));
+}
+
+// A part that acts: pointer-only, so a press never takes the keys from the program (Tern elements/input).
+const pointerOnly = { onPointerDown: (e: ReactPointerEvent) => { e.preventDefault(); e.stopPropagation(); } };
+
+type Button = { act: string; text?: string; icon?: string; variant: string; keys: string[]; title?: string; disabled: boolean; reason?: string; busy: boolean };
+const readButtons = (value: unknown): Button[] => Array.isArray(value) ? value.flatMap(b => object(b) && text(b.act) ? [{
+  act: text(b.act)!, text: text(b.text), icon: text(b.icon), variant: pick(b.variant, ["primary", "quiet", "danger"]) ?? "default",
+  keys: Array.isArray(b.keys) ? b.keys.map(text).filter((k): k is string => !!k) : [], title: text(b.title),
+  disabled: b.disabled === true || !!text(b.disabled), reason: text(b.disabled), busy: b.busy === true,
+}] : []) : [];
+
+function Field({ node, attrs, emit, canAct }: NodeView) {
+  const store = useStore();
+  const local = useLocal(store, node.id);
+  const p = node.props;
+  const input = node.kind === "input";
+  const box = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const presses = useRef<{ time: number; x: number; y: number; count: number }>(undefined);
+  const value = text(p.text) ?? "";
+  const readonly = p.readonly === true;
+  const focused = !!local.focused;
+  const secret = input && p.secret === true;
+  // The eye is local; a change of `reveal` owns it again.
+  const eye = local.revealed;
+  const hidden = secret && !(eye && eye.prop === p.reveal ? eye.on : p.reveal === true);
+  const sel = selection(store, node);
+  const anchor = p.anchor === undefined || p.anchor === null ? undefined : clamp(value, p.anchor);
+  const cursor = sel ? clamp(value, sel.cursor) : clamp(value, p.cursor);
+  const range: [number, number] | undefined = sel ? [Math.min(sel.anchor, sel.cursor), Math.max(sel.anchor, sel.cursor)].map(at => clamp(value, at)) as [number, number]
+    : anchor !== undefined && anchor !== cursor ? [Math.min(anchor, cursor), Math.max(anchor, cursor)] : undefined;
+  const dots = (s: string) => "•".repeat(s.length);
+  const ghost = !secret && text(p.ghost);
+  const preedit = focused ? local.preedit : undefined;
+  const ahead = focused && !readonly && local.ahead ? local.ahead.text : undefined;
+  const mode = text(p.mode);
+  const lang = !secret ? text(p.lang) : undefined;
+  const maxLines = !input ? number(p.maxLines) : undefined;
+  const placeholder = p.placeholder;
+  const buttons = readButtons(p.buttons);
+  const keys = Array.isArray(p.keys) ? p.keys : typeof p.keys === "string" ? [p.keys] : [];
+  const addons = input && (text(p.icon) || keys.length || p.clear === true || text(p.prefix) || text(p.suffix) || text(p.unit) ||
+    p.stepper === true || secret || buttons.length);
+  const variant = pick(p.variant, ["well", "field"]) ?? (addons || !input && buttons.length ? "field" : "well");
+  const live = canAct();
+
+  const atCaret = <span key="caret" style={{ display: "contents" }}>
+    {ahead && <span className="sf-ed-ahead" data-o={cursor} data-pt="">{hidden ? dots(ahead) : ahead}</span>}
+    {preedit && <span className="sf-ed-preedit" data-o={cursor} data-pt="">{hidden ? dots(preedit) : preedit}</span>}
+    <span className="sf-caret" />
+    {!preedit && !ahead && (ghost && value ? <span className="sf-ed-ghost" data-o={cursor} data-pt="">{ghost}</span>
+      : !value && !ghost && placeholder ? <span className="sf-ed-ph" data-o={0} data-pt="">{runs(placeholder)}</span> : null)}
+  </span>;
+  const body = flow({
+    text: value, shown: hidden ? dots(value) : value, cursor, sel: range, decor: readDecor(p.decor, value.length),
+    gutter: Array.isArray(p.gutter) ? p.gutter : [], virt: Array.isArray(p.virt) ? p.virt : [], prompt: runs(p.prompt), atCaret,
+  });
+
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    store.fields.set(node.id, dom(el));
+    return () => { if (store.fields.get(node.id)) store.fields.delete(node.id); };
+  }, [store, node.id]);
+
+  // Keep the caret in view, or the program's `topline` at the top; the IME composes at the caret.
+  useLayoutEffect(() => {
+    const view = scroller.current, caret = view?.querySelector<HTMLElement>(".sf-caret");
+    if (!view || !caret) return;
+    const line = caret.offsetHeight || 1;
+    const topline = number(p.topline);
+    if (topline !== undefined) view.scrollTop = topline * line;
+    else if (p.followCursor !== false && (focused || !input)) {
+      const at = caret.getBoundingClientRect(), area = view.getBoundingClientRect();
+      if (at.top < area.top) view.scrollTop -= area.top - at.top;
+      else if (at.bottom > area.top + view.clientHeight) view.scrollTop += at.bottom - area.top - view.clientHeight;
+      if (at.left < area.left) view.scrollLeft -= area.left - at.left + 8;
+      else if (at.right > area.left + view.clientWidth) view.scrollLeft += at.right - area.left - view.clientWidth + 8;
+    }
+    if (focused && store.ime) {
+      const rect = caret.getBoundingClientRect();
+      store.ime.style.left = `${rect.left}px`;
+      store.ime.style.top = `${rect.top}px`;
+      store.ime.style.height = `${rect.height}px`;
+    }
+  });
+
+  // A click asks for the keys when the field is not the focus; with native editing it places the caret, a drag selects.
+  const down = (e: ReactPointerEvent<HTMLElement>) => {
+    if (e.button !== 0 || readonly || !live || (e.target as HTMLElement).closest(".sf-in-act")) return;
+    e.preventDefault();
+    const el = box.current!;
+    if (store.focus !== node.id) emit({ ev: "focus" });
+    store.keys?.();
+    const current = store.node(node.id);
+    if (!native(store, current)) return;
+    const at = offsetAt(el, e.clientX, e.clientY) ?? cursor;
+    // A pointerdown's `detail` is always 0: count the presses at one place.
+    const last = presses.current;
+    const count = last && e.timeStamp - last.time < 500 && Math.abs(e.clientX - last.x) < 4 && Math.abs(e.clientY - last.y) < 4 ? last.count + 1 : 1;
+    presses.current = { time: e.timeStamp, x: e.clientX, y: e.clientY, count };
+    if (count === 2) {
+      const [from, to] = wordAt(value, at);
+      return select(store, current, from, to);
+    }
+    if (count >= 3) return select(store, current, 0, value.length);
+    place(store, current, at);
+    const target = e.currentTarget;
+    target.setPointerCapture?.(e.pointerId);
+    const move = (event: PointerEvent) => {
+      const to = offsetAt(el, event.clientX, event.clientY);
+      const now = store.node(node.id);
+      if (to !== undefined && now && native(store, now)) select(store, now, at, to);
+    };
+    const up = () => { target.removeEventListener("pointermove", move); target.removeEventListener("pointerup", up); };
+    target.addEventListener("pointermove", move);
+    target.addEventListener("pointerup", up);
+  };
+
+  const act = (name: string) => {
+    if (!live) return;
+    if (name === "copy") return void navigator.clipboard?.writeText(value).catch(() => undefined);
+    emit({ ev: "action", act: name });
+  };
+  const part = (cls: string, name: string, label: string, content: ReactNode, inert = false) =>
+    <button type="button" className={classes(cls, "sf-in-act", inert && "disabled")} data-act={name} aria-label={label} title={label}
+      disabled={inert || undefined} {...pointerOnly} onClick={e => { e.stopPropagation(); if (!inert) act(name); }}>{content}</button>;
+  const attached = buttons.map((b, i) => {
+    const inert = b.disabled || b.busy || !live;
+    const label = b.title ?? (b.text || b.act);
+    const icon = b.busy ? <span className="sf-btn-ic"><span className="sf-orbit"><i /></span></span> : b.icon && <span className="sf-btn-ic"><Icon name={b.icon} /></span>;
+    const inset = b.variant !== "default";
+    return <button key={i} type="button" data-act={b.act} title={b.reason ?? label} aria-label={b.text ? undefined : label}
+      className={classes(inset ? "sf-button sf-in-btn" : "sf-in-seg", "sf-in-act", !b.text && "only-ic", b.disabled && "disabled", b.busy && "busy")}
+      data-variant={inset ? b.variant : undefined} data-size={inset ? "sm" : undefined} disabled={inert || undefined}
+      {...pointerOnly} onClick={e => { e.stopPropagation(); if (!inert) act(b.act); }}>
+      {icon}{b.text && <span className="sf-btn-label">{b.text}</span>}{inset && b.keys.length > 0 && <Keys keys={b.keys} attrs={{ className: "sf-kbd" }} />}
+    </button>;
+  });
+
+  const aria = text(p.aria) ?? (input ? secret ? "Password" : plain(placeholder) || "Search" : "Message");
+  return <div {...attrs} ref={box as never} onPointerDown={down}
+    className={classes(attrs.className, focused && "focused", readonly && "readonly", !value && "empty", lang && "code", !!maxLines && "capped",
+      (input || p.nowrap === true) && "nowrap", !!sel && "selecting", secret && "secret", secret && !hidden && "revealed", p.mono === true && "mono")}
+    data-variant={variant === "field" ? "field" : undefined} data-mode={mode?.toLowerCase()} role="textbox"
+    aria-multiline={!input} aria-readonly={readonly || undefined} aria-label={aria} aria-placeholder={plain(placeholder) || undefined}>
+    {input && text(p.prefix) && <span className="sf-in-pre sf-in-well">{text(p.prefix)}</span>}
+    {input && text(p.icon) && <span className="sf-in-ic" aria-hidden="true"><Icon name={p.icon} /></span>}
+    <div className="sf-ed-scroll" ref={scroller} style={maxLines ? { ["--sf-ed-lines" as string]: maxLines } : undefined}>
+      <div className="sf-ed-text">{body}</div>
+    </div>
+    {input && text(p.unit) && <span className="sf-in-unit">{text(p.unit)}</span>}
+    {input && p.clear === true && value && !readonly && part("sf-in-x", "clear", "Clear", <Icon name="x" />)}
+    {input && keys.length > 0 && !focused && !value && <Keys keys={keys} attrs={{ className: "sf-kbd sf-in-keys", "aria-hidden": "true" } as never} />}
+    {mode && <span className="sf-ed-mode on" data-mode={mode.toLowerCase()} title={`Mode: ${mode.toUpperCase()}`}>{mode.toUpperCase()}</span>}
+    {(input ? text(p.suffix) || secret || buttons.length || p.stepper === true : buttons.length) ? <span className={input ? "sf-in-end" : "sf-ed-btns"}>
+      {input && text(p.suffix) && <span className="sf-in-suf sf-in-well">{text(p.suffix)}</span>}
+      {secret && <button type="button" className={classes("sf-in-seg sf-in-act sf-in-eye only-ic", !hidden && "on")} aria-label={hidden ? "Show" : "Hide"}
+        aria-pressed={!hidden} {...pointerOnly} onClick={e => {
+          e.stopPropagation();
+          if (live) store.setLocal(node.id, { ...store.local(node.id), revealed: { on: hidden, prop: p.reveal } });
+        }}><Icon name="eye" /></button>}
+      {attached}
+      {input && p.stepper === true && <span className="sf-in-step" role="group">
+        {part("sf-in-stepb", "inc", "Increment", "▴", readonly)}
+        {part("sf-in-stepb", "dec", "Decrement", "▾", readonly)}
+      </span>}
+    </span> : null}
+  </div>;
+}
+
+const fieldProps = ["text", "cursor", "anchor", "decor", "ghost", "placeholder", "prompt", "mode", "lang", "highlight", "readonly", "sendable",
+  "typeahead", "hold", "variant", "buttons", "disabled"] as const;
+
+export const editor: Renderers = {
+  editor: { props: [...fieldProps, "maxLines", "nowrap", "topline", "followCursor", "gutter", "virt", "markdown"], View: Field },
+  input: { props: [...fieldProps, "icon", "keys", "mono", "clear", "prefix", "suffix", "unit", "stepper", "secret", "reveal"], View: Field },
+};

@@ -208,6 +208,9 @@ const FOR_ME: &str = "collab.for-me";
 pub(super) const SHEET: &str = include_str!("collab.css");
 
 #[cfg(test)]
+#[path = "tsp/tests/web_keys.rs"]
+mod web_keys;
+#[cfg(test)]
 #[path = "tsp/tests/web_registry.rs"]
 mod web_registry;
 use super::close_screen::LOGO_SVG;

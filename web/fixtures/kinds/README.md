@@ -62,6 +62,11 @@ make the same gestures in the web and compare the events field by field.
   the first does), then `activate`. An item with its own `click` action sends
   that action once for a double click, after the `activate`; the web sends
   it before, as the browser's first click comes first.
+- **`editor`:** the gestures use Tern's harness key names, where `Meta` is the
+  Ctrl key and `Control` is Super. `len` counts the edits Tern sent before,
+  not the keys typed. A click measures its offset in that text, so a click
+  in a field Tern emptied sends nothing. PgUp and PgDn reach the program in
+  this `screen` surface; only an inline surface pages `main` with them.
 - **`toast`:** a toast leaves after 2.2 s (5.2 s for an error, 6 s with an
   action). The shot waits 1.5 s after the last frame.
 - **`overlay`, `picker`:** these are in the `layer` region.

@@ -9,7 +9,12 @@ let surface: ReturnType<typeof mountTsp>;
 
 function show(messages: Iterable<Message>) {
   surface?.dispose();
-  surface = mountTsp(host, { dark, send: message => { events.value = JSON.stringify(message.body); } });
+  // The log shows what was sent, never what was typed: keys and an edit's text (a secret's too) show as their length.
+  surface = mountTsp(host, { dark, send: message => {
+    const body = message.verb === "k" ? { k: `${message.body.data.length} units` }
+      : message.verb === "e" && message.body.ev === "edit" ? { ...message.body, text: `${String(message.body.text).length} units` } : message.body;
+    events.value = JSON.stringify(body);
+  } });
   for (const msg of messages) surface.accept(msg);
 }
 

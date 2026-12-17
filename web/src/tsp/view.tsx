@@ -2,6 +2,7 @@ import { createContext, memo, useCallback, useContext, useLayoutEffect, useMemo,
 import type { Node } from "../engine";
 import { ToastLayer, ToastProvider } from "./chrome";
 import { attrsFor, classes, text, type Renderer } from "./common";
+import { attach } from "./fields";
 import type { ViewStore } from "./store";
 
 const regionIds = ["main", "dock", "layer"] as const;
@@ -13,6 +14,9 @@ function useSelection<T>(store: ViewStore, id: string, select: (node: Node | und
   const subscribe = useCallback((notify: () => void) => store.subscribe(id, notify), [store, id]);
   return useSyncExternalStore(subscribe, () => select(store.node(id), store.node));
 }
+
+/** The surface's store, for the kinds that keep local state: `editor` and `input`. */
+export const useStore = () => useContext(StoreContext)!;
 
 function useNodeValue<T>(id: string, select: (node: Node | undefined, lookup: ViewStore["node"]) => T) {
   return useSelection(useContext(StoreContext)!, id, select);
@@ -63,7 +67,23 @@ function Region({ store, id, scope, app }: { store: ViewStore; id: typeof region
 export function SurfaceView({ store, scope, app, dark }: { store: ViewStore; scope: string; app?: string; dark: boolean }) {
   const scroller = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
+  const surface = useRef<HTMLDivElement>(null);
+  const ime = useRef<HTMLTextAreaElement>(null);
   const pinned = useRef(true);
+  useLayoutEffect(() => {
+    const keyboard = attach(store, surface.current!, ime.current!, () => scroller.current);
+    store.ime = ime.current!;
+    store.keys = keyboard.focus;
+    // A focus op takes the keys only when nothing else on the page holds them.
+    store.onFocus = () => {
+      const el = surface.current;
+      const active = el?.ownerDocument.activeElement;
+      const host = (el?.getRootNode() as ShadowRoot | undefined)?.host;
+      if (store.focus && (!active || active === active.ownerDocument.body || !active.isConnected || active === host)) keyboard.focus();
+    };
+    store.onFocus();
+    return () => { keyboard.dispose(); store.onFocus = store.keys = store.ime = undefined; };
+  }, [store]);
   useLayoutEffect(() => {
     const view = scroller.current!;
     const content = body.current!;
@@ -73,7 +93,8 @@ export function SurfaceView({ store, scope, app, dark }: { store: ViewStore; sco
     observer.observe(view);
     return () => observer.disconnect();
   }, []);
-  return <StoreContext.Provider value={store}><ToastProvider><div className="sf-surface" data-theme={dark ? "dark" : "light"} data-mode={text(store.surface.options.mode)}>
+  return <StoreContext.Provider value={store}><ToastProvider><div className="sf-surface" ref={surface} tabIndex={-1} data-theme={dark ? "dark" : "light"} data-mode={text(store.surface.options.mode)}>
+    <textarea className="sf-ime" ref={ime} aria-hidden="true" tabIndex={-1} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} />
     <div className="sf-main-viewport" ref={scroller} onScroll={e => {
       const view = e.currentTarget;
       pinned.current = view.scrollHeight - view.clientHeight - view.scrollTop < 2;

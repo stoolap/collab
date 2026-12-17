@@ -1,10 +1,12 @@
 #!/bin/sh
 # Record the events Tern sends for each gesture file here. Usage:
 # record.sh [KIND...] (default: every *.gestures). KIND.gestures holds one
-# `click <data-id>` or `dblclick <data-id>` per line; Tern plays ../KIND.jsonl
-# in an offscreen session with fresh settings, makes each gesture on the node
-# with that data-id, and KIND.events gets each user event Tern sent, one JSON
-# line each. src/tests/controls.test.tsx makes the same gestures in the web.
+# `click <data-id>` or `dblclick <data-id>` per line, or a harness key command
+# (`key <combo>`, `type <text>`, `preedit <text>`, `commit <text>`); Tern plays
+# ../KIND.jsonl in an offscreen session with fresh settings, makes each gesture,
+# and KIND.events gets each user event Tern sent, one JSON line each, with the
+# key bytes between them as {"k": bytes}. src/tests/controls.test.tsx and
+# framework-browser.mjs make the same gestures in the web.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 command -v tern >/dev/null || { echo 'record.sh: tern is required' >&2; exit 1; }
@@ -19,10 +21,13 @@ for kind do
   : > "$tmp/$kind.events"
   {
     echo ready
-    echo "run \"KINDS_EVENTS='$tmp/$kind.events' '$node' '$here/../play.mjs' '$here/../$kind.jsonl'\""
+    echo "run \"KINDS_KEYS=1 KINDS_EVENTS='$tmp/$kind.events' '$node' '$here/../play.mjs' '$here/../$kind.jsonl'\""
     echo 'wait 1500'
     while read -r gesture id; do
-      echo "$gesture [data-id=\"$id\"]"
+      case $gesture in
+        click|dblclick) echo "$gesture [data-id=\"$id\"]" ;;
+        *) echo "$gesture $id" ;;
+      esac
       echo 'wait 400'
     done < "$here/$kind.gestures"
     echo 'wait 800'
