@@ -1,6 +1,6 @@
 import { object } from "../../engine";
 import { byData } from "../common";
-import { placed } from "../effects";
+import { placed, visibleHeight } from "../effects";
 import type { ViewStore } from "../store";
 
 /** A position in a surface. It contains identifiers and offsets, never field values. */
@@ -29,9 +29,10 @@ export function capturePosition(root: ShadowRoot, store: ViewStore): Position | 
   if (pane.hasAttribute("data-following") || pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 2) return position;
 
   const bounds = pane.getBoundingClientRect();
+  const bottom = bounds.top + visibleHeight(pane);
   for (const node of pane.querySelectorAll<HTMLElement>("[data-id]")) {
     const row = node.getBoundingClientRect();
-    if (row.height && row.bottom > bounds.top && row.top < bounds.bottom && node.dataset.id) {
+    if (row.height && row.bottom > bounds.top && row.top < bottom && node.dataset.id) {
       position.anchor = { node: node.dataset.id, offset: row.top - bounds.top };
       break;
     }

@@ -1658,16 +1658,20 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
   const scrollbars = () => evaluate(`(() => {
     const root = document.querySelector('.tsp-surface').shadowRoot;
     const surface = root.querySelector('.sf-surface');
+    const view = root.querySelector('.sf-main-viewport');
     const probe = surface.appendChild(document.createElement('i'));
     probe.style.color = 'var(--theme-scroll-thumb)';
     const thumb = getComputedStyle(probe).color;
     probe.remove();
-    const all = [surface, ...surface.querySelectorAll('*')];
+    const all = [surface, ...surface.querySelectorAll('*')].filter(el => el !== view && !el.classList.contains('sf-main-fade'));
     return {
       color: getComputedStyle(surface).scrollbarColor, thumb,
       inherited: all.every(el => getComputedStyle(el).scrollbarColor === getComputedStyle(surface).scrollbarColor),
       wide: all.filter(el => !['thin', 'none'].includes(getComputedStyle(el).scrollbarWidth)).map(el => el.className),
-      gutter: getComputedStyle(root.querySelector('.sf-main-viewport')).scrollbarGutter,
+      gutter: getComputedStyle(view).scrollbarGutter,
+      width: getComputedStyle(view, '::-webkit-scrollbar').width,
+      trackEnd: parseFloat(getComputedStyle(view, '::-webkit-scrollbar-track').marginBottom),
+      overlap: parseFloat(getComputedStyle(view).scrollPaddingBottom),
     };
   })()`);
   await evaluate(`window.drawRecording(${JSON.stringify(dockRecords)}, null, false, true)`);
@@ -1676,7 +1680,8 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
   const dark = await scrollbars();
   for (const bars of [light, dark]) {
     assert.ok(bars.color === `${bars.thumb} rgba(0, 0, 0, 0)` && bars.inherited && !bars.wide.length &&
-      bars.gutter === "stable both-edges", `themed thin scrollbars: ${JSON.stringify(bars)}`);
+      bars.gutter === "stable both-edges" && bars.width === "10px" && bars.trackEnd === bars.overlap && bars.overlap > 0,
+    `themed thin scrollbars stop above the dock: ${JSON.stringify(bars)}`);
   }
   assert.notEqual(light.thumb, dark.thumb, "the scrollbar thumb follows a theme change at once");
   await send("Emulation.setEmulatedMedia", { features: [{ name: "forced-colors", value: "active" }] });

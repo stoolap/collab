@@ -158,6 +158,10 @@
   --theme-jump-label-size: 20ch;
   --theme-transcript-fade: 64px;
   --theme-transcript-blur: 4px;
+  --theme-transcript-dock-fade-mid: 34px;
+  --theme-transcript-dock-fade-low: 64px;
+  --theme-transcript-dock-fade-end: 96px;
+  --theme-transcript-ink-shadow: 0 0 6px 3px color-mix(in srgb, var(--theme-page) 88%, transparent);
   --theme-orbit-size: 12px;
   --theme-orbit-size-small: 10px;
   --theme-orbit-dot-size: 3px;
@@ -217,6 +221,7 @@
   --theme-hatch: rgb(255 255 255 / 45%);
   --theme-stripe: rgb(255 255 255 / 22%);
   --theme-highlight: rgb(255 255 255 / 20%);
+  --theme-scroll-width: 10px;
   --theme-scroll-thumb: color-mix(in srgb, var(--theme-muted) 45%, transparent);
   --theme-scroll-track: transparent;
   --theme-composer-fill: light-dark(var(--theme-page), var(--theme-panel));

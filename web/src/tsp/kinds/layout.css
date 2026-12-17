@@ -52,37 +52,82 @@
 .sf-layer > .sf-unsupported { margin: auto; width: min(90%, 38rem); max-height: 85%; overflow: auto; padding: var(--theme-space-10); border: 1px solid var(--outline); background: var(--card); }
 .sf-dock { flex: none; gap: var(--theme-space-4); max-height: 45%; overflow: auto; }
 /* --sf-reader-column is the composer's column; a side panel sits beside the conversation only where it fits whole (view.tsx fitReaderPanels). */
-.sf-reader { font: var(--theme-ui-size) / var(--theme-ui-line) var(--sf-sans); letter-spacing: var(--theme-tracking); font-variant-numeric: var(--theme-numbers); --sf-reader-column: 720px; }
+.sf-reader {
+  display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  font: var(--theme-ui-size) / var(--theme-ui-line) var(--sf-sans); letter-spacing: var(--theme-tracking);
+  font-variant-numeric: var(--theme-numbers); --sf-reader-column: 720px;
+}
 :where(.sf-surface :is(button, input, select, textarea)) { font: inherit; letter-spacing: inherit; }
 :where(.sf-surface button) { font-weight: var(--theme-medium); }
-.sf-reader > :is(.sf-main-area, .sf-dock) { margin-left: var(--sf-reader-left, 0px); margin-right: var(--sf-reader-right, 0px); }
-.sf-reader .sf-main-viewport { scrollbar-gutter: stable both-edges; }
-/* The jump is visible only with more content below. Keep the fade inside the scrollbar gutters and out of the scroll range. */
+.sf-reader > :is(.sf-main-area, .sf-dock) { grid-area: 1 / 1; margin-left: var(--sf-reader-left, 0px); margin-right: var(--sf-reader-right, 0px); }
+.sf-reader {
+  --sf-dock-height: 0px;
+  --sf-dock-cover: var(--sf-dock-height);
+  --sf-fade-size: calc(var(--theme-transcript-fade) + var(--sf-dock-cover));
+  --sf-dock-fade-end: min(var(--sf-dock-cover), var(--theme-transcript-dock-fade-end));
+  --sf-blur-lead: var(--theme-space-24);
+  --sf-blur-size: calc(var(--sf-blur-lead) + var(--sf-dock-fade-end));
+}
+/* Extend the transcript and add the same empty space at its tail. The scroll range stays the same. */
+.sf-reader .sf-main-viewport {
+  scroll-padding-block-end: var(--sf-dock-cover); scrollbar-gutter: stable both-edges;
+}
+.sf-reader .sf-main-floats { inset-block-end: var(--sf-dock-height); }
+.sf-reader .sf-main-content { padding-block-end: var(--sf-dock-cover); }
+@supports selector(::-webkit-scrollbar-track) {
+  @media (forced-colors: none) {
+    .sf-reader .sf-main-viewport { scrollbar-width: auto; scrollbar-color: auto; }
+    .sf-reader .sf-main-content { scrollbar-color: var(--theme-scroll-thumb) var(--theme-scroll-track); }
+    .sf-reader .sf-main-viewport::-webkit-scrollbar { width: var(--theme-scroll-width); height: var(--theme-scroll-width); }
+    .sf-reader .sf-main-viewport::-webkit-scrollbar-track { margin-block-end: var(--sf-dock-cover); }
+    .sf-reader .sf-main-viewport::-webkit-scrollbar-thumb { background: var(--theme-scroll-thumb); border-radius: var(--theme-radius-round); }
+  }
+}
+@media (forced-colors: active) {
+  .sf-reader { --sf-dock-cover: 0px; }
+  .sf-reader .sf-main-viewport { margin-block-end: var(--sf-dock-height); }
+  .sf-reader .sf-main-viewport > .sf-main-fade { display: none !important; }
+}
+/* The jump is visible only with more content below. Keep the fade inside the gutters and out of the scroll range. */
 .sf-main-fade {
   display: none; position: sticky; inset-block-end: 0; z-index: 1;
-  block-size: var(--theme-transcript-fade); margin-block-start: calc(-1 * var(--theme-transcript-fade));
+  block-size: var(--sf-fade-size); margin-block-start: calc(-1 * var(--sf-fade-size));
   pointer-events: none; overflow-anchor: none;
 }
 .sf-main-viewport:has(+ .sf-main-floats > .sf-main-jump:not([hidden])) > .sf-main-fade { display: block; }
 .sf-main-fade::before, .sf-main-fade::after { position: absolute; inset: 0; }
 .sf-main-fade::after {
   content: "";
-  background: linear-gradient(transparent, color-mix(in srgb, var(--page) 10%, transparent) 30%,
-    color-mix(in srgb, var(--page) 55%, transparent) 65%, var(--page));
+  background: linear-gradient(transparent, color-mix(in srgb, var(--page) 8%, transparent) calc(var(--theme-transcript-fade) * .5),
+    color-mix(in srgb, var(--page) 18%, transparent) var(--theme-transcript-fade),
+    color-mix(in srgb, var(--page) 52%, transparent) calc(var(--theme-transcript-fade) + min(var(--theme-transcript-dock-fade-mid), var(--sf-dock-fade-end) * .4)),
+    color-mix(in srgb, var(--page) 76%, transparent) calc(var(--theme-transcript-fade) + min(var(--theme-transcript-dock-fade-low), var(--sf-dock-fade-end) * .72)),
+    var(--page) calc(var(--theme-transcript-fade) + var(--sf-dock-fade-end)));
 }
 @supports (backdrop-filter: blur(1px)) {
   .sf-main-fade::before {
     content: "";
+    /* Limit the expensive blur to the top of the dock. The fade extends to the bottom. */
+    inset-block: calc(var(--theme-transcript-fade) - var(--sf-blur-lead)) auto; block-size: var(--sf-blur-size);
     backdrop-filter: blur(var(--theme-transcript-blur));
-    mask-image: linear-gradient(transparent, rgb(0 0 0 / 15%) 24%, rgb(0 0 0 / 80%) 58%, black 84%);
+    mask-image: linear-gradient(transparent, rgb(0 0 0 / 25%) var(--sf-blur-lead), black 50%, black 88%, transparent);
   }
 }
 .sf-reader .sf-main { --sf-block-gap: var(--theme-space-20); width: min(880px, calc(100% - var(--theme-space-12))); margin-inline: auto; padding-block: var(--theme-space-24) var(--theme-space-20); }
 .sf-reader .sf-main > * { min-width: 0; }
-.sf-reader .sf-dock { flex: 0 1 auto; min-height: 0; max-height: calc(100% - min(25%, 108px)); overflow: clip; }
+.sf-reader .sf-dock {
+  position: relative; z-index: 1; align-self: end; min-height: 0;
+  max-height: calc(100% - min(25%, 108px)); overflow: clip; pointer-events: none;
+}
 /* Every dock row stands in the composer's column: one width, the same two edges. */
 .sf-reader .sf-dock { --sf-dock-w: min(var(--sf-reader-column), 100%); }
-.sf-reader .sf-dock > * { width: var(--sf-dock-w); align-self: center; }
+.sf-reader .sf-dock > * { width: var(--sf-dock-w); align-self: center; pointer-events: auto; }
+/* Keep dock labels readable over even the lightest or darkest transcript content. */
+.sf-reader:has(> .sf-main-area > .sf-main-floats > .sf-main-jump:not([hidden])) .sf-dock
+  :is([data-role="omp.working"], [data-role="omp.hud.todo"], [data-role="omp.queue.item"], [data-role="omp.hud.progress"] > .sf-text) {
+  background-color: color-mix(in srgb, var(--page) 88%, transparent);
+  box-shadow: var(--theme-transcript-ink-shadow);
+}
 .sf-reader .sf-dock > :is(.sf-tray, .sf-editor, :has(> .sf-editor)) { flex-shrink: 0; }
 .sf-reader .sf-dock:has(> [data-composer-part="composer"]) {
   padding-block-end: calc(var(--theme-composer-bottom) - var(--sf-pane-inset) + env(safe-area-inset-bottom, 0px));
@@ -114,7 +159,9 @@
    Each row keeps its own fixed columns: a grid shared by the rows laid them all out again on every tick (+15% per frame).
    The times end where the task label's count ends, inside the label's inset. */
 .sf-reader .sf-dock > :has(> [data-role="omp.hud.progress"]) { max-width: none; padding-inline: 0 var(--theme-task-label-inset); }
-.sf-reader [data-role="omp.hud.progress"] > :first-child { flex: 1 1 0; text-align: end; overflow: hidden; text-overflow: ellipsis; }
+.sf-reader [data-role="omp.hud.progress"] > :first-child {
+  flex: 0 1 auto; min-width: 0; margin-inline-start: auto; text-align: end; overflow: hidden; text-overflow: ellipsis;
+}
 .sf-reader [data-role="omp.hud.progress"] > :nth-child(2) { flex: none; }
 .sf-reader [data-role="omp.hud.progress"] > :last-child { flex: none; width: 8ch; white-space: nowrap; text-align: end; font-variant-numeric: var(--theme-numbers); }
 /* The editor and its controls share one raised surface. The tray sits behind its top edge. */
@@ -145,7 +192,7 @@
   }
 }
 .sf-reader .sf-dock > :not(.sf-tray, .sf-editor, :has(> .sf-editor)) { min-height: 0; overflow: auto; }
-.sf-reader .sf-dock > .sf-tool.st-ask { display: flex; flex-direction: column; }
+.sf-reader .sf-dock > .sf-tool.st-ask { display: flex; flex-direction: column; background: var(--page); }
 .sf-reader .sf-dock > .sf-tool.st-ask > :is(.sf-tool-body, .sf-tool-ask.card) { min-height: 0; overflow: auto; }
 .sf-reader .sf-tool-ask.card > .sf-tool-ask-text { min-height: 0; overflow: auto; }
 .sf-reader .sf-tool-ask.card > .sf-tool-ask-foot { flex-shrink: 0; }

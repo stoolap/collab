@@ -3,7 +3,7 @@
 // writes them to the pty, and native editing sends `edit` events. Nothing here
 // changes a field's text; a frame does.
 import type { Node } from "../../engine";
-import { placed } from "../effects";
+import { placed, visibleHeight } from "../effects";
 import { clean, encode, paste } from "./keys";
 import type { FieldLocal, FieldValue, ViewStore } from "../store";
 
@@ -315,8 +315,18 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     const primary = program.mac ? e.metaKey : e.ctrlKey;
     const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
     if (e.key === "Enter" && plain && store.files && local(node) && store.files.wait(node.id)) return e.preventDefault();
-    if (target === page() && (plain || e.key === " " && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) &&
-      ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key)) return;
+    const view = page();
+    if (target === view && (plain || e.key === " " && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) &&
+      ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key)) {
+      if (e.key === "PageUp" || e.key === "PageDown" || e.key === " ") {
+        const height = visibleHeight(view);
+        if (height < view.clientHeight) {
+          e.preventDefault();
+          placed(view, view.scrollTop + (e.key === "PageUp" || e.shiftKey ? -1 : 1) * height * 0.9);
+        }
+      }
+      return;
+    }
     // Copy a selection of the page in the browser; paste goes as a paste, not as a key.
     if (primary && !e.altKey && e.code === "KeyC" && !(local(node) && selection(store, node)) && picked()) return;
     if (primary && !e.altKey && !e.shiftKey && e.code === "KeyV") return keys();
@@ -343,10 +353,9 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     // In an inline surface's dock composer, PgUp and PgDn page `main` unless an overlay is open at its caret.
     if ((e.key === "PageUp" || e.key === "PageDown") && plain && node?.kind === "editor" &&
       (store.surface.options.mode ?? "inline") === "inline" && inDock(store, node) && !caretOverlay(store, node.id)) {
-      const view = page();
       if (view) {
         e.preventDefault();
-        placed(view, view.scrollTop + (e.key === "PageUp" ? -1 : 1) * view.clientHeight * 0.9);
+        placed(view, view.scrollTop + (e.key === "PageUp" ? -1 : 1) * visibleHeight(view) * 0.9);
         return;
       }
     }

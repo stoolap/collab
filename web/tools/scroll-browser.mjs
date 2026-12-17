@@ -5,12 +5,12 @@ import { scrollFrame, scrollScene } from "./scroll-scene.mjs";
 async function verifyScrollJump({ evaluate, send, shots, capture }) {
   const root = "document.querySelector('.tsp-surface').shadowRoot";
   const get = selector => `${root}.querySelector(${JSON.stringify(selector)})`;
-  const view = get(".sf-main-viewport"), jump = get(".sf-main-jump:not([hidden])");
+  const view = get(".sf-main-viewport"), dock = get(".sf-dock"), jump = get(".sf-main-jump:not([hidden])");
   const ticks = () => evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
   const resize = width => send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
   const draw = (records, dark = false, reader = false) => evaluate(`drawKind(${JSON.stringify(records)}, ${dark}, 0, { height: 700, reader: ${reader} })`);
   const wheel = async deltaY => {
-    await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 150, y: 175, deltaX: 0, deltaY });
+    await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: 150, y: 70, deltaX: 0, deltaY });
     await ticks();
   };
   const point = selector => evaluate(`(() => {
@@ -53,8 +53,8 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
     assert.ok(s.gap <= 2 && s.follows && !s.button, JSON.stringify(s));
     assert.ok(await evaluate(`(() => {
       const last = ${view}.querySelector('.sf-main > :last-child').getBoundingClientRect();
-      const pane = ${view}.getBoundingClientRect(); return last.bottom <= pane.bottom + 2 && last.bottom >= pane.top;
-    })()`), "the last row ends inside the viewport after layout settles");
+      const pane = ${view}.getBoundingClientRect(); return last.bottom <= ${dock}.getBoundingClientRect().top + 2 && last.bottom >= pane.top;
+    })()`), "the last row ends above the dock after layout settles");
     assert.deepEqual(await evaluate("kindEvents"), [], "the scroll control sends no event or key");
   };
   const add = (id, parent, node) => ["add", id, parent, null, { id, ...node }];
@@ -152,7 +152,8 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
   const fade = () => evaluate(`(() => {
     const view = ${view}, band = view.querySelector('.sf-main-fade');
     const r = band?.getBoundingClientRect(), blur = band && getComputedStyle(band, '::before');
-    return { height: r?.height ?? 0, bottom: r?.bottom, pageEnd: view.scrollHeight,
+    return { height: r?.height ?? 0, bottom: r?.bottom, pageEnd: view.scrollHeight - view.clientHeight,
+      overlap: parseFloat(getComputedStyle(view).scrollPaddingBottom), viewHeight: view.clientHeight,
       pointer: band && getComputedStyle(band).pointerEvents,
       background: band && getComputedStyle(band, '::after').backgroundImage,
       blur: blur?.backdropFilter, mask: blur?.maskImage };
@@ -170,25 +171,27 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
     const name = `jump-${width}-${dark ? "dark" : "light"}`;
     if (shots) await capture(`${name}-tail`);
     await wheel(-400);
-    const dock = get(".sf-dock");
     await checkPaint(jump);
     const gradient = await fade();
     assert.match(gradient.background, /^linear-gradient\(/, "the clipped transcript fades when more content is below");
-    assert.deepEqual([gradient.height, gradient.pointer, gradient.pageEnd], [64, "none", tail.pageEnd]);
-    assert.ok(Math.abs(gradient.bottom - (await rect(view)).bottom) < 1, "the effect stops at the bottom of the transcript");
+    assert.deepEqual([gradient.pointer, gradient.pageEnd, gradient.viewHeight], ["none", tail.pageEnd, tail.viewHeight]);
+    const dockBox = await rect(dock);
+    assert.ok(gradient.overlap > 0 && Math.abs(gradient.overlap - (dockBox.bottom - dockBox.top)) < 1);
+    assert.ok(Math.abs(gradient.height - 64 - gradient.overlap) < 1);
+    assert.ok(Math.abs(gradient.bottom - dockBox.bottom) < 1, "the transcript fades to the bottom of the dock");
     assert.equal(gradient.blur, "blur(4px)");
     assert.match(gradient.mask, /^linear-gradient\(/);
     if (shots) await capture(`${name}-round`);
     const underFade = await evaluate(`(async () => {
       const view = ${view}, button = ${get('[data-id="fade-button"]')};
-      const bottom = view.getBoundingClientRect().bottom;
+      const bottom = ${dock}.getBoundingClientRect().top;
       const r = button.getBoundingClientRect();
       view.scrollTop += r.top + r.height / 2 - bottom + 24;
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
       const b = button.getBoundingClientRect();
       return { x: b.left + 20, y: b.top + b.height / 2 };
     })()`);
-    assert.ok(Math.abs((await rect(view)).bottom - underFade.y - 24) < 1, "the click is in the faded band");
+    assert.ok(Math.abs((await rect(dock)).top - underFade.y - 24) < 1, "the click is in the faded band");
     for (const type of ["mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, ...underFade, button: "left", clickCount: 1 });
     assert.deepEqual(await evaluate("kindEvents.splice(0)"), [{ ev: "action", id: "fade-button", act: "click", sf: "scroll-scene" }]);
     const [start, stop] = await evaluate(`(async () => {
@@ -196,7 +199,7 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
       const range = document.createRange();
       range.setStart(text, 0); range.setEnd(text, 12);
       const first = range.getBoundingClientRect();
-      view.scrollTop += first.top + first.height / 2 - view.getBoundingClientRect().bottom + 24;
+      view.scrollTop += first.top + first.height / 2 - ${dock}.getBoundingClientRect().top + 24;
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
       const r = range.getBoundingClientRect(), y = Math.round(r.top + r.height / 2);
       return [{ x: Math.round(r.left + 1), y }, { x: Math.round(r.right - 1), y }];
@@ -219,8 +222,10 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
     if (shots) await evaluate(`Promise.all(${jump}.querySelector('.sf-jump-label').getAnimations().map(a => a.finished))`);
     if (shots) await capture(`${name}-expanded`);
     await outside(jump, dock);
+    const readTop = (await state()).top;
     await apply([add("approval", "dock", { k: "text", p: { text: "Approval\n".repeat(5) } })]);
     await outside(jump, dock);
+    assert.equal((await state()).top, readTop, "a taller dock keeps the reading position");
     await apply([add("notice", "dock", { k: "toast", p: { head: "Notice", text: "A notice next to the composer", ttl: 10000 } })]);
     await outside(jump, get(".sf-toast-layer > .toast"));
     await apply([["del", "notice"], ["del", "approval"], side]);
@@ -237,6 +242,63 @@ async function verifyScrollJump({ evaluate, send, shots, capture }) {
       const { x, y } = await point(jump);
       assert.equal(await evaluate(`!!${root}.elementFromPoint(${x}, ${y})?.closest('.sf-ov-card')`), true, "covering panel owns the point");
       if (shots) await capture(`${name}-panel`);
+    }
+    await apply([["del", "side"]]);
+    await evaluate(`${view}.scrollTop = ${view}.scrollHeight; ${view}.dispatchEvent(new Event('scroll'))`);
+    await end();
+    const grown = { text: "The draft grows\n".repeat(4) + "and ends here" };
+    const queued = add("queue", "dock", { k: "text", p: { text: "Next message", role: "omp.queue" } });
+    const approval = add("decision", "dock", { k: "tool", p: { status: "ask", title: "Approval", confirm: "card" }, c: [
+      { id: "decision.body", k: "text", p: { text: "A command to review\n".repeat(30) } },
+    ] });
+    const startDock = (await rect(dock)).top;
+    for (const op of [["set", "draft", grown], queued, approval]) {
+      await apply([op]);
+      await end();
+    }
+    assert.ok((await rect(dock)).top < startDock, "the draft and cards can grow the dock");
+
+    await wheel(-650);
+    const tall = await fade();
+    await apply([["del", "decision"]]);
+    const short = await fade();
+    assert.ok(tall.overlap > short.overlap && short.overlap >= 96, "compare a draft with and without a long approval");
+    assert.equal(tall.background, short.background, "the opacity at a fixed depth does not depend on the dock height");
+    await apply([approval]);
+    const beforePaging = (await state()).top;
+    const visible = (await rect(dock)).top - (await rect(view)).top;
+    await evaluate(`${get(".sf-ime")}.focus({preventScroll:true})`);
+    await key("PageUp", 33);
+    const afterPaging = (await state()).top;
+    assert.ok(beforePaging - afterPaging > 0 && beforePaging - afterPaging <= visible, "paging from the draft cannot skip rows behind the dock");
+    await apply([["scroll", "row.10", "page-down"]]);
+    assert.ok((await state()).top - afterPaging <= visible && (await state()).top > afterPaging, "a program page step uses the visible height");
+    const beforePageKey = (await state()).top;
+    await evaluate(`${view}.focus({preventScroll:true})`);
+    await key("PageDown", 34);
+    const fromPageKey = (await state()).top - beforePageKey;
+    assert.ok(fromPageKey > 0 && fromPageKey <= visible, "PageDown with the transcript focused cannot skip rows");
+    const button = get('[data-id="fade-button"]');
+    const putBehindDock = () => evaluate(`(() => {
+      const view = ${view}, button = ${button}, dock = ${dock};
+      view.scrollTop += button.getBoundingClientRect().top - dock.getBoundingClientRect().top - 16;
+      view.dispatchEvent(new Event('scroll'));
+    })()`);
+    await putBehindDock();
+    assert.ok((await rect(button)).top > (await rect(dock)).top, "the target starts behind the dock");
+    await apply([["reveal", "fade-button", "nearest"]]);
+    await outside(button, dock);
+    await putBehindDock();
+    await evaluate(`${view}.focus({preventScroll:true})`);
+    await key("Tab", 9);
+    assert.equal(await evaluate(`${root}.activeElement === ${button}`), true, "Tab reaches the hidden conversation button");
+    await outside(button, dock);
+    await wheel(-480);
+    const position = (await state()).top;
+    for (const op of [["set", "draft", { text: "Short draft" }], ["del", "queue"], ["del", "decision"]]) {
+      await apply([op]);
+      const resized = await state();
+      assert.equal(resized.top, position, `changing ${op[1]} keeps the reading position: ${JSON.stringify(resized)}`);
     }
   }
   console.log("Chromium: return to end follows again, preserves draft and respects scroll, input, notices and panels");
@@ -896,8 +958,10 @@ export async function verifyScrolling({ evaluate, send, shots, capture }) {
 
     const thumb = await evaluate(`(() => {
       const rect = followView.getBoundingClientRect();
-      const width = followView.offsetWidth - followView.clientWidth;
-      return { x: Math.round(rect.right - width / 2), y: Math.round(rect.bottom - followView.clientHeight ** 2 / followView.scrollHeight / 2), width };
+      const width = (followView.offsetWidth - followView.clientWidth) / 2;
+      const trackEnd = rect.bottom - Number.parseFloat(getComputedStyle(followView).scrollPaddingBottom);
+      const trackHeight = trackEnd - rect.top;
+      return { x: Math.round(rect.right - width / 2), y: Math.round(trackEnd - trackHeight * followView.clientHeight / followView.scrollHeight / 2), width };
     })()`);
     assert.ok(thumb.width > 0, "the test must have a native scrollbar");
     await send("Input.dispatchMouseEvent", { type: "mousePressed", x: thumb.x, y: thumb.y, button: "left", buttons: 1, clickCount: 1 });

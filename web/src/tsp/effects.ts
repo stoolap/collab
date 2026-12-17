@@ -3,6 +3,9 @@ import { byData } from "./common";
 
 const scrolls = (el: Element) => /^(auto|scroll)$/.test(getComputedStyle(el).overflowY);
 const nodeElement = (root: ShadowRoot, id: string) => byData(root, "id", id);
+// The Reader viewport continues behind the dock. Its scroll padding matches that part.
+export const visibleHeight = (el: HTMLElement, style = getComputedStyle(el)) =>
+  Math.max(0, el.clientHeight - (parseFloat(style.scrollPaddingBottom) || 0));
 // A container an effect placed tells its own scroll handler at once, even when it did not move:
 // the main viewport then stops following the bottom, which would undo the effect.
 export const placed = (el: HTMLElement, top: number) => {
@@ -40,8 +43,10 @@ export function revealElement(target: HTMLElement, position: string) {
     if (!scrolls(el) || el.scrollHeight <= el.clientHeight) continue;
     const box = el.getBoundingClientRect(), at = target.getBoundingClientRect();
     const top = at.top - box.top - el.clientTop, bottom = at.bottom - box.top - el.clientTop;
-    const by = position === "start" ? top - (parseFloat(getComputedStyle(el).scrollPaddingTop) || 0)
-      : top < 0 ? top : bottom > el.clientHeight ? Math.min(top, bottom - el.clientHeight) : 0;
+    const style = getComputedStyle(el);
+    const height = visibleHeight(el, style);
+    const by = position === "start" ? top - (parseFloat(style.scrollPaddingTop) || 0)
+      : top < 0 ? top : bottom > height ? Math.min(top, bottom - height) : 0;
     placed(el, el.scrollTop + by);
   }
 }
@@ -52,8 +57,9 @@ function scroll(root: ShadowRoot, id: string, direction: string) {
   let el = target?.classList.contains("sf-picker") ? target.querySelector<HTMLElement>(".pk-scroll") : target;
   while (el && !el.classList.contains("sf-surface") && !scrolls(el)) el = el.parentElement;
   if (!el || el.classList.contains("sf-surface")) return;
-  const line = parseFloat(getComputedStyle(el).lineHeight) || 18;
-  const page = Math.max(line, el.clientHeight - line);
+  const style = getComputedStyle(el);
+  const line = parseFloat(style.lineHeight) || 18;
+  const page = Math.max(line, visibleHeight(el, style) - line);
   const moves: Record<string, number> = {
     "line-up": el.scrollTop - line, "line-down": el.scrollTop + line, "page-up": el.scrollTop - page,
     "page-down": el.scrollTop + page, start: 0, end: el.scrollHeight,

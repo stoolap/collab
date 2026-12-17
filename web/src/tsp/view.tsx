@@ -229,6 +229,8 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader }: {
     scroll.current.top = scroll.current.end = view.scrollTop;
     updateJump(view, 0);
   }, [updateJump]);
+  const mode = text(store.surface.options.mode) ?? "inline";
+  const reading = reader && mode === "inline";
   useLayoutEffect(() => {
     const boxes = store.ime!;
     const keyboard = attach(store, surface.current!, boxes, () => scroller.current, followEnd);
@@ -248,8 +250,20 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader }: {
   useLayoutEffect(() => {
     const view = scroller.current!;
     const content = body.current!;
+    const host = surface.current!;
+    const dock = reading ? host.querySelector<HTMLElement>(":scope > .sf-dock") : null;
+    let overlap = 0;
+    function syncDock() {
+      const height = dock?.getBoundingClientRect().height ?? 0;
+      if (height === overlap) return;
+      overlap = height;
+      host.style.setProperty("--sf-dock-height", `${height}px`);
+    }
+    syncDock();
+    if (dock && view.hasAttribute("data-following")) followEnd();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
+      syncDock();
       if (view.hasAttribute("data-following")) followEnd();
       else {
         scroll.current.end = Math.max(0, view.scrollHeight - view.clientHeight);
@@ -258,15 +272,14 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader }: {
     });
     observer.observe(content);
     observer.observe(view);
-    return () => observer.disconnect();
-  }, [followEnd, updateJump]);
-  const mode = text(store.surface.options.mode) ?? "inline";
+    if (dock) observer.observe(dock, { box: "border-box" });
+    return () => { observer.disconnect(); host.style.removeProperty("--sf-dock-height"); };
+  }, [followEnd, reading, updateJump]);
   useLayoutEffect(() => {
     const el = surface.current!;
     const layer = reader && mode === "inline" && el.querySelector<HTMLElement>(":scope > .sf-layer");
     if (layer) return fitReaderPanels(el, layer, store);
   }, [reader, mode, store]);
-  const reading = reader && mode === "inline";
   return <StoreContext.Provider value={store}><ToastProvider><div className={classes("sf-surface", reading && "sf-reader")} ref={surface} tabIndex={-1} data-theme={dark ? "dark" : "light"} data-mode={text(store.surface.options.mode)}
     onKeyDownCapture={reading ? showTabFocus : undefined} onPointerDownCapture={reading ? hideTabFocus : undefined}><ImagePreview store={store}>
     <textarea className="sf-ime" ref={imeRef} tabIndex={-1} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} />
