@@ -69,6 +69,10 @@ function caps(keys: unknown) {
     keyNames.get(key.toLowerCase()) ?? ([...key].length === 1 || /^f\d+$/i.test(key) ? [key.toUpperCase()] : [key]));
 }
 
+export function KeyChord({ keys }: { keys: string }) {
+  return <span className="kbd" title={keys}>{caps(keys).map(([cap]) => cap).join("")}</span>;
+}
+
 /** Inline keycaps for a node or a control. They do not bind any shortcut. */
 export function Keys({ keys, attrs }: { keys: unknown; attrs?: Partial<NodeAttrs> }) {
   const parsed = caps(keys);

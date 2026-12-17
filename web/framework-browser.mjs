@@ -216,6 +216,38 @@ try {
         await capture(`${kind}${dark ? "-dark" : ""}`);
       }
     }
+    if (kinds.includes("text") && kinds.includes("md")) {
+      const stable = await evaluate(`(async () => {
+        const out = (verb, body) => ({ dir: 'out', verb, body });
+        const frame = (s, ops) => out('f', { sf: 'reading', s, ops });
+        const rows = Array.from({ length: 160 }, (_, i) => ({ id: 'line-' + i, k: 'text', p: { text: 'Reading row ' + i } }));
+        await window.drawRecording([
+          out('o', { id: 'reading' }),
+          frame(1, [['add', 'main', 'reading', null, { id: 'main', k: 'col', c: [
+            ...rows, { id: 'reply', k: 'md', p: { text: '## Stable block\\n\\nTail', stream: true } },
+          ] }]]),
+        ]);
+        const viewport = document.querySelector('.tsp-surface').shadowRoot.querySelector('.sf-main-viewport');
+        const reading = viewport.querySelector('[data-id="line-36"]');
+        const reply = viewport.querySelector('[data-id="reply"]');
+        const block = reply.querySelector('h2');
+        const tick = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const offset = () => reading.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+        viewport.scrollTop = 620;
+        await tick();
+        const before = { offset: offset(), scroll: viewport.scrollTop, height: viewport.scrollHeight };
+        for (let i = 2; i <= 21; i++) {
+          window.recording.accept(frame(i, [['text', 'reply', 'append', '\\n\\nMore words **below**.'], ['text', 'line-159', 'append', ' …more']]));
+          await tick();
+        }
+        return { before, after: { offset: offset(), scroll: viewport.scrollTop, height: viewport.scrollHeight }, sameBlock: !!block && block === reply.querySelector('h2') };
+      })()`);
+      assert.ok(stable.before.scroll > 0 && stable.after.height > stable.before.height, "The fixture must scroll and grow");
+      assert.ok(Math.abs(stable.after.offset - stable.before.offset) < 1, "The reading row moved");
+      assert.equal(stable.after.scroll, stable.before.scroll);
+      assert.equal(stable.sameBlock, true);
+      console.log("Chromium: the reading row and the finished Markdown block stayed put", stable);
+    }
   }
 
   // Each kind fixture with recorded Tern gestures: the real mouse makes them and the web sends what Tern sent.

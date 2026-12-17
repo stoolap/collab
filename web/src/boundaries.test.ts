@@ -8,8 +8,9 @@ const root = fileURLToPath(new URL("./", import.meta.url));
 const layers = {
   engine: ["engine"],
   link: ["link"],
-  core: ["core"],
-  tsp: ["tsp", "engine"],
+  markdown: ["markdown"],
+  core: ["core", "markdown"],
+  tsp: ["tsp", "engine", "markdown"],
   screens: ["screens", "core", "engine", "link"],
 };
 type Layer = keyof typeof layers;
@@ -20,7 +21,7 @@ function canImport(layer: Layer, file: string, name: string) {
     return layers[layer].includes(path.split(sep)[0]);
   }
   if (isAbsolute(name) || name.startsWith("#")) return false;
-  return layer === "screens" ||
+  return layer === "screens" || (layer === "markdown" && name === "marked") ||
     ((layer === "core" || layer === "tsp") && !/(?:^|[\/@_-])(?:collab|tern|tsp)(?:$|[\/@_-])/i.test(name));
 }
 

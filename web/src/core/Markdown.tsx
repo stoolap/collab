@@ -1,5 +1,6 @@
-import { Lexer, type Links, type MarkedOptions, type Token, type Tokens } from "marked";
+import type { Token, Tokens } from "marked";
 import { Fragment, memo, useRef, type ReactNode } from "react";
+import { linkKind, splitBlocks, type Split } from "../markdown/tokens";
 import { Code } from "./Code";
 
 /*
@@ -13,16 +14,8 @@ import { Code } from "./Code";
  * blocks before it keep their tokens and are not drawn again.
  */
 
-const OPTIONS: MarkedOptions = { gfm: true };
+export { linkKind, splitBlocks };
 
-/** What a link's address is: a web or mail address the page may open, a path, or neither. */
-export function linkKind(href: string): "web" | "path" | "none" {
-  // eslint-disable-next-line no-control-regex
-  const bare = href.replace(/[\u0000-\u0020\u007f]/g, "");
-  if (/^(https?:|mailto:)/i.test(bare)) return "web";
-  if (/^[a-z][a-z0-9+.-]*:/i.test(bare) || bare.startsWith("//") || bare === "") return "none";
-  return "path";
-}
 
 type Open = ((path: string) => void) | undefined;
 
@@ -104,38 +97,6 @@ const Page = memo(
   },
   (a, b) => a.open === b.open && a.base === b.base && a.tokens.length === b.tokens.length && a.tokens.every((t, i) => t === b.tokens[i]),
 );
-
-interface Split {
-  source: string;
-  tokens: Token[];
-  links: Links;
-  /** The tokens' raw text adds up to the source, so a later split may start at a token. */
-  whole: boolean;
-}
-
-const rawLength = (ts: Token[]) => ts.reduce((n, t) => n + t.raw.length, 0);
-
-/**
- * Splits text into blocks; when the text only grew, it splits again from the last block on and keeps
- * the rest. A link definition ([r]: url) changes how blocks before it read, so text from the last
- * block on with one in it (any "]:") is split again whole.
- */
-export function splitBlocks(source: string, before?: Split): Split {
-  if (before?.whole && before.tokens.length > 1 && source.startsWith(before.source)) {
-    let last = before.tokens.length - 1;
-    if (before.tokens[last].type === "space") last--;
-    const start = before.source.length - rawLength(before.tokens.slice(last));
-    const rest = source.slice(start);
-    if (last > 0 && !rest.includes("]:")) {
-      const lexer = new Lexer(OPTIONS);
-      Object.assign(lexer.tokens.links, before.links);
-      const tail = lexer.lex(rest);
-      return { source, tokens: before.tokens.slice(0, last).concat(tail), links: before.links, whole: rawLength(tail) === rest.length };
-    }
-  }
-  const tokens = Lexer.lex(source, OPTIONS);
-  return { source, tokens, links: tokens.links, whole: rawLength(tokens) === source.length };
-}
 
 /** Markdown text. `onOpen` makes a path link (src/main.rs) a button that hands the path on; without it a path is text. */
 export function Markdown({ source, onOpen }: { source: string; onOpen?: (path: string) => void }) {

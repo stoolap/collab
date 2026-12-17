@@ -4,17 +4,24 @@ import { Replay, type Message } from "../engine/replay";
 import { commonProps, text, type Renderers } from "./common";
 import { controls } from "./controls";
 import { layout } from "./layout";
+import { MarkdownView } from "./markdown";
 import { panes } from "./panes";
 import { scopeSheet } from "./sheet";
 import { ViewStore, type SurfaceEvent } from "./store";
 import { symbols } from "./symbols";
+import { TextView } from "./text";
 import { SurfaceView } from "./view";
+import controlsCss from "./controls.css?raw";
 import layoutCss from "./layout.css?raw";
 import symbolsCss from "./symbols.css?raw";
-import controlsCss from "./controls.css?raw";
+import textCss from "./text.css?raw";
 
 // Each family of kinds brings its own sheet.
-const css = layoutCss + symbolsCss + controlsCss;
+const css = layoutCss + symbolsCss + controlsCss + textCss;
+const prose = {
+  text: { View: TextView, props: ["text", "spans", "wrap", "truncate", "lines", "measure"] },
+  md: { View: MarkdownView, props: ["text", "stream", "head"] },
+} satisfies Renderers;
 
 export type { Message, Renderers, SurfaceEvent };
 export type { NodeView, Renderer } from "./common";
@@ -41,7 +48,7 @@ let nextScope = 0;
 export function mountTsp(host: HTMLElement, options: Options) {
   const doc = host.ownerDocument;
   const mounted = new Map<string, Mounted>();
-  const renderers = { ...layout, ...panes, ...symbols, ...controls, ...options.renderers };
+  const renderers = { ...layout, ...panes, ...symbols, ...controls, ...prose, ...options.renderers };
   const kinds = Object.keys(renderers);
   const registry: Registry = {
     kinds: Object.fromEntries(Object.entries(renderers).map(([kind, { props }]) => [kind, [...commonProps, ...props]])),

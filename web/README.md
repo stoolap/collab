@@ -137,6 +137,17 @@ The icon map covers the standalone fixture and current SDK icon nodes, not
 Tern's app, provider and file icon packs. Other names follow the unknown-icon
 fallback. Avatar blob faces await the binary image path; the corpus uses
 seeded initial faces only.
+
+The text and Markdown renderers use the same incremental tokenizer as the
+prototype but draw TSP classes. Text fits end cuts and line clamps with browser
+layout; start and middle cuts estimate columns from the current `ch` width, so
+wide glyphs and non-monospace spans may differ. Font coverage is the browser's.
+The portable Markdown path draws GFM, quote callouts and inert HTML. It does
+not run fences, fetch image links, resolve files, or draw Tern's custom
+directives, diagram engines, span citations and local action chips; the SDK
+corpus does not require those. Fence highlighting follows with the code family.
+The agent layer owns `chatPart` and the status of decorative role nodes.
+
 This entry does not emulate terminal scrollback, `adopt`, or the terminal's
 screen-buffer stacking policy. The input task adds focus, reveal and scroll
 operations. Text and tool renderers are separate tasks.
