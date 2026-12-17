@@ -71,7 +71,7 @@ function ToolApproval({ view, look }: { view: NodeView; look: string }) {
       return JSON.stringify([act, current.scope, current.scopes, current[act], current.text, node.props.command, node.props.target]);
     };
     const handlers = view.press(resolve, () => view.emit({ ev: "action", act, ...(sentScope !== undefined && { value: sentScope }) }));
-    return <button type="button" className="sf-button sf-tool-ask-btn" data-variant={act === "allow" ? "primary" : "quiet"}
+    return <button type="button" className="sf-button sf-tool-ask-btn" data-variant={act === "allow" ? "primary" : act === "deny" ? "quiet" : undefined}
       {...ownClick({ ...handlers, onPointerDown: e => { e.preventDefault(); handlers.onPointerDown(e); } })}>
       <span className="sf-btn-label">{label}</span>{act === "allow" && look !== "strip" && <span aria-hidden="true"><Keys keys="enter" attrs={{ className: "sf-kbd" }} /></span>}</button>;
   };

@@ -76,7 +76,7 @@
 .sf-tool.expired .sf-tool-ic { text-decoration: line-through; }
 .sf-tool-meta, .sf-tool-time, .sf-tool-note, .sf-tool-target :is(.dir, .ln, .q, .op), .sf-agent-stats, .sf-block-foot { color: var(--work-dim); font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); }
 .sf-reader :is(.sf-tool-head, .sf-tool-ask) { font-size: var(--theme-ui-size); line-height: var(--theme-ui-line); }
-.sf-tool.st-ask .sf-tool-title { font-weight: var(--theme-semibold); }
+.sf-tool.st-ask .sf-tool-title { font-weight: var(--theme-medium); }
 .sf-tool :is(.sf-tool-askchip, .sf-tool-exit) { font-size: var(--theme-badge-size); line-height: var(--theme-badge-line); font-weight: var(--theme-medium); }
 .sf-tool-target .cmd { font-weight: var(--theme-regular); }
 .sf-tool-target :is(.flag, .var) { color: var(--sf-c-accent); }
@@ -109,12 +109,19 @@
 .sf-tool-ask { padding: var(--theme-space-6) var(--theme-space-9); }
 .sf-tool-ask.card { border-block-start: 1px solid var(--outline); }
 .sf-tool-ask.strip, .sf-tool-ask-foot { display: flex; align-items: center; gap: var(--theme-space-6); flex-wrap: wrap; }
-.sf-reader .sf-tool.card.ask-card {
-  --work-warn: var(--theme-warning-on-tint);
-  border: 1px solid var(--theme-permission-edge); background: var(--theme-permission-fill);
+/* As in Tern's chat: no frame and no fill; a thin warning line under the head holds the buttons. */
+.sf-reader .sf-tool.card.ask-card { --work-warn: var(--theme-warning-on-tint); border: 0; border-radius: 0; background: none; }
+.sf-reader .sf-tool-ask.card {
+  display: flex; flex-direction: column; gap: var(--theme-space-10);
+  padding: var(--theme-space-10) var(--theme-space-10) var(--theme-space-10) var(--theme-space-12);
+  border-block-start: 1px solid var(--theme-permission-rule);
 }
-.sf-reader .sf-tool-ask.card { display: flex; flex-direction: column; padding: var(--theme-space-12); gap: var(--theme-space-10); }
-.sf-reader .sf-tool.ask-card > .sf-tool-head { padding-inline: var(--theme-space-12); }
+.sf-reader .sf-tool.ask-card > .sf-tool-head { padding-inline: 0; }
+/* In the dock the stream passes behind the card, so it stands on the composer's surface. */
+.sf-reader .sf-dock > .sf-tool.card.ask-card {
+  border-radius: var(--theme-composer-radius); background: var(--theme-composer-fill); box-shadow: var(--theme-raised-surface-shadow);
+}
+.sf-reader .sf-dock > .sf-tool.ask-card > .sf-tool-head { padding-inline: var(--theme-space-12); }
 .sf-reader .sf-tool-ask.card > .sf-tool-ask-foot {
   display: grid; grid-auto-flow: column; grid-template-columns: minmax(min-content, 1fr); gap: var(--theme-space-8);
 }
@@ -123,16 +130,10 @@
   justify-self: start; align-self: center; min-height: var(--theme-button-height); height: auto; max-width: 100%;
   padding-block: var(--theme-space-2); white-space: normal; overflow-wrap: anywhere; text-align: start;
 }
-/* Deny and Send back are quiet text, as in Tern. The text starts under the head's icon; its hover fill reaches past it on both sides. */
-.sf-reader .sf-tool-ask.card .sf-tool-ask-btn:first-child {
-  margin-inline-start: calc(-1 * var(--theme-space-10)); white-space: nowrap; color: var(--theme-muted);
-}
-.sf-reader .sf-tool-ask.card .sf-tool-ask-btn:first-child:is(:hover, :focus-visible) { color: var(--theme-text); background: var(--theme-hover-fill); }
-.sf-reader .sf-tool-ask.card .sf-tool-ask-btn[data-variant="quiet"]:not(:first-child, :hover) {
-  background: var(--theme-permission-secondary-fill);
-}
-/* A card frames the ask on the web, so what follows it in the same column keeps clear of its edge. */
-.sf-reader .sf-col.gap-none > .sf-tool.ask-card + * { margin-block-start: var(--theme-permission-card-gap); }
+/* Deny and Send back are quiet text, as in Tern; the row starts a little left of the card's inset. */
+.sf-reader .sf-tool-ask.card .sf-tool-ask-btn:first-child { margin-inline-start: calc(-1 * var(--theme-space-6)); white-space: nowrap; }
+.sf-reader .sf-tool-ask.card .sf-tool-ask-btn[data-variant="quiet"] { color: var(--theme-muted); }
+.sf-reader .sf-tool-ask.card .sf-tool-ask-btn[data-variant="quiet"]:is(:hover, :focus-visible) { color: var(--theme-text); background: var(--theme-hover-fill); }
 .sf-tool-ask.strip .sf-tool-ask-foot { margin-inline-start: auto; }
 .sf-tool-ask.strip { background: color-mix(in srgb, var(--work-warn) 8%, var(--page)); }
 .sf-tool-ask-text { white-space: pre-wrap; overflow-wrap: anywhere; }

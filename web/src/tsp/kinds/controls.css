@@ -22,7 +22,6 @@
   white-space: nowrap;
   color: var(--t1);
   background: color-mix(in srgb, var(--t1) 6%, transparent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--t1) 4%, transparent);
   transition: scale var(--theme-motion-standard), background-color var(--theme-motion-quick);
 }
 .sf-row > .sf-button { align-self: center; }

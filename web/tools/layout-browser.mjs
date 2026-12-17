@@ -1150,7 +1150,7 @@ async function verifyToolPreview({ evaluate, send, shots, capture }) {
   console.log("Chromium: a command's folded output ends at whole lines and counts the hidden ones, from the start and the end, at 1100 and 360 pixels, with larger text and as it grows");
 }
 
-// A plan's approval card in a message, as collab sends it: the card and its Review row in one column without a gap.
+// A plan's approval card in a message, as collab sends it: the card and its Review row in one column without a gap, drawn as Tern's chat draws it.
 async function verifyApprovalCard({ evaluate, send, shots, capture }) {
   const records = [{ dir: "out", verb: "o", body: { id: "plan", role: "demo.chat" } },
     { dir: "out", verb: "f", body: { sf: "plan", s: 1, ops: [["add", "main", "plan", null, { id: "main", k: "col", c: [
@@ -1171,7 +1171,11 @@ async function verifyApprovalCard({ evaluate, send, shots, capture }) {
     const back = item('.sf-tool-ask-btn'), label = back.querySelector('.sf-btn-label').getBoundingClientRect(), box = back.getBoundingClientRect();
     const chip = item('.sf-tool-askchip'), dot = chip.querySelector('.dot'), title = item('.sf-tool-title'), key = item('.sf-tool-ask-btn[data-variant="primary"] .kbd');
     const chipBox = chip.getBoundingClientRect(), titleBox = title.getBoundingClientRect(), s = getComputedStyle(chip);
-    return { gap: rect('[data-id="m.row"]').top - rect('.sf-tool.ask-card').bottom,
+    const card = getComputedStyle(item('.sf-tool.ask-card')), ask = getComputedStyle(item('.sf-tool-ask.card'));
+    return { gap: rect('[data-id="m.row"]').top - rect('.sf-tool.ask-card').bottom, review: rect('[data-id="m.row"]').top - rect('.sf-tool-ask-btn[data-variant="primary"]').bottom,
+      frame: { edge: card.borderTopWidth + ' ' + card.borderLeftWidth, fill: card.backgroundColor, shadow: card.boxShadow,
+        rule: ask.borderTopWidth + ' ' + ask.borderTopStyle, ruleColor: ask.borderTopColor, wantRule: paint('var(--theme-permission-rule)'),
+        icon: rect('.sf-tool-ic').left - rect('[data-id="m.t"]').left, weight: getComputedStyle(title).fontWeight },
       back: { color: getComputedStyle(back).color, fill: getComputedStyle(back).backgroundColor, left: label.left - box.left, right: box.right - label.right,
         icon: label.left - rect('.sf-tool-ic').left },
       muted: paint('var(--theme-muted)'), text: paint('var(--theme-text)'),
@@ -1191,10 +1195,15 @@ async function verifyApprovalCard({ evaluate, send, shots, capture }) {
       await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
       await evaluate(settle);
       const got = await evaluate(measure), where = JSON.stringify(got);
-      assert.ok(Math.abs(got.gap - 8) <= 0.5, `${name}: Review keeps 8 px under the card: ${where}`);
+      assert.deepEqual([got.frame.edge, got.frame.fill, got.frame.shadow], ["0px 0px", "rgba(0, 0, 0, 0)", "none"], `${name}: the card has no frame and no fill, as in Tern: ${where}`);
+      assert.equal(got.frame.rule, "1px solid", `${name}: a thin line runs under the head: ${where}`);
+      assert.equal(got.frame.ruleColor, got.frame.wantRule, `${name}: the line is the faint warning color: ${where}`);
+      assert.ok(Math.abs(got.frame.icon) <= 0.5, `${name}: the head's icon starts at the message text: ${where}`);
+      assert.equal(got.frame.weight, "500", `${name}: the title is medium, as in Tern: ${where}`);
+      assert.ok(Math.abs(got.gap) <= 0.5 && Math.abs(got.review - 10) <= 0.5, `${name}: Review follows the card, 10 px under its buttons as in Tern: ${where}`);
       assert.equal(got.back.color, got.muted, `${name}: Send back rests in the secondary text color: ${where}`);
       assert.equal(got.back.fill, "rgba(0, 0, 0, 0)", `${name}: Send back rests without a fill: ${where}`);
-      assert.ok(Math.abs(got.back.icon) <= 0.5, `${name}: Send back's text starts under the head's icon: ${where}`);
+      assert.ok(Math.abs(got.back.icon - 16) <= 0.5, `${name}: Send back's text starts 16 px in from the head's icon, as in Tern: ${where}`);
       assert.ok(got.back.left >= 8 && got.back.right >= 8, `${name}: Send back's fill reaches past its text on both sides: ${where}`);
       assert.equal(got.key.cap, "rgba(0, 0, 0, 0)", `${name}: the Enter key has no box: ${where}`);
       assert.equal(got.key.color, got.key.want, `${name}: the Enter key takes the button's ink, a little under it: ${where}`);
@@ -1222,7 +1231,7 @@ async function verifyApprovalCard({ evaluate, send, shots, capture }) {
   await send("Emulation.setEmulatedMedia", { features: [] });
   await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1, y: 1 });
   await evaluate(`window.recording.dispose()`);
-  console.log("Chromium: a plan's approval card keeps Review clear, a quiet Send back, a plain Enter key and a breathing badge, at 1100 and 360 pixels in both themes");
+  console.log("Chromium: a plan's approval card has no frame, a warning line under its head, a quiet Send back, a plain Enter key and a breathing badge, at 1100 and 360 pixels in both themes");
 }
 
 export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
@@ -1276,7 +1285,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
         await Promise.all(buttons.flatMap(button => button.getAnimations().map(a => a.finished)));
         const frame = getComputedStyle(item('.sf-tool.ask-card'));
         const [quiet, secondary] = buttons;
-        paints.push({ fill: frame.backgroundColor, edgeWidth: frame.borderWidth,
+        paints.push({ fill: frame.backgroundColor, edgeWidth: frame.borderWidth, shadow: frame.boxShadow, rule: ask.borderTopWidth,
           quiet: getComputedStyle(quiet).backgroundColor, secondary: getComputedStyle(secondary).backgroundColor,
           contrast: (${visibleContrast})(root) });
       }
@@ -1306,14 +1315,17 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
     assert.ok(width >= 1100 ? reader.width === 880 : reader.width < width);
     assert.ok(reader.aligned && reader.editor > 0 && reader.barBottom && reader.scroll && reader.allow && !reader.spill, JSON.stringify(reader));
     assert.equal(reader.bottomGap, 10, "short window keeps room for the permission and draft");
-    assert.equal(reader.askPadding, "12px", `permission inset at ${width}px`);
+    assert.equal(reader.askPadding, "10px 10px 10px 12px", `permission inset, as in Tern, at ${width}px`);
     assert.equal(reader.askGap, 8, `permission button gap at ${width}px`);
-    assert.ok(reader.commandGap >= 10 && reader.footerInset >= 12, `permission body and actions have space at ${width}px: ${JSON.stringify(reader)}`);
-    assert.ok(Math.abs(reader.denyOffset) <= 0.5 && Math.abs(reader.rightOffset) <= 0.5 && reader.buttonsFit, `three permission actions fit and align at ${width}px: ${JSON.stringify(reader)}`);
+    assert.ok(reader.commandGap >= 10 && reader.footerInset >= 10, `permission body and actions have space at ${width}px: ${JSON.stringify(reader)}`);
+    assert.ok(Math.abs(reader.denyOffset - 4) <= 0.5 && Math.abs(reader.rightOffset) <= 0.5 && reader.buttonsFit, `three permission actions fit and align at ${width}px: ${JSON.stringify(reader)}`);
     for (const paint of reader.paints) {
-      assert.equal(paint.edgeWidth, "1px", `permission has a thin outline on all sides at ${width}px`);
+      assert.equal(paint.edgeWidth, "0px", `the dock's permission has no outline at ${width}px`);
+      assert.match(paint.fill, /^rgb\(/, `the dock's permission is opaque, so the stream behind it does not show: ${paint.fill}`);
+      assert.notEqual(paint.shadow, "none", `the dock's permission keeps the composer's soft edge at ${width}px`);
+      assert.equal(paint.rule, "1px", `a thin line runs under the permission's head at ${width}px`);
       assert.equal(paint.quiet, "rgba(0, 0, 0, 0)", "Deny remains quiet");
-      assert.notEqual(paint.secondary, paint.quiet, "Always has a visible fill");
+      assert.notEqual(paint.secondary, paint.quiet, "Always keeps the plain button fill, as in Tern");
       assert.ok(paint.contrast.checked >= 8, "permission text and controls are visible");
       assert.deepEqual(paint.contrast.low, [], "permission text meets 4.5:1 contrast");
     }

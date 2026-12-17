@@ -190,13 +190,10 @@
   --theme-warning-on-tint: light-dark(#7d5300, #e6ad3a);
   --theme-error-on-tint: light-dark(#b51825, #ff766e);
   --theme-purple-on-tint: light-dark(#6941bc, #c297ff);
-  --theme-permission-fill: color-mix(in srgb, var(--theme-warning) 8%, var(--theme-panel));
-  --theme-permission-edge: color-mix(in srgb, var(--theme-warning) 55%, var(--theme-panel));
-  --theme-permission-secondary-fill: color-mix(in srgb, var(--theme-text) 7%, transparent);
-  /* "Needs your approval": a tinted badge with a breathing dot, as Tern draws it, and the room under its card. */
+  /* An approval, as Tern draws it: a faint warning line under its head and a tinted badge with a breathing dot. */
+  --theme-permission-rule: color-mix(in srgb, var(--theme-warning) 22%, transparent);
   --theme-permission-badge-fill: color-mix(in srgb, var(--theme-warning) 12%, transparent);
   --theme-permission-dot-size: 6px;
-  --theme-permission-card-gap: var(--theme-space-8);
   --theme-permission-draft-cap: 28cqh;
   --theme-black: #000;
   --theme-white: #fff;
