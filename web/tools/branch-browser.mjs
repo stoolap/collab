@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 
 export async function verifyBranchSplit({ evaluate, send }, { harness, makeGesture }) {
   // As collab sends it: the list draws no head row; the panel's head has the one close button.
-  const list = { id: "branch.list", k: "picker", p: { size: "screen", preview: "none", search: "list", title: "History", selected: "r0",
+  const list = { id: "branch.list", k: "picker", p: { size: "screen", preview: "none", search: "list", title: "History", selected: "r0", query: "abcd", cursor: 2,
     items: Array.from({ length: 30 }, (_, i) => ({ id: `r${i}`, label: `Commit ${i}` })) } };
   const detail = id => ({ id, k: "scroll", p: { grow: 1 }, c: [{ id: `${id}.diff`, k: "diff", p: {
     hunks: [{ lines: Array.from({ length: 60 }, (_, i) => `+A line of changed code at ${i}`) }],
@@ -44,6 +44,13 @@ export async function verifyBranchSplit({ evaluate, send }, { harness, makeGestu
     const edge = getComputedStyle(get('.sf-split-box'));
     return { escs: esc.length, inHead: !!esc[0]?.closest('.sf-ov-head'), gap: Math.round(head.right - esc[0].getBoundingClientRect().right),
       listHead: !!get('.pk-head'), frame: edge.borderTopWidth + ' ' + edge.borderLeftWidth, grips: root.querySelectorAll('.sf-split-grip').length };`);
+  // The query row: the caret sits between "ab" and "cd" with no gap; only the magnifier keeps its space.
+  const queryRow = await inspect(`
+    const [ab, cd] = root.querySelectorAll('.pk-main > .pk-search .q'), caret = box('.pk-main > .pk-search .caret'), ic = box('.pk-main > .pk-search .pk-ic');
+    const a = ab.getBoundingClientRect(), c = cd.getBoundingClientRect();
+    return { text: ab.textContent + '|' + cd.textContent, before: Math.round(caret.left - a.right + caret.width / 2), after: Math.round(c.left - caret.right + caret.width / 2),
+      icon: Math.round(a.left - ic.right), height: Math.round(box('.pk-main > .pk-search').height) };`);
+  assert.deepEqual(queryRow, { text: "ab|cd", before: 0, after: 0, icon: 10, height: 44 }, `query row: ${JSON.stringify(queryRow)}`);
   const wideEdges = await edges();
   assert.ok(wideEdges.escs === 1 && wideEdges.inHead && wideEdges.gap < 40 && !wideEdges.listHead && wideEdges.frame === "0px 0px" && wideEdges.grips === 1,
     `one esc at the head's end and no frame or list head: ${JSON.stringify(wideEdges)}`);

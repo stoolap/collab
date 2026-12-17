@@ -81,6 +81,7 @@
   --theme-picker-dialog-top: 72px;
   --theme-picker-scope-menu-top: 48px;
   --theme-picker-caret-width: 1.5px;
+  --theme-picker-search-height: calc(var(--theme-ui-line) + 2 * var(--theme-space-12));
   --theme-meter-radius: 2px;
   --theme-focus-spread: 3px;
   --theme-editor-actions-room: 36px;
