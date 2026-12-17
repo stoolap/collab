@@ -44,6 +44,10 @@
 .sf-btn-ic { display: grid; place-items: center; width: 14px; height: 14px; flex: none; }
 .sf-button[data-size="sm"] .sf-btn-ic { width: 12px; height: 12px; }
 .sf-button .sf-kbd { display: inline-flex; gap: 2px; font: 500 11.5px var(--sf-sans); opacity: .5; }
+/* In a button, keycaps are plain faint text, as in Tern. */
+.sf-button .sf-kbd .kbd { height: auto; min-width: 0; padding: 0; background: none; box-shadow: none; font: inherit; }
+/* An unknown icon name draws nothing and keeps no slot. */
+.sf-btn-ic:empty, .sf-item-ic:empty { display: none; }
 .sf-button[data-variant="primary"] .sf-kbd { opacity: .65; }
 .sf-orbit { width: 12px; height: 12px; border: 1.5px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: sf-orbit .8s linear infinite; }
 .sf-orbit > i { display: none; }
@@ -91,9 +95,10 @@
 .sf-item-detail { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .sf-item-detail, .sf-item-value { color: color-mix(in srgb, currentColor 65%, transparent); }
 .sf-item-value { flex: none; margin-inline-start: auto; max-width: 40%; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
-.sf-item-hint { display: inline-flex; gap: 2px; flex: none; margin-inline-start: auto; }
+/* The whole chord sits in one cap, as in Tern. */
+.sf-item-hint { display: inline-flex; gap: 0; flex: none; margin-inline-start: auto; padding: 0 4px; border-radius: 4px; font: 500 11px / 16px var(--sf-sans); background: color-mix(in srgb, var(--t1) 6%, transparent); }
 .sf-item-value:not(.sf-hidden) ~ .sf-item-hint { margin-inline-start: 0; }
-.sf-item-hint .kbd { padding: 0 4px; border-radius: 4px; font: 500 11px / 16px var(--sf-sans); background: color-mix(in srgb, var(--t1) 6%, transparent); }
+.sf-item-hint .kbd { height: auto; min-width: 0; padding: 0; background: none; box-shadow: none; font: inherit; }
 .sf-item.off { color: color-mix(in srgb, var(--t1) 50%, transparent); pointer-events: none; }
 .sf-mark { color: inherit; background: color-mix(in srgb, var(--sf-c-accent) 16%, transparent); border-radius: 2px; }
 

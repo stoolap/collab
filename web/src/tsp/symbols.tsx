@@ -70,7 +70,7 @@ function caps(keys: unknown) {
 }
 
 /** Inline keycaps for a node or a control. They do not bind any shortcut. */
-export function Keys({ keys, attrs }: { keys: unknown; attrs?: NodeAttrs }) {
+export function Keys({ keys, attrs }: { keys: unknown; attrs?: Partial<NodeAttrs> }) {
   const parsed = caps(keys);
   const aria = attrs?.["aria-label"] ?? parsed.map(([cap, name]) => name ?? cap).join(" ");
   return <span {...attrs} className={classes(attrs?.className, "kbds")} role={!attrs?.["aria-label"] && aria ? "img" : undefined} aria-label={aria || undefined}>

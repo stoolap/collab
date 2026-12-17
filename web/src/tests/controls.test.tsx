@@ -145,7 +145,7 @@ test("buttons draw their documented parts and states, and a group's size wins", 
   act(() => {
     view.tsp.accept(out("o", { id: "s" }));
     view.tsp.accept(out("f", { sf: "s", s: 1, ops: [add("main", "s", "col", {}, [
-      { id: "go", k: "button", p: { text: "Deploy", variant: "primary", keys: ["cmd", "enter"], icon: "rocket" } },
+      { id: "go", k: "button", p: { text: "Deploy", variant: "primary", keys: ["cmd", "enter"], icon: "send" } },
       { id: "why", k: "button", p: { text: "Publish", disabled: "Sign in to publish", title: "Ignored" } },
       { id: "more", k: "button", p: { icon: "more", title: "More", variant: "odd" } },
       { id: "group", k: "buttons", p: { variant: "toolbar", size: "sm", label: "View" }, c: [
@@ -159,6 +159,11 @@ test("buttons draw their documented parts and states, and a group's size wins", 
   expect(go.dataset).toMatchObject({ variant: "primary", size: "md" });
   expect(go.title).toBe("Deploy  cmd enter");
   expect([...go.children].map(child => child.className)).toEqual(["sf-btn-ic", "sf-btn-label", "sf-kbd kbds"]);
+  expect(go.querySelector(".sf-btn-ic svg.ico")).not.toBeNull();
+  expect([...go.querySelectorAll(".kbd")].map(cap => cap.textContent)).toEqual(["⌘", "⏎"]);
+  // An unknown icon name draws nothing, and no keys draw no keycaps.
+  expect(view.node("more").querySelector(".sf-btn-ic")!.childElementCount).toBe(0);
+  expect(view.node("why").querySelector(".kbds")).toBeNull();
   expect(view.node("why").title).toBe("Sign in to publish");
   expect(view.node("why").getAttribute("aria-disabled")).toBe("true");
   expect(view.node("more").className).toContain("only-ic");
@@ -189,7 +194,9 @@ test("a list marks its filter, shows its empty line and keeps the selection in i
   const a = view.node("a");
   expect(a.querySelector(".sf-item-label")!.innerHTML).toBe('<span>ma</span><span data-span="strong">in.<mark class="sf-mark">rs</mark></span>');
   expect(a.querySelector(".sf-item-value")!.className).toContain("sf-hidden");
-  expect(view.node("b").querySelector(".sf-item-hint")!.textContent).toBe("cmd");
+  expect(view.node("b").querySelector(".sf-item-hint")!.textContent).toBe("⌘");
+  expect(view.node("b").querySelector(".sf-item-ic")!.childElementCount).toBe(0);
+  expect(a.querySelector(".sf-item-hint")).toBeNull();
   expect(view.node("c").className).toContain("sel");
   expect(view.node("c").className).toContain("off");
   expect(view.node("c").getAttribute("aria-selected")).toBe("true");
@@ -217,7 +224,8 @@ test("a field names its control, shows the note its state picks and sends nothin
   expect(byId(port.getAttribute("aria-labelledby")).textContent).toBe("Port*");
   const note = byId(port.getAttribute("aria-describedby"));
   expect(note.getAttribute("role")).toBe("alert");
-  expect(note.textContent).toBe("·Must be 1–65535");
+  expect(note.textContent).toBe("Must be 1–65535");
+  expect(note.querySelector(".sf-field-ic svg.ico")).not.toBeNull();
   const plain = view.node("plain");
   expect(plain.className).toBe("sf sf-field bad nolbl nonote");
   expect(plain.getAttribute("aria-describedby")).toBeNull();

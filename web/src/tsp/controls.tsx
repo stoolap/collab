@@ -1,6 +1,7 @@
 import { createContext, type CSSProperties, useContext, useId, useLayoutEffect, useRef } from "react";
 import { object, type Node } from "../engine";
 import { classes, extent, number, pick, plain, spans, text, type NodeView, type Renderers } from "./common";
+import { Icon, Keys } from "./symbols";
 
 const sizes = ["sm", "md"];
 const action = (node: Node, gesture: "click" | "dblclick") => object(node.props.actions) ? text(node.props.actions[gesture]) || undefined : undefined;
@@ -10,10 +11,6 @@ const own = (handlers: ReturnType<NodeView["press"]>): ReturnType<NodeView["pres
   onPointerDown: e => { e.stopPropagation(); handlers.onPointerDown(e); },
   onClick: e => { e.stopPropagation(); handlers.onClick(e); },
 });
-// Icons and keycaps are the `icon` and `kbd` kinds' (task 1980); until then a mark holds their place.
-const Icon = ({ className }: { className: string }) => <span className={className} aria-hidden="true">·</span>;
-const Keys = ({ keys, className }: { keys: unknown; className: string }) => Array.isArray(keys) && keys.length
-  ? <span className={classes(className, "kbds")}>{keys.map((key, i) => <span key={i} className="kbd">{text(key)}</span>)}</span> : null;
 
 function Button({ node, attrs, useNodeValue, press, emit }: NodeView) {
   const p = node.props;
@@ -32,9 +29,9 @@ function Button({ node, attrs, useNodeValue, press, emit }: NodeView) {
     data-variant={pick(p.variant, ["primary", "quiet", "danger"]) ?? "default"} data-size={groupSize ?? pick(p.size, sizes) ?? "md"}
     title={reason ?? attrs.title ?? (label && keys.length ? `${label}  ${keys.join(" ")}` : undefined)}
     aria-pressed={p.on === true ? true : undefined} aria-disabled={disabled || undefined} aria-busy={busy || undefined}>
-    {busy ? <span className="sf-btn-ic"><span className="sf-orbit"><i /></span></span> : icon && <Icon className="sf-btn-ic" />}
+    {busy ? <span className="sf-btn-ic"><span className="sf-orbit"><i /></span></span> : icon && <span className="sf-btn-ic"><Icon name={icon} /></span>}
     {label && <span className="sf-btn-label">{label}</span>}
-    <Keys keys={p.keys} className="sf-kbd" />
+    {keys.length > 0 && <Keys keys={keys} attrs={{ className: "sf-kbd" }} />}
   </button>;
 }
 
@@ -117,12 +114,12 @@ function Item({ node, attrs, children, useNodeValue, canAct, emit, press }: Node
     // As Tern does: each click of a double click selects, but an item's own action runs once.
     onClick={e => { if (e.detail <= 1 || !itemAction(node, "click")) click.onClick(e); else e.stopPropagation(); }}
     onDoubleClick={e => { e.stopPropagation(); if (!disabled && canAct()) send(itemAction(node, "dblclick"), "activate"); }}>
-    <Icon className={classes("sf-item-ic", !icon && "sf-hidden")} />
+    <span className={classes("sf-item-ic", !icon && "sf-hidden")}><Icon name={icon} /></span>
     {children.length ? <span className="sf-item-field">{children}</span>
       : <span className="sf-item-label">{spans(p.label, filter ? hits(label, filter) : [])}</span>}
     <span className={classes("sf-item-detail", p.detail == null && "sf-hidden")}>{spans(p.detail)}</span>
     <span className={classes("sf-item-value", !plain(p.value) && "sf-hidden")}>{spans(p.value)}</span>
-    <Keys keys={p.hint} className="sf-item-hint" />
+    {Array.isArray(p.hint) && p.hint.length > 0 && <Keys keys={p.hint} attrs={{ className: "sf-item-hint" }} />}
   </div>;
 }
 
@@ -140,13 +137,13 @@ function Field({ node: { props: p }, attrs, children }: NodeView) {
     aria-labelledby={hasLabel ? `${id}-label` : undefined} aria-describedby={hasNote ? `${id}-note` : undefined}
     className={classes(attrs.className, error && "bad", warning && "warn", p.required === true && "req", !hasLabel && "nolbl", !hasNote && "nonote")}>
     <div className="sf-field-lbl" id={`${id}-label`}>
-      {variant === "row" && (error || warning) && <Icon className="sf-field-ic" />}
+      {variant === "row" && (error || warning) && <span className="sf-field-ic"><Icon name="warn" /></span>}
       <span className="sf-field-t">{spans(p.label)}</span>
       <span className={classes("sf-field-req", p.required !== true && "sf-hidden")} title="Required">*</span>
     </div>
     <div className="sf-field-ctl">{children}</div>
     <div className="sf-field-note" id={`${id}-note`} role={error || warning ? "alert" : undefined}>
-      {(error || warning) && <Icon className="sf-field-ic" />}
+      {(error || warning) && <span className="sf-field-ic"><Icon name="warn" /></span>}
       <span className="sf-field-msg">{hasNote ? spans(note) : null}</span>
     </div>
   </div>;
