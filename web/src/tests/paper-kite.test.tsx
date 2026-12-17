@@ -3,15 +3,56 @@ import { readFileSync } from "node:fs";
 import { act, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, test, vi } from "vitest";
+import registry from "../../registry.json";
+import { Replay } from "../engine/replay";
 import { parseRecording } from "../link";
 import { mountTsp } from "../tsp";
+
+const recording = () => parseRecording(readFileSync("fixtures/paper-kite.jsonl", "utf8"));
+
+test("Paper Kite replaces the approval and publishes only new Write text", () => {
+  const oldApproval = "main.11.plan.approve11";
+  const newApproval = "main.13.plan.approve13";
+  const output = "main.24.live-code";
+  const checked: number[] = [];
+  const replay = new Replay(registry, {
+    update(surface, delta) {
+      switch (surface.sequence) {
+        case 31:
+          expect(surface.node(oldApproval)).toBeDefined();
+          break;
+        case 32:
+          expect(surface.node(oldApproval)).toBeUndefined();
+          expect(surface.node(newApproval)).toBeDefined();
+          expect(surface.node("main.11.t")).toBeDefined();
+          break;
+        case 42:
+          expect(delta?.changes.filter(change => "id" in change && change.id === output)).toEqual([
+            { type: "text", id: output, mode: "append", text: "\n2029-03-01" },
+          ]);
+          expect(surface.node(output)?.props.text).toBe("Date · Amount\n2029-03-01");
+          break;
+        default: return;
+      }
+      checked.push(surface.sequence);
+    },
+    close() {},
+    frameError: message => { throw new Error(message); },
+    warn: message => { throw new Error(message); },
+  });
+  for (const record of recording()) {
+    if (record.t > 60_180) break;
+    replay.accept(record);
+  }
+  expect(checked).toEqual([31, 32, 42]);
+});
 
 test("Paper Kite plays its conversation and decisions through the TSP view", async () => {
   const host = document.createElement("main");
   document.body.append(host);
   const send = vi.fn();
   const tsp = mountTsp(host, { send });
-  const records = [...parseRecording(readFileSync("fixtures/paper-kite.jsonl", "utf8"))];
+  const records = [...recording()];
   let at = 0;
   const play = (to: number) => act(() => {
     while (at < records.length && records[at].t <= to) tsp.accept(records[at++]);

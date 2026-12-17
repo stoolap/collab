@@ -4,9 +4,14 @@ use super::*;
 use crate::runtime::agents::Preview;
 use crate::runtime::hub::SYSTEM;
 use crate::store::questions::{Answer, OptionItem, Question};
+use crate::store::{About, PlanStep};
 use crate::tui::AgentEvent;
+use crate::tui::agents::PartialCall;
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fmt::Write as _;
+
+pub(super) const HELLO: &[u8] = b"\x1b_tsp;r;{\"r\":\"hello\",\"v\":1,\"term\":\"tern\",\"apc\":65536,\"credits\":1000,\"cols\":100}\x1b\\";
 
 const PEOPLE: [&str; 7] = ["cedar", "finch", "moss", "pebble", "juniper", "reed", "wren"];
 const TASKS: [(i64, &str, &str); 3] =
@@ -36,7 +41,7 @@ fn waiting_plan(app: &App, body: &str) -> i64 {
     id
 }
 
-pub(in crate::tui::tsp::session_tests) fn record_day(path: &std::path::Path) -> String {
+pub(super) fn record_day(path: &std::path::Path) -> String {
     let peer = Rc::new(RefCell::new(Peer { input: [HELLO.to_vec()].into(), ..Peer::default() }));
     let (tx, _rx) = mpsc::sync_channel(0);
     let mut session = Session::with_terminal(Fake(peer.clone(), tx, None), options().version("fixture").record(Some(path.into()))).unwrap().unwrap();

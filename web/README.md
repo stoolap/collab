@@ -14,9 +14,7 @@ Run `sh web/deps-test.sh` to test the cache without network access.
 checks the surface tree. Both are independent of React and the browser
 view. `src/tsp` renders that tree. Tests live outside the layers.
 
-See [fixtures/README.md](fixtures/README.md) to export the long recording.
-Set `COLLAB_WEB_LONG_FIXTURE` to its path when you run `sh web/check.sh`.
-The check skips that case if the variable is absent.
+See [fixtures/README.md](fixtures/README.md) to export SDK recordings.
 
 ## Structure rules
 

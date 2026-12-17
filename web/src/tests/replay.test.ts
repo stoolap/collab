@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import registry from "../../registry.json";
 import { Surface } from "../engine";
@@ -131,45 +130,6 @@ test("a replay retains a row across 200 additions and removes it when the 300-ro
   expect(surface.node("row20")).toBeUndefined();
   expect(surface.node("main")?.children).toHaveLength(300);
   expect(surface.node("main")?.children[0]).toBe("row280");
-});
-
-function play(source: string, update: Notices["update"]) {
-  const replay = new Replay(registry, {
-    update,
-    frameError: msg => { throw new Error(msg); },
-    close: () => {},
-    warn: message => { throw new Error(message); },
-  });
-  for (const message of parseRecording(source)) replay.accept(message);
-}
-
-test("the checked-in SDK exchange removes the old plan and streams only the appended text", () => {
-  let replacementCount = 0;
-  let append = "";
-  play(readFileSync(new URL("../../fixtures/short.jsonl", import.meta.url), "utf8"), (surface, delta) => {
-    if (surface.sequence === 1) expect(surface.node("main.0.plan.approve0")).toBeDefined();
-    if (surface.sequence === 2) {
-      expect(surface.node("main.0.plan.approve0")).toBeUndefined();
-      expect(surface.node("main.2.plan.approve2")).toBeDefined();
-      expect(surface.node("main")?.children.filter(id => id === "main.2")).toEqual(["main.2"]);
-      replacementCount++;
-    }
-    for (const change of delta?.changes ?? []) if (change.type === "text" && change.mode === "append") append += change.text;
-  });
-  expect(replacementCount).toBe(1);
-  expect(append).toBe("\nSecond line: ölçüm 🧪");
-});
-
-const longFixture = process.env.COLLAB_WEB_LONG_FIXTURE;
-test.skipIf(!longFixture)("the SDK long exchange evicts the first row in frame 11 (set COLLAB_WEB_LONG_FIXTURE to run)", () => {
-  let lastFrame = 0;
-  play(readFileSync(longFixture!, "utf8"), surface => {
-    lastFrame = surface.sequence;
-    if (lastFrame === 10) expect(surface.node("main.0")).toBeDefined();
-    if (lastFrame === 11) expect(surface.node("main.0")).toBeUndefined();
-    if (lastFrame === 15) expect(surface.node("main")?.children).toHaveLength(300);
-  });
-  expect(lastFrame).toBe(15);
 });
 
 test("bad recorder envelopes identify the line", () => {

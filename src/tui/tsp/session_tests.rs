@@ -4,8 +4,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use tern_sdk::term::Terminal;
 
-#[path = "tests/web_record.rs"]
-mod web_record;
+#[path = "tests/web_day.rs"]
+mod web_day;
 #[path = "tests/web_screens.rs"]
 mod web_screens;
 
@@ -71,6 +71,17 @@ fn conversation() -> App {
     let mut app = app();
     app.entry("alice", None, Kind::Text, "Before hiding the pane".into(), String::new());
     app
+}
+
+#[test]
+fn tern_transcript_keeps_only_the_latest_300_rows() {
+    let mut app = conversation();
+    for _ in 1..300 {
+        app.entry("alice", None, Kind::Text, "Fixture row".into(), String::new());
+    }
+    assert_eq!(app.tern_drawn(false).last(), Some(0));
+    app.entry("alice", None, Kind::Text, "Newest row".into(), String::new());
+    assert!(app.tern_drawn(false).eq((1..=300).rev()));
 }
 
 #[test]
