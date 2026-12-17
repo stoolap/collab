@@ -128,23 +128,47 @@ try {
     const screen = mountTsp(host, { send() {} });
     screen.accept({ dir: 'out', verb: 'o', body: { id: 'layout', mode: 'screen' } });
     screen.accept({ dir: 'out', verb: 'f', body: { sf: 'layout', s: 1, ops: [
-      ['add', 'main', 'layout', null, { id: 'main', k: 'col', c: [
+      ['add', 'main', 'layout', null, { id: 'main', k: 'col', p: { gap: 'none', hidden: true, class: 'ignored' }, c: [
         { id: 'split', k: 'split', p: { dir: 'col', grow: 1 }, c: [
           { id: 'card', k: 'card', p: { icon: 'check' } },
           { id: 'section', k: 'section', p: { head: 'Details' }, c: [{ id: 'line', k: 'rule', p: { label: 'Ready' } }] },
         ] },
       ] }],
-      ['add', 'dock', 'layout', null, { id: 'dock', k: 'col', c: [{ id: 'footer', k: 'spacer', p: { size: 'lg' } }] }],
+      ['add', 'dock', 'layout', null, { id: 'dock', k: 'col', c: [
+        { id: 'footer', k: 'spacer', p: { size: 'lg' } }, { id: 'extra', k: 'spacer', p: { size: 'lg' } },
+      ] }],
     ] } });
     await tick();
     const layout = root('layout');
     const height = selector => layout.querySelector(selector).getBoundingClientRect().height;
     const css = selector => getComputedStyle(layout.querySelector(selector));
     const dimensions = { view: height('.sf-main-viewport'), split: height('.sf-split'), dock: height('.sf-dock'),
+      gaps: ['main', 'dock', 'layer'].map(id => css('.sf-' + id).rowGap),
       cardPadding: css('.sf-card.nohead .sf-card-body').padding, cardGap: css('.sf-card-body').gap,
       sectionGap: css('.sf-section-body').gap, splitPadding: css('.sf-split-body').padding };
+    screen.accept({ dir: 'out', verb: 'f', body: { sf: 'layout', s: 2, ops: Array.from({ length: 30 }, (_, i) => {
+      const id = 'line-' + i;
+      return ['add', id, 'main', null, { id, k: 'spacer', p: { size: 'lg' } }];
+    }) } });
+    const widths = [];
+    for (const width of [360, 900]) {
+      host.style.width = width + 'px';
+      await tick();
+      const view = layout.querySelector('.sf-main-viewport');
+      view.scrollTop = 0;
+      const rect = selector => layout.querySelector(selector).getBoundingClientRect();
+      const surface = rect('.sf-surface'), dock = rect('.sf-dock'), layer = rect('.sf-layer');
+      const first = rect('.sf-main > :first-child'), scroller = rect('.sf-main-viewport');
+      widths.push({
+        inset: [first.left - surface.left, surface.right - scroller.right, first.top - scroller.top],
+        dock: [dock.left - surface.left, surface.bottom - dock.bottom, dock.top - scroller.bottom],
+        layer: [layer.left - surface.left, layer.top - surface.top, surface.bottom - layer.bottom],
+        scrolls: view.scrollHeight > view.clientHeight && view.scrollWidth === view.clientWidth,
+      });
+    }
     screen.dispose();
     host.style.height = '';
+    host.style.width = '';
     delete document.hidden;
     window.drawRecording = async (records, sheetText, dark = false) => {
       window.recording?.dispose();
@@ -162,7 +186,7 @@ try {
       for (const node of copy.querySelectorAll('[data-kind]')) if (/^[\\w-]+$/.test(node.dataset.kind)) node.classList.add('sf-' + node.dataset.kind);
       return { selectors: report.selectors.map((selector, i) => [selector, actual[i] ? 2 : copy.querySelector(selector) ? 1 : 0]), dropped: report.dropped };
     };
-    return { styled, unseen, shown, removed, reopened, rejected, sanitized, dimensions };
+    return { styled, unseen, shown, removed, reopened, rejected, sanitized, dimensions, widths };
   })()`);
   assert.equal(result.styled.color, "rgb(21, 31, 41)");
   assert.notEqual(result.styled.color, result.styled.other);
@@ -170,8 +194,11 @@ try {
   assert.equal(result.styled.nested, "19px");
   assert.equal(result.styled.script, false);
   assert.deepEqual(result.sanitized, { position: "static", image: "none", custom: "", nested: "static", row: "10px", spacer: 20 });
-  assert.deepEqual(result.dimensions, { view: 460, split: 460, dock: 20,
+  assert.deepEqual(result.dimensions, { view: 416, split: 404, dock: 44, gaps: ["16px", "4px", "normal"],
     cardPadding: "10px 12px", cardGap: "8px", sectionGap: "8px", splitPadding: "10px 12px" });
+  for (const width of result.widths) {
+    assert.deepEqual(width, { inset: [10, 10, 6], dock: [10, 10, 0], layer: [10, 10, 10], scrolls: true });
+  }
   assert.equal(new Set(result.styled.animation).size, 2);
   assert.ok(result.styled.animation.every(name => name.startsWith("sf")));
   assert.equal(result.unseen, result.styled.color);

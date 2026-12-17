@@ -5,6 +5,7 @@
 .sf-surface {
   --sf-cw: 1ch;
   --sf-lh: 18px;
+  --sf-pane-inset: 10px;
   --sf-c-accent: light-dark(#234c9e, #9ab9ff);
   --t1: light-dark(#151924, #e6e9f0);
   --card: light-dark(#f5f7fc, #262c37);
@@ -18,6 +19,8 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
+  box-sizing: border-box;
+  padding: var(--sf-pane-inset);
   color: var(--t1);
   background: var(--page);
   font: 13px / var(--sf-lh) ui-monospace, monospace;
@@ -26,13 +29,16 @@
 :where(.sf-surface *) { box-sizing: border-box; }
 .sf-main-viewport { flex: 1; min-height: 0; overflow: auto; }
 .sf-region { display: flex; flex-direction: column; min-width: 0; }
+/* The region defines the rhythm. Only its direct children are rendered as nodes. */
+.sf-main { gap: var(--sf-block-gap, 16px); padding-block: 6px; }
 .sf-surface[data-mode="screen"] .sf-main-content { display: flex; flex-direction: column; min-height: 100%; }
 .sf-surface[data-mode="screen"] .sf-main { flex: 1; }
 .sf-region.sf-sans { font-family: system-ui, sans-serif; }
 .sf-layer { position: absolute; inset: 0; pointer-events: none; }
+.sf-surface[data-mode="screen"] .sf-layer { inset: var(--sf-pane-inset); }
 .sf-layer > * { pointer-events: auto; }
 .sf-layer > .sf-unsupported { margin: auto; width: min(90%, 38rem); max-height: 85%; overflow: auto; padding: 10px; border: 1px solid var(--outline); background: var(--card); }
-.sf-dock { flex: none; max-height: 45%; overflow: auto; }
+.sf-dock { flex: none; gap: 4px; max-height: 45%; overflow: auto; }
 .sf-hidden, .sf-void, :is(.sf-row, .sf-col):not(.sf-growing, :has(> :not(.sf-hidden, .sf-void))) { display: none !important; }
 .sf-clip { overflow: hidden; }
 .sf-act { cursor: pointer; }
