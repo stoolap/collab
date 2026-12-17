@@ -125,9 +125,13 @@ const QUICK: [Duration; 3] = [Duration::from_millis(10); 3];
 struct Run {
     member: Handle,
     events: Receiver<(usize, AgentEvent)>,
-    _dir: tempfile::TempDir,
+    dir: tempfile::TempDir,
     home: tempfile::TempDir,
     store: Session,
+}
+
+fn worktree(root: &Path) -> std::path::PathBuf {
+    root.join("worktrees/ann")
 }
 
 /// Saves endpoint "local" at `url` under `home`, its model m's window
@@ -164,30 +168,27 @@ fn member_held(url: Option<&str>, window: Option<u64>, context: u64, retries: [D
     crate::store::init_schema(&db).unwrap();
     let mut own = own(dir.path(), home.path(), &db, "others/local/m", "others-s1");
     (own.context, own.retries, own.mode) = (context, retries, mode.into());
-    let (member, events) = spawn(own, go);
-    Run { member, events, _dir: dir, home, store: Session::new(db).unwrap() }
+    let (member, events) = spawn(own, &db, go);
+    Run { member, events, dir, home, store: Session::new(db).unwrap() }
 }
 
 /// Member "ann" in `dir` on `model`, in `session` of `db`, the endpoints
 /// saved under `home`.
 fn own(dir: &Path, home: &Path, db: &stoolap::Database, model: &str, session: &str) -> Own {
-    // its jobs on a connection of their own; their screen is not looked at
-    let live = Arc::new(Live::default());
-    let jobs = dir.join("jobs");
-    std::fs::create_dir_all(&jobs).unwrap();
-    let _ = live.jobs.set(Jobs::new(0, mpsc::channel().0, Session::new(db.clone()).unwrap(), session, Some(jobs)));
+    let tree = worktree(dir);
+    std::fs::create_dir_all(&tree).unwrap();
     Own {
         name: "ann".into(),
-        dir: dir.into(),
+        dir: tree,
         // apart from its dir, where a write runs
-        data: dir.join("data"),
+        data: dir.into(),
         home: home.into(),
         session: session.into(),
         system: system(BASE),
         specs: tools(false).unwrap(),
         model: Some(model.into()),
         mode: "auto".into(),
-        live,
+        live: Arc::new(Live::default()),
         store: Session::new(db.clone()).unwrap(),
         context: 0,
         unkept: false,
@@ -198,8 +199,11 @@ fn own(dir: &Path, home: &Path, db: &stoolap::Database, model: &str, session: &s
 
 /// `own`'s thread, taking no command until `go` ends, if any, and its
 /// events.
-fn spawn(own: Own, go: Option<Receiver<()>>) -> (Handle, Receiver<(usize, AgentEvent)>) {
+fn spawn(own: Own, db: &stoolap::Database, go: Option<Receiver<()>>) -> (Handle, Receiver<(usize, AgentEvent)>) {
     let (tx, events) = mpsc::channel();
+    let jobs = own.data.join("jobs");
+    std::fs::create_dir_all(&jobs).unwrap();
+    let _ = own.live.jobs.set(Jobs::new(0, tx.clone(), Session::new(db.clone()).unwrap(), &own.session, Some(jobs)));
     let (cmds, rx) = mpsc::channel();
     let (answers, answered) = mpsc::channel();
     let (stop, hint) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
@@ -308,12 +312,12 @@ fn another_endpoint_s_first_request_holds_nothing_of_the_old_one() {
         std::fs::write(home.path().join(format!("others/{name}.json")), file.to_string()).unwrap();
         took.push(sent);
     }
-    let (mut a, events) = spawn(own(dir.path(), home.path(), &db, "others/a/m", "others-a"), None);
+    let (mut a, events) = spawn(own(dir.path(), home.path(), &db, "others/a/m", "others-a"), &db, None);
     a.send("the secret of a", &NO_MODEL).unwrap();
     assert_eq!(turn_end(&events).1, None);
     drop(a);
     assert!(crate::harness::new_conversation(Some("others/a/m"), Some("others/b/m")));
-    let (mut b, events) = spawn(own(dir.path(), home.path(), &db, "others/b/m", "others-b"), None);
+    let (mut b, events) = spawn(own(dir.path(), home.path(), &db, "others/b/m", "others-b"), &db, None);
     b.send("hi b", &NO_MODEL).unwrap();
     assert_eq!(turn_end(&events).1, None);
     let body = took[1].recv_timeout(Duration::from_secs(5)).unwrap().body;
@@ -369,38 +373,46 @@ fn a_round_runs_each_call_in_order_and_sends_each_output_back() {
 /// starts for it, once.
 #[test]
 fn a_background_job_s_end_reaches_another_endpoint_s_member_once() {
-    let job = |id, command: &str| call(id, "shell", &json!({"command": command, "run_in_background": true}).to_string());
+    let shell =
+        |id, command: &str, background| call(id, "shell", &json!({"command": command, "run_in_background": background, "timeout_ms": 10000}).to_string());
+    let quick = "while [ ! -f finish-quick ]; do sleep 0.02; done; echo quick";
+    let hold = "while [ ! -f finish-hold ]; do sleep 0.02; done";
+    let late = "while [ ! -f finish-late ]; do sleep 0.02; done; echo late";
     let (url, took, server) = serve(vec![
-        calls(&[job("c1", "echo quick")], None),
-        calls(&[call("c2", "shell", r#"{"command":"sleep 1"}"#)], None),
-        calls(&[job("c3", "sleep 0.3; echo late")], None),
+        calls(&[shell("c1", quick, true)], None),
+        calls(&[shell("c2", hold, false)], None),
+        calls(&[shell("c3", late, true)], None),
         said("waiting", None),
         said("seen", None),
     ]);
     let mut r = member(Some(&url), None, 0, QUICK);
     r.member.send("build it", &NO_MODEL).unwrap();
-    assert_eq!(turn_end(&r.events).1, None);
     let _ = sent(&took);
     let second = sent(&took);
-    let started = second["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_owned();
+    let started = second["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap();
     assert!(started.starts_with("Command running in background with ID: b"), "{started}");
+    let release = |name| std::fs::write(worktree(r.dir.path()).join(name), "").unwrap();
+    release("finish-quick");
+    // JobEnded follows both the store write and the in-memory delivery queue.
+    wait_for(&r.events, |e| matches!(e, AgentEvent::JobEnded));
+    release("finish-hold");
     let third = sent(&took);
     let messages = third["messages"].as_array().unwrap();
     let n = messages.len();
     assert_eq!((&messages[n - 2]["tool_call_id"], &messages[n - 1]["role"]), (&json!("c2"), &json!("user")));
-    assert!(messages[n - 1]["content"].as_str().unwrap().contains("(`echo quick`) ended with exit code 0"), "{}", messages[n - 1]);
-    let _ = sent(&took);
-    // the late one ends after the turn: collab's wake reads it
-    let until = Instant::now() + Duration::from_secs(10);
-    while r.store.jobs_untold("others-s1").unwrap().is_empty() {
-        assert!(Instant::now() < until, "the job never ended");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let read = messages[n - 1]["content"].as_str().unwrap();
+    assert!(read.contains(&format!("(`{quick}`) ended with exit code 0")) && read.ends_with(":\nquick"), "{read}");
+    let fourth = sent(&took);
+    assert_eq!(fourth["messages"].as_array().unwrap().last().unwrap()["tool_call_id"], "c3");
+    assert_eq!(turn_end(&r.events).1, None);
+    assert!(r.store.jobs_untold("others-s1").unwrap().is_empty());
+    release("finish-late");
+    wait_for(&r.events, |e| matches!(e, AgentEvent::JobEnded));
     r.member.wake_jobs(&NO_MODEL).unwrap();
     assert_eq!(turn_end(&r.events).1, None);
     let last = sent(&took);
     let read = last["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_owned();
-    assert!(read.contains("(`sleep 0.3; echo late`) ended with exit code 0") && read.ends_with(":\nlate"), "{read}");
+    assert!(read.contains(&format!("(`{late}`) ended with exit code 0")) && read.ends_with(":\nlate"), "{read}");
     // nothing left: the next wake sends nothing
     r.member.wake_jobs(&NO_MODEL).unwrap();
     assert_eq!(turn_end(&r.events).1, None);
@@ -454,7 +466,7 @@ fn a_steer_message_moves_another_endpoint_s_command_and_goes_in_the_same_turn() 
     assert!(new[n - 3]["content"].as_str().unwrap().ends_with("because the person sent you a message."), "{}", new[n - 3]);
     assert_eq!(new[n - 2]["content"], crate::harness::native::run::steered_out("shell"));
     assert_eq!((&new[n - 1]["role"], &new[n - 1]["content"]), (&json!("user"), &json!("#42 robin: look at this")));
-    assert!(!r._dir.path().join("ran").exists());
+    assert!(!worktree(r.dir.path()).join("ran").exists());
     let until = Instant::now() + Duration::from_secs(10);
     while r.store.jobs_untold("others-s1").unwrap().is_empty() {
         assert!(Instant::now() < until, "the job never ended");
@@ -483,7 +495,7 @@ fn stop_cancels_a_steer_message_the_turn_did_not_take() {
 #[test]
 fn a_move_that_fails_ends_the_command_and_returns_the_message() {
     let (mut r, took, server) = steer_round("echo begun; sleep 30", Vec::new());
-    std::fs::remove_dir_all(r._dir.path().join("jobs")).unwrap();
+    std::fs::remove_dir_all(r.dir.path().join("jobs")).unwrap();
     assert!(r.member.steer(42, "#42 robin: look").unwrap());
     let begun = Instant::now();
     assert_eq!(steer_events(&r.events), (vec!["returned 42".into()], None));
