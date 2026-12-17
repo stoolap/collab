@@ -211,11 +211,18 @@ export async function verifyPalette({ corpus, base, capture, evaluate, send }) {
           trigger.click();
           await new Promise(requestAnimationFrame);
           const menu = root.querySelector('.pk-scopemenu'), selected = getComputedStyle(menu.querySelector('[aria-selected=true]'));
-          return { menu: getComputedStyle(menu).backgroundColor, selected: selected.backgroundColor, ring: selected.boxShadow };
+          // Resolve the theme's selected fill and edge in the menu's own scope.
+          const probe = menu.appendChild(document.createElement('i'));
+          probe.style.cssText = 'background: var(--theme-picker-scope-selected); color: var(--theme-picker-scope-edge)';
+          const theme = getComputedStyle(probe), fill = theme.backgroundColor, edge = theme.color;
+          probe.remove();
+          return { menu: getComputedStyle(menu).backgroundColor, selected: selected.backgroundColor, ring: selected.boxShadow, fill, edge };
         })()`);
-        // As in Tern, the selected row may share the menu's fill; its edge ring keeps it visible.
-        assert.ok(menu.menu === panelFill(dark) && (menu.selected !== menu.menu || /inset/.test(menu.ring)),
-          `${name}: scope menu uses the floating fill and its selected row stays visible: ${JSON.stringify(menu)}`);
+        // As in Tern, the selected row may share the menu's fill; its inset edge ring keeps it visible.
+        const width = menu.ring.startsWith(`${menu.edge} 0px 0px 0px `) && parseFloat(menu.ring.slice(menu.edge.length + 13));
+        assert.ok(menu.menu === panelFill(dark) && menu.selected === menu.fill && /px inset$/.test(menu.ring) && width > 0
+          && !/(, | \/ )0\)$/.test(menu.edge) && menu.edge !== menu.menu,
+          `${name}: scope menu uses the floating fill and its selected row has the theme's fill and a visible edge ring: ${JSON.stringify(menu)}`);
         await resize(1100);
       }
     }
