@@ -4,6 +4,7 @@ import { act, fireEvent } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { parseRecording } from "../link";
 import { mountTsp } from "../tsp";
+import type { FieldFiles, FileTarget } from "../tsp/input/fields";
 import { encode, paste } from "../tsp/input/keys";
 import { aheadMs } from "../tsp/store";
 import { isPaneReport } from "./tsp-fixture";
@@ -12,7 +13,7 @@ const out = (verb: string, body: unknown) => ({ dir: "out" as const, verb, body 
 const modes = { kitty: true, paste: true };
 type Sent = { verb: string; body: Record<string, unknown> };
 
-function mount(features: string[] = ["edit", "send"], fields: unknown[] = [], options: { keys?: { kitty?: boolean; paste?: boolean } } = {}) {
+function mount(features: string[] = ["edit", "send"], fields: unknown[] = [], options: { keys?: { kitty?: boolean; paste?: boolean }; files?: FieldFiles } = {}) {
   const host = document.createElement("main");
   document.body.append(host);
   const sent: Sent[] = [];
@@ -419,6 +420,60 @@ test("the composer takes typed text as an edit only while the surface shows it b
   view.type("c");
   expect(view.keys()).toBe("ac");
   expect(view.events()).toHaveLength(1);
+  view.done();
+});
+
+function fileEdits(fields: unknown[] = []) {
+  const add = vi.fn<(target: FileTarget, files: readonly File[]) => void>();
+  const view = mount(["edit"], fields, { files: { accepts: () => true, add, wait: () => false } });
+  const pasteImage = () => act(() => {
+    fireEvent.paste(view.ime(), { clipboardData: { getData: () => "", files: [new File([], "attachment.png")] } });
+  });
+  return { ...view, add, pasteImage };
+}
+
+test("when the panel covers the focused draft, only its own reply editor accepts images", () => {
+  const view = fileEdits();
+  view.frame([
+    ["add", "dock", "s", null, { id: "dock", k: "col", c: [{ id: "ed", k: "editor", p: { text: "draft" } }] }],
+    ["add", "layer", "s", null, { id: "layer", k: "col", c: [{ id: "panel", k: "overlay", p: { side: "right", head: "Messages" },
+      c: [{ id: "reply", k: "editor", p: { text: "hi" } }] }] }],
+    ["focus", "ed"],
+  ]);
+  const surface = view.shadow().querySelector<HTMLElement>(".sf-surface")!;
+  surface.dataset.sheet = "beside";
+  view.pasteImage();
+  const pending = view.add.mock.calls[0]![0];
+  expect(pending.current()).toBe(true);
+  delete surface.dataset.sheet;
+  expect(pending.current()).toBe(false);
+  expect(pending.insert("/attachment.png")).toBe(false);
+  view.pasteImage();
+  expect(view.add).toHaveBeenCalledTimes(1);
+  expect(view.events()).toEqual([]);
+  view.frame([["focus", "reply"]]);
+  view.pasteImage();
+  const reply = view.add.mock.calls[1]![0];
+  expect(reply.current()).toBe(true);
+  act(() => { expect(reply.insert("/attachment.png")).toBe(true); });
+  expect(view.events()).toEqual([expect.objectContaining({ ev: "edit", id: "reply", text: "/attachment.png" })]);
+  view.done();
+});
+
+test("an image does not send a stale edit while a typed key awaits its frame", () => {
+  const view = fileEdits([{ id: "draft", k: "editor", p: { text: "Hi", cursor: 2 } }]);
+  view.frame([["focus", "draft"]]);
+  view.pasteImage();
+  const pending = view.add.mock.calls[0]![0];
+  view.type("!");
+  expect(view.keys()).toBe("!");
+  expect(view.node("draft").querySelector(".sf-ed-ahead")?.textContent).toBe("!");
+  expect(pending.current()).toBe(true);
+  expect(pending.insert("/attachment.png")).toBe(false);
+  expect(view.events()).toEqual([]);
+  view.frame([["set", "draft", { text: "Hi!", cursor: 3 }]]);
+  act(() => { expect(pending.insert("/attachment.png")).toBe(true); });
+  expect(view.events()).toEqual([expect.objectContaining({ ev: "edit", id: "draft", len: 3, from: 3, to: 3, text: "/attachment.png" })]);
   view.done();
 });
 

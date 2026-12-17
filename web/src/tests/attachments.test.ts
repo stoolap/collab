@@ -55,3 +55,12 @@ test("cancellation aborts a running POST and permits a new batch", async () => {
   await next;
   expect(fetch).toHaveBeenCalledTimes(1);
 });
+
+test("a completed upload that cannot enter the draft reports it instead of silently succeeding", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => ({ path: "/private/image-a.png" }) })));
+  const notices = vi.fn();
+  const images = new Attachments({ token: "fixture", max_bytes: 1024 }, notices);
+  await images.add("main", [file], () => true, () => false);
+  expect(notices).toHaveBeenCalledExactlyOnceWith("fixture.png: Wait for your draft to update, then attach the image again.");
+  expect(images.pending("main")).toBe(false);
+});

@@ -52,7 +52,8 @@ export class Attachments {
           }
           const { path } = await reply.json() as { path?: unknown };
           if (typeof path !== "string" || !path) throw Error("Collab did not return an attachment path.");
-          if (!valid() || !insert(path)) break;
+          if (!valid()) break;
+          if (!insert(path)) throw Error("Wait for your draft to update, then attach the image again.");
         } catch (error) {
           if (signal.aborted) break;
           this.notice(`${file.name || "Pasted image"}: ${error instanceof Error ? error.message : "Could not attach the image."}`);

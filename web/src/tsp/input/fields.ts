@@ -112,7 +112,7 @@ export interface KeyBoxes { text: HTMLTextAreaElement; secret: HTMLInputElement 
 export interface FileTarget {
   readonly id: string;
   current(): boolean;
-  /** Insert at the current caret without replacing the selection. */
+  /** Insert without replacing the selection. Return false until typed text is confirmed. */
   insert(text: string, display?: string): boolean;
 }
 
@@ -296,7 +296,7 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     const node = focused();
     const primary = program.mac ? e.metaKey : e.ctrlKey;
     const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
-    if (e.key === "Enter" && plain && node && store.files?.wait(node.id)) return e.preventDefault();
+    if (e.key === "Enter" && plain && store.files && local(node) && store.files.wait(node.id)) return e.preventDefault();
     if (target === page() && (plain || e.key === " " && e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) &&
       ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key)) return;
     // Copy a selection of the page in the browser; paste goes as a paste, not as a key.
@@ -376,7 +376,7 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     store.endComposition();
     if (owned) typed(e.data);
   };
-  const fileField = (node?: Node): node is Node => node?.kind === "editor" && native(store, node) && !!store.files?.accepts(node.id, node.props.ref);
+  const fileField = (node?: Node): node is Node => node?.kind === "editor" && local(node) && !!store.files?.accepts(node.id, node.props.ref);
   const addFiles = (node: Node, files: FileList) => {
     const field = store.fields.get(node.id), focus = store.focus, ref = node.props.ref;
     if (!field || !store.files) return;
@@ -386,7 +386,8 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
     };
     store.files.add({ id: node.id, current: () => !!at(), insert(text, display = text) {
       const current = at();
-      if (!current) return false;
+      // The program already received these keys, but the last frame does not include them yet.
+      if (!current || store.local(current.id).ahead) return false;
       const cursor = selection(store, current)?.cursor ?? model(store, current).cursor;
       edit(store, current, cursor, cursor, text, cursor + display.length, display);
       return true;
