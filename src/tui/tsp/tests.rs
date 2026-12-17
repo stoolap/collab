@@ -9862,6 +9862,8 @@ fn browser_marks_an_active_thought_without_advertising_pace() {
     app.surface.browser = false;
     assert_eq!(thought(&app), tern);
     app.surface.browser = true;
+    app.entries[row].text = "**First** and **last**".into();
+    assert_eq!(thought(&app)["c"][0]["p"]["text"], "**First** and **last**");
     app.agent_event(0, AgentEvent::Thinking("**Compare headers**\n\nCheck the parser and lexer.".into()));
     assert!(thought(&app)["p"]["live"].is_null());
     assert_eq!(thought(&app)["c"][0]["p"]["text"], "**@alice · Compare headers**\n\nCheck the parser and lexer.");

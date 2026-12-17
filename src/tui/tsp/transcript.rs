@@ -184,10 +184,9 @@ impl App {
         let name_body = named
             && (!self.surface.browser || {
                 let mut lines = text.lines();
-                lines
-                    .next()
-                    .is_some_and(|line| line.trim_end().strip_prefix("**").and_then(|line| line.strip_suffix("**")).is_some_and(|title| !title.is_empty()))
-                    && lines.next().is_none_or(|line| line.trim().is_empty())
+                lines.next().is_some_and(|line| {
+                    line.trim_end().strip_prefix("**").and_then(|line| line.strip_suffix("**")).is_some_and(|title| !title.is_empty() && !title.contains("**"))
+                }) && lines.next().is_none_or(|line| line.trim().is_empty())
             });
         let body = ui::md(if name_body { thought_text(text, &e.who) } else { text.to_owned() }).key("body");
         let mut thought = ui::section()

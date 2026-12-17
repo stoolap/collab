@@ -263,7 +263,13 @@ export async function verifyThoughtScrolling({ evaluate }) {
       const section = root.querySelector('[data-id="thought"]');
       const title = section.querySelector('.sf-section-head').textContent;
       const leadHidden = getComputedStyle(section.querySelector('.sf-md > .md:first-child')).display === 'none';
-      return { first, grew, gap, before, after, settled, title, leadHidden };
+      frame(6, [['set', 'thought', { live: true }], ['set', 'body', { text: '**Check**' }]]);
+      await draw();
+      frame(7, [['text', 'body', 'append', ' the parser']]);
+      await draw();
+      const lead = section.querySelector('.sf-md > .md:first-child');
+      const visible = lead.getBoundingClientRect().height > 0 && lead.textContent === 'Check the parser';
+      return { first, grew, gap, before, after, settled, title, leadHidden, visible };
     } finally {
       tsp.dispose(); host.remove();
     }
@@ -271,7 +277,7 @@ export async function verifyThoughtScrolling({ evaluate }) {
   assert.ok(result.first > 0 && result.grew && result.settled > result.first, JSON.stringify(result));
   assert.ok(Math.abs(result.gap) < 2 && result.before > 0 && Math.abs(result.before - result.after) < 2, JSON.stringify(result));
   assert.equal(result.title, "Compare headers");
-  assert.ok(result.leadHidden);
+  assert.ok(result.leadHidden && result.visible);
   console.log("Chromium: thought chunks grow in place, follow the end and leave the reading position alone");
 }
 

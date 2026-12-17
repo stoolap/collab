@@ -136,6 +136,12 @@ test("a standalone bold thought title becomes the toggle label without duplicati
   frame(7, [["set", "thought-body", { text: "**The only title**" }]]);
   expect(title().textContent).toBe("The only title");
   expect(node("thought").classList.contains("sf-thought-title")).toBe(true);
+  frame(8, [["text", "thought-body", "append", " is now part of a paragraph"]]);
+  expect(title().textContent).toBe("@cedar · Thinking");
+  expect(node("thought").classList.contains("sf-thought-title")).toBe(false);
+  expect(node("thought-body").textContent).toBe("The only title is now part of a paragraph");
+  frame(9, [["set", "thought-body", { text: "**First** and **last**" }]]);
+  expect(node("thought").classList.contains("sf-thought-title")).toBe(false);
 });
 
 test("toasts stay above the run and an unknown explicit part takes precedence over a reply role", () => {

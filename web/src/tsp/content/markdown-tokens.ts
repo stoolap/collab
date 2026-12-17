@@ -22,7 +22,7 @@ export function thoughtTitle() {
     const line = first?.trimEnd();
     if (line === undefined) return;
     // A streamed Markdown marker is not a paragraph until the first line settles.
-    if (line.length < 4 || !line.endsWith("**")) return live && first === source ? "" : undefined;
+    if (line.length < 4 || !line.endsWith("**")) return live && first === source && !line.includes("**", 2) ? "" : undefined;
     if (line !== previous) {
       previous = line;
       const tokens = Lexer.lexInline(line, OPTIONS);
