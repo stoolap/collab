@@ -4,7 +4,6 @@
   border: 0;
   border-radius: 4px;
   color: color-mix(in srgb, currentColor 76%, transparent);
-  cursor: pointer;
   display: flex;
   gap: 8px;
   align-items: center;
@@ -14,8 +13,9 @@
   padding: 2px 4px;
   text-align: start;
 }
-:is(.sf-work-head, .sf-work-line, .sf-thinking-head):hover { background: var(--outline); }
-:is(.sf-work-head, .sf-work-line, .sf-thinking-head):focus-visible { outline: 2px solid var(--sf-c-accent); }
+button:is(.sf-work-head, .sf-work-line, .sf-thinking-head) { cursor: pointer; }
+button:is(.sf-work-head, .sf-work-line, .sf-thinking-head):hover { background: var(--outline); }
+button:is(.sf-work-head, .sf-work-line, .sf-thinking-head):focus-visible { outline: 2px solid var(--sf-c-accent); }
 .sf-main > :is(.sf-work-line, .sf-work-open, .sf-work-now) { margin-block-start: -12px; }
 .sf-folded { display: none !important; }
 .sf-work-open { margin-inline-start: 8px; }

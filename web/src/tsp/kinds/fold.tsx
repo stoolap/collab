@@ -156,14 +156,16 @@ export const FoldedMain = memo(function FoldedMain({ store, root, options, revea
   }
   for (const run of layout.runs) {
     const keys = run.steps.map(step => step.id);
-    const all = keys.some(id => rows.has(id));
     const earlier = Math.max(0, run.steps.length - 5);
-    mark(run.before, { before: <button type="button" className="sf-work-head" aria-expanded={all}
-      {...localButton(() => change(setRows, keys, !all))}>
+    const all = earlier > 0 && keys.some(id => rows.has(id));
+    const label = <>
       <span className={run.working ? "sf-fx-shimmer" : undefined}>{run.working ? "Working" : run.took ? `Worked for ${seconds(run.took)}` : "Worked"}</span>
       <Stat added={run.added} removed={run.removed} />
-      {!all && earlier > 0 && <span className="sf-fold-older"><Icon name={run.steps[0].icon} />+{earlier}</span>}<span aria-hidden="true">{all ? "⌄" : "›"}</span>
-    </button> });
+    </>;
+    mark(run.before, { before: earlier ? <button type="button" className="sf-work-head" aria-expanded={all}
+      {...localButton(() => change(setRows, keys, !all))}>
+      {label}{!all && <span className="sf-fold-older"><Icon name={run.steps[0].icon} />+{earlier}</span>}<span aria-hidden="true">{all ? "⌄" : "›"}</span>
+    </button> : <div className="sf-work-head">{label}</div> });
     for (const [i, step] of run.steps.entries()) {
       const now = run.working && i === run.steps.length - 1;
       const shown = now || step.members.some(id => open.has(id)) || protectedStep(step.members);

@@ -16,6 +16,9 @@ The work-kind renderers handle a node's own collapse and timers. The main
 region groups consecutive work and uses `at` and `took` to time the run.
 `mountTsp` defaults to `foldWork: true` and `foldThinking: false`. Work and
 thought controls stay in the browser; they do not send program events.
+The run heading opens older rows when there are more than five steps.
+For shorter runs, Tern's heading toggles only its chevron. The browser
+instead shows a plain label and leaves any step controls available.
 The browser does not copy Tern's read gallery, Spotlight comparisons, or
 the combined diff review. The fold uses only supplied metadata and does not
 open host files or synthesize changes. Tern's host-level copy flash, file
