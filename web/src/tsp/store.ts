@@ -1,6 +1,6 @@
 import { type Delta, type Node, type Surface } from "../engine";
 import type { EventBody, NodeView, Renderers } from "./common";
-import { clamp, type FieldName, type KeyBoxes } from "./input/fields";
+import { clamp, masked, type FieldName, type KeyBoxes } from "./input/fields";
 import { Controls } from "./input/form";
 import type { KeyModes } from "./input/keys";
 import { TrayKeys } from "./input/tray-keys";
@@ -77,8 +77,8 @@ export class ViewStore {
   /** The Work Tape's keys while it shows: true when it took the key. It takes them before every other view. */
   tape?: (e: KeyboardEvent) => boolean;
   /**
-   * The field an IME composition started in, null for the program's keys, and whether it was a secret.
-   * A change of focus, of the node or of its secret ends it: its text then goes nowhere.
+   * The field an IME composition started in, null for the program's keys, and whether it was masked.
+   * A change of focus, of the node or of its masking ends it: its text then goes nowhere.
    */
   composition?: { id: string | null; secret: boolean };
 
@@ -224,7 +224,7 @@ export class ViewStore {
         if (local?.model) this.#reconcileField(change.id, node, local);
         const ahead = local?.ahead, secret = node?.props.secret === true;
         if (ahead && ahead.secret !== secret) this.typeAhead(change.id, undefined);
-        if (this.composition?.id === change.id && this.composition.secret !== secret) this.endComposition();
+        if (this.composition?.id === change.id && this.composition.secret !== masked(node)) this.endComposition();
       }
     }
     if (deleted) for (const id of [...this.#local.keys()]) if (delta.reset || !this.node(id)) this.#forget(id);

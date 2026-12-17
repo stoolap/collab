@@ -142,10 +142,10 @@ test("the text area that holds the keys is the focused field a screen reader fin
   ]);
   const ime = view.ime();
   const named = () => Object.fromEntries(["aria-hidden", "aria-label", "aria-placeholder", "aria-multiline", "aria-readonly"]
-    .map(name => [name, ime.getAttribute(name)]));
+    .map(name => [name, view.ime().getAttribute(name)]));
   // The text a screen reader reads from the description: its parts hidden from it are left out.
   const read = () => {
-    const text = view.shadow().getElementById(ime.getAttribute("aria-describedby") ?? "")?.cloneNode(true) as HTMLElement | undefined;
+    const text = view.shadow().getElementById(view.ime().getAttribute("aria-describedby") ?? "")?.cloneNode(true) as HTMLElement | undefined;
     text?.querySelectorAll('[aria-hidden="true"]').forEach(el => el.remove());
     return text?.textContent;
   };
@@ -162,6 +162,9 @@ test("the text area that holds the keys is the focused field a screen reader fin
   view.frame([["set", "draft", { text: "Hi", cursor: 2 }]]);
   expect(read()).toBe("Hi");
   view.frame([["focus", "search"]]);
+  // A readonly input's program may mask its text: its keys go to the password box, which reads its drawn text.
+  expect(view.ime()).toMatchObject({ type: "password" });
+  expect(ime.getAttribute("aria-describedby")).toBeNull();
   expect(named()).toEqual({ "aria-hidden": null, "aria-label": "Search members", "aria-placeholder": "Search members", "aria-multiline": "false", "aria-readonly": "true" });
   expect(read()).toBe("lu");
   expect(boxes()).toEqual(["draft"]);
@@ -280,6 +283,21 @@ test("IME text belongs to the field and secret it started in: a change of either
   compose("açık");
   commit("açık");
   expect(view.keys()).toBe("açık");
+  view.done();
+});
+
+test("a readonly input's IME text is composed in the password box and drawn as dots, as its program may mask it", () => {
+  const view = mount(["edit"], [{ id: "key", k: "input", p: { text: "••••", readonly: true, mono: true, placeholder: "Enter or paste an API key" } }]);
+  view.frame([["focus", "key"]]);
+  expect(view.ime()).toMatchObject({ type: "password" });
+  act(() => {
+    fireEvent.compositionStart(view.ime());
+    fireEvent.compositionUpdate(view.ime(), { data: "sk-gizli" });
+  });
+  expect(view.node("key").querySelector(".sf-ed-preedit")!.textContent).toBe("••••••••");
+  expect(view.shadow().innerHTML).not.toContain("gizli");
+  act(() => { fireEvent.compositionEnd(view.ime(), { data: "sk-gizli" }); });
+  expect(view.keys()).toBe("sk-gizli");
   view.done();
 });
 

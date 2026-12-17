@@ -1642,6 +1642,16 @@ run: try {
     await accept([["focus", "apikey"]]);
     await check("API key", { name: "Enter or paste an API key", multiline: false, readonly: true, description: "••••••••" });
     assert.deepEqual(await typed("x"), [{ k: "x" }], "API key keys");
+    // Collab masks the API key it draws in a readonly field: the key composed there is neither in the tree nor drawn.
+    const drawn = () => evaluate("document.querySelector('.tsp-surface').shadowRoot.textContent");
+    await evaluate("window.kindEvents.length = 0");
+    await harness("preedit", "sk-örnek");
+    const keying = await fields();
+    assert.ok(!keying.tree.includes("örnek"), "an API key's composed text is in the accessibility tree");
+    assert.ok(!(await drawn()).includes("örnek"), "an API key's composed text is drawn");
+    assert.ok((await drawn()).includes("•".repeat(16)), "an API key's composed text is drawn as dots");
+    await harness("commit", "sk-örnek");
+    assert.deepEqual(joinKeys(await evaluate("window.kindEvents")), [{ k: "sk-örnek" }], "an API key's composed text");
     // A secret's text, typed or in an IME composition, never enters the tree; the composed text goes once.
     await accept([["focus", "secret"]]);
     await check("secret", { name: "Password", multiline: false, readonly: false, description: undefined });

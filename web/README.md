@@ -192,7 +192,9 @@ drops its `textbox` role, so the reader finds the field only once. Without a
 focused field the text area is named `Program keys`. While a secret is focused,
 a hidden password input takes the keys in place of the text area, because a
 text area shows its value, IME text in composition too, in the accessibility
-tree. A password input shows dots. An open picker with a search names the key
+tree. A password input shows dots. A readonly input takes the password input
+too, and draws its IME text as dots: its program draws its text and may mask
+it, as collab does an API key. An open picker with a search names the key
 box as its search until it closes. Both browser tests turn on
 Chromium's accessibility tree and fail on any warning or error the page logs.
 

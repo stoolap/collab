@@ -110,6 +110,13 @@ export interface FieldName { label: string; placeholder?: string; multiline: boo
 export interface KeyBoxes { text: HTMLTextAreaElement; secret: HTMLInputElement }
 
 /**
+ * Whether a field's keys go to the password box and its composed text is drawn as dots: a secret, or a
+ * readonly input. A readonly input's program draws its text and may mask it (an API key), so the web
+ * never shows what is typed into it.
+ */
+export const masked = (node?: Node) => node?.kind === "input" && (node.props.secret === true || node.props.readonly === true);
+
+/**
  * The hidden key box holds the focus, so it is the field a screen reader finds: it takes the focused
  * field's name and reads the field's drawn text. Without a focused field it names the program's keys.
  */
@@ -157,7 +164,7 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
   const isBox = (target: EventTarget | null) => target === boxes.text || target === boxes.secret;
   const keys = () => {
     const node = focused();
-    const [box, other] = node && secret(node) ? [boxes.secret, boxes.text] : [boxes.text, boxes.secret];
+    const [box, other] = masked(node) ? [boxes.secret, boxes.text] : [boxes.text, boxes.secret];
     box.hidden = false;
     if (own().activeElement !== box) box.focus({ preventScroll: true });
     other.hidden = true;
@@ -336,7 +343,7 @@ export function attach(store: ViewStore, root: HTMLElement, boxes: KeyBoxes, pag
   const start = () => {
     composing = true;
     const node = focused();
-    store.composition = { id: node?.id ?? null, secret: node?.props.secret === true };
+    store.composition = { id: node?.id ?? null, secret: masked(node) };
   };
   const update = (e: CompositionEvent) => {
     const id = store.composition?.id;

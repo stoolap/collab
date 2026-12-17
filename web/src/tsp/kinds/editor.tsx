@@ -1,7 +1,7 @@
 import { useCallback, useId, useLayoutEffect, useRef, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { object } from "../../engine";
 import { classes, number, pick, plain, text, token, type NodeView, type Renderers } from "../common";
-import { clamp, nameKeys, native, place, select, selection, wordAt } from "../input/fields";
+import { clamp, masked, nameKeys, native, place, select, selection, wordAt } from "../input/fields";
 import type { FieldDom, ViewStore } from "../store";
 import { Icon, Keys } from "./symbols";
 import { useStore } from "../view";
@@ -157,6 +157,8 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
   // The eye is local; a change of `reveal` owns it again.
   const eye = local.revealed;
   const hidden = secret && !(eye && eye.prop === p.reveal ? eye.on : p.reveal === true);
+  // A masked field's keys are in the password box; a readonly input's composed text is drawn as dots too.
+  const keyed = masked(node);
   const sel = selection(store, node);
   const anchor = p.anchor === undefined || p.anchor === null ? undefined : clamp(value, p.anchor);
   const cursor = sel ? clamp(value, sel.cursor) : clamp(value, p.cursor);
@@ -179,7 +181,7 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
 
   const atCaret = <span key="caret" style={{ display: "contents" }}>
     {ahead && <span className="sf-ed-ahead" data-o={cursor} data-pt="">{hidden ? dots(ahead) : ahead}</span>}
-    {preedit && <span className="sf-ed-preedit" data-o={cursor} data-pt="">{hidden ? dots(preedit) : preedit}</span>}
+    {preedit && <span className="sf-ed-preedit" data-o={cursor} data-pt="">{(secret ? hidden : keyed) ? dots(preedit) : preedit}</span>}
     <span className="sf-caret" />
     {!preedit && !ahead && (ghost && value ? <span className="sf-ed-ghost" data-o={cursor} data-pt="" aria-hidden="true">{ghost}</span>
       : !value && !ghost && placeholder ? <span className="sf-ed-ph" data-o={0} data-pt="" aria-hidden="true">{runs(placeholder)}</span> : null)}
@@ -210,7 +212,7 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
       if (at.left < area.left) view.scrollLeft -= area.left - at.left + 8;
       else if (at.right > area.left + view.clientWidth) view.scrollLeft += at.right - area.left - view.clientWidth + 8;
     }
-    const ime = store.ime?.[secret ? "secret" : "text"];
+    const ime = store.ime?.[keyed ? "secret" : "text"];
     if (focused && ime) {
       const rect = caret.getBoundingClientRect();
       ime.style.left = `${rect.left}px`;
@@ -277,11 +279,11 @@ function Field({ node, attrs, emit, canAct }: NodeView) {
   const hint = plain(placeholder) || undefined;
   // The focused field is read from the key box that holds the keys: the drawn box is then no second field.
   useLayoutEffect(() => {
-    const ime = focused ? store.ime?.[secret ? "secret" : "text"] : undefined;
-    // A field that turns secret, or stops being one, while it holds the keys moves them to its box.
+    const ime = focused ? store.ime?.[keyed ? "secret" : "text"] : undefined;
+    // A field that turns masked, or stops being one, while it holds the keys moves them to its box.
     if (ime) store.onFocus?.();
     nameKeys(store, box, ime, { label: aria, placeholder: hint, multiline: !input, readonly, text: secret ? undefined : textId });
-  }, [store, focused, aria, hint, input, readonly, secret, textId]);
+  }, [store, focused, aria, hint, input, readonly, secret, keyed, textId]);
   useLayoutEffect(() => () => nameKeys(store, box), [store]);
   const field = focused ? {} : { role: "textbox", "aria-multiline": !input, "aria-readonly": readonly || undefined, "aria-label": aria, "aria-placeholder": hint };
   return <div {...attrs} ref={box as never} onPointerDown={down}
