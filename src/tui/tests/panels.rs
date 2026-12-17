@@ -244,6 +244,10 @@ fn the_persons_message_has_no_kind_however_it_starts() {
         };
         assert_eq!(card(m), Some((image.to_owned(), format!("@robin · #{mine}"))));
         assert_eq!(card(t), Some((answer(mine), format!("@bob · #{theirs}"))));
+        // the chip's colour and card are in web/registry.json: view() checks it
+        app.input.set(format!("see re://{mine} "));
+        let bar: String = app.view().regions().iter().flatten().map(|n| n.to_json().to_string()).collect();
+        assert!(bar.contains("\"decor\"") && bar.contains("\"hovercard\""), "{bar}");
     }
 }
 
