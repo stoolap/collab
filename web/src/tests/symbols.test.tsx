@@ -9,6 +9,12 @@ import { Icon, initialsOf, Keys, seedHue } from "../tsp/kinds/symbols";
 test("an avatar takes Tern's hue for its seed and numbered names keep their number", () => {
   // the hues Tern 0.9.60 draws for these seeds
   expect(["astra", "web1", "web2", "web3", "şule"].map(seedHue)).toEqual([150, 280, 97, 278, 355]);
+  // Two-, three- and four-byte characters hash the bytes TextEncoder gives.
+  for (const seed of ["çağrı", "日本", "🦀x"]) {
+    let hash = 0x811c9dc5;
+    for (const byte of new TextEncoder().encode(seed)) hash = Math.imul(hash ^ byte, 0x01000193);
+    expect(seedHue(seed), seed).toBe((hash >>> 0) % 360);
+  }
   expect(["web1", "web12", "Robin", " ş u le", "a", "a1", "42", "7up", ""].map(initialsOf))
     .toEqual(["w1", "w2", "Ro", "şu", "a", "a1", "42", "7u", ""]);
 });

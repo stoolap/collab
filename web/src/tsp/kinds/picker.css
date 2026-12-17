@@ -59,7 +59,7 @@
 .pk-ssep { flex: none; height: 1px; margin: var(--theme-space-6) var(--theme-space-8); background: var(--sf-l1); }
 .pk-mark {
   flex: none; display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: var(--theme-radius-small);
-  font: var(--theme-semibold) var(--theme-badge-size) / var(--theme-lh-tight) var(--sf-sans); color: var(--theme-white); background: var(--theme-picker-avatar);
+  font: var(--theme-semibold) var(--theme-badge-size) / var(--theme-lh-tight) var(--sf-sans); color: var(--theme-white); background: var(--theme-avatar-fill);
 }
 .pk-mark.none { color: var(--t1); background: var(--sf-fill); }
 .pk-mark.logo { color: var(--t1); background: var(--sf-fill); }

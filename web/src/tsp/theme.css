@@ -225,12 +225,12 @@
 }
 
 /* Tern's avatar colors: the seed's hue (seedHue) in one bright two-hue gradient, the same in both themes. */
-:host .av-face {
+:host .av-face, :host .pk-mark {
   --theme-avatar-fill: linear-gradient(135deg, hsl(var(--av-h) 70% 62%), hsl(calc(var(--av-h) + 28) 68% 48%));
+}
+:host .pk-mark { --av-h: var(--pk-h, 210); }
+:host .av-face {
   --theme-avatar-edge: inset 0 0 0 1px rgb(0 0 0 / 8%);
   --theme-avatar-tint: hsl(var(--av-h) 70% 55% / 18%);
   --theme-avatar-tint-ink: light-dark(hsl(var(--av-h) 62% 36%), hsl(var(--av-h) 78% 76%));
-}
-:host .pk-mark {
-  --theme-picker-avatar: linear-gradient(135deg, hsl(var(--pk-h, 210) 70% 62%), hsl(calc(var(--pk-h, 210) + 28) 68% 48%));
 }
