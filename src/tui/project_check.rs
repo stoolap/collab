@@ -488,20 +488,23 @@ impl App {
         let command = check.draft.text();
         if check.editing {
             let id = check.editor_id;
-            body = body.child(
-                ui::editor()
-                    .key("command")
-                    .text(command.to_owned())
-                    .placeholder("Check command")
-                    .prop("aria", "Check command")
-                    .cursor(command[..check.draft.cursor()].encode_utf16().count())
-                    .variant(ui::InputVariant::Field)
-                    .max_lines(4u32)
-                    .sendable(false)
-                    .readonly(check.answering)
-                    .on_focus(tsp::Msg::FocusField(tsp::CHECK_FIELD))
-                    .on_edit(move |e| tsp::Msg::ProjectCheck(id, Action::Change(e.from, e.to, e.text.clone(), e.cursor))),
-            );
+            let mut editor = ui::editor()
+                .key("command")
+                .text(command.to_owned())
+                .placeholder("Check command")
+                .prop("aria", "Check command")
+                .cursor(command[..check.draft.cursor()].encode_utf16().count())
+                .variant(ui::InputVariant::Field)
+                .max_lines(4u32)
+                .sendable(false)
+                .readonly(check.answering)
+                .on_focus(tsp::Msg::FocusField(tsp::CHECK_FIELD))
+                .on_edit(move |e| tsp::Msg::ProjectCheck(id, Action::Change(e.from, e.to, e.text.clone(), e.cursor)));
+            // Cmd+A's selection shows, as in the main box
+            if check.draft.all() && !command.is_empty() {
+                editor = editor.anchor(0usize);
+            }
+            body = body.child(editor);
         } else {
             body = body.child(ui::code(command).lang("bash").wrap(true).key("command"));
         }

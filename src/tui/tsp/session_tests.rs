@@ -310,8 +310,11 @@ fn a_click_in_the_check_command_gives_it_the_keys() {
     assert_eq!(app.project_check_draft(), Some("cargo tet"), "Enter does not save");
     assert_eq!(app.input.text(), "the group's draft");
 
-    // Cmd+A, then x
-    run_with_member_event(&mut app, true, vec![focus.clone(), json!("\u{1b}[97;9u"), json!("x")], None);
+    // Cmd+A shows the whole command selected, then x replaces it
+    let output = run_with_member_event(&mut app, true, vec![focus.clone(), json!("\u{1b}[97;9u")], None).concat();
+    assert!(output.contains(r#""anchor":0"#), "the selection shows: {output}");
+    assert!(!app.input.all());
+    run_with_member_event(&mut app, true, vec![focus.clone(), json!("x")], None);
     assert_eq!(app.project_check_draft(), Some("x"), "Cmd+A selected the command");
     assert!(!app.input.all());
 
