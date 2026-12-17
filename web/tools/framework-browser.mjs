@@ -494,12 +494,22 @@ run: try {
           return [...card.querySelectorAll('[data-role^="omp.tray."]')].filter(el => box(el).width > 0 && !inside(room, box(el)))
             .map(el => el.dataset.role);
         });
+        // A card's tone colors its chrome, as in Tern; its untoned texts keep their own color. The muted tone is
+        // the grey those texts take anyway.
+        const tinted = [...strip.querySelectorAll('.sf-tray-card[data-tone]:not([data-tone="neutral"], [data-tone="muted"])')].flatMap(card => {
+          const probe = card.appendChild(document.createElement('i'));
+          probe.style.color = 'var(--tc)';
+          const tone = getComputedStyle(probe).color;
+          probe.remove();
+          return [...card.querySelectorAll('.sf-text:not([data-tone])')].filter(text => getComputedStyle(text).color === tone)
+            .map(text => card.dataset.tone + ' ' + (text.dataset.role ?? text.textContent));
+        });
         const caret = root.querySelector('.sf-caret'), hint = root.querySelector('.sf-ed-ph');
         const view = root.querySelector('.sf-main-viewport'), dockEl = root.querySelector('.sf-dock');
         return { edges, gaps: new Set(gaps).size === 1 && gaps[0] > 0, shown, cut: pill.querySelector('.t').title,
           inRow: [...activity.querySelectorAll('[data-role="omp.working"] > *, .sf-ck-pill, .sf-ck-pill > *')].every(el => box(el).width === 0 || inside(row, box(el))),
           bars: new Set(bars.map(b => Math.round(b.left) + ':' + Math.round(b.right))).size, whole: whole.length > 0, faded, padded,
-          times, main: ${member} ? box(root.querySelector('.sf-tray-main')).width > 0 && lane.left > box(tray).left + 1
+          times, tinted, main: ${member} ? box(root.querySelector('.sf-tray-main')).width > 0 && lane.left > box(tray).left + 1
             : getComputedStyle(root.querySelector('.sf-tray-main')).display === 'none' && Math.round(lane.left) === Math.round(box(tray).left) + 1,
           joined: getComputedStyle(tray).boxShadow === 'none' && getComputedStyle(root.querySelector('[data-composer-part="composer"]')).borderTopLeftRadius === '0px',
           well: getComputedStyle(root.querySelector('.sf-editor')).backgroundColor, caret: box(caret).right <= box(hint).left,
@@ -507,7 +517,7 @@ run: try {
       })()`);
       assert.deepEqual(dock, { edges: [], gaps: true, shown: true, inRow: true,
         cut: "1 · Canlı web sayfasında mesajlardaki görseller yüklenmiyor: sayfa kuralı (CSP) data: adreslerini reddediyor (from #26771)",
-        bars: 1, times: ["51.7s", "1m 20s", "10m 20s", "12h 05m"], whole: true, faded: 0, padded: [], main: true, joined: true,
+        bars: 1, times: ["51.7s", "1m 20s", "10m 20s", "12h 05m"], tinted: [], whole: true, faded: 0, padded: [], main: true, joined: true,
         well: "rgba(0, 0, 0, 0)", caret: true, spill: false },
         `dock at ${width}px, ${member ? "viewing a member" : "main"}, tray at its ${at}`);
   }

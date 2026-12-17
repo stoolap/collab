@@ -1,6 +1,6 @@
 /* Layout and hooks based on Tern 0.9.59 (121fc3e).
  * MIT, Copyright (c) 2026 Stencil Labs, Inc. See TERN-LICENSE.txt. */
-.sf-text { color: var(--tc); white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
+.sf-text { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; }
 .sf-text.nowrap { position: relative; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 .sf-text.char { word-break: break-all; }
 .sf-text.prose { max-width: min(80ch, 100%); }

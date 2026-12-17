@@ -275,6 +275,9 @@ fn sdk_web_screen_corpus() {
         a.model = Some(["claude-opus-5-5", "claude-fable-5-2", "gpt-6.2-sol"][n % 3].into());
         if n % 4 == 1 {
             (a.status, a.since) = (Status::Working, ago(81));
+        } else if n % 4 == 2 {
+            // done with a turn: its card in success tone, as in #27228
+            (a.status, a.since) = (Status::Idle, ago(240));
         }
     }
     for (id, progress) in [(2066, Some((2065, 2074))), (2080, None), (2083, Some((40, 41))), (2075, None)] {
