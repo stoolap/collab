@@ -111,6 +111,16 @@ async function enter(text) {
   await send("Input.insertText", { text });
   await key("Enter", 13);
 }
+async function favicon(address) {
+  assert.equal(await dom(`(async () => {
+    const link = document.head.querySelector('link[rel="icon"][type="image/svg+xml"]');
+    if (!link) return null;
+    const image = new Image();
+    image.src = link.href;
+    await image.decode();
+    return image.src;
+  })()`), new URL("/assets/favicon.svg", address).href, "Chromium decodes the same-origin tab icon under the live CSP");
+}
 async function pair(address, code) {
   const response = await fetch(address, { signal: AbortSignal.timeout(4000) });
   assert.equal(response.status, 200, "Serve the page at the printed address");
@@ -119,8 +129,10 @@ async function pair(address, code) {
   assert(!navigation.errorText, navigation.errorText);
   await until("pairing form", () => dom("document.querySelector('#pair')?.hidden === false"));
   assert(await dom(`Boolean(document.querySelector('.connection-logo[aria-label="Collab"] svg circle')?.getBoundingClientRect().width)`));
+  await favicon(address);
   await send("Input.insertText", { text: code.replace(" ", "") });
   await until("paired surface", () => dom(`Boolean(${root})`));
+  await favicon(address);
 }
 async function verifyFonts(address) {
   const letters = "ğüşöçıİĞŞ";
@@ -229,6 +241,14 @@ async function automaticUpdates() {
   ternSend("/merge @ann");
   await merged(logoOnly);
   await until("a logo-only merge refreshes the code page", async () => (await (await fetch(url)).text()).includes('data-fixture-logo="updated"'), 60000);
+  const [icon, alias] = await Promise.all(["/assets/favicon.svg", "/favicon.ico"].map(path => fetch(new URL(path, url))));
+  const svg = await icon.text();
+  assert.match(svg, /data-fixture-logo="updated"/, "A logo-only merge also rebuilds the favicon");
+  for (const response of [icon, alias]) {
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "image/svg+xml");
+  }
+  assert.equal(await alias.text(), svg);
   await pair(url, code.replace(" ", ""));
   console.log("A logo-only merge refreshes the source-built pairing page; Chromium shows the Collab logo and pairs.");
   assert(await dom(meta("before-pair")));
@@ -291,6 +311,7 @@ async function automaticUpdates() {
   writeFileSync(release, "");
   await until("Tern-driven automatic reload", () => dom(meta("tern-refresh")), 60000);
   await until("conversation after reload", () => has("Web smoke: worked without a tab."));
+  await favicon(url);
   await until("draft after reload", () => dom(`${composer}?.textContent.includes(${JSON.stringify(draft)})`));
   await until("same reading position under the new stylesheet", () => dom(`(() => {
     const pane = ${viewport};
@@ -434,6 +455,7 @@ async function manualUpdates(baseline, live) {
   ternSend("/restart");
   await until("restart closed the socket", () => disconnects > before);
   await until("conversation after restart", () => has("Web smoke: permission denied."));
+  await favicon(url);
   assert(await dom("webCloseCodes.includes(4002)"), "A real /restart sends the restart reason and keeps the browser key");
   assert.deepEqual(traffic(), ["message", "deny"]);
   await until("Tern composer after restart", () => nodes('[data-id="dock.line.ed"]').length);

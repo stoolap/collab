@@ -31,6 +31,14 @@ const ready = `(async (selector, count) => {
 export const imagesReady = (evaluate, selector, count) => evaluate(`${ready}(${JSON.stringify(selector)}, ${count})`);
 
 export async function verifyImages(evaluate, capture, requests) {
+  assert.equal(await evaluate(`(async () => {
+    const icon = document.querySelector('link[rel="icon"][type="image/svg+xml"]');
+    if (!icon) return null;
+    const image = new Image();
+    image.src = icon.href;
+    await image.decode();
+    return new URL(image.src).pathname;
+  })()`), "/assets/favicon.svg", "The framework page loads the same tab icon under its CSP");
   const fixture = readFileSync(new URL("../fixtures/kinds/image.jsonl", import.meta.url), "utf8").trim().split("\n").map(JSON.parse);
   const png = fixture.find(record => record.verb === "b");
   const [checker, raster] = blob(Buffer.from(png.body, "base64"));
@@ -38,6 +46,7 @@ export async function verifyImages(evaluate, capture, requests) {
   large.writeUInt32BE(4097, 16);
   const [oversize, largeRaster] = blob(large);
   const url = "https://tsp-test-load.invalid/image";
+  const localUrl = `${await evaluate("location.origin")}/assets/favicon.svg?from-content`;
   const vector = (inside, attrs = "") => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20" ${attrs}>${inside}</svg>`;
   const script = "window.imageRan=true";
   const [live, vectorBytes] = blob(vector(`<defs><linearGradient id="paint"><stop stop-color="red"/></linearGradient></defs>
@@ -45,14 +54,14 @@ export async function verifyImages(evaluate, capture, requests) {
     <use href="${url}/use"/><image href="${url}/linked"/><foreignObject><img xmlns="http://www.w3.org/1999/xhtml" src="${url}/html"/></foreignObject>
     <script>${script}</script>`, `onload="${script}"`));
   const [styled, styledBytes] = blob(vector(`<style>@import url('${url}/style'); rect { fill: red }</style>
-    <image href="${url}/embedded"/><script>${script}</script><rect width="20" height="20"/>`, `onload="${script}"`));
+    <image href="${localUrl}"/><script>${script}</script><rect width="20" height="20"/>`, `onload="${script}"`));
   const [tooBig, tooBigBytes] = blob(vector(`<!--${" ".repeat(256 * 1024)}-->`));
   const draw = records => evaluate(`window.drawRecording(${JSON.stringify(records)}, null)`);
   const send = records => evaluate(`(${JSON.stringify(records)}).forEach(record => window.recording.accept(record))`);
   await evaluate("window.imageRan = false");
   await draw([vectorBytes, styledBytes, largeRaster, tooBigBytes, open("assets"), frame("assets", [
     image("early", live), image("copy", live), image("separate", styled), image("late", checker, { href: `${url}/node` }),
-    image("large", oversize), image("big-svg", tooBig), image("url", `${url}/not-a-blob`),
+    image("large", oversize), image("big-svg", tooBig), image("url", localUrl),
     { id: "label", k: "text", p: { text: "stable" } },
   ])]);
   await imagesReady(evaluate, ".sf-img-frame,.sf-img-svg", 3);
@@ -90,6 +99,7 @@ export async function verifyImages(evaluate, capture, requests) {
   assert.deepEqual(await evaluate(`Array.from(document.querySelector('.tsp-surface').shadowRoot.querySelectorAll('img'),
     img => [img.src.startsWith('blob:'), img.naturalWidth])`), [[true, 12], [true, 12], [true, 1]]);
   assert.ok(!requests.some(request => request.startsWith(url)), "SVG must not request external resources");
+  assert.ok(!requests.includes(localUrl), "Content images must not request same-origin resources");
   for (const dark of [false, true]) {
     await evaluate(`window.drawRecording(${JSON.stringify(brandRecording())}, null, ${dark})`);
     await imagesReady(evaluate, ".sf-img-svg", 2);

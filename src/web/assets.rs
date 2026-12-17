@@ -194,6 +194,18 @@ pub(super) mod tests {
         }
     }
 
+    #[cfg(feature = "embedded-web")]
+    #[test]
+    fn the_published_page_links_the_embedded_favicon() {
+        let assets = Assets::published().unwrap();
+        let (_, html) = assets.serve("/").unwrap();
+        assert!(std::str::from_utf8(html).unwrap().contains("href=\"/assets/favicon.svg\""));
+        let (mime, svg) = assets.serve("/assets/favicon.svg").unwrap();
+        assert_eq!(mime, "image/svg+xml");
+        assert!(svg.starts_with(b"<svg"));
+        assert_eq!(assets.serve("/favicon.ico"), Some((mime, svg)));
+    }
+
     #[cfg(all(any(target_os = "linux", target_os = "macos"), not(feature = "embedded-web")))]
     #[test]
     fn disk_package_refuses_links_permissions_unlisted_or_changed_files() {
