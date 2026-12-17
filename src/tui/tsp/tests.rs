@@ -4933,6 +4933,7 @@ fn a_failed_turn_shows_its_status_and_copy_error_copies_the_row() {
     let r = row(&app, first);
     assert_eq!(badges(&r), ["429"], "{r}");
     assert!(!r.to_string().contains(key), "{r}");
+    assert_eq!(r["p"]["wrap"], true, "the wide transcript can also appear in a narrow panel");
     let order: Vec<&str> = r["c"].as_array().unwrap().iter().map(|c| c["p"]["key"].as_str().unwrap_or_default()).collect();
     assert_eq!(order, ["icon", "who", "code", "head", "retry", "copy-error"], "{r}");
     // the badge parts who and why: no dot after it

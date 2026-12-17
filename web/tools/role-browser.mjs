@@ -48,7 +48,54 @@ export async function verifyRoleLayouts({ corpus, send, evaluate, capture }) {
       assert.ok(Object.values(checks).every(Boolean), `${scene}, ${width}px, dark=${dark}: ${JSON.stringify(checks)}`);
       await capture(`roles-${scene}-${width}-${dark ? "dark" : "light"}`);
     }
+    if (scene === "activity") await verifyWarningPanel(records, { send, evaluate, capture });
   }
   await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
   console.log("Chromium: SDK role layouts at 1100 and 360 pixels in both themes");
+}
+
+async function verifyWarningPanel(records, { send, evaluate, capture }) {
+  const main = records.flatMap(record => record.body?.ops ?? []).find(op => op[0] === "add" && op[1] === "main")[4];
+  const warning = main.c.find(node => node.p?.role === "collab.warning" && node.c.some(child => child.p?.key === "retry"));
+  warning.id = "layer.member.stream.failure";
+  for (const child of warning.c) child.id = `${warning.id}.${child.p.key}`;
+  warning.c.find(child => child.p.key === "head").p.spans[0].t =
+    "İstek tamamlanamadı. Hizmet yanıt vermedi. Birkaç dakika bekledikten sonra aynı isteği yeniden deneyin.";
+  await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
+  for (const [size, width] of [["sm", 320], ["md", 400], ["lg", 560]]) for (const dark of [false, true]) {
+    const geometry = await evaluate(`(async () => {
+      const { mountTsp } = await import('/src/tsp/index.tsx');
+      window.recording.dispose();
+      const host = document.querySelector('main');
+      window.warningActions = [];
+      const view = window.recording = mountTsp(host, { reader: true, dark: ${dark}, send: msg => {
+        if (msg.verb === 'e' && msg.body.ev === 'action') window.warningActions.push(msg.body.id);
+      } });
+      const out = (verb, body) => view.accept({ dir: 'out', verb, body });
+      out('o', { id: 'warning', mode: 'inline' });
+      out('f', { sf: 'warning', s: 1, ops: [['add', 'layer', 'warning', null, { id: 'layer', k: 'col', c: [
+        { id: 'layer.member', k: 'overlay', p: { side: 'right', size: ${JSON.stringify(size)}, head: '@cedar' }, c: [
+          { id: 'layer.member.stream', k: 'scroll', c: [${JSON.stringify(warning)}] },
+        ] },
+      ] }]] });
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const root = host.querySelector('.tsp-surface').shadowRoot;
+      const scroll = root.querySelector('.sf-scroll-view');
+      const buttons = [...scroll.querySelectorAll('button')].map(button => {
+        const { x, y, width, height } = button.getBoundingClientRect();
+        return { x: x + width / 2, y: y + height / 2 };
+      });
+      return { buttons, width: root.querySelector('.sf-ov-card').getBoundingClientRect().width,
+        overflow: scroll.scrollWidth - scroll.clientWidth };
+    })()`);
+    assert.equal(geometry.width, width);
+    assert.equal(geometry.overflow, 0, `warning row at ${width}px`);
+    assert.equal(geometry.buttons.length, 2);
+    for (const point of geometry.buttons) {
+      await send("Input.dispatchMouseEvent", { type: "mousePressed", button: "left", clickCount: 1, ...point });
+      await send("Input.dispatchMouseEvent", { type: "mouseReleased", button: "left", clickCount: 1, ...point });
+    }
+    assert.deepEqual(await evaluate("window.warningActions"), [`${warning.id}.retry`, `${warning.id}.copy-error`]);
+    if (width === 320) await capture(`member-warning-${dark ? "dark" : "light"}`);
+  }
 }

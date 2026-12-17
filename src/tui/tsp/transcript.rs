@@ -582,7 +582,8 @@ impl App {
                         None => col.child(acts).into(),
                     }
                 } else {
-                    line.children(acts).key(e.serial).role("collab.warning").prop("tone", "error").into()
+                    // A member panel can be narrow even when the pane is wide.
+                    line.prop("wrap", true).children(acts).key(e.serial).role("collab.warning").prop("tone", "error").into()
                 }
             }
             // A member's warning is collab's reply in amber.
