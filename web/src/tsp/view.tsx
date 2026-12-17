@@ -4,6 +4,7 @@ import { ToastLayer, ToastProvider } from "./kinds/chrome";
 import { attrsFor, classes, text, type Renderer } from "./common";
 import { attach, describe } from "./input/fields";
 import { FoldedMain, type FoldOptions, type FoldSlots, type RevealFold } from "./kinds/fold";
+import { ImagePreview } from "./kinds/image-preview";
 import type { ViewStore } from "./store";
 
 const regionIds = ["main", "dock", "layer"] as const;
@@ -195,7 +196,7 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader }: {
   }, [reader, mode]);
   const reading = reader && mode === "inline";
   return <StoreContext.Provider value={store}><ToastProvider><div className={classes("sf-surface", reading && "sf-reader")} ref={surface} tabIndex={-1} data-theme={dark ? "dark" : "light"} data-mode={text(store.surface.options.mode)}
-    onKeyDownCapture={reading ? showTabFocus : undefined} onPointerDownCapture={reading ? hideTabFocus : undefined}>
+    onKeyDownCapture={reading ? showTabFocus : undefined} onPointerDownCapture={reading ? hideTabFocus : undefined}><ImagePreview store={store}>
     <textarea className="sf-ime" ref={imeRef} tabIndex={-1} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} />
     <input className="sf-ime" type="password" ref={secretRef} tabIndex={-1} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} />
     <div className="sf-main-viewport" ref={scroller} tabIndex={0} data-following="" onScroll={e => {
@@ -227,5 +228,5 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader }: {
     <ToastLayer />
     <Region store={store} id="dock" scope={scope} app={app} />
     <Region store={store} id="layer" scope={scope} app={app} />
-  </div></ToastProvider></StoreContext.Provider>;
+  </ImagePreview></div></ToastProvider></StoreContext.Provider>;
 }

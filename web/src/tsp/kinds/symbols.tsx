@@ -1,8 +1,8 @@
 import { createElement, type CSSProperties, type ReactNode } from "react";
 import {
-  ArrowUpRight, Bell, Bold, Brain, Check, ChevronDown, CircleDot, CircleX, Clock, Code, Copy, CornerDownRight, Cpu, Download, Eye,
+  ArrowUpRight, Bell, Bold, Brain, Check, ChevronDown, ChevronLeft, ChevronRight, CircleDot, CircleX, Clock, Code, Copy, CornerDownRight, Cpu, Download, Eye,
   File, Folder, FunnelX, Gauge, GitBranch, GitCommitHorizontal, GitPullRequest, History, Image, Inbox, Info, Italic, Keyboard, Link,
-  List, ListChecks, Lock, MessageSquare, Pause, Pen, Repeat, Reply, Search, Send, Server, Settings, SlidersHorizontal, Sparkles,
+  List, ListChecks, Lock, MessageSquare, Minus, Pause, Pen, Plus, Repeat, Reply, Search, Send, Server, Settings, SlidersHorizontal, Sparkles,
   Square, StickyNote, Terminal, TriangleAlert, User, Users, X, type IconNode,
 } from "lucide";
 import { useBlob } from "../content/blobs";
@@ -11,12 +11,13 @@ import { classes, pick, text, type NodeAttrs, type NodeView, type Renderers } fr
 // Keep the accepted names and aliases explicit so the bundle only carries these icons.
 const icons: Record<string, IconNode> = {
   bell: Bell, bold: Bold, brain: Brain, branch: GitBranch, check: Check, chev: ChevronDown, "chevron-down": ChevronDown,
+  "chevron-left": ChevronLeft, "chevron-right": ChevronRight,
   "circle-dot": CircleDot, clock: Clock, code: Code, commit: GitCommitHorizontal, copy: Copy, cpu: Cpu,
   "corner-down-right": CornerDownRight, download: Download, eye: Eye, file: File, folder: Folder, "funnel-x": FunnelX,
   gauge: Gauge, "git-branch": GitBranch, "git-commit": GitCommitHorizontal, "git-pull-request": GitPullRequest,
   history: History, image: Image, inbox: Inbox, info: Info, italic: Italic, keyboard: Keyboard, link: Link,
-  list: List, "list-checks": ListChecks, lock: Lock, message: MessageSquare, note: StickyNote, open: ArrowUpRight,
-  pause: Pause, pen: Pen, repeat: Repeat, reply: Reply, search: Search, send: Send, server: Server, settings: Settings,
+  list: List, "list-checks": ListChecks, lock: Lock, message: MessageSquare, minus: Minus, note: StickyNote, open: ArrowUpRight,
+  pause: Pause, pen: Pen, plus: Plus, repeat: Repeat, reply: Reply, search: Search, send: Send, server: Server, settings: Settings,
   sliders: SlidersHorizontal, sparkle: Sparkles, sparkles: Sparkles, square: Square, terminal: Terminal, user: User,
   users: Users, warn: TriangleAlert, x: X, "x-circle": CircleX,
   success: Check, done: Check, error: X, failed: X, warning: TriangleAlert, pending: Clock, time: Clock,

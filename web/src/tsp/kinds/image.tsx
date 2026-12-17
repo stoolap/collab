@@ -1,36 +1,16 @@
-import { useId, useLayoutEffect, useRef, type CSSProperties } from "react";
-import { object } from "../../engine";
+import { useContext, type CSSProperties } from "react";
+import { object, type Node } from "../../engine";
 import { useBlob } from "../content/blobs";
 import { Icon } from "./symbols";
-import { classes, extent, number, text, type NodeView, type Renderers } from "../common";
-import { mountSvg } from "../content/svg";
+import { classes, extent, number, ownClick, text, type NodeView, type Renderers } from "../common";
+import { OpenPreview, Picture } from "./image-preview";
 
-function SvgPicture({ source, alt, w, h }: { source: Element; alt: string; w: number; h: number }) {
-  const id = useId();
-  const ref = useRef<SVGSVGElement>(null);
-  useLayoutEffect(() => {
-    const svg = ref.current;
-    if (!svg) return;
-    const picture = mountSvg(source, svg.ownerDocument, `img${id}-`);
-    if (!picture) return;
-    for (const attr of picture.attributes) {
-      if (attr.name === "class") svg.classList.add(...attr.value.split(/\s+/).filter(Boolean));
-      else svg.setAttribute(attr.name, attr.value);
-    }
-    if (!svg.hasAttribute("viewBox")) svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
-    svg.replaceChildren(...picture.childNodes);
-    return () => {
-      for (const attr of picture.attributes) svg.removeAttribute(attr.name);
-      svg.setAttribute("class", "sf-img-svg");
-      svg.removeAttribute("viewBox");
-      svg.replaceChildren();
-    };
-  }, [source, id, w, h]);
-  return <svg className="sf-img-svg" ref={ref} role="img" aria-label={alt} />;
-}
+const clickAction = (node: Node) => object(node.props.actions) ? text(node.props.actions.click) : undefined;
 
-function ImageView({ node: { props: p }, attrs, children }: NodeView) {
+function ImageView({ node, attrs, children, press, emit, passive }: NodeView & { passive?: boolean }) {
+  const p = node.props;
   const blob = useBlob(p.blob);
+  const open = useContext(OpenPreview);
   const alt = attrs["aria-label"] ?? text(p.alt) ?? "Image";
   const natural = blob ? blob.width / blob.height : 0;
   const givenW = number(p.w) || undefined, givenH = number(p.h) || undefined;
@@ -40,9 +20,21 @@ function ImageView({ node: { props: p }, attrs, children }: NodeView) {
   const ratio = width && height ? width / height : undefined;
   const style = { ...attrs.style, maxHeight: undefined, "--img-w": width ? `${width}px` : undefined,
     "--img-ratio": ratio, "--img-max-h": maxH } as CSSProperties;
-  return <div {...attrs} aria-label={undefined} className={classes(attrs.className, !blob && "missing")} style={style}>
-    {blob ? blob.svg ? <SvgPicture source={blob.svg} alt={alt} w={blob.width} h={blob.height} />
-      : <img className="sf-img-frame" src={blob.src} alt={alt} draggable={false} />
+  const action = clickAction(node);
+  const zoom = !passive && !p.builtin && !!blob && (!action || action === "zoom");
+  const custom = action && action !== "zoom" && action !== "toggle";
+  const events = custom ? ownClick(press(clickAction, act => emit(act === "select" || act === "activate"
+    ? { ev: act, item: node.id } : { ev: "action", act }))) : undefined;
+  const overChild = ({ target, currentTarget }: { target: EventTarget; currentTarget: HTMLElement }) =>
+    target instanceof Element && target.closest(".sf-img-over")?.parentElement === currentTarget;
+  return <div {...attrs} aria-label={undefined} className={classes(attrs.className, !blob && "missing", zoom && "sf-zoom", !!custom && "sf-act")} style={style}
+    onPointerDown={events && (e => { if (!overChild(e)) events.onPointerDown(e); })}
+    onPointerCancel={events?.onPointerCancel}
+    onClick={events && (e => { if (!overChild(e)) events.onClick(e); })}>
+    {blob ? zoom ? <button type="button" className="sf-img-open" aria-label={alt} onMouseDown={e => e.preventDefault()}
+        onPointerUp={e => e.stopPropagation()} onKeyDown={e => { if (e.key === "Enter" || e.key === " ") e.stopPropagation(); }}
+        {...ownClick({ onClick: e => open({ id: node.id, blob }, e.currentTarget) })}><Picture blob={blob} alt={alt} /></button>
+      : <Picture blob={blob} alt={alt} />
       : <div className="sf-img-card" role="img" aria-label={alt} title={blob === null || p.builtin ? "Image unavailable" : "The image data has not arrived"}>
         <Icon name="image" />
         <span className="sf-img-alt">{text(p.alt) ?? (blob === null || p.builtin ? "Image unavailable" : "Image loading")}</span>
@@ -51,4 +43,5 @@ function ImageView({ node: { props: p }, attrs, children }: NodeView) {
   </div>;
 }
 
-export const images = { image: { View: ImageView, props: ["alt", "blob", "w", "h", "path", "builtin"] } } satisfies Renderers;
+export const images = { image: { View: ImageView, ownClick: true, props: ["alt", "blob", "w", "h", "path", "builtin"] } } satisfies Renderers;
+export const passiveImage = { ...images.image, View: (props: NodeView) => <ImageView {...props} passive /> };

@@ -19,6 +19,11 @@
   --theme-black: #000;
   --theme-white: #fff;
   --theme-dim: light-dark(rgb(0 0 0 / 18%), rgb(0 0 0 / 45%));
+  --theme-image-backdrop: light-dark(rgb(255 255 255 / 94%), rgb(0 0 0 / 94%));
+  --img-preview-gap: clamp(8px, 2vw, 24px);
+  --img-preview-control-gap: 6px;
+  --img-preview-control: 36px;
+  --img-preview-radius: 8px;
   --theme-shadow-faint: rgb(0 0 0 / 8%);
   --theme-shadow-soft: rgb(0 0 0 / 10%);
   --theme-shadow-medium: rgb(0 0 0 / 18%);

@@ -1,6 +1,7 @@
 import { LiveLink } from "../link/live";
 import { TerminalWire, terminalInput } from "../link/terminal";
 import { asPosition, mountTsp, type Position } from "../tsp";
+import { passiveImage } from "../tsp/kinds/image";
 
 const surface = document.querySelector<HTMLElement>("#surface")!;
 const panel = document.querySelector<HTMLElement>("#connection")!;
@@ -81,7 +82,7 @@ const link = new LiveLink(endpoint, saved, {
     const position = initialPosition;
     initialPosition = disconnectedPosition = undefined;
     let greeted = false;
-    const term = mountTsp(surface, { position, reader: true, send(message) {
+    const term = mountTsp(surface, { position, reader: true, roles: { "collab.spin": passiveImage }, send(message) {
       if (message.verb === "r" && message.body.r === "hello") {
         if (greeted) return;
         greeted = true;

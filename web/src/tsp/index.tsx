@@ -96,6 +96,8 @@ interface Options {
   send(message: { verb: "r"; body: Reply } | { verb: "e"; body: SurfaceEvent | TerminalEvent | ({ ev: "error"; msg: string; sf?: string; sheet?: string }) } |
     { verb: "k"; body: { data: string } }): void;
   renderers?: Renderers;
+  /** Drawing overrides for roles whose kinds are already supported. */
+  roles?: Renderers;
   term?: string;
   dark?: boolean;
   /** How keys and pastes are written: kitty keys (flag 1) and bracketed paste, as the TSP SDK asks for. Both default on. */
@@ -129,6 +131,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
   const fold: FoldOptions = { foldWork: options.foldWork ?? true, foldThinking: options.foldThinking ?? false };
   const blobs = new Blobs();
   const renderers = { ...builtInRenderers, ...options.renderers };
+  const roles = options.roles ? { ...roleViews, ...options.roles } : roleViews;
   const kinds = Object.keys(renderers);
   const registry: Registry = {
     kinds: Object.fromEntries(Object.entries(renderers).map(([kind, { props }]) => [kind, [...commonProps, ...props]])),
@@ -209,7 +212,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
       const content = doc.createElement("div");
       content.className = "sf-host";
       shadow.append(style, content);
-      const store = new ViewStore(surface, renderers, send, program, roleViews);
+      const store = new ViewStore(surface, renderers, send, program, roles);
       view = { host: container, shadow, store, root: createRoot(content), scope: `sf${++nextScope}`, sheets: new Map(), reveal: { current: null } };
       mounted.set(surface.id, view);
       host.append(container);
