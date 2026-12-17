@@ -204,7 +204,7 @@ test("a list marks its filter, shows its empty line and keeps the selection in i
   expect(view.node("c").className).toContain("sel");
   expect(view.node("c").className).toContain("off");
   expect(view.node("c").getAttribute("aria-selected")).toBe("true");
-  expect(view.node("files").querySelector(".sf-list-scroll")!.className).toBe("sf-list-scroll max");
+  expect(view.node("files").classList.contains("sf-viewport")).toBe(true);
   expect(view.node("files").querySelector<HTMLElement>(".sf-list-scroll")!.style.maxHeight).toBe("calc(2 * var(--sf-row))");
   expect(view.node("files").querySelector(".sf-list-empty")!.className).toContain("sf-hidden");
   expect(view.node("none").querySelector(".sf-list-empty")!.textContent).toBe("No files");

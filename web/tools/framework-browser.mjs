@@ -9,7 +9,7 @@ import { launchChromium, onInterrupt } from "./chromium.mjs";
 import { verifyCursors } from "./cursor-browser.mjs";
 import { verifyComposerActions, verifyEditing, verifyFlow } from "./input-browser.mjs";
 import { installKindPage } from "./kind-browser.mjs";
-import { verifyComposerLayout, verifyReaderLayout } from "./layout-browser.mjs";
+import { verifyComposerLayout, verifyReaderLayout, verifySpendLayout } from "./layout-browser.mjs";
 import { ownedCwd } from "./owned-directory.mjs";
 import { pageFault } from "./page-faults.mjs";
 import { captureField, capturePreview, captureRecordings, installRecordingPage, verifyContent,
@@ -97,7 +97,10 @@ try {
       await verifyCursors(ctx);
     }
     if (run("recordings")) await capturePreview(ctx, gestures);
-    if (run("layout")) await verifyComposerLayout(ctx, gestures);
+    if (run("layout")) {
+      await verifySpendLayout(ctx, gestures);
+      await verifyComposerLayout(ctx, gestures);
+    }
     if (run("recordings")) await verifyGestures(ctx, gestures, corpusRecords);
     if (run("input")) await verifyComposerActions(ctx);
     if (run("layout")) await verifyScrolling(ctx);

@@ -35,6 +35,9 @@
   overflow: hidden; white-space: nowrap; font: var(--theme-semibold) var(--theme-ui-size) / var(--theme-ui-line) var(--sf-sans); box-shadow: inset 0 -1px 0 var(--sf-l1);
 }
 .sf-ov-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: var(--theme-space-4); padding: var(--theme-space-6); overflow-y: auto; }
+/* The body scrolls ordinary content. Only a child with its own viewport can give up space. */
+.sf-ov-body > :where(:not(.sf-viewport, .sf-growing, .sf-clip)) { flex-shrink: 0; }
+.sf-ov-body > .sf-growing:has(> .sf-viewport) { min-height: 0; }
 .sf-overlay:is(.at-node, .at-caret) .sf-ov-body { padding: var(--theme-space-4); }
 /* A centered, top, bottom, full or docked overlay is a sheet; omp's own overlays keep their looks. */
 :where(.sf-overlay:not([data-role^="omp."], .at-caret, .at-node)) .sf-ov-head { min-height: calc(var(--theme-ui-line) + 2 * var(--theme-space-16)); padding: 0 var(--theme-space-18); }

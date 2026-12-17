@@ -2,6 +2,87 @@ import assert from "node:assert/strict";
 import { readJsonl, readKind } from "./kind-browser.mjs";
 import { verifyMemberHeader, verifyPanelStreams } from "./member-browser.mjs";
 
+export async function verifySpendLayout({ evaluate, send, shots, capture }, { clickKind }) {
+  const href = "https://chatgpt.com/settings/usage";
+  const members = Array.from({ length: 11 }, (_, i) => ({ id: `member.${i}`, k: "item", p: {
+    label: `@member-${i + 1}`, detail: `· 29% of 400K tokens${i === 0 ? " ▾" : ""} · ChatGPT plan`, value: "971M in (97% cached) · 2.1M out",
+  } }));
+  members.splice(1, 0, { id: "counts", k: "item", p: { label: "971M in, 942M cached, 2.1M out in 529 requests", disabled: true } });
+  const panel = { id: "spend", k: "overlay", p: { head: "Spend", size: "lg", modal: true }, c: [
+    { id: "summary", k: "text", p: { text: "Claude and OpenAI API costs come from reports." } },
+    { id: "limit", k: "row", p: { gap: "md" }, c: [
+      { id: "limit.label", k: "text", p: { text: "Weekly limit · 72%" } },
+      { id: "limit.meter", k: "meter", p: { value: 0.72 } },
+    ] },
+    { id: "days", k: "chart", p: { kind: "bars", series: [{ value: 3 }, { value: 7 }, { value: 5 }], summary: "Reported USD by day" } },
+    { id: "members", k: "list", c: members },
+    { id: "manage", k: "text", p: { spans: [{ t: "Manage ChatGPT usage", href }] } },
+  ] };
+  const records = overlay => [
+    { dir: "out", verb: "o", body: { id: "s1", mode: "inline" } },
+    { dir: "out", verb: "f", body: { sf: "s1", s: 1, ops: [
+      ["add", "layer", "s1", null, { id: "layer", k: "col", c: [overlay] }],
+    ] } },
+  ];
+  const draw = (overlay, height, dark = false) => evaluate(
+    `window.drawKind(${JSON.stringify(records(overlay))}, ${dark}, 0, {height: ${height}, reader: true})`);
+  for (const width of [360, 768, 1100]) for (const dark of width === 1100 && shots ? [false, true] : [false]) {
+    const height = width === 1100 ? 480 : 340;
+    await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+    await draw(panel, height, dark);
+    const layout = await evaluate(`(() => {
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      const body = root.querySelector('.sf-ov-body');
+      const box = node => node.getBoundingClientRect();
+      const siblings = [...body.children];
+      const list = body.querySelector('.sf-list');
+      const last = list.querySelector('[data-id="member.10"]');
+      const link = body.querySelector('a');
+      window.spendClick = '';
+      link.addEventListener('click', event => {
+        event.preventDefault();
+        window.spendClick = event.currentTarget.href;
+      });
+      body.scrollTop = body.scrollHeight;
+      return { scrolls: body.scrollTop > 0, separated: siblings.every((el, i) =>
+        el.scrollHeight <= el.clientHeight + 1 && (i === 0 || box(siblings[i - 1]).bottom <= box(el).top)),
+        listBottom: box(list).bottom, lastBottom: box(last).bottom, linkTop: box(link).top,
+        linkVisible: box(link).top >= box(body).top && box(link).bottom <= box(body).bottom };
+    })()`);
+    assert.ok(layout.scrolls && layout.separated && layout.lastBottom <= layout.listBottom &&
+      layout.listBottom <= layout.linkTop && layout.linkVisible, `Spend list and link at ${width}px: ${JSON.stringify(layout)}`);
+    await clickKind(".sf-ov-body a");
+    assert.equal(await evaluate("window.spendClick"), href, `the link receives the click at ${width}px`);
+    if (shots && width === 1100) await capture(`spend-overflow-${dark ? "dark" : "light"}`);
+  }
+  console.log("Chromium: the long Spend list keeps its rows above the clickable link at 360, 768 and 1100 px");
+
+  const hint = { id: "hint", k: "text", p: { text: "Click a line to add a note." } };
+  for (const props of [{ max: { lines: 4 } }, { grow: 1 }, {}]) {
+    const list = { id: "review.list", k: "list", p: props, c: members };
+    const split = !props.max && !props.grow;
+    const pane = split ? { id: "review.split", k: "split", p: { grow: 1, dir: "row" }, c: [list,
+      { id: "review.diff", k: "diff", p: { hunks: [{ lines: Array.from({ length: 30 }, (_, i) => `+Line ${i + 1}`) }] } },
+    ] } : list;
+    const content = props.max ? [pane, hint] : [{ id: "review.body", k: "col", p: { grow: 1 }, c: [pane, hint] }];
+    await draw({ ...panel, p: { ...panel.p, head: "Review" }, c: content }, 320);
+    const state = await evaluate(`(() => {
+      const root = document.querySelector('.tsp-surface').shadowRoot;
+      const body = root.querySelector('.sf-ov-body');
+      const views = [...body.querySelectorAll('${split ? ".sf-split-body" : ".sf-list-scroll"}')];
+      const hint = root.querySelector('[data-id="hint"]').getBoundingClientRect();
+      return { inner: views.map(view => {
+        view.scrollTop = view.scrollHeight;
+        return view.scrollTop > 0 && view.getBoundingClientRect().bottom <= hint.top;
+      }), outer: body.scrollHeight - body.clientHeight, hint: hint.bottom <= body.getBoundingClientRect().bottom };
+    })()`);
+    assert.ok(state.inner.length === (split ? 2 : 1) && state.inner.every(Boolean) && state.outer <= 1 && state.hint,
+      `bounded review ${split ? "split" : JSON.stringify(props)}: ${JSON.stringify(state)}`);
+  }
+  await evaluate("window.drawKind([], false, 0, {height: 700})");
+  console.log("Chromium: capped lists, growing lists and split review panes scroll without hiding the note hint");
+}
+
 export async function verifyComposerLayout({ evaluate, send, shots, capture }, { clickKind, harness }) {
   for (const width of [360, 1000, 1920]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });

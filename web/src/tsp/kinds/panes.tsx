@@ -1,4 +1,5 @@
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
+import { object } from "../../engine";
 import { classes, extent, number, pick, text, type NodeView, type Renderers } from "../common";
 import { gap } from "./layout";
 
@@ -45,9 +46,10 @@ function Split({ node: { props: p }, attrs, children, canAct, emit }: NodeView) 
     shares[i + 1] -= delta;
     setResized({ source, shares });
   };
-  return <div {...attrs} data-dir={vertical ? "col" : "row"} data-variant={look}>
-    <div className={classes("sf-split-box", !!number(p.grow) && "fill")} ref={box}
-      style={{ height: extent(p.h) ?? (vertical && !number(p.grow) ? extent("12lines") : undefined) }}>
+  const grow = !!number(p.grow);
+  return <div {...attrs} className={classes(attrs.className, grow && "sf-viewport")} data-dir={vertical ? "col" : "row"} data-variant={look}>
+    <div className={classes("sf-split-box", grow && "fill")} ref={box}
+      style={{ height: extent(p.h) ?? (vertical && !grow ? extent("12lines") : undefined) }}>
       {children.map((child, i) => <Fragment key={i}>
         {i > 0 && <div className={classes("sf-split-handle", held === i - 1 && "held", p.active === i - 1 && "active")}
           role="separator" tabIndex={0} aria-orientation={vertical ? "horizontal" : "vertical"}
@@ -127,10 +129,12 @@ function Scroll({ node: { props: p }, attrs, children, emit }: NodeView) {
   }, [children.length, dock, fade]);
   useLayoutEffect(() => () => clearTimeout(report.current), [p.report]);
   const noun = Array.isArray(p.noun) ? text(p.noun[edges.more === 1 ? 0 : 1]) : text(p.noun) && `${text(p.noun)}${edges.more === 1 ? "" : "s"}`;
-  return <div {...attrs} className={classes(attrs.className, "scroll", fade && "fade", dock && "stick", edges.down && "can")}>
+  const max = object(p.max) ? extent(p.max.h) : undefined;
+  const viewport = !!max || !!number(p.grow) || p.grow === true;
+  return <div {...attrs} className={classes(attrs.className, viewport && "sf-viewport", "scroll", fade && "fade", dock && "stick", edges.down && "can")}>
     <div className={classes("sf-scroll-view", gap(p.gap), edges.up && "up", edges.down && "down", p.bar === "always" && "always")}
       ref={view} tabIndex={0} role={dock ? "log" : undefined}
-      style={{ maxHeight: typeof p.max === "object" && p.max && "h" in p.max ? extent(p.max.h) : undefined }}
+      style={{ maxHeight: max }}
       onScroll={e => {
         const el = e.currentTarget;
         read(el);

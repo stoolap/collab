@@ -66,6 +66,7 @@ function List({ node, attrs, children, useNodeValue }: NodeView) {
   const lines = object(p.max) ? number(p.max.lines) : undefined;
   const share = typeof p.max === "number" && p.max > 0 ? p.max : undefined;
   const max = lines ? `calc(${lines} * var(--sf-row))` : share ? `${share * 100}vh` : undefined;
+  const viewport = !!max || !!attrs.style?.maxHeight || !!number(p.grow) || p.grow === true;
   const selected = text(p.selected);
   // SDK handlers are not on the wire. A list that reports a selection looks interactive;
   // a plain list can just display data, as the usage breakdown does.
@@ -73,16 +74,16 @@ function List({ node, attrs, children, useNodeValue }: NodeView) {
   const mode = useMemo(() => ({ virtual, selectable }), [virtual, selectable]);
   useLayoutEffect(() => {
     const view = scroller.current;
-    const rows = selected && max ? view?.firstElementChild?.children ?? [] : [];
+    const rows = selected && viewport ? view?.firstElementChild?.children ?? [] : [];
     const row = [...rows].find((el): el is HTMLElement => el instanceof HTMLElement && el.dataset.id === selected);
     if (!view || !row) return;
     const top = row.offsetTop - view.offsetTop, bottom = top + row.offsetHeight;
     if (top < view.scrollTop) view.scrollTop = top;
     else if (bottom > view.scrollTop + view.clientHeight) view.scrollTop = bottom - view.clientHeight;
-  }, [selected, max]);
+  }, [selected, max, viewport]);
   const empty = !node.children.length;
-  return <div {...attrs} role="listbox">
-    <div ref={scroller} className={classes("sf-list-scroll", !!max && "max", empty && "sf-hidden")} style={{ maxHeight: max }}>
+  return <div {...attrs} role="listbox" className={classes(attrs.className, viewport && "sf-viewport")}>
+    <div ref={scroller} className={classes("sf-list-scroll", empty && "sf-hidden")} style={{ maxHeight: max }}>
       <div className="sf-list-slot"><ListMode.Provider value={mode}>{children}</ListMode.Provider></div>
     </div>
     <div className={classes("sf-list-empty", (!empty || p.empty == null) && "sf-hidden")}>{spans(p.empty)}</div>

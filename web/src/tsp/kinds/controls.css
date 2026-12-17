@@ -78,7 +78,7 @@
 
 .sf-list { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .sf-list-scroll { min-height: 0; }
-.sf-list-scroll.max { overflow-y: auto; overscroll-behavior: contain; }
+.sf-list.sf-viewport > .sf-list-scroll { overflow-y: auto; overscroll-behavior: contain; }
 .sf-list-slot { display: flex; flex-direction: column; cursor: default; }
 .sf-list-empty { display: flex; align-items: center; min-height: var(--sf-row); padding: 0 var(--theme-space-10); color: var(--theme-muted); }
 .sf-item { display: flex; align-items: center; gap: var(--theme-space-8); min-width: 0; min-height: var(--sf-row); padding: 0 var(--theme-space-8) 0 var(--theme-space-10); border-radius: var(--theme-radius-small); white-space: nowrap; }
