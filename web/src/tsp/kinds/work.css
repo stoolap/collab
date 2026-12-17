@@ -8,24 +8,38 @@
 }
 
 [data-role="omp.fleet.receipt"] {
-  --receipt-gap: calc(var(--sf-lh) / 3);
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 0 var(--receipt-gap);
+  --receipt-ink: var(--work-dim);
+  flex-flow: row wrap;
+  align-items: baseline;
+  gap: var(--theme-space-2) var(--theme-space-8);
 }
+[data-role="omp.fleet.receipt"][data-status="done"] { --receipt-ink: var(--work-good); }
+[data-role="omp.fleet.receipt"][data-status="failed"] { --receipt-ink: var(--work-bad); }
 [data-role="omp.fleet.receipt.head"] {
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 0 var(--receipt-gap);
+  gap: 0 var(--theme-space-6);
 }
-[data-role="omp.fleet.receipt.meta"] {
-  color: var(--work-dim);
-  font-variant-numeric: var(--theme-numbers);
+[data-role="omp.fleet.receipt"][data-status] [data-role="omp.fleet.receipt.head"]::before {
+  content: "";
+  flex: none;
+  width: var(--theme-receipt-mark-size);
+  aspect-ratio: 1;
+  background-color: var(--receipt-ink);
+  border-radius: var(--theme-space-2);
 }
-[data-role="omp.fleet.receipt.line"] { grid-area: 2 / 1 / auto / -1; color: var(--work-dim); }
+[data-role="omp.fleet.receipt"][data-status="done"] [data-role="omp.fleet.receipt.head"]::before {
+  clip-path: polygon(0 50%, 17% 34%, 36% 53%, 82% 7%, 100% 24%, 36% 88%);
+}
+[data-role="omp.fleet.receipt"][data-status="failed"] [data-role="omp.fleet.receipt.head"]::before {
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
+}
+[data-role="omp.fleet.receipt.name"] { font-weight: var(--theme-semibold); }
+[data-role="omp.fleet.receipt.verb"] { color: var(--receipt-ink); }
+:is([data-role="omp.fleet.receipt.meta"], [data-role="omp.fleet.receipt.line"]) { color: var(--work-dim); }
+[data-role="omp.fleet.receipt.meta"] { font-variant-numeric: var(--theme-numbers); }
 [data-role="omp.fleet.receipt.line"]:empty { display: none; }
-[data-role="omp.fleet.receipt.acts"] { grid-area: 1 / 2; }
+[data-role="omp.fleet.receipt.acts"] { margin-inline-start: auto; }
 
 .sf-tool, .sf-agent, .sf-checklist, .sf-block { position: relative; min-width: 0; }
 .sf-tool :is(button), .sf-checklist :is(button), .sf-block :is(button) {

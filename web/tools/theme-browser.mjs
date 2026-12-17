@@ -35,7 +35,7 @@ export async function verifyThemeMeasures(evaluate) {
 }
 
 // Run in Chromium. Check text nodes, form text and placeholders, not just a sample of CSS variables.
-function visibleContrast(root) {
+export function visibleContrast(root) {
   const context = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true });
   const rgba = color => {
     context.clearRect(0, 0, 1, 1);

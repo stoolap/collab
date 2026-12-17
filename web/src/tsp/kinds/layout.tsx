@@ -9,7 +9,7 @@ const gap = (value: unknown) => `gap-${token(value) ?? "none"}`;
 function Stack({ node: { props: p, kind }, attrs, children }: NodeView) {
   const align = pick(p.align, ["start", "center", "end", "baseline", "stretch"]);
   const justify = pick(p.justify, ["between", "end"]);
-  return <div {...attrs} className={classes(attrs.className, gap(p.gap), align && `al-${align}`, justify && `js-${justify}`,
+  return <div {...attrs} data-status={text(p.status)} className={classes(attrs.className, gap(p.gap), align && `al-${align}`, justify && `js-${justify}`,
     p.wrap === true && "wrap", kind === "col" && "sf-stack", number(p.grow) ? "sf-growing" : !children.length && "sf-void")}>{children}</div>;
 }
 

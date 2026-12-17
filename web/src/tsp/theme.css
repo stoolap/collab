@@ -116,6 +116,7 @@
   --theme-orbit-size: 12px;
   --theme-orbit-size-small: 10px;
   --theme-orbit-dot-size: 3px;
+  --theme-receipt-mark-size: 10px;
   --theme-text: light-dark(#1f2328, #f0f6fc);
   --theme-muted: light-dark(#59636e, #9198a1);
   /* A step under muted, for a count or a separator beside muted text: 4.5:1 still holds on the page and a panel. */

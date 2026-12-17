@@ -62,7 +62,7 @@ import themeCss from "./theme.css?inline";
 const css = themeCss + layoutCss + symbolsCss + controlsCss + textCss + codeCss + diffCss + ansiCss + workCss + imageCss + chatCss + editorCss + elCss
   + overlayCss + pickerCss + trayCss + tapeCss + motionCss + chartCss + foldCss + ompLayoutCss;
 // Documented roles drawn by their own views.
-const roleProps = { ...trayRoleProps, ...tapeRoleProps };
+const roleProps = { ...trayRoleProps, ...tapeRoleProps, "omp.fleet.receipt": ["ref", "status"] };
 const roleViews = { ...trayRoles, ...tapeRoles, ...composerRoles };
 const prose = {
   text: { View: TextView, props: ["text", "spans", "wrap", "truncate", "lines", "measure"] },

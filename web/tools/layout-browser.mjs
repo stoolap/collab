@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readJsonl, readKind } from "./kind-browser.mjs";
 import { verifyMemberHeader, verifyPanelStreams } from "./member-browser.mjs";
+import { visibleContrast } from "./theme-browser.mjs";
 
 export async function verifySpendLayout({ evaluate, send, shots, capture }, { clickKind }) {
   const href = "https://chatgpt.com/settings/usage";
@@ -84,6 +85,7 @@ export async function verifySpendLayout({ evaluate, send, shots, capture }, { cl
 }
 
 export async function verifyComposerLayout({ evaluate, send, shots, capture }, { clickKind, harness }) {
+  await verifyTurnReceipts({ evaluate, send, shots, capture });
   for (const width of [360, 1000, 1920]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 700, deviceScaleFactor: 1, mobile: false });
     const records = readKind("checklist");
@@ -477,37 +479,85 @@ export async function verifyComposerLayout({ evaluate, send, shots, capture }, {
   await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
 }
 
+async function verifyTurnReceipts({ evaluate, send, shots, capture }) {
+  const receipt = readJsonl(new URL("../fixtures/turn-receipt.jsonl", import.meta.url));
+  const turns = receipt.find(record => record.verb === "f").body.ops[0][4].c;
+  const copy = (node, serial) => ({ ...node, id: node.id.replace("main.turn", serial), ...(node.c && { c: node.c.map(child => copy(child, serial)) }) });
+  for (const [status, detail] of [["failed", "API Error: 529 Overloaded"], ["stopped", ""]]) {
+    const turn = copy(turns[0], `main.${status}`);
+    const card = turn.c[0];
+    card.p = { ...card.p, status };
+    card.c[0].c[1].p = { ...card.c[0].c[1].p, text: status };
+    card.c[1].p = { ...card.c[1].p, text: detail };
+    turns.push(turn);
+  }
+  for (const width of [1100, 360]) for (const dark of [false, true]) {
+    await send("Emulation.setDeviceMetricsOverride", { width, height: 420, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`window.drawKind(${JSON.stringify(receipt)}, ${dark}, 0, { reader: true, height: 420 })`);
+    const layout = await evaluate(`(async () => {
+      const root = document.querySelector('main .tsp-surface').shadowRoot;
+      const probe = root.querySelector('.sf-surface').appendChild(document.createElement('span'));
+      const tone = token => { probe.style.color = 'var(--theme-' + token + ')'; return getComputedStyle(probe).color; };
+      const color = ['success', 'error', 'muted'].map(tone);
+      probe.remove();
+      return [...root.querySelectorAll('[data-role="omp.fleet.receipt"]')].map((card, i) => {
+        const part = suffix => card.querySelector('[data-role="omp.fleet.receipt.' + suffix + '"]');
+        const rect = element => element.getBoundingClientRect();
+        const [head, name, verb, meta, line] = ['head', 'name', 'verb', 'meta', 'line'].map(part);
+        const show = part('acts').querySelector('button');
+        const [h, n, v, m, l, b] = [head, name, verb, meta, line, show].map(rect);
+        const inLine = (a, b) => a.top < b.bottom && b.top < a.bottom;
+        const after = (a, b) => b.top >= a.bottom || b.left > a.right;
+        const edge = rect(card).right;
+        return {
+          spaced: after(n, v) && after(v, m) && (!l.height || after(m, l)),
+          fits: [h, n, v, m, l, b].every(box => !box.height || box.right <= edge + 1) && Math.abs(b.right - edge) <= 1,
+          sameLine: inLine(n, v) && inLine(n, m) && (!l.height || inLine(n, l)) && inLine(n, b),
+          changesBelow: !l.height || l.top >= h.bottom,
+          verbColor: getComputedStyle(verb).color === color[i],
+          muted: [meta, line].every(el => getComputedStyle(el).color === color[2]),
+          bold: Number(getComputedStyle(name).fontWeight) > Number(getComputedStyle(verb).fontWeight),
+          mark: getComputedStyle(head, '::before').backgroundColor === color[i],
+          show: show.textContent === 'Show' && show.tabIndex === 0 && b.width >= 24 && b.height >= 24,
+        };
+      });
+    })()`);
+    if (shots) await capture(`turn-receipt-${width}-${dark ? "dark" : "light"}`);
+    assert.equal(layout.length, 3);
+    for (const [i, row] of layout.entries()) {
+      assert.ok(row.spaced && row.fits && row.verbColor && row.muted && row.bold && row.mark && row.show &&
+        (width === 1100 ? row.sameLine : row.changesBelow),
+      `${width}px ${dark ? "dark" : "light"} receipt ${i}: ${JSON.stringify(row)}`);
+    }
+    const contrast = await evaluate(`(${visibleContrast})(document.querySelector('.tsp-surface').shadowRoot)`);
+    assert.ok(contrast.checked >= 14, "the three receipts and their Show buttons are visible");
+    assert.deepEqual(contrast.low, [], "visible receipt text meets 4.5:1 contrast");
+  }
+  const id = "main.turn.receipt.acts.show";
+  const event = { ev: "action", id, act: "peek", sf: "s1" };
+  await send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  try {
+    const point = await evaluate(`window.centerOf(${JSON.stringify(id)})`);
+    await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+    await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await evaluate(`(async () => {
+      for (let i = 0; i < 45 && window.kindEvents.length === 0; i++) await new Promise(requestAnimationFrame);
+    })()`);
+    assert.deepEqual(await evaluate("window.kindEvents"), [event], "Show works by touch");
+  } finally {
+    await send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  }
+  await evaluate(`window.focusOn(${JSON.stringify(id)})`);
+  for (const type of ["keyDown", "keyUp"])
+    await send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+  assert.deepEqual(await evaluate("window.kindEvents"), [event, event], "Show sends the same action by Enter");
+  await evaluate(`document.querySelector('main').style.height = '700px'`);
+  console.log("Chromium: turn receipts align, wrap and use accessible status colors; Show works by keyboard and touch");
+}
+
 export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
   await verifyPanelStreams(evaluate);
   await verifyMemberHeader(evaluate);
-  const receipt = readJsonl(new URL("../fixtures/turn-receipt.jsonl", import.meta.url));
-  for (const width of [1100, 360]) for (const dark of [false, true]) {
-    await send("Emulation.setDeviceMetricsOverride", { width, height: 420, deviceScaleFactor: 1, mobile: false });
-    const layout = await evaluate(`(async () => {
-      await window.drawRecording(${JSON.stringify(receipt)}, null, ${dark}, true);
-      const root = document.querySelector('main .tsp-surface').shadowRoot;
-      const part = (suffix = '') => root.querySelector('[data-role="omp.fleet.receipt' + suffix + '"]');
-      const box = node => node.getBoundingClientRect();
-      const card = box(part()), head = box(part('.head')), line = box(part('.line'));
-      const show = box(part('.acts').querySelector('button'));
-      const name = box(part('.name')), verb = box(part('.verb')), meta = box(part('.meta'));
-      return {
-        spaced: follows(name, verb) && follows(verb, meta),
-        startsTogether: name.top < show.bottom && name.bottom > show.top,
-        sameLine: Math.abs(name.top - verb.top) <= 1 && Math.abs(verb.top - meta.top) <= 1,
-        fits: head.right < show.left && Math.abs(show.right - card.right) <= 1 && card.right <= ${width},
-        changesBelow: line.height > 0 && line.top >= Math.max(head.bottom, show.bottom),
-        theme: getComputedStyle(root.querySelector('.sf-surface')).colorScheme,
-      };
-      function follows(a, b) { return b.top >= a.bottom || b.left > a.right; }
-    })()`);
-    if (shots) await capture(`turn-receipt-${width}-${dark ? "dark" : "light"}`);
-    assert.equal(layout.theme, dark ? "dark" : "light");
-    assert.ok(layout.spaced && layout.startsTogether && layout.fits && layout.changesBelow && (width === 360 || layout.sameLine),
-      `${width}px ${dark ? "dark" : "light"} turn receipt: ${JSON.stringify(layout)}`);
-  }
-  console.log("Chromium: turn receipt gaps, Show alignment and file line passed at 1100 and 360 pixels");
-
   for (const width of [360, 768, 1100, 1920]) {
     await send("Emulation.setDeviceMetricsOverride", { width, height: 440, deviceScaleFactor: 1, mobile: false });
     const reader = await evaluate(`(async () => {
