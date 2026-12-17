@@ -516,6 +516,12 @@ fn watch(inner: &Arc<Inner>, id: &str, mut child: Child, start: Instant, limit: 
         }
         std::thread::sleep(Duration::from_millis(50));
     };
+    // stop_all ends the group after it sets the stop: a signal seen
+    // first is that stop
+    let end = match (end, *lock(stop)) {
+        (End::Exited(None), Some(why)) => End::Stopped(why),
+        (end, _) => end,
+    };
     let pid = child.id();
     let _ = proc::kill_groups(&[pid], false);
     let _ = child.wait();
