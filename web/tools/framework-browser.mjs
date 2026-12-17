@@ -467,6 +467,7 @@ run: try {
     const member = /^dock\.tray\.(fable|web1|opus)\.head\.time$/.exec(node.id ?? "");
     if (member) node.p.stopped = { fable: 59_900, web1: 85_000, opus: 3_723_000 }[member[1]];
     if (node.id === "dock.tray.fable.meta.stats") Object.assign(node.p, { value: 1, label: "100%" });
+    if (node.id === "dock.tray.fable.meta.runs.0") node.p.text = "TyPQ gypq çığ";
     Object.values(node).forEach(aged);
   };
   const dockRecords = readFileSync(new URL("../fixtures/dock.jsonl", import.meta.url), "utf8").trim().split("\n").map(JSON.parse)
@@ -533,6 +534,28 @@ run: try {
       return { detail, grows: box.height > before, fits };
     })()`);
     assert.deepEqual(largeLabel, { detail: ["13px", "18px"], grows: true, fits: true }, `task label grows with text at ${width}px`);
+    const trayText = await evaluate(`(async () => {
+      const host = document.querySelector('.tsp-surface');
+      const root = host.shadowRoot;
+      const label = root.querySelector('[data-id="dock.tray.fable.meta.runs.0"]');
+      const card = label.closest('.sf-tray-card');
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      const measure = () => {
+        const limit = card.getBoundingClientRect().bottom;
+        return { glyphs: limit - range.getBoundingClientRect().bottom, row: limit - label.getBoundingClientRect().bottom,
+          overflow: document.documentElement.scrollWidth - innerWidth };
+      };
+      const normal = measure();
+      host.style.setProperty('--tsp-sans', 'DejaVu Sans Mono, monospace');
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const wide = measure();
+      host.style.removeProperty('--tsp-sans');
+      return { normal, wide };
+    })()`);
+    for (const [font, { glyphs, row, overflow }] of Object.entries(trayText)) {
+      assert.ok(glyphs >= 2 && row >= 2 && overflow === 0, `${width}px ${font}: keep the card's last row inside the card (${glyphs}, ${row}, ${overflow})`);
+    }
     if (shots) {
       await capture(`dock-${width}`);
       await evaluate(`window.drawRecording(${JSON.stringify(dockRecords)}, null, true, true)`);
@@ -1918,10 +1941,16 @@ run: try {
       await evaluate(`window.drawKind(${JSON.stringify(records)}, false)`);
       const drawn = await evaluate(`(() => {
         const root = document.querySelector('main .tsp-surface').shadowRoot;
-        return { tier: root.querySelector('[data-id="dock.tray"]').className.match(/tier-(\\w+)/)[1], transcript: root.querySelector('.sf-main-viewport').clientHeight };
+        const tray = root.querySelector('[data-id="dock.tray"]');
+        const strip = tray.querySelector('.sf-tray-cards')?.getBoundingClientRect();
+        const back = tray.querySelector('.sf-tray-main.live');
+        const label = back?.querySelector('.sf-tray-main-label').getBoundingClientRect();
+        const mainVisible = !!(label?.height && label.top >= strip.top && label.bottom <= strip.bottom);
+        return { tier: tray.className.match(/tier-(\\w+)/)[1], transcript: root.querySelector('.sf-main-viewport').clientHeight, mainVisible };
       })()`);
       assert.equal(drawn.tier, tier, `tray at ${height} px: ${JSON.stringify(drawn)}`);
       assert.ok(drawn.transcript >= room, `transcript ${drawn.transcript} px at ${height} px`);
+      if (tier === "row") assert.ok(drawn.mainVisible, "Main fits inside the one-line tray while viewing a member");
       if (shots) await capture(`kind-tray-${height}`);
       tiers.push(`${height} px: ${tier}, transcript ${drawn.transcript} px`);
     }

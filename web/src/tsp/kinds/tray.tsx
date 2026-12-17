@@ -30,8 +30,8 @@ const status = (value: unknown): Status => statuses.find(s => s === value) ?? "s
 const comeInMs = 250, foldMs = 950;
 /** A Kill waits this long for its second press. */
 export const killMs = 3000;
-// The cards' row and the closer look, in px; the transcript keeps 200 px.
-const cardsPx = 78, rowPx = 28, peekPx = 152, transcriptPx = 200;
+// The compact row and the closer look, in px; the transcript keeps 200 px.
+const rowPx = 28, peekPx = 152, transcriptPx = 200;
 
 interface Card { id: string; ref: string; status: Status; item: string; look: boolean; count: number; waiting: boolean }
 type Tier = "full" | "row" | "dots";
@@ -216,6 +216,7 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
   const [inside, setInside] = useState(false);
   const [summoned, setSummoned] = useState(false);
   const [tier, setTier] = useState<{ tier: Tier; peek: boolean }>({ tier: "full", peek: true });
+  const fullTier = useRef<HTMLSpanElement>(null);
   const [{ width, fade, min }, setStripSize] = useState({ width: 0, fade: 0, min: 180 });
   const [visible, setVisible] = useState({ l: false, r: false, first: 0, end: 0 });
   const act = (name: string, value: string) => emit({ ev: "action", act: name, value });
@@ -258,13 +259,14 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
   }, []);
   // A short pane shrinks the cards to one line, then to the dots, so the transcript keeps its room.
   useLayoutEffect(() => {
-    const el = root.current;
+    const el = root.current, probe = fullTier.current;
     const dock = el?.parentElement;
     const viewport = el?.closest(".sf-surface")?.querySelector(".sf-main-viewport");
-    if (!el || !dock || !viewport || typeof ResizeObserver === "undefined") return;
+    if (!el || !probe || !dock || !viewport || typeof ResizeObserver === "undefined") return;
     const measure = () => {
       // The pane's height less the dock's other rows (the dock may scroll them) and the transcript's room.
       const room = viewport.clientHeight + dock.clientHeight - (dock.scrollHeight - el.offsetHeight) - transcriptPx;
+      const cardsPx = probe.offsetHeight;
       const next: Tier = room >= cardsPx ? "full" : room >= rowPx ? "row" : "dots";
       const look = room >= cardsPx + peekPx;
       setTier(was => was.tier === next && was.peek === look ? was : { tier: next, peek: look });
@@ -274,6 +276,7 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
     observer.observe(viewport);
     observer.observe(dock);
     observer.observe(el);
+    observer.observe(probe);
     measure();
     return () => observer.disconnect();
   }, [lane]);
@@ -385,6 +388,7 @@ function Tray({ node, attrs, child, emit, useNodeValue }: NodeView) {
     className={classes(attrs.className, "sf-tray", `tier-${open ? mode : "dots"}`, open && !!peek && tier.peek && "peek",
       visible.l && "more-l", visible.r && "more-r", !!viewed.name && "viewing", viewed.crumb && "crumb", !cards.length && "sf-void")}
     onPointerEnter={() => setInside(true)} onPointerLeave={() => { setInside(false); setSummoned(false); }}>
+    <span ref={fullTier} className="sf-tray-fit" aria-hidden="true" />
     <div className="sf-tray-peek">{peek && child(peek.id)}</div>
     {body}
     {menu && entries.length > 0 && surface && createPortal(<Menu at={menu} entries={entries} pick={pick} close={() => setMenu(undefined)} />, surface)}

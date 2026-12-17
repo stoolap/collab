@@ -75,6 +75,11 @@
   --theme-composer-bottom: 20px;
   --theme-tray-card-min: 180px;
   --theme-tray-card-end: 12px;
+  --theme-tray-card-top: 9px;
+  --theme-tray-card-bottom: 2px;
+  --theme-tray-card-gap: 2px;
+  --theme-tray-card-height: calc(var(--theme-tray-card-top) + var(--theme-tray-card-bottom) + 2 * var(--theme-tray-card-gap) + var(--theme-ui-line) + var(--theme-detail-line) + max(var(--theme-detail-line), var(--theme-code-line)));
+  --theme-tray-full-height: calc(var(--theme-tray-card-height) + var(--theme-badge-line));
   --theme-tray-meter-track: 40px;
   --theme-tray-selection: color-mix(in srgb, var(--theme-text) 8%, transparent);
   --theme-tray-offscreen-strength: 45%;

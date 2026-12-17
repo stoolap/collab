@@ -161,10 +161,12 @@ test("the cards come in a quarter second after the tray stops being quiet and fo
 
 test("a short pane shrinks the cards to one line, then to the dots, so the transcript keeps 200 px", () => {
   let viewport = 1000;
+  let fullTierHeight = 88;
   const observers: (() => void)[] = [];
   vi.stubGlobal("ResizeObserver", class { constructor(run: () => void) { observers.push(run); } observe() {} disconnect() {} });
-  // jsdom lays nothing out: the viewport's height is the test's.
+  // Supply the viewport and the measured full tier because jsdom does not lay them out.
   Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get(this: HTMLElement) { return this.classList.contains("sf-main-viewport") ? viewport : 0; } });
+  Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get(this: HTMLElement) { return this.classList.contains("sf-tray-fit") ? fullTierHeight : 0; } });
   try {
     const view = mount();
     const tray = () => view.$('[data-id="dock.tray"]')!.classList;
@@ -175,6 +177,9 @@ test("a short pane shrinks the cards to one line, then to the dots, so the trans
     expect(tray().contains("tier-full") && !tray().contains("peek")).toBe(true);
     act(() => { fireEvent.click(view.$('[data-id="dock.tray.moss"]')!); });
     expect(view.sent.map(e => `${e.act} ${e.value}`)).toEqual(["tray.peek ", "tray.open moss"]);
+    fullTierHeight = 110;
+    resize(transcript + 100);
+    expect(tray().contains("tier-row")).toBe(true);
     resize(transcript + 50);
     expect(tray().contains("tier-row")).toBe(true);
     expect(view.$(".sf-tray-card.line")!.dataset.id).toBe("dock.tray.moss");
@@ -185,5 +190,6 @@ test("a short pane shrinks the cards to one line, then to the dots, so the trans
     view.done();
   } finally {
     delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+    delete (HTMLElement.prototype as { offsetHeight?: number }).offsetHeight;
   }
 });
