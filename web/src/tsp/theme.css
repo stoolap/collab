@@ -219,6 +219,13 @@
   --theme-task-list-width: 360px;
   --theme-task-list-height: 420px;
   --theme-task-list-padding: 12px 14px;
+  /* A task list as Tern draws it: the items start under the group's title, one icon column wide. */
+  --theme-task-head-height: 26px;
+  --theme-task-row-height: 24px;
+  --theme-task-indent: 22px;
+  --theme-task-group-gap: 6px;
+  --theme-task-mark-size: 12px;
+  --theme-task-check-size: 10px;
   --theme-chart-earth: light-dark(#8a5a2b, #d9a873);
   --theme-chart-teal: light-dark(#2f6f6a, #7fc9c1);
   --theme-chart-berry: light-dark(#7a3d6b, #d59cc8);

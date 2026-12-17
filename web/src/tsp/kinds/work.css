@@ -149,7 +149,7 @@
 .sf-agent-meter.warn .fill { background: var(--work-warn); }
 .sf-agent-meter.bad .fill { background: var(--work-bad); }
 .sf-agent.st-failed .sf-agent-g { color: var(--work-bad); }
-.sf-agent.st-done .sf-agent-g, .sf-ck-item.st-done .sf-ck-g { color: var(--work-good); }
+.sf-agent.st-done .sf-agent-g { color: var(--work-good); }
 .sf-agent-now, .sf-agent-kids { padding-inline-start: var(--theme-space-22); }
 /* As in Tern, the ring fills in the success color at any count. */
 .sf-checklist .sf-ring { width: var(--theme-task-ring-size); height: var(--theme-task-ring-size);
@@ -158,15 +158,34 @@
 .sf-checklist .sf-ring .fl { stroke: currentColor; stroke-linecap: round; }
 .sf-ck-ph, .sf-ck-pill, .sf-ck-rh { display: flex; gap: var(--theme-space-6); align-items: center; text-align: start; padding: var(--theme-space-2) var(--theme-space-6); }
 .sf-checklist :is(.sf-ck-ph, .sf-ck-rh) { width: 100%; border-color: transparent; background: transparent; }
-.sf-ck-ph .n, .sf-ck-rh .n { margin-inline-start: auto; color: var(--work-dim); }
-.sf-ck-items { display: grid; gap: var(--theme-space-1); padding-inline: var(--theme-space-8); }
-.sf-ck-item { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--theme-space-6); }
-.sf-ck-note { grid-column: 2; color: var(--work-dim); font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); }
-.sf-ck-item:is(.st-done, .st-dropped) .sf-ck-t { text-decoration: line-through var(--outline); color: var(--work-dim); }
-.sf-ck-item.st-active .sf-ck-t { font-weight: var(--theme-semibold); }
+.sf-ck-rh .n { color: var(--work-dim); }
+/* As in Tern: the title keeps one line and the count stays at the end; the items start under the title. */
+.sf-checklist .sf-ck-ph { min-height: var(--theme-task-head-height); gap: var(--theme-task-label-gap); padding-block: 0; border: 0; }
+.sf-ck-ph .t { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--theme-text); font-weight: var(--theme-semibold); }
+.sf-ck-ph .n { flex: none; color: var(--theme-faint); font-size: var(--theme-detail-size); font-variant-numeric: var(--theme-numbers); }
+.sf-ck-phase + .sf-ck-phase { margin-block-start: var(--theme-task-group-gap); }
+.sf-ck-items { display: grid; padding-inline: calc(var(--theme-space-6) + var(--theme-task-indent)) var(--theme-space-6); }
+.sf-ck-item { display: grid; grid-template-columns: var(--theme-task-ring-size) minmax(0, 1fr); grid-template-rows: minmax(var(--theme-task-row-height), auto);
+  column-gap: var(--theme-task-label-gap); align-items: center; color: var(--theme-muted); }
+.sf-ck-t, .sf-ck-note { overflow-wrap: anywhere; }
+.sf-ck-note { grid-column: 2; color: var(--theme-faint); font-size: var(--theme-detail-size); line-height: var(--theme-detail-line); }
+.sf-ck-item:is(.st-done, .st-dropped) .sf-ck-t { color: var(--theme-faint); }
+.sf-ck-item.st-done .sf-ck-t { text-decoration: line-through var(--outline); }
+.sf-ck-item.st-active .sf-ck-t { color: var(--theme-text); font-weight: var(--theme-semibold); }
+/* The marks: a thin ring waits, the accent ring and dot run, a filled check is done, a dash dropped, a triangle blocked. */
+.sf-ck-g { display: grid; place-items: center; width: var(--theme-task-ring-size); height: var(--theme-task-ring-size); border-radius: 50%; }
+.sf-ck-g .ico { width: var(--theme-task-mark-size); height: var(--theme-task-mark-size); }
+.sf-ck-item:is(.st-pending, .st-active) .sf-ck-g { border: 1.5px solid var(--theme-faint); }
+.sf-ck-item.st-active .sf-ck-g { border-color: var(--sf-c-accent); }
+.sf-ck-g .dot { width: 4px; height: 4px; border-radius: 50%; background: var(--sf-c-accent); }
+.sf-ck-item.st-done .sf-ck-g { background: var(--work-good); color: var(--theme-page); }
+.sf-ck-item.st-done .sf-ck-g .ico { width: var(--theme-task-check-size); height: var(--theme-task-check-size); stroke-width: 3; }
+.sf-ck-item.st-dropped .sf-ck-g { color: var(--theme-faint); }
+.sf-ck-item.st-blocked .sf-ck-g, .sf-ck-rh .ic { color: var(--work-warn); }
+.sf-ck-rh .ic { display: inline-grid; }
 .sf-checklist.hud { align-self: end; }
 .sf-ck-pop { position: fixed; z-index: 1; width: min(var(--theme-task-list-width), calc(100% - 24px));
-  max-height: min(var(--theme-task-list-height), var(--ck-room, 100%)); overflow: auto; padding: var(--theme-task-list-padding);
+  max-height: min(var(--theme-task-list-height), var(--ck-room, 100%)); overflow: hidden auto; padding: var(--theme-task-list-padding);
   background: var(--card); border: 1px solid var(--outline); border-radius: var(--theme-radius-small); }
 .sf-block { border-inline-start: 2px solid var(--outline); padding-inline-start: var(--theme-space-8); }
 .sf-block[data-state="running"] { border-color: var(--sf-c-accent); }

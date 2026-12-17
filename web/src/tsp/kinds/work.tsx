@@ -10,7 +10,8 @@ const records = (value: unknown) => Array.isArray(value) ? value.filter(object) 
 const formatTime = (ms: number) => ms < 1000 ? `${Math.round(ms)}ms` : ms < 60000
   ? `${(ms / 1000).toFixed(1)}s` : `${Math.floor(ms / 60000)}m ${Math.floor(ms / 1000) % 60}s`;
 const agentGlyph: Readonly<Record<string, string>> = { running: "●", done: "✓", failed: "△", aborted: "□" };
-const itemGlyph: Readonly<Record<string, string>> = { active: "◉", done: "✓", dropped: "−", blocked: "△" };
+// As in Tern: waiting and running items draw a ring in CSS; the others an icon.
+const itemIcon: Readonly<Record<string, string>> = { done: "check", dropped: "minus", blocked: "warn" };
 const compact = new Intl.NumberFormat("en", { notation: "compact" });
 
 function Clock({ age, took, live, countdown, className }: {
@@ -253,7 +254,8 @@ const itemsOf = (value: unknown) => records(value).filter(item => typeof item.id
 function Items({ items }: { items: Record<string, unknown>[] }) {
   return <div className="sf-ck-items">{items.map(item => {
     const state = pick(item.status, itemStates) ?? "pending";
-    return <div className={`sf-ck-item st-${state}`} key={text(item.id)}><span className="sf-ck-g" aria-label={state}>{itemGlyph[state] ?? "○"}</span>
+    return <div className={`sf-ck-item st-${state}`} key={text(item.id)}><span className="sf-ck-g" role="img" aria-label={state}>
+      {state === "active" ? <i className="dot" /> : <Icon name={itemIcon[state]} />}</span>
       <span className="sf-ck-t">{spans(item.text)}</span>{item.note !== undefined && <div className="sf-ck-note">{spans(item.note)}</div>}</div>;
   })}</div>;
 }
@@ -340,7 +342,7 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
       <Ring done={done} total={items.length} /><span className="t" title={current ? plain(current.text) : undefined}>{current ? spans(current.text) : items.length === done && items.length ? "All done" : "Todos"}</span><span className="n">{done}/{items.length}</span></button>
       {open && <div ref={popup} className="sf-ck-pop">{list()}</div>}</> : mode === "reminder" ? <>
       <button className="sf-ck-rh" type="button" aria-expanded={open} {...ownClick({ onClick: () => { if (canAct()) setOpen(!open); } })}>
-        <span className="ic" aria-hidden="true">△</span><span className="t">{items.length - done} todos still open</span><span className="n">{spans(p.note)}</span><span className="sf-chev" /></button>
+        <span className="ic" aria-hidden="true"><Icon name="warn" /></span><span className="t">{items.length - done} todos still open</span><span className="n">{spans(p.note)}</span><span className="sf-chev" /></button>
       {open && <Items items={items.filter(item => !settled(item))} />}</> : list()}
   </div>;
 }

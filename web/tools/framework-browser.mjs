@@ -16,7 +16,7 @@ import { captureField, capturePreview, captureRecordings, installRecordingPage, 
   verifyGestures, verifyStandalone } from "./recording-browser.mjs";
 import { verifyScrolling, verifyThoughtScrolling, verifyThoughtSteps } from "./scroll-browser.mjs";
 import { verifySheetMotion } from "./sheet-browser.mjs";
-import { verifyWorkRows } from "./work-browser.mjs";
+import { verifyTaskList, verifyWorkRows } from "./work-browser.mjs";
 import { capturePalette, verifyKindStyles, verifyRichSpans, verifyStyles } from "./style-browser.mjs";
 import { verifyThemeMeasures } from "./theme-browser.mjs";
 import { verifyTrayReturn } from "./tray-return-browser.mjs";
@@ -113,6 +113,7 @@ try {
     if (run("layout")) {
       await verifyThoughtSteps(ctx);
       await verifyWorkRows(ctx);
+      await verifyTaskList(ctx);
       await verifyThoughtScrolling(ctx);
       await verifyScrolling(ctx);
     }
