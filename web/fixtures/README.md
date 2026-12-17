@@ -50,3 +50,31 @@ with the same rules; copy a fresh export over it when the day changes.
 `../registry.json` lists the node kinds, properties, and roles from the Rust
 view tests. A `pending` entry records an emitted feature without claiming the
 web client supports it yet.
+
+## Collab screen corpus
+
+Run the SDK recording test to export the screen recordings and their inventory:
+
+```sh
+dir=$(mktemp -d /tmp/collab-web-screens.XXXXXX)
+COLLAB_WEB_SCREENS_DIR="$dir" cargo nextest run --locked -E 'test(sdk_web_screen_corpus)'
+printf '%s\n' "$dir"
+```
+
+The recordings include the conversation and decisions (Paper Kite), tool
+output, task, member, inbox, model, effort, spend, review, help, setup, sign-in,
+endpoint and close views. Each file has its own surface open, collab stylesheet,
+frames and close. The SDK is pinned at 0.2.0. No Tern process, Node, member,
+account or endpoint check is needed. Setup uses a fake route check; its export
+shows the provider list, not a live account or model-loading result. The form
+scenes do not submit. The test checks that a fake pasted credential is masked.
+The longer exports stay outside the repository.
+
+`inventory.json` counts node additions by kind; property writes on additions,
+sets and text changes; and node role writes. These are wire counts, not counts
+of nodes on screen at the end. `unrecorded` separates registered kinds,
+properties and roles that the sample did not send. The test rejects any kind
+without a recording, any unregistered node vocabulary, and any missing property
+not explained in `corpus-exceptions.json`. An exception describes a sample gap,
+not a claim of web support. The Rust view tests still check the registry when
+they draw variants outside the corpus.

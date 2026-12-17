@@ -9,7 +9,8 @@ use serde_json::{Value, json};
 #[path = "web_day.rs"]
 mod day;
 
-const HELLO: &[u8] = b"\x1b_tsp;r;{\"r\":\"hello\",\"v\":1,\"term\":\"tern\",\"apc\":65536,\"credits\":1000,\"cols\":100}\x1b\\";
+pub(super) const HELLO: &[u8] = b"\x1b_tsp;r;{\"r\":\"hello\",\"v\":1,\"term\":\"tern\",\"apc\":65536,\"credits\":1000,\"cols\":100}\x1b\\";
+pub(super) use day::record_day;
 
 fn plan(app: &mut App, id: i64, body: &str) {
     app.posted(Posted { id, author: "fixture-writer".into(), kind: "plan".into(), body: body.into(), mentions: vec![], about: About::default() });

@@ -6,6 +6,8 @@ use tern_sdk::term::Terminal;
 
 #[path = "tests/web_record.rs"]
 mod web_record;
+#[path = "tests/web_screens.rs"]
+mod web_screens;
 
 type Script = Vec<serde_json::Value>;
 

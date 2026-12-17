@@ -1,0 +1,268 @@
+//! Capture the actual Tern views of a group with no running members.
+
+use super::*;
+use crate::tui::preview::staged;
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::path::Path;
+use web_record::{HELLO, record_day};
+
+fn peer() -> Fake {
+    let peer = Rc::new(RefCell::new(Peer { input: [HELLO.to_vec()].into(), ..Peer::default() }));
+    let (tx, _rx) = mpsc::sync_channel(0);
+    Fake(peer, tx, None)
+}
+
+fn session(path: &Path, terminal: impl Terminal + 'static) -> Session<Msg> {
+    Session::with_terminal(terminal, options().version("fixture").record(Some(path.into()))).unwrap().unwrap()
+}
+
+/// The setup loop polls until its fake route check can draw, then sees EOF.
+struct SetupTerminal {
+    fake: Fake,
+    started: Instant,
+}
+
+impl Terminal for SetupTerminal {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.fake.write(bytes)
+    }
+
+    fn read(&mut self, buf: &mut [u8], timeout: Option<Duration>) -> io::Result<Option<usize>> {
+        let peer = self.fake.0.borrow();
+        let frame = b"\x1b_tsp;f;";
+        let ready = !peer.input.is_empty() || peer.writes.windows(frame.len()).any(|chunk| chunk == frame);
+        drop(peer);
+        if ready {
+            return self.fake.read(buf, timeout);
+        }
+        assert!(self.started.elapsed() < Duration::from_secs(5), "Setup did not draw a frame");
+        std::thread::sleep(timeout.unwrap_or_default().min(Duration::from_millis(1)));
+        Ok(None)
+    }
+}
+
+fn setup(path: &Path) -> String {
+    let mut session = session(path, SetupTerminal { fake: peer(), started: Instant::now() });
+    crate::tui::setup::record_setup(&mut session);
+    session.close().unwrap();
+    normalized(path)
+}
+
+fn record(path: &Path, app: &mut App) -> String {
+    let mut session = session(path, peer());
+    let surface = session.open(SurfaceOptions::screen()).unwrap();
+    session.stylesheet(surface, "collab", Some(SHEET)).unwrap();
+    app.tern = true;
+    // Help includes the paths of its two config files. The view does not read them.
+    app.paths.data = "demo/.collab".into();
+    session.render(surface, app.view()).unwrap();
+    session.close_surface(surface, false).unwrap();
+    session.close().unwrap();
+    normalized(path)
+}
+
+fn normalized(path: &Path) -> String {
+    let mut log = String::new();
+    for (i, line) in std::fs::read_to_string(path).unwrap().lines().enumerate() {
+        let mut message: Value = serde_json::from_str(line).unwrap();
+        message["t"] = json!(i * 100);
+        writeln!(log, "{message}").unwrap();
+    }
+    log
+}
+
+#[derive(Default, serde::Serialize)]
+struct Inventory {
+    kinds: BTreeMap<String, u64>,
+    props: BTreeMap<String, BTreeMap<String, u64>>,
+    roles: BTreeMap<String, u64>,
+}
+
+impl Inventory {
+    fn props(&mut self, kind: &str, props: &serde_json::Map<String, Value>) {
+        let counts = self.props.entry(kind.into()).or_default();
+        for key in props.keys() {
+            *counts.entry(key.clone()).or_default() += 1;
+        }
+        if let Some(role) = props.get("role").and_then(Value::as_str) {
+            *self.roles.entry(role.into()).or_default() += 1;
+        }
+    }
+
+    fn node(&mut self, node: &Value, ids: &mut BTreeMap<String, String>) {
+        let kind = node["k"].as_str().unwrap();
+        *self.kinds.entry(kind.into()).or_default() += 1;
+        ids.insert(node["id"].as_str().unwrap().into(), kind.into());
+        if let Some(props) = node["p"].as_object() {
+            self.props(kind, props);
+        }
+        if let Some(children) = node["c"].as_array() {
+            for child in children {
+                self.node(child, ids);
+            }
+        }
+    }
+
+    fn recording(&mut self, name: &str, log: &str, marker: &str) {
+        let lines: Vec<Value> = log.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+        let first = |verb| lines.iter().position(|line| line["dir"] == "out" && line["verb"] == verb).unwrap_or_else(|| panic!("{name}: no {verb}"));
+        assert!(first("o") < first("s") && first("s") < first("f") && first("f") < first("x"), "{name}: message order");
+        assert_eq!(lines[first("s")]["body"]["css"], SHEET, "{name}");
+        assert!(log.contains(marker), "{name}: missing {marker}");
+        for private in ["/home/", "/Users/", "/tmp/", "file://", "sk-proj-", "eyJhbGci", "access_token", "refresh_token"] {
+            assert!(!log.contains(private), "{name}: recording contains {private}");
+        }
+        let mut ids = BTreeMap::<String, String>::new();
+        for op in lines.iter().filter_map(|line| line["body"]["ops"].as_array()).flatten() {
+            match op[0].as_str() {
+                Some("add") => self.node(&op[4], &mut ids),
+                Some("set") => self.props(&ids[op[1].as_str().unwrap()], op[2].as_object().unwrap()),
+                Some("text" | "splice") => {
+                    *self.props.entry(ids[op[1].as_str().unwrap()].clone()).or_default().entry("text".into()).or_default() += 1;
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+#[test]
+fn sdk_web_screen_corpus() {
+    let temp = tempfile::tempdir().unwrap();
+    let export = std::env::var_os("COLLAB_WEB_SCREENS_DIR").map(|dir| {
+        let dir = Path::new(&dir).canonicalize().unwrap();
+        let tmp = Path::new("/tmp").canonicalize().unwrap();
+        assert!(dir.starts_with(&tmp) && dir != tmp);
+        dir
+    });
+    let mut inventory = Inventory::default();
+    let mut save = |name: &str, log: String, marker: &str| {
+        inventory.recording(name, &log, marker);
+        if let Some(dir) = &export {
+            std::fs::write(dir.join(format!("{name}.jsonl")), log).unwrap();
+        }
+    };
+    save("paper-kite", record_day(&temp.path().join("day")), "fixture-check demo/fixtures/queue.json");
+    save("setup", setup(&temp.path().join("setup")), "collab.setup.rows");
+    for (name, marker) in [
+        ("group", "task 31 is ready"),
+        ("tasks", "Task panel: the board row"),
+        ("members", "layer.members"),
+        ("messages", "My messages"),
+        ("message", "Reply to @bob"),
+        ("help", "collab.keys"),
+        ("tape", "omp.tape"),
+        ("spend", "context-members"),
+        ("commands", "omp.autocomplete"),
+        ("mcp-ask", "find our retry policy"),
+    ] {
+        let mut app = staged(name).unwrap();
+        if name == "spend" {
+            app.spend.context_menu = true;
+        }
+        save(name, record(&temp.path().join(name), &mut app), marker);
+    }
+
+    let mut app = staged("group").unwrap();
+    app.input.clear();
+    app.diff = Some((Some(1), "Review fixture".into(), vec![("demo.txt".into(), "@@ -1 +1 @@\n-old\n+new\n".into(), "+1 −1".into())], 0));
+    for (name, panel, marker) in [
+        ("diff", Panel::Diff, "Review fixture"),
+        ("branch", Panel::Branch, "layer.branch"),
+        ("model", Panel::Model(0), "Model · @claude"),
+        ("effort", Panel::Effort(0), "Effort · @claude"),
+        ("context", Panel::Context, "layer.context"),
+        ("copy", Panel::Copy, "layer.copy"),
+        ("rewind", Panel::Rewind(0), "layer.rewind"),
+        ("steps", Panel::Steps, "layer.steps"),
+        ("member", Panel::Member(0), "layer.member"),
+    ] {
+        app.panel = Some((panel, 0));
+        save(name, record(&temp.path().join(name), &mut app), marker);
+    }
+    let plan = app.entry("bob", Some(2), Kind::Post { to_me: true }, "[plan] Compare the queue".into(), "Compare the queue".into());
+    app.entries[plan].post = 7;
+    app.review.formal_plans.insert(7, true);
+    app.open_plan(plan);
+    save("plan", record(&temp.path().join("plan"), &mut app), "Compare the queue");
+    app.panel = None;
+    app.open_sign_in(crate::harness::sign_in::Provider::Codex);
+    save("sign-in", record(&temp.path().join("sign-in"), &mut app), "ChatGPT");
+    app.on_msg(Msg::SignInAction(crate::tui::signin::Action::ApiKey));
+    save("sign-in-form", record(&temp.path().join("sign-in-form"), &mut app), "\"k\":\"field\"");
+    app.handle(Ev::Paste("fixture-mask-canary".into()));
+    let masked = record(&temp.path().join("sign-in-masked"), &mut app);
+    assert!(!masked.contains("fixture-mask-canary"));
+    save("sign-in-masked", masked, "characters");
+    app.sign_in = None;
+    let local = tempfile::tempdir().unwrap();
+    let mut endpoints = crate::tui::other_endpoints::Window::new(local.path().into(), false);
+    endpoints.act(crate::tui::other_endpoints::Action::Add);
+    app.other_endpoints = Some(endpoints);
+    save("endpoint-form", record(&temp.path().join("endpoint-form"), &mut app), "layer.endpoints");
+    app.other_endpoints = None;
+    app.close_screen.confirming = true;
+    save("close", record(&temp.path().join("close"), &mut app), "collab.close");
+
+    use crate::tui::AgentEvent;
+    let mut app = App::offline(&["cedar", "finch"]);
+    app.panel = Some((Panel::Inbox, 0));
+    save("empty-inbox", record(&temp.path().join("empty-inbox"), &mut app), "Nothing for you yet");
+    app.panel = None;
+    app.agent_event(0, AgentEvent::Suggestion("Compare the saved reports".into()));
+    app.agent_event(1, AgentEvent::Suggestion("Read the header test".into()));
+    app.hub.check_start(1, "fixture");
+    app.hub.check_progress(1, "fixture", Some(crate::nextest::Progress { done: 3, total: 5, failed: 1 }));
+    app.agent_event(0, AgentEvent::Jobs((0..4).map(|i| (i.to_string(), format!("Check report {i}"))).collect()));
+    for job in &mut app.agents[0].jobs {
+        job.show_progress = true;
+    }
+    for id in ["read-one", "read-two"] {
+        app.agent_event(0, AgentEvent::ToolUse { id: id.into(), name: "Read".into(), input: json!({"file_path":"demo/report.txt"}) });
+        app.agent_event(0, AgentEvent::ToolResult { id: id.into(), is_error: false, text: "header".into() });
+    }
+    let i = app.entry("cedar", Some(0), Kind::Info, "The example group resumed".into(), String::new());
+    app.entries[i].topic = "restarted".into();
+    let i = app.entry(
+        "cedar",
+        Some(0),
+        Kind::Text,
+        "A saved report is compared with the generated one.\n\nThe generator keeps every header in the same order.\n\nThe result matches the stored report."
+            .into(),
+        String::new(),
+    );
+    app.entries[i].fold = true;
+    let i = app.entry("cedar", Some(0), Kind::Info, "Retry the report".into(), "The fake provider is busy".into());
+    app.entries[i].topic = "failed".into();
+    app.entries[i].code = Some(529);
+    let i = app.entry("cedar", Some(0), Kind::Info, "The report is ready".into(), "1 tool call\nchanged report.txt".into());
+    app.entries[i].topic = "receipt".into();
+    let i = app.entry("cedar", Some(0), Kind::Info, "The saved report is ready to read.".into(), String::new());
+    app.entries[i].topic = "recap".into();
+    for row in &mut app.entries {
+        row.at = "09:05".into();
+    }
+    save("activity", record(&temp.path().join("activity"), &mut app), "The example group resumed");
+
+    let patch = "diff --git a/demo.txt b/demo.txt\n--- a/demo.txt\n+++ b/demo.txt\n@@ -1 +1 @@\n-old\n+new\n";
+    let i = app.entry("cedar", Some(0), Kind::Tool(ToolState::Ok), "Bash git diff".into(), format!("{{}}\n\n── result ──\n{patch}"));
+    app.entries[i].diffs = crate::tui::gitdiff::read(patch);
+    app.entries[i].at = "09:05".into();
+    app.entries[i].fold = false;
+    app.filter = Filter::Agent(0);
+    app.input.set("Read the header".into());
+    app.input.select_all();
+    app.agents[0].model = Some("openai/fixture".into());
+    app.agents[0].effort = Some("high".into());
+    save("member-work", record(&temp.path().join("member-work"), &mut app), "Viewing @cedar");
+
+    assert!(inventory.kinds.contains_key("el"), "Spend member filters use el");
+    let unrecorded = super::super::web_registry::check_corpus(&inventory.kinds, &inventory.props, &inventory.roles);
+    if let Some(dir) = export {
+        let mut report = serde_json::to_value(inventory).unwrap();
+        report["unrecorded"] = unrecorded;
+        std::fs::write(dir.join("inventory.json"), serde_json::to_string_pretty(&report).unwrap()).unwrap();
+    }
+}

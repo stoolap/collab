@@ -670,7 +670,7 @@ impl Widget for Brand {
 
 pub(super) fn run(session: Option<&mut Session<Msg>>) -> io::Result<Start> {
     if let Some(session) = session {
-        return tern(session);
+        return tern(session, check_routes, std::env::var_os("TERN_TSP_RECORD").is_some());
     }
     let mut term = ratatui::try_init()?;
     let mut out = io::stdout();
@@ -798,15 +798,15 @@ fn render(
     Ok(())
 }
 
-fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
+fn tern(session: &mut Session<Msg>, check: fn(&AtomicBool) -> Vec<Route>, recording: bool) -> io::Result<Start> {
     use super::tsp::{SHEET, brand, buttons_row, keyed, logo_blob};
     let logo = logo_blob(session);
     let session = std::cell::RefCell::new(session);
     let surface = std::cell::Cell::new(None);
     let focused = std::cell::Cell::new(None);
     let result = choose(
-        std::env::var_os("TERN_TSP_RECORD").is_some(),
-        check_routes,
+        recording,
+        check,
         GUARD,
         |routes, list, checking, step| {
             let mut session = session.borrow_mut();
@@ -918,3 +918,5 @@ fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(super) use tests::record_setup;

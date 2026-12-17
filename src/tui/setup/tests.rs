@@ -30,6 +30,13 @@ fn routes(agy: AgyStatus, claude: ClaudeStatus, openai: Access) -> Vec<Route> {
     vec![Route::Antigravity(agy), Route::Claude(claude), Route::Provider(Provider::Codex, openai), Route::Others]
 }
 
+pub(in crate::tui) fn record_setup(session: &mut Session<Msg>) {
+    fn offline(_: &AtomicBool) -> Vec<Route> {
+        routes(AgyStatus::Missing, ClaudeStatus::Missing, Access::Missing)
+    }
+    assert!(matches!(tern(session, offline, true).unwrap(), Start::Exit));
+}
+
 /// The routes no provider is ready on, one is, two are.
 fn none_ready() -> Vec<Route> {
     routes(AgyStatus::Missing, ClaudeStatus::Missing, Access::Missing)

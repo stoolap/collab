@@ -36,11 +36,12 @@ fn waiting_plan(app: &App, body: &str) -> i64 {
     id
 }
 
-fn record_day(path: &std::path::Path) -> String {
+pub(in crate::tui::tsp::session_tests) fn record_day(path: &std::path::Path) -> String {
     let peer = Rc::new(RefCell::new(Peer { input: [HELLO.to_vec()].into(), ..Peer::default() }));
     let (tx, _rx) = mpsc::sync_channel(0);
     let mut session = Session::with_terminal(Fake(peer.clone(), tx, None), options().version("fixture").record(Some(path.into()))).unwrap().unwrap();
     let surface = session.open(SurfaceOptions::screen()).unwrap();
+    session.stylesheet(surface, "collab", Some(SHEET)).unwrap();
     let mut app = App::offline(&PEOPLE);
     app.tern = true;
     for member in &mut app.agents {
