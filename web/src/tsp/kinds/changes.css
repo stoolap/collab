@@ -1,18 +1,19 @@
 /* A run head's change count: its own button, over the head's toggle. */
 .sf-changes-at { position: relative; z-index: 1; display: inline-flex; }
 .sf-changes-stat {
-  appearance: none; padding: 0 var(--theme-space-4); border: 0; border-radius: var(--theme-radius-small);
-  background: var(--theme-hover-fill); color: inherit; font: inherit; line-height: inherit; cursor: pointer;
+  appearance: none; padding: 0 var(--theme-space-4); border: 0;
+  border-radius: var(--theme-radius-small); background: none; color: inherit; font: inherit; line-height: inherit; cursor: pointer;
 }
-.sf-changes-stat:hover { background: var(--theme-press-fill); }
-.sf-changes-stat:active { background: var(--theme-changes-stat-active); }
+/* At rest the count sits where Tern draws it; the fill shows only under the pointer. */
+.sf-changes-stat:hover { background: var(--theme-hover-fill); }
+.sf-changes-stat:active { background: var(--theme-press-fill); }
 .sf-changes-stat:focus-visible { outline: 2px solid var(--sf-c-accent); outline-offset: 1px; }
 
 .sf-changes-tip {
   position: absolute; top: calc(100% + var(--theme-space-6)); inset-inline-start: 0; z-index: 2;
   display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--theme-space-2); width: max-content; max-width: var(--theme-changes-tip-width);
-  padding: var(--theme-space-8); border: 1px solid var(--theme-border); border-radius: var(--theme-radius-small);
-  background: var(--theme-floating); box-shadow: var(--theme-elevation-raised); color: var(--theme-text);
+  padding: var(--theme-space-8); border-radius: var(--theme-radius-small);
+  background: var(--theme-floating); box-shadow: var(--theme-raised-surface-shadow); color: var(--theme-text);
   font-family: var(--sf-sans); font-size: var(--theme-detail-size); line-height: var(--theme-ui-line);
   white-space: nowrap; pointer-events: none; cursor: default;
 }
@@ -28,8 +29,8 @@
   position: fixed; inset: 0; box-sizing: border-box; margin: auto; padding: 0; overflow: hidden;
   width: min(var(--theme-changes-width), calc(100vw - 2 * var(--theme-changes-margin)));
   height: calc(100dvh - 2 * var(--theme-changes-margin)); max-width: none; max-height: none;
-  border: 1px solid var(--theme-border); border-radius: var(--theme-radius-card);
-  background: var(--theme-page); box-shadow: var(--theme-elevation-raised); color: var(--theme-text);
+  border: 0; border-radius: var(--theme-radius-card);
+  background: var(--theme-page); box-shadow: var(--theme-raised-surface-shadow); color: var(--theme-text);
   font: inherit; font-family: var(--sf-sans);
 }
 .sf-changes[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }

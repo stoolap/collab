@@ -223,7 +223,6 @@
   --img-preview-control: 36px;
   --img-preview-radius: var(--theme-radius-small);
   /* Recorded changes: a run head's count as a button, its file list on hover and the window of diffs. */
-  --theme-changes-stat-active: color-mix(in srgb, var(--theme-text) 14%, transparent);
   --theme-changes-backdrop: var(--theme-dim);
   --theme-changes-margin: clamp(0px, 3vw, 40px);
   --theme-changes-width: 1280px;
