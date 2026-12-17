@@ -96,6 +96,43 @@ export async function verifyMessageActions({ evaluate, send }, { clickKind, harn
         assert.ok(await evaluate(`kindEvents.some(event => event.ev === 'action' && event.act === 'retry')`));
       }
     }
+    await send("Emulation.setTouchEmulationEnabled", { enabled: false });
+    const rows = frame.body.ops[0][4].c;
+    for (let i = 0; i < 40; i++) rows.push({ id: `main.tail${i}`, k: "text", p: { spans: [{ t: "Later message" }] } });
+    for (const width of [360, 1000]) {
+      await viewport(width, false);
+      await evaluate(`(async () => {
+        await drawKind(${JSON.stringify(records)}, false);
+        const flat = messageAction('f1', 'copy').closest('.sf-message');
+        flat.scrollIntoView({ block: 'start' });
+        flat.closest('.sf-main-viewport').dispatchEvent(new Event('scroll'));
+      })()`);
+      for (const [refuse, label] of [[false, "Copied"], [true, "Copy failed"]]) {
+        const layout = await evaluate(`(async () => {
+          window.refuseMessageCopy = ${refuse};
+          const button = messageAction('f1', 'copy');
+          const flat = button.closest('.sf-message');
+          const live = flat.querySelector('[role="status"]');
+          const before = flat.getBoundingClientRect().toJSON();
+          const target = button.getBoundingClientRect().toJSON();
+          button.click();
+          for (let i = 0; i < 30 && live.textContent !== ${JSON.stringify(label)}; i++) await new Promise(r => setTimeout(r, 20));
+          return { text: live.textContent, before, flat: flat.getBoundingClientRect().toJSON(),
+            target, button: button.getBoundingClientRect().toJSON(), result: live.getBoundingClientRect().toJSON(),
+            header: flat.querySelector('.sf-msg-time').getBoundingClientRect().toJSON(),
+            port: flat.closest('.sf-main-viewport').getBoundingClientRect().toJSON() };
+        })()`);
+        assert.equal(layout.text, label);
+        assert.ok(Math.abs(layout.flat.top - layout.port.top) <= 1, "the flat message starts at the clipping edge");
+        assert.deepEqual(layout.flat, layout.before, "copy feedback does not move or resize the message");
+        assert.deepEqual(layout.button, layout.target, "copy feedback does not move the button");
+        const { result, port } = layout;
+        assert.ok(result.top >= port.top && result.bottom <= port.bottom && result.left >= port.left && result.right <= port.right,
+          `${label} fits inside the viewport at ${width}px: ${JSON.stringify({ result, port })}`);
+        assert.ok(result.left >= layout.header.right && result.right <= layout.button.left,
+          "feedback fits between the time and the action buttons");
+      }
+    }
   } finally {
     await evaluate(`delete navigator.clipboard; delete window.messageAction; delete window.refuseMessageCopy; delete window.copiedMessage;`);
     await send("Emulation.setTouchEmulationEnabled", { enabled: false });

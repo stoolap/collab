@@ -72,6 +72,7 @@
 .sf-message[data-side="end"]:not([data-variant="flat"]) .sf-msg-act:last-of-type { justify-items: end; }
 .sf-message[data-variant="flat"] .sf-msg-acts { position: absolute; inset: 0 var(--theme-space-6) auto auto; }
 .sf-message:is([data-side="end"], [data-variant="flat"]) .sf-msg-copy-result { inset-inline: auto 0; }
+.sf-message[data-variant="flat"] .sf-msg-copy-result:not(:empty) { inset-block: auto; inset-inline: auto calc(100% + var(--theme-space-4)); }
 @media (hover: hover) {
   .sf-message:not(.reveal, :hover, :focus-within) .sf-msg-acts:not(:has(.sf-msg-copy-result:not(:empty))) { opacity: 0; }
 }
