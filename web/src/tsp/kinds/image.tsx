@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, type CSSProperties } from "react";
 import { object } from "../../engine";
 import { useBlob } from "../content/blobs";
+import { Icon } from "./symbols";
 import { classes, extent, number, text, type NodeView, type Renderers } from "../common";
 import { mountSvg } from "../content/svg";
 
@@ -43,7 +44,7 @@ function ImageView({ node: { props: p }, attrs, children }: NodeView) {
     {blob ? blob.svg ? <SvgPicture source={blob.svg} alt={alt} w={blob.width} h={blob.height} />
       : <img className="sf-img-frame" src={blob.src} alt={alt} draggable={false} />
       : <div className="sf-img-card" role="img" aria-label={alt} title={blob === null || p.builtin ? "Image unavailable" : "The image data has not arrived"}>
-        <svg className="sf-img-ic ico" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor"><path d="M2 2h12v12H2z M2 12l4-4 3 3 2-2 3 3" /><circle cx="10" cy="5" r="1" /></svg>
+        <Icon name="image" />
         <span className="sf-img-alt">{text(p.alt) ?? (blob === null || p.builtin ? "Image unavailable" : "Image loading")}</span>
       </div>}
     {children.length > 0 && <div className="sf-img-over">{children}</div>}

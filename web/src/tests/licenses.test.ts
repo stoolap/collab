@@ -3,6 +3,7 @@ import { licenses } from "../../tools/licenses";
 
 test("the build's licenses.txt carries runtime and layout licenses only", () => {
   const text = licenses(process.cwd());
+  expect(text).toMatch(/^lucide [\d.]+ · ISC\n\nISC License[\s\S]*Cole Bemis/m);
   expect(text).toMatch(/^marked [\d.]+ · MIT/m);
   expect(text).toMatch(/^react [\d.]+ · MIT/m);
   expect(text).toMatch(/^react-dom [\d.]+ · MIT/m);

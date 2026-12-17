@@ -35,8 +35,9 @@ See [fixtures/README.md](fixtures/README.md) to export SDK recordings.
    dependencies. ([Boundary tests][boundaries].)
 7. Each runtime source file must be reachable from the live page or the framework
    page. Keep unfinished source files off `main`. ([Boundary tests][boundaries].)
-8. The only runtime packages are `marked`, `react`, `react-dom`, and the
+8. The only runtime packages are `lucide`, `marked`, `react`, `react-dom`, and the
    `@fontsource-variable/geist` and `@fontsource-variable/geist-mono` font files.
+   Import only named Lucide icons. Do not import the catalog or load icons at runtime.
    Post a design note before adding a package. (Package list:
    [boundary tests][boundaries]; design note is checked in review.)
 9. Use Tern recordings to establish behavior. Keep the recordings in `fixtures/`.

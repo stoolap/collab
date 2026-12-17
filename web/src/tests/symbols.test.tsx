@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { act, render } from "@testing-library/react";
 import { expect, test } from "vitest";
 import { mountTsp } from "../tsp";
@@ -7,20 +9,66 @@ import { Icon, Keys } from "../tsp/kinds/symbols";
 test("keycaps and icons work without a TSP node or a platform mapping", () => {
   const view = render(<><Keys keys={["Control", "alternate", 55, "shift", "f5", "x"]} /><Icon name="status.error" /></>);
   expect(view.getByRole("img", { name: "Control alternate Shift F5 X" }).textContent).toBe("⌃alternate⇧F5X");
-  const alias = view.container.querySelector("svg path")?.getAttribute("d");
-  expect(alias).toBeTruthy();
+  const alias = view.container.querySelector("svg")?.outerHTML;
+  expect(alias).toContain('stroke="currentColor"');
   view.rerender(<><Keys keys="cmd+F" /><Icon name="x" /><Icon name="constructor" /></>);
   expect(view.getByRole("img", { name: "Command F" }).textContent).toBe("⌘F");
-  expect([...view.container.querySelectorAll("svg path")].map(path => path.getAttribute("d"))).toEqual([alias]);
+  expect([...view.container.querySelectorAll("svg")].map(svg => svg.outerHTML)).toEqual([alias]);
 });
 
 test("the shared control glyphs have distinct decorative paths", () => {
   const names = ["repeat", "file", "chev", "bold", "italic", "link"];
   const { container } = render(<>{names.map(name => <Icon key={name} name={name} />)}</>);
-  const paths = [...container.querySelectorAll('svg[aria-hidden="true"] path')].map(path => path.getAttribute("d"));
+  const paths = [...container.querySelectorAll('svg[aria-hidden="true"]')].map(svg => svg.innerHTML);
   expect(paths).toHaveLength(names.length);
   expect(paths.every(Boolean)).toBe(true);
   expect(new Set(paths).size).toBe(names.length);
+});
+
+test("reuses the immutable drawing when an icon or its alias repeats", () => {
+  const icon = Icon({ name: "git-branch" });
+  expect(icon).not.toBeNull();
+  expect(Icon({ name: "branch" })).toBe(icon);
+  expect(Icon({ name: "git-branch" })).toBe(icon);
+});
+
+test("existing, emitted, and recorded icon names have a drawing", () => {
+  const names = new Set([
+    // Public names and aliases accepted before Lucide.
+    "bell", "bold", "brain", "branch", "check", "chev", "clock", "copy", "cpu", "corner-down-right", "eye", "file", "folder", "gauge",
+    "history", "inbox", "info", "italic", "keyboard", "link", "list", "list-checks", "message", "open", "repeat", "search", "send", "server",
+    "sliders", "sparkle", "square", "terminal", "user", "users", "warn", "x", "x-circle", "success", "done", "error", "failed", "warning",
+    "pending", "time", "git-branch", "git", "host", "agent", "agents", "session", "bash", "shell", "settings", "interaction", "memory",
+    "sparkles", "thinking", "model", "advisor", "tasks", "plan", "path", "providers",
+    // Extra names from computed Rust values: copy rows, reference chips, and notices.
+    "code", "commit", "circle-dot", "reply", "note", "download",
+    // Local controls and the placeholder for an image that has not arrived.
+    "lock", "image",
+  ]);
+  const rust = process.env.COLLAB_WEB_RUST_SRC ?? resolve("../src");
+  const files = (dir: string, pattern: RegExp) => readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter(entry => entry.isFile() && pattern.test(entry.name))
+    .map(entry => readFileSync(join(entry.parentPath, entry.name), "utf8"));
+  for (const source of files(rust, /\.rs$/)) {
+    const literalIcon = /(?:\bicon\s*\(|\.prop\(\s*"icon"\s*,|\.icon\s*=\s*Some\()\s*"([\w.:-]+)"/g;
+    for (const [, name] of source.matchAll(literalIcon)) names.add(name);
+  }
+  function inspect(value: unknown) {
+    if (!value || typeof value !== "object") return;
+    const node = value as { k?: unknown; p?: { name?: unknown }; icon?: unknown };
+    for (const name of [node.icon, node.k === "icon" ? node.p?.name : undefined]) {
+      if (typeof name === "string" && name) names.add(name);
+    }
+    for (const child of Object.values(value)) inspect(child);
+  }
+  for (const source of files(resolve("fixtures"), /\.jsonl$/)) {
+    for (const line of source.trim().split("\n")) inspect(JSON.parse(line));
+  }
+  // The fixtures exercise unknown names and a Tern-only provider brand logo.
+  const absent = ["no-such-icon", "provider:anthropic"];
+  const { container } = render(<>{[...names].sort().map(name => <span key={name} data-name={name}><Icon name={name} /></span>)}</>);
+  expect([...container.children].filter(node => !node.querySelector("svg") && !absent.includes(node.getAttribute("data-name")!))
+    .map(node => node.getAttribute("data-name"))).toEqual([]);
 });
 
 test("the framework registers symbols, preserves common attrs and keeps the avatar seed stable on rename", () => {

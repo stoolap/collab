@@ -241,7 +241,7 @@ function structureViolations(files: ReadonlyMap<string, string>, entries: string
 }
 
 function runtimeDependencyViolations(dependencies: Record<string, string>): string[] {
-  const allowed = ["@fontsource-variable/geist", "@fontsource-variable/geist-mono", "marked", "react", "react-dom"];
+  const allowed = ["@fontsource-variable/geist", "@fontsource-variable/geist-mono", "lucide", "marked", "react", "react-dom"];
   return [
     ...Object.keys(dependencies).filter(name => !allowed.includes(name)).map(name => `package.json: unexpected runtime dependency ${name}`),
     ...allowed.filter(name => !Object.hasOwn(dependencies, name)).map(name => `package.json: missing runtime dependency ${name}`),

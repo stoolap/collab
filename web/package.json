@@ -9,6 +9,7 @@
   "dependencies": {
     "@fontsource-variable/geist": "5.3.1",
     "@fontsource-variable/geist-mono": "5.3.1",
+    "lucide": "1.91.0",
     "marked": "18.4.2",
     "react": "19.3.1",
     "react-dom": "19.3.1"
