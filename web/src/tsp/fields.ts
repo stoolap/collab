@@ -217,8 +217,8 @@ export function attach(store: ViewStore, root: HTMLElement, input: HTMLTextAreaE
     }
     const data = encode(e, program.keys);
     if (data === undefined) return;
-    // Plain text waits for the text area's `input`, which composes dead keys.
-    const text = !e.ctrlKey && !e.metaKey && (!e.altKey || program.mac) && [...e.key].length === 1;
+    // Plain text waits for the text area's `input`, which composes dead keys. AltGr text on Windows comes with Ctrl and Alt.
+    const text = [...e.key].length === 1 && (e.getModifierState("AltGraph") || !e.ctrlKey && !e.metaKey && (!e.altKey || program.mac));
     if (text && target === input) return;
     e.preventDefault();
     if (text) return keys(), typed(e.key);

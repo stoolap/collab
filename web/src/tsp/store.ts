@@ -1,5 +1,6 @@
 import { type Delta, type Node, type Surface } from "../engine";
 import type { EventBody, NodeView, Renderers } from "./common";
+import { clamp } from "./fields";
 import type { KeyModes } from "./keys";
 
 const empty: readonly string[] = [];
@@ -24,8 +25,8 @@ export interface FieldLocal {
   readonly sel?: { anchor: number; cursor: number; source: string };
   /** The text and caret after the `edit` events sent since the program last drew the text `source`. */
   readonly model?: { text: string; cursor: number; source: string };
-  /** Text typed at `at`, drawn until a frame shows it. */
-  readonly ahead?: { at: number; text: string };
+  /** Text typed at `at`, drawn until a frame shows it; `secret` is the field's when it was typed. */
+  readonly ahead?: { at: number; text: string; secret: boolean };
   readonly preedit?: string;
   /** The secret's eye, flipped while `reveal` was `prop`: a change of the prop owns it again. */
   readonly revealed?: { on: boolean; prop: unknown };
@@ -54,7 +55,8 @@ export class ViewStore {
   #press?: Press;
   #sequence = 0;
   #live = true;
-  #ahead?: { id: string; timer?: ReturnType<typeof setTimeout> };
+  /** Each field's wait for a frame that shows its typed-ahead text. */
+  readonly #aheadTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** The node the `focus` op named: it shows the live caret and takes IME and native editing. */
   focus: string | null = null;
   /** Runs after a frame moved the focus. */
@@ -75,16 +77,25 @@ export class ViewStore {
   }
 
   /** Typed text draws at `at` until a frame shows it; a key starts its wait again. */
-  typeAhead(id: string, ahead: FieldLocal["ahead"]) {
-    if (this.#ahead) clearTimeout(this.#ahead.timer);
-    this.#ahead = ahead ? { id } : undefined;
-    this.setLocal(id, { ...this.local(id), ahead });
+  typeAhead(id: string, ahead?: { at: number; text: string }) {
+    clearTimeout(this.#aheadTimers.get(id));
+    this.#aheadTimers.delete(id);
+    this.setLocal(id, { ...this.local(id), ahead: ahead && { ...ahead, secret: this.node(id)?.props.secret === true } });
+  }
+
+  // A field's local state belongs to the node it was made for: it goes with a `del`, an `add` that reuses the ID, or a reset.
+  #forget(id: string) {
+    clearTimeout(this.#aheadTimers.get(id));
+    this.#aheadTimers.delete(id);
+    if (!this.#local.delete(id)) return;
+    if (id === this.focus && this.node(id)) this.#local.set(id, { focused: true });
+    this.#notify(id);
   }
 
   #focus(id: string | null) {
     const previous = this.focus;
     this.focus = id;
-    if (previous) this.setLocal(previous, { ...this.local(previous), focused: undefined, preedit: undefined });
+    if (previous && this.node(previous)) this.setLocal(previous, { ...this.local(previous), focused: undefined, preedit: undefined });
     if (id) this.setLocal(id, { ...this.local(id), focused: true });
     this.onFocus?.();
   }
@@ -129,20 +140,51 @@ export class ViewStore {
   close() {
     this.#live = false;
     this.#press = undefined;
-    if (this.#ahead) clearTimeout(this.#ahead.timer);
+    this.#aheadTimers.forEach(clearTimeout);
   }
 
   // The frame's effects reach the view here: `focus` is the field's; `reveal` and `scroll` the viewport's.
   #effects(delta?: Delta) {
+    if (delta && !delta.error) this.#prune(delta);
     for (const effect of delta?.effects ?? []) if (effect.type === "focus") this.#focus(effect.id);
     // A frame that drops the focused field clears the focus.
     if (this.focus && !this.node(this.focus)) this.#focus(null);
-    const ahead = this.#ahead;
-    if (!ahead || !delta || delta.error) return;
-    const local = this.local(ahead.id);
-    const shown = local.ahead && text(this.node(ahead.id)).startsWith(local.ahead.text, local.ahead.at);
-    if (!local.ahead || shown) this.typeAhead(ahead.id, undefined);
-    else ahead.timer ??= setTimeout(() => { if (this.#ahead === ahead) this.typeAhead(ahead.id, undefined); }, aheadMs);
+    if (!delta || delta.error) return;
+    for (const [id, local] of this.#local) {
+      const ahead = local.ahead, node = this.node(id);
+      if (!ahead || !node) continue;
+      const value = text(node);
+      if (value.startsWith(ahead.text, ahead.at)) {
+        this.typeAhead(id, undefined);
+        continue;
+      }
+      // A frame may show only the first keys: the rest stays ahead, at the caret after them.
+      const shown = clamp(value, node.props.cursor) - ahead.at;
+      if (shown > 0 && shown < ahead.text.length && value.startsWith(ahead.text.slice(0, shown), ahead.at))
+        this.setLocal(id, { ...local, ahead: { ...ahead, at: ahead.at + shown, text: ahead.text.slice(shown) } });
+      if (!this.#aheadTimers.has(id)) this.#aheadTimers.set(id, setTimeout(() => this.typeAhead(id, undefined), aheadMs));
+    }
+  }
+
+  #prune(delta: Delta) {
+    const added = (id: string) => {
+      this.#forget(id);
+      this.node(id)?.children.forEach(added);
+    };
+    let deleted = !!delta.reset;
+    for (const change of delta.changes) {
+      if (change.type === "add") added(change.id);
+      else if (change.type === "del") deleted = true;
+      // Text typed into a secret is not drawn after the field stops being one, nor the other way.
+      else if (change.type === "set") {
+        const local = this.#local.get(change.id);
+        if (local?.ahead && local.ahead.secret !== (this.node(change.id)?.props.secret === true)) {
+          this.typeAhead(change.id, undefined);
+          this.setLocal(change.id, { ...this.local(change.id), preedit: undefined });
+        }
+      }
+    }
+    if (deleted) for (const id of [...this.#local.keys()]) if (delta.reset || !this.node(id)) this.#forget(id);
   }
 
   canAct(id?: string) {

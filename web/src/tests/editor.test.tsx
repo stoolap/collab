@@ -146,6 +146,64 @@ test("typed text goes to the program and draws at the caret until a frame shows 
   view.done();
 });
 
+test("typed-ahead text has a wait for each field and goes with its node, the node's ID reused or its secret changed", () => {
+  vi.useFakeTimers();
+  const field = (id: string, p = {}) => ({ id, k: "input", p: { text: "", ...p } });
+  const view = mount(["edit"], [field("a", { secret: true }), field("b")]);
+  const ahead = (id: string) => view.node(id).querySelector(".sf-ed-ahead")?.textContent;
+  // Keys typed into b do not end a's wait.
+  view.frame([["focus", "a"]]);
+  view.type("pw");
+  view.frame([["set", "a", { placeholder: "p" }]]);
+  view.frame([["focus", "b"]]);
+  view.type("x");
+  act(() => vi.advanceTimersByTime(aheadMs));
+  view.frame([["focus", "a"]]);
+  expect(ahead("a")).toBeUndefined();
+  // a goes and comes back as a plain input with its ID: the secret's text is not drawn.
+  view.type("pw");
+  view.frame([["focus", "b"]]);
+  view.type("y");
+  view.frame([["del", "a"], ["add", "a", "main", "b", field("a")], ["focus", "a"]]);
+  expect(ahead("a")).toBeUndefined();
+  expect(view.node("a").outerHTML).not.toContain("pw");
+  // A field that stops being a secret drops what was typed while it was one.
+  view.frame([["set", "a", { secret: true }]]);
+  view.type("s");
+  expect(ahead("a")).toBe("•");
+  view.frame([["set", "a", { secret: null }]]);
+  expect(ahead("a")).toBeUndefined();
+  expect(ahead("b")).toBeUndefined();
+  view.done();
+});
+
+test("a frame that shows only the first typed keys keeps the rest ahead, at its caret", () => {
+  const view = mount(["edit"], [{ id: "q", k: "input", p: { text: "", cursor: 0 } }]);
+  view.frame([["focus", "q"]]);
+  view.type("ab");
+  const drawn = () => view.node("q").textContent;
+  expect(drawn()).toBe("ab");
+  view.frame([["set", "q", { text: "a", cursor: 1 }]]);
+  expect(drawn()).toBe("ab");
+  view.frame([["set", "q", { text: "ab", cursor: 2 }]]);
+  expect(drawn()).toBe("ab");
+  expect(view.node("q").querySelector(".sf-ed-ahead")).toBeNull();
+  view.done();
+});
+
+test("AltGr text goes as text, and Ctrl+Alt as a key", () => {
+  const view = mount(["edit"], [composer]);
+  view.frame([["focus", "draft"]]);
+  // Windows, Turkish Q: AltGr+Q is @, with Ctrl and Alt set.
+  let kept = false;
+  act(() => { kept = fireEvent.keyDown(view.ime(), { key: "@", code: "KeyQ", ctrlKey: true, altKey: true, modifierAltGraph: true }); });
+  expect(kept).toBe(true);
+  act(() => { view.ime().value = "@"; fireEvent.input(view.ime()); });
+  view.key("q", { ctrlKey: true, altKey: true });
+  expect(view.keys()).toBe("@" + encode({ key: "q", code: "KeyQ", shiftKey: false, ctrlKey: true, altKey: true, metaKey: false }, modes));
+  view.done();
+});
+
 test("native editing sends Tern's edit events, measured against the text after the edits before", () => {
   const view = mount(["edit", "send"], [composer]);
   view.frame([["focus", "draft"]]);
