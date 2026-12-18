@@ -1,4 +1,5 @@
 import { memo, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
 import { object } from "../../engine";
 import { classes, localButton, number, ownClick, pick, plain, text, type NodeView, type Renderers, type Roles } from "../common";
 import { useClipboard } from "./clipboard";
@@ -311,19 +312,22 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
   const phases = records(p.phases);
   const items = phases.flatMap(phase => itemsOf(phase.items));
   const done = items.filter(settled).length;
-  const [open, setOpen] = useState(false);
+  const [reminderOpen, setReminderOpen] = useState(false);
+  const [hudTarget, setHudTarget] = useState<HTMLElement | null>(null);
+  const surface = mode === "hud" ? hudTarget : null;
+  const open = mode === "hud" ? !!surface : reminderOpen;
   const pill = useRef<HTMLButtonElement>(null);
   const popup = useRef<HTMLDivElement>(null);
   const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(() => new Map());
   const current = items.find(item => item.status === "active") ?? items.find(item => (pick(item.status, itemStates) ?? "pending") === "pending");
   const activate = () => {
-    setOpen(value => !value);
+    const target = pill.current?.closest<HTMLElement>(".sf-surface") ?? null;
+    setHudTarget(value => value ? null : target);
     emit({ ev: "activate", item: "hud" });
   };
   const hud = ownClick(press(currentNode => currentNode.props.mode === "hud" ? "hud" : undefined, activate));
   useLayoutEffect(() => {
     const button = pill.current, card = popup.current;
-    const surface = button?.closest<HTMLElement>(".sf-surface");
     if (!button || !card || !surface) return;
     const scope = surface.getRootNode();
     const place = () => {
@@ -338,7 +342,7 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
     const sizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(place);
     for (const el of [surface, dock, button]) if (el) sizes?.observe(el);
     const dismiss = () => {
-      setOpen(false);
+      setHudTarget(null);
       if (canAct()) emit({ ev: "activate", item: "hud" });
     };
     const outside = (event: Event) => {
@@ -361,7 +365,7 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
       scope.removeEventListener("keydown", escape, true);
       surface.ownerDocument.removeEventListener("pointerdown", outside, true);
     };
-  }, [open, mode, canAct, emit]);
+  }, [surface, canAct, emit]);
   const list = () => phases.map((phase, i) => {
     const id = text(phase.id) ?? "";
     const group = itemsOf(phase.items);
@@ -379,8 +383,9 @@ function Checklist({ node, attrs, canAct, emit, press }: NodeView) {
   return <div {...attrs} className={classes(attrs.className, mode, open && "open")} role="group" aria-label={attrs["aria-label"] ?? `Todos, ${done} of ${items.length} done`}>
     {mode === "hud" ? <><button ref={pill} className="sf-ck-pill" type="button" aria-expanded={open} {...hud}>
       <Ring done={done} total={items.length} /><span className="t" title={current ? plain(current.text) : undefined}>{current ? spans(current.text) : items.length === done && items.length ? "All done" : "Todos"}</span><span className="n">{done}/{items.length}</span></button>
-      {open && <div ref={popup} className="sf-ck-pop">{list()}</div>}</> : mode === "reminder" ? <>
-      <button className="sf-ck-rh" type="button" aria-expanded={open} {...ownClick({ onClick: () => { if (canAct()) setOpen(!open); } })}>
+      {/* Paint the list outside the dock's clip. */}
+      {surface && createPortal(<div ref={popup} className="sf-checklist sf-ck-pop">{list()}</div>, surface)}</> : mode === "reminder" ? <>
+      <button className="sf-ck-rh" type="button" aria-expanded={open} {...ownClick({ onClick: () => { if (canAct()) setReminderOpen(!open); } })}>
         <span className="ic" aria-hidden="true"><Icon name="warn" /></span><span className="t">{items.length - done} todos still open</span><span className="n">{spans(p.note)}</span><span className="sf-chev" /></button>
       {open && <Items items={items.filter(item => !settled(item))} />}</> : list()}
   </div>;

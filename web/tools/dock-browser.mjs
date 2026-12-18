@@ -120,10 +120,30 @@ export async function verifyDockMotion(base, shots, engine, browser) {
         const contrast = edges.map(edge => edge.contrast);
         if (Math.min(...contrast) < 8 || Math.max(...contrast) - Math.min(...contrast) > 8 ||
             edges.some(edge => edge.pastBorder > 3)) failures.push({ mode, edges });
+        if (!dark && zoom === 1.1) await verifyTaskList(page, engine, shot, folded);
       }
     }
   }
   assert.deepEqual(failures, [], `${engine}: the composer frame contrasts with its fill evenly on every straight edge`);
+}
+
+async function verifyTaskList(page, engine, shot, folded) {
+  const button = page.locator(".sf-ck-pill");
+  const popup = page.locator(".sf-ck-pop");
+  await button.click();
+  await popup.waitFor();
+  const state = await popup.evaluate(card => {
+    const surface = card.closest(".sf-surface"), dock = surface.querySelector(".sf-dock");
+    const box = card.getBoundingClientRect();
+    const hit = card.getRootNode().elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+    return { outsideClip: card.parentElement === surface && getComputedStyle(dock).overflow === "clip",
+      above: box.bottom < dock.querySelector(".sf-ck-pill").getBoundingClientRect().top,
+      hit: card.contains(hit) };
+  });
+  assert.deepEqual(state, { outsideClip: true, above: true, hit: true }, `${engine}: the task list opens above its button, outside the dock clip`);
+  await shot(`tasks-${folded ? "folded" : "open"}`);
+  await button.click();
+  await popup.waitFor({ state: "detached" });
 }
 
 async function composerEdges(page, corner) {
