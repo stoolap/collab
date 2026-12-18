@@ -255,8 +255,9 @@ export class ViewStore {
     // a prop it does not know does not stop one, as in Tern (fixtures/unknown-prop.jsonl).
     if (!this.node(id)) return false;
     for (let node = this.node(id); node; node = this.node(node.parent)) {
+      if (!Object.hasOwn(this.kinds, node.kind)) return false;
       if (node.parent === this.surface.id && regions.has(node.id)) continue;
-      if (!Object.hasOwn(this.kinds, node.kind) || node.props.hidden === true || node.props.disabled === true) return false;
+      if (node.props.hidden === true || node.props.disabled === true) return false;
     }
     return true;
   }

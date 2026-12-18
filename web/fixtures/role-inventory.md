@@ -3,7 +3,10 @@
 The TSP node kind and its properties still apply when a role has no style or
 renderer of its own. This inventory covers `omp.*` roles in the production
 Rust sources and the exported Collab SDK corpus. It excludes `collab.*` roles,
-whose program styles belong in `src/tui/collab.css`.
+whose program styles belong in `src/tui/collab.css`, except the last row: the
+`collab.*` roles that have no style there and no code in the web that reads them.
+`kind-fixtures.test.ts` checks that every role in `../registry.json` has a role
+view, a style, code that reads it or a row here.
 
 The initial scan found 82 roles in `src/tui` (including roles passed to helper
 functions and the surface role `omp.session`). The corpus contained no
@@ -27,6 +30,7 @@ description also covers that exact role.
 | `omp.tape` | Tape, `lane` and `span` use role renderers and tape styles. |
 | `omp.tray` | Tray, `card` and `ev` have role renderers; `doing`, `dot`, `head`, `id`, `meta`, `model`, `name`, `out`, `peek`, `peek.head`, `peek.meta`, `peek.task`, `stats`, `tail`, `time` and `why` have CSS rules. `call`, `ev.text`, `ev.tool`, `role` and `runs` use their enclosing tray row and node text properties. |
 | `omp.usage` | `activity.foot`, `legend`, `section`, `section.meta` and `stat.label` have wrapping and muted metadata rules. `section.title` is plain text in the usage header. |
+| `collab` | `branch`, `context`, `inbox`, `rewind`, `setup.rows`, `step.ok`, `step.waits` and `warning` name a node for the terminal and its tests; the web draws them by their kind and props. |
 
 The Rust role coverage test scans exact source literals and recorded role
 properties. It checks for a CSS selector, a role entry in the renderer or

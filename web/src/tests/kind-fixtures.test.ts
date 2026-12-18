@@ -6,7 +6,7 @@ import registry from "../../registry.json";
 import { Surfaces } from "../engine/surfaces";
 import { parseRecording } from "../link/recording";
 import { rendererFamilies, roleFamilies, type Renderers } from "../tsp";
-import { commonProps } from "../tsp/common";
+import { commonProps, type Roles } from "../tsp/common";
 
 const root = new URL("../../fixtures/", import.meta.url);
 const dir = new URL("kinds/", root);
@@ -56,18 +56,57 @@ test("the fixture inventory names orphan scenes and unpaired gesture or event fi
   ]);
 });
 
-// The props the library takes for `kind`: its own, the common ones and those of every role.
-const roleProps = new Set(Object.values(roleFamilies).flatMap(roles => Object.values(roles).flatMap(role => role.props)));
+// Each role of the role tables, with the kinds the recordings carry it on.
+const roleTables: Roles = Object.assign({}, ...Object.values(roleFamilies));
+const roleKinds = new Map<string, Set<string>>();
+function carried(node: Node) {
+  const role = node.p?.role;
+  if (typeof role === "string" && Object.hasOwn(roleTables, role)) roleKinds.set(role, (roleKinds.get(role) ?? new Set()).add(node.k));
+  for (const child of node.c ?? []) carried(child);
+}
+for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) {
+  // keys.jsonl holds key strokes, not a recording.
+  if (!entry.name.endsWith(".jsonl") || entry.name === "keys.jsonl") continue;
+  for (const message of parseRecording(readFileSync(join(entry.parentPath, entry.name), "utf8"))) {
+    if (message.verb !== "f") continue;
+    for (const op of (message.body as { ops: unknown[][] }).ops) if (op[0] === "add") carried(op[4] as Node);
+  }
+}
+
+// The props the library takes for `kind`: its own, the common ones and those of each role the recordings carry on it.
 function missing(sent: Readonly<Record<string, readonly string[]>>) {
   const renderers: Renderers = Object.assign({}, ...Object.values(rendererFamilies));
+  const byRole = (kind: string, prop: string) =>
+    Object.entries(roleTables).some(([role, table]) => table.props.includes(prop) && !!roleKinds.get(role)?.has(kind));
   return Object.entries(sent).flatMap(([kind, props]) => !Object.hasOwn(renderers, kind) ? [`kind ${kind}`]
-    : props.filter(prop => !(commonProps as readonly string[]).includes(prop) && !renderers[kind].props.includes(prop) && !roleProps.has(prop))
+    : props.filter(prop => !(commonProps as readonly string[]).includes(prop) && !renderers[kind].props.includes(prop) && !byRole(kind, prop))
       .map(prop => `prop ${kind}.${prop}`));
 }
 
 test("the library takes every kind and prop collab sends", () => {
   expect(missing(registry.kinds)).toEqual([]);
-  expect(missing({ button: ["text", "newProp"], "new-kind": [] })).toEqual(["prop button.newProp", "kind new-kind"]);
+  // `quiet` is the tray's, on a `col`: it does not pass on a button.
+  expect(missing({ button: ["text", "newProp", "quiet"], col: ["quiet"], "new-kind": [] }))
+    .toEqual(["prop button.newProp", "prop button.quiet", "kind new-kind"]);
+});
+
+// A role names its node for a role view, a style or code that reads it, or a row of role-inventory.md:
+// a row's prefix, or a prefix with a role that ends in one of the row's named suffixes.
+const inventory = readFileSync(new URL("role-inventory.md", root), "utf8").split("\n").filter(line => line.startsWith("| `"))
+  .map(line => line.split(" | ").map(cell => [...cell.matchAll(/`([^`]+)`/g)].map(match => match[1])));
+const readers = [...readdirSync(new URL("../", import.meta.url), { recursive: true, withFileTypes: true })
+  .filter(entry => entry.isFile() && !entry.parentPath.includes(`${sep}tests`) && /\.(tsx?|css)$/.test(entry.name))
+  .map(entry => join(entry.parentPath, entry.name)), join(process.env.COLLAB_WEB_RUST_SRC ?? "../src", "tui/collab.css")]
+  .map(path => readFileSync(path, "utf8")).join("\n");
+function unexplained(roles: readonly string[]) {
+  return roles.filter(role => !Object.hasOwn(roleTables, role) && !readers.includes(`"${role}"`) && !readers.includes(`'${role}'`)
+    && !inventory.some(([prefixes, suffixes = []]) => prefixes.some(prefix => role === prefix
+      || role.startsWith(`${prefix}.`) && suffixes.some(suffix => role.endsWith(`.${suffix}`)))));
+}
+
+test("every role collab sends has a role view, a style, code that reads it or an inventory row", () => {
+  expect(unexplained(registry.roles)).toEqual([]);
+  expect(unexplained(["omp.tray", "omp.tray.call", "omp.tray.nothing", "collab.nothing"])).toEqual(["omp.tray.nothing", "collab.nothing"]);
 });
 
 test.each(fixtures)("%s.jsonl plays in the web's replay without a surface error and holds its kind", name => {

@@ -155,6 +155,20 @@ test("an unknown prop leaves a button's action on, and an unknown kind turns its
   view.done();
 });
 
+// Tern refuses such a frame; the web draws the region's children itself, so canAct checks the root's kind too.
+test("a region root of an unknown kind turns its controls off, though the region draws them", async () => {
+  const view = mount();
+  act(() => {
+    view.tsp.accept(out("o", { id: "s" }));
+    view.tsp.accept(out("f", { sf: "s", s: 1, ops: [add("main", "s", "zzkind", {}, [
+      { id: "inside", k: "button", p: { text: "Inside" } },
+    ])] }));
+  });
+  await userEvent.setup().click(view.node("inside"));
+  expect(view.sent).toEqual([]);
+  view.done();
+});
+
 test("a button cancels an unfinished key on blur and a touch on pointercancel", async () => {
   const view = mount();
   act(() => {
