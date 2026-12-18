@@ -1710,6 +1710,7 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
   };
   const dockRecords = readJsonl(new URL("../fixtures/dock.jsonl", import.meta.url))
     .filter(record => record.verb !== "x");
+  await verifyFoldedTray({ evaluate, send, capture, shots }, dockRecords);
   dockRecords.forEach(aged);
   dockRecords.find(record => record.verb === "f").body.ops.push(["focus", "dock.line.ed"]);
   const suggestionRecords = structuredClone(dockRecords);
@@ -2189,4 +2190,57 @@ export async function verifyReaderLayout({ evaluate, send, shots, capture }) {
   await evaluate(`window.recording.dispose()`);
   await send("Emulation.setDeviceMetricsOverride", { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false });
   console.log("Chromium: the raised composer, inset tray, status and checks fit at four widths; Tab and mouse focus differ");
+}
+
+async function verifyFoldedTray({ evaluate, send, capture, shots }, dockRecords) {
+  const cases = ['closed', 'open', 'no-pips', 'no-label', 'working'].map(scene => {
+    const records = structuredClone(dockRecords);
+    const dock = records.flatMap(record => record.body?.ops ?? []).find(op => op[4]?.id === 'dock')[4];
+    dock.c = dock.c.filter(node => node.id !== 'dock.checks' && (scene !== 'no-pips' || node.id !== 'dock.tray'));
+    const activity = dock.c.find(node => node.id === 'dock.activity');
+    if (scene !== 'working') activity.c = activity.c.filter(node => node.p.role === 'omp.hud.todo');
+    if (scene === 'no-label') activity.c = [];
+    const tray = dock.c.find(node => node.id === 'dock.tray');
+    if (tray && scene !== 'open') {
+      tray.p.quiet = true;
+      const cards = tray.c.filter(node => node.p.role === 'omp.tray.card');
+      tray.c = scene === 'working' ? cards : cards.slice(0, 4);
+      tray.c.forEach((node, i) => { node.p.status = i % 3 === 0 ? 'done' : 'queued'; });
+    }
+    return [scene, records];
+  });
+  for (const width of [360, 768, 1100]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 700, deviceScaleFactor: 1, mobile: false });
+    for (const dark of [false, true]) for (const [scene, records] of cases) {
+      await evaluate(`window.drawRecording(${JSON.stringify(records)}, null, ${dark}, true)`);
+      const layout = await evaluate(`(() => {
+        const root = document.querySelector('.tsp-surface').shadowRoot;
+        const get = s => root.querySelector(s), box = s => get(s)?.getBoundingClientRect();
+        const dock = get('.sf-dock'), composer = box('[data-composer-part="composer"]');
+        const tray = box('.sf-tray'), dots = box('.sf-tray-dots'), label = box('.sf-ck-pill'), working = box('[data-role="omp.hud.status"]');
+        const style = getComputedStyle(dock);
+        const center = box => (box.top + box.bottom) / 2;
+        return { folded: !!dots, tray: !!tray, label: !!label, working: !!working,
+          aligned: dots && label && Math.abs(center(dots) - center(label)) < 1,
+          ordered: dots && label && (!working || working.right <= dots.left + 1) && dots.right <= label.left + 1,
+          composerGap: composer.top - Math.max(label?.bottom ?? 0, tray?.bottom ?? 0),
+          openClear: tray && label && label.bottom <= tray.top + 1,
+          contained: [dots, label, working].filter(Boolean).every(item => item.left >= composer.left - 1 && item.right <= composer.right + 1),
+          edges: [composer, tray, dots, label, working].map(item => item && [item.left, item.right]),
+          spill: dock.scrollWidth - dock.clientWidth, gap: parseFloat(style.rowGap),
+          fade: parseFloat(style.getPropertyValue('--theme-transcript-dock-fade-end')) + 2 * parseFloat(style.getPropertyValue('--theme-space-16')) };
+      })()`);
+      const name = `dock-folded-${scene}-${width}${dark ? '-dark' : ''}`;
+      assert.ok(layout.contained && layout.spill <= 1 && layout.fade === 128, `${name}: ${JSON.stringify(layout)}`);
+      if (scene === 'open') assert.ok(layout.openClear && !layout.folded, `${name}: ${JSON.stringify(layout)}`);
+      else {
+        assert.equal(layout.folded, scene !== 'no-pips', name);
+        assert.equal(layout.label, scene !== 'no-label', name);
+        assert.ok(Math.abs(layout.composerGap - layout.gap) < 1, `${name}: ${JSON.stringify(layout)}`);
+        if (scene === 'closed' || scene === 'working') assert.ok(layout.aligned && layout.ordered, `${name}: ${JSON.stringify(layout)}`);
+      }
+      if (shots) await capture(name);
+    }
+  }
+  console.log('Chromium: folded indicators and the task label share one row above the composer');
 }

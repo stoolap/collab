@@ -37,6 +37,26 @@
 .sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill:active { background: var(--theme-press-fill); }
 .sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill > .t { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .sf-reader [data-role="omp.hud.todo"] > .sf-ck-pill > .n { flex: none; color: var(--theme-faint); }
+/* A folded tray fills the activity row's free columns when the rows are adjacent. */
+.sf-reader .sf-dock:has(> [data-role="omp.hud.activity"]:not(.sf-void) + .sf-tray.tier-dots:not(.sf-void) + [data-composer-part="composer"]) {
+  display: grid; grid-auto-flow: row dense;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  width: var(--sf-dock-w); justify-self: center; padding-inline: var(--theme-composer-inset);
+
+  > * { grid-column: 1 / -1; width: 100%; justify-self: center; }
+  > [data-composer-part="composer"] { width: calc(100% + 2 * var(--theme-composer-inset)); }
+  > [data-role="omp.hud.activity"] {
+    display: contents;
+    > [data-role="omp.hud.status"] { grid-column: 1 / 3; align-self: center; }
+    > [data-role="omp.hud.todo"] { grid-column: 4 / -1; align-self: center; justify-self: end; max-width: min(100%, var(--theme-task-label-width)); }
+  }
+  > .sf-tray.tier-dots {
+    grid-column: 1 / 4; align-self: center; padding-block-end: 0;
+    .sf-tray-dots { flex-wrap: wrap; height: auto; }
+  }
+  > [data-role="omp.hud.activity"]:has(> [data-role="omp.hud.status"]) + .sf-tray.tier-dots { grid-column: 3 / 4; }
+  > [data-role="omp.hud.activity"]:not(:has(> [data-role="omp.hud.todo"])) + .sf-tray.tier-dots { grid-column-end: -1; }
+}
 /* The checks share three columns: name, bar and time. A bar does not move when a name or a time changes length:
    the time column holds the longest short time, "59m 59s" or "23h 59m".
    Each row keeps its own fixed columns: a grid shared by the rows laid them all out again on every tick (+15% per frame). */
