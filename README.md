@@ -395,6 +395,34 @@ The paired tab reloads without a new code or a group restart. If the build
 fails, Collab keeps serving the last working page. After a pull outside Collab,
 you can run `/web` again to apply the update without restarting.
 
+#### Use an HTTPS reverse proxy
+
+Collab accepts only local browser requests by default. To allow one HTTPS
+origin, start with `collab web serve [DIR] --allow-origin https://collab.example:8443`.
+In Tern, start with `collab up [DIR] --allow-origin https://collab.example:8443`,
+then use `/web`. Use the exact origin shown by the browser: a lowercase host,
+no path, and no `:443` for the standard HTTPS port. The local address still works.
+
+Keep Collab on loopback. Set up a dedicated TLS server in nginx and restrict
+access to trusted users at the proxy. A paired tab can read and write project
+files and approve tool calls. A pairing code expires in two minutes or after
+five wrong attempts across connections. Do not rely on the code alone for
+public access.
+
+Put this block in the TLS `server` and replace `48123` with the local port
+Collab prints. Do not proxy from a plain HTTP listener. Forward the original
+`Host` and leave `Origin` untouched. Keep Collab's Content Security Policy.
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:48123;
+    proxy_set_header Host $http_host;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+}
+```
+
 ## Roles and plans
 
 A member can have a role. Set it with `/role @name writer`, or with `r`
