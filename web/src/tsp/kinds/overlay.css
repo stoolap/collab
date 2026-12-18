@@ -86,11 +86,11 @@
 .sf-overlay.at-side.inset > .sf-ov-card { border-radius: var(--theme-radius-card); }
 /* A flush panel beside the Reader has a single seam, not a floating frame. */
 .sf-overlay[data-beside]:not(.modal, .inset):is(.sf-file-sheet, .side-right) {
-  --sf-junction-radius: var(--theme-radius-small);
+  --sf-junction-radius: var(--theme-reader-corner-radius);
   & > .sf-ov-card { box-shadow: none; }
   &.side-left > .sf-ov-card { border-right: var(--theme-panel-divider); }
   &.side-right > .sf-ov-card { border-left: var(--theme-panel-divider); }
-  & > .sf-ov-card > .sf-ov-head { border-bottom: var(--theme-panel-divider); box-shadow: none; }
+  & > .sf-ov-card > .sf-ov-head { box-shadow: none; }
   /* Extend the panel's surface behind the Reader's corner. Both parts follow the sliding card. */
   & > .sf-ov-card::before, & > .sf-ov-card::after {
     content: ""; position: absolute; top: 0; width: var(--sf-junction-radius); height: var(--sf-junction-radius);

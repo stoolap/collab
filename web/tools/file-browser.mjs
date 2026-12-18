@@ -230,7 +230,7 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     if (!moving) await settled();
     const clip = await evaluate(`(() => {
       const {x, y, width} = ${node(".sf-reader")}.getBoundingClientRect();
-      return {x, y, width, height: 9, scale: 1};
+      return {x, y, width, height: 13, scale: 1};
     })()`);
     const panels = await evaluate(`[...${root}.querySelectorAll('.sf-overlay[data-beside]:not(.inset) > .sf-ov-card')].map(card => {
       const {left, right} = card.getBoundingClientRect();
@@ -255,14 +255,14 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
         panel.color = ctx.getImageData(0, 0, 1, 1).data;
       }
       for (let x = 0; x < image.width; x++) {
-        if (panels.some(panel => Math.abs(x - panel.seam) <= 7)) continue;
+        if (panels.some(panel => Math.abs(x - panel.seam) <= 11)) continue;
         const panel = panels.find(panel => x >= panel.left && x < panel.right);
         if (!same(x, 0, panel?.color ?? expected)) return { top: x };
       }
       for (const panel of panels) {
         const x = Math.round(panel.seam);
         if (${!moving} && !same(x, 0, panel.color)) return { square: x };
-        if (${!moving} && !same(x, 8, expected)) return { missingDivider: x };
+        if (${!moving} && !same(x, 12, expected)) return { missingDivider: x };
       }
       return null;
     })()`);
@@ -287,7 +287,8 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
         return { surface: [css.backgroundColor, css.borderRadius], shadow: css.boxShadow,
           border: [css.borderTopWidth,css.borderRightWidth,css.borderBottomWidth,css.borderLeftWidth],
           edge: card.classList.contains('sf-file-card') ? css.borderRightColor : css.borderLeftColor,
-          heading: [head.getBoundingClientRect().bottom, hc.borderBottomWidth, hc.borderBottomColor, hc.boxShadow] };
+          heading: [head.getBoundingClientRect().bottom, hc.borderBottomWidth, hc.boxShadow],
+          corner: getComputedStyle(card, '::after')[card.classList.contains('sf-file-card') ? 'borderTopLeftRadius' : 'borderTopRightRadius'] };
       };
       const files = ${node(".sf-file-card")}, messages = ${messageCard};
       const surface = ${node(".sf-reader")};
@@ -300,7 +301,8 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     })()`);
     assert.deepEqual(panels.files.surface, panels.messages.surface, "the tree and Messages share the surface and radius");
     assert.deepEqual(panels.files.heading, panels.messages.heading, "the panel heading lines align and match");
-    assert.deepEqual(panels.files.heading.slice(1), ["1px", panels.files.edge, "none"], "the heading has one divider in the edge color");
+    assert.deepEqual(panels.files.heading.slice(1), ["0px", "none"], "docked panel headings have no horizontal divider");
+    assert.deepEqual([panels.files.corner, panels.messages.corner], ["10px", "10px"]);
     assert.equal(panels.files.edge, panels.messages.edge);
     assert.deepEqual(panels.line, ["absolute", "0px", "0px", "0px", "1px", panels.files.edge, "none"],
       "the rule sits at the Reader's very top and does not use any space or capture presses");
