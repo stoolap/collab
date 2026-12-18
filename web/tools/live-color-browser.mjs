@@ -37,14 +37,23 @@ export async function verifyLiveColors(base, engine, browser, shots) {
         probe.style.color = "var(--theme-docked-panel)";
         probe.style.backgroundColor = "var(--theme-page)";
         document.body.append(probe);
-        const result = { connected: root.hasAttribute("data-live-connected"), root: getComputedStyle(root).backgroundColor,
-          body: getComputedStyle(document.body).backgroundColor, surface: getComputedStyle(document.querySelector("#surface")).backgroundColor,
+        const body = () => getComputedStyle(document.body).backgroundColor;
+        const safari = root.hasAttribute("data-desktop-apple-webkit");
+        const result = { safari, connected: root.hasAttribute("data-live-connected"), root: getComputedStyle(root).backgroundColor,
+          body: body(), surface: getComputedStyle(document.querySelector("#surface")).backgroundColor,
           panel: getComputedStyle(probe).color, page: getComputedStyle(probe).backgroundColor };
+        root.removeAttribute("data-desktop-apple-webkit");
+        const unadjusted = body();
+        if (safari) root.setAttribute("data-desktop-apple-webkit", "");
         probe.remove();
-        return result;
+        return { ...result, unadjusted };
       });
+      const unadjusted = connected ? colors.panel : colors.page;
+      const matched = scheme === "dark" ? "rgb(11, 19, 31)" : "rgb(241, 241, 241)";
       assert.equal(colors.connected, connected, `${engine} ${scheme}: root follows the live surface`);
-      assert.equal(colors.body, connected ? colors.panel : colors.page, `${engine} ${scheme}: body color`);
+      assert.equal(colors.safari, engine === "webkit", `${engine}: desktop Apple WebKit detection`);
+      assert.equal(colors.body, connected && colors.safari ? matched : unadjusted, `${engine} ${scheme}: body color`);
+      assert.equal(colors.unadjusted, unadjusted, `${engine} ${scheme}: body color without desktop Safari detection`);
       assert.equal(colors.root, colors.page, `${engine} ${scheme}: root stays page-colored`);
       assert.equal(colors.surface, colors.page, `${engine} ${scheme}: live surface stays page-colored`);
     };
@@ -54,7 +63,8 @@ export async function verifyLiveColors(base, engine, browser, shots) {
     await surface.waitFor();
     await check(true, "light");
     await check(true, "dark");
-    await verifyWindowTrim(page, engine, shots);
+    await verifyWindowTrim(page, engine, check, shots);
+    if (engine === "webkit" && shots) await captureSafariBody(page, shots);
     await peer.close({ code: 4001 });
     await surface.waitFor({ state: "hidden" });
     await check(false, "dark");
@@ -65,7 +75,7 @@ export async function verifyLiveColors(base, engine, browser, shots) {
   }
 }
 
-async function verifyWindowTrim(page, engine, shots) {
+async function verifyWindowTrim(page, engine, check, shots) {
   await page.locator('[data-id="dock.line.bar.extras.folder"]').click();
   const cards = page.locator("[data-beside] > .sf-ov-card");
   await cards.nth(1).waitFor();
@@ -99,16 +109,37 @@ async function verifyWindowTrim(page, engine, shots) {
       const paint = installed && engine !== "webkit" ? '""' : "none";
       const panel = [paint, paint, "10px", "1px"];
       assert.deepEqual(look, { line: [installed ? '""' : "none", "1px"], panels: [panel, panel] }, `${engine} ${scheme} ${mode}: window trim`);
+      await check(true, scheme);
       if (shots) {
-        // Give the engine a frame to paint the new system theme before capturing it.
-        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-        const shot = label => page.screenshot({ animations: "disabled", path: join(shots, `trim-${engine}-${scheme}-${mode}-${label}.png`) });
+        const shot = label => capture(page, join(shots, `trim-${engine}-${scheme}-${mode}-${label}.png`));
         await shot("after");
         // Restore the former shared trim rule for a before image of the same frame.
-        await page.evaluate(() => document.documentElement.removeAttribute("data-square-reader-corners"));
+        await page.evaluate(() => document.documentElement.removeAttribute("data-desktop-apple-webkit"));
         await shot("before");
-        if (engine === "webkit") await page.evaluate(() => document.documentElement.setAttribute("data-square-reader-corners", ""));
+        if (engine === "webkit") await page.evaluate(() => document.documentElement.setAttribute("data-desktop-apple-webkit", ""));
       }
+    }
+  }
+}
+
+async function capture(page, path) {
+  // Let the engine paint the theme change before capturing the frame.
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await page.screenshot({ animations: "disabled", path });
+}
+
+async function captureSafariBody(page, shots) {
+  for (const width of [1100, 360]) {
+    await page.setViewportSize({ width, height: 820 });
+    await page.locator('[data-id="messages"] .sf-ov-card').waitFor();
+    for (const scheme of ["light", "dark"]) {
+      await page.emulateMedia({ colorScheme: scheme });
+      const shot = label => capture(page, join(shots, `safari-body-${width}-${scheme}-${label}.png`));
+      await shot("after");
+      // Restore only the old body color. Leave Safari's window trim in place.
+      await page.evaluate(() => { document.body.style.backgroundColor = "var(--theme-docked-panel)"; });
+      await shot("before");
+      await page.evaluate(() => document.body.style.removeProperty("background-color"));
     }
   }
 }

@@ -13,7 +13,7 @@ import { notifySwitch } from "./notify-switch";
 const surface = document.querySelector<HTMLElement>("#surface")!;
 const root = document.documentElement;
 if (navigator.vendor === "Apple Computer, Inc." && navigator.platform === "MacIntel" && navigator.maxTouchPoints === 0) {
-  root.setAttribute("data-square-reader-corners", "");
+  root.setAttribute("data-desktop-apple-webkit", "");
 }
 const panel = document.querySelector<HTMLElement>("#connection")!;
 const status = document.querySelector<HTMLElement>("#status")!;

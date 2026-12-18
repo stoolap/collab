@@ -25,8 +25,9 @@
 body { margin: 0; background-color: var(--page); }
 /* Safari can use the body color for its toolbar. Keep the live surface page-colored. */
 :root[data-live-connected] > body { background-color: var(--theme-docked-panel); }
+:root[data-live-connected][data-desktop-apple-webkit] > body { background-color: var(--theme-safari-body); }
 /* The Safari Dock window can tint its title bar differently from the side panels. */
-:root[data-square-reader-corners] { --sf-reader-junction-trim: none; }
+:root[data-desktop-apple-webkit] { --sf-reader-junction-trim: none; }
 #surface { --collab-brand: var(--theme-brand); height: 100dvh; background-color: var(--page); }
 #connection {
   --connection-width: 384px;
