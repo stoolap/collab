@@ -1,6 +1,7 @@
 //! Serve the project folder to the paired browser tab, read only: a folder's entries and one text file.
 
 use std::cmp::Reverse;
+use std::collections::BinaryHeap;
 use std::fs;
 use std::io::{self, BufReader};
 use std::net::TcpStream;
@@ -115,14 +116,19 @@ fn locate(root: &Path, value: &str) -> Result<PathBuf, Refusal> {
 /// Folders first, then by name ignoring case; at most ENTRY_MAX entries.
 /// Names that are not UTF-8 cannot be opened by name, so they are only counted.
 fn list_dir(path: &Path, active: impl Fn() -> bool) -> io::Result<Listing> {
+    let stopped = || io::Error::from(io::ErrorKind::Interrupted);
+    if !active() {
+        return Err(stopped());
+    }
     if !fs::metadata(path)?.is_dir() {
         return Err(io::ErrorKind::InvalidInput.into());
     }
-    let mut found = Vec::new();
+    // The first ENTRY_MAX in sort order; the heap's top is the last of them.
+    let mut found = BinaryHeap::with_capacity(ENTRY_MAX + 1);
     let mut more = 0;
     for (n, entry) in fs::read_dir(path)?.enumerate() {
         if n % CHECK_EVERY == 0 && !active() {
-            return Err(io::ErrorKind::Interrupted.into());
+            return Err(stopped());
         }
         let Ok(entry) = entry else {
             more += 1;
@@ -141,18 +147,20 @@ fn list_dir(path: &Path, active: impl Fn() -> bool) -> io::Result<Listing> {
             Ok(kind) => kind.is_dir(),
             Err(_) => false,
         };
-        found.push((dir, name.to_lowercase(), name, entry));
+        found.push((Reverse(dir), name.to_lowercase(), name));
+        if found.len() > ENTRY_MAX {
+            found.pop();
+            more += 1;
+        }
     }
-    found.sort_unstable_by(|a, b| (Reverse(a.0), &a.1, &a.2).cmp(&(Reverse(b.0), &b.1, &b.2)));
-    more += found.len().saturating_sub(ENTRY_MAX);
-    found.truncate(ENTRY_MAX);
-    let entries = found
-        .into_iter()
-        .map(|(dir, _, name, entry)| {
-            let size = (!dir).then(|| fs::metadata(entry.path()).ok().filter(|meta| meta.is_file()).map(|meta| meta.len())).flatten();
-            Entry { name, dir, size }
-        })
-        .collect();
+    let mut entries = Vec::with_capacity(found.len());
+    for (n, (Reverse(dir), _, name)) in found.into_sorted_vec().into_iter().enumerate() {
+        if n % CHECK_EVERY == 0 && !active() {
+            return Err(stopped());
+        }
+        let size = (!dir).then(|| fs::metadata(path.join(&name)).ok().filter(|meta| meta.is_file()).map(|meta| meta.len())).flatten();
+        entries.push(Entry { name, dir, size });
+    }
     Ok(Listing { entries, more })
 }
 
@@ -207,6 +215,18 @@ mod tests {
         assert_eq!(listing.more, 0);
         assert!(list_dir(&root.join("c.md"), || true).is_err());
         assert!(list_dir(root, || false).is_err());
+        // The checks: before reading, then every CHECK_EVERY entries while scanning and again while sizing.
+        let calls = std::cell::Cell::new(0);
+        let stop_at = |last: usize| {
+            calls.set(0);
+            list_dir(root, || {
+                calls.set(calls.get() + 1);
+                calls.get() < last
+            })
+        };
+        assert!(stop_at(4).is_ok());
+        assert_eq!(stop_at(3).err().map(|e| e.kind()), Some(std::io::ErrorKind::Interrupted), "a stop after the scan");
+        assert_eq!(stop_at(2).err().map(|e| e.kind()), Some(std::io::ErrorKind::Interrupted), "a stop during the scan");
 
         let many = tempfile::tempdir().unwrap();
         for n in 0..ENTRY_MAX + 5 {

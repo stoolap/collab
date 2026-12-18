@@ -569,8 +569,9 @@ fn only_the_paired_tab_reads_the_project_folder_and_only_inside_it() {
 
     let listing = uploaded(ask_files(port, "/files", &token, ""), "200");
     let names: Vec<_> = listing["entries"].as_array().unwrap().iter().map(|e| e["name"].as_str().unwrap()).collect();
-    #[cfg(unix)]
-    assert_eq!(names, ["away", "src", "empty", "large", "latin1", "nul", "README.md"]);
+    let expected: &[&str] =
+        if cfg!(unix) { &["away", "src", "empty", "large", "latin1", "nul", "README.md"] } else { &["src", "empty", "large", "latin1", "nul", "README.md"] };
+    assert_eq!(names, expected);
     assert_eq!(listing["more"], 0);
     assert_eq!(uploaded(ask_files(port, "/files", &token, "src"), "200")["entries"], json!([{ "name": "main.rs", "size": 13 }]));
 
