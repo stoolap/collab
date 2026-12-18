@@ -37,8 +37,28 @@ jobs:
           path: release-web/
           if-no-files-found: error
 
+  # the licence notices of the crates each target's binary links, from the
+  # crates' own files: one Linux run for all targets, so no Python on Windows
+  rust-licenses:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          cargo fetch --locked
+          mkdir rust-licenses
+          for t in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu aarch64-apple-darwin x86_64-apple-darwin x86_64-pc-windows-msvc aarch64-pc-windows-msvc; do
+            python3 release/rust_licenses.py "$t" > "rust-licenses/$t.txt"
+          done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rust-licenses
+          path: rust-licenses/
+          if-no-files-found: error
+
   build:
-    needs: [release-key, web-page]
+    needs: [release-key, web-page, rust-licenses]
     strategy:
       matrix:
         include:
@@ -71,6 +91,10 @@ jobs:
         with:
           name: web-page
           path: release-web
+      - uses: actions/download-artifact@v8
+        with:
+          name: rust-licenses
+          path: rust-licenses
       - name: Build
         shell: bash
         env:
@@ -223,9 +247,10 @@ jobs:
             echo "$t: $got"
             tests/release-smoke.sh "$bin" release-web
             cp release-web/licenses.txt "$dist/web-licenses.txt"
+            cp "rust-licenses/$t.txt" "$dist/rust-licenses.txt"
             case $t in
-              *windows*) (cd "$dist" && 7z a -tzip "$GITHUB_WORKSPACE/collab-$t.zip" collab.exe web-licenses.txt) ;;
-              *) tar -czf "collab-$t.tar.gz" -C "$dist" collab web-licenses.txt ;;
+              *windows*) (cd "$dist" && 7z a -tzip "$GITHUB_WORKSPACE/collab-$t.zip" collab.exe web-licenses.txt rust-licenses.txt) ;;
+              *) tar -czf "collab-$t.tar.gz" -C "$dist" collab web-licenses.txt rust-licenses.txt ;;
             esac
           done
       - uses: actions/upload-artifact@v7

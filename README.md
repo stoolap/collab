@@ -966,3 +966,7 @@ packages, and layout rules adapted from Tern (MIT, Copyright (c) 2026 Stencil
 Labs, Inc.; see [web/src/tsp/TERN-LICENSE.txt](web/src/tsp/TERN-LICENSE.txt)).
 Their notices are in `web-licenses.txt` in each release archive, built from the
 installed packages by `web/tools/licenses.ts`.
+
+The binary links Rust crates under their own licenses. Their notices, and the
+Rust standard library's, are in `rust-licenses.txt` in each release archive,
+built from the crates' own license files by `release/rust_licenses.py`.
