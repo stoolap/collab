@@ -288,6 +288,7 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
           border: [css.borderTopWidth,css.borderRightWidth,css.borderBottomWidth,css.borderLeftWidth],
           edge: card.classList.contains('sf-file-card') ? css.borderRightColor : css.borderLeftColor,
           heading: [head.getBoundingClientRect().bottom, hc.borderBottomWidth, hc.boxShadow],
+          cornerFill: getComputedStyle(card, '::before').backgroundColor,
           corner: getComputedStyle(card, '::after')[card.classList.contains('sf-file-card') ? 'borderTopLeftRadius' : 'borderTopRightRadius'] };
       };
       const files = ${node(".sf-file-card")}, messages = ${messageCard};
@@ -297,9 +298,13 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
         line: [line.position, line.top, line.left, line.right, line.borderTopWidth, line.borderTopColor, line.pointerEvents],
         left: files.offsetWidth, right: messages.offsetWidth, conversation: ${node(".sf-main-area")}.offsetWidth,
         column: ${node(".sf-main")}.offsetWidth,
+        page: reader.backgroundColor,
         inset: parseFloat(reader.paddingLeft) + parseFloat(reader.paddingRight) };
     })()`);
     assert.deepEqual(panels.files.surface, panels.messages.surface, "the tree and Messages share the surface and radius");
+    const dockedFill = panels.files.surface[0];
+    assert.notEqual(dockedFill, panels.page, "the docked surface differs from the Reader");
+    assert.deepEqual([panels.files.cornerFill, panels.messages.cornerFill], [dockedFill, dockedFill]);
     assert.deepEqual(panels.files.heading, panels.messages.heading, "the panel heading lines align and match");
     assert.deepEqual(panels.files.heading.slice(1), ["0px", "none"], "docked panel headings have no horizontal divider");
     assert.deepEqual([panels.files.corner, panels.messages.corner], ["10px", "10px"]);
@@ -329,13 +334,17 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
       await wait(`(${node(".sf-reader")}.dataset.sheet === 'beside') === ${beside}`);
       const style = await evaluate(`(() => {
         const css = getComputedStyle(${messageCard});
-        return { shadow:css.boxShadow, edge:css.borderLeftWidth };
+        return { shadow:css.boxShadow, edge:css.borderLeftWidth, fill:css.backgroundColor };
       })()`);
       assert.equal(style.edge, beside ? "1px" : "0px", `edge at ${width}px`);
       if (beside) {
         assert.equal(style.shadow, "none");
         await verifyTopLine("Messages only");
-      } else assert.match(style.shadow, /px, .+ inset$/, `a floating panel keeps its outer shadow at ${width}px`);
+      } else {
+        assert.match(style.shadow, /px, .+ inset$/, `a floating panel keeps its outer shadow at ${width}px`);
+        if (!dark) assert.equal(style.fill, panels.page, `a floating panel stays white at ${width}px`);
+        if (shots && width === 360) await capture(`project-floating-messages-360-${dark ? "dark" : "light"}`);
+      }
     }
     await evaluate(`localStorage.removeItem(${JSON.stringify(key)})`);
     await draw(dark);

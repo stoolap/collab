@@ -19,18 +19,19 @@ export const icons = [
 
 export function installColors(theme = readFileSync(new URL("../src/tsp/theme.css", import.meta.url), "utf8")) {
   const page = theme.match(/--theme-page:\s*light-dark\((#[\da-f]{6}),\s*(#[\da-f]{6})\)\s*;/i);
-  const panel = theme.match(/--theme-panel:\s*light-dark\((#[\da-f]{6}|var\(--theme-page\)),\s*(#[\da-f]{6}|var\(--theme-page\))\)\s*;/i);
+  const panel = theme.match(/--theme-panel:\s*light-dark\((?:#[\da-f]{6}|var\(--theme-page\)),\s*(#[\da-f]{6}|var\(--theme-page\))\)\s*;/i);
+  const dockedPanel = theme.match(/--theme-docked-panel:\s*light-dark\((#[\da-f]{6}),\s*var\(--theme-panel\)\)\s*;/i);
   const brand = theme.match(/--theme-brand:\s*(#[\da-f]{6})\s*;/i)?.[1];
-  if (!page || !panel || !brand) throw new Error("Set --theme-page, --theme-panel and --theme-brand in the theme.");
+  if (!page || !panel || !dockedPanel || !brand) throw new Error("Set --theme-page, --theme-panel, --theme-docked-panel and --theme-brand in the theme.");
   return {
     page: { light: page[1], dark: page[2] },
-    panel: { light: panel[1].startsWith("#") ? panel[1] : page[1], dark: panel[2].startsWith("#") ? panel[2] : page[2] },
+    dockedPanel: { light: dockedPanel[1], dark: panel[1].startsWith("#") ? panel[1] : page[2] },
     brand,
   };
 }
 
 export function installThemeMeta(theme?: string) {
-  return Object.entries(installColors(theme).panel).map(([scheme, color]) =>
+  return Object.entries(installColors(theme).dockedPanel).map(([scheme, color]) =>
     `<meta name="theme-color" content="${color}" media="(prefers-color-scheme: ${scheme})">`,
   ).join("\n");
 }
@@ -41,7 +42,7 @@ export function installIcons(svg: string) {
 }
 
 export function installManifest(theme?: string) {
-  const { page, panel } = installColors(theme);
+  const { page, dockedPanel } = installColors(theme);
   return {
     id: "/",
     name: "Collab",
@@ -49,7 +50,7 @@ export function installManifest(theme?: string) {
     start_url: "/",
     scope: "/",
     display: "standalone",
-    theme_color: panel.light,
+    theme_color: dockedPanel.light,
     background_color: page.light,
     icons,
   };

@@ -40,7 +40,7 @@ for (const host of ["127.0.0.1", "localhost"]) {
         const active = [...document.querySelectorAll('meta[name="theme-color"]')].filter(tag => matchMedia(tag.media).matches);
         if (active.length !== 1) throw Error('Expected one active theme-color tag.');
         const probe = document.createElement('span');
-        probe.style.backgroundColor = 'var(--theme-panel)';
+        probe.style.backgroundColor = 'var(--theme-docked-panel)';
         document.body.append(probe);
         const style = getComputedStyle(probe);
         const panel = style.backgroundColor;

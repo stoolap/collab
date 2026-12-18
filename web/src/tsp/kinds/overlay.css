@@ -96,7 +96,7 @@
     content: ""; position: absolute; top: 0; width: var(--sf-junction-radius); height: var(--sf-junction-radius);
     pointer-events: none;
   }
-  & > .sf-ov-card::before { background: var(--sf-glass); }
+  & > .sf-ov-card, & > .sf-ov-card::before { background: var(--theme-docked-panel); }
   & > .sf-ov-card::after { background: var(--page); border-top: var(--theme-panel-divider); }
   &.side-left > .sf-ov-card {
     &::before, &::after { left: 100%; }

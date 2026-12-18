@@ -181,6 +181,7 @@
   --theme-faint: light-dark(#687079, #80878f);
   --theme-page: light-dark(#ffffff, #0d1117);
   --theme-panel: light-dark(var(--theme-page), #151b23);
+  --theme-docked-panel: light-dark(#fafafa, var(--theme-panel));
   /* Unbordered blocks still need a fill when the page and panels match. */
   --theme-inset-fill: light-dark(color-mix(in srgb, black 3.5%, var(--theme-page)), var(--theme-panel));
   --theme-message-bubble-fill: light-dark(color-mix(in srgb, var(--theme-text) 6.5%, var(--theme-page)), color-mix(in srgb, var(--theme-text) 8.5%, var(--theme-page)));

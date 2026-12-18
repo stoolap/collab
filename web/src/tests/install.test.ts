@@ -34,17 +34,18 @@ test("install icons are deterministic PNGs and the maskable mark stays in the sa
   }
 });
 
-test("the title follows the panel in both themes and the splash keeps the page color", () => {
+test("the title follows the docked panel in both themes and the splash keeps the page color", () => {
   const theme = `
-    --theme-page: light-dark(#fafafa, #111111);
+    --theme-page: light-dark(#ffffff, #111111);
     --theme-panel: light-dark(var(--theme-page), #222222);
+    --theme-docked-panel: light-dark(#eeeeee, var(--theme-panel));
     --theme-brand: #123456;
   `;
   expect(installThemeMeta(theme)).toBe([
-    '<meta name="theme-color" content="#fafafa" media="(prefers-color-scheme: light)">',
+    '<meta name="theme-color" content="#eeeeee" media="(prefers-color-scheme: light)">',
     '<meta name="theme-color" content="#222222" media="(prefers-color-scheme: dark)">',
   ].join("\n"));
-  expect(installManifest(theme.replace("var(--theme-page)", "#eeeeee"))).toMatchObject({
-    id: "/", start_url: "/", scope: "/", display: "standalone", theme_color: "#eeeeee", background_color: "#fafafa",
+  expect(installManifest(theme)).toMatchObject({
+    id: "/", start_url: "/", scope: "/", display: "standalone", theme_color: "#eeeeee", background_color: "#ffffff",
   });
 });
