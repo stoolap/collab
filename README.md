@@ -958,7 +958,11 @@ Collab is not affiliated with, sponsored by, or endorsed by these companies.
 
 Apache License 2.0. See [LICENSE](LICENSE).
 
+The web interface's layout is adapted from the open-source design of
+[Tern](https://github.com/stencil-hq/tern-sdk); thank you to its authors.
+
 The web page carries third-party code under its own licences: the bundled npm
 packages, and layout rules adapted from Tern (MIT, Copyright (c) 2026 Stencil
-Labs, Inc.). Their notices are in `web-licenses.txt` in each release archive,
-built from the installed packages by `web/tools/licenses.ts`.
+Labs, Inc.; see [web/src/tsp/TERN-LICENSE.txt](web/src/tsp/TERN-LICENSE.txt)).
+Their notices are in `web-licenses.txt` in each release archive, built from the
+installed packages by `web/tools/licenses.ts`.
