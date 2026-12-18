@@ -31,6 +31,33 @@
 .sf-file-markdown { max-width: var(--sf-reader-column); margin-inline: auto; }
 .sf-file-content .sf-code { width: 100%; }
 .sf-file-content .sf-code-head { display: none; }
+/* The editor fills the window: the text area scrolls, the line numbers follow it. */
+.sf-file-content.editing { display: grid; padding: 0; overflow: hidden; }
+/* The numbers' column is as wide as the last number, and holds only the numbers in view (file-editor.tsx). */
+.sf-file-editor {
+  display: grid; grid-template-columns: calc(var(--sf-file-digits) * 1ch + var(--theme-space-18)) minmax(0, 1fr); min-height: 0;
+  font: var(--theme-code-size)/var(--theme-code-line) var(--sf-mono); font-variant-ligatures: none;
+}
+.sf-file-gutter {
+  contain: strict; overflow: hidden; padding: var(--theme-space-12) var(--theme-space-6) var(--theme-space-12) var(--theme-space-12);
+  color: var(--theme-muted); text-align: end; white-space: pre; user-select: none;
+}
+.sf-file-editor textarea {
+  min-height: 0; margin: 0; padding: var(--theme-space-12) var(--theme-space-12) var(--theme-space-12) var(--theme-space-6);
+  border: 0; outline: 0; resize: none; overflow: auto; overscroll-behavior: contain;
+  background: none; color: inherit; font: inherit; white-space: pre; tab-size: var(--sf-tab, 3); caret-color: var(--sf-c-accent);
+}
+.sf-file-dirty { color: var(--theme-muted); font-size: var(--theme-detail-size); }
+.sf-file-save-note { color: var(--theme-muted); }
+.sf-file-save-note[role="alert"] { color: var(--theme-error); }
+.sf-changes.sf-file-question[open] {
+  width: min(420px, calc(100vw - 2 * var(--theme-changes-margin))); height: fit-content; border-radius: var(--theme-radius-card);
+  padding: var(--theme-space-20); gap: var(--theme-space-8); grid-template-rows: none; align-content: start;
+}
+.sf-file-question h2 { margin: 0; font-size: inherit; font-weight: var(--theme-semibold); }
+.sf-file-question p { margin: 0; color: var(--theme-muted); }
+.sf-file-choices { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--theme-space-6); margin-top: var(--theme-space-8); }
+.sf-changes .sf-file-choices button[data-variant="primary"] { background: var(--sf-c-accent-fill); color: var(--theme-on-accent); }
 .sf-file-pages { display: flex; align-items: center; justify-content: space-between; gap: var(--theme-space-6); }
 .sf-changes .sf-file-image { display: inline-flex; align-items: center; gap: var(--theme-space-4); color: var(--sf-c-accent); }
 @media (min-width: 768px) {

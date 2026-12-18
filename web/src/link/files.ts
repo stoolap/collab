@@ -14,24 +14,68 @@ const messages: Record<string, string> = {
   forbidden: "This tab no longer has access to project files.",
 };
 
+// A save's refusals; `changed` is not an error but a question (SaveConflict).
+const saveMessages: Record<string, string> = {
+  readonly: "This file is read-only.",
+  size: "This file is too large to save.",
+  unavailable: "This file was moved or deleted.",
+  outside: messages.outside,
+  forbidden: messages.forbidden,
+};
+
+/** The file on disk is not the version the tab edited: `version` is the one on disk now. */
+export class SaveConflict extends Error {
+  constructor(readonly version: string) { super("This file changed on disk."); }
+}
+
+const versionPattern = /^[0-9a-f]{64}$/;
+
 export function projectFiles(access: AttachmentAccess) {
+  async function post(endpoint: string, body: unknown, signal?: AbortSignal) {
+    return fetch(endpoint, { method: "POST", mode: "same-origin", redirect: "error", cache: "no-store", signal,
+      headers: { "Content-Type": "application/json", "X-Collab-Files": access.token }, body: JSON.stringify(body) });
+  }
+  const reply = async (result: Response) => {
+    const detail: unknown = await result.json().catch(() => undefined);
+    return object(detail) ? detail : {};
+  };
   async function request(endpoint: string, path: string, signal: AbortSignal) {
-    const result = await fetch(endpoint, { method: "POST", mode: "same-origin", redirect: "error", cache: "no-store", signal,
-      headers: { "Content-Type": "application/json", "X-Collab-Files": access.token }, body: JSON.stringify({ path }) });
+    const result = await post(endpoint, { path }, signal);
     if (!result.ok) {
-      const detail: unknown = await result.json().catch(() => undefined);
-      const code = object(detail) && typeof detail.error === "string" ? detail.error : "";
-      throw new Error(Object.hasOwn(messages, code) ? messages[code] : "Could not read from the project.");
+      const code = (await reply(result)).error;
+      throw new Error(typeof code === "string" && Object.hasOwn(messages, code) ? messages[code] : "Could not read from the project.");
     }
     return result;
+  }
+  async function file(path: string, signal: AbortSignal) {
+    const result = await request("/file", path, signal);
+    const version = result.headers.get("X-Collab-Version");
+    const bytes = await bounded(result, access.max_bytes);
+    return { text: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes), version };
   }
   return {
     async list(path: string, signal: AbortSignal) {
       return listing(await (await request("/files", path, signal)).json());
     },
     async read(path: string, signal: AbortSignal) {
-      const bytes = await bounded(await request("/file", path, signal), access.max_bytes);
-      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+      return (await file(path, signal)).text;
+    },
+    /** The text and the version a save names (`X-Collab-Version`). */
+    async load(path: string, signal: AbortSignal) {
+      const { text, version } = await file(path, signal);
+      if (!version || !versionPattern.test(version)) throw new Error("Could not read from the project.");
+      return { text, version };
+    },
+    /** Writes `text` over the file when it is still at `base`; the new version. */
+    async save(path: string, base: string, text: string) {
+      const result = await post("/file-save", { path, base, text });
+      const detail = await reply(result);
+      if (result.ok && typeof detail.version === "string" && versionPattern.test(detail.version)) return detail.version;
+      if (result.status === 409 && detail.error === "changed" && typeof detail.version === "string" && versionPattern.test(detail.version)) {
+        throw new SaveConflict(detail.version);
+      }
+      const code = detail.error;
+      throw new Error(typeof code === "string" && Object.hasOwn(saveMessages, code) ? saveMessages[code] : "Could not save the file.");
     },
     async image(path: string, signal: AbortSignal) {
       return bounded(await request("/image-preview", path, signal), 2 << 20);

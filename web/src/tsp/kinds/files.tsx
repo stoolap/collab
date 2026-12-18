@@ -16,6 +16,11 @@ type Row = { path: string; depth: number; parent: string; entry?: FileEntry; not
 export interface ProjectFiles {
   list(path: string, signal: AbortSignal): Promise<FileListing>;
   read(path: string, signal: AbortSignal): Promise<string>;
+  /** The text and its version; with `save`, the viewer can edit the file. */
+  load?(path: string, signal: AbortSignal): Promise<{ text: string; version: string }>;
+  /** Writes `text` when the file is still at `base` and returns the new version. When the file changed on disk it
+   * throws an error with the `version` on disk. */
+  save?(path: string, base: string, text: string): Promise<string>;
   image: LoadImagePath;
 }
 

@@ -1,8 +1,9 @@
-import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { localButton, plain } from "../common";
 import { splitBlocks } from "../content/markdown-tokens";
 import type { ViewStore } from "../store";
 import { CodeView, sourceLines } from "./code";
+import { FileEditor, FileQuestion, diskText, editorText, indentUnit, lineEnds } from "./file-editor";
 import { FileLinks, type FileRequest } from "./file-link";
 import type { ProjectFiles } from "./files";
 import { OpenLoadedImage, OpenPathPreview } from "./image-preview";
@@ -64,31 +65,134 @@ function Source({ source, path, line }: { source: string; path: string; line?: n
   </>;
 }
 
-export function FileViewer({ path, line, returnFocus, provider, store, close }: FileRequest & { provider: ProjectFiles; store: ViewStore; close(): void }) {
+type Loaded = { source: string; version?: string };
+type Asking = { kind: "unsaved" | "conflict"; version?: string; answer(ok: boolean): void };
+const errorText = (error: unknown, fallback: string) => error instanceof Error ? error.message : fallback;
+const conflictVersion = (error: unknown) =>
+  error instanceof Error && "version" in error && typeof error.version === "string" ? error.version : undefined;
+
+export function FileViewer({ path, line, returnFocus, provider, store, close, guard }: FileRequest & {
+  provider: ProjectFiles; store: ViewStore; close(): void;
+  /** Set while the viewer is open: asks before its unsaved changes are left; false keeps the viewer. */
+  guard: RefObject<(() => Promise<boolean>) | undefined>;
+}) {
   const heading = useId();
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const name = path.split("/").at(-1) ?? path;
   const markdown = /\.md$/i.test(path);
   const [raw, setRaw] = useState(line !== undefined);
-  const [result, setResult] = useState<{ source: string } | { error: string }>();
+  const [result, setResult] = useState<Loaded | { error: string }>();
+  // A reload reads the file again and starts a new editor over it.
+  const [generation, setGeneration] = useState(0);
+  const [editing, setEditing] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [note, setNote] = useState<string>();
+  const [asking, setAsking] = useState<Asking>();
+  const draft = useRef<string>(undefined);
   useEffect(() => {
     const stop = new AbortController();
-    void provider.read(path, stop.signal).then(source => {
-      if (!stop.signal.aborted) setResult({ source });
+    const read = provider.load ? provider.load(path, stop.signal).then(({ text, version }) => ({ source: text, version }))
+      : provider.read(path, stop.signal).then(source => ({ source }));
+    void read.then(loaded => {
+      if (stop.signal.aborted) return;
+      setResult(loaded);
+      draft.current = undefined;
+      setDirty(false);
     }, (error: unknown) => {
-      if (!stop.signal.aborted) setResult({ error: error instanceof Error ? error.message : "Could not read this file." });
+      if (!stop.signal.aborted) setResult({ error: errorText(error, "Could not read this file.") });
     });
     return () => stop.abort();
-  }, [path, provider]);
-  return <Modal store={store} labelledBy={heading} className="sf-changes sf-file-viewer" close={close} returnTo={returnFocus}>
+  }, [path, provider, generation]);
+  const loaded = result && "source" in result ? result : undefined;
+  const ends = useMemo(() => loaded ? lineEnds(loaded.source) : "lf", [loaded]);
+  const shown = useMemo(() => loaded ? editorText(loaded.source, ends) : "", [loaded, ends]);
+  const indent = useMemo(() => indentUnit(shown), [shown]);
+  const editable = !!loaded?.version && !!provider.save;
+
+  const ask = (kind: Asking["kind"], version?: string) => new Promise<boolean>(answer => setAsking({ kind, version, answer }));
+  const answer = (ok: boolean) => { asking?.answer(ok); setAsking(undefined); };
+  // Writes the draft over `base`; true once the file on disk holds it.
+  const save = async (base: string): Promise<boolean> => {
+    if (!provider.save || draft.current === undefined) return true;
+    const text = diskText(draft.current, ends);
+    setSaving(true);
+    setNote(undefined);
+    const sent = draft.current;
+    // What was typed while the save ran stays unsaved.
+    const saved = (version: string) => {
+      setResult({ source: text, version });
+      setDirty(draft.current !== sent);
+      return true;
+    };
+    try {
+      return saved(await provider.save(path, base, text));
+    } catch (error) {
+      let version = conflictVersion(error);
+      // The connection broke: the save may have reached the disk. Read the file before writing again.
+      if (version === undefined && error instanceof TypeError && provider.load) {
+        const now = await provider.load(path, new AbortController().signal).catch(() => undefined);
+        if (now?.text === text) return saved(now.version);
+        version = now?.version;
+      }
+      if (version !== undefined) return ask("conflict", version);
+      setNote(errorText(error, "Could not save the file."));
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+  const saveNow = () => { if (loaded?.version && dirty && !saving) void save(loaded.version); };
+  // Set in an effect so the guard asks with this render's draft state.
+  useEffect(() => {
+    guard.current = dirty ? () => ask("unsaved") : undefined;
+    return () => { guard.current = undefined; };
+  });
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    addEventListener("beforeunload", warn);
+    return () => removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  const questions = asking && (asking.kind === "unsaved"
+    ? <FileQuestion store={store} title="Save changes?" body={`${name} has unsaved changes.`} choices={[
+      { label: "Save", primary: true, focus: true, act: () => { const pending = asking; setAsking(undefined); void (loaded?.version ? save(loaded.version) : Promise.resolve(false)).then(pending.answer); } },
+      { label: "Don't Save", act: () => answer(true) },
+      { label: "Cancel", act: () => answer(false) },
+    ]} />
+    : <FileQuestion store={store} title="This file changed on disk" body={`${name} changed on disk after you opened it.`} choices={[
+      { label: "Reload", act: () => { answer(false); setEditing(false); setResult(undefined); setGeneration(n => n + 1); } },
+      { label: "Overwrite", act: () => { const pending = asking; setAsking(undefined); void save(pending.version!).then(pending.answer); } },
+      // Reload drops the edits, so the focus starts on Cancel.
+      { label: "Cancel", focus: true, act: () => answer(false) },
+    ]} />);
+
+  return <Modal store={store} labelledBy={heading} className="sf-changes sf-file-viewer" close={close} returnTo={returnFocus}
+    onKey={e => {
+      if (e.key.toLowerCase() !== "s" || !(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+      e.preventDefault();
+      saveNow();
+    }}>
     <header className="sf-changes-bar">
-      <Icon name="file" /><h2 id={heading} className="sf-changes-path" title={path}>{path}</h2>
-      {markdown && result && "source" in result && <button type="button" onClick={() => setRaw(!raw)}>{raw ? "Preview" : "Source"}</button>}
+      <Icon name="file" /><h2 id={heading} ref={headingRef} tabIndex={-1} className="sf-changes-path" title={path}>{path}</h2>
+      {dirty && <span className="sf-file-dirty" role="img" aria-label="Unsaved changes" title="Unsaved changes">●</span>}
+      {note && <span className="sf-file-save-note" role="alert">{note}</span>}
+      {markdown && loaded && !editing && <button type="button" onClick={() => setRaw(!raw)}>{raw ? "Preview" : "Source"}</button>}
+      {editable && !editing && (ends === "mixed" ? <span className="sf-file-save-note">Mixed line endings: editing is off for this file.</span>
+        : <button type="button" {...localButton(() => { setRaw(true); setEditing(true); })}>Edit</button>)}
+      {editing && <button type="button" aria-keyshortcuts="Control+S Meta+S" title="Save (Ctrl+S)" disabled={!dirty || saving}
+        {...localButton(saveNow)}>{saving ? "Saving…" : "Save"}</button>}
       <button type="button" aria-label="Close file" title="Close" data-autofocus {...localButton(close)}><Icon name="x" /></button>
     </header>
-    <div className="sf-file-content" tabIndex={0} aria-label="File content">
+    <div className={editing ? "sf-file-content editing" : "sf-file-content"} tabIndex={editing ? undefined : 0} aria-label="File content">
       {!result ? <p role="status">Opening file…</p> : "error" in result ? <p role="alert">{result.error}</p>
-        : !result.source ? <p>Empty file.</p> : markdown && !raw ? <FileMarkdown source={result.source} path={path} provider={provider} />
-          : <Source source={result.source} path={path} line={line} />}
+        : editing ? <FileEditor key={generation} initial={draft.current ?? shown} label={`Edit ${name}`} indent={indent}
+          onText={text => { draft.current = text; setDirty(text !== shown); }} onLeave={() => headingRef.current?.focus()} />
+          : !result.source ? <p>Empty file.</p> : markdown && !raw ? <FileMarkdown source={result.source} path={path} provider={provider} />
+            : <Source source={result.source} path={path} line={line} />}
     </div>
+    {questions}
   </Modal>;
 }
 
@@ -102,15 +206,24 @@ export function FileViewHost({ options, store, children }: { options: FileViewOp
   });
   const image = useContext(OpenLoadedImage);
   const [file, select] = useState<{ root: string; request: FileRequest }>();
+  const guard = useRef<() => Promise<boolean>>(undefined);
+  // Leaving the open file (closing it, or opening another) asks first when it has unsaved changes; false: it stays.
+  // Without unsaved changes it leaves at once, so the focus goes back in the same task.
+  const leave = useCallback((then: () => void) => {
+    const asking = guard.current?.();
+    if (!asking) return then(), true;
+    return asking.then(ok => (ok && then(), ok));
+  }, []);
+  const close = useCallback(() => leave(() => select(undefined)), [leave]);
   const open = useCallback(async (request: FileRequest) => {
     if (!root) return false;
-    if (isRasterFile(request.path)) image(request.path, request.returnFocus, options.provider.image);
-    else select({ root, request });
+    if (!isRasterFile(request.path)) return leave(() => select({ root, request }));
+    image(request.path, request.returnFocus, options.provider.image);
     return true;
-  }, [root, image, options.provider]);
+  }, [root, image, options.provider, leave]);
   const links = useMemo(() => root ? { root, open } : undefined, [root, open]);
   return <FileLinks.Provider value={links}>{children}
     {root && file?.root === root && <FileViewer key={`${file.request.path}:${file.request.line ?? 0}`} {...file.request}
-      provider={options.provider} store={store} close={() => select(undefined)} />}
+      provider={options.provider} store={store} close={() => void close()} guard={guard} />}
   </FileLinks.Provider>;
 }

@@ -47,7 +47,19 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
         }, { once: true }));
         return Promise.resolve(path === 'docs' ? { entries: [{ name: 'README.md' }, { name: 'manual.md' }], more: 0 }
           : { entries: [{ name: 'docs', dir: true }, { name: 'slow', dir: true }, { name: 'build.rs' },
-            { name: 'empty.txt' }, { name: 'missing.txt' }], more: 6 });
+            { name: 'empty.txt' }, { name: 'missing.txt' }, ...Object.keys(projectDisk).map(name => ({ name }))], more: 6 });
+      },
+      // Saved files, as /file-save keeps them: a save names the version it edits.
+      async load(path, signal) {
+        return { text: Object.hasOwn(projectDisk, path) ? projectDisk[path] : await provider.read(path, signal), version: projectVersions[path] ?? 'v0' };
+      },
+      async save(path, base, text) {
+        projectSaves.push({ path, base, text });
+        if (path === 'locked.txt') throw new Error('This file is read-only.');
+        const now = projectVersions[path] ?? 'v0';
+        if (base !== now) throw Object.assign(new Error('This file changed on disk.'), { version: now });
+        projectDisk[path] = text;
+        return projectVersions[path] = 'v' + projectSaves.length;
       },
       async read(path) {
         projectCalls.push('read:' + path);
@@ -59,6 +71,9 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
       async image(path) { projectCalls.push('image:' + path); throw new Error('Fixture image'); }
     };
     window.projectCalls = [];
+    window.projectDisk = { 'notes.txt': 'one\r\ntwo\r\n', 'mixed.txt': 'a\r\nb\n', 'locked.txt': 'fixed\n' };
+    window.projectVersions = {};
+    window.projectSaves = [];
     window.existingImage = async path => { projectCalls.push('existing-image:' + path); throw new Error('Fixture image'); };
     window.projectRoles = { 'fixture.project-folder': projectFolder(provider, 'project-files-test') };
     window.projectView = { folder: 'folder', provider };
@@ -191,6 +206,7 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     assert.deepEqual(await evaluate("kindEvents.filter(event => event.ev === 'action' || event.k !== undefined)"), []);
     if (shots) await capture(`project-markdown-stream-${name}`);
   }
+  await verifyFileEditing({ evaluate, send, shots, capture }, { clickKind, harness, node, root, row, wait, draw });
   await send("Emulation.setDeviceMetricsOverride", { width: 1470, height: 700, deviceScaleFactor: 1, mobile: false });
   const messages = scrollFrame(2, [["add", "messages", "layer", null, { id: "messages", k: "overlay",
     p: { side: "right", head: "My messages", size: "md" }, c: [{ id: "post", k: "text", p: { text: "The flight checks are ready." } }] }]]);
@@ -224,4 +240,143 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     if (shots) await capture(`project-files-and-messages-1470-${dark ? "dark" : "light"}`);
   }
   console.log("Chromium: project links and previews still work; Markdown measures match the stream");
+}
+
+// Editing a project file: the text area, its keys, saving, the questions before unsaved changes are left, and a
+// file that changed on disk (task 2317).
+async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind, harness, node, root, row, wait, draw }) {
+  const area = node(".sf-file-editor textarea");
+  const question = node(".sf-file-question");
+  const focused = `${root}.activeElement`;
+  const lastSave = () => evaluate("projectSaves.at(-1)");
+  const typeAtEnd = async text => {
+    await evaluate(`(() => { const a = ${area}; a.focus(); a.setSelectionRange(a.value.length, a.value.length); })()`);
+    await send("Input.insertText", { text });
+  };
+  const openFile = async name => {
+    if (!await evaluate(`!!${node(".sf-file-card")}`)) await clickKind("folder");
+    await wait(node(row(name)));
+    await clickKind(row(name));
+    await wait(`${node(".sf-file-viewer .sf-ln")} || ${node(".sf-file-viewer h1")}`);
+  };
+  const edit = async () => {
+    await evaluate(`[...${node(".sf-file-viewer .sf-changes-bar")}.querySelectorAll('button')].find(b => b.textContent === 'Edit').click()`);
+    await wait(`${focused} === ${area}`);
+  };
+  for (const dark of [false, true]) {
+    const name = `1100-${dark ? "dark" : "light"}`;
+    await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
+    await evaluate(`projectDisk['notes.txt'] = 'one\\r\\ntwo\\r\\n'; projectVersions = {}; projectSaves.length = 0`);
+    await draw(dark);
+    await openFile("notes.txt");
+    await edit();
+    // CRLF is shown as lines; numbers sit beside them and do not wrap.
+    assert.deepEqual(await evaluate(`[${area}.value, ${node(".sf-file-gutter")}.textContent, ${area}.getAttribute('wrap')]`), ["one\ntwo\n", "1\n2\n3", "off"]);
+    assert.equal(await evaluate(`!!${node(".sf-file-dirty")}`), false, "an unchanged file is not marked");
+    await harness("key", "Meta+s");
+    assert.equal(await evaluate("projectSaves.length"), 0, "an unchanged file is not saved");
+    await typeAtEnd("three");
+    await harness("key", "Tab");
+    await send("Input.insertText", { text: "x" });
+    assert.equal(await evaluate(`${area}.value`), "one\ntwo\nthree    x", "Tab indents with the file's own indent and keeps the focus");
+    await wait(`${node(".sf-file-dirty")}?.getAttribute('aria-label') === 'Unsaved changes'`);
+    if (shots) await capture(`project-file-edited-${name}`);
+    await harness("key", "Meta+s");
+    await wait("projectSaves.length === 1");
+    assert.deepEqual(await lastSave(), { path: "notes.txt", base: "v0", text: "one\r\ntwo\r\nthree    x" }, "the save gives back CRLF");
+    await wait(`!${node(".sf-file-dirty")}`);
+    assert.equal(await evaluate(`${focused} === ${area}`), true);
+
+    // Esc leaves the field; a second Esc asks before the edits are left.
+    await typeAtEnd("!");
+    await harness("key", "Escape");
+    assert.equal(await evaluate(`${focused}?.tagName`), "H2");
+    assert.equal(await evaluate(`(() => { const e = new Event('beforeunload', { cancelable: true }); dispatchEvent(e); return e.defaultPrevented; })()`), true,
+      "the tab asks before it closes with unsaved changes");
+    await harness("key", "Escape");
+    await wait(`${question}?.querySelector('h2')?.textContent === 'Save changes?'`);
+    assert.deepEqual(await evaluate(`[${question}.querySelector('p').textContent, [...${question}.querySelectorAll('button')].map(b => b.textContent), ${focused}.textContent]`),
+      ["notes.txt has unsaved changes.", ["Save", "Don't Save", "Cancel"], "Save"]);
+    if (shots) await capture(`project-file-save-question-${name}`);
+    await harness("key", "Escape"); // Cancel: the viewer and the edits stay.
+    await wait(`!${question} && !!${node(".sf-file-viewer")} && !!${node(".sf-file-dirty")}`);
+
+    // A member wrote the file: the save asks, with the focus on Cancel since Reload drops the edits.
+    await evaluate(`projectDisk['notes.txt'] = 'member\\n'; projectVersions['notes.txt'] = 'v9'`);
+    await harness("key", "Meta+s");
+    await wait(`${question}?.querySelector('h2')?.textContent === 'This file changed on disk'`);
+    assert.deepEqual(await evaluate(`[${question}.querySelector('p').textContent, [...${question}.querySelectorAll('button')].map(b => b.textContent), ${focused}.textContent]`),
+      ["notes.txt changed on disk after you opened it.", ["Reload", "Overwrite", "Cancel"], "Cancel"]);
+    if (shots) await capture(`project-file-conflict-${name}`);
+    await evaluate(`[...${question}.querySelectorAll('button')].find(b => b.textContent === 'Overwrite').click()`);
+    await wait("projectSaves.length === 3");
+    assert.deepEqual(await lastSave(), { path: "notes.txt", base: "v9", text: "one\r\ntwo\r\nthree    x!" }, "Overwrite names the version on disk");
+    await wait(`!${question} && !${node(".sf-file-dirty")}`);
+
+    // Reload drops the edits and reads the file again.
+    await typeAtEnd("?");
+    await evaluate(`projectVersions['notes.txt'] = 'v10'; projectDisk['notes.txt'] = 'theirs\\n'`);
+    await harness("key", "Meta+s");
+    await wait(question);
+    await evaluate(`[...${question}.querySelectorAll('button')].find(b => b.textContent === 'Reload').click()`);
+    await wait(`${node(".sf-file-viewer .sf-ln")}?.textContent.includes('theirs') && !${node(".sf-file-dirty")}`);
+
+    // Don't Save closes without writing.
+    await edit();
+    await typeAtEnd("dropped");
+    await harness("key", "Escape");
+    await harness("key", "Escape");
+    await wait(question);
+    await evaluate(`[...${question}.querySelectorAll('button')].find(b => b.textContent === "Don't Save").click()`);
+    await wait(`!${node(".sf-file-viewer")}`);
+    assert.equal(await evaluate("projectDisk['notes.txt']"), "theirs\n");
+    assert.equal(await evaluate(`(() => { const e = new Event('beforeunload', { cancelable: true }); dispatchEvent(e); return e.defaultPrevented; })()`), false);
+
+    // A refused save says why and keeps the edits; a file with both line ends is not edited.
+    await openFile("locked.txt");
+    await edit();
+    await typeAtEnd("more");
+    await harness("key", "Meta+s");
+    await wait(`${node(".sf-file-save-note[role=alert]")}?.textContent === 'This file is read-only.'`);
+    assert.equal(await evaluate(`!!${node(".sf-file-dirty")}`), true);
+    await harness("key", "Escape");
+    await harness("key", "Escape");
+    await wait(question);
+    await evaluate(`[...${question}.querySelectorAll('button')].find(b => b.textContent === "Don't Save").click()`);
+    await wait(`!${node(".sf-file-viewer")}`);
+    await openFile("mixed.txt");
+    assert.deepEqual(await evaluate(`[...${node(".sf-file-viewer .sf-changes-bar")}.querySelectorAll('button, .sf-file-save-note')].map(el => el.textContent)`).then(list => list.filter(Boolean)),
+      ["Mixed line endings: editing is off for this file."]);
+    await harness("key", "Escape");
+    await wait(`!${node(".sf-file-viewer")}`);
+  }
+  // Keys in a 1 MB file: from the key to the next frame.
+  await draw(false);
+  await openFile("build.rs");
+  await edit();
+  await evaluate(`(() => { const a = ${area}; a.setSelectionRange(5000, 5000); window.keyTimes = [];
+    a.addEventListener('keydown', () => { const t = performance.now(); requestAnimationFrame(() => setTimeout(() => keyTimes.push(performance.now() - t))); }); })()`);
+  for (let i = 0; i < 40; i++) {
+    await harness("type", "a");
+    await evaluate("new Promise(r => requestAnimationFrame(() => setTimeout(r)))");
+  }
+  await wait("keyTimes.length === 40");
+  const times = (await evaluate("keyTimes")).sort((a, b) => a - b);
+  console.log(`Chromium: key to frame in a 1 MB file: median ${times[20].toFixed(1)} ms, max ${times.at(-1).toFixed(1)} ms (40 keys)`);
+  // Only the numbers in view are drawn, each beside its line.
+  await evaluate(`(() => { const a = ${area}; a.scrollTop = 1000; a.dispatchEvent(new Event('scroll')); })()`);
+  await wait(`${node(".sf-file-gutter > div")}.textContent.startsWith('48\\n')`);
+  const aligned = await evaluate(`(() => {
+    const a = ${area}, numbers = ${node(".sf-file-gutter > div")}, css = getComputedStyle(a), line = parseFloat(css.lineHeight);
+    // Line 48's top in the text area, and the top of the number 48.
+    const text = a.getBoundingClientRect().top + parseFloat(css.paddingTop) + 47 * line - a.scrollTop;
+    return { drawn: numbers.textContent.split('\\n').length, offset: Math.abs(numbers.getBoundingClientRect().top - text) };
+  })()`);
+  assert.ok(aligned.drawn < 40 && aligned.offset < 1, JSON.stringify(aligned));
+  await harness("key", "Escape");
+  await harness("key", "Escape");
+  await wait(question);
+  await evaluate(`[...${question}.querySelectorAll('button')].find(b => b.textContent === "Don't Save").click()`);
+  await wait(`!${node(".sf-file-viewer")}`);
+  console.log("Chromium: a project file is edited and saved; unsaved changes and a changed file ask first");
 }

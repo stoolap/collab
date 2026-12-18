@@ -20,6 +20,29 @@ test("project listing and an empty file use the project grant and pass through c
   expect(fetch.mock.calls).toEqual([["/files", { ...request, body: '{"path":""}' }], ["/file", { ...request, body: '{"path":"empty"}' }]]);
 });
 
+test("a save names the version it edits and tells a changed file from a refusal", async () => {
+  const [base, disk, saved] = ["a", "b", "c"].map(c => c.repeat(64));
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(new Response("one\r\n", { headers: { "Content-Length": "5", "X-Collab-Version": base } }))
+    .mockResolvedValueOnce(Response.json({ version: saved }))
+    .mockResolvedValueOnce(Response.json({ error: "changed", version: disk }, { status: 409 }))
+    .mockResolvedValueOnce(Response.json({ error: "readonly" }, { status: 403 }))
+    .mockResolvedValueOnce(Response.json({ error: "unavailable" }, { status: 404 }))
+    .mockResolvedValueOnce(Response.json({ error: "write" }, { status: 500 }))
+    .mockResolvedValueOnce(new Response("x", { headers: { "Content-Length": "1", "X-Collab-Version": "nope" } }));
+  vi.stubGlobal("fetch", fetch);
+  const files = projectFiles(access);
+  const { signal } = new AbortController();
+  expect(await files.load("a.md", signal)).toEqual({ text: "one\r\n", version: base });
+  expect(await files.save("a.md", base, "two\r\n")).toBe(saved);
+  expect(fetch.mock.calls[1]).toEqual(["/file-save", expect.objectContaining({ body: JSON.stringify({ path: "a.md", base, text: "two\r\n" }) })]);
+  await expect(files.save("a.md", base, "x")).rejects.toMatchObject({ version: disk, message: "This file changed on disk." });
+  await expect(files.save("a.md", base, "x")).rejects.toThrow("This file is read-only.");
+  await expect(files.save("a.md", base, "x")).rejects.toThrow("This file was moved or deleted.");
+  await expect(files.save("a.md", base, "x")).rejects.toThrow("Could not save the file.");
+  await expect(files.load("a.md", signal)).rejects.toThrow("Could not read from the project.");
+});
+
 test("a project image does not fall back to unrestricted image access", async () => {
   const fetch = vi.fn().mockResolvedValue(Response.json({ error: "outside" }, { status: 403 }));
   vi.stubGlobal("fetch", fetch);
