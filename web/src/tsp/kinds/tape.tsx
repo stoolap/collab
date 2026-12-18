@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import type { Node } from "../../engine";
 import { classes, number, text, type NodeView, type Renderers } from "../common";
@@ -375,7 +375,7 @@ function Tape({ node, attrs, emit }: NodeView) {
           {ticks}
           {nowShows && <span className="sf-tape-tick now" style={{ left: "100%" }}>{clock(span)} now</span>}
           {small}
-          {!following && inView(at) && <span className="sf-tape-ph" style={{ left: `${where(at)}%` }}>{clock(at - start)}</span>}
+          {!following && inView(at) && <span className="sf-tape-ph" style={{ "--tape-pos": `${where(at)}%` } as CSSProperties}>{clock(at - start)}</span>}
         </div>
       </div>
     </div>

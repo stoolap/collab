@@ -23,6 +23,7 @@ import { verifyScrolling, verifyThoughtScrolling, verifyThoughtSteps } from "./s
 import { verifySheetMotion } from "./sheet-browser.mjs";
 import { verifyApprovalLooks, verifyTaskList, verifyWorkRows } from "./work-browser.mjs";
 import { capturePalette, verifyKindStyles, verifyRichSpans, verifyStyles } from "./style-browser.mjs";
+import { verifyNarrowTape } from "./tape-browser.mjs";
 import { verifyThemeMeasures } from "./theme-browser.mjs";
 import { verifyToolCopy } from "./tool-copy-browser.mjs";
 import { verifyTrayReturn } from "./tray-return-browser.mjs";
@@ -121,6 +122,7 @@ try {
       await verifyBranchSplit(ctx, gestures);
       await verifyComposerLayout(ctx, gestures);
       await verifySheetMotion(ctx, gestures);
+      await verifyNarrowTape(ctx, gestures);
     }
     if (run("recordings")) await verifyGestures(ctx, gestures, corpusRecords);
     if (run("input")) await verifyComposerActions(ctx);

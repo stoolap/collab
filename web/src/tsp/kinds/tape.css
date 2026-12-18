@@ -102,7 +102,7 @@
 .sf-tape .sf-tape-tick.now { transform: translateX(-100%); color: var(--t3); font-weight: var(--theme-semibold); }
 .sf-tape.follow .sf-tape-tick.now { padding-inline: var(--theme-space-6); border-radius: var(--theme-radius-small); background: var(--accent-fill); color: var(--theme-on-accent); }
 .sf-tape .sf-tape-ph {
-  position: absolute; z-index: 2; top: var(--theme-space-2); transform: translateX(-50%); padding: 0 var(--theme-space-6); border-radius: var(--theme-radius-small);
+  position: absolute; z-index: 2; top: var(--theme-space-2); left: var(--tape-pos); transform: translateX(-50%); padding: 0 var(--theme-space-6); border-radius: var(--theme-radius-small);
   background: var(--accent-fill); color: var(--theme-on-accent); font: var(--theme-medium) var(--theme-badge-size)/var(--theme-badge-line) var(--tape-sans); white-space: nowrap;
 }
 
@@ -227,6 +227,32 @@
 .sf-tape .sf-tape-key { display: inline-flex; align-items: center; gap: var(--theme-space-3); }
 .sf-tape .sf-tape-key > span:last-child { margin-left: var(--theme-space-2); }
 .sf-tape.empty :is(.sf-tape-orow, .sf-tape-axis, .sf-tape-curbox, .sf-tape-lower) { display: none; }
+
+@media (max-width: 560px) {
+  .sf-col.sf-tape { --tape-lbl: 128px; overflow-y: auto; }
+  .sf-tape .sf-tape-head { padding-inline: var(--theme-space-12); }
+  .sf-tape :is(.sf-tape-top, .sf-tape-sub) { flex-wrap: wrap; }
+  .sf-tape :is(.sf-tape-back, .sf-tape-follow) { flex: none; white-space: nowrap; }
+  .sf-tape .sf-tape-sub > .sf-tape-gap { flex-basis: 100%; }
+  .sf-tape :is(.sf-tape-orow, .sf-tape-axis) { margin-inline: var(--theme-space-12); }
+  .sf-tape .sf-tape-legend { grid-template-columns: repeat(2, 1fr); padding-left: var(--theme-space-4); }
+  .sf-tape :is(.sf-tape-axis-h, .sf-tape-label) { padding-left: var(--theme-space-4); }
+  /* Give the cursor the axis while it is visible. In a panned window, keep the first round time. */
+  .sf-tape .sf-tape-tick:not(.start, .now), .sf-tape .sf-tape-strip:has(.sf-tape-ph) .sf-tape-tick { display: none; }
+  .sf-tape .sf-tape-strip:not(:has(.now, .sf-tape-ph)) > .sf-tape-tick:first-child { display: block; transform: none; }
+  .sf-tape .sf-tape-ph { --tape-ph-inset: calc(2 * var(--theme-space-20)); left: clamp(var(--tape-ph-inset), var(--tape-pos), 100% - var(--tape-ph-inset)); }
+  .sf-tape :is(.sf-tape-ticks, .sf-tape-track) { touch-action: pan-y; }
+  .sf-tape .sf-tape-body { flex-shrink: 0; max-height: 40%; padding-inline: var(--theme-space-12); }
+  .sf-tape .sf-tape-lower { flex: 1 0 auto; flex-direction: column; justify-content: flex-start; }
+  .sf-tape .sf-tape-log { padding: var(--theme-space-8) var(--theme-space-12); }
+  .sf-tape .sf-tape-calls { max-height: 144px; }
+  .sf-tape :is(.sf-tape-call, .sf-tape-cmd) { min-height: var(--theme-space-24); }
+  .sf-tape :is(.sf-tape-call-l, .sf-tape-cmd-l) { white-space: normal; overflow-wrap: anywhere; }
+  .sf-tape .sf-tape-cmd-w { display: none; }
+  .sf-tape .sf-tape-insp { width: auto; flex: 1 0 auto; box-shadow: 0 -1px 0 var(--l1); }
+  .sf-tape :is(.sf-tape-insp-body, .sf-tape-acts, .sf-tape-foot) { padding-inline: var(--theme-space-12); }
+  .sf-tape :is(.sf-tape-chips, .sf-tape-acts, .sf-tape-foot) { flex-wrap: wrap; }
+}
 
 @keyframes sf-tape-breathe { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) {
