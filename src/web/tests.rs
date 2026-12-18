@@ -44,7 +44,8 @@ struct Client {
 }
 
 fn tcp(port: u16) -> TcpStream {
-    let socket = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+    let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
+    let socket = TcpStream::connect_timeout(&address.into(), Duration::from_secs(2)).unwrap();
     socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
     socket.set_write_timeout(Some(Duration::from_secs(2))).unwrap();
     socket
@@ -919,6 +920,24 @@ fn group_end_drains_the_final_view_and_refuses_a_pending_browser() {
     }
 }
 
+fn stop_server(server: Server) {
+    let (send, done) = mpsc::channel();
+    let worker = thread::spawn(move || {
+        drop(server);
+        let _ = send.send(());
+    });
+    done.recv_timeout(Duration::from_secs(3)).expect("web server did not stop");
+    worker.join().unwrap();
+}
+
+#[test]
+fn the_listener_stops_without_another_connection() {
+    let (server, _) = test_server();
+    let (headers, _) = get(server.port().unwrap(), "/");
+    assert!(headers.starts_with("HTTP/1.1 200 "));
+    stop_server(server);
+}
+
 #[test]
 fn a_browser_that_does_not_read_cannot_delay_group_end() {
     let (server, inbox) = test_server();
@@ -929,10 +948,8 @@ fn a_browser_that_does_not_read_cannot_delay_group_end() {
     let large = vec![0; 7 << 20];
     terminal.write(&large).unwrap();
     server.group_closing(false);
-    let start = Instant::now();
     drop(terminal);
-    drop(server);
-    assert!(start.elapsed() < Duration::from_secs(3));
+    stop_server(server);
     drop(tab);
 }
 
@@ -961,7 +978,7 @@ fn old_proof_and_queued_input_are_discarded_and_pending_open_gets_4000() {
     let mut pending = Client::connect(port);
     let new_key = pending.code(&server.pairing_code().unwrap());
     assert_eq!(old.recv(CLOSE), REPLACED.to_be_bytes());
-    assert_eq!(terminal.read(&mut buf, None).unwrap(), Some(0));
+    assert_eq!(terminal.read(&mut buf, Some(Duration::from_secs(2))).unwrap(), Some(0));
     assert!(terminal.write(b"stale").is_err());
     delayed_proof.message(json!({ "t": "answer", "mac": old_answer }));
     assert_eq!(delayed_proof.recv(CLOSE), REFUSED.to_be_bytes());
@@ -1072,7 +1089,7 @@ fn the_updated_package_keeps_the_port_and_requires_proof_of_the_new_page() {
     let manifest: String = files.iter().map(|(path, bytes)| format!("{}  {path}\n", digest(bytes))).collect();
     assert!(server.replace_assets(Assets::embedded(manifest.as_bytes(), &files).unwrap()));
     assert_eq!(browser.recv(CLOSE), RESTART.to_be_bytes());
-    assert_eq!(terminal.read(&mut [0; 16], None).unwrap(), Some(0));
+    assert_eq!(terminal.read(&mut [0; 16], Some(Duration::from_secs(2))).unwrap(), Some(0));
     let mut new = Client::connect(port);
     assert_ne!(browser.page, new.page);
     let mac = new.answer(key);

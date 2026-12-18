@@ -132,7 +132,7 @@ fn bind_saved(data: Option<&Path>) -> io::Result<TcpListener> {
 }
 
 pub struct Server {
-    listener: TcpListener,
+    listener: Arc<TcpListener>,
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
 }
@@ -157,7 +157,9 @@ impl Server {
         allowed: Option<AllowedOrigin>,
     ) -> io::Result<Self> {
         listener.set_nonblocking(true)?;
-        let incoming = listener.try_clone()?;
+        // Accept on the handle that was set to nonblocking, not a duplicate.
+        let listener = Arc::new(listener);
+        let incoming = Arc::clone(&listener);
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 auth: Auth::new(credential),
@@ -174,7 +176,7 @@ impl Server {
             root: root.canonicalize().ok(),
         });
         let worker = shared.clone();
-        let thread = thread::Builder::new().name("web accept".into()).spawn(move || accept(incoming, &worker))?;
+        let thread = thread::Builder::new().name("web accept".into()).spawn(move || accept(&incoming, &worker))?;
         Ok(Self { listener, shared, thread: Some(thread) })
     }
 
@@ -258,9 +260,15 @@ impl Server {
 
     fn stop(&mut self, code: u16) {
         if let Some(thread) = self.thread.take() {
+            #[cfg(all(windows, test))]
+            eprintln!("web server: close peers");
             self.shared.close(code);
             thread.thread().unpark();
+            #[cfg(all(windows, test))]
+            eprintln!("web server: wait for listener");
             let _ = thread.join();
+            #[cfg(all(windows, test))]
+            eprintln!("web server: listener stopped");
         }
     }
 }
@@ -271,7 +279,7 @@ impl Drop for Server {
     }
 }
 
-fn accept(listener: TcpListener, shared: &Arc<Shared>) {
+fn accept(listener: &TcpListener, shared: &Arc<Shared>) {
     let mut next = 0u64;
     let mut workers: Vec<JoinHandle<()>> = Vec::new();
     while !shared.lock().stopped {
@@ -325,6 +333,8 @@ fn accept(listener: TcpListener, shared: &Arc<Shared>) {
             shared.lock().waiting.retain(|(n, _)| *n != id);
         }
     }
+    #[cfg(all(windows, test))]
+    eprintln!("web listener: wait for {} connections", workers.len());
     for worker in workers {
         let _ = worker.join();
     }
@@ -389,7 +399,11 @@ fn handle(socket: TcpStream, shared: &Shared, id: u64) -> io::Result<()> {
     if !peer.is_closed() {
         peer.close(if result.as_ref().is_err_and(|e| e.kind() == io::ErrorKind::InvalidData) { INVALID } else { 1000 });
     }
+    #[cfg(all(windows, test))]
+    eprintln!("web connection {id}: wait for writer");
     let _ = worker.join();
+    #[cfg(all(windows, test))]
+    eprintln!("web connection {id}: writer stopped");
     result
 }
 
