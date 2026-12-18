@@ -52,7 +52,8 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
       // Saved files, as /file-save keeps them: a save names the version it edits.
       async load(path, signal) {
         projectLoads.push(path);
-        return { text: Object.hasOwn(projectDisk, path) ? projectDisk[path] : await provider.read(path, signal), version: projectVersions[path] ?? 'v0' };
+        const version = Object.hasOwn(projectVersions, path) ? projectVersions[path] : 'v0';
+        return { text: Object.hasOwn(projectDisk, path) ? projectDisk[path] : await provider.read(path, signal), version };
       },
       async save(path, base, text) {
         projectSaves.push({ path, base, text });
@@ -367,6 +368,14 @@ async function verifyFileEditing({ evaluate, send, shots, capture }, { clickKind
     await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
     await evaluate(`projectDisk['notes.txt'] = 'one\\r\\ntwo\\r\\n'; projectVersions = {}; projectSaves.length = 0`);
     await draw(dark);
+    await evaluate("projectVersions['notes.txt'] = undefined");
+    await openFile("notes.txt");
+    assert.equal(await evaluate(`[...${node(".sf-file-viewer .sf-changes-bar")}.querySelectorAll('button')].some(b => b.textContent === 'Edit')`), false,
+      "a file without a version from the server opens read-only");
+    if (shots) await capture(`project-file-older-server-${name}`);
+    await harness("key", "Escape");
+    await wait(`!${node(".sf-file-viewer")}`);
+    await evaluate("delete projectVersions['notes.txt']");
     await openFile("notes.txt");
     await edit();
     // CRLF is shown as lines; numbers sit beside them and do not wrap.

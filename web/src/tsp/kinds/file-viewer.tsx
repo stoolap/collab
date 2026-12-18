@@ -156,7 +156,7 @@ export function FileViewer({ path, line, returnFocus, provider, store, close, gu
       // The connection broke: the save may have reached the disk. Read the file before writing again.
       if (version === undefined && error instanceof TypeError && provider.load) {
         const now = await provider.load(path, new AbortController().signal).catch(() => undefined);
-        if (now?.text === text) return saved(now.version);
+        if (now?.version && now.text === text) return saved(now.version);
         version = now?.version;
       }
       if (version !== undefined) {

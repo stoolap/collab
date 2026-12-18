@@ -20,6 +20,14 @@ test("project listing and an empty file use the project grant and pass through c
   expect(fetch.mock.calls).toEqual([["/files", { ...request, body: '{"path":""}' }], ["/file", { ...request, body: '{"path":"empty"}' }]]);
 });
 
+test("a successful reply from an older server opens the file without a save version", async () => {
+  const fetch = vi.fn().mockResolvedValueOnce(new Response("one\r\n", { headers: { "Content-Length": "5" } }));
+  vi.stubGlobal("fetch", fetch);
+  const { signal } = new AbortController();
+  expect(await projectFiles(access).load("a.md", signal)).toEqual({ text: "one\r\n", version: undefined });
+  expect(fetch).toHaveBeenCalledExactlyOnceWith("/file", expect.objectContaining({ signal }));
+});
+
 test("a save names the version it edits and tells a changed file from a refusal", async () => {
   const [base, disk, saved] = ["a", "b", "c"].map(c => c.repeat(64));
   const fetch = vi.fn()

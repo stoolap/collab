@@ -63,11 +63,11 @@ export function projectFiles(access: AttachmentAccess) {
     async read(path: string, signal: AbortSignal) {
       return (await file(path, signal)).text;
     },
-    /** The text and the version a save names (`X-Collab-Version`). */
+    /** The text and, when the server supports saving, the version a save names. */
     async load(path: string, signal: AbortSignal) {
       const { text, version } = await file(path, signal);
-      if (!version || !versionPattern.test(version)) throw new Error("Could not read from the project.");
-      return { text, version };
+      if (version !== null && !versionPattern.test(version)) throw new Error("Could not read from the project.");
+      return { text, version: version ?? undefined };
     },
     /** Writes `text` over the file when it is still at `base`; the new version. */
     async save(path: string, base: string, text: string) {
