@@ -2,11 +2,9 @@ import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useStat
 import { createPortal } from "react-dom";
 import { classes, localButton, plain, type NodeView, type Renderer } from "../common";
 import type { LoadImagePath } from "../content/blobs";
-import { useStore } from "../view";
 import { Segment } from "./chrome";
 import { useClipboard } from "./clipboard";
-import { FileViewer } from "./file-viewer";
-import { OpenLoadedImage } from "./image-preview";
+import { FileLinks } from "./file-link";
 import { Icon } from "./symbols";
 
 type Preference = { shown: boolean; expanded: string[] };
@@ -22,7 +20,6 @@ export interface ProjectFiles {
 }
 
 const join = (parent: string, child: string) => parent ? `${parent}/${child}` : child;
-const image = /\.(?:gif|jpe?g|png|webp)$/i;
 const rootPath = "";
 
 function preferences(key: string): Preference {
@@ -57,8 +54,7 @@ function visibleRows(listings: ReadonlyMap<string, Listing>, expanded: ReadonlyS
 function FileTree({ id, root, provider, initial, onExpanded, close }: {
   id: string; root: string; provider: ProjectFiles; initial: string[]; onExpanded(paths: string[]): void; close(): void;
 }) {
-  const store = useStore();
-  const openImage = useContext(OpenLoadedImage);
+  const files = useContext(FileLinks);
   const rootName = root.replace(/[\\/]+$/, "").split(/[\\/]/).at(-1) || root;
   const [expanded, setExpanded] = useState(() => new Set(initial));
   const [listings, setListings] = useState(new Map<string, Listing>());
@@ -66,7 +62,6 @@ function FileTree({ id, root, provider, initial, onExpanded, close }: {
   const loading = useRef<AbortController | null>(null);
   const [revision, refresh] = useState(0);
   const [focused, focus] = useState<string>();
-  const [path, showFile] = useState<string>();
   const { label: copyStatus, write } = useClipboard();
   const buttons = useRef(new Map<string, HTMLButtonElement>());
   const rows = useMemo(() => visibleRows(listings, expanded), [listings, expanded]);
@@ -125,8 +120,7 @@ function FileTree({ id, root, provider, initial, onExpanded, close }: {
   }
   function choose(row: Row, target: HTMLButtonElement) {
     if (row.entry?.dir) toggle(row.path, !expanded.has(row.path));
-    else if (image.test(row.path)) openImage(row.path, target, provider.image);
-    else showFile(row.path);
+    else void files?.open({ path: row.path, returnFocus: target });
   }
   function move(target?: string) {
     if (target !== undefined) buttons.current.get(target)?.focus();
@@ -187,7 +181,6 @@ function FileTree({ id, root, provider, initial, onExpanded, close }: {
         })}
       </div>
     </aside>
-    {path !== undefined && <FileViewer key={path} path={path} provider={provider} store={store} close={() => showFile(undefined)} />}
   </div>;
 }
 

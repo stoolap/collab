@@ -3,6 +3,7 @@ import { object } from "../../engine";
 import { classes, number, pick, text, type NodeView } from "../common";
 import { linkKind } from "../content/markdown-tokens";
 import { revealElement } from "../effects";
+import { FileLink } from "./file-link";
 import { KeyChord } from "./symbols";
 
 type Run = { t: string; s?: string; href?: string; title?: string; fx?: string };
@@ -43,7 +44,7 @@ export function ProseLink({ href, children, className }: { href: string; childre
           .find(heading => heading.id === slug || heading.id === `h-${slug}`);
         if (heading) revealElement(heading, "start");
       }}>{children}</a>
-    : <span className={className} data-href={href} title={href}>{children}</span>;
+    : <FileLink href value={href} className={className}>{children}</FileLink>;
 }
 
 function paint(run: Run, from: number, hits: Hits): ReactNode {

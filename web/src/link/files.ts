@@ -1,6 +1,7 @@
 import type { AttachmentAccess } from "./live";
 
 export const projectFolderRole = "collab.project-folder";
+export const projectFolderNode = "dock.line.bar.extras.folder";
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 
 const messages: Record<string, string> = {

@@ -1,10 +1,12 @@
 import type { Token, Tokens } from "marked";
-import { createContext, Fragment, memo, useContext, useRef, type MouseEvent, type ReactNode } from "react";
+import { createContext, Fragment, memo, useContext, useMemo, useRef, type MouseEvent, type ReactNode } from "react";
 import { imagePaths, isImagePath, splitBlocks, type Split } from "../content/markdown-tokens";
 import { classes, ownClick, text, type NodeView } from "../common";
 import { HighlightedFence } from "../content/highlight";
 import { useClipboard } from "./clipboard";
+import { FileLink, FileLinks } from "./file-link";
 import { OpenPathPreview } from "./image-preview";
+import { fileReferences, looksLikeFile } from "./project-paths";
 import { Icon } from "./symbols";
 import { ProseLink } from "./text";
 
@@ -27,16 +29,30 @@ function PathLink({ path }: { path: string }) {
     }}><Icon name="image" /><span className="dir">{path.slice(0, name)}</span><strong>{path.slice(name)}</strong></span>;
 }
 
-function pathText(value: string) {
-  const paths = imagePaths(value);
-  if (!paths) return value;
-  let from = 0;
-  return <>{paths.map(({ at, path }) => {
-    const before = value.slice(from, at);
-    from = at + path.length;
-    return <Fragment key={at}>{before}<PathLink path={path} /></Fragment>;
-  })}{value.slice(from)}</>;
-}
+const PathText = memo(function PathText({ value, code }: { value: string; code?: boolean }) {
+  const images = !!useContext(OpenPathPreview);
+  const files = !!useContext(FileLinks);
+  return useMemo(() => {
+    if (code) {
+      if (images && isImagePath(value)) return <PathLink path={value} />;
+      return files && looksLikeFile(value) ? <FileLink value={value}>{value}</FileLink> : value;
+    }
+    const pictures = images ? (imagePaths(value) ?? []).map(({ at, path }) => ({ at, value: path, image: true })) : [];
+    const paths = files ? fileReferences(value).filter(part => !pictures.some(img =>
+      part.at < img.at + img.value.length && img.at < part.at + part.value.length)) : [];
+    const parts = [...pictures, ...paths].sort((a, b) => a.at - b.at);
+    if (!parts.length) return value;
+    let from = 0;
+    return <>{parts.map(part => {
+      const before = value.slice(from, part.at);
+      from = part.at + part.value.length;
+      return <Fragment key={part.at}>{before}{"image" in part ? <PathLink path={part.value} /> : <FileLink value={part.value}>{part.value}</FileLink>}</Fragment>;
+    })}{value.slice(from)}</>;
+  }, [value, code, images, files]);
+});
+
+// Skip the path renderer for text with no extension, separator or line location.
+const pathText = (value: string, code?: boolean) => /[./:\\]/.test(value) ? <PathText value={value} code={code} /> : value;
 
 function inline(tokens?: Token[], paths = false): ReactNode {
   return tokens?.map((part, i) => <Fragment key={i}>{phrase(part, paths)}</Fragment>);
@@ -53,7 +69,7 @@ function phrase(part: Token, paths = false): ReactNode {
     case "del": return <del>{inline((part as Tokens.Del).tokens, paths)}</del>;
     case "codespan": {
       const { text } = part as Tokens.Codespan;
-      return <code>{paths && isImagePath(text) ? <PathLink path={text} /> : text}</code>;
+      return <code>{paths ? pathText(text, true) : text}</code>;
     }
     case "br": return <span className="br"><br /></span>;
     case "escape": return (part as Tokens.Escape).text;
@@ -152,8 +168,9 @@ function block(part: Token, showHead: boolean, paths: boolean, headingId?: strin
 }
 
 const Block = memo(function Block({ part, streaming, showHead, headingId, prefix }: { part: Token; streaming: boolean; showHead: boolean; headingId?: string; prefix?: string }) {
-  const paths = useContext(OpenPathPreview) !== undefined;
-  const body = block(part, showHead, paths, headingId, prefix);
+  const images = useContext(OpenPathPreview);
+  const files = useContext(FileLinks);
+  const body = block(part, showHead, images !== undefined || files !== undefined, headingId, prefix);
   return body === null ? null : <div className={classes("md", streaming && "streaming")}>{body}</div>;
 });
 

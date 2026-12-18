@@ -15,6 +15,11 @@ export async function verifyProjectFiles({ evaluate, send, shots, capture }, { c
   })()`), assertion);
   const rootPath = "/home/member/workspaces/team/experiments/paper-kite", key = `project-files-test:${rootPath}`;
   const scene = scrollScene(80);
+  scene[1].body.ops[0][4].c.push({ id: "file-note", k: "message", p: { author: "Member" }, c: [{ id: "file-prose", k: "md", p: {
+    text: `Read \`${rootPath}/build.rs:612:4\`, docs/README.md and [this file](build.rs:12). Not \`/outside/build.rs\` or \`../build.rs\`.
+
+Open missing.txt or /tmp/preview.png.`,
+  } }] }, { id: "file-tool", k: "tool", p: { name: "read", target: "build.rs:7-20,88-", targetKind: "path", status: "done" } });
   const recordedDock = readJsonl(new URL("../fixtures/dock.jsonl", import.meta.url))
     .find(record => record.verb === "f").body.ops.find(op => op[1] === "dock");
   const line = recordedDock[4].c.find(node => node.id === "dock.line");
@@ -26,7 +31,7 @@ export async function verifyProjectFiles({ evaluate, send, shots, capture }, { c
   scene[1].body.ops.at(-1)[1] = "dock.line.ed";
   const trigger = node('[data-id="folder"]');
   const draw = (dark, active = true) => evaluate(`drawKind(${JSON.stringify(scene)}, ${dark}, 0, {
-    reader: true, roles: ${active ? "projectRoles" : "undefined"}
+    reader: true, imagePath: window.existingImage, roles: ${active ? "projectRoles" : "undefined"}, fileView: ${active ? "projectView" : "undefined"}
   })`);
   await evaluate(String.raw`(async () => {
     const { projectFolder } = await import('/src/tsp/kinds/files.tsx');
@@ -50,11 +55,15 @@ export async function verifyProjectFiles({ evaluate, send, shots, capture }, { c
       async image(path) { projectCalls.push('image:' + path); throw new Error('Fixture image'); }
     };
     window.projectCalls = [];
+    window.existingImage = async path => { projectCalls.push('existing-image:' + path); throw new Error('Fixture image'); };
     window.projectRoles = { 'fixture.project-folder': projectFolder(provider, 'project-files-test') };
+    window.projectView = { folder: 'folder', provider };
     localStorage.removeItem(${JSON.stringify(key)});
   })()`);
   await send("Emulation.setDeviceMetricsOverride", { width: 1100, height: 700, deviceScaleFactor: 1, mobile: false });
   await draw(false, false);
+  assert.equal(await evaluate(`!!${node(".sf-file-link")}`), false);
+  assert.ok(await evaluate(`${node('[data-id="file-prose"]')}.textContent.includes('docs/README.md')`));
   await clickKind("folder");
   assert.deepEqual(await evaluate("kindEvents.filter(event => event.ev === 'action')"), [{ ev: "action", sf: "scroll-scene", id: "folder", act: "copy" }]);
   assert.deepEqual(await evaluate("projectCalls"), []);
@@ -71,6 +80,37 @@ export async function verifyProjectFiles({ evaluate, send, shots, capture }, { c
         icon.left >= rect.left && icon.right <= rect.right && rect.right <= ${width};
     })()`);
     if (shots) await capture(`project-folder-trigger-${name}`);
+    const openLink = async (value, line) => {
+      const selector = `.sf-file-link[title=${JSON.stringify(value)}]`;
+      await evaluate(`${node(selector)}.focus()`);
+      await harness("key", "Enter");
+      await wait(`${node(".sf-file-viewer .sf-ln.mk .sf-gut")}?.textContent === '${line}'`);
+      const visible = await evaluate(`(() => {
+        const target = ${node(".sf-file-viewer .sf-ln.mk")}.getBoundingClientRect();
+        const view = ${node(".sf-file-content")}.getBoundingClientRect();
+        return target.top >= view.top && target.bottom <= view.bottom;
+      })()`);
+      assert.ok(visible, `${value} has put line ${line} inside the viewer`);
+      if (shots && line === 612) await capture(`project-line-link-${name}`);
+      await harness("key", "Escape");
+      assert.equal(await evaluate(`${root}.activeElement === ${node(selector)}`), true);
+    };
+    assert.deepEqual(await evaluate(`[...${root}.querySelectorAll('.sf-file-link')].map(el => el.title)`),
+      [`${rootPath}/build.rs:612:4`, "docs/README.md", "build.rs:12", "missing.txt", "build.rs:7-20,88-"]);
+    await openLink(`${rootPath}/build.rs:612:4`, 612);
+    await openLink("build.rs:12", 12);
+    await openLink("build.rs:7-20,88-", 7);
+    await clickKind('.sf-file-link[title="docs/README.md"]');
+    await wait(`${node(".sf-file-viewer h1")}?.textContent === 'Paper Kite'`);
+    await harness("key", "Escape");
+    await clickKind('.sf-file-link[title="missing.txt"]');
+    await wait(`${node(".sf-file-content [role=alert]")}?.textContent === 'Not found or not readable.'`);
+    await harness("key", "Escape");
+    await evaluate(`${node('.sf-path-image[title="/tmp/preview.png"]')}.focus()`);
+    await harness("key", "Enter");
+    await wait("projectCalls.includes('existing-image:/tmp/preview.png')");
+    await harness("key", "Escape");
+    await evaluate("projectCalls.length = 0");
     await clickKind("folder");
     await wait(node(row("docs")));
     assert.deepEqual(await evaluate("projectCalls"), ["list:"]);
@@ -131,5 +171,5 @@ export async function verifyProjectFiles({ evaluate, send, shots, capture }, { c
     assert.equal(await evaluate(`!!${node(".sf-file-card")}`), false);
     assert.deepEqual(await evaluate("kindEvents.filter(event => event.ev === 'action' || event.k !== undefined)"), []);
   }
-  console.log("Chromium: project files keep the tree after reload; keyboard, Markdown, bounded source and cancel work in both themes");
+  console.log("Chromium: project links open the same viewer as the tree, jump to source lines and restore focus; old image previews and providerless text stay intact");
 }

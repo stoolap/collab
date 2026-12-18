@@ -4,7 +4,7 @@ import { asPosition, mountTsp, type Position } from "../tsp";
 import { passiveImage } from "../tsp/kinds/image";
 import { Attachments } from "./attachments";
 import { readImagePreview } from "../link/image-preview";
-import { projectFiles, projectFolderRole } from "../link/files";
+import { projectFiles, projectFolderNode, projectFolderRole } from "../link/files";
 import type { Renderers } from "../tsp";
 import { projectFolder } from "../tsp/kinds/files";
 import { SystemNotices, texts } from "./notify";
@@ -202,9 +202,11 @@ const link = new LiveLink(endpoint, saved, {
     const images = attachments = new Attachments(access, showNotice);
     drawLogo();
     const roles: Record<string, Renderers[string]> = { "collab.spin": passiveImage, "collab.notify": notifySwitch(notices, hideOffer) };
-    if (projectAccess) roles[projectFolderRole] = projectFolder(projectFiles(projectAccess), "collab-web.1 project files");
+    const provider = projectAccess ? projectFiles(projectAccess) : undefined;
+    if (provider) roles[projectFolderRole] = projectFolder(provider, "collab-web.1 project files");
     const term = mountTsp(surface, { position, reader: true, roles,
       imagePath: preview ? (path, signal) => readImagePreview(preview, path, signal) : undefined,
+      fileView: provider && { folder: projectFolderNode, provider },
       files: {
         accepts: (field, ref) => (!access || typeof ref === "string") && (field === composer || field === reply || field === answer),
         add(target, files) {

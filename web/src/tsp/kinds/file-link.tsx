@@ -1,0 +1,27 @@
+import { createContext, memo, useContext, useMemo, type ReactNode } from "react";
+import { classes } from "../common";
+import { projectPath, type ProjectPath } from "./project-paths";
+
+export type FileRequest = ProjectPath & { returnFocus?: HTMLElement };
+/** Resolves to false if the viewer cannot accept this request or the user cancels it. */
+export const FileLinks = createContext<{ root: string; open(request: FileRequest): Promise<boolean> } | undefined>(undefined);
+
+export const FileLink = memo(function FileLink({ value, href, children, className }: {
+  value: string; href?: boolean; children: ReactNode; className?: string;
+}) {
+  const files = useContext(FileLinks);
+  const target = useMemo(() => {
+    if (!files) return;
+    let path = value;
+    if (href) { try { path = decodeURIComponent(value); } catch { return; } }
+    return projectPath(files.root, path);
+  }, [files, value, href]);
+  if (!target || !files) return href ? <span className={className} data-href={value} title={value}>{children}</span> : children;
+  return <span className={classes("sf-link", "sf-file-link", className)} role="link" tabIndex={0} title={value}
+    onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()}
+    onClick={e => { e.stopPropagation(); void files.open({ ...target, returnFocus: e.currentTarget }); }}
+    onKeyDown={e => {
+      if (e.key !== "Enter") return;
+      e.stopPropagation(); e.preventDefault(); void files.open({ ...target, returnFocus: e.currentTarget });
+    }}>{children}</span>;
+});

@@ -14,6 +14,7 @@ import { DiffView } from "./kinds/diff";
 import { editor } from "./kinds/editor";
 import { applyEffects } from "./effects";
 import { elements } from "./kinds/el";
+import type { FileViewOptions } from "./kinds/file-viewer";
 import { send as sendText } from "./input/fields";
 import type { FoldOptions, RevealFold } from "./kinds/fold";
 import { images } from "./kinds/image";
@@ -112,6 +113,8 @@ interface Options {
   files?: import("./input/fields").FieldFiles;
   /** Open a local image on user activation. Without this, paths remain text. */
   imagePath?: LoadImagePath;
+  /** Use the path in this node as the project's display root; file data comes only from the provider. */
+  fileView?: FileViewOptions;
   foldWork?: boolean;
   foldThinking?: boolean;
   position?: Position;
@@ -165,7 +168,7 @@ export function mountTsp(host: HTMLElement, options: Options) {
   const error = (msg: string, sf?: string, sheet?: string) => options.send({ verb: "e", body: { ev: "error", msg, sf, sheet } });
   const render = (view: Mounted) => view.root.render(<BlobContext.Provider value={blobs}>
     <ImagePathLoader.Provider value={options.imagePath}>
-      <SurfaceView store={view.store} scope={view.scope} dark={dark} app={app} fold={fold} reveal={view.reveal} reader={options.reader} />
+      <SurfaceView store={view.store} scope={view.scope} dark={dark} app={app} fold={fold} reveal={view.reveal} reader={options.reader} fileView={options.fileView} />
     </ImagePathLoader.Provider>
     {view.receipt && <FrameCommit receipt={view.receipt} onDraw={position?.surface === view.store.surface.id ? () => {
       if (!position || !view.host.isConnected) return;

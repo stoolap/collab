@@ -5,6 +5,7 @@ import { attrsFor, classes, text, type NodeView, type Renderer, type WorkFold } 
 import { attach, describe } from "./input/fields";
 import { followSlop, useScrollIntent } from "./input/scroll-intent";
 import { FoldedMain, type FoldOptions, type FoldSlots, type RevealFold } from "./kinds/fold";
+import { FileViewHost, type FileViewOptions } from "./kinds/file-viewer";
 import { ImagePreview } from "./kinds/image-preview";
 import { ScrollJump } from "./kinds/scroll-jump";
 import { reduceSheetMotion, sheetTiming } from "./kinds/sheet-motion";
@@ -202,8 +203,8 @@ function fitReaderPanels(surface: HTMLElement, layer: HTMLElement, store: ViewSt
   };
 }
 
-export function SurfaceView({ store, scope, app, dark, fold, reveal, reader }: {
-  store: ViewStore; scope: string; app?: string; dark: boolean; fold?: FoldOptions; reveal?: RefObject<RevealFold | null>; reader?: boolean;
+export function SurfaceView({ store, scope, app, dark, fold, reveal, reader, fileView }: {
+  store: ViewStore; scope: string; app?: string; dark: boolean; fold?: FoldOptions; reveal?: RefObject<RevealFold | null>; reader?: boolean; fileView?: FileViewOptions;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -307,8 +308,7 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader }: {
     const layer = reader && mode === "inline" && el.querySelector<HTMLElement>(":scope > .sf-layer");
     if (layer) return fitReaderPanels(el, layer, store);
   }, [reader, mode, store]);
-  return <StoreContext.Provider value={store}><ToastProvider><div className={classes("sf-surface", reading && "sf-reader")} ref={surface} tabIndex={-1} data-theme={dark ? "dark" : "light"} data-mode={text(store.surface.options.mode)}
-    onKeyDownCapture={reading ? showTabFocus : undefined} onPointerDownCapture={reading ? hideTabFocus : undefined}><ImagePreview store={store}>
+  const regions = <>
     <textarea className="sf-ime" ref={imeRef} tabIndex={-1} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} />
     <input className="sf-ime" type="password" ref={secretRef} tabIndex={-1} autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false} />
     <div className="sf-main-area">
@@ -330,6 +330,10 @@ export function SurfaceView({ store, scope, app, dark, fold, reveal, reader }: {
     </div>
     <Region store={store} id="dock" scope={scope} app={app} reading={reading} />
     <Region store={store} id="layer" scope={scope} app={app} />
+  </>;
+  return <StoreContext.Provider value={store}><ToastProvider><div className={classes("sf-surface", reading && "sf-reader")} ref={surface} tabIndex={-1} data-theme={dark ? "dark" : "light"} data-mode={text(store.surface.options.mode)}
+    onKeyDownCapture={reading ? showTabFocus : undefined} onPointerDownCapture={reading ? hideTabFocus : undefined}><ImagePreview store={store}>
+    {fileView ? <FileViewHost options={fileView} store={store}>{regions}</FileViewHost> : regions}
   </ImagePreview></div></ToastProvider></StoreContext.Provider>;
 
   function onScroll(e: UIEvent<HTMLDivElement>) {

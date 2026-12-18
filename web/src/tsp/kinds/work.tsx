@@ -2,10 +2,12 @@ import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties 
 import { object } from "../../engine";
 import { classes, localButton, number, ownClick, pick, plain, text, type NodeView, type Renderers } from "../common";
 import { useClipboard } from "./clipboard";
+import { FileLink } from "./file-link";
 import { spans } from "./text";
 import { Icon, Keys, toolIcon } from "./symbols";
 import { ChangeCounts, changeCount, preparingWrite } from "./work-meta";
 import { clipLines, sameClip, type Clip } from "./layout";
+import { fileLocation } from "./project-paths";
 
 const records = (value: unknown) => Array.isArray(value) ? value.filter(object) : [];
 const formatTime = (ms: number) => ms < 1000 ? `${Math.round(ms)}ms` : ms < 60000
@@ -113,9 +115,10 @@ const Target = memo(function Target({ kind, value }: { kind: string; value: unkn
     });
   }
   if (kind === "path") {
-    const [, path = "", line] = value.match(/^(.*?)(:\d+(?:-\d+)?)?$/) ?? [];
+    const line = fileLocation.exec(value);
+    const path = line ? value.slice(0, line.index) : value;
     const split = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1;
-    return <><span className="dir">{path.slice(0, split)}</span><span className="name">{path.slice(split)}</span>{line && <span className="ln">{line}</span>}</>;
+    return <FileLink value={value}><span className="dir">{path.slice(0, split)}</span><span className="name">{path.slice(split)}</span>{line && <span className="ln">{line[0]}</span>}</FileLink>;
   }
   if (kind === "pattern" || kind === "query") return <><span className="q">“</span>{value}<span className="q">”</span></>;
   return value;

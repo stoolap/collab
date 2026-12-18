@@ -39,7 +39,7 @@ export function Picture({ blob, alt }: { blob: Asset; alt: string }) {
 
 export const OpenPreview = createContext<(id: string, trigger: HTMLElement) => void>(() => {});
 export const OpenPathPreview = createContext<((path: string, trigger: HTMLElement) => void) | undefined>(undefined);
-export const OpenLoadedImage = createContext<(path: string, trigger: HTMLElement, load: LoadImagePath) => void>(() => {});
+export const OpenLoadedImage = createContext<(path: string, trigger: HTMLElement | undefined, load: LoadImagePath) => void>(() => {});
 
 function usePreviewNode(store: ViewStore, id?: string) {
   const subscribe = useCallback((notify: () => void) => id ? store.subscribe(id, notify) : () => {}, [store, id]);
@@ -112,12 +112,12 @@ export function ImagePreview({ store, children }: { store: ViewStore; children: 
     setScale(undefined);
     setActive(id);
   }, [cancel]);
-  const openPath = useCallback((path: string, trigger: HTMLElement, read = load) => {
+  const openPath = useCallback((path: string, trigger: HTMLElement | undefined, read = load) => {
     if (!read) return;
     cancel();
     const request: NonNullable<typeof loading.current> = { stop: new AbortController() };
     loading.current = request;
-    previous.current = trigger;
+    previous.current = trigger ?? null;
     const title = path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
     setScale(undefined);
     setActive(undefined);
