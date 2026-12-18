@@ -17,6 +17,7 @@ import { verifyMembersPicker } from "./member-browser.mjs";
 import { verifyMessageActions } from "./message-actions-browser.mjs";
 import { ownedCwd } from "./owned-directory.mjs";
 import { pageFault } from "./page-faults.mjs";
+import { verifyQuestionCard } from "./question-browser.mjs";
 import { captureField, capturePreview, captureRecordings, installRecordingPage, verifyContent,
   verifyGestures, verifyReaderTypography, verifyReplyRhythm, verifyStandalone } from "./recording-browser.mjs";
 import { verifyScrolling, verifyThoughtScrolling, verifyThoughtSteps } from "./scroll-browser.mjs";
@@ -106,6 +107,7 @@ try {
       await verifyTrayReturn(ctx);
       await verifyReaderLayout(ctx);
       await verifyReplyRhythm(ctx);
+      await verifyQuestionCard(ctx);
     }
     const corpusRecords = run("recordings") ? await captureRecordings(ctx) : undefined;
     if (run("input")) await verifyFlow(evaluate);

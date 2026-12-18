@@ -1,0 +1,85 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { files } from "./image-browser.mjs";
+import { corpusScene } from "./recording-browser.mjs";
+
+const css = readFileSync(join(files, "collab.css"), "utf8");
+const questions = "dock.question.body.options0";
+const long = "Show only the empty state, and keep the saved report's header, footer and totals out of it until the member sends a new one.";
+
+// The paper-kite question card as collab draws it, with collab's sheet; `items` replaces its questions.
+function scene(items, step) {
+  const records = corpusScene(fileURLToPath(new URL("../fixtures/", import.meta.url)), "paper-kite-question");
+  const open = records.findIndex(record => record.verb === "o");
+  records.splice(open + 1, 0, { dir: "out", verb: "s", body: { sf: "s1", name: "collab", css } });
+  for (const record of records) if (record.verb === "o") record.body = { ...record.body, mode: "inline" };
+  if (items) records.push({ dir: "out", verb: "f", body: { sf: "s1", s: 37, ops: [["set", questions, { items, step }]] } });
+  return records;
+}
+
+const choice = (value, label, detail) => ({ value, label, ...detail && { detail } });
+const many = [0, 1, 2].map(n => ({ id: String(n), prompt: `Question ${n + 1}: should the empty preview keep its header?`, description: "Select one answer.",
+  choices: [choice("0", "Keep it", "Match the saved report."), choice("1", "Hide it", long), choice("2", "Ask again later", long), choice("other", "Other…")],
+  multi: false, required: true }));
+
+/** Where each part sits: `whole` inside every clipping box and on top at its corners, `covered`, `cut` or `hidden`. */
+const seen = `((card, el) => {
+  if (!el) return 'none';
+  const r = el.getBoundingClientRect(), root = el.getRootNode();
+  let top = 0, bottom = innerHeight;
+  for (let a = el.parentElement; a && a !== card.parentElement; a = a.parentElement) {
+    if (getComputedStyle(a).overflowY !== 'visible') { const c = a.getBoundingClientRect(); top = Math.max(top, c.top); bottom = Math.min(bottom, c.bottom); }
+  }
+  if (r.bottom <= top + 1 || r.top >= bottom - 1) return 'hidden';
+  if (r.top < top - 0.5 || r.bottom > bottom + 0.5) return 'cut';
+  const on = (x, y) => el.contains(root.elementFromPoint(x, y));
+  return [r.top + 2, r.bottom - 2].every(y => on(r.left + 8, y) && on(r.right - 8, y)) ? 'whole' : 'covered';
+})`;
+
+export async function verifyQuestionCard({ evaluate, send, shots, capture }) {
+  const root = "document.querySelector('main .tsp-surface').shadowRoot";
+  const look = `(() => {
+    const card = ${root}.querySelector("[data-role='collab.choice']"), find = text => [...card.querySelectorAll('button')].find(b => b.textContent.trim().startsWith(text));
+    const at = ${seen};
+    return { send: at(card, find('Send answers')), next: at(card, find('Next')), back: at(card, find('Back')), dismiss: at(card, find('Dismiss')),
+      other: at(card, find('Other')), focused: card.contains(${root}.activeElement) ? ${root}.activeElement.textContent.trim() : null };
+  })()`;
+  const key = async (code, key, keyCode) => {
+    // A browser's order: Enter's char activates a button unless its keydown was handled.
+    await send("Input.dispatchKeyEvent", { type: "rawKeyDown", key, code, windowsVirtualKeyCode: keyCode });
+    if (key === "Enter") await send("Input.dispatchKeyEvent", { type: "char", key, code, text: "\r" });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key, code, windowsVirtualKeyCode: keyCode });
+    await evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))");
+  };
+  for (const [width, height] of [[1100, 760], [768, 760], [360, 640]]) for (const [name, items, step] of [["one"], ["many", many, 2]]) {
+    for (const dark of [false, true]) {
+      const label = `question-${name}-${width}x${height}-${dark ? "dark" : "light"}`;
+      await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+      await evaluate(`window.drawRecording(${JSON.stringify(scene(items, step))}, null, ${dark}, true)`);
+      const got = await evaluate(look), where = JSON.stringify(got);
+      assert.equal(got.send, "whole", `${label}: Send answers shows whole without scrolling: ${where}`);
+      assert.equal(got.dismiss, "whole", `${label}: Dismiss shows whole: ${where}`);
+      assert.equal(got.back, step ? "whole" : "none", `${label}: Back shows whole after the first step: ${where}`);
+      if (shots) await capture(label);
+      // Tab walks the choices in order; the one it reaches scrolls clear of the actions, Other last.
+      await evaluate(`${root}.querySelector("[data-role='collab.choice'] .q-choice").focus()`);
+      for (const next of items ? ["Hide it", "Ask again later", "Other…"] : ["Hide it", "Other…"]) {
+        await key("Tab", "Tab", 9);
+        const now = await evaluate(look);
+        assert.ok(now.focused?.startsWith(next), `${label}: Tab reaches ${next}: ${JSON.stringify(now)}`);
+      }
+      const reached = await evaluate(look);
+      assert.equal(reached.other, "whole", `${label}: Other shows whole above the actions once focused: ${JSON.stringify(reached)}`);
+      if (shots) await capture(`${label}-other`);
+      const sent = await evaluate("window.recordingSent.length");
+      await key("Enter", "Enter", 13);
+      const change = (await evaluate(`window.recordingSent.slice(${sent})`)).map(message => message.body);
+      assert.deepEqual(change.map(({ ev, item, value }) => ({ ev, item, value })), [{ ev: "change", item: items ? "2" : "0", value: "other" }],
+        `${label}: Enter on Other sends the same change as a click: ${JSON.stringify(change)}`);
+    }
+  }
+  await evaluate("window.recording.dispose()");
+  console.log("Chromium: the question card keeps Send answers, Back and Dismiss in view and Tab brings Other into view, at 1100, 768 and 360 pixels in both themes");
+}

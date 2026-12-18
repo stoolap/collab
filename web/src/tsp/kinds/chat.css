@@ -117,7 +117,17 @@
 .q-req { color: var(--work-bad); }
 .q-desc { display: block; }
 .q-choice { display: flex; align-items: center; text-align: start; gap: var(--theme-space-6); border-radius: var(--theme-radius-small); padding: var(--theme-space-5) var(--theme-space-8); }
-.sf-questions[data-variant="steps"] .q-choices { flex-direction: column; }
+.sf-questions[data-variant="steps"] .q-choices { flex-direction: column; gap: var(--theme-space-4); }
+/* A step sits in a card that shares the dock with the composer: it keeps its rows close. */
+.sf-questions[data-variant="steps"] .q-body { gap: var(--theme-space-6); }
+.sf-questions[data-variant="steps"] .q-choice { padding-block: var(--theme-space-3); }
+/* When a short frame scrolls the questions, the step's actions stay at its bottom edge and the choices pass under
+   them; a focused choice scrolls clear of them. */
+.sf-questions[data-variant="steps"] .q-foot {
+  position: sticky; bottom: 0; z-index: 1; margin-inline: calc(-1 * var(--theme-space-10));
+  padding: var(--theme-space-4) var(--theme-space-10) 0; background: var(--card);
+}
+.sf-questions[data-variant="steps"] :is(.q-choice, .q-other) { scroll-margin-block-end: calc(var(--theme-button-height) + var(--theme-space-16)); }
 .q-q > button.q-head { display: flex; align-items: center; gap: var(--theme-space-8); width: 100%; text-align: start; border-color: transparent; padding: var(--theme-space-4); }
 .q-q > button.q-head:hover { background: var(--theme-hover-fill); }
 .q-sum { margin-inline-start: auto; }
