@@ -69,6 +69,9 @@ fn live_write_code_appends_in_tern_and_shows_only_eight_wrapped_terminal_rows() 
     assert_eq!(first["p"]["text"], "fn z");
     assert_eq!(first["p"]["lang"], "rs");
     assert_eq!(first["p"]["numbers"], true);
+    // a new file's lines: the web draws code in the success tone as added
+    // lines, as the finished card's diff (2361)
+    assert_eq!(first["p"]["tone"], "success");
     assert_eq!(tern_tools(&app)[0]["preview"], json!({ "tail": 8 }));
     let before = Doc::from_view(app.view()).unwrap();
     write_piece(&mut app, &mut call, "() {}", false);
@@ -636,4 +639,37 @@ fn a_denied_call_says_denied_and_a_rule_refusal_its_reason() {
     let ix = app.entries.iter().rposition(|e| e.text.starts_with("Bash cat")).unwrap();
     assert!(app.entries[ix].text.contains("collab's rule") && !app.entries[ix].text.contains("Denied"), "{}", app.entries[ix].text);
     assert!(app.ask_calls.is_empty() && app.denied.is_empty());
+}
+
+/// One stream event of a Write 300 lines in: its next line, the view,
+/// the ops Tern and the web get, and their JSON. The wire bytes go to
+/// stderr (2361).
+#[test]
+#[ignore = "measure with tests/bench-compare.sh"]
+fn live_write_event_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+    use tern_sdk::reconcile::Doc;
+
+    let mut app = app();
+    app.tern = true;
+    let mut call = agents::PartialCall::new("Write");
+    write_piece(&mut app, &mut call, r#"{"file_path":"src/new.rs","content":"fn start() {}"#, true);
+    for n in 0..300 {
+        write_piece(&mut app, &mut call, &format!(r#"\n    let value_{n} = compute({n}, \"text\");"#), false);
+    }
+    let mut doc = Doc::from_view(app.view()).unwrap();
+    let n: u64 = std::env::var("COLLAB_BENCH_LOOPS").expect("set loop count").parse().unwrap();
+    let mut wire = 0;
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = std::time::Instant::now();
+    for k in 0..n {
+        write_piece(&mut app, &mut call, &format!(r#"\n    let more_{k} = compute({k}, \"text\");"#), false);
+        let next = Doc::from_view(app.view()).unwrap();
+        wire += serde_json::to_vec(&doc.ops(&next, "s1")).unwrap().len();
+        doc = next;
+    }
+    let took = start.elapsed().as_nanos();
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - bytes);
+    eprintln!("wire bytes per event: {}", wire as u64 / n.max(1));
+    println!("COLLAB_BENCH {allocs} {bytes} {took}");
 }

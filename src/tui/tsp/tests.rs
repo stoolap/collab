@@ -11954,3 +11954,31 @@ fn a_send_from_a_watched_frame_keeps_its_member_after_the_view_moves() {
         assert_eq!(rx.try_iter().map(|p| p.body).collect::<Vec<_>>(), [sent], "button {button}: {watch:?} then {then}");
     }
 }
+
+/// A finished call that writes a new file shows its lines as added lines,
+/// numbered from 1, whichever harness made it (2361).
+#[test]
+fn a_new_files_lines_are_added_lines_in_every_harness() {
+    use serde_json::json;
+    let mut app = App::offline(&["c", "o", "a"]);
+    app.agents[1].harness = crate::harness::Kind::OpenAi;
+    app.agents[2].harness = crate::harness::Kind::Antigravity;
+    let (n, i) = crate::harness::native::patch::shown("*** Begin Patch\n*** Add File: o.rs\n+one\n+two\n*** End Patch", std::path::Path::new(""));
+    for (m, id, name, input) in [
+        (0, "c", "Write".to_owned(), json!({"file_path":"c.rs","content":"one\ntwo"})),
+        (1, "o", n, i),
+        (2, "a", "write_file".to_owned(), json!({"Path":"a.rs","Content":"one\ntwo"})),
+    ] {
+        app.agent_event(m, AgentEvent::ToolUse { id: id.into(), name, input });
+        app.agent_event(m, AgentEvent::ToolResult { id: id.into(), is_error: false, text: "ok".into() });
+    }
+    let view = app.view();
+    let tools: Vec<_> = view.regions()[0].unwrap().child_nodes().iter().filter(|n| n.kind() == "tool").collect();
+    assert_eq!(tools.len(), 3);
+    for (tool, path) in tools.into_iter().zip(["c.rs", "o.rs", "a.rs"]) {
+        assert_eq!(tool.props()["meta"], json!(["+2"]), "{path}");
+        let diff = tool.child_nodes().iter().find(|n| n.kind() == "diff").unwrap_or_else(|| panic!("{path}: no diff"));
+        assert_eq!(diff.props()["path"], path);
+        assert_eq!(diff.props()["hunks"], json!([{ "oldStart": 1, "newStart": 1, "lines": ["+one", "+two"] }]), "{path}");
+    }
+}

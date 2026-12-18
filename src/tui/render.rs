@@ -111,8 +111,9 @@ pub(super) fn edit_diff(tool: &str, input: &Value) -> Vec<(Mark, String)> {
             }
         }
         // the file is the content: its lines are numbered from 1
-        "Write" => {
-            add("", &text(input, "content"));
+        // (Antigravity's write_file names its fields Path and Content)
+        "Write" | "write_file" => {
+            add("", &text(input, if tool == "Write" { "content" } else { "Content" }));
             out.insert(0, (Mark::At, "@@ line 1".into()));
         }
         _ => {}

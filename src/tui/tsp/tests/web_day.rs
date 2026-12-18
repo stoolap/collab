@@ -366,6 +366,8 @@ fn validate_day(log: &str) {
                 assert!(text.ends_with("before touching the export generator."));
             }
             "main.24.live-code" => {
+                // a new file's lines, drawn as added lines (2361)
+                assert_eq!(node["p"]["tone"], "success");
                 assert!((5_000..=6_000).contains(&duration));
                 assert!(text.lines().count() >= 25);
                 assert!(text.ends_with("Total · 56.00"));

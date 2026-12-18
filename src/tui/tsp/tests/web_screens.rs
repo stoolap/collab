@@ -142,6 +142,56 @@ fn refused_patch_shot_fixture() {
     std::fs::write(&path, log).unwrap();
 }
 
+/// A new file's lines as added lines (2361): cedar's Write caught while it
+/// is written, and pine's finished Antigravity write_file, unfolded.
+/// COLLAB_NEW_FILE_TERN draws them in a Tern pane instead.
+#[test]
+#[ignore = "export new-file rows for the Tern and web shots"]
+fn new_file_rows_shot_fixture() {
+    use crate::runtime::agents::PartialCall;
+    use crate::tui::AgentEvent;
+
+    let mut app = App::offline(&["cedar", "pine"]);
+    app.agents[1].harness = crate::harness::Kind::Antigravity;
+    app.entry("robin", None, Kind::Mine, "Add a report row type and its test.".into(), String::new());
+    let row = "use std::fmt;\n\n/// One line of the report.\npub struct Row {\n    pub date: String,\n    pub amount: u64,\n}\n\nimpl fmt::Display for Row {\n    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {\n        write!(f, \"{} · {}\", self.date, self.amount)\n    }\n}\n";
+    app.agent_event(1, AgentEvent::ToolUse { id: "agy".into(), name: "write_file".into(), input: json!({"Path": "src/row.rs", "Content": row}) });
+    app.agent_event(1, AgentEvent::ToolResult { id: "agy".into(), is_error: false, text: "Wrote src/row.rs".into() });
+    let serial = app.entries.last().unwrap().serial;
+    app.on_msg(Msg::Entry(serial, EntryAction::Unfold(true)));
+    let dir = std::env::var_os("COLLAB_NEW_FILE_RECORDS");
+    let save = |app: &mut App, name: &str| {
+        let path = Path::new(dir.as_ref().unwrap()).join(name);
+        let _ = std::fs::remove_file(&path);
+        let log: String = record_as(&path, app, SurfaceOptions::inline()).lines().filter(|l| !l.contains(r#""verb":"x""#)).map(|l| format!("{l}\n")).collect();
+        std::fs::write(&path, log).unwrap();
+    };
+    if dir.is_some() {
+        save(&mut app, "new-file-done.jsonl");
+    }
+    let test = (1..=96)
+        .map(|n| format!("    assert_eq!(Row {{ date: \"2029-03-{n:02}\".into(), amount: {n} }}.to_string(), \"2029-03-{n:02} · {n}\");\n"))
+        .collect::<String>();
+    let input = json!({"file_path": "tests/row.rs", "content": format!("use report::Row;\n\n#[test]\nfn rows_print_their_date_and_amount() {{\n{test}}}\n")})
+        .to_string();
+    app.agents[0].status = Status::Working;
+    let mut call = PartialCall::new("Write");
+    let chars: Vec<char> = input.chars().collect();
+    for (k, piece) in chars[..chars.len() * 3 / 4].chunks(16).enumerate() {
+        if call.feed(&piece.iter().collect::<String>()) || k == 0 {
+            app.agent_event(0, call.preview("live", "Write".into(), k == 0));
+        }
+    }
+    if std::env::var_os("COLLAB_NEW_FILE_TERN").is_some() {
+        app.tern = true;
+        let session = super::super::connect().expect("run in a Tern pane");
+        let (_tx, rx) = mpsc::channel();
+        app.run_tsp(session, rx, &mut None, &mut false, None).unwrap();
+        return;
+    }
+    save(&mut app, "new-file-live.jsonl");
+}
+
 /// The Members window and /model picker of an eleven-member group with
 /// models of three providers and two of the user's endpoints, to shoot
 /// the same records in Tern and the web: members.jsonl and model.jsonl.

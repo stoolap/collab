@@ -307,11 +307,14 @@ fn antigravity_tool_runs_show_the_same_readable_actions() {
     ] {
         app.agent_event(0, AgentEvent::ToolUse { id: tool.into(), name: tool.into(), input });
         assert_eq!(app.agents[0].doing.as_deref(), Some(label));
-        assert_eq!(app.entries.last().unwrap().text, label);
+        // a new file's lines are added lines, as a Write's: its head counts them
+        let count = if tool == "write_file" { "  +1" } else { "" };
+        assert_eq!(app.entries.last().unwrap().text, format!("{label}{count}"));
         app.agent_event(0, AgentEvent::ToolResult { id: tool.into(), is_error: false, text: String::new() });
     }
+    // the write is a change to the code: it stands alone, and the run starts again after it
     let last = app.entries.last().unwrap();
-    assert_eq!(last.run + 1, 5);
+    assert_eq!(last.run + 1, 3);
     assert!(!last.hidden);
 }
 

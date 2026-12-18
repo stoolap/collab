@@ -349,6 +349,7 @@ impl App {
                 let run = if self.filter == Filter::All { 0 } else { e.run };
                 let serial = e.serial;
                 let path = line.target;
+                let writes = line.name == "Write";
                 let head = tool_card_parts(&e.who, line, style, status, run, !tail && patch.is_none(), named).key(serial);
                 let mut t = timed(head, e.remote_start.unwrap_or(e.since), e.took, state).on_toggle(move |c| Msg::Entry(serial, EntryAction::Unfold(!c)));
                 // a call the model still writes: "42 lines · Preparing"
@@ -365,7 +366,11 @@ impl App {
                         let hunk = ui::Hunk { lines: code.text.lines().map(str::to_owned).collect(), ..Default::default() };
                         return t.child(ui::diff().hunks(vec![hunk]).path(path.to_owned()).key("live-diff"));
                     }
-                    return t.child(ui::code(code.text.clone()).lang(lang.to_owned()).numbers(true).key("live-code"));
+                    // A Write's lines are a new file's: code, so each event
+                    // appends only its new text; in the success tone the web
+                    // draws them as added lines, as the finished card's diff.
+                    let code = ui::code(code.text.clone()).lang(lang.to_owned()).numbers(true).key("live-code");
+                    return t.child(if writes { code.tone(ui::Tone::Success) } else { code });
                 }
                 // a search's head says what it found: "5 matches in 4 files"
                 if let Some(m) = &e.matches {

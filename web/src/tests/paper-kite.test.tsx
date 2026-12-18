@@ -47,6 +47,8 @@ test("Paper Kite replaces the approval and publishes only new Write text", () =>
 });
 
 test("Paper Kite plays its conversation and decisions through the TSP view", async () => {
+  // collab's sheet has a @keyframes rule, and jsdom has no CSSKeyframesRule
+  if (typeof CSSKeyframesRule === "undefined") vi.stubGlobal("CSSKeyframesRule", class {});
   const host = document.createElement("main");
   document.body.append(host);
   const send = vi.fn();

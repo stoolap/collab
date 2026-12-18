@@ -17,6 +17,10 @@
 .sf-ln.mk { box-shadow: inset var(--theme-space-2) 0 var(--tc, var(--accent)); }
 .sf-ln.mk:not([data-tone="accent"]) { background: color-mix(in srgb, var(--tc, var(--accent)) 13%, transparent); }
 .sf-ln.mk .sf-gut { color: var(--tc, var(--accent)); }
+/* Code in the success tone is added lines: a diff's green ground and + mark. */
+.sf-code[data-tone="success"] .sf-ln { background: color-mix(in srgb, var(--tc) 12%, transparent); }
+.sf-code[data-tone="success"] .sf-ln::after { content: "+"; order: 1; color: var(--tc); user-select: none; }
+.sf-code[data-tone="success"] .sf-lt { order: 2; }
 .sf-code.matches .sf-ln:not(.mk) .sf-lt { color: var(--theme-muted); }
 .sf-ln.mk .sf-em, .sf-dl .sf-em { background: color-mix(in srgb, var(--change, var(--tc, var(--accent))) 29%, transparent); }
 .sf-code-more, .sf-ansi-more { margin-block: var(--theme-space-1); }

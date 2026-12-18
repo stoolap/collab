@@ -65,7 +65,9 @@ impl App {
         // the edit's head names the line it starts at: "lib.rs:5"; a Write's
         // whole file starts at 1, so not it
         let target = match e.diff.first() {
-            Some((Mark::At, at)) if name != "Write" => at.strip_prefix("@@ line ").map_or(target.to_owned(), |n| format!("{target}:{n}")),
+            Some((Mark::At, at)) if !matches!(name, "Write" | "write_file") => {
+                at.strip_prefix("@@ line ").map_or(target.to_owned(), |n| format!("{target}:{n}"))
+            }
             _ => target.to_owned(),
         };
         let target_style = match name {
