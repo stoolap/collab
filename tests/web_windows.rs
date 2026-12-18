@@ -163,7 +163,8 @@ fn enter_renews_the_code_and_ctrl_c_stops_the_browser_group() {
     let _interrupt = collab::mcp::stdio::Interrupt::catch();
     // SAFETY: only this test and the server are attached to the private console.
     assert_ne!(unsafe { GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0) }, 0);
-    assert!(until("Ctrl+C stops web serve", || server.0.try_wait().unwrap()).success());
+    let exit = until("Ctrl+C stops web serve", || server.0.try_wait().unwrap());
+    assert!(exit.success(), "web serve exited after Ctrl+C with {exit}:\n{}", fs::read_to_string(&output).unwrap_or_default());
     let status = collab(&repo, &home).arg("status").output().unwrap();
     assert!(status.status.success() && status.stdout.starts_with(b"collab is not running for "), "{status:?}");
 }
