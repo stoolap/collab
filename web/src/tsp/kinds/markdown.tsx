@@ -1,16 +1,19 @@
 import type { Token, Tokens } from "marked";
 import { createContext, Fragment, memo, useContext, useMemo, useRef, type MouseEvent, type ReactNode } from "react";
-import { imagePaths, isImagePath, splitBlocks, type Split } from "../content/markdown-tokens";
+import { headingSlug, imagePaths, isImagePath, splitBlocks, type Split } from "../content/markdown-tokens";
 import { classes, ownClick, text, type NodeView, type Renderers } from "../common";
 import { HighlightedFence } from "../content/highlight";
 import { useClipboard } from "./clipboard";
 import { FileLink, FileLinks } from "./file-link";
 import { OpenPathPreview } from "./image-preview";
+import type { renderHtml } from "./markdown-html";
 import { fileReferences, looksLikeFile } from "./project-paths";
 import { Icon } from "./symbols";
 import { ProseLink } from "./text";
 
 export const MarkdownImage = createContext<((href: string, alt: string) => ReactNode) | undefined>(undefined);
+
+export type DocumentMarkdown = Parameters<typeof renderHtml>[2] & { html?: typeof renderHtml };
 
 function ImageAlt({ href, alt }: { href: string; alt: string }) {
   const render = useContext(MarkdownImage);
@@ -54,19 +57,25 @@ const PathText = memo(function PathText({ value, code }: { value: string; code?:
 // Skip the path renderer for text with no extension, separator or line location.
 const pathText = (value: string, code?: boolean) => /[./:\\]/.test(value) ? <PathText value={value} code={code} /> : value;
 
-function inline(tokens?: Token[], paths = false): ReactNode {
-  return tokens?.map((part, i) => <Fragment key={i}>{phrase(part, paths)}</Fragment>);
+function markup(parts: Token[], nodes: ReactNode[], inline: boolean, document?: DocumentMarkdown) {
+  if (!document?.html || !parts.some(part => part.type === "html")) return nodes;
+  return document.html(parts.map((part, i) => part.type === "html" || part.type === "space" ? { html: part.raw } : { node: nodes[i] }), inline, document) ?? nodes;
+}
+
+function inline(tokens?: Token[], paths = false, document?: DocumentMarkdown): ReactNode {
+  if (!tokens) return;
+  return markup(tokens, tokens.map((part, i) => <Fragment key={i}>{phrase(part, paths, document)}</Fragment>), true, document);
 }
 
 export const MarkdownTitle = memo(function MarkdownTitle({ title }: { title: Tokens.Strong }) {
   return phrase(title);
 });
 
-function phrase(part: Token, paths = false): ReactNode {
+function phrase(part: Token, paths = false, document?: DocumentMarkdown): ReactNode {
   switch (part.type) {
-    case "strong": return <strong>{inline((part as Tokens.Strong).tokens, paths)}</strong>;
-    case "em": return <em>{inline((part as Tokens.Em).tokens, paths)}</em>;
-    case "del": return <del>{inline((part as Tokens.Del).tokens, paths)}</del>;
+    case "strong": return <strong>{inline((part as Tokens.Strong).tokens, paths, document)}</strong>;
+    case "em": return <em>{inline((part as Tokens.Em).tokens, paths, document)}</em>;
+    case "del": return <del>{inline((part as Tokens.Del).tokens, paths, document)}</del>;
     case "codespan": {
       const { text } = part as Tokens.Codespan;
       return <code>{paths ? pathText(text, true) : text}</code>;
@@ -75,6 +84,7 @@ function phrase(part: Token, paths = false): ReactNode {
     case "escape": return (part as Tokens.Escape).text;
     case "link": {
       const { href, tokens } = part as Tokens.Link;
+      if (document) return document.link(href, inline(tokens, false, document));
       return <ProseLink href={href}>{inline(tokens)}</ProseLink>;
     }
     case "image": {
@@ -83,14 +93,14 @@ function phrase(part: Token, paths = false): ReactNode {
     }
     case "text": {
       const { text, tokens } = part as Tokens.Text;
-      return tokens ? inline(tokens, paths) : paths ? pathText(text) : text;
+      return tokens ? inline(tokens, paths, document) : paths ? pathText(text) : text;
     }
     default: return part.raw; // Raw HTML and unsupported inline syntax are inert text.
   }
 }
 
-function nested(parts: Token[], showHead: boolean, paths: boolean): ReactNode {
-  return parts.map((part, i) => <Fragment key={i}>{block(part, showHead, paths)}</Fragment>);
+function nested(parts: Token[], showHead: boolean, paths: boolean, document?: DocumentMarkdown): ReactNode {
+  return markup(parts, parts.map((part, i) => <Fragment key={i}>{block(part, showHead, paths, undefined, undefined, document)}</Fragment>), false, document);
 }
 
 // A streamed fence draws on every chunk; its head draws only when the language changes.
@@ -114,10 +124,10 @@ function Fence({ part, showHead }: { part: Tokens.Code; showHead: boolean }) {
 }
 
 const severity = /^(?:high|medium|low)$/i;
-function Table({ table, paths }: { table: Tokens.Table; paths: boolean }) {
+function Table({ table, paths, document }: { table: Tokens.Table; paths: boolean; document?: DocumentMarkdown }) {
   const cell = (value: Tokens.TableCell) => {
     const label = value.text;
-    return severity.test(label) ? <span className={`sev ${label.toLowerCase()}`}><i />{label}</span> : inline(value.tokens, paths);
+    return severity.test(label) ? <span className={`sev ${label.toLowerCase()}`}><i />{label}</span> : inline(value.tokens, paths, document);
   };
   return <div className="tbl"><table>
     <thead><tr>{table.header.map((c, i) => <th key={i} style={{ textAlign: c.align ?? undefined }}>{cell(c)}</th>)}</tr></thead>
@@ -125,60 +135,56 @@ function Table({ table, paths }: { table: Tokens.Table; paths: boolean }) {
   </table></div>;
 }
 
-function List({ list, showHead, paths }: { list: Tokens.List; showHead: boolean; paths: boolean }) {
+function List({ list, showHead, paths, document }: { list: Tokens.List; showHead: boolean; paths: boolean; document?: DocumentMarkdown }) {
   const Tag = list.ordered ? "ol" : "ul";
   return <Tag start={typeof list.start === "number" ? list.start : undefined} className={list.items.some(item => item.task) ? "tasks" : undefined}>
     {list.items.map((item, i) => <li key={i} className={item.task ? classes("task", !!item.checked && "done") : undefined}>
       {item.task && <span className={classes("cb", !!item.checked && "on")} role="checkbox" aria-checked={!!item.checked} aria-readonly="true" />}
-      <div className="li-t">{nested(item.tokens.filter(token => token.type !== "checkbox"), showHead, paths)}</div>
+      <div className="li-t">{nested(item.tokens.filter(token => token.type !== "checkbox"), showHead, paths, document)}</div>
     </li>)}
   </Tag>;
 }
 
-function block(part: Token, showHead: boolean, paths: boolean, headingId?: string, prefix?: string): ReactNode {
+function block(part: Token, showHead: boolean, paths: boolean, headingId?: string, prefix?: string, document?: DocumentMarkdown): ReactNode {
   switch (part.type) {
     case "space": case "def": return null;
     case "heading": {
       const { depth, tokens } = part as Tokens.Heading;
       const Heading = `h${Math.min(4, depth)}` as "h1" | "h2" | "h3" | "h4";
-      return <Heading id={headingId} className={depth > 4 ? `h${depth}` : undefined} data-rank={depth}>{inline(tokens, paths)}</Heading>;
+      return <Heading id={headingId} className={depth > 4 ? `h${depth}` : undefined} data-rank={depth}>{inline(tokens, paths, document)}</Heading>;
     }
     case "paragraph": {
       const { tokens } = part as Tokens.Paragraph;
-      return <p className={tokens.length === 1 && tokens[0].type === "strong" ? "strong-line" : undefined}>{prefix}{inline(tokens, paths)}</p>;
+      return <p className={tokens.length === 1 && tokens[0].type === "strong" ? "strong-line" : undefined}>{prefix}{inline(tokens, paths, document)}</p>;
     }
-    case "text": return phrase(part, paths);
+    case "text": return phrase(part, paths, document);
     case "code": return <Fence part={part as Tokens.Code} showHead={showHead} />;
     case "blockquote": {
       const quote = part as Tokens.Blockquote;
       const callout = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION|INSIGHT)\][ \t]*([^\n]*)\n?/i.exec(quote.text);
-      if (!callout) return <blockquote>{nested(quote.tokens, showHead, paths)}</blockquote>;
+      if (!callout) return <blockquote>{nested(quote.tokens, showHead, paths, document)}</blockquote>;
       const kind = callout[1].toLowerCase();
       return <div className={`callout ${kind}`}><span className="co-ic" aria-hidden="true">{kind === "warning" || kind === "caution" ? "△" : "•"}</span>
         <div className="co-body"><div className="co-title">{callout[2] || `${kind[0].toUpperCase()}${kind.slice(1)}`}</div>
-          {nested(splitBlocks(quote.text.slice(callout[0].length)).tokens, showHead, paths)}</div>
+          {nested(splitBlocks(quote.text.slice(callout[0].length)).tokens, showHead, paths, document)}</div>
       </div>;
     }
-    case "list": return <List list={part as Tokens.List} showHead={showHead} paths={paths} />;
-    case "table": return <Table table={part as Tokens.Table} paths={paths} />;
+    case "list": return <List list={part as Tokens.List} showHead={showHead} paths={paths} document={document} />;
+    case "table": return <Table table={part as Tokens.Table} paths={paths} document={document} />;
     case "hr": return <hr />;
     case "html": return <div className="md-html">{part.raw}</div>;
     default: return part.raw;
   }
 }
 
-const Block = memo(function Block({ part, streaming, showHead, headingId, prefix }: { part: Token; streaming: boolean; showHead: boolean; headingId?: string; prefix?: string }) {
+const Block = memo(function Block({ part, streaming, showHead, headingId, prefix, document }: { part: Token; streaming: boolean; showHead: boolean; headingId?: string; prefix?: string; document?: DocumentMarkdown }) {
   const images = useContext(OpenPathPreview);
   const files = useContext(FileLinks);
-  const body = block(part, showHead, images !== undefined || files !== undefined, headingId, prefix);
+  const body = block(part, showHead, !document && (images !== undefined || files !== undefined), headingId, prefix, document);
   return body === null ? null : <div className={classes("md", streaming && "streaming")}>{body}</div>;
 });
 
-function headingKey(part: Token) {
-  return (part as Tokens.Heading).text.toLowerCase().replace(/[\p{P}\p{S}]/gu, char => char === "-" || char === "_" ? char : "").trim().replace(/\s/g, "-");
-}
-
-export function markdownBlocks(parts: Token[], streaming: boolean, showHead: boolean, prefix?: string) {
+export function markdownBlocks(parts: Token[], streaming: boolean, showHead: boolean, prefix?: string, document?: DocumentMarkdown) {
   let headings: Map<string, number> | undefined;
   let tail = parts.length - 1;
   if (parts[tail]?.type === "space") tail--;
@@ -189,15 +195,15 @@ export function markdownBlocks(parts: Token[], streaming: boolean, showHead: boo
     let headingId;
     if (part.type === "heading") {
       headings ??= new Map();
-      const slug = headingKey(part);
+      const slug = headingSlug((part as Tokens.Heading).text);
       const repeats = headings.get(slug) ?? 0;
       headings.set(slug, repeats + 1);
       headingId = `h-${slug}${repeats ? `-${repeats}` : ""}`;
     }
     blocks.push(<Block key={i} part={part} streaming={streaming && i === tail} showHead={showHead} headingId={headingId}
-      prefix={i === 0 && part.type === "paragraph" ? prefix : undefined} />);
+      prefix={i === 0 && part.type === "paragraph" ? prefix : undefined} document={document} />);
   }
-  return blocks;
+  return document ? markup(parts, blocks, false, document) : blocks;
 }
 
 export function MarkdownView({ node: { props: p }, attrs }: NodeView) {

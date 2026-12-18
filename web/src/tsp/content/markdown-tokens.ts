@@ -1,4 +1,4 @@
-import { Lexer, type Links, type MarkedOptions, type Token, type Tokens } from "marked";
+import { Lexer, walkTokens, type Links, type MarkedOptions, type Token, type Tokens } from "marked";
 
 const OPTIONS: MarkedOptions = { gfm: true };
 
@@ -13,6 +13,16 @@ export interface Split {
 }
 
 const rawLength = (ts: Token[]) => ts.reduce((n, t) => n + t.raw.length, 0);
+
+export function hasHtmlTokens(tokens: Token[]) {
+  let html = false;
+  walkTokens(tokens, token => { if (token.type === "html") html = true; });
+  return html;
+}
+
+export function headingSlug(text: string) {
+  return text.toLowerCase().replace(/[\p{P}\p{S}]/gu, char => char === "-" || char === "_" ? char : "").trim().replace(/\s/g, "-");
+}
 
 /**
  * Splits text into blocks; when the text only grew, it splits again from the last block on and keeps

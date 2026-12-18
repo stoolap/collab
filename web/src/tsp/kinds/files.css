@@ -39,6 +39,9 @@
 .sf-file-details { white-space: nowrap; }
 .sf-file-content { min-width: 0; overflow: auto; overscroll-behavior: contain; padding: var(--theme-space-12); }
 .sf-file-markdown { max-width: var(--sf-reader-column); margin-inline: auto; }
+.sf-md.sf-file-markdown :where(p, .li-t, blockquote) { white-space: normal; }
+.sf-file-md-picture { display: inline-block; max-width: 100%; }
+.sf-file-md-picture :is(img, svg) { display: block; width: 100%; height: 100%; object-fit: contain; }
 .sf-file-content .sf-code { width: 100%; }
 .sf-file-content .sf-code-head { display: none; }
 /* The editor fills the window: the text area scrolls, the line numbers follow it. */

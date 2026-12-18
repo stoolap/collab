@@ -1,24 +1,28 @@
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { localButton, plain } from "../common";
-import { splitBlocks } from "../content/markdown-tokens";
+import { decodeRaster, type Asset } from "../content/blobs";
+import { hasHtmlTokens, linkKind, splitBlocks } from "../content/markdown-tokens";
 import { sourceColorLimit, sourceLanguage } from "../content/source-colors";
 import { SourceSyntax, useSourceColors } from "../content/source-syntax";
+import { parseSvg } from "../content/svg";
 import type { ViewStore } from "../store";
 import { CodeView, sourceLines } from "./code";
 import { FileEditor, FileQuestion, diskText, editorText, indentUnit, lineEnds } from "./file-editor";
 import { FileLinks, FileTreeNavigation, type FileRequest } from "./file-link";
 import type { ProjectFiles } from "./files";
-import { OpenLoadedImage, OpenPathPreview } from "./image-preview";
+import { OpenLoadedImage, OpenPathPreview, Picture } from "./image-preview";
+import type { renderHtml } from "./markdown-html";
 import { MarkdownImage, markdownBlocks } from "./markdown";
 import { Modal } from "./modal";
 import { isRasterFile, projectName, type ProjectPath } from "./project-paths";
 import { Icon } from "./symbols";
+import { ProseLink } from "./text";
 
 // Resolve a Markdown image relative to the document, without ever making it a browser URL.
 export function imageInProject(file: string, href: string) {
   let path: string;
   try { path = decodeURIComponent(href); } catch { return undefined; }
-  if (!path || path.startsWith("/") || /[:\\\0?#]/.test(path)) return undefined;
+  if (!path || path.startsWith("/") || /[:\\\u0000-\u001f\u007f?#]/.test(path)) return undefined;
   const parts = file.split("/").slice(0, -1);
   for (const part of path.split("/")) {
     if (part === "..") {
@@ -30,15 +34,85 @@ export function imageInProject(file: string, href: string) {
   return parts.join("/") || undefined;
 }
 
+type ImageReads = Pick<ProjectFiles, "read" | "image">;
+
+function documentImages(provider: ProjectFiles): ImageReads {
+  // The project server cancels the previous read when a new file or image read starts.
+  let pending = Promise.resolve();
+  const afterRead = <T,>(load: () => Promise<T>, signal: AbortSignal) => {
+    const result = pending.then(() => { signal.throwIfAborted(); return load(); });
+    pending = result.then(() => {}, () => {});
+    return result;
+  };
+  return {
+    read: (path, signal) => afterRead(() => provider.read(path, signal), signal),
+    image: (path, signal) => afterRead(() => provider.image(path, signal), signal),
+  };
+}
+
+function DocumentImage({ path, alt, width, height, provider }: {
+  path: string; alt: string; width?: number; height?: number; provider: ImageReads;
+}) {
+  const [asset, setAsset] = useState<Asset>();
+  useEffect(() => {
+    const stop = new AbortController();
+    let src: string | undefined;
+    const load = async () => {
+      if (/\.svg$/i.test(path)) {
+        const source = await provider.read(path, stop.signal);
+        if (stop.signal.aborted || source.length > 256 * 1024) return;
+        const vector = parseSvg(source);
+        if (vector) setAsset({ ...vector, src: "" });
+      } else if (isRasterFile(path)) {
+        const bytes = await provider.image(path, stop.signal);
+        if (stop.signal.aborted) return;
+        const raster = await decodeRaster(bytes);
+        if (!raster) return;
+        if (stop.signal.aborted) URL.revokeObjectURL(raster.src);
+        else { src = raster.src; setAsset(raster); }
+      }
+    };
+    void load().catch(() => { /* Display alternate text if an image is unavailable. */ });
+    return () => { stop.abort(); if (src) URL.revokeObjectURL(src); };
+  }, [path, provider]);
+  if (!asset) return <span className="md-img-alt">{alt}</span>;
+  const w = width ?? (height ? asset.width * height / asset.height : asset.width);
+  return <span className="sf-file-md-picture" style={{ width: w, aspectRatio: `${w} / ${height ?? (w * asset.height / asset.width)}` }}>
+    <Picture blob={asset} alt={alt} />
+  </span>;
+}
+
 function FileMarkdown({ source, path, provider }: { source: string; path: string; provider: ProjectFiles }) {
   const open = useContext(OpenLoadedImage);
-  const blocks = useMemo(() => markdownBlocks(splitBlocks(source).tokens, false, false), [source]);
-  return <FileLinks.Provider value={undefined}><OpenPathPreview.Provider value={undefined}><MarkdownImage.Provider value={(href, alt) => {
+  const [html, setHtml] = useState<typeof renderHtml>();
+  const images = useMemo(() => documentImages(provider), [path, provider]);
+  const tokens = useMemo(() => splitBlocks(source).tokens, [source]);
+  const hasMarkup = useMemo(() => source.includes("<") && hasHtmlTokens(tokens), [source, tokens]);
+  useEffect(() => {
+    if (!hasMarkup) return;
+    let active = true;
+    void import("./markdown-html").then(module => { if (active) setHtml(() => module.renderHtml); }, () => {});
+    return () => { active = false; };
+  }, [hasMarkup]);
+  const blocks = useMemo(() => markdownBlocks(tokens, false, false, undefined, {
+    html,
+    link(href, children) {
+      if (href.startsWith("#") || linkKind(href) === "web") return <ProseLink href={href}>{children}</ProseLink>;
+      const target = imageInProject(path, href);
+      return target ? <ProseLink href={target.split("/").map(encodeURIComponent).join("/")}>{children}</ProseLink> : children;
+    },
+    image(src, alt, width, height) {
+      const target = imageInProject(path, src);
+      return target ? <DocumentImage key={target} path={target} provider={images} alt={alt} width={width} height={height} />
+        : <span className="md-img-alt">{alt}</span>;
+    },
+  }), [tokens, path, images, html]);
+  return <OpenPathPreview.Provider value={undefined}><MarkdownImage.Provider value={(href, alt) => {
     const image = imageInProject(path, href);
-    return image && <button type="button" className="sf-file-image" onClick={e => open(image, e.currentTarget, provider.image)}>
+    return image && <button type="button" className="sf-file-image" onClick={e => open(image, e.currentTarget, images.image)}>
       <Icon name="image" />{alt || href}
     </button> || undefined;
-  }}><div className="sf-md sf-file-markdown">{blocks}</div></MarkdownImage.Provider></OpenPathPreview.Provider></FileLinks.Provider>;
+  }}><div className="sf-md sf-file-markdown">{blocks}</div></MarkdownImage.Provider></OpenPathPreview.Provider>;
 }
 
 const pageLines = 500;

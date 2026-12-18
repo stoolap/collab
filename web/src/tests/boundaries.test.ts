@@ -366,7 +366,7 @@ function structureViolations(files: ReadonlyMap<string, string>, entries: string
 }
 
 function runtimeDependencyViolations(dependencies: Record<string, string>): string[] {
-  const allowed = ["lucide", "marked", "react", "react-dom", "refractor"];
+  const allowed = ["lucide", "marked", "parse5", "react", "react-dom", "refractor"];
   return [
     ...Object.keys(dependencies).filter(name => !allowed.includes(name)).map(name => `package.json: unexpected runtime dependency ${name}`),
     ...allowed.filter(name => !Object.hasOwn(dependencies, name)).map(name => `package.json: missing runtime dependency ${name}`),

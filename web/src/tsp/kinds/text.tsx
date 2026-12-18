@@ -39,9 +39,11 @@ export function ProseLink({ href, children, className }: { href: string; childre
         e.stopPropagation();
         if (!href.startsWith("#")) return;
         e.preventDefault();
-        const slug = href.slice(1);
-        const heading = Array.from(e.currentTarget.closest(".sf-md")?.querySelectorAll<HTMLElement>("[id]") ?? [])
-          .find(heading => heading.id === slug || heading.id === `h-${slug}`);
+        let slug = href.slice(1);
+        try { slug = decodeURIComponent(slug); } catch { /* Keep an unescaped percent sign. */ }
+        const headings = Array.from(e.currentTarget.closest(".sf-md")?.querySelectorAll<HTMLElement>("[id]") ?? []);
+        const heading = headings.find(heading => heading.id === slug || heading.id === `h-${slug}`) ??
+          headings.find(heading => heading.id === `html-h-${slug}`);
         if (heading) revealElement(heading, "start");
       }}>{children}</a>
     : <FileLink href value={href} className={className}>{children}</FileLink>;
