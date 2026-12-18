@@ -60,6 +60,8 @@ jobs:
   build:
     needs: [release-key, web-page, rust-licenses]
     strategy:
+      # one rehearsal shows every platform; release still needs them all
+      fail-fast: false
       matrix:
         include:
           # the oldest runners, so the binary needs no newer glibc than theirs
