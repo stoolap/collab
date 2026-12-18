@@ -55,9 +55,13 @@
   display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   font: var(--theme-ui-size) / var(--theme-ui-line) var(--sf-sans); letter-spacing: var(--theme-tracking);
   font-variant-numeric: var(--theme-numbers); --sf-reader-column: 720px;
+  /* The app window draws the top edge and its junctions; a browser tab already has a toolbar edge. */
+  @media (display-mode: standalone), (display-mode: minimal-ui), (display-mode: window-controls-overlay) {
+    --sf-reader-window-trim: "";
+  }
 }
 .sf-reader::before {
-  content: ""; position: absolute; top: 0; left: var(--sf-reader-left, 0px); right: var(--sf-reader-right, 0px);
+  content: var(--sf-reader-window-trim, none); position: absolute; top: 0; left: var(--sf-reader-left, 0px); right: var(--sf-reader-right, 0px);
   border-top: var(--theme-panel-divider); pointer-events: none;
 }
 /* Keep the rule under a moving panel. The panel draws its junction at its visible edge. */

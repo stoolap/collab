@@ -93,7 +93,7 @@
   & > .sf-ov-card > .sf-ov-head { box-shadow: none; }
   /* Extend the panel's surface behind the Reader's corner. Both parts follow the sliding card. */
   & > .sf-ov-card::before, & > .sf-ov-card::after {
-    content: ""; position: absolute; top: 0; width: var(--sf-junction-radius); height: var(--sf-junction-radius);
+    content: var(--sf-reader-window-trim, none); position: absolute; top: 0; width: var(--sf-junction-radius); height: var(--sf-junction-radius);
     pointer-events: none;
   }
   & > .sf-ov-card, & > .sf-ov-card::before { background: var(--theme-docked-panel); }

@@ -224,6 +224,21 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
   const messages = scrollFrame(2, [["add", "messages", "layer", null, { id: "messages", k: "overlay",
     p: { side: "right", head: "My messages", size: "md" }, c: [{ id: "post", k: "text", p: { text: "The flight checks are ready." } }] }]]);
   const messageCard = node('[data-id="messages"] .sf-ov-card');
+  // Headless Chromium cannot change display-mode through CDP. Enable the actual installed-app
+  // media rule in the fixture's shadow sheet and leave the real browser mode untouched until then.
+  const emulateInstalled = async () => assert.deepEqual(await evaluate(`(() => {
+    const conditions = [];
+    const visit = rules => {
+      for (const rule of rules) {
+        if (rule instanceof CSSMediaRule && rule.conditionText.includes('display-mode:')) {
+          conditions.push(rule.conditionText);
+          rule.media.mediaText = 'all';
+        } else if (rule.cssRules) visit(rule.cssRules);
+      }
+    };
+    visit(${root}.querySelector('style').sheet.cssRules);
+    return conditions;
+  })()`), ["(display-mode: standalone), (display-mode: minimal-ui), (display-mode: window-controls-overlay)"]);
   const settled = () => wait(`[...${root}.querySelectorAll('.sf-overlay[data-beside] > .sf-ov-card')]
     .every(card => card.getAnimations().every(animation => !animation.pending && animation.playState !== 'running'))`);
   const verifyTopLine = async (state, moving = false) => {
@@ -268,11 +283,47 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     })()`);
     assert.equal(problem, null, `the top line meets the divider (${state}): ${JSON.stringify(problem)}`);
   };
+  // At 1100 px the tree and a small right panel can dock individually, not together.
+  const smallMessages = structuredClone(messages);
+  smallMessages.body.ops[0][4].p.size = "sm";
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  await size(1100);
+  for (const dark of [true, false]) {
+    for (const side of ["left", "right"]) {
+      await evaluate(`localStorage.removeItem(${JSON.stringify(key)})`);
+      await draw(dark);
+      if (side === "left") await clickKind("folder");
+      else await evaluate(`kind.accept(${JSON.stringify(smallMessages)})`);
+      const card = side === "left" ? node(".sf-file-card") : messageCard;
+      await wait(`${card}?.parentElement.hasAttribute('data-beside')`);
+      for (const mode of ["browser", "standalone"]) {
+        const installed = mode !== "browser";
+        if (installed) await emulateInstalled();
+        const look = await evaluate(`(() => {
+          const card = ${card}, reader = ${node(".sf-reader")};
+          const panel = getComputedStyle(card), page = getComputedStyle(reader);
+          const backing = getComputedStyle(card, '::before'), corner = getComputedStyle(card, '::after');
+          return { browser: matchMedia('(display-mode: browser)').matches,
+            line: getComputedStyle(reader, '::before').content, backing: backing.content, corner: corner.content,
+            fill: panel.backgroundColor, page: page.backgroundColor,
+            backingFill: backing.backgroundColor, radius: corner.${side === "left" ? "borderTopLeftRadius" : "borderTopRightRadius"},
+            divider: panel.${side === "left" ? "borderRightWidth" : "borderLeftWidth"} };
+        })()`);
+        assert.equal(look.browser, true, "Chromium runs as a browser tab");
+        const content = installed ? '""' : "none";
+        assert.deepEqual([look.line, look.backing, look.corner], [content, content, content], `${mode}, ${side} panel`);
+        assert.notEqual(look.fill, look.page);
+        assert.equal(look.divider, "1px");
+        if (installed) assert.deepEqual([look.backingFill, look.radius], [look.fill, "10px"]);
+        if (shots) await capture(`project-${side}-1100-${mode}-${dark ? "dark" : "light"}`);
+      }
+    }
+  }
   for (const dark of [true, false]) {
     await size(1470);
     await evaluate(`localStorage.removeItem(${JSON.stringify(key)})`);
     await draw(dark);
+    await emulateInstalled();
     await clickKind("folder");
     await wait(node(row("docs")));
     await clickKind(row("docs"));
@@ -348,6 +399,7 @@ Time 13:45, 2/3 tests, v0.9.60 and 1.5 ms. Open missing.txt or /tmp/preview.png.
     }
     await evaluate(`localStorage.removeItem(${JSON.stringify(key)})`);
     await draw(dark);
+    await emulateInstalled();
     await verifyTopLine("no panel");
     await clickKind("folder");
     await wait(`${node(".sf-reader")}?.style.getPropertyValue('--sf-reader-left') === '300px'`);
