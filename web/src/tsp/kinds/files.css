@@ -1,6 +1,5 @@
-/* This panel uses the same side sheet geometry as Messages. */
-.sf-overlay.sf-file-sheet { overflow: visible; }
-.sf-overlay.at-side > .sf-file-card { box-shadow: var(--theme-raised-surface-shadow); }
+/* Keep the shared sheet surface and inset separator, without its outer shadow. */
+.sf-overlay.at-side.sf-file-sheet { --ov-size: var(--theme-file-tree-width); --sf-ov-elevation: 0 0 transparent; }
 .sf-file-away { display: none; }
 .sf-file-card button, .sf-changes .sf-file-image {
   appearance: none; border: 0; border-radius: var(--theme-radius-small);
@@ -29,6 +28,7 @@
 .sf-file-note { color: var(--theme-muted); }
 .sf-file-viewer { pointer-events: auto; }
 .sf-file-content { min-width: 0; overflow: auto; overscroll-behavior: contain; padding: var(--theme-space-12); }
+.sf-file-markdown { max-width: var(--sf-reader-column); margin-inline: auto; }
 .sf-file-content .sf-code { width: 100%; }
 .sf-file-content .sf-code-head { display: none; }
 .sf-file-pages { display: flex; align-items: center; justify-content: space-between; gap: var(--theme-space-6); }

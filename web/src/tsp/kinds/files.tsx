@@ -148,7 +148,7 @@ function FileTree({ id, root, provider, initial, onExpanded, close }: {
   }
 
   let index = 0;
-  return <div className="sf-overlay at-side side-left inset sf-file-sheet" onPointerUp={e => e.stopPropagation()} onKeyDown={e => {
+  return <div className="sf-overlay at-side side-left sf-file-sheet" onPointerUp={e => e.stopPropagation()} onKeyDown={e => {
     if (e.key !== "Escape" || e.defaultPrevented) return;
     e.preventDefault(); e.stopPropagation(); close();
   }}>

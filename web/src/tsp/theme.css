@@ -223,6 +223,7 @@
   --img-preview-control-gap: 6px;
   --img-preview-control: 36px;
   --img-preview-radius: var(--theme-radius-small);
+  --theme-file-tree-width: 300px;
   /* Recorded changes: a run head's count as a button, its file list on hover and the window of diffs. */
   --theme-changes-backdrop: var(--theme-dim);
   --theme-changes-margin: clamp(0px, 3vw, 40px);

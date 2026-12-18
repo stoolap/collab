@@ -29,13 +29,13 @@ export function imageInProject(file: string, href: string) {
 
 function FileMarkdown({ source, path, provider }: { source: string; path: string; provider: ProjectFiles }) {
   const open = useContext(OpenLoadedImage);
-  const blocks = useMemo(() => markdownBlocks(splitBlocks(source).tokens, false, true), [source]);
+  const blocks = useMemo(() => markdownBlocks(splitBlocks(source).tokens, false, false), [source]);
   return <FileLinks.Provider value={undefined}><OpenPathPreview.Provider value={undefined}><MarkdownImage.Provider value={(href, alt) => {
     const image = imageInProject(path, href);
     return image && <button type="button" className="sf-file-image" onClick={e => open(image, e.currentTarget, provider.image)}>
       <Icon name="image" />{alt || href}
     </button> || undefined;
-  }}>{blocks}</MarkdownImage.Provider></OpenPathPreview.Provider></FileLinks.Provider>;
+  }}><div className="sf-md sf-file-markdown">{blocks}</div></MarkdownImage.Provider></OpenPathPreview.Provider></FileLinks.Provider>;
 }
 
 const pageLines = 500;
