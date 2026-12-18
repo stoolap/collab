@@ -38,7 +38,7 @@ stop_serve() {
       cat "$work/status.txt" >&2
       case $(uname -s) in
         MINGW* | MSYS* | CYGWIN*)
-          powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { \$_.Name -match 'collab|git' } | Format-List ProcessId,ParentProcessId,CommandLine" >&2 || true
+          powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { \$_.Name -match 'collab|git' } | Format-Table Name,ProcessId,ParentProcessId" >&2 || true
           ;;
         *) ps -eo pid,ppid,args | grep -F "$bin" | grep -v grep >&2 || true ;;
       esac
