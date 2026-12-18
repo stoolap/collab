@@ -52,8 +52,10 @@ for (const host of ["127.0.0.1", "localhost"]) {
         // Simulate opening the live surface without exchanging a pairing code.
         connection.hidden = true;
         surface.hidden = false;
+        document.documentElement.setAttribute('data-live-connected', '');
         const canvas = root.backgroundColor;
         const body = getComputedStyle(document.body).backgroundColor;
+        document.documentElement.removeAttribute('data-live-connected');
         surface.hidden = true;
         connection.hidden = false;
         const colors = { panel, title: rgb(active[0].content), fallback: rgb(${JSON.stringify(app.theme_color)}),

@@ -11,6 +11,7 @@ import { SystemNotices, texts } from "./notify";
 import { notifySwitch } from "./notify-switch";
 
 const surface = document.querySelector<HTMLElement>("#surface")!;
+const root = document.documentElement;
 const panel = document.querySelector<HTMLElement>("#connection")!;
 const status = document.querySelector<HTMLElement>("#status")!;
 const form = document.querySelector<HTMLFormElement>("#pair")!;
@@ -153,6 +154,7 @@ function closeSurface() {
   offer.hidden = true;
   keepClear.disconnect();
   notices.close();
+  root.removeAttribute("data-live-connected");
   surface.hidden = true;
   panel.hidden = false;
   if (interrupted) showNotice("Image upload canceled. Your draft is unchanged.");
@@ -195,6 +197,7 @@ const link = new LiveLink(endpoint, saved, {
     panel.hidden = true;
     form.hidden = true;
     clearCode();
+    root.setAttribute("data-live-connected", "");
     surface.hidden = false;
     const position = initialPosition;
     initialPosition = disconnectedPosition = undefined;

@@ -15,6 +15,7 @@ import { verifyProjectFiles } from "./file-browser.mjs";
 import { verifyComposerActions, verifyEditing, verifyFlow } from "./input-browser.mjs";
 import { installKindPage } from "./kind-browser.mjs";
 import { verifyComposerLayout, verifyReaderLayout, verifyReviewHeader, verifySpendLayout } from "./layout-browser.mjs";
+import { verifyLiveColors } from "./live-color-browser.mjs";
 import { verifyMembersPicker } from "./member-browser.mjs";
 import { verifyMessageActions } from "./message-actions-browser.mjs";
 import { ownedCwd } from "./owned-directory.mjs";
@@ -76,7 +77,10 @@ async function runChecks() {
   if (!dock.length) return chromiumChecks();
   for (const { name, driver, executablePath } of dock) {
     browser = await driver.launch({ executablePath });
-    try { await verifyDockMotion(base, shots, name, browser); }
+    try {
+      await verifyLiveColors(base, name, browser);
+      await verifyDockMotion(base, shots, name, browser);
+    }
     finally { await browser.close(); browser = undefined; }
   }
 }
