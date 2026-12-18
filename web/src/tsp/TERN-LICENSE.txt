@@ -1,5 +1,10 @@
 Tern layout compatibility rules — Tern 0.9.59 (121fc3e)
 
+Layout, hooks, dimensions and timing in these files of collab's web/src/tsp/kinds/
+are adapted from Tern: chart.css, chat.css, code.css, controls.css, editor.css,
+el.css, layout.css, motion.css, overlay.css, symbols.css, tape.css, text.css,
+tray.css and work.css. No other Tern source is copied into collab.
+
 MIT License
 
 Copyright (c) 2026 Stencil Labs, Inc.

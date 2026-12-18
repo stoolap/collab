@@ -957,3 +957,8 @@ Collab is not affiliated with, sponsored by, or endorsed by these companies.
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE).
+
+The web page carries third-party code under its own licences: the bundled npm
+packages, and layout rules adapted from Tern (MIT, Copyright (c) 2026 Stencil
+Labs, Inc.). Their notices are in `web-licenses.txt` in each release archive,
+built from the installed packages by `web/tools/licenses.ts`.
